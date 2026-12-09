@@ -906,9 +906,6 @@ public class VolcanoGeoThermal implements Listener {
           case SALMON:
             e.getItemDrop().getItemStack().setType(Material.COOKED_SALMON);
             break;
-          case LEGACY_RAW_FISH:
-            e.getItemDrop().getItemStack().setType(Material.LEGACY_COOKED_FISH);
-            break;
           case MUTTON:
             e.getItemDrop().getItemStack().setType(Material.COOKED_MUTTON);
             break;

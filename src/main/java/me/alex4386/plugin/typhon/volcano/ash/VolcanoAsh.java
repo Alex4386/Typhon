@@ -13,13 +13,10 @@ import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentType;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
-import org.bukkit.damage.DamageSource;
-import org.bukkit.damage.DamageType;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Damageable;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
-import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
 import org.joml.AxisAngle4f;
@@ -445,8 +442,6 @@ public class VolcanoAsh {
                 if (entity instanceof Damageable) {
                     Damageable target = (Damageable) entity;
                     if (!target.isInvulnerable() && target.getHealth() > 0 && target.isValid()) {
-                        EntityDamageEvent event = new EntityDamageEvent(entity, EntityDamageEvent.DamageCause.FIRE, DamageSource.builder(DamageType.IN_FIRE).build(), target.getHealth());
-                        //target.setLastDamageCause(event);
                         target.setHealth(0.1);
                         target.setFireTicks(100);
                         if (!(entity instanceof Player)) entity.remove();
