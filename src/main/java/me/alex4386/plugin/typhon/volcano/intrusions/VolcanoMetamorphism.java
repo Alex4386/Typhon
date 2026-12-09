@@ -345,6 +345,7 @@ public class VolcanoMetamorphism {
 
     public boolean isFlower(Material material) {
         return material == Material.DANDELION ||
+                material == Material.GOLDEN_DANDELION ||
                 material == Material.POPPY ||
                 material == Material.BLUE_ORCHID ||
                 material == Material.ALLIUM ||
@@ -421,7 +422,7 @@ public class VolcanoMetamorphism {
             if (Math.random() < 0.2) {
                 target = Material.AIR;
             }
-        } else if (material == Material.PINK_PETALS || material == Material.BUSH || blockTypeName.endsWith("_bush") || material == Material.LEAF_LITTER) {
+        } else if (material == Material.PINK_PETALS || material == Material.BUSH || blockTypeName.endsWith("_bush") || blockTypeName.endsWith("_shrub") || material == Material.LEAF_LITTER) {
             target = Material.AIR;
         } else if (material == Material.GRASS_BLOCK || material == Material.ROOTED_DIRT || material == Material.MUDDY_MANGROVE_ROOTS) {
             target = Material.DIRT;

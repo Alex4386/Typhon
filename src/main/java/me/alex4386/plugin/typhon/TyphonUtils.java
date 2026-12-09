@@ -45,7 +45,8 @@ public class TyphonUtils {
                 || materialType.contains("_mushroom")
                 || materialType.contains("_tulip")
                 || material == Material.POPPY
-                || material == Material.DANDELION
+                || materialType.contains("dandelion")
+                || materialType.endsWith("_shrub")
                 || material == Material.LILAC
                 || material == Material.ROSE_BUSH
                 || material == Material.PEONY
@@ -338,6 +339,9 @@ public class TyphonUtils {
             return TreeType.REDWOOD;
         } else if (biome.equals(PALE_GARDEN)) {
             return TreeType.PALE_OAK;
+        } else if (biome.equals(DAPPLED_FOREST)) {
+            double random = Math.random();
+            return random < 1 / 3.0 ? TreeType.RED_POPLAR : random < 2 / 3.0 ? TreeType.ORANGE_POPLAR : TreeType.YELLOW_POPLAR;
         }
 
         return null;
@@ -480,7 +484,7 @@ public class TyphonUtils {
     }
 
     public static boolean isMaterialTree(org.bukkit.Material material) {
-        if (material == Material.BEEHIVE || material == Material.SCAFFOLDING || material == Material.CREAKING_HEART) return true;
+        if (material == Material.BEEHIVE || material == Material.SCAFFOLDING || material == Material.CREAKING_HEART || material == Material.SHELF_MUSHROOM) return true;
         String materialType = TyphonUtils.toLowerCaseDumbEdition(material.name());
 
         return (materialType.contains("leaves")
@@ -513,6 +517,7 @@ public class TyphonUtils {
                 || materialType.contains("warped")
                 || materialType.contains("mangrove")
                 || materialType.contains("cherry")
+                || materialType.contains("poplar")
                 || materialType.equals("creaking_heart")
                 || materialType.contains("bamboo"));
     }
@@ -555,6 +560,8 @@ public class TyphonUtils {
 
     public static boolean isMaterialRocklikes(org.bukkit.Material material) {
         String materialType = TyphonUtils.toLowerCaseDumbEdition(material.name());
+        // "gold" below would make golden dandelions rock
+        if (materialType.contains("dandelion")) return false;
         return (materialType.contains("stone")
                 || materialType.contains("deepslate")
                 || materialType.contains("netherrack")
@@ -579,6 +586,8 @@ public class TyphonUtils {
                 || materialType.contains("clay")
                 || materialType.contains("terracotta")
                 || materialType.contains("tuff")
+                || materialType.contains("sulfur")
+                || materialType.contains("cinnabar")
             );
     }
     public static boolean containsWater(Block block) {

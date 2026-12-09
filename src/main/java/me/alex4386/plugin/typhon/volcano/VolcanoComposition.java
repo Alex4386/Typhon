@@ -263,7 +263,11 @@ public class VolcanoComposition {
                         material == Material.OBSIDIAN ||
                         materialName.contains("basalt") ||
                         material == Material.ANCIENT_DEBRIS ||
-                        material == Material.TUFF
+                        material == Material.TUFF ||
+                        // fumarole deposits (26.2)
+                        material == Material.SULFUR ||
+                        material == Material.POTENT_SULFUR ||
+                        material == Material.CINNABAR
         );
     }
 
