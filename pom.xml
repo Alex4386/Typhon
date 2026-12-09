@@ -36,6 +36,12 @@
                 </configuration>
             </plugin>
 
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.5.2</version>
+            </plugin>
+
             <!-- Frontend build: Vite + React -->
             <plugin>
                 <groupId>com.github.eirslett</groupId>
@@ -175,6 +181,13 @@
             <artifactId>paper-api</artifactId>
             <version>26.3.build.273-stable</version>
             <scope>provided</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.11.3</version>
+            <scope>test</scope>
         </dependency>
 
         <!-- JSON -->
