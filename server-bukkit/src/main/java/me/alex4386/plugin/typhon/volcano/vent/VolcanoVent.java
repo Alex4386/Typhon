@@ -226,6 +226,12 @@ public class VolcanoVent {
 
     public void delete() {
         this.stop();
+        // nothing holds the vent's lava once it is gone: as vanilla lava it would start to run
+        this.lavaFlow.cooldownAll();
+        if (this.lavaFlow.waitingBlocks() > 0) {
+            volcano.logger.warn(VolcanoLogClass.VENT, this.lavaFlow.waitingBlocks() + " blocks of lava of vent " + name
+                    + " are in chunks that are not loaded or are protected; they stay there as vanilla lava.");
+        }
         this.shutdown();
 
         if (volcano != null) {

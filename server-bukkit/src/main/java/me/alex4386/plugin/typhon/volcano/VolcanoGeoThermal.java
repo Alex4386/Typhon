@@ -803,7 +803,7 @@ public class VolcanoGeoThermal implements Listener {
     }
   }
 
-  @EventHandler
+  @EventHandler(ignoreCancelled = true) // every volcano listens: the first one that takes a bucket is the only one
   public void playerWaterFlow(PlayerBucketEmptyEvent event) {
     Material bucket = event.getBucket();
     Block clickedBlock = event.getBlockClicked();
@@ -836,11 +836,11 @@ public class VolcanoGeoThermal implements Listener {
     if (bucket == Material.LAVA_BUCKET) {
       VolcanoVent vent = volcano.manager.getNearestVent(targetBlock);
       if (vent != null) {
-        // poured on open ground it becomes lava of the vent's field instead of a vanilla source
+        // poured into the vent or onto its lava it becomes lava of the vent's field instead of a vanilla source
         if (vent.lavaFlow.settings.usePouredLava && vent.lavaFlow.pour(targetBlock)) {
           event.setCancelled(true);
-          if (event.getPlayer().getInventory().getItemInMainHand().getType() == bucket) {
-            event.getPlayer().getInventory().getItemInMainHand().setType(Material.BUCKET);
+          if (event.getPlayer().getGameMode() != GameMode.CREATIVE) {
+            event.getPlayer().getInventory().setItem(event.getHand(), new ItemStack(Material.BUCKET));
           }
         }
       }

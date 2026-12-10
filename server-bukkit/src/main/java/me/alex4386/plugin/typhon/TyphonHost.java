@@ -12,7 +12,6 @@ import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 
 import java.nio.file.Path;
 import java.util.EnumMap;
@@ -113,13 +112,6 @@ public final class TyphonHost implements Host {
         public BlockKind kind(int x, int y, int z) {
             Block block = world.getBlockAt(x, y, z);
             return TyphonUtils.containsLiquidWater(block) ? BlockKind.WATER : TyphonHost.kind(block.getType());
-        }
-
-        @Override
-        public int waterDepth(BlockPos floor) {
-            Block rock = world.getBlockAt(floor.x(), floor.y(), floor.z());
-            if (!TyphonUtils.containsLiquidWater(rock.getRelative(BlockFace.UP))) return 0;
-            return Math.max(0, surfaceY(floor.x(), floor.z()) - floor.y());
         }
 
         @Override

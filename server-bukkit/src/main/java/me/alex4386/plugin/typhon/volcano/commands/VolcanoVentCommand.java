@@ -456,6 +456,15 @@ public class VolcanoVentCommand {
                             "Since this vent is main vent, you should delete the entire volcano."
                                     + " instead of deleting this.");
                 } else {
+                    vent.stop();
+                    vent.lavaFlow.cooldownAll();
+                    if (vent.lavaFlow.waitingBlocks() > 0) {
+                        msg.error("Vent " + vent.name + " is stopped and its lava frozen, but "
+                                + vent.lavaFlow.waitingBlocks() + " blocks of it are in chunks that are not loaded or"
+                                + " are protected. Deleted now they would stay as vanilla lava: the vent is kept until"
+                                + " they are written as rock. Run the command again then.");
+                        break;
+                    }
                     vent.delete();
                     msg.ok("Vent " + vent.name + " has been deleted!");
                 }
