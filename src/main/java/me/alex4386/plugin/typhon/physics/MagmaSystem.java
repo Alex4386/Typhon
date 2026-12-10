@@ -42,51 +42,73 @@ public final class MagmaSystem {
         return config.wallStrengthPa * Math.max(0.1, 1 + config.wallStrengthVariation * random.nextGaussian());
     }
 
-    /** Advances the system by {@code dtS} physical seconds. */
+    /**
+     * Numerical tolerance, not physics: the largest change of the driving pressure (as a share of
+     * it) or of the chamber pressure (as a share of the wall strength) before the conduit and the
+     * chamber are solved again. Keeps the result independent of the step size.
+     */
+    static final double MAX_CHANGE_PER_SUBSTEP = 0.01;
+
+    /**
+     * Advances the system by {@code dtS} physical seconds. A step of any length gives the same
+     * history: an eruption may start, end, or do both inside one step.
+     */
     public Step step(double dtS, VentEnvironment env) {
         MagmaSystemConfig c = config;
         double lithostatic = c.atmosphericPressurePa + c.crustDensityKgPerM3 * Magma.GRAVITY * c.chamberDepthM;
         double passiveGas = evolve(dtS, lithostatic + overpressurePa);
 
-        // Exsolved gas makes the chamber far more compressible than melt and rock alone.
-        double chamberPressure = lithostatic + overpressurePa;
-        double exsolved = Math.max(0, magma.waterWt() - Magma.waterSolubilityWt(chamberPressure)) / 100;
-        double gasVolume = Conduit.porosity(exsolved, magma.density(),
-                Magma.WATER_GAS_CONSTANT * magma.temperatureK(), chamberPressure);
-        double capacity = (c.compressibilityPerPa + gasVolume / chamberPressure) * c.chamberVolumeM3; // m³/Pa
-
-        boolean was = erupting;
-        boolean open = erupting || overpressurePa >= wallStrengthPa;
+        boolean started = false, ended = false;
         VentOutput vent = new VentOutput();
-        if (open) {
-            VentOutput now = Conduit.solve(c, magma, overpressurePa, env);
-            open = now.ascentSpeedMPerS >= c.freezingSpeedMPerS();
-            if (open) {
-                // Exact relaxation of the driving pressure towards the balance with supply (stable for any dt).
-                double conductance = now.drainM3PerS / now.drivingPressurePa;
-                double balance = c.supplyRateM3PerS / conductance;
-                double driveAfter = balance
-                        + (now.drivingPressurePa - balance) * Math.exp(-conductance * dtS / capacity);
-                double change = driveAfter - now.drivingPressurePa;
-                double erupted = c.supplyRateM3PerS * dtS - capacity * change;
-                overpressurePa += change;
-                vent = now.scaleRates(erupted / (now.drainM3PerS * dtS));
-            }
-        }
-        // A wall that fails without magma able to reach the surface bleeds the excess into dikes that freeze.
-        if (!open) overpressurePa = Math.min(overpressurePa + c.supplyRateM3PerS * dtS / capacity,
-                Math.max(overpressurePa, wallStrengthPa));
+        for (double left = dtS, dt; left > 0; left -= dt) {
+            // Exsolved gas makes the chamber far more compressible than melt and rock alone.
+            double chamberPressure = lithostatic + overpressurePa;
+            double exsolved = Math.max(0, magma.waterWt() - Magma.waterSolubilityWt(chamberPressure)) / 100;
+            double gasVolume = Conduit.porosity(exsolved, magma.density(),
+                    Magma.WATER_GAS_CONSTANT * magma.temperatureK(), chamberPressure);
+            double capacity = (c.compressibilityPerPa + gasVolume / chamberPressure) * c.chamberVolumeM3; // m³/Pa
 
-        erupting = open;
-        if (erupting && !was) {
-            eruptionElapsedS = 0;
-            classifier.reset();
+            VentOutput now = erupting || overpressurePa >= wallStrengthPa
+                    ? Conduit.solve(c, magma, overpressurePa, env) : null;
+            if (now == null || now.drainM3PerS <= 0 || now.ascentSpeedMPerS < c.freezingSpeedMPerS()) {
+                if (erupting) {
+                    erupting = false;
+                    ended = true;
+                    wallStrengthPa = drawWallStrength(); // the wall heals to a new strength
+                }
+                double rise = c.supplyRateM3PerS / capacity; // Pa/s
+                dt = left;
+                if (now == null && rise > 0) {
+                    double toFailure = (wallStrengthPa - overpressurePa) / rise;
+                    dt = Math.min(left, Math.min(toFailure, MAX_CHANGE_PER_SUBSTEP * wallStrengthPa / rise));
+                    overpressurePa = dt == toFailure ? wallStrengthPa : overpressurePa + rise * dt;
+                } else {
+                    // A wall that fails without magma able to reach the surface bleeds the excess into dikes that freeze.
+                    overpressurePa = Math.min(overpressurePa + rise * dt, Math.max(overpressurePa, wallStrengthPa));
+                }
+                continue;
+            }
+
+            if (!erupting) {
+                erupting = started = true;
+                eruptionElapsedS = 0;
+                classifier.reset();
+            }
+            // Exact relaxation of the driving pressure towards the balance with supply (stable for any dt),
+            // cut where the pressure has changed enough for the conduit to flow differently.
+            double conductance = now.drainM3PerS / now.drivingPressurePa;
+            double balance = c.supplyRateM3PerS / conductance, relaxationS = capacity / conductance;
+            double gap = Math.abs(now.drivingPressurePa - balance);
+            double allowed = MAX_CHANGE_PER_SUBSTEP * now.drivingPressurePa;
+            dt = gap > allowed ? Math.min(left, -relaxationS * Math.log(1 - allowed / gap)) : left;
+            double change = (now.drivingPressurePa - balance) * Math.expm1(-dt / relaxationS);
+            double erupted = c.supplyRateM3PerS * dt - capacity * change;
+            overpressurePa += change;
+            now.scaleRates(erupted / (now.drainM3PerS * dt));
+            eruptionElapsedS += dt;
+            classifier.observe(now, dt);
+            vent.add(now, dt / dtS);
         }
-        if (erupting) {
-            eruptionElapsedS += dtS;
-            classifier.observe(vent, dtS);
-        }
-        if (was && !erupting) wallStrengthPa = drawWallStrength(); // the wall heals to a new strength
 
         // Voight (1988): the quake rate grows as 1/(distance to failure).
         double stress = Math.clamp(overpressurePa / wallStrengthPa, 0, 0.99);
@@ -95,21 +117,23 @@ public final class MagmaSystem {
         double uplift = (1 - c.poissonRatio) * overpressurePa * 3 * c.chamberVolumeM3
                 / (4 * Math.PI * c.shearModulusPa * c.chamberDepthM * c.chamberDepthM);
         Unrest unrest = new Unrest(quakes, tremor, uplift, passiveGas + vent.gasKgPerS);
-        return new Step(vent, unrest, erupting && !was, was && !erupting);
+        return new Step(vent, unrest, started, ended);
     }
 
     /**
-     * Whether the chamber can push magma up an edifice this high above the vent's base (bubble-free
-     * magma column; the chamber is assumed too deep to feel the cone's weight). If not, the dike
-     * breaks out on the flank instead (Pinel & Jaupart 2004).
+     * Whether the chamber can push magma up an edifice this high above the vent's base: what drives
+     * the conduit (overpressure plus buoyancy, as in {@link Conduit}) against the weight of a
+     * bubble-free magma column in the cone; the chamber is assumed too deep to feel the cone's
+     * weight. If not, the dike breaks out on the flank instead (Pinel & Jaupart 2004).
      */
     public boolean reachesSummit(double edificeHeightM) {
-        return overpressurePa >= magma.density() * Magma.GRAVITY * edificeHeightM;
+        double g = Magma.GRAVITY, rho = magma.density();
+        return overpressurePa + (config.crustDensityKgPerM3 - rho) * g * config.chamberDepthM >= rho * g * edificeHeightM;
     }
 
-    /** Whether the eruption has drained the chamber so far that its roof founders (caldera collapse). */
+    /** Whether the chamber is drained so far that its roof founders (caldera collapse). */
     public boolean roofFails() {
-        return erupting && overpressurePa <= -config.roofStrengthPa;
+        return overpressurePa <= -config.roofStrengthPa;
     }
 
     /**

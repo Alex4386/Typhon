@@ -133,8 +133,9 @@ class MagmaSystemTest {
             MagmaSystem.Step step = s.step(600, VentEnvironment.DRY);
             if (Double.isNaN(onsetPressure)) {
                 if (step.started()) {
-                    assertTrue(before >= strength, "started at " + before + " below strength " + strength);
-                    onsetPressure = before;
+                    // the wall fails inside the step, after the little recharge that was still missing
+                    assertTrue(before >= 0.999 * strength, "started at " + before + " below strength " + strength);
+                    onsetPressure = strength;
                 } else {
                     assertFalse(s.erupting);
                     assertEquals(0, step.vent().massRateKgPerS);
@@ -235,13 +236,43 @@ class MagmaSystemTest {
         }
     }
 
+    /** Erupted mass (kg) and lowest overpressure (Pa) of a newborn volcano's first eruption, stepped by {@code dtS}. */
+    static double[] firstEruptionBy(double dtS, double silica, double water) {
+        MagmaSystemConfig c = MagmaSystemConfig.forMagma(silica, water, 0.01);
+        c.wallStrengthVariation = 0;
+        MagmaSystem s = new MagmaSystem(c, new Random(1));
+        s.overpressurePa = s.wallStrengthPa;
+        double lowest = s.overpressurePa;
+        for (double t = 0; t < YEAR; t += dtS) {
+            boolean ended = s.step(dtS, VentEnvironment.DRY).ended();
+            lowest = Math.min(lowest, s.overpressurePa);
+            if (ended) return new double[] {s.classifier.massKg, lowest};
+        }
+        return fail("no end at dt " + dtS);
+    }
+
+    @Test
+    void theStepSizeDoesNotChangeTheEruption() {
+        for (double[] magma : new double[][] {{50, 2}, {55, 3}, {60, 4}, {65, 4}}) {
+            double[] fine = firstEruptionBy(9, magma[0], magma[1]);
+            for (double dtS : new double[] {72, 720, 7200, 86400}) {
+                double[] coarse = firstEruptionBy(dtS, magma[0], magma[1]);
+                String at = magma[0] + "/" + magma[1] + " at dt " + dtS;
+                assertEquals(fine[0], coarse[0], 0.02 * fine[0], "erupted mass, " + at);
+                assertEquals(fine[1], coarse[1], 0.05 * Math.abs(fine[1]), "lowest overpressure, " + at);
+                // not the duration: the last trickle before the conduit freezes carries no mass but can take hours
+            }
+        }
+    }
+
     @Test
     void alertLevelRisesWithPressureAndNeverFalls() {
         MagmaSystemConfig c = basaltic();
         MagmaSystem s = new MagmaSystem(c, new Random(1));
         int level = 0;
-        while (s.overpressurePa < s.wallStrengthPa) {
-            int now = s.step(86400, VentEnvironment.DRY).unrest().alertLevel(c.backgroundQuakesPerDay);
+        for (MagmaSystem.Step step = s.step(86400, VentEnvironment.DRY); !step.started();
+                step = s.step(86400, VentEnvironment.DRY)) {
+            int now = step.unrest().alertLevel(c.backgroundQuakesPerDay);
             assertTrue(now >= level);
             level = now;
         }
@@ -255,6 +286,11 @@ class MagmaSystemTest {
         s.overpressurePa = 2e7;
         assertTrue(s.reachesSummit(300));
         assertFalse(s.reachesSummit(3000));
+        // the same drive as the conduit: buoyant magma climbs higher on the same overpressure
+        MagmaSystem light = new MagmaSystem(MagmaSystemConfig.forMagma(75, 6, 0.01), new Random(1));
+        light.overpressurePa = 2e7;
+        assertTrue(light.magma.density() < light.config.crustDensityKgPerM3);
+        assertTrue(light.reachesSummit(2e7 / (light.magma.density() * Magma.GRAVITY) + 100));
 
         assertFalse(s.roofFails(), "not while the chamber is full");
         s.erupting = true;

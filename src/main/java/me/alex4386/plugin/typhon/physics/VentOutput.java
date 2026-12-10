@@ -56,4 +56,32 @@ public final class VentOutput {
         drainM3PerS *= factor;
         return this;
     }
+
+    /** Adds {@code weight} × every rate of {@code o}; heights, speeds and sizes are those of the first part added. */
+    VentOutput add(VentOutput o, double weight) {
+        if (massRateKgPerS == 0) {
+            bombDiameterM = o.bombDiameterM;
+            bombSpeedMPerS = o.bombSpeedMPerS;
+            plumeHeightM = o.plumeHeightM;
+            waterMagmaRatio = o.waterMagmaRatio;
+            fountainHeightM = o.fountainHeightM;
+            exitViscosityPaS = o.exitViscosityPaS;
+            magmaDensityKgPerM3 = o.magmaDensityKgPerM3;
+            ascentSpeedMPerS = o.ascentSpeedMPerS;
+            drivingPressurePa = o.drivingPressurePa;
+        }
+        massRateKgPerS += weight * o.massRateKgPerS;
+        lavaKgPerS += weight * o.lavaKgPerS;
+        domeKgPerS += weight * o.domeKgPerS;
+        bombKgPerS += weight * o.bombKgPerS;
+        bombsPerS += weight * o.bombsPerS;
+        burstKgPerS += weight * o.burstKgPerS;
+        burstsPerS += weight * o.burstsPerS;
+        ashKgPerS += weight * o.ashKgPerS;
+        pdcKgPerS += weight * o.pdcKgPerS;
+        gasKgPerS += weight * o.gasKgPerS;
+        wetKgPerS += weight * o.wetKgPerS;
+        drainM3PerS += weight * o.drainM3PerS;
+        return this;
+    }
 }
