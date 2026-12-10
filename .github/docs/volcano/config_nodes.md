@@ -85,9 +85,5 @@ The chamber nodes of earlier versions (`magma:supplyRateM3PerS`, `magma:chamberV
 | **vent:type**         | Sets the vent type of the volcano. See [Vent Type](vents.md#vent-type) for more information.                   |
 
 ## Geothermal
-| **Parameter** | **Description** |
-|---------------|-----------------|
-| **geothermal:doFireTicks** | Whether volcanic gas can do chemical/fire burns on players and entities |
-| **geothermal:doEvaporation** | Whether high eruptive state can cause water to boil off and blocks to change to "evaporated" equivalents |
-| **geothermal:deterMobSpawn** | Whether high eruptive state can prevent mob spawn depending on heat emitted by the volcano (based on "heat" value) |
+The geothermal switches are world settings now: `effects.burn`, `effects.evaporation` and `effects.spawnSuppression`. See [Settings](/.github/docs/settings.md) and [Geothermal Activity](./geothermal.md).
 

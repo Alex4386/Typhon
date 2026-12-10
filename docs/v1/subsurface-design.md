@@ -433,14 +433,14 @@ Claims checked while writing this document:
   - `ALLOWED_WATER_BLOCKS_ABOVE = 4`. Nausea: every 10 ticks, 80 ticks long, `EFFECT_RANGE = 3`
     blocks, with a line-of-sight test. The countdown is decremented when `gameTime % 20 == 0`; a
     dormant geyser waits a positional-random 15 to 30 counts, an eruption lasts 1 to 2 counts
-    (open: S5 confirms the exact count unit in a game test).
+    (S5 game test: the counts are seconds, see "S5 as built").
   - `SulfurSpikeBlock` is a `SpeleothemBlock` with `MAX_GROWING_LENGTH = 2`; tag
     `sulfur_spike_replaceable_blocks` and worldgen feature `rooted_sulfur_spring` exist; biome
     `sulfur_caves` exists.
   - Consequence: Typhon never sets the potent-sulfur state. It writes the supporting blocks
     (water sources above, magma block or a held lava source below) and vanilla does the rest.
-- Not verified: whether a placed `SULFUR_SPIKE` grows by itself (S5 checks in a game test; 2.9 has
-  the fallback).
+- Settled in S5 (game test): a `SULFUR_SPIKE` standing on the ground never grows by itself; only a
+  spike hanging under a `SULFUR` block grows (random tick). Typhon places both segments, see 2.9.
 - Not verified: literature coefficients marked *(verify)*. They must be checked against the paper
   by the step that implements them before user docs cite them as sourced.
 
@@ -1383,13 +1383,27 @@ water (`Q_spring`, boil-off) out of its own cell, which is what spaces features.
 |---|---|---|
 | WARM_GROUND | `shallowC` > 0 °C and above climate | snow and ice melt, no snow forms (effects) |
 | FUMAROLE | steam flux > what the soil condenses, `k (boil_s − T_surface)/R / L_v`; table below the floor | `WorldEffect.FUMAROLE(intensity = flux)`: particles and sound, no blocks |
-| SULFUR_DEPOSIT | deposit thickness `sulfurKgPerM2 / ρ_S ≥ scale.sulfurDisplayThickness` (default 0.02 m, a display scale like `scale.lavaDisplayThickness`) | one `SULFUR` block per display thickness (that mass is debited); `SULFUR_SPIKE` on sulfur once its neighbours are sulfur. Open: whether vanilla grows a spike by itself is unverified; if the S5 game test shows it does not, Typhon places the second segment from the next display thickness |
+| SULFUR_DEPOSIT | deposit thickness `sulfurKgPerM2 / ρ_S ≥ scale.sulfurDisplayThickness` (default 0.02 m, a display scale like `scale.lavaDisplayThickness`) | one `SULFUR` block per display thickness (that mass is debited); `SULFUR_SPIKE` on sulfur once its neighbours are sulfur. Vanilla does not grow a standing spike (S5 game test), so Typhon places the second segment from the next display thickness |
 | HOT_SPRING | head ≥ ground (spring discharge > 0), 37 °C ≤ `shallowC` < `boil_s` | pit 1 to 4 deep (depth = head excess in blocks, at most vanilla's 4), water sources; the floor becomes `POTENT_SULFUR` once the column has scrubbed sulfur (vanilla: bubbling pool with nausea) |
 | GEYSER (periodic) | `boil_s ≤ shallowC ≤ boil_r`, saturation ≥ 0.6, resupply < boil-off | pool as above + `MOLTEN_CRUST` (`magma_block`) under the potent sulfur |
 | GEYSER (continuous) | `shallowC > boil_r`, Darcy resupply ≥ boil-off | pool + a held `LAVA` source under the potent sulfur |
 | CINNABAR | 80–160 °C, saturation ≥ 0.5, a spring or geyser in the cell or a neighbour, scrubbed sulfur present | `CINNABAR` converts pool-rim rock |
 | biome | `world.biomeChanges` on and a POTENT_SULFUR feature exists | `HostWorld.setBiome(x, y, z, SULFUR_CAVES)` (optional host method) |
 | retire | the condition is false and the stored water or mass has drained | pool water removed, the hidden magma/lava block becomes rock; sulfur and cinnabar stay |
+
+Found in S5 (game test `sulfurStatesAndSpikesAreTheGames`):
+
+- A `SULFUR_SPIKE` standing on the ground never grows by itself. Vanilla grows a spike only when
+  it hangs under a `SULFUR` block (`canGrow`: the block above is sulfur; `isStalactiteStartPos`:
+  tip down). So the core places both segments (`SPIKE_SEGMENTS` = 2).
+- The geyser countdown counts seconds: the ticker runs when `gameTime % 20 == 0`. A periodic
+  geyser under one block of water erupted 15 to 30 seconds after it was placed. The wait is
+  `10 (water blocks − 1) + 15…30` s, an eruption `(water blocks − 1) + 1…2` s.
+- Vanilla derives the potent sulfur state only in `getStateForPlacement` and `updateShape`. A
+  plain `setBlock` of the default state stays `DRY`. So a host places a feature block with its
+  shape updated: Fabric runs `Block.updateFromNeighbourShapes`; Paper sets the state by the same
+  rule (`TyphonHost.settlePotentSulfur`), since Bukkit has no shape update. Later changes of the
+  neighbours are vanilla's again.
 
 The magma block and lava source under a geyser are the expression of "liquid above boiling at
 depth", not heat sources: they are excluded from the heat field and from magma reconcile, and
@@ -1577,6 +1591,22 @@ Everything not derived. Material properties and published law coefficients are n
 | `plumbing.maxMoltenDikes` 8 | dikes (S3) | performance | when hit, the coldest waiting dike becomes cells; hits are counted |
 | Mogi reach 4 source depths, at most 48 cells of 16 blocks | `Deformation` (S3) | performance | beyond it the uplift is under 2 % of the peak |
 | `SiteSurvey` ranges: SiO2 48–60 wt%, H2O 0.3–3 wt%, supply 0.01–0.3 m³/s | site boundary conditions (S3) | chosen | basalt to andesite at arc and hotspot rates; a hash of seed and column, no generator |
+| hot spring ≥ 37 °C, geyser saturation ≥ 0.6, cinnabar 80–160 °C at saturation ≥ 0.5 | `Geothermal.classify` (S5) | naming thresholds | from the text of 2.9; body temperature, a mostly liquid pore space, the cinnabar window of epithermal deposits |
+| a cell is watched from 5 K above its air and looked at again after 1 K (`ACTIVE_K`, `QUANTUM_K`) | `Geothermal` (S5) | numerical | the activity test of 2.9 and its quantum |
+| every feature looked at again after 4096 s; steam averaged over 4096 s, sampled at least every 512 s | `REVIEW_S`, `STEAM_AVERAGE_S`, `SAMPLE_S` (S5) | numerical | about an hour, the boiling cadence of the groundwater |
+| one puff per 1 kg of steam (`PUFF_KG`) | fumarole effects (S5) | presentation | a visible jet without a particle storm |
+| two spike segments (`SPIKE_SEGMENTS`) | sulfur crust (S5) | vanilla | the game's own spike length; it does not grow a standing spike |
+| features near a player within 64 blocks (`VIEW_BLOCKS`) puff and alter their ground | `Geothermal.viewers` (S5) | performance / presentation | what no player is near is not drawn; the fields go on |
+| a pool's blocks read back 100 steps after writing; a refused feature retries after 100 steps; a player gets a cue at most every 40 steps | `CHECK_STEPS`, `RETRY_STEPS`, `CUE_STEPS` (S5) | numerical | lets the host's writes land before they are checked |
+| a spring carries off at most 0.2 of the heat its top cell holds above the air per look | `DISCHARGE_SHARE` (S5) | numerical | keeps an explicit step stable |
+| at most 4096 effects queued, 4 sulfur blocks per pass, 8 columns per sweep step | `Geothermal` (S5) | performance | spreads work over ticks; dropped effects are counted |
+| sulfur crust log10 K −4, porosity 0.30 | `RockTable` (S5) | uncertain coefficient | a friable crust of crystals; tighter numbers sealed pools |
+| plants: 60 °C; wood: 300 °C; burns: above 120 °C, 2 fire ticks per K, at most 100; spawns: above 50 °C; cooking: above 70 °C | `EffectRules` (S5) | gameplay thresholds | 60 and 300 °C as in 2.10; the rest from the legacy plugin's feel |
+| ground effects reach 3 blocks above and 1 below the surface; gas 8 above | `EffectRules.onGround`, `inGas` (S5) | closure | the surface layer the fields stand for |
+| a quake shakes from a felt amplitude of 10, by its log10, at most 3 | `EffectRules.shake` (S5) | presentation | small events are not felt in game |
+| `effects.copperDose` 3.6e5 ppm·s, `effects.cookDose` 3000 K·s | settings (S5) | gameplay values | as 2.10 |
+| `effects.warmRock` 60 °C, `effects.magmaCueRange` 12 blocks | settings (S5) | presentation | as section 5 |
+| entities within 32 blocks of a player, once a second | `TyphonEffects`, `FabricEffects` (S5) | performance | effects where nobody is do not matter |
 | classifier thresholds, `Unrest` alert ratios | naming | existing | observe-only |
 
 ## 3. Grids, stepping, budgets, threading
@@ -2920,6 +2950,50 @@ themselves and the note is appended to 2.9; the time to the first sulfur block o
 scenario is reported; every row of table 2.10 has a test or game test naming
 its driver; a volcano with a hot shallow body and a water table grows a fumarole field, sulfur and
 a pool without any roll (scenario test with fixed inputs gives identical features twice).
+
+#### S5 as built
+
+Where the build differs from the text above, or settles what it left open.
+
+- **Vanilla states.** See the note under 2.9. Feature blocks are written in class FEATURE with
+  `HostWorld.MODE_UPDATE`: neighbours are told and the block's own shape is updated (Fabric
+  `Block.updateFromNeighbourShapes`, Paper `TyphonHost.settlePotentSulfur`). Spikes stand on
+  sulfur, tip up, two segments; the game shapes them (frustum under tip).
+- **Pits are not restored.** `geo.features` keeps no original blocks of a pit. A retired pool
+  drains, its magma block or lava turns to rock, and the pit stays. Sulfur and cinnabar stay.
+- **Sulfur crust is porous.** `RockTable` row of SULFUR and POTENT_SULFUR: log10 K −4 (K in m/s), porosity
+  0.30 (a friable crust). With the first numbers (−6, 0.10) a pool's bed sealed it and the pool
+  never drained.
+- **Pools and minerals.** The crust skips pool anchors and cinnabar rims, and a column whose
+  surface is already SULFUR, POTENT_SULFUR or CINNABAR is marked refused, not written over.
+  Cinnabar skips crusted rim columns.
+- **Evaporation sweep.** A pool that had stopped sweeping starts again once it has boiled off a
+  block of water (`evapKg`); a sweep that found no water clears the accumulator. Counters
+  `poolBoiledKg` and `poolLostKg` (water a player took) close the pool's water budget.
+- **Counters.** `sulfurBlocks`, `spikeBlocks`, `potentBlocks`, `waterBlocks`, `cinnabarBlocks`,
+  `alterations`, `effectsDropped`, `evaluations` in `stats()`. Retired beds and rims are counted,
+  not read back.
+- **Effects are host code over `FieldView`.** Paper `TyphonEffects`, Fabric `FabricEffects` with
+  the mixins `BiomeMixin` (snow, ice), `BucketItemMixin`, `SolidBucketItemMixin` (powder snow),
+  `NaturalSpawnerMixin`. Once a second each host looks at the entities within 32 blocks of a
+  player. Spawn suppression covers natural spawns only. A dropped item's cook dose is kept on the
+  entity (Paper: data container; Fabric: a weak map, lost on restart).
+- **Biomes.** Fabric changes the 4 × 4 × 4 cell in its section and resends the chunk's biomes
+  once per tick (`ChunkMap.resendBiomesForChunks`).
+- **Tremor.** Paper only: `VolcanoTremor.quake(SeismicEvent)` from `PlumbingEvent.Quake`, felt
+  amplitude by `GeoScale` distance, shake by `EffectRules.shake`, a deterministic alternating
+  nudge. On Folia the nudge runs from a global task. Fabric has no tremor yet.
+- **Reference scenario** (`GeoRig`): a slope of scoria across the datum, a band of tight rock, a
+  lake at its foot (y 58), four steady intrusions of 300 MW, two tonnes of SO2 a day under each
+  cell along the body, sulfur shown at 0.1 mm. Two runs give the same features.
+- **Measured** (`GeothermalBenchmark`, test world, one thread): the first sulfur block stands
+  after 3 days of the world's clock at 0.1 mm. At the default 0.02 m a block stands for 200
+  times the sulfur (4.1 t on a 10 m block), so about 600 days, some 200 hours of play at the
+  default time scale. A world without warm ground costs 70 ns a tick, `classify` 4 ns a cell,
+  the engine on the grown scenario (4 patches) about 44 µs a tick.
+- **Left for later.** `FeatureLayer` reconcile reads blocks on load; the per-feature check
+  (`CHECK_STEPS`) would be enough. The forty-day scenario has no periodic geyser (its cells either
+  boil at depth or are fed); `classify` covers the kind and the game test the vanilla state.
 
 ### S6 — command system, config nodes, docs
 

@@ -176,21 +176,9 @@ Areas of elevated temperature from underground magma.
 
 ![Heat zones](placeholder-heat-zones.png)
 
-**How to detect:**
-```
-/volcano <volcano_name> heat
-```
-
-Heat value ranges from 0 (cool) to 1 (extreme heat).
-
-**Heat effects by activity level:**
-
-| Status | Crater | Flanks | Effects |
-|--------|--------|--------|---------|
-| **Dormant** | Low heat | None | Occasional cooking in crater |
-| **Minor Activity** | Medium heat | Low heat | Reliable cooking in crater, occasional on flanks |
-| **Major Activity** | High heat | Medium heat | Cooking everywhere, heat damage starts |
-| **Eruption Imminent** | Extreme heat | High heat | Cooking everywhere, significant heat damage |
+The ground over shallow magma warms: snow melts, steam rises, plants die and food dropped there
+cooks. Where groundwater reaches it, hot springs and geysers form. See
+[Geothermal Activity](../volcano/geothermal.md).
 
 **Practical uses:**
 - 🍖 **Cooking** - Drop raw food in hot areas to cook it automatically

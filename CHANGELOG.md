@@ -28,6 +28,21 @@ First part of the subsurface: a heat field under every volcano. Nothing is drawn
 - The heat field is saved with the world (`heat.cells`, `field.surface`). `world.json` is format 2; a format 1 file is set aside like any file this version cannot read.
 - Each world has one physical clock that runs whether or not it has lava.
 
+### Geothermal features from the ground's own heat and water
+Fumaroles, sulfur, hot springs and geysers now appear where the heat, groundwater and gas of the ground call for them, and nowhere else. See [Geothermal Activity](/.github/docs/volcano/geothermal.md).
+
+- Fumaroles are steam jets with sound. Sulfur builds up as `sulfur` blocks and `sulfur_spike`s. Hot springs and geysers are pools over `potent_sulfur`; the game's own geyser states (periodic over a `magma_block`, continuous over lava) are used. `cinnabar` forms around hot pools. With `world.biomeChanges` on, the ground around a pool becomes `sulfur_caves`.
+- A feature goes when its heat or water does: the pool drains and the block under it turns to rock. Sulfur and cinnabar stay.
+- Effects follow the real ground temperature and gas: boiling water and refused water buckets, burns on hot ground, nausea and poison from gas, no spawns on hot ground, food cooking on hot ground, copper weathering in acid gas, plants dying, no snow on warm ground, heat shimmer and rumble near warm rock and magma. Earthquakes of the magma system shake the players who feel them.
+- The Fabric mod has the same features and effects.
+- New settings `scale.sulfurDisplayThickness`, `effects.evaporation`, `effects.burn`, `effects.gasDamage`, `effects.spawnSuppression`, `effects.copperDose`, `effects.cookDose`, `effects.warmRock`, `effects.magmaCueRange`. See [Settings](/.github/docs/settings.md).
+
+**Removed**
+- The volcano "heat" value and `/vol <name> heat`; the status scale factor (also from the web API, `statusScaleFactor`).
+- The `geothermal:*` config nodes and the `geoThermal` section of `volcano.json`; use the `effects.*` settings.
+- The random fumaroles, gas and tremors tied to the volcano status.
+- `/typhon constructions` and the construction helper.
+
 ### Volcanoes are saved with the world
 - Everything Typhon stores is in the folder `typhon` of the world's (dimension's) save folder and is written when the world saves: `world.json`, `volcanoes/<name>/volcano.json` and region files for per-block data. See [Installation](/.github/docs/installation.md).
 - The plugin and the Fabric mod read and write the same files: a world moves between them with its volcanoes. A world saved by Paper needs one file copied before Fabric or vanilla opens it (`world_gen_settings.dat`, see [Installation](/.github/docs/installation.md)); that is Paper's world layout, not Typhon's.
