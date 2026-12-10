@@ -1,6 +1,8 @@
 package me.alex4386.typhon.fabric;
 
 import me.alex4386.typhon.core.driver.EruptionDriver;
+import me.alex4386.typhon.core.lava.LavaField;
+import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.visual.VentVisual;
 import me.alex4386.typhon.core.visual.VisualProtocol;
@@ -76,7 +78,96 @@ public class TyphonGameTest {
         server.getCommands().performPrefixedCommand(source, "typhon stop gametest");
         helper.assertTrue(!volcano.enabled, "stop pauses");
         server.getCommands().performPrefixedCommand(source, "typhon delete gametest");
-        helper.assertTrue(TyphonMod.volcanoes.isEmpty() && FabricVolcano.load(TyphonMod.saveFile(server)).isEmpty(), "deleted");
+        helper.assertTrue(!TyphonMod.volcanoes.containsKey("gametest")
+                && !FabricVolcano.load(TyphonMod.saveFile(server)).containsKey("gametest"), "deleted");
         helper.succeed();
+    }
+
+    /** A splash of basalt on a real level: shown as lava, held still by the mixins, saved, loaded, frozen to rock. */
+    @GameTest
+    public void lavaIsPlacedHeldSavedAndFreezes(GameTestHelper helper) throws IOException {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        CommandSourceStack source = server.createCommandSourceStack().withLevel(level)
+                .withPosition(Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO))).withSuppressedOutput();
+        server.getCommands().performPrefixedCommand(source, "typhon delete lavatest"); // left by a failed run
+        server.getCommands().performPrefixedCommand(source, "typhon create lavatest");
+        FabricVolcano volcano = TyphonMod.volcanoes.get("lavatest");
+        volcano.enabled = false; // only the lava is under test
+        FabricWorld world = new FabricWorld(level);
+        int x = volcano.x, y = volcano.y, z = volcano.z;
+        int rockBefore = count(world, x, y, z, BlockKind.BASALT);
+
+        // three blocks' worth on the vent; one tick is enough for the column to be read and the lava to stand on it
+        volcano.lava.add(x, z, volcano.scale.blocksToCubicMetres(3), new Magma(50, 1150, 0, 0));
+        volcano.stepLava(level, 1);
+        BlockKind shown = world.kind(x, y + 1, z);
+        helper.assertTrue(shown == BlockKind.LAVA || shown == BlockKind.MOLTEN_CRUST, "lava stands on the vent, it is " + shown);
+        helper.assertTrue(TyphonMod.holdsLava(level, new BlockPos(x, y + 1, z)), "the field holds its lava");
+        helper.assertTrue(!TyphonMod.holdsLava(level, new BlockPos(x + 40, y + 1, z)), "and no other");
+
+        // vanilla's fluid tick and its water reaction are run on the block, and neither moves it
+        BlockPos at = new BlockPos(x, y + 1, z);
+        if (shown == BlockKind.LAVA) {
+            level.getFluidState(at).tick(level, at, level.getBlockState(at));
+            level.neighborChanged(at, level.getBlockState(at).getBlock(), null);
+            for (int[] d : new int[][] {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                helper.assertTrue(volcano.lava.thicknessM(x + d[0], z + d[1]) > 0
+                        || !level.getFluidState(at.offset(d[0], 0, d[1])).is(net.minecraft.tags.FluidTags.LAVA),
+                        "no vanilla lava runs out of the field");
+            }
+        }
+
+        for (int i = 0; i < 5; i++) volcano.stepLava(level, TyphonMod.PERIOD_TICKS);
+        LavaField.Stats flowing = volcano.lava.stats();
+        helper.assertTrue(flowing.cells() > 1, "the lava spreads, over " + flowing.cells() + " columns");
+        helper.assertTrue(Math.abs(flowing.eruptedM3() - flowing.pendingM3() - flowing.fieldM3() - flowing.solidifiedM3())
+                < 1e-6 * flowing.eruptedM3(), "volume is conserved: " + flowing);
+        VolcanoVisual visual = volcano.snapshot(server.getTickCount());
+        helper.assertTrue(!visual.vents().get(0).lava().isEmpty(), "the raw field is in the visual state");
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        VisualPayload.CODEC.encode(buf, new VisualPayload(visual));
+        helper.assertTrue(VisualProtocol.decode(VisualPayload.CODEC.decode(buf).data()).equals(visual), "payload round trip");
+
+        // the world save carries the field: the loaded one is the same and goes on
+        TyphonMod.save(server);
+        FabricVolcano loaded = FabricVolcano.load(TyphonMod.saveFile(server)).get("lavatest");
+        LavaField.Stats restored = loaded.lava.stats();
+        helper.assertTrue(restored.cells() == flowing.cells() && restored.fieldM3() == flowing.fieldM3()
+                && restored.eruptedM3() == flowing.eruptedM3() && restored.placedBlocks() == flowing.placedBlocks()
+                && loaded.lava.thicknessM(x, z) == volcano.lava.thicknessM(x, z), "the field survives the save");
+        TyphonMod.volcanoes.put("lavatest", loaded);
+        for (int i = 0; i < 5; i++) loaded.stepLava(level, TyphonMod.PERIOD_TICKS);
+        LavaField.Stats later = loaded.lava.stats();
+        helper.assertTrue(Math.abs(later.eruptedM3() - later.pendingM3() - later.fieldM3() - later.solidifiedM3())
+                < 1e-6 * later.eruptedM3(), "volume is conserved after the load");
+
+        // deleting the volcano freezes what is molten: rock for the volume, no lava left behind
+        server.getCommands().performPrefixedCommand(source, "typhon delete lavatest");
+        LavaField.Stats frozen = loaded.lava.stats();
+        helper.assertTrue(frozen.cells() == 0 && frozen.placedBlocks() >= 2 && frozen.placedBlocks() <= 4,
+                "three blocks' worth froze to " + frozen.placedBlocks() + " blocks");
+        int rock = count(world, x, y, z, BlockKind.BASALT) - rockBefore;
+        helper.assertTrue(rock == frozen.placedBlocks() - frozen.waitingBlocks(),
+                "every frozen block is in the world: " + rock + " of " + frozen);
+        helper.assertTrue(count(world, x, y, z, BlockKind.LAVA) + count(world, x, y, z, BlockKind.MOLTEN_CRUST) == 0,
+                "no molten block is left");
+        helper.assertTrue(!TyphonMod.volcanoes.containsKey("lavatest"), "deleted");
+        helper.succeed();
+    }
+
+    /** Blocks of a kind in the top of the columns around a vent (lava lies on the surface, wherever that is), in loaded chunks only. */
+    private static int count(FabricWorld world, int x, int y, int z, BlockKind kind) {
+        int count = 0;
+        for (int dx = -48; dx <= 48; dx++) {
+            for (int dz = -48; dz <= 48; dz++) {
+                if (!world.open(x + dx, z + dz)) continue;
+                int top = world.surfaceY(x + dx, z + dz);
+                for (int down = 0; down < 8 && top - down >= world.minY(); down++) {
+                    if (world.kind(x + dx, top - down, z + dz) == kind) count++;
+                }
+            }
+        }
+        return count;
     }
 }

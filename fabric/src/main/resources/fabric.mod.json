@@ -15,6 +15,7 @@
     "client": ["me.alex4386.typhon.fabric.client.TyphonClient"],
     "modmenu": ["me.alex4386.typhon.fabric.client.TyphonModMenu"]
   },
+  "mixins": ["typhon.mixins.json"],
   "depends": {
     "fabricloader": ">=0.20.1",
     "minecraft": "~26.3",

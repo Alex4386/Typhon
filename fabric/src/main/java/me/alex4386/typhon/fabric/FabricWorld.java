@@ -74,6 +74,15 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     public void place(int x, int y, int z, BlockKind kind) {
         Block block = PLACED.get(kind);
         if (block == null) throw new IllegalArgumentException(kind + " is read only");
-        level.setBlockAndUpdate(new BlockPos(x, y, z), block.defaultBlockState());
+        // No neighbour or shape updates and no onPlace: a lava block placed here gets no fluid tick, and
+        // nothing around it is told to react. Clients are told, light and heightmaps follow as always.
+        level.setBlock(new BlockPos(x, y, z), block.defaultBlockState(),
+                Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SKIP_ON_PLACE);
+    }
+
+    /** A column is open while its chunk is loaded; nothing is loaded to find out. */
+    @Override
+    public boolean open(int x, int z) {
+        return level.hasChunk(x >> 4, z >> 4);
     }
 }

@@ -11,12 +11,14 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 
 import java.util.function.BiFunction;
 
 /**
  * /typhon create|list|status|start|stop|timescale|delete. Start and stop run and pause the magma
- * system; when an eruption starts and ends is the physics' decision, not a command.
+ * system; when an eruption starts and ends is the physics' decision, not a command. Lava that is
+ * already out keeps flowing and cooling while the magma system is paused.
  */
 public final class TyphonCommand {
     private TyphonCommand() {}
@@ -40,11 +42,14 @@ public final class TyphonCommand {
                 }))))
                 .then(Commands.literal("timescale").then(volcano()
                         .then(Commands.argument("secondsPerTick", DoubleArgumentType.doubleArg(1e-3, 1e9)).executes(on((c, v) -> {
-                            v.scale = v.scale.withSecondsPerTick(DoubleArgumentType.getDouble(c, "secondsPerTick"));
+                            v.setSecondsPerTick(DoubleArgumentType.getDouble(c, "secondsPerTick"));
                             return String.format("%s now simulates %.3f physical seconds per tick (0.05 is real time).",
                                     v.name, v.scale.secondsPerTick());
                         })))))
                 .then(Commands.literal("delete").then(volcano().executes(on((c, v) -> {
+                    // lava still molten freezes where it stands: left as vanilla lava it would start to run
+                    ServerLevel level = TyphonMod.level(c.getSource().getServer(), v);
+                    if (level != null) v.lava.freezeAll(new FabricWorld(level));
                     TyphonMod.volcanoes.remove(v.name);
                     TyphonMod.save(c.getSource().getServer());
                     return "Deleted " + v.name + ".";

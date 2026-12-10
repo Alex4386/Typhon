@@ -46,8 +46,8 @@ public final class TyphonMod implements ModInitializer {
     public static final long PERIOD_TICKS = 10;
 
     /** What a user could expect and does not get yet; said in the command feedback. */
-    public static final String NOT_SIMULATED = "Only the magma system runs (chamber, unrest, vent output). "
-            + "Not simulated here yet: lava flows, bombs, ash fall, pyroclastic flows, domes, calderas. No blocks are placed.";
+    public static final String NOT_SIMULATED = "The magma system (chamber, unrest, vent output) and the lava it erupts "
+            + "run, and lava is placed as blocks. Not simulated here yet: bombs, ash fall, pyroclastic flows, calderas.";
 
     /** The volcanoes of the running server, by name. Server thread only. */
     public static final Map<String, FabricVolcano> volcanoes = new LinkedHashMap<>();
@@ -107,6 +107,7 @@ public final class TyphonMod implements ModInitializer {
                 if (tick.ended()) announce(server, String.format("%s: the conduit froze, the eruption is over (VEI %d)",
                         volcano.name, volcano.driver.system.classifier.vei()));
             }
+            volcano.stepLava(level, PERIOD_TICKS);
             if (modPlayers.isEmpty()) continue;
             // shortcut: every volcano of the dimension goes to every player with the mod in it;
             // filter by distance when worlds with many volcanoes show a need.
@@ -117,6 +118,15 @@ public final class TyphonMod implements ModInitializer {
                 ServerPlayNetworking.send(player, state);
             }
         }
+    }
+
+    /** Whether a lava block here belongs to a volcano's lava field, which then moves it instead of the vanilla fluid tick. */
+    public static boolean holdsLava(ServerLevel level, net.minecraft.core.BlockPos pos) {
+        for (FabricVolcano volcano : volcanoes.values()) {
+            if (volcano.lava.thicknessM(pos.getX(), pos.getZ()) > 0
+                    && volcano.dimension.equals(level.dimension().identifier().toString())) return true;
+        }
+        return false;
     }
 
     private static void announce(MinecraftServer server, String message) {

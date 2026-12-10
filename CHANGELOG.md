@@ -9,6 +9,7 @@ Lava is now simulated by Typhon's physics core (thickness, temperature and crust
 - Lava is shown as whole `LAVA` blocks (glowing), `MAGMA_BLOCK` (crusted or under water) and rock (frozen). Vanilla flow of these blocks is switched off.
 - Lava no longer loads chunks, and respects WorldGuard regions as walls instead of flowing in and staying liquid.
 - Players with the Fabric mod receive the raw lava field (not drawn yet).
+- Fabric mod: the lava of a volcano is simulated and placed as blocks in single-player and on Fabric servers, with the same block rule, and is kept in the world save (`<world>/typhon/volcanoes.json`), so a flow goes on after a restart. The client still shows the blocks only; drawing the raw field is not implemented.
 
 **Removed**
 - Config nodes `lavaflow:flowed` and `lavaflow:delay` (lifetime of a lava block in ticks). Old save files load; the values are ignored.
