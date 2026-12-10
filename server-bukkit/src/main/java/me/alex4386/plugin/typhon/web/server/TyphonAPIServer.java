@@ -23,7 +23,20 @@ public class TyphonAPIServer {
     public void loadConfig(FileConfiguration config) {
         this.listenEnabled = config.getBoolean("web.connect.listen.enable", false);
         this.host = config.getString("web.connect.listen.host", "0.0.0.0");
-        this.port = config.getInt("web.connect.listen.port", 18080);
+
+        // Allow command-line / JVM flag override: -Dtyphon.web.port=8787
+        String cliPort = System.getProperty("typhon.web.port");
+        if (cliPort != null && !cliPort.isBlank()) {
+            try {
+                this.port = Integer.parseInt(cliPort.trim());
+            } catch (NumberFormatException e) {
+                TyphonPlugin.logger.error(VolcanoLogClass.WEB,
+                        "Invalid typhon.web.port value: " + cliPort + ", using default 18080");
+                this.port = 18080;
+            }
+        } else {
+            this.port = config.getInt("web.connect.listen.port", 18080);
+        }
 
         // Public URL override (e.g. CF Argo Tunnel)
         this.publicUrl = config.getString("web.connect.listen.publicUrl", null);
