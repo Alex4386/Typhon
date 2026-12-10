@@ -83,7 +83,7 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
 
     @Override
     public int version() {
-        return 1;
+        return 2;
     }
 
     @Override
@@ -145,6 +145,8 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
             out.writeDouble(c.age);
             out.writeDouble(c.groundC);
             out.writeDouble(c.groundSlabM);
+            // a sleeping cell is cooled lazily: the time it has not been cooled over is part of its state
+            out.writeDouble(c.rock >= 0 ? 0 : c.field != null ? c.field.uncooled(c) : c.uncooled);
             if (c.rock >= 0) {
                 out.writeDouble(c.residual);
                 out.writeDouble(c.frozenC);
@@ -189,16 +191,20 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
             c.age = in.readDouble();
             c.groundC = in.readDouble();
             c.groundSlabM = in.readDouble();
+            c.uncooled = in.readDouble();
             if (rock >= 0) {
                 c.residual = in.readDouble();
                 c.frozenC = in.readDouble();
                 c.slabM = in.readDouble();
                 c.frozenAt = in.readDouble();
                 c.seq = in.readLong();
+                // what freezes from now on froze later: it sorts after every stored cell
+                if (c.seq >= lava.sequence) lava.sequence = c.seq + 1;
             }
             if (base >> Keys.REGION_SHIFT != Keys.regionY(regionKey)) throw new IOException("a cell outside its region");
             if (water < 0 || shown < 0 || rock < -1 || !(c.h >= 0) || !(c.crust >= 0) || !(c.veneer >= 0)
-                    || !Double.isFinite(c.h + c.t + c.crust + c.silica + c.age + c.groundC + c.groundSlabM + c.veneer
+                    || !(c.uncooled >= 0)
+                    || !Double.isFinite(c.h + c.t + c.crust + c.silica + c.age + c.groundC + c.groundSlabM + c.veneer + c.uncooled
                             + c.residual + c.frozenC + c.slabM + c.frozenAt))
                 throw new IOException("a cell that is not a number");
             region.pending.computeIfAbsent(Keys.sectionOf(x, base, z), k -> new ArrayList<>())

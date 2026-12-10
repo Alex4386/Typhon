@@ -59,12 +59,54 @@ class LavaLevelObserverTest {
         for (int sx = -8; sx < 8; sx++) for (int sz = -8; sz < 8; sz++) world.unload(sx, -4, sz); // y -64..-49
         world.kindCalls = 0;
         assertEquals(HostWorld.UNKNOWN, LavaLevelObserver.observe(world, 0, 0));
-        // 4096 columns, the 111 loaded blocks below sea level (y -48..62) each, plus the block above each column's start
-        assertEquals(4096 * (111 + 1), world.kindCalls);
+        // 4096 columns, the 103 loaded blocks from 8 below sea level down (y -48..54) each, plus the block above each column's start
+        assertEquals(4096 * (103 + 1), world.kindCalls);
         // lava whose top is hidden in an unloaded section is not mistaken for a surface
         TestWorld deep = caves(-40, 10); // top at -40, in section -3 (y -48..-33)
         for (int sx = -8; sx < 8; sx++) for (int sz = -8; sz < 8; sz++) deep.unload(sx, -3, sz);
         assertEquals(HostWorld.UNKNOWN, LavaLevelObserver.observe(deep, 0, 0));
+    }
+
+    @Test
+    void theWorkIsBoundedAndEndsWhenALevelClearlyLeads() {
+        // lava in every tenth column: a few hundred columns are enough, the other thousands are not read
+        TestWorld world = caves(-54, 10);
+        LavaLevelObserver.Observation seen = LavaLevelObserver.look(world, 0, 0);
+        assertEquals(-54, seen.levelY());
+        assertTrue(seen.columnsRead() < 2000, seen.toString());
+        // a very deep world without any lava: the look stops at its budget instead of reading 16 million blocks
+        TestWorld deep = new TestWorld();
+        deep.minY = -4032;
+        LavaLevelObserver.Observation none = LavaLevelObserver.look(deep, 0, 0);
+        assertEquals(HostWorld.UNKNOWN, none.levelY());
+        assertTrue(none.reads() <= LavaLevelObserver.MAX_READS + 16, none.toString());
+        assertTrue(none.columnsRead() >= 100, none.toString());
+        assertTrue(none.nothingThere(), "worth remembering: the next look here would cost the same and find the same");
+        assertFalse(LavaLevelObserver.look(new TestWorld() {
+            @Override public boolean loaded(int sx, int sy, int sz) { return false; }
+        }, 0, 0).nothingThere(), "nothing was loaded: that says nothing about the place");
+    }
+
+    @Test
+    void lavaJustUnderSeaLevelAndScatteredSpringsAreNotTheBottomLava() {
+        // a Nether: sea level 32, an ocean of lava up to Y 31, springs at many heights below
+        TestWorld nether = new TestWorld();
+        nether.minY = 0;
+        nether.maxY = 256;
+        nether.seaLevel = 32;
+        int n = 0;
+        for (int x = -128; x < 128; x += LavaLevelObserver.STRIDE) {
+            for (int z = -128; z < 128; z += LavaLevelObserver.STRIDE) {
+                nether.fill(x, z, 0, 20, BlockKind.ROCK);
+                nether.fill(x, z, 21, 31, BlockKind.LAVA);
+                if (n++ % 40 == 0) nether.set(x, 2 + n % 17, z, BlockKind.LAVA);
+            }
+        }
+        assertEquals(HostWorld.UNKNOWN, LavaLevelObserver.observe(nether, 0, 0));
+        // so its underground is the whole 32 blocks down to the bottom, the same for every volcano
+        SettingsLayer global = new SettingsLayer(SettingsLayer.Level.GLOBAL, "global", null, WorldProfile.NONE);
+        SettingsLayer layer = new SettingsLayer(SettingsLayer.Level.WORLD, "nether", global, LavaLevelObserver.profile(nether));
+        assertEquals(5000.0 / 32, layer.get(Settings.SCALE_UNDERGROUND), 1e-9);
     }
 
     @Test

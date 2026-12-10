@@ -26,7 +26,8 @@ import java.util.List;
  * {@link #holds} are one lookup, whatever the number of fields.
  * <li>The ground table ({@code lava.ground}): what a column keeps of the lava that froze on it,
  * the thickness no block shows and how warm the rock still is.
- * <li>The world's lava clock, which the warmth of frozen rock is measured on.
+ * <li>The world's lava clock, which the warmth of frozen rock is measured on. It runs from the
+ * world's first lava field on, so a world without lava has nothing to save.
  * </ul>
  *
  * With a {@link WorldStore} both tables are region layers of it and survive a restart; without one
@@ -46,10 +47,25 @@ public final class LavaWorld implements WorldReads.Listener {
     private final ArrayList<LavaCells.Region> unadopted = new ArrayList<>();
     private final ArrayList<LavaCells.Region> dirtyScan = new ArrayList<>();
 
+    /**
+     * Host ticks ({@link #advance} calls) after which a cached tile of terrain is read again: the safety
+     * net for hosts that cannot report every block change (commands, other plugins). Tiles take their
+     * turns a few per tick, and only a column that really changed wakes the lava beside it.
+     * 0 = never, for a host that reports every change.
+     */
+    public int terrainRefreshTicks = 200;
+    /** {@link #adopt} looks at every waiting section when one may have loaded, and otherwise once in this many calls. */
+    private static final int ADOPT_POLL_CALLS = 200;
+
     private double clockS;
-    private long sweeps;
+    /** Whether the clock runs: the world has, or had when it was opened, lava data. */
+    private boolean started;
+    private long ticks, refreshTick = -1;
+    private int refreshLeft;
+    /** The order frozen cells froze in; above that of every stored cell. */
     long sequence;
-    private int pendingCells;
+    private int pendingCells, adoptCalls;
+    private boolean adoptNow;
 
     /** Since this object was made: ground entries and cells dropped because the blocks no longer matched, and cells of fields that do not exist. */
     public long groundDropped, cellsDropped, orphansDropped;
@@ -80,7 +96,9 @@ public final class LavaWorld implements WorldReads.Listener {
             cells = store.layer(cellLayer);
             clockS = store.world().clockS();
             // lava in flight is little and has to be found without knowing where it is: read it all now
-            for (long key : cells.stored()) cells.region(key);
+            long[] stored = cells.stored();
+            for (long key : stored) cells.region(key);
+            started = stored.length > 0 || ground.stored().length > 0;
         }
         reads.listen(this);
     }
@@ -101,6 +119,7 @@ public final class LavaWorld implements WorldReads.Listener {
         for (LavaField field : fields) if (field.volcano == volcano && field.id.equals(id)) return field;
         LavaField field = new LavaField(this, volcano, id, config, scale, settings, originX, originZ);
         fields.add(field);
+        started = true;
         for (LavaCells.Region region : unadopted) {
             for (ArrayList<Pending> list : region.pending.values()) {
                 for (Pending p : list) if (p.volcano == volcano && p.field.equals(id)) field.expect(p.cell, 1);
@@ -137,17 +156,37 @@ public final class LavaWorld implements WorldReads.Listener {
 
     /**
      * Advances the world's lava clock; call once per host tick with the world's time scale. Also takes
-     * up cells read from disk whose sections have loaded since.
+     * up cells read from disk whose sections have loaded since. In a world that never had lava the
+     * clock stands still, and nothing of it is saved.
      */
     public void advance(HostWorld world, double seconds) {
-        clockS += seconds;
+        reads.step(++ticks);
+        if (started) clockS += seconds;
         if (pendingCells > 0) adopt(world);
     }
 
-    /** One internal step of some field: stamps the reads and, every {@code refreshSteps}, drops the old ones. */
-    void sweep(int refreshSteps) {
-        reads.step(++sweeps);
-        if (refreshSteps > 0 && sweeps % refreshSteps == 0) reads.expire(sweeps - refreshSteps);
+    /**
+     * Reads again the tiles of terrain whose turn has come ({@link #terrainRefreshTicks}), spread over
+     * the ticks of a period. Called by every field's step, on the thread that may touch its chunks;
+     * the share of a tick is taken once, whoever calls.
+     */
+    void refreshTerrain() {
+        int period = terrainRefreshTicks;
+        if (period <= 0 || reads.tiles() == 0) return;
+        if (refreshTick != ticks) {
+            refreshTick = ticks;
+            refreshLeft = Math.max(2, reads.tiles() / period + 1);
+        }
+        if (refreshLeft > 0) refreshLeft -= reads.refresh(ticks - period + 1, refreshLeft);
+    }
+
+    /**
+     * The host loaded a column of sections (or one section of it): stored cells that waited for it
+     * are taken up at the next step, and frozen lava that could not be written there is tried again.
+     */
+    public void columnLoaded(int cx, int cz) {
+        if (pendingCells > 0) adoptNow = true;
+        for (int i = 0; i < fields.size(); i++) fields.get(i).unpark(cx, cz);
     }
 
     // ---- what others ask ----
@@ -198,7 +237,10 @@ public final class LavaWorld implements WorldReads.Listener {
         return g == null || g == UNVERIFIED ? rock.ambientC : temperatureC(g);
     }
 
-    /** Frozen lava on the floor of a column that no block shows (m); 0 where there is none. */
+    /**
+     * Frozen lava on the floor of a column that no block shows (m, at the block length of the field
+     * that left it); 0 where there is none.
+     */
     public double residualM(int x, int z) {
         Cell cell = columns.get(Keys.column(x, z));
         if (cell != null) return cell.rock >= 0 ? cell.residual : cell.veneer;
@@ -275,6 +317,7 @@ public final class LavaWorld implements WorldReads.Listener {
         if (g == null) region.columns.put(local, g = new Ground());
         g.topY = topY;
         g.residualM = (float) cell.residual;
+        g.blockM = (float) cell.field.scale.metresPerBlock();
         g.frozenC = (float) cell.frozenC;
         g.slabM = (float) cell.slabM;
         g.frozenAtS = cell.frozenAt;
@@ -332,7 +375,7 @@ public final class LavaWorld implements WorldReads.Listener {
         for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) {
                 Cell cell = columns.get(Keys.column(x + dx, z + dz));
-                if (cell != null && cell.bucket >= 0) cell.field.wake(cell);
+                if (cell != null && cell.asleep) cell.field.wake(cell);
             }
         }
     }
@@ -349,7 +392,7 @@ public final class LavaWorld implements WorldReads.Listener {
         for (int z = z0; z < z0 + 18; z++) {
             for (int x = x0; x < x0 + 18; x++) {
                 Cell cell = columns.get(Keys.column(x, z));
-                if (cell != null && cell.bucket >= 0) cell.field.wake(cell);
+                if (cell != null && cell.asleep) cell.field.wake(cell);
             }
         }
     }
@@ -361,6 +404,7 @@ public final class LavaWorld implements WorldReads.Listener {
         if (region.pendingCount == 0) return;
         unadopted.add(region);
         pendingCells += region.pendingCount;
+        adoptNow = true;
     }
 
     /** Reconcile found a stored cell that the blocks no longer show. */
@@ -378,16 +422,34 @@ public final class LavaWorld implements WorldReads.Listener {
 
     /**
      * Hands the cells read from disk to their fields, where their section is loaded and still shows
-     * them. A cell whose field is not registered is dropped: its volcano no longer exists.
+     * them. A cell whose field is not registered is dropped at once, loaded or not: its volcano no
+     * longer exists. The waiting sections are looked at when the host said one loaded
+     * ({@link #columnLoaded}) and, in case that was missed, once in {@value #ADOPT_POLL_CALLS} calls:
+     * a call in between costs nothing.
      */
     void adopt(HostWorld world) {
         if (pendingCells == 0) return;
+        if (!adoptNow && ++adoptCalls < ADOPT_POLL_CALLS) return;
+        adoptNow = false;
+        adoptCalls = 0;
         ArrayList<Pending> ready = new ArrayList<>();
         for (int r = unadopted.size() - 1; r >= 0; r--) {
             LavaCells.Region region = unadopted.get(r);
             // verify may drop cells and empty lists: collect the sections first
             long[] sections = region.pending.keySet().toLongArray();
             for (long section : sections) {
+                ArrayList<Pending> waiting = region.pending.get(section);
+                if (waiting != null && waiting.removeIf(p -> find(p.volcano, p.field) == null)) {
+                    int gone = region.pendingCount;
+                    region.pendingCount = 0;
+                    for (ArrayList<Pending> list : region.pending.values()) region.pendingCount += list.size();
+                    gone -= region.pendingCount;
+                    pendingCells -= gone;
+                    orphansDropped += gone;
+                    if (waiting.isEmpty()) region.pending.remove(section);
+                    touch(region);
+                    if (waiting.isEmpty()) continue;
+                }
                 if (!cells.verify(section, world)) continue;
                 ArrayList<Pending> list = region.pending.remove(section);
                 if (list == null) continue;
@@ -425,6 +487,6 @@ public final class LavaWorld implements WorldReads.Listener {
             cells.markDirty(region.key);
         }
         dirtyScan.clear();
-        if (store != null) store.world().clockS(clockS);
+        if (store != null && started) store.world().clockS(clockS);
     }
 }

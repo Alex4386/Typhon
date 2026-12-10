@@ -28,7 +28,8 @@ import java.util.Map;
  * settings layer, its cached reads, its store, its lava and its volcanoes.
  *
  * <p>The host opens one per loaded world, tells it what happens to the world ({@link #blockChanged},
- * {@link #chunkLoaded}, {@link #chunkUnloaded}), calls {@link #tick} once per server tick,
+ * {@link #chunkLoaded} and {@link #chunkUnloaded}, or {@link #sectionLoaded} and
+ * {@link #sectionUnloaded} where sections load one by one), calls {@link #tick} once per server tick,
  * {@link #save} whenever the host saves that world and {@link #close} when the world unloads or the
  * server stops. Used from one thread at a time: a host with several world threads (Folia) guards each
  * runtime with one lock.
@@ -46,6 +47,8 @@ public final class WorldRuntime implements AutoCloseable {
     public final LavaWorld lava;
     private final StoreIo io;
     private final Map<String, WorldVolcano> volcanoes = new LinkedHashMap<>();
+    /** Places (256-block squares) where a look at loaded chunks found no lava level. */
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet noLavaLevel = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
     private boolean closed;
 
     private WorldRuntime(HostWorld world, SettingsLayer settings, WorldStore store, StoreIo io) {
@@ -106,13 +109,26 @@ public final class WorldRuntime implements AutoCloseable {
      * underground scale uses the world's bottom until one observation succeeds. Hosts call it around
      * the spawn when the world opens; {@link #create} calls it around the vent.
      *
+     * <p>One look reads at most {@link LavaLevelObserver#MAX_READS} blocks. A place where loaded
+     * chunks were looked at and showed no lava level is remembered until the world is opened again,
+     * and not looked at twice: a world without bottom lava costs one look per place, not one per volcano.
+     *
      * @return whether the level is known now
      */
     public boolean observeLavaLevel(int x, int z) {
         if (profile().lavaLevelObserved()) return true;
-        if (store != null) return LavaLevelObserver.observe(world, x, z, settings, store.world());
-        int level = LavaLevelObserver.observe(world, x, z);
-        if (level == HostWorld.UNKNOWN) return false;
+        int level = store == null ? WorldProfile.UNKNOWN : store.world().lavaLevelY();
+        if (level == WorldProfile.UNKNOWN) {
+            long place = Keys.column(x >> Keys.REGION_SHIFT, z >> Keys.REGION_SHIFT);
+            if (noLavaLevel.contains(place)) return false;
+            LavaLevelObserver.Observation seen = LavaLevelObserver.look(world, x, z);
+            if (seen.levelY() == HostWorld.UNKNOWN) {
+                if (seen.nothingThere()) noLavaLevel.add(place);
+                return false;
+            }
+            level = seen.levelY();
+            if (store != null) store.world().lavaLevelY(level);
+        }
         settings.profile(profile().withLavaLevel(level));
         return true;
     }
@@ -210,21 +226,30 @@ public final class WorldRuntime implements AutoCloseable {
     /** A column of sections loaded (hosts with column chunks): every section of the vertical range. */
     public void chunkLoaded(int cx, int cz) {
         reads.chunkLoaded(cx, cz);
-        if (store == null) return;
         int min = world.minY(), max = world.maxY();
-        if (min == HostWorld.UNKNOWN || max == HostWorld.UNKNOWN) return; // such a host reports sections: sectionLoaded
-        for (int sy = min >> Keys.SECTION_SHIFT; sy <= (max - 1) >> Keys.SECTION_SHIFT; sy++)
-            store.sectionLoaded(Keys.section(cx, sy, cz), world);
+        // a host without a vertical range reports sections: sectionLoaded
+        if (store != null && min != HostWorld.UNKNOWN && max != HostWorld.UNKNOWN)
+            store.columnLoaded(cx, cz, min >> Keys.SECTION_SHIFT, (max - 1) >> Keys.SECTION_SHIFT, world);
+        lava.columnLoaded(cx, cz);
     }
 
-    /** One 16³ section loaded (hosts with cubic chunks). */
+    /**
+     * One 16³ section loaded (hosts with cubic chunks). Only what that section can change is looked
+     * at again: the stored data of that section, and the cached columns whose surface is in it or unknown.
+     */
     public void sectionLoaded(int sx, int sy, int sz) {
-        reads.chunkLoaded(sx, sz);
+        reads.sectionLoaded(sx, sy, sz);
         if (store != null) store.sectionLoaded(Keys.section(sx, sy, sz), world);
+        lava.columnLoaded(sx, sz);
     }
 
     public void chunkUnloaded(int cx, int cz) {
         reads.chunkUnloaded(cx, cz);
+    }
+
+    /** One 16³ section unloaded (hosts with cubic chunks): the cached columns whose surface was in it are forgotten. */
+    public void sectionUnloaded(int sx, int sy, int sz) {
+        reads.sectionUnloaded(sx, sy, sz);
     }
 
     // ---- saving ----
@@ -239,6 +264,11 @@ public final class WorldRuntime implements AutoCloseable {
         if (store == null || closed) return null;
         lava.beforeSave();
         store.world().settings(settings.overrides());
+        // a volcano.json that could not be written is written again, whether the volcano changed since or not
+        for (String name : store.volcanoes().takeFailed()) {
+            WorldVolcano volcano = volcanoes.get(name);
+            if (volcano != null) volcano.unsaved();
+        }
         for (WorldVolcano volcano : volcanoes.values()) if (volcano.sync()) store.volcanoes().write(volcano.record);
         SaveReport report = store.save();
         if (report.failures() > 0)

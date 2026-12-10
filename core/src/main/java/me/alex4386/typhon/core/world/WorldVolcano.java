@@ -73,6 +73,10 @@ public final class WorldVolcano {
                         Json.int32(origin, "x"), Json.int32(origin, "z"));
                 made.add(field);
                 field.restore(o);
+                // No host knows a restored field's sources (this one may never have run the volcano, or
+                // not from these columns): they end here, and the host sets what erupts now. What was
+                // waiting at a vent still comes out.
+                field.endSupply();
             }
         } catch (IOException | RuntimeException e) {
             settings.detach();
@@ -154,16 +158,24 @@ public final class WorldVolcano {
      */
     public SetResult set(Setting setting, double value) {
         boolean rescale = setting.apply == Setting.Apply.PINNED && setting.scope == Setting.Scope.VOLCANO;
-        if (rescale) {
-            // a value that will be refused freezes nothing
-            if (value != Settings.INHERIT && setting.check(value) != null) return settings.set(setting, value);
-            double before = settings.getOrNaN(setting);
-            double after = value == Settings.INHERIT ? settings.parent().getOrNaN(setting) : value;
-            if (after == after && after != before) for (LavaField field : lavaFields()) field.freezeAll(world.world);
-        }
+        if (rescales(setting, value)) for (LavaField field : lavaFields()) field.freezeAll(world.world);
         SetResult result = settings.set(setting, value);
         if (rescale && result.applied()) scale = GeoScale.resolve(settings);
         return result;
+    }
+
+    /**
+     * Whether {@link #set} with these arguments would change the volcano's geometry, and so freeze
+     * its lava: a pinned setting, a value that is accepted, and one that differs from the value in
+     * effect. {@link Settings#INHERIT} counts as what the world says now, so it re-scales only where
+     * the pin is not that already. A host that has to do something of its own before a re-scale asks this first.
+     */
+    public boolean rescales(Setting setting, double value) {
+        if (setting.apply != Setting.Apply.PINNED || setting.scope != Setting.Scope.VOLCANO) return false;
+        if (value != Settings.INHERIT && setting.check(value) != null) return false; // refused: nothing happens
+        double before = settings.getOrNaN(setting);
+        double after = value == Settings.INHERIT ? settings.parent().getOrNaN(setting) : value;
+        return after == after && after != before;
     }
 
     /** The section a host or later engine keeps in {@code engines}, or null. */
@@ -185,6 +197,11 @@ public final class WorldVolcano {
         for (LavaField field : lavaFields()) lava.add(field.save());
         record.lava = lava;
         return record.toJson();
+    }
+
+    /** The file is not what was last handed to the store (its write failed): the next {@link #sync} says so. */
+    void unsaved() {
+        saved = null;
     }
 
     /** Brings the record up to date; true if the file has to be written. */

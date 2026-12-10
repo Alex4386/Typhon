@@ -97,7 +97,7 @@ public final class SettingsLayer {
      */
     public double get(Setting s) {
         double v = getOrNaN(s);
-        if (v != v) throw new UnresolvedSettingException(s, describe());
+        if (v != v) throw new UnresolvedSettingException(s, describe(), Settings.whyUnresolved(s, this));
         return v;
     }
 
@@ -174,7 +174,7 @@ public final class SettingsLayer {
                 if (!pinned(s)) return SetResult.ok(); // nothing pinned yet: it follows the parent anyway
                 value = parent.getOrNaN(s);
                 if (value != value) return SetResult.refused(s.key + " has no value to inherit: "
-                        + new UnresolvedSettingException(s, parent.describe()).getMessage());
+                        + new UnresolvedSettingException(s, parent.describe(), Settings.whyUnresolved(s, parent)).getMessage());
             }
             pins = with(pins, i, value);
             if (value == before) return SetResult.ok();
@@ -203,14 +203,23 @@ public final class SettingsLayer {
 
     /**
      * Writes the effective value of every volcano-pinned setting into this volcano. Called once,
-     * when the volcano is created. Nothing is pinned if one of them is unresolved.
+     * when the volcano is created. Nothing is pinned if one of them is unresolved, or is a value the
+     * setting does not accept (a derived default is not range-checked where it is derived): what is
+     * pinned is written to disk and read back strictly.
      *
      * @throws UnresolvedSettingException when a length or the datum needs an explicit value first
      */
     public void pinAll() {
         requireVolcano();
         double[] next = pins.clone();
-        for (Setting s : Settings.all()) if (pinsHere(s) && !pinned(s)) next = with(next, s.ordinal, get(s));
+        for (Setting s : Settings.all()) {
+            if (!pinsHere(s) || pinned(s)) continue;
+            double value = get(s);
+            String problem = s.check(value);
+            if (problem != null)
+                throw new UnresolvedSettingException(s, describe(), "what the world gives, " + Setting.format(value) + ", " + problem);
+            next = with(next, s.ordinal, value);
+        }
         pins = next;
     }
 
@@ -240,7 +249,7 @@ public final class SettingsLayer {
     public void load(Map<String, Double> overrides) {
         double[] next = new double[0];
         for (Map.Entry<String, Double> e : overrides.entrySet()) {
-            Setting s = known(e.getKey(), e.getValue());
+            Setting s = known(e.getKey(), e.getValue(), false);
             if (level.ordinal() - 1 > s.scope.ordinal())
                 throw new IllegalArgumentException(s.key + " cannot be set on a " + level + " layer");
             if (level == Level.VOLCANO && pinsHere(s))
@@ -250,12 +259,15 @@ public final class SettingsLayer {
         values = next;
     }
 
-    /** Replaces this volcano's pins with the persisted ones. As strict as {@link #load}. */
+    /**
+     * Replaces this volcano's pins with the persisted ones. As strict as {@link #load}, except that
+     * -1 is a value like any other: a pin is never "follow the parent" (a datum can be at Y -1).
+     */
     public void loadPins(Map<String, Double> persisted) {
         requireVolcano();
         double[] next = new double[0];
         for (Map.Entry<String, Double> e : persisted.entrySet()) {
-            Setting s = known(e.getKey(), e.getValue());
+            Setting s = known(e.getKey(), e.getValue(), true);
             if (!pinsHere(s)) throw new IllegalArgumentException(s.key + " is not pinned per volcano");
             next = with(next, s.ordinal, e.getValue());
         }
@@ -323,11 +335,11 @@ public final class SettingsLayer {
         return out;
     }
 
-    private static Setting known(String key, Double value) {
+    private static Setting known(String key, Double value, boolean pin) {
         Setting s = Settings.byKey(key);
         if (s == null) throw new IllegalArgumentException("unknown setting: " + key);
         if (value == null) throw new IllegalArgumentException(key + " has no value");
-        if (value == Settings.INHERIT) throw new IllegalArgumentException(key + ": -1 is not stored; leave the key out");
+        if (!pin && value == Settings.INHERIT) throw new IllegalArgumentException(key + ": -1 is not stored; leave the key out");
         String problem = s.check(value);
         if (problem != null) throw new IllegalArgumentException(key + " " + problem);
         return s;

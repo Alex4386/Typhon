@@ -13,6 +13,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.lang.System.Logger.Level;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -24,6 +25,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * ({@link #threaded}), or on the caller ({@link #inline}, for tests). A file is written as
  * {@code <name>.tmp}, forced to disk and renamed over the old one, so a crash leaves either the
  * old file or the new one, never half of one.
+ *
+ * <p>Reading does not wait for the writer, except for the very path (or a folder above or below it)
+ * that an operation is still queued for: a save in progress costs the world thread nothing when it
+ * reads another file.
  */
 public final class StoreIo implements AutoCloseable {
     /** What to write, built on the writer thread (compression and checksums are not the world thread's work). */
@@ -40,6 +45,8 @@ public final class StoreIo implements AutoCloseable {
     private final ExecutorService writer; // null: inline
     private final Log log;
     private final AtomicInteger queued = new AtomicInteger(), failures = new AtomicInteger();
+    /** Paths with an operation queued or running, and how many. */
+    private final ConcurrentHashMap<Path, Integer> pending = new ConcurrentHashMap<>();
     private final AtomicBoolean warnedNotAtomic = new AtomicBoolean();
 
     private StoreIo(ExecutorService writer, Log log) {
@@ -73,7 +80,17 @@ public final class StoreIo implements AutoCloseable {
 
     /** Replaces {@code file} with the content, atomically. Creates the folders it needs. */
     public void write(Path file, Content content) {
-        run("write " + file, () -> {
+        write(file, content, null);
+    }
+
+    /**
+     * {@link #write(Path, Content)}, telling the caller when it did not happen.
+     *
+     * @param onFailure run on the writer's thread if the file could not be written (the old file is
+     *     still there): the caller marks its data as unsaved again. May be null.
+     */
+    public void write(Path file, Content content, Runnable onFailure) {
+        run("write " + file, onFailure, file, null, () -> {
             byte[] bytes = content.bytes();
             Files.createDirectories(file.getParent());
             Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
@@ -89,22 +106,38 @@ public final class StoreIo implements AutoCloseable {
 
     /** Deletes a file, or a folder with everything in it. Nothing happens if it does not exist. */
     public void delete(Path path) {
-        run("delete " + path, () -> deleteTree(path));
+        delete(path, null);
+    }
+
+    /** {@link #delete(Path)}; {@code onFailure} as for {@link #write(Path, Content, Runnable)}. */
+    public void delete(Path path, Runnable onFailure) {
+        run("delete " + path, onFailure, path, null, () -> deleteTree(path));
     }
 
     /** Renames a file or folder. Fails (logged, counted) if the target exists. */
     public void move(Path from, Path to) {
-        run("move " + from, () -> {
+        run("move " + from, null, from, to, () -> {
             Files.createDirectories(to.getParent());
             Files.move(from, to);
         });
     }
 
-    // ---- synchronous operations: they first wait for everything queued ----
+    /** Whether an operation on this path, on a folder it is in or on something inside it is queued or running. */
+    public boolean pending(Path path) {
+        if (queued.get() == 0) return false;
+        for (Path busy : pending.keySet()) if (path.startsWith(busy) || busy.startsWith(path)) return true;
+        return false;
+    }
+
+    private void settle(Path path) {
+        if (pending(path)) drain();
+    }
+
+    // ---- synchronous operations: they first wait for what is queued for the same path, and only that ----
 
     /** The bytes of a file, or null if there is none. */
     public byte[] read(Path file) throws IOException {
-        drain();
+        settle(file);
         try {
             return Files.readAllBytes(file);
         } catch (NoSuchFileException e) {
@@ -114,7 +147,7 @@ public final class StoreIo implements AutoCloseable {
 
     /** The names of the files in a folder; none if it does not exist. */
     public java.util.List<String> list(Path directory) {
-        drain();
+        settle(directory);
         java.util.List<String> names = new java.util.ArrayList<>();
         try (java.util.stream.Stream<Path> files = Files.list(directory)) {
             files.forEach(file -> names.add(file.getFileName().toString()));
@@ -127,13 +160,13 @@ public final class StoreIo implements AutoCloseable {
     }
 
     public boolean exists(Path path) {
-        drain();
+        settle(path);
         return Files.exists(path);
     }
 
     /** Moves a file that cannot be read to {@code <name>.unreadable} and logs why. It is never read again. */
     public void setAside(Path file, String reason) {
-        drain();
+        settle(file);
         Path aside = file.resolveSibling(file.getFileName() + ".unreadable");
         try {
             Files.move(file, aside, StandardCopyOption.REPLACE_EXISTING);
@@ -174,18 +207,24 @@ public final class StoreIo implements AutoCloseable {
         void run() throws IOException;
     }
 
-    private void run(String what, Operation operation) {
+    private void run(String what, Runnable onFailure, Path path, Path other, Operation operation) {
         Runnable task = () -> {
             try {
                 operation.run();
             } catch (IOException | RuntimeException e) {
                 failures.incrementAndGet();
                 log.log(Level.ERROR, "Typhon store: could not " + what + ": " + e);
+                // before the path stops counting as pending: who sees it settled also sees that it failed
+                if (onFailure != null) onFailure.run();
             } finally {
+                pending.compute(path, (p, n) -> n == null || n <= 1 ? null : Integer.valueOf(n - 1));
+                if (other != null) pending.compute(other, (p, n) -> n == null || n <= 1 ? null : Integer.valueOf(n - 1));
                 queued.decrementAndGet();
             }
         };
         queued.incrementAndGet();
+        pending.merge(path, 1, Integer::sum);
+        if (other != null) pending.merge(other, 1, Integer::sum);
         if (writer == null) task.run();
         else writer.execute(task);
     }

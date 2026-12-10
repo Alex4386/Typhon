@@ -5,6 +5,7 @@ import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.settings.WorldProfile;
 import me.alex4386.typhon.core.store.WorldFile;
@@ -12,6 +13,12 @@ import me.alex4386.typhon.core.store.WorldFile;
 /**
  * Finds the level of the lava that fills the bottom of a world, by looking at loaded blocks. The
  * underground scale is derived from it ({@code scale.underground}), so it is never a constant.
+ *
+ * <p>The work is bounded: at most {@link #MAX_READS} blocks are read, whatever the depth of the
+ * world, the columns are sampled spread over the whole area from the first on, and the search ends
+ * as soon as one level clearly leads. Lava within {@link Settings#MIN_UNDERGROUND_BLOCKS} of sea
+ * level is not the world's bottom lava (the Nether's ocean lies one block under its sea level) and
+ * is not looked at.
  */
 public final class LavaLevelObserver {
     private LavaLevelObserver() {}
@@ -24,6 +31,26 @@ public final class LavaLevelObserver {
     public static final int STRIDE = 4;
     /** How far below sea level a world without a bottom is searched (blocks). */
     public static final int UNBOUNDED_DEPTH = 4096;
+    /** Blocks read by one observation, at most: about what a vanilla overworld needs for every column. */
+    public static final int MAX_READS = 1 << 19;
+    /** Votes for one level, two thirds of all votes cast so far, that end the search early. */
+    public static final int CLEAR_LEAD = 64;
+    /** Sampled columns that had loaded blocks to read from which "there is no lava level here" is an answer worth remembering. */
+    public static final int ENOUGH_COLUMNS = 256;
+
+    /**
+     * What one look found.
+     *
+     * @param levelY the Y of the top lava block, or {@link HostWorld#UNKNOWN}
+     * @param columnsRead sampled columns in which at least one block could be read
+     * @param reads blocks read
+     */
+    public record Observation(int levelY, int columnsRead, int reads) {
+        /** No level, although there was enough to look at: looking again at the same place will not find one either. */
+        public boolean nothingThere() {
+            return levelY == HostWorld.UNKNOWN && (columnsRead >= ENOUGH_COLUMNS || reads >= MAX_READS);
+        }
+    }
 
     /** What the host says about a world, with the lava level not observed yet. */
     public static WorldProfile profile(HostWorld world) {
@@ -36,23 +63,36 @@ public final class LavaLevelObserver {
 
     /**
      * Looks for the lava level in the loaded sections around a position: in each sampled column the
-     * highest lava block below sea level that has something other than lava above it. The level is
-     * the Y most columns agree on, if at least {@link #MIN_AGREEING} do.
+     * highest lava block, at least {@link Settings#MIN_UNDERGROUND_BLOCKS} below sea level, that has
+     * something other than lava above it. The level is the Y most columns agree on, if at least
+     * {@link #MIN_AGREEING} and a third of those that found lava do.
      *
      * @return the Y of the top lava block, or {@link HostWorld#UNKNOWN}
      */
     public static int observe(HostWorld world, int centreX, int centreZ) {
+        return look(world, centreX, centreZ).levelY();
+    }
+
+    /** {@link #observe(HostWorld, int, int)}, with what it cost. */
+    public static Observation look(HostWorld world, int centreX, int centreZ) {
         int sea = world.seaLevel();
-        if (sea == HostWorld.UNKNOWN) return HostWorld.UNKNOWN;
+        if (sea == HostWorld.UNKNOWN) return new Observation(HostWorld.UNKNOWN, 0, 0);
         int bottom = world.minY() != HostWorld.UNKNOWN ? world.minY() : sea - UNBOUNDED_DEPTH;
-        int side = (int) Math.sqrt(MAX_COLUMNS);
+        int top = sea - Settings.MIN_UNDERGROUND_BLOCKS;
+        int side = (int) Math.sqrt(MAX_COLUMNS), columns = side * side;
         Int2IntOpenHashMap votes = new Int2IntOpenHashMap();
-        for (int i = 0; i < side; i++) {
-            for (int j = 0; j < side; j++) {
-                int x = centreX + (i - side / 2) * STRIDE, z = centreZ + (j - side / 2) * STRIDE;
-                int y = topLava(world, x, z, bottom, sea);
-                if (y != HostWorld.UNKNOWN) votes.addTo(y, 1);
-            }
+        int[] reads = new int[1];
+        int total = 0, columnsRead = 0;
+        // every 1571st column of the grid (coprime to its size): the first hundred already cover the whole area
+        for (int n = 0, k = 0; n < columns && reads[0] < MAX_READS; n++, k = (k + 1571) % columns) {
+            int x = centreX + (k / side - side / 2) * STRIDE, z = centreZ + (k % side - side / 2) * STRIDE;
+            int before = reads[0];
+            int y = topLava(world, x, z, bottom, top, reads);
+            if (reads[0] > before) columnsRead++;
+            if (y == HostWorld.UNKNOWN) continue;
+            total++;
+            int count = votes.addTo(y, 1) + 1;
+            if (count >= CLEAR_LEAD && count * 3 >= total * 2) return new Observation(y, columnsRead, reads[0]);
         }
         int best = HostWorld.UNKNOWN, count = 0;
         for (Int2IntMap.Entry e : votes.int2IntEntrySet()) {
@@ -62,14 +102,16 @@ public final class LavaLevelObserver {
                 count = e.getIntValue();
             }
         }
-        return count >= MIN_AGREEING ? best : HostWorld.UNKNOWN;
+        // scattered springs at many heights are not a level
+        boolean agreed = count >= MIN_AGREEING && count * 3 >= total;
+        return new Observation(agreed ? best : HostWorld.UNKNOWN, columnsRead, reads[0]);
     }
 
     /** Highest lava block in [bottom, top) with a block that is not lava above it, in loaded sections only. */
-    private static int topLava(HostWorld world, int x, int z, int bottom, int top) {
+    private static int topLava(HostWorld world, int x, int z, int bottom, int top, int[] reads) {
         int sx = x >> Keys.SECTION_SHIFT, sz = z >> Keys.SECTION_SHIFT;
         boolean aboveIsLava = false, aboveKnown = false;
-        for (int y = top - 1; y >= bottom; ) {
+        for (int y = top - 1; y >= bottom && reads[0] < MAX_READS; ) {
             int sy = y >> Keys.SECTION_SHIFT;
             int sectionBottom = Math.max(bottom, sy << Keys.SECTION_SHIFT);
             if (!world.loaded(sx, sy, sz)) {
@@ -82,21 +124,26 @@ public final class LavaLevelObserver {
                 int above = y + 1;
                 if (!world.loaded(sx, above >> Keys.SECTION_SHIFT, sz)) {
                     // cannot tell a surface from the inside of a lava body: skip down to the first block that is not lava
-                    while (y >= sectionBottom && world.kind(x, y, z) == BlockKind.LAVA) y--;
+                    while (y >= sectionBottom && read(world, x, y, z, reads) == BlockKind.LAVA) y--;
                     aboveIsLava = false;
                     aboveKnown = true;
                     continue;
                 }
-                aboveIsLava = world.kind(x, above, z) == BlockKind.LAVA;
+                aboveIsLava = read(world, x, above, z, reads) == BlockKind.LAVA;
                 aboveKnown = true;
             }
             for (; y >= sectionBottom; y--) {
-                boolean lava = world.kind(x, y, z) == BlockKind.LAVA;
+                boolean lava = read(world, x, y, z, reads) == BlockKind.LAVA;
                 if (lava && !aboveIsLava) return y;
                 aboveIsLava = lava;
             }
         }
         return HostWorld.UNKNOWN;
+    }
+
+    private static BlockKind read(HostWorld world, int x, int y, int z, int[] reads) {
+        reads[0]++;
+        return world.kind(x, y, z);
     }
 
     /**
@@ -109,7 +156,7 @@ public final class LavaLevelObserver {
     public static boolean observe(HostWorld world, int centreX, int centreZ, SettingsLayer worldLayer, WorldFile file) {
         int level = file.lavaLevelY();
         if (level == WorldProfile.UNKNOWN) {
-            level = observe(world, centreX, centreZ);
+            level = look(world, centreX, centreZ).levelY();
             if (level == HostWorld.UNKNOWN) return false;
             file.lavaLevelY(level);
         }

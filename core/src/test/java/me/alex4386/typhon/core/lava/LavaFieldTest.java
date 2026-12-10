@@ -216,8 +216,11 @@ class LavaFieldTest {
         assertTrue(field.stats().waitingCells() > 0, "its rock waits");
         assertTrue(field.lava.taken(7, 0), "and its column stays the field's");
         assertConserved(field, world);
+        // nobody says that the columns opened (a protection was lifted): they are tried again after a while
         world.closed = (x, z) -> false;
         field.step(world, 1);
+        assertTrue(field.stats().waitingCells() > 0, "a closed column is not asked about at every step");
+        for (int i = 0; i < 64; i++) field.step(world, 1);
         assertEquals(0, field.stats().waitingCells());
         assertEquals(0, field.stats().waitingBlocks());
         assertFalse(field.lava.taken(7, 0));
@@ -325,10 +328,10 @@ class LavaFieldTest {
     @Test
     void lavaThatWaitedAtAClosedVentComesOutAtTheRateItWasSupplied() {
         LavaConfig config = unbounded();
-        config.terrainRefreshSteps = 1;
         TerrainWorld world = slope();
         world.closed = (x, z) -> true;
         LavaField field = field(world, config);
+        field.lava.terrainRefreshTicks = 1;
         field.source(0, 0, 5, BASALT);
         run(field, world, 10 * MINUTE);
         field.source(0, 0, 0, BASALT); // the eruption ended while the vent was closed
@@ -348,11 +351,11 @@ class LavaFieldTest {
     @Test
     void aClosedColumnIsAskedAgainWhenTheHostSaysItChanged() {
         LavaConfig config = unbounded();
-        config.terrainRefreshSteps = 0; // a host that reports every change: nothing is re-read on a timer
         // a basin whose eastern half is not loaded
         TerrainWorld world = new TerrainWorld((x, z) -> Math.abs(x) <= 8 && Math.abs(z) <= 4 ? 98 : 100);
         world.closed = (x, z) -> x >= 2;
         LavaField field = field(world, config);
+        field.lava.terrainRefreshTicks = 0; // a host that reports every change: nothing is re-read on a timer
         field.source(0, 0, 20, BASALT);
         run(field, world, 10 * MINUTE);
         field.source(0, 0, 0, BASALT);
@@ -442,6 +445,7 @@ class LavaFieldTest {
         assertEquals(BlockKind.LAVA, world.kind(0, 93, 0));
         assertTrue(field.holds(0, 93, 0));
         world.closed = (x, z) -> false;
+        field.lava.columnLoaded(0, 0); // its chunk loaded: the rock that waited for it is written at the next step
         field.step(world, 1);
         assertFalse(field.holds(0, 93, 0), "rock is the world's");
         assertEquals(3, world.count(BlockKind.BASALT));
@@ -705,7 +709,7 @@ class LavaFieldTest {
         assertEquals(625, stats.cells(), "the basin is full");
         assertTrue(stats.sleepingCells() > 0.9 * stats.cells(), stats.sleepingCells() + " of " + stats.cells() + " asleep");
         field.step(world, 0.5); // one internal step
-        assertTrue(field.stats().cellUpdatesLastStep() <= stats.cells() / LavaField.BUCKETS + stats.activeCells() + 20,
+        assertTrue(field.stats().cellUpdatesLastStep() <= stats.cells() / LavaField.MIN_REST_STEPS + stats.activeCells() + 20,
                 field.stats().cellUpdatesLastStep() + " updates for " + stats.cells() + " cells");
 
         // lava poured in at one corner wakes what it reaches
@@ -720,6 +724,152 @@ class LavaFieldTest {
         assertEquals(0, field.stats().cells(), "the lake froze");
         assertEquals(0, molten(world));
         assertConserved(field, world);
+    }
+
+    @Test
+    void aLakeThatStandsCostsLessTheLongerItStands() {
+        // the lake of the test above, left alone: a crust grows as √t, so the turns of a sleeping cell grow apart
+        TerrainWorld world = new TerrainWorld((x, z) -> Math.abs(x) <= 12 && Math.abs(z) <= 12 ? 98 : 100);
+        LavaField field = field(world, unbounded());
+        field.source(0, 0, 40, BASALT);
+        run(field, world, 7 * MINUTE);
+        field.source(0, 0, 0, BASALT);
+        run(field, world, 3 * HOUR);
+        LavaField.Stats settled = field.stats();
+        assertEquals(625, settled.cells());
+        assertEquals(settled.cells(), settled.sleepingCells(), "all of it sleeps");
+        long updates = 0;
+        for (int t = 0; t < HOUR; t += 10) {
+            field.step(world, 10);
+            updates += field.stats().cellUpdatesLastStep();
+        }
+        long internalSteps = HOUR * 2; // 5 m blocks at 10 m/s
+        long everySixteenSteps = internalSteps * settled.cells() / LavaField.MIN_REST_STEPS;
+        assertTrue(updates * 50 < everySixteenSteps, updates + " updates in an hour for " + settled.cells()
+                + " cells; a turn every " + LavaField.MIN_REST_STEPS + " steps would be " + everySixteenSteps);
+        assertTrue(updates >= settled.cells() / 2, "but they are still looked at: " + updates);
+        assertConserved(field, world);
+    }
+
+    @Test
+    void aPondThatSleepsFreezesWhenOneThatNeverSleepsDoes() {
+        // long turns must not change the physics: the crust and the freezing time of a pond, against the reference
+        LavaConfig awake = unbounded();
+        awake.sleep = false;
+        TerrainWorld a = new TerrainWorld((x, z) -> Math.abs(x) <= 1 && Math.abs(z) <= 1 ? 98 : 100), b = new TerrainWorld(
+                (x, z) -> Math.abs(x) <= 1 && Math.abs(z) <= 1 ? 98 : 100);
+        LavaField sleeping = field(a, unbounded()), reference = field(b, awake);
+        for (LavaField field : new LavaField[] {sleeping, reference}) field.add(0, 0, 9 * 0.6 * SCALE.columnAreaM2(), BASALT);
+        double frozeSleeping = -1, frozeReference = -1;
+        for (int t = 0; t < 30 * 24 * HOUR && (frozeSleeping < 0 || frozeReference < 0); t += 60) {
+            sleeping.step(a, 60);
+            reference.step(b, 60);
+            if (t == 5 * HOUR) {
+                assertTrue(sleeping.stats().sleepingCells() == 9 && reference.stats().cells() == 9,
+                        "both stand, one asleep: " + sleeping.stats() + " and " + reference.stats());
+                assertEquals(reference.crustM(0, 0), sleeping.crustM(0, 0), 0.03 * reference.crustM(0, 0), "crust after 5 h");
+                assertEquals(reference.temperatureC(0, 0), sleeping.temperatureC(0, 0), 5, "core after 5 h");
+            }
+            if (frozeSleeping < 0 && sleeping.stats().cells() == 0) frozeSleeping = t;
+            if (frozeReference < 0 && reference.stats().cells() == 0) frozeReference = t;
+        }
+        assertTrue(frozeSleeping > 5 * HOUR && frozeReference > 5 * HOUR, "both froze: " + frozeSleeping + ", " + frozeReference);
+        assertEquals(frozeReference, frozeSleeping, 0.03 * frozeReference, "freeze time (s)");
+        assertConserved(sleeping, a);
+        assertConserved(reference, b);
+    }
+
+    @Test
+    void aFieldTooLargeForItsBudgetRunsSlowInsteadOfOwingEverMore() {
+        LavaConfig config = new LavaConfig();
+        config.maxCellUpdatesPerStep = 40;
+        config.maxLagS = 60;
+        TerrainWorld world = slope();
+        LavaField field = field(world, config);
+        field.source(0, 0, 5, BASALT);
+        for (int t = 0; t < HOUR; t += 10) {
+            field.step(world, 10);
+            assertTrue(field.stats().lagSeconds() <= config.maxLagS + 10 + 1e-9, "owed: " + field.stats().lagSeconds());
+        }
+        LavaField.Stats stats = field.stats();
+        assertTrue(stats.cells() > 40, "more cells than a step pays for: " + stats);
+        assertTrue(stats.skippedSeconds() > 0, "time was given up: " + stats);
+        assertEquals(HOUR, stats.seconds() + stats.lagSeconds() + stats.skippedSeconds(), 1e-6, "every second is simulated, owed or given up");
+        assertEquals(5.0 * HOUR, stats.eruptedM3(), 1e-6, "no lava is given up with it");
+        assertConserved(field, world);
+        // one that keeps up gives nothing up
+        assertEquals(0, erupt(new LavaConfig(), slope(), BASALT, 0.3, 10 * MINUTE, 20 * MINUTE).stats().skippedSeconds());
+    }
+
+    @Test
+    void rockThatWaitsForAClosedColumnIsNotAskedAboutAtEveryStep() {
+        TerrainWorld world = slope();
+        LavaField field = erupt(unbounded(), world, BASALT, 5, 20 * MINUTE, 20 * MINUTE);
+        world.closed = (x, z) -> true; // every chunk unloaded under the flow
+        field.freezeAll(world);
+        int waiting = field.stats().waitingCells();
+        assertTrue(waiting > 50, "a flow's worth of rock waits: " + waiting);
+        world.openCalls = 0;
+        for (int i = 0; i < 128; i++) field.step(world, 1);
+        assertTrue(world.openCalls > 0 && world.openCalls <= 2 * waiting,
+                "set aside with their chunks and asked again every 64 steps, once per column, not at every step: " + world.openCalls
+                        + " calls in 128 steps for " + waiting + " cells");
+        assertEquals(waiting, field.stats().waitingCells());
+
+        // the block budget is looked at before the host is asked: a backlog costs what is written, not what waits
+        world.closed = (x, z) -> false;
+        field.config.maxBlocksPerStep = 5;
+        field.lava.columnLoaded(0, 0);
+        world.openCalls = 0;
+        field.step(world, 1);
+        int left = field.stats().waitingCells();
+        assertTrue(left > 0 && left < waiting, "the budget let some through: " + left + " of " + waiting);
+        assertEquals(waiting - left, world.openCalls, "only the cells that were written were asked about");
+        field.config.maxBlocksPerStep = Integer.MAX_VALUE;
+        for (int cx = -1; cx <= 8; cx++) for (int cz = -2; cz <= 2; cz++) field.lava.columnLoaded(cx, cz);
+        field.step(world, 1);
+        assertEquals(0, field.stats().waitingCells());
+        assertEquals(0, molten(world));
+        assertConserved(field, world);
+    }
+
+    @Test
+    void lavaOnTheTopBlockOfTheWorldFreezesWithoutWaitingForEver() {
+        // an edifice at the build limit: around the vent every floor is the highest block there is, and lava
+        // on it can show and build nothing
+        TerrainWorld world = new TerrainWorld((x, z) -> x == 0 && z == 0 ? 318 : 319);
+        assertEquals(320, world.maxY);
+        LavaField field = field(world, unbounded());
+        field.add(0, 0, SCALE.blocksToCubicMetres(20), BASALT);
+        run(field, world, MINUTE);
+        assertTrue(field.stats().cells() > 5 && field.thicknessM(1, 0) > 0, "lava stands on the top blocks: " + field.stats());
+        field.freezeAll(world);
+        assertEquals(0, field.stats().waitingCells(), "nothing waits for a block above the world");
+        assertFalse(field.lava.taken(1, 0));
+        assertEquals(0, molten(world));
+        assertConserved(field, world);
+    }
+
+    @Test
+    void aResidualIsAShareOfABlockForAFieldOfAnotherScale() {
+        GeoScale ten = new GeoScale(10, 40, 63, 1), two = new GeoScale(2, 40, 63, 1);
+        TerrainWorld world = new TerrainWorld((x, z) -> x == 0 && z == 0 ? 90 : 100); // a pit: the lava stays in it
+        LavaWorld lava = new LavaWorld(new WorldReads(world));
+        LavaField coarse = lava.field(1, "main", unbounded(), ten, settings(), 0, 0);
+        coarse.add(0, 0, 9 * ten.columnAreaM2(), BASALT);
+        coarse.step(world, 10);
+        coarse.freezeAll(world);
+        assertEquals(0, world.rockPlaced, "9 m of a 10 m block: no block");
+        assertEquals(9, lava.residualM(0, 0), 1e-6);
+
+        // a volcano with 2 m blocks sends a film over it: nine tenths of a block lie there, not four and a half blocks
+        LavaField fine = lava.field(2, "main", unbounded(), two, settings(), 0, 0);
+        fine.add(0, 0, 0.3 * two.columnAreaM2(), BASALT);
+        fine.step(world, 1);
+        fine.freezeAll(world);
+        assertEquals(1, world.rockPlaced, "0.9 of a block and 0.3 m of a 2 m block: one block, not four");
+        assertEquals(0.1, lava.residualM(0, 0), 1e-4, "and a twentieth of a block left, in the new field's metres");
+        assertEquals(91, world.floorY(0, 0));
     }
 
     @Test

@@ -379,6 +379,80 @@ class RegionStoreTest {
     }
 
     @Test
+    void aRegionWhoseFileCouldNotBeWrittenStaysDirtyAndIsWrittenByTheNextSave() throws IOException {
+        CellLayer layer = new CellLayer();
+        try (WorldStore store = WorldStore.open(dir, io)) {
+            LayerStore<CellLayer.Region> cells = store.layer(layer);
+            CellLayer.put(cells, 1, 1, 1, 1);
+            assertEquals(0, store.save().failures());
+            // the disk refuses the next write: a folder that is not empty stands where the file has to go
+            Path file = cells.file(Keys.region(0, 0, 0));
+            Files.delete(file);
+            Files.createDirectories(file);
+            Files.writeString(file.resolve("in the way"), "x");
+            CellLayer.put(cells, 1, 1, 1, 2);
+            assertEquals(1, store.save().failures());
+            assertFalse(log.isEmpty());
+            log.clear();
+            // it is not forgotten: not dropped from memory, and written again without having changed again
+            store.unloadIdle(0);
+            assertEquals(1, cells.loaded());
+            Files.delete(file.resolve("in the way"));
+            Files.delete(file);
+            SaveReport retried = store.save();
+            assertEquals(1, retried.regionsWritten());
+            assertEquals(0, retried.failures());
+            store.unloadIdle(0);
+            assertEquals(0, cells.loaded());
+            assertEquals(2, CellLayer.get(cells, 1, 1, 1));
+        }
+        assertTrue(log.isEmpty(), log.toString());
+    }
+
+    @Test
+    void aReadDoesNotWaitForTheWriterUnlessItIsItsOwnFile() throws Exception {
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1),
+                release = new java.util.concurrent.CountDownLatch(1);
+        Path slow = dir.resolve("slow.bin"), other = dir.resolve("other.bin");
+        Files.writeString(other, "there");
+        try (StoreIo threaded = StoreIo.threaded("typhon-store-test", (level, message) -> log.add(message))) {
+            threaded.write(slow, () -> {
+                started.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    throw new IOException(e);
+                }
+                return new byte[] {1};
+            });
+            assertTrue(started.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(threaded.pending(slow));
+            assertTrue(threaded.pending(dir), "a folder with a pending file in it");
+            assertFalse(threaded.pending(other));
+            // the writer is stuck in the other file: these come back at once
+            assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), () -> {
+                assertEquals("there", new String(threaded.read(other)));
+                assertNull(threaded.read(dir.resolve("regions/none.bin")));
+                assertTrue(threaded.exists(other));
+            });
+            // its own file is waited for
+            Thread releaser = new Thread(() -> {
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    // released at once
+                }
+                release.countDown();
+            });
+            releaser.start();
+            assertArrayEquals(new byte[] {1}, threaded.read(slow));
+            releaser.join();
+            assertFalse(threaded.pending(slow));
+        }
+        assertTrue(log.isEmpty(), log.toString());
+    }
+
+    @Test
     void theWriterThreadWritesInOrderAndReadsSeeWhatWasQueued() throws IOException {
         CellLayer layer = new CellLayer();
         try (StoreIo threaded = StoreIo.threaded("typhon-store-test", (level, message) -> log.add(message))) {
@@ -388,7 +462,9 @@ class RegionStoreTest {
                     for (int r = 0; r < 8; r++) CellLayer.put(cells, r * 256, 0, 0, round);
                     assertEquals(round, store.save().sequence());
                 }
-                // dropped from memory right after the save was queued: the read waits for the writer
+                // a region whose file is still being written stays in memory: were the write to fail, that is the only copy
+                store.unloadIdle(0);
+                threaded.drain();
                 store.unloadIdle(0);
                 assertEquals(0, cells.loaded());
                 for (int r = 0; r < 8; r++) assertEquals(20, CellLayer.get(cells, r * 256, 0, 0));

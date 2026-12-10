@@ -177,26 +177,66 @@ class WorldReadsTest {
     }
 
     @Test
-    void expiryDropsOnlyTilesReadBeforeTheLimit() {
+    void aRefreshReadsOldTilesAgainAFewAtATimeAndReportsOnlyWhatChanged() {
         TestWorld world = plain();
         WorldReads reads = new WorldReads(world);
+        List<String> told = new ArrayList<>();
+        reads.listen(new WorldReads.Listener() {
+            @Override public void columnInvalidated(int x, int z) { told.add(x + "," + z); }
+            @Override public void tileInvalidated(int cx, int cz) { told.add("tile " + cx + "," + cz); }
+        });
         reads.step(10);
-        reads.floorY(0, 0, HostWorld.UNKNOWN);
+        int floor = reads.floorY(0, 0, HostWorld.UNKNOWN);
+        reads.floorY(1, 0, HostWorld.UNKNOWN);
         reads.step(20);
-        reads.floorY(1, 0, HostWorld.UNKNOWN); // same tile: the tile keeps the age of its oldest read
         reads.floorY(16, 0, HostWorld.UNKNOWN);
-        reads.expire(10);
-        assertEquals(2, reads.tiles());
-        reads.expire(15);
-        assertEquals(1, reads.tiles());
-        assertFalse(reads.cached(1, 0));
-        assertTrue(reads.cached(16, 0));
-        // a tile read again after it was emptied is young again
+        reads.floorY(32, 0, HostWorld.UNKNOWN);
+
+        // nothing changed: the tiles are read again, nobody is told, everything stays cached
+        long probes = reads.probes;
+        assertEquals(0, reads.refresh(10, 8), "no tile is older than step 10");
+        assertEquals(1, reads.refresh(15, 8), "the tile of step 10");
+        assertEquals(probes + 1, reads.probes, "one probe for the whole tile");
+        assertEquals(List.of(), told);
+        assertTrue(reads.cached(0, 0) && reads.cached(1, 0) && reads.cached(16, 0));
+
+        // a block the host did not report: found by the refresh, and only that column is reported
+        world.set(1, floor + 1, 0, BlockKind.ROCK);
+        world.set(16, floor + 1, 0, BlockKind.ROCK);
         reads.step(30);
-        reads.floorY(0, 0, HostWorld.UNKNOWN);
-        reads.expire(25);
+        assertEquals(1, reads.refresh(25, 1), "at most one tile per call, the oldest first");
+        assertEquals(List.of("16,0"), told);
+        assertEquals(floor + 1, reads.floorY(16, 0, HostWorld.UNKNOWN));
+        assertEquals(floor, reads.floorY(1, 0, HostWorld.UNKNOWN), "its tile's turn has not come yet");
+        assertEquals(2, reads.refresh(25, 8), "the two others; the one just refreshed is not due");
+        assertEquals(List.of("16,0", "1,0"), told);
+        reads.step(40);
+        assertEquals(3, reads.refresh(35, 8));
+        assertEquals(List.of("16,0", "1,0"), told);
+        assertEquals(floor + 1, reads.floorY(1, 0, HostWorld.UNKNOWN));
+        assertEquals(2, reads.columnsChanged);
+
+        // a tile that was dropped has no turn any more
+        reads.chunkUnloaded(0, 0);
+        reads.step(50);
+        assertEquals(2, reads.refresh(45, 8));
+    }
+
+    @Test
+    void aSectionOnlyDropsTheColumnsItCanChange() {
+        TestWorld world = plain();
+        WorldReads reads = new WorldReads(world);
+        int floor = reads.floorY(0, 0, HostWorld.UNKNOWN);
+        reads.floorY(1, 0, HostWorld.UNKNOWN);
+        // a section far above the floor says nothing new about an open column
+        reads.sectionLoaded(0, (floor >> 4) + 3, 0);
+        assertTrue(reads.cached(0, 0) && reads.cached(1, 0));
+        reads.sectionUnloaded(0, (floor >> 4) + 3, 0);
         assertTrue(reads.cached(0, 0));
-        assertFalse(reads.cached(16, 0));
+        // the floor's own section does
+        reads.sectionUnloaded(0, floor >> 4, 0);
+        assertFalse(reads.cached(0, 0));
+        assertFalse(reads.cached(1, 0));
     }
 
     @Test

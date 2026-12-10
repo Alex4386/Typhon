@@ -20,7 +20,7 @@ public class TestWorld implements HostWorld {
     public final LongOpenHashSet unloaded = new LongOpenHashSet();
     /** Protected columns (Keys.column). */
     public final LongOpenHashSet closed = new LongOpenHashSet();
-    public int probeCalls, probedColumns, kindCalls;
+    public int probeCalls, probedColumns, kindCalls, loadedCalls;
 
     @Override
     public int minY() {
@@ -94,6 +94,7 @@ public class TestWorld implements HostWorld {
 
     @Override
     public boolean loaded(int sx, int sy, int sz) {
+        loadedCalls++;
         int y = sy << 4;
         if (minY != UNKNOWN && y + 15 < minY) return false;
         if (maxY != UNKNOWN && y >= maxY) return false;

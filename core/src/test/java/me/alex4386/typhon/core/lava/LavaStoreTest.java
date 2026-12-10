@@ -226,6 +226,110 @@ class LavaStoreTest {
     }
 
     @Test
+    void storedLavaInChunksNobodyVisitsCostsNothingUntilTheyLoad() throws IOException {
+        TestWorld world = slope();
+        int cells;
+        try (Session s = new Session(world)) {
+            s.field.source(0, 0, 2, BASALT);
+            s.run(5 * MINUTE);
+            s.save();
+            cells = s.field.stats().cells();
+            assertTrue(cells > 0);
+        }
+        // a restart; the chunks of the flow are not loaded
+        for (int sx = -3; sx <= 8; sx++) for (int sz = -3; sz <= 3; sz++) for (int sy = 2; sy <= 7; sy++) world.unload(sx, sy, sz);
+        try (Session s = new Session(world)) {
+            s.run(10);
+            assertEquals(cells, s.lava.pendingCells(), "every cell waits for its chunk");
+            world.loadedCalls = 0;
+            for (int tick = 0; tick < 100; tick++) {
+                s.lava.advance(world, 1);
+                s.field.step(world, 1);
+            }
+            assertTrue(world.loadedCalls <= 20, "nobody said a chunk loaded: the waiting sections are asked about once"
+                    + " in a long while, not at every tick: " + world.loadedCalls + " calls in 100 ticks");
+
+            // the host says so: the cells of that chunk are taken up at the next step
+            for (int sy = 2; sy <= 7; sy++) world.load(0, sy, 0);
+            s.lava.columnLoaded(0, 0);
+            s.field.step(world, 0);
+            assertTrue(s.lava.pendingCells() < cells && s.field.thicknessM(1, 0) > 0, "the vent's chunk is back: " + s.lava.pendingCells());
+            assertEquals(0, s.lava.cellsDropped + s.lava.orphansDropped);
+
+            // and a load nobody reported is found by the slow poll
+            for (int sx = -3; sx <= 8; sx++) for (int sz = -3; sz <= 3; sz++) for (int sy = 2; sy <= 7; sy++) world.load(sx, sy, sz);
+            for (int tick = 0; tick < 250 && s.lava.pendingCells() > 0; tick++) s.lava.advance(world, 0);
+            assertEquals(0, s.lava.pendingCells());
+            assertEquals(0, s.lava.cellsDropped + s.lava.orphansDropped);
+        }
+    }
+
+    @Test
+    void whatFreezesAfterARestartSortsAfterTheFrozenLavaThatWasStored() throws IOException {
+        TestWorld world = slope();
+        long frozen;
+        try (Session s = new Session(world)) {
+            s.field.source(0, 0, 2, BASALT);
+            s.run(5 * MINUTE);
+            // frozen, but no column can be written: the rock waits, in the order it froze
+            for (int x = -40; x <= 120; x++) for (int z = -40; z <= 40; z++) world.closed.add(me.alex4386.typhon.core.platform.Keys.column(x, z));
+            s.field.freezeAll(world);
+            frozen = s.field.stats().waitingCells();
+            assertTrue(frozen > 10 && s.lava.sequence >= frozen, frozen + " cells froze, the order stands at " + s.lava.sequence);
+            s.save();
+        }
+        try (Session s = new Session(world)) {
+            assertTrue(s.lava.sequence >= frozen, "the order goes on after the stored cells, not from 0: " + s.lava.sequence);
+        }
+    }
+
+    @Test
+    void aSleepingCellKeepsTheCoolingItOwesOverARestart() throws IOException {
+        // a pond in a pit: it sleeps, and is cooled only at long intervals
+        TestWorld world = new TestWorld();
+        world.ground(-8, -8, 8, 8, 90, 100);
+        world.fill(0, 0, 99, 100, BlockKind.AIR);
+        JsonObject saved;
+        double owed, clock;
+        try (Session s = new Session(world)) {
+            s.field.add(0, 0, 0.8 * SCALE.columnAreaM2(), BASALT);
+            s.run(3 * 3600 + 20 * MINUTE);
+            LavaField.Cell cell = s.lava.columns.get(me.alex4386.typhon.core.platform.Keys.column(0, 0));
+            assertTrue(cell != null && cell.asleep, "the pond sleeps");
+            owed = s.field.uncooled(cell);
+            clock = s.field.stats().seconds();
+            assertTrue(owed > MINUTE, "its last turn was a while ago: " + owed + " s");
+            saved = s.save();
+        }
+        try (Session s = new Session(world)) {
+            s.field.restore(saved);
+            s.field.step(world, 0);
+            LavaField.Cell cell = s.lava.columns.get(me.alex4386.typhon.core.platform.Keys.column(0, 0));
+            assertTrue(cell != null && cell.field == s.field, "taken up again");
+            assertEquals(clock, s.field.stats().seconds());
+            assertEquals(owed, s.field.uncooled(cell), 1e-6, "the time it was not cooled over is not forgotten");
+        }
+    }
+
+    @Test
+    void aWorldWithoutLavaKeepsNoClock() throws IOException {
+        TestWorld world = slope();
+        try (WorldStore store = WorldStore.open(dir, io)) {
+            LavaWorld lava = new LavaWorld(new WorldReads(world), store);
+            for (int tick = 0; tick < 100; tick++) lava.advance(world, 3.6);
+            lava.beforeSave();
+            assertEquals(0, lava.clockS(), "the clock starts with the world's first lava field");
+            assertFalse(store.save().wroteAnything(), "ticking a world without lava writes nothing");
+            lava.field(7, "main", LavaFieldTest.unbounded(), SCALE, LavaFieldTest.settings(), 0, 0);
+            lava.advance(world, 3.6);
+            lava.beforeSave();
+            assertEquals(3.6, lava.clockS());
+            assertTrue(store.save().wroteAnything());
+        }
+        assertTrue(log.isEmpty(), log.toString());
+    }
+
+    @Test
     void cellsOfAVolcanoThatIsGoneAreDropped() throws IOException {
         TestWorld world = slope();
         try (Session s = new Session(world)) {

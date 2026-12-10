@@ -139,11 +139,53 @@ class WorldRuntimeTest {
             assertEquals(0, runtime.lava.orphansDropped + runtime.lava.cellsDropped);
             LavaField.Stats after = field.stats();
             assertEquals(before.cells(), after.cells(), 2);
-            assertEquals(before.eruptedM3() + 40 * 3.6, after.eruptedM3(), 1e-6, "the supply goes on");
+            // the host that opens the world may not be the one that saved it (a Paper world in singleplayer),
+            // and does not know these sources: the supply is ended, until the host says what erupts now
+            assertEquals(before.eruptedM3(), after.eruptedM3(), 1e-6, "a restored field erupts nothing by itself");
+            field.source(0, 0, 40, BASALT);
+            run(runtime, field, 1);
+            assertEquals(before.eruptedM3() + 40 * 3.6, field.stats().eruptedM3(), 1e-6, "the host's supply goes on");
             assertTrue(runtime.lava.holds(0, 101, 0), "its lava blocks are held again");
             assertTrue(runtime.save().regionsWritten() > 0, "the adopted cells moved on");
         }
         assertTrue(log.isEmpty(), log.toString());
+    }
+
+    @Test
+    void tickingAWorldWithoutVolcanoesWritesNothing() throws IOException {
+        TestWorld world = flat();
+        try (WorldRuntime runtime = WorldRuntime.open(world, "w", global(), io)) {
+            for (int tick = 0; tick < 200; tick++) runtime.tick(1);
+            assertFalse(runtime.save().wroteAnything(), "the nether of a server whose volcano is in the overworld");
+        }
+        assertFalse(Files.exists(dir.resolve("typhon")), "no folder, however long the server runs");
+    }
+
+    @Test
+    void followingTheWorldAgainFreezesOnlyWhereThatChangesTheGeometry() throws IOException {
+        TestWorld world = flat();
+        try (WorldRuntime runtime = WorldRuntime.open(world, "w", global(), io)) {
+            WorldVolcano volcano = runtime.create("Etna", 0, 100, 0);
+            LavaField field = field(volcano);
+            field.source(0, 0, 40, BASALT);
+            run(runtime, field, 100);
+            int cells = field.stats().cells();
+            assertTrue(cells > 4);
+            // -1 where the pin already is what the world says: a question, not a re-scale
+            assertFalse(volcano.rescales(Settings.SCALE_HORIZONTAL, Settings.INHERIT));
+            assertFalse(volcano.rescales(Settings.SCALE_HORIZONTAL, 10));
+            assertFalse(volcano.rescales(Settings.SCALE_TIME, 1), "a live setting never is");
+            assertFalse(volcano.rescales(Settings.SCALE_HORIZONTAL, -5), "nor a value that is refused");
+            assertTrue(volcano.set(Settings.SCALE_HORIZONTAL, Settings.INHERIT).applied());
+            assertEquals(cells, field.stats().cells(), 2, "the lava flows on");
+            // once the world says something else, -1 is a re-scale like any other value
+            runtime.settings.set(Settings.SCALE_HORIZONTAL, 5);
+            assertTrue(volcano.rescales(Settings.SCALE_HORIZONTAL, Settings.INHERIT));
+            assertTrue(volcano.rescales(Settings.SCALE_HORIZONTAL, 20));
+            volcano.set(Settings.SCALE_HORIZONTAL, Settings.INHERIT);
+            assertEquals(0, field.stats().cells(), "frozen");
+            assertEquals(5, volcano.scale().metresPerBlock());
+        }
     }
 
     @Test

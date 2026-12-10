@@ -22,6 +22,8 @@ public final class VolcanoFiles {
     private final Path directory;
     private final StoreIo io;
     private final Map<String, VolcanoRecord> dirty = new LinkedHashMap<>();
+    /** Names whose volcano.json could not be written; added by the writer's thread. */
+    private final java.util.concurrent.ConcurrentLinkedQueue<String> failed = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     VolcanoFiles(Path directory, StoreIo io) {
         this.directory = directory;
@@ -125,6 +127,16 @@ public final class VolcanoFiles {
         if (io.exists(directory(from))) io.move(directory(from), target);
     }
 
+    /**
+     * The volcanoes whose file could not be written since the last call: the caller hands those that
+     * still exist to {@link #write} again.
+     */
+    public List<String> takeFailed() {
+        List<String> names = new ArrayList<>();
+        for (String name = failed.poll(); name != null; name = failed.poll()) names.add(name);
+        return names;
+    }
+
     /** @return files queued */
     int save() {
         int n = 0;
@@ -134,7 +146,8 @@ public final class VolcanoFiles {
                 throw new IllegalStateException("volcano \"" + e.getKey() + "\" was renamed to \"" + record.name
                         + "\" without VolcanoFiles.rename");
             byte[] bytes = Json.bytes(record.toJson());
-            io.write(directory(record.name).resolve(FILE), () -> bytes);
+            String name = record.name;
+            io.write(directory(name).resolve(FILE), () -> bytes, () -> failed.add(name));
             n++;
         }
         dirty.clear();

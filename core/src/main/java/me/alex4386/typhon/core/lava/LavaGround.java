@@ -24,6 +24,8 @@ final class LavaGround implements RegionLayer<LavaGround.Region> {
      * <ul>
      * <li>{@code topY}: Y of the floor block the entry belongs to; the entry is void once the floor is elsewhere;
      * <li>{@code residualM}: frozen lava on that block that is thinner than a block, so no block shows it (m);
+     * <li>{@code blockM}: the length of a block in the field that left it (m). Fields of other scales
+     * read the residual as that share of a block: the ground is the same blocks for all of them;
      * <li>{@code frozenC}, {@code slabM}, {@code frozenAtS}: the rock was a slab this thick at this
      * temperature when it froze, at this time on the world's lava clock: its temperature since is closed form;
      * <li>{@code heatedS}: how long lava had been heating the ground when it froze (s): the ground
@@ -33,7 +35,7 @@ final class LavaGround implements RegionLayer<LavaGround.Region> {
      */
     static final class Ground {
         int topY;
-        float residualM, frozenC, slabM, heatedS, silica;
+        float residualM, blockM, frozenC, slabM, heatedS, silica;
         double frozenAtS;
     }
 
@@ -48,7 +50,7 @@ final class LavaGround implements RegionLayer<LavaGround.Region> {
     }
 
     /** Bytes one entry takes in a region file, before compression. */
-    static final int ENTRY_BYTES = 34;
+    static final int ENTRY_BYTES = 38;
 
     private final LavaWorld lava;
 
@@ -67,7 +69,7 @@ final class LavaGround implements RegionLayer<LavaGround.Region> {
 
     @Override
     public int version() {
-        return 1;
+        return 2;
     }
 
     @Override
@@ -88,6 +90,7 @@ final class LavaGround implements RegionLayer<LavaGround.Region> {
             out.writeShort(e.getIntKey());
             out.writeInt(g.topY);
             out.writeFloat(g.residualM);
+            out.writeFloat(g.blockM);
             out.writeFloat(g.frozenC);
             out.writeFloat(g.slabM);
             out.writeDouble(g.frozenAtS);
@@ -106,13 +109,14 @@ final class LavaGround implements RegionLayer<LavaGround.Region> {
             Ground g = new Ground();
             g.topY = in.readInt();
             g.residualM = in.readFloat();
+            g.blockM = in.readFloat();
             g.frozenC = in.readFloat();
             g.slabM = in.readFloat();
             g.frozenAtS = in.readDouble();
             g.heatedS = in.readFloat();
             g.silica = in.readFloat();
             if (g.topY >> Keys.REGION_SHIFT != Keys.regionY(regionKey)) throw new IOException("a column outside its region");
-            if (!(g.residualM >= 0) || !Float.isFinite(g.frozenC) || !(g.slabM >= 0) || !Double.isFinite(g.frozenAtS)
+            if (!(g.residualM >= 0) || !(g.blockM > 0) || !Float.isFinite(g.blockM) || !Float.isFinite(g.frozenC) || !(g.slabM >= 0) || !Double.isFinite(g.frozenAtS)
                     || !(g.heatedS >= 0))
                 throw new IOException("a column that is not a number");
             region.columns.put(local, g);

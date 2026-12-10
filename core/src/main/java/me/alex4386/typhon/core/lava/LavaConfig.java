@@ -48,10 +48,12 @@ public class LavaConfig {
     /** Most cell updates and most block changes in one {@link LavaField#step}. */
     public int maxCellUpdatesPerStep = 20000, maxBlocksPerStep = 500;
     /**
-     * Internal steps after which what was read of the terrain (closed columns too) is dropped and read
-     * again: the safety net for hosts that cannot report every block change. 0 = never, for a host that can.
+     * Most physical time (s) a field may owe from earlier steps because {@link #maxCellUpdatesPerStep}
+     * did not pay for it. What exceeds it is given up: a field too large for its time scale then runs
+     * in slow motion (flowing and cooling alike), instead of owing ever more and running on long after
+     * its eruption. Erupted volume is never given up; it waits at the vent.
      */
-    public int terrainRefreshSteps = 256;
+    public double maxLagS = 600;
     /**
      * Whether cells that move nothing and are not fed leave the list swept every internal step and are
      * only cooled in turns. False keeps every cell in the sweep: the reference the sleeping field is tested against.

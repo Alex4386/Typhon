@@ -1,11 +1,11 @@
 package me.alex4386.typhon.core.world;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -19,8 +19,10 @@ import java.util.List;
  * the one cached) calls {@link #invalidate} and asks again with its hint.
  *
  * <p>The host invalidates: {@link #blockChanged} for every block change it can see,
- * {@link #chunkLoaded}/{@link #chunkUnloaded}, and {@link #expire} as a safety net where block
- * changes can be missed. What the core writes itself goes in through {@link #update}.
+ * {@link #chunkLoaded}/{@link #chunkUnloaded} (or {@link #sectionLoaded}/{@link #sectionUnloaded}
+ * where it loads sections one by one), and {@link #refresh} as a safety net where block changes can
+ * be missed: tiles are read again a few at a time, and only columns that really changed are
+ * reported. What the core writes itself goes in through {@link #update}.
  * Used from one thread at a time.
  */
 public final class WorldReads {
@@ -59,19 +61,30 @@ public final class WorldReads {
     }
 
     private static final class Tile {
-        final int[] floorY = new int[256], water = new int[256];
+        final int cx, cz;
+        /** What was found, and the hint each column was asked with: a refresh asks the same way. */
+        final int[] floorY = new int[256], water = new int[256], hint = new int[256];
         final byte[] state = new byte[256], kind = new byte[256];
         final long[] valid = new long[4];
         int validCount;
-        /** The step of the oldest read still held. */
-        long readStep;
+        /** The step at which the tile was made or last refreshed. */
+        long stamp;
+        /** Dropped from the cache; its place in the refresh order is void. */
+        boolean dead;
         float[][] channels;
+
+        Tile(int cx, int cz) {
+            this.cx = cx;
+            this.cz = cz;
+        }
     }
 
     private static final BlockKind[] KINDS = BlockKind.values();
 
     private final HostWorld world;
     private final Long2ObjectOpenHashMap<Tile> tiles = new Long2ObjectOpenHashMap<>();
+    /** Tiles by the step of their last refresh, oldest first. Dead ones are skipped when met. */
+    private final ArrayDeque<Tile> order = new ArrayDeque<>();
     private final List<Channel> channels = new ArrayList<>();
     private final List<Listener> listeners = new ArrayList<>();
     /** How far above and below a hint a probe searches (blocks). */
@@ -88,9 +101,15 @@ public final class WorldReads {
     private int[] pendingX = new int[64], pendingZ = new int[64], pendingHint = new int[64];
     private int[] outFloor = new int[64], outWater = new int[64];
     private byte[] outState = new byte[64];
+    private final int[] refreshX = new int[256], refreshZ = new int[256], refreshHint = new int[256],
+            refreshFloor = new int[256], refreshWater = new int[256];
+    private final byte[] refreshState = new byte[256];
 
-    /** Counters since construction: answers from the cache, answers that needed the host, and host probe calls. */
-    public long hits, misses, probes;
+    /**
+     * Counters since construction: answers from the cache, answers that needed the host, host probe
+     * calls, tiles read again by {@link #refresh} and columns it found changed.
+     */
+    public long hits, misses, probes, tilesRefreshed, columnsChanged;
 
     public WorldReads(HostWorld world) {
         this(world, 32);
@@ -174,7 +193,7 @@ public final class WorldReads {
         for (int i = 0; i < n; i++) {
             int x = pendingX[i], z = pendingZ[i];
             byte kind = outState[i] == HostWorld.STATE_OPEN ? (byte) world.kind(x, outFloor[i], z).ordinal() : 0;
-            store(x, z, outFloor[i], outWater[i], outState[i], kind);
+            store(x, z, outFloor[i], outWater[i], outState[i], kind, pendingHint[i]);
         }
     }
 
@@ -194,19 +213,22 @@ public final class WorldReads {
 
     /** What the core just wrote to this column itself: the column is open with this floor. Listeners are not told. */
     public void update(int x, int z, int floorY, int water, BlockKind surfaceKind) {
-        store(x, z, floorY, water, HostWorld.STATE_OPEN, (byte) surfaceKind.ordinal());
+        // a refresh looks from the top where the world has one, around the floor where it has not
+        store(x, z, floorY, water, HostWorld.STATE_OPEN, (byte) surfaceKind.ordinal(),
+                world.maxY() == HostWorld.UNKNOWN ? floorY : HostWorld.UNKNOWN);
     }
 
-    private void store(int x, int z, int floorY, int water, byte state, byte kind) {
+    private void store(int x, int z, int floorY, int water, byte state, byte kind, int hint) {
         Tile t = tileOrNew(x >> 4, z >> 4);
         int i = index(x, z);
         t.floorY[i] = floorY;
         t.water[i] = water;
         t.state[i] = state;
         t.kind[i] = kind;
+        t.hint[i] = hint;
         if (!valid(t, i)) {
             t.valid[i >> 6] |= 1L << i;
-            if (t.validCount++ == 0) t.readStep = step;
+            t.validCount++;
         }
     }
 
@@ -251,32 +273,112 @@ public final class WorldReads {
         dropTile(cx, cz);
     }
 
+    /**
+     * One 16³ section became available (hosts that load sections one by one). Only the columns it can
+     * change the answer of are dropped: those cached as closed or unknown, and those whose floor is in
+     * the section or just under it.
+     */
+    public void sectionLoaded(int sx, int sy, int sz) {
+        dropSection(sx, sy, sz, true);
+    }
+
+    /** One 16³ section is gone: the columns whose floor, or the block on it, was in it are dropped. */
+    public void sectionUnloaded(int sx, int sy, int sz) {
+        dropSection(sx, sy, sz, false);
+    }
+
+    private void dropSection(int sx, int sy, int sz, boolean notOpen) {
+        Tile t = tile(sx, sz);
+        if (t == null) return;
+        int bottom = sy << 4, top = bottom + 15;
+        for (int i = 0; i < 256; i++) {
+            if (!valid(t, i)) continue;
+            // the block on the floor is in the section when the floor is, or is the block under it
+            if (t.state[i] == HostWorld.STATE_OPEN ? t.floorY[i] < bottom - 1 || t.floorY[i] > top : !notOpen) continue;
+            drop(t, i);
+            int x = (sx << 4) + (i & 15), z = (sz << 4) + (i >> 4);
+            for (int l = 0; l < listeners.size(); l++) listeners.get(l).columnInvalidated(x, z);
+        }
+        if (t.validCount == 0 && t.channels == null) {
+            long key = Keys.column(sx, sz);
+            tiles.remove(key);
+            t.dead = true;
+            if (lastTile == t) lastTile = null;
+        }
+    }
+
     private void dropTile(int cx, int cz) {
         long key = Keys.column(cx, cz);
-        if (tiles.remove(key) == null) return;
+        Tile t = tiles.remove(key);
+        if (t == null) return;
+        t.dead = true;
         if (lastTile != null && lastKey == key) lastTile = null;
         for (int l = 0; l < listeners.size(); l++) listeners.get(l).tileInvalidated(cx, cz);
     }
 
-    /** Sets the step that reads are stamped with from now on (the caller's own counter). */
+    /** Sets the step that tiles are stamped with from now on (the caller's own counter, e.g. host ticks). */
     public void step(long step) {
         this.step = step;
     }
 
     /**
-     * Safety net for hosts that cannot report every block change: drops every tile whose oldest read
-     * was made before {@code olderThanStep}.
+     * Safety net for hosts that cannot report every block change: reads again at most {@code maxTiles}
+     * of the tiles that were made or last refreshed before {@code olderThanStep}, oldest first, each
+     * with one {@link HostWorld#probe} asked the way its columns were asked before. A column that
+     * still reads the same costs nothing more; one that changed is stored anew and reported to the
+     * listeners ({@link Listener#columnInvalidated}), so that only what stands beside a real change
+     * looks again. A tile whose chunk this thread may not touch now keeps its turn for a later call.
+     *
+     * @return tiles read again
      */
-    public void expire(long olderThanStep) {
-        for (ObjectIterator<Long2ObjectOpenHashMap.Entry<Tile>> it = tiles.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
-            Long2ObjectOpenHashMap.Entry<Tile> e = it.next();
-            if (e.getValue().readStep >= olderThanStep) continue;
-            long key = e.getLongKey();
-            it.remove();
-            if (lastTile != null && lastKey == key) lastTile = null;
-            for (int l = 0; l < listeners.size(); l++)
-                listeners.get(l).tileInvalidated(Keys.columnX(key), Keys.columnZ(key));
+    public int refresh(long olderThanStep, int maxTiles) {
+        int done = 0;
+        for (int looked = 0, n = order.size(); looked < n && done < maxTiles; looked++) {
+            Tile t = order.peek();
+            if (t.dead) {
+                order.poll();
+                continue;
+            }
+            if (t.stamp >= olderThanStep) break;
+            order.poll();
+            order.add(t);
+            if (refresh(t)) {
+                t.stamp = step;
+                done++;
+            }
         }
+        tilesRefreshed += done;
+        return done;
+    }
+
+    private boolean refresh(Tile t) {
+        int n = 0, sectionY = HostWorld.UNKNOWN;
+        for (int i = 0; i < 256; i++) {
+            if (!valid(t, i)) continue;
+            if (sectionY == HostWorld.UNKNOWN && t.state[i] == HostWorld.STATE_OPEN) sectionY = t.floorY[i] >> 4;
+            refreshX[n] = (t.cx << 4) + (i & 15);
+            refreshZ[n] = (t.cz << 4) + (i >> 4);
+            refreshHint[n++] = t.hint[i];
+        }
+        if (n == 0) return true;
+        if (sectionY == HostWorld.UNKNOWN) sectionY = world.minY() == HostWorld.UNKNOWN ? 0 : world.minY() >> 4;
+        // not loaded, or another thread's (Folia): every answer would be "closed", and wrong for the thread that owns it
+        if (!world.loaded(t.cx, sectionY, t.cz)) return false;
+        probes++;
+        world.probe(n, refreshX, refreshZ, refreshHint, reach, refreshFloor, refreshWater, refreshState);
+        for (int j = 0; j < n; j++) {
+            int x = refreshX[j], z = refreshZ[j], i = index(x, z);
+            byte state = refreshState[j];
+            boolean open = state == HostWorld.STATE_OPEN;
+            byte kind = open ? (byte) world.kind(x, refreshFloor[j], z).ordinal() : 0;
+            if (state == t.state[i] && (!open || refreshFloor[j] == t.floorY[i] && refreshWater[j] == t.water[i] && kind == t.kind[i]))
+                continue;
+            drop(t, i); // its channels described the column as it was
+            store(x, z, refreshFloor[j], refreshWater[j], state, kind, refreshHint[j]);
+            columnsChanged++;
+            for (int l = 0; l < listeners.size(); l++) listeners.get(l).columnInvalidated(x, z);
+        }
+        return true;
     }
 
     public void listen(Listener listener) {
@@ -323,7 +425,11 @@ public final class WorldReads {
         Tile t = tile(cx, cz);
         if (t == null) {
             long key = Keys.column(cx, cz);
-            tiles.put(key, t = new Tile());
+            tiles.put(key, t = new Tile(cx, cz));
+            t.stamp = step;
+            // where nothing is ever refreshed the dead are not met at the head: sweep them out now and then
+            if (order.size() > 2 * tiles.size() + 64) order.removeIf(tile -> tile.dead);
+            order.add(t);
             lastKey = key;
             lastTile = t;
         }

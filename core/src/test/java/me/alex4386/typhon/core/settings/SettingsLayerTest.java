@@ -279,6 +279,45 @@ class SettingsLayerTest {
     }
 
     @Test
+    void whatIsPinnedCanAlwaysBeReadBack() {
+        // a sea level of -1 is a datum like any other, although -1 says "follow the parent" when it is set by hand
+        SettingsLayer w = new SettingsLayer(Level.WORLD, "low sea", global, new WorldProfile(-64, 320, -1, WorldProfile.UNKNOWN));
+        SettingsLayer v = new SettingsLayer(Level.VOLCANO, "v", w, null);
+        v.pinAll();
+        assertEquals(-1, v.pins().get("scale.datumY"));
+        SettingsLayer read = new SettingsLayer(Level.VOLCANO, "read", w, null);
+        read.loadPins(v.pins());
+        assertEquals(-1, read.get(Settings.SCALE_DATUM_Y));
+        assertEquals(v.pins(), read.pins());
+        assertThrows(IllegalArgumentException.class, () -> w.load(Map.of("scale.datumY", -1.0)), "an override is still never -1");
+
+        // a derived value the setting would refuse is not derived: no volcano is made with it, and the message says why
+        world.set(Settings.SCALE_MELT_SOURCE_DEPTH, 1);
+        assertTrue(Double.isNaN(world.getOrNaN(Settings.SCALE_UNDERGROUND)), "1 m over 117 blocks is under the 0.01 minimum");
+        SettingsLayer fresh = new SettingsLayer(Level.VOLCANO, "fresh", world, null);
+        UnresolvedSettingException refused = assertThrows(UnresolvedSettingException.class, fresh::pinAll);
+        assertTrue(refused.getMessage().contains("scale.meltSourceDepth 1 over 117 blocks"), refused.getMessage());
+        assertEquals(Map.of(), fresh.pins(), "nothing is pinned");
+    }
+
+    @Test
+    void anUndergroundOfAFewBlocksHasNoDerivedScale() {
+        // the End (sea level at the world's bottom) and a superflat world (one block under the sea level)
+        for (WorldProfile thin : List.of(new WorldProfile(0, 256, 0, WorldProfile.UNKNOWN), new WorldProfile(-64, 320, -63, WorldProfile.UNKNOWN),
+                new WorldProfile(0, 256, 32, 31))) {
+            SettingsLayer w = new SettingsLayer(Level.WORLD, "thin", global, thin);
+            assertTrue(w.resolve(Settings.SCALE_UNDERGROUND).unresolved(), thin.toString());
+            UnresolvedSettingException e = assertThrows(UnresolvedSettingException.class, () -> w.get(Settings.SCALE_UNDERGROUND));
+            assertTrue(e.getMessage().contains("at least 8 are needed"), e.getMessage());
+            assertTrue(w.set(Settings.SCALE_UNDERGROUND, 50).applied());
+            assertEquals(50, w.get(Settings.SCALE_UNDERGROUND), "an explicit value is all it takes");
+        }
+        // eight blocks are enough
+        SettingsLayer shallow = new SettingsLayer(Level.WORLD, "shallow", global, new WorldProfile(0, 256, 8, WorldProfile.UNKNOWN));
+        assertEquals(625, shallow.get(Settings.SCALE_UNDERGROUND));
+    }
+
+    @Test
     void anUnobservedLavaLevelFallsBackToTheWorldBottom() {
         SettingsLayer w = new SettingsLayer(Level.WORLD, "fresh", global, new WorldProfile(-64, 320, 63, WorldProfile.UNKNOWN));
         assertFalse(w.profile().lavaLevelObserved());

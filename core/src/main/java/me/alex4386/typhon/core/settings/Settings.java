@@ -19,6 +19,13 @@ import me.alex4386.typhon.core.settings.Setting.Type;
 public final class Settings {
     /** "Follow the parent", at every layer. Never a valid explicit value. */
     public static final double INHERIT = -1;
+    /**
+     * Fewest blocks between the datum and the lava level (or the world's bottom) that
+     * {@code scale.underground} is derived from. A thinner underground says nothing about a depth of
+     * kilometres (a superflat world, the End), and lava this close to sea level is not the lava of the
+     * world's bottom (the Nether's ocean): such a world gets no derived value, it needs an explicit one.
+     */
+    public static final int MIN_UNDERGROUND_BLOCKS = 8;
 
     private static final Map<String, Setting> BY_KEY = new ConcurrentHashMap<>();
     private static volatile Setting[] all = new Setting[0];
@@ -130,7 +137,9 @@ public final class Settings {
     /**
      * The sea level (datum) down to the lava at the world's bottom stands for the depth of the melt
      * source. Without an observed lava level the world bottom is used; a world with neither a
-     * bottom nor an observation has no default.
+     * bottom nor an observation has no default, and neither has one whose underground is thinner
+     * than {@link #MIN_UNDERGROUND_BLOCKS} or whose result is outside the setting's range: a value that
+     * could not be set by hand is not derived either.
      */
     private static double deriveUnderground(WorldProfile world, SettingsLayer at) {
         double datum = at.getOrNaN(SCALE_DATUM_Y);
@@ -141,7 +150,31 @@ public final class Settings {
             lava = world.minY();
         }
         double blocks = datum - lava;
-        if (!(blocks > 0)) return Double.NaN; // also when the datum is unresolved
-        return depth / blocks;
+        if (!(blocks >= MIN_UNDERGROUND_BLOCKS)) return Double.NaN; // also when the datum is unresolved
+        double value = depth / blocks;
+        return SCALE_UNDERGROUND.check(value) == null ? value : Double.NaN;
+    }
+
+    /**
+     * Why a setting has no value at a layer, for the message that asks for an explicit one; null when
+     * there is nothing more to say than that.
+     */
+    static String whyUnresolved(Setting s, SettingsLayer at) {
+        if (s != SCALE_UNDERGROUND) return null;
+        WorldProfile world = at.profile();
+        double datum = at.getOrNaN(SCALE_DATUM_Y), depth = at.getOrNaN(SCALE_MELT_SOURCE_DEPTH);
+        if (datum != datum) return "scale.datumY has no value here either";
+        int lava = world.lavaLevelY();
+        if (lava == WorldProfile.UNKNOWN) {
+            if (!world.verticallyBounded()) return "the world has no bottom and no lava level was observed";
+            lava = world.minY();
+        }
+        double blocks = datum - lava;
+        if (!(blocks >= MIN_UNDERGROUND_BLOCKS))
+            return "only " + Setting.format(Math.max(0, blocks)) + " blocks lie between the datum (Y " + Setting.format(datum)
+                    + ") and the " + (world.lavaLevelObserved() ? "lava level" : "bottom of the world") + " (Y " + lava
+                    + "); at least " + MIN_UNDERGROUND_BLOCKS + " are needed to derive it";
+        return "scale.meltSourceDepth " + Setting.format(depth) + " over " + Setting.format(blocks) + " blocks would be "
+                + Setting.format(depth / blocks) + ", and it " + SCALE_UNDERGROUND.check(depth / blocks);
     }
 }

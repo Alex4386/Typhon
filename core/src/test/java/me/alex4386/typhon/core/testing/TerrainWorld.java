@@ -27,6 +27,8 @@ public class TerrainWorld implements HostWorld {
     private final Long2IntOpenHashMap top = new Long2IntOpenHashMap();
     /** Blocks written; of those, into closed columns; probe calls; rock placed as new blocks; floors turned to rock. */
     public int placeCalls, closedWrites, probeCalls, rockPlaced, converted;
+    /** {@link #open} calls. */
+    public int openCalls;
 
     public TerrainWorld(IntBinaryOperator floor) {
         this.floor = floor;
@@ -45,7 +47,8 @@ public class TerrainWorld implements HostWorld {
 
     @Override
     public boolean open(int x, int y, int z) {
-        return !closed.test(x, z);
+        openCalls++;
+        return y >= minY && y < maxY && !closed.test(x, z);
     }
 
     @Override
@@ -105,7 +108,7 @@ public class TerrainWorld implements HostWorld {
             int y = floor.applyAsInt(x, z);
             if (placed.containsKey(Keys.column(x, z))) {
                 y = surfaceY(x, z);
-                while (y >= minY && !solid(kind(x, y, z))) y--;
+                while (y >= minY && !HostWorld.ground(kind(x, y, z))) y--;
             }
             if (y < minY) {
                 state[i] = STATE_UNKNOWN;

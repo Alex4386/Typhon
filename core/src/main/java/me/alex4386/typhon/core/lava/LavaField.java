@@ -15,6 +15,9 @@ import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.store.Json;
 import me.alex4386.typhon.core.visual.VentVisual;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -63,9 +66,14 @@ import java.util.PriorityQueue;
  *
  * <p><b>Work</b> follows the part of the field that moves. A cell that moved nothing in its update, was
  * not fed and is not waiting for a terrain read goes to sleep: it leaves the list swept every internal
- * step and is only cooled, one of {@value #BUCKETS} buckets per step, over the time since its last
- * turn. It wakes when it receives lava, when a neighbour's surface drops below its own or a neighbour
- * freezes, and when the terrain beside it is read again.
+ * step and is only cooled, over the time since its last turn, when its next turn is due. That is when
+ * its crust, the melt under it or its margin over the solidus would have changed by a tenth, and never
+ * sooner than {@value #MIN_REST_STEPS} internal steps: a crust grows as √t, so the turns of a cell
+ * grow apart as it ages and a lake that stands for days costs a handful of updates per step, whatever
+ * its size and however many internal steps a tick holds. It wakes when it receives lava, when a
+ * neighbour's surface drops below its own or a neighbour freezes, and when the terrain beside it changed.
+ * Time the work budget could not pay for stays owed up to {@link LavaConfig#maxLagS}; beyond that it is
+ * given up ({@link Stats#skippedSeconds}) and the field runs in slow motion instead of falling behind for ever.
  *
  * <p>Simplifications: cells are updated in place, in order, so volume can cross more than one cell in
  * an internal step along that order; the terrain under a cell is read once, when lava first reaches
@@ -91,8 +99,12 @@ public final class LavaField {
     private static final double[] LENGTH = {1, 1, 1, 1, ROOT2, ROOT2, ROOT2, ROOT2},
             WIDTH = {2.0 / 3, 2.0 / 3, 2.0 / 3, 2.0 / 3, ROOT2 / 6, ROOT2 / 6, ROOT2 / 6, ROOT2 / 6},
             CAP = {2.0 / 3, 2.0 / 3, 2.0 / 3, 2.0 / 3, 1.0 / 6, 1.0 / 6, 1.0 / 6, 1.0 / 6};
-    /** Sleeping cells are cooled one bucket per internal step. */
-    static final int BUCKETS = 16;
+    /** A sleeping cell is cooled again after this many internal steps at the soonest, and at the latest. */
+    static final int MIN_REST_STEPS = 16, MAX_REST_STEPS = 1 << 14;
+    /** Share of its crust, melt or margin over the solidus a sleeping cell may change by between two turns. */
+    private static final double REST_SHARE = 0.1;
+    /** {@link #step} calls between two tries to write the cells whose column was closed. */
+    private static final int UNPARK_CALLS = 64;
     private static final double STEFAN_BOLTZMANN = 5.670374e-8, WATER_DENSITY = 1000;
     /** Heat that turns a kilogram of sea water into steam, apart from warming it to the boil (J/kg). */
     private static final double WATER_HEAT_CAPACITY = 4186, VAPORISATION_J_PER_KG = 2.26e6;
@@ -113,8 +125,13 @@ public final class LavaField {
         double h, t, crust, silica, age;
         /** The ground the lava stands on: its temperature when the lava arrived (°C) and the warm rock's thickness (m). */
         double groundC, groundSlabM;
-        /** The field's clock up to which the cell was cooled, and the crust's growth rate in that cooling (m/s). */
-        double cooledAt, growth;
+        /**
+         * The field's clock up to which the cell was cooled, and the rates of that cooling: the crust's
+         * growth (m/s) and the core's cooling (K/s).
+         */
+        double cooledAt, growth, cooling;
+        /** Read from disk and not taken up yet: the time it had not been cooled over when it was saved (s). */
+        double uncooled;
         /** Blocks the world shows for this cell now, and as what. */
         int shown;
         BlockKind shownKind = BlockKind.LAVA;
@@ -125,10 +142,11 @@ public final class LavaField {
         /** Once frozen: what the column keeps ({@link Ground}), and the order it froze in. */
         double residual, frozenC, slabM, frozenAt;
         long seq;
-        /** Position in the active list, or in its bucket of sleeping cells. */
+        /** Position in the active list, or in the heap of sleeping cells. */
         int index;
-        /** The bucket it sleeps in; -1 while it is active (or frozen). */
-        int bucket = -1;
+        /** Sleeping: out of the sweep, in the heap, until the internal step {@link #due}. */
+        boolean asleep;
+        long due;
         /** Fed since its last update; in the write queue; lava of a vent reached it; it met a column that is not read yet. */
         boolean fed, queued, vent, asked;
         /** The frozen cell this one stands on, if that was not written yet. */
@@ -183,14 +201,17 @@ public final class LavaField {
      * @param sleepingCells of those, only cooled in turns
      * @param lengthM farthest lava of a vent has reached from the field's origin; splashes do not count
      * @param areaM2 ground under lava now
-     * @param lagSeconds physical time the field still has to catch up (grows while the work budget binds)
+     * @param lagSeconds physical time the field still has to catch up (grows while the work budget
+     *     binds, up to {@link LavaConfig#maxLagS} plus one call's time)
      * @param steamKgPerS water boiled off by lava in water over the last internal step
+     * @param skippedSeconds physical time given up because the field could not keep up: it is this far
+     *     behind the world for good (0 for a field the budget never held back for long)
      */
     public record Stats(double eruptedM3, double pendingM3, double fieldM3, double solidifiedM3, double residualM3,
             double droppedM3, long placedBlocks, long waitingBlocks, int waitingCells, int cells, int activeCells,
             int sleepingCells,
             double lengthM, double areaM2, double seconds, double lagSeconds, double steamKgPerS,
-            int cellUpdatesLastStep, int blocksLastStep) {}
+            int cellUpdatesLastStep, int blocksLastStep, double skippedSeconds) {}
 
     public final LavaWorld lava;
     /** Uid of the volcano and the field's name in it: what region files call this field. */
@@ -209,17 +230,27 @@ public final class LavaField {
     private double displayM;
 
     private final ArrayList<Cell> active = new ArrayList<>();
-    @SuppressWarnings("unchecked")
-    private final ArrayList<Cell>[] sleeping = new ArrayList[BUCKETS];
+    /** The sleeping cells, a binary heap by {@link Cell#due}. */
+    private Cell[] heap = new Cell[64];
+    private int heapSize;
     private final ArrayDeque<Cell> dirty = new ArrayDeque<>();
+    /**
+     * Queued cells whose column was closed when their turn to be written came, by chunk, in the order
+     * they were queued; and those columns. They go back to the front of the queue when their chunk
+     * loads, and every {@value #UNPARK_CALLS} calls.
+     */
+    private final Long2ObjectOpenHashMap<ArrayList<Cell>> parked = new Long2ObjectOpenHashMap<>();
+    private final LongOpenHashSet parkedColumns = new LongOpenHashSet();
     private final ArrayList<Source> sources = new ArrayList<>();
 
-    private double seconds, debt, eruptedM3, solidifiedM3, residualM3, droppedM3, lengthM, steamJ, steamKgPerS;
+    private double seconds, debt, skippedS, eruptedM3, solidifiedM3, residualM3, droppedM3, lengthM, steamJ, steamKgPerS;
     /** Sum of the thickness of every molten cell (m). */
     private double standingM;
-    private long placedBlocks, waitingBlocks, steps;
-    private int liveCells, waitingCells, cursor, bucketCursor, sweepBucket, nextBucket, ceiling = Integer.MAX_VALUE, updates, written;
+    private long placedBlocks, waitingBlocks, steps, calls;
+    private int liveCells, waitingCells, cursor, sleepCount, ceiling = Integer.MAX_VALUE, updates, written;
     private boolean inSweep;
+    /** Cooling sub-steps since the field was made: a cell update is one, the turn of a sleeping cell may be several. */
+    long coolCalls;
     /** The field's clock when the running {@link #step} began: with the world's clock it dates what freezes. */
     private double stepStart;
     /** Cells of this field that were read from disk and wait for their section: thickness, count and rock. */
@@ -250,7 +281,6 @@ public final class LavaField {
         area = scale.columnAreaM2();
         dt = block / config.courantSpeedMPerS;
         displayM = settings.get(Settings.SCALE_LAVA_DISPLAY_THICKNESS);
-        for (int b = 0; b < BUCKETS; b++) sleeping[b] = new ArrayList<>();
     }
 
     // --- supply ---
@@ -302,17 +332,24 @@ public final class LavaField {
         ceiling = world.maxY() == HostWorld.UNKNOWN ? Integer.MAX_VALUE : world.maxY() - 1;
         stepStart = seconds;
         lava.adopt(world);
+        lava.refreshTerrain();
+        if (++calls % UNPARK_CALLS == 0) unparkAll();
         double display = settings.get(Settings.SCALE_LAVA_DISPLAY_THICKNESS);
         if (display != displayM) {
             displayM = display;
             for (Cell cell : active) show(cell);
-            for (ArrayList<Cell> bucket : sleeping) for (Cell cell : bucket) show(cell);
+            for (int i = 0; i < heapSize; i++) show(heap[i]);
         }
         for (Source source : sources) {
             if (source.m3PerS <= 0) continue;
             source.pendingM3 += source.m3PerS * elapsed;
             source.owedS += elapsed;
             eruptedM3 += source.m3PerS * elapsed;
+        }
+        // what earlier calls could not pay for is owed up to a limit; the rest is given up
+        if (debt > config.maxLagS) {
+            skippedS += debt - config.maxLagS;
+            debt = config.maxLagS;
         }
         debt += elapsed;
         updates = 0;
@@ -328,20 +365,13 @@ public final class LavaField {
                 beginSweep();
                 inSweep = true;
                 cursor = 0;
-                sweepBucket = (int) (steps % BUCKETS);
-                bucketCursor = sleeping[sweepBucket].size() - 1;
             }
-            // the sleeping cells whose turn it is, last to first: one that freezes or wakes takes the last one's place
-            ArrayList<Cell> bucket = sleeping[sweepBucket];
-            while (bucketCursor >= 0 && updates < budget) {
-                if (bucketCursor >= bucket.size()) {
-                    bucketCursor = bucket.size() - 1;
-                    continue;
-                }
-                rest(bucket.get(bucketCursor--));
+            // the sleeping cells whose turn is due: each leaves the top of the heap for a later step, or freezes
+            while (heapSize > 0 && heap[0].due <= steps && updates < budget) {
+                rest(heap[0]);
                 updates++;
             }
-            if (bucketCursor >= 0) break; // out of budget: the sweep goes on next step, where it stopped
+            if (heapSize > 0 && heap[0].due <= steps) break; // out of budget: the sweep goes on next step, where it stopped
             while (cursor < active.size() && updates < budget) {
                 update(active.get(cursor++));
                 updates++;
@@ -360,7 +390,6 @@ public final class LavaField {
 
     /** Reads the columns the last sweep ran into, in one call, and lets the vents' lava out. */
     private void beginSweep() {
-        lava.sweep(config.terrainRefreshSteps);
         lava.reads.flush();
         for (Source source : sources) {
             if (source.pendingM3 <= 0) continue;
@@ -395,7 +424,7 @@ public final class LavaField {
         if (config.sleep && !moved && !fed && !cell.asked) sleep(cell);
     }
 
-    /** The turn of a sleeping cell: it only cools, over the time since its last turn. */
+    /** The turn of a sleeping cell: it only cools, over the time since its last turn, and says when its next is. */
     private void rest(Cell cell) {
         coolTo(cell, seconds + dt);
         if (solid(cell)) {
@@ -404,6 +433,21 @@ public final class LavaField {
         }
         if (!cell.region.dirty) lava.touch(cell.region);
         show(cell);
+        cell.due = steps + restSteps(cell);
+        siftDown(cell.index);
+    }
+
+    /**
+     * Internal steps until a sleeping cell is cooled again: the time in which, at the rates of its last
+     * cooling, its crust or the melt under it changes by {@link #REST_SHARE} or its core comes that share
+     * nearer to the solidus. So it is looked at again well before it freezes, however long that takes.
+     */
+    private long restSteps(Cell cell) {
+        double interval = MAX_REST_STEPS * dt;
+        if (cell.growth > 0) interval = Math.min(interval, REST_SHARE * Math.min(cell.crust, cell.h - cell.crust) / cell.growth);
+        if (cell.cooling > 0)
+            interval = Math.min(interval, REST_SHARE * (cell.t - LavaRheology.solidusC(cell.silica)) / cell.cooling);
+        return Math.max(MIN_REST_STEPS, (long) (interval / dt));
     }
 
     /** Queues the cell for writing if the world does not show it as it is now. */
@@ -441,9 +485,9 @@ public final class LavaField {
             if (other == null) continue;
             other.neighbours[k ^ 1] = null;
             cell.neighbours[k] = null;
-            if (other.bucket >= 0) wake(other);
+            if (other.asleep) wake(other);
         }
-        if (cell.bucket >= 0) removeSleeping(cell);
+        if (cell.asleep) removeSleeping(cell);
         else removeActive(cell);
         liveCells--;
         if (liveCells == 0) standingM = 0;
@@ -520,7 +564,7 @@ public final class LavaField {
         head -= moved;
         for (int k = 0; k < 8; k++) {
             Cell other = cell.neighbours[k];
-            if (other != null && other.bucket >= 0 && other.base * block + other.above() > head) wake(other);
+            if (other != null && other.asleep && other.base * block + other.above() > head) wake(other);
         }
         return true;
     }
@@ -535,13 +579,14 @@ public final class LavaField {
         cell.silica = (cell.silica * cell.h + silica * thickness) / (cell.h + thickness);
         cell.h += thickness;
         cell.fed = true;
-        if (cell.bucket >= 0) wake(cell);
+        if (cell.asleep) wake(cell);
     }
 
     /**
      * Cools a cell up to {@code until} on the field's clock. A cell in the sweep is one internal step
      * behind, and gets exactly that; one that slept is taken there in sub-steps in which the crust grows
-     * by at most a tenth of itself (and none shorter than the internal step).
+     * by at most a tenth of itself (and none shorter than the internal step). Over such a long sub-step
+     * the crust grows by the mean of the rates at its start and at its end, not at the rate it began with.
      */
     private void coolTo(Cell cell, double until) {
         double remaining = until - cell.cooledAt;
@@ -557,9 +602,10 @@ public final class LavaField {
     }
 
     private void cool(Cell cell, double step) {
-        double since = cell.age;
+        coolCalls++;
+        double since = cell.age, before = cell.t;
         cell.age += step;
-        cell.growth = 0;
+        cell.growth = cell.cooling = 0;
         double melt = cell.h - cell.crust;
         if (melt <= 0) return;
         double density = config.densityKgPerM3, heatCapacity = config.specificHeatJPerKgK;
@@ -568,9 +614,14 @@ public final class LavaField {
 
         // What the surface loses freezes melt onto the crust; the core under it keeps its heat.
         double loss = surfaceLoss(cell.t, cell.crust, wet);
-        if (wet) steamJ += loss * step * block * block;
         double enthalpy = enthalpy(cell.t, liquidus, solidus);
-        double grown = Math.min(melt, loss * step / (density * (enthalpy - heatCapacity * solidus)));
+        double perLoss = step / (density * (enthalpy - heatCapacity * solidus));
+        // A long step of a sleeping cell: the loss falls as the crust thickens, and the rate it began with
+        // would overshoot. The mean of the loss now and under the crust that rate would give (Heun) is
+        // within a thousandth of the exact growth where the crust conducts all of it (c² rising evenly).
+        if (step > dt) loss = 0.5 * (loss + surfaceLoss(cell.t, cell.crust + Math.min(melt, loss * perLoss), wet));
+        if (wet) steamJ += loss * step * block * block;
+        double grown = Math.min(melt, loss * perLoss);
         cell.crust += grown;
         cell.growth = grown / step;
         melt -= grown;
@@ -593,6 +644,7 @@ public final class LavaField {
                 * (Math.sqrt(cell.age) - Math.sqrt(since)) / Math.sqrt(Math.PI * diffusivity);
         enthalpy -= toGround / (density * melt);
         cell.t = Math.max(wet ? config.waterC : config.ambientC, temperature(enthalpy, liquidus, solidus));
+        cell.cooling = (before - cell.t) / step;
     }
 
     /** Heat leaving the top of a column (W/m²): what conduction through the crust delivers to its surface. */
@@ -691,7 +743,8 @@ public final class LavaField {
                 lookSlabM = 0;
                 lookAge = 0;
             } else {
-                lookVeneer = g.residualM;
+                // what stands on the floor is a share of a block, whatever length the depositing field gave a block
+                lookVeneer = g.blockM == (float) block ? g.residualM : g.residualM / g.blockM * block;
                 lookGroundC = lava.temperatureC(g.frozenC, g.slabM, g.frozenAtS, config);
                 lookSlabM = g.slabM;
                 lookAge = remembered(g.heatedS, g.frozenAtS);
@@ -723,7 +776,7 @@ public final class LavaField {
     /** Puts a molten cell into the field: the column table, its neighbours, the sweep, its region. */
     private void link(Cell cell) {
         cell.field = this;
-        cell.bucket = -1;
+        cell.asleep = false;
         cell.index = active.size();
         active.add(cell);
         liveCells++;
@@ -756,25 +809,58 @@ public final class LavaField {
     }
 
     private void removeSleeping(Cell cell) {
-        ArrayList<Cell> bucket = sleeping[cell.bucket];
-        Cell last = bucket.removeLast();
-        if (last != cell) {
-            bucket.set(cell.index, last);
-            last.index = cell.index;
-        }
-        cell.bucket = -1;
+        int i = cell.index;
+        Cell last = heap[--heapSize];
+        heap[heapSize] = null;
+        cell.asleep = false;
+        if (last == cell) return;
+        heap[i] = last;
+        last.index = i;
+        siftDown(i);
+        siftUp(last.index);
     }
 
+    /** Its first turn comes within {@value #MIN_REST_STEPS} steps, spread so that cells that settle together do not all come due together. */
     private void sleep(Cell cell) {
         removeActive(cell);
-        cell.bucket = nextBucket++ & BUCKETS - 1;
-        ArrayList<Cell> bucket = sleeping[cell.bucket];
-        cell.index = bucket.size();
-        bucket.add(cell);
+        cell.asleep = true;
+        cell.due = steps + 1 + (sleepCount++ & MIN_REST_STEPS - 1);
+        if (heapSize == heap.length) heap = Arrays.copyOf(heap, heapSize * 2);
+        heap[heapSize] = cell;
+        cell.index = heapSize++;
+        siftUp(cell.index);
+    }
+
+    private void siftUp(int i) {
+        Cell cell = heap[i];
+        while (i > 0) {
+            int parent = (i - 1) >>> 1;
+            Cell p = heap[parent];
+            if (p.due <= cell.due) break;
+            heap[i] = p;
+            p.index = i;
+            i = parent;
+        }
+        heap[i] = cell;
+        cell.index = i;
+    }
+
+    private void siftDown(int i) {
+        Cell cell = heap[i];
+        for (int child; (child = 2 * i + 1) < heapSize; i = child) {
+            if (child + 1 < heapSize && heap[child + 1].due < heap[child].due) child++;
+            Cell c = heap[child];
+            if (cell.due <= c.due) break;
+            heap[i] = c;
+            c.index = i;
+        }
+        heap[i] = cell;
+        cell.index = i;
     }
 
     /** Puts a sleeping cell back into the sweep; it is cooled over the time it slept at its next update. */
     void wake(Cell cell) {
+        if (!cell.asleep) return;
         removeSleeping(cell);
         cell.index = active.size();
         active.add(cell);
@@ -810,16 +896,20 @@ public final class LavaField {
 
     /**
      * Writes queued cells to the world, oldest first, until the next would take it past {@code budget}
-     * blocks. A column is never split, so one taller than the whole budget is still written, alone.
-     * Closed columns wait. Whatever waits keeps its place in the order: a column's cells are written oldest first.
+     * blocks; the rest is not looked at. A column is never split, so one taller than the whole budget
+     * is still written, alone. A cell whose column is closed is set aside with its chunk
+     * ({@link #parked}) and asked again when that chunk loads, or after a while; later cells of its
+     * column wait behind it, so a column's cells are always written oldest first.
      */
     private void sync(HostWorld world, int budget) {
         written = 0;
-        boolean full = false;
-        for (int left = dirty.size(); left > 0; left--) {
-            Cell cell = dirty.poll();
-            if (full) {
-                dirty.add(cell);
+        while (!dirty.isEmpty()) {
+            Cell cell = dirty.peek();
+            long column = Keys.column(cell.x, cell.z);
+            // an older cell of its column waits already: it waits behind it, and the host is not asked
+            if (!parkedColumns.isEmpty() && parkedColumns.contains(column)) {
+                dirty.poll();
+                parked.get(Keys.column(cell.x >> 4, cell.z >> 4)).add(cell);
                 continue;
             }
             boolean solid = cell.rock >= 0;
@@ -831,13 +921,16 @@ public final class LavaField {
             boolean convert = floor != null && cell.veneer == 0;
             int cost = (solid || kind != cell.shownKind ? Math.max(blocks, cell.shown) : Math.abs(blocks - cell.shown))
                     + (convert ? 1 : 0);
-            if (!world.open(cell.x, cell.base + 1, cell.z)) {
-                dirty.add(cell);
-                continue;
-            }
-            if (written > 0 && written + cost > budget) {
-                dirty.add(cell);
-                full = true;
+            if (written > 0 && written + cost > budget) break; // the rest keeps its place for the next step
+            dirty.poll();
+            // asked at the highest block it writes: its floor where it shows nothing (a film, or the top of the world)
+            int tall = Math.max(blocks, cell.shown);
+            if (!world.open(cell.x, tall == 0 ? cell.base : Math.min(cell.base + 1, ceiling), cell.z)) {
+                long chunk = Keys.column(cell.x >> 4, cell.z >> 4);
+                ArrayList<Cell> waiting = parked.get(chunk);
+                if (waiting == null) parked.put(chunk, waiting = new ArrayList<>());
+                waiting.add(cell);
+                parkedColumns.add(column);
                 continue;
             }
             cell.queued = false;
@@ -872,6 +965,28 @@ public final class LavaField {
                 Math.exp(-depth / config.quenchFragmentationDepthM));
     }
 
+    /** The chunk loaded: the cells that waited for it are next in the queue, in their order. */
+    void unpark(int cx, int cz) {
+        if (parked.isEmpty()) return;
+        ArrayList<Cell> waiting = parked.remove(Keys.column(cx, cz));
+        if (waiting != null) requeue(waiting);
+    }
+
+    private void unparkAll() {
+        if (parked.isEmpty()) return;
+        for (ArrayList<Cell> waiting : parked.values()) requeue(waiting);
+        parked.clear();
+    }
+
+    /** To the front, so that they stay ahead of the younger cells of their columns that were queued since. */
+    private void requeue(ArrayList<Cell> waiting) {
+        for (int i = waiting.size() - 1; i >= 0; i--) {
+            Cell cell = waiting.get(i);
+            parkedColumns.remove(Keys.column(cell.x, cell.z));
+            dirty.addFirst(cell);
+        }
+    }
+
     private void put(Cell cell, int above, BlockKind kind, byte mode) {
         if (written == wx.length) {
             int size = written * 2;
@@ -899,10 +1014,11 @@ public final class LavaField {
         stepStart = seconds;
         inSweep = false;
         while (!active.isEmpty()) freeze(active.getLast());
-        for (ArrayList<Cell> bucket : sleeping) while (!bucket.isEmpty()) freeze(bucket.getLast());
+        while (heapSize > 0) freeze(heap[heapSize - 1]);
         for (Source source : sources) eruptedM3 -= source.pendingM3;
         sources.clear();
         debt = 0;
+        unparkAll();
         sync(world, Integer.MAX_VALUE);
     }
 
@@ -915,7 +1031,7 @@ public final class LavaField {
         return new Stats(eruptedM3, pending, (standingM + expectedM) * area, solidifiedM3, residualM3, droppedM3,
                 placedBlocks, waitingBlocks + expectedBlocks, waitingCells + expectedFrozen, cells, active.size(),
                 liveCells - active.size(), lengthM,
-                cells * block * block, seconds, debt, steamKgPerS, updates, written);
+                cells * block * block, seconds, debt, steamKgPerS, updates, written, skippedS);
     }
 
     /**
@@ -928,9 +1044,12 @@ public final class LavaField {
         return top != null && top.field == this && lava.holds(x, y, z);
     }
 
+    /** The molten cell of a column as it is now: a sleeping one is cooled over the time since its last turn first. */
     private Cell molten(int x, int z) {
         Cell cell = lava.columns.get(Keys.column(x, z));
-        return cell != null && cell.field == this && cell.rock < 0 ? cell : null;
+        if (cell == null || cell.field != this || cell.rock >= 0) return null;
+        if (cell.asleep && !inSweep) coolTo(cell, seconds);
+        return cell;
     }
 
     /** Lava standing in a column, crust included (m), 0 where there is none. */
@@ -959,13 +1078,12 @@ public final class LavaField {
     public List<VentVisual.LavaCell> visual(BlockPos origin, double focusX, double focusZ, int max) {
         Comparator<Cell> nearest = Comparator.comparingDouble(c -> Math.hypot(c.x - focusX, c.z - focusZ));
         PriorityQueue<Cell> kept = new PriorityQueue<>(nearest.reversed());
-        for (int b = -1; b < BUCKETS; b++) {
-            for (Cell cell : b < 0 ? active : sleeping[b]) {
-                int dx = cell.x - origin.x(), dy = cell.base + 1 - origin.y(), dz = cell.z - origin.z();
-                if ((short) dx != dx || (short) dy != dy || (short) dz != dz) continue;
-                kept.add(cell);
-                if (kept.size() > max) kept.poll();
-            }
+        for (int i = 0; i < liveCells; i++) {
+            Cell cell = molten(i);
+            int dx = cell.x - origin.x(), dy = cell.base + 1 - origin.y(), dz = cell.z - origin.z();
+            if ((short) dx != dx || (short) dy != dy || (short) dz != dz) continue;
+            kept.add(cell);
+            if (kept.size() > max) kept.poll();
         }
         ArrayList<Cell> sorted = new ArrayList<>(kept);
         sorted.sort(nearest);
@@ -980,16 +1098,24 @@ public final class LavaField {
     /** Where lava is boiling water off, for steam: the water surface over at most {@code max} submerged molten cells. */
     public List<BlockPos> steam(int max) {
         ArrayList<BlockPos> result = new ArrayList<>();
-        for (int b = -1; b < BUCKETS && result.size() < max; b++) {
-            for (Cell cell : b < 0 ? active : sleeping[b]) {
-                if (result.size() >= max) break;
-                if (underWater(cell) && !solid(cell)) result.add(new BlockPos(cell.x, cell.base + cell.water + 1, cell.z));
-            }
+        for (int i = 0; i < liveCells && result.size() < max; i++) {
+            Cell cell = molten(i);
+            if (underWater(cell) && !solid(cell)) result.add(new BlockPos(cell.x, cell.base + cell.water + 1, cell.z));
         }
         return result;
     }
 
+    /** The i-th molten cell: the active ones, then the sleeping ones. */
+    private Cell molten(int i) {
+        return i < active.size() ? active.get(i) : heap[i - active.size()];
+    }
+
     // --- persistence ---
+
+    /** The field's clock less the time a molten cell has been cooled up to: what a sleeping cell still owes (s). */
+    double uncooled(Cell cell) {
+        return Math.max(0, seconds - cell.cooledAt);
+    }
 
     /** A stored cell of this field waits for its section ({@code sign} 1), or no longer does (-1). */
     void expect(Cell cell, int sign) {
@@ -1030,7 +1156,7 @@ public final class LavaField {
             waitingBlocks += cell.rock;
             waitingCells++;
         } else {
-            cell.cooledAt = seconds;
+            cell.cooledAt = seconds - cell.uncooled; // a cell that slept when it was saved still owes that cooling
             standingM += cell.h;
             link(cell);
         }
@@ -1041,11 +1167,13 @@ public final class LavaField {
     /** The field is forgotten by its world: its cells leave the shared tables as they are. */
     void abandon() {
         ArrayList<Cell> all = new ArrayList<>(active);
-        for (ArrayList<Cell> bucket : sleeping) all.addAll(bucket);
+        for (int i = 0; i < heapSize; i++) all.add(heap[i]);
+        unparkAll();
         for (Cell cell : dirty) if (cell.rock >= 0) all.add(cell);
         for (Cell cell : all) lava.release(cell);
         active.clear();
-        for (ArrayList<Cell> bucket : sleeping) bucket.clear();
+        Arrays.fill(heap, 0, heapSize, null);
+        heapSize = 0;
         dirty.clear();
         liveCells = waitingCells = 0;
         waitingBlocks = 0;

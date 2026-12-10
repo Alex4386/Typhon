@@ -32,6 +32,8 @@ public final class WorldStore implements AutoCloseable {
     private final VolcanoFiles volcanoes;
     private final List<LayerStore<?>> layers = new ArrayList<>();
     private boolean closed;
+    /** Set by the writer's thread when world.json could not be written: the next save writes it again. */
+    private final java.util.concurrent.atomic.AtomicBoolean worldFileFailed = new java.util.concurrent.atomic.AtomicBoolean();
 
     private WorldStore(Path directory, StoreIo io, WorldFile world) {
         this.directory = directory;
@@ -99,9 +101,9 @@ public final class WorldStore implements AutoCloseable {
         long[] bytes = new long[1];
         for (LayerStore<?> layer : layers) layer.save(sequence, counts, bytes);
         int files = volcanoes.save();
-        if (counts[0] + counts[1] + files > 0 || world.dirty()) {
+        if (counts[0] + counts[1] + files > 0 || world.dirty() || worldFileFailed.getAndSet(false)) {
             byte[] json = Json.bytes(world.toJson(sequence));
-            io.write(directory.resolve("world.json"), () -> json);
+            io.write(directory.resolve("world.json"), () -> json, () -> worldFileFailed.set(true));
             world.saved(sequence);
             files++;
             bytes[0] += json.length;
@@ -116,6 +118,14 @@ public final class WorldStore implements AutoCloseable {
      */
     public void sectionLoaded(long sectionKey, HostWorld world) {
         for (int i = 0; i < layers.size(); i++) layers.get(i).sectionLoaded(sectionKey, world);
+    }
+
+    /**
+     * The host loaded a whole column of sections, {@code minSy} to {@code maxSy} inclusive: as
+     * {@link #sectionLoaded} for each, at one lookup per layer and vertical region.
+     */
+    public void columnLoaded(int sx, int sz, int minSy, int maxSy, HostWorld world) {
+        for (int i = 0; i < layers.size(); i++) layers.get(i).columnLoaded(sx, sz, minSy, maxSy, world);
     }
 
     /** Drops clean regions nobody asked for during the last {@code idleNanos} from memory, in every layer. */

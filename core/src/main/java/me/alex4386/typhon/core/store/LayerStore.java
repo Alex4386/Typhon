@@ -13,6 +13,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
  * The regions of one layer of one world: loaded from disk on first use, written when dirty, dropped
@@ -36,6 +37,10 @@ public final class LayerStore<R> {
     private final StoreIo io;
     private final Long2ObjectOpenHashMap<Entry<R>> regions = new Long2ObjectOpenHashMap<>();
     private final LongOpenHashSet dirty = new LongOpenHashSet();
+    /** Regions whose file could not be written or deleted; added by the writer's thread, taken back into {@link #dirty}. */
+    private final ConcurrentLinkedQueue<Long> failed = new ConcurrentLinkedQueue<>();
+    /** Regions in memory that still have unverified sections. */
+    private int unverifiedRegions;
 
     private long lastKey;
     private Entry<R> lastEntry;
@@ -108,9 +113,26 @@ public final class LayerStore<R> {
 
     /** The host loaded a section: reconciles it if its region is in memory and still unverified there. */
     void sectionLoaded(long sectionKey, HostWorld world) {
+        if (unverifiedRegions == 0) return;
         long regionKey = Keys.regionOfSection(sectionKey);
         Entry<R> e = lastEntry != null && lastKey == regionKey ? lastEntry : regions.get(regionKey);
         if (e != null && e.unverified != null) reconcile(e, sectionKey, world);
+    }
+
+    /**
+     * The host loaded the column of sections {@code sx, sz} from section {@code minSy} to {@code maxSy}
+     * (inclusive): one lookup per vertical region, and nothing at all while no region in memory is unverified.
+     */
+    void columnLoaded(int sx, int sz, int minSy, int maxSy, HostWorld world) {
+        if (unverifiedRegions == 0) return;
+        int rx = sx >> Keys.REGION_SECTION_SHIFT, rz = sz >> Keys.REGION_SECTION_SHIFT;
+        for (int ry = minSy >> Keys.REGION_SECTION_SHIFT; ry <= maxSy >> Keys.REGION_SECTION_SHIFT; ry++) {
+            Entry<R> e = regions.get(Keys.region(rx, ry, rz));
+            if (e == null || e.unverified == null) continue;
+            int from = Math.max(minSy, ry << Keys.REGION_SECTION_SHIFT);
+            int to = Math.min(maxSy, (ry + 1 << Keys.REGION_SECTION_SHIFT) - 1);
+            for (int sy = from; sy <= to && e.unverified != null; sy++) reconcile(e, Keys.section(sx, sy, sz), world);
+        }
     }
 
     private boolean reconcile(Entry<R> e, long sectionKey, HostWorld world) {
@@ -122,8 +144,16 @@ public final class LayerStore<R> {
         if (layer.reconcile(e.region, sectionKey, world)) dirty.add(Keys.regionOfSection(sectionKey));
         sectionsReconciled++;
         e.unverified[i >> 6] &= ~bit;
-        if (--e.unverifiedCount == 0) e.unverified = null;
+        if (--e.unverifiedCount == 0) {
+            e.unverified = null;
+            unverifiedRegions--;
+        }
         return true;
+    }
+
+    /** Takes the regions whose write failed since the last call back into the dirty set. */
+    private void takeFailed() {
+        for (Long key = failed.poll(); key != null; key = failed.poll()) dirty.add(key.longValue());
     }
 
     /** Drops regions from memory that are not dirty and were not asked for during the last {@code idleNanos}. */
@@ -131,11 +161,22 @@ public final class LayerStore<R> {
         if (io == null) return; // in memory only: there is no file to read it back from
         long now = System.nanoTime();
         if (lastEntry != null) lastEntry.touchedNanos = now; // asked for without a stamp, see entry()
+        // A region whose file is still being written stays: if that write fails, memory is the only place
+        // its data is. Whether it is being written is asked before the failures are taken, so a write
+        // that was over by then has already said if it failed.
+        LongOpenHashSet idle = new LongOpenHashSet();
         for (ObjectIterator<Long2ObjectOpenHashMap.Entry<Entry<R>>> it = regions.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
             Long2ObjectOpenHashMap.Entry<Entry<R>> e = it.next();
-            if (now - e.getValue().touchedNanos < idleNanos || dirty.contains(e.getLongKey())
-                    || layer.keep(e.getValue().region)) continue;
-            it.remove();
+            if (now - e.getValue().touchedNanos < idleNanos || layer.keep(e.getValue().region)
+                    || io.pending(file(e.getLongKey()))) continue;
+            idle.add(e.getLongKey());
+        }
+        takeFailed();
+        for (LongIterator it = idle.iterator(); it.hasNext(); ) {
+            long key = it.nextLong();
+            if (dirty.contains(key)) continue;
+            Entry<R> e = regions.remove(key);
+            if (e.unverified != null) unverifiedRegions--;
         }
         lastEntry = null;
     }
@@ -177,6 +218,7 @@ public final class LayerStore<R> {
                 e.unverified = new long[Keys.REGION_SECTIONS / 64];
                 java.util.Arrays.fill(e.unverified, -1L);
                 e.unverifiedCount = Keys.REGION_SECTIONS;
+                unverifiedRegions++;
                 regionsRead++;
             }
         } catch (IOException | RuntimeException failure) {
@@ -184,28 +226,36 @@ public final class LayerStore<R> {
             io.setAside(file, failure.getMessage() == null ? failure.toString() : failure.getMessage());
             regionsSetAside++;
             e.region = null;
+            if (e.unverified != null) unverifiedRegions--;
             e.unverified = null;
         }
         if (e.region == null) e.region = layer.empty(regionKey);
         return e;
     }
 
-    /** Queues every dirty region. Serialises on the caller; compression, checksum and the file happen on the writer. */
+    /**
+     * Queues every dirty region. Serialises on the caller; compression, checksum and the file happen on
+     * the writer. A region is clean once its file is queued; one that could not be serialised stays
+     * dirty, and one whose file then cannot be written is dirty again by the next save, which retries it.
+     */
     void save(long sequence, int[] counts, long[] bytes) {
         if (io == null) {
             dirty.clear();
             return;
         }
+        takeFailed();
         if (dirty.isEmpty()) return;
         ByteArrayOutputStream buffer = new ByteArrayOutputStream(1 << 16);
+        LongOpenHashSet kept = null;
         for (LongIterator it = dirty.iterator(); it.hasNext(); ) {
             long key = it.nextLong();
             Entry<R> e = regions.get(key);
             if (e == null) continue;
             layer.beforeSave(e.region);
             Path file = file(key);
+            Long boxed = key;
             if (layer.isEmpty(e.region)) {
-                io.delete(file);
+                io.delete(file, () -> failed.add(boxed));
                 counts[1]++;
                 continue;
             }
@@ -217,15 +267,18 @@ public final class LayerStore<R> {
             } catch (IOException | RuntimeException failure) {
                 io.log(System.Logger.Level.ERROR, "Typhon store: could not serialise " + file + ": " + failure);
                 counts[2]++;
+                if (kept == null) kept = new LongOpenHashSet();
+                kept.add(key);
                 continue;
             }
             byte[] raw = buffer.toByteArray();
             String id = layer.id();
             int version = layer.version();
-            io.write(file, () -> RegionFile.encode(id, version, key, sequence, raw, raw.length));
+            io.write(file, () -> RegionFile.encode(id, version, key, sequence, raw, raw.length), () -> failed.add(boxed));
             counts[0]++;
             bytes[0] += raw.length;
         }
         dirty.clear();
+        if (kept != null) dirty.addAll(kept);
     }
 }
