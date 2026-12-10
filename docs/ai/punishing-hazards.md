@@ -10,7 +10,20 @@ Status: design only, 2026-12-11. None of this is built.
 - It sits beside the realism defaults and does not replace them. With the layer off, Typhon runs pure physics.
 - The main example is v0.9.x "sentient bombs". The owner has overruled `docs/ai/v0-parity.md` line 140 ("drop candidate"). That line should change to "option layer, tilted sampling".
 - The layer must stay believable. Every single event must be something the volcano could have done anyway.
-- Owner rule (2026-12-11): the tilt is only a slight preference toward player builds, not "much more often". The eruption as a whole must still look natural: the bomb field, the deposit pattern and the statistics must not look skewed. The defaults below follow this: at most about 1.35 times the natural hit rate on a base.
+- Owner rule (2026-12-11): the tilt is only a slight preference toward player builds, not "much more often". The eruption as a whole must still look natural: the bomb field, the deposit pattern and the statistics must not look skewed. With players as the only target (decisions below), the default gives at most 1.1 times the natural hit rate on an exposed player.
+
+## Owner decisions of 2026-12-11
+
+These override the rest of this note where they disagree.
+
+- **Players are the target, not buildings.**
+  - Bases need no targeting. Pyroclastic flows and ordinary eruptions near the vent should wreck them anyway. That is the goal of the build damage rules.
+  - So only the player tilt stays (`punishing.bombs.playerOdds`, slight).
+  - All build tilts are removed: `punishing.bombs.structureOdds`, the ground, lava, lahar, fissure and PDC odds, the build score `Tb`, the patch rule and `hitMemoryDays`.
+  - The placed-block record and `BlockKind.BUILT` stay. They are needed to apply build damage, not to aim.
+- **Damage scale: player-built blocks count as 1 m.**
+  - Damage thresholds for player-built blocks use the block's apparent size of 1 m, not the 10 m world scale.
+  - One bomb that beats a block's threshold breaks that block.
 
 ## Gating
 
@@ -107,7 +120,7 @@ The method is exact rejection sampling over the untilted launcher's own draws.
 Properties:
 
 - Accepted landings have density `p·w / E_p[w]`. Support is kept, so a base beyond reach gets nothing and distance is a hard defence.
-- The gain at a target is at most `1 + kB + kP` (1.35 at the defaults). For builds alone it is at most `1 + kB` (1.25).
+- The gain at a target is at most `1 + kB + kP` (1.1 at the defaults, since kB is removed and only kP = 0.1 remains).
 - Bomb count, mass and size distribution per burst do not change. Only landing points move, so `Placed()` accounting is unaffected.
 - Expected tries per bomb are at most W, about 1.35 at the defaults. The fallback chance is at most `(1 − 1/W)^maxTries`, about 1e-5 for 8 tries.
 - With k = 0, try 0 is always accepted, so the result is bit-identical to the untilted launcher. A test should assert this.
@@ -158,7 +171,10 @@ M-candidate importance resampling was considered instead. It is approximate for 
 - Damage to the player goes through vanilla damage with armour applied, so armour and roofs count.
 - There are no raw energy kills and no setting of HP.
 
-### Scale problem (open)
+### Scale problem (decided: 1 m)
+
+The owner chose the 1 m scale for player-built blocks. The text below is the reasoning that was open.
+
 
 - A bomb hole is about 1 m, while a block is 10 m × 10 m of roof.
 - Either player-built blocks use their apparent 1 m scale for thresholds, or each block keeps a damage state that builds up as hits per 100 m².
@@ -329,7 +345,10 @@ They are ranked from pure physics (no tilt) to the strongest tilt. The user docs
   - The Soufrière Hills rain trigger (Matthews et al. 2002) concerns dome collapse and is not cited here.
 - **Open.** The vertical scale for player excavation: is a pit dug from the surface at 10 m or 40 m per block?
 
-### Slight tilts
+### Slight tilts (removed by owner decision)
+
+Kept for reference only. Builds are not tilted toward.
+
 
 Each tilt uses the same rule as the bombs: rejection over natural candidates, weight `1 + k·Tb`, with fallback to try 0.
 
@@ -358,7 +377,10 @@ Each tilt uses the same rule as the bombs: rejection over natural candidates, we
 - **Counterplay.** Dredging or a berm that makes the other branch lower changes the physics, so the tilt has nothing to choose.
 - **Hooks.** The lahar router is not built yet. It must expose split points as candidate lists.
 
-### Strong tilts (low or zero default)
+### Strong tilts (removed by owner decision)
+
+Kept for reference only.
+
 
 #### Fissure segments along a known dike
 
@@ -407,7 +429,10 @@ The host keeps the record. It is the primary source and is accurate.
 - It also fixes a bug that exists today: `HostWorld.convertible()` lets magma expression replace stone-brick and concrete walls, because those classify as ROCK.
 - With `buildDamage` off, BUILT blocks are protected from conversion. With it on, they take real field damage instead of being converted.
 
-### Patch rule
+### Patch rule (removed by owner decision)
+
+Builds are not targets, so patches are not scored. Kept for reference only.
+
 
 - A patch counts when it has at least `punishing.targets.minBlocks` recorded blocks.
 - With `punishing.targets.requireOwnerOnline` on (the default), it also needs its owner, or a player the owner's claim trusts, to be online within `punishing.targets.playerRadius`.
@@ -470,24 +495,12 @@ Unless noted, each is a "Gameplay value" and is inert while `punishing.enabled` 
 | `punishing.enabled` | toggle, WORLD | off | Master gate for the layer. |
 | `punishing.disclose` | toggle, WORLD | on | Inspect tool shows that the layer is on, the odds, target scores and the reach ring. |
 | `punishing.buildDamage` | toggle, WORLD | on | Real hazard damage applies to player-built blocks. Off: BUILT blocks are protected from conversion. |
-| `punishing.targets.builds` | toggle, WORLD | on | Player builds can be targets. |
 | `punishing.targets.players` | toggle, WORLD | on | Eligible players can be targets. |
-| `punishing.targets.requireOwnerOnline` | toggle, WORLD | on | A patch counts only while its owner or a trusted player is near it. |
-| `punishing.targets.playerRadius` | number, WORLD, blocks, 1–64 | 8 (80 m) | Distance for the owner-online rule. |
-| `punishing.targets.minBlocks` | number, WORLD, 1–1000 | 20 | Recorded blocks needed for a patch. |
-| `punishing.targets.kernelRadius` | number, VOLCANO, blocks, 0.5–16 | 2 | σ of the build score. |
 | `punishing.targets.playerKernelRadius` | number, VOLCANO, blocks, 0.5–16 | 4 | σ of the player score, matched to the viewer cadence. |
 | `punishing.targets.respawnGraceSeconds` | number, WORLD, s (real), 0–600 | 60 | Player not eligible after respawn. |
 | `punishing.targets.legacyMaterials` | toggle, WORLD | on | Count block entities and BUILT palettes in inhabited chunks. |
-| `punishing.bombs.structureOdds` | number, VOLCANO, 0–3 | 0.25 | kB. Gain on builds at most 1+kB. |
 | `punishing.bombs.playerOdds` | number, VOLCANO, 0–3 | 0.1 | kP, only for exposed, eligible players. |
 | `punishing.bombs.maxTries` | number, VOLCANO, 1–64 | 8 | Rejection tries before the natural fallback. |
-| `punishing.bombs.hitMemoryDays` | number, VOLCANO, MC days, 0–30 | 0 | Lowers the score of recently hit cells. Persisted. 0 = off. |
-| `punishing.ground.structureOdds` | number, VOLCANO, 0–3 | 0.25 | Crack, fumarole and collapse nucleation. |
-| `punishing.lava.structureOdds` | number, VOLCANO, 0–3 | 0.25 | Breakouts and near-tied branches. Needs crust-strength noise. |
-| `punishing.lahar.structureOdds` | number, VOLCANO, 0–3 | 0.25 | Avulsion at fillable splits. |
-| `punishing.fissure.structureOdds` | number, VOLCANO, 0–3 | 0 | Segment positions on a fixed dike trace. |
-| `punishing.pdc.structureOdds` | number, VOLCANO, 0–3 | 0 | Mass split at divides only. |
 
 Dropped from the earlier drafts:
 
@@ -517,14 +530,14 @@ Dropped from the earlier drafts:
 
 ## Open questions for the owner
 
-1. Bomb damage scale: should player-built blocks use their apparent 1 m scale for thresholds, or should each 10 m block build up holes per 100 m²?
+1. Answered: player-built blocks use the 1 m scale.
 2. Should `punishing.buildDamage` default to on when the layer is enabled (proposed), or be a second opt-in?
 3. Should disclosure in the inspect tool be on by default? It is honest, but it removes the "it just happened" feel.
-4. Should players be targets at all, or only builds? If players are targets, is a default `playerOdds` of 0.1 acceptable?
+4. Answered: players are the target; builds are not tilted toward.
 5. Should the legacy-material fallback stay on, given that villages and ruins will count as targets ("settlements get hit")?
 6. Should a tilt of the PDC collapse sector among oversteepened sectors be allowed (default 0), or should only the split at divides be tilted?
 7. Should fissure segment tilt be offered at all, and with what default?
-8. Should `hitMemoryDays` be on by default to hide the tilt, given that it is a gameplay curve?
+8. Answered: `hitMemoryDays` is removed with the build tilt.
 9. What vertical scale applies to player cellars and pits (10 m or 40 m per block)? This affects CO2 pooling and hot-aquifer flashing.
 10. Should the layer be allowed on Fabric, where there is no protection hook?
 11. Should the interim Paper bomb path ship before the core launcher, knowing it is only range-capped and less believable?
