@@ -1,4 +1,4 @@
-> This note may be out of date. The source comes first: read the code in `core/` and the design notes in `docs/v1/` before acting on anything here.
+> This note may be out of date. The source comes first: read the code in `core/` and the design notes in `docs/ai/` before acting on anything here.
 
 # Ore genesis (reward layer)
 

@@ -1,3 +1,5 @@
+> This note may be out of date. The source comes first: read the code before acting on anything here.
+
 # Typhon v1 — foundation stage design
 
 Status: implemented; Steps A (settings and scales), B (platform API and persistence), C (lava) and D (hosts) are done. Where Step C had to differ from this text, the text was changed and the reason is in "Step C as built" at the end of section 5; for Step D see "Step D as built" (section 7.3). Branch `v1`. This document is the contract for the four

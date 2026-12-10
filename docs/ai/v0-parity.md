@@ -393,7 +393,7 @@ These exist in v1 but behave differently. Duplicates are merged.
 
 ## 4. Planned
 
-"Memory only" means the plan exists only in the memory notes, not in a `docs/v1` section.
+"Memory only" means the plan exists only in the memory notes, not in a design-note section.
 
 | Feature | Design section | Stage |
 |---|---|---|

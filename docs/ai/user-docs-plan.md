@@ -28,4 +28,4 @@ The user docs are a guide for server admins and players, as the existing guide i
 
 - Where the user docs live: `.github/docs/` today. Moving them to `docs/` is not decided.
 - The legacy `.github/docs/ai/` notes are removed and are not coming back.
-- The design notes in `docs/v1/` move here when the running stage is finished.
+- The design notes of finished v1 stages live here (`foundation-design.md`, `subsurface-design.md`).

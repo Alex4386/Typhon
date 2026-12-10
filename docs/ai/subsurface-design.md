@@ -1,7 +1,9 @@
+> This note may be out of date. The source comes first: read the code before acting on anything here.
+
 # Typhon v1 — subsurface stage design
 
 Status: design, built through S7 (the "as built" notes in section 12 say where the code differs). Branch `v1`. This document is the contract for the seven
-implementation steps in section 12 (S1 to S7). It builds on `docs/v1/foundation-design.md`
+implementation steps in section 12 (S1 to S7). It builds on `docs/ai/foundation-design.md`
 (settings layering, `GeoScale`, `Keys`, `HostWorld`, `WorldReads`, `WorldStore`/`RegionLayer`,
 `LavaWorld`, `WorldRuntime`) and duplicates none of it. Where it says "decision", the choice is
 made; where it says "open", the implementing step must verify and may adjust, saying so in its

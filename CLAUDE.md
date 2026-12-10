@@ -36,6 +36,6 @@ Docs are not a product. Do not sell or advertise anything, in the README or anyw
 ## Where things are in this repository
 
 - User docs: `README.md`, `DOCS.md` and `.github/docs/`.
-- Design notes of the v1 stages are in `docs/v1/` for now. They are agent notes in the sense
-  above and move to `docs/ai/` when the stage that is being worked on is finished. Do not move
-  them while a stage is in progress.
+- Design notes of the v1 stages are agent notes in the sense above. A stage in progress keeps
+  its note in `docs/v1/`; when the stage is finished, the note moves to `docs/ai/`. Do not move
+  them while a stage is in progress. The foundation and subsurface notes are in `docs/ai/`.
