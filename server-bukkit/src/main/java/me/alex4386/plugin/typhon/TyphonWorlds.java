@@ -111,8 +111,17 @@ public final class TyphonWorlds implements Listener {
         for (UUID id : new ArrayList<>(worlds.keySet())) {
             WorldRuntime runtime = worlds.remove(id);
             synchronized (runtime) {
-                saveVolcanoes(runtime);
-                runtime.close();
+                // a volcano whose files cannot be handed over does not keep the world's store from being written
+                try {
+                    saveVolcanoes(runtime);
+                } catch (RuntimeException e) {
+                    TyphonHost.INSTANCE.log(System.Logger.Level.ERROR, "Typhon could not save the volcanoes of a world: " + e);
+                }
+                try {
+                    runtime.close();
+                } catch (RuntimeException e) {
+                    TyphonHost.INSTANCE.log(System.Logger.Level.ERROR, "Typhon could not close the store of a world: " + e);
+                }
             }
         }
         if (io != null) io.close();

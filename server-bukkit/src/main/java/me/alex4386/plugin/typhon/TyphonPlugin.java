@@ -200,12 +200,21 @@ public final class TyphonPlugin extends JavaPlugin {
      * frozen: it is in the store, and goes on where it was when the worlds are opened again.
      */
     private static void closeVolcanoes() {
+        // one volcano that cannot be shut down does not keep the others running, nor the stores from being written
         for (Volcano volcano : listVolcanoes.values()) {
-            volcano.trySave(true);
-            volcano.shutdown(false);
+            try {
+                volcano.trySave(true);
+                volcano.shutdown(false);
+            } catch (Throwable e) {
+                logger.error(VolcanoLogClass.CORE, "Could not shut down volcano " + volcano.name + ": " + e);
+                e.printStackTrace();
+            }
         }
-        TyphonWorlds.shutdown();
-        listVolcanoes.clear();
+        try {
+            TyphonWorlds.shutdown();
+        } finally {
+            listVolcanoes.clear();
+        }
     }
 
     public static void loadConfig() {
@@ -234,12 +243,15 @@ public final class TyphonPlugin extends JavaPlugin {
         TyphonGaia.shutdown();
 
         // Plugin shutdown logic
-        closeVolcanoes();
-        vbl.shutdown();
-        visualChannel.shutdown();
-        events.shutdown();
-        VolcanoBombs.unregisterBombGlowTeams();
-        isShuttingdown = false;
+        try {
+            closeVolcanoes();
+            vbl.shutdown();
+            visualChannel.shutdown();
+            events.shutdown();
+            VolcanoBombs.unregisterBombGlowTeams();
+        } finally {
+            isShuttingdown = false;
+        }
     }
 
     @Override

@@ -53,6 +53,11 @@ public class TyphonBlockQueue {
     }
 
     public void add(Block block, Material material, Consumer<Block> callback) {
+        if (cannotSchedule()) {
+            TyphonBlocks.setBlockType(block, material);
+            if (callback != null) callback.accept(block);
+            return;
+        }
         ensureStarted();
         Chunk chunk = block.getChunk();
         queues.computeIfAbsent(chunk, k -> new LinkedList<>())
@@ -61,6 +66,10 @@ public class TyphonBlockQueue {
     }
 
     public void addImmediate(Block block, Material material) {
+        if (cannotSchedule()) {
+            TyphonBlocks.setBlockType(block, material);
+            return;
+        }
         ensureStarted();
         Chunk chunk = block.getChunk();
         immediateQueues.computeIfAbsent(chunk, k -> new LinkedList<>())
@@ -82,6 +91,14 @@ public class TyphonBlockQueue {
     }
 
     // ── Lifecycle ──
+
+    /**
+     * While the plugin is being disabled no task can be registered (the server throws), and none
+     * would run: a block is set where it is asked for instead of being queued.
+     */
+    private static boolean cannotSchedule() {
+        return TyphonPlugin.isShuttingdown || (TyphonPlugin.plugin != null && !TyphonPlugin.plugin.isEnabled());
+    }
 
     private void ensureStarted() {
         if (scheduleId == -1) {
