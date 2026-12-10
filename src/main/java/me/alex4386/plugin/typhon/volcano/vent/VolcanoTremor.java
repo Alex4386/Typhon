@@ -268,6 +268,7 @@ public class VolcanoTremor {
             case MINOR_ACTIVITY:
                 return 0.1;
             case MAJOR_ACTIVITY:
+            case ERUPTION_IMMINENT:
                 return 0.9;
             case ERUPTING:
                 return 3;
