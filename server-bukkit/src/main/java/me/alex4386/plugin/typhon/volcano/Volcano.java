@@ -10,7 +10,6 @@ import me.alex4386.plugin.typhon.volcano.succession.VolcanoSuccession;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoAutoStart;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 
-import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentGenesis;
 import org.bukkit.*;
 import org.bukkit.event.Listener;
 import me.alex4386.plugin.typhon.TyphonWorlds;
@@ -76,7 +75,6 @@ public class Volcano implements Listener {
     public int maxEruptions = 3;
 
     // on volcanic field only
-    public int fieldRange = 600;
 
     /**
      * The plugin's side of a volcano of {@code world}. With a {@code paper} folder, the engines are
@@ -202,10 +200,6 @@ public class Volcano implements Listener {
 
         for (VolcanoVent vent : vents) {
             vent.shutdown();
-
-            if (vent.erupt.isErupting() && !vent.genesis.canEruptAgain()) {
-                vent.stop();
-            }
         }
 
         if (runQuickCool) {
@@ -370,7 +364,6 @@ public class Volcano implements Listener {
         this.updateRate = (long) configData.get("updateRate");
         this.succession.importConfig((JSONObject) configData.get("succession"));
         this.maxEruptions = (int) (long) configData.get("maxEruptions");
-        this.fieldRange = (int) (long) configData.get("fieldRange");
 
         this.autoStart.importConfig((JSONObject) TyphonUtils.need(configData, "autoStart"));
     }
@@ -384,7 +377,6 @@ public class Volcano implements Listener {
         configData.put("updateRate", this.updateRate);
         configData.put("succession", this.succession.exportConfig());
         configData.put("maxEruptions", this.maxEruptions);
-        configData.put("fieldRange", this.fieldRange);
 
         configData.put("autoStart", this.autoStart.exportConfig());
 
@@ -402,9 +394,5 @@ public class Volcano implements Listener {
         }
 
         return eruptingVents;
-    }
-
-    public boolean isVolcanicField() {
-        return this.mainVent.genesis == VolcanoVentGenesis.MONOGENETIC;
     }
 }

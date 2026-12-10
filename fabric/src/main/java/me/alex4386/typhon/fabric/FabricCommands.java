@@ -58,8 +58,8 @@ public final class FabricCommands {
 
     private static final SuggestionProvider<CommandSourceStack> SUGGEST = (context, builder) -> {
         String full = builder.getInput();
-        String input = full.startsWith("/") ? full.substring(1) : full;
-        String[] tokens = CommandTree.tokens(input, true);
+        // the line may be execute ... run <ours>, or our namespaced root
+        String[] tokens = tree.commandTokens(full, true);
         if (tokens.length < 2) return builder.buildFuture();
         SuggestionsBuilder at = builder.createOffset(full.lastIndexOf(' ') + 1);
         for (String s : tree.complete(sender(context.getSource()), tokens[0], java.util.Arrays.copyOfRange(tokens, 1, tokens.length))) at.suggest(s);
@@ -67,9 +67,9 @@ public final class FabricCommands {
     };
 
     private static int run(CommandContext<CommandSourceStack> context) {
-        String input = context.getInput();
-        if (input.startsWith("/")) input = input.substring(1);
-        String[] tokens = CommandTree.tokens(input, false);
+        // the line may be execute ... run <ours>, or our namespaced root
+        String[] tokens = tree.commandTokens(context.getInput(), false);
+        if (tokens.length == 0) return 0;
         CommandSourceStack source = context.getSource();
         Reply reply = tree.dispatch(sender(source), tokens[0], java.util.Arrays.copyOfRange(tokens, 1, tokens.length));
         show(source, reply);
@@ -134,7 +134,7 @@ public final class FabricCommands {
         public int[] lookTarget(int reach) {
             ServerPlayer p = source.getPlayer();
             if (p == null) return null;
-            HitResult hit = p.pick(reach, 1f, false);
+            HitResult hit = p.pick(reach, 1f, true); // fluids stop the look, as on Paper and in inspect
             if (!(hit instanceof BlockHitResult block) || hit.getType() != HitResult.Type.BLOCK) return null;
             return new int[] {block.getBlockPos().getX(), block.getBlockPos().getY(), block.getBlockPos().getZ()};
         }

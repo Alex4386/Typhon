@@ -175,6 +175,22 @@ public final class TyphonHost implements Host {
 
     private static final ThreadLocal<Snapshot> SNAPSHOT = ThreadLocal.withInitial(Snapshot::new);
 
+    /** Chunks whose biomes changed this tick, by world and column: each is sent again once, on the next tick. */
+    private static final java.util.Set<String> BIOMES_CHANGED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Bukkit's setBiome changes the chunk but sends nothing: the chunk is sent again to who sees it,
+     * once for every change in the tick, as the Fabric mod resends biomes.
+     */
+    private static void resendBiomes(World world, int chunkX, int chunkZ) {
+        String key = world.getUID() + ":" + chunkX + ":" + chunkZ;
+        if (!BIOMES_CHANGED.add(key)) return;
+        TyphonScheduler.runDelayed(world.getChunkAt(chunkX, chunkZ), () -> {
+            BIOMES_CHANGED.remove(key);
+            if (world.isChunkLoaded(chunkX, chunkZ)) world.refreshChunk(chunkX, chunkZ);
+        }, 1);
+    }
+
     private record BukkitWorld(World world, Writes writes, Path saveDirectory) implements HostWorld {
         @Override
         public int minY() {
@@ -354,6 +370,7 @@ public final class TyphonHost implements Host {
             org.bukkit.block.Biome biome = key == null ? null : org.bukkit.Registry.BIOME.get(key);
             if (biome == null || !chunkOpen(x >> 4, z >> 4)) return;
             world.setBiome(x, y, z, biome);
+            resendBiomes(world, x >> 4, z >> 4);
         }
 
         @Override

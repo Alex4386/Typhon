@@ -34,12 +34,11 @@ public class VolcanoVent {
     private VolcanoVentStatus status = VolcanoVentStatus.DORMANT;
 
     private VolcanoVentType type = VolcanoVentType.CRATER;
-    public VolcanoVentGenesis genesis = VolcanoVentGenesis.POLYGENETIC;
 
     public Location location;
     public int craterRadius = defaultVentRadius;
 
-    public double fissureAngle = Math.random() * Math.PI * 2;
+    public double fissureAngle = 0;
     public int fissureLength = 10;
     public int maxFissureLength = 200;
 
@@ -98,6 +97,18 @@ public class VolcanoVent {
         this.name = name;
         // a new vent of a volcano erupts that volcano's melt
         if (volcano.mainVent != null) this.lavaFlow.settings.silicateLevel = volcano.mainVent.lavaFlow.settings.silicateLevel;
+    }
+
+    /** The plugin vent of a vent the core records (one a user added, or a flank vent a dike opened), shaped as recorded. */
+    public static VolcanoVent fromCore(Volcano volcano, me.alex4386.typhon.core.world.WorldVolcano.Vent at) {
+        VolcanoVent vent = new VolcanoVent(volcano, new Location(volcano.location.getWorld(), at.x(), at.y(), at.z()), at.name());
+        boolean fissure = at.shape().equals("fissure");
+        vent.setType(fissure ? VolcanoVentType.FISSURE : VolcanoVentType.CRATER);
+        if (fissure) {
+            vent.fissureAngle = at.angleRad();
+            vent.fissureLength = Math.max(1, at.length());
+        }
+        return vent;
     }
 
     public VolcanoVent(Volcano volcano, JSONObject configData) {
@@ -697,6 +708,15 @@ public class VolcanoVent {
         return this.coreBlocks;
     }
 
+    /** The core blocks, worked out from the vent's geometry if they are not yet: no chunk is loaded for them. */
+    public List<Block> getCoreBlocksUnloaded() {
+        if (this.coreBlocks != null) return this.coreBlocks;
+        List<Block> blocks = new ArrayList<>();
+        if (type == VolcanoVentType.FISSURE) blocks.addAll(VolcanoMath.getLine(this.location.getBlock(), this.fissureAngle, this.fissureLength));
+        else blocks.add(this.location.getBlock());
+        return blocks;
+    }
+
     public Block getCoreBlock() {
         List<Block> coreBlocks = this.getCoreBlocks();
         int idx = (int) (coreBlocks.size() * Math.random());
@@ -833,7 +853,6 @@ public class VolcanoVent {
         this.longestFlowLength = (double) configData.get("longestFlowLength");
         this.longestNormalLavaFlowLength = (double) configData.get("longestNormalLavaFlowLength");
         this.longestAshNormalFlowLength = (double) TyphonUtils.need(configData, "longestAshNormalFlowLength");
-        this.genesis = VolcanoVentGenesis.getGenesisType((String) configData.get("genesis"));
         this.calderaRadius = (double) TyphonUtils.need(configData, "calderaRadius");
         this.enableSuccession = (boolean) TyphonUtils.need(configData, "enableSuccession");
         this.successionProbability = (double) TyphonUtils.need(configData, "successionProbability");
@@ -876,7 +895,6 @@ public class VolcanoVent {
         configData.put("successionTreeProbability", this.successionTreeProbability);
         configData.put("fullPyroclasticFlowProbability", this.fullPyroclasticFlowProbability);
 
-        configData.put("genesis", this.genesis.getName());
 
         JSONObject bombConfig = this.bombs.exportConfig();
         configData.put("bombs", bombConfig);

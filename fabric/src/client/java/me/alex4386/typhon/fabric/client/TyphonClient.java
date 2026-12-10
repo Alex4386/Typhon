@@ -147,6 +147,7 @@ public final class TyphonClient implements ClientModInitializer {
         volcanoes.clear();
         subsurface();
         InspectHud.clear();
+        parts.clear(); // a stream the old dimension's viewer did not finish never will
         stateLevel = level;
     }
 

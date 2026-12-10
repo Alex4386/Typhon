@@ -476,6 +476,7 @@ public final class TyphonWorlds implements Listener {
         changes.remove(event.getWorld().getUID());
         serving.remove(event.getWorld().getUID());
         TyphonHost.forget(event.getWorld());
+        TyphonInspect.worldUnloaded(event.getWorld().getUID());
         if (runtime == null) return;
         for (Volcano volcano : volcanoesOf(runtime)) {
             volcano.shutdown(false);
@@ -648,14 +649,13 @@ public final class TyphonWorlds implements Listener {
         if (block.getType() == Material.LAVA && holds(block) || holds(event.getToBlock())) event.setCancelled(true);
     }
 
-    /** Nor does water turn it to cobblestone or obsidian: the field quenches it itself. */
+    /**
+     * Nor does vanilla turn it into anything (cobblestone, stone or obsidian by water, basalt over
+     * soul soil by blue ice): the field turns its own lava to rock. As the Fabric mod does.
+     */
     @EventHandler(ignoreCancelled = true)
     public void onBlockForm(BlockFormEvent event) {
-        Material formed = event.getNewState().getType();
-        if ((formed == Material.COBBLESTONE || formed == Material.STONE || formed == Material.OBSIDIAN)
-                && holds(event.getBlock())) {
-            event.setCancelled(true);
-        }
+        if (holds(event.getBlock())) event.setCancelled(true);
     }
 
     /** Held lava sets nothing on fire: what a flow burns it burns by contact, and a chamber does not light a cave. */
@@ -690,7 +690,8 @@ public final class TyphonWorlds implements Listener {
      */
     @EventHandler(ignoreCancelled = true)
     public void onBucketFill(PlayerBucketFillEvent event) {
-        Block target = event.getBlockClicked().getRelative(event.getBlockFace());
+        // the fluid block itself (Paper passes it as both the clicked and the changed block)
+        Block target = event.getBlock();
         if (target.getType() != Material.LAVA || !holds(target) || holdsMagma(target)) return;
         // shortcut: a bucket that is allowed takes the block but not the volume, which the field shows
         // again when the column next changes; give LavaField a way to remove volume if that is abused.

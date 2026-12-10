@@ -84,7 +84,7 @@ public final class TyphonInspect {
     public static void stop(Player player) {
         UUID id = player.getUniqueId();
         UUID world = worlds.remove(id);
-        WorldRuntime runtime = world == null ? null : TyphonWorlds.opened(org.bukkit.Bukkit.getWorld(world));
+        WorldRuntime runtime = opened(world);
         if (runtime != null) {
             synchronized (runtime) {
                 runtime.inspect.quit(id);
@@ -94,6 +94,17 @@ public final class TyphonInspect {
         BossBar bar = bars.remove(id);
         if (bar != null) player.hideBossBar(bar);
         forget(id);
+    }
+
+    /** The runtime of a world by its id, or null if there is none or the world is no longer loaded. */
+    private static WorldRuntime opened(UUID world) {
+        org.bukkit.World w = world == null ? null : org.bukkit.Bukkit.getWorld(world);
+        return w == null ? null : TyphonWorlds.opened(w);
+    }
+
+    /** A world was unloaded: who was reported to it is reported to nothing (its viewers and sessions went with its runtime). */
+    static void worldUnloaded(UUID world) {
+        worlds.values().removeIf(world::equals);
     }
 
     private static void forget(UUID id) {
@@ -108,7 +119,7 @@ public final class TyphonInspect {
         UUID was = worlds.put(id, now);
         if (was != null && was.equals(now)) return runtime;
         InspectSession session = null;
-        WorldRuntime old = was == null ? null : TyphonWorlds.opened(org.bukkit.Bukkit.getWorld(was));
+        WorldRuntime old = opened(was);
         if (old != null) {
             synchronized (old) {
                 session = old.inspect.take(id);

@@ -140,14 +140,7 @@ public final class PaperActions implements CommandHost {
     public void ventAdded(WorldVolcano v, String name) {
         try {
             Volcano volcano = plugin(v);
-            WorldVolcano.Vent at = v.vent(name);
-            World world = Bukkit.getWorld(v.world.name());
-            VolcanoVent vent = new VolcanoVent(volcano, new Location(world, at.x(), at.y(), at.z()), name);
-            vent.setType(at.shape().equals("fissure") ? VolcanoVentType.FISSURE : VolcanoVentType.CRATER);
-            if (at.shape().equals("fissure")) {
-                vent.fissureAngle = at.angleRad();
-                vent.fissureLength = Math.max(1, at.length());
-            }
+            VolcanoVent vent = VolcanoVent.fromCore(volcano, v.vent(name));
             volcano.addVolcanoVent(vent);
             vent.initialize();
         } catch (CommandException e) {
@@ -600,10 +593,10 @@ public final class PaperActions implements CommandHost {
                 }
                 case "spacing" -> {
                     if (args.has("blocks")) {
-                        TyphonGaia.bubbleRadius = args.get("blocks");
+                        TyphonGaia.spacing = args.get("blocks");
                         TyphonGaia.saveConfig();
                     }
-                    return Reply.of().line("Gaia keeps volcanoes %d blocks apart.", TyphonGaia.bubbleRadius).build();
+                    return Reply.of().line("Gaia keeps volcanoes %d blocks apart.", TyphonGaia.spacing).build();
                 }
                 case "spawn" -> {
                     String where = args.word("where");
@@ -629,7 +622,7 @@ public final class PaperActions implements CommandHost {
                                 TyphonGaia.getAdequateVolcanoCount(world));
                     }
                     if (TyphonGaia.enabledWorlds.isEmpty()) b.line("No world is enabled: /typhon gaia enable <world>");
-                    b.line("Spacing %d blocks.", TyphonGaia.bubbleRadius);
+                    b.line("Spacing %d blocks.", TyphonGaia.spacing);
                     return b.build();
                 }
             }

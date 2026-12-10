@@ -36,36 +36,38 @@ class VolcanoAutoStartTest {
     @Test
     void thePluginsOwnStateSurvivesSaveAndLoad() throws Exception {
         VolcanoAutoStart saved = new VolcanoAutoStart(null);
-        saved.activeVent = "fiss_1";
+        VolcanoAutoStart.Drive main = new VolcanoAutoStart.Drive("main", saved.driver), flank = new VolcanoAutoStart.Drive("flank-1",
+                new EruptionDriver(saved.driver.config));
+        main.driving = true;
+        main.userBombCount = new int[] {3, 5};
+        flank.driving = true;
+        saved.drives.put("main", main);
+        saved.drives.put("flank-1", flank);
 
         // through text, as on disk: numbers come back as Long or Double
         JSONObject json = (JSONObject) new JSONParser().parse(saved.exportConfig().toJSONString());
-        assertFalse(json.containsKey("magma") || json.containsKey("state") || json.containsKey("uid") || json.containsKey("plumbing")
-                || json.containsKey("settings") || json.containsKey("pins") || json.containsKey("canAutoStart"),
-                "the magma system, the settings and the on/off switch are volcano.json's");
+        assertEquals(1, json.size(), "only the eruptions the bridge drives: " + json.keySet());
         VolcanoAutoStart loaded = new VolcanoAutoStart(null);
         loaded.importConfig(json);
-        assertEquals("fiss_1", loaded.activeVent);
+        assertEquals(java.util.List.of("main", "flank-1"), new java.util.ArrayList<>(loaded.drives.keySet()), "every driven conduit, in order");
         assertEquals(json, new JSONParser().parse(loaded.exportConfig().toJSONString()));
-        assertFalse(json.containsKey("seeded"), "the magma is the source.* nodes of the core");
-        assertEquals(-1L, json.get("userBombCountMin"));
     }
 
     @Test
     void anEruptionStoppedByHandIsNotResumedAfterARestart() throws Exception {
-        // the bridge has let go of the vent: whatever the conduit still does, nothing is picked up again
+        // the bridge has let go of every vent: nothing is picked up again
         VolcanoAutoStart saved = new VolcanoAutoStart(null);
         JSONObject json = (JSONObject) new JSONParser().parse(saved.exportConfig().toJSONString());
-        assertEquals(false, json.get("driving"));
-        assertNull(json.get("conduitVent"));
+        assertTrue(((java.util.List<?>) json.get("drives")).isEmpty());
 
         // an eruption the bridge was driving stays marked until the first step, which lets go unless its conduit still erupts
-        json.put("driving", true);
-        json.put("conduitVent", "main");
+        VolcanoAutoStart.Drive d = new VolcanoAutoStart.Drive("main", saved.driver);
+        d.driving = true;
+        saved.drives.put("main", d);
+        json = (JSONObject) new JSONParser().parse(saved.exportConfig().toJSONString());
         VolcanoAutoStart loaded = new VolcanoAutoStart(null);
         loaded.importConfig(json);
-        assertEquals(true, loaded.exportConfig().get("driving"));
-        assertEquals("main", loaded.exportConfig().get("conduitVent"));
+        assertEquals(json, loaded.exportConfig(), "still marked as driven");
         assertFalse(loaded.isDriving(), "not before the step has seen the conduit erupt");
         assertFalse(loaded.erupting(), "a bridge without a volcano follows no conduit");
     }

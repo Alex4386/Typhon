@@ -90,23 +90,37 @@ public final class FabricInspect {
         return inventory.add(tool());
     }
 
+    /** Server tick of each player's last right click on a block with the tool: the use-item packet that follows it is the same click. */
+    private static final java.util.Map<java.util.UUID, Integer> clickedBlock = new java.util.HashMap<>();
+
     static void register() {
+        // these run on a client with the mod too (singleplayer, or a modded client): there they only let the click through to the server
         ItemEvents.USE.register((level, player, hand) -> {
             if (!(player instanceof ServerPlayer sp) || !isTool(player.getItemInHand(hand))) return null;
-            cycle(sp);
+            Integer at = clickedBlock.remove(sp.getUUID());
+            if (at == null || at != tick(sp)) cycle(sp);
             return InteractionResult.SUCCESS_SERVER;
         });
         BlockEvents.USE_ITEM_ON.register((stack, state, level, pos, player, hand, hit) -> {
-            if (!(player instanceof ServerPlayer sp) || !isTool(stack)) return null;
+            if (!isTool(stack)) return null;
+            // on the client: consumed, so no second (use-item) packet follows the block click
+            if (!(player instanceof ServerPlayer sp)) return InteractionResult.SUCCESS;
+            clickedBlock.put(sp.getUUID(), tick(sp)); // a vanilla client sends the use-item packet anyway
             cycle(sp);
             return InteractionResult.SUCCESS_SERVER;
         });
         AttackBlockCallback.EVENT.register((player, level, hand, pos, direction) -> {
             if (!isTool(player.getItemInHand(hand))) return InteractionResult.PASS;
-            if (player instanceof ServerPlayer sp) pin(sp, pos.getX(), pos.getY(), pos.getZ());
+            // on the client: consumed, so the attack is sent to the server, which pins and breaks nothing
+            if (!(player instanceof ServerPlayer sp)) return InteractionResult.SUCCESS;
+            pin(sp, pos.getX(), pos.getY(), pos.getZ());
             return InteractionResult.FAIL; // the tool never breaks a block
         });
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, entity) -> !isTool(player.getMainHandItem()));
+    }
+
+    private static int tick(ServerPlayer player) {
+        return ((net.minecraft.server.level.ServerLevel) player.level()).getServer().getTickCount();
     }
 
     /** The session of a player who has inspect on, or null. */
@@ -296,6 +310,7 @@ public final class FabricInspect {
         reported.clear();
         bars.clear();
         slots.clear();
+        clickedBlock.clear();
     }
 
     /** Whether a player is reported to the feed (has the mod or inspect on), for tests. */

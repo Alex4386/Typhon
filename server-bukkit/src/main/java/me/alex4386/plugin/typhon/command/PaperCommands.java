@@ -63,8 +63,8 @@ public final class PaperCommands {
 
     private static final SuggestionProvider<CommandSourceStack> SUGGEST = (context, builder) -> {
         String full = builder.getInput();
-        String input = full.startsWith("/") ? full.substring(1) : full;
-        String[] tokens = CommandTree.tokens(input, true);
+        // the line may be execute ... run <ours>, or our namespaced root
+        String[] tokens = tree.commandTokens(full, true);
         if (tokens.length < 2) return builder.buildFuture();
         SuggestionsBuilder at = builder.createOffset(full.lastIndexOf(' ') + 1);
         CommandSourceStack source = context.getSource();
@@ -74,9 +74,9 @@ public final class PaperCommands {
     };
 
     private static int run(CommandContext<CommandSourceStack> context) {
-        String input = context.getInput();
-        if (input.startsWith("/")) input = input.substring(1);
-        String[] tokens = CommandTree.tokens(input, false);
+        // the line may be execute ... run <ours>, or our namespaced root
+        String[] tokens = tree.commandTokens(context.getInput(), false);
+        if (tokens.length == 0) return 0;
         CommandSourceStack source = context.getSource();
         Reply reply = tree.dispatch(new PaperSender(source.getSender(), source.getLocation(), source.getExecutor()), tokens[0],
                 Arrays.copyOfRange(tokens, 1, tokens.length));

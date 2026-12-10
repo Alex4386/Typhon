@@ -222,6 +222,7 @@ public final class TyphonMod implements ModInitializer {
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             for (ServerLevel level : new ArrayList<>(dimensions.keySet())) close(level);
             volcanoes.clear();
+            FabricTremor.clear(); // the players it held are gone with the server
             FabricInspect.clear();
             if (io != null) io.close();
             io = null;
@@ -269,6 +270,7 @@ public final class TyphonMod implements ModInitializer {
                 in.world().resendBiomes();
             }
             if (server.getTickCount() % 20 == 0) FabricEffects.second(server);
+            FabricTremor.tick();
             FabricInspect.drain(server);
         }
         for (FabricVolcano volcano : volcanoes.values()) {
@@ -277,12 +279,16 @@ public final class TyphonMod implements ModInitializer {
                 continue;
             }
             if (volcano.enabled()) {
-                EruptionDriver.Tick tick = volcano.step(PERIOD_TICKS);
-                if (tick.started()) announce(server, String.format("%s: magma reached the surface, an eruption has started", volcano.name));
-                if (tick.ended()) announce(server, String.format("%s: the eruption is over", volcano.name));
+                volcano.step(PERIOD_TICKS, (vent, tick) -> {
+                    String where = vent.equals(volcano.core.plumbing.mainVent) ? "" : " at vent " + vent;
+                    if (tick.started()) announce(server, String.format("%s: magma reached the surface%s, an eruption has started", volcano.name, where));
+                    if (tick.ended()) announce(server, String.format("%s: the eruption%s is over", volcano.name, where));
+                });
                 volcano.core.plumbing.drainEvents(event -> {
                     if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.FlankBreakout flank)
                         announce(server, String.format("%s: a dike broke out on the flank at %d %d %d", volcano.name, flank.x(), flank.y(), flank.z()));
+                    else if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.Quake quake)
+                        FabricTremor.quake(volcano.in.level(), volcano.scale(), quake.event());
                     else if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.SprintEnded sprint)
                         announce(server, String.format("%s: the sprint ended after %.0f years%s", volcano.name, sprint.yearsDone(),
                                 sprint.atEruption() ? ", as a dike reached the surface" : ""));

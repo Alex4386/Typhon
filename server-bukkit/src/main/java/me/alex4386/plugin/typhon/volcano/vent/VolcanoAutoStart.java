@@ -21,43 +21,56 @@ import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 
+import me.alex4386.typhon.core.world.WorldVolcano;
 import org.bukkit.Location;
+import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 
 /**
- * The volcano in dynamics mode on Paper: the core's {@code plumbing} engine steps its magma, and
- * this reads what its conduits did ({@code Plumbing.poll}) and what happened ({@link PlumbingEvent})
- * and applies that to the vents' engines by setting the inputs the manual commands set. Nothing
- * here decides a style, a start or a stop; a flank vent is where a dike broke out.
+ * The volcano's conduits on Paper: the core's {@code plumbing} engine steps its magma, and this
+ * reads what every conduit did ({@code Plumbing.poll}) and what happened ({@link PlumbingEvent})
+ * and applies that to the plugin vent of each conduit by setting the inputs the manual commands set.
+ * Nothing here decides a style, a start or a stop; a flank vent is where a dike broke out, shaped
+ * as the core recorded it.
  */
 public class VolcanoAutoStart {
     public Volcano volcano;
 
-    /** The conduit coefficients and the books of what is still to place; the core volcano's, kept in volcano.json. */
+    /** The conduit coefficients and the main vent's books of what is still to place; the core volcano's, kept in volcano.json. */
     public final EruptionDriver driver;
-    /** What the followed vent did over the last step, and the volcano's unrest. */
+    /** What the first driven conduit did over the last step, and the volcano's unrest. */
     public VentOutput lastOutput = new VentOutput();
     public Unrest lastUnrest = new Unrest(0, 0, 0, 0);
-    /** Name of the conduit the bridge follows (the plumbing's vent name), or null. */
-    private String conduitVent = null;
-    /** Flank vents dikes opened, not yet made: plumbing vent name to event. */
-    private final java.util.Map<String, PlumbingEvent.FlankBreakout> flanks = new java.util.HashMap<>();
-    /** Plumbing vent name to the plugin's vent name. */
-    private final java.util.Map<String, String> flankVents = new java.util.HashMap<>();
     /** A roof that foundered since the last step: the volume it fell into (m³), or 0. */
     private double collapsedM3 = 0;
 
-    /** Name of the vent the current eruption comes out of, or null. */
-    public String activeVent = null;
-    /** The bomb counts the user had set, kept while the physics throws the bombs itself. */
-    private int[] userBombCount = null;
-    /** True while the eruption on the active vent is ours to drive; false once someone stopped it by hand. */
-    private boolean driving = false;
-    /** Set when a save file with an eruption under way was loaded: the vent is started again on the next step. */
-    private boolean resume = false;
+    /** One erupting conduit and the plugin vent it comes out of. */
+    static final class Drive {
+        /** The plumbing's vent name; the plugin vent has the same name (the main vent: its own). */
+        final String conduit;
+        /** The books of what is still to place; the main vent's are the core volcano's. */
+        final EruptionDriver driver;
+        /** The bomb counts the user had set, kept while the physics throws the bombs itself. */
+        int[] userBombCount;
+        /** True while the eruption is ours to drive; false once someone stopped it by hand. */
+        boolean driving;
+        /** Set when a save file with this eruption under way was loaded: the vent is started again on the next step. */
+        boolean resume;
+
+        Drive(String conduit, EruptionDriver driver) {
+            this.conduit = conduit;
+            this.driver = driver;
+        }
+    }
+
+    /** Every conduit the bridge drives, by plumbing vent name. */
+    final Map<String, Drive> drives = new LinkedHashMap<>();
 
     /** Cancels the step task, or null while none is registered. */
     private Runnable cancelTask = null;
@@ -77,21 +90,24 @@ public class VolcanoAutoStart {
         return volcano.core.mode() == ControlMode.DYNAMICS;
     }
 
-    /** The conduit the bridge follows, or null. */
-    public ConduitState conduit() {
+    /** The conduit of a plumbing vent name, or null. */
+    private ConduitState conduit(String name) {
         Plumbing plumbing = plumbing();
-        return plumbing == null || conduitVent == null ? null : plumbing.conduit(conduitVent);
+        return plumbing == null || name == null ? null : plumbing.conduit(name);
     }
 
-    /** Whether the followed conduit erupts. */
+    /** Whether any conduit the bridge drives erupts. */
     public boolean erupting() {
-        ConduitState c = conduit();
-        return c != null && c.system.erupting;
+        for (Drive d : drives.values()) {
+            ConduitState c = conduit(d.conduit);
+            if (c != null && c.system.erupting) return true;
+        }
+        return false;
     }
 
-    /** The magma that erupts, or would: that of the followed conduit, else of the volcano's shallowest body. */
-    public Magma magma() {
-        ConduitState c = conduit();
+    /** The magma that erupts at a conduit, or would: its own, else that of the volcano's shallowest body. */
+    private Magma magma(String name) {
+        ConduitState c = conduit(name);
         Magma m = c != null ? c.magma() : plumbing().primaryFeed().magma();
         return m != null ? m : plumbing().site().supply;
     }
@@ -113,17 +129,22 @@ public class VolcanoAutoStart {
         }
     }
 
-    /** True while the bridge feeds the eruption on {@link #getActiveVent()} from the physics. */
+    /** True while the bridge feeds an eruption from the physics. */
     public boolean isDriving() {
-        return driving;
+        for (Drive d : drives.values()) if (d.driving) return true;
+        return false;
     }
 
     /** Dynamics mode on, or back to guided (a user-created volcano's mode). */
     public void setEnabled(boolean enabled) {
         if (enabled) registerTask(); // a volcano created this session was never started up
         if (!enabled) {
-            resume = false;
-            releaseKnobs(getActiveVent()); // the running eruption is the user's from here on
+            // the running eruptions are the user's from here on
+            for (Drive d : new ArrayList<>(drives.values())) {
+                VolcanoVent vent = pluginVent(d.conduit);
+                if (vent != null) releaseKnobs(d, vent);
+            }
+            drives.clear();
         }
         synchronized (volcano.runtime()) {
             volcano.core.mode(enabled ? ControlMode.DYNAMICS : ControlMode.GUIDED);
@@ -166,123 +187,143 @@ public class VolcanoAutoStart {
         }
     }
 
-    public VolcanoVent getActiveVent() {
-        VolcanoVent vent = activeVent == null ? null : volcano.subVents.get(activeVent);
-        return vent == null ? volcano.mainVent : vent;
+    /** The plugin vent of a plumbing vent name, or null. */
+    private VolcanoVent pluginVent(String name) {
+        if (name == null) return null;
+        Plumbing plumbing = plumbing();
+        if (plumbing != null && name.equals(plumbing.mainVent)) return volcano.mainVent;
+        return volcano.subVents.get(name);
     }
 
     /** Quakes drained from the plumbing this step, shown after the lock is let go. */
     private final java.util.ArrayList<me.alex4386.typhon.core.plumbing.SeismicEvent> quakes = new java.util.ArrayList<>();
 
+    /** What one conduit did since the last step. */
+    private record Polled(String conduit, EruptionDriver.Tick tick, double seconds, Magma magma, boolean erupting) {}
+
     public void step() {
-        VolcanoVent vent = getActiveVent();
-        if (vent.builder.isRunning() || volcano.mainVent.builder.isRunning()) return;
+        if (volcano.mainVent.builder.isRunning()) return;
 
         Plumbing plumbing = plumbing();
         GeoScale scale = getScale();
-        EruptionDriver.Tick r;
-        double seconds;
-        Magma magma;
+        List<Polled> polled = new ArrayList<>();
+        EruptionDriver.Tick main = null;
         synchronized (volcano.runtime()) { // the plumbing is the core volcano's, stepped and saved with the world
             plumbing.drainEvents(event -> {
-                if (event instanceof PlumbingEvent.FlankBreakout flank) flanks.put(flank.ventName(), flank);
-                else if (event instanceof PlumbingEvent.RoofCollapse roof) collapsedM3 = Math.max(collapsedM3, roof.volumeM3());
+                if (event instanceof PlumbingEvent.RoofCollapse roof) collapsedM3 = Math.max(collapsedM3, roof.volumeM3());
                 else if (event instanceof PlumbingEvent.Quake quake) quakes.add(quake.event());
                 else if (event instanceof PlumbingEvent.SprintEnded sprint) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
                         "Sprint ended after %.0f years%s", sprint.yearsDone(), sprint.atEruption() ? ": a dike reached the surface" : ""));
             });
-            // the bridge follows one conduit at a time: the one it drives, else the first that physics erupts
-            if (conduit() == null || !driving && !erupting()) {
-                conduitVent = null;
-                for (ConduitState c : plumbing.conduits()) {
-                    if (!c.system.erupting) continue;
-                    conduitVent = c.vent;
-                    break;
+            // every conduit is read each step, those that are gone too: an end is never missed, nothing erupts unseen
+            LinkedHashSet<String> names = new LinkedHashSet<>();
+            names.add(plumbing.mainVent);
+            for (ConduitState c : plumbing.conduits()) names.add(c.vent);
+            names.addAll(drives.keySet());
+            for (String name : names) {
+                Plumbing.Poll poll = plumbing.poll(name);
+                ConduitState c = plumbing.conduit(name);
+                polled.add(new Polled(name, poll.tick(), poll.seconds(), magma(name), c != null && c.system.erupting));
+                if (name.equals(plumbing.mainVent)) main = poll.tick();
+            }
+        }
+        lastUnrest = main.unrest();
+        lastOutput = main.vent();
+        boolean changed = false, first = true;
+
+        for (Polled p : polled) {
+            EruptionDriver.Tick r = p.tick();
+            Drive d = drives.get(p.conduit());
+            VolcanoVent vent = pluginVent(p.conduit());
+            if (r.started()) {
+                if (d != null && vent != null) releaseKnobs(d, vent); // a new eruption on a vent still marked as ours
+                drives.remove(p.conduit());
+                d = startEruption(p.conduit());
+                vent = pluginVent(p.conduit());
+                changed = true;
+            } else if (d != null && d.resume) {
+                d.resume = false;
+                if (p.erupting() && vent != null && vent.isStarted()) {
+                    applyStyle(vent, p.conduit());
+                    vent.start();
+                    takeOver(d, vent);
+                } else if (vent != null) {
+                    releaseKnobs(d, vent); // stopped by hand just before the shutdown
                 }
             }
-            Plumbing.Poll poll = plumbing.poll(conduitVent == null ? plumbing.mainVent : conduitVent);
-            r = poll.tick();
-            seconds = poll.seconds();
-            magma = magma();
+            if (d == null || vent == null) {
+                if (d != null) drives.remove(p.conduit());
+                continue;
+            }
+            vent.lavaFlow.settings.silicateLevel = p.magma().silicaWt() / 100;
+            boolean wasDriving = d.driving;
+            drive(d, vent, r.vent(), scale, p.seconds(), p.magma()); // also the last step of an eruption, and one that began and ended within the step
+            if (d.driving && first) {
+                lastOutput = r.vent();
+                first = false;
+            }
+            // the conduit ended, or is gone without a word (its volcano's plumbing was rebuilt): the eruption is over
+            if (r.ended() || conduit(p.conduit()) == null) {
+                endEruption(d, vent);
+                drives.remove(p.conduit());
+                changed = true;
+            }
+            changed |= wasDriving != d.driving;
         }
-        lastOutput = r.vent();
-        lastUnrest = r.unrest();
-        boolean erupting = erupting();
 
-        if (r.started()) {
-            vent = startEruption();
-        } else if (resume && erupting && vent.isStarted()) {
-            applyStyle(vent);
-            vent.start();
-            takeOver(vent);
-        } else if (resume) {
-            releaseKnobs(vent); // stopped by hand just before the shutdown
-        }
-        resume = false;
-        vent.lavaFlow.settings.silicateLevel = magma.silicaWt() / 100;
-        volcano.mainVent.lavaFlow.settings.silicateLevel = magma.silicaWt() / 100;
-        boolean wasDriving = driving;
-        drive(vent, r.vent(), scale, seconds, magma); // also the last step of an eruption, and one that began and ended within the step
-        if (r.ended()) endEruption(vent);
-
-        VolcanoVent main = volcano.mainVent;
-        VolcanoVentStatus level = VolcanoVentStatus.valueOf(r.alert().name());
-        boolean changed = r.started() || r.ended() || wasDriving != driving;
-        if (!main.isStarted() && !main.erupt.isErupting() && !main.caldera.isForming() && main.getStatus() != level) {
-            main.setStatus(level);
+        VolcanoVent mainVent = volcano.mainVent;
+        VolcanoVentStatus level = VolcanoVentStatus.valueOf(main.alert().name());
+        if (!mainVent.isStarted() && !mainVent.erupt.isErupting() && !mainVent.caldera.isForming() && mainVent.getStatus() != level) {
+            mainVent.setStatus(level);
             changed = true;
         }
 
         // every quake is shown; nobody near feels nothing
-        for (me.alex4386.typhon.core.plumbing.SeismicEvent quake : quakes) main.tremor.quake(quake);
+        for (me.alex4386.typhon.core.plumbing.SeismicEvent quake : quakes) mainVent.tremor.quake(quake);
         quakes.clear();
 
         if (changed) volcano.trySave(true);
     }
 
-    /** The plugin vent of the conduit that began to erupt: the main vent, or the flank vent made where its dike broke out. */
-    private VolcanoVent startEruption() {
-        VolcanoVent vent = volcano.mainVent;
-        PlumbingEvent.FlankBreakout flank = conduitVent == null ? null : flanks.remove(conduitVent);
-        if (flank != null) {
-            VolcanoVent made = vent.erupt.openFissure(new Location(vent.location.getWorld(), flank.x(), flank.y(), flank.z()), flank.strikeRad(),
-                    flank.lengthBlocks());
-            if (made != null) {
-                // the plugin's vent takes the core's name, so that commands find it by that name
-                volcano.subVents.remove(made.name);
-                made.name = conduitVent;
-                volcano.subVents.put(conduitVent, made);
-                flankVents.put(conduitVent, made.name);
-                vent = made;
+    /**
+     * The plugin vent of a conduit that began to erupt, taken over: the main vent, a vent a user
+     * added, or the flank vent the core recorded where its dike broke out. Null if the eruption is
+     * not the bridge's (the vent was started by hand) or the vent cannot be made.
+     */
+    private Drive startEruption(String conduit) {
+        VolcanoVent vent = pluginVent(conduit);
+        if (vent == null) {
+            WorldVolcano.Vent at;
+            synchronized (volcano.runtime()) {
+                at = volcano.core.vent(conduit);
             }
-        } else if (conduitVent != null && volcano.subVents.get(conduitVent) != null) {
-            vent = volcano.subVents.get(conduitVent); // a vent a user added
-        } else if (conduitVent != null && flankVents.containsKey(conduitVent) && volcano.subVents.get(flankVents.get(conduitVent)) != null) {
-            vent = volcano.subVents.get(flankVents.get(conduitVent));
+            if (at == null) return null;
+            vent = VolcanoVent.fromCore(volcano, at);
+            volcano.addVolcanoVent(vent);
         }
         if (vent.isStarted() || vent.erupt.isErupting()) {
             // started by hand: that eruption stays the user's, the body drains without the bridge touching the vent
             volcano.logger.log(VolcanoLogClass.AUTOSTART, "Magma reached the surface; vent " + vent.getName() + " is already erupting by hand");
-            activeVent = null;
-            return vent;
+            return null;
         }
 
-        activeVent = vent.name;
-        userBombCount = new int[] { vent.explosion.settings.minBombCount, vent.explosion.settings.maxBombCount };
+        Drive d = new Drive(conduit, vent.isMainVent() ? driver : new EruptionDriver(driver.config));
+        d.userBombCount = new int[] { vent.explosion.settings.minBombCount, vent.explosion.settings.maxBombCount };
+        drives.put(conduit, d);
         volcano.logger.log(VolcanoLogClass.AUTOSTART, "Magma reached the surface; erupting from vent " + vent.getName());
 
-        applyStyle(vent);
+        applyStyle(vent, conduit);
         vent.initialize();
         vent.start();
-        takeOver(vent);
-        return vent;
+        takeOver(d, vent);
+        return d;
     }
 
     /** From here the eruption on the vent is ours to drive; nothing is owed and what is already placed is not ours. */
-    private void takeOver(VolcanoVent vent) {
-        driving = true;
+    private void takeOver(Drive d, VolcanoVent vent) {
+        d.driving = true;
         synchronized (volcano.runtime()) {
-            driver.takeOver(placed(vent));
+            d.driver.takeOver(placed(vent));
         }
     }
 
@@ -293,22 +334,22 @@ public class VolcanoAutoStart {
     }
 
     /** The style field shows the classifier's estimate; the engine renders lava, bombs and ash by it. */
-    private void applyStyle(VolcanoVent vent) {
-        ConduitState conduit = conduit();
+    private void applyStyle(VolcanoVent vent, String conduitName) {
+        ConduitState conduit = conduit(conduitName);
         EruptionClassifier.Style estimate = conduit == null ? null : conduit.system.classifier.style();
         if (estimate == null || vent.caldera.isForming()) return;
         VolcanoEruptStyle style = VolcanoEruptStyle.valueOf(estimate.name());
         if (vent.erupt.getStyle() != style) vent.erupt.setStyle(style);
     }
 
-    private void drive(VolcanoVent vent, VentOutput out, GeoScale scale, double seconds, Magma magma) {
-        if (!driving) return;
+    private void drive(Drive d, VolcanoVent vent, VentOutput out, GeoScale scale, double seconds, Magma magma) {
+        if (!d.driving) return;
         if (!vent.erupt.isErupting() && !vent.caldera.isForming()) {
             // stopped by hand, or by a caldera that finished collapsing: leave the vent alone
-            releaseKnobs(vent);
+            releaseKnobs(d, vent);
             return;
         }
-        applyStyle(vent);
+        applyStyle(vent, d.conduit);
         if (!vent.caldera.isForming() && vent.getStatus() != VolcanoVentStatus.ERUPTING) {
             vent.setStatus(VolcanoVentStatus.ERUPTING);
         }
@@ -318,13 +359,13 @@ public class VolcanoAutoStart {
         int queued = vent.explosion.queuedBombs;
         EruptionDriver.Feed feed;
         synchronized (volcano.runtime()) {
-            feed = driver.feed(out, scale, seconds, ticks, placed(vent), queued + vent.bombs.bombMap.size(),
+            feed = d.driver.feed(out, scale, seconds, ticks, placed(vent), queued + vent.bombs.bombMap.size(),
                     vent.explosion.settings.queueSize * ticks - queued,
                     Math.max(1, (vent.bombs.minBombRadius + vent.bombs.maxBombRadius) / 2.0));
         }
 
-        // Lava and dome: the erupted volume goes into the lava field as it is, at the magma's temperature;
-        // the field's supplied volume, in blocks, is what pays the driver's lava debt.
+        // Lava and dome: the erupted volume goes into the lava field as it is, at the magma's temperature, whether
+        // the vent's chunk is loaded or not; the field keeps what a closed vent column cannot take yet.
         if (!vent.lavaFlow.settings.flowing && !vent.caldera.isForming()) vent.erupt.startFlowingLava();
         vent.lavaFlow.setSupply(out.lavaM3PerS() + out.domeM3PerS(), magma.temperatureC());
 
@@ -341,7 +382,7 @@ public class VolcanoAutoStart {
 
         // Caldera: the roof foundered into the drained reservoir; its cone-shaped bowl (about radius/1.75 deep) holds what was withdrawn.
         int radius = collapsedM3 > 0 ? (int) Math.cbrt(5.25 * scale.cubicMetresToBlocks(collapsedM3) / Math.PI) : 0;
-        collapsedM3 = 0;
+        if (radius > 0) collapsedM3 = 0;
         if (radius > vent.craterRadius && !vent.caldera.isForming() && vent.caldera.canCreateCaldera()) {
             volcano.logger.log(VolcanoLogClass.AUTOSTART, "Reservoir roof failed; caldera of radius " + radius + " collapsing");
             vent.caldera.autoSetup(radius);
@@ -349,51 +390,78 @@ public class VolcanoAutoStart {
         }
     }
 
-    private void endEruption(VolcanoVent vent) {
+    private void endEruption(Drive d, VolcanoVent vent) {
         volcano.logger.log(VolcanoLogClass.AUTOSTART, "Eruption of vent " + vent.getName() + " is over");
-        if (driving && !vent.caldera.isForming()) vent.stop(); // a collapsing caldera finishes on its own
-        releaseKnobs(vent);
+        if (d.driving && !vent.caldera.isForming()) vent.stop(); // a collapsing caldera finishes on its own
+        releaseKnobs(d, vent);
         if (!vent.isMainVent()) {
-            vent.setStatus(vent.genesis.canEruptAgain() ? VolcanoVentStatus.DORMANT : VolcanoVentStatus.EXTINCT);
+            // a vent with a reservoir under it can open again; one a dike fed straight from the source cannot
+            boolean fed;
+            synchronized (volcano.runtime()) {
+                WorldVolcano.Vent at = volcano.core.vent(d.conduit);
+                fed = at != null && me.alex4386.typhon.core.command.Reports.polygenetic(volcano.core, at);
+            }
+            vent.setStatus(fed ? VolcanoVentStatus.DORMANT : VolcanoVentStatus.EXTINCT);
         }
-        activeVent = null;
-        conduitVent = null;
     }
 
     /** Lets go of the vent and hands the knobs the physics was holding back to the user. */
-    private void releaseKnobs(VolcanoVent vent) {
-        if (driving) vent.explosion.queuedBombs = 0; // ours, not thrown yet
-        driving = false;
+    private void releaseKnobs(Drive d, VolcanoVent vent) {
+        if (d.driving) vent.explosion.queuedBombs = 0; // ours, not thrown yet
+        d.driving = false;
         vent.lavaFlow.setSupply(-1, 0);
-        if (userBombCount != null) {
-            vent.explosion.settings.minBombCount = userBombCount[0];
-            vent.explosion.settings.maxBombCount = userBombCount[1];
-            userBombCount = null;
+        if (d.userBombCount != null) {
+            vent.explosion.settings.minBombCount = d.userBombCount[0];
+            vent.explosion.settings.maxBombCount = d.userBombCount[1];
+            d.userBombCount = null;
         }
     }
 
     /**
      * What only the plugin keeps of the automatic volcano, in the {@code autoStart} object of
-     * paper/core.json: how the bridge stands to the vents. Everything else is the core's. Strict:
+     * paper/core.json: the eruptions the bridge drives. Everything else is the core's. Strict:
      * every key is required.
      */
     public void importConfig(JSONObject configData) {
-        this.activeVent = (String) configData.get("activeVent"); // null: no eruption of ours
-        this.resume = (boolean) TyphonUtils.need(configData, "driving"); // let go at the first step unless its conduit still erupts
-        this.conduitVent = (String) configData.get("conduitVent"); // null: the bridge follows no conduit
-        long min = (long) TyphonUtils.need(configData, "userBombCountMin"), max = (long) TyphonUtils.need(configData, "userBombCountMax");
-        this.userBombCount = min < 0 ? null : new int[] { (int) min, (int) max };
+        Object list = TyphonUtils.need(configData, "drives");
+        if (!(list instanceof JSONArray array) || configData.size() != 1) throw new IllegalArgumentException("autoStart: only \"drives\" is kept");
+        drives.clear();
+        for (Object o : array) {
+            JSONObject e = (JSONObject) o;
+            String conduit = (String) TyphonUtils.need(e, "conduit");
+            // the main vent's books are the core volcano's; another vent's are kept here
+            boolean own = e.containsKey("books");
+            EruptionDriver books = own ? new EruptionDriver(driver.config) : driver;
+            if (own) {
+                try {
+                    books.load(com.google.gson.JsonParser.parseString((String) TyphonUtils.need(e, "books")).getAsJsonObject());
+                } catch (java.io.IOException | RuntimeException ex) {
+                    throw new IllegalArgumentException("autoStart: the books of " + conduit + ": " + ex.getMessage());
+                }
+            }
+            Drive d = new Drive(conduit, books);
+            d.resume = (boolean) TyphonUtils.need(e, "driving"); // let go at the first step unless its conduit still erupts
+            long min = (long) TyphonUtils.need(e, "userBombCountMin"), max = (long) TyphonUtils.need(e, "userBombCountMax");
+            d.userBombCount = min < 0 ? null : new int[] { (int) min, (int) max };
+            drives.put(conduit, d);
+        }
     }
 
     @SuppressWarnings("unchecked")
     public JSONObject exportConfig() {
+        JSONArray list = new JSONArray();
+        for (Drive d : drives.values()) {
+            JSONObject e = new JSONObject();
+            e.put("conduit", d.conduit);
+            e.put("driving", d.driving || d.resume);
+            // -1: the user's bomb counts are not held back
+            e.put("userBombCountMin", d.userBombCount == null ? -1L : (long) d.userBombCount[0]);
+            e.put("userBombCountMax", d.userBombCount == null ? -1L : (long) d.userBombCount[1]);
+            if (d.driver != driver) e.put("books", d.driver.save().toString()); // the main vent's are in volcano.json
+            list.add(e);
+        }
         JSONObject configData = new JSONObject();
-        configData.put("activeVent", activeVent);
-        configData.put("conduitVent", conduitVent);
-        configData.put("driving", driving || resume);
-        // -1: the user's bomb counts are not held back
-        configData.put("userBombCountMin", userBombCount == null ? -1L : (long) userBombCount[0]);
-        configData.put("userBombCountMax", userBombCount == null ? -1L : (long) userBombCount[1]);
+        configData.put("drives", list);
         return configData;
     }
 }

@@ -117,7 +117,7 @@ final class FabricActions implements CommandHost {
 
     @Override
     public boolean supports(Verb verb) {
-        return verb == Verb.TELEPORT || verb == Verb.COOL || verb == Verb.INSPECT;
+        return verb == Verb.TELEPORT || verb == Verb.COOL || verb == Verb.INSPECT || verb == Verb.QUAKE;
     }
 
     @Override
@@ -126,8 +126,23 @@ final class FabricActions implements CommandHost {
             case TELEPORT -> teleport(sender, args);
             case COOL -> cool(args);
             case INSPECT -> inspect(sender, args);
+            case QUAKE -> quake(args);
             default -> Reply.error("not simulated on this host");
         };
+    }
+
+    /** A felt earthquake under a vent, at its floor. */
+    private Reply quake(Args args) {
+        WorldVolcano v = args.get("volcano");
+        String vent = args.has("vent") ? args.word("vent") : v.record.ventName;
+        WorldVolcano.Vent at = v.vent(vent);
+        double magnitude = args.number("magnitude", 2);
+        int y;
+        synchronized (v.world) {
+            y = v.ventFloor(at);
+        }
+        FabricTremor.quake(level(v.world), v.scale(), new me.alex4386.typhon.core.plumbing.SeismicEvent(at.x(), y, at.z(), magnitude));
+        return Reply.of().line("A magnitude %.1f quake under vent %s.", magnitude, vent).build();
     }
 
     private Reply teleport(Sender sender, Args args) throws CommandException {

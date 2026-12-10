@@ -217,12 +217,12 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     /** Points the field's sources at the vent's core blocks; returns the rate now supplied (m³/s). */
     private double applySupply() {
         double rate = getSupplyM3PerS();
-        // nothing erupts into a chunk that is not loaded: the vent waits, and no supply piles up behind it
-        if (rate > 0 && !vent.location.getWorld().isChunkLoaded(vent.location.getBlockX() >> 4, vent.location.getBlockZ() >> 4)) rate = 0;
         if (rate <= 0 && supply == null) return 0;
 
         Magma magma = magma();
-        List<Block> core = vent.getCoreBlocks();
+        // the vent's columns, without loading their chunks: while they are closed the field keeps what
+        // erupts at the vent and lets it out at the rate it came once they open
+        List<Block> core = vent.getCoreBlocksUnloaded();
         Supply now = new Supply(rate, magma.silicaWt(), magma.temperatureC(), core.get(0), core.size());
         if (now.equals(supply)) return rate;
 
@@ -260,8 +260,12 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
         }
         World w = vent.location.getWorld();
         int chunkX = vent.location.getBlockX() >> 4, chunkZ = vent.location.getBlockZ() >> 4;
-        // With the vent's chunk unloaded the lava waits with it: no supply piles up, nothing is loaded for it.
-        if (w == null || !w.isChunkLoaded(chunkX, chunkZ)) return;
+        if (w == null) return;
+        if (!w.isChunkLoaded(chunkX, chunkZ)) {
+            // the vent's chunk is unloaded: nothing is loaded for it, but what the magma erupts is still owed to the world
+            closed();
+            return;
+        }
         boolean second = ++ticks % 20 == 0;
         if (!TyphonMultithreading.isPaperMultithread || Bukkit.isOwnedByCurrentRegion(w, chunkX, chunkZ)) {
             step(1, second);
@@ -269,6 +273,17 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
             // Folia: the region that owns the vent steps its lava; columns of other regions are closed to it
             Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, w, chunkX, chunkZ, task -> step(1, second));
         }
+    }
+
+    /**
+     * A step with the vent's chunk unloaded: the field (stepped by the world's lava engine) is given
+     * the supply, and keeps it at the closed vent columns until they open.
+     */
+    private synchronized void closed() {
+        if (vent.caldera.isForming()) return;
+        if (field != null && !field.scale.equals(scale())) return;
+        double rate = applySupply();
+        suppliedM3 += rate * Clock.seconds(settingsLayer(), 1);
     }
 
     private synchronized void step(long stepTicks, boolean second) {
