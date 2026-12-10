@@ -50,6 +50,15 @@ public final class TyphonCommand {
                     // lava still molten freezes where it stands: left as vanilla lava it would start to run
                     ServerLevel level = TyphonMod.level(c.getSource().getServer(), v);
                     if (level != null) v.lava.freezeAll(new FabricWorld(level));
+                    long waiting = v.lava.stats().waitingBlocks();
+                    if (level != null && waiting > 0) {
+                        // deleted now, its lava there would be vanilla lava when those chunks load
+                        v.enabled = false;
+                        TyphonMod.save(c.getSource().getServer());
+                        return String.format("%s is stopped and its lava frozen, but %d blocks of it are in chunks that are"
+                                + " not loaded. It is kept until they are written as rock: go there (or wait until"
+                                + " they load) and run the command again.", v.name, waiting);
+                    }
                     TyphonMod.volcanoes.remove(v.name);
                     TyphonMod.save(c.getSource().getServer());
                     return "Deleted " + v.name + ".";

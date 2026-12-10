@@ -65,9 +65,7 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     public int waterDepth(me.alex4386.typhon.core.platform.BlockPos floor) {
         // shortcut: a column whose chunk is not loaded counts as dry, because reading it would load the chunk
         // on the server thread; keep the last depth seen once submarine vents matter while nobody is near.
-        if (!level.hasChunk(floor.x() >> 4, floor.z() >> 4)) return 0;
-        if (kind(floor.x(), floor.y() + 1, floor.z()) != BlockKind.WATER) return 0;
-        return Math.max(0, surfaceY(floor.x(), floor.z()) - floor.y());
+        return open(floor.x(), floor.z()) ? HostWorld.super.waterDepth(floor) : 0;
     }
 
     @Override
@@ -80,9 +78,12 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
                 Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SKIP_ON_PLACE);
     }
 
-    /** A column is open while its chunk is loaded; nothing is loaded to find out. */
+    /**
+     * A column is open while its chunk is loaded in full; nothing is loaded to find out. Not hasChunk: that
+     * is true from the ticket on, and reading such a chunk waits on the server thread until it has loaded.
+     */
     @Override
     public boolean open(int x, int z) {
-        return level.hasChunk(x >> 4, z >> 4);
+        return level.getChunkSource().getChunkNow(x >> 4, z >> 4) != null;
     }
 }

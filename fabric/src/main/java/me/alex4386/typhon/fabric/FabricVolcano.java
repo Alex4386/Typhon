@@ -104,7 +104,7 @@ public final class FabricVolcano {
     public EruptionDriver.Tick step(ServerLevel level, long ticks) {
         EruptionDriver.Tick tick = driver.step(ticks, scale, new FabricWorld(level),
                 // the floor moves once engines build on it; an unloaded chunk is not loaded for it
-                () -> level.hasChunk(x >> 4, z >> 4) ? FabricWorld.floor(level, x, z) : new BlockPos(x, y, z));
+                () -> new FabricWorld(level).open(x, z) ? FabricWorld.floor(level, x, z) : new BlockPos(x, y, z));
         alert = tick.alert();
         return tick;
     }
@@ -118,7 +118,10 @@ public final class FabricVolcano {
         double supply = enabled && driver.system.erupting ? out.lavaM3PerS() + out.domeM3PerS() : 0;
         if (supply > 0 || supplying) lava.source(x, z, supply, driver.system.magma); // also the one call that ends it
         supplying = supply > 0;
-        lava.step(new FabricWorld(level), ticks);
+        // the fields of the other volcanoes here: a column holds the lava of one field at a time
+        List<LavaField> fields = new ArrayList<>();
+        for (FabricVolcano other : TyphonMod.volcanoes.values()) if (other.dimension.equals(dimension)) fields.add(other.lava);
+        lava.step(new FabricWorld(level), ticks, fields);
     }
 
     /**
@@ -170,6 +173,11 @@ public final class FabricVolcano {
         if (flow.eruptedM3() > 0) {
             lines.add(String.format("Lava field: %.0f m3 molten in %d columns, %.0f m3 frozen (%d blocks), reached %.0f m",
                     flow.fieldM3(), flow.cells(), flow.solidifiedM3(), flow.placedBlocks(), flow.lengthM()));
+            if (flow.lagSeconds() > scale.ticksToSeconds(2 * TyphonMod.PERIOD_TICKS) || flow.waitingBlocks() > 0) {
+                lines.add(String.format("Lava field is behind: %.0f s of flow still to simulate (the field is too large for"
+                        + " this time scale), %.0f m3 waiting at the vent, %d blocks of rock waiting for their chunks",
+                        flow.lagSeconds(), flow.pendingM3(), flow.waitingBlocks()));
+            }
         }
         lines.add(String.format("Scale: %.2f m/block, %.2f s/tick, %.0f m3/block",
                 scale.metresPerBlock(), scale.secondsPerTick(), scale.cubicMetresPerBlock()));

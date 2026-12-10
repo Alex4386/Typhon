@@ -120,10 +120,13 @@ public final class TyphonMod implements ModInitializer {
         }
     }
 
-    /** Whether a lava block here belongs to a volcano's lava field, which then moves it instead of the vanilla fluid tick. */
+    /**
+     * Whether the block here is lava a volcano's lava field put in the world, molten or frozen and not yet
+     * written as rock: the field moves it, not the vanilla fluid tick. Other lava in the column is vanilla's.
+     */
     public static boolean holdsLava(ServerLevel level, net.minecraft.core.BlockPos pos) {
         for (FabricVolcano volcano : volcanoes.values()) {
-            if (volcano.lava.thicknessM(pos.getX(), pos.getZ()) > 0
+            if (volcano.lava.holds(pos.getX(), pos.getY(), pos.getZ())
                     && volcano.dimension.equals(level.dimension().identifier().toString())) return true;
         }
         return false;

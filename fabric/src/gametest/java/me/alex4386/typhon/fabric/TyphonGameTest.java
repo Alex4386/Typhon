@@ -16,6 +16,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
@@ -90,7 +91,8 @@ public class TyphonGameTest {
         MinecraftServer server = level.getServer();
         CommandSourceStack source = server.createCommandSourceStack().withLevel(level)
                 .withPosition(Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO))).withSuppressedOutput();
-        server.getCommands().performPrefixedCommand(source, "typhon delete lavatest"); // left by a failed run
+        // left by a failed run; not the command, which keeps a volcano whose lava is in chunks that are not loaded
+        TyphonMod.volcanoes.remove("lavatest");
         server.getCommands().performPrefixedCommand(source, "typhon create lavatest");
         FabricVolcano volcano = TyphonMod.volcanoes.get("lavatest");
         volcano.enabled = false; // only the lava is under test
@@ -106,16 +108,43 @@ public class TyphonGameTest {
         helper.assertTrue(TyphonMod.holdsLava(level, new BlockPos(x, y + 1, z)), "the field holds its lava");
         helper.assertTrue(!TyphonMod.holdsLava(level, new BlockPos(x + 40, y + 1, z)), "and no other");
 
-        // vanilla's fluid tick and its water reaction are run on the block, and neither moves it
-        BlockPos at = new BlockPos(x, y + 1, z);
-        if (shown == BlockKind.LAVA) {
-            level.getFluidState(at).tick(level, at, level.getBlockState(at));
-            level.neighborChanged(at, level.getBlockState(at).getBlock(), null);
-            for (int[] d : new int[][] {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
-                helper.assertTrue(volcano.lava.thicknessM(x + d[0], z + d[1]) > 0
-                        || !level.getFluidState(at.offset(d[0], 0, d[1])).is(net.minecraft.tags.FluidTags.LAVA),
-                        "no vanilla lava runs out of the field");
+        helper.assertTrue(!TyphonMod.holdsLava(level, new BlockPos(x, y - 20, z)), "nor lava of a cave under its own");
+
+        // Vanilla's fluid tick is run on every lava block the field shows. The field only places source
+        // blocks, so flowing lava anywhere means vanilla moved it; the edge of the field has air beside it.
+        java.util.List<BlockPos> held = new java.util.ArrayList<>();
+        for (BlockPos pos : BlockPos.betweenClosed(x - 8, y - 2, z - 8, x + 8, y + 6, z + 8)) {
+            if (level.getBlockState(pos).is(Blocks.LAVA) && TyphonMod.holdsLava(level, pos)) held.add(pos.immutable());
+        }
+        helper.assertTrue(!held.isEmpty(), "the field shows lava blocks");
+        BlockPos front = null, beside = null;
+        for (BlockPos pos : held) {
+            level.getFluidState(pos).tick(level, pos, level.getBlockState(pos));
+            for (net.minecraft.core.Direction side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                if (level.getBlockState(pos.relative(side)).isAir() && level.getBlockState(pos.relative(side).below()).isSolid()) {
+                    front = pos;
+                    beside = pos.relative(side);
+                }
             }
+        }
+        for (BlockPos pos : BlockPos.betweenClosed(x - 10, y - 2, z - 10, x + 10, y + 6, z + 10)) {
+            net.minecraft.world.level.material.FluidState fluid = level.getFluidState(pos);
+            helper.assertTrue(!fluid.is(net.minecraft.tags.FluidTags.LAVA) || fluid.isSource(), "vanilla lava ran to " + pos);
+        }
+
+        // Water beside the field's lava: its neighbour update does not turn the lava to stone, and the
+        // water's own tick does not flow into the lava's place.
+        helper.assertTrue(front != null, "a lava block at the edge of the field, with air beside it");
+        world.place(beside.getX(), beside.getY(), beside.getZ(), BlockKind.WATER);
+        level.neighborChanged(front, Blocks.WATER, null);
+        helper.assertTrue(level.getBlockState(front).is(Blocks.LAVA), "water turned field lava to " + level.getBlockState(front));
+        helper.assertTrue(!level.getFluidState(front).canBeReplacedWith(level, front,
+                net.minecraft.world.level.material.Fluids.FLOWING_WATER, net.minecraft.core.Direction.EAST),
+                "vanilla would let water take the place of field lava");
+        level.getFluidState(beside).tick(level, beside, level.getBlockState(beside));
+        helper.assertTrue(level.getBlockState(front).is(Blocks.LAVA), "water took the place of field lava: " + level.getBlockState(front));
+        for (BlockPos pos : BlockPos.betweenClosed(beside.offset(-2, -1, -2), beside.offset(2, 1, 2))) {
+            if (level.getFluidState(pos).is(net.minecraft.tags.FluidTags.WATER)) world.place(pos.getX(), pos.getY(), pos.getZ(), BlockKind.AIR);
         }
 
         for (int i = 0; i < 5; i++) volcano.stepLava(level, TyphonMod.PERIOD_TICKS);
