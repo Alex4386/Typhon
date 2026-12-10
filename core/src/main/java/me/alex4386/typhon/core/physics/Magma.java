@@ -2,14 +2,26 @@ package me.alex4386.typhon.core.physics;
 
 /**
  * A magma: what it is made of and how hot it is. Everything else (viscosity, density, how it
- * erupts) follows from these four numbers.
+ * erupts) follows from these numbers.
  *
  * @param silicaWt SiO2 of the melt (wt%)
  * @param temperatureC temperature (°C)
  * @param waterWt H2O of the melt, dissolved plus bubbles (wt%)
+ * @param co2Wt CO2, dissolved plus bubbles (wt%)
+ * @param sulfurWt sulfur, in the melt plus in the gas (wt% S)
  * @param crystalFraction suspended crystals (volume fraction, 0..1)
  */
-public record Magma(double silicaWt, double temperatureC, double waterWt, double crystalFraction) {
+public record Magma(double silicaWt, double temperatureC, double waterWt, double co2Wt, double sulfurWt,
+                    double crystalFraction) {
+    /** A magma without CO2 or sulfur: degassed lava, and tests of the water-driven conduit. */
+    public Magma(double silicaWt, double temperatureC, double waterWt, double crystalFraction) {
+        this(silicaWt, temperatureC, waterWt, 0, 0, crystalFraction);
+    }
+
+    public static final double GAS_CONSTANT = 8.314; // J/mol/K
+    private static final double WATER_MOLAR_MASS = 0.018015, CO2_MOLAR_MASS = 0.04401;
+    /** Partial molar volume of H2O dissolved in a silicate melt (m³/mol) (Ochs & Lange 1999). */
+    private static final double WATER_PARTIAL_MOLAR_VOLUME = 22.9e-6;
     public static final double GRAVITY = 9.81; // m/s²
     public static final double WATER_GAS_CONSTANT = 461.5; // J/kg/K
     /** Crystal fraction at which the magma locks up (Einstein–Roscoe maximum packing). */
@@ -48,13 +60,61 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
         return Math.min(1e14, meltViscosity(dissolvedWaterWt) * Math.pow(1 - ratio, -2.5));
     }
 
+    /** CO2 the melt can hold at a pressure (wt%): 5e-4 per MPa (Dixon 1997, linear range; to be checked against the paper). */
+    public static double co2SolubilityWt(double pressurePa) {
+        return 5e-4 * Math.max(0, pressurePa) / 1e6;
+    }
+
+    /** Gas/melt partition coefficient of sulfur by mass: 30 in mafic to 300 in silicic melt, log-interpolated (literature range, uncertain). */
+    public static double sulfurPartition(double silicaWt) {
+        return 30 * Math.pow(10, felsic(silicaWt));
+    }
+
+    /** Dry melt density (kg/m³): 2750 at 48 wt% SiO2 falling by 10 per wt%, within 2300..2800. */
+    public static double anhydrousDensity(double silicaWt) {
+        return Math.clamp(2750 - 10 * (silicaWt - 48), 2300, 2800);
+    }
+
     /**
-     * Bubble-free density (kg/m³). Linear fit to typical values (basaltic melt ~2750, rhyolitic
-     * ~2300, about −35 per wt% H2O, crystals ~300 denser); not a partial-molar-volume model.
+     * Bubble-free density (kg/m³): the dry melt with its water dissolved at the partial molar volume
+     * of Ochs & Lange (1999), and crystals about 300 denser.
      */
     public double density() {
-        double melt = 2750 - 450 * felsic(silicaWt) - 35 * Math.max(0, waterWt);
+        double x = Math.max(0, waterWt) / 100;
+        double melt = 1 / ((1 - x) / anhydrousDensity(silicaWt) + x * WATER_PARTIAL_MOLAR_VOLUME / WATER_MOLAR_MASS);
         return melt + 300 * Math.clamp(crystalFraction, 0, 1);
+    }
+
+    /** H2O, CO2 and sulfur that are gas at a pressure (wt% each, into {@code out[0..2]}); closed system. Returns the gas mass fraction. */
+    public double exsolved(double pressurePa, double[] out) {
+        double h2o = Math.max(0, waterWt - waterSolubilityWt(pressurePa));
+        double co2 = Math.max(0, co2Wt - co2SolubilityWt(pressurePa));
+        double gas = (h2o + co2) / 100, d = sulfurPartition(silicaWt);
+        // S_melt = S_tot / (1 + x_gas (D − 1)); what the melt does not hold is in the gas
+        double s = sulfurWt - sulfurWt / (1 + gas * (d - 1));
+        if (out != null) {
+            out[0] = h2o;
+            out[1] = co2;
+            out[2] = s;
+        }
+        return gas + s / 100;
+    }
+
+    /** Volume of the exsolved gas per kg of magma at a pressure (m³/kg): ideal gas per species. */
+    public double gasVolumePerKg(double pressurePa) {
+        double h2o = Math.max(0, waterWt - waterSolubilityWt(pressurePa)), co2 = Math.max(0, co2Wt - co2SolubilityWt(pressurePa));
+        double moles = (h2o / WATER_MOLAR_MASS + co2 / CO2_MOLAR_MASS) / 100;
+        return moles * GAS_CONSTANT * temperatureK() / pressurePa;
+    }
+
+    /** Density with its bubbles at a pressure (kg/m³). */
+    public double bulkDensity(double pressurePa) {
+        double rho = density();
+        return rho / (1 + rho * gasVolumePerKg(pressurePa));
+    }
+
+    public Magma withTemperature(double temperatureC, double crystalFraction) {
+        return new Magma(silicaWt, temperatureC, waterWt, co2Wt, sulfurWt, crystalFraction);
     }
 
     public double temperatureK() {

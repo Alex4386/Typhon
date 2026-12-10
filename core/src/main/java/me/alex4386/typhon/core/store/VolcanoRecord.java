@@ -5,7 +5,9 @@ import com.google.gson.JsonObject;
 
 import java.io.IOException;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -14,7 +16,7 @@ import java.util.Map;
  * {@link #engines} belong to the engines, which read them just as strictly (with {@link Json}).
  */
 public final class VolcanoRecord {
-    public static final int FORMAT = 1;
+    public static final int FORMAT = 2;
 
     /** What region data refers to, so that a rename touches no region. Never 0. */
     public long uid;
@@ -25,7 +27,18 @@ public final class VolcanoRecord {
     public Map<String, Double> settings = new LinkedHashMap<>();
     /** The pinned geometry ({@code SettingsLayer.pins()}). */
     public Map<String, Double> pins = new LinkedHashMap<>();
-    /** {@code {config, supply, state}} of the magma system; written by the eruption driver. */
+    /** A vent of the volcano: the main one first, then those a user added and those a dike opened on the flank. */
+    public record Vent(String name, int x, int y, int z, String shape, double angle, int length, String origin) {
+        public static final String CRATER = "crater", FISSURE = "fissure", MAIN = "main", USER = "user", FLANK = "flank";
+    }
+
+    /** {@code "manual"} or {@code "dynamics"}: who supplies magma and who opens conduits. */
+    public String mode = "manual";
+    /** Vents beyond the main one ({@link #ventX}); the main vent is written first into {@code vents[]}. */
+    public List<Vent> vents = new ArrayList<>();
+    /** The plumbing: site, source, sheets, conduits, reservoirs, budget, holds, sprint; written by {@code Plumbing}. */
+    public JsonObject plumbing = new JsonObject();
+    /** {@code {config, state}}: the conduit coefficients and the driver's books; written by the eruption driver. */
     public JsonObject magma = new JsonObject();
     /** One object per lava field: {@code {field id, origin, clock, totals, sources}}; written by the lava engine. */
     public JsonArray lava = new JsonArray();
@@ -57,6 +70,22 @@ public final class VolcanoRecord {
         vent.addProperty("z", ventZ);
         o.add("vent", vent);
         o.addProperty("enabled", enabled);
+        o.addProperty("mode", mode);
+        JsonArray list = new JsonArray();
+        for (Vent v : vents) {
+            JsonObject e = new JsonObject();
+            e.addProperty("name", v.name());
+            e.addProperty("x", v.x());
+            e.addProperty("y", v.y());
+            e.addProperty("z", v.z());
+            e.addProperty("shape", v.shape());
+            e.addProperty("angle", v.angle());
+            e.addProperty("length", v.length());
+            e.addProperty("origin", v.origin());
+            list.add(e);
+        }
+        o.add("vents", list);
+        o.add("plumbing", plumbing);
         o.add("settings", Json.numbers(settings));
         o.add("pins", Json.numbers(pins));
         o.add("magma", magma);
@@ -67,7 +96,7 @@ public final class VolcanoRecord {
 
     public static VolcanoRecord fromJson(JsonObject o) throws IOException {
         if (!o.has("format") || Json.int32(o, "format") != FORMAT) throw new IOException("format is not " + FORMAT);
-        Json.keys(o, "volcano.json", "format", "uid", "name", "vent", "enabled", "settings", "pins", "magma", "lava", "engines");
+        Json.keys(o, "volcano.json", "format", "uid", "name", "vent", "enabled", "mode", "vents", "plumbing", "settings", "pins", "magma", "lava", "engines");
         VolcanoRecord r = new VolcanoRecord();
         String uid = Json.string(o, "uid");
         try {
@@ -84,6 +113,16 @@ public final class VolcanoRecord {
         r.ventY = Json.int32(vent, "y");
         r.ventZ = Json.int32(vent, "z");
         r.enabled = Json.bool(o, "enabled");
+        r.mode = Json.string(o, "mode");
+        if (!r.mode.equals("manual") && !r.mode.equals("dynamics")) throw new IOException("\"mode\" is neither manual nor dynamics");
+        for (com.google.gson.JsonElement e : Json.array(o, "vents")) {
+            if (!e.isJsonObject()) throw new IOException("a vent is not an object");
+            JsonObject v = e.getAsJsonObject();
+            Json.keys(v, "vent", "name", "x", "y", "z", "shape", "angle", "length", "origin");
+            r.vents.add(new Vent(Json.string(v, "name"), Json.int32(v, "x"), Json.int32(v, "y"), Json.int32(v, "z"), Json.string(v, "shape"),
+                    Json.number(v, "angle"), Json.int32(v, "length"), Json.string(v, "origin")));
+        }
+        r.plumbing = Json.object(o, "plumbing");
         r.settings = Json.numbers(o, "settings");
         r.pins = Json.numbers(o, "pins");
         r.magma = Json.object(o, "magma");

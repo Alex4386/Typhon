@@ -5,6 +5,9 @@ import me.alex4386.typhon.core.lava.LavaConfig;
 import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.MagmaSystem;
+import me.alex4386.typhon.core.plumbing.ConduitState;
+import me.alex4386.typhon.core.plumbing.ControlMode;
+import me.alex4386.typhon.core.plumbing.Plumbing;
 import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.platform.BlockPos;
@@ -45,6 +48,9 @@ public final class FabricVolcano {
     private final LavaConfig lavaConfig = new LavaConfig();
     /** Whether the vent was supplying lava at the last step. */
     private boolean supplying = true;
+    /** What the vent did over the last period, and the unrest of the volcano. */
+    private VentOutput lastOutput = new VentOutput();
+    private Unrest lastUnrest = new Unrest(0, 0, 0, 0);
 
     FabricVolcano(WorldVolcano core, TyphonMod.Dimension in) {
         this.core = core;
@@ -82,12 +88,43 @@ public final class FabricVolcano {
         return settings.get(Settings.SCALE_TIME);
     }
 
-    /** Advances the magma system by {@code ticks} server ticks. */
+    /** The conduit of the vent, or null while none is open. */
+    public ConduitState conduit() {
+        return core.plumbing.conduit(core.plumbing.mainVent);
+    }
+
+    public boolean erupting() {
+        ConduitState c = conduit();
+        return c != null && c.system.erupting;
+    }
+
+    /** The magma that erupts, or would: that of the conduit's feed, else of the volcano's shallowest body. */
+    public Magma magma() {
+        Magma m = core.plumbing.primaryFeed().magma();
+        return m != null ? m : core.plumbing.site().supply;
+    }
+
+    /**
+     * Opens a conduit at the vent: a user's flux in manual mode, the reservoir under the vent in dynamics mode.
+     *
+     * @return false where there is no reservoir to open it on
+     */
+    public boolean open() {
+        int floor = in.world().columnLoaded(x, z) ? FabricWorld.floor(in.level(), x, z).y() : y;
+        return core.plumbing.open(core.plumbing.mainVent, x, floor, z,
+                core.mode() == ControlMode.MANUAL ? Plumbing.FeedChoice.MANUAL : Plumbing.FeedChoice.RESERVOIR) != null;
+    }
+
+    public void close() {
+        core.plumbing.close(core.plumbing.mainVent);
+    }
+
+    /** What the vent did since the last call: the plumbing engine stepped it, this reads the result. */
     public EruptionDriver.Tick step(long ticks) {
-        EruptionDriver.Tick tick = driver.step(Clock.seconds(settings, ticks), scale(), in.world(),
-                // the floor moves once engines build on it; an unloaded chunk is not loaded for it
-                () -> in.world().columnLoaded(x, z) ? FabricWorld.floor(in.level(), x, z) : new BlockPos(x, y, z));
+        EruptionDriver.Tick tick = core.plumbing.poll(core.plumbing.mainVent).tick();
         alert = tick.alert();
+        lastOutput = tick.vent();
+        lastUnrest = tick.unrest();
         return tick;
     }
 
@@ -98,9 +135,9 @@ public final class FabricVolcano {
     public void stepLava(long ticks) {
         LavaField lava = lava();
         if (lava.scale.equals(scale())) {
-            VentOutput out = driver.lastOutput;
-            double supply = enabled() && driver.system.erupting ? out.lavaM3PerS() + out.domeM3PerS() : 0;
-            if (supply > 0 || supplying) lava.source(x, z, supply, driver.system.magma); // also the one call that ends it
+            VentOutput out = lastOutput;
+            double supply = enabled() && erupting() ? out.lavaM3PerS() + out.domeM3PerS() : 0;
+            if (supply > 0 || supplying) lava.source(x, z, supply, magma()); // also the one call that ends it
             supplying = supply > 0;
         }
         // else: the volcano was re-scaled; its old field only writes the rock it still owes closed columns
@@ -113,18 +150,20 @@ public final class FabricVolcano {
      * player once the client draws them.
      */
     public VolcanoVisual snapshot(long tick) {
-        MagmaSystem system = driver.system;
-        VentOutput out = driver.lastOutput;
-        Unrest unrest = driver.lastUnrest;
+        ConduitState conduit = conduit();
+        MagmaSystem system = conduit == null ? null : conduit.system;
+        boolean erupting = erupting();
+        VentOutput out = lastOutput;
+        Unrest unrest = lastUnrest;
         GeoScale scale = scale();
-        float radius = (float) scale.metresToBlocks(driver.config.conduitRadiusM); // no crater is dug yet
-        float temperature = (float) system.magma.temperatureC();
+        float radius = (float) scale.metresToBlocks(conduit == null ? Plumbing.USER_CONDUIT_RADIUS_M : conduit.radiusM); // no crater is dug yet
+        float temperature = (float) magma().temperatureC();
         VentVisual.Plume plume = out.plumeHeightM > 0 ? new VentVisual.Plume(
                 (float) scale.metresToBlocks(out.plumeHeightM), radius, (float) out.ashKgPerS, temperature) : null;
         VentVisual.Fountain fountain = out.fountainHeightM > 0 ? new VentVisual.Fountain(
                 (float) scale.metresToBlocks(out.fountainHeightM), (float) (out.lavaKgPerS + out.bombKgPerS), temperature) : null;
         return new VolcanoVisual(name, tick, List.of(new VentVisual(VENT, x + 0.5, y + 1, z + 0.5, radius,
-                system.erupting, system.erupting ? system.classifier.style() : null,
+                erupting, erupting ? system.classifier.style() : null,
                 new VentVisual.UnrestVisual(unrest.alertLevel(driver.config.backgroundQuakesPerDay),
                         (float) unrest.quakesPerDay(), (float) unrest.upliftM(), (float) unrest.gasFluxKgPerS()),
                 plume, fountain, List.of(), List.of(), List.of(),
@@ -133,21 +172,28 @@ public final class FabricVolcano {
 
     /** One line per fact, for the status command. */
     public List<String> describe() {
-        MagmaSystem system = driver.system;
-        VentOutput out = driver.lastOutput;
-        Unrest unrest = driver.lastUnrest;
-        Magma m = system.magma;
+        ConduitState conduit = conduit();
+        MagmaSystem system = conduit == null ? null : conduit.system;
+        boolean erupting = erupting();
+        VentOutput out = lastOutput;
+        Unrest unrest = lastUnrest;
+        Magma m = magma();
+        Plumbing plumbing = core.plumbing;
         GeoScale scale = scale();
         List<String> lines = new ArrayList<>();
         lines.add(String.format("%s at %d %d %d in %s: %s, %s", name, x, y, z, dimension,
-                enabled() ? "running" : "paused", system.erupting ? "ERUPTING" : alert));
-        lines.add(String.format("Chamber: %.2f / %.2f MPa overpressure, supply %.4f m3/s",
-                system.overpressurePa / 1e6, system.wallStrengthPa / 1e6, driver.config.supplyRateM3PerS));
+                enabled() ? "running" : "paused", erupting ? "ERUPTING" : alert));
+        lines.add(String.format("Mode %s. Deep source: %.2f / %.2f MPa overpressure, supply %.4f m3/s; %d dikes, %d sills, %d reservoirs, %d conduits",
+                plumbing.mode().name().toLowerCase(java.util.Locale.ROOT), plumbing.source().overpressurePa() / 1e6, plumbing.sourceLimitPa() / 1e6,
+                plumbing.siteSupplyM3PerS(), plumbing.dikes().size(), plumbing.sills().size(), plumbing.reservoirs().size(), plumbing.conduits().size()));
+        if (plumbing.sprintStatus() != null) lines.add(String.format("Sprint: %.0f of %.0f years", plumbing.sprintStatus().doneYears(),
+                plumbing.sprintStatus().targetYears()));
+        for (String hold : plumbing.holds()) lines.add("Hold: " + hold);
         lines.add(String.format("Magma: %.1f wt%% SiO2, %.0f C, %.2f wt%% H2O, %.0f%% crystals",
                 m.silicaWt(), m.temperatureC(), m.waterWt(), m.crystalFraction() * 100));
         lines.add(String.format("Unrest: %.1f quakes/day, uplift %.3f m, gas %.1f kg/s",
                 unrest.quakesPerDay(), unrest.upliftM(), unrest.gasFluxKgPerS()));
-        if (system.erupting) {
+        if (erupting) {
             lines.add(String.format("Erupting for %.1f h: %s (%s), VEI %d so far", system.eruptionElapsedS / 3600,
                     system.classifier.style(), system.classifier.cause(), system.classifier.vei()));
             lines.add(String.format("Lava %.1f m3/s, bombs %.0f kg/s, ash %.0f kg/s, flows %.0f kg/s, plume %.0f m, fountain %.0f m",

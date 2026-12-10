@@ -1,25 +1,28 @@
 package me.alex4386.typhon.core.physics;
 
 /**
- * Steady flow from the chamber to the vent, and what it turns into at the surface. Lumped: one
+ * Steady flow from the feed (a reservoir, the deep source, an imposed flux) to the vent, and what it turns into at the surface. Lumped: one
  * pressure balance over the conduit instead of a profile. Nothing here knows about eruption styles.
  */
-final class Conduit {
+public final class Conduit {
     private Conduit() {}
 
-    static VentOutput solve(MagmaSystemConfig c, Magma m, double overpressurePa, VentEnvironment env) {
+    public static VentOutput solve(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
         VentOutput o = new VentOutput();
-        double g = Magma.GRAVITY, r = c.conduitRadiusM, length = c.chamberDepthM, area = Math.PI * r * r;
+        MagmaSystemConfig c = in.config();
+        double crust = in.crustDensityKgPerM3();
+        double g = Magma.GRAVITY, r = in.radiusM(), length = in.lengthM(), area = Math.PI * r * r;
+        if (!(r > 0 && length > 0)) return o;
         double waterDepth = Math.max(0, env.waterDepthM());
         double ambient = c.atmosphericPressurePa + c.waterDensityKgPerM3 * g * waterDepth;
-        double chamber = ambient + c.crustDensityKgPerM3 * g * length + overpressurePa;
+        double chamber = ambient + crust * g * length + overpressurePa;
         double rho = m.density(), rt = Magma.WATER_GAS_CONSTANT * m.temperatureK();
         double eta = m.viscosity(Math.min(m.waterWt(), Magma.waterSolubilityWt(chamber)));
         double light = (1 - c.fragmentationPorosity) * rho;
 
         // Coherent magma all the way up: chamber overpressure plus buoyancy against wall friction.
-        double drive = overpressurePa + (c.crustDensityKgPerM3 - rho) * g * length;
-        double speed = speed(c, eta, rho, drive / length);
+        double drive = overpressurePa + (crust - rho) * g * length;
+        double speed = speed(c, r, eta, rho, drive / length);
         if (speed <= 0) return o;
 
         // Gas leaks out of slowly rising magma through its bubble network (Darcy flow under the
@@ -33,9 +36,9 @@ final class Conduit {
             // Above the fragmentation level the gas carries the clasts: light and nearly frictionless.
             double fragmentationDepth = Math.min(length - r, (fragmentationPressure - ambient) / (light * g));
             double viscousLength = length - fragmentationDepth;
-            drive = overpressurePa + (c.crustDensityKgPerM3 - rho) * g * viscousLength
-                    + (c.crustDensityKgPerM3 - light) * g * fragmentationDepth;
-            speed = speed(c, eta, rho, drive / viscousLength);
+            drive = overpressurePa + (crust - rho) * g * viscousLength
+                    + (crust - light) * g * fragmentationDepth;
+            speed = speed(c, r, eta, rho, drive / viscousLength);
             if (speed <= 0) return o;
         }
 
@@ -100,11 +103,13 @@ final class Conduit {
         bombs += burst;
 
         double erupted = main + burst;
-        if (waterDepth > 0) {
+        double aquifer = Math.max(0, env.aquiferInflowKgPerS());
+        if (waterDepth > 0 || aquifer > 0) {
             // Magma–water explosivity peaks at a water/magma ratio near 0.3 (Sheridan & Wohletz 1983)
-            // and is suppressed by the water's own pressure with depth.
+            // and is suppressed by the water's own pressure with depth. The water is what flows over the
+            // vent's rim (weir) plus what the ground lets into the conduit (the aquifer).
             double waterFlux = c.waterDensityKgPerM3 * c.waterAccessCoefficient * 2 * Math.PI * r * waterDepth
-                    * Math.sqrt(g * waterDepth);
+                    * Math.sqrt(g * waterDepth) + aquifer;
             double ratio = waterFlux / erupted / c.optimalWaterRatio;
             double wet = ratio * Math.exp(1 - ratio) * Math.exp(-waterDepth / c.waterSuppressionDepthM);
             double dry = 1 - wet;
@@ -133,7 +138,18 @@ final class Conduit {
         // Plume height from the dense-rock volume rate: H = 2.00 V^0.241 km (Mastin et al. 2009).
         o.plumeHeightM = ash > 0 ? 2000 * Math.pow(ash / rho, 0.241) : 0;
         o.fountainHeightM = jetSpeed * jetSpeed / (2 * g);
-        o.gasKgPerS = slugGas + main * gasFraction;
+        o.h2oKgPerS = slugGas + main * gasFraction;
+        // CO2 is all but insoluble at the vent; sulfur leaves by its gas/melt partition into the gas that left.
+        // Flagged: only water drives the conduit dynamics above; the other species ride along.
+        double[] gasWt = new double[3];
+        m.exsolved(ambient, gasWt);
+        o.co2KgPerS = erupted * gasWt[1] / 100;
+        double sulfur = erupted * gasWt[2] / 100;
+        // above 400 °C the sulfur in the gas is SO2 (the share (T − 100)/300 of the fumarole fit)
+        double so2Share = Math.clamp((m.temperatureC() - 100) / 300, 0, 1);
+        o.so2KgPerS = sulfur * so2Share * 64.07 / 32.065;
+        o.h2sKgPerS = sulfur * (1 - so2Share) * 34.08 / 32.065;
+        o.gasKgPerS = o.h2oKgPerS + o.co2KgPerS + o.so2KgPerS + o.h2sKgPerS;
         o.magmaDensityKgPerM3 = rho;
         o.ascentSpeedMPerS = speed;
         o.drivingPressurePa = drive;
@@ -142,15 +158,15 @@ final class Conduit {
     }
 
     /** Mean speed (m/s) under a pressure gradient (Pa/m): laminar (Poiseuille) plus turbulent wall friction. */
-    private static double speed(MagmaSystemConfig c, double viscosity, double density, double gradient) {
+    private static double speed(MagmaSystemConfig c, double radius, double viscosity, double density, double gradient) {
         if (gradient <= 0) return 0;
-        double laminar = 8 * viscosity / (c.conduitRadiusM * c.conduitRadiusM);
-        double turbulent = c.frictionFactor * density / (4 * c.conduitRadiusM);
+        double laminar = 8 * viscosity / (radius * radius);
+        double turbulent = c.frictionFactor * density / (4 * radius);
         return 2 * gradient / (laminar + Math.sqrt(laminar * laminar + 4 * turbulent * gradient));
     }
 
     /** Gas volume fraction of magma carrying {@code gasFraction} (mass) of free gas at a pressure. */
-    static double porosity(double gasFraction, double density, double rt, double pressure) {
+    public static double porosity(double gasFraction, double density, double rt, double pressure) {
         double gas = gasFraction * rt / pressure, melt = (1 - gasFraction) / density;
         return gas / (gas + melt);
     }

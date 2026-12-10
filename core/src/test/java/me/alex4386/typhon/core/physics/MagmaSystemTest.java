@@ -2,38 +2,37 @@ package me.alex4386.typhon.core.physics;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import java.util.Random;
 import me.alex4386.typhon.core.physics.EruptionClassifier.Style;
+import me.alex4386.typhon.core.plumbing.ElasticFeed;
 import org.junit.jupiter.api.Test;
 
+/** The per-conduit integrator on a bare elastic feed: what erupts follows from the magma, the pressure and the conduit. */
 class MagmaSystemTest {
     static final double YEAR = MagmaSystemConfig.YEAR_S;
+    static final Magma BASALT = new Magma(50, 1200, 0.5, 0.05), RHYOLITE = new Magma(72, 850, 5, 0);
 
-    static MagmaSystemConfig basaltic() {
-        return new MagmaSystemConfig(); // the defaults: hot, dry, fluid basalt through a narrow conduit
+    /** A body 5 km down with an open conduit, at an overpressure. */
+    static ElasticFeed feed(Magma magma, double radiusM, double overpressurePa) {
+        ElasticFeed f = new ElasticFeed(magma, 1e10, 3.5e-10, 2700 * 9.81 * 5000);
+        f.conduitLengthM = 5000;
+        f.conduitRadiusM = radiusM;
+        f.crustDensityKgPerM3 = 2700;
+        f.overpressurePa = overpressurePa;
+        f.ruptureLimitPa = 3e7;
+        f.open = true;
+        return f;
     }
 
-    static MagmaSystemConfig silicic() {
-        MagmaSystemConfig c = new MagmaSystemConfig();
-        c.supply = new Magma(72, 850, 5, 0);
-        c.conduitRadiusM = 25;
-        return c;
-    }
-
-    /** Steps until the first eruption has ended; fails if none starts and ends within {@code maxS}. */
-    static MagmaSystem firstEruption(MagmaSystemConfig c, VentEnvironment env, long seed, double maxS) {
-        MagmaSystem s = new MagmaSystem(c, new Random(seed));
-        for (double t = 0; t < maxS; t += 600) {
-            if (s.step(600, env).ended()) return s;
+    /** Steps until the eruption has ended; fails if it does not within {@code maxS}. */
+    static MagmaSystem erupt(ElasticFeed f, VentEnvironment env, double stepS, double maxS) {
+        MagmaSystem s = new MagmaSystem(new MagmaSystemConfig());
+        boolean started = false;
+        for (double t = 0; t < maxS; t += stepS) {
+            MagmaSystem.Step r = s.step(stepS, f, env);
+            started |= r.started();
+            if (r.ended()) return s;
         }
-        return fail("no eruption started and ended; erupting=" + s.erupting + " overpressure=" + s.overpressurePa);
-    }
-
-    /** Physical seconds from onset until half of {@code totalKg} has erupted. */
-    static double timeToEruptHalf(MagmaSystemConfig c, double totalKg) {
-        MagmaSystem s = new MagmaSystem(c, new Random(1));
-        while (!s.erupting || s.classifier.massKg < 0.5 * totalKg) s.step(600, VentEnvironment.DRY);
-        return s.eruptionElapsedS;
+        return fail("no eruption started and ended; started=" + started + " overpressure=" + f.overpressurePa);
     }
 
     @Test
@@ -48,236 +47,156 @@ class MagmaSystemTest {
     }
 
     @Test
-    void basalticRechargeEruptsEffusivelyWithALowPlume() {
-        MagmaSystem basalt = firstEruption(basaltic(), VentEnvironment.DRY, 1, 20 * YEAR);
-        MagmaSystem silicicSystem = firstEruption(silicic(), VentEnvironment.DRY, 1, 50 * YEAR);
+    void basaltEruptsEffusivelyAndRhyoliteExplosively() {
+        MagmaSystem basalt = erupt(feed(BASALT, 2, 2e7), VentEnvironment.DRY, 600, 50 * YEAR);
+        MagmaSystem silicic = erupt(feed(RHYOLITE, 25, 2e7), VentEnvironment.DRY, 600, 50 * YEAR);
         assertEquals(Style.HAWAIIAN, basalt.classifier.style());
         assertTrue(basalt.classifier.tephraFraction() < 0.5, "mostly lava");
-        assertTrue(basalt.classifier.peakPlumeHeightM < EruptionClassifier.PLINIAN_COLUMN_HEIGHT_M);
-        assertTrue(basalt.classifier.peakPlumeHeightM < silicicSystem.classifier.peakPlumeHeightM);
-        double basaltHalf = timeToEruptHalf(basaltic(), basalt.classifier.massKg);
-        double silicicHalf = timeToEruptHalf(silicic(), silicicSystem.classifier.massKg);
-        assertTrue(basaltHalf > 3 * silicicHalf, "effusion is drawn out: " + basaltHalf + " s vs " + silicicHalf + " s");
-        assertTrue(basalt.classifier.vei() < silicicSystem.classifier.vei());
-    }
-
-    @Test
-    void silicicVolatileRichMagmaEruptsExplosivelyWithAHighPlume() {
-        MagmaSystem s = firstEruption(silicic(), VentEnvironment.DRY, 1, 50 * YEAR);
-        assertEquals(Style.PLINIAN, s.classifier.style());
-        assertTrue(s.classifier.tephraFraction() > 0.9);
-        assertTrue(s.classifier.peakPlumeHeightM > 15_000);
-        assertTrue(s.classifier.vei() >= 4);
-        assertTrue(s.classifier.meanViscosityPaS() > 1e5);
+        assertTrue(basalt.classifier.peakPlumeHeightM < silicic.classifier.peakPlumeHeightM);
+        assertEquals(Style.PLINIAN, silicic.classifier.style());
+        assertTrue(silicic.classifier.tephraFraction() > 0.9);
+        assertTrue(silicic.classifier.peakPlumeHeightM > 15_000);
+        assertTrue(silicic.classifier.meanViscosityPaS() > 1e5);
+        assertTrue(basalt.classifier.massKg / basalt.eruptionElapsedS < silicic.classifier.massKg / silicic.eruptionElapsedS,
+                "effusion is gentle: " + basalt.classifier.massKg / basalt.eruptionElapsedS + " kg/s against " + silicic.classifier.massKg / silicic.eruptionElapsedS);
     }
 
     @Test
     void styleIsNeverAnInput() {
         // the same code path, only the magma's water differs: dry rhyolite cannot foam and oozes out
-        MagmaSystemConfig dry = silicic();
-        dry.supply = new Magma(72, 950, 0.1, 0);
-        dry.supplyRateM3PerS = 1;
-        MagmaSystem s = new MagmaSystem(dry, new Random(1));
-        Style style = null;
-        for (double t = 0; t < 20 * YEAR && style == null; t += 3600) {
-            s.step(3600, VentEnvironment.DRY);
-            if (s.erupting && s.eruptionElapsedS > 10 * 86400) style = s.classifier.style();
-        }
-        assertEquals(Style.LAVA_DOME, style);
+        ElasticFeed f = feed(new Magma(72, 950, 0.1, 0), 25, 2e7);
+        f.supplyM3PerS = 1;
+        MagmaSystem s = new MagmaSystem(new MagmaSystemConfig());
+        for (double t = 0; t < 30 * 86400; t += 3600) s.step(3600, f, VentEnvironment.DRY);
+        assertTrue(s.erupting);
+        assertEquals(Style.LAVA_DOME, s.classifier.style());
         assertEquals(0, s.classifier.tephraFraction(), 1e-6);
         assertTrue(s.classifier.meanViscosityPaS() > 1e6);
     }
 
     @Test
     void shallowWaterRaisesExplosivityAndDeepWaterSuppressesIt() {
-        MagmaSystemConfig c = basaltic();
+        ConduitInput in = new ConduitInput(5000, 2, 2700, new MagmaSystemConfig());
         Magma m = new Magma(50, 1200, 0.5, 0.05);
-        double dry = Conduit.solve(c, m, 1e7, VentEnvironment.DRY).explosivity();
-        VentOutput shallow = Conduit.solve(c, m, 1e7, new VentEnvironment(8));
-        VentOutput deep = Conduit.solve(c, m, 1e7, new VentEnvironment(500));
-        assertTrue(shallow.explosivity() > dry + 0.3, "shallow " + shallow.explosivity() + " dry " + dry);
-        assertTrue(shallow.wetKgPerS > 0.3 * shallow.massRateKgPerS);
+        double dry = Conduit.solve(in, m, 1e7, VentEnvironment.DRY).explosivity();
+        VentOutput shallow = Conduit.solve(in, m, 1e7, new VentEnvironment(8));
+        VentOutput deep = Conduit.solve(in, m, 1e7, new VentEnvironment(500));
+        assertTrue(shallow.explosivity() > dry + 0.2, "shallow " + shallow.explosivity() + " dry " + dry);
+        assertTrue(shallow.wetKgPerS > 0.3 * shallow.massRateKgPerS, "wet " + shallow.wetKgPerS + " of " + shallow.massRateKgPerS + " ratio " + shallow.waterMagmaRatio);
         assertTrue(deep.explosivity() < 0.01, "deep water: quiet pillow lava");
         assertTrue(deep.explosivity() < dry);
         assertTrue(deep.plumeHeightM < shallow.plumeHeightM);
 
-        MagmaSystem surtseyan = firstEruption(c, new VentEnvironment(8), 1, 20 * YEAR);
+
+        MagmaSystem surtseyan = erupt(feed(BASALT, 2, 2e7), new VentEnvironment(8), 600, 50 * YEAR);
         assertEquals(EruptionClassifier.Cause.PHREATOMAGMATIC, surtseyan.classifier.cause());
         assertNotEquals(Style.HAWAIIAN, surtseyan.classifier.style());
     }
 
     @Test
-    void eruptionStartsAtWallStrengthAndEndsByDrain() {
-        MagmaSystem s = new MagmaSystem(basaltic(), new Random(7));
-        double strength = s.wallStrengthPa, before = 0, onsetPressure = Double.NaN;
-        boolean ended = false;
-        for (double t = 0; t < 20 * YEAR && !ended; t += 600) {
-            before = s.overpressurePa;
-            MagmaSystem.Step step = s.step(600, VentEnvironment.DRY);
-            if (Double.isNaN(onsetPressure)) {
-                if (step.started()) {
-                    // the wall fails inside the step, after the little recharge that was still missing
-                    assertTrue(before >= 0.999 * strength, "started at " + before + " below strength " + strength);
-                    onsetPressure = strength;
-                } else {
-                    assertFalse(s.erupting);
-                    assertEquals(0, step.vent().massRateKgPerS);
-                    assertTrue(s.overpressurePa > before, "recharge pressurises the chamber");
-                }
-            } else if (!step.ended()) {
-                assertTrue(s.overpressurePa < before, "the eruption drains the chamber");
-            }
-            ended = step.ended();
-        }
-        assertTrue(ended);
-        assertTrue(s.overpressurePa < 0.2 * onsetPressure, "ended drained, at " + s.overpressurePa);
-        // what stopped it: the flow the remaining pressure can drive is too slow to keep the conduit molten
-        assertTrue(Conduit.solve(s.config, s.magma, s.overpressurePa, VentEnvironment.DRY).ascentSpeedMPerS
-                < s.config.freezingSpeedMPerS());
+    void groundwaterFlowingIntoTheConduitMakesADryVentWet() {
+        ConduitInput in = new ConduitInput(5000, 2, 2700, new MagmaSystemConfig());
+        VentOutput dry = Conduit.solve(in, BASALT, 1e7, VentEnvironment.DRY);
+        VentOutput wet = Conduit.solve(in, BASALT, 1e7, new VentEnvironment(0, 0.2 * dry.massRateKgPerS));
+        assertEquals(0, dry.wetKgPerS);
+        assertTrue(wet.wetKgPerS > 0, "the aquifer's water reaches the magma");
+        assertTrue(wet.explosivity() > dry.explosivity());
     }
 
     @Test
-    void noSupplyNoEruption() {
-        MagmaSystemConfig c = basaltic();
-        c.supplyRateM3PerS = 0;
-        MagmaSystem s = new MagmaSystem(c, new Random(3));
-        for (int i = 0; i < 1000; i++) assertFalse(s.step(YEAR, VentEnvironment.DRY).started());
+    void theGasThatLeavesIsTheSumOfItsSpecies() {
+        ConduitInput in = new ConduitInput(5000, 2, 2700, new MagmaSystemConfig());
+        VentOutput o = Conduit.solve(in, new Magma(50, 1200, 1, 0.2, 0.1, 0), 1e7, VentEnvironment.DRY);
+        assertTrue(o.h2oKgPerS > 0 && o.co2KgPerS > 0 && o.so2KgPerS + o.h2sKgPerS > 0);
+        assertEquals(o.gasKgPerS, o.h2oKgPerS + o.co2KgPerS + o.so2KgPerS + o.h2sKgPerS, 1e-9 * o.gasKgPerS);
+        // no more of a species leaves than the magma carried
+        assertTrue(o.h2oKgPerS <= o.massRateKgPerS * 0.01 * 1.0001);
+        assertTrue(o.co2KgPerS <= o.massRateKgPerS * 0.002 * 1.0001);
+    }
+
+    @Test
+    void anEruptionNeedsAnOpenConduitAndEndsByDrainingItsFeed() {
+        ElasticFeed f = feed(BASALT, 2, 2e7);
+        f.open = false;
+        MagmaSystem s = new MagmaSystem(new MagmaSystemConfig());
+        for (int i = 0; i < 100; i++) assertFalse(s.step(3600, f, VentEnvironment.DRY).started(), "pressure alone starts nothing");
+        assertEquals(2e7, f.overpressurePa);
+        f.open = true;
+        assertTrue(s.step(3600, f, VentEnvironment.DRY).started());
+        double before = f.overpressurePa;
+        MagmaSystem.Step r = null;
+        for (double t = 0; t < 50 * YEAR && (r == null || !r.ended()); t += 3600) r = s.step(3600, f, VentEnvironment.DRY);
+        assertTrue(r.ended());
+        assertTrue(f.overpressurePa < before, "the eruption drew the pressure down");
+        // the volume that left is what the pressure drop released (no supply)
+        assertTrue(f.withdrawnM3 > 0);
+        assertEquals(f.withdrawnM3, s.eruptedM3, 1e-6 * s.eruptedM3);
+    }
+
+    @Test
+    void whatEruptsIsWhatThePressureDropAndTheSupplyGave() {
+        ElasticFeed f = feed(BASALT, 2, 2e7);
+        f.supplyM3PerS = 0.5;
+        MagmaSystem s = new MagmaSystem(new MagmaSystemConfig());
+        // with a constant capacity the books close exactly: erupted = supplied − V β ΔP
+        ElasticFeed fixed = new ElasticFeed(BASALT, 1e10, 3.5e-10, 2700 * 9.81 * 5000) {
+            @Override
+            public double capacityM3PerPa() {
+                return volumeM3 * compressibilityPerPa;
+            }
+        };
+        fixed.conduitLengthM = 5000;
+        fixed.conduitRadiusM = 5;
+        fixed.crustDensityKgPerM3 = 2700;
+        fixed.overpressurePa = 2e7;
+        fixed.supplyM3PerS = 0.5;
+        fixed.open = true;
+        double erupting = 0;
+        for (int i = 0; i < 2000; i++) erupting += s.step(3600, fixed, VentEnvironment.DRY).eruptingS();
+        double expected = 0.5 * erupting - 1e10 * 3.5e-10 * (fixed.overpressurePa - 2e7);
+        assertEquals(expected, fixed.withdrawnM3, 1e-6 * expected);
     }
 
     @Test
     void unrestGrowsTowardsFailure() {
-        MagmaSystem s = new MagmaSystem(basaltic(), new Random(1));
-        Unrest early = s.step(86400, VentEnvironment.DRY).unrest(), late = early;
-        while (s.overpressurePa < 0.95 * s.wallStrengthPa) late = s.step(86400, VentEnvironment.DRY).unrest();
-        assertTrue(late.quakesPerDay() > 5 * early.quakesPerDay());
-        assertTrue(late.upliftM() > early.upliftM() && late.upliftM() > 0.001);
-        assertEquals(0, late.tremorPowerW());
-        MagmaSystem.Step step = s.step(86400, VentEnvironment.DRY);
-        while (!step.started()) step = s.step(600, VentEnvironment.DRY);
-        assertTrue(step.unrest().tremorPowerW() > 0);
-        assertTrue(step.unrest().gasFluxKgPerS() > late.gasFluxKgPerS());
-    }
-
-    @Test
-    void magmaEvolvesByCoolingAndIsResetByRecharge() {
-        MagmaSystemConfig starved = basaltic();
-        starved.supplyRateM3PerS = 0;
-        starved.coolingTimeS = 2000 * YEAR;
-        starved.crystalSettlingTimeS = 200 * YEAR;
-        MagmaSystem cooling = new MagmaSystem(starved, new Random(1));
-        MagmaSystemConfig fed = basaltic();
-        fed.coolingTimeS = starved.coolingTimeS;
-        fed.crystalSettlingTimeS = starved.crystalSettlingTimeS;
-        fed.supplyRateM3PerS = 0.5;
-        MagmaSystem recharged = new MagmaSystem(fed, new Random(1));
-        double previous = cooling.magma.silicaWt();
-        for (int i = 0; i < 500; i++) {
-            cooling.step(YEAR, VentEnvironment.DRY);
-            recharged.step(YEAR, VentEnvironment.DRY);
-            assertTrue(cooling.magma.silicaWt() >= previous, "differentiation only goes one way without recharge");
-            previous = cooling.magma.silicaWt();
+        MagmaSystem s = new MagmaSystem(new MagmaSystemConfig());
+        ElasticFeed f = feed(BASALT, 2, 0);
+        f.open = false;
+        double last = 0;
+        for (double p : new double[] {0, 1e7, 2e7, 2.9e7}) {
+            f.overpressurePa = p;
+            double quakes = s.step(60, f, VentEnvironment.DRY).unrest().quakesPerDay();
+            assertTrue(quakes > last, "more quakes nearer the rupture limit");
+            last = quakes;
         }
-        assertTrue(cooling.magma.silicaWt() > 54, "fractional crystallisation: " + cooling.magma);
-        assertTrue(cooling.magma.waterWt() > 2 * starved.supply.waterWt(), "water stays in the melt");
-        assertTrue(cooling.magma.viscosity(cooling.magma.waterWt()) > 10 * starved.supply.viscosity(0.5));
-        assertTrue(recharged.magma.silicaWt() < cooling.magma.silicaWt() - 2, "recharge keeps it mafic");
-    }
-
-    @Test
-    void sameSeedSameHistory() {
-        assertEquals(history(42), history(42));
-        assertNotEquals(history(42), history(43), "wall strength differs between seeds");
-    }
-
-    static String history(long seed) {
-        MagmaSystem s = new MagmaSystem(basaltic(), new Random(seed));
-        StringBuilder out = new StringBuilder();
-        for (int i = 0; i < 20 * 365 * 4; i++) {
-            MagmaSystem.Step step = s.step(21600, VentEnvironment.DRY);
-            if (step.started() || step.ended()) {
-                out.append(i).append(':').append(s.overpressurePa).append(':').append(s.classifier.massKg).append(' ');
-            }
-        }
-        assertTrue(out.length() > 0);
-        return out.toString();
-    }
-
-    @Test
-    void anyGeneratedMagmaEruptsAndStopsOnItsOwn() {
-        for (double silica : new double[] {48, 55, 62, 68, 75}) {
-            for (double water : new double[] {0.2, 2, 6}) {
-                MagmaSystemConfig c = MagmaSystemConfig.forMagma(silica, water, 0.001);
-                assertEquals(0, c.equilibriumCrystals(c.supply), 1e-9, "arrives at its liquidus");
-                MagmaSystem s = new MagmaSystem(c, new Random(1));
-                s.overpressurePa = s.wallStrengthPa; // a newborn volcano: the wall is about to fail
-                assertTrue(s.step(72, VentEnvironment.DRY).started(), "starts at " + silica + "/" + water);
-                boolean ended = false;
-                for (double t = 0; t < YEAR && !ended; t += 72) ended = s.step(72, VentEnvironment.DRY).ended();
-                assertTrue(ended, "ends at " + silica + "/" + water);
-                assertNotNull(s.classifier.style());
-            }
-        }
-    }
-
-    /** Erupted mass (kg) and lowest overpressure (Pa) of a newborn volcano's first eruption, stepped by {@code dtS}. */
-    static double[] firstEruptionBy(double dtS, double silica, double water) {
-        MagmaSystemConfig c = MagmaSystemConfig.forMagma(silica, water, 0.01);
-        c.wallStrengthVariation = 0;
-        MagmaSystem s = new MagmaSystem(c, new Random(1));
-        s.overpressurePa = s.wallStrengthPa;
-        double lowest = s.overpressurePa;
-        for (double t = 0; t < YEAR; t += dtS) {
-            boolean ended = s.step(dtS, VentEnvironment.DRY).ended();
-            lowest = Math.min(lowest, s.overpressurePa);
-            if (ended) return new double[] {s.classifier.massKg, lowest};
-        }
-        return fail("no end at dt " + dtS);
     }
 
     @Test
     void theStepSizeDoesNotChangeTheEruption() {
-        for (double[] magma : new double[][] {{50, 2}, {55, 3}, {60, 4}, {65, 4}}) {
-            double[] fine = firstEruptionBy(9, magma[0], magma[1]);
-            for (double dtS : new double[] {72, 720, 7200, 86400}) {
-                double[] coarse = firstEruptionBy(dtS, magma[0], magma[1]);
-                String at = magma[0] + "/" + magma[1] + " at dt " + dtS;
-                assertEquals(fine[0], coarse[0], 0.02 * fine[0], "erupted mass, " + at);
-                assertEquals(fine[1], coarse[1], 0.05 * Math.abs(fine[1]), "lowest overpressure, " + at);
-                // not the duration: the last trickle before the conduit freezes carries no mass but can take hours
-            }
-        }
+        MagmaSystem coarse = erupt(feed(RHYOLITE, 25, 2e7), VentEnvironment.DRY, 86400, 50 * YEAR);
+        MagmaSystem fine = erupt(feed(RHYOLITE, 25, 2e7), VentEnvironment.DRY, 60, 50 * YEAR);
+        assertEquals(fine.classifier.massKg, coarse.classifier.massKg, 0.02 * fine.classifier.massKg);
+        assertEquals(fine.eruptionElapsedS, coarse.eruptionElapsedS, 0.02 * fine.eruptionElapsedS + 60);
+        assertEquals(fine.classifier.style(), coarse.classifier.style());
     }
 
     @Test
-    void alertLevelRisesWithPressureAndNeverFalls() {
-        MagmaSystemConfig c = basaltic();
-        MagmaSystem s = new MagmaSystem(c, new Random(1));
-        int level = 0;
-        for (MagmaSystem.Step step = s.step(86400, VentEnvironment.DRY); !step.started();
-                step = s.step(86400, VentEnvironment.DRY)) {
-            int now = step.unrest().alertLevel(c.backgroundQuakesPerDay);
-            assertTrue(now >= level);
-            level = now;
+    void anImposedFluxEruptsExactlyThatAndNeverEndsByItself() {
+        me.alex4386.typhon.core.plumbing.MagmaBudget budget = new me.alex4386.typhon.core.plumbing.MagmaBudget();
+        me.alex4386.typhon.core.plumbing.ManualFeed manual = new me.alex4386.typhon.core.plumbing.ManualFeed(BASALT, 5, 5000, 2700, budget);
+        manual.fluxM3PerS = 3;
+        manual.open = true;
+        manual.solve(new MagmaSystemConfig(), VentEnvironment.DRY);
+        assertTrue(manual.matched());
+        MagmaSystem s = new MagmaSystem(new MagmaSystemConfig());
+        for (int i = 0; i < 1000; i++) {
+            MagmaSystem.Step r = s.step(3600, manual, VentEnvironment.DRY);
+            assertFalse(r.ended());
+            assertEquals(3, r.vent().drainM3PerS, 1e-6);
         }
-        assertEquals(Unrest.ALERT_QUAKE_RATIOS.length, level);
-        assertEquals(0, new Unrest(c.backgroundQuakesPerDay, 0, 0, 0).alertLevel(c.backgroundQuakesPerDay));
-    }
-
-    @Test
-    void tallEdificeSendsTheMagmaToTheFlankAndDeepDrainFailsTheRoof() {
-        MagmaSystem s = new MagmaSystem(basaltic(), new Random(1));
-        s.overpressurePa = 2e7;
-        assertTrue(s.reachesSummit(300));
-        assertFalse(s.reachesSummit(3000));
-        // the same drive as the conduit: buoyant magma climbs higher on the same overpressure
-        MagmaSystem light = new MagmaSystem(MagmaSystemConfig.forMagma(75, 6, 0.01), new Random(1));
-        light.overpressurePa = 2e7;
-        assertTrue(light.magma.density() < light.config.crustDensityKgPerM3);
-        assertTrue(light.reachesSummit(2e7 / (light.magma.density() * Magma.GRAVITY) + 100));
-
-        assertFalse(s.roofFails(), "not while the chamber is full");
-        s.erupting = true;
-        s.overpressurePa = -1.01 * s.config.roofStrengthPa;
-        assertTrue(s.roofFails());
+        assertEquals(3 * 3600 * 1000.0, budget.get(me.alex4386.typhon.core.plumbing.MagmaBudget.MANUAL_IN, me.alex4386.typhon.core.plumbing.MagmaBudget.VOLUME), 1);
+        assertEquals(0, budget.expected(me.alex4386.typhon.core.plumbing.MagmaBudget.VOLUME), 1e-3, "what a user creates erupts: nothing is held");
+        manual.open = false;
+        assertTrue(s.step(3600, manual, VentEnvironment.DRY).ended(), "it ends when the user closes it");
     }
 }

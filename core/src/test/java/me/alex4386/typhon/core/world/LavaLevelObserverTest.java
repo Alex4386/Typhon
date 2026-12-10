@@ -106,7 +106,7 @@ class LavaLevelObserverTest {
         // so its underground is the whole 32 blocks down to the bottom, the same for every volcano
         SettingsLayer global = new SettingsLayer(SettingsLayer.Level.GLOBAL, "global", null, WorldProfile.NONE);
         SettingsLayer layer = new SettingsLayer(SettingsLayer.Level.WORLD, "nether", global, LavaLevelObserver.profile(nether));
-        assertEquals(5000.0 / 32, layer.get(Settings.SCALE_UNDERGROUND), 1e-9);
+        assertEquals(40.0 * 32, layer.get(Settings.SCALE_MELT_SOURCE_DEPTH), 1e-9);
     }
 
     @Test
@@ -127,7 +127,7 @@ class LavaLevelObserverTest {
         SettingsLayer layer = new SettingsLayer(SettingsLayer.Level.WORLD, "world", global, LavaLevelObserver.profile(world));
         assertEquals(new WorldProfile(-64, 320, 63, WorldProfile.UNKNOWN), layer.profile());
         // not observed yet: the world's bottom stands in
-        assertEquals(5000.0 / (63 - -64), layer.get(Settings.SCALE_UNDERGROUND), 1e-9);
+        assertEquals(40.0 * (63 - -64), layer.get(Settings.SCALE_MELT_SOURCE_DEPTH), 1e-9);
 
         try (WorldStore store = WorldStore.open(dir, StoreIo.inline())) {
             // no lava around this position: no observation, nothing stored
@@ -135,7 +135,7 @@ class LavaLevelObserverTest {
             assertFalse(store.world().dirty());
             assertTrue(LavaLevelObserver.observe(world, 0, 0, layer, store.world()));
             assertEquals(-54, store.world().lavaLevelY());
-            assertEquals(5000.0 / 117, layer.get(Settings.SCALE_UNDERGROUND), 1e-9);
+            assertEquals(40.0 * 117, layer.get(Settings.SCALE_MELT_SOURCE_DEPTH), 1e-9);
         }
         // the stored level is used without looking at the world again
         try (WorldStore store = WorldStore.open(dir, StoreIo.inline())) {

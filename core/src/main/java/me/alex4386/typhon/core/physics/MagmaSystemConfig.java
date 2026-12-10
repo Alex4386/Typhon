@@ -1,48 +1,12 @@
 package me.alex4386.typhon.core.physics;
 
 /**
- * Every tunable of one volcano's magma system, in SI units. Defaults describe a basaltic volcano
- * fed from a 5 km deep chamber; none of them is a style.
+ * The coefficients of the conduit, the clasts, the vent and the unrest readout of one volcano, in SI
+ * units; none of them is a style. What feeds the conduit (supply, reservoir, depth, radius, wall
+ * strength, cooling) is no longer here: it is the plumbing's state ({@code core.plumbing}).
  */
 public class MagmaSystemConfig {
-    // --- supply (tunable magma inputs) ---
-    /** Magma entering the chamber from depth (m³/s). */
-    public double supplyRateM3PerS = 0.05;
-    /** What that magma is. Its crystal fraction is recomputed from temperature. */
-    public Magma supply = new Magma(50, 1200, 0.5, 0);
-
-    // --- chamber ---
-    public double chamberVolumeM3 = 1e9;
-    /** Chamber top below the vent (m); also the conduit length. */
-    public double chamberDepthM = 5000;
-    /** Bubble-free magma + wall-rock compressibility (1/Pa). */
-    public double compressibilityPerPa = 2e-10;
-    /** Overpressure at which the chamber wall fails and a conduit opens (Pa) (Blake 1981). */
-    public double wallStrengthPa = 2e7;
-    /** Relative spread of the wall strength between cycles (rock heterogeneity and healing), 0 = none. */
-    public double wallStrengthVariation = 0.1;
-    /** Underpressure at which the drained chamber's roof founders and a caldera collapses (Pa). Uncalibrated. */
-    public double roofStrengthPa = 2e7;
-    public double crustDensityKgPerM3 = 2700;
-    /** Wall-rock temperature the chamber cools towards (°C). */
-    public double hostTemperatureC = 400;
-    /** Conductive cooling time of the chamber (s). */
-    public double coolingTimeS = 1e4 * YEAR_S;
-    /** Time crystals take to settle out of the eruptible magma (s). */
-    public double crystalSettlingTimeS = 1e3 * YEAR_S;
-    /** Time exsolved gas takes to leak from the chamber to the surface (s). */
-    public double degassingTimeS = 10 * YEAR_S;
-    /** Liquidus of basalt (48 wt% SiO2) and rhyolite (75 wt%), interpolated in between (°C). */
-    public double liquidusBasaltC = 1250, liquidusRhyoliteC = 950;
-    /** How far each wt% of H2O in the melt lowers the liquidus (°C per wt%). */
-    public double liquidusWaterDepressionCPerWt = 30;
-    /** Temperature interval from liquidus to solidus (°C). */
-    public double crystallisationIntervalC = 250;
-    /** How much poorer in SiO2 the crystallising minerals are than the melt (wt%). */
-    public double crystalSilicaDeficitWt = 6;
-
     // --- conduit ---
-    public double conduitRadiusM = 2;
     /** Darcy friction factor of turbulent flow (Wilson & Head 1981). */
     public double frictionFactor = 0.02;
     /** Gas volume fraction at which the magma foam breaks up. */
@@ -88,7 +52,6 @@ public class MagmaSystemConfig {
     public double waterSuppressionDepthM = 60;
 
     // --- unrest ---
-    public double shearModulusPa = 1e10, poissonRatio = 0.25;
     /** Volcano-tectonic quakes per day with no overpressure. */
     public double backgroundQuakesPerDay = 1;
     /** Share of the conduit flow's mechanical power radiated as tremor. */
@@ -96,32 +59,4 @@ public class MagmaSystemConfig {
 
     public static final double YEAR_S = 365.25 * 86400;
 
-    /**
-     * A volcano fed by this magma: it arrives at its liquidus, through a conduit as wide as that magma needs.
-     * shortcut: the radius is interpolated between the two tested cases (basalt 2 m, rhyolite 25 m);
-     * derive it from the dike's thermal survival (Bruce & Huppert 1989) once that is modelled.
-     */
-    public static MagmaSystemConfig forMagma(double silicaWt, double waterWt, double supplyRateM3PerS) {
-        MagmaSystemConfig c = new MagmaSystemConfig();
-        c.supplyRateM3PerS = supplyRateM3PerS;
-        c.supply = new Magma(silicaWt, c.liquidusC(silicaWt, waterWt), waterWt, 0);
-        c.conduitRadiusM = 2 * Math.pow(25.0 / 2, Magma.felsic(silicaWt));
-        return c;
-    }
-
-    /** Slowest ascent that still keeps the conduit molten (m/s). */
-    public double freezingSpeedMPerS() {
-        return criticalGraetz * thermalDiffusivityM2PerS * chamberDepthM / (conduitRadiusM * conduitRadiusM);
-    }
-
-    public double liquidusC(double silicaWt, double waterWt) {
-        return liquidusBasaltC + (liquidusRhyoliteC - liquidusBasaltC) * Magma.felsic(silicaWt)
-                - liquidusWaterDepressionCPerWt * waterWt;
-    }
-
-    /** Crystal fraction a melt of this composition holds at this temperature, up to lock-up. */
-    public double equilibriumCrystals(Magma m) {
-        return Math.clamp((liquidusC(m.silicaWt(), m.waterWt()) - m.temperatureC()) / crystallisationIntervalC,
-                0, Magma.MAX_PACKING);
-    }
 }

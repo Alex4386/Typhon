@@ -63,12 +63,13 @@ public final class TyphonCommand {
                         + "\n" + TyphonMod.NOT_SIMULATED))))
                 .then(Commands.literal("start").then(volcano().executes(on((c, v) -> {
                     v.enabled(true);
-                    return "The magma system of " + v.name + " is running. An eruption starts when the chamber wall"
-                            + " fails; /typhon status shows how far that is.";
+                    if (!v.open()) return "No reservoir under the vent of " + v.name + ": nothing to open a conduit on.";
+                    return "A conduit is open at the vent of " + v.name + "; /typhon status shows what it erupts.";
                 }))))
                 .then(Commands.literal("stop").then(volcano().executes(on((c, v) -> {
-                    v.enabled(false);
-                    return "The magma system of " + v.name + " is paused" + (v.driver.system.erupting ? " mid-eruption." : ".");
+                    boolean erupting = v.erupting();
+                    v.close();
+                    return "The conduit of " + v.name + " is closed" + (erupting ? ": the eruption is over." : ".");
                 }))))
                 .then(Commands.literal("settings")
                         .then(settings(Commands.literal("global"), c -> new Target(TyphonMod.SETTINGS,

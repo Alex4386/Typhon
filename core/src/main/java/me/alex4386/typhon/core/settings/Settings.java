@@ -44,15 +44,19 @@ public final class Settings {
             "auto: the world's sea level", "Y",
             "Height below which the underground scale applies"));
 
-    /** Real depth from the datum down to the lava at the world's bottom. */
-    public static final Setting SCALE_MELT_SOURCE_DEPTH = register(Setting.number("scale.meltSourceDepth",
-            Apply.PINNED, Scope.WORLD, 1, 1_000_000, 5000, "m",
+    /** The underground length where neither it nor a melt-source depth was set: 40 m per block of depth, in every world. */
+    public static final double DEFAULT_UNDERGROUND = 40;
+
+    /** Real depth from the datum down to the lava at the world's bottom: what the world has, at its underground scale. */
+    public static final Setting SCALE_MELT_SOURCE_DEPTH = register(Setting.derived("scale.meltSourceDepth", Type.NUMBER,
+            Apply.PINNED, Scope.WORLD, 1, 1_000_000, Settings::deriveMeltSourceDepth,
+            "auto: `scale.underground × (scale.datumY − lava level)`", "m",
             "Real depth the lava level at the bottom of the world stands for"));
 
     /** Real metres per block of depth below the datum. */
     public static final Setting SCALE_UNDERGROUND = register(Setting.derived("scale.underground", Type.NUMBER,
             Apply.PINNED, Scope.VOLCANO, 0.01, 100_000, Settings::deriveUnderground,
-            "auto: `scale.meltSourceDepth / (scale.datumY − lava level)`", "m/block",
+            "auto: 40, or `scale.meltSourceDepth / (scale.datumY − lava level)` where that depth is set", "m/block",
             "Real metres one block of depth stands for below the datum"));
 
     /** Real lava thickness that is drawn as one full block. */
@@ -75,7 +79,7 @@ public final class Settings {
     public static final Setting SPEED_HEAT_CONDUCTION = speed("heatConduction", 1,
             "Speed of heat conduction through rock (alone, it changes how fast intrusions freeze against their supply)");
     /** Pace of the slow magmatic system: supply, the conduction of the volcano's domain and slow kinetics together. */
-    public static final Setting SPEED_PLUMBING = speed("plumbing", 1000,
+    public static final Setting SPEED_PLUMBING = speed("plumbing", 1,
             "Pace of the slow magmatic system: magma supply, heat conduction around the volcano and slow kinetics together");
     public static final Setting SPEED_HYDROTHERMAL = speed("hydrothermal", 1,
             "Speed of hydrothermal circulation and alteration");
@@ -163,6 +167,68 @@ public final class Settings {
             Apply.LIVE, Scope.WORLD, 0.1, 1000, 10, "m",
             "Depth of the shallow ground that hot springs, fumaroles and the inspect tool read"));
 
+    // ---- magma plumbing ----------------------------------------------------------------------------
+
+    /** Deep supply of a site: a boundary condition, like its composition. 0 = no source. */
+    public static final Setting PLUMBING_SUPPLY = register(Setting.number("plumbing.supply",
+            Apply.LIVE, Scope.VOLCANO, 0, 1e6, 0.05, "m³/s",
+            "Magma entering the deep source of a volcano in dynamics mode (0 = none)"));
+
+    /** Elastic volume of the deep source: unobservable; with the supply it sets the size and the repose of the pulses. */
+    public static final Setting PLUMBING_SOURCE_VOLUME = register(Setting.number("plumbing.sourceVolume",
+            Apply.LIVE, Scope.VOLCANO, 1e3, 1e15, 1e10, "m³",
+            "Elastic volume of the deep source; sets how much magma one pulse carries"));
+
+    public static final Setting PLUMBING_FRACTURE_TOUGHNESS = register(Setting.number("plumbing.fractureToughness",
+            Apply.LIVE, Scope.VOLCANO, 1, 1e12, 1e7, "Pa·m^0.5",
+            "Fracture toughness of the crust: what a dike or sill tip has to overcome"));
+
+    public static final Setting PLUMBING_LOAD_DEFLECTION = register(Setting.number("plumbing.loadDeflection",
+            Apply.LIVE, Scope.VOLCANO, 0, 1000, 3, "×",
+            "How strongly a rising dike leans away from the weight of high ground"));
+
+    /** Performance cap; when it is hit the coldest dike that waits is handed to the cells as it is, and the hits are reported. */
+    public static final Setting PLUMBING_MAX_MOLTEN_DIKES = register(Setting.number("plumbing.maxMoltenDikes",
+            Apply.LIVE, Scope.VOLCANO, 0, 1024, 8, "dikes",
+            "Most molten dikes a volcano simulates at once (a performance cap)"));
+
+    public static final Setting PLUMBING_LOCK_UP = register(Setting.number("plumbing.lockUp",
+            Apply.LIVE, Scope.VOLCANO, 0.1, 0.9, 0.5, "fraction",
+            "Crystal fraction at which a magma mush stops flowing"));
+
+    public static final Setting PLUMBING_CRYSTAL_SIZE = register(Setting.number("plumbing.crystalSize",
+            Apply.LIVE, Scope.VOLCANO, 1e-5, 1, 0.002, "m",
+            "Size of the crystals that settle out of a reservoir"));
+
+    public static final Setting PLUMBING_MELT_COMPRESSIBILITY = register(Setting.number("plumbing.meltCompressibility",
+            Apply.LIVE, Scope.VOLCANO, 1e-13, 1e-6, 1e-10, "1/Pa",
+            "Compressibility of bubble-free magma"));
+
+    public static final Setting PLUMBING_CRYSTAL_SILICA_DEFICIT = register(Setting.number("plumbing.crystalSilicaDeficit",
+            Apply.LIVE, Scope.VOLCANO, 0, 30, 6, "wt%",
+            "How much poorer in silica the settling crystals are than the melt"));
+
+    public static final Setting ROCK_SHEAR_MODULUS = register(Setting.number("rock.shearModulus",
+            Apply.LIVE, Scope.VOLCANO, 1e6, 1e12, 3e9, "Pa",
+            "Shear modulus of the crust"));
+
+    public static final Setting ROCK_POISSON_RATIO = register(Setting.number("rock.poissonRatio",
+            Apply.LIVE, Scope.VOLCANO, 0, 0.49, 0.25, "ratio",
+            "Poisson ratio of the crust"));
+
+    public static final Setting ROCK_ROOF_STRENGTH = register(Setting.number("rock.roofStrength",
+            Apply.LIVE, Scope.VOLCANO, 1e3, 1e10, 2e7, "Pa",
+            "Underpressure at which the roof of a drained reservoir founders"));
+
+    public static final Setting UNREST_HYPOCENTRES_PER_KM = register(Setting.number("unrest.hypocentresPerKm",
+            Apply.LIVE, Scope.VOLCANO, 0, 10_000, 25, "1/km",
+            "Earthquakes per kilometre a dike tip advances"));
+
+    /** History a Gaia site is run through before players meet it: a boundary condition. */
+    public static final Setting GAIA_SITE_AGE = register(Setting.number("gaia.siteAge",
+            Apply.LIVE, Scope.WORLD, 0, 1e9, 10_000, "yr",
+            "Years of history simulated for a volcano that Gaia creates"));
+
     public static final Setting INSPECT_UPDATE_TICKS = register(Setting.number("inspect.updateTicks",
             Apply.LIVE, Scope.GLOBAL, 1, 1200, 5, "ticks",
             "Ticks between two updates of the inspect display"));
@@ -213,25 +279,45 @@ public final class Settings {
         return all[ordinal];
     }
 
-    /**
-     * The sea level (datum) down to the lava at the world's bottom stands for the depth of the melt
-     * source. Without an observed lava level the world bottom is used; a world with neither a
-     * bottom nor an observation has no default, and neither has one whose underground is thinner
-     * than {@link #MIN_UNDERGROUND_BLOCKS} or whose result is outside the setting's range: a value that
-     * could not be set by hand is not derived either.
-     */
-    private static double deriveUnderground(WorldProfile world, SettingsLayer at) {
+    /** Blocks from the datum down to the lava level (or, unobserved, the world's bottom); NaN where the world has neither or too few. */
+    private static double undergroundBlocks(WorldProfile world, SettingsLayer at) {
         double datum = at.getOrNaN(SCALE_DATUM_Y);
-        double depth = at.getOrNaN(SCALE_MELT_SOURCE_DEPTH);
         int lava = world.lavaLevelY();
         if (lava == WorldProfile.UNKNOWN) {
             if (!world.verticallyBounded()) return Double.NaN;
             lava = world.minY();
         }
         double blocks = datum - lava;
-        if (!(blocks >= MIN_UNDERGROUND_BLOCKS)) return Double.NaN; // also when the datum is unresolved
+        return blocks >= MIN_UNDERGROUND_BLOCKS ? blocks : Double.NaN; // also NaN when the datum is unresolved
+    }
+
+    /** The melt-source depth someone set at this layer or above it, or NaN: only an explicit depth derives the scale. */
+    private static double explicitDepth(SettingsLayer at) {
+        for (SettingsLayer l = at; l != null; l = l.parent()) if (l.overrides(SCALE_MELT_SOURCE_DEPTH)) return l.getOrNaN(SCALE_MELT_SOURCE_DEPTH);
+        return Double.NaN;
+    }
+
+    /**
+     * The underground scale is primary: 40 m per block of depth in every world, and the depth of the
+     * melt source is then what the world has. Only where someone set {@code scale.meltSourceDepth} is
+     * the scale derived from it (depth over the blocks from the datum to the lava level). A world
+     * whose underground is thinner than {@link #MIN_UNDERGROUND_BLOCKS}, or that has neither a bottom
+     * nor an observed lava level, has no default: a few blocks say nothing about kilometres.
+     */
+    private static double deriveUnderground(WorldProfile world, SettingsLayer at) {
+        double blocks = undergroundBlocks(world, at);
+        if (blocks != blocks) return Double.NaN;
+        double depth = explicitDepth(at);
+        if (depth != depth) return DEFAULT_UNDERGROUND;
         double value = depth / blocks;
         return SCALE_UNDERGROUND.check(value) == null ? value : Double.NaN;
+    }
+
+    /** What the world has: the underground scale times the blocks from the datum to the lava level. */
+    private static double deriveMeltSourceDepth(WorldProfile world, SettingsLayer at) {
+        double blocks = undergroundBlocks(world, at), scale = at.getOrNaN(SCALE_UNDERGROUND);
+        double value = scale * blocks;
+        return value == value && SCALE_MELT_SOURCE_DEPTH.check(value) == null ? value : Double.NaN;
     }
 
     /**
@@ -241,7 +327,7 @@ public final class Settings {
     static String whyUnresolved(Setting s, SettingsLayer at) {
         if (s != SCALE_UNDERGROUND) return null;
         WorldProfile world = at.profile();
-        double datum = at.getOrNaN(SCALE_DATUM_Y), depth = at.getOrNaN(SCALE_MELT_SOURCE_DEPTH);
+        double datum = at.getOrNaN(SCALE_DATUM_Y), depth = explicitDepth(at);
         if (datum != datum) return "scale.datumY has no value here either";
         int lava = world.lavaLevelY();
         if (lava == WorldProfile.UNKNOWN) {

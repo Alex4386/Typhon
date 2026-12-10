@@ -1,0 +1,144 @@
+package me.alex4386.typhon.core.plumbing;
+
+import com.google.gson.JsonObject;
+import me.alex4386.typhon.core.field.CellGrid;
+import me.alex4386.typhon.core.field.ScaleDomain;
+import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.store.Json;
+
+import java.io.IOException;
+
+/**
+ * A dike: a vertical blade of magma from the body it left to its tip, {@link #breadthM} wide along
+ * its strike. A lateral dike has stopped rising and runs along its strike at its level instead.
+ */
+public final class Dike extends Sheet {
+    public enum State {
+        /** Rising. */
+        PROPAGATING,
+        /** Running along its strike at the level where it stopped rising. */
+        LATERAL,
+        /** One cell below a surface nobody has seen: it breaks out when the column is first observed. */
+        ARRIVING,
+        /** Stopped, still molten: retried with new excess each step until it freezes. */
+        STALLED_MOLTEN,
+        /** Stopped, feeding the sill it opened at its tip. */
+        FEEDING_SILL,
+        /** Its tip entered a reservoir: a connection between that and the body it left. */
+        CONNECTED,
+        /** Feeding the conduit it opened at the surface. */
+        ERUPTING,
+        /** Handed to the cells; the object is dropped. */
+        FROZEN
+    }
+
+    /** Why a tip stopped. */
+    public enum Arrest { NONE, TOUGHNESS, NEUTRAL, FROZE, SURFACE, MERGED }
+
+    public State state = State.PROPAGATING;
+    public Arrest arrest = Arrest.NONE;
+    /** The body it left: 0 for the deep source, else a reservoir id. */
+    public int feed;
+    /** Base and tip: block x and z (fractional), elevation over the datum (m). */
+    public double baseX, baseZ, baseM, tipX, tipZ, tipM;
+    public double breadthM, openingM, strikeRad;
+    /** Length run along the strike (m), for a lateral dike. */
+    public double lateralM;
+    public double speedMPerS, stalledS;
+    /** The sill it feeds, the reservoir it entered, or 0. */
+    public int sill, target;
+    /** Tip advance not yet turned into earthquakes (m). */
+    double quakeDebtM;
+
+    Dike(int id, Magma composition) {
+        super(id, composition);
+    }
+
+    public double heightM() {
+        return Math.max(0, tipM - baseM);
+    }
+
+    public boolean molten() {
+        return state != State.FROZEN;
+    }
+
+    @Override
+    public void forEachCell(MagmaCells cells, CellVisitor visitor) {
+        forEachCell(Plumbing.domainOf(cells, baseX, baseZ), visitor);
+    }
+
+    void forEachCell(ScaleDomain domain, CellVisitor visitor) {
+        if (domain == null) return;
+        CellGrid grid = domain.grid;
+        int y0 = (int) Math.floor(domain.scale.yAtElevation(baseM)), y1 = Math.max(y0, (int) Math.ceil(domain.scale.yAtElevation(tipM)) - 1);
+        double extent = breadthM + lateralM, block = domain.scale.horizontalMetresPerBlock();
+        int along = Math.max(1, (int) Math.round(extent / grid.dxM()));
+        double share = 1.0 / (along * (y1 - y0 + 1)), cos = Math.cos(strikeRad), sin = Math.sin(strikeRad);
+        for (int a = 0; a < along; a++) {
+            double s = -breadthM / 2 + (a + 0.5) / along * extent;
+            for (int y = y0; y <= y1; y++) {
+                double f = y1 == y0 ? 0 : (double) (y - y0) / (y1 - y0);
+                double x = baseX + (tipX - baseX) * f + s * cos / block, z = baseZ + (tipZ - baseZ) * f + s * sin / block;
+                visitor.cell((int) Math.floor(x), y, (int) Math.floor(z), share);
+            }
+        }
+    }
+
+    @Override
+    public double cellFraction(MagmaCells cells) {
+        ScaleDomain domain = Plumbing.domainOf(cells, baseX, baseZ);
+        return domain == null ? 0 : Math.min(1, thicknessM() / domain.grid.dxM());
+    }
+
+    JsonObject toJson() {
+        JsonObject o = new JsonObject();
+        write(o);
+        o.addProperty("state", state.name());
+        o.addProperty("arrest", arrest.name());
+        o.addProperty("feed", feed);
+        o.addProperty("baseX", baseX);
+        o.addProperty("baseZ", baseZ);
+        o.addProperty("baseM", baseM);
+        o.addProperty("tipX", tipX);
+        o.addProperty("tipZ", tipZ);
+        o.addProperty("tipM", tipM);
+        o.addProperty("breadthM", breadthM);
+        o.addProperty("openingM", openingM);
+        o.addProperty("strikeRad", strikeRad);
+        o.addProperty("lateralM", lateralM);
+        o.addProperty("stalledS", stalledS);
+        o.addProperty("sill", sill);
+        o.addProperty("target", target);
+        o.addProperty("quakeDebtM", quakeDebtM);
+        return o;
+    }
+
+    static Dike fromJson(JsonObject o) throws IOException {
+        Json.keys(o, "dike", "id", "magma", "volumeM3", "areaM2", "enthalpyJ", "ageS", "deliveredToS", "deformedM3", "state", "arrest", "feed", "baseX",
+                "baseZ", "baseM", "tipX", "tipZ", "tipM", "breadthM", "openingM", "strikeRad", "lateralM", "stalledS", "sill", "target", "quakeDebtM");
+        Dike d = new Dike(Json.int32(o, "id"), Plumbing.magma(Json.object(o, "magma")));
+        d.read(o);
+        try {
+            d.state = State.valueOf(Json.string(o, "state"));
+            d.arrest = Arrest.valueOf(Json.string(o, "arrest"));
+        } catch (IllegalArgumentException e) {
+            throw new IOException("a dike in a state this version does not know");
+        }
+        d.feed = Json.int32(o, "feed");
+        d.baseX = Json.number(o, "baseX");
+        d.baseZ = Json.number(o, "baseZ");
+        d.baseM = Json.number(o, "baseM");
+        d.tipX = Json.number(o, "tipX");
+        d.tipZ = Json.number(o, "tipZ");
+        d.tipM = Json.number(o, "tipM");
+        d.breadthM = Json.number(o, "breadthM");
+        d.openingM = Json.number(o, "openingM");
+        d.strikeRad = Json.number(o, "strikeRad");
+        d.lateralM = Json.number(o, "lateralM");
+        d.stalledS = Json.number(o, "stalledS");
+        d.sill = Json.int32(o, "sill");
+        d.target = Json.int32(o, "target");
+        d.quakeDebtM = Json.number(o, "quakeDebtM");
+        return d;
+    }
+}

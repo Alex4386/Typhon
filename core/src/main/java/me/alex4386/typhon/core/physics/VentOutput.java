@@ -16,8 +16,10 @@ public final class VentOutput {
     public double ashKgPerS, plumeHeightM;
     /** Pyroclastic density currents: column collapse, dome collapse and wet base surges (kg/s). */
     public double pdcKgPerS;
-    /** Water vapour released at the vent (kg/s). */
+    /** Gas released at the vent (kg/s): the sum of the four species below. */
     public double gasKgPerS;
+    /** Water vapour, carbon dioxide, sulfur dioxide and hydrogen sulfide released at the vent (kg/s). */
+    public double h2oKgPerS, co2KgPerS, so2KgPerS, h2sKgPerS;
     /** Magma fragmented by external water (kg/s) and the water/magma mass ratio. */
     public double wetKgPerS, waterMagmaRatio;
     /** Height of the fountain or jet (m). */
@@ -41,7 +43,7 @@ public final class VentOutput {
     }
 
     /** Multiplies every rate (not the heights, speeds or sizes) by {@code factor}. */
-    VentOutput scaleRates(double factor) {
+    public VentOutput scaleRates(double factor) {
         massRateKgPerS *= factor;
         lavaKgPerS *= factor;
         domeKgPerS *= factor;
@@ -52,13 +54,17 @@ public final class VentOutput {
         ashKgPerS *= factor;
         pdcKgPerS *= factor;
         gasKgPerS *= factor;
+        h2oKgPerS *= factor;
+        co2KgPerS *= factor;
+        so2KgPerS *= factor;
+        h2sKgPerS *= factor;
         wetKgPerS *= factor;
         drainM3PerS *= factor;
         return this;
     }
 
     /** Adds {@code weight} × every rate of {@code o}; heights, speeds and sizes are those of the first part added. */
-    VentOutput add(VentOutput o, double weight) {
+    public VentOutput add(VentOutput o, double weight) {
         if (massRateKgPerS == 0) {
             bombDiameterM = o.bombDiameterM;
             bombSpeedMPerS = o.bombSpeedMPerS;
@@ -80,6 +86,10 @@ public final class VentOutput {
         ashKgPerS += weight * o.ashKgPerS;
         pdcKgPerS += weight * o.pdcKgPerS;
         gasKgPerS += weight * o.gasKgPerS;
+        h2oKgPerS += weight * o.h2oKgPerS;
+        co2KgPerS += weight * o.co2KgPerS;
+        so2KgPerS += weight * o.so2KgPerS;
+        h2sKgPerS += weight * o.h2sKgPerS;
         wetKgPerS += weight * o.wetKgPerS;
         drainM3PerS += weight * o.drainM3PerS;
         return this;

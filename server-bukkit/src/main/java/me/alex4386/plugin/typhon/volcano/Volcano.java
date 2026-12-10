@@ -115,7 +115,7 @@ public class Volcano implements Listener {
             // its files are written with the world, like everything else of it
             logger.log(VolcanoLogClass.CORE, "Typhon is setting up Volcano " + this.name + " for this server.");
             // one melt: the lava has the composition of the magma system, not a default of its own
-            this.mainVent.lavaFlow.settings.follow(core.driver.system.magma);
+            this.mainVent.lavaFlow.settings.follow(core.plumbing.site().supply);
             this.startup(); // as after a restart: a volcano is the same before and after one
         }
     }

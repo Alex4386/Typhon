@@ -21,6 +21,7 @@ public final class ScaleDomain {
     long ownerUid;
     /** Sections that refer to this domain, in memory or on disk. */
     int sections;
+    private double sprint = 1;
     private DoubleSupplier conductionSpeed = () -> 1, hydrothermalSpeed = () -> 1, gasSpeed = () -> 1;
 
     public ScaleDomain(int id, long ownerUid, GeoScale scale, int shift) {
@@ -45,7 +46,20 @@ public final class ScaleDomain {
      * every user of a diffusivity in the slow domain goes through, so nothing is scaled twice.
      */
     public double conductionSpeed() {
-        return conductionSpeed.getAsDouble();
+        return conductionSpeed.getAsDouble() * sprint;
+    }
+
+    /**
+     * The pace of a sprint of the domain's volcano (1 = none): its slow system, and with it the
+     * conduction of its domain, runs this many times faster for as long as the sprint lasts. Set
+     * only through {@code HeatField.changeSpeed}, so that no heat step spans the change.
+     */
+    public void sprint(double factor) {
+        sprint = factor;
+    }
+
+    public double sprint() {
+        return sprint;
     }
 
     /** The domain follows this layer's speed settings from now on (its volcano's, or the world's once that is gone). */

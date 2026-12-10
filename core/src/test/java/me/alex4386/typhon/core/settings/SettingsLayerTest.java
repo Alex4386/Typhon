@@ -27,7 +27,10 @@ class SettingsLayerTest {
     void builtInDefaults() {
         assertEquals(10, volcano.get(Settings.SCALE_HORIZONTAL));
         assertEquals(63, volcano.get(Settings.SCALE_DATUM_Y));
-        assertEquals(5000, volcano.get(Settings.SCALE_MELT_SOURCE_DEPTH));
+        assertEquals(40, volcano.get(Settings.SCALE_UNDERGROUND));
+        // what the world has: 40 m for each of the 117 blocks from sea level (63) down to the lava level (-54)
+        assertEquals(40 * 117, volcano.get(Settings.SCALE_MELT_SOURCE_DEPTH));
+        assertEquals(1, volcano.get(Settings.SPEED_PLUMBING), "no built-in speed-up: a sprint makes time pass");
         assertEquals(2.5, volcano.get(Settings.SCALE_LAVA_DISPLAY_THICKNESS));
         assertEquals(3.6, volcano.get(Settings.SCALE_TIME));
         assertEquals(1, volcano.get(Settings.SCALE_VOLUME));
@@ -156,7 +159,7 @@ class SettingsLayerTest {
         assertEquals(4, volcano.pins().size());
         assertEquals(10.0, volcano.pins().get("scale.horizontal"));
         assertEquals(63.0, volcano.pins().get("scale.datumY"));
-        assertEquals(5000.0 / 117, volcano.pins().get("scale.underground"), 1e-12);
+        assertEquals(40.0, volcano.pins().get("scale.underground"), 1e-12);
         assertEquals(1.0, volcano.pins().get("scale.volume"));
 
         SetResult r = world.set(Settings.SCALE_HORIZONTAL, 20);
@@ -192,7 +195,7 @@ class SettingsLayerTest {
         other.detach();
         r = global.set(Settings.SCALE_VOLUME, 2);
         assertEquals(List.of("1 existing volcano keeps its value (etna); new volcanoes use the new one"), r.warnings());
-        assertEquals(new GeoScale(10, 5000.0 / 117, 63, 1), GeoScale.resolve(volcano));
+        assertEquals(new GeoScale(10, 40, 63, 1), GeoScale.resolve(volcano));
     }
 
     @Test
@@ -261,13 +264,21 @@ class SettingsLayerTest {
     }
 
     @Test
-    void undergroundScaleIsDerivedFromTheObservedLavaLevel() {
-        // 5000 m over the 117 blocks from sea level (63) down to the observed lava level (-54).
-        assertEquals(5000.0 / 117, world.get(Settings.SCALE_UNDERGROUND), 1e-12);
-        assertEquals(42.7, volcano.get(Settings.SCALE_UNDERGROUND), 0.05);
+    void theUndergroundScaleIsPrimaryAndTheMeltSourceDepthFollowsTheWorld() {
+        // 40 m per block; the depth is then what the 117 blocks from sea level (63) down to the observed lava level (-54) stand for
+        assertEquals(40, world.get(Settings.SCALE_UNDERGROUND), 1e-12);
+        assertEquals(40, volcano.get(Settings.SCALE_UNDERGROUND), 1e-12);
+        assertEquals(4680, volcano.get(Settings.SCALE_MELT_SOURCE_DEPTH), 1e-9);
         Resolved r = volcano.resolve(Settings.SCALE_UNDERGROUND);
         assertEquals(Level.BUILT_IN, r.source());
         assertFalse(r.unresolved());
+        // an explicit scale moves the depth with it
+        world.set(Settings.SCALE_UNDERGROUND, 20);
+        assertEquals(2340, volcano.get(Settings.SCALE_MELT_SOURCE_DEPTH), 1e-9);
+        world.set(Settings.SCALE_UNDERGROUND, Settings.INHERIT);
+        assertEquals(40, volcano.get(Settings.SCALE_UNDERGROUND), 1e-12);
+
+        // Only an explicit depth derives the scale; it and the datum are read where the question is asked.
 
         // The depth and the datum it is derived from are settings too, read where the question is asked.
         world.set(Settings.SCALE_MELT_SOURCE_DEPTH, 2340);
@@ -314,26 +325,31 @@ class SettingsLayerTest {
         }
         // eight blocks are enough
         SettingsLayer shallow = new SettingsLayer(Level.WORLD, "shallow", global, new WorldProfile(0, 256, 8, WorldProfile.UNKNOWN));
-        assertEquals(625, shallow.get(Settings.SCALE_UNDERGROUND));
+        assertEquals(40, shallow.get(Settings.SCALE_UNDERGROUND));
+        assertEquals(320, shallow.get(Settings.SCALE_MELT_SOURCE_DEPTH));
+        shallow.set(Settings.SCALE_MELT_SOURCE_DEPTH, 5000);
+        assertEquals(625, shallow.get(Settings.SCALE_UNDERGROUND), "an explicit depth derives the scale");
     }
 
     @Test
     void anUnobservedLavaLevelFallsBackToTheWorldBottom() {
         SettingsLayer w = new SettingsLayer(Level.WORLD, "fresh", global, new WorldProfile(-64, 320, 63, WorldProfile.UNKNOWN));
         assertFalse(w.profile().lavaLevelObserved());
-        assertEquals(5000.0 / 127, w.get(Settings.SCALE_UNDERGROUND), 1e-12);
+        assertEquals(40, w.get(Settings.SCALE_UNDERGROUND), 1e-12);
+        assertEquals(40 * 127, w.get(Settings.SCALE_MELT_SOURCE_DEPTH), 1e-9);
 
         List<Setting> changed = new ArrayList<>();
         SettingsLayer v = new SettingsLayer(Level.VOLCANO, "v", w, null);
         v.onChange(changed::add);
         w.profile(w.profile().withLavaLevel(-54));
-        assertEquals(5000.0 / 117, v.get(Settings.SCALE_UNDERGROUND), 1e-12, "the observation is used as soon as it exists");
-        assertTrue(changed.contains(Settings.SCALE_UNDERGROUND));
+        assertEquals(40 * 117, v.get(Settings.SCALE_MELT_SOURCE_DEPTH), 1e-9, "the observation is used as soon as it exists");
+        assertEquals(40, v.get(Settings.SCALE_UNDERGROUND), 1e-12);
         assertFalse(changed.contains(Settings.SCALE_TIME));
 
-        // A tall world: the same real depth over more blocks, not the surface scale and not the build height.
+        // A tall world: the same scale, a deeper source; not the surface scale and not the build height.
         SettingsLayer tall = new SettingsLayer(Level.WORLD, "tall", global, new WorldProfile(-2032, 2032, 63, -2022));
-        assertEquals(5000.0 / 2085, tall.get(Settings.SCALE_UNDERGROUND), 1e-12);
+        assertEquals(40, tall.get(Settings.SCALE_UNDERGROUND), 1e-12);
+        assertEquals(40.0 * 2085, tall.get(Settings.SCALE_MELT_SOURCE_DEPTH), 1e-9);
         assertEquals(10, tall.get(Settings.SCALE_HORIZONTAL));
     }
 
@@ -360,7 +376,8 @@ class SettingsLayerTest {
         assertTrue(open.resolve(Settings.SCALE_UNDERGROUND).unresolved());
         // An observation is enough, even without a bottom.
         open.profile(open.profile().withLavaLevel(-437));
-        assertEquals(10, open.get(Settings.SCALE_UNDERGROUND), 1e-12);
+        assertEquals(40, open.get(Settings.SCALE_UNDERGROUND), 1e-12);
+        assertEquals(20_000, open.get(Settings.SCALE_MELT_SOURCE_DEPTH), 1e-9);
 
         cubic.set(Settings.SCALE_DATUM_Y, 0);
         assertThrows(UnresolvedSettingException.class, v::pinAll);

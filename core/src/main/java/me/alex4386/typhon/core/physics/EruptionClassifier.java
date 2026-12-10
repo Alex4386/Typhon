@@ -80,19 +80,62 @@ public final class EruptionClassifier {
 
     /** The most fitting style for the recent activity, or null if nothing has erupted. */
     public Style style() {
-        if (massKg <= 0) return null;
-        boolean viscous = meanViscosityPaS() >= VISCOUS_MAGMA_PA_S;
-        if (ashKg + pdcKg >= 0.5 * massKg) { // dominated by fine fragments
-            if (recentPlumeHeightM >= PLINIAN_COLUMN_HEIGHT_M && ashKg >= pdcKg) return Style.PLINIAN;
-            if (viscous) return pdcKg > ashKg ? Style.PELEAN : Style.VULCANIAN;
+        return style(massKg, lavaKg, domeKg, bombKg, burstKg, ashKg, pdcKg, meanViscosityPaS(), recentPlumeHeightM);
+    }
+
+    /** The style of an output held steady: what {@link #style()} says after observing nothing else. */
+    public static Style style(VentOutput o) {
+        return style(o.massRateKgPerS, o.lavaKgPerS, o.domeKgPerS, o.bombKgPerS, o.burstKgPerS, o.ashKgPerS, o.pdcKgPerS,
+                o.exitViscosityPaS, o.plumeHeightM);
+    }
+
+    /**
+     * The naming rule, as a pure function of the product shares, the vent viscosity and the column
+     * height: the classifier and the style solver both use it, so they cannot disagree.
+     */
+    public static Style style(double mass, double lava, double dome, double bomb, double burst, double ash, double pdc,
+                              double viscosityPaS, double plumeHeightM) {
+        if (!(mass > 0)) return null;
+        boolean viscous = viscosityPaS >= VISCOUS_MAGMA_PA_S;
+        if (ash + pdc >= 0.5 * mass) { // dominated by fine fragments
+            if (plumeHeightM >= PLINIAN_COLUMN_HEIGHT_M && ash >= pdc) return Style.PLINIAN;
+            if (viscous) return pdc > ash ? Style.PELEAN : Style.VULCANIAN;
             return Style.STROMBOLIAN;
         }
-        if (bombKg >= lavaKg + domeKg) return viscous ? Style.VULCANIAN : Style.STROMBOLIAN;
+        if (bomb >= lava + dome) return viscous ? Style.VULCANIAN : Style.STROMBOLIAN;
         if (viscous) { // stiff lava piles up or creeps as a thick coulée; the style list calls both a dome
-            return pdcKg >= PELEAN_COLLAPSE_SHARE * (lavaKg + domeKg + pdcKg) ? Style.PELEAN : Style.LAVA_DOME;
+            return pdc >= PELEAN_COLLAPSE_SHARE * (lava + dome + pdc) ? Style.PELEAN : Style.LAVA_DOME;
         }
-        boolean bursts = burstKg >= STROMBOLIAN_BURST_SHARE * massKg && burstKg >= 0.5 * (bombKg + ashKg + pdcKg);
+        boolean bursts = burst >= STROMBOLIAN_BURST_SHARE * mass && burst >= 0.5 * (bomb + ash + pdc);
         return bursts ? Style.STROMBOLIAN : Style.HAWAIIAN;
+    }
+
+    /**
+     * How far inside its style's region an output is, in normalised parameters (0 on a boundary): the
+     * smallest relative distance to a threshold the rule above tested on the way to its answer.
+     */
+    public static double margin(VentOutput o) {
+        double mass = o.massRateKgPerS;
+        if (!(mass > 0)) return 0;
+        double fine = (o.ashKgPerS + o.pdcKgPerS) / mass, v = Math.log10(Math.max(1e-3, o.exitViscosityPaS)) - Math.log10(VISCOUS_MAGMA_PA_S);
+        double margin = Math.abs(fine - 0.5) * 2;
+        if (fine >= 0.5) {
+            double column = o.plumeHeightM / PLINIAN_COLUMN_HEIGHT_M - 1;
+            boolean plinian = column >= 0 && o.ashKgPerS >= o.pdcKgPerS;
+            margin = Math.min(margin, Math.abs(column));
+            if (!plinian) margin = Math.min(margin, Math.abs(v) / 4);
+            if (plinian || v >= 0) margin = Math.min(margin, Math.abs(o.ashKgPerS - o.pdcKgPerS) / (o.ashKgPerS + o.pdcKgPerS));
+            return margin;
+        }
+        double solid = o.lavaKgPerS + o.domeKgPerS;
+        margin = Math.min(margin, Math.abs(o.bombKgPerS - solid) / Math.max(1e-300, o.bombKgPerS + solid));
+        margin = Math.min(margin, Math.abs(v) / 4);
+        if (o.bombKgPerS >= solid) return margin;
+        if (v >= 0) {
+            double share = o.pdcKgPerS / Math.max(1e-300, solid + o.pdcKgPerS);
+            return Math.min(margin, Math.abs(share - PELEAN_COLLAPSE_SHARE) / PELEAN_COLLAPSE_SHARE);
+        }
+        return Math.min(margin, Math.abs(o.burstKgPerS / mass - STROMBOLIAN_BURST_SHARE) / STROMBOLIAN_BURST_SHARE);
     }
 
     /** Whether external water did most of the fragmenting. */

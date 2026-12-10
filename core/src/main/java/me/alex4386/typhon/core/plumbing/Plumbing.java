@@ -1,0 +1,1557 @@
+package me.alex4386.typhon.core.plumbing;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import me.alex4386.typhon.core.driver.EruptionDriver;
+import me.alex4386.typhon.core.field.CrustColumn;
+import me.alex4386.typhon.core.field.PhaseModel;
+import me.alex4386.typhon.core.field.RockTable;
+import me.alex4386.typhon.core.field.ScaleDomain;
+import me.alex4386.typhon.core.gas.GasSpecies;
+import me.alex4386.typhon.core.physics.Conduit;
+import me.alex4386.typhon.core.physics.ConduitInput;
+import me.alex4386.typhon.core.physics.EruptionClassifier;
+import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.physics.MagmaSystem;
+import me.alex4386.typhon.core.physics.MagmaSystemConfig;
+import me.alex4386.typhon.core.physics.StyleSolver;
+import me.alex4386.typhon.core.physics.Unrest;
+import me.alex4386.typhon.core.physics.VentEnvironment;
+import me.alex4386.typhon.core.physics.VentOutput;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.settings.SettingsLayer;
+import me.alex4386.typhon.core.store.Json;
+import me.alex4386.typhon.core.water.WaterBudget;
+
+import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+/**
+ * The magma plumbing of one volcano: its site and deep source, the dikes and sills on their way,
+ * its conduits, and the books of where its magma went. Reservoirs belong to the world
+ * ({@link PlumbingWorld}); a volcano steps the ones nearest to its site. Stepped by the
+ * {@code plumbing} engine on the world's clock; nothing here draws a random number, and nothing
+ * decides an eruption: a conduit exists where a dike reached the surface or a user opened one.
+ */
+public final class Plumbing {
+    public enum Intrusion { DIKE, SILL }
+
+    /** What a conduit a user opens draws on. */
+    public enum FeedChoice { MANUAL, RESERVOIR }
+
+    /** An eruption that ran inside a sprint: no block was placed for it. */
+    public record AgedEruption(double atS, double volumeM3, EruptionClassifier.Style style) {}
+
+    /** What a vent did since it was last asked about: the mean output over {@code seconds} of the world's clock. */
+    public record Poll(EruptionDriver.Tick tick, double seconds) {}
+
+    /** A sprint under way. */
+    public record SprintStatus(double targetYears, double doneYears, boolean through, double pace) {}
+
+    public static final double YEAR_S = MagmaSystemConfig.YEAR_S;
+    /** Radius of the conduit a user opens (m): a boundary condition the style solver or the user replaces. */
+    public static final double USER_CONDUIT_RADIUS_M = 10;
+    /** A dike whose blade passes this near the main vent (blocks) erupts from it; farther away it opens a flank vent. */
+    public static final int MAIN_VENT_BLOCKS = 24;
+    /** Diameter of the bubbles that leave a convecting reservoir (m). */
+    static final double RESERVOIR_BUBBLE_M = 1e-3;
+    /** Density contrast of settling crystals (kg/m³), Richardson–Zaki exponent of hindered settling. */
+    static final double CRYSTAL_CONTRAST = 300, HINDERED_EXPONENT = 4.65;
+    /** Creep of the wall rock: viscosity at 700 °C (Pa s) and activation energy (J/mol). */
+    static final double WALL_VISCOSITY_PA_S = 1e19, WALL_ACTIVATION = 3e5, WALL_REFERENCE_K = 973.15;
+    /** Depth over which the weight of high ground bends a dike (m). */
+    static final double LOAD_DEPTH_M = 1500;
+    /** A sprint aims at this many steps per repose of the source, and at most this much volcano time per step (s). */
+    static final double SPRINT_STEPS_PER_REPOSE = 50, SPRINT_MAX_STEP_S = 1e7;
+    /** A sprint halves its pace while the heat field is further behind than this (s of the world's clock). */
+    static final double SPRINT_HEAT_LAG_S = 60;
+    private static final int MAX_EVENTS = 256, MAX_AGED = 512;
+
+    public final long uid;
+    final PlumbingWorld world;
+    final SettingsLayer settings;
+    private final Supplier<ScaleDomain> domainOf;
+    final MagmaSystemConfig config;
+    public ControlMode mode = ControlMode.MANUAL;
+    /** False while the volcano is paused: nothing of it is stepped. */
+    public boolean enabled = true;
+    /** Name and place of the main vent. */
+    public String mainVent = "main";
+    public int ventX, ventY, ventZ;
+    /** Told of a flank vent the moment its dike breaks out, before the event is drained. */
+    public Consumer<PlumbingEvent.FlankBreakout> onFlank = e -> {};
+
+    final Site site;
+    final MagmaBudget budget = new MagmaBudget();
+    MeltSource source;
+    private final ArrayList<Dike> dikes = new ArrayList<>();
+    private final ArrayList<Sill> sills = new ArrayList<>();
+    private final ArrayList<ConduitState> conduits = new ArrayList<>();
+    private final ArrayDeque<PlumbingEvent> events = new ArrayDeque<>();
+    private final ArrayList<AgedEruption> aged = new ArrayList<>();
+    private final HashSet<String> endedUnpolled = new HashSet<>();
+    /** The magma and flux a conduit opened by hand erupts (the {@link ManualFeed} of the next {@code open}). */
+    public Magma manualMagma;
+    public double manualFluxM3PerS;
+    /** Hold: no new dike leaves this volcano's bodies. */
+    public boolean holdDikes;
+    private int nextSheet = 1, flankCount;
+    /** Times a dike was due and the cap on molten dikes (or the hold) kept the pressure in the body instead. */
+    public long dikeCapHits;
+    /** Sills dikes opened since this volcano was loaded, and the elevation of the last one (m; NaN before the first): for inspection. */
+    public long sillsOpened;
+    public double lastSillM = Double.NaN;
+    /** Volcano time lived (s): the world's clock times {@code speed.plumbing}, plus sprints. */
+    public double ageS;
+    private double deliveredMeanM3PerS, quakeDebt;
+    private boolean everHeld;
+    // sprint
+    private boolean sprinting, sprintThrough;
+    private double sprintTargetS, sprintDoneS, sprintPace = 1, sprintThrottle = 1;
+    private int sprintChecked;
+    // this step
+    private double mu, nu, toughness, lockUp;
+    private double stepOutgassedKgPerS, stepQuakes, stepTremorW;
+    private boolean silent;
+    private Unrest unrest = new Unrest(0, 0, 0, 0);
+    private EruptionDriver.Tick lastTick = new EruptionDriver.Tick(new VentOutput(), unrest, false, false, EruptionDriver.Alert.DORMANT, false);
+    /** Crust kinds seen in the site's column, by section y. */
+    private final Int2ObjectOpenHashMap<byte[]> column = new Int2ObjectOpenHashMap<>();
+    boolean columnRequested;
+
+    public Plumbing(PlumbingWorld world, long uid, SettingsLayer settings, Supplier<ScaleDomain> domain, MagmaSystemConfig config,
+                    int ventX, int ventY, int ventZ, Magma supply) {
+        this.world = world;
+        this.uid = uid;
+        this.settings = settings;
+        this.domainOf = domain;
+        this.config = config;
+        this.ventX = ventX;
+        this.ventY = ventY;
+        this.ventZ = ventZ;
+        this.site = new Site(uid, ventX, ventZ, supply);
+        this.manualMagma = supply;
+        site.crust = CrustColumn.uniform(domain.get().scale.elevationM(ventY + 1), BlockKind.ROCK);
+        world.add(this);
+    }
+
+    /** The supply of a site nobody chose one for: a basalt at its liquidus. */
+    public static Magma defaultSupply() {
+        return new Magma(50, PhaseModel.liquidusC(50, 0.5), 0.5, 0.1, 0.1, 0);
+    }
+
+    // ---- reading ----
+
+    public ControlMode mode() {
+        return mode;
+    }
+
+    /**
+     * Sets who supplies magma and who opens conduits. Field state is never reset; going to dynamics
+     * closes conduits fed by a user's flux, which has no physical source.
+     *
+     * @return the vents whose conduit was closed
+     */
+    public List<String> mode(ControlMode to) {
+        ArrayList<String> closed = new ArrayList<>();
+        if (to == ControlMode.DYNAMICS && mode != to) {
+            for (ConduitState c : new ArrayList<>(conduits)) {
+                if (!(c.feed instanceof ManualFeed)) continue;
+                closed.add(c.vent);
+                close(c.vent);
+            }
+        }
+        mode = to;
+        return closed;
+    }
+
+    public Site site() {
+        return site;
+    }
+
+    /** The deep source; it holds nothing where the site has no supply. */
+    public MeltSource source() {
+        ensureSource();
+        return source;
+    }
+
+    public List<Dike> dikes() {
+        return Collections.unmodifiableList(dikes);
+    }
+
+    public List<Sill> sills() {
+        return Collections.unmodifiableList(sills);
+    }
+
+    public List<ConduitState> conduits() {
+        return Collections.unmodifiableList(conduits);
+    }
+
+    /** The reservoirs this volcano steps: those nearest to its site. */
+    public List<Reservoir> reservoirs() {
+        ArrayList<Reservoir> own = new ArrayList<>();
+        for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid && r.cells() > 0) own.add(r);
+        return own;
+    }
+
+    public ConduitState conduit(String vent) {
+        for (ConduitState c : conduits) if (c.vent.equals(vent)) return c;
+        return null;
+    }
+
+    public MagmaBudget budget() {
+        return budget;
+    }
+
+    public List<AgedEruption> agedEruptions() {
+        return Collections.unmodifiableList(aged);
+    }
+
+    /** Volume dikes delivered to sills and reservoirs per second of volcano time: a running mean over about ten reposes. */
+    public double supplyRateM3PerS() {
+        return deliveredMeanM3PerS;
+    }
+
+    /** Supply the site has now (m³/s): none in manual mode. */
+    public double siteSupplyM3PerS() {
+        return mode == ControlMode.DYNAMICS ? settings.get(Settings.PLUMBING_SUPPLY) : 0;
+    }
+
+    /** Overpressure at which the source sends a dike (Pa): twice the tensile strength of the rock over it. */
+    public double sourceLimitPa() {
+        ensureSource();
+        return source.ruptureLimitPa;
+    }
+
+    /** Time the supply takes to bring the source to rupture (s): V_s β_s ΔP_c / Q. Infinite without supply. */
+    public double reposeEstimateS() {
+        double q = siteSupplyM3PerS();
+        ensureSource();
+        return q > 0 ? source.capacityM3PerPa() * source.ruptureLimitPa / q : Double.POSITIVE_INFINITY;
+    }
+
+    public Unrest unrest() {
+        return unrest;
+    }
+
+    /** The main vent as of the last step. */
+    public EruptionDriver.Tick lastTick() {
+        return lastTick;
+    }
+
+    /** The body the main vent's conduit draws on, else the shallowest reservoir, else the source: what dumps call the volcano's magma. */
+    public MagmaFeed primaryFeed() {
+        ConduitState c = conduit(mainVent);
+        if (c != null && c.feed != null) return c;
+        Reservoir top = null;
+        for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid && r.cells() > 0 && (top == null || r.topM > top.topM)) top = r;
+        if (top != null) return top;
+        ensureSource();
+        return source;
+    }
+
+    /** Resolved magma, sheets and elastic storage this volcano holds (m³). Walks the cells of its domain: for tests and dumps. */
+    public double heldM3() {
+        ensureSource();
+        double sum = source.storedM3 + world.cells.volumeM3(domainOf.get());
+        for (Dike d : dikes) sum += d.volumeM3;
+        for (Sill s : sills) sum += s.volumeM3;
+        for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid) sum += r.excessM3;
+        return sum;
+    }
+
+    public void drainEvents(Consumer<PlumbingEvent> to) {
+        for (PlumbingEvent e; (e = events.poll()) != null; ) to.accept(e);
+    }
+
+    private void event(PlumbingEvent e) {
+        if (silent && e instanceof PlumbingEvent.Quake) return;
+        if (events.size() >= MAX_EVENTS) events.poll();
+        events.add(e);
+    }
+
+    /**
+     * What a vent did since this was last called for it: the output averaged over the seconds that
+     * passed, and whether an eruption began or ended in them. A vent with no conduit is quiet.
+     */
+    public Poll poll(String vent) {
+        ConduitState c = conduit(vent);
+        VentOutput out = new VentOutput();
+        double seconds = 0;
+        boolean started = false, ended = endedUnpolled.remove(vent);
+        if (c != null) {
+            seconds = c.pollS;
+            if (seconds > 0) out.add(c.pollOut, 1 / seconds);
+            started = c.pollStarted;
+            ended |= c.pollEnded;
+            c.pollOut.scaleRates(0);
+            c.pollS = 0;
+            c.pollStarted = c.pollEnded = false;
+        }
+        quakeDebt += unrest.quakesPerDay() * seconds / 86400;
+        boolean quake = quakeDebt >= 1;
+        if (quake) quakeDebt -= Math.floor(quakeDebt);
+        return new Poll(new EruptionDriver.Tick(out, unrest, started, ended, alert(), quake), seconds);
+    }
+
+    /** EXTINCT once a volcano that held magma has none molten and no supply. */
+    public EruptionDriver.Alert alert() {
+        if (everHeld && siteSupplyM3PerS() <= 0 && dikes.isEmpty() && sills.isEmpty() && conduits.isEmpty() && reservoirs().isEmpty()
+                && !(source != null && source.storedM3 > 0)) return EruptionDriver.Alert.EXTINCT;
+        return EruptionDriver.alert(unrest, config.backgroundQuakesPerDay);
+    }
+
+    // ---- what a user does ----
+
+    /**
+     * Opens a conduit at a vent by hand. With {@link FeedChoice#MANUAL} it erupts {@link #manualMagma}
+     * at {@link #manualFluxM3PerS} until it is closed; with {@link FeedChoice#RESERVOIR} it is opened on
+     * the shallowest reservoir under the vent's column and physics runs and ends the eruption.
+     *
+     * @return the conduit, or null where there is no eruptible magma below (nothing opens)
+     */
+    public ConduitState open(String vent, int x, int y, int z, FeedChoice choice) {
+        ScaleDomain domain = domainOf.get();
+        ensureSource();
+        double surfaceM = domain.scale.elevationM(y + 1);
+        ConduitState c;
+        if (choice == FeedChoice.MANUAL) {
+            close(vent);
+            double length = Math.max(1, surfaceM - source.elevationM);
+            ManualFeed feed = new ManualFeed(manualMagma, USER_CONDUIT_RADIUS_M, length, site.crust.meanDensity(source.elevationM, surfaceM), budget);
+            feed.fluxM3PerS = manualFluxM3PerS;
+            feed.open = true;
+            c = new ConduitState(vent, x, y, z, ConduitState.MANUAL, feed, config);
+            c.radiusM = feed.radiusM;
+            c.lengthM = length;
+        } else {
+            Reservoir under = null;
+            for (Reservoir r : world.finder.reservoirs) {
+                if (r.cells() == 0 || !world.under(r, x, z) || !(r.topM < surfaceM)) continue;
+                if (under == null || r.topM > under.topM) under = r;
+            }
+            if (under == null) return null;
+            close(vent);
+            c = new ConduitState(vent, x, y, z, under.id, under, config);
+            c.radiusM = USER_CONDUIT_RADIUS_M;
+            c.lengthM = Math.max(1, surfaceM - under.topM);
+        }
+        c.crustDensityKgPerM3 = site.crust.meanDensity(surfaceM - c.lengthM, surfaceM);
+        c.wallC = world.heat.backgroundC(x, (int) Math.floor(domain.scale.yAtElevation(surfaceM - c.lengthM / 2)), z);
+        if (c.feed instanceof ManualFeed feed) {
+            c.solvedFor = environment(c, domain);
+            feed.solve(config, c.solvedFor);
+        }
+        conduits.add(c);
+        world.mark(c, domain, true);
+        everHeld = true;
+        return c;
+    }
+
+    /** Plugs the conduit of a vent: an eruption through it ends, whoever started it. */
+    public void close(String vent) {
+        ConduitState c = conduit(vent);
+        if (c == null) return;
+        c.closed = true;
+        if (c.system.erupting) ended(c);
+        c.system.erupting = false;
+        drop(c);
+    }
+
+    private void drop(ConduitState c) {
+        world.mark(c, domainOf.get(), false);
+        conduits.remove(c);
+        if (c.pollEnded) {
+            if (endedUnpolled.size() > 64) endedUnpolled.clear();
+            endedUnpolled.add(c.vent);
+        }
+        for (Dike d : dikes) if (d.state == Dike.State.ERUPTING && d.id == c.dikeId) d.state = Dike.State.STALLED_MOLTEN;
+    }
+
+    /**
+     * Works backwards from a style to a magma, flux and conduit under which the conduit calculation
+     * gives it, and applies that to the vent's {@link ManualFeed} (and to what the next {@code open}
+     * uses). Nothing is forced: what erupts is what the conduit then does.
+     *
+     * @param intensityKgPerS the mass flux asked for, or NaN for any
+     * @param keepMagma whether the solver has to leave the magma as it is
+     */
+    public StyleSolver.Result requestStyle(String vent, EruptionClassifier.Style target, EruptionClassifier.Cause cause, double intensityKgPerS,
+                                           boolean keepMagma) {
+        ScaleDomain domain = domainOf.get();
+        ensureSource();
+        ConduitState c = conduit(vent);
+        ManualFeed feed = c != null && c.feed instanceof ManualFeed m ? m : null;
+        double surfaceM = domain.scale.elevationM((c != null ? c.ventY : ventY) + 1);
+        double length = feed != null ? feed.lengthM : Math.max(1, surfaceM - source.elevationM);
+        VentEnvironment env = c != null ? environment(c, domain) : VentEnvironment.DRY;
+        StyleSolver.Result result = StyleSolver.solve(target, cause, intensityKgPerS, env,
+                new StyleSolver.Conditions(length, site.crust.meanDensity(surfaceM - length, surfaceM), config, 3e8, keepMagma), manualMagma);
+        if (result instanceof StyleSolver.StyleSolution s) {
+            manualMagma = s.magma();
+            manualFluxM3PerS = s.fluxM3PerS();
+            if (feed != null) {
+                feed.magma = s.magma();
+                feed.fluxM3PerS = s.fluxM3PerS();
+                feed.radiusM = c.radiusM = s.radiusM();
+                feed.requested = target;
+                feed.solve(config, env);
+                c.solvedFor = env;
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Places a pulse of {@link #manualMagma} by hand, in either mode: a sill at a depth under the
+     * main vent, or a dike whose top is there. It goes on through the same sheets as any other.
+     */
+    public void intrude(Intrusion kind, double volumeM3, double depthM) {
+        if (!(volumeM3 > 0)) return;
+        ScaleDomain domain = domainOf.get();
+        readSettings();
+        ensureSource();
+        Magma magma = manualMagma;
+        double surfaceM = surfaceM(ventX + 0.5, ventZ + 0.5, domain), level = Math.max(source.elevationM + 1, surfaceM - Math.max(1, depthM));
+        budget.add(MagmaBudget.MANUAL_IN, volumeM3, magma);
+        everHeld = true;
+        if (kind == Intrusion.SILL) {
+            Sill s = new Sill(nextSheet++, magma);
+            s.x = ventX + 0.5;
+            s.z = ventZ + 0.5;
+            s.elevationM = level;
+            s.depthM = surfaceM - level;
+            s.add(volumeM3, magma, world.cells);
+            s.radiusM = Math.max(domain.grid.dxM() / 2, Math.min(closedRadius(volumeM3), s.depthM));
+            s.areaM2 = Math.PI * s.radiusM * s.radiusM;
+            sills.add(s);
+            deform(s, domain);
+        } else {
+            // a blade as tall as it is broad, opened by the tensile strength of the rock there
+            double p = site.crust.tensileStrengthPa(level);
+            double b = Math.max(1, Math.min(Math.cbrt(volumeM3 * mu / ((1 - nu) * p)), level - source.elevationM));
+            Dike d = new Dike(nextSheet++, magma);
+            d.feed = ConduitState.MANUAL;
+            d.baseX = d.tipX = ventX + 0.5;
+            d.baseZ = d.tipZ = ventZ + 0.5;
+            d.tipM = level;
+            d.baseM = level - b;
+            d.breadthM = b;
+            d.strikeRad = site.stressAzimuthRad;
+            d.add(volumeM3, magma, world.cells);
+            d.areaM2 = b * b;
+            d.openingM = d.thicknessM();
+            dikes.add(d);
+            deform(d, domain);
+        }
+    }
+
+    /**
+     * Turns all magma of the volcano to rock at its solidus: sheets are handed to the cells, the
+     * source is emptied, conduits close, and every cell of its domain that is hotter than its
+     * magma's solidus is cooled to it. What that takes out is booked as held.
+     */
+    public void freeze() {
+        ScaleDomain domain = domainOf.get();
+        for (ConduitState c : new ArrayList<>(conduits)) close(c.vent);
+        for (Dike d : dikes) handOver(d, domain, true);
+        for (Sill s : sills) handOver(s, domain, true);
+        dikes.clear();
+        sills.clear();
+        if (source != null && source.storedM3 != 0) {
+            budget.add(source.storedM3 > 0 ? MagmaBudget.HELD_OUT : MagmaBudget.HELD_IN, Math.abs(source.storedM3), site.supply);
+            source.storedM3 = 0;
+        }
+        for (Reservoir r : world.finder.reservoirs) {
+            if (r.ownerUid != uid || r.excessM3 == 0) continue;
+            budget.add(r.excessM3 > 0 ? MagmaBudget.HELD_OUT : MagmaBudget.HELD_IN, Math.abs(r.excessM3), r.magma);
+            r.excessM3 = 0;
+            r.changed();
+        }
+        double joules = world.freeze(domain);
+        if (joules > 0) budget.add(MagmaBudget.HELD_OUT, 0, 0, joules, 0, 0, 0);
+        if (sprinting) endSprint(false);
+    }
+
+    // ---- holds ----
+
+    /** Hold: the vent's conduit cannot close. False if the vent has no conduit. */
+    public boolean holdConduit(String vent, boolean on) {
+        ConduitState c = conduit(vent);
+        if (c == null) return false;
+        c.held = on;
+        return true;
+    }
+
+    /** Hold: the reservoir's overpressure is kept at a value (NaN lets it go). False if this volcano steps no such reservoir. */
+    public boolean holdPressure(int reservoir, double pa) {
+        Reservoir r = world.finder.byId(reservoir);
+        if (r == null || r.ownerUid != uid) return false;
+        if (pa != pa && r.holdPressurePa == r.holdPressurePa) {
+            // let go at the pressure it was held at: what that takes is the last thing the hold adds
+            double held = r.holdPressurePa, excess = r.excessM3;
+            r.holdPressurePa = Double.NaN;
+            r.changed();
+            r.overpressurePa(held);
+            budget.add(r.excessM3 > excess ? MagmaBudget.HELD_IN : MagmaBudget.HELD_OUT, Math.abs(r.excessM3 - excess), r.magma);
+        } else {
+            r.holdPressurePa = pa;
+        }
+        r.changed();
+        return true;
+    }
+
+    /** Hold: the reservoir's temperature, crystals and composition stay as they are. */
+    public boolean holdState(int reservoir, boolean on) {
+        Reservoir r = world.finder.byId(reservoir);
+        if (r == null || r.ownerUid != uid) return false;
+        r.holdState = on;
+        r.heldC = on ? r.magma.temperatureC() : Double.NaN;
+        return true;
+    }
+
+    /** Every hold in force, as the command that set it reads. */
+    public List<String> holds() {
+        ArrayList<String> list = new ArrayList<>();
+        if (holdDikes) list.add("dikes");
+        for (ConduitState c : conduits) if (c.held) list.add("conduit " + c.vent);
+        for (Reservoir r : world.finder.reservoirs) {
+            if (r.ownerUid != uid) continue;
+            if (r.holdPressurePa == r.holdPressurePa) list.add("pressure " + r.id + " " + r.holdPressurePa / 1e6);
+            if (r.holdState) list.add("state " + r.id);
+        }
+        return list;
+    }
+
+    public void clearHolds() {
+        holdDikes = false;
+        for (ConduitState c : conduits) c.held = false;
+        for (Reservoir r : world.finder.reservoirs) {
+            if (r.ownerUid != uid) continue;
+            if (r.holdPressurePa == r.holdPressurePa) holdPressure(r.id, Double.NaN);
+            if (r.holdState) holdState(r.id, false);
+        }
+    }
+
+    // ---- sprint ----
+
+    /**
+     * Runs the volcano's slow system ahead by a number of years, in place and at the pace the heat
+     * field keeps up with. It stops when a dike reaches the surface unless {@code through}; then
+     * eruptions run inside the sprint, place nothing, and are recorded ({@link #agedEruptions}).
+     */
+    public void sprint(double years, boolean through) {
+        if (!(years > 0)) return;
+        sprinting = true;
+        sprintThrough = through;
+        sprintTargetS = years * YEAR_S;
+        sprintDoneS = 0;
+        sprintThrottle = 1;
+    }
+
+    /** The sprint under way, or null. */
+    public SprintStatus sprintStatus() {
+        return sprinting ? new SprintStatus(sprintTargetS / YEAR_S, sprintDoneS / YEAR_S, sprintThrough, sprintPace) : null;
+    }
+
+    public void cancelSprint() {
+        if (sprinting) endSprint(false);
+    }
+
+    private void endSprint(boolean atEruption) {
+        sprinting = false;
+        setPace(1);
+        event(new PlumbingEvent.SprintEnded(sprintDoneS / YEAR_S, atEruption));
+    }
+
+    private void setPace(double pace) {
+        sprintPace = pace;
+        ScaleDomain domain = domainOf.get();
+        if (domain.sprint() != pace) world.heat.changeSpeed(domain, () -> domain.sprint(pace));
+    }
+
+    /** The pace of this step: 1, or what a sprint runs at now (a power of two, so that it changes rarely). */
+    private double pace(double stepS) {
+        if (!sprinting) return 1;
+        if (++sprintChecked >= 20) {
+            sprintChecked = 0;
+            if (world.heat.stats().lagS() > SPRINT_HEAT_LAG_S) sprintThrottle = Math.min(1 << 20, sprintThrottle * 2);
+            else if (sprintThrottle > 1) sprintThrottle /= 2;
+        }
+        double aim = Math.min(SPRINT_MAX_STEP_S, reposeEstimateS() / SPRINT_STEPS_PER_REPOSE);
+        double pace = Math.max(1, aim / stepS / sprintThrottle);
+        pace = Math.scalb(1.0, Math.getExponent(pace));
+        if (pace != sprintPace) setPace(pace);
+        return pace;
+    }
+
+    // ---- stepping ----
+
+    private void readSettings() {
+        mu = settings.get(Settings.ROCK_SHEAR_MODULUS);
+        nu = settings.get(Settings.ROCK_POISSON_RATIO);
+        toughness = settings.get(Settings.PLUMBING_FRACTURE_TOUGHNESS);
+        lockUp = settings.get(Settings.PLUMBING_LOCK_UP);
+    }
+
+    double lockUp() {
+        return settings.get(Settings.PLUMBING_LOCK_UP);
+    }
+
+    /** β of a body: the melt and the cavity it sits in, 3 / (4 μ) for a sphere. */
+    double compressibility() {
+        return settings.get(Settings.PLUMBING_MELT_COMPRESSIBILITY) + 3 / (4 * settings.get(Settings.ROCK_SHEAR_MODULUS));
+    }
+
+    private void ensureSource() {
+        ScaleDomain domain = domainOf.get();
+        double bottomM = domain.scale.elevationM(world.bottomY());
+        if (source == null) source = new MeltSource(site, 1, 1e-10, bottomM, budget);
+        source.elevationM = bottomM;
+        source.volumeM3 = settings.get(Settings.PLUMBING_SOURCE_VOLUME);
+        source.compressibilityPerPa = compressibility();
+        source.lithostaticPa = site.crust.pressurePa(bottomM);
+        source.ruptureLimitPa = 2 * site.crust.tensileStrengthPa(bottomM + 1);
+        source.crustDensityKgPerM3 = site.crust.meanDensity(bottomM, site.crust.surfaceM());
+    }
+
+    /** Whether a column lies over the deep source while it is supplied: the heat field holds its bottom at the magma's temperature there. */
+    boolean overSource(int x, int z) {
+        if (!enabled || mode != ControlMode.DYNAMICS || source == null || !(settings.get(Settings.PLUMBING_SUPPLY) > 0)) return false;
+        double r = source.footprintRadiusM() / domainOf.get().scale.horizontalMetresPerBlock();
+        double dx = x - site.x, dz = z - site.z;
+        return dx * dx + dz * dz <= r * r;
+    }
+
+    ScaleDomain domain() {
+        return domainOf.get();
+    }
+
+    /** Elevation of the ground at a column (m): what was observed, else the top of the site's crust. */
+    private double surfaceM(double x, double z, ScaleDomain domain) {
+        double seen = world.surfaceM(domain, (int) Math.floor(x), (int) Math.floor(z));
+        return seen == seen ? seen : site.crust.surfaceM();
+    }
+
+    /** One step of the world's clock ({@code dtWorldS} seconds of it). */
+    void step(double dtWorldS) {
+        if (!enabled || !(dtWorldS > 0)) return;
+        ScaleDomain domain = domainOf.get();
+        readSettings();
+        ensureSource();
+        double base = dtWorldS * settings.get(Settings.SPEED_PLUMBING);
+        double slow = base * pace(base);
+        if (sprinting) slow = Math.min(slow, sprintTargetS - sprintDoneS);
+        silent = sprinting;
+        // the conduits run on the world's clock; inside a sprint they run with everything else
+        double fast = sprinting ? slow : dtWorldS, conduction = dtWorldS * domain.conductionSpeed();
+        ageS += slow;
+        stepOutgassedKgPerS = stepQuakes = stepTremorW = 0;
+        double delivered = 0;
+
+        source.supplyM3PerS = siteSupplyM3PerS() * slow / fast;
+        double sourceEruptingS = stepConduits(fast, conduction, domain);
+        if (source.supplyM3PerS > 0) {
+            source.supply(fast - sourceEruptingS);
+            // what came in while a conduit drew on the source went straight out through it
+            budget.add(MagmaBudget.SUPPLIED, source.supplyM3PerS * sourceEruptingS, site.supply);
+            everHeld = true;
+        }
+        if (source.storedM3 > 0 && source.overpressurePa() >= source.ruptureLimitPa) nucleate(source, domain);
+        for (int i = 0; i < world.finder.reservoirs.size(); i++) {
+            Reservoir r = world.finder.reservoirs.get(i);
+            if (r.ownerUid == uid && r.cells() > 0) kinetics(r, slow, domain);
+        }
+        for (int i = 0; i < dikes.size(); i++) {
+            Dike d = dikes.get(i);
+            delivered += stepDike(d, slow, conduction, domain);
+            if (d.state == Dike.State.FROZEN) dikes.remove(i--);
+        }
+        for (int i = 0; i < sills.size(); i++) if (stepSill(sills.get(i), conduction, domain)) sills.remove(i--);
+        if (slow > 0) {
+            double window = Math.max(slow, Math.min(10 * reposeEstimateS(), 1e12));
+            deliveredMeanM3PerS += (delivered / slow - deliveredMeanM3PerS) * Math.min(1, slow / window);
+        }
+        unrest(fast);
+        if (sprinting) {
+            sprintDoneS += slow;
+            if (sprintDoneS >= sprintTargetS * (1 - 1e-12)) endSprint(false);
+        }
+        silent = false;
+    }
+
+    private void unrest(double fastS) {
+        double stress = Math.max(0, source.overpressurePa() / source.ruptureLimitPa);
+        for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid && r.cells() > 0) stress = Math.max(stress, r.overpressurePa() / r.ruptureLimitPa);
+        // Voight (1988): the quake rate grows as 1/(distance to failure); dike tips add their own
+        double quakes = config.backgroundQuakesPerDay / (1 - Math.min(0.99, stress)) + stepQuakes / Math.max(1, fastS) * 86400;
+        double gas = stepOutgassedKgPerS;
+        VentOutput main = new VentOutput();
+        boolean started = false, ended = false;
+        for (ConduitState c : conduits) {
+            gas += c.lastOutput.gasKgPerS;
+            if (c.vent.equals(mainVent)) {
+                main = c.lastOutput;
+                started = c.pollStarted;
+                ended = c.pollEnded;
+            }
+        }
+        unrest = new Unrest(quakes, stepTremorW, world.deformation.upM(ventX, ventZ), gas);
+        lastTick = new EruptionDriver.Tick(main, unrest, started, ended, alert(), false);
+    }
+
+    // ---- conduits ----
+
+    private VentEnvironment environment(ConduitState c, ScaleDomain domain) {
+        double water = world.waterDepthM(domain, c.ventX, c.ventZ), aquifer = 0;
+        if (world.water != null) {
+            double top = domain.scale.elevationM(c.ventY + 1);
+            aquifer = Math.max(0, world.water.conduitInflowKgPerS(c.ventX, c.ventZ, top, top - c.lengthM, c.radiusM));
+        }
+        return water > 0 || aquifer > 0 ? new VentEnvironment(water, aquifer) : VentEnvironment.DRY;
+    }
+
+    /** @return the time conduits on the deep source erupted (s) */
+    private double stepConduits(double dtS, double conductionS, ScaleDomain domain) {
+        double onSource = 0;
+        for (int i = 0; i < conduits.size(); i++) {
+            ConduitState c = conduits.get(i);
+            if (c.feedId > 0) c.feed = world.finder.byId(c.feedId);
+            if (c.feed == null) {
+                if (c.system.erupting) ended(c);
+                c.system.erupting = false;
+                drop(c);
+                i--;
+                continue;
+            }
+            VentEnvironment env = c.system.erupting || c.open() ? environment(c, domain) : VentEnvironment.DRY;
+            if (c.feed instanceof ManualFeed manual) resolve(c, manual, env);
+            MagmaSystem.Step r = c.system.step(dtS, c, env);
+            c.lastOutput = r.vent();
+            if (r.started()) {
+                c.pollStarted = true;
+                event(new PlumbingEvent.EruptionStarted(c.vent));
+            }
+            if (r.ended()) ended(c);
+            double erupting = r.eruptingS();
+            if (erupting > 0) {
+                c.quietS = 0;
+                if (c.feedId == ConduitState.SOURCE) onSource += erupting;
+                if (!(c.feed instanceof ManualFeed)) c.balance(erupting * conductionS / dtS, r.vent().ascentSpeedMPerS);
+                products(c, r.vent(), dtS, erupting, env, domain);
+            }
+            if (!c.system.erupting) c.quietS += conductionS * (1 - erupting / dtS);
+            stepTremorW += r.unrest().tremorPowerW();
+            if (!silent) {
+                c.pollOut.add(r.vent(), dtS);
+                c.pollS += dtS;
+            }
+            // a conduit physics opened that froze shut is gone; one a user opened stays until the user closes it
+            if (!(c.feed instanceof ManualFeed) && !c.system.erupting && !c.open()) {
+                drop(c);
+                i--;
+            }
+        }
+        return onSource;
+    }
+
+    /** Solves a user's feed again when the vent's surroundings changed, and with them the style the user asked to keep. */
+    private void resolve(ConduitState c, ManualFeed manual, VentEnvironment env) {
+        manual.radiusM = c.radiusM;
+        if (env.equals(c.solvedFor)) return;
+        manual.solve(config, env);
+        c.solvedFor = env;
+        if (manual.requested == null || !manual.keepStyle) return;
+        VentOutput now = Conduit.solve(new ConduitInput(manual.lengthM, manual.radiusM, manual.crustDensityKgPerM3, config), manual.magma,
+                manual.overpressurePa(), env);
+        if (EruptionClassifier.style(now) == manual.requested) return;
+        boolean wet = env.waterDepthM() > 0 || env.aquiferInflowKgPerS() > 0;
+        StyleSolver.Result again = StyleSolver.solve(manual.requested, wet ? EruptionClassifier.Cause.PHREATOMAGMATIC : EruptionClassifier.Cause.MAGMATIC,
+                Double.NaN, env, new StyleSolver.Conditions(manual.lengthM, manual.crustDensityKgPerM3, config, 3e8, false), manual.magma);
+        if (again instanceof StyleSolver.StyleSolution s) {
+            manual.magma = s.magma();
+            manual.fluxM3PerS = s.fluxM3PerS();
+            manual.radiusM = c.radiusM = s.radiusM();
+            manual.solve(config, env);
+        }
+    }
+
+    private void ended(ConduitState c) {
+        c.pollEnded = true;
+        event(new PlumbingEvent.EruptionEnded(c.vent));
+        if (!silent) return;
+        if (aged.size() >= MAX_AGED) aged.remove(0);
+        aged.add(new AgedEruption(ageS, c.system.eruptedM3, c.system.classifier.style()));
+    }
+
+    /** Where an eruption's heat, gas and groundwater go: the conduit walls, the gas field over the vent, the aquifer. */
+    private void products(ConduitState c, VentOutput out, double dtS, double eruptingS, VentEnvironment env, ScaleDomain domain) {
+        if (silent) return; // a sprint places nothing in the world's surface fields
+        if (world.gas != null) {
+            world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.H2O, out.h2oKgPerS * dtS, uid);
+            world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.CO2, out.co2KgPerS * dtS, uid);
+            world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.SO2, out.so2KgPerS * dtS, uid);
+            world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.H2S, out.h2sKgPerS * dtS, uid);
+        }
+        if (world.water != null && env.aquiferInflowKgPerS() > 0)
+            world.water.withdrawKg(c.ventX, c.ventZ, env.aquiferInflowKgPerS() * eruptingS, WaterBudget.Use.CONDUIT);
+        // the wall loss of the flowing conduit warms the column it crosses
+        double joules = c.wallLossWPerM2(Math.max(1, c.system.eruptionElapsedS)) * 2 * Math.PI * c.radiusM * c.lengthM * eruptingS;
+        int y1 = c.ventY, y0 = Math.max(world.bottomY(), (int) Math.floor(domain.scale.yAtElevation(domain.scale.elevationM(c.ventY + 1) - c.lengthM)));
+        if (joules > 0 && y1 >= y0) {
+            double each = joules / (y1 - y0 + 1);
+            Magma flowing = c.feed.magma();
+            BlockKind law = MagmaCells.law(flowing.silicaWt());
+            double hotJ = world.heat.enthalpyJPerM3(law, flowing.temperatureC());
+            for (int y = y0; y <= y1; y++) {
+                // a wall is not heated past the magma that heats it
+                double room = (hotJ - world.heat.enthalpyJPerM3(law, world.heat.temperatureC(c.ventX, y, c.ventZ))) * domain.grid.volumeM3(y);
+                if (room > 0) world.heat.addJ(c.ventX, y, c.ventZ, Math.min(each, room));
+            }
+        }
+    }
+
+    // ---- bodies ----
+
+    private Body body(int id) {
+        if (id == ConduitState.SOURCE) return source;
+        return id > 0 ? world.finder.byId(id) : null;
+    }
+
+    /** A body at its rupture limit sends a dike, unless a hold or the cap keeps the pressure in. */
+    private void nucleate(Body from, ScaleDomain domain) {
+        // while a dike still drains the body its pressure has a way out
+        for (Dike d : dikes) {
+            if (d.feed == from.bodyId() && attached(d, from) && d.state != Dike.State.STALLED_MOLTEN && d.state != Dike.State.FROZEN) return;
+        }
+        if (holdDikes) return;
+        if (dikes.size() >= (int) settings.get(Settings.PLUMBING_MAX_MOLTEN_DIKES)) {
+            // the cap: the coldest dike that waits becomes cells as it is, and its place is free
+            dikeCapHits++;
+            Dike coldest = null;
+            for (Dike d : dikes) {
+                if (d.state != Dike.State.STALLED_MOLTEN || d.arrest == Dike.Arrest.SURFACE) continue;
+                if (coldest == null || d.temperatureC(world.cells) < coldest.temperatureC(world.cells)) coldest = d;
+            }
+            if (coldest == null) return;
+            close(coldest);
+            handOver(coldest, domain, frozen(coldest));
+            coldest.state = Dike.State.FROZEN;
+            dikes.remove(coldest);
+        }
+        Dike d = new Dike(nextSheet++, from.magma());
+        d.feed = from.bodyId();
+        d.baseX = d.tipX = from.centreX();
+        d.baseZ = d.tipZ = from.centreZ();
+        if (from instanceof Reservoir r) {
+            d.baseX = d.tipX = r.roofX + 0.5;
+            d.baseZ = d.tipZ = r.roofZ + 0.5;
+        }
+        d.baseM = d.tipM = from.topM();
+        // a blade is taken no broader than it can grow tall (flagged closure: breadth is not solved for)
+        d.breadthM = Math.max(domain.grid.dxM(), Math.min(from.breadthM(), surfaceM(d.baseX, d.baseZ, domain) - d.baseM));
+        // on flat ground a dike strikes along the regional stress; under a load it runs down the slope (radial)
+        double[] slope = new double[2];
+        world.slope(domain, (int) Math.floor(d.baseX), (int) Math.floor(d.baseZ), slope);
+        d.strikeRad = Math.hypot(slope[0], slope[1]) > 0.02 ? Math.atan2(slope[1], slope[0]) : site.stressAzimuthRad;
+        dikes.add(d);
+        everHeld = true;
+    }
+
+    /** Settling, outgassing, wall creep, rupture and the roof of one reservoir over {@code dtS} of volcano time. */
+    private void kinetics(Reservoir r, double dtS, ScaleDomain domain) {
+        double p = r.overpressurePa();
+        Magma m = r.magma;
+        if (r.convecting && !r.holdState && dtS > 0) {
+            double melt = m.meltViscosity(m.waterWt()), size = settings.get(Settings.PLUMBING_CRYSTAL_SIZE), phi = Math.clamp(m.crystalFraction(), 0, 0.99);
+            // hindered Stokes settling over the floor of the body
+            double settling = CRYSTAL_CONTRAST * Magma.GRAVITY * size * size / (18 * melt) * Math.pow(1 - phi, HINDERED_EXPONENT);
+            r.settledM3 += Math.min(phi * r.volumeM3, phi * settling * r.volumeM3 / r.heightM() * dtS);
+            // exsolved gas leaves at the roof: e-folding time 2R / v_Stokes of a bubble
+            double[] gas = new double[3];
+            if (m.exsolved(r.lithostaticPa + p, gas) > 0) {
+                double rise = m.density() * Magma.GRAVITY * RESERVOIR_BUBBLE_M * RESERVOIR_BUBBLE_M / (18 * melt);
+                double share = -Math.expm1(-dtS * rise / r.heightM()), mass = r.volumeM3 * m.density();
+                double h2o = mass * gas[0] * share, co2 = mass * gas[1] * share, sulfur = mass * gas[2] * share;
+                r.magma = m = new Magma(m.silicaWt(), m.temperatureC(), m.waterWt() - 100 * h2o / mass, m.co2Wt() - 100 * co2 / mass,
+                        m.sulfurWt() - 100 * sulfur / mass, m.crystalFraction());
+                r.changed();
+                budget.add(MagmaBudget.OUTGASSED, 0, h2o + co2 + sulfur, 0, h2o, co2, sulfur);
+                stepOutgassedKgPerS += (h2o + co2 + sulfur) / dtS;
+                if (world.gas != null && !silent) {
+                    world.gas.injectSubsurface(r.roofX, r.roofY + 1, r.roofZ, GasSpecies.H2O, h2o, uid);
+                    world.gas.injectSubsurface(r.roofX, r.roofY + 1, r.roofZ, GasSpecies.CO2, co2, uid);
+                    // sulfur leaves a hot body as SO2 (64 g per 32 g of S)
+                    world.gas.injectSubsurface(r.roofX, r.roofY + 1, r.roofZ, GasSpecies.SO2, 2 * sulfur, uid);
+                }
+                p = r.overpressurePa();
+            }
+        }
+        boolean erupting = false;
+        for (ConduitState c : conduits) if (c.feedId == r.id && c.system.erupting) erupting = true;
+        if (r.holdPressurePa != r.holdPressurePa) {
+            if (r.excessM3 > 0 && p > 0 && dtS > 0) {
+                // the wall creeps: what is stored elastically makes room for itself in the roof
+                double wallK = world.heat.temperatureC(r.roofX, r.roofY + 1, r.roofZ) + 273.15;
+                double viscosity = WALL_VISCOSITY_PA_S * Math.exp(WALL_ACTIVATION / Magma.GAS_CONSTANT * (1 / wallK - 1 / WALL_REFERENCE_K));
+                double moved = r.excessM3 * -Math.expm1(-dtS * p / viscosity);
+                double left = world.cells.intrude(r.roofX, r.roofY, r.roofZ, moved, m, world.topY(domain, r.roofX, r.roofZ));
+                r.excessM3 -= moved - left;
+                r.changed();
+            } else if (r.excessM3 < 0 && !erupting) {
+                // what an eruption took beyond the elastic store came out of the top of the body
+                if (p <= -settings.get(Settings.ROCK_ROOF_STRENGTH) && !r.collapsed) {
+                    r.collapsed = true;
+                    event(new PlumbingEvent.RoofCollapse(r.id, r.withdrawnM3));
+                }
+                r.excessM3 += world.cells.remove(r.roofX, r.roofY, r.roofZ, -r.excessM3);
+                r.changed();
+            }
+        }
+        if (r.excessM3 >= 0 && !erupting) {
+            r.collapsed = false;
+            r.withdrawnM3 = 0;
+        }
+        if (r.overpressurePa() >= r.ruptureLimitPa) nucleate(r, domain);
+    }
+
+    // ---- sheets ----
+
+    /** Radius at which a penny crack of a volume stops spreading: K_I = K_c. */
+    private double closedRadius(double volumeM3) {
+        return Math.pow(3 * mu * volumeM3 / (4 * (1 - nu) * toughness * Math.sqrt(Math.PI)), 0.4);
+    }
+
+    /** Books the volume a sheet gained since it was last booked as deformation of the ground. */
+    private void deform(Sheet s, ScaleDomain domain) {
+        double dv = s.volumeM3 - s.deformedM3;
+        if (Math.abs(dv) < 1 || Math.abs(dv) < 0.02 * s.volumeM3) return;
+        double block = domain.scale.horizontalMetresPerBlock();
+        if (s instanceof Sill sill) {
+            world.deformation.mogi(sill.x, sill.z, Math.max(1, surfaceM(sill.x, sill.z, domain) - sill.elevationM), dv, nu, block);
+        } else if (s instanceof Dike d) {
+            double surface = surfaceM(d.tipX, d.tipZ, domain), height = Math.max(1, d.heightM()), length = d.breadthM + d.lateralM;
+            world.deformation.dike((d.baseX + d.tipX) / 2, (d.baseZ + d.tipZ) / 2, d.strikeRad, length, Math.max(0, surface - d.tipM),
+                    Math.max(1, surface - d.baseM), dv / (length * height), block);
+        }
+        s.deformedM3 = s.volumeM3;
+    }
+
+    /**
+     * The heat a sheet lost to its walls, delivered on a geometric schedule of its age: the
+     * half-space solution on both faces, 2 A · 2 k ΔT (√t_b − √t_a) / √(π κ).
+     *
+     * @return whether the sheet ends here: it froze, or it is thick enough to be cells
+     */
+    private boolean cool(Sheet s, double conductionS) {
+        s.ageS += conductionS;
+        if (s.ageS < (s.deliveredToS <= 0 ? Sheet.FIRST_DELIVERY_S : s.deliveredToS * Sheet.DELIVERY_RATIO) || !(s.volumeM3 > 0)) return false;
+        // heat goes only into the cells that are colder than the sheet, each by how much colder it is
+        double hot = s.temperatureC(world.cells);
+        double[] wall = new double[2];
+        s.forEachCell(world.cells, (x, y, z, share) -> {
+            wall[0] += share * Math.max(0, hot - world.heat.temperatureC(x, y, z));
+            wall[1] += share;
+        });
+        if (wall[1] == 0) return true; // nowhere the field can hold it
+        BlockKind law = MagmaCells.law(s.composition.silicaWt());
+        double colder = wall[0] / wall[1];
+        double q = 4 * s.areaM2 * ConduitState.CONDUCTIVITY * colder * (Math.sqrt(s.ageS) - Math.sqrt(s.deliveredToS))
+                / Math.sqrt(Math.PI * ConduitState.KAPPA);
+        double joules = Math.max(0, Math.min(q, s.enthalpyJ - s.volumeM3 * world.heat.enthalpyJPerM3(law, hot - colder)));
+        if (joules > 0 && wall[0] > 0) {
+            s.forEachCell(world.cells, (x, y, z, share) -> {
+                double k = share * Math.max(0, hot - world.heat.temperatureC(x, y, z)) / wall[0];
+                if (k > 0) world.heat.addJ(x, y, z, joules * k);
+            });
+            s.enthalpyJ -= joules;
+        }
+        s.deliveredToS = s.ageS;
+        world.mark(s, true);
+        return frozen(s) || s.cellFraction(world.cells) >= MagmaCells.MAJORITY;
+    }
+
+    private boolean frozen(Sheet s) {
+        return s.temperatureC(world.cells) < PhaseModel.solidusC(s.composition.silicaWt(), s.composition.waterWt());
+    }
+
+    /** The end of a sheet: its magma becomes resolved magma of the cells it crosses, at the temperature it has. */
+    private void handOver(Sheet s, ScaleDomain domain, boolean frozen) {
+        world.mark(s, false);
+        if (!(s.volumeM3 > 0)) return;
+        deform(s, domain);
+        Magma m = s.magma(world.cells);
+        double[] lost = new double[1];
+        double volume = s.volumeM3;
+        world.bookDisplaced = false; // its volume is in the deformation books already
+        s.forEachCell(world.cells, (x, y, z, share) -> lost[0] += world.cells.intrude(x, y, z, volume * share, m, world.topY(domain, x, z)));
+        world.bookDisplaced = true;
+        if (lost[0] > 0) budget.add(MagmaBudget.BREACHED, lost[0], m); // found no room below the surface
+        s.volumeM3 = 0;
+    }
+
+    private Sill sill(int id) {
+        for (Sill s : sills) if (s.id == id) return s;
+        return null;
+    }
+
+    /** @return whether the sill ended (it is cells now) */
+    private boolean stepSill(Sill s, double conductionS, ScaleDomain domain) {
+        s.rimFrozen = s.crystalFraction(world.cells) >= lockUp;
+        if (!s.rimFrozen && s.volumeM3 > 0) {
+            double target = Math.min(closedRadius(s.volumeM3), Math.max(s.depthM, domain.grid.dxM() / 2));
+            if (target > s.radiusM && DikeMechanics.sillStressIntensity(s.overpressurePa(mu, nu), s.radiusM) >= toughness) s.radiusM = target;
+        }
+        s.areaM2 = Math.PI * s.radiusM * s.radiusM;
+        deform(s, domain);
+        if (!cool(s, conductionS)) return false;
+        handOver(s, domain, frozen(s));
+        return true;
+    }
+
+    /** What stopped a dike decides what it does next: it opens a sill, runs along its strike, or waits. */
+    private void settle(Dike d, Body body, ScaleDomain domain) {
+        d.state = Dike.State.STALLED_MOLTEN;
+        d.speedMPerS = 0;
+        if (d.arrest == Dike.Arrest.SURFACE || !(d.heightM() > 0) || !(d.volumeM3 > 0)) return;
+        Magma magma = d.magma(world.cells);
+        double feed = attached(d, body) ? Math.max(0, body.overpressurePa()) : 0;
+        double p = feed + DikeMechanics.buoyancyPa(site.crust, magma, d.baseM, d.tipM);
+        // a sill opens where the magma's overpressure exceeds the rock's strength by most: at the tip in
+        // rock it is buoyant in all the way, at a density step it rose past (the level of neutral buoyancy)
+        double level = d.tipM, most = p - site.crust.tensileStrengthPa(d.tipM);
+        for (int layer = 1; layer < site.crust.layers(); layer++) {
+            double z = site.crust.layerTopM(layer);
+            if (!(z > d.baseM && z < d.tipM)) continue;
+            double over = feed + DikeMechanics.buoyancyPa(site.crust, magma, d.baseM, z) - site.crust.tensileStrengthPa(z + 1e-3);
+            if (over > most) {
+                most = over;
+                level = z;
+            }
+        }
+        if (most >= 0) {
+            double block = domain.scale.horizontalMetresPerBlock();
+            Sill s = null;
+            // a dike that stalls inside a molten sill feeds that sill
+            for (Sill other : sills) {
+                if (Math.abs(other.elevationM - level) <= domain.grid.dyM((int) Math.floor(domain.scale.yAtElevation(level)))
+                        && Math.hypot(other.x - d.tipX, other.z - d.tipZ) * block <= other.radiusM) s = other;
+            }
+            if (s == null) {
+                s = new Sill(nextSheet++, magma);
+                s.x = d.tipX;
+                s.z = d.tipZ;
+                s.elevationM = level;
+                s.depthM = Math.max(1, surfaceM(d.tipX, d.tipZ, domain) - level);
+                s.radiusM = Math.max(domain.grid.dxM() / 2, Math.min(d.breadthM / 2, s.depthM));
+                s.areaM2 = Math.PI * s.radiusM * s.radiusM;
+                sills.add(s);
+                sillsOpened++;
+                lastSillM = level;
+            }
+            d.sill = s.id;
+            d.state = Dike.State.FEEDING_SILL;
+        } else if (p > 0 && d.arrest == Dike.Arrest.NEUTRAL) {
+            d.state = Dike.State.LATERAL;
+        }
+    }
+
+    /** Whether a dike still reaches down into the body it left. */
+    private static boolean attached(Dike d, Body body) {
+        return body != null && d.baseM <= body.topM() + 1;
+    }
+
+    private void quakes(Dike d, double advanceM, double openingM) {
+        double perKm = settings.get(Settings.UNREST_HYPOCENTRES_PER_KM);
+        if (!(perKm > 0)) return;
+        d.quakeDebtM += advanceM;
+        double spacing = 1000 / perKm;
+        ScaleDomain domain = domainOf.get();
+        while (d.quakeDebtM >= spacing) {
+            d.quakeDebtM -= spacing;
+            stepQuakes++;
+            // M0 = μ w ΔA, the area the tip opened since the last one
+            event(new PlumbingEvent.Quake(new SeismicEvent((int) Math.floor(d.tipX), (int) Math.floor(domain.scale.yAtElevation(d.tipM)),
+                    (int) Math.floor(d.tipZ), SeismicEvent.magnitude(mu * openingM * d.breadthM * spacing))));
+        }
+    }
+
+    /**
+     * Takes the magma a dike passes on to the body at its tip out of the dike's feed, or, once the
+     * dike has left its feed, out of the dike itself.
+     *
+     * @return the volume that moved (m³)
+     */
+    private double transfer(Dike d, Body body, double pressurePa, double capacityTo, double dtS, Magma magma) {
+        if (!(pressurePa > 0)) return 0;
+        boolean attached = attached(d, body);
+        double conductance = MagmaTransfer.slotConductance(Math.max(d.openingM, d.thicknessM()), d.breadthM, magma.viscosity(magma.waterWt()), d.heightM());
+        double from = attached ? body.capacityM3PerPa() : Math.max(1, d.volumeM3) / Math.max(1e5, pressurePa);
+        double v = MagmaTransfer.moved(pressurePa, conductance, from, capacityTo, dtS);
+        if (attached) {
+            v = Math.min(v, Math.max(0, body.overpressurePa()) * body.capacityM3PerPa());
+            if (!(v > 0)) return 0;
+            Magma in = body.magma();
+            body.take(v);
+            // what flows through flushes the dike with the feed's magma
+            if (d.volumeM3 > 0) d.enthalpyJ += Math.min(v, d.volumeM3) * (world.cells.enthalpyJPerM3(in) - d.enthalpyJ / d.volumeM3);
+        } else {
+            v = Math.min(v, d.volumeM3);
+            if (!(v > 0)) return 0;
+            d.enthalpyJ -= v * d.enthalpyJ / d.volumeM3;
+            d.volumeM3 -= v;
+        }
+        return v;
+    }
+
+    /** @return the volume the dike delivered to a sill or a reservoir (m³) */
+    private double stepDike(Dike d, double dtS, double conductionS, ScaleDomain domain) {
+        Body body = body(d.feed);
+        CrustColumn crust = site.crust;
+        double delivered = 0;
+        Magma magma = d.magma(world.cells);
+        if (d.state == Dike.State.ARRIVING) arrive(d, body, domain);
+        if (d.state == Dike.State.STALLED_MOLTEN && d.arrest != Dike.Arrest.SURFACE && d.volumeM3 > 0) {
+            // tried again with what the feed holds now
+            boolean attached = attached(d, body);
+            double feed = attached ? Math.max(0, body.overpressurePa()) : 0;
+            double tip = DikeMechanics.tipOverpressurePa(crust, magma, d.baseM, d.tipM, d.breadthM, feed, attached, toughness);
+            if (DikeMechanics.stressIntensity(tip, d.breadthM) >= toughness) d.state = Dike.State.PROPAGATING;
+            else settle(d, body, domain);
+        }
+        double left = dtS;
+        double[] slope = new double[2];
+        for (int guard = 0; d.state == Dike.State.PROPAGATING && left > 0 && guard < 4096; guard++) {
+            double surface = surfaceM(d.tipX, d.tipZ, domain);
+            if (d.tipM >= surface - 1e-6) {
+                arrive(d, body, domain);
+                break;
+            }
+            boolean attached = attached(d, body);
+            double feed = attached ? Math.max(0, body.overpressurePa()) : 0, height = d.heightM();
+            double tip = height > 0 ? DikeMechanics.tipOverpressurePa(crust, magma, d.baseM, d.tipM, d.breadthM, feed, attached, toughness) : feed;
+            double head = height > 0 ? DikeMechanics.headLengthM(crust, magma, d.tipM, height, d.breadthM, toughness) : 1;
+            if (DikeMechanics.stressIntensity(tip, d.breadthM) < toughness) {
+                d.arrest = height > 0 && DikeMechanics.buoyancyPa(crust, magma, d.tipM - head, d.tipM) <= 0 ? Dike.Arrest.NEUTRAL : Dike.Arrest.TOUGHNESS;
+                settle(d, body, domain);
+                break;
+            }
+            // a crack opens by its shorter dimension
+            double w = DikeMechanics.openingM(tip, Math.min(d.breadthM, Math.max(height, DikeMechanics.MIN_HEAD_M)), mu, nu);
+            // the gradient that drives the flow: the tip's overpressure over the open length behind it
+            double v = DikeMechanics.speedMPerS(w, tip / Math.max(attached ? height : head, DikeMechanics.MIN_HEAD_M), magma.viscosity(magma.waterWt()), magma.density());
+            int tipY = (int) Math.floor(domain.scale.yAtElevation(d.tipM));
+            double wallC = world.heat.temperatureC((int) Math.floor(d.tipX), tipY, (int) Math.floor(d.tipZ));
+            double freezeS = DikeMechanics.solidificationS(w, ConduitState.KAPPA, MagmaBudget.MAGMA_SPECIFIC_HEAT,
+                    PhaseModel.solidusC(magma.silicaWt(), magma.waterWt()), wallC);
+            // a tip that would freeze before it has run its own head stops
+            if (!(v > 0) || v * freezeS < Math.max(head, DikeMechanics.MIN_HEAD_M)) {
+                d.arrest = Dike.Arrest.FROZE;
+                settle(d, body, domain);
+                break;
+            }
+            double dh = Math.min(Math.min(v * left, domain.grid.dyM(tipY)), surface - d.tipM);
+            double need = w * d.breadthM * dh;
+            if (attached) {
+                // it grows by what the body it left can give
+                double got = Math.min(need, feed * body.capacityM3PerPa());
+                if (!(got > need * 1e-6)) {
+                    d.arrest = Dike.Arrest.TOUGHNESS;
+                    settle(d, body, domain);
+                    break;
+                }
+                body.take(got);
+                d.add(got, body.magma(), world.cells);
+                dh *= got / need;
+            } else {
+                // nothing comes from below: the tail closes and the crack rises with what it holds (Weertman 1971)
+                if (!(d.volumeM3 > 0)) {
+                    d.arrest = Dike.Arrest.TOUGHNESS;
+                    settle(d, body, domain);
+                    break;
+                }
+                d.baseM = Math.min(d.tipM + dh - 1, d.baseM + dh);
+            }
+            world.slope(domain, (int) Math.floor(d.tipX), (int) Math.floor(d.tipZ), slope);
+            double lean = -settings.get(Settings.PLUMBING_LOAD_DEFLECTION) * Math.exp(-(surface - d.tipM) / LOAD_DEPTH_M) * dh
+                    / domain.scale.horizontalMetresPerBlock();
+            d.tipX += lean * slope[0];
+            d.tipZ += lean * slope[1];
+            d.tipM += dh;
+            d.openingM = w;
+            d.speedMPerS = v;
+            d.areaM2 = d.breadthM * Math.max(1, d.heightM());
+            left -= dh / v;
+            quakes(d, dh, w);
+            int at = world.cells.body((int) Math.floor(d.tipX), (int) Math.floor(domain.scale.yAtElevation(d.tipM)), (int) Math.floor(d.tipZ));
+            if (at != 0 && at != d.feed) {
+                d.state = Dike.State.CONNECTED;
+                d.arrest = Dike.Arrest.MERGED;
+                d.target = at;
+            }
+        }
+        switch (d.state) {
+            case LATERAL -> {
+                boolean attached = attached(d, body);
+                double feed = attached ? Math.max(0, body.overpressurePa()) : 0, height = Math.max(1, d.heightM());
+                double p = feed + DikeMechanics.buoyancyPa(crust, magma, d.baseM, d.tipM);
+                double w = DikeMechanics.openingM(p, Math.min(height, d.breadthM), mu, nu);
+                double v = DikeMechanics.speedMPerS(w, p / (d.breadthM + d.lateralM), magma.viscosity(magma.waterWt()), magma.density());
+                double run = v * dtS, need = w * height * run, got = attached ? Math.min(need, feed * body.capacityM3PerPa()) : 0;
+                if (p > 0 && DikeMechanics.stressIntensity(p, height) >= toughness && got > 0) {
+                    body.take(got);
+                    d.add(got, body.magma(), world.cells);
+                    d.lateralM += run * got / need;
+                    d.areaM2 = (d.breadthM + d.lateralM) * height;
+                    quakes(d, run * got / need, w);
+                }
+                if (!(got > 0) || got < need) {
+                    d.state = Dike.State.STALLED_MOLTEN;
+                    d.arrest = Dike.Arrest.TOUGHNESS;
+                }
+            }
+            case FEEDING_SILL -> {
+                Sill s = sill(d.sill);
+                if (s == null) {
+                    d.sill = 0;
+                    d.state = Dike.State.STALLED_MOLTEN;
+                } else {
+                    double feed = attached(d, body) ? Math.max(0, body.overpressurePa()) : 0;
+                    double p = feed + DikeMechanics.buoyancyPa(crust, magma, d.baseM, Math.min(d.tipM, s.elevationM)) - s.overpressurePa(mu, nu);
+                    Magma in = attached(d, body) ? body.magma() : magma;
+                    double v = transfer(d, body, p, s.compliance(mu, nu), dtS, magma);
+                    if (v > 0) {
+                        s.add(v, in, world.cells);
+                        delivered += v;
+                    }
+                }
+            }
+            case CONNECTED -> {
+                Reservoir to = world.finder.byId(d.target);
+                if (to == null || to.cells() == 0) {
+                    d.target = 0;
+                    d.state = Dike.State.STALLED_MOLTEN;
+                    d.arrest = Dike.Arrest.TOUGHNESS;
+                } else {
+                    double feed = attached(d, body) ? Math.max(0, body.overpressurePa()) : 0;
+                    double p = feed + DikeMechanics.buoyancyPa(crust, magma, d.baseM, d.tipM) - to.overpressurePa();
+                    Magma in = attached(d, body) ? body.magma() : magma;
+                    double v = transfer(d, body, p, to.capacityM3PerPa(), dtS, magma);
+                    if (v > 0) {
+                        to.give(v, in);
+                        delivered += v;
+                    }
+                }
+            }
+            case ERUPTING -> {
+                ConduitState c = null;
+                for (ConduitState each : conduits) if (each.dikeId == d.id) c = each;
+                if (c == null) {
+                    d.state = Dike.State.STALLED_MOLTEN;
+                } else if (c.system.erupting && d.volumeM3 > 0) {
+                    // the flow keeps the dike at the feed's temperature
+                    d.enthalpyJ = d.volumeM3 * world.cells.enthalpyJPerM3(body == null ? magma : body.magma());
+                    d.ageS = d.deliveredToS = 0;
+                }
+            }
+            default -> {}
+        }
+        deform(d, domain);
+        if (d.state == Dike.State.PROPAGATING) return delivered;
+        if (!(d.volumeM3 > 0)) {
+            // it gave everything it held to the body at its tip, or never took anything
+            world.mark(d, false);
+            close(d);
+            d.state = Dike.State.FROZEN;
+        } else if (cool(d, conductionS)) {
+            close(d);
+            handOver(d, domain, frozen(d));
+            d.state = Dike.State.FROZEN;
+        }
+        return delivered;
+    }
+
+    /** The conduit a dike opened goes with the dike. */
+    private void close(Dike d) {
+        for (ConduitState c : new ArrayList<>(conduits)) {
+            if (c.dikeId != d.id) continue;
+            c.closed = true;
+            if (c.system.erupting) ended(c);
+            c.system.erupting = false;
+            drop(c);
+        }
+    }
+
+    /** A dike at the surface opens a conduit on the body it left: at the main vent if its blade passes it, else at a new flank vent. */
+    private void arrive(Dike d, Body body, ScaleDomain domain) {
+        int x = (int) Math.floor(d.tipX), z = (int) Math.floor(d.tipZ);
+        double seen = world.surfaceM(domain, x, z);
+        if (seen != seen && !sprinting) {
+            // nobody has seen the ground there: it breaks out when the column is first observed
+            d.state = Dike.State.ARRIVING;
+            world.requestSurface(x, z);
+            return;
+        }
+        d.arrest = Dike.Arrest.SURFACE;
+        d.state = Dike.State.STALLED_MOLTEN;
+        if (!attached(d, body) || !(body instanceof MagmaFeed feed)) return; // a pulse with nothing behind it freezes where it is
+        double block = domain.scale.horizontalMetresPerBlock(), surface = surfaceM(d.tipX, d.tipZ, domain);
+        int y = (int) Math.floor(domain.scale.yAtElevation(surface)) - 1;
+        // distance of the main vent from the blade
+        double cos = Math.cos(d.strikeRad), sin = Math.sin(d.strikeRad), half = (d.breadthM + d.lateralM) / 2 / block;
+        double rx = ventX + 0.5 - d.tipX, rz = ventZ + 0.5 - d.tipZ, along = Math.clamp(rx * cos + rz * sin, -half, half);
+        String vent = mainVent;
+        if (Math.hypot(rx - along * cos, rz - along * sin) <= MAIN_VENT_BLOCKS) {
+            x = ventX;
+            z = ventZ;
+            y = ventY;
+        } else {
+            vent = "flank-" + ++flankCount;
+            PlumbingEvent.FlankBreakout e = new PlumbingEvent.FlankBreakout(x, y, z, d.strikeRad,
+                    (int) Math.ceil(Math.min(d.breadthM + d.lateralM, DikeMechanics.MIN_HEAD_M) / block), vent);
+            onFlank.accept(e);
+            event(e);
+        }
+        ConduitState old = conduit(vent);
+        if (old != null) {
+            if (old.feed instanceof ManualFeed) return; // the user's conduit is there already
+            drop(old);
+        }
+        ConduitState c = new ConduitState(vent, x, y, z, d.feed, feed, config);
+        c.dikeId = d.id;
+        c.lengthM = Math.max(1, Math.hypot(d.tipM - d.baseM, Math.hypot(d.tipX - d.baseX, d.tipZ - d.baseZ) * block));
+        // the stretch of the fissure that stays open is taken as one head length: a conduit of the same cross-section
+        c.radiusM = Math.sqrt(Math.max(d.openingM, d.thicknessM()) * Math.min(d.breadthM, DikeMechanics.MIN_HEAD_M) / Math.PI);
+        c.crustDensityKgPerM3 = site.crust.meanDensity(d.baseM, d.tipM);
+        c.wallC = world.heat.backgroundC(x, (int) Math.floor(domain.scale.yAtElevation((d.baseM + d.tipM) / 2)), z);
+        conduits.add(c);
+        world.mark(c, domain, true);
+        d.state = Dike.State.ERUPTING;
+        if (sprinting && !sprintThrough) endSprint(true);
+    }
+
+    // ---- the site's crust ----
+
+    /** The kinds of one 16-block run of the site's column, read from the world: the crust is rebuilt from the runs read so far. */
+    void observed(int sectionY, byte[] kinds16) {
+        column.put(sectionY, kinds16);
+        ScaleDomain domain = domainOf.get();
+        int bottom = world.bottomY(), top = Integer.MIN_VALUE;
+        for (int sy : column.keySet()) top = Math.max(top, (sy << 4) + 15);
+        BlockKind[] all = BlockKind.values();
+        BlockKind below = null;
+        // from the bottom up: where the rock kind changes; a run nobody read continues what is under it
+        ArrayList<int[]> runs = new ArrayList<>();
+        int surfaceY = bottom;
+        for (int y = bottom; y <= top; y++) {
+            byte[] run = column.get(y >> 4);
+            BlockKind kind = run == null ? below : all[run[y & 15]];
+            if (kind == null || RockTable.isVoid(kind)) continue;
+            if (kind != below) runs.add(new int[] {y, kind.ordinal()});
+            below = kind;
+            surfaceY = y;
+        }
+        if (runs.isEmpty()) return;
+        double[] tops = new double[runs.size()];
+        BlockKind[] kinds = new BlockKind[runs.size()];
+        for (int i = runs.size() - 1, n = 0; i >= 0; i--, n++) {
+            tops[n] = domain.scale.elevationM((i == runs.size() - 1 ? surfaceY : runs.get(i + 1)[0] - 1) + 1);
+            kinds[n] = all[runs.get(i)[1]];
+        }
+        site.crust = new CrustColumn(tops, kinds);
+        site.crustObserved = true;
+    }
+
+    // ---- volcano.json ----
+
+    public static JsonObject magma(Magma m) {
+        JsonObject o = new JsonObject();
+        o.addProperty("silicaWt", m.silicaWt());
+        o.addProperty("temperatureC", m.temperatureC());
+        o.addProperty("waterWt", m.waterWt());
+        o.addProperty("co2Wt", m.co2Wt());
+        o.addProperty("sulfurWt", m.sulfurWt());
+        o.addProperty("crystalFraction", m.crystalFraction());
+        return o;
+    }
+
+    public static Magma magma(JsonObject o) throws IOException {
+        Json.keys(o, "magma", "silicaWt", "temperatureC", "waterWt", "co2Wt", "sulfurWt", "crystalFraction");
+        return new Magma(Json.number(o, "silicaWt"), Json.number(o, "temperatureC"), Json.number(o, "waterWt"), Json.number(o, "co2Wt"),
+                Json.number(o, "sulfurWt"), Json.number(o, "crystalFraction"));
+    }
+
+    static ScaleDomain domainOf(MagmaCells cells, double x, double z) {
+        return cells.domainAt((int) Math.floor(x), (int) Math.floor(z));
+    }
+
+    /** The {@code plumbing} section of volcano.json. */
+    public JsonObject toJson() {
+        ensureSource();
+        JsonObject o = new JsonObject();
+        JsonObject s = new JsonObject();
+        s.addProperty("x", site.x);
+        s.addProperty("z", site.z);
+        s.add("supply", magma(site.supply));
+        s.addProperty("stressAzimuth", site.stressAzimuthRad);
+        s.add("crust", site.crust.toJson());
+        s.addProperty("crustObserved", site.crustObserved);
+        o.add("site", s);
+        JsonObject src = new JsonObject();
+        src.addProperty("storedM3", source.storedM3);
+        o.add("source", src);
+        JsonObject manual = new JsonObject();
+        manual.add("magma", magma(manualMagma));
+        manual.addProperty("fluxM3PerS", manualFluxM3PerS);
+        o.add("manual", manual);
+        JsonArray list = new JsonArray();
+        for (Dike d : dikes) list.add(d.toJson());
+        o.add("dikes", list);
+        list = new JsonArray();
+        for (Sill sill : sills) list.add(sill.toJson());
+        o.add("sills", list);
+        list = new JsonArray();
+        for (ConduitState c : conduits) list.add(c.toJson());
+        o.add("conduits", list);
+        list = new JsonArray();
+        for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid) list.add(r.toJson());
+        o.add("reservoirs", list);
+        JsonObject holds = new JsonObject();
+        holds.addProperty("dikes", holdDikes);
+        o.add("holds", holds);
+        o.add("budget", budget.toJson());
+        JsonObject sprint = new JsonObject();
+        sprint.addProperty("active", sprinting);
+        sprint.addProperty("targetS", sprintTargetS);
+        sprint.addProperty("doneS", sprintDoneS);
+        sprint.addProperty("through", sprintThrough);
+        o.add("sprint", sprint);
+        list = new JsonArray();
+        for (AgedEruption e : aged) {
+            JsonObject a = new JsonObject();
+            a.addProperty("atS", e.atS);
+            a.addProperty("volumeM3", e.volumeM3);
+            a.addProperty("style", e.style.name());
+            list.add(a);
+        }
+        o.add("aged", list);
+        JsonObject state = new JsonObject();
+        state.addProperty("ageS", ageS);
+        state.addProperty("nextSheet", nextSheet);
+        state.addProperty("flankCount", flankCount);
+        state.addProperty("dikeCapHits", dikeCapHits);
+        state.addProperty("deliveredMeanM3PerS", deliveredMeanM3PerS);
+        state.addProperty("everHeld", everHeld);
+        state.addProperty("quakeDebt", quakeDebt);
+        o.add("state", state);
+        return o;
+    }
+
+    /** Sets the plumbing to what {@link #toJson} wrote. Strict: a missing or unknown key fails the load. */
+    public void load(JsonObject o) throws IOException {
+        Json.keys(o, "plumbing", "site", "source", "manual", "dikes", "sills", "conduits", "reservoirs", "holds", "budget", "sprint", "aged", "state");
+        JsonObject s = Json.object(o, "site");
+        Json.keys(s, "site", "x", "z", "supply", "stressAzimuth", "crust", "crustObserved");
+        site.x = Json.int32(s, "x");
+        site.z = Json.int32(s, "z");
+        site.supply = magma(Json.object(s, "supply"));
+        site.stressAzimuthRad = Json.number(s, "stressAzimuth");
+        site.crust = CrustColumn.fromJson(Json.object(s, "crust"));
+        site.crustObserved = Json.bool(s, "crustObserved");
+        ensureSource();
+        JsonObject src = Json.object(o, "source");
+        Json.keys(src, "source", "storedM3");
+        source.storedM3 = Json.number(src, "storedM3");
+        JsonObject manual = Json.object(o, "manual");
+        Json.keys(manual, "manual", "magma", "fluxM3PerS");
+        manualMagma = magma(Json.object(manual, "magma"));
+        manualFluxM3PerS = Json.number(manual, "fluxM3PerS");
+        dikes.clear();
+        for (JsonElement e : Json.array(o, "dikes")) dikes.add(Dike.fromJson(object(e)));
+        sills.clear();
+        for (JsonElement e : Json.array(o, "sills")) sills.add(Sill.fromJson(object(e)));
+        for (JsonElement e : Json.array(o, "reservoirs")) {
+            Reservoir r = Reservoir.fromJson(object(e));
+            if (world.finder.byId(r.id) != null) throw new IOException("two volcanoes keep reservoir " + r.id);
+            r.ownerUid = uid;
+            r.budget = budget;
+            world.finder.restore(r);
+        }
+        conduits.clear();
+        for (JsonElement e : Json.array(o, "conduits")) {
+            JsonObject c = object(e);
+            Json.keys(c, "conduit", ConduitState.KEYS);
+            int feedId = Json.int32(c, "feed");
+            MagmaFeed feed = feedId == ConduitState.SOURCE ? source : feedId > 0 ? world.finder.byId(feedId) : null;
+            JsonObject m = Json.object(c, "manual");
+            ManualFeed imposed = null;
+            if (feedId == ConduitState.MANUAL) {
+                Json.keys(m, "manual feed", "magma", "fluxM3PerS", "requested", "keepStyle");
+                imposed = new ManualFeed(magma(Json.object(m, "magma")), 1, 1, 2700, budget);
+                imposed.fluxM3PerS = Json.number(m, "fluxM3PerS");
+                String requested = Json.string(m, "requested");
+                try {
+                    imposed.requested = requested.isEmpty() ? null : EruptionClassifier.Style.valueOf(requested);
+                } catch (IllegalArgumentException x) {
+                    throw new IOException("a style this version does not know: " + requested);
+                }
+                imposed.keepStyle = Json.bool(m, "keepStyle");
+                imposed.open = true;
+                feed = imposed;
+            } else {
+                Json.keys(m, "manual feed");
+            }
+            ConduitState state = new ConduitState(Json.string(c, "vent"), Json.int32(c, "x"), Json.int32(c, "y"), Json.int32(c, "z"), feedId, feed, config);
+            state.read(c);
+            if (imposed != null) {
+                imposed.radiusM = state.radiusM;
+                imposed.lengthM = state.lengthM;
+                imposed.crustDensityKgPerM3 = state.crustDensityKgPerM3;
+            }
+            conduits.add(state);
+        }
+        JsonObject holds = Json.object(o, "holds");
+        Json.keys(holds, "holds", "dikes");
+        holdDikes = Json.bool(holds, "dikes");
+        budget.load(Json.object(o, "budget"));
+        JsonObject sprint = Json.object(o, "sprint");
+        Json.keys(sprint, "sprint", "active", "targetS", "doneS", "through");
+        sprinting = Json.bool(sprint, "active");
+        sprintTargetS = Json.number(sprint, "targetS");
+        sprintDoneS = Json.number(sprint, "doneS");
+        sprintThrough = Json.bool(sprint, "through");
+        aged.clear();
+        for (JsonElement e : Json.array(o, "aged")) {
+            JsonObject a = object(e);
+            Json.keys(a, "aged eruption", "atS", "volumeM3", "style");
+            try {
+                aged.add(new AgedEruption(Json.number(a, "atS"), Json.number(a, "volumeM3"), EruptionClassifier.Style.valueOf(Json.string(a, "style"))));
+            } catch (IllegalArgumentException x) {
+                throw new IOException("a style this version does not know");
+            }
+        }
+        JsonObject state = Json.object(o, "state");
+        Json.keys(state, "plumbing state", "ageS", "nextSheet", "flankCount", "dikeCapHits", "deliveredMeanM3PerS", "everHeld", "quakeDebt");
+        ageS = Json.number(state, "ageS");
+        nextSheet = Json.int32(state, "nextSheet");
+        flankCount = Json.int32(state, "flankCount");
+        dikeCapHits = Json.integer(state, "dikeCapHits");
+        deliveredMeanM3PerS = Json.number(state, "deliveredMeanM3PerS");
+        everHeld = Json.bool(state, "everHeld");
+        quakeDebt = Json.number(state, "quakeDebt");
+    }
+
+    private static JsonObject object(JsonElement e) throws IOException {
+        if (!e.isJsonObject()) throw new IOException("an entry of the plumbing is not an object");
+        return e.getAsJsonObject();
+    }
+}

@@ -67,17 +67,13 @@ These nodes belong to the whole volcano; you can reach them through any of its v
 
 | **Parameter** | **Description** |
 |---|---|
-| **autostart:enable** | Whether the magma system runs this volcano. Same as `/vol <name> autostart enable/disable`. |
-| **magma:supplyRateM3PerS** | Magma entering the chamber from depth (m³/s). |
-| **magma:supplySilicaWt** | SiO2 of the supplied magma (wt%, 40 to 78). Setting it also refills the chamber with this magma. |
-| **magma:supplyTemperatureC** | Temperature of the supplied magma (°C). Also refills the chamber. |
-| **magma:supplyWaterWt** | Water in the supplied magma (wt%, 0 to 10). Also refills the chamber. |
-| **magma:chamberVolumeM3** | Chamber volume (m³). Larger chambers erupt more per eruption and less often. |
-| **magma:chamberDepthM** | Depth of the chamber below the vent (m). |
-| **magma:wallStrengthPa** | Chamber overpressure at which an eruption starts (Pa). |
-| **magma:roofStrengthPa** | Chamber underpressure at which the summit collapses into a caldera (Pa). |
-| **magma:conduitRadiusM** | Radius of the conduit (m). Controls how fast an eruption drains the chamber. |
-| **magma:&lt;name&gt;** | Every other numeric field of `MagmaSystemConfig` under its own name; the name ends in its unit. Tab completion lists them. |
+| **autostart:enable** | Whether the volcano runs itself (dynamics mode: its plumbing is supplied from depth and erupts when a dike reaches the surface) or is driven by hand (manual mode). Same as `/vol <name> autostart enable/disable`. |
+| **magma:supplySilicaWt** | SiO2 of the magma the site is fed with (wt%, 40 to 78). It is also what a conduit opened by hand erupts. |
+| **magma:supplyTemperatureC** | Temperature of that magma (°C). |
+| **magma:supplyWaterWt** | Water in that magma (wt%, 0 to 10). |
+| **magma:&lt;name&gt;** | Every numeric field of `MagmaSystemConfig` (the constants of the conduit calculation) under its own name; the name ends in its unit. Tab completion lists them. |
+
+The chamber nodes of earlier versions (`magma:supplyRateM3PerS`, `magma:chamberVolumeM3`, `magma:chamberDepthM`, `magma:wallStrengthPa`, `magma:roofStrengthPa`, `magma:conduitRadiusM`) are gone with the chamber: reservoirs now form, grow and freeze by themselves. What is left to set is in the [settings](../settings.md): `plumbing.supply`, `plumbing.sourceVolume`, `rock.roofStrength` and the other `plumbing.*` and `rock.*` keys, per volcano.
 | **scale.horizontal**, **scale.time**, **scale.volume**, **scale.lavaDisplayThickness**, … | Every [setting](../settings.md) a volcano may hold, under its settings key. Shows the value in effect and where it comes from (this volcano, its world, the server, or the default); takes a number, or `-1` to follow the world again. The same as `/typhon settings volcano <name> <key> [value]`. |
 
 ## Vent

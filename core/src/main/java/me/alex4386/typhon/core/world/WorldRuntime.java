@@ -15,6 +15,7 @@ import me.alex4386.typhon.core.inspect.Inspector;
 import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.lava.LavaWorld;
 import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.plumbing.PlumbingWorld;
 import me.alex4386.typhon.core.platform.Keys;
 import me.alex4386.typhon.core.settings.Clock;
 import me.alex4386.typhon.core.settings.GeoScale;
@@ -80,6 +81,8 @@ public final class WorldRuntime implements AutoCloseable {
     /** Reads flooded caves and lava pockets out of the loaded sections near the fields. */
     public final CaveObserver caves;
     public final GasField gas;
+    /** The magma: resolved cells, reservoirs, deformation, and the plumbing of each volcano. */
+    public final PlumbingWorld plumbing;
     public final Fields fields;
     /** The live inspect display; the host sets how a line is shown. */
     public final Inspector inspect;
@@ -126,7 +129,13 @@ public final class WorldRuntime implements AutoCloseable {
         this.gas = new GasField(surface, domains, this::domainAt, settings, water, heat, store);
         gas.view(view);
         // the observer first: what it learns of a flooded cave holds the heads the same tick
+        this.plumbing = new PlumbingWorld(heat, this::domainAt, domains, surface, water, gas, service, store);
+        plumbing.bottomY(this::sourceY);
+        plumbing.standingWater((x, z) -> reads.cached(x, z) ? reads.water(x, z) : 0);
+        heat.bottom(plumbing);
         engines.add(caves, 0.05);
+        // before the heat field: what the magma gives the ground this tick is conducted this tick
+        engines.add(plumbing, 0.25);
         engines.add(heat, 1);
         engines.add(water, 0.5);
         engines.add(gas, 0.25);
@@ -140,6 +149,15 @@ public final class WorldRuntime implements AutoCloseable {
         this.inspect = new Inspector(fields, settings);
         if (store != null) clockS = store.world().clockS();
         lava.clock(clockS);
+    }
+
+    /** The block level of the deep melt: the bottom of the generated world, or where the scale puts the melt source in a world without one. */
+    private int sourceY() {
+        int min = world.minY();
+        if (min != HostWorld.UNKNOWN) return min;
+        double datum = settings.getOrNaN(Settings.SCALE_DATUM_Y), depth = settings.getOrNaN(Settings.SCALE_MELT_SOURCE_DEPTH),
+                underground = settings.getOrNaN(Settings.SCALE_UNDERGROUND);
+        return datum == datum && depth == depth && underground > 0 ? (int) Math.floor(datum - depth / underground) : 0;
     }
 
     /** The world's physical clock (s): every engine's time. It runs at the world's {@code scale.time} from the day the world was first opened. */
@@ -332,6 +350,8 @@ public final class WorldRuntime implements AutoCloseable {
     public void delete(WorldVolcano volcano) {
         if (volcanoes.remove(volcano.record.name) != volcano) return;
         volcano.deleted = true;
+        volcano.plumbing.freeze();
+        plumbing.remove(volcano.plumbing);
         for (LavaField field : volcano.lavaFields()) lava.remove(field);
         // its field sections keep their geometry and relax as ordinary rock, at the world's speeds
         for (ScaleDomain domain : new ArrayList<>(domains.all())) if (domain.ownerUid() == volcano.record.uid) domain.follow(settings);
@@ -389,6 +409,7 @@ public final class WorldRuntime implements AutoCloseable {
         lava.clock(clockS);
         sliceNanos = budgetNanos;
         service.newTick((int) settings.get(Settings.WATER_SCAN_SECTIONS_PER_TICK));
+        for (WorldVolcano volcano : volcanoes.values()) volcano.plumbing.enabled = volcano.record.enabled; // hosts set the record
         engines.step(clockS, budgetNanos);
         heat.publish();
         view.publish();

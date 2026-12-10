@@ -83,10 +83,19 @@ public class TyphonGameTest {
         helper.assertTrue(world.kind(x, y + 2, z) == BlockKind.AIR, "nothing to convert in the air");
         world.place(x, y + 1, z, BlockKind.AIR);
 
-        // the wall fails: the driver erupts on a real level, and the state reaches the wire unchanged
-        volcano.driver.system.overpressurePa = volcano.driver.system.wallStrengthPa;
+        // a new volcano is in manual mode and holds no magma: nothing erupts until a conduit is opened
+        in.runtime().tick(TyphonMod.PERIOD_TICKS);
+        helper.assertTrue(volcano.core.mode() == me.alex4386.typhon.core.plumbing.ControlMode.MANUAL && !volcano.erupting()
+                && volcano.core.plumbing.reservoirs().isEmpty() && !volcano.step(TyphonMod.PERIOD_TICKS).started(), "quiet until opened");
+        // start opens a conduit on a user's flux: the plumbing engine erupts it on a real level, and the state reaches the wire unchanged
+        server.getCommands().performPrefixedCommand(source, "typhon start gametest");
+        helper.assertTrue(volcano.conduit() != null, "start opens a conduit");
+        in.runtime().tick(TyphonMod.PERIOD_TICKS);
         EruptionDriver.Tick tick = volcano.step(TyphonMod.PERIOD_TICKS);
-        helper.assertTrue(tick.started(), "the eruption starts");
+        helper.assertTrue(tick.started() && volcano.erupting() && tick.vent().massRateKgPerS > 0, "the eruption starts");
+        me.alex4386.typhon.core.plumbing.MagmaBudget books = volcano.core.plumbing.budget();
+        helper.assertTrue(books.get(me.alex4386.typhon.core.plumbing.MagmaBudget.MANUAL_IN, me.alex4386.typhon.core.plumbing.MagmaBudget.VOLUME) > 0
+                && Math.abs(books.expected(me.alex4386.typhon.core.plumbing.MagmaBudget.VOLUME)) < 1e-6, "what a user's flux erupts is booked as created");
         VolcanoVisual visual = volcano.snapshot(server.getTickCount());
         VentVisual main = visual.vents().get(0);
         helper.assertTrue(main.erupting() && (main.plume() != null || main.fountain() != null), "erupting with a plume or a fountain");
@@ -111,7 +120,7 @@ public class TyphonGameTest {
         // The world save: written by the server's save hook, read back by a runtime that knows nothing
         // but the folder, as the Paper plugin would after the world was copied to it.
         long uid = volcano.core.uid();
-        double overpressure = volcano.driver.system.overpressurePa;
+        double radius = volcano.conduit().radiusM;
         TyphonMod.save();
         Path file = world.saveDirectory().resolve("typhon").resolve("volcanoes").resolve("gametest").resolve("volcano.json");
         in.runtime().store.volcanoes().names(); // waits for the writer
@@ -123,15 +132,16 @@ public class TyphonGameTest {
         helper.assertTrue(loaded.settings.pins().equals(volcano.settings.pins()) && !loaded.settings.pins().isEmpty()
                 && loaded.secondsPerTick() == 0.05, "its pinned scale and its settings survive the save");
         helper.assertTrue(loaded.settings.get(Settings.SPEED_SUCCESSION) == 20, "and so do the world's");
-        helper.assertTrue(loaded.driver.system.erupting && loaded.driver.system.overpressurePa == overpressure
-                && loaded.driver.system.magma.equals(volcano.driver.system.magma)
-                && loaded.driver.config.supply.equals(volcano.driver.config.supply)
-                && loaded.driver.config.chamberVolumeM3 == volcano.driver.config.chamberVolumeM3, "state survives the save");
+        helper.assertTrue(loaded.erupting() && loaded.conduit().radiusM == radius
+                && loaded.magma().equals(volcano.magma())
+                && loaded.core.plumbing.site().supply.equals(volcano.core.plumbing.site().supply)
+                && loaded.core.mode() == volcano.core.mode()
+                && loaded.driver.config.permeabilityM2 == volcano.driver.config.permeabilityM2, "state survives the save");
         server.getCommands().performPrefixedCommand(source, "typhon settings world speed.succession -1");
         helper.assertTrue(loaded.settings.get(Settings.SPEED_SUCCESSION) == 100, "-1 follows the parent again");
 
         server.getCommands().performPrefixedCommand(source, "typhon stop gametest");
-        helper.assertTrue(!loaded.enabled(), "stop pauses");
+        helper.assertTrue(loaded.conduit() == null && !loaded.erupting(), "stop closes the conduit");
         server.getCommands().performPrefixedCommand(source, "typhon delete gametest");
         TyphonMod.save();
         helper.assertTrue(!TyphonMod.volcanoes.containsKey("gametest")

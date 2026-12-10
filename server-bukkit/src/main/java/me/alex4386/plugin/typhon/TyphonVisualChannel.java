@@ -145,9 +145,9 @@ public final class TyphonVisualChannel implements PluginMessageListener, Listene
             }
             if (vent == driven) {
                 // only an eruption the magma system drives has a column and a fountain with real numbers
-                VentOutput out = auto.driver.lastOutput;
+                VentOutput out = auto.lastOutput;
                 GeoScale scale = auto.getScale();
-                float temperature = (float) auto.driver.system.magma.temperatureC();
+                float temperature = (float) auto.magma().temperatureC();
                 if (out.plumeHeightM > 0) {
                     plume = new VentVisual.Plume((float) scale.metresToBlocks(out.plumeHeightM), vent.craterRadius,
                             (float) out.ashKgPerS, temperature);
@@ -160,7 +160,7 @@ public final class TyphonVisualChannel implements PluginMessageListener, Listene
 
             // the vent status is the alert level for hand-run vents too; the measurements exist for the automatic one
             int alert = Math.clamp(vent.getStatus().ordinal() - 1, 0, 3);
-            Unrest unrest = auto.canAutoStart() && vent.isMainVent() ? auto.driver.lastUnrest : new Unrest(0, 0, 0, 0);
+            Unrest unrest = vent.isMainVent() ? auto.lastUnrest : new Unrest(0, 0, 0, 0);
 
             List<VentVisual.Bomb> bombs = new ArrayList<>();
             for (Map.Entry<FallingBlock, VolcanoBomb> entry : vent.bombs.bombMap.entrySet()) {

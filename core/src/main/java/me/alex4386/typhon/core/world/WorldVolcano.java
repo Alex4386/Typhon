@@ -7,6 +7,9 @@ import me.alex4386.typhon.core.driver.EruptionDriver;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.lava.LavaConfig;
 import me.alex4386.typhon.core.lava.LavaField;
+import me.alex4386.typhon.core.plumbing.ControlMode;
+import me.alex4386.typhon.core.plumbing.Plumbing;
+import me.alex4386.typhon.core.plumbing.PlumbingEvent;
 import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.settings.SetResult;
 import me.alex4386.typhon.core.settings.Setting;
@@ -30,8 +33,10 @@ public final class WorldVolcano {
     public final VolcanoRecord record;
     /** The volcano layer: its pinned geometry and what it overrides of its world's settings. */
     public final SettingsLayer settings;
-    /** The magma system. */
+    /** The conduit coefficients and the books of what the host still has to place. */
     public final EruptionDriver driver;
+    /** The magma: site, source, dikes, sills, conduits. */
+    public final Plumbing plumbing;
     private GeoScale scale;
     /** The geometry field sections around this volcano are allocated in. */
     private ScaleDomain domain;
@@ -54,6 +59,40 @@ public final class WorldVolcano {
         }
         domain = world.domains.create(record.uid, scale);
         domain.follow(settings);
+        plumbing = plumbing();
+    }
+
+    private Plumbing plumbing() {
+        Plumbing p = new Plumbing(world.plumbing, record.uid, settings, () -> domain, driver.config, record.ventX, record.ventY, record.ventZ,
+                Plumbing.defaultSupply());
+        p.enabled = record.enabled;
+        p.onFlank = this::flank;
+        return p;
+    }
+
+    /** A dike broke out on the flank: the volcano has a vent there from now on. */
+    private void flank(PlumbingEvent.FlankBreakout e) {
+        record.vents.add(new VolcanoRecord.Vent(e.ventName(), e.x(), e.y(), e.z(), VolcanoRecord.Vent.FISSURE, e.strikeRad(), e.lengthBlocks(),
+                VolcanoRecord.Vent.FLANK));
+    }
+
+    public ControlMode mode() {
+        return plumbing.mode();
+    }
+
+    /**
+     * Sets who supplies magma and opens conduits. Nothing of the fields is reset.
+     *
+     * @return the vents whose conduit closed (going to dynamics closes those a user's flux feeds)
+     */
+    public List<String> mode(ControlMode mode) {
+        return plumbing.mode(mode);
+    }
+
+    /** Pauses or resumes the volcano: while it is not enabled its plumbing is not stepped (the heat in the ground keeps relaxing). */
+    public void enabled(boolean enabled) {
+        record.enabled = enabled;
+        plumbing.enabled = enabled;
     }
 
     /** A volcano read from its file. Strict: anything this version does not know fails the load. */
@@ -91,6 +130,17 @@ public final class WorldVolcano {
         domain = world.domains.of(record.uid);
         if (domain == null || !domain.scale.equals(scale)) domain = world.domains.create(record.uid, scale);
         domain.follow(settings);
+        Plumbing p = plumbing();
+        try {
+            p.load(record.plumbing);
+            p.mode = record.mode.equals("dynamics") ? ControlMode.DYNAMICS : ControlMode.MANUAL;
+        } catch (IOException | RuntimeException e) {
+            world.plumbing.remove(p);
+            settings.detach();
+            for (LavaField field : made) world.lava.remove(field);
+            throw e instanceof IOException io ? io : new IOException(e.getMessage() == null ? e.toString() : e.getMessage());
+        }
+        plumbing = p;
         saved = Json.bytesAsString(toJson());
     }
 
@@ -174,7 +224,10 @@ public final class WorldVolcano {
      */
     public SetResult set(Setting setting, double value) {
         boolean rescale = setting.apply == Setting.Apply.PINNED && setting.scope == Setting.Scope.VOLCANO;
-        if (rescales(setting, value)) for (LavaField field : lavaFields()) field.freezeAll(world.world);
+        if (rescales(setting, value)) {
+            for (LavaField field : lavaFields()) field.freezeAll(world.world);
+            plumbing.freeze(); // its sheets and bodies were laid out in the old geometry
+        }
         SetResult result = settings.set(setting, value);
         if (rescale && result.applied()) {
             GeoScale now = GeoScale.resolve(settings);
@@ -215,6 +268,8 @@ public final class WorldVolcano {
     private JsonObject toJson() {
         record.settings = settings.overrides();
         record.pins = settings.pins();
+        record.mode = plumbing.mode() == ControlMode.DYNAMICS ? "dynamics" : "manual";
+        record.plumbing = plumbing.toJson();
         record.magma = driver.save();
         JsonArray lava = new JsonArray();
         for (LavaField field : lavaFields()) lava.add(field.save());

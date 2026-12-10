@@ -8,6 +8,7 @@ import me.alex4386.typhon.core.driver.EruptionDriver.Placed;
 import me.alex4386.typhon.core.driver.EruptionDriver.Tick;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.MagmaSystemConfig;
+import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.BlockPos;
@@ -35,52 +36,6 @@ class EruptionDriverTest {
     }
 
     static final BlockPos FLOOR = new BlockPos(0, 64, 0);
-
-    @Test
-    void aQuietVolcanoIsSteppedWithoutLookingAtTheWorld() {
-        EruptionDriver driver = new EruptionDriver();
-        World world = new World();
-        Tick tick = driver.step(20, SCALE, world, () -> FLOOR);
-        assertFalse(tick.started() || tick.ended());
-        assertEquals(Alert.DORMANT, tick.alert());
-        assertEquals(0, world.asked);
-        assertSame(tick.vent(), driver.lastOutput);
-        assertSame(tick.unrest(), driver.lastUnrest);
-    }
-
-    @Test
-    void aFailingWallStartsAnEruptionAndTheVentIsLookedAt() {
-        EruptionDriver driver = new EruptionDriver();
-        World world = new World();
-        driver.system.overpressurePa = driver.system.wallStrengthPa;
-        Tick tick = driver.step(20, SCALE, world, () -> FLOOR);
-        assertTrue(tick.started());
-        assertTrue(tick.vent().massRateKgPerS > 0);
-        assertEquals(1, world.asked);
-    }
-
-    @Test
-    void alertFollowsTheQuakeRateAndAFrozenUnfedChamberIsExtinct() {
-        EruptionDriver driver = new EruptionDriver();
-        driver.system.overpressurePa = 0.999 * driver.system.wallStrengthPa;
-        assertEquals(Alert.ERUPTION_IMMINENT, driver.step(1, SCALE, new World(), () -> FLOOR).alert());
-
-        driver.reset(new MagmaSystemConfig());
-        driver.config.supplyRateM3PerS = 0;
-        Magma m = driver.system.magma;
-        driver.system.magma = new Magma(m.silicaWt(), driver.config.hostTemperatureC, m.waterWt(), Magma.MAX_PACKING);
-        assertEquals(Alert.EXTINCT, driver.step(1, SCALE, new World(), () -> FLOOR).alert());
-    }
-
-    @Test
-    void quakesAreCarriedBetweenStepsUntilOneIsDue() {
-        EruptionDriver driver = new EruptionDriver(); // background: one quake a day
-        int quakes = 0;
-        for (int hour = 0; hour < 48; hour++) {
-            if (driver.step(3600, SCALE, new World(), () -> FLOOR).quake()) quakes++;
-        }
-        assertTrue(quakes >= 1 && quakes <= 4, "about two in two days, got " + quakes);
-    }
 
     @Test
     void lavaIsFedOnlyWhileItsVolumeIsOwed() {
@@ -140,31 +95,18 @@ class EruptionDriverTest {
     }
 
     @Test
-    void theSummitEruptsUnlessItIsSpentOrTooHigh() {
-        EruptionDriver driver = new EruptionDriver();
-        driver.system.overpressurePa = driver.system.wallStrengthPa;
-        assertFalse(driver.opensOnFlank(0, false));
-        assertTrue(driver.opensOnFlank(0, true));
-        assertTrue(driver.opensOnFlank(1e6, false));
-    }
-
-    @Test
-    void aCalderaFormsOnlyWhenTheRoofFailsAndHoldsWhatErupted() {
-        EruptionDriver driver = new EruptionDriver();
-        assertEquals(0, driver.calderaRadiusBlocks(SCALE));
-        driver.system.overpressurePa = -driver.config.roofStrengthPa;
-        driver.system.classifier.tephraKg = driver.system.magma.density() * 1000 * 6e5; // 600 000 blocks
-        int radius = driver.calderaRadiusBlocks(SCALE);
-        assertEquals(100, radius, 1); // cbrt(5.25 * 6e5 / pi)
+    void alertFollowsTheQuakeRate() {
+        double background = new EruptionDriver().config.backgroundQuakesPerDay;
+        assertEquals(Alert.DORMANT, EruptionDriver.alert(new Unrest(background, 0, 0, 0), background));
+        assertEquals(Alert.MINOR_ACTIVITY, EruptionDriver.alert(new Unrest(3 * background, 0, 0, 0), background));
+        assertEquals(Alert.MAJOR_ACTIVITY, EruptionDriver.alert(new Unrest(6 * background, 0, 0, 0), background));
+        assertEquals(Alert.ERUPTION_IMMINENT, EruptionDriver.alert(new Unrest(50 * background, 0, 0, 0), background));
     }
 
     @Test
     void theMagmaSectionOfVolcanoJsonRoundTripsAndIsStrict() throws java.io.IOException {
         EruptionDriver driver = new EruptionDriver();
-        driver.config.chamberVolumeM3 = 3e9;
-        driver.setSupplyMagma(62, 950, 3.5);
-        driver.system.overpressurePa = driver.system.wallStrengthPa;
-        assertTrue(driver.step(20, SCALE, new World(), () -> FLOOR).started());
+        driver.config.permeabilityM2 = 3e-12;
         VentOutput out = new VentOutput();
         out.lavaKgPerS = 2500 * 1000;
         out.magmaDensityKgPerM3 = 2500;
@@ -176,26 +118,24 @@ class EruptionDriverTest {
         saved = me.alex4386.typhon.core.store.Json.parse(me.alex4386.typhon.core.store.Json.bytes(saved));
         EruptionDriver loaded = new EruptionDriver();
         loaded.load(saved);
-        assertEquals(3e9, loaded.config.chamberVolumeM3);
-        assertEquals(driver.config.supply, loaded.config.supply);
-        assertEquals(driver.system.magma, loaded.system.magma);
-        assertEquals(driver.system.overpressurePa, loaded.system.overpressurePa);
-        assertEquals(driver.system.wallStrengthPa, loaded.system.wallStrengthPa);
-        assertTrue(loaded.system.erupting);
-        assertEquals(driver.system.eruptionElapsedS, loaded.system.eruptionElapsedS);
-        assertEquals(EruptionDriver.STYLE_WINDOW_S, loaded.system.classifier.windowS);
+        assertEquals(3e-12, loaded.config.permeabilityM2);
         assertEquals(saved, loaded.save(), "the books (owed volume, counters) are in it as well");
-        // the debt of 20 blocks is still open after the load
 
         com.google.gson.JsonObject missing = saved.deepCopy();
-        missing.getAsJsonObject("config").remove("chamberDepthM");
+        missing.getAsJsonObject("config").remove("permeabilityM2");
         assertThrows(java.io.IOException.class, () -> new EruptionDriver().load(missing));
         com.google.gson.JsonObject unknown = saved.deepCopy();
         unknown.getAsJsonObject("state").addProperty("eruptionTimer", 5);
         assertThrows(java.io.IOException.class, () -> new EruptionDriver().load(unknown));
+        // the lumped chamber is gone from the file: a file that still has it is not read
+        com.google.gson.JsonObject old = saved.deepCopy();
+        old.getAsJsonObject("config").addProperty("chamberVolumeM3", 1e9);
+        assertThrows(java.io.IOException.class, () -> new EruptionDriver().load(old));
         EruptionDriver untouched = new EruptionDriver();
-        double before = untouched.config.chamberVolumeM3;
-        assertThrows(java.io.IOException.class, () -> untouched.load(unknown));
-        assertEquals(before, untouched.config.chamberVolumeM3, "a failed load changes nothing");
+        double before = untouched.config.permeabilityM2;
+        com.google.gson.JsonObject changed = unknown.deepCopy();
+        changed.getAsJsonObject("config").addProperty("permeabilityM2", 1);
+        assertThrows(java.io.IOException.class, () -> untouched.load(changed));
+        assertEquals(before, untouched.config.permeabilityM2, "a failed load changes nothing");
     }
 }

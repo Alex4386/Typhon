@@ -298,30 +298,22 @@ public class VolcanoCommand {
                                         }
                                     } else if (type.equalsIgnoreCase("flank")) {
                                         if (this.volcano.subVents.get(name) == null) {
-                                            if (this.volcano.autoStart.canDoFlankEruption()) {
-                                                VolcanoVent vent = this.volcano.mainVent.erupt.openFissure();
-                                                if (vent != null) {
-                                                    vent.shutdown();
-                                                    this.volcano.subVents.remove(vent.name);
+                                            VolcanoVent vent = this.volcano.mainVent.erupt.openFissure();
+                                            if (vent != null) {
+                                                vent.shutdown();
+                                                this.volcano.subVents.remove(vent.name);
 
-                                                    this.volcano.addVolcanoVent(vent);
-                                                    vent.initialize();
-                                                    msg.ok("Vent " + vent.name + " has been created!");
-                                                } else {
-                                                    msg.error(
-                                                            sender,
-                                                            "Failed to generate flank eruption vent "
-                                                                    + name
-                                                                    + " on Volcano "
-                                                                    + this.volcano.name
-                                                                    + "! Try it again.");
-                                                }
+                                                this.volcano.addVolcanoVent(vent);
+                                                vent.initialize();
+                                                msg.ok("Vent " + vent.name + " has been created!");
                                             } else {
                                                 msg.error(
                                                         sender,
-                                                                "Volcano "
+                                                        "Failed to generate flank eruption vent "
+                                                                + name
+                                                                + " on Volcano "
                                                                 + this.volcano.name
-                                                                + " is incapable of creating flank eruption!");
+                                                                + "! Try it again.");
                                             }
                                         } else {
                                             msg.error(

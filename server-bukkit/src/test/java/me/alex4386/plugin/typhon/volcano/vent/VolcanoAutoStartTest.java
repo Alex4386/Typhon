@@ -6,7 +6,6 @@ import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptCauseType;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
 import me.alex4386.typhon.core.driver.EruptionDriver;
 import me.alex4386.typhon.core.physics.EruptionClassifier;
-import me.alex4386.typhon.core.physics.MagmaSystemConfig;
 import org.json.simple.JSONObject;
 import org.json.simple.parser.JSONParser;
 import org.junit.jupiter.api.Test;
@@ -23,8 +22,8 @@ class VolcanoAutoStartTest {
 
     @Test
     void everyTunableIsAConfigNode() {
-        for (String key : new String[] {"autostart:enable", "magma:supplyRateM3PerS", "magma:supplySilicaWt",
-                "magma:supplyTemperatureC", "magma:supplyWaterWt", "magma:wallStrengthPa", "magma:conduitRadiusM",
+        for (String key : new String[] {"autostart:enable", "magma:supplySilicaWt",
+                "magma:supplyTemperatureC", "magma:supplyWaterWt", "magma:frictionFactor", "magma:fragmentationPorosity",
                 "scale.horizontal", "scale.time", "scale.volume", "scale.lavaDisplayThickness", "erupt:style"}) {
             assertNotNull(VolcanoVentConfigNodeManager.getInfo(key), key);
         }
@@ -33,12 +32,12 @@ class VolcanoAutoStartTest {
     @Test
     void thePluginsOwnStateSurvivesSaveAndLoad() throws Exception {
         VolcanoAutoStart saved = new VolcanoAutoStart(null);
-        saved.reset(MagmaSystemConfig.forMagma(66, 4, 0.02));
+        saved.setSupplyMagma(66, 950, 4);
         saved.activeVent = "fiss_1";
 
         // through text, as on disk: numbers come back as Long or Double
         JSONObject json = (JSONObject) new JSONParser().parse(saved.exportConfig().toJSONString());
-        assertFalse(json.containsKey("magma") || json.containsKey("state") || json.containsKey("uid")
+        assertFalse(json.containsKey("magma") || json.containsKey("state") || json.containsKey("uid") || json.containsKey("plumbing")
                 || json.containsKey("settings") || json.containsKey("pins") || json.containsKey("canAutoStart"),
                 "the magma system, the settings and the on/off switch are volcano.json's");
         VolcanoAutoStart loaded = new VolcanoAutoStart(null);
@@ -51,22 +50,21 @@ class VolcanoAutoStartTest {
 
     @Test
     void anEruptionStoppedByHandIsNotResumedAfterARestart() throws Exception {
+        // the bridge has let go of the vent: whatever the conduit still does, nothing is picked up again
         VolcanoAutoStart saved = new VolcanoAutoStart(null);
-        saved.reset(MagmaSystemConfig.forMagma(50, 2, 0.01));
-        saved.driver.system.erupting = true; // the chamber still drains, but the bridge has let go of the vent
         JSONObject json = (JSONObject) new JSONParser().parse(saved.exportConfig().toJSONString());
         assertEquals(false, json.get("driving"));
+        assertNull(json.get("conduitVent"));
 
-        // only an eruption the bridge was driving is picked up again, and stays so until the first step
+        // an eruption the bridge was driving stays marked until the first step, which lets go unless its conduit still erupts
         json.put("driving", true);
+        json.put("conduitVent", "main");
         VolcanoAutoStart loaded = new VolcanoAutoStart(null);
-        loaded.driver.system.erupting = true; // as volcano.json, read first, left it
         loaded.importConfig(json);
         assertEquals(true, loaded.exportConfig().get("driving"));
-
-        VolcanoAutoStart quiet = new VolcanoAutoStart(null);
-        quiet.importConfig(json);
-        assertEquals(false, quiet.exportConfig().get("driving"), "no eruption in volcano.json: nothing to resume");
+        assertEquals("main", loaded.exportConfig().get("conduitVent"));
+        assertFalse(loaded.isDriving(), "not before the step has seen the conduit erupt");
+        assertFalse(loaded.erupting(), "a bridge without a volcano follows no conduit");
     }
 
     // lives here, not in core: core must not know the plugin's enums

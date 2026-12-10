@@ -86,7 +86,11 @@ class SubsurfaceWaterGasTest {
     }
 
     private static SettingsLayer global() {
-        return new SettingsLayer(SettingsLayer.Level.GLOBAL, "global", null, WorldProfile.NONE);
+        // these tests were written when the slow domain ran 1000 times faster by default and the source was 5 km down in every world; they keep both explicitly
+        SettingsLayer global = new SettingsLayer(SettingsLayer.Level.GLOBAL, "global", null, WorldProfile.NONE);
+        global.set(Settings.SPEED_PLUMBING, 1000);
+        global.set(Settings.SCALE_MELT_SOURCE_DEPTH, 5000); // and a source 5 km down rather than 40 m a block
+        return global;
     }
 
     /** An intrusion: a steady supply of heat into one cell. */

@@ -1,6 +1,8 @@
 package me.alex4386.plugin.typhon;
 
-import me.alex4386.typhon.core.physics.MagmaSystemConfig;
+import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.plumbing.SiteSurvey;
+import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.VolcanoManager;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
@@ -31,13 +33,6 @@ public class TyphonGaia {
     public static int scheduleId = -1;
     /** How often to look whether an enabled world has grown enough for another volcano (ticks). */
     public static long interval = 20 * 60 * 60;
-
-    /** Basalt to rhyolite (wt% SiO2). */
-    public static double minSilicaWt = 48, maxSilicaWt = 75;
-    /** Dry hotspot basalt to wet arc magma (wt% H2O). */
-    public static double minWaterWt = 0.2, maxWaterWt = 6;
-    /** Long-term magma supply of most volcanoes, drawn log-uniformly (m³/s). */
-    public static double minSupplyM3PerS = 0.001, maxSupplyM3PerS = 0.1;
 
     public static void initialize() {
         if (scheduleId == -1) scheduleId = TyphonScheduler.registerGlobalTask(TyphonGaia::runVolcanoSpawn, interval);
@@ -99,7 +94,10 @@ public class TyphonGaia {
         }
     }
 
-    /** A volcano is born where its chamber first fails: it runs itself and erupts on its first step. */
+    /**
+     * A volcano Gaia makes runs itself: its plumbing is given the years of {@code gaia.siteAge} to
+     * live through (a sprint, in the background), so that what players find has a history.
+     */
     public static Volcano spawnRandomVolcano(World world) {
         for (int i = 0; i < 999; i++) {
             Location target = pickRandomLocation(world);
@@ -107,8 +105,10 @@ public class TyphonGaia {
 
             Volcano volcano = spawnVolcano(target);
             if (volcano == null) return null;
-            volcano.autoStart.driver.system.overpressurePa = volcano.autoStart.driver.system.wallStrengthPa;
             volcano.autoStart.setEnabled(true);
+            synchronized (volcano.runtime()) {
+                volcano.autoStart.plumbing().sprint(volcano.autoStart.settings().get(Settings.GAIA_SITE_AGE), true);
+            }
             volcano.trySave(true);
             TyphonPlugin.logger.log(VolcanoLogClass.GAIA, "Gaia has created a new volcano: " + volcano.name);
             return volcano;
@@ -117,7 +117,8 @@ public class TyphonGaia {
     }
 
     /**
-     * Creates a volcano with randomly drawn magma at the location; it stays manual until autostart is
+     * Creates a volcano at the location, fed with the magma and the supply its site has (a function of
+     * the world's seed and the column: {@link SiteSurvey}); it stays manual until autostart is
      * enabled, set up for a manual start the way it always was.
      */
     public static Volcano spawnVolcano(Location target) {
@@ -126,17 +127,16 @@ public class TyphonGaia {
         try {
             Volcano volcano = Volcano.create(name, baseBlock.getLocation());
 
-            Random random = new Random();
-            MagmaSystemConfig magma = MagmaSystemConfig.forMagma(
-                    minSilicaWt + random.nextDouble() * (maxSilicaWt - minSilicaWt),
-                    minWaterWt + random.nextDouble() * (maxWaterWt - minWaterWt),
-                    minSupplyM3PerS * Math.pow(maxSupplyM3PerS / minSupplyM3PerS, random.nextDouble()));
-            volcano.autoStart.reset(magma);
-            volcano.mainVent.lavaFlow.settings.silicateLevel = magma.supply.silicaWt() / 100;
+            long seed = target.getWorld().getSeed();
+            int x = baseBlock.getX(), z = baseBlock.getZ();
+            Magma supply = SiteSurvey.supplyMagma(seed, x, z);
+            volcano.autoStart.setSupplyMagma(supply.silicaWt(), supply.temperatureC(), supply.waterWt());
+            volcano.autoStart.settings().set(Settings.PLUMBING_SUPPLY, SiteSurvey.supplyM3PerS(seed, x, z));
+            volcano.mainVent.lavaFlow.settings.silicateLevel = supply.silicaWt() / 100;
 
-            // Manual defaults only, by rule of thumb; an automatic eruption is styled by what it does.
-            VolcanoEruptStyle style = magma.supply.silicaWt() >= 55 ? VolcanoEruptStyle.VULCANIAN
-                    : random.nextDouble() < 0.2 ? VolcanoEruptStyle.STROMBOLIAN : VolcanoEruptStyle.HAWAIIAN;
+            // Manual defaults only, by rule of thumb; an eruption the plumbing drives is styled by what it does.
+            VolcanoEruptStyle style = supply.silicaWt() >= 55 ? VolcanoEruptStyle.VULCANIAN
+                    : supply.waterWt() >= 1 ? VolcanoEruptStyle.STROMBOLIAN : VolcanoEruptStyle.HAWAIIAN;
             volcano.mainVent.erupt.setStyle(style);
             volcano.mainVent.erupt.autoConfig(false);
             volcano.mainVent.setStatus(VolcanoVentStatus.MAJOR_ACTIVITY);

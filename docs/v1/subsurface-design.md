@@ -1326,6 +1326,19 @@ Everything not derived. Material properties and published law coefficients are n
 | `MAX_CHANGE_PER_SUBSTEP` 0.01 | `MagmaSystem` | numerical | existing |
 | cell shift `s`, blackstone as gabbro | expression | display | block resolution, like `scale.lavaDisplayThickness` |
 | `FIXED_SURFACE` water ≥ 2 blocks never evaporates | effects | world protection | removing a sea block by block is not evaporation at this scale |
+| dike breadth = min(source breadth, depth of its base) | `Plumbing.nucleate` (S3) | geometric closure | the breadth of a blade is not solved for; a dike is not broader than it can grow tall |
+| a sill opens at the tip or at a crust layer top, whichever has the greater overpressure over strength | `Plumbing.settle` (S3) | closure | the overpressure profile of a static column has its maximum at a density step; only layer tops are tried |
+| `MIN_HEAD_M` 200 m, conduit cross-section of one head length of the fissure | `DikeMechanics`, `Plumbing.arrive` (S3) | closure (hephaestus) | the stretch of a fissure that stays open is not solved for |
+| `MAIN_VENT_BLOCKS` 24 | a dike arriving this near the main vent uses it (S3) | presentation | below this a new vent would overlap the crater |
+| `USER_CONDUIT_RADIUS_M` 10 m | a conduit opened by hand (S3) | chosen | the user gives no radius; the style solver replaces it |
+| turbulent friction 0.03 | dike flow (S3) | constant for a law | Lister & Kerr use the Blasius form |
+| sheet heat delivery: first at 600 s, then each time its age has grown by 1.26 | `Sheet` (S3) | numerical | the half-space solution integrated exactly between deliveries; the schedule only sets how often cells are touched |
+| lock-up hysteresis 0.05 | `MagmaCells` (S3) | numerical | a cell at the lock-up fraction would otherwise join and leave its body every step |
+| reservoir bubble 1 mm, wall viscosity 1e19 Pa·s at 700 °C (E_a 3e5 J/mol), crystal density contrast | reservoir kinetics (S3) | chosen | order of magnitude; nothing in the world constrains them |
+| sprint: 50 steps per repose, at most 1e7 s per step, throttled above 60 s of heat lag | `Plumbing` (S3) | numerical / performance | resolution of a source cycle against the cost of a history |
+| `plumbing.maxMoltenDikes` 8 | dikes (S3) | performance | when hit, the coldest waiting dike becomes cells; hits are counted |
+| Mogi reach 4 source depths, at most 48 cells of 16 blocks | `Deformation` (S3) | performance | beyond it the uplift is under 2 % of the peak |
+| `SiteSurvey` ranges: SiO2 48–60 wt%, H2O 0.3–3 wt%, supply 0.01–0.3 m³/s | site boundary conditions (S3) | chosen | basalt to andesite at arc and hotspot rates; a hash of seed and column, no generator |
 | classifier thresholds, `Unrest` alert ratios | naming | existing | observe-only |
 
 ## 3. Grids, stepping, budgets, threading
@@ -2433,6 +2446,72 @@ the benchmark prints time to first reservoir, the silica drift over `gaia.siteAg
 time-scale separation ratio at the default `speed.plumbing`, the cost of one large sill pulse and
 the ageing cost for the defaults, and `gaia.siteAge` and `speed.plumbing` are confirmed or changed
 with a note.
+
+**S3 as built** (one commit; what differs from the text above and from 2.6–2.8, and why):
+
+- **Magma is cells of the heat field.** `MagmaCells` is a sidecar of the heat sections (magma
+  fraction, composition, flags, body label); the enthalpy is the heat field's own, by the volcanic
+  `BlockKind` law of the magma's silica. There is no second energy store and no `HeatSource` for
+  intrusions: `MagmaCells.intrude` gives the cell the magma's law first and then adds the magma's
+  enthalpy over the rock's it replaces, so a cell that is all magma is at the magma's temperature.
+- **Frozen magma is rock.** A cell below its magma's solidus is emptied (`frozen` in the budget is a
+  real sink, not a note) and its rock melts again like any rock (`assimilated`). The first version
+  kept frozen magma as magma: repeated dikes along one plane then filled its cells for good and
+  later dikes had nowhere to go (most of the supply was booked as `breached`). The budget identity
+  is `supplied + manualIn + heldIn + assimilated = held + erupted + breached + removed + heldOut + frozen`.
+- **Sheets.** Dikes and sills own their enthalpy until they are handed to the cells. Their heat goes
+  to the cells they cross on a geometric schedule of their age, and only into cells colder than the
+  sheet, each by how much colder it is (a uniform share heated the hot cells next to the source
+  above the magma's own temperature). A conduit's wall loss is bounded the same way.
+- **Dike tip closure (2.6 corrected).** The doc's closure dropped the feed's overpressure with the
+  dike's height over its breadth; with it no dike got further than one breadth from the source in
+  cold crust. As built: a dike that is open to the body it left feels that body's overpressure plus
+  the buoyancy of its whole column (Lister & Kerr 1991), grows by what the body can give, and waits
+  (attached, cooling) when the body has nothing; only a dike whose body is gone rises on its own
+  head with a closing tail (Weertman 1971). The flow is driven by the tip overpressure over the open
+  length. A blade is taken no broader than it can grow tall (the depth of its base): a closure.
+- **Sills open where the overpressure exceeds the rock's strength by most**: at the tip in rock the
+  magma is buoyant in all the way, at a density step the dike rose past (the level of neutral
+  buoyancy) otherwise. The doc opened them at the tip, where the overpressure of a dike that
+  overshot the step is nearly zero, so no sill ever opened at one.
+- **The dike cap** (`plumbing.maxMoltenDikes`) hands the coldest waiting dike to the cells instead of
+  holding the pressure in: held in, the source's overpressure grew without bound (GPa).
+- **Reservoirs** are a flood-fill relabel only when membership changed, refreshed once per heat
+  step; the pool's composition is authoritative for its pooled cells; pressure by bisection with the
+  exsolved gas. A body drawn below what its cells hold passes that deficit to its heir on a relabel.
+- **Holds** (owner decision): `holdDikes`, `holdConduit`, `holdPressure`, `holdState`, saved with the
+  object they constrain, booked as `heldIn`/`heldOut`. `holdState` puts every cell of the body back
+  at the held temperature each refresh; the heat is the hold's and is not booked.
+- **Sprint replaces `AgeJob`** (owner decision): in place, on the server thread, inside the
+  plumbing's budget; the pace is a power of two aiming at 1/50 of the source's repose per step (at
+  most 1e7 s), halved while the heat field lags more than 60 s; silent (no gas, no quakes, no
+  blocks), eruptions recorded as `agedEruptions`. No private copy, no worker thread.
+- **Hosts.** `EruptionDriver` is the conduit constants and the owed-block accounting only; hosts
+  read `Plumbing.poll(vent)` and `drainEvents`. A created volcano is `MANUAL`; Gaia sets `DYNAMICS`,
+  takes the site's magma and supply from `SiteSurvey` (a hash of the world's seed and the column, no
+  generator) and sprints `gaia.siteAge`. Paper's legacy style presets (`erupt:autoconfig`) are still
+  there: they go with the command revamp (S6). `Seismicity` is not a class: quakes are
+  `PlumbingEvent.Quake` from the dike tips (`unrest.hypocentresPerKm`).
+- **`scale.underground` 40 m/block, `speed.plumbing` 1** (owner decisions): tests written for the old
+  defaults pin the old values; the lava persistence test's tolerance is relative now (the lava's
+  melt curve is `PhaseModel`'s).
+
+Measured (`PlumbingBenchmark`, one volcano, a 1e9 m³ source under a density step, 3 m³/s): first
+reservoir after 1.8 y of volcano time; a sprint lives about 1e6 s per world second there and costs
+4.6 ms per tick (2.7 s of wall time per volcano year), so `gaia.siteAge` = 10 000 y is hours for
+that volcano and minutes for a default one (1e10 m³ source at 0.05 m³/s: the pace cap of 1e7 s per
+step applies, about 3e4 steps); silica of the most evolved body 61 wt% from a 50 wt% supply within
+4 y (assimilated crust, not fractionation); one sill pulse of 1e9 m³ costs one 74 ms tick; a filling
+source alone costs under 1 µs per tick; the volume books close to 2e-8 of the supply.
+`gaia.siteAge` and `speed.plumbing` are kept as decided.
+
+Known limits: the breadth of a dike and the radius of a sill are closures, not solved; one crust
+column (the site's) stands for the whole domain; a reservoir of a manual-mode volcano still
+ruptures and erupts by itself; `StyleSolver` without an intensity returns the configuration deepest
+inside a style, which for Hawaiian is a flood (1e10 kg/s): callers should pass an intensity; with a
+strong supply and buoyant crust the conduit stays open and eruptions follow each other without a
+chamber, which is what the physics says but makes for a busy volcano; sprint cost goes with the
+number of source cycles, not with the years.
 
 ### S4 — block expression, both hosts
 

@@ -98,7 +98,8 @@ class WorldRuntimeTest {
             volcano.record.enabled = false;
             volcano.settings.set(Settings.SCALE_TIME, 1.5);
             runtime.settings.set(Settings.SPEED_SUCCESSION, 20);
-            volcano.driver.system.overpressurePa = overpressure = 1.25e6;
+            volcano.plumbing.source().storedM3 = overpressure = 1.25e6;
+            volcano.mode(me.alex4386.typhon.core.plumbing.ControlMode.DYNAMICS);
             JsonObject host = new JsonObject();
             host.addProperty("note", "kept for the host");
             volcano.engine("paper", host);
@@ -129,7 +130,8 @@ class WorldRuntimeTest {
             assertEquals(1.5, volcano.settings.get(Settings.SCALE_TIME));
             assertTrue(volcano.settings.resolve(Settings.SCALE_HORIZONTAL).pinned());
             assertEquals(10, volcano.scale().metresPerBlock());
-            assertEquals(overpressure, volcano.driver.system.overpressurePa);
+            assertEquals(overpressure, volcano.plumbing.source().storedM3);
+            assertEquals(me.alex4386.typhon.core.plumbing.ControlMode.DYNAMICS, volcano.mode());
             assertEquals("kept for the host", volcano.engine("paper").get("note").getAsString());
 
             LavaField field = volcano.lava("main");
@@ -138,7 +140,8 @@ class WorldRuntimeTest {
             run(runtime, field, 1);
             assertEquals(0, runtime.lava.orphansDropped + runtime.lava.cellsDropped);
             LavaField.Stats after = field.stats();
-            assertEquals(before.cells(), after.cells(), 2);
+            // one tick on: the front still creeps (the lava's melt curve is the one phase diagram now, and runnier)
+            assertEquals(before.cells(), after.cells(), 0.02 * before.cells());
             // the host that opens the world may not be the one that saved it (a Paper world in singleplayer),
             // and does not know these sources: the supply is ended, until the host says what erupts now
             assertEquals(before.eruptedM3(), after.eruptedM3(), 1e-6, "a restored field erupts nothing by itself");
@@ -344,7 +347,8 @@ class WorldRuntimeTest {
             assertFalse(runtime.profile().lavaLevelObserved());
             WorldVolcano volcano = runtime.create("Etna", 0, 100, 0);
             assertEquals(-54, runtime.profile().lavaLevelY());
-            assertEquals(5000.0 / (63 + 54), volcano.scale().undergroundMetresPerBlock(), 1e-9);
+            assertEquals(40, volcano.scale().undergroundMetresPerBlock(), 1e-9);
+            assertEquals(40.0 * (63 + 54), volcano.settings.get(Settings.SCALE_MELT_SOURCE_DEPTH), 1e-9);
         }
         world.ground(-48, -48, 48, 48, -64, 89); // the lava is gone; the observation is not made again
         try (WorldRuntime runtime = WorldRuntime.open(world, "w", global(), io)) {

@@ -143,6 +143,14 @@ public class VolcanoErupt {
     }
 
     public VolcanoVent openFissure() {
+        return openFissure(null, Double.NaN, 0);
+    }
+
+    /**
+     * Opens a flank vent. With a location it is where a dike broke out, striking at an angle and that many blocks long;
+     * without one the place is picked around the vent, as the manual command always did.
+     */
+    public VolcanoVent openFissure(Location at, double strikeRad, int lengthBlocks) {
         String name = "";
         boolean generated = false;
 
@@ -155,7 +163,7 @@ public class VolcanoErupt {
             }
         }
 
-        Location location = this.getVentLocation();
+        Location location = at != null ? at : this.getVentLocation();
         if (location == null) generated = false;
 
         if (generated) {

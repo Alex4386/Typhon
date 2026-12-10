@@ -1,5 +1,6 @@
 package me.alex4386.typhon.core.lava;
 
+import me.alex4386.typhon.core.field.PhaseModel;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.platform.BlockKind;
 
@@ -12,24 +13,19 @@ public final class LavaRheology {
     /** H2O still dissolved at one atmosphere (wt%). */
     static final double SURFACE_WATER_WT = Magma.waterSolubilityWt(101325);
 
-    private static double silica(double silicaWt) {
-        return Math.clamp(silicaWt, 45, 77);
-    }
-
-    /** Fully molten above this: 1200 °C at 50 wt% SiO2 falling to ~960 °C at 72 wt% (typical values, linear). */
+    /** Fully molten above this: the one phase diagram ({@link PhaseModel}) at the water lava still holds at one atmosphere. */
     public static double liquidusC(double silicaWt) {
-        return 1200 - 11 * (silica(silicaWt) - 50);
+        return PhaseModel.liquidusC(silicaWt, SURFACE_WATER_WT);
     }
 
-    /** Solid rock below this: 1000 °C at 50 wt% SiO2 falling to ~700 °C at 72 wt% (typical values, linear). */
+    /** Solid rock below this. */
     public static double solidusC(double silicaWt) {
-        return 1000 - 13.6 * (silica(silicaWt) - 50);
+        return PhaseModel.solidusC(silicaWt, SURFACE_WATER_WT);
     }
 
-    /** Share still molten: 1 at the liquidus, 0 at the solidus, linear in between. */
+    /** Share still molten: 1 at the liquidus, 0 at the solidus, by the melt curve of {@link PhaseModel}. */
     public static double meltFraction(double temperatureC, double silicaWt) {
-        double solidus = solidusC(silicaWt);
-        return Math.clamp((temperatureC - solidus) / (liquidusC(silicaWt) - solidus), 0, 1);
+        return PhaseModel.meltFraction(temperatureC, silicaWt, SURFACE_WATER_WT);
     }
 
     public static double crystalFraction(double temperatureC, double silicaWt) {

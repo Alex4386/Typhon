@@ -314,10 +314,15 @@ public final class TyphonMod implements ModInitializer {
             }
             if (volcano.enabled()) {
                 EruptionDriver.Tick tick = volcano.step(PERIOD_TICKS);
-                if (tick.started()) announce(server, String.format("%s: the chamber wall failed, an eruption has started",
-                        volcano.name));
-                if (tick.ended()) announce(server, String.format("%s: the conduit froze, the eruption is over (VEI %d)",
-                        volcano.name, volcano.driver.system.classifier.vei()));
+                if (tick.started()) announce(server, String.format("%s: magma reached the surface, an eruption has started", volcano.name));
+                if (tick.ended()) announce(server, String.format("%s: the eruption is over", volcano.name));
+                volcano.core.plumbing.drainEvents(event -> {
+                    if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.FlankBreakout flank)
+                        announce(server, String.format("%s: a dike broke out on the flank at %d %d %d", volcano.name, flank.x(), flank.y(), flank.z()));
+                    else if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.SprintEnded sprint)
+                        announce(server, String.format("%s: the sprint ended after %.0f years%s", volcano.name, sprint.yearsDone(),
+                                sprint.atEruption() ? ", as a dike reached the surface" : ""));
+                });
             }
             volcano.stepLava(1);
             if (modPlayers.isEmpty()) continue;

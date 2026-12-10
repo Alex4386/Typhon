@@ -941,6 +941,86 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         return sum;
     }
 
+    // ---- what the plumbing uses: magma is cells of this field ----
+
+    /**
+     * Changes the conduction speed of a domain (a sprint of its volcano begins, changes pace or ends)
+     * without a step ever spanning the change: every section of the domain is first stepped up to now
+     * at the speed it was scheduled with, then {@code change} runs, then the sections are given the
+     * step class the new speed allows.
+     */
+    public void changeSpeed(ScaleDomain domain, Runnable change) {
+        ArrayList<HeatSection> own = new ArrayList<>();
+        for (HeatSection sec : sections.values()) if (sec.domain == domain && sec.heapSlot >= 0) own.add(sec);
+        for (HeatSection sec : own) {
+            if (sec.lastStepS < clockS) {
+                step(sec, clockS);
+                touch(sec.region);
+            }
+        }
+        change.run();
+        for (HeatSection sec : own) {
+            if (sec.heapSlot < 0) continue;
+            byte rate = rateFor(sec, Math.scalb(1.0, sec.rate));
+            if (rate < sec.rate) sec.rate = rate;
+            sec.dueS = nextDue(clockS, sec.rate);
+            sift(sec);
+        }
+    }
+
+    /** Temperatures of every cell of a section (°C) into {@code out}; the background in void cells. */
+    public void temperatures(HeatSection sec, double[] out) {
+        for (int i = 0, n = sec.h.length; i < n; i++) {
+            int kind = sec.mat[i];
+            out[i] = isVoid[kind] || sec.h[i] == 0 ? sec.bg[i] : sec.bg[i] + theta(kind, sec.h[i], sec.bg[i]);
+        }
+    }
+
+    /** {@code BlockKind} ordinal of the material of every cell of a section, as the field takes it to be. The array is the field's: read only. */
+    public byte[] materials(HeatSection sec) {
+        return sec.mat;
+    }
+
+    /**
+     * Makes the cell of a block a given material at the temperature it has (a cell that became
+     * magma, or froze to plutonic rock). What that does to the stored energy is booked as {@code materialJ}.
+     */
+    public void material(int x, int y, int z, BlockKind kind) {
+        HeatSection sec = section(Keys.sectionOf(x, y, z));
+        if (sec == null) sec = allocate(Keys.sectionOf(x, y, z), domainAt.at(x, z), clockS);
+        if (sec == null) return;
+        int i = sec.domain.grid.cell(x, y, z);
+        if (sec.mat[i] == kind.ordinal()) return;
+        remat(sec, i, i / sec.domain.grid.layer, (byte) kind.ordinal());
+        sec.touched = true;
+        wake(sec, clockS);
+        touch(sec.region);
+    }
+
+    /** Volumetric enthalpy of a material at a temperature (J/m³, from 0 °C), by the law the field steps its cells with. */
+    public double enthalpyJPerM3(BlockKind kind, double tC) {
+        return enthalpy(kind.ordinal(), tC);
+    }
+
+    /** Inverse of {@link #enthalpyJPerM3}. */
+    public double temperatureOf(BlockKind kind, double hJPerM3) {
+        int k = kind.ordinal();
+        return PhaseModel.temperatureC(hJPerM3, rhoC[k], rho[k], silica[k], water[k]);
+    }
+
+    /** SiO2 and bound H2O (wt%) the field takes a material to have: the rock a magma assimilates. */
+    public double silicaWt(int kindOrdinal) {
+        return silica[kindOrdinal];
+    }
+
+    public double waterWt(int kindOrdinal) {
+        return water[kindOrdinal];
+    }
+
+    public double rockSolidusC(int kindOrdinal) {
+        return isVoid[kindOrdinal] ? Double.POSITIVE_INFINITY : solidusC[kindOrdinal];
+    }
+
     // ---- stepping ----
 
     @Override

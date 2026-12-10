@@ -34,19 +34,19 @@ Every setting is looked up through four layers:
 |---|---|---|---|---|---|
 | `scale.horizontal` | 10 | m/block | pinned | volcano | Real metres per block above ground, horizontally and vertically. A 150-block cone is a 1.5 km stratovolcano and flows of a few km fit in loaded chunks. It does not depend on the build height, so a taller world does not shrink the volcano. |
 | `scale.datumY` | auto: the world's sea level | Y | pinned | volcano | The height where the vertical scale changes from `scale.horizontal` to `scale.underground`. Needs an explicit value in a world whose host reports no sea level. |
-| `scale.meltSourceDepth` | 5000 | m | pinned | world | The real depth that the lava at the bottom of the world stands for, measured from the datum. Shallow crustal magma reservoirs lie 2 to 10 km down. It reaches volcanoes through `scale.underground`, so it is also "new volcanoes only". |
-| `scale.underground` | auto: `scale.meltSourceDepth / (scale.datumY − lava level)` | m/block | pinned | volcano | Real metres per block of depth below the datum. A vanilla overworld (sea level 63, lava observed at Y −54, 117 blocks) gets about 42.7 m/block, which puts the lava level 5 km down. With the surface 10 m/block it would be only 1.2 km down and every world would sit on top of a magma source. |
+| `scale.meltSourceDepth` | auto: `scale.underground × (scale.datumY − lava level)` | m | pinned | world | The real depth that the lava at the bottom of the world stands for, measured from the datum: where the deep source of every volcano of the world lies. It follows from the underground scale and the height of the world (a vanilla overworld: 40 × 117 = 4680 m; a height-extended world is deeper). Set it only to give a world a fixed depth instead; `scale.underground` is then derived from it. |
+| `scale.underground` | auto: 40, or `scale.meltSourceDepth / (scale.datumY − lava level)` where that depth is set | m/block | pinned | volcano | Real metres per block of depth below the datum. 40 m per block in every world puts the bottom of a vanilla overworld (sea level 63, lava at Y −54) about 4.7 km down, the depth of a shallow crustal reservoir, and keeps one block of rock the same thickness whatever the world's height. |
 | `scale.lavaDisplayThickness` | 2.5 | m | live | volcano | The real thickness of molten lava that is shown as one full block. Real basalt flows are 1 to 5 m thick; at 10 m per block they would never be visible without this. It changes what is shown, not how much rock is left behind. |
 | `scale.time` | 3.6 | s/tick | live | volcano | Physical seconds per server tick. 3.6 makes one Minecraft day one real day (72 times real time); 0.05 is real time. |
 | `scale.volume` | 1 | × | pinned | volcano | Real m³ per m³ of block space. 1 is physical; above 1 the same eruption builds a smaller edifice. |
 | `speed.heatConduction` | 1 | × | live | volcano | Physical. Scales the conductivity of rock in the heat field and nothing else, so on its own it changes how fast intrusions freeze against their supply. |
-| `speed.plumbing` | 1000 | × | live | volcano | The pace of the slow magmatic system. It scales magma supply, heat conduction around the volcano and (from the plumbing step on) slow kinetics together, so the balance between supply and cooling that decides whether a chamber forms is unchanged. At 1 a source pulse arrives every 66 simulated years, about 11 months of uptime on the default clock. Fast events (dike ascent, eruptions) are never scaled. Ground warmed by surface lava relaxes faster by the same factor. |
+| `speed.plumbing` | 1 | × | live | volcano | The pace of the slow magmatic system: magma supply, dikes, sills, reservoirs and their slow kinetics, and heat conduction around the volcano, together. 1 is the world's clock: nothing below the ground is sped up by default, and a volcano that is to have a history is given one with a sprint (`gaia.siteAge` for the volcanoes Gaia creates) instead. Raising it speeds everything slow up by the same factor, so the balance between supply and freezing is kept; eruptions always run on the world's clock. |
 | `speed.hydrothermal` | 1 | × | live | volcano | Physical, for the same reason: it has to stay in step with the heat it carries. It scales how fast groundwater flows, how fast it is recharged by rain, and how fast water and steam carry heat; the water table it settles at stays the same. |
 | `speed.gasDiffusion` | 1 | × | live | volcano | Physical. It scales how fast gas rises through the ground. Gas in the air always moves in real physical time. |
 | `speed.succession` | 100 | × | live | volcano | Forest returns to new lava in 100 to 300 years. On the 72× clock that is 1.5 to 4 years of server uptime; ×100 brings it down to one to two weeks. Nothing else in the simulation depends on it, so it is sped up. |
 | `speed.weathering` | 1000 | × | live | volcano | Soil forms on basalt in 10³ to 10⁴ years; ×1000 gives days to weeks of uptime. |
 | `world.biomeChanges` | 0 (off) | toggle | live | world | Whether volcanoes may change biomes. Biome edits are not undone by anything, so each world has to opt in. |
-| `budget.tickMillis` | 2 | ms | live | global | Wall time per server tick that the subsurface engines (heat, groundwater and gas, later plumbing) of all worlds may use together. Each world gets a share in proportion to the work it had due, never less than 5 %. Work that does not fit stays due and is reported as lag. |
+| `budget.tickMillis` | 2 | ms | live | global | Wall time per server tick that the subsurface engines (caves, plumbing, heat, groundwater and gas) of all worlds may use together. Each world gets a share in proportion to the work it had due, never less than 5 %. Work that does not fit stays due and is reported as lag. |
 | `heat.geothermalGradient` | 30 | K/km | live | world | How fast rock gets warmer with depth where no volcano has heated it. 25 to 30 K/km is the continental average. |
 | `rock.crustSilica` | 66 | wt% | live | world | SiO2 of ordinary stone: upper continental crust. It sets where stone starts to melt. |
 | `rock.deepCrustSilica` | 58 | wt% | live | world | SiO2 of deepslate: a more mafic lower crust. |
@@ -60,6 +60,20 @@ Every setting is looked up through four layers:
 | `gas.entrainment` | 0.01 | m/s | live | world | How fast the gas layer mixes into the air above it. With the default layer height, gas that is no longer fed thins to a third in about 17 minutes. |
 | `gas.scrubLength` | 100 | m | live | world | Sulfur dioxide that rises through this much water-filled rock is reduced to about a third (1/e). The sulfur stays in the ground. |
 | `geo.reservoirDepth` | 10 | m | live | world | The depth of the shallow ground whose wetness the surface shows. The ground counts as half wet when the water table is at this depth. |
+| `plumbing.supply` | 0.05 | m³/s | live | volcano | Magma entering the deep source of a volcano in dynamics mode. A boundary condition of the site, like the composition of that magma: 0.01 to 0.3 m³/s covers most arc and hotspot volcanoes, and Gaia gives each site its own value. 0 = no source: nothing new forms and what is there freezes. A volcano in manual mode is never supplied. |
+| `plumbing.sourceVolume` | 10000000000 | m³ | live | volcano | Elastic volume of the deep source region. It cannot be observed; with the supply it sets how much magma one pulse carries (volume × compressibility × the pressure the source's wall breaks at) and how long the source takes to fill again. |
+| `plumbing.fractureToughness` | 10000000 | Pa·m^0.5 | live | volcano | What the tip of a dike or sill has to overcome to advance. Field-scale values are 10⁷ to 10⁹, far above laboratory ones. |
+| `plumbing.loadDeflection` | 3 | × | live | volcano | How strongly a rising dike leans away from the weight of high ground, which is what makes flank vents. The physics behind it is a closure, not a solved stress field; 0 turns it off. |
+| `plumbing.maxMoltenDikes` | 8 | dikes | live | volcano | The most dikes a volcano simulates at once. A performance cap, not physics: when it is reached the coldest waiting dike is turned into cells as it is. The number of times this happened is reported. |
+| `plumbing.lockUp` | 0.5 | fraction | live | volcano | The crystal fraction at which a magma mush stops flowing: above it magma is no longer part of an eruptible reservoir. |
+| `plumbing.crystalSize` | 0.002 | m | live | volcano | The size of the crystals that settle to the floor of a reservoir. Settling goes with its square. |
+| `plumbing.meltCompressibility` | 1.0E-10 | 1/Pa | live | volcano | Compressibility of bubble-free magma. Bubbles add to it by themselves. |
+| `plumbing.crystalSilicaDeficit` | 6 | wt% | live | volcano | How much poorer in silica the settling crystals are than the melt they leave: this is what makes a reservoir evolve towards silicic magma. |
+| `rock.shearModulus` | 3000000000 | Pa | live | volcano | Shear modulus of the crust. With the Poisson ratio it sets how wide a dike opens and how much the ground moves for a given intrusion. |
+| `rock.poissonRatio` | 0.25 | ratio | live | volcano | Poisson ratio of the crust. |
+| `rock.roofStrength` | 20000000 | Pa | live | volcano | The underpressure at which the roof of a drained reservoir founders (a caldera collapse). |
+| `unrest.hypocentresPerKm` | 25 | 1/km | live | volcano | Earthquakes reported per kilometre a dike tip advances. It only sets how many events a host is told of, not their total moment. 0 = none. |
+| `gaia.siteAge` | 10000 | yr | live | world | The years of history a volcano that Gaia creates lives through before players meet it: a sprint in the background, through eruptions, which places no blocks. |
 | `inspect.updateTicks` | 5 | ticks | live | global | Server ticks between two updates of the inspect display. |
 
 There is one physical clock per world, running at `scale.time`. A speed multiplier scales the coefficients of its own process (for `speed.heatConduction`, the conductivity of rock), never the elapsed time, so two multipliers never compound. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
@@ -68,9 +82,9 @@ There is one physical clock per world, running at `scale.time`. A speed multipli
 Typhon never assumes a world height or a lava level. It reads the world's lowest and highest Y and its sea level, and it **observes** the level of the lava lakes at the bottom of the world in loaded chunks. The observed level is stored with the world.
 
 - Until a lava level has been observed, the bottom of the world is used instead (the value is slightly smaller, and volcanoes created in that time keep it).
-- A height-extended world gets the same real depth spread over more blocks: sea level 63 with lava at Y −2022 gives about 2.4 m/block.
-- A world without a finite vertical range and without an observed lava level has no default for `scale.underground` (and, if the host reports no sea level, none for `scale.datumY`). Set both on the world; until then no volcano can be created there and a query shows `needs an explicit value`.
-- Lava within 8 blocks of sea level is not taken for the lava of the world's bottom. **The Nether** (sea level 32, lava ocean up to Y 31) therefore always uses its bottom: 5000 m over 32 blocks, about 156 m/block, the same for every volcano there.
+- A height-extended world keeps 40 m per block and is deeper for it: sea level 63 with lava at Y −2022 puts the source about 83 km down. Set `scale.meltSourceDepth` (or `scale.underground`) on such a world if that is not what you want.
+- A world without a finite vertical range and without an observed lava level has no depth for its melt source, so `scale.underground` stays unresolved (and, if the host reports no sea level, none for `scale.datumY`). Set both on the world; until then no volcano can be created there and a query shows `needs an explicit value`.
+- Lava within 8 blocks of sea level is not taken for the lava of the world's bottom. **The Nether** (sea level 32, lava ocean up to Y 31) therefore always uses its bottom: 32 blocks at 40 m, a source 1280 m down, the same for every volcano there.
 - At least 8 blocks must lie between the datum and the lava level (or the bottom) to derive a value. **The End** (sea level at the world's bottom) and **superflat** worlds have fewer: `scale.underground` needs an explicit value there, and the message says so (`only 1 blocks lie between the datum ... at least 8 are needed`).
 - A derived value outside the limits below is not used either (for example `scale.meltSourceDepth = 1` in the overworld gives 0.0085 m/block): the query shows why, and no volcano is created until one of the two settings is changed.
 - `-1` always means "follow the parent" when you set a value. A world whose sea level is Y −1 still works: its volcanoes pin −1 as their datum; only setting `scale.datumY` to −1 by hand is not possible.
@@ -90,6 +104,20 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `budget.tickMillis` | 0 to 1000 |
 | `heat.geothermalGradient` | 0 to 1000 |
 | `rock.crustSilica`, `rock.deepCrustSilica` | 40 to 80 |
+| `plumbing.supply` | 0 to 1000000 |
+| `plumbing.sourceVolume` | 1000 to 1e15 |
+| `plumbing.fractureToughness` | 1 to 1e12 |
+| `plumbing.loadDeflection` | 0 to 1000 |
+| `plumbing.maxMoltenDikes` | 0 to 1024 |
+| `plumbing.lockUp` | 0.1 to 0.9 |
+| `plumbing.crystalSize` | 0.00001 to 1 |
+| `plumbing.meltCompressibility` | 1e-13 to 1e-6 |
+| `plumbing.crystalSilicaDeficit` | 0 to 30 |
+| `rock.shearModulus` | 1000000 to 1e12 |
+| `rock.poissonRatio` | 0 to 0.49 |
+| `rock.roofStrength` | 1000 to 1e10 |
+| `unrest.hypocentresPerKm` | 0 to 10000 |
+| `gaia.siteAge` | 0 to 1e9 |
 | `water.initialDepth` | 0 to 10000 |
 | `water.rainMax` | 0 to 100 |
 | `water.weatheredDepth` | 0 to 100000 |

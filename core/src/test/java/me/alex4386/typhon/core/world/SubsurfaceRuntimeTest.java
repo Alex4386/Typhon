@@ -46,7 +46,10 @@ class SubsurfaceRuntimeTest {
     private final StoreIo io = StoreIo.inline((level, message) -> log.add(message));
 
     private static SettingsLayer global() {
-        return new SettingsLayer(SettingsLayer.Level.GLOBAL, "global", null, WorldProfile.NONE);
+        // these tests were written when the slow domain ran 1000 times faster by default; they keep that pace explicitly
+        SettingsLayer global = new SettingsLayer(SettingsLayer.Level.GLOBAL, "global", null, WorldProfile.NONE);
+        global.set(Settings.SPEED_PLUMBING, 1000);
+        return global;
     }
 
     /**

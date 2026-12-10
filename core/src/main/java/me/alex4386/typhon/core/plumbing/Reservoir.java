@@ -1,0 +1,244 @@
+package me.alex4386.typhon.core.plumbing;
+
+import com.google.gson.JsonObject;
+import me.alex4386.typhon.core.field.PhaseModel;
+import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.physics.VentOutput;
+import me.alex4386.typhon.core.store.Json;
+
+import java.io.IOException;
+
+/**
+ * A magma reservoir: not a placed object but a connected set of cells whose magma is below lock-up,
+ * found by labelling ({@link ReservoirFinder}). It belongs to the world; whoever's dikes put the
+ * magma there. Its convecting interior is one pool: one composition, one volatile budget, one
+ * temperature (the cells are mixed to the mean each time the heat field has stepped them), and one
+ * pressure, which is that of the volume stored elastically beyond what the cells hold.
+ */
+public final class Reservoir implements MagmaFeed, Body {
+    public final int id;
+    /** uid of the volcano whose site is nearest, which keeps its state in its file; 0 if the world has none. */
+    public long ownerUid;
+
+    // ---- derived by the labelling and the refresh ----
+    int cellCount;
+    MagmaCells.Section[] sections = new MagmaCells.Section[0];
+    int[] cells = new int[0];
+    /** Volume of magma in the member cells (m³). */
+    public double volumeM3;
+    /** Centre (blocks; elevation in m), top and bottom elevation, and the block of the highest cell. */
+    public double centreX, centreZ, centreM, topM, bottomM;
+    public int roofX, roofY, roofZ;
+    public double breadthM;
+    /** Mean density of the crust above it, and lithostatic pressure at its centre (Pa). */
+    public double crustDensityKgPerM3 = 2700, lithostaticPa;
+    /** Overpressure at which its wall ruptures: twice the tensile strength of the rock at its roof. */
+    public double ruptureLimitPa = 3e7;
+    public boolean convecting;
+
+    // ---- pool state ----
+    /** The pool's composition; temperature and crystals as of the last refresh. */
+    public Magma magma = new Magma(50, 1100, 0, 0);
+    /** Magma stored elastically (m³): what entered beyond the room in the cells. Negative while an eruption has drawn the body down. */
+    public double excessM3;
+    /** Crystals that settled out of the pool and are not yet in floor cells (m³). */
+    double settledM3;
+    /** Volume erupted since the body was last at rest (m³): what a foundering roof falls into. */
+    double withdrawnM3;
+    /** NaN, or the overpressure a user holds the reservoir at (Pa). */
+    public double holdPressurePa = Double.NaN;
+    /** Whether a user holds temperature, crystals and composition as they are. */
+    public boolean holdState;
+    double heldC = Double.NaN;
+
+    double compressibilityPerPa = 3.5e-10;
+    private double cachedPa = Double.NaN;
+    MagmaBudget budget;
+    boolean stale = true, collapsed;
+
+    Reservoir(int id) {
+        this.id = id;
+    }
+
+    public int cells() {
+        return cellCount;
+    }
+
+    void changed() {
+        cachedPa = Double.NaN;
+    }
+
+    /** Gas volume fraction of the pool at an absolute pressure. */
+    double gasFraction(double pressurePa) {
+        double v = magma.density() * magma.gasVolumePerKg(Math.max(1e5, pressurePa));
+        return v / (1 + v);
+    }
+
+    /**
+     * The pressure at which the cavity holds what is in it: V β P = excess + V φ_gas(P_lith + P).
+     * Exsolving gas therefore raises it (second boiling) and outgassing lowers it.
+     */
+    @Override
+    public double overpressurePa() {
+        if (holdPressurePa == holdPressurePa) return holdPressurePa;
+        if (cachedPa == cachedPa) return cachedPa;
+        if (!(volumeM3 > 0)) return cachedPa = 0;
+        double lo = -lithostaticPa * 0.99, hi = 1e9;
+        for (int i = 0; i < 50; i++) {
+            double mid = 0.5 * (lo + hi);
+            double f = volumeM3 * compressibilityPerPa * mid - excessM3 - volumeM3 * gasFraction(lithostaticPa + mid);
+            if (f < 0) lo = mid;
+            else hi = mid;
+        }
+        return cachedPa = 0.5 * (lo + hi);
+    }
+
+    @Override
+    public void overpressurePa(double pa) {
+        if (holdPressurePa == holdPressurePa) return;
+        excessM3 += capacityM3PerPa() * (pa - overpressurePa());
+        changed();
+    }
+
+    @Override
+    public double capacityM3PerPa() {
+        double pressure = Math.max(1e5, lithostaticPa + overpressurePa());
+        return Math.max(1e-6, volumeM3 * (compressibilityPerPa + gasFraction(pressure) / pressure));
+    }
+
+    @Override
+    public Magma magma() {
+        return magma;
+    }
+
+    @Override
+    public double inflowM3PerS() {
+        return 0; // connections refill it in their own step
+    }
+
+    @Override
+    public double conduitLengthM() {
+        return 0;
+    }
+
+    @Override
+    public double conduitRadiusM() {
+        return 0;
+    }
+
+    @Override
+    public double meanCrustDensityKgPerM3() {
+        return crustDensityKgPerM3;
+    }
+
+    @Override
+    public boolean open() {
+        return false;
+    }
+
+    @Override
+    public void withdraw(double m3, VentOutput out) {
+        withdrawnM3 += m3;
+        if (holdPressurePa == holdPressurePa) {
+            // an imposed pressure: what erupts is replaced at the boundary (the pressure, and so what the
+            // cavity stores, does not fall), and booked as held
+            if (budget != null) budget.add(MagmaBudget.HELD_IN, m3, magma);
+        }
+        if (budget != null) budget.add(MagmaBudget.ERUPTED, m3, magma);
+    }
+
+    @Override
+    public double ruptureLimitPa() {
+        return ruptureLimitPa;
+    }
+
+    @Override
+    public int bodyId() {
+        return id;
+    }
+
+    @Override
+    public void take(double m3) {
+        excessM3 -= m3;
+        if (holdPressurePa == holdPressurePa) {
+            excessM3 += m3;
+            if (budget != null) budget.add(MagmaBudget.HELD_IN, m3, magma);
+        }
+        changed();
+    }
+
+    @Override
+    public void give(double m3, Magma in) {
+        if (!(m3 > 0)) return;
+        if (holdPressurePa == holdPressurePa) {
+            if (budget != null) budget.add(MagmaBudget.HELD_OUT, m3, in);
+            return;
+        }
+        if (!holdState && volumeM3 > 0) magma = blend(magma, volumeM3 + Math.max(0, excessM3), in, m3);
+        excessM3 += m3;
+        changed();
+    }
+
+    /** Two magmas mixed by volume (their densities are close); the crystals follow from the new temperature. */
+    static Magma blend(Magma a, double va, Magma b, double vb) {
+        double t = va + vb;
+        if (!(t > 0)) return a;
+        double fa = va / t, fb = vb / t;
+        double silica = a.silicaWt() * fa + b.silicaWt() * fb, water = a.waterWt() * fa + b.waterWt() * fb;
+        double temperature = a.temperatureC() * fa + b.temperatureC() * fb;
+        return new Magma(silica, temperature, water, a.co2Wt() * fa + b.co2Wt() * fb, a.sulfurWt() * fa + b.sulfurWt() * fb,
+                1 - PhaseModel.meltFraction(temperature, silica, water));
+    }
+
+    @Override
+    public double topM() {
+        return topM;
+    }
+
+    @Override
+    public double breadthM() {
+        return breadthM;
+    }
+
+    @Override
+    public double centreX() {
+        return centreX;
+    }
+
+    @Override
+    public double centreZ() {
+        return centreZ;
+    }
+
+    public double heightM() {
+        return Math.max(1, topM - bottomM);
+    }
+
+    JsonObject toJson() {
+        JsonObject o = new JsonObject();
+        o.addProperty("id", id);
+        o.add("magma", Plumbing.magma(magma));
+        o.addProperty("excessM3", excessM3);
+        o.addProperty("settledM3", settledM3);
+        o.addProperty("withdrawnM3", withdrawnM3);
+        o.addProperty("holdPressurePa", holdPressurePa == holdPressurePa ? holdPressurePa : -1);
+        o.addProperty("holdState", holdState);
+        o.addProperty("heldC", heldC == heldC ? heldC : -1e9);
+        return o;
+    }
+
+    static Reservoir fromJson(JsonObject o) throws IOException {
+        Json.keys(o, "reservoir", "id", "magma", "excessM3", "settledM3", "withdrawnM3", "holdPressurePa", "holdState", "heldC");
+        Reservoir r = new Reservoir(Json.int32(o, "id"));
+        r.magma = Plumbing.magma(Json.object(o, "magma"));
+        r.excessM3 = Json.number(o, "excessM3");
+        r.settledM3 = Json.number(o, "settledM3");
+        r.withdrawnM3 = Json.number(o, "withdrawnM3");
+        double hold = Json.number(o, "holdPressurePa");
+        r.holdPressurePa = hold < 0 ? Double.NaN : hold;
+        r.holdState = Json.bool(o, "holdState");
+        double held = Json.number(o, "heldC");
+        r.heldC = held <= -1e9 ? Double.NaN : held;
+        return r;
+    }
+}

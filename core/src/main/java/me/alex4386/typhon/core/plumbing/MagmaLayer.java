@@ -1,0 +1,125 @@
+package me.alex4386.typhon.core.plumbing;
+
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import me.alex4386.typhon.core.field.Domains;
+import me.alex4386.typhon.core.field.ScaleDomain;
+import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.store.RegionLayer;
+
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
+
+/**
+ * The region layer {@code magma.cells}: the sections of {@link MagmaCells}. Per section the id of
+ * its domain and, per cell, the magma fraction, its composition, the sheet share, the melted share
+ * of the rock, the reservoir id and the flags.
+ *
+ * <p>Nothing is compared with blocks when a region is read: until the expression step writes magma
+ * as blocks there is nothing in the world to compare with. That step adds the {@code shown} mask and
+ * the reconcile (blocks win against what was written).
+ */
+final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
+    static final class Region {
+        final long key;
+        final Int2ObjectOpenHashMap<MagmaCells.Section> sections = new Int2ObjectOpenHashMap<>();
+        boolean dirty;
+
+        Region(long key) {
+            this.key = key;
+        }
+    }
+
+    private final Domains domains;
+
+    MagmaLayer(Domains domains) {
+        this.domains = domains;
+    }
+
+    @Override
+    public String id() {
+        return "magma.cells";
+    }
+
+    @Override
+    public int version() {
+        return 1;
+    }
+
+    @Override
+    public Region empty(long regionKey) {
+        return new Region(regionKey);
+    }
+
+    @Override
+    public boolean isEmpty(Region region) {
+        return region.sections.isEmpty();
+    }
+
+    @Override
+    public boolean keep(Region region) {
+        return true; // the plumbing holds references into every region it has
+    }
+
+    @Override
+    public void write(Region region, DataOutput out) throws IOException {
+        out.writeInt(region.sections.size());
+        for (Int2ObjectMap.Entry<MagmaCells.Section> e : region.sections.int2ObjectEntrySet()) {
+            MagmaCells.Section sec = e.getValue();
+            out.writeShort(e.getIntKey());
+            out.writeInt(sec.domain.id);
+            for (int i = 0; i < sec.m.length; i++) {
+                out.writeFloat(sec.m[i]);
+                out.writeFloat(sec.silica[i]);
+                out.writeFloat(sec.h2o[i]);
+                out.writeFloat(sec.co2[i]);
+                out.writeFloat(sec.sulfur[i]);
+                out.writeFloat(sec.sheetM[i]);
+                out.writeFloat(sec.melted[i]);
+                out.writeShort(sec.body[i]);
+                out.writeByte(sec.flags[i]);
+            }
+        }
+    }
+
+    @Override
+    public Region read(long regionKey, DataInput in) throws IOException {
+        Region region = new Region(regionKey);
+        int n = in.readInt();
+        if (n < 0 || n > Keys.REGION_SECTIONS) throw new IOException(n + " sections in a region");
+        int rx = Keys.regionX(regionKey) << Keys.REGION_SECTION_SHIFT, ry = Keys.regionY(regionKey) << Keys.REGION_SECTION_SHIFT,
+                rz = Keys.regionZ(regionKey) << Keys.REGION_SECTION_SHIFT;
+        for (int s = 0; s < n; s++) {
+            int index = in.readUnsignedShort();
+            if (index >= Keys.REGION_SECTIONS || region.sections.containsKey(index)) throw new IOException("a section twice, or outside its region");
+            ScaleDomain domain = domains.byId(in.readInt());
+            if (domain == null) throw new IOException("a magma section of a domain that world.json does not list");
+            MagmaCells.Section sec = new MagmaCells.Section(
+                    Keys.section(rx + Keys.localX(index), ry + Keys.localY(index), rz + Keys.localZ(index)), domain);
+            for (int i = 0; i < sec.m.length; i++) {
+                sec.m[i] = in.readFloat();
+                sec.silica[i] = in.readFloat();
+                sec.h2o[i] = in.readFloat();
+                sec.co2[i] = in.readFloat();
+                sec.sulfur[i] = in.readFloat();
+                sec.sheetM[i] = in.readFloat();
+                sec.melted[i] = in.readFloat();
+                sec.body[i] = in.readShort();
+                sec.flags[i] = in.readByte();
+                if (!(sec.m[i] >= 0 && sec.m[i] <= 1) || !(sec.sheetM[i] >= 0) || !(sec.melted[i] >= 0 && sec.melted[i] <= 1)
+                        || !Float.isFinite(sec.silica[i]) || !Float.isFinite(sec.h2o[i]) || !Float.isFinite(sec.co2[i]) || !Float.isFinite(sec.sulfur[i]))
+                    throw new IOException("a magma cell that cannot be");
+                if (sec.m[i] > 0 || sec.sheetM[i] > 0) sec.used++;
+            }
+            region.sections.put(index, sec);
+        }
+        return region;
+    }
+
+    @Override
+    public boolean reconcile(Region region, long sectionKey, HostWorld world) {
+        return false;
+    }
+}

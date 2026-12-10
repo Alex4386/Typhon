@@ -1,0 +1,583 @@
+package me.alex4386.typhon.core.plumbing;
+
+import me.alex4386.typhon.core.engine.Engine;
+import me.alex4386.typhon.core.engine.EngineStats;
+import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.engine.WorldService;
+import me.alex4386.typhon.core.field.CellGrid;
+import me.alex4386.typhon.core.field.Domains;
+import me.alex4386.typhon.core.field.PhaseModel;
+import me.alex4386.typhon.core.field.ScaleDomain;
+import me.alex4386.typhon.core.field.SurfaceModel;
+import me.alex4386.typhon.core.gas.GasField;
+import me.alex4386.typhon.core.heat.HeatField;
+import me.alex4386.typhon.core.heat.HeatSection;
+import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.store.WorldStore;
+import me.alex4386.typhon.core.water.Groundwater;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.IntSupplier;
+
+/**
+ * The {@code plumbing} engine of a world: the resolved magma of its heat sections
+ * ({@link MagmaCells}), the reservoirs found in it, the deformation of its ground, and the
+ * {@link Plumbing} of each volcano. Each tick it looks at the magma sections the heat field has
+ * stepped (what melted, what locked up, what froze), labels the reservoirs again if their cells
+ * changed, and steps the volcanoes. It runs after the cave observer and before the heat field.
+ */
+public final class PlumbingWorld implements Engine, HeatField.Bottom {
+    /** Blocks of standing water over a column, 0 where nobody knows: a cached read, never a world read. */
+    public interface StandingWater {
+        int blocks(int x, int z);
+    }
+
+    public final HeatField heat;
+    public final MagmaCells cells;
+    public final Deformation deformation;
+    final ReservoirFinder finder;
+    final SurfaceModel surface;
+    final Groundwater water;
+    final GasField gas;
+    private final WorldService service;
+    private IntSupplier bottomY = () -> -64;
+    private StandingWater standing = (x, z) -> 0;
+    private final ArrayList<Plumbing> volcanoes = new ArrayList<>();
+    /** False while a sheet is handed to the cells: its volume is in the deformation books already. */
+    boolean bookDisplaced = true;
+    private double clockS = Double.NaN, lagS;
+    private double[] scratch = new double[0];
+    private boolean marksStale;
+    private long sectionsEvolved;
+    private int moltenCells;
+
+    /**
+     * @param water the groundwater conduits draw on, or null
+     * @param gas where reservoirs and vents put their gas, or null
+     * @param service where the crust column of a site is asked for, or null
+     */
+    public PlumbingWorld(HeatField heat, HeatField.DomainAt domainAt, Domains domains, SurfaceModel surface, Groundwater water, GasField gas,
+                         WorldService service, WorldStore store) {
+        this.heat = heat;
+        this.surface = surface;
+        this.water = water;
+        this.gas = gas;
+        this.service = service;
+        this.cells = new MagmaCells(heat, domainAt, domains, store);
+        this.finder = new ReservoirFinder(cells);
+        this.deformation = new Deformation(store);
+        // what the ground gives way to is booked where it happens, as a point source at its depth
+        cells.displaced = (x, y, z, v) -> {
+            if (!bookDisplaced) return;
+            ScaleDomain domain = cells.domainAt(x, z);
+            if (domain == null) return;
+            double depth = Math.max(1, surfaceOr(domain, x, z, domain.scale.elevationM(y + 1)) - domain.scale.elevationM(y + 0.5));
+            deformation.mogi(x + 0.5, z + 0.5, depth, v, 0.25, domain.scale.horizontalMetresPerBlock());
+        };
+        marksStale = cells.sectionCount() > 0;
+        if (cells.sectionCount() > 0) cells.membershipChanged = true; // reservoirs are found again from the cells
+    }
+
+    public void bottomY(IntSupplier bottomY) {
+        this.bottomY = bottomY;
+    }
+
+    public void standingWater(StandingWater standing) {
+        this.standing = standing;
+    }
+
+    int bottomY() {
+        return bottomY.getAsInt();
+    }
+
+    void add(Plumbing plumbing) {
+        volcanoes.add(plumbing);
+    }
+
+    /** Takes a volcano out of the world: freeze it first if its magma is not to stay as it is. */
+    public void remove(Plumbing plumbing) {
+        volcanoes.remove(plumbing);
+        for (Reservoir r : finder.reservoirs) if (r.ownerUid == plumbing.uid) r.ownerUid = 0;
+        cells.membershipChanged = true; // its reservoirs find a new owner
+    }
+
+    public List<Plumbing> volcanoes() {
+        return java.util.Collections.unmodifiableList(volcanoes);
+    }
+
+    /** Every reservoir of the world. */
+    public List<Reservoir> reservoirs() {
+        return java.util.Collections.unmodifiableList(finder.reservoirs);
+    }
+
+    public Reservoir reservoir(int id) {
+        return finder.byId(id);
+    }
+
+    @Override
+    public String id() {
+        return "plumbing";
+    }
+
+    /** The bottom of the crust is at the magma's temperature over a supplied source. */
+    @Override
+    public double temperatureC(int x, int z) {
+        for (int i = 0; i < volcanoes.size(); i++) {
+            Plumbing p = volcanoes.get(i);
+            if (p.overSource(x, z)) return p.site.supply.temperatureC();
+        }
+        return Double.NaN;
+    }
+
+    // ---- what a volcano asks of the world ----
+
+    /** Elevation of the ground at a column (m), or NaN where nobody has seen it. */
+    double surfaceM(ScaleDomain domain, int x, int z) {
+        if (!surface.observed(x, z)) return Double.NaN;
+        return domain.scale.elevationM(surface.topY(x, z, domain.scale.datumY()) + 1);
+    }
+
+    private double surfaceOr(ScaleDomain domain, int x, int z, double fallbackM) {
+        double seen = surfaceM(domain, x, z);
+        return seen == seen ? seen : fallbackM;
+    }
+
+    /** The highest block magma may be put into at a column: the ground where it was seen, else no limit the field does not set itself. */
+    int topY(ScaleDomain domain, int x, int z) {
+        return surface.observed(x, z) ? surface.topY(x, z, domain.scale.datumY()) : Keys.MAX_VERTICAL;
+    }
+
+    /** Slope of the ground at a column (rise per metre run, along x and z) from observed columns one field cell apart; 0 where they were not seen. */
+    void slope(ScaleDomain domain, int x, int z, double[] out) {
+        out[0] = out[1] = 0;
+        int step = Math.max(8, 1 << domain.grid.shift);
+        double run = 2 * step * domain.scale.horizontalMetresPerBlock();
+        if (surface.observed(x - step, z) && surface.observed(x + step, z))
+            out[0] = (surfaceM(domain, x + step, z) - surfaceM(domain, x - step, z)) / run;
+        if (surface.observed(x, z - step) && surface.observed(x, z + step))
+            out[1] = (surfaceM(domain, x, z + step) - surfaceM(domain, x, z - step)) / run;
+    }
+
+    double waterDepthM(ScaleDomain domain, int x, int z) {
+        return domain.scale.blocksToMetres(standing.blocks(x, z));
+    }
+
+    void requestSurface(int x, int z) {
+        if (service != null) service.requestSurface(x >> 4, z >> 4);
+    }
+
+    /** Whether a reservoir has a cell in a block column. */
+    boolean under(Reservoir r, int x, int z) {
+        int[] at = new int[3];
+        for (int c = 0; c < r.cellCount; c++) {
+            ReservoirFinder.position(r, c, at);
+            int size = 1 << r.sections[c].domain.grid.shift;
+            if (x >= at[0] && x < at[0] + size && z >= at[2] && z < at[2] + size) return true;
+        }
+        return false;
+    }
+
+    /** Draws a sheet into the cells it crosses ({@code sheetM}), or takes it out again. */
+    void mark(Sheet s, boolean on) {
+        unmark(s);
+        if (!on || !(s.volumeM3 > 0)) return;
+        double fraction = s.cellFraction(cells);
+        if (!(fraction > 0)) return;
+        int[] n = {0};
+        s.forEachCell(cells, (x, y, z, share) -> n[0]++);
+        if (s.markedX == null || s.markedX.length < n[0]) {
+            s.markedX = new int[n[0]];
+            s.markedY = new int[n[0]];
+            s.markedZ = new int[n[0]];
+        }
+        s.markedFraction = (float) fraction;
+        s.forEachCell(cells, (x, y, z, share) -> {
+            s.markedX[s.marked] = x;
+            s.markedY[s.marked] = y;
+            s.markedZ[s.marked] = z;
+            s.marked++;
+            cells.sheet(x, y, z, fraction, false);
+        });
+    }
+
+    private void unmark(Sheet s) {
+        for (int i = 0; i < s.marked; i++) cells.sheet(s.markedX[i], s.markedY[i], s.markedZ[i], -s.markedFraction, false);
+        s.marked = 0;
+    }
+
+    /** Draws a conduit into the cells of its vent's column, or takes it out. */
+    void mark(ConduitState c, ScaleDomain domain, boolean on) {
+        if (on == c.marked || domain == null) return;
+        c.marked = on;
+        double fraction = Math.min(1, Math.PI * c.radiusM * c.radiusM / domain.grid.areaTopM2());
+        if (on) c.markedFraction = fraction;
+        int y0 = Math.max(bottomY(), (int) Math.floor(domain.scale.yAtElevation(domain.scale.elevationM(c.ventY + 1) - c.lengthM)));
+        for (int y = y0; y <= c.ventY; y++) cells.sheet(c.ventX, y, c.ventZ, on ? c.markedFraction : -c.markedFraction, on);
+    }
+
+    /**
+     * Cools every cell of a domain that holds magma above its solidus to just under it.
+     *
+     * @return the heat taken out (J)
+     */
+    double freeze(ScaleDomain domain) {
+        double taken = 0;
+        for (MagmaCells.Section sec : cells.sections()) {
+            if (sec.domain != domain) continue;
+            CellGrid grid = sec.domain.grid;
+            int n = grid.side, size = 1 << grid.shift;
+            for (int i = 0; i < sec.m.length; i++) {
+                if (!(sec.m[i] > 0)) continue;
+                int x = (Keys.sectionX(sec.key) << 4) + (i % n) * size, y = (Keys.sectionY(sec.key) << 4) + i / grid.layer,
+                        z = (Keys.sectionZ(sec.key) << 4) + (i % grid.layer / n) * size;
+                double solidus = PhaseModel.solidusC(sec.silica[i], sec.h2o[i]) - 1, t = heat.temperatureC(x, y, z);
+                if (t <= solidus) continue;
+                BlockKind kind = heat.material(x, y, z);
+                double joules = grid.volumeM3(y) * (heat.enthalpyJPerM3(kind, t) - heat.enthalpyJPerM3(kind, solidus));
+                heat.addJ(x, y, z, -joules);
+                taken += joules;
+            }
+            sec.seenStepS = Double.NaN;
+        }
+        return taken;
+    }
+
+    // ---- stepping ----
+
+    private Plumbing owner(long uid) {
+        for (int i = 0; i < volcanoes.size(); i++) if (volcanoes.get(i).uid == uid) return volcanoes.get(i);
+        return null;
+    }
+
+    /** The volcano whose site is nearest to a column, or null. */
+    private Plumbing nearest(double x, double z) {
+        Plumbing best = null;
+        double least = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < volcanoes.size(); i++) {
+            Plumbing p = volcanoes.get(i);
+            double d = Math.hypot(p.site.x - x, p.site.z - z);
+            if (d < least) {
+                least = d;
+                best = p;
+            }
+        }
+        return best;
+    }
+
+    @Override
+    public void step(double clockS, StepBudget budget) {
+        double dt = this.clockS == this.clockS ? Math.max(0, clockS - this.clockS) : 0;
+        this.clockS = clockS;
+        if (volcanoes.isEmpty() && cells.sectionCount() == 0) return;
+        if (marksStale) remark();
+        requestColumns();
+        evolve(budget);
+        if (cells.membershipChanged) relabel();
+        for (int i = 0; i < finder.reservoirs.size(); i++) {
+            Reservoir r = finder.reservoirs.get(i);
+            if (r.stale) refresh(r);
+        }
+        for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).step(dt);
+        lagS = 0;
+    }
+
+    /** After a load the sheets and conduits are drawn into the cells again: the marks are not what is saved. */
+    private void remark() {
+        marksStale = false;
+        for (MagmaCells.Section sec : cells.sections()) {
+            for (int i = 0; i < sec.sheetM.length; i++) {
+                if (sec.sheetM[i] == 0) continue;
+                cells.sheet((Keys.sectionX(sec.key) << 4) + (i % sec.domain.grid.side << sec.domain.grid.shift), (Keys.sectionY(sec.key) << 4) + i / sec.domain.grid.layer,
+                        (Keys.sectionZ(sec.key) << 4) + (i % sec.domain.grid.layer / sec.domain.grid.side << sec.domain.grid.shift), -sec.sheetM[i], true);
+            }
+        }
+        for (Plumbing p : volcanoes) {
+            for (Dike d : p.dikes()) mark(d, true);
+            for (Sill s : p.sills()) mark(s, true);
+            for (ConduitState c : p.conduits()) mark(c, p.domain(), true);
+        }
+    }
+
+    /** Asks once for the blocks of each site's column: the crust dikes rise through. */
+    private void requestColumns() {
+        if (service == null) return;
+        for (int i = 0; i < volcanoes.size(); i++) {
+            Plumbing p = volcanoes.get(i);
+            if (p.columnRequested) continue;
+            p.columnRequested = true;
+            int bottom = bottomY() >> 4, top = p.ventY >> 4;
+            for (int sy = bottom; sy <= top; sy++) service.requestSection(Keys.section(p.site.x >> 4, sy, p.site.z >> 4), 1);
+        }
+    }
+
+    /** Looks at the magma sections whose cells the heat field has stepped since they were last looked at. */
+    private void evolve(StepBudget budget) {
+        moltenCells = 0;
+        // a new section may be made while the others are walked (magma next to a boundary)
+        ArrayList<MagmaCells.Section> all = new ArrayList<>(cells.sections.values());
+        for (MagmaCells.Section sec : all) {
+            HeatSection hs = heat.section(sec.key);
+            if (hs == null) continue;
+            double stepped = heat.steppedToS(hs);
+            if (stepped == sec.seenStepS) {
+                moltenCells += sec.molten;
+                continue;
+            }
+            boolean heatStepped = sec.seenStepS == sec.seenStepS;
+            sec.seenStepS = stepped;
+            evolve(sec, hs, heatStepped);
+            moltenCells += sec.molten;
+            sectionsEvolved++;
+            budget.work(sec.m.length);
+        }
+    }
+
+    private void evolve(MagmaCells.Section sec, HeatSection hs, boolean heatStepped) {
+        CellGrid grid = sec.domain.grid;
+        int cellCount = sec.m.length, n = grid.side, size = 1 << grid.shift;
+        if (scratch.length < cellCount) scratch = new double[cellCount];
+        double[] t = scratch;
+        heat.temperatures(hs, t);
+        byte[] mats = heat.materials(hs);
+        Plumbing owner = owner(sec.domain.ownerUid());
+        double lockUp = owner == null ? 0.5 : owner.lockUp();
+        int sx = Keys.sectionX(sec.key) << 4, sy = Keys.sectionY(sec.key) << 4, sz = Keys.sectionZ(sec.key) << 4;
+        double assimilated = 0, silica = 0, h2o = 0, hot = 0, frozenM3 = 0, frozenSilica = 0;
+        int molten = 0;
+        boolean touched = false;
+        for (int i = 0; i < cellCount; i++) {
+            float m = sec.m[i];
+            double temperature = t[i];
+            int y = sy + i / grid.layer;
+            if (m < MagmaCells.MAJORITY && temperature > heat.rockSolidusC(mats[i])) {
+                // the rock of the cell melts: what is molten of it joins the magma, with the rock's composition
+                double rockSilica = heat.silicaWt(mats[i]), rockWater = heat.waterWt(mats[i]);
+                double melt = PhaseModel.meltFraction(temperature, rockSilica, rockWater);
+                if (melt > sec.melted[i]) {
+                    double add = (melt - sec.melted[i]) * (1 - m), now = m + add;
+                    sec.silica[i] = (float) ((sec.silica[i] * m + rockSilica * add) / now);
+                    sec.h2o[i] = (float) ((sec.h2o[i] * m + rockWater * add) / now);
+                    sec.co2[i] = (float) (sec.co2[i] * m / now);
+                    sec.sulfur[i] = (float) (sec.sulfur[i] * m / now);
+                    if (m == 0 && sec.sheetM[i] == 0) sec.used++;
+                    sec.melted[i] = (float) melt;
+                    sec.m[i] = m = (float) Math.min(1, now);
+                    double v = add * grid.volumeM3(y);
+                    assimilated += v;
+                    silica += v * rockSilica;
+                    h2o += v * rockWater;
+                    hot += v * temperature;
+                    touched = true;
+                    if (m >= MagmaCells.MAJORITY)
+                        heat.material(sx + (i % n) * size, y, sz + (i % grid.layer / n) * size, MagmaCells.law(sec.silica[i]));
+                }
+            }
+            if (!(m > 0)) continue;
+            byte flags = sec.flags[i], was = flags;
+            boolean member = sec.member(i);
+            double crystals = 1 - PhaseModel.meltFraction(temperature, sec.silica[i], sec.h2o[i]);
+            if (temperature < PhaseModel.solidusC(sec.silica[i], sec.h2o[i])) {
+                // frozen through: it is rock of its kind from here on, and melts again as rock does
+                frozenM3 += m * grid.volumeM3(y);
+                frozenSilica += m * grid.volumeM3(y) * sec.silica[i];
+                sec.m[i] = 0;
+                sec.melted[i] = 0;
+                sec.flags[i] = 0;
+                if (sec.sheetM[i] == 0) sec.used--;
+                if (member) cells.membershipChanged = true;
+                touched = true;
+                continue;
+            } else {
+                flags &= ~MagmaCells.FROZEN;
+                if ((flags & MagmaCells.MOLTEN) == 0) {
+                    if (crystals <= lockUp - MagmaCells.HYSTERESIS) flags |= MagmaCells.MOLTEN;
+                } else if (crystals >= lockUp) {
+                    flags &= ~(MagmaCells.MOLTEN | MagmaCells.POOLED);
+                }
+            }
+            if (flags != was) {
+                sec.flags[i] = flags;
+                touched = true;
+            }
+            boolean now = sec.member(i);
+            if (now != member) cells.membershipChanged = true;
+            if (now) {
+                molten++;
+                int body = sec.body[i] & 0xffff;
+                if (heatStepped && body != 0) {
+                    Reservoir r = finder.byId(body);
+                    if (r != null) r.stale = true;
+                }
+                // magma at the edge of a section: the one beyond it has to exist to see what melts there
+                int xc = i % n, zc = i % grid.layer / n, j = i / grid.layer;
+                if (xc == 0) cells.ensure(sx - 1, y, sz + zc * size);
+                if (xc == n - 1) cells.ensure(sx + 16, y, sz + zc * size);
+                if (zc == 0) cells.ensure(sx + xc * size, y, sz - 1);
+                if (zc == n - 1) cells.ensure(sx + xc * size, y, sz + 16);
+                if (j == 0 && y - 1 >= bottomY()) cells.ensure(sx + xc * size, y - 1, sz + zc * size);
+                if (j == 15) cells.ensure(sx + xc * size, y + 1, sz + zc * size);
+            }
+        }
+        sec.molten = molten;
+        if (touched) cells.touch(sec);
+        if (owner == null) owner = nearest(sx + 8, sz + 8);
+        if (owner == null) return;
+        if (assimilated > 0)
+            owner.budget.add(MagmaBudget.ASSIMILATED, assimilated, new Magma(silica / assimilated, hot / assimilated, h2o / assimilated, 0, 0, 0));
+        if (frozenM3 > 0) owner.budget.add(MagmaBudget.FROZEN, frozenM3, new Magma(frozenSilica / frozenM3, 700, 0, 0, 0, 1));
+    }
+
+    private void relabel() {
+        ArrayList<Reservoir> orphaned = new ArrayList<>();
+        finder.relabel(orphaned);
+        for (Reservoir old : orphaned) {
+            // what it stored elastically stays where its roof was
+            ScaleDomain domain = cells.domainAt(old.roofX, old.roofZ);
+            if (domain == null) continue;
+            if (old.excessM3 < 0) {
+                // it was drawn below what its cells held: the deficit comes out of the cell its roof was, and
+                // what that cell cannot give closes with the cavity (booked against what breached)
+                double deficit = -old.excessM3 - cells.remove(old.roofX, old.roofY, old.roofZ, -old.excessM3);
+                if (deficit > 0 && old.budget != null) old.budget.add(MagmaBudget.BREACHED, -deficit, old.magma);
+                continue;
+            }
+            double left = cells.intrude(old.roofX, old.roofY, old.roofZ, old.excessM3, old.magma, topY(domain, old.roofX, old.roofZ));
+            if (left > 0 && old.budget != null) old.budget.add(MagmaBudget.BREACHED, left, old.magma);
+        }
+        for (Reservoir r : finder.reservoirs) r.stale = true;
+    }
+
+    /** Totals, pool, owner and the crust around one reservoir; then the crystals that settled become cumulate on its floor. */
+    private void refresh(Reservoir r) {
+        if (r.cellCount == 0) {
+            r.stale = false;
+            return;
+        }
+        Plumbing owner = owner(r.ownerUid);
+        if (owner == null) {
+            int[] at = new int[3];
+            ReservoirFinder.position(r, 0, at);
+            owner = nearest(at[0], at[2]);
+        }
+        finder.refresh(r, owner == null ? 0.5 : owner.lockUp());
+        if (owner == null || !(r.volumeM3 > 0)) return;
+        r.ownerUid = owner.uid;
+        r.budget = owner.budget;
+        r.compressibilityPerPa = owner.compressibility();
+        r.lithostaticPa = owner.site.crust.pressurePa(r.centreM);
+        r.crustDensityKgPerM3 = owner.site.crust.meanDensity(r.topM, owner.site.crust.surfaceM());
+        r.ruptureLimitPa = 2 * owner.site.crust.tensileStrengthPa(r.topM);
+        r.changed();
+        if (r.holdState && r.heldC == r.heldC) {
+            // hold: every cell of the body is put back at the temperature it is held at (the heat is the hold's)
+            BlockKind law = MagmaCells.law(r.magma.silicaWt());
+            int[] at = new int[3];
+            double hJ = heat.enthalpyJPerM3(law, r.heldC);
+            for (int c = 0; c < r.cellCount; c++) {
+                ReservoirFinder.position(r, c, at);
+                double j = (hJ - heat.enthalpyJPerM3(law, heat.temperatureC(at[0], at[1], at[2]))) * r.sections[c].domain.grid.volumeM3(at[1]);
+                if (j != 0) heat.addJ(at[0], at[1], at[2], j);
+            }
+        }
+        if (r.settledM3 > 0 && r.convecting && !r.holdState) settle(r, owner.settings.get(me.alex4386.typhon.core.settings.Settings.PLUMBING_CRYSTAL_SILICA_DEFICIT));
+    }
+
+    /**
+     * Turns settled crystals into cumulate: the lowest pool cells become mush at the packing
+     * fraction, poorer in silica than the pool by what their extra crystals lack, and the pool
+     * keeps the rest. Volume, silica and volatiles are conserved between the two.
+     */
+    private void settle(Reservoir r, double deficitWt) {
+        double phi = Math.clamp(r.magma.crystalFraction(), 0, Magma.MAX_PACKING), extra = Magma.MAX_PACKING - phi;
+        if (!(extra > 0.01)) return;
+        int[] at = new int[3];
+        boolean any = false;
+        // the lowest cells first; one pass finds the floor level still in the pool
+        while (r.volumeM3 > 0) {
+            int lowest = -1, lowestY = Integer.MAX_VALUE;
+            for (int c = 0; c < r.cellCount; c++) {
+                MagmaCells.Section sec = r.sections[c];
+                int i = r.cells[c];
+                if ((sec.flags[i] & MagmaCells.CUMULATE) != 0) continue;
+                int y = (Keys.sectionY(sec.key) << 4) + i / sec.domain.grid.layer;
+                if (y < lowestY) {
+                    lowestY = y;
+                    lowest = c;
+                }
+            }
+            if (lowest < 0) break;
+            MagmaCells.Section sec = r.sections[lowest];
+            int i = r.cells[lowest];
+            ReservoirFinder.position(r, lowest, at);
+            double v = sec.m[i] * sec.domain.grid.volumeM3(at[1]);
+            if (r.settledM3 < extra * v || !(r.volumeM3 - v > 0)) break;
+            r.settledM3 -= extra * v;
+            Magma pool = r.magma;
+            double cellSilica = pool.silicaWt() - extra * deficitWt, keep = (1 - Magma.MAX_PACKING) / (1 - phi);
+            sec.silica[i] = (float) cellSilica;
+            sec.h2o[i] = (float) (pool.waterWt() * keep);
+            sec.co2[i] = (float) (pool.co2Wt() * keep);
+            sec.sulfur[i] = (float) (pool.sulfurWt() * keep);
+            sec.flags[i] = (byte) ((sec.flags[i] | MagmaCells.CUMULATE) & ~MagmaCells.POOLED);
+            double rest = r.volumeM3 - v;
+            r.magma = new Magma((pool.silicaWt() * r.volumeM3 - cellSilica * v) / rest, pool.temperatureC(),
+                    (pool.waterWt() * r.volumeM3 - sec.h2o[i] * v) / rest, (pool.co2Wt() * r.volumeM3 - sec.co2[i] * v) / rest,
+                    (pool.sulfurWt() * r.volumeM3 - sec.sulfur[i] * v) / rest, pool.crystalFraction());
+            r.volumeM3 = rest;
+            cells.touch(sec);
+            any = true;
+        }
+        if (any) {
+            cells.membershipChanged = true;
+            r.changed();
+        }
+    }
+
+    @Override
+    public void blockChanged(int x, int y, int z) {}
+
+    @Override
+    public void sectionObserved(long sectionKey, byte[] kinds4096) {
+        int sx = Keys.sectionX(sectionKey), sz = Keys.sectionZ(sectionKey);
+        for (int i = 0; i < volcanoes.size(); i++) {
+            Plumbing p = volcanoes.get(i);
+            if (p.site.x >> 4 != sx || p.site.z >> 4 != sz) continue;
+            byte[] run = new byte[16];
+            for (int y = 0; y < 16; y++) run[y] = kinds4096[Keys.local(p.site.x, y, p.site.z)];
+            p.observed(Keys.sectionY(sectionKey), run);
+        }
+    }
+
+    @Override
+    public void sectionUnloaded(long sectionKey) {}
+
+    @Override
+    public void beforeSave() {
+        cells.beforeSave();
+        deformation.beforeSave();
+    }
+
+    /** Active: cells of molten magma. Sleeping: the other cells that hold magma or a sheet. */
+    @Override
+    public EngineStats stats() {
+        return new EngineStats(0, 0, moltenCells, Math.max(0, cells.cellsUsed() - moltenCells), lagS, 0, 0, 0);
+    }
+
+    /** Times a dike was due anywhere in the world and the cap on molten dikes (or a hold) kept the pressure in its body. */
+    public long dikeCapHits() {
+        long hits = 0;
+        for (Plumbing p : volcanoes) hits += p.dikeCapHits;
+        return hits;
+    }
+
+    public long sectionsEvolved() {
+        return sectionsEvolved;
+    }
+
+    public long relabels() {
+        return finder.relabels;
+    }
+}

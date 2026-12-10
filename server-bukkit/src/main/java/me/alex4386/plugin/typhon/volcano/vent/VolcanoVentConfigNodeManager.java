@@ -322,23 +322,26 @@ public class VolcanoVentConfigNodeManager {
                 .set(setBool((v, b) -> v.volcano.autoStart.setEnabled(b))).build());
 
         m.put("magma:supplySilicaWt", node("magma:supplySilicaWt", NodeType.DOUBLE).range(40, 78)
-                .get(v -> v.volcano.autoStart.driver.config.supply.silicaWt())
+                .get(v -> v.volcano.autoStart.supply().silicaWt())
                 .set(setDouble((v, d) -> {
-                    Magma s = v.volcano.autoStart.tune().supply;
+                    v.volcano.autoStart.tune();
+                    Magma s = v.volcano.autoStart.supply();
                     v.volcano.autoStart.setSupplyMagma(Math.clamp(d, 40, 78), s.temperatureC(), s.waterWt());
                 })).build());
 
         m.put("magma:supplyTemperatureC", node("magma:supplyTemperatureC", NodeType.DOUBLE)
-                .get(v -> v.volcano.autoStart.driver.config.supply.temperatureC())
+                .get(v -> v.volcano.autoStart.supply().temperatureC())
                 .set(setDouble((v, d) -> {
-                    Magma s = v.volcano.autoStart.tune().supply;
+                    v.volcano.autoStart.tune();
+                    Magma s = v.volcano.autoStart.supply();
                     v.volcano.autoStart.setSupplyMagma(s.silicaWt(), d, s.waterWt());
                 })).build());
 
         m.put("magma:supplyWaterWt", node("magma:supplyWaterWt", NodeType.DOUBLE).range(0, 10)
-                .get(v -> v.volcano.autoStart.driver.config.supply.waterWt())
+                .get(v -> v.volcano.autoStart.supply().waterWt())
                 .set(setDouble((v, d) -> {
-                    Magma s = v.volcano.autoStart.tune().supply;
+                    v.volcano.autoStart.tune();
+                    Magma s = v.volcano.autoStart.supply();
                     v.volcano.autoStart.setSupplyMagma(s.silicaWt(), s.temperatureC(), Math.clamp(d, 0, 10));
                 })).build());
 
