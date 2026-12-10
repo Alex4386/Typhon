@@ -326,6 +326,22 @@ public final class GasField implements Engine, SurfaceModel.Listener {
         return above <= heightM ? value : value * Math.exp(-(above - heightM) / heightM);
     }
 
+    /**
+     * The patches whose surface layer may hold gas, each as its key and the rectangle of cells that
+     * may: {@code (key, shift, x0, z0, w, h)}, cells counted from the patch's lowest corner. For readers
+     * that pick what is near a player (the visual feed).
+     */
+    public void layers(LayerRect to) {
+        for (GasPatch p : patches.values()) {
+            if (p.domain == null || p.layer == null || p.minX > p.maxX) continue;
+            to.rect(p.key, p.shift, p.minX, p.minZ, p.maxX - p.minX + 1, p.maxZ - p.minZ + 1);
+        }
+    }
+
+    public interface LayerRect {
+        void rect(long patchKey, int shift, int x0, int z0, int w, int h);
+    }
+
     /** Sulfur that scrubbed gas left in the ground of a column (kg of S per m²). */
     public double sulfurKgPerM2(int x, int z) {
         GasPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));

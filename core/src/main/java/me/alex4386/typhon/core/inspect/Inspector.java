@@ -1,120 +1,577 @@
 package me.alex4386.typhon.core.inspect;
 
-import me.alex4386.typhon.core.field.FieldSample;
 import me.alex4386.typhon.core.field.Fields;
+import me.alex4386.typhon.core.gas.GasSpecies;
+import me.alex4386.typhon.core.plumbing.MagmaCells;
+import me.alex4386.typhon.core.plumbing.MagmaFeed;
+import me.alex4386.typhon.core.plumbing.Plumbing;
+import me.alex4386.typhon.core.plumbing.Reservoir;
 import me.alex4386.typhon.core.settings.Settings;
-import me.alex4386.typhon.core.settings.SettingsLayer;
+import me.alex4386.typhon.core.visual.InspectCells;
+import me.alex4386.typhon.core.visual.InspectControl;
+import me.alex4386.typhon.core.visual.InspectState;
+import me.alex4386.typhon.core.visual.Viewer;
+import me.alex4386.typhon.core.visual.VisualFeed;
+import me.alex4386.typhon.core.world.WorldRuntime;
+import me.alex4386.typhon.core.world.WorldVolcano;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * The live inspect display of one world, computed here so that every host shows the same: every
- * {@code inspect.updateTicks} each inspecting player gets one line about the block they look at, in
- * the layer they chose. This is the minimal tool of the subsurface steps: a session exists while the
- * host keeps reporting the player's look target ({@link #look}) and is dropped when it stops.
+ * The inspect tool of one world, computed here so that every host shows the same. A player turns it
+ * on ({@code /typhon inspect}); every {@code inspect.updateTicks} the block they look at (from their
+ * {@link Viewer} snapshot, moved down by their probe depth) is sampled, and they are shown the layer
+ * they chose: a client with the mod as an {@code INSPECT} message for its HUD panel, a vanilla client
+ * as an {@link InspectView} (action bar, boss bar, marker dust). Pins are sampled every
+ * {@link #PIN_TICKS} ticks into rings of {@link Pin#HISTORY} values.
  *
- * <p>{@link #look}, {@link #layer} and {@link #quit} may be called from any thread (a player's own);
- * {@link #tick} runs under the world lock and hands each line to the host's {@link Display}.
+ * <p>Everything here runs under the world lock: commands, controls from a client and {@link #tick}.
+ * Nothing touches a player: the host's snapshot comes in through the viewer, the result goes out through it.
  */
 public final class Inspector {
-    /** How a host shows a view to a player. Called under the world lock; must not touch the world. */
-    public interface Display {
-        void show(UUID player, InspectView view);
-    }
+    /** How far a look reaches (blocks); hosts trace the ray this far, fluids included. */
+    public static final int REACH = 100;
+    /** Ticks between two samples of the pins: one a second. */
+    public static final int PIN_TICKS = 20;
+    /** Samples of each pin a client with the mod is sent for its sparkline. */
+    public static final int WIRE_HISTORY = 16;
+    /** Side of the overlay square (blocks), and every how many updates it is sent. */
+    public static final int OVERLAY_SIDE = 33, OVERLAY_UPDATES = 2;
+    /** Deepest probe (blocks). */
+    public static final int MAX_DEPTH = 4096;
 
-    /** A session whose host has not reported a look target for this many updates is dropped. */
-    static final int STALE_UPDATES = 4;
-
+    private final WorldRuntime runtime;
     private final Fields fields;
-    private final SettingsLayer settings;
+    private final VisualFeed feed;
     private final Map<UUID, InspectSession> sessions = new ConcurrentHashMap<>();
-    private final FieldSample sample = new FieldSample();
-    private volatile Display display;
-    private volatile long tick;
+    private final InspectSample pinSample = new InspectSample();
+    private long tick, updates;
+    /** Views and messages built since the inspector was made, and the cost of the last update (ns). */
+    public long views, messages, lastUpdateNanos;
 
-    public Inspector(Fields fields, SettingsLayer settings) {
+    public Inspector(WorldRuntime runtime, Fields fields, VisualFeed feed) {
+        this.runtime = runtime;
         this.fields = fields;
-        this.settings = settings;
-    }
-
-    public void display(Display display) {
-        this.display = display;
-    }
-
-    /**
-     * The player looks at this block (or, {@code hasTarget} false, at nothing within reach) and wants
-     * that layer: starts the session if there is none, and keeps it alive.
-     */
-    public void look(UUID player, InspectLayer layer, boolean hasTarget, int x, int y, int z) {
-        InspectSession session = sessions.computeIfAbsent(player, id -> new InspectSession());
-        session.layer = layer;
-        session.x = x;
-        session.y = y;
-        session.z = z;
-        session.hasTarget = hasTarget;
-        session.lookedTick = tick;
-    }
-
-    public void quit(UUID player) {
-        sessions.remove(player);
-    }
-
-    public int sessions() {
-        return sessions.size();
+        this.feed = feed;
     }
 
     /** Ticks between two updates. */
     public int updateTicks() {
-        return Math.max(1, (int) settings.get(Settings.INSPECT_UPDATE_TICKS));
+        return Math.max(1, (int) runtime.settings.get(Settings.INSPECT_UPDATE_TICKS));
     }
+
+    // ---- sessions ----
+
+    /** The session of a player, made (off) on first use. */
+    public InspectSession session(UUID player) {
+        return sessions.computeIfAbsent(player, id -> new InspectSession());
+    }
+
+    /** The session of a player, or null. */
+    public InspectSession find(UUID player) {
+        return sessions.get(player);
+    }
+
+    /** Players with inspect on. */
+    public int sessions() {
+        int n = 0;
+        for (InspectSession s : sessions.values()) if (s.on) n++;
+        return n;
+    }
+
+    /** The player left: their session and pins are gone. */
+    public void quit(UUID player) {
+        InspectSession s = sessions.remove(player);
+        Viewer v = feed.find(player);
+        if (s != null && v != null) {
+            feed.show(v, null);
+            feed.subscribe(v, false);
+        }
+    }
+
+    /** Takes a player's session out of this world (they moved to another), to {@link #adopt} it there. */
+    public InspectSession take(UUID player) {
+        InspectSession s = sessions.get(player);
+        quit(player);
+        return s;
+    }
+
+    /** A session a player brings from another world. Pins stay: they are positions, in whatever world the player is. */
+    public void adopt(UUID player, InspectSession s) {
+        if (s != null) sessions.put(player, s);
+    }
+
+    /** Turns inspect on or off; returns whether it is on. */
+    public boolean toggle(UUID player, boolean on) {
+        InspectSession s = session(player);
+        s.on = on;
+        Viewer v = feed.find(player);
+        if (v != null) {
+            feed.subscribe(v, on);
+            if (!on) feed.show(v, null);
+        }
+        return on;
+    }
+
+    public void layer(UUID player, InspectLayer layer) {
+        session(player).layer = layer;
+    }
+
+    /** Moves the layer {@code step} places on and returns it. */
+    public InspectLayer cycle(UUID player, int step) {
+        InspectSession s = session(player);
+        return s.layer = s.layer.cycle(step);
+    }
+
+    /** Sets the probe depth (blocks below the looked-at block) and returns it. */
+    public int depth(UUID player, int blocks) {
+        return session(player).probeDepth = Math.clamp(blocks, 0, MAX_DEPTH);
+    }
+
+    public void overlay(UUID player, boolean on) {
+        session(player).overlay = on;
+    }
+
+    /**
+     * Pins a block.
+     *
+     * @return the pin's number (1 to {@link InspectSession#MAX_PINS}), or 0 if every pin is taken
+     */
+    public int pin(UUID player, int x, int y, int z, String label) {
+        InspectSession s = session(player);
+        for (int i = 0; i < s.pins.length; i++) {
+            if (s.pins[i] != null) continue;
+            Pin pin = new Pin(x, y, z, label == null || label.isBlank() ? "#" + (i + 1) : label);
+            fields.sample(x, y, z, pinSample.f);
+            pin.record(pinSample, tick, runtime.clockS());
+            s.pins[i] = pin;
+            return i + 1;
+        }
+        return 0;
+    }
+
+    /** Removes pin {@code n} (1-based); false if there is none. */
+    public boolean unpin(UUID player, int n) {
+        InspectSession s = sessions.get(player);
+        if (s == null || n < 1 || n > s.pins.length || s.pins[n - 1] == null) return false;
+        s.pins[n - 1] = null;
+        return true;
+    }
+
+    /** Removes every pin; returns how many there were. */
+    public int unpinAll(UUID player) {
+        InspectSession s = sessions.get(player);
+        if (s == null) return 0;
+        int n = s.pinCount();
+        java.util.Arrays.fill(s.pins, null);
+        return n;
+    }
+
+    /**
+     * Pins the block, or unpins it if it is pinned: the click of the tool.
+     *
+     * @return the pin's number if it was pinned, minus it if it was unpinned, 0 if every pin is taken
+     */
+    public int togglePin(UUID player, int x, int y, int z) {
+        InspectSession s = session(player);
+        for (int i = 0; i < s.pins.length; i++) {
+            Pin p = s.pins[i];
+            if (p != null && p.x == x && p.y == y && p.z == z) {
+                s.pins[i] = null;
+                return -(i + 1);
+            }
+        }
+        return pin(player, x, y, z, null);
+    }
+
+    /** The block a player's look plus probe depth samples now, as {x, y, z}; null without a target. */
+    public int[] target(UUID player) {
+        Viewer v = feed.find(player);
+        if (v == null || !v.hasTarget()) return null;
+        InspectSession s = sessions.get(player);
+        return new int[] {v.targetX(), v.targetY() - (s == null ? 0 : s.probeDepth), v.targetZ()};
+    }
+
+    /**
+     * A control from a client with the mod. Refused without the permission, past
+     * {@link InspectControl#PER_SECOND} a second, and for an op the session cannot take.
+     *
+     * @param nowMillis any monotonic clock in milliseconds, for the rate limit
+     * @return whether it was taken
+     */
+    public boolean control(UUID player, InspectControl c, boolean permitted, long nowMillis) {
+        if (!permitted) return false;
+        InspectSession s = session(player);
+        long second = Math.floorDiv(nowMillis, 1000);
+        if (second != s.controlSecond) {
+            s.controlSecond = second;
+            s.controlsInSecond = 0;
+        }
+        if (++s.controlsInSecond > InspectControl.PER_SECOND) return false;
+        switch (c.op()) {
+            case InspectControl.ON -> toggle(player, true);
+            case InspectControl.OFF -> toggle(player, false);
+            case InspectControl.LAYER_NEXT -> cycle(player, 1);
+            case InspectControl.LAYER_PREV -> cycle(player, -1);
+            case InspectControl.LAYER_SET -> {
+                InspectLayer layer = InspectLayer.of(c.arg());
+                if (layer == null) return false;
+                s.layer = layer;
+            }
+            case InspectControl.PIN -> {
+                int[] at = target(player);
+                if (at == null) return false;
+                togglePin(player, at[0], at[1], at[2]);
+            }
+            case InspectControl.UNPIN -> {
+                return unpin(player, c.arg());
+            }
+            case InspectControl.CLEAR -> unpinAll(player);
+            case InspectControl.OVERLAY_ON -> s.overlay = true;
+            case InspectControl.OVERLAY_OFF -> s.overlay = false;
+            case InspectControl.SUBSCRIBE -> s.subscribed = c.arg() != 0;
+            case InspectControl.DEPTH -> depth(player, c.arg());
+            default -> {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // ---- sampling ----
+
+    /** Everything the tool shows of one block; a new sample. */
+    public InspectSample sample(int x, int y, int z) {
+        return sample(x, y, z, new InspectSample());
+    }
+
+    /** Everything the tool shows of one block, into {@code out}. Reads nothing from the world. */
+    public InspectSample sample(int x, int y, int z, InspectSample out) {
+        fields.sample(x, y, z, out.f);
+        Plumbing p = runtime.plumbing.volcanoAt(x, z);
+        WorldVolcano v = p == null ? null : runtime.volcano(p.uid);
+        out.volcanoUid = v == null ? 0 : v.uid();
+        out.volcano = v == null ? "" : v.name();
+        Reservoir r = out.f.bodyId != 0 ? runtime.plumbing.reservoir(out.f.bodyId) : null;
+        if (r == null && p != null) {
+            MagmaFeed primary = p.primaryFeed();
+            if (primary instanceof Reservoir pr) r = pr;
+        }
+        out.reservoirId = r == null ? 0 : r.id;
+        out.chamberOverpressurePa = r == null ? Double.NaN : r.overpressurePa();
+        out.chamberFailurePa = r == null ? Double.NaN : r.ruptureLimitPa();
+        out.chamberC = r == null ? Double.NaN : r.magma.temperatureC();
+        out.chamberCrystals = r == null ? Double.NaN : r.magma.crystalFraction();
+        out.lockUp = p == null ? Double.NaN : p.lockUp();
+        out.alert = p == null ? -1 : p.alert().ordinal();
+        out.probeDepth = 0;
+        out.probeM = 0;
+        return out;
+    }
+
+    // ---- the update ----
 
     /** Call once per server tick, under the world lock. */
     public void tick(long tickCount) {
         tick = tickCount;
         if (sessions.isEmpty()) return;
-        int every = updateTicks();
-        if (tickCount % every != 0) return;
-        Display to = display;
-        for (var it = sessions.entrySet().iterator(); it.hasNext(); ) {
-            Map.Entry<UUID, InspectSession> entry = it.next();
-            InspectSession session = entry.getValue();
-            if (tickCount - session.lookedTick > (long) STALE_UPDATES * every) {
-                it.remove();
-                continue;
+        long start = System.nanoTime();
+        boolean update = tickCount % updateTicks() == 0, pins = tickCount % PIN_TICKS == 0;
+        if (update) updates++;
+        for (Map.Entry<UUID, InspectSession> e : sessions.entrySet()) {
+            InspectSession s = e.getValue();
+            Viewer v = feed.find(e.getKey());
+            if (v != null) feed.subscribe(v, s.on || s.subscribed);
+            if (!s.on) continue;
+            if (pins) {
+                for (Pin pin : s.pins) {
+                    if (pin == null) continue;
+                    fields.sample(pin.x, pin.y, pin.z, pinSample.f);
+                    pin.record(pinSample, tickCount, runtime.clockS());
+                }
             }
-            if (to == null) continue;
-            to.show(entry.getKey(), new InspectView(session.hasTarget ? line(session.layer, session.x, session.y, session.z)
-                    : layerName(session.layer) + ": look at a block"));
+            if (!update || v == null) continue;
+            boolean has = v.hasTarget();
+            if (has) {
+                int x = v.targetX(), top = v.targetY(), z = v.targetZ(), y = top - s.probeDepth;
+                sample(x, y, z, s.last);
+                s.last.probeDepth = s.probeDepth;
+                s.last.probeM = s.probeDepth == 0 ? 0 : fields.elevationM(x, top, z) - fields.elevationM(x, y, z);
+            }
+            s.hadTarget = has;
+            if (v.hasMod()) {
+                feed.show(v, null);
+                feed.inspect(v, state(s, has));
+                messages++;
+                if (s.overlay && has && updates % OVERLAY_UPDATES == 0) feed.inspect(v, cells(s.layer, s.last.f.x, s.last.f.y, s.last.f.z));
+            } else {
+                feed.show(v, view(s, has));
+                views++;
+            }
         }
+        lastUpdateNanos = System.nanoTime() - start;
     }
 
-    private static String layerName(InspectLayer layer) {
+    /** The message a client with the mod gets. */
+    public InspectState state(InspectSession s, boolean has) {
+        List<InspectState.Pin> pins = new ArrayList<>();
+        for (Pin pin : s.pins) {
+            if (pin == null) continue;
+            pins.add(new InspectState.Pin(pin.x, pin.y, pin.z, pin.label, (float) pin.value(s.layer, 0), pin.history(s.layer, WIRE_HISTORY)));
+        }
+        InspectSample x = s.last;
+        return new InspectState(s.layer.ordinal(), has, s.overlay, x.f.x, x.f.y, x.f.z, has && x.f.material != null ? x.f.material.ordinal() : -1,
+                s.probeDepth, has ? x.slots() : new float[0], x.volcano, x.reservoirId, pins);
+    }
+
+    /** The overlay square of a layer around a block. */
+    public InspectCells cells(InspectLayer layer, int cx, int y, int cz) {
+        int side = OVERLAY_SIDE, half = side / 2;
+        byte[] cells = new byte[side * side];
+        for (int j = 0; j < side; j++) {
+            for (int i = 0; i < side; i++) {
+                int x = cx - half + i, z = cz - half + j;
+                double value = switch (layer) {
+                    case OVERVIEW, HEAT -> fields.cellC(x, y, z);
+                    case WATER -> fields.waterTableDepthM(x, z);
+                    case GAS -> InspectLayer.worstGas(fields.ppm(GasSpecies.CO2, x, y, z), fields.ppm(GasSpecies.SO2, x, y, z),
+                            fields.ppm(GasSpecies.H2S, x, y, z));
+                    case LAVA -> fields.lavaThicknessM(x, z);
+                    case MAGMA -> fields.magmaFraction(x, y, z);
+                };
+                cells[j * side + i] = (byte) layer.quantise(value);
+            }
+        }
+        return new InspectCells(cx - half, cz - half, y, layer.ordinal(), side, cells);
+    }
+
+    /** The view a vanilla client gets. */
+    public InspectView view(InspectSession s, boolean has) {
+        InspectSample x = s.last;
+        List<String> panel = new ArrayList<>();
+        int[] markers = new int[4 * (1 + s.pinCount())];
+        int m = 0;
+        String actionBar;
+        String barTitle;
+        float barFraction;
+        int barColour;
+        if (has) {
+            String prefix = s.probeDepth > 0 ? f("-%.0f m ", x.probeM) : "";
+            actionBar = prefix + line(s.layer, x);
+            Bar bar = bar(s.layer, x);
+            barTitle = bar.title;
+            barFraction = (float) bar.fraction;
+            barColour = bar.colour;
+            for (InspectLayer layer : InspectLayer.values()) panel.add(prefix + line(layer, x));
+            markers[m++] = x.f.x;
+            markers[m++] = x.f.y;
+            markers[m++] = x.f.z;
+            markers[m++] = ramp(s.layer.fraction(s.layer.value(x)));
+        } else {
+            actionBar = title(s.layer) + ": look at a block";
+            barTitle = title(s.layer);
+            barFraction = 0;
+            barColour = InspectView.WHITE;
+        }
+        for (int i = 0; i < s.pins.length; i++) {
+            Pin pin = s.pins[i];
+            if (pin == null) continue;
+            double value = pin.value(s.layer, 0);
+            panel.add(f("pin %d %s (%d %d %d): %s", i + 1, pin.label, pin.x, pin.y, pin.z, value(s.layer, value)));
+            markers[m++] = pin.x;
+            markers[m++] = pin.y;
+            markers[m++] = pin.z;
+            markers[m++] = ramp(s.layer.fraction(value));
+        }
+        return new InspectView(actionBar, barTitle, barFraction, barColour, java.util.Arrays.copyOf(markers, m), panel);
+    }
+
+    private record Bar(String title, double fraction, int colour) {}
+
+    private static Bar bar(InspectLayer layer, InspectSample s) {
         return switch (layer) {
+            case OVERVIEW -> {
+                if (s.volcano.isEmpty()) yield new Bar("No volcano here", 0, InspectView.WHITE);
+                if (!(s.chamberFailurePa > 0)) yield new Bar(s.volcano + ": no chamber yet", 0, alertColour(s.alert));
+                yield new Bar(f("%s chamber #%d: %.1f / %.1f MPa", s.volcano, s.reservoirId, s.chamberOverpressurePa / 1e6, s.chamberFailurePa / 1e6),
+                        Math.clamp(s.chamberOverpressurePa / s.chamberFailurePa, 0, 1), alertColour(s.alert));
+            }
+            case HEAT -> new Bar(f("Heat %.0f C", s.f.temperatureC), layer.fraction(s.f.temperatureC), InspectView.RED);
+            case WATER -> new Bar(f("Saturation %.2f", s.f.saturation), Math.clamp(s.f.saturation == s.f.saturation ? s.f.saturation : 0, 0, 1),
+                    InspectView.BLUE);
+            case GAS -> {
+                double worst = InspectLayer.worstGas(s.f.co2Ppm, s.f.so2Ppm, s.f.h2sPpm);
+                yield new Bar(f("Gas: %s at %.0f %% of its damage limit", worstSpecies(s), worst * 100), Math.clamp(worst, 0, 1), InspectView.YELLOW);
+            }
+            case LAVA -> s.f.lavaThicknessM > 0
+                    ? new Bar(f("Lava %.0f C", s.f.lavaTemperatureC), layer.fraction(s.f.lavaTemperatureC), InspectView.RED)
+                    : new Bar("No lava here", 0, InspectView.RED);
+            case MAGMA -> s.f.crystalFraction == s.f.crystalFraction && s.lockUp > 0
+                    ? new Bar(f("Crystals %.0f %% of %.0f %% lock-up", s.f.crystalFraction * 100, s.lockUp * 100),
+                            Math.clamp(s.f.crystalFraction / s.lockUp, 0, 1), InspectView.PURPLE)
+                    : new Bar("No magma here", 0, InspectView.PURPLE);
+        };
+    }
+
+    private static int alertColour(int alert) {
+        return switch (alert) {
+            case 0 -> InspectView.GREEN;
+            case 1 -> InspectView.YELLOW;
+            case 2 -> InspectView.PINK;
+            case 3 -> InspectView.RED;
+            default -> InspectView.WHITE;
+        };
+    }
+
+    /** A colour from blue (0) through green and yellow to red (1), as 0xRRGGBB. */
+    public static int ramp(double f) {
+        f = Math.clamp(f == f ? f : 0, 0, 1);
+        double r, g, b;
+        if (f < 1 / 3.0) {
+            double t = f * 3;
+            r = 0;
+            g = t;
+            b = 1 - t;
+        } else if (f < 2 / 3.0) {
+            double t = f * 3 - 1;
+            r = t;
+            g = 1;
+            b = 0;
+        } else {
+            double t = f * 3 - 2;
+            r = 1;
+            g = 1 - t;
+            b = 0;
+        }
+        return (int) Math.round(r * 255) << 16 | (int) Math.round(g * 255) << 8 | (int) Math.round(b * 255);
+    }
+
+    // ---- text ----
+
+    public static String title(InspectLayer layer) {
+        return switch (layer) {
+            case OVERVIEW -> "Overview";
             case HEAT -> "Heat";
             case WATER -> "Water";
             case GAS -> "Gas";
+            case LAVA -> "Lava";
+            case MAGMA -> "Magma";
         };
     }
 
-    /** The line of a layer for one block, from {@link Fields#sample}. */
+    /** The line of a layer for one block. */
     public String line(InspectLayer layer, int x, int y, int z) {
-        fields.sample(x, y, z, sample);
-        return line(layer, sample);
+        return line(layer, sample(x, y, z));
     }
 
     /** The line of a layer for a sample. */
-    public static String line(InspectLayer layer, FieldSample s) {
+    public static String line(InspectLayer layer, InspectSample s) {
         return switch (layer) {
-            case HEAT -> f("Heat %.0f C (peak %.0f C, background %.0f C) | steam %.3g g/s/m2", s.temperatureC, s.peakC, s.backgroundC,
-                    s.steamFluxKgPerM2S * 1000);
-            case WATER -> s.tableDepthM == s.tableDepthM
-                    ? f("Water table %.1f m below | saturation %.2f | boiling at %.0f C here", s.tableDepthM, s.saturation, s.boilingC)
+            case OVERVIEW -> f("%s | %.0f C | %s | %s", s.volcano.isEmpty() ? "No volcano" : s.volcano, s.f.temperatureC,
+                    s.f.tableDepthM == s.f.tableDepthM ? f("table %.0f m", s.f.tableDepthM) : "no water table",
+                    f("%s %.3g ppm", worstSpecies(s), worstPpm(s)));
+            case HEAT -> f("Heat %.0f C (peak %.0f C, background %.0f C) | steam %.3g g/s/m2", s.f.temperatureC, s.f.peakC, s.f.backgroundC,
+                    s.f.steamFluxKgPerM2S * 1000);
+            case WATER -> s.f.tableDepthM == s.f.tableDepthM
+                    ? f("Water table %.1f m below | saturation %.2f | boiling at %.0f C here", s.f.tableDepthM, s.f.saturation, s.f.boilingC)
                     : "Water: no scale is set in this world";
-            case GAS -> f("CO2 %.0f ppm | SO2 %.1f ppm | H2S %.1f ppm | sulfur %.2f kg/m2", s.co2Ppm, s.so2Ppm, s.h2sPpm, s.sulfurKgPerM2);
+            case GAS -> f("CO2 %.0f ppm | SO2 %.1f ppm | H2S %.1f ppm | sulfur %.2f kg/m2", s.f.co2Ppm, s.f.so2Ppm, s.f.h2sPpm, s.f.sulfurKgPerM2);
+            case LAVA -> s.f.lavaThicknessM > 0
+                    ? f("Lava %.1f m thick, %.0f C, crust %.2f m", s.f.lavaThicknessM, s.f.lavaTemperatureC, s.f.lavaCrustM)
+                    : f("No lava here (ground %.0f C)", s.f.temperatureC);
+            case MAGMA -> (s.f.magmaFraction > 0
+                    ? f("Magma %.1f wt%% SiO2, %.0f C, %.0f %% crystals (%s)", s.f.silicaWt, s.f.temperatureC, s.f.crystalFraction * 100, drawn(s))
+                    : f("No magma here (rock %.0f C)", s.f.temperatureC))
+                    + (s.reservoirId > 0 ? " | reservoir #" + s.reservoirId : "")
+                    + (Math.abs(s.f.upM) + Math.abs(s.f.eastM) + Math.abs(s.f.northM) >= 0.005
+                    ? f(" | ground moved %+.2f m up, %+.2f m east, %+.2f m north", s.f.upM, s.f.eastM, s.f.northM) : "");
         };
+    }
+
+    /** What expression draws at a magma cell: lava, a mush of magma blocks, or the pluton it froze to. */
+    private static String drawn(InspectSample s) {
+        if ((s.f.magmaFlags & MagmaCells.FROZEN) != 0) return "pluton";
+        if (s.f.magmaFraction < MagmaCells.MAJORITY) return "partly molten";
+        return s.lockUp > 0 && s.f.crystalFraction >= s.lockUp ? "magma block" : "lava";
+    }
+
+    private static String worstSpecies(InspectSample s) {
+        double co2 = s.f.co2Ppm / me.alex4386.typhon.core.gas.GasHazard.CO2_DAMAGE_PPM, so2 = s.f.so2Ppm / me.alex4386.typhon.core.gas.GasHazard.SO2_DAMAGE_PPM,
+                h2s = s.f.h2sPpm / me.alex4386.typhon.core.gas.GasHazard.H2S_DAMAGE_PPM;
+        return so2 >= co2 && so2 >= h2s ? "SO2" : h2s >= co2 ? "H2S" : "CO2";
+    }
+
+    private static double worstPpm(InspectSample s) {
+        return switch (worstSpecies(s)) {
+            case "SO2" -> s.f.so2Ppm;
+            case "H2S" -> s.f.h2sPpm;
+            default -> s.f.co2Ppm;
+        };
+    }
+
+    /** A layer's primary value with its unit. */
+    public static String value(InspectLayer layer, double v) {
+        if (!(v == v)) return "-";
+        return switch (layer) {
+            case OVERVIEW, HEAT -> f("%.1f C", v);
+            case WATER -> f("table %.1f m", v);
+            case GAS -> f("%.3g of the damage limit", v);
+            case LAVA -> f("lava %.2f m", v);
+            case MAGMA -> f("magma %.2f", v);
+        };
+    }
+
+    /** {@code /typhon inspect pins}: every pin's current value of every layer. */
+    public List<String> pinsTable(UUID player) {
+        InspectSession s = sessions.get(player);
+        List<String> lines = new ArrayList<>();
+        if (s == null || s.pinCount() == 0) {
+            lines.add("No pins. Pin the block you look at with \"/typhon inspect pin [label]\" or a left click with the tool.");
+            return lines;
+        }
+        lines.add(f("%d pin(s), sampled every second; %s is the layer shown:", s.pinCount(), s.layer.lower()));
+        for (int i = 0; i < s.pins.length; i++) {
+            Pin pin = s.pins[i];
+            if (pin == null) continue;
+            StringBuilder b = new StringBuilder(f("%d %s (%d %d %d):", i + 1, pin.label, pin.x, pin.y, pin.z));
+            for (InspectLayer layer : InspectLayer.values()) {
+                if (layer == InspectLayer.OVERVIEW) continue;
+                b.append(' ').append(value(layer, pin.value(layer, 0))).append(';');
+            }
+            b.setLength(b.length() - 1);
+            lines.add(b.toString());
+        }
+        return lines;
+    }
+
+    /** {@code /typhon inspect watch}: how each pin's value of the shown layer changed over the last {@code seconds}. */
+    public List<String> watch(UUID player, int seconds) {
+        InspectSession s = sessions.get(player);
+        List<String> lines = new ArrayList<>();
+        if (s == null || s.pinCount() == 0) {
+            lines.add("No pins to watch.");
+            return lines;
+        }
+        lines.add(f("Change of %s per minute over the last %d s (at most %d s are kept):", s.layer.lower(), seconds, Pin.HISTORY * PIN_TICKS / 20));
+        for (int i = 0; i < s.pins.length; i++) {
+            Pin pin = s.pins[i];
+            if (pin == null) continue;
+            int back = Math.min(pin.held() - 1, Math.max(1, seconds * 20 / PIN_TICKS));
+            if (back < 1) {
+                lines.add(f("%d %s: one sample so far", i + 1, pin.label));
+                continue;
+            }
+            double now = pin.value(s.layer, 0), then = pin.value(s.layer, back);
+            double minutes = (pin.tick(0) - pin.tick(back)) / 1200.0, worldS = pin.clockS(0) - pin.clockS(back);
+            lines.add(f("%d %s: %s -> %s, %+.3g a minute (%s of world time)", i + 1, pin.label, value(s.layer, then), value(s.layer, now),
+                    (now - then) / minutes, me.alex4386.typhon.core.settings.Durations.text(worldS)));
+        }
+        return lines;
     }
 
     private static String f(String format, Object... values) {

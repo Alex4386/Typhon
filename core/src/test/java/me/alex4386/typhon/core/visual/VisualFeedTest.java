@@ -1,0 +1,130 @@
+package me.alex4386.typhon.core.visual;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.testing.RuntimeRig;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.util.UUID;
+
+/** What each player is sent: by range, by subscription, once per change, within the byte budget. */
+class VisualFeedTest {
+    private static final int[] SUBSURFACE = {VisualProtocol.PLUMBING, VisualProtocol.MAGMA_CELLS, VisualProtocol.HEAT_SLICE, VisualProtocol.GAS};
+
+    private static Viewer player(RuntimeRig rig, UUID id, double x, double z, int version) {
+        Viewer v = rig.runtime.feed.viewer(id);
+        v.mod(version);
+        v.at(x, 101, z, 160);
+        rig.runtime.feed.seen(v);
+        return v;
+    }
+
+    /** Ticks the world and drains every player once a tick, as a host does. */
+    private static void run(RuntimeRig rig, int ticks, RuntimeRig.Received[] into, Viewer... viewers) {
+        for (int t = 0; t < ticks; t++) {
+            for (Viewer v : viewers) rig.runtime.feed.seen(v);
+            rig.tick(1);
+            for (int i = 0; i < viewers.length; i++) rig.drain(viewers[i].id, into[i]);
+        }
+    }
+
+    private static long subsurfaceBytes(Viewer v) {
+        long n = 0;
+        for (int type : SUBSURFACE) n += v.bytes(type);
+        return n;
+    }
+
+    @Test
+    void onlyWhatIsInRangeGoesAndSubsurfaceOnlyToSubscribers() throws IOException {
+        try (RuntimeRig rig = new RuntimeRig(24)) {
+            rig.magma(-4, 40, -4, 3, 45, 3, 1, RuntimeRig.BASALT);
+            rig.global.set(Settings.VISUAL_BYTES_PER_TICK, 1 << 20);
+            UUID nearId = UUID.randomUUID(), farId = UUID.randomUUID(), plainId = UUID.randomUUID(), vanillaId = UUID.randomUUID();
+            Viewer near = player(rig, nearId, 10, 10, VisualProtocol.VERSION), far = player(rig, farId, 20_000, 0, VisualProtocol.VERSION),
+                    plain = player(rig, plainId, 5, 5, VisualProtocol.VERSION), vanilla = player(rig, vanillaId, 0, 0, 0);
+            rig.runtime.inspect.toggle(nearId, true);
+            rig.runtime.inspect.toggle(farId, true);
+            rig.runtime.inspect.toggle(vanillaId, true);
+            RuntimeRig.Received[] got = new RuntimeRig.Received[4];
+            for (int i = 0; i < 4; i++) got[i] = new RuntimeRig.Received();
+            run(rig, 2 * VisualFeed.SUBSURFACE_TICKS, got, near, far, plain, vanilla);
+
+            assertTrue(near.bytes(VisualProtocol.STATE) > 0 && plain.bytes(VisualProtocol.STATE) > 0, "players near the volcano get its state");
+            assertTrue(near.bytes(VisualProtocol.PLUMBING) > 0 && near.bytes(VisualProtocol.MAGMA_CELLS) > 0 && near.bytes(VisualProtocol.HEAT_SLICE) > 0,
+                    "an inspecting player near it gets the subsurface streams");
+            assertEquals(0, far.bytes(VisualProtocol.STATE), "a far player gets no state");
+            assertEquals(0, subsurfaceBytes(far), "a player far from every volcano receives no subsurface bytes");
+            assertTrue(far.bytes(VisualProtocol.INSPECT) > 0, "but its own inspect display");
+            assertEquals(0, subsurfaceBytes(plain), "a player who does not inspect pays nothing for the subsurface");
+            assertEquals(0, vanilla.bytes(), "a vanilla client gets no bytes");
+            assertNotNull(got[3].view, "it gets the view");
+            for (byte[] m : got[0].messages) VisualProtocol.decode(m); // everything sent decodes
+        }
+    }
+
+    @Test
+    void unchangedDataIsNotSentAgainUntilTheClientSaysHelloAgain() throws IOException {
+        try (RuntimeRig rig = new RuntimeRig(24)) {
+            rig.global.set(Settings.VISUAL_BYTES_PER_TICK, 1 << 20);
+            UUID id = UUID.randomUUID();
+            Viewer v = player(rig, id, 0, 0, VisualProtocol.VERSION);
+            rig.runtime.inspect.toggle(id, true);
+            RuntimeRig.Received[] got = {new RuntimeRig.Received()};
+            run(rig, VisualFeed.SUBSURFACE_TICKS, got, v);
+            long plumbing = v.bytes(VisualProtocol.PLUMBING), states = v.bytes(VisualProtocol.STATE);
+            assertTrue(plumbing > 0);
+            run(rig, 3 * VisualFeed.SUBSURFACE_TICKS, got, v);
+            assertEquals(plumbing, v.bytes(VisualProtocol.PLUMBING), "a quiet volcano's plumbing is sent once");
+            assertTrue(v.bytes(VisualProtocol.STATE) > states, "states go every period: they carry the tick");
+            v.mod(VisualProtocol.VERSION); // a new hello: the client starts empty
+            run(rig, VisualFeed.SUBSURFACE_TICKS, got, v);
+            assertEquals(2 * plumbing, v.bytes(VisualProtocol.PLUMBING), "and is sent everything again");
+        }
+    }
+
+    @Test
+    void aPlayerGetsAtMostTheBudgetATick() throws IOException {
+        try (RuntimeRig rig = new RuntimeRig(24)) {
+            int budget = 512;
+            rig.global.set(Settings.VISUAL_BYTES_PER_TICK, budget);
+            UUID id = UUID.randomUUID();
+            Viewer v = player(rig, id, 0, 0, VisualProtocol.VERSION);
+            // a 100 kB message waits in the outbox: it goes in parts, the credit paces them
+            v.queue(VisualFeed.key(VisualProtocol.STATE, 1), 0, VisualProtocol.encode(new FeaturesState(java.util.Collections.nCopies(7000,
+                    new FeaturesState.Feature(1, 0, 1, 2, 3)))));
+            RuntimeRig.Received got = new RuntimeRig.Received();
+            int ticks = 400;
+            long[] after = new long[ticks];
+            for (int t = 0; t < ticks; t++) {
+                rig.drain(id, got);
+                after[t] = got.bytes;
+            }
+            assertTrue(got.bytes >= 98_000, "everything went in the end: " + got.bytes);
+            for (int t = 0; t < ticks; t++)
+                assertTrue(after[t] <= (long) (t + 1) * budget + VisualProtocol.PART_BYTES, "within the budget after " + (t + 1) + " ticks: " + after[t]);
+            Reassembler r = new Reassembler();
+            VisualMessage whole = null;
+            for (byte[] m : got.messages) {
+                VisualMessage done = r.accept(m, 0);
+                if (done != null) whole = done;
+            }
+            assertEquals(7000, ((FeaturesState) whole).features().size(), "and it is put together again");
+        }
+    }
+
+    @Test
+    void aViewerTheHostStoppedReportingIsNotPlannedFor() throws IOException {
+        try (RuntimeRig rig = new RuntimeRig(24)) {
+            UUID id = UUID.randomUUID();
+            Viewer v = player(rig, id, 0, 0, VisualProtocol.VERSION);
+            rig.tick(VisualFeed.STALE_TICKS + 2 * VisualFeed.STATE_TICKS);
+            long before = v.queuedBytes() + v.bytes();
+            rig.tick(2 * VisualFeed.STATE_TICKS);
+            assertEquals(before, v.queuedBytes() + v.bytes(), "nothing new is queued for a player nobody reports");
+            rig.runtime.feed.remove(id);
+            assertNull(rig.runtime.feed.find(id));
+        }
+    }
+}

@@ -195,27 +195,39 @@ class SubsurfaceWaterGasTest {
             assertEquals(runtime.water.tableDepthM(8, 8), sample.tableDepthM, 1e-9);
             assertEquals(steam, sample.steamFluxKgPerM2S, 1e-12);
             assertEquals(runtime.fields.ppm(GasSpecies.CO2, 8, FLOOR, 8), sample.co2Ppm, 1e-9);
-            for (InspectLayer layer : InspectLayer.values()) assertEquals(Inspector.line(layer, sample), runtime.inspect.line(layer, 8, FLOOR, 8));
+            me.alex4386.typhon.core.inspect.InspectSample inspected = runtime.inspect.sample(8, FLOOR, 8);
+            for (InspectLayer layer : InspectLayer.values()) assertEquals(Inspector.line(layer, inspected), runtime.inspect.line(layer, 8, FLOOR, 8));
             assertTrue(runtime.inspect.line(InspectLayer.HEAT, 8, FLOOR, 8).startsWith(String.format(java.util.Locale.ROOT, "Heat %.0f C", sample.temperatureC)));
             assertTrue(runtime.inspect.line(InspectLayer.WATER, 8, FLOOR, 8)
                     .startsWith(String.format(java.util.Locale.ROOT, "Water table %.1f m below", runtime.fields.waterTableDepthM(8, 8))));
             assertTrue(runtime.inspect.line(InspectLayer.GAS, 8, FLOOR, 8).startsWith(String.format(java.util.Locale.ROOT, "CO2 %.0f ppm", sample.co2Ppm)));
             Map<UUID, String> shown = new HashMap<>();
-            runtime.inspect.display((player, view) -> shown.put(player, view.actionBar()));
             UUID alice = UUID.randomUUID(), bob = UUID.randomUUID();
+            runtime.inspect.toggle(alice, true);
+            runtime.inspect.layer(alice, InspectLayer.WATER);
+            runtime.inspect.toggle(bob, true);
+            runtime.inspect.layer(bob, InspectLayer.GAS);
+            me.alex4386.typhon.core.visual.Viewer a = runtime.feed.viewer(alice), b = runtime.feed.viewer(bob);
+            a.look(true, 8, FLOOR, 8);
+            b.look(false, 0, 0, 0);
             int every = runtime.inspect.updateTicks();
-            for (int i = 0; i < every; i++) {
-                runtime.inspect.look(alice, InspectLayer.WATER, true, 8, FLOOR, 8);
-                runtime.inspect.look(bob, InspectLayer.GAS, false, 0, 0, 0);
-                runtime.tick(1, NO_LIMIT);
+            for (int i = 0; i < every; i++) runtime.tick(1, NO_LIMIT);
+            for (UUID who : new UUID[] {alice, bob}) {
+                runtime.feed.drain(who, new me.alex4386.typhon.core.visual.VisualFeed.Out() {
+                    public void send(byte[] message) {}
+
+                    public void show(me.alex4386.typhon.core.inspect.InspectView view) {
+                        shown.put(who, view.actionBar());
+                    }
+
+                    public void hide() {}
+                });
             }
             assertEquals(2, runtime.inspect.sessions(), "one session per player");
             assertEquals(runtime.inspect.line(InspectLayer.WATER, 8, FLOOR, 8), shown.get(alice));
             assertEquals("Gas: look at a block", shown.get(bob));
             runtime.inspect.quit(bob);
-            shown.clear();
-            for (int i = 0; i < 6 * every; i++) runtime.tick(1, NO_LIMIT); // alice's host stopped reporting
-            assertEquals(0, runtime.inspect.sessions(), "a session nobody keeps alive is dropped");
+            assertEquals(1, runtime.inspect.sessions(), "a player who leaves takes the session along");
 
             // the debug listings name the new engines
             List<String> engines = runtime.diagnostics.engines();

@@ -1,0 +1,127 @@
+package me.alex4386.typhon.core.inspect;
+
+import me.alex4386.typhon.core.field.FieldSample;
+import me.alex4386.typhon.core.geo.FeatureKind;
+import me.alex4386.typhon.core.platform.BlockKind;
+
+/**
+ * Everything the inspect tool shows of one block: what the fields say ({@link #f}, filled by
+ * {@code Fields.sample}) and what the plumbing says of the volcano whose ground it is. Mutable and
+ * reused. The same values travel to a client with the mod as {@link #slots}, by fixed slot id.
+ */
+public final class InspectSample {
+    public final FieldSample f = new FieldSample();
+    /** The volcano whose domain or site the point belongs to (uid 0 and "" if none). */
+    public long volcanoUid;
+    public String volcano = "";
+    /** The reservoir the point is in, else the one the volcano's vent draws on, else the shallowest (0: none). */
+    public int reservoirId;
+    /** Overpressure of that reservoir and the overpressure that ruptures its wall (Pa); NaN without one. */
+    public double chamberOverpressurePa = Double.NaN, chamberFailurePa = Double.NaN;
+    /** Temperature and crystal fraction of the reservoir's magma; NaN without one. */
+    public double chamberC = Double.NaN, chamberCrystals = Double.NaN;
+    /** The crystal fraction at which the volcano's magma locks up; NaN without a volcano. */
+    public double lockUp = Double.NaN;
+    /** {@code EruptionDriver.Alert} ordinal of the volcano, −1 without one. */
+    public int alert = -1;
+    /** Blocks the sample lies below the looked-at block, and the same in metres. */
+    public int probeDepth;
+    public double probeM;
+
+    // fixed slot ids of the wire: new slots go at the end
+    public static final int TEMPERATURE = 0, PEAK = 1, CLIMATE = 2, BACKGROUND = 3, CO2 = 4, SO2 = 5, H2S = 6, SULFUR = 7, TABLE = 8,
+            SATURATION = 9, STEAM = 10, BOILING = 11, LAVA_THICKNESS = 12, LAVA_TEMPERATURE = 13, LAVA_CRUST = 14, MAGMA = 15,
+            CRYSTALS = 16, SILICA = 17, OVERPRESSURE = 18, FAILURE = 19, CHAMBER_C = 20, CHAMBER_CRYSTALS = 21, LOCK_UP = 22,
+            ALERT = 23, FEATURE = 24, EAST = 25, NORTH = 26, UP = 27, PROBE_M = 28, MAGMA_FLAGS = 29, SLOTS = 30;
+
+    /** Names of the slots, by id: the keys of the web API's inspect object. */
+    public static final String[] SLOT_NAMES = {"temperatureC", "peakC", "climateC", "backgroundC", "co2Ppm", "so2Ppm", "h2sPpm", "sulfurKgPerM2",
+            "tableDepthM", "saturation", "steamKgPerM2S", "boilingC", "lavaThicknessM", "lavaTemperatureC", "lavaCrustM", "magmaFraction",
+            "crystalFraction", "silicaWt", "chamberOverpressurePa", "chamberFailurePa", "chamberC", "chamberCrystals", "lockUp", "alert",
+            "feature", "eastM", "northM", "upM", "probeM", "magmaFlags"};
+
+    /** The values by slot id. */
+    public float[] slots() {
+        float[] v = new float[SLOTS];
+        v[TEMPERATURE] = (float) f.temperatureC;
+        v[PEAK] = (float) f.peakC;
+        v[CLIMATE] = (float) f.climateC;
+        v[BACKGROUND] = (float) f.backgroundC;
+        v[CO2] = (float) f.co2Ppm;
+        v[SO2] = (float) f.so2Ppm;
+        v[H2S] = (float) f.h2sPpm;
+        v[SULFUR] = (float) f.sulfurKgPerM2;
+        v[TABLE] = (float) f.tableDepthM;
+        v[SATURATION] = (float) f.saturation;
+        v[STEAM] = (float) f.steamFluxKgPerM2S;
+        v[BOILING] = (float) f.boilingC;
+        v[LAVA_THICKNESS] = (float) f.lavaThicknessM;
+        v[LAVA_TEMPERATURE] = (float) f.lavaTemperatureC;
+        v[LAVA_CRUST] = (float) f.lavaCrustM;
+        v[MAGMA] = (float) f.magmaFraction;
+        v[CRYSTALS] = (float) f.crystalFraction;
+        v[SILICA] = (float) f.silicaWt;
+        v[OVERPRESSURE] = (float) chamberOverpressurePa;
+        v[FAILURE] = (float) chamberFailurePa;
+        v[CHAMBER_C] = (float) chamberC;
+        v[CHAMBER_CRYSTALS] = (float) chamberCrystals;
+        v[LOCK_UP] = (float) lockUp;
+        v[ALERT] = alert;
+        v[FEATURE] = f.feature == null ? 0 : f.feature.ordinal();
+        v[EAST] = (float) f.eastM;
+        v[NORTH] = (float) f.northM;
+        v[UP] = (float) f.upM;
+        v[PROBE_M] = (float) probeM;
+        v[MAGMA_FLAGS] = f.magmaFlags;
+        return v;
+    }
+
+    /** Takes the values of a message (a client): slots it does not know stay as they were, missing ones NaN. */
+    public InspectSample slots(float[] v, int x, int y, int z, int kind, int probeDepth, String volcano, int reservoirId) {
+        f.x = x;
+        f.y = y;
+        f.z = z;
+        f.material = kind >= 0 && kind < BlockKind.values().length ? BlockKind.values()[kind] : null;
+        f.temperatureC = at(v, TEMPERATURE);
+        f.peakC = at(v, PEAK);
+        f.climateC = at(v, CLIMATE);
+        f.backgroundC = at(v, BACKGROUND);
+        f.co2Ppm = at(v, CO2);
+        f.so2Ppm = at(v, SO2);
+        f.h2sPpm = at(v, H2S);
+        f.sulfurKgPerM2 = at(v, SULFUR);
+        f.tableDepthM = at(v, TABLE);
+        f.saturation = at(v, SATURATION);
+        f.steamFluxKgPerM2S = at(v, STEAM);
+        f.boilingC = at(v, BOILING);
+        f.lavaThicknessM = at(v, LAVA_THICKNESS);
+        f.lavaTemperatureC = at(v, LAVA_TEMPERATURE);
+        f.lavaCrustM = at(v, LAVA_CRUST);
+        f.magmaFraction = at(v, MAGMA);
+        f.crystalFraction = at(v, CRYSTALS);
+        f.silicaWt = at(v, SILICA);
+        chamberOverpressurePa = at(v, OVERPRESSURE);
+        chamberFailurePa = at(v, FAILURE);
+        chamberC = at(v, CHAMBER_C);
+        chamberCrystals = at(v, CHAMBER_CRYSTALS);
+        lockUp = at(v, LOCK_UP);
+        double a = at(v, ALERT);
+        alert = a == a ? (int) a : -1;
+        double feature = at(v, FEATURE);
+        f.feature = feature >= 0 && feature < FeatureKind.values().length ? FeatureKind.of((int) feature) : FeatureKind.NONE;
+        f.eastM = at(v, EAST);
+        f.northM = at(v, NORTH);
+        f.upM = at(v, UP);
+        probeM = at(v, PROBE_M);
+        double flags = at(v, MAGMA_FLAGS);
+        f.magmaFlags = flags == flags ? (int) flags : 0;
+        this.probeDepth = probeDepth;
+        this.volcano = volcano;
+        this.reservoirId = reservoirId;
+        return this;
+    }
+
+    private static double at(float[] v, int slot) {
+        return slot < v.length ? v[slot] : Double.NaN;
+    }
+}

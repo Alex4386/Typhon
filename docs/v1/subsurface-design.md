@@ -1,6 +1,6 @@
 # Typhon v1 — subsurface stage design
 
-Status: design, not yet implemented. Branch `v1`. This document is the contract for the seven
+Status: design, built through S7 (the "as built" notes in section 12 say where the code differs). Branch `v1`. This document is the contract for the seven
 implementation steps in section 12 (S1 to S7). It builds on `docs/v1/foundation-design.md`
 (settings layering, `GeoScale`, `Keys`, `HostWorld`, `WorldReads`, `WorldStore`/`RegionLayer`,
 `LavaWorld`, `WorldRuntime`) and duplicates none of it. Where it says "decision", the choice is
@@ -1550,7 +1550,17 @@ Everything not derived. Material properties and published law coefficients are n
 | gas: layer exchange at most 0.25 (diffusion) and 0.2 (drift) of a cell per step | gas layer (S2) | numerical | explicit stability with margin |
 | gas: a full-drift slope of 0.05 (`FULL_DRIFT_SLOPE`), patch freed under 1 ppm (`CLEAR_PPM`); what it held is booked as ventilated | gas layer (S2) | closure / tolerance | as the rows above; nothing is dropped unbooked |
 | transit density 2 kg/m³, viscosity 1.8e-5 Pa·s for every species | gas subsurface path (S2) | simplification | one buoyant Darcy speed per column; the species differ by a few 10 % |
-| inspect: a view older than 4 updates is not shown (`STALE_UPDATES`); look reach 64 blocks on the hosts | `Inspector` (S2) | presentation | a player who stopped looking loses the line; S7 owns the final values |
+| inspect: look reach 100 blocks (`Inspector.REACH`), fluids included; probe at most 4096 blocks; update every `inspect.updateTicks` | `Inspector` (S7) | presentation | what a player can point at; replaces the S2 values (64 blocks, a session dropped after 4 silent updates: sessions now live from `on` to quit) |
+| pins: 8 a player, sampled every 20 ticks, rings of 120 samples, 16 of them on the wire | `Inspector`, `Pin` (S7) | presentation | two minutes of trend at one sample a second; small enough to send every update |
+| overlay: 33 × 33 blocks, every 2nd update, the cell's temperature (not interpolated) | `Inspector.cells` (S7) | presentation / cost | the design's square; the cell value costs half the interpolated one |
+| bar and marker scales: 0–1200 °C, water table 0–64 m, lava 0–8 m, gas and magma as fractions | `InspectLayer.fraction` (S7) | presentation | colour ramps only; no physics reads them |
+| controls: 10 a second a player | `Inspector.control` (S7) | abuse limit | the design's rate; a key held down cannot flood the world lock |
+| feed: view distance + 64 blocks; states every 10 ticks, subsurface streams every 20, features every 40; a viewer unreported for 100 ticks is not planned for | `VisualFeed` (S7) | presentation / cost | the design's range; the periods spread the planning over ticks (each player has its own phase) |
+| feed: at most 512 messages waiting a player (the least urgent dropped and planned again on its next change), 256 effects a tick, 2048 lava cells a vent | `Viewer`, `VisualFeed` (S7) | memory bound | bounds what a slow or absent client can pile up; 2048 cells are 18 kB, two ticks of the default budget |
+| feed: credit of `visual.bytesPerTick` a tick, at most one part (32 KiB) of burst | `Viewer.drain` (S7) | rate limit | the average is the setting; the first piece of a message always goes, so nothing waits forever |
+| subsurface messages built once per 20 ticks for every player together | `VisualFeed.queueBuilt` (S7) | cost | data shown to many players is at most one period old; planning for 100 players fell from 3.2 to 0.4 ms a tick |
+| wire quantisation: temperature 24 steps per doubling of 1 + T, ppm 12 per doubling, flux 25 per decade from 1e-8, silica 35–80 wt%, fractions ×255 | `VisualProtocol` (S7) | resolution | a few % per step, enough for colours and HUD lines; the INSPECT message carries floats |
+| parts of 32 KiB, a message at most 4 MiB, 64 open streams, 10 s idle | `Chunker`, `Reassembler` (S7) | protocol bounds | the design's values |
 | `MAX_POCKETS` 256 lava pockets kept, the largest first | `CaveObserver` (S2) | performance | candidates for Gaia only |
 | `geo.reservoirDepth` 10 m | shallow state | resolution | sub-cell near-surface layer (hephaestus) |
 | 37 °C, saturation 0.6 and 0.5, 80–160 °C | feature names | naming / mineral stability | hot-spring definition (above body temperature); a geyser needs liquid; cinnabar deposition range (hephaestus) |
@@ -2366,6 +2376,9 @@ boss bar and particles through the same `InspectView`.
 
 ## 9. Protocol v2 (`visual`)
 
+As built in S7: the byte layout is in the javadoc of `VisualProtocol`, which is the reference; the
+differences from the table below are listed under "S7 as built".
+
 Channel `typhon:visual`, `VERSION = 2`, big-endian, `u8 type` + body. `HELLO(1)` is unchanged
 (fixed across versions); `STATE(2)` keeps its body but its lava cells are now chosen per viewer.
 `VisualMessage` permits the records below. Decoders validate every count against the remaining
@@ -3131,6 +3144,79 @@ scroll and pin two points (manual check noted in the commit, plus unit tests of 
 view); on Fabric a mod client receives `INSPECT` and a vanilla client the fallback (game test); a
 3 MiB state arrives through `PART`; a player far from every volcano receives no subsurface bytes
 (feed test); `VisualFeedBenchmark` and `InspectBenchmark` report.
+
+#### S7 as built
+
+Delivered as one commit.
+
+- **Inspect** (`core/.../inspect`): `InspectLayer` (six layers, each with one primary value, its
+  overlay byte and its colour fraction), `InspectSample` (a `FieldSample` plus the volcano, its
+  reservoir, the chamber's pressure and limit, lock-up and alert; 30 fixed slots for the wire),
+  `Pin` (a ring of 120 samples of every layer, not only the shown one), `InspectSession`,
+  `InspectView` and `Inspector` (sessions, toggle, layer, cycle, depth, overlay, pins, controls,
+  sample, the update, the views, the lines, `pins` and `watch`).
+- **`Fields.sample` completed**: lava (thickest field of the column), magma fraction, crystals,
+  silica, body id and flags, the feature of the column, and the deformation vector of the column.
+- **Feed** (`core/.../visual`): `Viewer`, `VisualFeed`, `Chunker`, `Reassembler` and the ten new
+  message records; `VisualProtocol` is version 2. The volcano state is built in core
+  (`VisualFeed.state`) from the conduits, with the lava cells nearest each player; the Paper plugin
+  adds its engines' bombs, ash, flows, crater and status through `VisualFeed.Extras`.
+- **Commands**: `inspect [on|off]`, `layer`, `depth`, `overlay`, `pin`, `unpin`, `pins`, `watch` are
+  core executors on the player's session; the host verb `INSPECT` only gives the tool.
+  `/typhon debug cell` (and so `GET /v1/inspect`) returns every slot and every layer's line.
+- **Paper**: `TyphonInspect` (per-player task on the player's scheduler: snapshot, drain, action
+  bar, boss bar, dust to that player only, world change), `TyphonToolEvents` (the tagged tool, its
+  clicks and the sneak-scroll), `TyphonVisualChannel` (hello, controls, extras; its broadcast task is gone).
+- **Fabric**: `FabricInspect` (the same on the server thread, the tool as a recovery compass with
+  custom data, `ItemEvents.USE`, `BlockEvents.USE_ITEM_ON`, `AttackBlockCallback`,
+  `PlayerBlockBreakEvents`), `FabricVolcano.snapshot` deleted; client: `InspectHud` (panel,
+  sparklines, five keys), `ClientOverlayHook`, the v2 decoder through a `Reassembler`, and the
+  subsurface streams kept by key.
+
+Deviations, with reasons:
+
+- **No `Host.viewers`, `Host.send`, `Host.show`.** As in S2 the Fabric mod has no `Host`. The host
+  writes each player's `Viewer` snapshot (`at`, `look`, `mod`, `VisualFeed.seen`) from the player's
+  thread and drains it with a `VisualFeed.Out` (send, show, hide) on the same thread; the feed and
+  the inspector only read the snapshot under the world lock. This is section 3's "viewers are
+  snapshots" with the call direction reversed, which is what Folia needs: nothing in the core reaches a player.
+- **Only players with the mod or inspect on are reported.** A vanilla player who does not inspect
+  costs nothing; the position list for block expression and effects (`WorldRuntime.viewers`) is unchanged.
+- **Sneak-scroll is handled by the server for every client** (Paper `PlayerItemHeldEvent`, Fabric
+  by watching the selected slot), not by the mod; the mod's keys send `INSPECT_CONTROL`. One block
+  per notch: cells are one block high, so "one cell height" is one block. The keys are unbound by
+  default to avoid clashing with other mods.
+- **Overlay**: the server sends `INSPECT_CELLS`; the client keeps the last square in
+  `ClientOverlayHook.Keep` and draws nothing. The existing client code draws particles only, so
+  translucent quads are not cheap here; the renderer comes with the rendering stage.
+- **Fallback selection** is a table (`VisualFeed.Fallback`): the inspect view is covered from
+  version 2; the geothermal effects are covered by no version yet, because the mod does not draw
+  `EFFECTS`, so every player keeps the vanilla particles. `vanillaOnly` on Paper stays the switch
+  point for the stand-in entities.
+- **`agree`** speaks version 2 only: a version-1 client is answered with nothing (no backward
+  compatibility), where the old rule spoke the lower version.
+- **`GAS`** carries the patch's cell shift and four arrays for the rectangle of the patch's layer that
+  may hold gas, sampled at the ground at each cell's centre; `HEAT_SLICE` states come from the
+  cell's material (void for air and water) and the magma cells (melt where `MOLTEN`, else mush).
+- **A server takes no `PART` from a client.** Clients send only `HELLO` and `INSPECT_CONTROL`, both small.
+- **The forecast line in the magma layer** waits for the forecast (S8), and the `stress` layer for the
+  stress field (S8).
+- **The design's "the action bar starts with -40 m"**: the depth printed is the real one, the
+  difference of the two blocks' elevations, so 58 blocks at 40 m a block underground print as about 2300 m.
+
+Measured (`InspectBenchmark`, `VisualFeedBenchmark`, OpenJ9 27, 16 threads): one sample 1.6 µs; one
+view 13.5 µs; one `INSPECT` message 2.4 µs; an update with pins 7–12 µs a player; an overlay square
+0.6 ms (heat) and 0.2 ms (magma); feed planning for 100 players with the mod, half of them
+inspecting, 0.4 ms a tick on average (9 ms in the first tick, when everything is new); one volcano
+state 1.3 µs without lava; one plumbing message 7 µs.
+
+The game tests share one persisted world: a test that fails half-way leaves its volcano, and in the
+next run the leftover perturbed the heat-and-gas and the breach tests once (both passed again on a
+fresh world and on three reruns). The inspect game test now deletes its volcano in `finally`.
+
+Not checked by hand: no Paper server or Fabric client was run. The Paper side is compiled and its
+tests pass; the Fabric game test drives two mock players through the commands and the server's
+feed, but no client decoded a packet on screen.
 
 ## 13. Risks
 

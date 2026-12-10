@@ -5,7 +5,6 @@ import me.alex4386.typhon.core.command.CommandException;
 import me.alex4386.typhon.core.command.CommandHost;
 import me.alex4386.typhon.core.command.Reply;
 import me.alex4386.typhon.core.command.Sender;
-import me.alex4386.typhon.core.inspect.InspectLayer;
 import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.settings.SetResult;
 import me.alex4386.typhon.core.settings.Setting;
@@ -175,19 +174,11 @@ final class FabricActions implements CommandHost {
         return Reply.of().line("Froze the lava of %s%s (%d field(s)).", v.name(), args.has("vent") ? " at vent " + args.word("vent") : "", frozen).build();
     }
 
+    /** {@code /typhon inspect on|off}: the core has switched the session; the tool goes into the inventory. */
     private Reply inspect(Sender sender, Args args) throws CommandException {
         ServerPlayer player = sender.player() == null ? null : server().getPlayerList().getPlayer(sender.player());
-        if (player == null) throw new CommandException("only a player can inspect: the display is about the block you look at");
-        String action = args.word("action");
-        InspectLayer layer;
-        if (action.equals("layer")) {
-            layer = InspectLayer.of(args.word("layer"));
-        } else {
-            Boolean on = args.get("state");
-            boolean now = TyphonMod.inspecting(player) != null;
-            layer = (on == null ? !now : on) ? (now ? TyphonMod.inspecting(player) : InspectLayer.HEAT) : null;
-        }
-        TyphonMod.inspect(player, layer);
-        return Reply.of().line(layer == null ? "Inspect is off." : "Inspecting " + layer.name().toLowerCase(Locale.ROOT) + ": look at a block.").build();
+        if (player == null) throw new CommandException("only a player can inspect: the tool shows the block you look at");
+        if (!"on".equals(args.word("action"))) return Reply.of().build();
+        return FabricInspect.give(player) ? Reply.of().line("The inspect tool is in your inventory.").build() : Reply.of().build();
     }
 }

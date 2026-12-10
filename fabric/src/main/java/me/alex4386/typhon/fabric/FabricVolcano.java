@@ -4,24 +4,16 @@ import me.alex4386.typhon.core.driver.EruptionDriver;
 import me.alex4386.typhon.core.lava.LavaConfig;
 import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.physics.Magma;
-import me.alex4386.typhon.core.physics.MagmaSystem;
 import me.alex4386.typhon.core.plumbing.ConduitState;
 import me.alex4386.typhon.core.plumbing.ControlMode;
 import me.alex4386.typhon.core.plumbing.Plumbing;
-import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentOutput;
-import me.alex4386.typhon.core.platform.BlockPos;
 import me.alex4386.typhon.core.settings.Clock;
 import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
-import me.alex4386.typhon.core.visual.VentVisual;
-import me.alex4386.typhon.core.visual.VisualProtocol;
-import me.alex4386.typhon.core.visual.VolcanoVisual;
 import me.alex4386.typhon.core.world.WorldVolcano;
 
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * One volcano on a Fabric server: a view of the core's {@link WorldVolcano}, which holds everything
@@ -48,9 +40,8 @@ public final class FabricVolcano {
     private final LavaConfig lavaConfig = new LavaConfig();
     /** Whether the vent was supplying lava at the last step. */
     private boolean supplying = true;
-    /** What the vent did over the last period, and the unrest of the volcano. */
+    /** What the vent did over the last period. */
     private VentOutput lastOutput = new VentOutput();
-    private Unrest lastUnrest = new Unrest(0, 0, 0, 0);
 
     FabricVolcano(WorldVolcano core, TyphonMod.Dimension in) {
         this.core = core;
@@ -109,7 +100,6 @@ public final class FabricVolcano {
         EruptionDriver.Tick tick = core.plumbing.poll(core.plumbing.mainVent).tick();
         alert = tick.alert();
         lastOutput = tick.vent();
-        lastUnrest = tick.unrest();
         return tick;
     }
 
@@ -129,29 +119,4 @@ public final class FabricVolcano {
         // else: the volcano was re-scaled; its old field only writes the rock it still owes closed columns
     }
 
-    /**
-     * What a client with the mod draws from. Ash, flows and bombs stay empty until their engines exist.
-     * shortcut: the lava cells nearest the vent, the same for every player; pick them by distance to each
-     * player once the client draws them.
-     */
-    public VolcanoVisual snapshot(long tick) {
-        ConduitState conduit = conduit();
-        MagmaSystem system = conduit == null ? null : conduit.system;
-        boolean erupting = erupting();
-        VentOutput out = lastOutput;
-        Unrest unrest = lastUnrest;
-        GeoScale scale = scale();
-        float radius = (float) scale.metresToBlocks(conduit == null ? Plumbing.USER_CONDUIT_RADIUS_M : conduit.radiusM); // no crater is dug yet
-        float temperature = (float) magma().temperatureC();
-        VentVisual.Plume plume = out.plumeHeightM > 0 ? new VentVisual.Plume(
-                (float) scale.metresToBlocks(out.plumeHeightM), radius, (float) out.ashKgPerS, temperature) : null;
-        VentVisual.Fountain fountain = out.fountainHeightM > 0 ? new VentVisual.Fountain(
-                (float) scale.metresToBlocks(out.fountainHeightM), (float) (out.lavaKgPerS + out.bombKgPerS), temperature) : null;
-        return new VolcanoVisual(name, tick, List.of(new VentVisual(VENT, x + 0.5, y + 1, z + 0.5, radius,
-                erupting, erupting ? system.classifier.style() : null,
-                new VentVisual.UnrestVisual(unrest.alertLevel(driver.config.backgroundQuakesPerDay),
-                        (float) unrest.quakesPerDay(), (float) unrest.upliftM(), (float) unrest.gasFluxKgPerS()),
-                plume, fountain, List.of(), List.of(), List.of(),
-                lava().visual(new BlockPos(x, y + 1, z), x, z, VisualProtocol.MAX_LAVA_CELLS))));
-    }
 }

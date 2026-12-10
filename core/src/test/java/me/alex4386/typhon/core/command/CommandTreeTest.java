@@ -136,6 +136,8 @@ class CommandTreeTest {
     void theTreeIsTheDesignedOne() {
         Set<String> expected = Set.of(
                 "/typhon", "/typhon help", "/typhon create", "/typhon list", "/typhon near", "/typhon inspect", "/typhon inspect layer",
+                "/typhon inspect depth", "/typhon inspect overlay", "/typhon inspect pin", "/typhon inspect unpin", "/typhon inspect pins",
+                "/typhon inspect watch",
                 "/typhon settings", "/typhon settings global", "/typhon settings world", "/typhon settings volcano",
                 "/typhon settings volcano <volcano>", "/typhon gaia", "/typhon gaia enable", "/typhon gaia disable", "/typhon gaia spawn",
                 "/typhon gaia candidates", "/typhon gaia spacing", "/typhon sprint", "/typhon recover", "/typhon web", "/typhon debug",
@@ -339,6 +341,45 @@ class CommandTreeTest {
         assertNotNull(host.runtime.volcano("Hekla"));
         assertTrue(run(console, "volcano Hekla delete").ok());
         assertNull(host.runtime.volcano("Hekla"));
+    }
+
+    @Test
+    void theInspectCommandsActOnThePlayersSession() {
+        TestSender alex = TestSender.player(true);
+        assertFalse(run(console, "typhon inspect on").ok(), "the console has no look");
+        assertTrue(run(alex, "typhon inspect on").ok());
+        var inspect = host.runtime.inspect;
+        assertTrue(inspect.find(alex.player()).on);
+        assertTrue(run(alex, "typhon inspect layer magma").ok());
+        assertEquals(me.alex4386.typhon.core.inspect.InspectLayer.MAGMA, inspect.find(alex.player()).layer);
+        assertFalse(run(alex, "typhon inspect layer stress").ok(), "a layer of a later stage is not offered");
+        assertTrue(run(alex, "typhon inspect depth 23").ok());
+        assertEquals(23, inspect.find(alex.player()).probeDepth);
+        assertTrue(run(alex, "typhon inspect depth off").ok());
+        assertEquals(0, inspect.find(alex.player()).probeDepth);
+        assertFalse(run(alex, "typhon inspect depth deep").ok());
+        Reply pinned = run(alex, "typhon inspect pin vent");
+        assertTrue(pinned.ok(), pinned.lines().toString());
+        assertEquals("vent", inspect.find(alex.player()).pins[0].label);
+        assertEquals(100, inspect.find(alex.player()).pins[0].y, "the block the player looks at");
+        assertTrue(run(alex, "typhon inspect pin at 5 90 5").ok(), "a position, without a label");
+        assertEquals(90, inspect.find(alex.player()).pins[1].y);
+        assertTrue(run(alex, "typhon inspect pin rim at 6 90 6").ok());
+        assertEquals("rim", inspect.find(alex.player()).pins[2].label);
+        assertTrue(run(alex, "typhon inspect pins").lines().size() >= 4);
+        assertTrue(run(alex, "typhon inspect watch 30").ok());
+        assertTrue(run(alex, "typhon inspect unpin 2").ok());
+        assertFalse(run(alex, "typhon inspect unpin 2").ok());
+        assertTrue(run(alex, "typhon inspect unpin all").ok());
+        assertEquals(0, inspect.find(alex.player()).pinCount());
+        assertTrue(run(alex, "typhon inspect overlay").ok());
+        assertTrue(inspect.find(alex.player()).overlay);
+        assertTrue(run(alex, "typhon inspect").ok(), "toggles");
+        assertFalse(inspect.find(alex.player()).on);
+        assertFalse(run(TestSender.player(false), "typhon inspect on").ok(), "needs typhon.inspect");
+        Reply cell = run(console, "typhon debug cell at 0 50 0 w");
+        assertTrue(cell.ok() && cell.data().has("temperatureC") && cell.data().has("magmaFraction") && cell.data().get("volcano") != null,
+                "the web's inspect route gets the whole sample: " + cell.data());
     }
 
     @Test

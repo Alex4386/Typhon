@@ -21,6 +21,10 @@ public final class Fields {
     private final HeatField.DomainAt domainAt;
     private final Groundwater water;
     private final GasField gas;
+    private me.alex4386.typhon.core.plumbing.MagmaCells magma;
+    private me.alex4386.typhon.core.plumbing.Deformation deformation;
+    private me.alex4386.typhon.core.geo.Geothermal geo;
+    private final double[] vector = new double[3];
 
     public Fields(HeatField heat, Groundwater water, GasField gas, SurfaceModel surface, LavaWorld lava, HeatField.DomainAt domainAt) {
         this.heat = heat;
@@ -29,6 +33,41 @@ public final class Fields {
         this.surface = surface;
         this.lava = lava;
         this.domainAt = domainAt;
+    }
+
+    /** The plumbing's magma cells and ground displacement, read by {@link #sample}; set once by the runtime. */
+    public void magma(me.alex4386.typhon.core.plumbing.MagmaCells magma, me.alex4386.typhon.core.plumbing.Deformation deformation) {
+        this.magma = magma;
+        this.deformation = deformation;
+    }
+
+    /** The geothermal features, read by {@link #sample}; set once by the runtime. */
+    public void features(me.alex4386.typhon.core.geo.Geothermal geo) {
+        this.geo = geo;
+    }
+
+    /** Elevation of a block over the datum (m) in the geometry of its column; NaN where the world has none. */
+    public double elevationM(int x, int y, int z) {
+        ScaleDomain domain = domainAt.at(x, z);
+        return domain == null ? Double.NaN : domain.scale.elevationM(y);
+    }
+
+    /** Top solid block of a column as the surface model has it; {@code fallback} where the world has no geometry. */
+    public int topY(int x, int z, int fallback) {
+        ScaleDomain domain = domainAt.at(x, z);
+        return domain == null ? fallback : surface.topY(x, z, domain.scale.datumY());
+    }
+
+    /** Lava standing on a column (m): the thickest of the world's lava fields there. Reads nothing from the world. */
+    public double lavaThicknessM(int x, int z) {
+        double best = 0;
+        for (me.alex4386.typhon.core.lava.LavaField field : lava.fields()) best = Math.max(best, field.thicknessM(x, z));
+        return best;
+    }
+
+    /** Volume fraction of magma in the cell of a block, 0 to 1. */
+    public double magmaFraction(int x, int y, int z) {
+        return magma == null ? 0 : magma.m(x, y, z);
     }
 
     /** Rock temperature at a block (°C), interpolated between the centres of the cells around it. */
@@ -56,6 +95,11 @@ public final class Fields {
         ScaleDomain domain = domainAt.at(x, z);
         if (domain == null) return surface.climateC(x, z);
         return heat.temperatureC(x, surface.topY(x, z, domain.scale.datumY()), z);
+    }
+
+    /** Temperature of the cell holding a block (°C), not interpolated: cheaper, for maps of many blocks. */
+    public double cellC(int x, int y, int z) {
+        return heat.temperatureC(x, y, z);
     }
 
     /** Highest temperature the rock at a block reached (°C). */
@@ -129,5 +173,35 @@ public final class Fields {
         out.h2sPpm = gas.ppm(GasSpecies.H2S, x, y, z);
         out.sulfurKgPerM2 = gas.sulfurKgPerM2(x, z);
         out.acidDosePpmS = gas.acidDosePpmS(x, z);
+        out.lavaThicknessM = 0;
+        out.lavaTemperatureC = Double.NaN;
+        out.lavaCrustM = 0;
+        for (me.alex4386.typhon.core.lava.LavaField field : lava.fields()) {
+            double thickness = field.thicknessM(x, z);
+            if (!(thickness > out.lavaThicknessM)) continue;
+            out.lavaThicknessM = thickness;
+            out.lavaTemperatureC = field.temperatureC(x, z);
+            out.lavaCrustM = field.crustM(x, z);
+        }
+        if (magma != null) {
+            out.magmaFraction = magma.m(x, y, z);
+            out.crystalFraction = magma.crystalFraction(x, y, z);
+            out.silicaWt = magma.silicaWt(x, y, z);
+            out.bodyId = magma.body(x, y, z);
+            out.magmaFlags = magma.flags(x, y, z);
+        } else {
+            out.magmaFraction = 0;
+            out.crystalFraction = out.silicaWt = Double.NaN;
+            out.bodyId = out.magmaFlags = 0;
+        }
+        out.feature = geo == null ? me.alex4386.typhon.core.geo.FeatureKind.NONE : geo.kindAt(x, z);
+        if (deformation != null) {
+            deformation.vector(x, z, vector);
+            out.eastM = vector[0];
+            out.northM = vector[1];
+            out.upM = vector[2];
+        } else {
+            out.eastM = out.northM = out.upM = 0;
+        }
     }
 }

@@ -125,11 +125,6 @@ public final class TyphonMod implements ModInitializer {
         // the block changes of this host all reach the cached reads (a mixin on every change of a loaded
         // chunk): nothing has to be read again on a timer
         runtime.lava.terrainRefreshTicks = 0;
-        // the inspect line goes above the hotbar; called from the world's tick, on the server thread
-        runtime.inspect.display((who, view) -> {
-            ServerPlayer player = level.getServer().getPlayerList().getPlayer(who);
-            if (player != null) player.sendOverlayMessage(Component.literal(view.actionBar()));
-        });
         Dimension in = new Dimension(id, level, world, runtime);
         dimensions.put(level, in);
         LevelData.RespawnData spawn = level.getServer().getRespawnData();
@@ -210,54 +205,14 @@ public final class TyphonMod implements ModInitializer {
         if (in != null) in.runtime().blockChanged(x, y, z);
     }
 
-    /** Players with the inspect display on (/typhon inspect), and the layer each looks at. Server thread only. */
-    private static final Map<UUID, InspectLayer> inspecting = new HashMap<>();
-
-    /** Turns the inspect display of a player on in that layer, or off (null). */
-    public static void inspect(ServerPlayer player, InspectLayer layer) {
-        if (layer != null) {
-            inspecting.put(player.getUUID(), layer);
-            return;
-        }
-        if (inspecting.remove(player.getUUID()) != null) dimension(player.level()).runtime().inspect.quit(player.getUUID());
-    }
-
-    public static InspectLayer inspecting(ServerPlayer player) {
-        return inspecting.get(player.getUUID());
-    }
-
-    /** How far an inspecting player's look reaches (blocks). */
-    private static final double INSPECT_REACH = 64;
-
-    /** Tells each world's inspector what its inspecting players look at; the line comes back with the world's tick. */
-    private static void reportLooks(MinecraftServer server) {
-        for (var it = inspecting.entrySet().iterator(); it.hasNext(); ) {
-            Map.Entry<UUID, InspectLayer> entry = it.next();
-            ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
-            if (player == null) {
-                it.remove();
-                continue;
-            }
-            net.minecraft.world.phys.HitResult hit = player.pick(INSPECT_REACH, 1f, false);
-            boolean block = hit instanceof net.minecraft.world.phys.BlockHitResult found && found.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK;
-            net.minecraft.core.BlockPos at = block ? ((net.minecraft.world.phys.BlockHitResult) hit).getBlockPos() : net.minecraft.core.BlockPos.ZERO;
-            dimension(player.level()).runtime().inspect.look(entry.getKey(), entry.getValue(), block, at.getX(), at.getY(), at.getZ());
-        }
-    }
-
-    /** Players who said hello, with the protocol version agreed with them. Server thread only. */
-    private static final Map<UUID, Integer> modPlayers = new HashMap<>();
-
     @Override
     public void onInitialize() {
         PayloadTypeRegistry.serverboundPlay().register(VisualPayload.TYPE, VisualPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(VisualPayload.TYPE, VisualPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(VisualPayload.TYPE,
-                (payload, context) -> onMessage(context.player(), payload));
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
-            modPlayers.remove(handler.player.getUUID());
-            inspect(handler.player, null);
-        });
+                (payload, context) -> FabricInspect.onMessage(context.player(), payload));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> FabricInspect.quit(handler.player));
+        FabricInspect.register();
 
         // A dimension's runtime lives as long as its level: opened when it loads, saved whenever the
         // server saves (never on a timer of our own), closed when it unloads.
@@ -267,8 +222,7 @@ public final class TyphonMod implements ModInitializer {
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             for (ServerLevel level : new ArrayList<>(dimensions.keySet())) close(level);
             volcanoes.clear();
-            modPlayers.clear();
-            inspecting.clear();
+            FabricInspect.clear();
             if (io != null) io.close();
             io = null;
         });
@@ -286,18 +240,6 @@ public final class TyphonMod implements ModInitializer {
                 FabricCommands.register(dispatcher, me.alex4386.typhon.core.command.TyphonCommands.build(new FabricActions())));
     }
 
-    private static void onMessage(ServerPlayer player, VisualPayload payload) {
-        try {
-            if (!(VisualProtocol.decode(payload.data()) instanceof Hello hello)) return; // clients only say hello
-            int version = VisualProtocol.agree(hello.version());
-            if (version == 0) return;
-            modPlayers.put(player.getUUID(), version);
-            ServerPlayNetworking.send(player, new VisualPayload(new Hello(version, "typhon-fabric " + version())));
-        } catch (IOException e) {
-            // broken: ignore, as any other unknown payload
-        }
-    }
-
     public static String version() {
         return FabricLoader.getInstance().getModContainer(MOD_ID)
                 .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("?");
@@ -309,7 +251,7 @@ public final class TyphonMod implements ModInitializer {
         // slice of budget.tickMillis. One thread owns every chunk here, so what the engines asked of the
         // world is served right after.
         int n = dimensions.size();
-        if (!inspecting.isEmpty()) reportLooks(server);
+        FabricInspect.report(server);
         if (n > 0) {
             WorldRuntime[] runtimes = new WorldRuntime[n];
             int i = 0;
@@ -323,10 +265,11 @@ public final class TyphonMod implements ModInitializer {
             for (Dimension in : dimensions.values()) {
                 steam(in);
                 ServerLevel level = in.level();
-                in.runtime().geo.drainEffects((kind, x, y, z, intensity) -> FabricEffects.show(level, kind, x, y, z, intensity));
+                in.runtime().drainEffects((kind, x, y, z, intensity) -> FabricEffects.show(level, kind, x, y, z, intensity));
                 in.world().resendBiomes();
             }
             if (server.getTickCount() % 20 == 0) FabricEffects.second(server);
+            FabricInspect.drain(server);
         }
         for (FabricVolcano volcano : volcanoes.values()) {
             if (!period) {
@@ -346,15 +289,6 @@ public final class TyphonMod implements ModInitializer {
                 });
             }
             volcano.stepLava(1);
-            if (modPlayers.isEmpty()) continue;
-            // shortcut: every volcano of the dimension goes to every player with the mod in it;
-            // filter by distance when worlds with many volcanoes show a need.
-            VisualPayload state = null;
-            for (ServerPlayer player : volcano.in.level().players()) {
-                if (!modPlayers.containsKey(player.getUUID())) continue;
-                if (state == null) state = new VisualPayload(volcano.snapshot(server.getTickCount()));
-                ServerPlayNetworking.send(player, state);
-            }
         }
     }
 

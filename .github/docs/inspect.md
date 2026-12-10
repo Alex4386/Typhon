@@ -1,0 +1,56 @@
+[<  Return to Typhon Docs](/DOCS.md)
+
+# Inspect tool
+<p align="right">Last Updated: <b>v1</b></p>
+
+The inspect tool shows what the simulation holds at the block you look at: rock temperature,
+groundwater, gas, lava, magma, and the chamber of the volcano whose ground it is. Values update
+every `inspect.updateTicks` (5 ticks).
+
+`/typhon inspect on` turns it on and puts the tool (a recovery compass named *Inspect*) in your
+inventory. `/typhon inspect off` turns it off. Permission `typhon.inspect`.
+
+## Using the tool
+| Action | What it does |
+|---|---|
+| right click | next layer |
+| sneak + right click | previous layer |
+| left click on a block | pin it, or unpin it if it is pinned |
+| sneak + scroll | probe one block deeper or shallower |
+
+The tool never breaks a block. Every action has a command too (see below).
+
+## Layers
+| Layer | Line | Bar |
+|---|---|---|
+| `overview` | volcano, temperature, water table, worst gas | chamber pressure against the pressure that breaks its wall |
+| `heat` | temperature, highest temperature reached, background, steam | temperature |
+| `water` | depth of the water table, saturation, boiling point | saturation |
+| `gas` | CO2, SO2, H2S, sulfur in the ground | worst gas against its damage limit |
+| `lava` | thickness, temperature, crust | lava temperature |
+| `magma` | silica, temperature, crystals, reservoir, ground movement | crystals against the lock-up fraction |
+
+Without the mod you see the line above the hotbar, a boss bar, and dust around the block and your
+pins. With the Fabric mod you see a panel with every layer at once and your pins with their recent
+values instead.
+
+## Probe and pins
+- `/typhon inspect depth <blocks|off>` samples that many blocks below the block you look at, so you
+  can read a chamber or a water table without digging. The line then starts with the depth in metres.
+- `/typhon inspect pin [label] [at …]` pins the block you look at, or a position. At most 8 pins.
+  Pins are sampled once a second; the last two minutes are kept.
+- `/typhon inspect pins` lists the pins with every layer's value.
+- `/typhon inspect watch [seconds]` shows how each pin changed over the window, per minute.
+- `/typhon inspect unpin <n|all>` removes pins.
+
+## Fabric mod
+- `/typhon inspect overlay [on|off]`: the server sends the cells of the shown layer around the block
+  you look at. The mod receives them but does not draw them yet.
+- Keys for next layer, pin, overlay, deeper and shallower are in the controls menu under
+  *Typhon inspect*. They are unbound until you bind them.
+- A player with the mod near a volcano who has inspect on is also sent the volcano's plumbing,
+  magma, heat and gas, for screens that come later. Players without inspect on are not.
+  `visual.bytesPerTick` limits what each player is sent.
+
+## Web API
+`GET /v1/inspect?world=&x=&y=&z=` returns the same values for one block.

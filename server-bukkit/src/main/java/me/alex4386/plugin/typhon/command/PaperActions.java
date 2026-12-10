@@ -21,7 +21,6 @@ import me.alex4386.typhon.core.command.CommandHost;
 import me.alex4386.typhon.core.command.ConfigNode;
 import me.alex4386.typhon.core.command.Reply;
 import me.alex4386.typhon.core.command.Sender;
-import me.alex4386.typhon.core.inspect.InspectLayer;
 import me.alex4386.typhon.core.plumbing.SeismicEvent;
 import me.alex4386.typhon.core.settings.SetResult;
 import me.alex4386.typhon.core.settings.Setting;
@@ -560,19 +559,14 @@ public final class PaperActions implements CommandHost {
         return Reply.of().line("The map of %s is queued for rendering.", volcano.name).build();
     }
 
+    /** {@code /typhon inspect on|off}: the core has switched the session; the tool goes into the inventory and the player is reported. */
     private Reply inspect(Sender sender, Args args) throws CommandException {
         Player p = player(sender);
-        if (p == null) throw new CommandException("only a player can inspect: the display is about the block you look at");
-        InspectLayer layer;
-        if ("layer".equals(args.word("action"))) {
-            layer = InspectLayer.of(args.word("layer"));
-        } else {
-            Boolean on = args.get("state");
-            InspectLayer now = me.alex4386.plugin.typhon.TyphonInspect.layer(p);
-            layer = (on == null ? now == null : on) ? (now != null ? now : InspectLayer.HEAT) : null;
-        }
-        me.alex4386.plugin.typhon.TyphonInspect.set(p, layer);
-        return Reply.of().line(layer == null ? "Inspect is off." : "Inspecting " + layer.name().toLowerCase(Locale.ROOT) + ": look at a block.").build();
+        if (p == null) throw new CommandException("only a player can inspect: the tool shows the block you look at");
+        if (!"on".equals(args.word("action"))) return Reply.of().build();
+        boolean given = me.alex4386.plugin.typhon.TyphonInspect.give(p);
+        me.alex4386.plugin.typhon.TyphonInspect.track(p);
+        return given ? Reply.of().line("The inspect tool is in your inventory.").build() : Reply.of().build();
     }
 
     private Reply near(Sender sender, Args args) throws CommandException {

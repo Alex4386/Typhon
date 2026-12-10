@@ -33,8 +33,14 @@ supply when it is full.
 | `/typhon create <name> [dynamics\|guided\|manual] [at <x> <y> <z> [world]]` | a volcano with a site and a main vent. | `typhon.create` |
 | `/typhon list [world]` | volcanoes: mode, alert, erupting, distance. | `typhon.list` (everyone) |
 | `/typhon near [at <x> <y> <z> [world]]` | volcanoes and vents near a position, and the hazards there. | `typhon.near` (everyone) |
-| `/typhon inspect [on\|off]` | the inspect display: live values of the block you look at. | `typhon.inspect` |
-| `/typhon inspect layer <heat\|water\|gas>` | what the display shows. | `typhon.inspect` |
+| `/typhon inspect [on\|off]` | the inspect tool: live values of the block you look at. | `typhon.inspect` |
+| `/typhon inspect layer <overview\|heat\|water\|gas\|lava\|magma>` | what the tool shows. | `typhon.inspect` |
+| `/typhon inspect depth <blocks\|off>` | probe that far below the block you look at. | `typhon.inspect` |
+| `/typhon inspect overlay [on\|off]` | colour the cells around the block you look at (clients with the mod). | `typhon.inspect` |
+| `/typhon inspect pin [label] [at <x> <y> <z> [world]]` | pin the block you look at, or a position (at most 8). | `typhon.inspect` |
+| `/typhon inspect unpin <n\|all>` | remove a pin, or all. | `typhon.inspect` |
+| `/typhon inspect pins` | table of the pinned points and their values. | `typhon.inspect` |
+| `/typhon inspect watch [seconds]` | how the pins changed over a window (default 60 s). | `typhon.inspect` |
 | `/typhon settings global [key] [value\|inherit]` | list / show / set a server-wide setting. | `typhon.settings` |
 | `/typhon settings world [world] [key] [value\|inherit]` | list / show / set a setting of a world (yours without one). | `typhon.settings` |
 | `/typhon settings volcano <volcano> [key] [value\|inherit]` | list / show / set a setting or node of this volcano. | `typhon.settings` |

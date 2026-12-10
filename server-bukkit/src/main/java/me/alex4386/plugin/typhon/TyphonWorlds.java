@@ -150,7 +150,7 @@ public final class TyphonWorlds implements Listener {
         } catch (IOException e) {
             throw new IllegalStateException("Typhon cannot read its files of world " + world.getName(), e);
         }
-        runtime.inspect.display(TyphonInspect::show);
+        runtime.feed.extras(TyphonVisualChannel::extras);
         worlds.put(world.getUID(), runtime);
         Location spawn = world.getSpawnLocation();
         synchronized (runtime) {
@@ -339,7 +339,7 @@ public final class TyphonWorlds implements Listener {
 
     private static int drainEffects(WorldRuntime runtime) {
         int[] n = {0};
-        runtime.geo.drainEffects((kind, x, y, z, intensity) -> {
+        runtime.drainEffects((kind, x, y, z, intensity) -> {
             int i = n[0]++;
             if (i == effectX.length) {
                 effectKind = java.util.Arrays.copyOf(effectKind, i * 2);

@@ -42,9 +42,10 @@ class VisualProtocolTest {
     }
 
     @Test
-    void bothSidesSpeakTheLowerVersion() {
+    void aPeerOfAnOlderVersionIsNotSpokenTo() {
         assertEquals(VisualProtocol.VERSION, VisualProtocol.agree(VisualProtocol.VERSION + 5));
         assertEquals(VisualProtocol.VERSION, VisualProtocol.agree(VisualProtocol.VERSION));
+        assertEquals(0, VisualProtocol.agree(VisualProtocol.VERSION - 1), "no backward compatibility: a version-1 mod gets nothing");
         assertEquals(0, VisualProtocol.agree(0));
         assertEquals(0, VisualProtocol.agree(-3));
     }
@@ -60,8 +61,8 @@ class VisualProtocolTest {
     }
 
     @Test
-    void aStateTooLargeForOneMessageIsRefused() {
-        List<LavaCell> cells = java.util.Collections.nCopies(VisualProtocol.MAX_BYTES / 9 + 1, new LavaCell(0, 0, 0, 1, 1000, 0));
+    void aStateOverTheMessageLimitIsRefused() {
+        List<LavaCell> cells = java.util.Collections.nCopies(VisualProtocol.MAX_MESSAGE / 9 + 1, new LavaCell(0, 0, 0, 1, 1000, 0));
         VentVisual vent = new VentVisual("main", 0, 64, 0, 3, true, null, new UnrestVisual(0, 0, 0, 0), null, null,
                 List.of(), List.of(), List.of(), cells);
         assertThrows(IllegalArgumentException.class, () -> VisualProtocol.encode(new VolcanoVisual("v", 0, List.of(vent))));
@@ -82,5 +83,152 @@ class VisualProtocolTest {
         byte[] quiet = VisualProtocol.encode(new VolcanoVisual("v", 0, List.of(sample().vents().get(1))));
         quiet[quiet.length - 4] = 0x7f;
         assertThrows(IOException.class, () -> VisualProtocol.decode(quiet));
+    }
+
+    /** One message of every type, filled so that every field and list is used. */
+    static List<VisualMessage> everyMessage() {
+        byte[] cells = new byte[VisualProtocol.cells(2)];
+        byte[] state = new byte[cells.length];
+        for (int i = 0; i < cells.length; i++) {
+            cells[i] = (byte) (i * 7);
+            state[i] = (byte) (i % 4);
+        }
+        byte[] four = {1, 2, (byte) 200, 4}, overlay = new byte[9];
+        overlay[4] = (byte) 255;
+        return List.of(
+                new Hello(VisualProtocol.VERSION, "typhon-test"),
+                sample(),
+                new Part(77, 1, 3, new byte[] {9, 8, 7}),
+                new InspectState(2, true, true, -1234567, -40, 7654321, 13, 58, new float[] {312.5f, Float.NaN, -1e-7f}, "Etna", 3,
+                        List.of(new InspectState.Pin(1, 2, 3, "vent", 640, new float[] {1, 2, Float.NaN}),
+                                new InspectState.Pin(-4, -5, -6, "", Float.NaN, new float[0]))),
+                new InspectState(0, false, false, 0, 0, 0, -1, 0, new float[0], "", 0, List.of()),
+                new InspectControl(InspectControl.DEPTH, 32),
+                new PlumbingState(0x1234_5678_9abcL, "Etna", 1, 0.05f,
+                        List.of(new PlumbingState.Reservoir(4, -10, -60, -10, 10, -40, 10, 0.5f, -50, 0.5f, 1e9f, 1.2e7f, 3e7f, 1080, 52, 0.31f, 0.02f)),
+                        List.of(new PlumbingState.Dike(9, 3, 1, -63, 2, new short[] {5, 80, -3, 6, 90, -4}, 1.4f, 900)),
+                        List.of(new PlumbingState.Sill(3, -30, 4, 610, 0.9f)),
+                        List.of(new PlumbingState.Conduit("main", 2400, 12, 0.8f))),
+                new MagmaCellsState(-5L, 2, cells.clone(), cells.clone(), cells.clone()),
+                new HeatSlice(1L << 40, 2, cells.clone(), state),
+                new GasState(42L, 4, 3, 5, 2, 2, four.clone(), four.clone(), four.clone(), four.clone()),
+                new FeaturesState(List.of(new FeaturesState.Feature(5, 3, 1, 70, -2), new FeaturesState.Feature(1, 0, -9, 64, 9))),
+                new EffectsState(List.of(new EffectsState.Effect(1, 4, 66, 4, 0.003f))),
+                new InspectCells(-16, 20, 42, 5, 3, overlay));
+    }
+
+    @Test
+    void everyMessageOfVersionTwoSurvivesTheWire() throws IOException {
+        for (VisualMessage message : everyMessage()) {
+            byte[] bytes = VisualProtocol.encode(message);
+            VisualMessage back = VisualProtocol.decode(bytes);
+            assertEquals(message.getClass(), back.getClass());
+            assertArrayEquals(bytes, VisualProtocol.encode(back), message.getClass().getSimpleName() + " re-encodes to the same bytes");
+            assertEquals(VisualProtocol.type(message), bytes[0]);
+        }
+        HeatSlice heat = (HeatSlice) VisualProtocol.decode(VisualProtocol.encode(everyMessage().get(8)));
+        for (int i = 0; i < heat.state().length; i++) assertEquals(i % 4, heat.state()[i], "states are packed two bits a cell");
+        InspectState inspect = (InspectState) VisualProtocol.decode(VisualProtocol.encode(everyMessage().get(3)));
+        assertEquals(-1234567, inspect.x());
+        assertEquals("vent", inspect.pins().get(0).label());
+        assertTrue(Float.isNaN(inspect.values()[1]));
+    }
+
+    @Test
+    void quantisationRoundTripsWithinItsStep() {
+        for (double c : new double[] {0, 15, 100, 312, 640, 1200})
+            assertEquals(c, VisualProtocol.temperatureOf(VisualProtocol.temperatureByte(c)), Math.max(0.5, c * 0.03));
+        for (double ppm : new double[] {0, 3, 400, 40_000})
+            assertEquals(ppm, VisualProtocol.ppmOf(VisualProtocol.ppmByte(ppm)), Math.max(0.5, ppm * 0.06));
+        assertEquals(0, VisualProtocol.fluxOf(VisualProtocol.fluxByte(0)));
+        assertEquals(1e-3, VisualProtocol.fluxOf(VisualProtocol.fluxByte(1e-3)), 1e-4);
+        assertEquals(52, VisualProtocol.silicaOf(VisualProtocol.silicaByte(52)), 0.2);
+        assertTrue(Double.isNaN(VisualProtocol.silicaOf(VisualProtocol.silicaByte(Double.NaN))));
+    }
+
+    /** A state of about 3 MiB: one vent with lava cells. */
+    private static VolcanoVisual big() {
+        List<LavaCell> cells = new java.util.ArrayList<>();
+        for (int i = 0; i < 3 * 1024 * 1024 / 9; i++) cells.add(new LavaCell(i % 1000 - 500, i % 61 - 30, i / 1000 % 1000 - 500, 1, 1000, 0.5f));
+        VentVisual vent = new VentVisual("main", 0, 64, 0, 3, true, null, new UnrestVisual(0, 0, 0, 0), null, null,
+                List.of(), List.of(), List.of(), cells);
+        return new VolcanoVisual("big", 7, List.of(vent));
+    }
+
+    @Test
+    void aStateOfThreeMebibytesArrivesInParts() throws IOException {
+        VolcanoVisual state = big();
+        byte[] whole = VisualProtocol.encode(state);
+        assertTrue(whole.length > 3_000_000, whole.length + " bytes");
+        List<byte[]> parts = new Chunker().split(whole);
+        assertTrue(parts.size() > 90, parts.size() + " parts");
+        for (byte[] part : parts) assertTrue(part.length <= VisualProtocol.PART_BYTES, "each part fits one plugin message");
+        // they may arrive in any order
+        List<byte[]> shuffled = new java.util.ArrayList<>(parts);
+        java.util.Collections.reverse(shuffled);
+        java.util.Collections.swap(shuffled, 0, shuffled.size() / 2);
+        Reassembler r = new Reassembler();
+        VisualMessage done = null;
+        for (int i = 0; i < shuffled.size(); i++) {
+            done = r.accept(shuffled.get(i), i);
+            if (i < shuffled.size() - 1) assertNull(done, "nothing before the last piece");
+        }
+        assertEquals(state, done);
+        assertEquals(0, r.open());
+        assertEquals(List.of(VisualProtocol.encode(new Hello(2, "x"))).get(0).length, new Chunker().split(VisualProtocol.encode(new Hello(2, "x"))).get(0).length,
+                "a short message goes whole");
+        assertInstanceOf(Hello.class, r.accept(VisualProtocol.encode(new Hello(2, "x")), 0), "whole messages pass straight through");
+    }
+
+    @Test
+    void hostilePartsAreRefusedAndBounded() throws IOException {
+        Reassembler r = new Reassembler();
+        // a stream announcing more pieces than a message may have
+        assertThrows(IOException.class, () -> r.accept(VisualProtocol.encode(new Part(1, 0, 60_000, new byte[10])), 0));
+        // index past the end is not even a part
+        byte[] bad = VisualProtocol.encode(new Part(1, 0, 2, new byte[1]));
+        bad[5] = 0;
+        bad[6] = 5; // index 5 of 2
+        assertThrows(IOException.class, () -> r.accept(bad, 0));
+        // a second copy of a piece, or another count, drops the stream
+        assertNull(r.accept(VisualProtocol.encode(new Part(2, 0, 3, new byte[5])), 0));
+        assertThrows(IOException.class, () -> r.accept(VisualProtocol.encode(new Part(2, 0, 3, new byte[5])), 1));
+        assertEquals(0, r.open());
+        assertNull(r.accept(VisualProtocol.encode(new Part(3, 0, 3, new byte[5])), 0));
+        assertThrows(IOException.class, () -> r.accept(VisualProtocol.encode(new Part(3, 1, 4, new byte[5])), 1));
+        assertEquals(0, r.open());
+        // a flood of streams holds at most MAX_STREAMS of them
+        for (int i = 0; i < 1000; i++) assertNull(r.accept(VisualProtocol.encode(new Part(100 + i, 0, 2, new byte[1000])), i));
+        assertEquals(Reassembler.MAX_STREAMS, r.open());
+        assertTrue(r.heldBytes() <= Reassembler.MAX_STREAMS * 1000L);
+        // a stream that goes quiet is dropped
+        r.accept(VisualProtocol.encode(new Part(5000, 0, 2, new byte[1])), 2000 + Reassembler.IDLE_MILLIS);
+        assertEquals(1, r.open(), "everything idle for ten seconds went: " + r.open());
+        // more bytes than a message may hold, sent in pieces of the right count
+        Reassembler big = new Reassembler();
+        byte[] piece = new byte[VisualProtocol.PART_BYTES - Chunker.HEADER];
+        IOException over = null;
+        for (int i = 0; i < Reassembler.MAX_PIECES && over == null; i++) {
+            try {
+                big.accept(VisualProtocol.encode(new Part(9, i, Reassembler.MAX_PIECES, i == Reassembler.MAX_PIECES - 1 ? piece : piece)), 0);
+            } catch (IOException e) {
+                over = e;
+            }
+        }
+        assertTrue((long) Reassembler.MAX_PIECES * piece.length <= VisualProtocol.MAX_MESSAGE || over != null,
+                "a stream longer than a message is dropped");
+        assertTrue(big.heldBytes() <= VisualProtocol.MAX_MESSAGE, "never holds more than a message");
+        // a part that carries a part
+        byte[] inner = VisualProtocol.encode(new Part(1, 0, 1, new byte[3]));
+        assertThrows(IOException.class, () -> new Reassembler().accept(VisualProtocol.encode(new Part(8, 0, 1, inner)), 0));
+        // and every truncation of every message type fails cleanly
+        for (VisualMessage message : everyMessage()) {
+            if (message instanceof Hello || message instanceof Part) continue;
+            byte[] good = VisualProtocol.encode(message);
+            for (int length = 0; length < good.length; length++) {
+                byte[] cut = Arrays.copyOf(good, length);
+                assertThrows(IOException.class, () -> VisualProtocol.decode(cut), message.getClass().getSimpleName() + " cut at " + length);
+            }
+        }
     }
 }

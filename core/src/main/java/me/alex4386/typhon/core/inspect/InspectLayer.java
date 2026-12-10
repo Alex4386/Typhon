@@ -1,12 +1,92 @@
 package me.alex4386.typhon.core.inspect;
 
-/** What the inspect display shows of the block looked at. Lava, magma and an overview join with the full tool. */
+import me.alex4386.typhon.core.gas.GasHazard;
+
+/**
+ * What the inspect display shows of the sampled block. Each layer has one primary value: what pins
+ * record, what the boss bar measures and what the overlay draws.
+ */
 public enum InspectLayer {
-    HEAT, WATER, GAS;
+    /** The volcano whose ground it is, temperature, water table and the worst gas; the bar is its chamber pressure. */
+    OVERVIEW,
+    HEAT,
+    WATER,
+    GAS,
+    LAVA,
+    MAGMA;
+
+    private static final InspectLayer[] VALUES = values();
 
     /** The layer of that name (any case), or null. */
     public static InspectLayer of(String name) {
-        for (InspectLayer layer : values()) if (layer.name().equalsIgnoreCase(name)) return layer;
+        for (InspectLayer layer : VALUES) if (layer.name().equalsIgnoreCase(name)) return layer;
         return null;
+    }
+
+    /** The layer of an ordinal, or null if there is none. */
+    public static InspectLayer of(int ordinal) {
+        return ordinal >= 0 && ordinal < VALUES.length ? VALUES[ordinal] : null;
+    }
+
+    /** The layer {@code step} places further in the cycle (negative: back). */
+    public InspectLayer cycle(int step) {
+        return VALUES[Math.floorMod(ordinal() + step, VALUES.length)];
+    }
+
+    public String lower() {
+        return name().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** Unit of {@link #value}. */
+    public String unit() {
+        return switch (this) {
+            case OVERVIEW, HEAT -> "C";
+            case WATER -> "m";
+            case GAS -> "of limit";
+            case LAVA -> "m";
+            case MAGMA -> "magma";
+        };
+    }
+
+    /**
+     * The layer's primary value at a sample: temperature (°C) for the overview and heat; depth of
+     * the water table (m); the worst gas as a share of its damage limit; lava thickness (m); the
+     * magma fraction of the cell.
+     */
+    public double value(InspectSample s) {
+        return switch (this) {
+            case OVERVIEW, HEAT -> s.f.temperatureC;
+            case WATER -> s.f.tableDepthM;
+            case GAS -> worstGas(s.f.co2Ppm, s.f.so2Ppm, s.f.h2sPpm);
+            case LAVA -> s.f.lavaThicknessM;
+            case MAGMA -> s.f.magmaFraction;
+        };
+    }
+
+    /** The highest share of its damage limit any gas reaches. */
+    public static double worstGas(double co2Ppm, double so2Ppm, double h2sPpm) {
+        return Math.max(co2Ppm / GasHazard.CO2_DAMAGE_PPM, Math.max(so2Ppm / GasHazard.SO2_DAMAGE_PPM, h2sPpm / GasHazard.H2S_DAMAGE_PPM));
+    }
+
+    /** A primary value as a byte for the overlay: 0 is nothing to show. */
+    public int quantise(double value) {
+        if (!(value == value)) return 0;
+        return switch (this) {
+            case OVERVIEW, HEAT -> me.alex4386.typhon.core.visual.VisualProtocol.temperatureByte(value);
+            case WATER -> (int) Math.clamp(Math.round(255 - value * 4), 0, 255); // shallow water bright, 64 m and deeper dark
+            case GAS, MAGMA -> me.alex4386.typhon.core.visual.VisualProtocol.fractionByte(value);
+            case LAVA -> (int) Math.clamp(Math.round(value * 16), 0, 255);
+        };
+    }
+
+    /** Where a primary value lies on the layer's colour ramp, 0 to 1. */
+    public double fraction(double value) {
+        if (!(value == value)) return 0;
+        return switch (this) {
+            case OVERVIEW, HEAT -> Math.clamp(value / 1200, 0, 1);
+            case WATER -> Math.clamp(1 - value / 64, 0, 1);
+            case GAS, MAGMA -> Math.clamp(value, 0, 1);
+            case LAVA -> Math.clamp(value / 8, 0, 1);
+        };
     }
 }

@@ -1,0 +1,508 @@
+package me.alex4386.typhon.core.visual;
+
+import it.unimi.dsi.fastutil.HashCommon;
+import me.alex4386.typhon.core.field.CellGrid;
+import me.alex4386.typhon.core.geo.Feature;
+import me.alex4386.typhon.core.geo.WorldEffect;
+import me.alex4386.typhon.core.heat.HeatSection;
+import me.alex4386.typhon.core.inspect.InspectView;
+import me.alex4386.typhon.core.lava.LavaField;
+import me.alex4386.typhon.core.physics.EruptionClassifier;
+import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.physics.Unrest;
+import me.alex4386.typhon.core.physics.VentOutput;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.BlockPos;
+import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.plumbing.ConduitState;
+import me.alex4386.typhon.core.plumbing.Dike;
+import me.alex4386.typhon.core.plumbing.MagmaCells;
+import me.alex4386.typhon.core.plumbing.Plumbing;
+import me.alex4386.typhon.core.plumbing.Reservoir;
+import me.alex4386.typhon.core.plumbing.Sill;
+import me.alex4386.typhon.core.settings.GeoScale;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.world.WorldRuntime;
+import me.alex4386.typhon.core.world.WorldVolcano;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * What each player of one world is sent over {@link VisualProtocol#CHANNEL}, planned per player from
+ * their {@link Viewer} snapshot: only what lies within their view distance plus {@link #MARGIN_BLOCKS},
+ * nearest first; data that did not change since it was last queued for them is not queued again
+ * (a content hash per key); at most {@code visual.bytesPerTick} a tick each ({@link Viewer#drain}).
+ *
+ * <ul>
+ * <li>Every player whose client said hello gets the volcano states ({@code STATE}, with the lava
+ *     cells nearest to them), the geothermal features and the effects made near them.
+ * <li>Players who also subscribed (inspect on) get the subsurface streams: {@code PLUMBING},
+ *     {@code MAGMA_CELLS}, {@code HEAT_SLICE} and {@code GAS}. Nobody else pays for them.
+ * <li>Vanilla clients get none of this; what they see is the hosts' vanilla rendering and the
+ *     inspect view ({@link #fallback}).
+ * </ul>
+ *
+ * {@link #tick} runs under the world lock and touches no player; {@link #drain} runs on a thread that
+ * owns the player and hands the bytes and the view to the host.
+ */
+public final class VisualFeed {
+    /** How a host sends to one player; called by {@link #drain} on the player's thread. */
+    public interface Out {
+        /** One plugin message / payload on {@link VisualProtocol#CHANNEL}. */
+        void send(byte[] message);
+
+        /** Shows the inspect view (action bar, boss bar, marker particles) of a player without the mod. */
+        void show(InspectView view);
+
+        /** Removes the boss bar: inspect was turned off. */
+        void hide();
+    }
+
+    /**
+     * What a host adds to a vent's state from engines only it has (the Paper plugin's bombs, ash and
+     * flows, its crater). Called under the world lock while a state is built.
+     */
+    public interface Extras {
+        void vent(WorldVolcano volcano, WorldVolcano.Vent vent, VentExtras out);
+    }
+
+    /** The host's part of a vent: values left as they are mean "the core's". */
+    public static final class VentExtras {
+        /** Where the state puts the top of the vent (blocks): what the lists are relative to. Set by the core. */
+        public double topX, topY, topZ;
+        public float craterRadius = Float.NaN;
+        /** −1: the core's alert. */
+        public int alertLevel = -1;
+        /** Null: the core's. */
+        public Boolean erupting;
+        public EruptionClassifier.Style style;
+        public final List<VentVisual.AshPuff> ash = new ArrayList<>();
+        public final List<VentVisual.PdcFront> pdcs = new ArrayList<>();
+        public final List<VentVisual.Bomb> bombs = new ArrayList<>();
+
+        void clear() {
+            craterRadius = Float.NaN;
+            alertLevel = -1;
+            erupting = null;
+            style = null;
+            ash.clear();
+            pdcs.clear();
+            bombs.clear();
+        }
+    }
+
+    /** Fallbacks a vanilla client gets in place of a data message, by what they stand in for. */
+    public enum Fallback {
+        /** Action bar, boss bar and marker particles in place of {@code INSPECT}. */
+        INSPECT_VIEW(VisualProtocol.VERSION),
+        /** Vanilla particles and sounds of the geothermal effects. The mod does not draw {@code EFFECTS} yet, so everyone gets them. */
+        EFFECT_PARTICLES(Integer.MAX_VALUE);
+
+        /** The lowest protocol version whose client draws the data instead. */
+        public final int coveredFrom;
+
+        Fallback(int coveredFrom) {
+            this.coveredFrom = coveredFrom;
+        }
+    }
+
+    /** Blocks beyond a player's view distance that are still sent. */
+    public static final int MARGIN_BLOCKS = 64;
+    /** Ticks between two states of a volcano, two looks at the subsurface streams and two at the features of a player. */
+    public static final int STATE_TICKS = 10, SUBSURFACE_TICKS = 20, FEATURE_TICKS = 40;
+    /** A viewer whose snapshot is older than this (ticks) is not planned for: its host stopped reporting it. */
+    public static final int STALE_TICKS = 100;
+    /** Effects one player is sent per tick at most. */
+    public static final int MAX_EFFECTS = 256;
+
+    // priority bands: the inspect display first, then states, effects, features and the subsurface streams
+    static final int INSPECT = 0, CELLS = 1, STATE = 2, EFFECTS = 3, FEATURES = 4, PLUMBING = 5, MAGMA = 6, HEAT = 7, GAS = 8;
+
+    private final WorldRuntime runtime;
+    private final Map<UUID, Viewer> viewers = new ConcurrentHashMap<>();
+    private volatile long tickCount;
+    private Extras extras;
+    private final VentExtras ventExtras = new VentExtras();
+    // effects reported since the last tick: kind, x, y, z, intensity
+    private int effectCount;
+    private int[] effectKind = new int[64], effectX = new int[64], effectY = new int[64], effectZ = new int[64];
+    private float[] effectIntensity = new float[64];
+    private final double[] temperatures = new double[4096];
+    /** Planning cost (ns) over the last {@link #tick}, and bytes queued since the feed was made by message type. */
+    public long lastTickNanos;
+    public final long[] queuedBytes = new long[VisualProtocol.TYPES + 1];
+
+    public VisualFeed(WorldRuntime runtime) {
+        this.runtime = runtime;
+    }
+
+    public void extras(Extras extras) {
+        this.extras = extras;
+    }
+
+    /** The viewer of a player in this world, made on first use. */
+    public Viewer viewer(UUID id) {
+        return viewers.computeIfAbsent(id, Viewer::new);
+    }
+
+    /** The viewer of a player, or null. */
+    public Viewer find(UUID id) {
+        return viewers.get(id);
+    }
+
+    public Collection<Viewer> viewers() {
+        return viewers.values();
+    }
+
+    /** The player left the world (or the server): nothing more is planned or kept for them here. */
+    public void remove(UUID id) {
+        Viewer v = viewers.remove(id);
+        if (v != null) v.reset();
+    }
+
+    /** The host's snapshot of a player is fresh as of this tick: call with {@link Viewer#at}. */
+    public void seen(Viewer viewer) {
+        viewer.seenTick = tickCount;
+    }
+
+    /** Whether a player is shown the vanilla stand-in for something. */
+    public static boolean fallback(Viewer viewer, Fallback kind) {
+        return viewer == null || viewer.modVersion() < kind.coveredFrom;
+    }
+
+    /** An effect was shown in the world (the host drains them from the engines); players with the mod near it are sent it. */
+    public void effect(WorldEffect kind, int x, int y, int z, float intensity) {
+        if (viewers.isEmpty()) return;
+        int i = effectCount;
+        if (i == MAX_EFFECTS * 4) return;
+        if (i == effectX.length) {
+            effectKind = Arrays.copyOf(effectKind, i * 2);
+            effectX = Arrays.copyOf(effectX, i * 2);
+            effectY = Arrays.copyOf(effectY, i * 2);
+            effectZ = Arrays.copyOf(effectZ, i * 2);
+            effectIntensity = Arrays.copyOf(effectIntensity, i * 2);
+        }
+        effectKind[i] = kind.ordinal();
+        effectX[i] = x;
+        effectY[i] = y;
+        effectZ[i] = z;
+        effectIntensity[i] = intensity;
+        effectCount++;
+    }
+
+    /** Hands what may go this tick to the host. On a thread that owns the player; call once a tick. */
+    public void drain(UUID id, Out out) {
+        Viewer v = viewers.get(id);
+        if (v != null) v.drain(out, (int) runtime.settings.get(Settings.VISUAL_BYTES_PER_TICK));
+    }
+
+    /** Queues the inspect display of a player with the mod: it goes before anything else. */
+    public void inspect(Viewer v, VisualMessage message) {
+        queue(v, message instanceof InspectCells ? CELLS : INSPECT, 0, 0, message);
+    }
+
+    /** Sets the inspect view a player without the mod is shown, or none (null: the boss bar goes). */
+    public void show(Viewer v, InspectView view) {
+        v.view(view);
+    }
+
+    /** Whether a player is sent the subsurface streams. */
+    public void subscribe(Viewer v, boolean on) {
+        v.subscribed = on;
+    }
+
+    /** Queues an encoded message for a player. */
+    void queue(Viewer v, int band, long id, int distance, VisualMessage message) {
+        byte[] bytes = VisualProtocol.encode(message);
+        queuedBytes[bytes[0] & 0xff] += bytes.length;
+        v.queue(key(bytes[0] & 0xff, id), band * 100_000 + Math.clamp(distance, 0, 99_999), bytes);
+    }
+
+    /** Queues a message unless the player was sent the same content under the key already. */
+    private void queueChanged(Viewer v, int band, long id, int distance, VisualMessage message) {
+        byte[] bytes = VisualProtocol.encode(message);
+        queueChanged(v, band, key(bytes[0] & 0xff, id), distance, bytes, Arrays.hashCode(bytes));
+    }
+
+    private void queueChanged(Viewer v, int band, long key, int distance, byte[] bytes, int hash) {
+        if (v.sent.containsKey(key) && v.sent.get(key) == hash) return;
+        v.sent.put(key, hash);
+        queuedBytes[bytes[0] & 0xff] += bytes.length;
+        v.queue(key, band * 100_000 + Math.clamp(distance, 0, 99_999), bytes);
+    }
+
+    /** An encoded message of the subsurface streams, shared by every player who is planned for within one period. */
+    private static final class Built {
+        long tick;
+        byte[] bytes;
+        int hash;
+    }
+
+    private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Built> built = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+    /** Messages of the subsurface streams built since the feed was made (each shared by every player of its period). */
+    public long builds;
+
+    /**
+     * Queues a message of the subsurface streams for a player unless they have it: built at most once
+     * per {@link #SUBSURFACE_TICKS} for all players together.
+     */
+    private void queueBuilt(Viewer v, int band, int type, long id, int distance, java.util.function.Supplier<VisualMessage> make) {
+        long key = key(type, id);
+        Built b = built.get(key);
+        if (b == null) built.put(key, b = new Built());
+        if (b.bytes == null || tickCount - b.tick >= SUBSURFACE_TICKS) {
+            b.bytes = VisualProtocol.encode(make.get());
+            b.hash = Arrays.hashCode(b.bytes);
+            b.tick = tickCount;
+            builds++;
+        }
+        queueChanged(v, band, key, distance, b.bytes, b.hash);
+    }
+
+    static long key(int type, long id) {
+        return (long) type << 56 | HashCommon.mix(id) & 0x00FF_FFFF_FFFF_FFFFL;
+    }
+
+    /** Plans what each player is sent. Under the world lock; touches no player. */
+    public void tick(long tick) {
+        tickCount = tick;
+        long start = System.nanoTime();
+        try {
+            for (Viewer v : viewers.values()) {
+                if (v.resync) {
+                    v.resync = false;
+                    v.sent.clear();
+                }
+                if (!v.hasMod() || tick - v.seenTick > STALE_TICKS) continue;
+                // spread the players over the periods
+                int phase = (int) (tick + (v.id.hashCode() & 0x7fff));
+                double range = v.viewBlocks() + MARGIN_BLOCKS;
+                if (phase % STATE_TICKS == 0) states(v, range);
+                if (effectCount > 0) effects(v, range);
+                if (phase % FEATURE_TICKS == 0) features(v, range);
+                if (v.subscribed && phase % SUBSURFACE_TICKS == 0) subsurface(v, range);
+            }
+            if (tick % (10L * SUBSURFACE_TICKS) == 0) built.values().removeIf(b -> tick - b.tick > 10L * SUBSURFACE_TICKS);
+        } finally {
+            effectCount = 0;
+            lastTickNanos = System.nanoTime() - start;
+        }
+    }
+
+    // ---- what every player with the mod gets ----
+
+    private void states(Viewer v, double range) {
+        for (WorldVolcano volcano : runtime.volcanoes()) {
+            double d = Math.hypot(volcano.record.ventX - v.x(), volcano.record.ventZ - v.z());
+            if (d > range) continue;
+            queue(v, STATE, volcano.uid(), (int) d, state(volcano, v.x(), v.z(), runtime.tickCount()));
+        }
+    }
+
+    /**
+     * The state of a volcano as a client draws it: every vent with what its conduit erupts, the
+     * volcano's unrest and the lava cells nearest to (focusX, focusZ), plus what the host's engines add.
+     */
+    public VolcanoVisual state(WorldVolcano volcano, double focusX, double focusZ, long tick) {
+        Plumbing plumbing = volcano.plumbing;
+        GeoScale scale = volcano.scale();
+        Unrest unrest = plumbing.unrest();
+        int alert = Math.clamp(plumbing.alert().ordinal(), 0, 3);
+        List<VentVisual> vents = new ArrayList<>();
+        for (WorldVolcano.Vent vent : volcano.vents()) {
+            ConduitState c = plumbing.conduit(vent.name());
+            boolean erupting = c != null && c.system.erupting;
+            VentOutput out = c == null ? null : c.lastOutput;
+            Magma magma = c == null || c.magma() == null ? plumbing.site().supply : c.magma();
+            float radius = (float) scale.metresToBlocks(c == null ? Plumbing.USER_CONDUIT_RADIUS_M : c.radiusM);
+            float temperature = (float) magma.temperatureC();
+            VentVisual.Plume plume = erupting && out.plumeHeightM > 0 ? new VentVisual.Plume((float) scale.metresToBlocks(out.plumeHeightM),
+                    radius, (float) out.ashKgPerS, temperature) : null;
+            VentVisual.Fountain fountain = erupting && out.fountainHeightM > 0 ? new VentVisual.Fountain(
+                    (float) scale.metresToBlocks(out.fountainHeightM), (float) (out.lavaKgPerS + out.bombKgPerS), temperature) : null;
+            EruptionClassifier.Style style = erupting ? c.system.classifier.style() : null;
+            int floor = volcano.ventFloor(vent);
+            VentExtras extra = ventExtras;
+            extra.clear();
+            extra.topX = vent.x() + 0.5;
+            extra.topY = floor + 1;
+            extra.topZ = vent.z() + 0.5;
+            if (extras != null) extras.vent(volcano, vent, extra);
+            if (extra.erupting != null) erupting = extra.erupting;
+            if (extra.style != null) style = extra.style;
+            if (!erupting) style = null;
+            LavaField lava = volcano.lava(vent.main() ? "main" : vent.name());
+            List<VentVisual.LavaCell> cells = lava == null ? List.of()
+                    : lava.visual(new BlockPos(vent.x(), floor + 1, vent.z()), focusX, focusZ, VisualProtocol.MAX_LAVA_CELLS);
+            vents.add(new VentVisual(vent.name(), vent.x() + 0.5, floor + 1, vent.z() + 0.5,
+                    Float.isNaN(extra.craterRadius) ? radius : extra.craterRadius, erupting, style,
+                    new VentVisual.UnrestVisual(extra.alertLevel >= 0 ? extra.alertLevel : alert, (float) unrest.quakesPerDay(),
+                            (float) unrest.upliftM(), (float) unrest.gasFluxKgPerS()),
+                    plume, fountain, List.copyOf(extra.ash), List.copyOf(extra.pdcs), List.copyOf(extra.bombs), cells));
+        }
+        return new VolcanoVisual(volcano.name(), tick, vents);
+    }
+
+    private final List<EffectsState.Effect> effectList = new ArrayList<>();
+
+    private void effects(Viewer v, double range) {
+        effectList.clear();
+        double r2 = range * range;
+        for (int i = 0; i < effectCount && effectList.size() < MAX_EFFECTS; i++) {
+            double dx = effectX[i] - v.x(), dz = effectZ[i] - v.z();
+            if (dx * dx + dz * dz <= r2) effectList.add(new EffectsState.Effect(effectKind[i], effectX[i], effectY[i], effectZ[i], effectIntensity[i]));
+        }
+        if (effectList.isEmpty()) return;
+        // a new key each tick: effects are events, each tick's are sent, none replaces another
+        queue(v, EFFECTS, runtime.tickCount(), 0, new EffectsState(effectList));
+    }
+
+    private final List<FeaturesState.Feature> featureList = new ArrayList<>();
+
+    private void features(Viewer v, double range) {
+        featureList.clear();
+        double r2 = range * range;
+        for (Feature f : runtime.geo.all()) {
+            if (f.kind() == me.alex4386.typhon.core.geo.FeatureKind.NONE) continue;
+            int x = f.anchored() ? f.anchorX() : f.x(), z = f.anchored() ? f.anchorZ() : f.z();
+            double dx = x - v.x(), dz = z - v.z();
+            if (dx * dx + dz * dz > r2) continue;
+            int stage = f.kind().pool() ? f.waterBlocks() : f.spikeSegments();
+            featureList.add(new FeaturesState.Feature(f.kind().ordinal(), stage, x, f.anchored() ? f.anchorY() : runtime.surfaceY(x, z), z));
+            if (featureList.size() == 0xFFFF) break;
+        }
+        queueChanged(v, FEATURES, 0, 0, new FeaturesState(featureList));
+    }
+
+    // ---- the subsurface streams, for subscribed players ----
+
+    private void subsurface(Viewer v, double range) {
+        double r2 = range * range;
+        for (WorldVolcano volcano : runtime.volcanoes()) {
+            double d = Math.hypot(volcano.record.ventX - v.x(), volcano.record.ventZ - v.z());
+            if (d <= range) queueBuilt(v, PLUMBING, VisualProtocol.PLUMBING, volcano.uid(), (int) d, () -> plumbing(volcano));
+        }
+        for (MagmaCells.Section sec : runtime.plumbing.cells.sections()) {
+            double d2 = sectionDistance2(sec.key, v);
+            if (d2 <= r2) queueBuilt(v, MAGMA, VisualProtocol.MAGMA_CELLS, sec.key, (int) Math.sqrt(d2), () -> magma(sec));
+        }
+        for (HeatSection sec : runtime.heat.sections()) {
+            double d2 = sectionDistance2(sec.key, v);
+            if (d2 <= r2) queueBuilt(v, HEAT, VisualProtocol.HEAT_SLICE, sec.key, (int) Math.sqrt(d2), () -> heat(sec));
+        }
+        runtime.gas.layers((key, shift, x0, z0, w, h) -> {
+            int px = Keys.regionX(key) << Keys.REGION_SHIFT, pz = Keys.regionZ(key) << Keys.REGION_SHIFT;
+            double cx = Math.clamp(v.x(), px + (x0 << shift), px + ((x0 + w) << shift)), cz = Math.clamp(v.z(), pz + (z0 << shift), pz + ((z0 + h) << shift));
+            double dx = cx - v.x(), dz = cz - v.z(), d2 = dx * dx + dz * dz;
+            if (d2 <= r2) queueBuilt(v, GAS, VisualProtocol.GAS, key, (int) Math.sqrt(d2), () -> gas(key, shift, x0, z0, w, h));
+        });
+    }
+
+    /** Horizontal distance² from a player to the nearest point of a section's column (blocks²). */
+    private static double sectionDistance2(long key, Viewer v) {
+        int x0 = Keys.sectionX(key) << 4, z0 = Keys.sectionZ(key) << 4;
+        double dx = Math.clamp(v.x(), x0, x0 + 16) - v.x(), dz = Math.clamp(v.z(), z0, z0 + 16) - v.z();
+        return dx * dx + dz * dz;
+    }
+
+    /** The plumbing of a volcano as the wire carries it. */
+    public PlumbingState plumbing(WorldVolcano volcano) {
+        Plumbing p = volcano.plumbing;
+        GeoScale scale = volcano.scale();
+        List<PlumbingState.Reservoir> reservoirs = new ArrayList<>();
+        for (Reservoir r : p.reservoirs()) {
+            double half = scale.metresToBlocks(r.breadthM) / 2, pressure = Math.max(1e5, r.lithostaticPa + r.overpressurePa());
+            Magma m = r.magma;
+            double gas = m.gasVolumePerKg(pressure) * m.density();
+            reservoirs.add(new PlumbingState.Reservoir(r.id, (int) Math.floor(r.centreX - half), (int) Math.floor(scale.yAtElevation(r.bottomM)),
+                    (int) Math.floor(r.centreZ - half), (int) Math.ceil(r.centreX + half), (int) Math.ceil(scale.yAtElevation(r.topM)),
+                    (int) Math.ceil(r.centreZ + half), (float) r.centreX, (float) scale.yAtElevation(r.centreM), (float) r.centreZ,
+                    (float) r.volumeM3, (float) r.overpressurePa(), (float) r.ruptureLimitPa(), (float) m.temperatureC(), (float) m.silicaWt(),
+                    (float) m.crystalFraction(), (float) (gas / (1 + gas))));
+            if (reservoirs.size() == 0xFFFF) break;
+        }
+        List<PlumbingState.Dike> dikes = new ArrayList<>();
+        for (Dike d : p.dikes()) {
+            int bx = (int) Math.floor(d.baseX), by = (int) Math.floor(scale.yAtElevation(d.baseM)), bz = (int) Math.floor(d.baseZ);
+            short[] points = {clampShort(Math.floor(d.tipX) - bx), clampShort(Math.floor(scale.yAtElevation(d.tipM)) - by),
+                    clampShort(Math.floor(d.tipZ) - bz)};
+            dikes.add(new PlumbingState.Dike(d.id, d.state.ordinal(), bx, by, bz, points, (float) d.openingM, (float) d.breadthM));
+            if (dikes.size() == 0xFFFF) break;
+        }
+        List<PlumbingState.Sill> sills = new ArrayList<>();
+        for (Sill s : p.sills()) {
+            sills.add(new PlumbingState.Sill((float) s.x, (float) scale.yAtElevation(s.elevationM), (float) s.z, (float) s.radiusM, (float) s.thicknessM()));
+            if (sills.size() == 0xFFFF) break;
+        }
+        List<PlumbingState.Conduit> conduits = new ArrayList<>();
+        for (ConduitState c : p.conduits()) conduits.add(new PlumbingState.Conduit(c.vent, (float) c.lengthM, (float) c.radiusM, (float) c.openness()));
+        return new PlumbingState(volcano.uid(), volcano.name(), p.mode().ordinal(), (float) p.supplyRateM3PerS(), reservoirs, dikes, sills, conduits);
+    }
+
+    private static short clampShort(double v) {
+        return (short) Math.clamp((long) v, Short.MIN_VALUE, Short.MAX_VALUE);
+    }
+
+    /** The magma of a section as the wire carries it. */
+    public MagmaCellsState magma(MagmaCells.Section sec) {
+        CellGrid grid = sec.domain.grid;
+        int n = grid.cellsPerSection();
+        byte[] m = new byte[n], crystals = new byte[n], silica = new byte[n];
+        int x0 = Keys.sectionX(sec.key) << 4, y0 = Keys.sectionY(sec.key) << 4, z0 = Keys.sectionZ(sec.key) << 4;
+        for (int i = 0; i < n; i++) {
+            if (!(sec.m[i] > 0)) continue;
+            m[i] = (byte) VisualProtocol.fractionByte(sec.m[i]);
+            silica[i] = (byte) VisualProtocol.silicaByte(sec.silica[i]);
+            int ly = i / grid.layer, rest = i % grid.layer;
+            crystals[i] = (byte) VisualProtocol.fractionByte(runtime.plumbing.cells.crystalFraction(x0 + ((rest % grid.side) << grid.shift), y0 + ly,
+                    z0 + ((rest / grid.side) << grid.shift)));
+        }
+        return new MagmaCellsState(sec.key, grid.shift, m, crystals, silica);
+    }
+
+    /** The temperatures and states of a heat section as the wire carries them. */
+    public HeatSlice heat(HeatSection sec) {
+        CellGrid grid = sec.domain.grid;
+        int n = grid.cellsPerSection();
+        runtime.heat.temperatures(sec, temperatures);
+        byte[] materials = runtime.heat.materials(sec);
+        MagmaCells.Section magma = runtime.plumbing.cells.section(sec.key);
+        byte[] t = new byte[n], state = new byte[n];
+        for (int i = 0; i < n; i++) {
+            t[i] = (byte) VisualProtocol.temperatureByte(temperatures[i]);
+            int kind = materials[i];
+            if (kind == BlockKind.AIR.ordinal() || kind == BlockKind.WATER.ordinal()) {
+                state[i] = HeatSlice.VOID;
+            } else if (magma != null && magma.m[i] >= MagmaCells.MAJORITY) {
+                state[i] = (byte) ((magma.flags[i] & MagmaCells.MOLTEN) != 0 ? HeatSlice.MELT : HeatSlice.MUSH);
+            } else {
+                state[i] = HeatSlice.ROCK;
+            }
+        }
+        return new HeatSlice(sec.key, grid.shift, t, state);
+    }
+
+    /** The gas at the ground of a rectangle of a patch as the wire carries it. */
+    public GasState gas(long key, int shift, int x0, int z0, int w, int h) {
+        int n = w * h, px = Keys.regionX(key) << Keys.REGION_SHIFT, pz = Keys.regionZ(key) << Keys.REGION_SHIFT;
+        byte[] co2 = new byte[n], so2 = new byte[n], h2s = new byte[n], steam = new byte[n];
+        int half = (1 << shift) >> 1;
+        for (int j = 0; j < h; j++) {
+            for (int i = 0; i < w; i++) {
+                int x = px + ((x0 + i) << shift) + half, z = pz + ((z0 + j) << shift) + half, c = j * w + i;
+                int y = runtime.surfaceY(x, z) + 1;
+                co2[c] = (byte) VisualProtocol.ppmByte(runtime.fields.ppm(me.alex4386.typhon.core.gas.GasSpecies.CO2, x, y, z));
+                so2[c] = (byte) VisualProtocol.ppmByte(runtime.fields.ppm(me.alex4386.typhon.core.gas.GasSpecies.SO2, x, y, z));
+                h2s[c] = (byte) VisualProtocol.ppmByte(runtime.fields.ppm(me.alex4386.typhon.core.gas.GasSpecies.H2S, x, y, z));
+                steam[c] = (byte) VisualProtocol.fluxByte(runtime.fields.steamFluxKgPerM2S(x, z));
+            }
+        }
+        return new GasState(key, shift, x0, z0, w, h, co2, so2, h2s, steam);
+    }
+}

@@ -115,7 +115,8 @@ Every setting is looked up through four layers:
 | `effects.cookDose` | 3000 | K·s | live | world | Heat above 70 °C that cooks food dropped on hot ground: about what a furnace gives in its 10 seconds. A gameplay value. |
 | `effects.warmRock` | 60 | °C | live | world | Rock temperature from which a player nearby sees a heat shimmer and hears a low rumble. Above boiling the rock hisses. |
 | `effects.magmaCueRange` | 12 | blocks | live | world | How near magma a player has to be, through rock, to hear it rumble and see dust fall. 0 = never. |
-| `inspect.updateTicks` | 5 | ticks | live | global | Server ticks between two updates of the inspect display. |
+| `inspect.updateTicks` | 5 | ticks | live | global | Server ticks between two updates of the inspect tool. |
+| `visual.bytesPerTick` | 4096 | bytes | live | global | Bytes of eruption, inspect and underground data a player with the mod is sent per tick, on average. |
 
 There is one physical clock per world, running at `scale.time`. A speed multiplier scales the coefficients of its own process (for `speed.heatConduction`, the conductivity of rock), never the elapsed time, so two multipliers never compound. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
 
@@ -175,6 +176,7 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `world.blockWrites` | 0 to 1000000. `0` stops every block write: the simulation runs on and the world catches up when it is raised. |
 | `scale.sheetDisplayThickness` | 0.001 to 10000 |
 | `inspect.updateTicks` | 1 to 1200 |
+| `visual.bytesPerTick` | 256 to 1048576 |
 | `scale.sulfurDisplayThickness` | 0.0001 to 1000 |
 | `effects.copperDose` | 1 to 1e12 |
 | `effects.cookDose` | 1 to 1000000000 |

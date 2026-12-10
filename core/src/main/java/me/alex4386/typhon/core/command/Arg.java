@@ -92,6 +92,14 @@ public abstract class Arg<T> {
         return new Simple<>(name, false, (ctx, t) -> t, ctx -> List.of());
     }
 
+    /** A free word that is not {@code at}, so that a position may follow it: a label. */
+    public static Arg<String> label(String name) {
+        return new Simple<>(name, false, (ctx, t) -> {
+            if (t.equalsIgnoreCase("at")) throw new CommandException("a label cannot be \"at\"");
+            return t;
+        }, ctx -> List.of());
+    }
+
     /** One of fixed words. */
     public static Arg<String> choice(String name, String... choices) {
         List<String> list = List.of(choices);

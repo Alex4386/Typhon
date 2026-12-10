@@ -154,6 +154,26 @@ Behaviour that changed with the names, so that nothing is lost silently:
 | `geoThermal.doEvaporation`, `doFireTicks`, `deterMobSpawn` | `effects.evaporation`, `effects.burn`, `effects.spawnSuppression` | settings |
 | `scale.*`, `speed.*`, `world.biomeChanges` | unchanged | settings |
 
+### Inspect tool, and the mod is sent what is near
+See [Inspect tool](/.github/docs/inspect.md).
+
+- `/typhon inspect on` gives a tool (a recovery compass named *Inspect*). Right click: next layer,
+  sneaking: previous; left click: pin the block; sneak and scroll: probe deeper. The tool never
+  breaks a block.
+- Six layers: `overview`, `heat`, `water`, `gas`, `lava`, `magma`. Without the mod: a line above the
+  hotbar, a boss bar (the overview's is the chamber pressure against its breaking point) and dust
+  around the block and the pins, shown to you only. With the Fabric mod: a panel with every layer
+  and the pins with their recent values.
+- New subcommands `inspect depth`, `overlay`, `pin`, `unpin`, `pins`, `watch`. The layer names
+  `lava`, `magma` and `overview` are new; the S2 debug toggle is gone.
+- `/typhon debug cell` and `GET /v1/inspect` return every value the tool shows.
+- Visual protocol version 2. A client of version 1 is no longer sent anything; update the mod.
+  Long messages are split into parts, so a volcano state is no longer refused for its size.
+- What a player with the mod is sent is chosen per player: only volcanoes within their view
+  distance plus 64 blocks, the lava cells nearest them, nothing that has not changed, and at most
+  `visual.bytesPerTick` (new setting, 4096) a tick. Players with inspect on are also sent the
+  plumbing, magma, heat and gas near them, for screens that come later; nobody else is.
+
 ### Volcanoes are saved with the world
 - Everything Typhon stores is in the folder `typhon` of the world's (dimension's) save folder and is written when the world saves: `world.json`, `volcanoes/<name>/volcano.json` and region files for per-block data. See [Installation](/.github/docs/installation.md).
 - The plugin and the Fabric mod read and write the same files: a world moves between them with its volcanoes. A world saved by Paper needs one file copied before Fabric or vanilla opens it (`world_gen_settings.dat`, see [Installation](/.github/docs/installation.md)); that is Paper's world layout, not Typhon's.

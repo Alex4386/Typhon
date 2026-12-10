@@ -1,5 +1,6 @@
 package me.alex4386.typhon.core.field;
 
+import me.alex4386.typhon.core.geo.FeatureKind;
 import me.alex4386.typhon.core.platform.BlockKind;
 
 /** Everything the fields say about one block, filled by {@link Fields#sample}: what inspect and the debug reports show. */
@@ -36,4 +37,15 @@ public final class FieldSample {
     public int waterFlags;
     /** Gas at the block (ppm by volume), sulfur left in the ground of the column (kg/m²) and the acid gas dose it has taken (ppm·s). */
     public double co2Ppm, so2Ppm, h2sPpm, sulfurKgPerM2, acidDosePpmS;
+    /** Lava standing on the column (m), the temperature of its interior (°C, NaN without lava) and its crust (m). */
+    public double lavaThicknessM, lavaTemperatureC, lavaCrustM;
+    /** Volume fraction of magma in the cell of the block, the crystal fraction and silica of that magma (NaN without magma), and its body id (0: none). */
+    public double magmaFraction, crystalFraction, silicaWt;
+    public int bodyId;
+    /** {@code MagmaCells} flags of the cell. */
+    public int magmaFlags;
+    /** The geothermal feature on the column ({@code NONE} where there is none). */
+    public FeatureKind feature;
+    /** Accumulated ground displacement of the column (m): east, north, up. */
+    public double eastM, northM, upM;
 }

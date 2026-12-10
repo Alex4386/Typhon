@@ -266,6 +266,11 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     }
 
     /** Sections in memory. */
+    /** Every section held in memory, in no order: for readers that pick what is near a player (the visual feed). */
+    public Iterable<HeatSection> sections() {
+        return sections.values();
+    }
+
     public int sectionCount() {
         return sections.size();
     }
@@ -1607,7 +1612,4 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         return heapSize == 0 ? Double.POSITIVE_INFINITY : heap[0].dueS;
     }
 
-    Iterable<HeatSection> sections() {
-        return sections.values();
-    }
 }

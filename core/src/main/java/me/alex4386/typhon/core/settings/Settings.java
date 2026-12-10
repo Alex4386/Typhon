@@ -354,6 +354,10 @@ public final class Settings {
             Apply.LIVE, Scope.GLOBAL, 1, 1200, 5, "ticks",
             "Ticks between two updates of the inspect display"));
 
+    public static final Setting VISUAL_BYTES_PER_TICK = register(Setting.number("visual.bytesPerTick",
+            Apply.LIVE, Scope.GLOBAL, 256, 1 << 20, 4096, "bytes",
+            "Bytes of visual and inspect data a player with the mod is sent per tick at most, on average"));
+
     private Settings() {}
 
     /**

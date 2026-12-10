@@ -1,0 +1,8 @@
+{
+  "key.category.typhon.inspect": "Typhon inspect",
+  "key.typhon.inspect.layer": "Next inspect layer",
+  "key.typhon.inspect.pin": "Pin the block looked at",
+  "key.typhon.inspect.overlay": "Inspect overlay on/off",
+  "key.typhon.inspect.deeper": "Probe one block deeper",
+  "key.typhon.inspect.shallower": "Probe one block shallower"
+}

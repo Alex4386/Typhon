@@ -1,80 +1,206 @@
 package me.alex4386.plugin.typhon;
 
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
-import me.alex4386.typhon.core.inspect.InspectLayer;
+import me.alex4386.typhon.core.inspect.InspectSession;
 import me.alex4386.typhon.core.inspect.InspectView;
-import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.inspect.Inspector;
+import me.alex4386.typhon.core.visual.Viewer;
+import me.alex4386.typhon.core.visual.VisualFeed;
+import me.alex4386.typhon.core.visual.VisualProtocol;
+import me.alex4386.typhon.core.world.WorldRuntime;
+import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
+import org.bukkit.Color;
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemRarity;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * The minimal inspect display on Paper and Folia: a player who turned it on (/typhon inspect)
- * gets one line above the hotbar about the block looked at. The core's {@code Inspector} writes the
- * line under the world's lock; the look target is read and the line is shown by a task of the
- * player's own scheduler, which owns the player on Folia.
+ * The Paper side of the core's visual feed and inspect tool, per player. A player whose client has
+ * the mod, or who has inspect on, gets a task on their own scheduler (which owns the player on
+ * Folia) that once a tick tells their world's feed where they are and what they look at, and hands
+ * over what the feed has for them: plugin messages for the mod, and for a vanilla client the inspect
+ * view as action bar, boss bar and dust marking the sampled block and the pins, sent to that player only.
  */
 public final class TyphonInspect {
     private TyphonInspect() {}
 
-    /** How far an inspecting player's look reaches (blocks). */
-    private static final int REACH = 64;
+    /** The tag value of the inspect tool. */
+    public static final String TOOL = "inspect";
 
-    private static final Map<UUID, InspectLayer> layers = new ConcurrentHashMap<>();
-    private static final Map<UUID, String> lines = new ConcurrentHashMap<>();
     private static final Map<UUID, ScheduledTask> tasks = new ConcurrentHashMap<>();
+    private static final Map<UUID, BossBar> bars = new ConcurrentHashMap<>();
+    /** The world each tracked player's viewer is registered in. */
+    private static final Map<UUID, UUID> worlds = new ConcurrentHashMap<>();
+    private static final BossBar.Color[] COLOURS = BossBar.Color.values();
 
-    public static InspectLayer layer(Player player) {
-        return layers.get(player.getUniqueId());
+    /** The inspect tool: a recovery compass tagged as Typhon's, not recognised by its material. */
+    public static ItemStack tool() {
+        ItemStack stack = new ItemStack(Material.RECOVERY_COMPASS);
+        ItemMeta meta = stack.getItemMeta();
+        if (meta != null) {
+            meta.setItemName("Inspect");
+            meta.setRarity(ItemRarity.EPIC);
+            meta.lore(List.of(Component.text("Right click: next layer, sneaking: previous."), Component.text("Left click a block: pin it."),
+                    Component.text("Sneak and scroll: probe deeper or shallower.")));
+            TyphonToolEvents.tag(meta, TOOL);
+            stack.setItemMeta(meta);
+        }
+        return stack;
     }
 
-    /** Turns the display of a player on in that layer, or off (null). */
-    public static void set(Player player, InspectLayer layer) {
+    /** Puts the tool into the player's inventory unless they carry one. */
+    public static boolean give(Player player) {
+        for (ItemStack item : player.getInventory().getContents()) if (TOOL.equals(TyphonToolEvents.toolOf(item))) return false;
+        player.getInventory().addItem(tool());
+        return true;
+    }
+
+    /** Whether the player holds the inspect tool in the main hand. */
+    public static boolean holding(Player player) {
+        return TOOL.equals(TyphonToolEvents.toolOf(player.getInventory().getItemInMainHand()));
+    }
+
+    /** Starts reporting the player to their world's feed, once a tick, unless that runs already. */
+    public static void track(Player player) {
         UUID id = player.getUniqueId();
-        if (layer == null) {
-            stop(player);
-            return;
-        }
-        layers.put(id, layer);
         if (tasks.containsKey(id)) return;
-        long period = Math.max(1, (long) TyphonWorlds.SETTINGS.get(Settings.INSPECT_UPDATE_TICKS));
-        ScheduledTask task = player.getScheduler().runAtFixedRate(TyphonPlugin.plugin, t -> update(player), () -> forget(id), 1, period);
+        ScheduledTask task = player.getScheduler().runAtFixedRate(TyphonPlugin.plugin, t -> update(player, t), () -> forget(id), 1, 1);
         if (task != null) tasks.put(id, task);
     }
 
-    /** The player left or turned the display off. */
-    static void stop(Player player) {
+    /** The player left: their viewer, session and boss bar go. */
+    public static void stop(Player player) {
         UUID id = player.getUniqueId();
-        boolean was = layers.containsKey(id);
+        UUID world = worlds.remove(id);
+        WorldRuntime runtime = world == null ? null : TyphonWorlds.opened(org.bukkit.Bukkit.getWorld(world));
+        if (runtime != null) {
+            synchronized (runtime) {
+                runtime.inspect.quit(id);
+                runtime.feed.remove(id);
+            }
+        }
+        BossBar bar = bars.remove(id);
+        if (bar != null) player.hideBossBar(bar);
         forget(id);
-        if (was) TyphonWorlds.of(player.getWorld()).inspect.quit(id);
     }
 
     private static void forget(UUID id) {
-        layers.remove(id);
-        lines.remove(id);
         ScheduledTask task = tasks.remove(id);
         if (task != null) task.cancel();
     }
 
-    /** On the player's thread: tells the world what the player looks at, and shows the line the world last wrote. */
-    private static void update(Player player) {
-        UUID id = player.getUniqueId();
-        InspectLayer layer = layers.get(id);
-        if (layer == null) return;
-        Block target = player.getTargetBlockExact(REACH);
-        TyphonWorlds.of(player.getWorld()).inspect.look(id, layer, target != null, target == null ? 0 : target.getX(),
-                target == null ? 0 : target.getY(), target == null ? 0 : target.getZ());
-        String line = lines.get(id);
-        if (line != null) player.sendActionBar(Component.text(line));
+    /** The runtime a player is reported to, moving their viewer and session along when they changed worlds. */
+    static WorldRuntime runtimeOf(Player player) {
+        UUID id = player.getUniqueId(), now = player.getWorld().getUID();
+        WorldRuntime runtime = TyphonWorlds.of(player.getWorld());
+        UUID was = worlds.put(id, now);
+        if (was != null && was.equals(now)) return runtime;
+        InspectSession session = null;
+        WorldRuntime old = was == null ? null : TyphonWorlds.opened(org.bukkit.Bukkit.getWorld(was));
+        if (old != null) {
+            synchronized (old) {
+                session = old.inspect.take(id);
+                old.feed.remove(id);
+            }
+        }
+        synchronized (runtime) {
+            Viewer v = runtime.feed.viewer(id);
+            v.mod(TyphonPlugin.visualChannel == null ? 0 : TyphonPlugin.visualChannel.version(player));
+            if (session != null) {
+                runtime.inspect.adopt(id, session);
+                runtime.inspect.toggle(id, session.on);
+            }
+        }
+        return runtime;
     }
 
-    /** The core's display: called under the world's lock, so the line is only noted here. */
-    static void show(UUID player, InspectView view) {
-        if (layers.containsKey(player)) lines.put(player, view.actionBar());
+    /** On the player's thread, once a tick. */
+    private static void update(Player player, ScheduledTask task) {
+        UUID id = player.getUniqueId();
+        WorldRuntime runtime = runtimeOf(player);
+        Viewer v = runtime.feed.viewer(id);
+        InspectSession session = runtime.inspect.find(id);
+        boolean inspecting = session != null && session.on;
+        if (!inspecting && !v.hasMod()) {
+            // nothing more to report: the boss bar goes with the last drain
+            runtime.feed.drain(id, out(player));
+            BossBar bar = bars.remove(id);
+            if (bar != null) player.hideBossBar(bar);
+            task.cancel();
+            tasks.remove(id);
+            return;
+        }
+        Location eye = player.getEyeLocation();
+        v.at(eye.getX(), eye.getY(), eye.getZ(), player.getClientViewDistance() * 16);
+        if (inspecting) {
+            Block target = player.getTargetBlockExact(Inspector.REACH, FluidCollisionMode.ALWAYS);
+            v.look(target != null, target == null ? 0 : target.getX(), target == null ? 0 : target.getY(), target == null ? 0 : target.getZ());
+        }
+        runtime.feed.seen(v);
+        runtime.feed.drain(id, out(player));
+    }
+
+    private static VisualFeed.Out out(Player player) {
+        return new VisualFeed.Out() {
+            @Override
+            public void send(byte[] message) {
+                player.sendPluginMessage(TyphonPlugin.plugin, VisualProtocol.CHANNEL, message);
+            }
+
+            @Override
+            public void show(InspectView view) {
+                TyphonInspect.show(player, view);
+            }
+
+            @Override
+            public void hide() {
+                BossBar bar = bars.remove(player.getUniqueId());
+                if (bar != null) player.hideBossBar(bar);
+            }
+        };
+    }
+
+    /** The view of a vanilla client: action bar, boss bar, and dust on the edges of the marked blocks, for this player only. */
+    static void show(Player player, InspectView view) {
+        player.sendActionBar(Component.text(view.actionBar()));
+        BossBar.Color colour = COLOURS[Math.clamp(view.barColour(), 0, COLOURS.length - 1)];
+        BossBar bar = bars.get(player.getUniqueId());
+        if (bar == null) {
+            bar = BossBar.bossBar(Component.text(view.barTitle()), Math.clamp(view.barFraction(), 0f, 1f), colour, BossBar.Overlay.PROGRESS);
+            bars.put(player.getUniqueId(), bar);
+            player.showBossBar(bar);
+        } else {
+            bar.name(Component.text(view.barTitle()));
+            bar.progress(Math.clamp(view.barFraction(), 0f, 1f));
+            bar.color(colour);
+        }
+        int[] m = view.markers();
+        for (int i = 0; i + 3 < m.length; i += 4) outline(player, m[i], m[i + 1], m[i + 2], m[i + 3]);
+    }
+
+    /** Dust at the corners and edge midpoints of a block. */
+    private static void outline(Player player, int x, int y, int z, int rgb) {
+        Particle.DustOptions dust = new Particle.DustOptions(Color.fromRGB(rgb & 0xFFFFFF), 0.7f);
+        for (int i = 0; i <= 2; i++) {
+            for (int j = 0; j <= 2; j++) {
+                for (int k = 0; k <= 2; k++) {
+                    int middles = (i == 1 ? 1 : 0) + (j == 1 ? 1 : 0) + (k == 1 ? 1 : 0);
+                    if (middles > 1) continue; // corners and edge midpoints only
+                    player.spawnParticle(Particle.DUST, x + i * 0.5, y + j * 0.5, z + k * 0.5, 1, 0, 0, 0, 0, dust);
+                }
+            }
+        }
     }
 }

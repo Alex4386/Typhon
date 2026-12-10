@@ -96,7 +96,7 @@ public class TyphonGameTest {
         me.alex4386.typhon.core.plumbing.MagmaBudget books = volcano.core.plumbing.budget();
         helper.assertTrue(books.get(me.alex4386.typhon.core.plumbing.MagmaBudget.MANUAL_IN, me.alex4386.typhon.core.plumbing.MagmaBudget.VOLUME) > 0
                 && Math.abs(books.expected(me.alex4386.typhon.core.plumbing.MagmaBudget.VOLUME)) < 1e-6, "what a user's flux erupts is booked as created");
-        VolcanoVisual visual = volcano.snapshot(server.getTickCount());
+        VolcanoVisual visual = in.runtime().feed.state(volcano.core, x, z, server.getTickCount());
         VentVisual main = visual.vents().get(0);
         helper.assertTrue(main.erupting() && (main.plume() != null || main.fountain() != null), "erupting with a plume or a fountain");
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
@@ -274,7 +274,7 @@ public class TyphonGameTest {
         helper.assertTrue(flowing.cells() > 1, "the lava spreads, over " + flowing.cells() + " columns");
         helper.assertTrue(Math.abs(flowing.eruptedM3() - flowing.pendingM3() - flowing.fieldM3() - flowing.solidifiedM3()
                 - flowing.droppedM3()) < 1e-6 * flowing.eruptedM3(), "volume is conserved: " + flowing);
-        VolcanoVisual visual = volcano.snapshot(server.getTickCount());
+        VolcanoVisual visual = volcano.in.runtime().feed.state(volcano.core, volcano.x, volcano.z, server.getTickCount());
         helper.assertTrue(!visual.vents().get(0).lava().isEmpty(), "the raw field is in the visual state");
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         VisualPayload.CODEC.encode(buf, new VisualPayload(visual));
@@ -442,8 +442,7 @@ public class TyphonGameTest {
         for (String prefix : new String[] {"water budget", "gas budget", "caves:"})
             helper.assertTrue(runtime.diagnostics.engines().stream().anyMatch(line -> line.startsWith(prefix)), "the engines report has " + prefix);
         helper.assertTrue(runtime.diagnostics.cell(x, deep, z).stream().anyMatch(line -> line.contains("water: head")), "the cell report has the water");
-        me.alex4386.typhon.core.field.FieldSample sample = new me.alex4386.typhon.core.field.FieldSample();
-        runtime.fields.sample(x, y, z, sample);
+        me.alex4386.typhon.core.inspect.InspectSample sample = runtime.inspect.sample(x, y, z);
         for (me.alex4386.typhon.core.inspect.InspectLayer layer : me.alex4386.typhon.core.inspect.InspectLayer.values())
             helper.assertTrue(runtime.inspect.line(layer, x, y, z).equals(me.alex4386.typhon.core.inspect.Inspector.line(layer, sample)),
                     "the inspect line is the fields': " + runtime.inspect.line(layer, x, y, z));
@@ -726,6 +725,93 @@ public class TyphonGameTest {
             helper.assertTrue(erupted[0] >= 0, "waiting");
             helper.assertTrue(erupted[0] >= 14 * 20 && erupted[0] <= 32 * 20, "erupted after " + erupted[0] + " ticks: the countdown is not in seconds");
         });
+    }
+
+    /**
+     * The inspect tool on a real server, with two players: one whose client said hello is sent
+     * {@code INSPECT} messages and no action bar, one with a vanilla client is shown the view (action
+     * bar, boss bar, dust). Both get the tool, both switch layers and pin through the commands, and a
+     * control from a client without the permission is refused.
+     */
+    @GameTest
+    public void inspectReachesAModClientAndAVanillaClientGetsTheView(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        CommandSourceStack source = server.createCommandSourceStack().withLevel(level)
+                .withPosition(Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO))).withSuppressedOutput();
+        server.getCommands().performPrefixedCommand(source, "volcano inspecttest delete");
+        server.getCommands().performPrefixedCommand(source, "typhon settings world scale.underground 50");
+        server.getCommands().performPrefixedCommand(source, "typhon create inspecttest manual" + at(helper));
+        FabricVolcano volcano = TyphonMod.volcanoes.get("inspecttest");
+        helper.assertTrue(volcano != null, "created");
+        TyphonMod.Dimension in = TyphonMod.dimension(level);
+        me.alex4386.typhon.core.world.WorldRuntime runtime = in.runtime();
+
+        net.minecraft.server.level.ServerPlayer mod = helper.makeMockServerPlayerInLevel(), plain = helper.makeMockServerPlayerInLevel();
+        try {
+            for (net.minecraft.server.level.ServerPlayer p : new net.minecraft.server.level.ServerPlayer[] {mod, plain}) {
+                p.teleportTo(level, volcano.x + 0.5, volcano.y + 3, volcano.z + 0.5, java.util.Set.of(), 0, 90, true);
+                p.setXRot(90); // straight down, at the vent's floor
+            }
+            FabricInspect.hello(mod, VisualProtocol.VERSION);
+            for (net.minecraft.server.level.ServerPlayer p : new net.minecraft.server.level.ServerPlayer[] {mod, plain}) {
+                CommandSourceStack as = p.createCommandSourceStack().withPermission(net.minecraft.server.permissions.PermissionSet.ALL_PERMISSIONS)
+                        .withSuppressedOutput();
+                server.getCommands().performPrefixedCommand(as, "typhon inspect on");
+                helper.assertTrue(runtime.inspect.find(p.getUUID()) != null && runtime.inspect.find(p.getUUID()).on, "inspect is on");
+                boolean tool = false;
+                for (int i = 0; i < p.getInventory().getContainerSize(); i++) tool |= FabricInspect.isTool(p.getInventory().getItem(i));
+                helper.assertTrue(tool, "the tool is in the inventory");
+                server.getCommands().performPrefixedCommand(as, "typhon inspect layer heat");
+                helper.assertTrue(runtime.inspect.find(p.getUUID()).layer == me.alex4386.typhon.core.inspect.InspectLayer.HEAT, "layer by command");
+            }
+            long sentBefore = FabricInspect.sent;
+            int every = runtime.inspect.updateTicks();
+            for (int t = 0; t < 2 * every; t++) {
+                FabricInspect.report(server);
+                runtime.tick(1);
+                runtime.serveAll();
+                FabricInspect.drain(server);
+            }
+            me.alex4386.typhon.core.visual.Viewer m = runtime.feed.find(mod.getUUID()), v = runtime.feed.find(plain.getUUID());
+            helper.assertTrue(m != null && v != null, "both players are reported to the feed");
+            helper.assertTrue(m.hasTarget() && m.targetY() <= volcano.y, "the look goes down to the floor: " + m.targetY());
+            helper.assertTrue(m.bytes(VisualProtocol.INSPECT) > 0 && FabricInspect.sent > sentBefore, "the mod client is sent INSPECT");
+            helper.assertTrue(!FabricInspect.barShown(mod.getUUID()), "and no boss bar");
+            helper.assertTrue(v.bytes() == 0, "the vanilla client gets no bytes");
+            helper.assertTrue(FabricInspect.barShown(plain.getUUID()), "but the boss bar");
+            me.alex4386.typhon.core.inspect.InspectSession session = runtime.inspect.find(mod.getUUID());
+            helper.assertTrue(session.hadTarget && session.last.volcano.equals("inspecttest"), "the sample is of the volcano's ground");
+
+            CommandSourceStack asMod = mod.createCommandSourceStack().withPermission(net.minecraft.server.permissions.PermissionSet.ALL_PERMISSIONS)
+                    .withSuppressedOutput();
+            server.getCommands().performPrefixedCommand(asMod, "typhon inspect pin rim");
+            helper.assertTrue(session.pinCount() == 1 && session.pins[0].label.equals("rim"), "pinned by command at the looked-at block");
+            server.getCommands().performPrefixedCommand(asMod, "typhon inspect depth 20");
+            helper.assertTrue(session.probeDepth == 20, "probe depth by command");
+            // a mock player is no operator: its client's control is refused
+            FabricInspect.onMessage(mod, new VisualPayload(new me.alex4386.typhon.core.visual.InspectControl(
+                    me.alex4386.typhon.core.visual.InspectControl.LAYER_NEXT, 0)));
+            helper.assertTrue(session.layer == me.alex4386.typhon.core.inspect.InspectLayer.HEAT, "a control without the permission is refused");
+
+            server.getCommands().performPrefixedCommand(plain.createCommandSourceStack()
+                    .withPermission(net.minecraft.server.permissions.PermissionSet.ALL_PERMISSIONS).withSuppressedOutput(), "typhon inspect off");
+            for (int t = 0; t < every; t++) {
+                FabricInspect.report(server);
+                runtime.tick(1);
+                FabricInspect.drain(server);
+            }
+            helper.assertTrue(!FabricInspect.barShown(plain.getUUID()), "off takes the boss bar away");
+        } finally {
+            for (net.minecraft.server.level.ServerPlayer p : new net.minecraft.server.level.ServerPlayer[] {mod, plain}) {
+                FabricInspect.quit(p);
+                server.getPlayerList().remove(p);
+            }
+            // a failed run must not leave its volcano to the tests that share this world next time
+            server.getCommands().performPrefixedCommand(source, "volcano inspecttest delete");
+        }
+        helper.assertTrue(runtime.inspect.find(mod.getUUID()) == null && runtime.feed.find(mod.getUUID()) == null, "a player who leaves is forgotten");
+        helper.succeed();
     }
 
     /**

@@ -3,6 +3,10 @@ package me.alex4386.typhon.core.command;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import me.alex4386.typhon.core.inspect.InspectLayer;
+import me.alex4386.typhon.core.inspect.InspectSession;
+import me.alex4386.typhon.core.inspect.Inspector;
+import me.alex4386.typhon.core.inspect.Pin;
 import me.alex4386.typhon.core.command.Arg.Position;
 import me.alex4386.typhon.core.command.HostActions.Verb;
 import me.alex4386.typhon.core.field.FieldSample;
@@ -28,6 +32,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 import static me.alex4386.typhon.core.command.Reports.f;
 import static me.alex4386.typhon.core.command.Reports.low;
@@ -96,10 +101,21 @@ public final class TyphonCommands {
                         .args(Arg.position()).run(this::debugCell),
                 Node.literal("map").help("re-render a volcano on the web map").needs(Verb.MAP)
                         .args(Arg.volcano("volcano")).run(hostVerb(Verb.MAP, "render")));
-        Node inspect = Node.literal("inspect").help("the inspect display: live values of the block you look at").perm("typhon.inspect")
-                .needs(Verb.INSPECT).args(Arg.toggle("state").opt()).run(hostVerb(Verb.INSPECT, "toggle")).then(
-                        Node.literal("layer").help("what the display shows").needs(Verb.INSPECT)
-                                .args(Arg.choice("layer", "heat", "water", "gas")).run(hostVerb(Verb.INSPECT, "layer")));
+        Node inspect = Node.literal("inspect").help("the inspect tool: live values of the block you look at").perm("typhon.inspect")
+                .args(Arg.toggle("state").opt()).run(this::inspectToggle).then(
+                        Node.literal("layer").help("what the tool shows")
+                                .args(Arg.choice("layer", "overview", "heat", "water", "gas", "lava", "magma")).run(this::inspectLayer),
+                        Node.literal("depth").help("probe that far below the block you look at")
+                                .args(Arg.word("blocks").as("blocks|off")).run(this::inspectDepth),
+                        Node.literal("overlay").help("colour the cells around the block you look at (clients with the mod)")
+                                .args(Arg.toggle("state").opt()).run(this::inspectOverlay),
+                        Node.literal("pin").help("pin the block you look at, or a position (at most 8)")
+                                .args(Arg.label("label").opt(), Arg.position()).run(this::inspectPin),
+                        Node.literal("unpin").help("remove a pin, or all")
+                                .args(Arg.word("n").as("n|all")).run(this::inspectUnpin),
+                        Node.literal("pins").help("table of the pinned points and their values").run(this::inspectPins),
+                        Node.literal("watch").help("how the pins changed over a window (default 60 s)")
+                                .args(Arg.integer("seconds", 1, Pin.HISTORY * Inspector.PIN_TICKS / 20).opt()).run(this::inspectWatch));
         return Node.literal("typhon").perm(ROOT).help("Typhon: version and the commands you may use").run((s, a) -> info(tree, s)).then(
                 Node.literal("help").help("usage of any command path").args(Arg.text("path").opt())
                         .run((s, a) -> Reply.of().lines(tree.help(s, a.has("path") ? CommandTree.tokens(a.word("path"), false) : new String[0])).build()),
@@ -148,6 +164,132 @@ public final class TyphonCommands {
         r = s.world() == null ? null : host.runtime(s.world());
         if (r == null) throw new CommandException("give the world: from the console or the web there is no world you are in");
         return r;
+    }
+
+    // ---- inspect ----
+
+    /** The world runtime of a player who inspects, and their uuid. */
+    private record Inspecting(WorldRuntime runtime, UUID player) {}
+
+    private Inspecting inspecting(Sender s) throws CommandException {
+        if (s.player() == null || s.world() == null) throw new CommandException("only a player can inspect: the tool shows the block you look at");
+        WorldRuntime r = host.runtime(s.world());
+        if (r == null) throw new CommandException("there is no loaded world named " + s.world());
+        return new Inspecting(r, s.player());
+    }
+
+    private Reply inspectToggle(Sender s, Args a) throws CommandException {
+        Inspecting in = inspecting(s);
+        boolean on;
+        synchronized (in.runtime) {
+            InspectSession now = in.runtime.inspect.find(in.player);
+            Boolean want = a.get("state");
+            on = in.runtime.inspect.toggle(in.player, want != null ? want : now == null || !now.on);
+        }
+        a.put("action", on ? "on" : "off");
+        Reply host = this.host.supports(Verb.INSPECT) ? this.host.act(Verb.INSPECT, s, a) : null;
+        Reply.Builder b = Reply.of();
+        if (on) {
+            InspectLayer layer;
+            synchronized (in.runtime) {
+                layer = in.runtime.inspect.session(in.player).layer;
+            }
+            b.line("Inspect is on (%s). Right click with the tool: next layer, sneaking: previous; left click: pin; sneak and scroll: probe depth.",
+                    layer.lower());
+        } else {
+            b.line("Inspect is off.");
+        }
+        if (host != null && host.lines() != null) b.lines(host.lines());
+        return b.put("on", on).build();
+    }
+
+    private Reply inspectLayer(Sender s, Args a) throws CommandException {
+        Inspecting in = inspecting(s);
+        InspectLayer layer = InspectLayer.of(a.word("layer"));
+        synchronized (in.runtime) {
+            in.runtime.inspect.layer(in.player, layer);
+        }
+        return Reply.of().line("Inspect shows %s.", layer.lower()).put("layer", layer.lower()).build();
+    }
+
+    private Reply inspectDepth(Sender s, Args a) throws CommandException {
+        Inspecting in = inspecting(s);
+        String word = a.word("blocks");
+        int blocks;
+        if (word.equalsIgnoreCase("off")) {
+            blocks = 0;
+        } else {
+            try {
+                blocks = Integer.parseInt(word);
+            } catch (NumberFormatException e) {
+                throw new CommandException("the depth is a number of blocks or off, not " + word);
+            }
+            if (blocks < 0 || blocks > Inspector.MAX_DEPTH) throw new CommandException("the depth is 0 to " + Inspector.MAX_DEPTH + " blocks");
+        }
+        synchronized (in.runtime) {
+            blocks = in.runtime.inspect.depth(in.player, blocks);
+        }
+        return Reply.of().line(blocks == 0 ? "Inspect samples the block you look at." : "Inspect samples " + blocks + " blocks below the block you look at.")
+                .put("depth", blocks).build();
+    }
+
+    private Reply inspectOverlay(Sender s, Args a) throws CommandException {
+        Inspecting in = inspecting(s);
+        boolean on;
+        synchronized (in.runtime) {
+            Boolean want = a.get("state");
+            on = want != null ? want : !in.runtime.inspect.session(in.player).overlay;
+            in.runtime.inspect.overlay(in.player, on);
+        }
+        return Reply.of().line(on ? "The overlay is on: a client with the mod colours the cells around the block you look at."
+                : "The overlay is off.").put("overlay", on).build();
+    }
+
+    private Reply inspectPin(Sender s, Args a) throws CommandException {
+        Inspecting in = inspecting(s);
+        Position p = a.get("at");
+        if (p != null && !p.world().equals(s.world())) throw new CommandException("pins are in the world you are in");
+        int n;
+        int[] at;
+        synchronized (in.runtime) {
+            at = p != null ? new int[] {p.x(), p.y(), p.z()} : in.runtime.inspect.target(in.player);
+            if (at == null) at = s.lookTarget(Inspector.REACH);
+            if (at == null) throw new CommandException("look at a block, or give the position: pin [label] at <x> <y> <z>");
+            n = in.runtime.inspect.pin(in.player, at[0], at[1], at[2], a.has("label") ? a.word("label") : null);
+        }
+        if (n == 0) throw new CommandException("all " + InspectSession.MAX_PINS + " pins are taken: /typhon inspect unpin <n|all>");
+        return Reply.of().line("Pin %d at %d %d %d.", n, at[0], at[1], at[2]).put("pin", n).build();
+    }
+
+    private Reply inspectUnpin(Sender s, Args a) throws CommandException {
+        Inspecting in = inspecting(s);
+        String which = a.word("n");
+        synchronized (in.runtime) {
+            if (which.equalsIgnoreCase("all")) return Reply.of().line("Removed %d pin(s).", in.runtime.inspect.unpinAll(in.player)).build();
+            int n;
+            try {
+                n = Integer.parseInt(which);
+            } catch (NumberFormatException e) {
+                throw new CommandException("give the pin's number or all, not " + which);
+            }
+            if (!in.runtime.inspect.unpin(in.player, n)) throw new CommandException("there is no pin " + n);
+            return Reply.of().line("Removed pin %d.", n).build();
+        }
+    }
+
+    private Reply inspectPins(Sender s, Args a) throws CommandException {
+        Inspecting in = inspecting(s);
+        synchronized (in.runtime) {
+            return Reply.of().lines(in.runtime.inspect.pinsTable(in.player)).build();
+        }
+    }
+
+    private Reply inspectWatch(Sender s, Args a) throws CommandException {
+        Inspecting in = inspecting(s);
+        int seconds = a.has("seconds") ? (Integer) a.get("seconds") : 60;
+        synchronized (in.runtime) {
+            return Reply.of().lines(in.runtime.inspect.watch(in.player, seconds)).build();
+        }
     }
 
     // ---- create, list, near ----
@@ -410,15 +552,21 @@ public final class TyphonCommands {
         WorldRuntime r = host.runtime(p.world());
         if (r == null) throw new CommandException("there is no loaded world named " + p.world());
         List<String> lines;
-        FieldSample sample = new FieldSample();
+        me.alex4386.typhon.core.inspect.InspectSample sample;
         synchronized (r) {
             lines = r.diagnostics.cell(p.x(), p.y(), p.z());
-            r.fields.sample(p.x(), p.y(), p.z(), sample);
+            sample = r.inspect.sample(p.x(), p.y(), p.z());
         }
+        for (InspectLayer layer : InspectLayer.values()) lines.add("  " + layer.lower() + ": " + Inspector.line(layer, sample));
         Reply.Builder b = Reply.of().lines(lines);
-        b.put("x", p.x()).put("y", p.y()).put("z", p.z()).put("temperatureC", sample.temperatureC).put("peakC", sample.peakC)
-                .put("tableDepthM", sample.tableDepthM).put("saturation", sample.saturation).put("steamKgPerM2S", sample.steamFluxKgPerM2S)
-                .put("co2Ppm", sample.co2Ppm).put("so2Ppm", sample.so2Ppm).put("h2sPpm", sample.h2sPpm);
+        b.put("x", p.x()).put("y", p.y()).put("z", p.z()).put("world", p.world()).put("volcano", sample.volcano)
+                .put("reservoir", sample.reservoirId).put("material", sample.f.material == null ? "unknown" : low(sample.f.material))
+                .put("feature", low(sample.f.feature));
+        float[] slots = sample.slots();
+        for (int i = 0; i < slots.length; i++) {
+            if (i == me.alex4386.typhon.core.inspect.InspectSample.FEATURE) continue;
+            if (Float.isFinite(slots[i])) b.put(me.alex4386.typhon.core.inspect.InspectSample.SLOT_NAMES[i], slots[i]);
+        }
         return b.build();
     }
 

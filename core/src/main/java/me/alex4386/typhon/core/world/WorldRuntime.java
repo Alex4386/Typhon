@@ -94,8 +94,10 @@ public final class WorldRuntime implements AutoCloseable {
     /** The magma: resolved cells, reservoirs, deformation, and the plumbing of each volcano. */
     public final PlumbingWorld plumbing;
     public final Fields fields;
-    /** The live inspect display; the host sets how a line is shown. */
+    /** The inspect tool: sessions, pins and what each inspecting player is shown. */
     public final Inspector inspect;
+    /** What each player is sent over the visual channel, and the inspect view of players without the mod. */
+    public final me.alex4386.typhon.core.visual.VisualFeed feed;
     public final Diagnostics diagnostics;
     private final FieldView view = new FieldView();
     private final StepBudget serveBudget = new StepBudget(0);
@@ -171,7 +173,10 @@ public final class WorldRuntime implements AutoCloseable {
                 || express.draws(Keys.columnX(column) >> Keys.SECTION_SHIFT, Keys.columnZ(column) >> Keys.SECTION_SHIFT));
         this.fields = new Fields(heat, water, gas, surface, lava, this::domainAt);
         this.diagnostics = new Diagnostics(fields, engines, heat, water, gas, caves, service, writes);
-        this.inspect = new Inspector(fields, settings);
+        fields.magma(plumbing.cells, plumbing.deformation);
+        fields.features(geo);
+        this.feed = new me.alex4386.typhon.core.visual.VisualFeed(this);
+        this.inspect = new Inspector(this, fields, feed);
         if (store != null) clockS = store.world().clockS();
         lava.clock(clockS);
     }
@@ -452,6 +457,30 @@ public final class WorldRuntime implements AutoCloseable {
         heat.publish();
         view.publish();
         inspect.tick(tickCount);
+        feed.tick(tickCount);
+    }
+
+    /** Ticks this runtime has run since it was opened. */
+    public long tickCount() {
+        return tickCount;
+    }
+
+    /** Top solid block of a column as the surface model has it (the world's datum where nothing is known). */
+    public int surfaceY(int x, int z) {
+        ScaleDomain domain = domainAt(x, z);
+        int datum = domain != null ? domain.scale.datumY() : (int) settings.getOrNaN(Settings.SCALE_DATUM_Y);
+        return surface.topY(x, z, datum);
+    }
+
+    /**
+     * Hands the effects the engines made near players to the host, which shows them; players with the
+     * mod near one are also sent it. Call after {@link #tick}, under the world lock.
+     */
+    public void drainEffects(me.alex4386.typhon.core.geo.WorldEffect.Sink sink) {
+        geo.drainEffects((kind, x, y, z, intensity) -> {
+            feed.effect(kind, x, y, z, intensity);
+            sink.effect(kind, x, y, z, intensity);
+        });
     }
 
     /**

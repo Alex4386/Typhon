@@ -1,6 +1,15 @@
 package me.alex4386.typhon.fabric.client;
 
+import me.alex4386.typhon.core.visual.EffectsState;
+import me.alex4386.typhon.core.visual.FeaturesState;
+import me.alex4386.typhon.core.visual.GasState;
+import me.alex4386.typhon.core.visual.HeatSlice;
 import me.alex4386.typhon.core.visual.Hello;
+import me.alex4386.typhon.core.visual.InspectCells;
+import me.alex4386.typhon.core.visual.InspectState;
+import me.alex4386.typhon.core.visual.MagmaCellsState;
+import me.alex4386.typhon.core.visual.PlumbingState;
+import me.alex4386.typhon.core.visual.Reassembler;
 import me.alex4386.typhon.core.visual.VentVisual;
 import me.alex4386.typhon.core.visual.VisualMessage;
 import me.alex4386.typhon.core.visual.VisualProtocol;
@@ -31,8 +40,10 @@ import java.util.Random;
  * from it. The server is the integrated one, a Fabric server with this mod, or a Paper server with
  * the Typhon plugin; all three speak {@link VisualProtocol}.
  *
- * Drawn so far: the ash plume and the lava fountain, as particles. Not drawn: ash puffs, pyroclastic
- * flows, bombs and lava cells, although they are received and kept.
+ * Drawn so far: the ash plume and the lava fountain, as particles, and the inspect panel
+ * ({@link InspectHud}). Not drawn: ash puffs, pyroclastic flows, bombs and lava cells, and the
+ * subsurface streams (plumbing, magma cells, heat slices, gas), the features and the effects, although
+ * they are received and kept ({@link #subsurface}) for the screens and renderers of later stages.
  */
 public final class TyphonClient implements ClientModInitializer {
     /**
@@ -57,6 +68,15 @@ public final class TyphonClient implements ClientModInitializer {
     /** What the server called itself in its hello, or null while it has not answered. */
     public static String serverSoftware = null;
 
+    /** The last message of each subsurface stream by its key (volcano uid, section or patch key), and the features and effects. Client thread only. */
+    public static final Map<Long, PlumbingState> plumbing = new java.util.HashMap<>();
+    public static final Map<Long, MagmaCellsState> magma = new java.util.HashMap<>();
+    public static final Map<Long, HeatSlice> heat = new java.util.HashMap<>();
+    public static final Map<Long, GasState> gas = new java.util.HashMap<>();
+    public static FeaturesState features;
+    public static EffectsState effects;
+    private static final Reassembler parts = new Reassembler();
+
     private static boolean helloPending = false;
     /** Client ticks of running game so far. */
     private static long ticks = 0;
@@ -72,33 +92,61 @@ public final class TyphonClient implements ClientModInitializer {
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> helloPending = true);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             volcanoes.clear();
+            subsurface();
+            parts.clear();
+            InspectHud.clear();
             serverSoftware = null;
             helloPending = false;
         });
         ClientTickEvents.END_CLIENT_TICK.register(TyphonClient::tick);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(TyphonMod.MOD_ID, "debug"), TyphonClient::debugOverlay);
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(TyphonMod.MOD_ID, "inspect"), InspectHud::draw);
+        InspectHud.registerKeys();
     }
 
     private static void onMessage(VisualPayload payload) {
         try {
-            VisualMessage message = VisualProtocol.decode(payload.data());
-            if (message instanceof Hello hello) {
-                serverSoftware = hello.software();
-                TyphonMod.LOGGER.info("Server runs {} and speaks visual protocol {}", hello.software(), hello.version());
-            } else if (message instanceof VolcanoVisual visual) {
-                // a state is taken without a hello before it: only this client's hello makes a server send one
-                keepFor(Minecraft.getInstance().level); // before the first tick in a new dimension too
-                volcanoes.put(visual.volcano(), new Received(visual, ticks));
+            VisualMessage message = parts.accept(payload.data(), System.currentTimeMillis());
+            if (message == null) return; // a piece of a longer message
+            // a state is taken without a hello before it: only this client's hello makes a server send one
+            if (!(message instanceof Hello)) keepFor(Minecraft.getInstance().level); // before the first tick in a new dimension too
+            switch (message) {
+                case Hello hello -> {
+                    serverSoftware = hello.software();
+                    TyphonMod.LOGGER.info("Server runs {} and speaks visual protocol {}", hello.software(), hello.version());
+                }
+                case VolcanoVisual visual -> volcanoes.put(visual.volcano(), new Received(visual, ticks));
+                case InspectState state -> InspectHud.received(state, ticks);
+                case InspectCells cells -> InspectHud.overlay.cells(cells);
+                case PlumbingState p -> plumbing.put(p.volcanoUid(), p);
+                case MagmaCellsState m -> magma.put(m.sectionKey(), m);
+                case HeatSlice h -> heat.put(h.sectionKey(), h);
+                case GasState g -> gas.put(g.patchKey(), g);
+                case FeaturesState f -> features = f;
+                case EffectsState e -> effects = e;
+                default -> {} // nothing else is sent to a client
             }
         } catch (IOException e) {
             TyphonMod.LOGGER.warn("Dropped a {} message that could not be read: {}", VisualProtocol.CHANNEL, e.getMessage());
         }
     }
 
+    /** Forgets the subsurface streams: another server or dimension. */
+    private static void subsurface() {
+        plumbing.clear();
+        magma.clear();
+        heat.clear();
+        gas.clear();
+        features = null;
+        effects = null;
+    }
+
     /** Drops what was kept for another dimension (or none): it is at that one's coordinates. */
     private static void keepFor(ClientLevel level) {
         if (level == stateLevel) return;
         volcanoes.clear();
+        subsurface();
+        InspectHud.clear();
         stateLevel = level;
     }
 
@@ -115,6 +163,7 @@ public final class TyphonClient implements ClientModInitializer {
         keepFor(level);
         if (level == null || client.player == null || client.isPaused()) return;
         ticks++;
+        InspectHud.keys(ticks);
         volcanoes.values().removeIf(received -> ticks - received.atTick() > STALE_TICKS);
         if (!config.render) return;
 
