@@ -6,13 +6,13 @@
 Typhon simulates in real units (metres, seconds, m³) and converts to blocks and ticks only where it touches the world. The settings on this page say how that conversion is done and how fast the slow processes run. The plugin and the Fabric mod share them.
 
 ## Reading and changing settings
-| Layer | Plugin (Paper) | Fabric mod | Stored in |
-|---|---|---|---|
-| global | `/typhon settings global [key] [value]` | `/typhon settings global [key] [value]` | Paper: the `settings:` section of `plugins/Typhon/config.yml`. Fabric: `config/typhon-server.json`. |
-| world | `/typhon settings world <world> [key] [value]` | `/typhon settings world [key] [value]` (the dimension you are in) | `typhon/world.json` in the world's save folder |
-| volcano | `/typhon settings volcano <volcano> [key] [value]`, or the config node of the same name: `/vol <name> mainvent config scale.time 60` | `/typhon settings volcano <name> [key] [value]` | `volcano.json` of the volcano |
+| Layer | Command (Paper plugin and Fabric mod) | Stored in |
+|---|---|---|
+| global | `/typhon settings global [key] [value\|inherit]` | Paper: the `settings:` section of `plugins/Typhon/config.yml`. Fabric: `config/typhon-server.json`. |
+| world | `/typhon settings world [world] [key] [value\|inherit]` (without a world: the one you are in) | `typhon/world.json` in the world's save folder |
+| volcano | `/typhon settings volcano <v> [key] [value\|inherit]`, or `/volcano <v> set [key] [value\|inherit]` | `volcano.json` of the volcano |
 
-Without a key the command lists every setting of that layer with where its value comes from; with a key it shows that one; with a value it sets it. `/typhon settings` alone shows the global layer. On Paper the command needs the permission `typhon.settings`. A file with a setting Typhon does not know is not loaded: it is set aside under another name and reported in the log.
+Without a key the command lists every setting of that layer with where its value comes from; with a key it shows that one; with a value it sets it. `inherit` (or `-1`) follows the layer above again. The commands need the permission `typhon.settings` (`typhon.volcano.set` for `/volcano <v> set`). A file with a setting Typhon does not know is not loaded: it is set aside under another name and reported in the log.
 
 ## Layers
 Every setting is looked up through four layers:
@@ -20,7 +20,7 @@ Every setting is looked up through four layers:
 **built-in default → global (server config) → world → volcano**
 
 - A world or a volcano stores only the values you changed there. Everything else follows the layer above **live**: change the global value and every world and volcano that did not override it uses the new value on its next step. Nothing is copied when a world or volcano is created (except pinned values, below).
-- Setting a value to `-1` removes the override, so the value follows the layer above again.
+- Setting a value to `inherit` (or `-1`) removes the override, so the value follows the layer above again.
 - Asking for a setting always tells you where the value comes from, for example `scale.time = 3.6 s/tick (inherited from global "config")` or `speed.succession = 20 × (set on this volcano; parent says 100)`.
 - The *scope* of a setting is the lowest layer that may override it. `world.biomeChanges` cannot be set on a single volcano.
 
@@ -73,6 +73,34 @@ Every setting is looked up through four layers:
 | `rock.poissonRatio` | 0.25 | ratio | live | volcano | Poisson ratio of the crust. |
 | `rock.roofStrength` | 20000000 | Pa | live | volcano | The underpressure at which the roof of a drained reservoir founders (a caldera collapse). |
 | `unrest.hypocentresPerKm` | 25 | 1/km | live | volcano | Earthquakes reported per kilometre a dike tip advances. It only sets how many events a host is told of, not their total moment. 0 = none. |
+| `unrest.backgroundQuakes` | 1 | 1/day | live | volcano | Volcano-tectonic earthquakes per day of a volcano with no overpressure. The alert levels count multiples of it. |
+| `unrest.seismicEfficiency` | 0.001 | fraction | live | volcano | The share of the conduit flow's mechanical power that is radiated as volcanic tremor. |
+| `conduit.friction` | 0.02 | ratio | live | volcano | Darcy friction factor of turbulent magma flow in the conduit (Wilson & Head 1981). |
+| `conduit.fragmentationPorosity` | 0.75 | fraction | live | volcano | Gas volume fraction at which rising magma foam breaks into fragments: where an eruption turns explosive. |
+| `conduit.permeability` | 1.0E-11 | m² | live | volcano | Permeability of the bubble network gas leaks out through on the way up (Klug & Cashman 1996: 1e-14 to 1e-11). More leakage makes eruptions gentler. |
+| `conduit.gasViscosity` | 3.0E-5 | Pa·s | live | volcano | Viscosity of the magmatic gas. |
+| `conduit.bubbleDiameter` | 0.03 | m | live | volcano | Size of a bubble that rises through the melt on its own; with the melt viscosity it sets how much gas separates into slugs. |
+| `conduit.coalescenceViscosity` | 1000 | Pa·s | live | volcano | Melt viscosity above which bubbles no longer merge into slugs (no Strombolian bursts in stiff magma). |
+| `conduit.slugLength` | 4 | radii | live | volcano | Length of a gas slug in conduit radii. |
+| `conduit.slugEjectaRatio` | 50 | kg/kg | live | volcano | Magma a bursting slug throws out per kilogram of its gas. |
+| `conduit.thermalDiffusivity` | 1.0E-6 | m²/s | live | volcano | Thermal diffusivity of the rising magma: with the critical Graetz number it sets how slowly magma may rise before it freezes in the conduit. |
+| `conduit.criticalGraetz` | 10 | ratio | live | volcano | Graetz number below which rising magma freezes in the conduit: the end of an eruption. |
+| `conduit.brittleStress` | 100000000 | Pa | live | volcano | Stress at which melt breaks like glass instead of flowing (Papale 1999): brittle fragmentation makes fine ash. |
+| `conduit.domeViscosity` | 1000000000 | Pa·s | live | volcano | Lava viscosity at which lava piles up as a dome instead of flowing away. |
+| `conduit.collapseRichardson` | 0.03 | ratio | live | volcano | Source Richardson number at which half of an eruption column collapses into pyroclastic flows (a lumped stand-in for Woods 1988). |
+| `conduit.fountainOpacityRate` | 100000 | kg/s | live | volcano | Mass rate at which a lava fountain shields its own interior from cooling. |
+| `conduit.waterAccess` | 0.1 | fraction | live | volcano | Share of the water flowing over a submerged vent's rim that mixes with the magma. |
+| `conduit.optimalWaterRatio` | 0.3 | kg/kg | live | volcano | Water to magma mass ratio of the most violent steam explosions (Sheridan & Wohletz 1983). |
+| `conduit.waterSuppressionDepth` | 60 | m | live | volcano | Water depth over which its pressure suppresses steam explosions. |
+| `clast.ashMedian` | 5.0E-4 | m | live | volcano | Median size of brittle ash fragments before the gas correction. |
+| `clast.fluidMedian` | 0.05 | m | live | volcano | Median size of fluid spatter. |
+| `clast.sigmaPhi` | 2 | phi | live | volcano | Spread of the log-normal fragment sizes. |
+| `clast.bombSize` | 0.064 | m | live | volcano | Size above which a fragment counts as a bomb. |
+| `clast.pdcFinesSize` | 0.001 | m | live | volcano | Fragments finer than this stay in a pyroclastic flow. |
+| `clast.density` | 1500 | kg/m³ | live | volcano | Density of the fragments; also what turns erupted mass into blocks owed to the world. |
+| `clast.drag` | 1 | ratio | live | volcano | Drag coefficient of a flying fragment. |
+| `clast.heatCapacity` | 1200 | J/kg/K | live | volcano | Specific heat of the fragments. |
+| `clast.heatTransfer` | 700 | W/m²/K | live | volcano | Heat a flying fragment loses per area and kelvin. |
 | `gaia.siteAge` | 10000 | yr | live | world | The years of history a volcano that Gaia creates lives through before players meet it: a sprint in the background, through eruptions, which places no blocks. |
 | `world.blockWrites` | 800 | blocks/tick | live | world | The most blocks all of Typhon's engines together write to a world per tick. Lava flows get half, magma a quarter, and surface features and rock alteration an eighth each; a share nobody uses goes to the others. |
 | `scale.sheetDisplayThickness` | 1 | m | live | volcano | Real thickness from which a dike, a sill or a conduit is drawn as blocks, one block thick. Thinner sheets exist in the simulation only. |
@@ -130,6 +158,9 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `rock.poissonRatio` | 0 to 0.49 |
 | `rock.roofStrength` | 1000 to 1e10 |
 | `unrest.hypocentresPerKm` | 0 to 10000 |
+| `unrest.backgroundQuakes` | 0 to 1000000 |
+| `unrest.seismicEfficiency` | 0 to 1 |
+| `conduit.*`, `clast.*` | the ranges listed by `/volcano <v> set <key>` |
 | `gaia.siteAge` | 0 to 1e9 |
 | `water.initialDepth` | 0 to 10000 |
 | `water.rainMax` | 0 to 100 |

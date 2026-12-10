@@ -15,12 +15,13 @@ import me.alex4386.typhon.core.physics.ConduitInput;
 import me.alex4386.typhon.core.physics.EruptionClassifier;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.MagmaSystem;
-import me.alex4386.typhon.core.physics.MagmaSystemConfig;
+import me.alex4386.typhon.core.physics.ConduitConfig;
 import me.alex4386.typhon.core.physics.StyleSolver;
 import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentEnvironment;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.settings.Durations;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.store.Json;
@@ -57,7 +58,7 @@ public final class Plumbing {
     /** A sprint under way. */
     public record SprintStatus(double targetYears, double doneYears, boolean through, double pace) {}
 
-    public static final double YEAR_S = MagmaSystemConfig.YEAR_S;
+    public static final double YEAR_S = ConduitConfig.YEAR_S;
     /** Radius of the conduit a user opens (m): a boundary condition the style solver or the user replaces. */
     public static final double USER_CONDUIT_RADIUS_M = 10;
     /** A dike whose blade passes this near the main vent (blocks) erupts from it; farther away it opens a flank vent. */
@@ -80,7 +81,7 @@ public final class Plumbing {
     final PlumbingWorld world;
     final SettingsLayer settings;
     private final Supplier<ScaleDomain> domainOf;
-    final MagmaSystemConfig config;
+    final ConduitConfig config;
     public ControlMode mode = ControlMode.MANUAL;
     /** False while the volcano is paused: nothing of it is stepped. */
     public boolean enabled = true;
@@ -115,7 +116,7 @@ public final class Plumbing {
     /** Volcano time lived (s): the world's clock times {@code speed.plumbing}, plus sprints. */
     public double ageS;
     private double deliveredMeanM3PerS, quakeDebt;
-    private boolean everHeld;
+    private boolean everHeld, sourceBlocked;
     // sprint
     private boolean sprinting, sprintThrough;
     private double sprintTargetS, sprintDoneS, sprintPace = 1, sprintThrottle = 1;
@@ -130,7 +131,7 @@ public final class Plumbing {
     private final Int2ObjectOpenHashMap<byte[]> column = new Int2ObjectOpenHashMap<>();
     boolean columnRequested;
 
-    public Plumbing(PlumbingWorld world, long uid, SettingsLayer settings, Supplier<ScaleDomain> domain, MagmaSystemConfig config,
+    public Plumbing(PlumbingWorld world, long uid, SettingsLayer settings, Supplier<ScaleDomain> domain, ConduitConfig config,
                     int ventX, int ventY, int ventZ, Magma supply) {
         this.world = world;
         this.uid = uid;
@@ -159,7 +160,7 @@ public final class Plumbing {
 
     /**
      * Sets who supplies magma and who opens conduits. Field state is never reset; going to dynamics
-     * closes conduits fed by a user's flux, which has no physical source.
+     * closes conduits fed by a user's flux or a guided eruption's solved feed, which have no physical source.
      *
      * @return the vents whose conduit was closed
      */
@@ -167,7 +168,7 @@ public final class Plumbing {
         ArrayList<String> closed = new ArrayList<>();
         if (to == ControlMode.DYNAMICS && mode != to) {
             for (ConduitState c : new ArrayList<>(conduits)) {
-                if (!(c.feed instanceof ManualFeed)) continue;
+                if (!(c.feed instanceof ManualFeed) && !(c.feed instanceof GuidedFeed)) continue;
                 closed.add(c.vent);
                 close(c.vent);
             }
@@ -229,7 +230,17 @@ public final class Plumbing {
 
     /** Supply the site has now (m³/s): none in manual mode. */
     public double siteSupplyM3PerS() {
-        return mode == ControlMode.DYNAMICS ? settings.get(Settings.PLUMBING_SUPPLY) : 0;
+        return mode.supplied() ? settings.get(Settings.PLUMBING_SUPPLY) : 0;
+    }
+
+    /** Whether no new dike may leave this volcano's bodies: a user's hold, or a mode in which bodies do not erupt by themselves. */
+    public boolean dikesHeld() {
+        return holdDikes || !mode.selfErupting();
+    }
+
+    /** Whether the deep source stands at its rupture limit with its dikes held, so that the supply cannot enter it. */
+    public boolean sourceBlocked() {
+        return sourceBlocked;
     }
 
     /** Overpressure at which the source sends a dike (Pa): twice the tensile strength of the rock over it. */
@@ -341,11 +352,7 @@ public final class Plumbing {
             c.radiusM = feed.radiusM;
             c.lengthM = length;
         } else {
-            Reservoir under = null;
-            for (Reservoir r : world.finder.reservoirs) {
-                if (r.cells() == 0 || !world.under(r, x, z) || !(r.topM < surfaceM)) continue;
-                if (under == null || r.topM > under.topM) under = r;
-            }
+            Reservoir under = reservoirUnder(x, z, surfaceM);
             if (under == null) return null;
             close(vent);
             c = new ConduitState(vent, x, y, z, under.id, under, config);
@@ -368,6 +375,7 @@ public final class Plumbing {
     public void close(String vent) {
         ConduitState c = conduit(vent);
         if (c == null) return;
+        if (c.guidedStyle != null && c.feed instanceof Reservoir r) r.heldSupplyM3PerS = 0; // its duration target goes with it
         c.closed = true;
         if (c.system.erupting) ended(c);
         c.system.erupting = false;
@@ -416,6 +424,268 @@ public final class Plumbing {
             }
         }
         return result;
+    }
+
+    /** Solves a user's feed again after its magma or flux changed. */
+    public void resolveManual(ConduitState c) {
+        if (!(c.feed instanceof ManualFeed manual)) return;
+        readSettings();
+        manual.solve(config, c.solvedFor != null ? c.solvedFor : VentEnvironment.DRY);
+    }
+
+    /**
+     * What a style needs of the reservoir under a vent: overpressure and conduit radius with the
+     * reservoir's own magma, which is not rewritten.
+     *
+     * @param reservoirId the reservoir solved for, 0 when there is none under the vent
+     */
+    public record ReservoirStyle(int reservoirId, StyleSolver.Result result, boolean applied) {}
+
+    /**
+     * Solves a style on the reservoir under a vent. With {@code apply} the solution is imposed through
+     * holds: the reservoir is held at the solved overpressure and the vent's conduit (opened on it if
+     * none is) is held open at the solved radius.
+     */
+    public ReservoirStyle styleOnReservoir(String vent, int x, int y, int z, EruptionClassifier.Style style, double intensityKgPerS, boolean apply) {
+        ScaleDomain domain = domainOf.get();
+        readSettings();
+        double surfaceM = domain.scale.elevationM(y + 1);
+        Reservoir under = reservoirUnder(x, z, surfaceM);
+        if (under == null) return new ReservoirStyle(0, new StyleSolver.Infeasible("no reservoir lies under vent " + vent,
+                "a reservoir: let the volcano grow one (sprint), or intrude sills"), false);
+        double length = Math.max(1, surfaceM - under.topM), crust = site.crust.meanDensity(surfaceM - length, surfaceM);
+        ConduitState probe = new ConduitState(vent, x, y, z, under.id, under, config);
+        probe.radiusM = USER_CONDUIT_RADIUS_M;
+        probe.lengthM = length;
+        StyleSolver.Result result = StyleSolver.solve(style, null, intensityKgPerS, environment(probe, domain),
+                new StyleSolver.Conditions(length, crust, config, Math.max(1e5, under.ruptureLimitPa), true), under.magma);
+        if (!apply || !(result instanceof StyleSolver.StyleSolution solution)) return new ReservoirStyle(under.id, result, false);
+        ConduitState c = conduit(vent);
+        if (c == null || c.feedId != under.id) c = open(vent, x, y, z, FeedChoice.RESERVOIR);
+        if (c == null) return new ReservoirStyle(under.id, result, false);
+        c.radiusM = solution.radiusM();
+        c.held = true;
+        holdPressure(under.id, solution.overpressurePa());
+        return new ReservoirStyle(under.id, result, true);
+    }
+
+    /**
+     * What a guided start did.
+     *
+     * @param conduit the conduit opened, or null when the style is not feasible there (nothing opened)
+     * @param solution what the style solver chose, or why it could not
+     * @param reservoirId the reservoir the conduit draws on, or 0 for a solved feed
+     * @param durationS how long physics is expected to let it run (s); infinite while it is held steady
+     * @param repeats a transient style asked for indefinitely: it erupts again every {@code intervalS}
+     * @param rechargeM3PerS the held recharge the target needs (m³/s)
+     * @param note what the reply has to add (a target that could not be met as asked, ...)
+     */
+    public record GuidedStart(ConduitState conduit, StyleSolver.Result solution, int reservoirId, double durationS, boolean repeats,
+                              double intervalS, double rechargeM3PerS, String note) {}
+
+    /**
+     * Starts a guided eruption at a vent: the style solver finds the configuration under which the
+     * conduit physics gives the style, and the eruption is sized so that physics ends it after about
+     * {@code durationS}. On a reservoir under the vent it solves for overpressure and radius with the
+     * reservoir's own magma (its pressure is set to the solution once, booked as held) and adds the
+     * held recharge the duration needs; elsewhere it opens on a solved feed of the size that
+     * declines for that long. An indefinite target holds a steady state, or, for a style that is
+     * transient by nature, repeats it.
+     *
+     * @param magma the magma a solved feed starts from (the vent's {@code magma.*} nodes)
+     * @param intensityKgPerS mass rate asked for, or NaN for the solver's choice
+     * @param durationS NaN for the style's typical duration, infinite for indefinite
+     */
+    public GuidedStart startGuided(String vent, int x, int y, int z, EruptionClassifier.Style style, EruptionClassifier.Cause cause,
+                                   double intensityKgPerS, double durationS, Magma magma) {
+        ScaleDomain domain = domainOf.get();
+        readSettings();
+        ensureSource();
+        double surfaceM = domain.scale.elevationM(y + 1);
+        Reservoir under = reservoirUnder(x, z, surfaceM);
+        double target = durationS == durationS ? durationS : StyleSolver.typicalDurationS(style);
+        boolean indefinite = Double.isInfinite(target), repeats = indefinite && StyleSolver.transientStyle(style);
+        double length = under != null ? Math.max(1, surfaceM - under.topM) : Math.max(1, surfaceM - source.elevationM);
+        double crust = site.crust.meanDensity(surfaceM - length, surfaceM);
+        ConduitState probe = new ConduitState(vent, x, y, z, ConduitState.GUIDED, null, config);
+        probe.radiusM = USER_CONDUIT_RADIUS_M;
+        probe.lengthM = length;
+        VentEnvironment env = environment(probe, domain);
+        StyleSolver.Result result = StyleSolver.solve(style, cause, intensityKgPerS, env,
+                new StyleSolver.Conditions(length, crust, config, under != null ? Math.max(1e5, under.ruptureLimitPa) : 3e8, under != null),
+                under != null ? under.magma : magma);
+        if (!(result instanceof StyleSolver.StyleSolution solution)) return new GuidedStart(null, result, 0, 0, false, 0, 0, null);
+        close(vent);
+        ConduitInput in = new ConduitInput(length, solution.radiusM(), crust, config);
+        Decline decline = new Decline(in, solution.magma(), env, solution.overpressurePa());
+        double sizeFor = repeats ? StyleSolver.typicalDurationS(style) : indefinite ? StyleSolver.typicalDurationS(style) : target;
+        String note = null;
+        ConduitState c;
+        double recharge, interval = 0, expected;
+        if (under != null) {
+            // the reservoir's pressure is set to the solution once; the difference is imposed, and booked as such
+            double before = under.excessM3;
+            under.overpressurePa(solution.overpressurePa());
+            double moved = under.excessM3 - before;
+            if (moved != 0) budget.add(moved > 0 ? MagmaBudget.HELD_IN : MagmaBudget.HELD_OUT, Math.abs(moved), under.magma);
+            double capacity = under.capacityM3PerPa();
+            if (indefinite && !repeats) {
+                recharge = decline.startFlowM3PerS();
+                expected = Double.POSITIVE_INFINITY;
+            } else if (repeats) {
+                recharge = repeatRecharge(decline, capacity, StyleSolver.repeatIntervalS(style));
+                interval = StyleSolver.repeatIntervalS(style);
+                expected = decline.durationS(capacity, recharge);
+            } else {
+                recharge = decline.rechargeFor(capacity, target);
+                expected = decline.durationS(capacity, recharge);
+                if (recharge == 0 && expected > 1.5 * target)
+                    note = "the reservoir holds more than that: physics will run it for about " + Durations.text(expected)
+                            + " unless you stop it (a real body is not drained faster)";
+            }
+            under.heldSupplyM3PerS = recharge;
+            c = new ConduitState(vent, x, y, z, under.id, under, config);
+            c.lengthM = length;
+            c.radiusM = solution.radiusM();
+        } else {
+            GuidedFeed feed = new GuidedFeed(solution.magma(), budget);
+            feed.overpressurePa = solution.overpressurePa();
+            feed.radiusM = solution.radiusM();
+            feed.lengthM = length;
+            feed.crustDensityKgPerM3 = crust;
+            feed.requested = style;
+            if (indefinite && !repeats) {
+                recharge = decline.startFlowM3PerS();
+                feed.capacityM3PerPa = decline.capacityFor(sizeFor, 0);
+                expected = Double.POSITIVE_INFINITY;
+            } else if (repeats) {
+                interval = StyleSolver.repeatIntervalS(style);
+                feed.capacityM3PerPa = decline.capacityFor(sizeFor, 0);
+                recharge = 0;
+                // the recharge refills the feed between eruptions and slows each decline: size both together
+                for (int i = 0; i < 6; i++) {
+                    recharge = repeatRecharge(decline, feed.capacityM3PerPa, interval);
+                    feed.capacityM3PerPa = decline.capacityFor(sizeFor, recharge);
+                }
+                expected = decline.durationS(feed.capacityM3PerPa, recharge);
+            } else {
+                recharge = 0;
+                feed.capacityM3PerPa = decline.capacityFor(target, 0);
+                expected = target;
+            }
+            if (!(feed.capacityM3PerPa > 0)) feed.capacityM3PerPa = 1e-6; // a decline with no length: it ends at once
+            feed.rechargeM3PerS = recharge;
+            c = new ConduitState(vent, x, y, z, ConduitState.GUIDED, feed, config);
+            c.lengthM = length;
+            c.radiusM = solution.radiusM();
+        }
+        c.crustDensityKgPerM3 = crust;
+        c.wallC = world.heat.backgroundC(x, (int) Math.floor(domain.scale.yAtElevation(surfaceM - length / 2)), z);
+        c.guidedStyle = style;
+        c.guidedIntensityKgPerS = intensityKgPerS;
+        c.guidedTargetS = indefinite ? Double.POSITIVE_INFINITY : target;
+        if (repeats) c.guidedPlugPa = solution.overpressurePa();
+        c.solvedFor = env;
+        conduits.add(c);
+        world.mark(c, domain, true);
+        everHeld = true;
+        return new GuidedStart(c, result, under != null ? under.id : 0, expected, repeats, interval, recharge, note);
+    }
+
+    /** The recharge that brings a feed of that capacity from the end of one eruption back to the plug in about {@code intervalS}. */
+    private static double repeatRecharge(Decline decline, double capacityM3PerPa, double intervalS) {
+        return Math.max(0, capacityM3PerPa * (decline.startPa() - decline.endPa()) / Math.max(1, intervalS));
+    }
+
+    /**
+     * What an {@code extend} did.
+     *
+     * @param remainingS how long physics is now expected to let it run from now (s); infinite while held steady
+     * @param note what the reply has to add, or null
+     */
+    public record Extension(boolean ok, double remainingS, double rechargeM3PerS, String note) {}
+
+    /**
+     * Changes the target of a running guided eruption, counted from now: the feed is sized again from
+     * its present pressure. A shorter time than the eruption would take lets the pressure fall faster
+     * on a solved feed; a real reservoir is not drained faster, its held recharge is only taken away.
+     *
+     * @param durationS seconds from now, or infinite for indefinite
+     */
+    public Extension extend(String vent, double durationS) {
+        ConduitState c = conduit(vent);
+        if (c == null || c.guidedStyle == null) return new Extension(false, 0, 0, "no guided eruption runs at vent " + vent);
+        readSettings();
+        ScaleDomain domain = domainOf.get();
+        VentEnvironment env = environment(c, domain);
+        Magma m = c.feed.magma();
+        ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config);
+        double now = c.feed.overpressurePa();
+        Decline decline = new Decline(in, m, env, Math.max(now, Decline.endPressure(in, m, env, now)));
+        boolean indefinite = Double.isInfinite(durationS), transientStyle = StyleSolver.transientStyle(c.guidedStyle);
+        String note = null;
+        double recharge, remaining;
+        if (indefinite && transientStyle) {
+            double interval = StyleSolver.repeatIntervalS(c.guidedStyle);
+            c.guidedPlugPa = c.guidedPlugPa == c.guidedPlugPa ? c.guidedPlugPa : now;
+            recharge = repeatRecharge(decline, c.feed.capacityM3PerPa(), interval);
+            remaining = Double.POSITIVE_INFINITY;
+            note = c.guidedStyle + " has no steady state: it repeats about every " + Durations.text(interval) + " until stopped";
+        } else if (indefinite) {
+            c.guidedPlugPa = Double.NaN;
+            recharge = decline.startFlowM3PerS();
+            remaining = Double.POSITIVE_INFINITY;
+        } else {
+            c.guidedPlugPa = Double.NaN;
+            if (c.feed instanceof GuidedFeed solved) {
+                solved.capacityM3PerPa = Math.max(1e-6, decline.capacityFor(durationS, 0));
+                recharge = 0;
+                remaining = durationS;
+            } else {
+                double capacity = c.feed.capacityM3PerPa();
+                recharge = decline.rechargeFor(capacity, durationS);
+                remaining = decline.durationS(capacity, recharge);
+                if (recharge == 0 && remaining > 1.5 * durationS)
+                    note = "the reservoir's pressure needs about " + Durations.text(remaining) + " to fall; it is not drained faster";
+            }
+        }
+        if (c.feed instanceof GuidedFeed solved) solved.rechargeM3PerS = recharge;
+        else if (c.feed instanceof Reservoir r) r.heldSupplyM3PerS = recharge;
+        c.guidedTargetS = indefinite ? Double.POSITIVE_INFINITY : c.system.eruptionElapsedS + durationS;
+        return new Extension(true, remaining, recharge, note);
+    }
+
+    /** A guided eruption on a solved feed whose surroundings changed: solved again for its style, with what is left of its target. */
+    private void resolve(ConduitState c, GuidedFeed feed, VentEnvironment env, ScaleDomain domain) {
+        if (env.equals(c.solvedFor)) return;
+        c.solvedFor = env;
+        if (!feed.keepStyle || feed.requested == null || !c.system.erupting) return;
+        VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), feed.magma, feed.overpressurePa, env);
+        if (EruptionClassifier.style(now) == feed.requested) return;
+        StyleSolver.Result again = StyleSolver.solve(feed.requested, null, c.guidedIntensityKgPerS, env,
+                new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config, 3e8, false), feed.magma);
+        if (!(again instanceof StyleSolver.StyleSolution s)) return;
+        feed.magma = s.magma();
+        feed.overpressurePa = s.overpressurePa();
+        feed.radiusM = c.radiusM = s.radiusM();
+        double left = c.guidedTargetS - c.system.eruptionElapsedS;
+        Decline decline = new Decline(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), feed.magma, env, feed.overpressurePa);
+        if (Double.isInfinite(left)) {
+            if (!c.repeats()) feed.rechargeM3PerS = decline.startFlowM3PerS();
+            else c.guidedPlugPa = feed.overpressurePa;
+        } else if (left > 0) {
+            feed.capacityM3PerPa = Math.max(1e-6, decline.capacityFor(left, feed.rechargeM3PerS));
+        }
+    }
+
+    /** The shallowest reservoir under a column whose top lies below the surface there, or null. */
+    private Reservoir reservoirUnder(int x, int z, double surfaceM) {
+        Reservoir under = null;
+        for (Reservoir r : world.finder.reservoirs) {
+            if (r.cells() == 0 || !world.under(r, x, z) || !(r.topM < surfaceM)) continue;
+            if (under == null || r.topM > under.topM) under = r;
+        }
+        return under;
     }
 
     /**
@@ -532,7 +802,15 @@ public final class Plumbing {
     public List<String> holds() {
         ArrayList<String> list = new ArrayList<>();
         if (holdDikes) list.add("dikes");
-        for (ConduitState c : conduits) if (c.held) list.add("conduit " + c.vent);
+        for (ConduitState c : conduits) {
+            if (c.held) list.add("conduit " + c.vent);
+            if (c.guidedStyle == null) continue;
+            String target = Double.isInfinite(c.guidedTargetS) ? (c.repeats() ? "repeating" : "indefinite")
+                    : c.guidedTargetS == c.guidedTargetS ? "for " + Durations.text(c.guidedTargetS) : "no duration";
+            double recharge = c.feed instanceof GuidedFeed g ? g.rechargeM3PerS : c.feed instanceof Reservoir r ? r.heldSupplyM3PerS : 0;
+            list.add("duration " + c.vent + " " + c.guidedStyle.name().toLowerCase(java.util.Locale.ROOT) + " " + target
+                    + (recharge > 0 ? String.format(java.util.Locale.ROOT, ", recharge %.3g m3/s", recharge) : ""));
+        }
         for (Reservoir r : world.finder.reservoirs) {
             if (r.ownerUid != uid) continue;
             if (r.holdPressurePa == r.holdPressurePa) list.add("pressure " + r.id + " " + r.holdPressurePa / 1e6);
@@ -543,7 +821,15 @@ public final class Plumbing {
 
     public void clearHolds() {
         holdDikes = false;
-        for (ConduitState c : conduits) c.held = false;
+        for (ConduitState c : conduits) {
+            c.held = false;
+            if (c.guidedStyle == null) continue;
+            // a duration target is a hold: without it the eruption runs down as physics has it
+            c.guidedTargetS = Double.NaN;
+            c.guidedPlugPa = Double.NaN;
+            if (c.feed instanceof GuidedFeed g) g.rechargeM3PerS = 0;
+            else if (c.feed instanceof Reservoir r) r.heldSupplyM3PerS = 0;
+        }
         for (Reservoir r : world.finder.reservoirs) {
             if (r.ownerUid != uid) continue;
             if (r.holdPressurePa == r.holdPressurePa) holdPressure(r.id, Double.NaN);
@@ -610,6 +896,7 @@ public final class Plumbing {
         nu = settings.get(Settings.ROCK_POISSON_RATIO);
         toughness = settings.get(Settings.PLUMBING_FRACTURE_TOUGHNESS);
         lockUp = settings.get(Settings.PLUMBING_LOCK_UP);
+        config.read(settings);
     }
 
     public SettingsLayer settings() {
@@ -742,7 +1029,7 @@ public final class Plumbing {
     public ConduitState breakout(int x, int y, int z, int reservoirId) {
         Reservoir r = world.finder.byId(reservoirId);
         ScaleDomain domain = domainOf.get();
-        if (r == null || domain == null) return null;
+        if (r == null || domain == null || !mode.selfErupting()) return null; // guided and manual: nothing opens by itself
         for (ConduitState c : conduits) if (c.feedId == reservoirId && Math.abs(c.ventX - x) <= MAIN_VENT_BLOCKS && Math.abs(c.ventZ - z) <= MAIN_VENT_BLOCKS) return c;
         double surfaceM = domain.scale.elevationM(y + 1);
         String vent = "flank-" + ++flankCount;
@@ -780,7 +1067,7 @@ public final class Plumbing {
 
     /** Whether a column lies over the deep source while it is supplied: the heat field holds its bottom at the magma's temperature there. */
     boolean overSource(int x, int z) {
-        if (!enabled || mode != ControlMode.DYNAMICS || source == null || !(settings.get(Settings.PLUMBING_SUPPLY) > 0)) return false;
+        if (!enabled || !mode.supplied() || source == null || !(settings.get(Settings.PLUMBING_SUPPLY) > 0)) return false;
         double r = source.footprintRadiusM() / domainOf.get().scale.horizontalMetresPerBlock();
         double dx = x - site.x, dz = z - site.z;
         return dx * dx + dz * dz <= r * r;
@@ -813,6 +1100,18 @@ public final class Plumbing {
         double delivered = 0;
 
         source.supplyM3PerS = siteSupplyM3PerS() * slow / fast;
+        // A source at its rupture limit that may not send a dike takes no more: the supply is driven by
+        // the pressure difference below, and the back-pressure stops it (nothing is booked).
+        sourceBlocked = dikesHeld() && source.overpressurePa() >= source.ruptureLimitPa;
+        if (sourceBlocked) source.supplyM3PerS = 0;
+        for (Reservoir r : world.finder.reservoirs) {
+            if (r.ownerUid != uid || r.cells() == 0 || !(r.heldSupplyM3PerS > 0) || r.holdPressurePa == r.holdPressurePa) continue;
+            // a guided eruption's held recharge, on the eruption's clock
+            double v = r.heldSupplyM3PerS * fast;
+            r.excessM3 += v;
+            r.changed();
+            budget.add(MagmaBudget.HELD_IN, v, r.magma);
+        }
         double sourceEruptingS = stepConduits(fast, conduction, domain);
         if (source.supplyM3PerS > 0) {
             source.supply(fast - sourceEruptingS);
@@ -896,6 +1195,11 @@ public final class Plumbing {
             }
             VentEnvironment env = c.system.erupting || c.open() ? environment(c, domain) : VentEnvironment.DRY;
             if (c.feed instanceof ManualFeed manual) resolve(c, manual, env);
+            if (c.feed instanceof GuidedFeed solved) {
+                if (!c.system.erupting) solved.recharge(dtS);
+                resolve(c, solved, env, domain);
+            }
+            if (c.repeats()) c.quietS = 0; // the plug keeps the path; it is what closes the conduit between eruptions
             MagmaSystem.Step r = c.system.step(dtS, c, env);
             c.lastOutput = r.vent();
             if (r.started()) {
@@ -917,7 +1221,7 @@ public final class Plumbing {
                 c.pollS += dtS;
             }
             // a conduit physics opened that froze shut is gone; one a user opened stays until the user closes it
-            if (!(c.feed instanceof ManualFeed) && !c.system.erupting && !c.open()) {
+            if (!(c.feed instanceof ManualFeed) && !c.repeats() && !c.system.erupting && !c.open()) {
                 drop(c);
                 i--;
             }
@@ -948,6 +1252,9 @@ public final class Plumbing {
 
     private void ended(ConduitState c) {
         c.pollEnded = true;
+        if (c.guidedStyle != null && !c.repeats() && !Double.isInfinite(c.guidedTargetS) && c.feed instanceof Reservoir r) {
+            r.heldSupplyM3PerS = 0; // the duration target's recharge ends with its eruption
+        }
         event(new PlumbingEvent.EruptionEnded(c.vent));
         if (!silent) return;
         if (aged.size() >= MAX_AGED) aged.remove(0);
@@ -994,7 +1301,7 @@ public final class Plumbing {
         for (Dike d : dikes) {
             if (d.feed == from.bodyId() && attached(d, from) && d.state != Dike.State.STALLED_MOLTEN && d.state != Dike.State.FROZEN) return;
         }
-        if (holdDikes) return;
+        if (dikesHeld()) return;
         if (dikes.size() >= (int) settings.get(Settings.PLUMBING_MAX_MOLTEN_DIKES)) {
             // the cap: the coldest dike that waits becomes cells as it is, and its place is free
             dikeCapHits++;
@@ -1465,6 +1772,7 @@ public final class Plumbing {
         d.arrest = Dike.Arrest.SURFACE;
         d.state = Dike.State.STALLED_MOLTEN;
         if (!attached(d, body) || !(body instanceof MagmaFeed feed)) return; // a pulse with nothing behind it freezes where it is
+        if (!mode.selfErupting()) return; // guided and manual: no conduit opens unless a user asks; the dike stalls under the surface
         double block = domain.scale.horizontalMetresPerBlock(), surface = surfaceM(d.tipX, d.tipZ, domain);
         int y = (int) Math.floor(domain.scale.yAtElevation(surface)) - 1;
         // distance of the main vent from the blade
@@ -1676,8 +1984,20 @@ public final class Plumbing {
             } else {
                 Json.keys(m, "manual feed");
             }
+            GuidedFeed solved = null;
+            if (feedId == ConduitState.GUIDED) {
+                JsonObject g = Json.object(c, "guided");
+                if (!g.has("feed")) throw new IOException("a guided conduit without its feed");
+                feed = solved = GuidedFeed.fromJson(Json.object(g, "feed"), budget);
+                solved.open = true;
+            }
             ConduitState state = new ConduitState(Json.string(c, "vent"), Json.int32(c, "x"), Json.int32(c, "y"), Json.int32(c, "z"), feedId, feed, config);
             state.read(c);
+            if (solved != null) {
+                solved.radiusM = state.radiusM;
+                solved.lengthM = state.lengthM;
+                solved.crustDensityKgPerM3 = state.crustDensityKgPerM3;
+            }
             if (imposed != null) {
                 imposed.radiusM = state.radiusM;
                 imposed.lengthM = state.lengthM;

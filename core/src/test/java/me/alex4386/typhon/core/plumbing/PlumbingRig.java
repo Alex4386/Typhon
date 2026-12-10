@@ -6,7 +6,7 @@ import me.alex4386.typhon.core.field.Domains;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.field.SurfaceModel;
 import me.alex4386.typhon.core.heat.HeatField;
-import me.alex4386.typhon.core.physics.MagmaSystemConfig;
+import me.alex4386.typhon.core.physics.ConduitConfig;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.settings.Settings;
@@ -30,7 +30,7 @@ final class PlumbingRig {
     final HeatField heat = new HeatField(surface, domains, (x, z) -> domain, settings, null, null);
     final PlumbingWorld world;
     final Plumbing plumbing;
-    final MagmaSystemConfig config = new MagmaSystemConfig();
+    final ConduitConfig config = new ConduitConfig();
     double clockS;
 
     PlumbingRig() {

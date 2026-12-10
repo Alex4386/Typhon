@@ -30,7 +30,7 @@ A column of the field is shown as whole blocks standing on the ground:
 - Lava never loads chunks. It flows in loaded chunks and keeps the chunks it is moving in from unloading; an unloaded chunk and a WorldGuard region without the build flag act as walls. With the vent's own chunk unloaded, the lava waits.
 - Lava is saved with the world, molten or not: after a restart a flow goes on from where it was, with its temperature and crust. Lava in a chunk that is not loaded waits, and takes no time, until the chunk is loaded again. Rock that cannot be placed because its chunk is not loaded or is protected is placed once it can be, also after a restart.
 - If the blocks of a flow were changed while Typhon was not running (the world was edited, or a backup of the region files was put back), the lava that no longer matches its blocks is dropped when its chunk loads. A lava block someone removes while the server runs takes its lava with it.
-- On `quickcool` lava freezes where it stands.
+- On `cool` lava freezes where it stands.
 - A lava bucket joins a vent's field only when emptied into the vent or on or beside lava of that field; anywhere else it is vanilla lava.
 - A column holds the lava of one vent at a time: where two vents' flows meet, the second ponds against the first until it has frozen.
 - `scale.volume` only sets how much erupted volume a block stands for. Raising it makes the same eruption a smaller flow; slopes stay as the blocks show them.
@@ -40,7 +40,7 @@ A column of the field is shown as whole blocks standing on the ground:
 The supply is the volume of lava leaving the vent, in m³/s. It enters the field at the vent's core: the centre of a crater, the line of a fissure.
 
 - An automatic volcano supplies what its magma system erupts.
-- A manual eruption uses `lavaflow:supply` if it is above 0, otherwise the typical rate of its eruption style:
+- A manual eruption uses the vent's `lava.supply` if it is above 0, otherwise what its conduit carries; the Paper plugin's engines use the typical rate of the style:
 
 | Style | Typical supply | After |
 |---|---|---|
@@ -50,11 +50,11 @@ The supply is the volume of lava leaving the vent, in m³/s. It enters the field
 | Pelean, Lava dome | 3 m³/s | Soufrière Hills, Unzen |
 | Plinian | none | |
 
-`/volcano <volcano_name> mainvent config lavaflow:supply <m3_per_second>`
+`/volcano <v> vent <vent> set lava.supply <m3_per_second>`
 
 ### Lava domes
 
-A dome is not a separate mechanism: lava that is silicic and cool enough is too stiff to run and piles up over the vent. `/volcano <name> mainvent lavadome start` starts a `lava_dome` style eruption, which supplies lava slowly; whether a dome or a flow results depends on `lavaflow:silicateLevel`. `lavadome explode` sends a pyroclastic flow down from the vent.
+A dome is not a separate mechanism: lava that is silicic and cool enough is too stiff to run and piles up over the vent. In guided mode `/volcano <v> start lava_dome` asks for one. On the Paper plugin `/volcano <v> vent <vent> erupt dome start` still starts its dome engine by hand, and `erupt dome explode` sends a pyroclastic flow down from the vent.
 
 ## Lava under water
 
@@ -106,35 +106,30 @@ Gas content determines eruption explosivity. Gas-rich magma creates violent erup
 
 ## Managing Your Volcano's Lava
 
-### Setting Silica Content
+### Setting Silica
 
-To adjust how fluid your volcano's lava is:
-`/volcano <volcano_name> mainvent config lavaflow:silicateLevel <silica_content>`
+What a vent erupts in manual mode is its magma: `/volcano <v> vent <vent> set magma.silica <wt%>`.
+What the deep source is supplied with is the volcano's: `/volcano <v> set source.silica <wt%>`, which
+the vents follow until set.
+- 45–52 wt%: basalt, fluid lava
+- 52–63 wt%: andesite, moderate flows
+- 63 wt% and more: dacite and rhyolite, thick, barely flowing lava
 
-The `<silica_content>` value (between 0 and 1) represents the percentage of silica:
-- Lower values (0.40-0.50): Hawaiian-style fluid lava
-- Medium values (0.55-0.65): Moderate flows
-- Higher values (0.70+): Thick, barely-flowing lava
+### Setting Water
 
-### Setting Gas Content
+Dissolved water is what makes a magma explosive: `/volcano <v> vent <vent> set magma.water <wt%>`
+(and `source.water` for the site). Typical values: basalt 0.5–1, andesite 2–4, rhyolite 4–6 wt%.
 
-To adjust your volcano's explosive potential:
-`/volcano <volcano_name> mainvent config lavaflow:gasContent <gas_content>`
+### Freezing lava at once
 
-The `<gas_content>` value (between 0 and 1) controls how explosive your eruptions will be:
-- Lower values: More gentle, effusive eruptions
-- Higher values: More violent, explosive eruptions
+For server administrators or in emergency situations, you can instantly solidify all lava of a volcano:
+`/volcano <v> cool`
 
-### Emergency Lava Control: Quickcool
-
-For server administrators or in emergency situations, you can instantly solidify all lava from a volcano:
-`/volcano <volcano_name> quickcool`
-
-For just the main vent:
-`/volcano <volcano_name> mainvent quickcool`
+For one vent:
+`/volcano <v> vent <vent> cool`
 
 > [!WARNING]
-> Using quickcool freezes thick lava that would have kept flowing, which can leave unrealistic piles of rock.
+> Freezing at once freezes thick lava that would have kept flowing, which can leave unrealistic piles of rock.
 >
 > It's best reserved for emergency server management rather than normal gameplay.
 

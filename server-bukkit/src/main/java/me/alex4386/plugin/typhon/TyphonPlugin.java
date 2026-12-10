@@ -131,6 +131,9 @@ public final class TyphonPlugin extends JavaPlugin {
         events = new TyphonToolEvents();
         events.initialize();
 
+        // the commands: the core's tree, registered with Paper's Brigadier
+        me.alex4386.plugin.typhon.command.PaperCommands.register(this);
+
         visualChannel = new TyphonVisualChannel();
         visualChannel.initialize();
 
@@ -250,16 +253,5 @@ public final class TyphonPlugin extends JavaPlugin {
         } finally {
             isShuttingdown = false;
         }
-    }
-
-    @Override
-    public List<String> onTabComplete(
-            CommandSender sender, Command command, String label, String[] args) {
-        return TyphonCommand.onTabComplete(sender, command, label, args);
-    }
-
-    @Override
-    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        return TyphonCommand.onCommand(sender, command, label, args);
     }
 }

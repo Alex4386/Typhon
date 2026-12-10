@@ -15,8 +15,13 @@ Extinct → Dormant → Minor Activity → Major Activity → Eruption Imminent 
 
 Check your volcano's status:
 ```
-/volcano <volcano_name> status
+/volcano <volcano_name>
 ```
+
+The status is not set by hand: it is the unrest of a real body of magma under the volcano
+(earthquakes, uplift, gas). To see the stages below, give the volcano a shallow body:
+`/volcano <volcano_name> intrude sill <depth m>`, or let a dynamics volcano grow one
+(`/volcano <volcano_name> sprint <years>`).
 
 ![Volcano status progression](placeholder-status-progression.png)
 
@@ -44,10 +49,7 @@ Check your volcano's status:
 
 ![Dormant volcano](placeholder-dormant.png)
 
-**Experience it:**
-```
-/volcano <volcano_name> mainvent status dormant
-```
+**Experience it:** a shallow sill or a pressurised reservoir brings a volcano here; `/volcano <volcano_name> plumbing unrest` shows how far.
 
 Drop raw food in the crater and wait - it might cook!
 
@@ -70,10 +72,7 @@ Now things start getting interesting. The volcano is waking up.
 
 ![Minor activity volcano](placeholder-minor-activity.png)
 
-**Experience it:**
-```
-/volcano <volcano_name> mainvent status minor_activity
-```
+**Experience it:** a shallow sill or a pressurised reservoir brings a volcano here; `/volcano <volcano_name> plumbing unrest` shows how far.
 
 Stand near the crater and watch for gas emissions. You'll feel the effects!
 
@@ -98,10 +97,7 @@ The volcano is becoming dangerous. This is your warning to evacuate.
 
 ![Major activity volcano](placeholder-major-activity.png)
 
-**Experience it:**
-```
-/volcano <volcano_name> mainvent status major_activity
-```
+**Experience it:** a shallow sill or a pressurised reservoir brings a volcano here; `/volcano <volcano_name> plumbing unrest` shows how far.
 
 ⚠️ **Warning:** This is genuinely dangerous! Have healing items ready.
 
@@ -123,10 +119,7 @@ The volcano is becoming dangerous. This is your warning to evacuate.
 
 ![Eruption imminent](placeholder-eruption-imminent.png)
 
-**Experience it:**
-```
-/volcano <volcano_name> mainvent status eruption_imminent
-```
+**Experience it:** a shallow sill or a pressurised reservoir brings a volcano here; `/volcano <volcano_name> plumbing unrest` shows how far.
 
 ⚠️ **DANGER:** Do not stay near the volcano! This is extremely hazardous.
 

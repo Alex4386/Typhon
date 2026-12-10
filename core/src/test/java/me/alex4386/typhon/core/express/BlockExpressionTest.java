@@ -371,6 +371,9 @@ class BlockExpressionTest {
             rig.settle();
             assertTrue(rig.runtime.surface.observed(3, 3));
             Plumbing p = rig.volcano.plumbing;
+            // a breakout opens a conduit by itself only in dynamics mode
+            rig.volcano.mode(me.alex4386.typhon.core.plumbing.ControlMode.DYNAMICS);
+            rig.volcano.settings.set(me.alex4386.typhon.core.settings.Settings.PLUMBING_SUPPLY, 0.0);
             assertTrue(p.holdPressure(rig.reservoir().id, 2e7));
             for (int y = 100; y > Y1; y--) rig.set(3, y, 3, BlockKind.AIR);
             for (int i = 0; i < 200 && rig.express().breakouts == 0; i++) rig.tick(1);

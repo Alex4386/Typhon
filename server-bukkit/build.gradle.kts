@@ -53,11 +53,28 @@ val webBuild by tasks.registering(Exec::class) {
     outputs.dir("web/dist")
 }
 
+// plugin.yml's permissions: generated from the core's command tree, so that they cannot drift from it
+evaluationDependsOn(":core")
+val corePermissions = layout.buildDirectory.file("generated/permissions.yml")
+val generatePermissions by tasks.registering(JavaExec::class) {
+    val core = project(":core").extensions.getByType<SourceSetContainer>()["main"]
+    dependsOn(project(":core").tasks.named("classes"))
+    // the test class path: the core with Gson and fastutil, which the hosts provide at run time
+    classpath = project(":core").extensions.getByType<SourceSetContainer>()["test"].runtimeClasspath
+    mainClass = "me.alex4386.typhon.core.command.PermissionsYaml"
+    args(corePermissions.get().asFile.absolutePath)
+    inputs.files(core.output)
+    outputs.file(corePermissions)
+}
+
 tasks.processResources {
     val version = project.version.toString()
+    val permissions = corePermissions.get().asFile
+    dependsOn(generatePermissions)
     inputs.property("version", version)
+    inputs.file(corePermissions)
     filesMatching("plugin.yml") {
-        filter { it.replace("\${project.version}", version) }
+        filter { line -> if (line.trim() == "\${permissions}") permissions.readText().trimEnd() else line.replace("\${project.version}", version) }
     }
     from(webBuild) { into("web") }
 }

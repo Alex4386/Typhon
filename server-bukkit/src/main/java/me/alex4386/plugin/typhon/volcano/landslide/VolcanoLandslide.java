@@ -131,8 +131,29 @@ public class VolcanoLandslide {
     public void configure() {
         this.initSummitY = (int) (this.vent.getSummitBlock().getY() + (this.vent.getRadius() / Math.sqrt(3)));
         if (this.landslideAngle == 0) {
-            this.landslideAngle = Math.random() * Math.PI * 2;
+            this.landslideAngle = steepestFlank();
         }
+    }
+
+    /**
+     * The direction (radians, x towards cos, z towards sin) in which the ground falls most from the
+     * vent's summit over two vent radii: where a flank would slide. Read from the terrain; ties go to
+     * the smaller angle.
+     */
+    public double steepestFlank() {
+        org.bukkit.block.Block summit = this.vent.getSummitBlock();
+        double reach = Math.max(8, 2 * this.vent.getRadius()), best = Double.NEGATIVE_INFINITY, angle = 0;
+        for (int i = 0; i < 72; i++) {
+            double a = i * Math.PI / 36;
+            int x = summit.getX() + (int) Math.round(reach * Math.cos(a)), z = summit.getZ() + (int) Math.round(reach * Math.sin(a));
+            int y = me.alex4386.plugin.typhon.TyphonUtils.getHighestRocklikes(summit.getWorld().getBlockAt(x, summit.getY(), z)).getY();
+            double drop = summit.getY() - y;
+            if (drop > best) {
+                best = drop;
+                angle = a;
+            }
+        }
+        return angle == 0 ? 1e-9 : angle; // 0 means "not set" to configure()
     }
 
     public void setLandslideAngle(double angle) {

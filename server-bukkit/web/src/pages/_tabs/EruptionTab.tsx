@@ -1,20 +1,19 @@
 import type { ConfigNode } from '@/transport/types';
 import { Zap, ChevronsUpDown } from 'lucide-react';
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
-import { LiveVent, STYLE_PROFILES, VENT_STATUSES, ActivityCards, EjectaCards, CollapsibleConfigSection } from './shared';
+import { LiveVent, STYLE_PROFILES, ActivityCards, EjectaCards, CollapsibleConfigSection } from './shared';
 
-export function EruptionTab({ vent, configNodes, ventGeometryNodes, onSetConfig, onSetStatus }: {
+export function EruptionTab({ vent, configNodes, ventGeometryNodes, onSetConfig }: {
   vent: LiveVent;
   configNodes: ConfigNode[];
   ventGeometryNodes: ConfigNode[];
   onSetConfig: (key: string, value: string) => void;
-  onSetStatus: (status: string) => void;
 }) {
   const styleLower = (vent.style || '').toLowerCase();
   const profile = STYLE_PROFILES[styleLower];
-  const styleNode = configNodes.find(n => n.key === 'erupt:style');
-  const ventTypeNode = ventGeometryNodes.find(n => n.key === 'vent:type');
-  const otherGeometryNodes = ventGeometryNodes.filter(n => n.key !== 'vent:type');
+  const styleNode = configNodes.find(n => n.key === 'eruption.style');
+  const ventTypeNode = ventGeometryNodes.find(n => n.key === 'vent.shape');
+  const otherGeometryNodes = ventGeometryNodes.filter(n => n.key !== 'vent.shape');
 
   return (
     <div className="space-y-4">
@@ -35,15 +34,6 @@ export function EruptionTab({ vent, configNodes, ventGeometryNodes, onSetConfig,
               )}
             </div>
           </div>
-          <select
-            value={vent.status}
-            onChange={e => onSetStatus(e.target.value)}
-            className="text-xs rounded-md border border-border bg-background px-2 py-1"
-          >
-            {VENT_STATUSES.map(s => (
-              <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>
-            ))}
-          </select>
         </div>
       </div>
 
@@ -61,10 +51,10 @@ export function EruptionTab({ vent, configNodes, ventGeometryNodes, onSetConfig,
             <div className="px-5 pb-5 space-y-3">
               {styleNode && (
                 <div className="flex items-center justify-between gap-4">
-                  <span className="text-sm text-muted-foreground">Eruption Style</span>
+                  <span className="text-sm text-muted-foreground">Style a guided start asks for</span>
                   <select
                     value={String(styleNode.value)}
-                    onChange={e => onSetConfig('erupt:style', e.target.value)}
+                    onChange={e => onSetConfig('eruption.style', e.target.value)}
                     className="text-sm rounded-md border border-border bg-background px-3 py-1.5 capitalize"
                   >
                     {styleNode.options?.map(opt => (
@@ -75,10 +65,10 @@ export function EruptionTab({ vent, configNodes, ventGeometryNodes, onSetConfig,
               )}
               {ventTypeNode && (
                 <div className="flex items-center justify-between gap-4">
-                  <span className="text-sm text-muted-foreground">Vent Type</span>
+                  <span className="text-sm text-muted-foreground">Vent Shape</span>
                   <select
                     value={String(ventTypeNode.value)}
-                    onChange={e => onSetConfig('vent:type', e.target.value)}
+                    onChange={e => onSetConfig('vent.shape', e.target.value)}
                     className="text-sm rounded-md border border-border bg-background px-3 py-1.5 capitalize"
                   >
                     {ventTypeNode.options?.map(opt => (

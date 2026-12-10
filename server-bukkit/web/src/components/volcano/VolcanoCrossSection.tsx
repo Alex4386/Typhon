@@ -7,22 +7,23 @@ interface Props {
 
 // ── Color helpers ────────────────────────────────────────────────────────────
 
+/** Colours by the SiO2 of the magma (wt%). */
 function getMountainColors(silicate: number) {
   // Darker, rock-first palette: basalt is charcoal (not brown), with lighter tones for higher silica.
-  if (silicate < 0.5) return { base: '#13181d', mid: '#1d242b', top: '#2a3138', stroke: '#3a444e' }; // basalt
-  if (silicate <= 0.65) return { base: '#21252b', mid: '#30363d', top: '#3d454e', stroke: '#4d5863' }; // andesite
+  if (silicate < 50) return { base: '#13181d', mid: '#1d242b', top: '#2a3138', stroke: '#3a444e' }; // basalt
+  if (silicate <= 65) return { base: '#21252b', mid: '#30363d', top: '#3d454e', stroke: '#4d5863' }; // andesite
   return { base: '#2e3339', mid: '#3d444c', top: '#4c555e', stroke: '#5c6874' }; // rhyolite
 }
 
 function getLavaColor(silicate: number): string {
-  if (silicate < 0.5) return '#ff4500';
-  if (silicate <= 0.65) return '#d4691a';
+  if (silicate < 50) return '#ff4500';
+  if (silicate <= 65) return '#d4691a';
   return '#8b3a3a';
 }
 
 function getLavaGlow(silicate: number): string {
-  if (silicate < 0.5) return '#ff6a00';
-  if (silicate <= 0.65) return '#e88830';
+  if (silicate < 50) return '#ff6a00';
+  if (silicate <= 65) return '#e88830';
   return '#a04848';
 }
 
@@ -62,7 +63,7 @@ interface Geo {
   summitY: number;
   baseY: number;
   lowestCoreY: number;
-  seaLevel: number;
+  datumY: number;
   height: number;
   scaleH: number;
   scaleV: number;
@@ -88,7 +89,7 @@ function computeGeo(vent: VentDetail, svgW: number): Geo {
   const centerX = svgW / 2;
   const summitY = vent.summitY ?? vent.baseY;
   const baseY = vent.baseY;
-  const seaLevel = vent.seaLevel ?? 63;
+  const seaLevel = vent.datumY ?? 63;
   const height = Math.max(summitY - baseY, 1);
   const craterRadius = Math.max(vent.craterRadius || 3, 1);
   const calderaRadius = vent.calderaRadius || 0;
@@ -139,7 +140,7 @@ function computeGeo(vent: VentDetail, svgW: number): Geo {
 
   return {
     svgW, centerX,
-    summitY, baseY, lowestCoreY, seaLevel, height, scaleH, scaleV,
+    summitY, baseY, lowestCoreY, datumY: seaLevel, height, scaleH, scaleV,
     summitPx, craterPxR, calderaPxR, flowPxR, bombPxR, currentFlowFromRimPx,
     isCaldera, craterRadius, calderaRadius,
     flowLength, rawFlowLength, currentFlowLength, bombMax,
@@ -261,7 +262,7 @@ export function VolcanoCrossSectionRaw({ vent }: Props) {
   const geo = useMemo(() => computeGeo(vent, svgW), [vent, svgW]);
   const { centerX } = geo;
 
-  const silicate = vent.silicateLevel ?? 0.5;
+  const silicate = vent.silicaWt ?? 50;
   const mtColors = getMountainColors(silicate);
   const lavaColor = getLavaColor(silicate);
   const lavaGlow = getLavaGlow(silicate);
@@ -410,7 +411,7 @@ export function VolcanoCrossSectionRaw({ vent }: Props) {
               x={svgW - 8} y={geo.seaLevelPxY - 5}
               fill="#4a9eda" fontSize="9" fontFamily="monospace" textAnchor="end" opacity="0.8"
             >
-              Sea Level Y={geo.seaLevel}
+              Datum Y={geo.datumY}
             </text>
           </>
         )}

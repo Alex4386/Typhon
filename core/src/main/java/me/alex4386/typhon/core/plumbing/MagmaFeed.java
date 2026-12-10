@@ -46,6 +46,14 @@ public interface MagmaFeed {
     }
 
     /**
+     * The overpressure a plug in the conduit breaks at (Pa): a quiet conduit starts to flow again only
+     * above it. NaN for an open conduit, which flows as soon as the pressure drives any flow.
+     */
+    default double plugPa() {
+        return Double.NaN;
+    }
+
+    /**
      * NaN for a feed whose pressure decides the flux. A number for an imposed-flux boundary (m³/s of
      * dense rock): the conduit erupts exactly that for as long as it is open, and the physical end
      * criteria are not applied.

@@ -1,89 +1,64 @@
 [<  Return to Typhon Docs](/DOCS.md)  
 [<< Return to Volcano Docs](./index.md)  
 
-# Typhon Vent Config Nodes
-<p align="right">Last Updated: <b>v0.9.0</b></p>
+# Volcano and Vent Nodes
+<p align="right">Last Updated: <b>v1</b></p>
 
-> [!NOTE]  
-> For simplicity of the documentation, the following commands will use commands for `mainvent`. For subvent, Please refer to the [Eruption Vents](./vents.md#commands) documentation.
+A node is a value of one volcano or one vent that is not a [setting](../settings.md). `set` reaches
+both, with the same keys:
 
-> [!NOTE]
-> You can get and set the config nodes by running the following command:
-> - **READ** : `/volcano <name> mainvent config <node>` to get current node value.
-> - **WRITE**: `/volcano <name> mainvent config <node> <value>` to write the value.
+- `/volcano <v> set [key] [value|inherit]`: the volcano's settings and its nodes.
+- `/volcano <v> vent <vent> set [key] [value|inherit]`: the nodes of one vent.
 
-## Volcanic Ash
-| **Parameter**         | **Description**                                                                                                   |
-|-----------------------|-------------------------------------------------------------------------------------------------------------------|
-| **ash:fullPyroclasticFlowProbability** | Sets the probability for the pyroclastic flow to extend far away from the vent. |
+Without a key the command lists every key with its value and where the value comes from. A vent
+node set to `inherit` follows the volcano again (`magma.*` follows `source.*`). A key's group, the
+text before the first dot, belongs either to settings or to nodes, never to both.
 
-## Lavaflow
-| **Parameter**             | **Description**                                                                                                                                                  |
-|---------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **lavaflow:supply**      | Effusion rate of a manual eruption in m³/s of lava. `0` or less (the default) uses the typical real-world rate of the eruption style. See [Supply](lava.md#supply). |
-| **lavaflow:silicateLevel**| SiO2 content of the lava as a fraction. Sets its viscosity, its yield strength and the rock it freezes to. Refer to [Silica Content](lava.md#silica-content) |
-| **lavaflow:gasContent**   | Refer to [Gas Content](lava.md#gas-content).                                                                                                                     |
-| **lavaflow:usePouredLava** | Whether a lava bucket emptied on open ground joins the nearest vent's lava field instead of becoming a vanilla lava source (default: `true`) |
-| **lavaflow:allowPickUp** | Allow players to pick up the volcanic lava with a bucket (default: `false`) |
+## The site (volcano nodes)
+What the deep source of the volcano is supplied with. The vents' `magma.*` follow these until set.
 
-Removed: `lavaflow:flowed` and `lavaflow:delay`. They were tick counts (how long a lava block lived); lava now stops when it has cooled.
+| Key | Unit | Meaning |
+|---|---|---|
+| `source.silica` | wt% | SiO2 of the supplied magma, 40 to 80. |
+| `source.temperature` | °C | Its temperature. |
+| `source.water` | wt% | Its dissolved water: basalt 0.5–1, andesite 2–4, rhyolite 4–6. |
+| `source.co2` | wt% | Its dissolved CO2. |
+| `source.sulfur` | wt% | Its dissolved sulfur. |
 
-## Bombs
-| **Parameter**                | **Description**                                               |
-|------------------------------|---------------------------------------------------------------|
-| **bombs:baseY**              | Sets the Y coordinate of the base of the vent. Refer to [baseY](eruption.md#baseY-of-the-vent) for more information. |
-| **bombs:delay**              | Sets the delay between bomb explosions after landing in ticks. |
-| **bombs:explosionPower:min** | Sets the minimum explosion power of volcanic bombs.           |
-| **bombs:explosionPower:max** | Sets the maximum explosion power of volcanic bombs.           |
-| **bombs:radius:min**         | Sets the minimum radius of volcanic bombs.                     |
-| **bombs:radius:max**         | Sets the maximum radius of volcanic bombs.                     |
+How much the site supplies is the setting `plumbing.supply` (m³/s).
 
-## Erupt
+## A vent's manual feed (vent nodes)
+What `start` erupts in `manual` mode, and what a guided start begins its search from.
 
-| **Parameter**        | **Description**                                                                                                   |
-|----------------------|-------------------------------------------------------------------------------------------------------------------|
-| **erupt:autoconfig** | Automatically configures the volcano based on its current eruption style. Refer to [Eruption Style](eruption.md#eruption-style) for more information. |
-| **erupt:style**      | Sets the eruption style of the volcano. Refer to [Eruption Style](eruption.md#eruption-style) for more information. |
+| Key | Unit | Meaning |
+|---|---|---|
+| `magma.silica`, `magma.temperature`, `magma.water`, `magma.co2`, `magma.sulfur` | wt%, °C | The magma; each follows `source.*` until set. |
+| `lava.supply` | m³/s | Dense-rock flux of a manual eruption. `0`: what the conduit carries at a typical overpressure. |
+| `eruption.style` | | Guided mode only: the style `start` asks for when none is named (`hawaiian`, `strombolian`, `vulcanian`, `pelean`, `plinian`, `lava_dome`, or `none`). The solver finds the conditions for it; nothing is forced. |
+| `eruption.keepStyle` | on/off | Whether a guided eruption is solved again when its surroundings change the observed style (the sea reaches the vent). |
 
-## Explosion
+## Engines of the Paper plugin
+These nodes belong to engines only the Paper plugin has. The Fabric mod does not list them.
 
-| **Parameter**                       | **Description**                                                                                              |
-|-------------------------------------|--------------------------------------------------------------------------------------------------------------|
-| **explosion:bombs:min**             | Sets the minimum number of explosion power of Volcanic bombs.                                              |
-| **explosion:bombs:max**             | Sets the maximum number of explosion power of Volcanic bombs.                                              |
-| **explosion:scheduler:size**        | Sets the size of volcanic bomb launch queue.                                                                 |
-| **explosion:scheduler:damagingSize**| Sets the size of the damaging explosion size launched from summit via scheduler.                             |
+| Key | Kind | Meaning |
+|---|---|---|
+| `lava.acceptPoured` | volcano | Whether lava a player pours near a vent joins the volcano's lava field. |
+| `lava.allowPickUp` | volcano | Whether players may take the volcano's lava with a bucket. |
+| `recovery.enabled` | volcano, vent | Whether plants return to cooled ground. A vent follows the volcano until set. |
+| `recovery.soilChance`, `recovery.treeChance` | volcano | Chance per pass that rock weathers to soil, and that a tree grows. Legacy random rolls, kept until the succession stage replaces them. |
+| `bombs.power.min`, `bombs.power.max` | vent | Explosion power of a landing bomb. |
+| `bombs.radius.min`, `bombs.radius.max` | vent | Bomb radius (blocks). |
+| `bombs.interval` | vent | Ticks between two bomb salvos. |
+| `bombs.baseY` | vent | Height bombs are launched from; `auto`: the summit. See [baseY](eruption.md#basey-of-the-vent). |
+| `bombs.count.min`, `bombs.count.max` | vent | Bombs of one manual explosion. |
+| `explosion.size`, `explosion.damageSize` | vent | Power of the explosions at the vent, and of those that break blocks. |
+| `vent.radius` | vent | Crater radius (blocks). |
+| `vent.shape` | vent | `crater` or `fissure`. Changing it never changes the angle. See [Vent shape](vents.md#vent-shape). |
+| `vent.fissure.length` | vent | Length of a fissure (blocks). |
+| `vent.fissure.angle` | vent | Direction of a fissure (degrees), or `auto`: the direction you look in. `auto` is refused from the web. |
+| `slide.angle` | vent | Direction of a landslide (degrees), or `auto`: the steepest falling flank around the vent. |
 
-## Succession
-| **Parameter**         | **Description**                                                                                                   |
-|-----------------------|-------------------------------------------------------------------------------------------------------------------|
-| **succession:enable** | Enables the succession of this vent.                                                                            |
-| **succession:probability** | Sets the probability of each succession cycle. (0-100)                                                              |
-| **succession:treeProbability** | Sets the probability of succession cycle can generate tree. (0-100)                                                        |
-
-
-## Magma system
-These nodes belong to the whole volcano; you can reach them through any of its vents. See [Automatic volcanoes](../gaia.md).
-
-| **Parameter** | **Description** |
-|---|---|
-| **autostart:enable** | Whether the volcano runs itself (dynamics mode: its plumbing is supplied from depth and erupts when a dike reaches the surface) or is driven by hand (manual mode). Same as `/vol <name> autostart enable/disable`. |
-| **magma:supplySilicaWt** | SiO2 of the magma the site is fed with (wt%, 40 to 78). It is also what a conduit opened by hand erupts. |
-| **magma:supplyTemperatureC** | Temperature of that magma (°C). |
-| **magma:supplyWaterWt** | Water in that magma (wt%, 0 to 10). |
-| **magma:&lt;name&gt;** | Every numeric field of `MagmaSystemConfig` (the constants of the conduit calculation) under its own name; the name ends in its unit. Tab completion lists them. |
-
-The chamber nodes of earlier versions (`magma:supplyRateM3PerS`, `magma:chamberVolumeM3`, `magma:chamberDepthM`, `magma:wallStrengthPa`, `magma:roofStrengthPa`, `magma:conduitRadiusM`) are gone with the chamber: reservoirs now form, grow and freeze by themselves. What is left to set is in the [settings](../settings.md): `plumbing.supply`, `plumbing.sourceVolume`, `rock.roofStrength` and the other `plumbing.*` and `rock.*` keys, per volcano.
-| **scale.horizontal**, **scale.time**, **scale.volume**, **scale.lavaDisplayThickness**, … | Every [setting](../settings.md) a volcano may hold, under its settings key. Shows the value in effect and where it comes from (this volcano, its world, the server, or the default); takes a number, or `-1` to follow the world again. The same as `/typhon settings volcano <name> <key> [value]`. |
-
-## Vent
-| **Parameter**         | **Description**                                                                                                   |
-|-----------------------|-------------------------------------------------------------------------------------------------------------------|
-| **vent:craterRadius** | Sets the radius of the volcano's crater.                                                                          |
-| **vent:fissureAngle** | Sets the angle of the volcano's fissure. (in radians)                                                             |
-| **vent:fissureLength**| Sets the length of the volcano's fissure.                                                                         |
-| **vent:type**         | Sets the vent type of the volcano. See [Vent Type](vents.md#vent-type) for more information.                   |
-
-## Geothermal
-The geothermal switches are world settings now: `effects.burn`, `effects.evaporation` and `effects.spawnSuppression`. See [Settings](/.github/docs/settings.md) and [Geothermal Activity](./geothermal.md).
-
+## What became of the old keys
+The colon keys of earlier versions are gone. The [changelog](/CHANGELOG.md) lists each old key
+with its new name. The coefficients of
+the conduit model are settings now (`conduit.*`, `clast.*`, `unrest.*`), per volcano.

@@ -47,6 +47,8 @@ public final class Reservoir implements MagmaFeed, Body {
     double withdrawnM3;
     /** NaN, or the overpressure a user holds the reservoir at (Pa). */
     public double holdPressurePa = Double.NaN;
+    /** A recharge a guided eruption's duration target holds (m³/s of the pool's magma), booked as held; 0: none. */
+    public double heldSupplyM3PerS;
     /** Whether a user holds temperature, crystals and composition as they are. */
     public boolean holdState;
     double heldC = Double.NaN;
@@ -224,11 +226,12 @@ public final class Reservoir implements MagmaFeed, Body {
         o.addProperty("holdPressurePa", holdPressurePa == holdPressurePa ? holdPressurePa : -1);
         o.addProperty("holdState", holdState);
         o.addProperty("heldC", heldC == heldC ? heldC : -1e9);
+        o.addProperty("heldSupplyM3PerS", heldSupplyM3PerS);
         return o;
     }
 
     static Reservoir fromJson(JsonObject o) throws IOException {
-        Json.keys(o, "reservoir", "id", "magma", "excessM3", "settledM3", "withdrawnM3", "holdPressurePa", "holdState", "heldC");
+        Json.keys(o, "reservoir", "id", "magma", "excessM3", "settledM3", "withdrawnM3", "holdPressurePa", "holdState", "heldC", "heldSupplyM3PerS");
         Reservoir r = new Reservoir(Json.int32(o, "id"));
         r.magma = Plumbing.magma(Json.object(o, "magma"));
         r.excessM3 = Json.number(o, "excessM3");
@@ -239,6 +242,7 @@ public final class Reservoir implements MagmaFeed, Body {
         r.holdState = Json.bool(o, "holdState");
         double held = Json.number(o, "heldC");
         r.heldC = held <= -1e9 ? Double.NaN : held;
+        r.heldSupplyM3PerS = Json.number(o, "heldSupplyM3PerS");
         return r;
     }
 }

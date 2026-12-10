@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { VersionData, VolcanoSummary, HealthData, TpsData, AuthData } from '@/transport/types';
+import { toVolcano, type VolcanoObject } from '@/transport/wire';
 import { getApi } from '@/transport/api';
 
 interface ConnectionState {
@@ -47,7 +48,7 @@ export function ConnectionProvider({ children }: { children: React.ReactNode }) 
     try {
       const [verRes, volRes, tpsRes] = await Promise.all([
         api.get<VersionData>('/version'),
-        api.get<VolcanoSummary[]>('/volcanoes'),
+        api.get<VolcanoObject[]>('/volcanoes'),
         api.get<TpsData>('/tps'),
       ]);
 
@@ -55,8 +56,8 @@ export function ConnectionProvider({ children }: { children: React.ReactNode }) 
         setVersion(verRes.data);
         setOnline(true);
       }
-      if (volRes.status === 200 && volRes.data) {
-        setVolcanoes(volRes.data);
+      if (volRes.status === 200 && Array.isArray(volRes.data)) {
+        setVolcanoes(volRes.data.map(toVolcano));
       }
       if (tpsRes.status === 200 && tpsRes.data) {
         setTps(tpsRes.data);

@@ -7,7 +7,7 @@ import me.alex4386.typhon.core.driver.EruptionDriver.Feed;
 import me.alex4386.typhon.core.driver.EruptionDriver.Placed;
 import me.alex4386.typhon.core.driver.EruptionDriver.Tick;
 import me.alex4386.typhon.core.physics.Magma;
-import me.alex4386.typhon.core.physics.MagmaSystemConfig;
+import me.alex4386.typhon.core.physics.ConduitConfig;
 import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.platform.BlockKind;
@@ -106,7 +106,6 @@ class EruptionDriverTest {
     @Test
     void theMagmaSectionOfVolcanoJsonRoundTripsAndIsStrict() throws java.io.IOException {
         EruptionDriver driver = new EruptionDriver();
-        driver.config.permeabilityM2 = 3e-12;
         VentOutput out = new VentOutput();
         out.lavaKgPerS = 2500 * 1000;
         out.magmaDensityKgPerM3 = 2500;
@@ -118,24 +117,33 @@ class EruptionDriverTest {
         saved = me.alex4386.typhon.core.store.Json.parse(me.alex4386.typhon.core.store.Json.bytes(saved));
         EruptionDriver loaded = new EruptionDriver();
         loaded.load(saved);
-        assertEquals(3e-12, loaded.config.permeabilityM2);
-        assertEquals(saved, loaded.save(), "the books (owed volume, counters) are in it as well");
+        assertEquals(saved, loaded.save(), "the books (owed volume, counters) are in it");
 
-        com.google.gson.JsonObject missing = saved.deepCopy();
-        missing.getAsJsonObject("config").remove("permeabilityM2");
-        assertThrows(java.io.IOException.class, () -> new EruptionDriver().load(missing));
         com.google.gson.JsonObject unknown = saved.deepCopy();
         unknown.getAsJsonObject("state").addProperty("eruptionTimer", 5);
         assertThrows(java.io.IOException.class, () -> new EruptionDriver().load(unknown));
-        // the lumped chamber is gone from the file: a file that still has it is not read
+        // the coefficients are settings now: a file that still has the reflected config is not read
         com.google.gson.JsonObject old = saved.deepCopy();
-        old.getAsJsonObject("config").addProperty("chamberVolumeM3", 1e9);
+        com.google.gson.JsonObject config = new com.google.gson.JsonObject();
+        config.addProperty("permeabilityM2", 3e-12);
+        old.add("config", config);
         assertThrows(java.io.IOException.class, () -> new EruptionDriver().load(old));
-        EruptionDriver untouched = new EruptionDriver();
-        double before = untouched.config.permeabilityM2;
-        com.google.gson.JsonObject changed = unknown.deepCopy();
-        changed.getAsJsonObject("config").addProperty("permeabilityM2", 1);
-        assertThrows(java.io.IOException.class, () -> untouched.load(changed));
-        assertEquals(before, untouched.config.permeabilityM2, "a failed load changes nothing");
+    }
+
+    @Test
+    void theConduitCoefficientsAreTheVolcanosSettings() {
+        me.alex4386.typhon.core.settings.SettingsLayer layer = new me.alex4386.typhon.core.settings.SettingsLayer(
+                me.alex4386.typhon.core.settings.SettingsLayer.Level.GLOBAL, "test", null, null);
+        me.alex4386.typhon.core.physics.ConduitConfig config = new me.alex4386.typhon.core.physics.ConduitConfig();
+        double builtIn = config.permeabilityM2;
+        config.read(layer);
+        assertEquals(builtIn, config.permeabilityM2, "the built-in default of the setting is the field's");
+        layer.set(me.alex4386.typhon.core.settings.Settings.CONDUIT_PERMEABILITY, 3e-12);
+        layer.set(me.alex4386.typhon.core.settings.Settings.CLAST_DENSITY, 1800);
+        layer.set(me.alex4386.typhon.core.settings.Settings.UNREST_BACKGROUND_QUAKES, 4);
+        config.read(layer);
+        assertEquals(3e-12, config.permeabilityM2);
+        assertEquals(1800, config.clastDensityKgPerM3);
+        assertEquals(4, config.backgroundQuakesPerDay);
     }
 }

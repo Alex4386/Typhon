@@ -2,36 +2,32 @@
 [<< Return to Volcano Docs](../index.md)  
 
 # Create and Erupt a Volcano
-Creating a volcano in Typhon Plugin is easy and fun. You can create a volcano in a few steps and watch it erupt.
+A volcano takes a few commands to create and erupt.
 
 ## Create a Volcano
-1. Move to the location where you want to create a volcano.
-2. Run the following command to create a volcano:
+1. Move to the location where you want the volcano.
+2. Create it:
    ```
    /typhon create <volcano_name>
    ```
-   - `<volcano_name>`: The name of the volcano.
-3. Set the vent type
+   It is created in `guided` mode: you start its eruptions by naming a style, and physics runs them.
+3. Choose the vent's shape (optional):
    ```
-   /volcano <volcano_name> mainvent style <vent_type>
+   /volcano <volcano_name> vent main set vent.shape <crater|fissure>
    ```
-   - `<vent_type>`: The type of vent for the volcano. (`crater`, `fissure`)  
-     Refer to [Eruption Vents](../vents.md#vent-types) for more information.
-4. Set the eruption style
-    ```
-    /volcano <volcano_name> mainvent style <eruption_style>
-    ```
-    - `<eruption_style>`: The style of eruption for the volcano. (`hawaiian`, `strombolian`, `vulcanian`)  
-      Refer to [Eruption Styles](../eruption.md#eruption-style) for more information.
+   See [Vent shape](../vents.md#vent-shape).
 
 ## Erupt the Volcano
-1. Start the eruption
+1. Start an eruption of a style, for as long as you like:
    ```
-   /volcano <volcano_name> mainvent start
+   /volcano <volcano_name> start hawaiian for 6h
    ```
+   Styles: `hawaiian`, `strombolian`, `vulcanian`, `pelean`, `plinian`, `lava_dome`. Without
+   `for <duration>` it lasts as long as that style typically does. See
+   [Eruption](../eruption.md#starting-and-stopping).
 
 ## Stop the Eruption
-1. Stop the eruption
+1. Stop it whenever you want:
    ```
-   /volcano <volcano_name> mainvent stop
+   /volcano <volcano_name> stop
    ```

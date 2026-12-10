@@ -27,22 +27,22 @@ export const STYLE_PROFILES: Record<string, { description: string; caldera: bool
   lava_dome:   { description: 'Slow dome-building eruption', caldera: false },
 };
 
+/** SiO2 of a magma (wt%), by rock name. */
 export const SILICATE_ZONES = [
-  { min: 0.30, max: 0.45, label: 'Ultramafic', short: 'UMF', color: '#1c1917', labelColor: '#a8a29e' },
-  { min: 0.45, max: 0.53, label: 'Basalt',     short: 'BAS', color: '#44403c', labelColor: '#d6d3d1' },
-  { min: 0.53, max: 0.63, label: 'Andesite',   short: 'AND', color: '#6b6560', labelColor: '#fafaf9' },
-  { min: 0.63, max: 0.77, label: 'Dacite',     short: 'DAC', color: '#a8a29e', labelColor: '#1c1917' },
-  { min: 0.77, max: 0.90, label: 'Rhyolite',   short: 'RHY', color: '#d6d3d1', labelColor: '#292524' },
+  { min: 40, max: 45, label: 'Ultramafic', short: 'UMF', color: '#1c1917', labelColor: '#a8a29e' },
+  { min: 45, max: 52, label: 'Basalt',     short: 'BAS', color: '#44403c', labelColor: '#d6d3d1' },
+  { min: 52, max: 63, label: 'Andesite',   short: 'AND', color: '#6b6560', labelColor: '#fafaf9' },
+  { min: 63, max: 69, label: 'Dacite',     short: 'DAC', color: '#a8a29e', labelColor: '#1c1917' },
+  { min: 69, max: 80, label: 'Rhyolite',   short: 'RHY', color: '#d6d3d1', labelColor: '#292524' },
 ];
 
+/** Dissolved water of a magma (wt%): typical of basalt, andesite, and wet silicic magma. */
 export const GAS_ZONES = [
-  { min: 0.0, max: 0.2, label: 'Effusive',      short: 'EFF', color: '#1e3a5f', labelColor: '#93c5fd' },
-  { min: 0.2, max: 0.5, label: 'Mild',           short: 'MLD', color: '#3b4f6b', labelColor: '#bfdbfe' },
-  { min: 0.5, max: 0.8, label: 'Explosive',      short: 'EXP', color: '#7c3a2e', labelColor: '#fecaca' },
-  { min: 0.8, max: 1.0, label: 'Highly Explosive', short: 'H-EXP', color: '#991b1b', labelColor: '#fef2f2' },
+  { min: 0, max: 1,  label: 'Dry (basalt)',  short: 'DRY', color: '#1e3a5f', labelColor: '#93c5fd' },
+  { min: 1, max: 3,  label: 'Moderate',      short: 'MOD', color: '#3b4f6b', labelColor: '#bfdbfe' },
+  { min: 3, max: 6,  label: 'Wet',           short: 'WET', color: '#7c3a2e', labelColor: '#fecaca' },
+  { min: 6, max: 10, label: 'Very wet',      short: 'V-WET', color: '#991b1b', labelColor: '#fef2f2' },
 ];
-
-export const VENT_STATUSES = ['EXTINCT', 'DORMANT', 'MINOR_ACTIVITY', 'MAJOR_ACTIVITY', 'ERUPTION_IMMINENT', 'ERUPTING'] as const;
 
 export const BUILDER_TYPES = [
   { value: 'y_threshold', label: 'Y Threshold', description: 'Stop eruption when summit reaches a target Y height' },
@@ -70,9 +70,9 @@ export function fmtBlock(loc: { x: number; y: number; z: number } | undefined | 
 }
 
 export function nodeLabel(key: string): string {
-  const withoutPrefix = key.replace(/^[^:]+:/, '');
+  const withoutPrefix = key.replace(/^[^.]+\./, '');
   return withoutPrefix
-    .replace(/:/g, ' ')
+    .replace(/\./g, ' ')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .split(' ')
     .map(w => w.charAt(0).toUpperCase() + w.slice(1))
@@ -251,7 +251,7 @@ export function ConfigNodeField({ node, onChange }: { node: ConfigNode; onChange
       <div className="flex items-center justify-between gap-4">
         <span className="text-sm text-muted-foreground">{label}</span>
         <button
-          onClick={() => onChange(String(!checked))}
+          onClick={() => onChange(checked ? 'off' : 'on')}
           className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${checked ? 'bg-primary' : 'bg-muted'}`}
         >
           <span className={`inline-block size-3.5 rounded-full bg-white transition-transform ${checked ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
@@ -338,8 +338,8 @@ export function StringNodeField({ node, label, onChange }: { node: ConfigNode; l
 /* ── Sliders ──────────────────────────────────────────────────────────────── */
 
 export function SilicateSlider({ node, onChange }: { node: ConfigNode; onChange: (v: string) => void }) {
-  const min = node.min ?? 0.3;
-  const max = node.max ?? 0.9;
+  const min = node.min ?? 40;
+  const max = node.max ?? 80;
   const [local, setLocal] = useState(Number(node.value));
 
   useEffect(() => { setLocal(Number(node.value)); }, [node.value]);
@@ -352,14 +352,14 @@ export function SilicateSlider({ node, onChange }: { node: ConfigNode; onChange:
     <div className="rounded-lg border border-border bg-card p-4 space-y-3">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium">Silicate Level</span>
-          <span className="text-[10px] text-muted-foreground">(SiO₂)</span>
+          <span className="text-sm font-medium">Silica</span>
+          <span className="text-[10px] text-muted-foreground">(SiO₂){node.inherited ? ' · inherited' : ''}</span>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium px-2 py-0.5 rounded-full border border-border bg-muted">
             {classification}
           </span>
-          <span className="text-sm font-bold tabular-nums">{(local * 100).toFixed(0)}%</span>
+          <span className="text-sm font-bold tabular-nums">{local.toFixed(1)} wt%</span>
         </div>
       </div>
 
@@ -399,7 +399,7 @@ export function SilicateSlider({ node, onChange }: { node: ConfigNode; onChange:
         type="range"
         min={min}
         max={max}
-        step={0.01}
+        step={0.5}
         value={local}
         onChange={e => setLocal(Number(e.target.value))}
         onMouseUp={commit}
@@ -408,8 +408,8 @@ export function SilicateSlider({ node, onChange }: { node: ConfigNode; onChange:
       />
 
       <div className="flex justify-between text-[10px] text-muted-foreground/60">
-        <span>{(min * 100).toFixed(0)}%</span>
-        <span>{(max * 100).toFixed(0)}%</span>
+        <span>{min} wt%</span>
+        <span>{max} wt%</span>
       </div>
     </div>
   );
@@ -417,7 +417,7 @@ export function SilicateSlider({ node, onChange }: { node: ConfigNode; onChange:
 
 export function GasContentSlider({ node, onChange }: { node: ConfigNode; onChange: (v: string) => void }) {
   const min = node.min ?? 0;
-  const max = node.max ?? 1;
+  const max = node.max ?? 10;
   const [local, setLocal] = useState(Number(node.value));
 
   useEffect(() => { setLocal(Number(node.value)); }, [node.value]);
@@ -429,12 +429,12 @@ export function GasContentSlider({ node, onChange }: { node: ConfigNode; onChang
   return (
     <div className="rounded-lg border border-border bg-card p-4 space-y-3">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium">Gas Content</span>
+        <span className="text-sm font-medium">Dissolved Water{node.inherited ? ' · inherited' : ''}</span>
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium px-2 py-0.5 rounded-full border border-border bg-muted">
             {classification}
           </span>
-          <span className="text-sm font-bold tabular-nums">{(local * 100).toFixed(0)}%</span>
+          <span className="text-sm font-bold tabular-nums">{local.toFixed(2)} wt%</span>
         </div>
       </div>
 
@@ -474,7 +474,7 @@ export function GasContentSlider({ node, onChange }: { node: ConfigNode; onChang
         type="range"
         min={min}
         max={max}
-        step={0.01}
+        step={0.05}
         value={local}
         onChange={e => setLocal(Number(e.target.value))}
         onMouseUp={commit}
@@ -483,8 +483,8 @@ export function GasContentSlider({ node, onChange }: { node: ConfigNode; onChang
       />
 
       <div className="flex justify-between text-[10px] text-muted-foreground/60">
-        <span>{(min * 100).toFixed(0)}%</span>
-        <span>{(max * 100).toFixed(0)}%</span>
+        <span>{min} wt%</span>
+        <span>{max} wt%</span>
       </div>
     </div>
   );

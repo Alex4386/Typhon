@@ -24,23 +24,20 @@ The result is a devastating directional blast that creates a distinctive horsesh
 
 Configure and trigger a lateral blast to permanently transform your volcano.
 
-> [!NOTE]  
-> These commands refer to the main vent. For subsidiary vents, please refer to the [Eruption Vents](./vents.md#commands) documentation.
+These commands are the Paper plugin's.
 
 ### Setting Up the Lateral Blast
 
-1. If your volcano has experienced a lateral blast before, reset it:  
-   `/volcano <volcano_name> mainvent landslide clear`
+1. If the vent had a lateral blast before, clear it:  
+   `/volcano <v> vent <vent> erupt slide cancel`
 
-2. Set the blast direction:  
-   `/volcano <volcano_name> mainvent landslide setAngle <radians>`
-   
-   - `<radians>`: The direction of the blast in radians
-   - For a more intuitive approach, you can set the direction based on where you're looking:
-     `/volcano <volcano_name> mainvent landslide setAngle auto`
+2. Set the direction, in degrees, or `auto` for the steepest falling flank around the vent:  
+   `/volcano <v> vent <vent> set slide.angle <degrees|auto>`
 
-3. Trigger the cataclysmic event:  
-   `/volcano <volcano_name> mainvent landslide start`
+3. Start it (an angle given here is used for this slide):  
+   `/volcano <v> vent <vent> erupt slide start [degrees|auto]`
+
+`/volcano <v> vent <vent> erupt slide status` shows its direction and progress.
 
 ### Sequence of Events
 

@@ -32,8 +32,47 @@ public final class StyleSolver {
      * @param maxOverpressurePa the wall's rupture limit
      * @param fixedMagma true keeps {@code start} as it is and solves for overpressure and radius only (a real reservoir)
      */
-    public record Conditions(double lengthM, double crustDensityKgPerM3, MagmaSystemConfig config, double maxOverpressurePa,
+    public record Conditions(double lengthM, double crustDensityKgPerM3, ConduitConfig config, double maxOverpressurePa,
                              boolean fixedMagma) {}
+
+    private static final double HOUR_S = 3600, DAY_S = 86400;
+
+    /**
+     * How long an eruption of a style typically lasts (s), when a user gives no duration: the
+     * geometric middle of the range reported for it. Hawaiian episodes run hours to days (Wolfe et al.
+     * 1987, Pu'u 'O'o episodes), Strombolian phases hours to days (Rosi et al. 2013), a Vulcanian
+     * explosion minutes to hours (Morrissey & Mastin 2000), a Plinian phase hours to a day (Carey &
+     * Sigurdsson 1989; Cioni et al. 2015), Pelean dome collapse weeks to months (Mt Pelée 1902), dome
+     * growth months to years (Sherrod et al. 2008).
+     */
+    public static double typicalDurationS(Style style) {
+        return switch (style) {
+            case HAWAIIAN -> 2 * DAY_S;
+            case STROMBOLIAN -> DAY_S;
+            case VULCANIAN -> HOUR_S;
+            case PLINIAN -> 12 * HOUR_S;
+            case PELEAN -> 30 * DAY_S;
+            case LAVA_DOME -> 365 * DAY_S;
+        };
+    }
+
+    /**
+     * Whether a style is transient by nature and has no steady state to hold: a Vulcanian eruption is
+     * a train of discrete explosions as a plug fails (Morrissey & Mastin 2000), a Plinian one drains
+     * its reservoir in hours (Cioni et al. 2015). An indefinite request for one repeats instead.
+     */
+    public static boolean transientStyle(Style style) {
+        return style == Style.VULCANIAN || style == Style.PLINIAN;
+    }
+
+    /**
+     * Time between two eruptions of a repeating transient style (s): Vulcanian explosions came every
+     * 3 to 30 hours at Soufrière Hills in 1997 (Druitt et al. 2002), about 10 h; for Plinian phases no
+     * such series exists, and ten times the phase's typical duration is used (a closure, flagged).
+     */
+    public static double repeatIntervalS(Style style) {
+        return style == Style.VULCANIAN ? 10 * HOUR_S : 10 * typicalDurationS(style);
+    }
 
     private static final double[] SILICA = {48, 52, 56, 60, 64, 68, 72, 76};
     private static final double[] WATER = {0.1, 0.3, 0.6, 1, 2, 3, 4, 6};

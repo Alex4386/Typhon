@@ -1,0 +1,193 @@
+package me.alex4386.typhon.fabric;
+
+import me.alex4386.typhon.core.command.Args;
+import me.alex4386.typhon.core.command.CommandException;
+import me.alex4386.typhon.core.command.CommandHost;
+import me.alex4386.typhon.core.command.Reply;
+import me.alex4386.typhon.core.command.Sender;
+import me.alex4386.typhon.core.inspect.InspectLayer;
+import me.alex4386.typhon.core.lava.LavaField;
+import me.alex4386.typhon.core.settings.SetResult;
+import me.alex4386.typhon.core.settings.Setting;
+import me.alex4386.typhon.core.settings.SettingsLayer;
+import me.alex4386.typhon.core.world.WorldRuntime;
+import me.alex4386.typhon.core.world.WorldVolcano;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * What the Fabric mod does for the core's commands: its worlds (one runtime per dimension), its
+ * global settings file, its volcano objects, and the few host verbs it has (teleport, freezing
+ * lava, the inspect line). The Paper plugin's own engines (bombs, flows, caldera, landslide,
+ * builder, recovery, Gaia, web) are not here: those commands say so.
+ */
+final class FabricActions implements CommandHost {
+    private static MinecraftServer server() {
+        return TyphonMod.server;
+    }
+
+    @Override
+    public String hostName() {
+        return "fabric";
+    }
+
+    @Override
+    public String version() {
+        return TyphonMod.version();
+    }
+
+    @Override
+    public Collection<WorldRuntime> runtimes() {
+        List<WorldRuntime> list = new ArrayList<>();
+        for (TyphonMod.Dimension in : TyphonMod.dimensions()) list.add(in.runtime());
+        return list;
+    }
+
+    @Override
+    public SettingsLayer globalSettings() {
+        return TyphonMod.SETTINGS;
+    }
+
+    @Override
+    public SetResult setGlobal(Setting setting, double value) {
+        SetResult result = TyphonMod.SETTINGS.set(setting, value);
+        if (result.applied()) TyphonMod.saveSettings();
+        return result;
+    }
+
+    private ServerLevel level(WorldRuntime runtime) {
+        for (TyphonMod.Dimension in : TyphonMod.dimensions()) if (in.runtime() == runtime) return in.level();
+        throw new IllegalStateException("no level for " + runtime.name());
+    }
+
+    private static FabricVolcano of(WorldVolcano v) {
+        FabricVolcano f = TyphonMod.volcanoes.get(v.name());
+        if (f == null || f.core != v) throw new IllegalStateException(v.name() + " is not a volcano of this server");
+        return f;
+    }
+
+    // ---- life of a volcano ----
+
+    @Override
+    public WorldVolcano createVolcano(WorldRuntime runtime, String name, int x, int y, int z) {
+        return TyphonMod.create(name, level(runtime), x, z).core;
+    }
+
+    @Override
+    public String deleteVolcano(WorldVolcano v) {
+        FabricVolcano f = of(v);
+        // lava still molten freezes where it stands: left as vanilla lava it would start to run
+        for (LavaField field : v.lavaFields()) field.freezeAll(f.in.world());
+        int waiting = 0;
+        for (LavaField field : v.lavaFields()) {
+            LavaField.Stats left = field.stats();
+            waiting += left.cells() + left.waitingCells();
+        }
+        if (waiting > 0) {
+            f.enabled(false);
+            return waiting + " columns of its lava are in chunks that are not loaded. It is paused and kept until they are written as rock:"
+                    + " go there, or wait until they load, and run the command again.";
+        }
+        TyphonMod.remove(f);
+        return null;
+    }
+
+    @Override
+    public void renameVolcano(WorldVolcano v, String name) {
+        FabricVolcano f = of(v);
+        if (TyphonMod.find(name) != null && TyphonMod.find(name) != f) throw new IllegalArgumentException("a volcano named " + name + " exists already");
+        String old = v.name();
+        v.world.rename(v, name);
+        TyphonMod.volcanoes.remove(old);
+        TyphonMod.volcanoes.put(name, new FabricVolcano(v, f.in));
+    }
+
+    @Override
+    public void mainVentChanged(WorldVolcano v, String vent) {
+        FabricVolcano f = of(v);
+        TyphonMod.volcanoes.put(v.name(), new FabricVolcano(v, f.in));
+    }
+
+    // ---- host verbs ----
+
+    @Override
+    public boolean supports(Verb verb) {
+        return verb == Verb.TELEPORT || verb == Verb.COOL || verb == Verb.INSPECT;
+    }
+
+    @Override
+    public Reply act(Verb verb, Sender sender, Args args) throws CommandException {
+        return switch (verb) {
+            case TELEPORT -> teleport(sender, args);
+            case COOL -> cool(args);
+            case INSPECT -> inspect(sender, args);
+            default -> Reply.error("not simulated on this host");
+        };
+    }
+
+    private Reply teleport(Sender sender, Args args) throws CommandException {
+        WorldVolcano v = args.get("volcano");
+        String vent = args.has("vent") ? args.word("vent") : v.record.ventName;
+        WorldVolcano.Vent at = v.vent(vent);
+        String who = args.word("player");
+        ServerPlayer player = who != null ? server().getPlayerList().getPlayerByName(who)
+                : sender.player() == null ? null : server().getPlayerList().getPlayer(sender.player());
+        if (player == null) throw new CommandException(who != null ? who + " is not online" : "from the console or the web name the player to move");
+        int x = at.x(), z = at.z(), y;
+        synchronized (v.world) {
+            y = v.ventFloor(at) + 1;
+            if (args.has("summit")) {
+                int best = Integer.MIN_VALUE;
+                for (int dx = -32; dx <= 32; dx += 2) for (int dz = -32; dz <= 32; dz += 2) {
+                    if (!v.world.reads.cached(at.x() + dx, at.z() + dz)) continue;
+                    int floor = v.world.reads.floorY(at.x() + dx, at.z() + dz, at.y());
+                    if (floor > best) {
+                        best = floor;
+                        x = at.x() + dx;
+                        z = at.z() + dz;
+                        y = floor + 1;
+                    }
+                }
+            }
+        }
+        ServerLevel level = level(v.world);
+        player.teleportTo(level, x + 0.5, y, z + 0.5, java.util.Set.of(), player.getYRot(), player.getXRot(), true);
+        return Reply.of().line("%s is at %s%s of %s.", player.getScoreboardName(), args.has("summit") ? "the summit near " : "vent ", vent, v.name()).build();
+    }
+
+    private Reply cool(Args args) {
+        WorldVolcano v = args.get("volcano");
+        FabricVolcano f = of(v);
+        int frozen = 0;
+        synchronized (v.world) {
+            for (LavaField field : v.lavaFields()) {
+                if (args.has("vent") && !field.id.equals(args.word("vent"))) continue;
+                field.freezeAll(f.in.world());
+                frozen++;
+            }
+        }
+        return Reply.of().line("Froze the lava of %s%s (%d field(s)).", v.name(), args.has("vent") ? " at vent " + args.word("vent") : "", frozen).build();
+    }
+
+    private Reply inspect(Sender sender, Args args) throws CommandException {
+        ServerPlayer player = sender.player() == null ? null : server().getPlayerList().getPlayer(sender.player());
+        if (player == null) throw new CommandException("only a player can inspect: the display is about the block you look at");
+        String action = args.word("action");
+        InspectLayer layer;
+        if (action.equals("layer")) {
+            layer = InspectLayer.of(args.word("layer"));
+        } else {
+            Boolean on = args.get("state");
+            boolean now = TyphonMod.inspecting(player) != null;
+            layer = (on == null ? !now : on) ? (now ? TyphonMod.inspecting(player) : InspectLayer.HEAT) : null;
+        }
+        TyphonMod.inspect(player, layer);
+        return Reply.of().line(layer == null ? "Inspect is off." : "Inspecting " + layer.name().toLowerCase(Locale.ROOT) + ": look at a block.").build();
+    }
+}

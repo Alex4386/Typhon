@@ -94,31 +94,11 @@ Active eruption with magma, gas, and ash discharge.
 
 ## Monitoring Your Volcano
 
-### Check the Overall Volcano Status
-
-To determine the highest activity level among all vents in your volcano:
-```
-/volcano <volcano_name> status
-```
-
-### Check Individual Vent Status
-
-> [!NOTE]  
-> These commands refer to the main vent. For subsidiary vents, please refer to the [Eruption Vents](./vents.md#commands) documentation.
-
-To check the status of a specific vent:
-```
-/volcano <volcano_name> mainvent status
-```
-
-### Manually Change Vent Status
-
-You can manually set the status of a vent:
-```
-/volcano <volcano_name> mainvent status <status>
-```
-
-Where `<status>` is one of: `extinct`, `dormant`, `minor_activity`, `major_activity`, `eruption_imminent`, or `erupting`
+The status is derived from the volcano's unrest (earthquakes, uplift, gas) and is not set by hand.
+`/volcano <v>` shows it for the volcano, `/volcano <v> vent <vent>` for a vent, and
+`/volcano <v> plumbing unrest` the numbers behind it. A restless volcano that does not erupt is a
+real shallow body: make one with `/volcano <v> intrude sill <depth m>`, or let a dynamics volcano
+grow one.
 
 ## The Living Volcano
 

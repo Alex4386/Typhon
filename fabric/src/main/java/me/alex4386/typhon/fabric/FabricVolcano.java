@@ -104,21 +104,6 @@ public final class FabricVolcano {
         return m != null ? m : core.plumbing.site().supply;
     }
 
-    /**
-     * Opens a conduit at the vent: a user's flux in manual mode, the reservoir under the vent in dynamics mode.
-     *
-     * @return false where there is no reservoir to open it on
-     */
-    public boolean open() {
-        int floor = in.world().columnLoaded(x, z) ? FabricWorld.floor(in.level(), x, z).y() : y;
-        return core.plumbing.open(core.plumbing.mainVent, x, floor, z,
-                core.mode() == ControlMode.MANUAL ? Plumbing.FeedChoice.MANUAL : Plumbing.FeedChoice.RESERVOIR) != null;
-    }
-
-    public void close() {
-        core.plumbing.close(core.plumbing.mainVent);
-    }
-
     /** What the vent did since the last call: the plumbing engine stepped it, this reads the result. */
     public EruptionDriver.Tick step(long ticks) {
         EruptionDriver.Tick tick = core.plumbing.poll(core.plumbing.mainVent).tick();
@@ -168,55 +153,5 @@ public final class FabricVolcano {
                         (float) unrest.quakesPerDay(), (float) unrest.upliftM(), (float) unrest.gasFluxKgPerS()),
                 plume, fountain, List.of(), List.of(), List.of(),
                 lava().visual(new BlockPos(x, y + 1, z), x, z, VisualProtocol.MAX_LAVA_CELLS))));
-    }
-
-    /** One line per fact, for the status command. */
-    public List<String> describe() {
-        ConduitState conduit = conduit();
-        MagmaSystem system = conduit == null ? null : conduit.system;
-        boolean erupting = erupting();
-        VentOutput out = lastOutput;
-        Unrest unrest = lastUnrest;
-        Magma m = magma();
-        Plumbing plumbing = core.plumbing;
-        GeoScale scale = scale();
-        List<String> lines = new ArrayList<>();
-        lines.add(String.format("%s at %d %d %d in %s: %s, %s", name, x, y, z, dimension,
-                enabled() ? "running" : "paused", erupting ? "ERUPTING" : alert));
-        lines.add(String.format("Mode %s. Deep source: %.2f / %.2f MPa overpressure, supply %.4f m3/s; %d dikes, %d sills, %d reservoirs, %d conduits",
-                plumbing.mode().name().toLowerCase(java.util.Locale.ROOT), plumbing.source().overpressurePa() / 1e6, plumbing.sourceLimitPa() / 1e6,
-                plumbing.siteSupplyM3PerS(), plumbing.dikes().size(), plumbing.sills().size(), plumbing.reservoirs().size(), plumbing.conduits().size()));
-        if (plumbing.sprintStatus() != null) lines.add(String.format("Sprint: %.0f of %.0f years", plumbing.sprintStatus().doneYears(),
-                plumbing.sprintStatus().targetYears()));
-        for (String hold : plumbing.holds()) lines.add("Hold: " + hold);
-        lines.add(String.format("Magma: %.1f wt%% SiO2, %.0f C, %.2f wt%% H2O, %.0f%% crystals",
-                m.silicaWt(), m.temperatureC(), m.waterWt(), m.crystalFraction() * 100));
-        lines.add(String.format("Unrest: %.1f quakes/day, uplift %.3f m, gas %.1f kg/s",
-                unrest.quakesPerDay(), unrest.upliftM(), unrest.gasFluxKgPerS()));
-        if (erupting) {
-            lines.add(String.format("Erupting for %.1f h: %s (%s), VEI %d so far", system.eruptionElapsedS / 3600,
-                    system.classifier.style(), system.classifier.cause(), system.classifier.vei()));
-            lines.add(String.format("Lava %.1f m3/s, bombs %.0f kg/s, ash %.0f kg/s, flows %.0f kg/s, plume %.0f m, fountain %.0f m",
-                    out.lavaM3PerS() + out.domeM3PerS(), out.bombKgPerS, out.ashKgPerS, out.pdcKgPerS,
-                    out.plumeHeightM, out.fountainHeightM));
-        }
-        LavaField.Stats flow = lava().stats();
-        if (flow.eruptedM3() > 0) {
-            lines.add(String.format("Lava field: %.0f m3 molten in %d columns (%d moving), %.0f m3 frozen (%d blocks), reached %.0f m",
-                    flow.fieldM3(), flow.cells(), flow.activeCells(), flow.solidifiedM3(), flow.placedBlocks(), flow.lengthM()));
-            if (flow.lagSeconds() > Clock.seconds(settings, 2 * TyphonMod.PERIOD_TICKS) || flow.waitingCells() > 0) {
-                lines.add(String.format("Lava field is behind: %.0f s of flow still to simulate (the field is too large for"
-                        + " this time scale), %.0f m3 waiting at the vent, %d columns of rock waiting for their chunks",
-                        flow.lagSeconds(), flow.pendingM3(), flow.waitingCells()));
-            }
-            if (flow.skippedSeconds() > 0) {
-                lines.add(String.format("Lava field runs in slow motion: %.0f s given up so far (lower scale.time, or raise"
-                        + " scale.horizontal, to let it keep up)", flow.skippedSeconds()));
-            }
-        }
-        lines.add(String.format("Scale: %.2f m/block (%.2f below Y %d), %.2f s/tick, %.0f m3/block; /typhon settings volcano %s",
-                scale.metresPerBlock(), scale.undergroundMetresPerBlock(), scale.datumY(), secondsPerTick(),
-                scale.cubicMetresPerBlock(), name));
-        return lines;
     }
 }

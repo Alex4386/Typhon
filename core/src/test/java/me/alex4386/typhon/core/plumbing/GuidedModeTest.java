@@ -1,0 +1,225 @@
+package me.alex4386.typhon.core.plumbing;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.google.gson.JsonParser;
+import me.alex4386.typhon.core.physics.Conduit;
+import me.alex4386.typhon.core.physics.ConduitConfig;
+import me.alex4386.typhon.core.physics.ConduitInput;
+import me.alex4386.typhon.core.physics.EruptionClassifier.Style;
+import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.physics.MagmaSystem;
+import me.alex4386.typhon.core.physics.StyleSolver;
+import me.alex4386.typhon.core.physics.VentEnvironment;
+import me.alex4386.typhon.core.settings.Durations;
+import me.alex4386.typhon.core.settings.Settings;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+
+/**
+ * The guided mode: the site is supplied but no body erupts by itself; a user starts an eruption by
+ * naming a style, the solver sizes it, and physics ends it after about the time asked for.
+ */
+class GuidedModeTest {
+    private static PlumbingRig rig() {
+        return new PlumbingRig().crust(-1500).observe(40);
+    }
+
+    private static double erupted(Plumbing p) {
+        return p.budget().get(MagmaBudget.ERUPTED, MagmaBudget.VOLUME);
+    }
+
+    /** Runs until the vent's eruption ended or {@code limitS} passed; returns how long it erupted (s). */
+    private static double runToEnd(PlumbingRig rig, String vent, double dtS, double limitS) {
+        Plumbing p = rig.plumbing;
+        ConduitState c = p.conduit(vent);
+        double t = 0, erupting = 0;
+        while (t < limitS) {
+            rig.tick(dtS);
+            t += dtS;
+            ConduitState now = p.conduit(vent);
+            if (now != null && now.system.erupting) erupting = now.system.eruptionElapsedS;
+            if (now == null || !now.system.erupting && erupting > 0) break;
+        }
+        return c == null ? 0 : Math.max(erupting, c.system.eruptionElapsedS);
+    }
+
+    @Test
+    void aGuidedVolcanoIsSuppliedButNeverErruptsByItself() {
+        PlumbingRig rig = rig().dynamics(3, 1e9);
+        Plumbing p = rig.plumbing;
+        p.mode(ControlMode.GUIDED);
+        assertTrue(p.siteSupplyM3PerS() > 0, "the site is supplied in guided mode");
+        assertTrue(p.dikesHeld(), "no dike leaves a body by itself");
+        rig.sprint(3);
+        assertTrue(p.source().overpressurePa() >= p.sourceLimitPa(), "the source fills to its limit");
+        assertTrue(p.sourceBlocked(), "and the back-pressure stops the supply");
+        assertTrue(p.dikes().isEmpty() && p.conduits().isEmpty(), "nothing leaves it, nothing erupts");
+        assertEquals(0, rig.volumeGap(), 1e-6 * p.source().storedM3, "the books close");
+        // the same volcano in dynamics mode ruptures at once
+        p.mode(ControlMode.DYNAMICS);
+        rig.settings.set(Settings.SPEED_PLUMBING, 1000.0);
+        rig.run(5, 1);
+        assertFalse(p.dikes().isEmpty(), "dynamics: physics decides, and the source sends a dike");
+    }
+
+    @Test
+    void aDikeThatWasRisingStallsUnderTheSurfaceOnceTheModeIsGuided() {
+        PlumbingRig rig = new PlumbingRig().uniform(me.alex4386.typhon.core.platform.BlockKind.DENSE_ROCK).observe(40).dynamics(3, 1e10);
+        Plumbing p = rig.plumbing;
+        rig.settings.set(Settings.SPEED_PLUMBING, 1000.0);
+        for (int i = 0; i < 200_000 && p.dikes().isEmpty(); i++) rig.tick(1);
+        assertFalse(p.dikes().isEmpty(), "a dike left the source");
+        p.mode(ControlMode.GUIDED);
+        for (int i = 0; i < 20_000; i++) rig.tick(1);
+        assertTrue(p.conduits().isEmpty(), "no conduit opens unless a user asks");
+        for (Dike d : p.dikes()) assertNotEquals(Dike.State.ERUPTING, d.state);
+    }
+
+    @Test
+    void aStartWithAStyleEndsByPhysicsAfterAboutTheTimeAskedFor() {
+        for (double hours : new double[] {2, 12}) {
+            PlumbingRig rig = rig();
+            Plumbing p = rig.plumbing;
+            p.mode(ControlMode.GUIDED);
+            Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.HAWAIIAN, null, Double.NaN, hours * 3600,
+                    Plumbing.defaultSupply());
+            assertNotNull(start.conduit(), "Hawaiian is feasible here: " + start.solution());
+            assertInstanceOf(GuidedFeed.class, start.conduit().feed);
+            double ran = runToEnd(rig, "main", 30, 10 * hours * 3600);
+            assertEquals(hours * 3600, ran, 0.15 * hours * 3600, "physics ends it after about " + hours + " h, not at a timer");
+            assertTrue(erupted(p) > 0);
+            // what the solved feed erupted was imposed: it entered the books as held and left them as erupted
+            assertEquals(erupted(p), p.budget().get(MagmaBudget.HELD_IN, MagmaBudget.VOLUME), 1e-9 * erupted(p));
+            assertEquals(0, rig.volumeGap(), 1e-6 * erupted(p));
+            double total = erupted(p);
+            rig.run(1440, 60);
+            assertEquals(total, erupted(p), "spent, it does not start again by itself (its conduit freezes shut over years)");
+        }
+    }
+
+    @Test
+    void theTypicalDurationIsUsedWhenNoneIsGiven() {
+        PlumbingRig rig = rig();
+        Plumbing p = rig.plumbing;
+        p.mode(ControlMode.GUIDED);
+        Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.STROMBOLIAN, null, Double.NaN, Double.NaN,
+                Plumbing.defaultSupply());
+        assertNotNull(start.conduit(), String.valueOf(start.solution()));
+        assertEquals(StyleSolver.typicalDurationS(Style.STROMBOLIAN), start.conduit().guidedTargetS);
+        assertEquals(StyleSolver.typicalDurationS(Style.STROMBOLIAN), start.durationS(), 1e-6 * start.durationS());
+    }
+
+    @Test
+    void anIndefiniteEruptionIsASteadyStateUntilStopped() {
+        PlumbingRig rig = rig();
+        Plumbing p = rig.plumbing;
+        p.mode(ControlMode.GUIDED);
+        Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.HAWAIIAN, null, Double.NaN,
+                Double.POSITIVE_INFINITY, Plumbing.defaultSupply());
+        assertNotNull(start.conduit());
+        assertFalse(start.repeats(), "Hawaiian has a steady state");
+        assertTrue(start.rechargeM3PerS() > 0 && Double.isInfinite(start.durationS()));
+        GuidedFeed feed = (GuidedFeed) start.conduit().feed;
+        rig.run(10, 60);
+        double pressure = feed.overpressurePa;
+        rig.run(2000, 60);
+        assertTrue(start.conduit().system.erupting, "it still erupts after 33 hours");
+        assertEquals(pressure, feed.overpressurePa, 2e-2 * Math.abs(pressure), "the recharge holds it near where it started (the conduit radius still follows its heat balance)");
+        assertTrue(p.holds().stream().anyMatch(h -> h.startsWith("duration main hawaiian indefinite")), p.holds().toString());
+        p.close("main");
+        assertNull(p.conduit("main"), "stop ends it");
+        assertEquals(0, rig.volumeGap(), 1e-6 * erupted(p));
+    }
+
+    @Test
+    void anIndefiniteTransientStyleRepeats() {
+        PlumbingRig rig = rig();
+        Plumbing p = rig.plumbing;
+        p.mode(ControlMode.GUIDED);
+        Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.VULCANIAN, null, Double.NaN,
+                Double.POSITIVE_INFINITY, new Magma(64, 950, 3, 0.1, 0.05, 0.3));
+        assertNotNull(start.conduit(), "Vulcanian is feasible from this dacite: " + start.solution());
+        assertTrue(start.repeats() && start.intervalS() > 0);
+        int eruptions = 0;
+        boolean was = false;
+        double interval = start.intervalS(), dt = Math.max(1, interval / 2000);
+        for (double t = 0; t < 4 * (interval + start.durationS()); t += dt) {
+            rig.tick(dt);
+            ConduitState c = p.conduit("main");
+            assertNotNull(c, "a repeating conduit stays while it is quiet");
+            if (c.system.erupting && !was) eruptions++;
+            was = c.system.erupting;
+        }
+        assertTrue(eruptions >= 2, "it erupted again when the recharge broke the plug: " + eruptions);
+    }
+
+    @Test
+    void extendCountsFromNow() {
+        PlumbingRig rig = rig();
+        Plumbing p = rig.plumbing;
+        p.mode(ControlMode.GUIDED);
+        p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.HAWAIIAN, null, Double.NaN, 24 * 3600, Plumbing.defaultSupply());
+        rig.run(60, 60); // an hour
+        Plumbing.Extension e = p.extend("main", 2 * 3600);
+        assertTrue(e.ok());
+        double ran = runToEnd(rig, "main", 30, 48 * 3600);
+        assertEquals(3 * 3600, ran, 0.2 * 3 * 3600, "an hour, then about two from the extend");
+        assertFalse(p.extend("nowhere", 3600).ok(), "no guided eruption there");
+    }
+
+    @Test
+    void aGuidedFeedSurvivesSavingAndLoading() throws IOException {
+        PlumbingRig rig = rig();
+        Plumbing p = rig.plumbing;
+        p.mode(ControlMode.GUIDED);
+        p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.HAWAIIAN, null, Double.NaN, 5 * 3600, Plumbing.defaultSupply());
+        rig.run(20, 60);
+        String saved = p.toJson().toString();
+        p.load(JsonParser.parseString(saved).getAsJsonObject());
+        assertEquals(saved, p.toJson().toString(), "loading what was saved changes nothing");
+        ConduitState c = p.conduit("main");
+        assertEquals(Style.HAWAIIAN, c.guidedStyle);
+        assertInstanceOf(GuidedFeed.class, c.feed);
+    }
+
+    /** The decline integral against the closed form of a conduit whose flux is linear in pressure. */
+    @Test
+    void theDeclineTimeIsTheIntegralTheIntegratorRuns() {
+        ConduitInput in = new ConduitInput(3000, 8, 2700, new ConduitConfig());
+        Magma basalt = Plumbing.defaultSupply();
+        Decline d = new Decline(in, basalt, VentEnvironment.DRY, 2e7);
+        double capacity = d.capacityFor(6 * 3600, 0);
+        assertEquals(6 * 3600, d.durationS(capacity, 0), 1e-9 * 6 * 3600);
+        // the integrator itself, on an elastic feed of that capacity
+        ElasticFeed feed = new ElasticFeed(basalt, capacity / 1e-10, 1e-10, 2700 * 9.81 * 3000);
+        feed.overpressurePa = 2e7;
+        feed.open = true;
+        feed.conduitLengthM = 3000;
+        feed.conduitRadiusM = 8;
+        feed.crustDensityKgPerM3 = 2700;
+        MagmaSystem system = new MagmaSystem(new ConduitConfig());
+        double t = 0;
+        for (; t < 10 * 6 * 3600; t += 10) {
+            MagmaSystem.Step s = system.step(10, feed, VentEnvironment.DRY);
+            if (s.ended()) break;
+        }
+        assertEquals(6 * 3600, system.eruptionElapsedS, 0.05 * 6 * 3600, "the closed-form sizing matches the stepped decline");
+        // with a recharge at the end flux it never ends
+        assertTrue(Double.isInfinite(d.durationS(capacity, d.endFlowM3PerS())));
+        assertTrue(Conduit.solve(in, basalt, d.endPa(), VentEnvironment.DRY).drainM3PerS > 0);
+    }
+
+    @Test
+    void durationsAreParsedOnThePhysicalClock() {
+        assertEquals(5400, Durations.parse("90m", 3.6));
+        assertEquals(6 * 3600, Durations.parse("6h", 3.6));
+        assertEquals(3 * 86400, Durations.parse("3d", 3.6));
+        assertEquals(2 * Durations.YEAR_S, Durations.parse("2y", 3.6));
+        assertEquals(12000 * 3.6, Durations.parse("12000t", 3.6), 1e-9, "ticks at the time scale");
+        assertEquals(86400, Durations.parse("24000t", 3.6), 1e-9, "one game day is one physical day at 3.6 s per tick");
+        for (String bad : new String[] {"", "h", "-3h", "3x", "0d", "abc"}) assertTrue(Double.isNaN(Durations.parse(bad, 3.6)), bad);
+        assertEquals("6.0 h (0.25 game days, 6000 ticks)", Durations.describe(6 * 3600, 3.6));
+    }
+}

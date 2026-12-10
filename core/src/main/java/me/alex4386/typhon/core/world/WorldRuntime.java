@@ -185,6 +185,11 @@ public final class WorldRuntime implements AutoCloseable {
         return datum == datum && depth == depth && underground > 0 ? (int) Math.floor(datum - depth / underground) : 0;
     }
 
+    /** The world's name, as its host calls it. */
+    public String name() {
+        return settings.name();
+    }
+
     /** The world's physical clock (s): every engine's time. It runs at the world's {@code scale.time} from the day the world was first opened. */
     public double clockS() {
         return clockS;

@@ -1,0 +1,142 @@
+package me.alex4386.typhon.fabric;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.ArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
+import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import me.alex4386.typhon.core.command.CommandTree;
+import me.alex4386.typhon.core.command.Node;
+import me.alex4386.typhon.core.command.Permission;
+import me.alex4386.typhon.core.command.Reply;
+import me.alex4386.typhon.core.command.Sender;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Registers the core's command tree ({@code TyphonCommands}) with Brigadier: one literal per word of
+ * the tree, a word argument per parameter ({@code <v>}, {@code <vent>}), and one greedy argument for
+ * the trailing arguments of a command, which the core parses. Nothing here knows what a command does.
+ */
+public final class FabricCommands {
+    private FabricCommands() {}
+
+    /** The tree of the running server; set when the commands are registered. */
+    static CommandTree tree;
+
+    public static void register(CommandDispatcher<CommandSourceStack> dispatcher, CommandTree commands) {
+        tree = commands;
+        for (Node root : commands.roots()) dispatcher.register(build(Commands.literal(root.name), root));
+        for (Map.Entry<String, String> alias : commands.aliases().entrySet()) {
+            Node root = commands.rootOf(alias.getValue());
+            dispatcher.register(build(Commands.literal(alias.getKey()), root));
+        }
+    }
+
+    private static <T extends ArgumentBuilder<CommandSourceStack, T>> T build(T builder, Node node) {
+        builder.requires(source -> tree.visible(node) && tree.mayUse(sender(source), node));
+        if (node.executable()) {
+            builder.executes(FabricCommands::run);
+            if (!node.args().isEmpty())
+                builder.then(Commands.argument("args", StringArgumentType.greedyString()).suggests(SUGGEST).executes(FabricCommands::run));
+        }
+        for (Node child : node.children()) {
+            if (!tree.visible(child)) continue;
+            if (child.isParam()) builder.then(build(Commands.argument(child.name, StringArgumentType.word()).suggests(SUGGEST), child));
+            else builder.then(build(Commands.literal(child.name), child));
+        }
+        return builder;
+    }
+
+    private static final SuggestionProvider<CommandSourceStack> SUGGEST = (context, builder) -> {
+        String full = builder.getInput();
+        String input = full.startsWith("/") ? full.substring(1) : full;
+        String[] tokens = CommandTree.tokens(input, true);
+        if (tokens.length < 2) return builder.buildFuture();
+        SuggestionsBuilder at = builder.createOffset(full.lastIndexOf(' ') + 1);
+        for (String s : tree.complete(sender(context.getSource()), tokens[0], java.util.Arrays.copyOfRange(tokens, 1, tokens.length))) at.suggest(s);
+        return at.buildFuture();
+    };
+
+    private static int run(CommandContext<CommandSourceStack> context) {
+        String input = context.getInput();
+        if (input.startsWith("/")) input = input.substring(1);
+        String[] tokens = CommandTree.tokens(input, false);
+        CommandSourceStack source = context.getSource();
+        Reply reply = tree.dispatch(sender(source), tokens[0], java.util.Arrays.copyOfRange(tokens, 1, tokens.length));
+        show(source, reply);
+        return reply.ok() ? 1 : 0;
+    }
+
+    static void show(CommandSourceStack source, Reply reply) {
+        for (String line : reply.lines()) {
+            if (reply.ok()) source.sendSuccess(() -> Component.literal(line), false);
+            else source.sendFailure(Component.literal(line));
+        }
+    }
+
+    static Sender sender(CommandSourceStack source) {
+        return new FabricSender(source);
+    }
+
+    /** A Brigadier source as the core's {@link Sender}: operators (level 2) hold every OPERATOR node. */
+    record FabricSender(CommandSourceStack source) implements Sender {
+        @Override
+        public String name() {
+            return source.getTextName();
+        }
+
+        @Override
+        public boolean has(Permission permission) {
+            return permission.grant() == Permission.Grant.EVERYONE || Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(source);
+        }
+
+        @Override
+        public UUID player() {
+            ServerPlayer p = source.getPlayer();
+            return p == null ? null : p.getUUID();
+        }
+
+        @Override
+        public String world() {
+            return source.getLevel().dimension().identifier().toString();
+        }
+
+        @Override
+        public double x() {
+            return source.getPosition().x;
+        }
+
+        @Override
+        public double y() {
+            return source.getPosition().y;
+        }
+
+        @Override
+        public double z() {
+            return source.getPosition().z;
+        }
+
+        @Override
+        public float yaw() {
+            return source.getRotation().y;
+        }
+
+        @Override
+        public int[] lookTarget(int reach) {
+            ServerPlayer p = source.getPlayer();
+            if (p == null) return null;
+            HitResult hit = p.pick(reach, 1f, false);
+            if (!(hit instanceof BlockHitResult block) || hit.getType() != HitResult.Type.BLOCK) return null;
+            return new int[] {block.getBlockPos().getX(), block.getBlockPos().getY(), block.getBlockPos().getZ()};
+        }
+    }
+}

@@ -3,9 +3,10 @@ package me.alex4386.typhon.core.plumbing;
 import com.google.gson.JsonObject;
 import me.alex4386.typhon.core.field.CylinderConduction;
 import me.alex4386.typhon.core.field.PhaseModel;
+import me.alex4386.typhon.core.physics.EruptionClassifier;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.MagmaSystem;
-import me.alex4386.typhon.core.physics.MagmaSystemConfig;
+import me.alex4386.typhon.core.physics.ConduitConfig;
 import me.alex4386.typhon.core.physics.VentEnvironment;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.store.Json;
@@ -19,8 +20,8 @@ import java.io.IOException;
  * balance; a quiet conduit freezes shut from its walls.
  */
 public final class ConduitState implements MagmaFeed {
-    /** Feed ids: a user's imposed flux, the deep source; a positive id is a reservoir. */
-    public static final int MANUAL = -1, SOURCE = 0;
+    /** Feed ids: a user's imposed flux, a guided eruption's solved feed, the deep source; a positive id is a reservoir. */
+    public static final int MANUAL = -1, GUIDED = -2, SOURCE = 0;
     /** The style follows what the eruption did over this much physical time, so it names the current phase (s). */
     public static final double STYLE_WINDOW_S = 6 * 3600;
     /** Thermal diffusivity of the wall rock (m²/s) and its conductivity (W/m/K) for the conduit's own heat balance. */
@@ -50,13 +51,25 @@ public final class ConduitState implements MagmaFeed {
     boolean pollStarted, pollEnded;
     /** The last step's output, for dumps. */
     public VentOutput lastOutput = new VentOutput();
+    /**
+     * A guided eruption's targets: the style asked for (null: none), the mass rate asked for (NaN: the
+     * solver's choice), and the duration it is sized for, counted like {@code system.eruptionElapsedS}
+     * (NaN: no target; infinite: until stopped).
+     */
+    public EruptionClassifier.Style guidedStyle;
+    public double guidedIntensityKgPerS = Double.NaN, guidedTargetS = Double.NaN;
+    /**
+     * A repeating guided eruption: the overpressure the plug that forms in the quiet conduit breaks at
+     * (Pa), and the held recharge brings the feed back to it. NaN: no plug, a single eruption.
+     */
+    public double guidedPlugPa = Double.NaN;
     /** The surroundings a requested style was last solved for. */
     VentEnvironment solvedFor;
     /** Whether it is drawn into the cells of its column, and with what share of a cell. Not saved. */
     boolean marked;
     double markedFraction;
 
-    ConduitState(String vent, int ventX, int ventY, int ventZ, int feedId, MagmaFeed feed, MagmaSystemConfig config) {
+    ConduitState(String vent, int ventX, int ventY, int ventZ, int feedId, MagmaFeed feed, ConduitConfig config) {
         this.vent = vent;
         this.ventX = ventX;
         this.ventY = ventY;
@@ -186,6 +199,16 @@ public final class ConduitState implements MagmaFeed {
     }
 
     @Override
+    public double plugPa() {
+        return guidedPlugPa == guidedPlugPa ? guidedPlugPa : feed.plugPa();
+    }
+
+    /** Whether it is a repeating guided conduit: it stays when quiet and opens again when its feed breaks the plug. */
+    public boolean repeats() {
+        return guidedPlugPa == guidedPlugPa;
+    }
+
+    @Override
     public double imposedFluxM3PerS() {
         return feed.imposedFluxM3PerS();
     }
@@ -217,11 +240,20 @@ public final class ConduitState implements MagmaFeed {
             f.addProperty("keepStyle", manual.keepStyle);
         }
         o.add("manual", f); // empty unless a user's flux feeds it
+        JsonObject g = new JsonObject();
+        if (guidedStyle != null) {
+            g.addProperty("style", guidedStyle.name());
+            g.addProperty("intensityKgPerS", guidedIntensityKgPerS == guidedIntensityKgPerS ? guidedIntensityKgPerS : -1);
+            g.addProperty("targetS", guidedTargetS == guidedTargetS ? (Double.isInfinite(guidedTargetS) ? -2 : guidedTargetS) : -1);
+            g.addProperty("plugPa", repeats() ? guidedPlugPa : -1);
+            g.add("feed", feed instanceof GuidedFeed solved ? solved.toJson() : new JsonObject()); // empty on a reservoir
+        }
+        o.add("guided", g); // empty unless a guided start set it
         return o;
     }
 
     static final String[] KEYS = {"vent", "x", "y", "z", "feed", "dike", "lengthM", "radiusM", "quietS", "crustDensityKgPerM3", "wallC", "closed",
-            "held", "erupting", "eruptionElapsedS", "eruptionM3", "eruptedM3", "manual"};
+            "held", "erupting", "eruptionElapsedS", "eruptionM3", "eruptedM3", "manual", "guided"};
 
     void read(JsonObject o) throws IOException {
         dikeId = Json.int32(o, "dike");
@@ -236,5 +268,18 @@ public final class ConduitState implements MagmaFeed {
         system.eruptionElapsedS = Json.number(o, "eruptionElapsedS");
         system.eruptedM3 = Json.number(o, "eruptionM3");
         eruptedM3 = Json.number(o, "eruptedM3");
+        JsonObject g = Json.object(o, "guided");
+        if (g.size() == 0) return;
+        Json.keys(g, "guided", "style", "intensityKgPerS", "targetS", "plugPa", "feed");
+        try {
+            guidedStyle = EruptionClassifier.Style.valueOf(Json.string(g, "style"));
+        } catch (IllegalArgumentException x) {
+            throw new IOException("a style this version does not know: " + Json.string(g, "style"));
+        }
+        double intensity = Json.number(g, "intensityKgPerS"), target = Json.number(g, "targetS");
+        guidedIntensityKgPerS = intensity < 0 ? Double.NaN : intensity;
+        guidedTargetS = target == -2 ? Double.POSITIVE_INFINITY : target < 0 ? Double.NaN : target;
+        double plug = Json.number(g, "plugPa");
+        guidedPlugPa = plug < 0 ? Double.NaN : plug;
     }
 }

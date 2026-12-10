@@ -43,7 +43,8 @@ export interface VentSummary {
 export interface VentDetail extends VentSummary {
   location: LocationData;
   craterRadius: number;
-  silicateLevel: number;
+  /** SiO2 of the vent's magma (wt%). */
+  silicaWt: number;
   fissureAngle: number;
   calderaRadius: number;
   isCaldera: boolean;
@@ -53,7 +54,8 @@ export interface VentDetail extends VentSummary {
   baseY: number;
   lowestCoreBlock?: LocationData;
   lowestCoreY: number;
-  seaLevel: number;
+  /** The world's datum (scale.datumY): where the vertical scale changes, usually sea level. */
+  datumY: number;
   averageVentHeight: number;
   bombMaxDistance: number;
   // Runtime eruption state (also in VentMetrics, included here for initial load)
@@ -71,7 +73,7 @@ export interface VentDetail extends VentSummary {
   ejectaPerSecond: number;
 }
 
-/** Lightweight metrics returned by GET /vents/:vent/metrics — poll-friendly */
+/** The live numbers of a vent, read from its vent object. */
 export interface VentMetrics {
   status: string;
   isErupting: boolean;
@@ -108,7 +110,7 @@ export interface VolcanoSummary {
 }
 
 export interface VolcanoDetail extends VolcanoSummary {
-  silicateLevel: number;
+  silicaWt: number;
   vents: VentSummary[];
 }
 
@@ -121,10 +123,9 @@ export interface SettingsData {
 export interface EjectaRecordMetadata {
   summit: { x: number; y: number; z: number };
   baseY: number;
-  silicateLevel: number;
-  gasContent: number;
+  silicaWt: number;
   eruptionStyle: string;
-  ventType: string;
+  ventShape: string;
   craterRadius: number;
   longestFlowLength: number;
   longestNormalLavaFlowLength: number;
@@ -162,6 +163,7 @@ export interface BuilderData {
   args: Record<string, string> | null;
 }
 
+/** A setting or node as the config fields render it (see wire.ts for what the API sends). */
 export interface ConfigNode {
   key: string;
   type: 'int' | 'float' | 'double' | 'boolean' | 'enum' | 'string';
@@ -169,6 +171,9 @@ export interface ConfigNode {
   min?: number;
   max?: number;
   options?: string[];
+  unit?: string;
+  description?: string;
+  inherited?: boolean;
 }
 
 export interface ApiClient {

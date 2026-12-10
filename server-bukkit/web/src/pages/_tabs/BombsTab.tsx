@@ -7,8 +7,8 @@ export function BombsTab({ vent, configNodes, onSetConfig }: {
   configNodes: ConfigNode[];
   onSetConfig: (key: string, value: string) => void;
 }) {
-  const bombNodes = configNodes.filter(n => n.key.startsWith('bombs:'));
-  const explosionNodes = configNodes.filter(n => n.key.startsWith('explosion:'));
+  const bombNodes = configNodes.filter(n => n.key.startsWith('bombs.'));
+  const explosionNodes = configNodes.filter(n => n.key.startsWith('explosion.'));
 
   const bombPct = vent.maxActiveBombs > 0 ? Math.min((vent.activeBombs / vent.maxActiveBombs) * 100, 100) : 0;
 
@@ -61,9 +61,9 @@ export function BombsTab({ vent, configNodes, onSetConfig }: {
 
         return (<>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <StatCard label="Power" value={`${val('bombs:explosionPower:min')} – ${val('bombs:explosionPower:max')}`} />
-            <StatCard label="Radius" value={`${val('bombs:radius:min')} – ${val('bombs:radius:max')}`} />
-            <StatCard label="Delay" value={`${val('bombs:delay')} ticks`} />
+            <StatCard label="Power" value={`${val('bombs.power.min')} – ${val('bombs.power.max')}`} />
+            <StatCard label="Radius" value={`${val('bombs.radius.min')} – ${val('bombs.radius.max')}`} />
+            <StatCard label="Interval" value={`${val('bombs.interval')} ticks`} />
             <StatCard label="Max Distance" value={`${vent.bombMaxDistance.toFixed(1)}m`} />
           </div>
 

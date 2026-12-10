@@ -9,7 +9,7 @@ public final class Conduit {
 
     public static VentOutput solve(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
         VentOutput o = new VentOutput();
-        MagmaSystemConfig c = in.config();
+        ConduitConfig c = in.config();
         double crust = in.crustDensityKgPerM3();
         double g = Magma.GRAVITY, r = in.radiusM(), length = in.lengthM(), area = Math.PI * r * r;
         if (!(r > 0 && length > 0)) return o;
@@ -158,7 +158,7 @@ public final class Conduit {
     }
 
     /** Mean speed (m/s) under a pressure gradient (Pa/m): laminar (Poiseuille) plus turbulent wall friction. */
-    private static double speed(MagmaSystemConfig c, double radius, double viscosity, double density, double gradient) {
+    private static double speed(ConduitConfig c, double radius, double viscosity, double density, double gradient) {
         if (gradient <= 0) return 0;
         double laminar = 8 * viscosity / (radius * radius);
         double turbulent = c.frictionFactor * density / (4 * radius);
@@ -173,7 +173,7 @@ public final class Conduit {
 
     /** Pressure at which the rising foam reaches the fragmentation porosity; {@code ambient} if it never does. */
     private static double fragmentationPressure(
-            MagmaSystemConfig c, double waterWt, double density, double rt, double ambient, double chamber) {
+            ConduitConfig c, double waterWt, double density, double rt, double ambient, double chamber) {
         double lo = ambient, hi = chamber;
         if (foam(c, waterWt, density, rt, lo) <= 0) return ambient;
         if (foam(c, waterWt, density, rt, hi) >= 0) return chamber;
@@ -185,13 +185,13 @@ public final class Conduit {
         return 0.5 * (lo + hi);
     }
 
-    private static double foam(MagmaSystemConfig c, double waterWt, double density, double rt, double pressure) {
+    private static double foam(ConduitConfig c, double waterWt, double density, double rt, double pressure) {
         double gas = Math.max(0, waterWt - Magma.waterSolubilityWt(pressure)) / 100;
         return porosity(gas, density, rt, pressure) - c.fragmentationPorosity;
     }
 
     /** Mass share of log-normal clasts (median {@code median}) finer than {@code size}. */
-    private static double finerThan(MagmaSystemConfig c, double size, double median) {
+    private static double finerThan(ConduitConfig c, double size, double median) {
         double z = Math.log(size / median) / Math.log(2) / c.clastSigmaPhi;
         return 0.5 * (1 + erf(z / Math.sqrt(2)));
     }

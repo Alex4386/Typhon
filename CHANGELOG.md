@@ -43,6 +43,117 @@ Fumaroles, sulfur, hot springs and geysers now appear where the heat, groundwate
 - The random fumaroles, gas and tremors tied to the volcano status.
 - `/typhon constructions` and the construction helper.
 
+### Commands rebuilt, three modes, guided eruptions
+The commands are defined once and are the same on the Paper plugin, the Fabric mod, the console and
+the web API. Only `/typhon`, `/volcano`, `/vol`, `create`, `start` and `stop` (and the plain words
+`list`, `near`, `settings`, `gaia`, `web`, `debug`, `set`, `rename`, `delete`, `help`) keep their
+names; everything else is renamed below. Old names are not accepted. See [Commands](/.github/docs/commands.md).
+
+- **Three modes**: `dynamics` (physics starts and ends eruptions), `guided` (supplied, but erupts only
+  when you start it with a style; physics runs and ends it) and `manual` (your feed, until `stop`).
+  `/volcano <v> mode`. A volcano you create is `guided`; Gaia's are `dynamics`. In `guided` and
+  `manual` no body erupts by itself, and a full deep source takes no more supply.
+- **Guided starts**: `/volcano <v> start [vent] <style> [kg/s] [for <duration>|indefinite]`. The style
+  solver finds the magma, pressure and conduit for the style; the eruption is sized so that physics
+  ends it after about the duration (the style's typical one if none is given). `indefinite` holds a
+  steady state; Vulcanian and Plinian, which have none, repeat instead. On a reservoir the solver
+  adds the recharge the duration needs, booked as held. `/volcano <v> vent <vent> extend <duration|indefinite>`
+  changes it, counted from now. Durations: `90m`, `6h`, `3d`, `2y` (physical time) or `12000t` (ticks).
+- **Positions**: commands that act at a position take `at <x> <y> <z> [world]`; the console and the
+  web must give it, so every command works from both.
+- **Permissions**: one node per command, `typhon.<path>`; a parent grants its children and
+  `typhon.*` grants all. Only `typhon.list`, `typhon.near` and `typhon.volcano.info` are everyone's.
+  `plugin.yml` is generated from the tree.
+- **Settings and nodes** share one key space under `set`: `/volcano <v> set [key] [value|inherit]`
+  for a volcano's settings and nodes, `/volcano <v> vent <vent> set` for a vent's nodes. A list shows
+  where each value comes from. The conduit coefficients are settings now (`conduit.*`, `clast.*`,
+  `unrest.backgroundQuakes`, `unrest.seismicEfficiency`).
+- **Debugging**: `/typhon debug engines|budget|section|dump|cell|map`, `/volcano <v> plumbing
+  [chamber|dikes|conduit|gas|unrest|freeze]`, `/volcano <v> hold …`, `/volcano <v> intrude dike|sill`,
+  `/volcano <v> sprint <years> [through]|status|cancel`, `/typhon sprint <years> [world]`.
+- **Web API**: `GET /v1/commands` (the tree), `POST /v1/commands/run {root, args[]}`, `POST /v1/volcanoes`
+  (create), `GET|PATCH /v1/volcanoes/{v}/config` and `…/vents/{vent}/config`, `POST /v1/volcanoes/{v}/start|stop|mode`,
+  `GET /v1/volcanoes/{v}/plumbing`, `GET /v1/inspect`, `GET|PATCH /v1/settings/{global|world/{w}|volcano/{v}}`,
+  `GET /v1/debug/engines`. A token in the web config can carry a `permissions` list. The per-vent
+  `metrics`, `status`, `builder` and `record` routes are gone; their data is in the vent object.
+  The remote dashboard must be updated together with the plugin.
+
+Behaviour that changed with the names, so that nothing is lost silently:
+
+- Manual products stay per vent (`vent <vent> erupt …`). `erupt flow` starts at your position, or
+  the vent's summit from the console and the web. Collapse and slide keep `start`, `status` and
+  `cancel`; the slide direction is the node `slide.angle`, and `auto` is the steepest falling flank
+  (no longer a random direction). `erupt collapse` takes no water level: it is read from the world.
+- Dome statistics and the summit (with direction and distance from you) are part of `/volcano <v> vent <vent>`.
+- Teleporting another player is kept: `goto [summit] [player]`.
+- Recovery has one switch, the node `recovery.enabled` (volcano, vent override); `/typhon recover`
+  gives the tool, `/volcano <v> recover here` runs it once.
+- A volcano at your feet without a name is `/typhon gaia spawn here`.
+- The per-world volcano list is `/typhon list [world]`.
+- The manual vent status is gone: the alert is derived from the unrest of a real body; make a
+  restless volcano with `intrude sill <depth>`.
+- Genesis is derived: `/volcano <v> vent <vent>` says whether the vent is polygenetic (a reservoir
+  lies under it) or monogenetic (fed straight from the source), with the reason.
+
+| Old command | New command |
+|---|---|
+| `/typhon create <name> [style]` | `/typhon create <name> [dynamics\|guided\|manual] [at …]` (a style is asked for at `start`) |
+| `/typhon create` (no name) | `/typhon gaia spawn here` |
+| `/typhon successor` | `/typhon recover` |
+| `/typhon constructions`, `/typhon debug test` | removed |
+| `/typhon debug bluemap_rerender` | `/typhon debug map` |
+| `/typhon debug inspect` | `/typhon inspect` |
+| `/typhon gaia worlds <w> …`, `bubble`, `enable-world`, `disable-world` | `/typhon gaia`, `gaia spacing`, `gaia enable\|disable <w>`, `gaia spawn`, `gaia candidates`; `balance` removed; `gaia worlds <w> volcano` is `/typhon list <w>`; permissions `typhon.gaia.worlds.enable\|disable` are `typhon.gaia.worlds` |
+| `/vol <v> mainvent …`, `/vol <v> subvent <vent> …` | `/vol <v> vent <vent> …` (the main vent is `main`) |
+| `/vol <v> create <crater\|fissure\|flank\|autovent> <name>` | `/vol <v> vent add <name> [crater\|fissure] [degrees\|auto] [at …]`; flank vents are made by dikes |
+| `mainvent start` / `stop` (Paper), `/typhon start\|stop <v>` (Fabric) | `/vol <v> start [vent] [manual\|reservoir\|<style>] …` / `stop [vent]` |
+| `autostart [enable\|disable]` | `mode [dynamics\|guided\|manual]`; the report is `plumbing`; the old on/off flag is `pause` / `resume` |
+| `mainvent config <node> [value]` | `set` / `vent <vent> set` |
+| `mainvent status [STATUS]` | removed (the alert is derived; `vent <vent>` shows it) |
+| `mainvent style [value]` | `start <style>` (guided), `vent <vent> set eruption.style`, `vent <vent> set vent.shape` |
+| `mainvent info`, `status`, `record`, `summit` | `/vol <v>`, `/vol <v> vent <vent>` (`summit reset` removed) |
+| `mainvent help`, `/vol <v> help` | `/vol <v> vent <vent> help`, `/vol <v> help` |
+| `heat` | `/typhon inspect` |
+| `magmachamber`, `dike` | `plumbing …`, `intrude dike\|sill` |
+| `quickcool` | `vent <vent> cool`; `/vol <v> cool` for all vents |
+| `teleport [player]` | `goto [summit] [player]`, per volcano and per vent |
+| `succession [enable\|disable\|trigger]` | `set recovery.enabled`, `recover here` |
+| `lavadome` (no argument) | part of `vent <vent>` |
+| `lavadome <…>`, `pyroclast`, `caldera …`, `landslide start\|setAngle\|config\|clear`, `tremor` | `vent <vent> erupt dome <…>`, `erupt flow`, `erupt collapse <start\|status\|cancel>`, `erupt slide <start\|status\|cancel>` with `slide.angle`, `erupt quake` |
+| `switch` | `vent <vent> main` |
+| `builder` | `vent <vent> build [off\|height <y>]` |
+| `genesis` | a readout of `vent <vent>` |
+| `updaterate`, `shutdown`, `reload`, `save`, `debug`, `reset`, `near` (per volcano) | removed (`/typhon near` remains; saving follows the world save) |
+| `/typhon status <v>`, `/typhon delete <v>` (Fabric) | `/volcano <v>`, `/volcano <v> delete` |
+
+| Old node | New key | Kind |
+|---|---|---|
+| `erupt:style` | `eruption.style` | vent node (guided mode) |
+| `erupt:autoconfig confirm` | removed | |
+| `lavaflow:supply` | `lava.supply` (m³/s) | vent node |
+| `lavaflow:silicateLevel` (fraction) | `magma.silica` (wt%) | vent node |
+| `lavaflow:gasContent` (0..1) | `magma.water` (wt% H2O; no conversion exists: typical values are basalt 0.5–1, andesite 2–4, rhyolite 4–6) | vent node |
+| `magma:supplySilicaWt`, `magma:supplyTemperatureC`, `magma:supplyWaterWt` | `source.silica`, `source.temperature`, `source.water`; new `source.co2`, `source.sulfur`. The vent nodes `magma.*` inherit them | volcano nodes |
+| `magma:supplyRateM3PerS` | `plumbing.supply` | setting |
+| `autostart:enable` | `/volcano <v> mode` | |
+| `magma:chamberVolumeM3`, `chamberDepthM`, `hostTemperatureC`, `coolingTimeS`, `crystalSettlingTimeS`, `degassingTimeS`, `wallStrengthPa`, `wallStrengthVariation`, `conduitRadiusM`, `liquidusBasaltC`, `liquidusRhyoliteC`, `liquidusWaterDepressionCPerWt`, `crystallisationIntervalC` | removed (emergent) | |
+| `magma:roofStrengthPa`, `shearModulusPa`, `poissonRatio`, `crustDensityKgPerM3` | `rock.roofStrength`, `rock.shearModulus`, `rock.poissonRatio`; crust density from the blocks | settings |
+| `magma:compressibilityPerPa`, `crystalSilicaDeficitWt` | `plumbing.meltCompressibility`, `plumbing.crystalSilicaDeficit` | settings |
+| `magma:frictionFactor`, `fragmentationPorosity`, `permeabilityM2`, `gasViscosityPaS`, `bubbleDiameterM`, `coalescenceViscosityPaS`, `slugLengthRadii`, `slugEjectaMassRatio`, `thermalDiffusivityM2PerS`, `criticalGraetz`, `brittleStressPa`, `domeViscosityPaS`, `collapseRichardson`, `fountainOpacityRateKgPerS` | `conduit.friction`, `.fragmentationPorosity`, `.permeability`, `.gasViscosity`, `.bubbleDiameter`, `.coalescenceViscosity`, `.slugLength`, `.slugEjectaRatio`, `.thermalDiffusivity`, `.criticalGraetz`, `.brittleStress`, `.domeViscosity`, `.collapseRichardson`, `.fountainOpacityRate` | settings |
+| `magma:ashMedianM`, `fluidClastMedianM`, `clastSigmaPhi`, `bombSizeM`, `pdcFinesSizeM`, `clastDensityKgPerM3`, `clastDragCoefficient`, `clastHeatCapacityJPerKgK`, `clastHeatTransferWPerM2K` | `clast.ashMedian`, `.fluidMedian`, `.sigmaPhi`, `.bombSize`, `.pdcFinesSize`, `.density`, `.drag`, `.heatCapacity`, `.heatTransfer` | settings |
+| `magma:atmosphericPressurePa`, `airDensityKgPerM3`, `waterDensityKgPerM3` | removed (constants) | |
+| `magma:waterAccessCoefficient`, `optimalWaterRatio`, `waterSuppressionDepthM` | `conduit.waterAccess`, `conduit.optimalWaterRatio`, `conduit.waterSuppressionDepth` | settings |
+| `magma:backgroundQuakesPerDay`, `seismicEfficiency` | `unrest.backgroundQuakes`, `unrest.seismicEfficiency` | settings |
+| `lavaflow:usePouredLava`, `lavaflow:allowPickUp` | `lava.acceptPoured`, `lava.allowPickUp` | volcano nodes |
+| `bombs:explosionPower:min\|max`, `bombs:radius:min\|max`, `bombs:delay`, `bombs:baseY` (value or `reset`) | `bombs.power.min\|max`, `bombs.radius.min\|max`, `bombs.interval`, `bombs.baseY` (a Y or `auto`) | vent nodes (Paper) |
+| landslide `setAngle`, `config` | `slide.angle` (degrees or `auto`) | vent node (Paper) |
+| `explosion:bombs:min\|max`, `explosion:scheduler:size`, `explosion:scheduler:damagingSize` | `bombs.count.min\|max`, `explosion.size`, `explosion.damageSize` | vent nodes (Paper) |
+| `vent:craterRadius`, `vent:type`, `vent:fissureLength`, `vent:fissureAngle` (radians) | `vent.radius`, `vent.shape`, `vent.fissure.length`, `vent.fissure.angle` (degrees or `auto`) | vent nodes (Paper) |
+| `succession:enable`, `succession [enable\|disable]`, `succession:probability`, `succession:treeProbability` | `recovery.enabled` (volcano node with vent override), `recovery.soilChance`, `recovery.treeChance` | nodes (Paper) |
+| `ash:fullPyroclasticFlowProbability` | removed (column collapse comes from the conduit); `erupt flow … full` remains | |
+| `geoThermal.doEvaporation`, `doFireTicks`, `deterMobSpawn` | `effects.evaporation`, `effects.burn`, `effects.spawnSuppression` | settings |
+| `scale.*`, `speed.*`, `world.biomeChanges` | unchanged | settings |
+
 ### Volcanoes are saved with the world
 - Everything Typhon stores is in the folder `typhon` of the world's (dimension's) save folder and is written when the world saves: `world.json`, `volcanoes/<name>/volcano.json` and region files for per-block data. See [Installation](/.github/docs/installation.md).
 - The plugin and the Fabric mod read and write the same files: a world moves between them with its volcanoes. A world saved by Paper needs one file copied before Fabric or vanilla opens it (`world_gen_settings.dat`, see [Installation](/.github/docs/installation.md)); that is Paper's world layout, not Typhon's.

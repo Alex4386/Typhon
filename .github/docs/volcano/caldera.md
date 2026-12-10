@@ -23,24 +23,20 @@ Typhon allows you to configure whether your caldera will form a lake.
 
 ## Creating a Caldera
 
-> [!NOTE]  
-> These commands refer to the main vent. For subsidiary vents, please refer to the [Eruption Vents](./vents.md#commands) documentation.
+These commands are the Paper plugin's. In dynamics mode a caldera also forms by itself when the roof
+of a drained reservoir founders.
 
-### Setting Up the Caldera Formation
+### Starting a collapse
 
-1. If your volcano has undergone caldera formation before, reset it first:  
-   `/volcano <volcano_name> mainvent caldera clear`
+1. If the vent had a caldera before, clear it first:  
+   `/volcano <v> vent <vent> erupt collapse cancel`
 
-2. Configure your caldera's dimensions:  
-   `/volcano <volcano_name> mainvent caldera <radius> <?depth> <?waterLevel>`
+2. Start the collapse with its size:  
+   `/volcano <v> vent <vent> erupt collapse start <radius> [depth]`
 
-   Parameters:
-   - `<radius>`: The radius of the caldera's rim (in blocks)
-   - `<depth>` (optional): How deep the caldera will be. If omitted, Typhon calculates a natural depth based on the radius
-   - `<waterLevel>` (optional): The Y-coordinate for water if you want a caldera lake. If omitted, Typhon will randomly decide whether to create a lake. Set this below the lowest rim point to prevent lake formation.
-
-3. Begin the cataclysmic event:  
-   `/volcano <volcano_name> mainvent caldera start`
+   - `<radius>`: the radius of the caldera's rim (blocks)
+   - `[depth]`: how deep it will be. Without it, Typhon takes a natural depth for the radius.
+   The water level of a caldera lake is read from the world.
 
 ### Formation Sequence
 
@@ -53,15 +49,8 @@ Once started, the caldera formation process includes:
 
 ### Monitoring Your Caldera's Progress
 
-You can check the status of your caldera formation at any time:
-`/volcano <volcano_name> mainvent caldera`
-
-### Emergency Controls
-
-If you need to complete the caldera formation immediately (perhaps to reduce server load):
-`/volcano <volcano_name> mainvent caldera skip`
-
-This will finalize the caldera structure without generating additional volcanic bombs or pyroclastic flows.
+You can check the progress of the collapse at any time:
+`/volcano <v> vent <vent> erupt collapse status`
 
 ## Caldera Aftermath
 

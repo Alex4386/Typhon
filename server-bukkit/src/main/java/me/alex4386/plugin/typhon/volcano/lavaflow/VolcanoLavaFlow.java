@@ -60,7 +60,7 @@ import java.util.function.Consumer;
  */
 public class VolcanoLavaFlow implements TyphonHost.Writes {
     // Typical effusion rates (m³/s, dense rock) for a manual eruption that sets no supply of its own.
-    // The figures are quoted from memory of the papers named, as orders of magnitude; lavaflow:supply overrides them.
+    // The figures are quoted from memory of the papers named, as orders of magnitude; lava.supply overrides them.
     /** Fountain-fed basalt: Mauna Loa 1984 averaged ~100 m³/s (Lipman & Banks 1987), Kīlauea 2018 fissure 8 about the same (Neal et al. 2019). */
     public static final double HAWAIIAN_M3_PER_S = 100;
     /** Effusive phases of Stromboli, 2002-03 and 2007: ~0.3-1 m³/s on average (Calvari et al. 2005; Marsella et al. 2009). */
@@ -158,7 +158,7 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
         this.drivenM3PerS = m3PerS;
     }
 
-    /** What the vent supplies now (m³/s): the magma system's output, else lavaflow:supply, else the style's typical rate. */
+    /** What the vent supplies now (m³/s): the magma system's output, else the vent's lava.supply node, else the style's typical rate. */
     public double getSupplyM3PerS() {
         if (!settings.flowing) return 0;
         if (drivenM3PerS >= 0) return drivenM3PerS;
@@ -525,7 +525,7 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     }
 
     /**
-     * Freezes all lava where it stands, now: quickcool, and shutdown. Rock for columns that are closed
+     * Freezes all lava where it stands, now: the cool command, and shutdown. Rock for columns that are closed
      * (chunk not loaded, protected) stays with the field and is written once they open.
      */
     public synchronized void cooldownAll() {

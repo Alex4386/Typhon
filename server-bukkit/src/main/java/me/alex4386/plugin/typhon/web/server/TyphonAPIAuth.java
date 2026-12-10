@@ -5,6 +5,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class TyphonAPIAuth {
     private final Set<String> tokens = new HashSet<>();
+    /** Permission nodes of a configured token or user; one that is not here holds all of typhon.*. */
+    private final Map<String, Set<String>> tokenPermissions = new ConcurrentHashMap<>(), userPermissions = new ConcurrentHashMap<>();
     private final List<String[]> basicCredentials = new ArrayList<>();
     private final Map<String, Long> tempTokens = new ConcurrentHashMap<>();
     private boolean issueTempTokenEnabled = true;
@@ -37,6 +39,8 @@ public class TyphonAPIAuth {
     public void clear() {
         tokens.clear();
         basicCredentials.clear();
+        tokenPermissions.clear();
+        userPermissions.clear();
         // Note: temp tokens are NOT cleared - they expire on their own
     }
 
@@ -103,6 +107,32 @@ public class TyphonAPIAuth {
         return false;
     }
 
+    /**
+     * The permission nodes a request's credentials hold, or null for all of {@code typhon.*}:
+     * temporary tokens and entries without a {@code permissions} list hold all.
+     */
+    public Set<String> permissions(TyphonAPIRequest request) {
+        String header = request.getHeader("Authorization");
+        if (header == null) return null;
+        if (header.startsWith("Bearer ")) return tokenPermissions.get(header.substring(7).trim());
+        if (header.startsWith("Basic ")) {
+            try {
+                String[] parts = new String(Base64.getDecoder().decode(header.substring(6).trim())).split(":", 2);
+                return userPermissions.get(parts[0]);
+            } catch (IllegalArgumentException e) {
+                return Set.of();
+            }
+        }
+        return Set.of();
+    }
+
+    private static Set<String> nodes(Object list) {
+        if (!(list instanceof List<?> l)) return null;
+        Set<String> set = new HashSet<>();
+        for (Object o : l) set.add(String.valueOf(o));
+        return set;
+    }
+
     @SuppressWarnings("unchecked")
     public void parseAuthConfig(List<?> authList) {
         clear();
@@ -113,10 +143,17 @@ public class TyphonAPIAuth {
                 addToken((String) entry);
             } else if (entry instanceof Map) {
                 Map<String, Object> map = (Map<String, Object>) entry;
+                Object token = map.get("token");
                 Object username = map.get("username");
                 Object password = map.get("password");
+                Set<String> nodes = nodes(map.get("permissions"));
+                if (token != null) {
+                    addToken(token.toString());
+                    if (nodes != null) tokenPermissions.put(token.toString(), nodes);
+                }
                 if (username != null && password != null) {
                     addBasicCredentials(username.toString(), password.toString());
+                    if (nodes != null) userPermissions.put(username.toString(), nodes);
                 }
             }
         }

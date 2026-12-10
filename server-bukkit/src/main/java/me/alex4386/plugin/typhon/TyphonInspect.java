@@ -13,12 +13,12 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * The minimal inspect display on Paper and Folia: a player who turned it on (/typhon debug inspect)
+ * The minimal inspect display on Paper and Folia: a player who turned it on (/typhon inspect)
  * gets one line above the hotbar about the block looked at. The core's {@code Inspector} writes the
  * line under the world's lock; the look target is read and the line is shown by a task of the
  * player's own scheduler, which owns the player on Folia.
  */
-final class TyphonInspect {
+public final class TyphonInspect {
     private TyphonInspect() {}
 
     /** How far an inspecting player's look reaches (blocks). */
@@ -28,12 +28,12 @@ final class TyphonInspect {
     private static final Map<UUID, String> lines = new ConcurrentHashMap<>();
     private static final Map<UUID, ScheduledTask> tasks = new ConcurrentHashMap<>();
 
-    static InspectLayer layer(Player player) {
+    public static InspectLayer layer(Player player) {
         return layers.get(player.getUniqueId());
     }
 
     /** Turns the display of a player on in that layer, or off (null). */
-    static void set(Player player, InspectLayer layer) {
+    public static void set(Player player, InspectLayer layer) {
         UUID id = player.getUniqueId();
         if (layer == null) {
             stop(player);

@@ -1,0 +1,1011 @@
+package me.alex4386.typhon.core.command;
+
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import me.alex4386.typhon.core.command.Arg.Position;
+import me.alex4386.typhon.core.command.HostActions.Verb;
+import me.alex4386.typhon.core.field.FieldSample;
+import me.alex4386.typhon.core.gas.GasHazard;
+import me.alex4386.typhon.core.physics.EruptionClassifier;
+import me.alex4386.typhon.core.plumbing.ConduitState;
+import me.alex4386.typhon.core.plumbing.ControlMode;
+import me.alex4386.typhon.core.plumbing.Plumbing;
+import me.alex4386.typhon.core.plumbing.Reservoir;
+import me.alex4386.typhon.core.plumbing.SiteSurvey;
+import me.alex4386.typhon.core.physics.StyleSolver;
+import me.alex4386.typhon.core.settings.Durations;
+import me.alex4386.typhon.core.settings.Setting;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.settings.UnresolvedSettingException;
+import me.alex4386.typhon.core.world.WorldRuntime;
+import me.alex4386.typhon.core.world.WorldVolcano;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import static me.alex4386.typhon.core.command.Reports.f;
+import static me.alex4386.typhon.core.command.Reports.low;
+
+/**
+ * The one definition of Typhon's commands: {@code /typhon}, {@code /volcano} and its alias
+ * {@code /vol}. Paper and Fabric register this tree with their own command systems, and the web API
+ * runs the same executors; nothing about a command is defined anywhere else.
+ */
+public final class TyphonCommands {
+    private final CommandHost host;
+    private CommandTree tree;
+
+    private TyphonCommands(CommandHost host) {
+        this.host = host;
+    }
+
+    public static CommandTree build(CommandHost host) {
+        TyphonCommands c = new TyphonCommands(host);
+        CommandTree tree = new CommandTree(host);
+        c.tree = tree;
+        tree.root(c.typhon(tree)).root(c.volcano()).alias("vol", "volcano");
+        return tree;
+    }
+
+    private static final Permission ROOT = Permission.op("typhon");
+
+    // ======================================================================== /typhon
+
+    private Node typhon(CommandTree tree) {
+        Node settings = Node.literal("settings").help("server, world and volcano settings, with what each inherits").perm("typhon.settings").then(
+                Node.literal("global").help("list / show / set a server-wide setting")
+                        .args(Arg.setting("key").opt(), Arg.value("value").opt()).run(this::settingsGlobal),
+                Node.literal("world").help("list / show / set a setting of a world (yours without one)")
+                        .args(Arg.world("world").opt(), Arg.setting("key").opt(), Arg.value("value").opt()).run(this::settingsWorld),
+                Node.literal("volcano").help("list / show / set a setting or node of a volcano").then(
+                        Node.param(Arg.volcano("volcano")).help("list / show / set a setting or node of this volcano")
+                                .args(Arg.key("key", ConfigNode.Kind.VOLCANO).opt(), Arg.value("value").opt()).run(this::settingsVolcano)));
+        Node gaia = Node.literal("gaia").help("Gaia, which places new volcanoes: enabled worlds and quotas").perm("typhon.gaia")
+                .run((s, a) -> host.supports(Verb.GAIA) ? hostVerb(Verb.GAIA, "status").run(s, a)
+                        : Reply.of().line("Gaia does not place volcanoes on this host; /typhon gaia candidates lists the lava pockets seen.").build()).then(
+                        Node.literal("enable").help("let Gaia place volcanoes in a world").perm("typhon.gaia.worlds").needs(Verb.GAIA)
+                                .args(Arg.world("world")).run(hostVerb(Verb.GAIA, "enable")),
+                        Node.literal("disable").help("stop Gaia placing volcanoes in a world").perm("typhon.gaia.worlds").needs(Verb.GAIA)
+                                .args(Arg.world("world")).run(hostVerb(Verb.GAIA, "disable")),
+                        Node.literal("spawn").help("here: a site at the position; else survey a world and pick").perm("typhon.gaia.spawn").needs(Verb.GAIA)
+                                .args(Arg.choice("where", ctx -> spawnChoices(ctx)).as("here|<world>").opt(), Arg.position()).run(hostVerb(Verb.GAIA, "spawn")),
+                        Node.literal("candidates").help("lava pockets seen in loaded chunks, with their scores")
+                                .args(Arg.world("world").opt()).run(this::candidates),
+                        Node.literal("spacing").help("get or set the least distance between two volcanoes").needs(Verb.GAIA)
+                                .args(Arg.integer("blocks", 1, 1_000_000).opt()).run(hostVerb(Verb.GAIA, "spacing")));
+        Node debug = Node.literal("debug").help("engine costs, budgets, dumps and cross-sections").perm("typhon.debug").then(
+                Node.literal("engines").help("per-engine tick cost, active and quiet cells, lag, writes")
+                        .args(Arg.choice("reset", "reset").opt(), Arg.world("world").opt()).run(this::debugEngines),
+                Node.literal("budget").help("energy, water, gas or magma books and their imbalance")
+                        .args(Arg.choice("layer", "heat", "water", "gas", "magma"), Arg.volcano("volcano").opt(), Arg.world("world").opt())
+                        .run(this::debugBudget),
+                Node.literal("section").help("cross-section of a layer along a line, written to a file")
+                        .args(Arg.choice("layer", "heat", "water", "gas", "magma"), Arg.integer("x1", -30_000_000, 30_000_000),
+                                Arg.integer("z1", -30_000_000, 30_000_000), Arg.integer("x2", -30_000_000, 30_000_000),
+                                Arg.integer("z2", -30_000_000, 30_000_000), Arg.world("world").opt(), Arg.word("file").opt())
+                        .run(this::debugSection),
+                Node.literal("dump").help("a volcano's whole plumbing as JSON, written to a file")
+                        .args(Arg.volcano("volcano"), Arg.word("file").opt()).run(this::debugDump),
+                Node.literal("cell").help("everything the fields hold for one block (default: the one you look at)")
+                        .args(Arg.position()).run(this::debugCell),
+                Node.literal("map").help("re-render a volcano on the web map").needs(Verb.MAP)
+                        .args(Arg.volcano("volcano")).run(hostVerb(Verb.MAP, "render")));
+        Node inspect = Node.literal("inspect").help("the inspect display: live values of the block you look at").perm("typhon.inspect")
+                .needs(Verb.INSPECT).args(Arg.toggle("state").opt()).run(hostVerb(Verb.INSPECT, "toggle")).then(
+                        Node.literal("layer").help("what the display shows").needs(Verb.INSPECT)
+                                .args(Arg.choice("layer", "heat", "water", "gas")).run(hostVerb(Verb.INSPECT, "layer")));
+        return Node.literal("typhon").perm(ROOT).help("Typhon: version and the commands you may use").run((s, a) -> info(tree, s)).then(
+                Node.literal("help").help("usage of any command path").args(Arg.text("path").opt())
+                        .run((s, a) -> Reply.of().lines(tree.help(s, a.has("path") ? CommandTree.tokens(a.word("path"), false) : new String[0])).build()),
+                Node.literal("create").help("a volcano with a site and a main vent").perm("typhon.create")
+                        .args(Arg.word("name"), Arg.choice("mode", "dynamics", "guided", "manual").opt(), Arg.position()).run(this::create),
+                Node.literal("list").help("volcanoes: mode, alert, erupting, distance").perm(Permission.everyone("typhon.list"))
+                        .args(Arg.world("world").opt()).run(this::list),
+                Node.literal("near").help("volcanoes and vents near a position, and the hazards there").perm(Permission.everyone("typhon.near"))
+                        .args(Arg.position()).run(this::near),
+                inspect,
+                settings,
+                gaia,
+                Node.literal("sprint").help("run the history of every dynamics volcano of a world ahead").perm("typhon.sprint")
+                        .args(Arg.number("years", 0.001, 1e9), Arg.world("world").opt()).run(this::sprintWorld),
+                Node.literal("recover").help("the recovery tool").perm("typhon.recover").needs(Verb.RECOVER_TOOL)
+                        .args(Arg.toggle("state").opt()).run(hostVerb(Verb.RECOVER_TOOL, "toggle")),
+                Node.literal("web").help("dashboard link, or a temporary token").perm("typhon.web").needs(Verb.WEB)
+                        .args(Arg.choice("token", "token").opt(), Arg.word("duration").opt()).run(hostVerb(Verb.WEB, "link")),
+                debug);
+    }
+
+    private Node.Executor hostVerb(Verb verb, String action) {
+        return (s, a) -> {
+            a.put("action", a.has("action") ? a.get("action") : action);
+            return host.act(verb, s, a);
+        };
+    }
+
+    private static List<String> spawnChoices(Arg.Ctx ctx) {
+        List<String> list = new ArrayList<>();
+        list.add("here");
+        for (WorldRuntime r : ctx.host().runtimes()) list.add(r.name());
+        return list;
+    }
+
+    private Reply info(CommandTree tree, Sender s) {
+        Reply.Builder b = Reply.of().line("Typhon %s on %s: real volcanoes, simulated in SI units.", host.version(), host.hostName());
+        b.put("version", host.version()).put("host", host.hostName());
+        for (Node r : tree.roots()) b.lines(tree.usageLines(s, r));
+        return b.build();
+    }
+
+    private WorldRuntime worldOf(Sender s, Args a) throws CommandException {
+        WorldRuntime r = a.get("world");
+        if (r != null) return r;
+        r = s.world() == null ? null : host.runtime(s.world());
+        if (r == null) throw new CommandException("give the world: from the console or the web there is no world you are in");
+        return r;
+    }
+
+    // ---- create, list, near ----
+
+    private Reply create(Sender s, Args a) throws CommandException {
+        String name = a.word("name");
+        ControlMode mode = a.has("mode") ? ControlMode.of(a.word("mode")) : ControlMode.GUIDED;
+        Position p = Arg.where(s, a);
+        WorldRuntime runtime = host.runtime(p.world());
+        if (runtime == null) throw new CommandException("there is no loaded world named " + p.world());
+        if (host.volcano(name) != null) throw new CommandException("a volcano named " + name + " exists already");
+        WorldVolcano v;
+        try {
+            v = host.createVolcano(runtime, name, p.x(), p.y(), p.z());
+        } catch (UnresolvedSettingException e) {
+            throw new CommandException("cannot create " + name + ": " + e.getMessage() + ". Set it with /typhon settings world " + runtime.name()
+                    + " <key> <value>");
+        } catch (Exception e) {
+            throw new CommandException("cannot create " + name + ": " + e.getMessage());
+        }
+        synchronized (runtime) {
+            v.mode(mode);
+        }
+        host.changed(v);
+        Reply.Builder b = Reply.of().line("Created volcano \"%s\" (%s) at %d, %d, %d.", name, low(mode), p.x(), p.y(), p.z());
+        synchronized (runtime) {
+            Plumbing pl = v.plumbing;
+            b.line("Site: supply %.3g m3/s of %s at pace x%s; melt source %.0f m below the datum.", v.settings.get(Settings.PLUMBING_SUPPLY),
+                    Reports.magmaText(pl.site().supply), ConfigNode.fmt(v.settings.get(Settings.SPEED_PLUMBING)), -pl.source().elevationM);
+            double repose = pl.reposeEstimateS();
+            if (Double.isFinite(repose))
+                b.line("The source sends a pulse about every %s (%s of uptime at this pace).", Durations.text(repose),
+                        Durations.text(repose / v.settings.get(Settings.SPEED_PLUMBING) / v.settings.get(Settings.SCALE_TIME) * 0.05));
+            b.line(switch (mode) {
+                case DYNAMICS -> "Physics decides when it erupts. No reservoir yet. Use \"/volcano " + name + " sprint <years>\" to run its history ahead, or wait.";
+                case GUIDED -> "Start an eruption with \"/volcano " + name + " start <style>\"; the solver finds how, physics runs it.";
+                case MANUAL -> "Start it with \"/volcano " + name + " start\": it erupts its vent's magma.* at lava.supply until you stop it.";
+            });
+            b.put("volcano", Reports.volcanoJson(v));
+        }
+        return b.build();
+    }
+
+    private Reply list(Sender s, Args a) {
+        WorldRuntime only = a.get("world");
+        Reply.Builder b = Reply.of();
+        JsonArray list = new JsonArray();
+        for (WorldVolcano v : host.volcanoes()) {
+            if (only != null && v.world != only) continue;
+            String distance = "";
+            synchronized (v.world) {
+                if (s.placed() && v.world.name().equals(s.world()))
+                    distance = f(", %.0f blocks away", Math.hypot(v.record.ventX + 0.5 - s.x(), v.record.ventZ + 0.5 - s.z()));
+                b.line("- " + Reports.status(v) + " (" + v.world.name() + distance + ")");
+                list.add(Reports.volcanoJson(v));
+            }
+        }
+        if (list.isEmpty()) b.line(only == null ? "No volcanoes. Create one with /typhon create <name>." : "No volcanoes in " + only.name() + ".");
+        return b.put("volcanoes", list).build();
+    }
+
+    private Reply near(Sender s, Args a) throws CommandException {
+        Position p = Arg.where(s, a);
+        WorldRuntime runtime = host.runtime(p.world());
+        if (runtime == null) throw new CommandException("there is no loaded world named " + p.world());
+        Reply.Builder b = Reply.of().line("Near %d %d %d in %s:", p.x(), p.y(), p.z(), p.world());
+        JsonArray near = new JsonArray();
+        synchronized (runtime) {
+            for (WorldVolcano v : runtime.volcanoes()) {
+                WorldVolcano.Vent nearest = null;
+                double best = Double.POSITIVE_INFINITY;
+                for (WorldVolcano.Vent vent : v.vents()) {
+                    double d = Math.hypot(vent.x() - p.x(), vent.z() - p.z());
+                    if (d < best) {
+                        best = d;
+                        nearest = vent;
+                    }
+                }
+                if (nearest == null || best > 4096) continue;
+                b.line("- %s: vent %s %.0f blocks %s", Reports.status(v), nearest.name(), best,
+                        Reports.compass(nearest.x() - p.x(), nearest.z() - p.z()));
+                JsonObject o = new JsonObject();
+                o.addProperty("volcano", v.name());
+                o.addProperty("vent", nearest.name());
+                o.addProperty("distance", best);
+                near.add(o);
+            }
+            FieldSample sample = new FieldSample();
+            runtime.fields.sample(p.x(), p.y(), p.z(), sample);
+            int level = GasHazard.level(sample.co2Ppm, sample.so2Ppm, sample.h2sPpm);
+            b.line("Here: ground %.0f C, CO2 %.0f ppm, SO2 %.1f ppm, H2S %.1f ppm: %s", sample.temperatureC, sample.co2Ppm, sample.so2Ppm,
+                    sample.h2sPpm, level == GasHazard.DAMAGE ? "gas that hurts" : level == GasHazard.NAUSEA ? "gas that sickens" : "air is safe");
+            if (runtime.view().holds(p.x(), p.y(), p.z())) b.line("Here: lava.");
+            b.put("temperatureC", sample.temperatureC).put("gasLevel", level);
+        }
+        if (near.isEmpty()) b.line("No volcano within 4096 blocks.");
+        b.put("near", near);
+        if (host.supports(Verb.NEAR)) {
+            Reply extra = host.act(Verb.NEAR, s, a);
+            b.lines(extra.lines());
+        }
+        return b.build();
+    }
+
+    // ---- settings ----
+
+    private Reply settingsGlobal(Sender s, Args a) throws CommandException {
+        Setting key = a.get("key");
+        return Setter.layer(host.globalSettings(), key == null ? null : key.key, a.word("value"), host::setGlobal, null);
+    }
+
+    private Reply settingsWorld(Sender s, Args a) throws CommandException {
+        WorldRuntime r = worldOf(s, a);
+        Setting key = a.get("key");
+        return Setter.layer(r.settings, key == null ? null : key.key, a.word("value"), (setting, v) -> {
+            synchronized (r) {
+                return r.settings.set(setting, v);
+            }
+        }, Setting.Scope.WORLD);
+    }
+
+    private Reply settingsVolcano(Sender s, Args a) throws CommandException {
+        return Setter.volcano(host, a.get("volcano"), a.word("key"), a.word("value"), s);
+    }
+
+    // ---- gaia, sprint ----
+
+    private Reply candidates(Sender s, Args a) throws CommandException {
+        WorldRuntime r = worldOf(s, a);
+        Reply.Builder b = Reply.of();
+        JsonArray list = new JsonArray();
+        synchronized (r) {
+            var pockets = r.caves.lavaPockets();
+            List<WorldVolcano> volcanoes = new ArrayList<>(r.volcanoes());
+            int[] sites = new int[volcanoes.size() * 2];
+            for (int i = 0; i < volcanoes.size(); i++) {
+                sites[2 * i] = volcanoes.get(i).record.ventX;
+                sites[2 * i + 1] = volcanoes.get(i).record.ventZ;
+            }
+            int lavaY = r.profile().lavaLevelObserved() ? r.profile().lavaLevelY() : r.world.minY();
+            for (var pocket : pockets) {
+                SiteSurvey.Candidate c = SiteSurvey.best(List.of(pocket), sites, lavaY, pocket.x(), pocket.z(), 0);
+                if (c == null) continue;
+                b.line("%d %d %d: %d blocks of lava, score %.2f", pocket.x(), pocket.y(), pocket.z(), pocket.blocks(), c.score());
+                JsonObject o = new JsonObject();
+                o.addProperty("x", pocket.x());
+                o.addProperty("y", pocket.y());
+                o.addProperty("z", pocket.z());
+                o.addProperty("blocks", pocket.blocks());
+                o.addProperty("score", c.score());
+                list.add(o);
+            }
+        }
+        if (list.isEmpty()) b.line("No lava pocket seen in " + r.name() + " yet: they are read from loaded chunks.");
+        return b.put("candidates", list).build();
+    }
+
+    private Reply sprintWorld(Sender s, Args a) throws CommandException {
+        WorldRuntime r = worldOf(s, a);
+        double years = a.number("years", 0);
+        List<String> names = new ArrayList<>();
+        synchronized (r) {
+            for (WorldVolcano v : r.volcanoes()) {
+                if (v.mode() != ControlMode.DYNAMICS || !v.record.enabled) continue;
+                v.plumbing.sprint(years, false);
+                names.add(v.name());
+            }
+        }
+        if (names.isEmpty()) throw new CommandException("no running dynamics volcano in " + r.name());
+        return Reply.of().line("Sprinting %s by %s years; each stops at its own first eruption.", String.join(", ", names), ConfigNode.fmt(years))
+                .put("volcanoes", String.join(",", names)).build();
+    }
+
+    // ---- debug ----
+
+    private Reply debugEngines(Sender s, Args a) throws CommandException {
+        WorldRuntime r = worldOf(s, a);
+        List<String> lines;
+        synchronized (r) {
+            if (a.has("reset")) r.engines.resetStats();
+            lines = r.diagnostics.engines();
+        }
+        return Reply.of().line("Engines of " + r.name() + (a.has("reset") ? " (costs reset)" : "") + ":").lines(lines).build();
+    }
+
+    private Reply debugBudget(Sender s, Args a) throws CommandException {
+        String layer = a.word("layer");
+        if (layer.equals("magma")) {
+            WorldVolcano v = a.get("volcano");
+            if (v == null) throw new CommandException("the magma budget is per volcano: /typhon debug budget magma <volcano>");
+            synchronized (v.world) {
+                return Reports.magmaBudget(v);
+            }
+        }
+        WorldVolcano v = a.get("volcano");
+        WorldRuntime r = v != null ? v.world : worldOf(s, a);
+        synchronized (r) {
+            List<String> lines = switch (layer) {
+                case "heat" -> r.diagnostics.heatBudget();
+                case "water" -> r.diagnostics.waterBudget();
+                default -> r.diagnostics.gasBudget();
+            };
+            return Reply.of().lines(lines).build();
+        }
+    }
+
+    /** A file in the world's {@code typhon/dumps} folder; only a plain name is accepted. */
+    private static Path dumpFile(WorldRuntime r, String name, String fallback) throws CommandException {
+        if (r.store == null) throw new CommandException("this world keeps no files");
+        String file = name == null ? fallback : name;
+        if (!file.matches("[A-Za-z0-9._-]{1,64}") || file.startsWith(".")) throw new CommandException("a file name is letters, digits, . - and _");
+        return r.store.directory().resolve("dumps").resolve(file);
+    }
+
+    private static void write(Path file, String text) throws CommandException {
+        try {
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, text, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new CommandException("could not write " + file + ": " + e.getMessage());
+        }
+    }
+
+    private Reply debugSection(Sender s, Args a) throws CommandException {
+        WorldRuntime r = worldOf(s, a);
+        String layer = a.word("layer");
+        int x1 = a.get("x1"), z1 = a.get("z1"), x2 = a.get("x2"), z2 = a.get("z2");
+        if (Math.max(Math.abs(x2 - x1), Math.abs(z2 - z1)) > 4096) throw new CommandException("a section is at most 4096 blocks long");
+        List<String> rows;
+        synchronized (r) {
+            rows = Reports.section(r, layer, x1, z1, x2, z2);
+        }
+        Path file = dumpFile(r, a.word("file"), "section-" + layer + "-" + System.currentTimeMillis() / 1000 + ".tsv");
+        write(file, String.join("\n", rows) + "\n");
+        return Reply.of().line("Wrote %d cells to %s (columns: %s)", rows.size() - 1, file, rows.get(0).replace('\t', ' '))
+                .put("file", file.toString()).put("cells", rows.size() - 1).build();
+    }
+
+    private Reply debugDump(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        JsonObject dump;
+        synchronized (v.world) {
+            dump = Reports.dump(v);
+        }
+        Path file = dumpFile(v.world, a.word("file"), "dump-" + v.name() + "-" + System.currentTimeMillis() / 1000 + ".json");
+        write(file, new GsonBuilder().setPrettyPrinting().serializeSpecialFloatingPointValues().create().toJson(dump));
+        return Reply.of().line("Wrote the plumbing of %s to %s", v.name(), file).put("file", file.toString()).build();
+    }
+
+    private Reply debugCell(Sender s, Args a) throws CommandException {
+        Position p = a.get("at");
+        if (p == null) {
+            int[] look = s.lookTarget(100);
+            if (look == null) {
+                if (!s.placed()) throw new CommandException("from the console or the web give the block: at <x> <y> <z> <world>");
+                look = new int[] {(int) Math.floor(s.x()), (int) Math.floor(s.y()) - 1, (int) Math.floor(s.z())};
+            }
+            p = new Position(look[0], look[1], look[2], s.world());
+        }
+        WorldRuntime r = host.runtime(p.world());
+        if (r == null) throw new CommandException("there is no loaded world named " + p.world());
+        List<String> lines;
+        FieldSample sample = new FieldSample();
+        synchronized (r) {
+            lines = r.diagnostics.cell(p.x(), p.y(), p.z());
+            r.fields.sample(p.x(), p.y(), p.z(), sample);
+        }
+        Reply.Builder b = Reply.of().lines(lines);
+        b.put("x", p.x()).put("y", p.y()).put("z", p.z()).put("temperatureC", sample.temperatureC).put("peakC", sample.peakC)
+                .put("tableDepthM", sample.tableDepthM).put("saturation", sample.saturation).put("steamKgPerM2S", sample.steamFluxKgPerM2S)
+                .put("co2Ppm", sample.co2Ppm).put("so2Ppm", sample.so2Ppm).put("h2sPpm", sample.h2sPpm);
+        return b.build();
+    }
+
+    // ======================================================================== /volcano
+
+    private Node volcano() {
+        Node ventNode = Node.param(Arg.vent("vent")).help("a vent: alert, styles asked and observed, genesis, lava, summit").perm(Permission.everyone("typhon.volcano.info")).run(this::ventInfo).then(
+                Node.literal("help").help("what can be done with this vent").run((s, a) -> Reply.of()
+                        .lines(helpOf(s, "volcano", a)).build()),
+                Node.literal("set").help("vent nodes, with what each inherits").perm("typhon.volcano.vent.set")
+                        .args(Arg.key("key", ConfigNode.Kind.VENT).opt(), Arg.value("value").opt())
+                        .run((s, a) -> Setter.vent(host, a.get("volcano"), a.word("vent"), a.word("key"), a.word("value"), s)),
+                Node.literal("style").help("solve the conditions for a style on the reservoir under the vent").perm("typhon.volcano.vent.style")
+                        .args(Arg.style("style"), Arg.choice("apply", "apply").opt()).run(this::ventStyle),
+                Node.literal("extend").help("change how long a guided eruption runs, counted from now").perm("typhon.volcano.vent.extend")
+                        .args(Arg.span("duration")).run(this::extend),
+                Node.literal("main").help("make it the main vent").perm("typhon.volcano.vent.main").run(this::makeMain),
+                Node.literal("goto").help("teleport yourself or a player to it or its summit").perm("typhon.volcano.goto").needs(Verb.TELEPORT)
+                        .args(Arg.choice("summit", "summit").opt(), Arg.player("player").opt()).run(hostVerb(Verb.TELEPORT, "goto")),
+                Node.literal("cool").help("freeze this vent's lava").perm("typhon.volcano.cool").needs(Verb.COOL).run(hostVerb(Verb.COOL, "vent")),
+                Node.literal("build").help("the cone builder: off, or build up to a height").perm("typhon.volcano.vent.build").needs(Verb.BUILD)
+                        .args(Arg.choice("action", "off", "height").opt(), Arg.integer("y", -30_000_000, 30_000_000).opt())
+                        .run(hostVerb(Verb.BUILD, "status")),
+                Node.literal("remove").help("remove this vent").perm("typhon.volcano.vent.remove").run(this::removeVent),
+                Node.literal("erupt").help("manual products of the host's engines").perm("typhon.volcano.vent.erupt").then(
+                        Node.literal("dome").help("lava dome: start, stop, or explode it").needs(Verb.DOME)
+                                .args(Arg.choice("action", "start", "stop", "explode")).run(hostVerb(Verb.DOME, "start")),
+                        Node.literal("flow").help("a pyroclastic flow (at your position, or the summit)").needs(Verb.FLOW)
+                                .args(Arg.integer("count", 1, 64).opt(), Arg.choice("full", "full").opt(), Arg.position()).run(hostVerb(Verb.FLOW, "flow")),
+                        Node.literal("collapse").help("caldera collapse: start, status, cancel").needs(Verb.COLLAPSE)
+                                .args(Arg.choice("action", "start", "status", "cancel"), Arg.integer("radius", 1, 10_000).opt(),
+                                        Arg.integer("depth", 1, 10_000).opt()).run(hostVerb(Verb.COLLAPSE, "status")),
+                        Node.literal("slide").help("landslide or lateral blast: start, status, cancel").needs(Verb.SLIDE)
+                                .args(Arg.choice("action", "start", "status", "cancel"), Arg.word("angle").as("degrees|auto").opt()).run(hostVerb(Verb.SLIDE, "status")),
+                        Node.literal("quake").help("a felt earthquake at the vent").needs(Verb.QUAKE)
+                                .args(Arg.number("magnitude", -2, 9).opt()).run(hostVerb(Verb.QUAKE, "quake"))));
+        Node vents = Node.literal("vent").help("the vents of the volcano").perm("typhon.volcano.vent").run(this::ventList).then(
+                Node.literal("add").help("a vent at your position").perm("typhon.volcano.vent.add")
+                        .args(Arg.word("name"), Arg.choice("shape", "crater", "fissure").opt(), Arg.word("angle").as("degrees|auto").opt(), Arg.position())
+                        .run(this::addVent),
+                ventNode);
+        Node plumbing = Node.literal("plumbing").help("supply, source, reservoirs, dikes, conduits, unrest").perm("typhon.volcano.plumbing")
+                .run(lockedV(Reports::plumbing)).then(
+                        Node.literal("chamber").help("pressure, volume, depth, composition, crystals, gas of a reservoir")
+                                .args(Arg.integer("id", 1, Integer.MAX_VALUE).opt()).run((s, a) -> {
+                                    WorldVolcano v = a.get("volcano");
+                                    synchronized (v.world) {
+                                        return Reports.chamber(v, a.get("id"));
+                                    }
+                                }),
+                        Node.literal("dikes").help("dikes and sills: state, depth, opening, speed, arrest").run(lockedV(Reports::dikes)),
+                        Node.literal("conduit").help("per vent: feed, length, radius, openness, ascent, flux needed to stay open")
+                                .run(lockedV(Reports::conduits)),
+                        Node.literal("gas").help("what the volcano's gas did").run(lockedV(Reports::gas)),
+                        Node.literal("unrest").help("quakes, tremor, uplift, gas flux, alert").run(lockedV(Reports::unrest)),
+                        Node.literal("freeze").help("turn all magma of this volcano to rock").perm("typhon.volcano.plumbing.freeze").run(this::freeze));
+        Node hold = Node.literal("hold").help("constraints you impose on the plumbing; alone: the list").perm("typhon.volcano.hold").run(this::holds).then(
+                Node.literal("dikes").help("no new dike leaves the volcano's bodies").args(Arg.toggle("state").opt()).run(this::holdDikes),
+                Node.literal("conduit").help("a vent's conduit cannot close").args(Arg.vent("vent"), Arg.toggle("state").opt()).run(this::holdConduit),
+                Node.literal("pressure").help("a reservoir is held at an overpressure").args(Arg.integer("reservoir", 1, Integer.MAX_VALUE),
+                        Arg.word("mpa").as("MPa|off")).run(this::holdPressure),
+                Node.literal("state").help("a reservoir's temperature, crystals and composition stay as they are")
+                        .args(Arg.integer("reservoir", 1, Integer.MAX_VALUE), Arg.toggle("state").opt()).run(this::holdState),
+                Node.literal("clear").help("remove every hold").run(this::holdClear));
+        Node sprint = Node.literal("sprint").help("run the slow system ahead; stops at the first eruption unless through").perm("typhon.volcano.sprint")
+                .args(Arg.number("years", 0.001, 1e9), Arg.choice("through", "through").opt()).run(this::sprint).then(
+                        Node.literal("status").help("how far the sprint is").run(this::sprintStatus),
+                        Node.literal("cancel").help("stop the sprint").run(this::sprintCancel));
+        Node intrude = Node.literal("intrude").help("place one magma pulse by hand").perm("typhon.volcano.intrude").then(
+                Node.literal("dike").help("a dike under the main vent").args(Arg.number("volumeM3", 1, 1e13).as("m3").opt()).run(this::intrudeDike),
+                Node.literal("sill").help("a sill at a depth under the main vent").args(Arg.number("depthM", 1, 1e6).as("depth m"), Arg.number("volumeM3", 1, 1e13).as("m3").opt())
+                        .run(this::intrudeSill));
+        Node one = Node.param(Arg.volcano("volcano")).help("a volcano: mode, alert, vents, reservoirs, holds, sprint").perm(Permission.everyone("typhon.volcano.info")).run(lockedV(this::volcanoInfo)).then(
+                Node.literal("help").help("what can be done with this volcano").run((s, a) -> Reply.of().lines(helpOf(s, "volcano", a)).build()),
+                Node.literal("start").help("open a conduit: your feed (manual), the reservoir, or a style (guided)").perm("typhon.volcano.start")
+                        .args(Arg.vent("vent").opt(), Arg.choice("how", TyphonCommands::startChoices).as("manual|reservoir|<style>").opt(),
+                                Arg.number("intensity", 1e-3, 1e12).as("kg/s").opt(),
+                                Arg.target("target").opt()).run(this::start),
+                Node.literal("stop").help("plug the conduit (every vent's without one given)").perm("typhon.volcano.stop")
+                        .args(Arg.vent("vent").opt()).run(this::stop),
+                Node.literal("pause").help("halt this volcano's physics").perm("typhon.volcano.pause").run((s, a) -> pause(a, false)),
+                Node.literal("resume").help("continue this volcano's physics").perm("typhon.volcano.pause").run((s, a) -> pause(a, true)),
+                Node.literal("mode").help("dynamics, guided or manual").perm("typhon.volcano.mode")
+                        .args(Arg.choice("mode", "dynamics", "guided", "manual").opt()).run(this::mode),
+                Node.literal("set").help("volcano settings and nodes, with what each inherits").perm("typhon.volcano.set")
+                        .args(Arg.key("key", ConfigNode.Kind.VOLCANO).opt(), Arg.value("value").opt())
+                        .run((s, a) -> Setter.volcano(host, a.get("volcano"), a.word("key"), a.word("value"), s)),
+                vents,
+                plumbing,
+                sprint,
+                hold,
+                intrude,
+                Node.literal("recover").help("recovery status, or one run at a position").perm("typhon.volcano.recover").needs(Verb.RECOVER)
+                        .args(Arg.choice("here", "here").opt(), Arg.position()).run(hostVerb(Verb.RECOVER, "status")),
+                Node.literal("goto").help("teleport to the main vent or the summit").perm("typhon.volcano.goto").needs(Verb.TELEPORT)
+                        .args(Arg.choice("summit", "summit").opt(), Arg.player("player").opt()).run(hostVerb(Verb.TELEPORT, "goto")),
+                Node.literal("cool").help("freeze all lava of the volcano").perm("typhon.volcano.cool").needs(Verb.COOL).run(hostVerb(Verb.COOL, "volcano")),
+                Node.literal("rename").help("give the volcano another name").perm("typhon.volcano.rename").args(Arg.word("name")).run(this::rename),
+                Node.literal("delete").help("freeze its magma and lava and delete it").perm("typhon.volcano.delete").run(this::delete));
+        return Node.literal("volcano").perm(Permission.everyone("typhon.list")).help("volcanoes; same as /typhon list").run(this::list).then(one);
+    }
+
+    private static List<String> startChoices(Arg.Ctx ctx) {
+        List<String> list = new ArrayList<>(List.of("manual", "reservoir"));
+        list.addAll(ConfigNodes.STYLES);
+        return list;
+    }
+
+    private List<String> helpOf(Sender s, String root, Args a) {
+        // the node the help literal hangs under: the volcano, or the vent
+        List<String> path = new ArrayList<>();
+        path.add(root);
+        WorldVolcano v = a.get("volcano");
+        path.add(v.name());
+        if (a.has("vent")) {
+            path.add("vent");
+            path.add(a.word("vent"));
+        }
+        return tree.help(s, path.toArray(new String[0]));
+    }
+
+    private interface VolcanoReport {
+        Reply of(WorldVolcano v) throws CommandException;
+    }
+
+    private static Node.Executor lockedV(VolcanoReport report) {
+        return (s, a) -> {
+            WorldVolcano v = a.get("volcano");
+            synchronized (v.world) {
+                return report.of(v);
+            }
+        };
+    }
+
+    private Reply volcanoInfo(WorldVolcano v) {
+        return Reports.volcanoInfo(v, null);
+    }
+
+    private static String ventOf(Args a) {
+        WorldVolcano v = a.get("volcano");
+        return a.has("vent") ? a.word("vent") : v.record.ventName;
+    }
+
+    // ---- start, stop, pause, mode ----
+
+    private Reply start(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        String vent = ventOf(a);
+        String how = a.word("how");
+        Reply.Builder b;
+        synchronized (v.world) {
+            ControlMode mode = v.mode();
+            EruptionClassifier.Style style = null;
+            if (how != null && !how.equals("manual") && !how.equals("reservoir")) style = EruptionClassifier.Style.valueOf(how.toUpperCase(Locale.ROOT));
+            if (how == null) {
+                switch (mode) {
+                    case DYNAMICS -> how = "reservoir";
+                    case MANUAL -> how = "manual";
+                    case GUIDED -> {
+                        style = v.ventStyle(vent);
+                        if (style == null) throw new CommandException(v.name() + " is guided: name a style, /volcano " + v.name() + " start ["
+                                + vent + "] <" + String.join("|", ConfigNodes.STYLES) + "> [kg/s] [for <duration>|indefinite], or set eruption.style");
+                    }
+                }
+            }
+            if ((a.has("intensity") || a.has("target")) && style == null)
+                throw new CommandException("an intensity and a duration go with a style, in guided mode");
+            if (style != null) {
+                if (mode != ControlMode.GUIDED)
+                    throw new CommandException("a start with a style belongs to guided mode (/volcano " + v.name() + " mode guided); in " + low(mode)
+                            + " mode use /volcano " + v.name() + " vent " + vent + " style " + low(style));
+                return guided(v, vent, style, a);
+            }
+            if (how.equals("manual")) {
+                ConduitState c = v.openManual(vent);
+                if (c == null) throw new CommandException("no conduit opened at " + vent);
+                var feed = (me.alex4386.typhon.core.plumbing.ManualFeed) c.feed();
+                b = Reply.of().line("Opened vent %s on your feed: %s at %s, until you stop it.", vent, Reports.magmaText(feed.magma),
+                        feed.inflowM3PerS() > 0 ? f("%.3g m3/s", feed.inflowM3PerS()) : "no flux");
+                if (!feed.matched()) b.line("Warning: no pressure makes this conduit carry the flux; it erupts what it can carry.");
+                else if (!feed.selfSustaining()) b.line("Note: at this flux the conduit would freeze by itself; it is held open while you feed it.");
+            } else {
+                ConduitState c = v.openReservoir(vent);
+                if (c == null) throw new CommandException("no eruptible magma lies under vent " + vent + ": no reservoir. "
+                        + (mode == ControlMode.MANUAL ? "Start it on your feed: /volcano " + v.name() + " start " + vent + " manual"
+                        : "Let it grow one (/volcano " + v.name() + " sprint <years>) or intrude sills."));
+                b = Reply.of().line("Opened vent %s on reservoir #%d at %.1f MPa. Physics decides how it erupts and when it ends; "
+                        + "\"/volcano %s stop\" plugs it.", vent, c.feedId, c.feed().overpressurePa() / 1e6, v.name());
+            }
+            b.put("conduit", Reports.conduitJson(v.plumbing.conduit(vent)));
+        }
+        host.changed(v);
+        return b.build();
+    }
+
+    private Reply guided(WorldVolcano v, String vent, EruptionClassifier.Style style, Args a) throws CommandException {
+        Arg.Target target = a.get("target");
+        double intensity = a.number("intensity", Double.NaN);
+        double duration = target == null ? Double.NaN : target.seconds();
+        Plumbing.GuidedStart start = v.startGuided(vent, style, intensity, duration);
+        double tick = v.settings.get(Settings.SCALE_TIME);
+        if (start.solution() instanceof StyleSolver.Infeasible no)
+            return Reply.refused().line("%s cannot erupt as %s at vent %s: %s.", v.name(), low(style), vent, no.reason())
+                    .line("It would need " + no.needed() + ".").put("reason", no.reason()).put("needed", no.needed()).build();
+        StyleSolver.StyleSolution sol = (StyleSolver.StyleSolution) start.solution();
+        Reply.Builder b = Reply.of().line("%s erupts at vent %s as %s: %s.", v.name(), vent, low(style), sol.notes());
+        b.line(start.reservoirId() > 0 ? f("On reservoir #%d (its magma as it is; its pressure set to %.1f MPa).", start.reservoirId(),
+                sol.overpressurePa() / 1e6) : "On a solved feed (no reservoir under the vent): created magma, booked as held.");
+        b.line("Flux %.3g m3/s (%.3g kg/s), margin %.2f inside the style.", sol.fluxM3PerS(), sol.predicted().massRateKgPerS, sol.margin());
+        if (start.repeats()) {
+            b.line("%s has no steady state: it repeats, an eruption of about %s every %s, until you stop it.", low(style),
+                    Durations.describe(start.durationS(), tick), Durations.text(start.intervalS()));
+        } else if (Double.isInfinite(start.durationS())) {
+            b.line("Held steady: a recharge of %.3g m3/s keeps it erupting until you stop it.", start.rechargeM3PerS());
+        } else {
+            b.line("Physics ends it after about %s%s.", Durations.describe(start.durationS(), tick),
+                    target == null ? " (the typical duration of " + low(style) + ")" : "");
+            if (start.rechargeM3PerS() > 0) b.line("For that it holds a recharge of %.3g m3/s.", start.rechargeM3PerS());
+        }
+        if (start.note() != null) b.line("Note: " + start.note() + ".");
+        b.put("conduit", Reports.conduitJson(start.conduit())).put("durationS", Reports.finite(start.durationS()))
+                .put("rechargeM3PerS", start.rechargeM3PerS()).put("repeats", start.repeats()).put("margin", sol.margin());
+        return b.build();
+    }
+
+    private Reply extend(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        String vent = a.word("vent");
+        double d = a.number("duration", Double.NaN);
+        Plumbing.Extension e;
+        synchronized (v.world) {
+            if (v.mode() == ControlMode.MANUAL && v.plumbing.conduit(vent) != null && v.plumbing.conduit(vent).guidedStyle == null)
+                throw new CommandException("a manual eruption runs until you stop it; extend is for guided eruptions");
+            e = v.plumbing.extend(vent, d);
+        }
+        if (!e.ok()) throw new CommandException(e.note());
+        double tick = v.settings.get(Settings.SCALE_TIME);
+        Reply.Builder b = Reply.of().line(Double.isInfinite(e.remainingS()) ? "The eruption at %s now runs until you stop it%s."
+                : "The eruption at %s now ends in about %s.", vent, Double.isInfinite(e.remainingS())
+                ? (e.rechargeM3PerS() > 0 ? f(" (recharge %.3g m3/s)", e.rechargeM3PerS()) : "") : Durations.describe(e.remainingS(), tick));
+        if (e.note() != null) b.line("Note: " + e.note() + ".");
+        host.changed(v);
+        return b.put("remainingS", Reports.finite(e.remainingS())).put("rechargeM3PerS", e.rechargeM3PerS()).build();
+    }
+
+    private Reply stop(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        List<String> closed = new ArrayList<>();
+        synchronized (v.world) {
+            if (a.has("vent")) {
+                if (v.plumbing.conduit(a.word("vent")) != null) closed.add(a.word("vent"));
+                v.plumbing.close(a.word("vent"));
+            } else {
+                for (ConduitState c : new ArrayList<>(v.plumbing.conduits())) {
+                    closed.add(c.vent);
+                    v.plumbing.close(c.vent);
+                }
+            }
+        }
+        host.changed(v);
+        if (closed.isEmpty()) return Reply.of().line("No conduit was open%s.", a.has("vent") ? " at " + a.word("vent") : "").build();
+        return Reply.of().line("Plugged %s.", String.join(", ", closed)).put("closed", String.join(",", closed)).build();
+    }
+
+    private Reply pause(Args a, boolean run) {
+        WorldVolcano v = a.get("volcano");
+        synchronized (v.world) {
+            v.enabled(run);
+        }
+        host.changed(v);
+        return Reply.of().line(run ? "%s runs again." : "%s is paused: its plumbing and sources stop; heat already in the ground keeps relaxing.",
+                v.name()).put("paused", !run).build();
+    }
+
+    private Reply mode(Sender s, Args a) {
+        WorldVolcano v = a.get("volcano");
+        if (!a.has("mode")) {
+            ControlMode m = v.mode();
+            return Reply.of().line("%s is in %s mode: %s", v.name(), low(m), switch (m) {
+                case DYNAMICS -> "physics supplies it and decides its eruptions.";
+                case GUIDED -> "it is supplied, but erupts only when you start it with a style; physics runs and ends it.";
+                case MANUAL -> "nothing supplies it; you open conduits on your own feed and stop them.";
+            }).put("mode", low(m)).build();
+        }
+        ControlMode to = ControlMode.of(a.word("mode"));
+        List<String> closed;
+        synchronized (v.world) {
+            closed = v.mode(to);
+        }
+        host.changed(v);
+        Reply.Builder b = Reply.of().line("%s is now in %s mode.", v.name(), low(to)).put("mode", low(to));
+        if (!closed.isEmpty()) b.line("Closed %s: a user's feed has no physical source in dynamics mode.", String.join(", ", closed));
+        return b.build();
+    }
+
+    // ---- vents ----
+
+    private Reply ventList(Sender s, Args a) {
+        WorldVolcano v = a.get("volcano");
+        Reply.Builder b = Reply.of();
+        JsonArray list = new JsonArray();
+        synchronized (v.world) {
+            for (WorldVolcano.Vent vent : v.vents()) {
+                ConduitState c = v.plumbing.conduit(vent.name());
+                b.line("- %s%s: %s at %d %d %d (%s)%s", vent.name(), vent.main() ? " (main)" : "", vent.shape(), vent.x(), vent.y(), vent.z(),
+                        vent.origin(), c == null ? "" : c.system.erupting ? ", erupting" : ", open");
+                list.add(Reports.ventJson(v, vent));
+            }
+        }
+        return b.put("vents", list).build();
+    }
+
+    private Reply ventInfo(Sender s, Args a) {
+        WorldVolcano v = a.get("volcano");
+        synchronized (v.world) {
+            return Reports.ventInfo(v, v.vent(a.word("vent")), s);
+        }
+    }
+
+    private Reply addVent(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        Position p = Arg.where(s, a);
+        if (!p.world().equals(v.world.name())) throw new CommandException("a vent of " + v.name() + " is in " + v.world.name());
+        String shape = a.get("shape", "crater");
+        String angle = a.word("angle");
+        double radians = 0;
+        if (angle != null) {
+            if (angle.equalsIgnoreCase("auto")) {
+                if (s.player() == null) throw new CommandException("auto is the direction you look in; from the console or the web give degrees");
+                radians = Math.toRadians(-s.yaw());
+            } else {
+                try {
+                    radians = Math.toRadians(Double.parseDouble(angle));
+                } catch (NumberFormatException e) {
+                    throw new CommandException("the angle is degrees or auto, not " + angle);
+                }
+            }
+        }
+        WorldVolcano.Vent vent;
+        synchronized (v.world) {
+            int y = v.world.reads.cached(p.x(), p.z()) ? v.world.reads.floorY(p.x(), p.z(), p.y()) : p.y();
+            try {
+                vent = v.addVent(a.word("name"), p.x(), y, p.z(), shape, radians, shape.equals("fissure") ? 10 : 0);
+            } catch (IllegalArgumentException e) {
+                throw new CommandException(e.getMessage());
+            }
+        }
+        host.ventAdded(v, vent.name());
+        host.changed(v);
+        return Reply.of().line("Vent %s (%s) added to %s at %d %d %d.", vent.name(), shape, v.name(), vent.x(), vent.y(), vent.z())
+                .put("vent", Reports.ventJson(v, vent)).build();
+    }
+
+    private Reply removeVent(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        String vent = a.word("vent");
+        synchronized (v.world) {
+            if (v.vent(vent).main()) throw new CommandException("the main vent goes only with the volcano: /volcano " + v.name() + " delete");
+            var field = v.lava(vent);
+            if (field != null) {
+                field.freezeAll(v.world.world);
+                if (!v.dropLava(vent)) throw new CommandException("vent " + vent + " is stopped and its lava frozen, but some of it is in chunks that "
+                        + "are not loaded; the vent is kept until they are written as rock. Run the command again then.");
+            }
+            v.removeVent(vent);
+        }
+        host.ventRemoved(v, vent);
+        host.changed(v);
+        return Reply.of().line("Vent %s of %s is removed.", vent, v.name()).build();
+    }
+
+    private Reply makeMain(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        String vent = a.word("vent");
+        synchronized (v.world) {
+            if (v.vent(vent).main()) throw new CommandException(vent + " is the main vent already");
+            v.makeMain(vent);
+        }
+        host.mainVentChanged(v, vent);
+        host.changed(v);
+        return Reply.of().line("%s is now the main vent of %s.", vent, v.name()).build();
+    }
+
+    private Reply ventStyle(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        String vent = a.word("vent");
+        EruptionClassifier.Style style = a.get("style");
+        boolean apply = a.has("apply");
+        Plumbing.ReservoirStyle r;
+        synchronized (v.world) {
+            WorldVolcano.Vent w = v.vent(vent);
+            r = v.plumbing.styleOnReservoir(vent, w.x(), v.ventFloor(w), w.z(), style, Double.NaN, apply);
+        }
+        if (r.result() instanceof StyleSolver.Infeasible no)
+            return Reply.refused().line("%s cannot come out of vent %s: %s.", low(style), vent, no.reason()).line("It would take " + no.needed() + ".")
+                    .put("reason", no.reason()).put("needed", no.needed()).build();
+        StyleSolver.StyleSolution sol = (StyleSolver.StyleSolution) r.result();
+        Reply.Builder b = Reply.of().line("Reservoir #%d gives %s at %.1f MPa over lithostatic and a conduit radius of %.1f m (margin %.2f).",
+                r.reservoirId(), low(style), sol.overpressurePa() / 1e6, sol.radiusM(), sol.margin());
+        b.line(r.applied() ? "Applied: the reservoir is held at that pressure and the conduit held open (\"/volcano " + v.name() + " hold clear\" lets go)."
+                : "Nothing changed; add \"apply\" to hold the reservoir at that pressure and the conduit open.");
+        if (r.applied()) host.changed(v);
+        return b.put("overpressurePa", sol.overpressurePa()).put("radiusM", sol.radiusM()).put("applied", r.applied()).build();
+    }
+
+    // ---- plumbing, sprint, holds, intrude ----
+
+    private Reply freeze(Sender s, Args a) {
+        WorldVolcano v = a.get("volcano");
+        synchronized (v.world) {
+            v.plumbing.freeze();
+        }
+        host.changed(v);
+        return Reply.of().line("All magma of %s is rock now: its conduits are closed, its sheets and bodies frozen at their solidus.", v.name()).build();
+    }
+
+    private Reply sprint(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        double years = a.number("years", 0);
+        boolean through = a.has("through");
+        synchronized (v.world) {
+            if (!v.record.enabled) throw new CommandException(v.name() + " is paused: /volcano " + v.name() + " resume");
+            v.plumbing.sprint(years, through);
+        }
+        return Reply.of().line("Sprinting %s by %s years%s.", v.name(), ConfigNode.fmt(years), through
+                ? ", through eruptions (they are recorded; no blocks are placed)" : "; it stops when a dike reaches the surface, and that eruption runs live")
+                .build();
+    }
+
+    private Reply sprintStatus(Sender s, Args a) {
+        WorldVolcano v = a.get("volcano");
+        Plumbing.SprintStatus st;
+        synchronized (v.world) {
+            st = v.plumbing.sprintStatus();
+        }
+        if (st == null) return Reply.of().line("%s is not sprinting.", v.name()).put("sprinting", false).build();
+        return Reply.of().line("%s: %.1f of %.1f years done, at x%.0f%s.", v.name(), st.doneYears(), st.targetYears(), st.pace(),
+                st.through() ? ", through eruptions" : "").put("sprinting", true).put("doneYears", st.doneYears())
+                .put("targetYears", st.targetYears()).build();
+    }
+
+    private Reply sprintCancel(Sender s, Args a) {
+        WorldVolcano v = a.get("volcano");
+        synchronized (v.world) {
+            v.plumbing.cancelSprint();
+        }
+        return Reply.of().line("The sprint of %s is cancelled.", v.name()).build();
+    }
+
+    private Reply holds(Sender s, Args a) {
+        WorldVolcano v = a.get("volcano");
+        List<String> holds;
+        synchronized (v.world) {
+            holds = v.plumbing.holds();
+        }
+        Reply.Builder b = Reply.of();
+        if (holds.isEmpty()) b.line("Nothing is held on %s.", v.name());
+        for (String h : holds) b.line("hold " + h);
+        if (v.mode() != ControlMode.DYNAMICS) b.line("(%s mode: no body erupts by itself)", low(v.mode()));
+        JsonArray list = new JsonArray();
+        holds.forEach(list::add);
+        return b.put("holds", list).build();
+    }
+
+    private Reply holdDikes(Sender s, Args a) {
+        WorldVolcano v = a.get("volcano");
+        boolean on = a.get("state", true);
+        synchronized (v.world) {
+            v.plumbing.holdDikes = on;
+        }
+        host.changed(v);
+        return Reply.of().line(on ? "No new dike leaves %s's bodies; their pressure stays in them." : "Dikes leave %s's bodies again.", v.name()).build();
+    }
+
+    private Reply holdConduit(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        boolean on = a.get("state", true);
+        String vent = a.word("vent");
+        synchronized (v.world) {
+            if (!v.plumbing.holdConduit(vent, on)) throw new CommandException("vent " + vent + " has no conduit");
+        }
+        host.changed(v);
+        return Reply.of().line(on ? "The conduit at %s cannot close now." : "The conduit at %s may close again.", vent).build();
+    }
+
+    private Reply holdPressure(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        int id = a.get("reservoir");
+        String mpa = a.word("mpa");
+        double pa;
+        if (mpa.equalsIgnoreCase("off")) pa = Double.NaN;
+        else {
+            try {
+                pa = Double.parseDouble(mpa) * 1e6;
+            } catch (NumberFormatException e) {
+                throw new CommandException("the pressure is MPa or off, not " + mpa);
+            }
+        }
+        synchronized (v.world) {
+            if (!v.plumbing.holdPressure(id, pa)) throw new CommandException(v.name() + " has no reservoir #" + id);
+        }
+        host.changed(v);
+        return Reply.of().line(pa == pa ? "Reservoir #%d is held at %.1f MPa; what that takes is booked as held." : "Reservoir #%d is let go.", id,
+                pa / 1e6).build();
+    }
+
+    private Reply holdState(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        int id = a.get("reservoir");
+        boolean on = a.get("state", true);
+        synchronized (v.world) {
+            if (!v.plumbing.holdState(id, on)) throw new CommandException(v.name() + " has no reservoir #" + id);
+        }
+        host.changed(v);
+        return Reply.of().line(on ? "Reservoir #%d keeps its temperature, crystals and composition." : "Reservoir #%d evolves again.", id).build();
+    }
+
+    private Reply holdClear(Sender s, Args a) {
+        WorldVolcano v = a.get("volcano");
+        synchronized (v.world) {
+            v.plumbing.clearHolds();
+        }
+        host.changed(v);
+        return Reply.of().line("Every hold on %s is cleared.", v.name()).build();
+    }
+
+    private static final double DEFAULT_PULSE_M3 = 1e7;
+
+    private Reply intrudeDike(Sender s, Args a) {
+        WorldVolcano v = a.get("volcano");
+        double volume = a.number("volumeM3", DEFAULT_PULSE_M3);
+        synchronized (v.world) {
+            double surface = v.scale().elevationM(v.record.ventY + 1);
+            double top = Reservoirs.shallowestTop(v);
+            v.plumbing.intrude(Plumbing.Intrusion.DIKE, volume, top == top ? Math.max(1, surface - top) : surface - v.plumbing.source().elevationM - 1);
+        }
+        host.changed(v);
+        return Reply.of().line("A dike of %.3g m3 of %s rises under %s.", volume, Reports.magmaText(v.ventMagma(v.record.ventName)), v.name()).build();
+    }
+
+    private Reply intrudeSill(Sender s, Args a) {
+        WorldVolcano v = a.get("volcano");
+        double volume = a.number("volumeM3", DEFAULT_PULSE_M3), depth = a.number("depthM", 1000);
+        synchronized (v.world) {
+            v.plumbing.intrude(Plumbing.Intrusion.SILL, volume, depth);
+        }
+        host.changed(v);
+        return Reply.of().line("A sill of %.3g m3 spreads %.0f m under %s.", volume, depth, v.name()).build();
+    }
+
+    /** Helpers about a volcano's reservoirs. */
+    static final class Reservoirs {
+        /** Elevation of the top of the shallowest reservoir (m), NaN without one. */
+        static double shallowestTop(WorldVolcano v) {
+            double top = Double.NaN;
+            for (Reservoir r : v.plumbing.reservoirs()) if (!(r.topM <= top)) top = r.topM;
+            return top;
+        }
+    }
+
+    // ---- rename, delete ----
+
+    private Reply rename(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        String old = v.name(), name = a.word("name");
+        WorldVolcano other = host.volcano(name);
+        if (other != null && other != v) throw new CommandException("a volcano named " + name + " exists already");
+        try {
+            host.renameVolcano(v, name);
+        } catch (Exception e) {
+            throw new CommandException("not renamed: " + e.getMessage());
+        }
+        return Reply.of().line("%s is now %s.", old, name).build();
+    }
+
+    private Reply delete(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        String why;
+        try {
+            synchronized (v.world) {
+                v.plumbing.freeze();
+            }
+            why = host.deleteVolcano(v);
+        } catch (Exception e) {
+            throw new CommandException("not deleted: " + e.getMessage());
+        }
+        if (why != null) return Reply.refused().line("%s is not deleted yet: %s", v.name(), why).build();
+        return Reply.of().line("Deleted %s; its magma is rock and its lava frozen.", v.name()).build();
+    }
+}

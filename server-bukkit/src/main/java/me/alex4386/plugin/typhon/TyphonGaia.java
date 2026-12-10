@@ -103,23 +103,31 @@ public class TyphonGaia {
             Location target = pickRandomLocation(world);
             if (target == null || isObstructingOtherVolcanosBubble(target)) continue;
 
-            Volcano volcano = spawnVolcano(target);
-            if (volcano == null) return null;
-            volcano.autoStart.setEnabled(true);
-            synchronized (volcano.runtime()) {
-                volcano.autoStart.plumbing().sprint(volcano.autoStart.settings().get(Settings.GAIA_SITE_AGE), true);
-            }
-            volcano.trySave(true);
-            TyphonPlugin.logger.log(VolcanoLogClass.GAIA, "Gaia has created a new volcano: " + volcano.name);
-            return volcano;
+            return spawnSite(target);
         }
         return null;
     }
 
     /**
+     * A Gaia site at a location: the volcano is made with the site's magma and supply, in dynamics
+     * mode, and lives through {@code gaia.siteAge} years in the background (a sprint through its
+     * eruptions, which places no blocks).
+     */
+    public static Volcano spawnSite(Location target) {
+        Volcano volcano = spawnVolcano(target);
+        if (volcano == null) return null;
+        volcano.autoStart.setEnabled(true);
+        synchronized (volcano.runtime()) {
+            volcano.autoStart.plumbing().sprint(volcano.autoStart.settings().get(Settings.GAIA_SITE_AGE), true);
+        }
+        volcano.trySave(true);
+        TyphonPlugin.logger.log(VolcanoLogClass.GAIA, "Gaia has created a new volcano: " + volcano.name);
+        return volcano;
+    }
+
+    /**
      * Creates a volcano at the location, fed with the magma and the supply its site has (a function of
-     * the world's seed and the column: {@link SiteSurvey}); it stays manual until autostart is
-     * enabled, set up for a manual start the way it always was.
+     * the world's seed and the column: {@link SiteSurvey}).
      */
     public static Volcano spawnVolcano(Location target) {
         Block baseBlock = TyphonUtils.getHighestRocklikes(target);
@@ -130,7 +138,7 @@ public class TyphonGaia {
             long seed = target.getWorld().getSeed();
             int x = baseBlock.getX(), z = baseBlock.getZ();
             Magma supply = SiteSurvey.supplyMagma(seed, x, z);
-            volcano.autoStart.setSupplyMagma(supply.silicaWt(), supply.temperatureC(), supply.waterWt());
+            volcano.autoStart.setSupplyMagma(supply);
             volcano.autoStart.settings().set(Settings.PLUMBING_SUPPLY, SiteSurvey.supplyM3PerS(seed, x, z));
             volcano.mainVent.lavaFlow.settings.silicateLevel = supply.silicaWt() / 100;
 
@@ -169,105 +177,5 @@ public class TyphonGaia {
         } catch (NumberFormatException e) {
             return null;
         }
-    }
-
-    /* ====== /typhon gaia ====== */
-
-    public static boolean onCommand(CommandSender sender, String[] args) {
-        String cmd = args.length >= 2 ? args[1].toLowerCase() : "";
-        World world = args.length >= 3 ? Bukkit.getWorld(args[2]) : null;
-
-        if (!sender.hasPermission("typhon.gaia")) {
-            error(sender, "You do not have permission to use this command.");
-        } else if (cmd.equals("enable-world") || cmd.equals("disable-world")) {
-            String action = cmd.replace("-world", "");
-            if (!sender.hasPermission("typhon.gaia.worlds." + action)) {
-                error(sender, "You do not have permission to use this command.");
-            } else if (world == null) {
-                error(sender, "The specified world does not exist.");
-            } else {
-                setWorldEnabled(world, action.equals("enable"));
-                sender.sendMessage(ChatColor.DARK_GREEN + "The specified world (" + world.getName() + ") has been " + action + "d.");
-            }
-        } else if (cmd.equals("worlds") && args.length >= 3) {
-            if (!sender.hasPermission("typhon.gaia.worlds")) {
-                error(sender, "You do not have permission to use this command.");
-            } else if (world == null) {
-                error(sender, "The specified world does not exist.");
-            } else if (!enabledWorlds.contains(world)) {
-                error(sender, "The World " + world.getName() + " is not enabled.");
-                sender.sendMessage("Enable it with /typhon gaia enable-world " + world.getName());
-            } else if (args.length >= 4 && args[3].equalsIgnoreCase("volcano")) {
-                header(sender);
-                for (Volcano volcano : VolcanoManager.getActiveVolcanoesOnWorld(world)) {
-                    sender.sendMessage(ChatColor.DARK_RED + " - " + volcano.manager.getVolcanoChatColor() + volcano.name);
-                }
-            } else if (args.length >= 4 && args[3].equalsIgnoreCase("balance")) {
-                runVolcanoSpawn();
-                sender.sendMessage("Gaia just balanced the world with adequate amount of volcanoes.");
-            } else if (args.length >= 4 && args[3].equalsIgnoreCase("spawn")) {
-                Volcano volcano = spawnRandomVolcano(world);
-                sender.sendMessage(volcano == null ? "Gaia found no place for a new volcano."
-                        : "Gaia created volcano " + volcano.name + ".");
-            } else {
-                header(sender);
-                sender.sendMessage("World Chunk count  : " + TyphonUtils.getChunkCount(world));
-                sender.sendMessage("Adequate volcanoes : " + getAdequateVolcanoCount(world));
-                sender.sendMessage("Current Volcanoes  : " + VolcanoManager.getVolcanoesOnWorld(world).size());
-                sender.sendMessage("Active Volcanoes   : " + VolcanoManager.getActiveVolcanoesOnWorld(world).size());
-                sender.sendMessage("/typhon gaia worlds <world> volcano: List active volcanoes.");
-                sender.sendMessage("/typhon gaia worlds <world> balance: Fill the world up to its adequate number of volcanoes.");
-                sender.sendMessage("/typhon gaia worlds <world> spawn  : Create one volcano now.");
-            }
-        } else if (cmd.equals("bubble")) {
-            if (args.length >= 3) {
-                try {
-                    int value = Integer.parseInt(args[2]);
-                    if (value <= 0) throw new NumberFormatException();
-                    bubbleRadius = value;
-                    saveConfig();
-                } catch (NumberFormatException e) {
-                    error(sender, "Value must be a number greater than 0.");
-                    return true;
-                }
-            }
-            sender.sendMessage(ChatColor.DARK_RED + "Gaia Volcano Bubble Radius: " + bubbleRadius);
-        } else {
-            header(sender);
-            sender.sendMessage("Places new volcanoes as the world grows; each runs on its own magma system.");
-            sender.sendMessage(ChatColor.DARK_RED + "" + ChatColor.BOLD + "Enabled Worlds:");
-            for (World enabled : enabledWorlds) sender.sendMessage("- " + enabled.getName());
-            sender.sendMessage("");
-            sender.sendMessage("/typhon gaia worlds <world>: Show the world's volcano quota and its commands.");
-            sender.sendMessage("/typhon gaia bubble <?value>: Get/Set the distance kept between volcanoes.");
-            sender.sendMessage("/typhon gaia enable-world <world>: Let Gaia create volcanoes in the world.");
-            sender.sendMessage("/typhon gaia disable-world <world>: Stop Gaia creating volcanoes in the world.");
-        }
-        return true;
-    }
-
-    /** Completions for the arguments after "gaia". */
-    public static List<String> onTabComplete(String[] args) {
-        if (args.length == 2) {
-            return TyphonCommand.search(args[1], Arrays.asList("worlds", "bubble", "enable-world", "disable-world"));
-        }
-        if (args.length == 3 && !args[1].equalsIgnoreCase("bubble")) {
-            List<String> worlds = new ArrayList<>();
-            for (World world : Bukkit.getWorlds()) worlds.add(world.getName());
-            return TyphonCommand.search(args[2], worlds);
-        }
-        if (args.length == 4 && args[1].equalsIgnoreCase("worlds")) {
-            return TyphonCommand.search(args[3], Arrays.asList("volcano", "balance", "spawn"));
-        }
-        return null;
-    }
-
-    private static void header(CommandSender sender) {
-        sender.sendMessage(ChatColor.DARK_RED + "" + ChatColor.BOLD + "[Typhon Gaia]");
-    }
-
-    private static void error(CommandSender sender, String message) {
-        header(sender);
-        sender.sendMessage(message);
     }
 }

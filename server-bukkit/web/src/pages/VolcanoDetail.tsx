@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import type { VolcanoDetail as VolcanoDetailType, VentDetail, VentSummary } from '@/transport/types';
 import { getApi } from '@/transport/api';
+import { toVent, toVolcano, type VentObject, type VolcanoObject } from '@/transport/wire';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TabsContent } from '@/components/ui/tabs';
@@ -65,17 +66,17 @@ export default function VolcanoDetail() {
     const api = getApi();
 
     api
-      .get<VolcanoDetailType>(`/volcanoes/${encodeURIComponent(name)}`)
+      .get<VolcanoObject>(`/volcanoes/${encodeURIComponent(name)}`)
       .then((res) => {
-        if (res.status === 200 && res.data) setVolcano(res.data);
+        if (res.status === 200 && res.data) setVolcano(toVolcano(res.data));
         else setError('Volcano not found');
       })
       .catch((e) => setError((e as Error).message));
 
     api
-      .get<VentDetail[]>(`/volcanoes/${encodeURIComponent(name)}/vents`)
+      .get<VentObject[]>(`/volcanoes/${encodeURIComponent(name)}/vents`)
       .then((res) => {
-        if (res.status === 200 && res.data) setVents(res.data);
+        if (res.status === 200 && Array.isArray(res.data)) setVents(res.data.map((v) => toVent(v)));
       })
       .catch(() => {});
   }, [name]);

@@ -144,8 +144,8 @@ function RecordDetailRow({ record }: { record: EjectaRecord }) {
                 <div className="font-medium">{meta.eruptionStyle.replace(/_/g, ' ')}</div>
               </div>
               <div>
-                <span className="text-muted-foreground">Type</span>
-                <div className="font-medium">{meta.ventType}</div>
+                <span className="text-muted-foreground">Shape</span>
+                <div className="font-medium">{meta.ventShape}</div>
               </div>
               <div>
                 <span className="text-muted-foreground">Summit</span>
@@ -156,12 +156,8 @@ function RecordDetailRow({ record }: { record: EjectaRecord }) {
                 <div className="font-medium tabular-nums">{height}m (base Y={meta.baseY})</div>
               </div>
               <div>
-                <span className="text-muted-foreground">Silicate</span>
-                <div className="font-medium tabular-nums">{fmtPct(meta.silicateLevel)}</div>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Gas Content</span>
-                <div className="font-medium tabular-nums">{fmtPct(meta.gasContent)}</div>
+                <span className="text-muted-foreground">SiO₂</span>
+                <div className="font-medium tabular-nums">{meta.silicaWt.toFixed(1)} wt%</div>
               </div>
               <div>
                 <span className="text-muted-foreground">Crater Radius</span>

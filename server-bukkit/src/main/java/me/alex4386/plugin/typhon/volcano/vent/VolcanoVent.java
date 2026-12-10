@@ -237,7 +237,7 @@ public class VolcanoVent {
         this.shutdown();
 
         if (volcano != null) {
-            // delete subvent file
+            // delete the vent's file
             if (this.isMainVent()) {
                 try {
                     volcano.delete();

@@ -224,6 +224,70 @@ public final class Settings {
             Apply.LIVE, Scope.VOLCANO, 0, 10_000, 25, "1/km",
             "Earthquakes per kilometre a dike tip advances"));
 
+    public static final Setting UNREST_BACKGROUND_QUAKES = register(Setting.number("unrest.backgroundQuakes",
+            Apply.LIVE, Scope.VOLCANO, 0, 1e6, 1, "1/day",
+            "Volcano-tectonic earthquakes per day with no overpressure"));
+
+    public static final Setting UNREST_SEISMIC_EFFICIENCY = register(Setting.number("unrest.seismicEfficiency",
+            Apply.LIVE, Scope.VOLCANO, 0, 1, 1e-3, "fraction",
+            "Share of the conduit flow's mechanical power radiated as tremor"));
+
+    // ---- conduit and clasts (the coefficients of the conduit model, per volcano) ------------------
+
+    public static final Setting CONDUIT_FRICTION = conduit("friction", 1e-4, 1, 0.02, "ratio",
+            "Darcy friction factor of turbulent flow in the conduit");
+    public static final Setting CONDUIT_FRAGMENTATION_POROSITY = conduit("fragmentationPorosity", 0.3, 0.95, 0.75, "fraction",
+            "Gas volume fraction at which the magma foam breaks into fragments");
+    public static final Setting CONDUIT_PERMEABILITY = conduit("permeability", 1e-18, 1e-6, 1e-11, "m²",
+            "Permeability of the bubble network gas escapes through");
+    public static final Setting CONDUIT_GAS_VISCOSITY = conduit("gasViscosity", 1e-6, 1e-3, 3e-5, "Pa·s",
+            "Viscosity of the magmatic gas");
+    public static final Setting CONDUIT_BUBBLE_DIAMETER = conduit("bubbleDiameter", 1e-5, 10, 0.03, "m",
+            "Size of a bubble that rises through the melt on its own");
+    public static final Setting CONDUIT_COALESCENCE_VISCOSITY = conduit("coalescenceViscosity", 1, 1e12, 1e3, "Pa·s",
+            "Melt viscosity above which bubbles no longer merge into slugs");
+    public static final Setting CONDUIT_SLUG_LENGTH = conduit("slugLength", 0.1, 1000, 4, "radii",
+            "Length of a gas slug in conduit radii");
+    public static final Setting CONDUIT_SLUG_EJECTA_RATIO = conduit("slugEjectaRatio", 0, 1e6, 50, "kg/kg",
+            "Magma a bursting slug throws out per kilogram of its gas");
+    public static final Setting CONDUIT_THERMAL_DIFFUSIVITY = conduit("thermalDiffusivity", 1e-9, 1e-3, 1e-6, "m²/s",
+            "Thermal diffusivity of the rising magma, for its freezing in the conduit");
+    public static final Setting CONDUIT_CRITICAL_GRAETZ = conduit("criticalGraetz", 0.01, 1e6, 10, "ratio",
+            "Graetz number below which rising magma freezes in the conduit");
+    public static final Setting CONDUIT_BRITTLE_STRESS = conduit("brittleStress", 1e3, 1e12, 1e8, "Pa",
+            "Stress at which melt breaks like glass instead of flowing");
+    public static final Setting CONDUIT_DOME_VISCOSITY = conduit("domeViscosity", 1, 1e20, 1e9, "Pa·s",
+            "Lava viscosity at which it piles up as a dome instead of flowing away");
+    public static final Setting CONDUIT_COLLAPSE_RICHARDSON = conduit("collapseRichardson", 1e-6, 100, 0.03, "ratio",
+            "Source Richardson number at which half of an eruption column collapses");
+    public static final Setting CONDUIT_FOUNTAIN_OPACITY_RATE = conduit("fountainOpacityRate", 1, 1e12, 1e5, "kg/s",
+            "Mass rate at which a lava fountain shields its own interior from cooling");
+    public static final Setting CONDUIT_WATER_ACCESS = conduit("waterAccess", 0, 1, 0.1, "fraction",
+            "Share of the water flowing over the vent rim that mixes with the magma");
+    public static final Setting CONDUIT_OPTIMAL_WATER_RATIO = conduit("optimalWaterRatio", 1e-3, 100, 0.3, "kg/kg",
+            "Water to magma mass ratio of the most violent steam explosions");
+    public static final Setting CONDUIT_WATER_SUPPRESSION_DEPTH = conduit("waterSuppressionDepth", 0.1, 10_000, 60, "m",
+            "Water depth over which its pressure suppresses steam explosions");
+
+    public static final Setting CLAST_ASH_MEDIAN = clast("ashMedian", 1e-7, 1, 5e-4, "m",
+            "Median size of brittle ash fragments before the gas correction");
+    public static final Setting CLAST_FLUID_MEDIAN = clast("fluidMedian", 1e-4, 10, 0.05, "m",
+            "Median size of fluid spatter");
+    public static final Setting CLAST_SIGMA_PHI = clast("sigmaPhi", 0.1, 10, 2, "phi",
+            "Spread of the log-normal fragment sizes");
+    public static final Setting CLAST_BOMB_SIZE = clast("bombSize", 1e-3, 10, 0.064, "m",
+            "Size above which a fragment is a bomb");
+    public static final Setting CLAST_PDC_FINES_SIZE = clast("pdcFinesSize", 1e-6, 1, 1e-3, "m",
+            "Fragments finer than this stay in a pyroclastic flow");
+    public static final Setting CLAST_DENSITY = clast("density", 100, 4000, 1500, "kg/m³",
+            "Density of the fragments");
+    public static final Setting CLAST_DRAG = clast("drag", 0.01, 10, 1, "ratio",
+            "Drag coefficient of a flying fragment");
+    public static final Setting CLAST_HEAT_CAPACITY = clast("heatCapacity", 100, 5000, 1200, "J/kg/K",
+            "Specific heat of the fragments");
+    public static final Setting CLAST_HEAT_TRANSFER = clast("heatTransfer", 1, 1e5, 700, "W/m²/K",
+            "Heat a flying fragment loses per area and kelvin");
+
     /** History a Gaia site is run through before players meet it: a boundary condition. */
     public static final Setting GAIA_SITE_AGE = register(Setting.number("gaia.siteAge",
             Apply.LIVE, Scope.WORLD, 0, 1e9, 10_000, "yr",
@@ -316,6 +380,14 @@ public final class Settings {
     public static Setting speed(String name, double builtIn, String description) {
         return register(Setting.number("speed." + name, Apply.LIVE, Scope.VOLCANO, 0, 1_000_000_000, builtIn,
                 "×", description));
+    }
+
+    private static Setting conduit(String name, double min, double max, double builtIn, String unit, String description) {
+        return register(Setting.number("conduit." + name, Apply.LIVE, Scope.VOLCANO, min, max, builtIn, unit, description));
+    }
+
+    private static Setting clast(String name, double min, double max, double builtIn, String unit, String description) {
+        return register(Setting.number("clast." + name, Apply.LIVE, Scope.VOLCANO, min, max, builtIn, unit, description));
     }
 
     /** The setting of that key, or null. */

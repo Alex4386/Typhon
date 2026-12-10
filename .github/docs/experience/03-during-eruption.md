@@ -10,10 +10,11 @@ When a volcano erupts, you'll experience the combined force of all volcanic haza
 ## Starting an Eruption
 
 ```
-/volcano <volcano_name> mainvent start
+/volcano <volcano_name> start <style> [for <duration>]
 ```
 
-The volcano will begin erupting based on its configured style (Hawaiian, Strombolian, or Vulcanian).
+The volcano begins erupting in the style you asked for (Hawaiian, Strombolian, Vulcanian, ...); the
+solver chose the magma and conduit that give it.
 
 ## The Five Major Threats
 
@@ -334,7 +335,7 @@ Viscous lava oozes to form a dome that grows over time.
 When you've seen enough:
 
 ```
-/volcano <volcano_name> mainvent stop
+/volcano <volcano_name> stop
 ```
 
 ![Eruption stopping](placeholder-eruption-stop.png)

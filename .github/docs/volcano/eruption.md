@@ -5,13 +5,25 @@
 
 Volcanic eruptions occur when molten rock, gas, and ash escape from the magma chamber to the surface. Typhon simulates realistic volcanic behavior based on real-life volcanoes.
 
-## Controlling Your Volcano's Fury
+## Starting and stopping
 
-> [!NOTE]  
-> These commands refer to the main vent. For controlling subsidiary vents, see the [Eruption Vents](./vents.md#commands) documentation.
+Who starts an eruption depends on the volcano's mode (`/volcano <v> mode [dynamics|guided|manual]`):
 
-To start or stop a volcanic eruption:  
-`/volcano <volcano_name> mainvent <start|stop>`
+- **dynamics**: physics. Magma rises from the deep source, collects in reservoirs, and erupts when
+  a dike reaches the surface. You can still open a conduit by hand with `/volcano <v> start`, on the
+  reservoir under the vent.
+- **guided** (the mode of a volcano you create): you name a style, and Typhon works out the magma,
+  pressure and conduit under which the physics gives that style.
+  `/volcano <v> start [vent] <style> [kg/s] [for <duration>|indefinite]`. Without a duration the
+  eruption lasts as long as that style typically does; with `for 6h` it is sized to end after
+  about six hours; `indefinite` keeps it going until you stop it (Vulcanian and Plinian eruptions
+  repeat instead, since they have no steady state). Physics still ends it, not a timer.
+  `/volcano <v> vent <vent> extend <duration|indefinite>` changes that, counted from now.
+- **manual**: `/volcano <v> start [vent]` erupts the vent's [`magma.*` and `lava.supply`](./config_nodes.md)
+  as they are, until you stop it.
+
+`/volcano <v> stop [vent]` plugs the conduit in every mode. `pause` and `resume` halt and continue
+all of the volcano's physics.
 
 ## Eruption Styles
 
@@ -91,15 +103,14 @@ The most powerful and destructive eruptions, featuring enormous ash plumes that 
 Viscous lava oozes from the vent to form a dome structure that grows over time. When the dome reaches a critical size, it can collapse or explode, triggering pyroclastic flows.
 
 
-## Setting Your Eruption Style
+## Asking for a style
 
-To change your volcano's eruption style:
-`/volcano <volcano_name> mainvent style <style>`  
-
-Where `<style>` is one of: `hawaiian`, `strombolian`, or `vulcanian`
-
-> [!TIP]  
-> When you set an eruption style, Typhon automatically configures the appropriate [silica content](./lava.md#silica-content) and other [technical parameters](./config_nodes.md) to create realistic behavior for that eruption type. This is equivalent to running `/volcano <volcano_name> mainvent config erupt:autoconfig confirm`.
+A style is never forced. In guided mode `start <style>` solves for it; the reply says which magma,
+pressure and conduit radius it chose, and how far inside that style they are. Set
+`eruption.style` on a vent to make a style the default of its `start`. On a volcano with a real
+reservoir, `/volcano <v> vent <vent> style <style>` shows what pressure and conduit the reservoir's
+own magma would need; `apply` holds them. What actually erupts is classified as it goes, and
+`/volcano <v> vent <vent>` shows the style asked for beside the style observed.
 
 ## The Volcano's Base
 
@@ -112,5 +123,5 @@ The `baseY` parameter defines the volcano's foundation level:
 > [!NOTE]
 > When changing to `strombolian` or `vulcanian` eruption styles, `baseY` is automatically adjusted based on current cone height.
 
-To manually reset the base height:
-`/volcano <volcano_name> mainvent config bombs:resetBaseY`
+To set it, or let it follow the summit again:
+`/volcano <v> vent <vent> set bombs.baseY <y|auto>`

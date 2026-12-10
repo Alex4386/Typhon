@@ -3,118 +3,67 @@
 
 # Volcanic Vents
 
-Volcanic eruptions don't always occur from a single crater at the summit. Volcanic systems often feature various "gateways" where magma reaches the surface, including fissures and multiple active vents.
-
-Typhon simulates these diverse volcanic vent systems.
+Volcanic eruptions don't always occur from a single crater at the summit. Magma reaches the surface
+through several openings: craters, fissures, and vents on the flanks.
 
 <img src="/.github/docs/volcano/assets/multi-vents.png" align="center" width="400" />
-Just as the image shows, Typhon can implement multiple vents with "own" type (fissure, crater). each erupting on its own.
 
-## Types of Volcanic Vents
+A volcano in Typhon has one or more vents, each with its own shape, erupting on its own.
 
-Typhon supports multiple vent types that produce different eruption patterns:
+## Vent shape
 
-### Crater Vents
+### Crater
+A circular opening. Lava fountains and flows spread from its centre, and repeated eruptions build a
+symmetric cone.
 
-Circular openings at the summit of a volcanic cone.
-
-**Features**:
-- Crater vents erupt from a central point
-- Lava fountains and flows radiate from the central vent
-- Builds symmetric cone with repeated eruptions
-- Crater size influences eruption characteristics
-
-**Configuration**:
 ```
-/volcano <volcano_name> mainvent style crater
-/volcano <volcano_name> mainvent config vent:craterRadius <radius>
+/volcano <v> vent <vent> set vent.shape crater
+/volcano <v> vent <vent> set vent.radius <blocks>
 ```
 
-### Fissure Vents
+### Fissure
+A line that erupts along its length, a "curtain of fire". It builds elongated ridges and lava
+fields rather than a cone.
 
-Linear cracks that produce "curtains of fire" as lava erupts along a line.
-
-**Features**:
-- Lava emerges along a linear crack rather than from a point
-- Multiple lava fountains line up along the fissure
-- Resulting landforms are elongated rather than conical
-- Ideal for creating lava fields and shield volcanoes
-
-**Configuration**:
 ```
-/volcano <volcano_name> mainvent style fissure
-/volcano <volcano_name> mainvent config vent:fissureAngle auto
-/volcano <volcano_name> mainvent config vent:fissureLength <length>
+/volcano <v> vent <vent> set vent.shape fissure
+/volcano <v> vent <vent> set vent.fissure.angle auto
+/volcano <v> vent <vent> set vent.fissure.length <blocks>
 ```
 
-## Multi-Vent Volcanic Systems
+`vent.fissure.angle auto` takes the direction you look in.
 
-Volcanic complexes often feature multiple active vents, including summit craters and flank vents along fissure systems.
+## Several vents
+A volcano's first vent is called `main`. More vents come two ways:
 
-Typhon supports complex multi-vent volcanic systems:
+- **You add one**: `/volcano <v> vent add <name> [crater|fissure] [degrees|auto] [at …]`, at your
+  position or the one you give.
+- **A dike opens one**: when magma breaks out on the flank instead of at the main vent, the volcano
+  gets a vent there, named `flank-1`, `flank-2` and so on.
 
-### Main Vent
+`/volcano <v> vent` lists the vents. `/volcano <v> vent <vent> main` makes a vent the main one, and
+`/volcano <v> vent <vent> remove` removes a vent that is not.
 
-When you create a volcano, a main vent is automatically established as the primary eruption center, typically at the summit.
+### Monogenetic and polygenetic vents
+Whether a vent can erupt again follows from the plumbing under it, and `/volcano <v> vent <vent>`
+shows it with the reason:
 
-### Creating Subsidiary Vents
+- **polygenetic**: a reservoir lies under the vent, so its conduit can reopen;
+- **monogenetic**: the vent was fed by a dike straight from the deep source; once that dike
+  freezes, the next pulse breaks out somewhere else.
 
-Create additional vents for your volcano:
+No command sets it, and it can change as a reservoir forms or dies.
 
-Create a crater-type subsidiary vent:  
-`/volcano <volcano_name> create crater <subvent_name>`
+## Commands of a vent
+| Command | What it does |
+|---|---|
+| `/volcano <v> vent <vent>` | Alert, the style asked for and the style observed, genesis, lava, and the summit with its direction and distance from you. |
+| `/volcano <v> start [vent] …` / `stop [vent]` | Open or plug the vent's conduit. See [Eruption](./eruption.md). |
+| `/volcano <v> vent <vent> set [key] [value]` | The vent's [nodes](./config_nodes.md). |
+| `/volcano <v> vent <vent> style <style> [apply]` | What a style needs of the reservoir under the vent. |
+| `/volcano <v> vent <vent> extend <duration\|indefinite>` | Change how long a guided eruption runs. |
+| `/volcano <v> vent <vent> goto [summit] [player]` | Teleport to the vent or its summit. |
+| `/volcano <v> vent <vent> cool` | Freeze this vent's lava. |
+| `/volcano <v> vent <vent> build [off\|height <y>]` | The [builder](./builder.md). |
 
-Create a fissure-type subsidiary vent:  
-`/volcano <volcano_name> create fissure <subvent_name>`
-
-Create a subsidiary vent near a player:  
-`/volcano <volcano_name> create autovent <subvent_name> <player_name>`
-
-### Monogenetic vs. Polygenetic Vents
-
-Vents are classified based on their eruption frequency:
-
-**Monogenetic Vents**: Erupt only once and become extinct, representing a single eruptive event.
-
-**Polygenetic Vents**: Erupt repeatedly over time, with the same vent system remaining active for extended periods.
-
-Configure vent behavior:
-
-Check a vent's current genesis mode:  
-`/volcano <volcano_name> mainvent genesis`
-
-Set a vent's genesis mode:  
-`/volcano <volcano_name> mainvent genesis <mode>`  
-Where `<mode>` is either `monogenetic` or `polygenetic`
-
-## Managing Your Volcanic Vent System
-
-### Vent Control Commands
-
-> [!NOTE]  
-> The following examples use `mainvent`. For subsidiary vents, replace `mainvent` with `subvent <subvent_name>`:  
-> `/volcano <volcano_name> subvent <subvent_name> <command> <args>`
-
-Start or stop an eruption:  
-`/volcano <volcano_name> mainvent <start|stop>`
-
-Find the highest point of a vent:  
-`/volcano <volcano_name> mainvent summit`
-
-Configure vent parameters:  
-`/volcano <volcano_name> mainvent config <parameter> <value>`  
-See [Config Nodes](./config_nodes.md) for detailed configuration options.
-
-### Vent Management Commands
-
-Switch the main vent with a subsidiary vent:  
-`/volcano <volcano_name> subvent <subvent_name> switch`
-
-Delete a subsidiary vent:  
-`/volcano <volcano_name> subvent <subvent_name> delete`
-
-Access builder options for a vent:  
-`/volcano <volcano_name> mainvent builder <options>`  
-See [Builder](./builder.md) for more information on volcano construction.
-
-
+All commands are listed in [Commands](../commands.md).

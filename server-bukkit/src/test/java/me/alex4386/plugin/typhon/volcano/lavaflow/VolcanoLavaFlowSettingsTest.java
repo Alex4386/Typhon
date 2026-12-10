@@ -2,10 +2,11 @@ package me.alex4386.plugin.typhon.volcano.lavaflow;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentConfigNodeManager;
+import me.alex4386.typhon.core.command.ConfigNode;
+import me.alex4386.typhon.core.command.ConfigNodes;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.plumbing.Plumbing;
-import me.alex4386.typhon.core.physics.MagmaSystemConfig;
+import me.alex4386.typhon.core.physics.ConduitConfig;
 import org.json.simple.JSONObject;
 import org.json.simple.parser.JSONParser;
 import org.junit.jupiter.api.Test;
@@ -44,11 +45,12 @@ class VolcanoLavaFlowSettingsTest {
 
     @Test
     void theTimersAreNoConfigNodesAndTheSupplyIsOne() {
-        assertNull(VolcanoVentConfigNodeManager.getInfo("lavaflow:flowed"));
-        assertNull(VolcanoVentConfigNodeManager.getInfo("lavaflow:delay"));
-        for (String key : new String[] {"lavaflow:supply", "lavaflow:silicateLevel", "lavaflow:gasContent",
-                "lavaflow:usePouredLava", "lavaflow:allowPickUp"}) {
-            assertNotNull(VolcanoVentConfigNodeManager.getInfo(key), key);
-        }
+        assertNull(ConfigNodes.get(ConfigNode.Kind.VENT, "lava.flowed"));
+        assertNull(ConfigNodes.get(ConfigNode.Kind.VENT, "lava.delay"));
+        assertNotNull(ConfigNodes.get(ConfigNode.Kind.VENT, "lava.supply"));
+        assertNotNull(ConfigNodes.get(ConfigNode.Kind.VENT, "magma.silica"));
+        assertNotNull(ConfigNodes.get(ConfigNode.Kind.VENT, "magma.water"));
+        assertNotNull(ConfigNodes.get(ConfigNode.Kind.VOLCANO, "lava.acceptPoured"));
+        assertNotNull(ConfigNodes.get(ConfigNode.Kind.VOLCANO, "lava.allowPickUp"));
     }
 }

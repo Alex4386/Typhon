@@ -19,9 +19,9 @@ export function LavaFlowTab({ vent, configNodes, onSetConfig }: {
   const lagSeconds = vent.lavaLagSeconds ?? 0;
   const volume = (m3: number) => m3 >= 1e6 ? `${(m3 / 1e6).toFixed(2)}M m³` : `${Math.round(m3).toLocaleString()} m³`;
 
-  const silicateNode = configNodes.find(n => n.key === 'lavaflow:silicateLevel');
-  const gasNode = configNodes.find(n => n.key === 'lavaflow:gasContent');
-  const otherNodes = configNodes.filter(n => n.key !== 'lavaflow:silicateLevel' && n.key !== 'lavaflow:gasContent');
+  const silicateNode = configNodes.find(n => n.key === 'magma.silica');
+  const gasNode = configNodes.find(n => n.key === 'magma.water');
+  const otherNodes = configNodes.filter(n => n.key !== 'magma.silica' && n.key !== 'magma.water');
 
   return (
     <div className="space-y-4">
@@ -106,10 +106,10 @@ export function LavaFlowTab({ vent, configNodes, onSetConfig }: {
       {/* Silicate & Gas sliders */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {silicateNode && (
-          <SilicateSlider node={silicateNode} onChange={v => onSetConfig('lavaflow:silicateLevel', v)} />
+          <SilicateSlider node={silicateNode} onChange={v => onSetConfig('magma.silica', v)} />
         )}
         {gasNode && (
-          <GasContentSlider node={gasNode} onChange={v => onSetConfig('lavaflow:gasContent', v)} />
+          <GasContentSlider node={gasNode} onChange={v => onSetConfig('magma.water', v)} />
         )}
       </div>
 

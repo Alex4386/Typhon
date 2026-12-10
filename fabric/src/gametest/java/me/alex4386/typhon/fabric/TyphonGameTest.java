@@ -36,14 +36,14 @@ public class TyphonGameTest {
         CommandSourceStack source = server.createCommandSourceStack().withLevel(level)
                 .withPosition(Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO))).withSuppressedOutput();
 
-        server.getCommands().performPrefixedCommand(source, "typhon delete gametest"); // left by a failed run
+        server.getCommands().performPrefixedCommand(source, "volcano gametest delete"); // left by a failed run
         // the flat test world has one block under its sea level: too thin to derive the underground scale from
         server.getCommands().performPrefixedCommand(source, "typhon settings world scale.underground 50");
-        server.getCommands().performPrefixedCommand(source, "typhon create gametest");
+        server.getCommands().performPrefixedCommand(source, "typhon create gametest manual" + at(helper));
         FabricVolcano volcano = TyphonMod.volcanoes.get("gametest");
         helper.assertTrue(volcano != null, "the command creates the volcano");
         helper.assertTrue(volcano.dimension.equals(level.dimension().identifier().toString()), "in the source's dimension");
-        server.getCommands().performPrefixedCommand(source, "typhon create GameTest");
+        server.getCommands().performPrefixedCommand(source, "typhon create GameTest manual" + at(helper));
         helper.assertTrue(!TyphonMod.volcanoes.containsKey("GameTest"),
                 "a name that differs only in case is the same folder on some systems: refused");
 
@@ -88,7 +88,7 @@ public class TyphonGameTest {
         helper.assertTrue(volcano.core.mode() == me.alex4386.typhon.core.plumbing.ControlMode.MANUAL && !volcano.erupting()
                 && volcano.core.plumbing.reservoirs().isEmpty() && !volcano.step(TyphonMod.PERIOD_TICKS).started(), "quiet until opened");
         // start opens a conduit on a user's flux: the plumbing engine erupts it on a real level, and the state reaches the wire unchanged
-        server.getCommands().performPrefixedCommand(source, "typhon start gametest");
+        server.getCommands().performPrefixedCommand(source, "volcano gametest start");
         helper.assertTrue(volcano.conduit() != null, "start opens a conduit");
         in.runtime().tick(TyphonMod.PERIOD_TICKS);
         EruptionDriver.Tick tick = volcano.step(TyphonMod.PERIOD_TICKS);
@@ -136,17 +136,23 @@ public class TyphonGameTest {
                 && loaded.magma().equals(volcano.magma())
                 && loaded.core.plumbing.site().supply.equals(volcano.core.plumbing.site().supply)
                 && loaded.core.mode() == volcano.core.mode()
-                && loaded.driver.config.permeabilityM2 == volcano.driver.config.permeabilityM2, "state survives the save");
-        server.getCommands().performPrefixedCommand(source, "typhon settings world speed.succession -1");
+                && loaded.core.ventMagma("main").equals(volcano.core.ventMagma("main")), "state survives the save");
+        server.getCommands().performPrefixedCommand(source, "typhon settings world speed.succession inherit");
         helper.assertTrue(loaded.settings.get(Settings.SPEED_SUCCESSION) == 100, "-1 follows the parent again");
 
-        server.getCommands().performPrefixedCommand(source, "typhon stop gametest");
+        server.getCommands().performPrefixedCommand(source, "volcano gametest stop");
         helper.assertTrue(loaded.conduit() == null && !loaded.erupting(), "stop closes the conduit");
-        server.getCommands().performPrefixedCommand(source, "typhon delete gametest");
+        server.getCommands().performPrefixedCommand(source, "volcano gametest delete");
         TyphonMod.save();
         helper.assertTrue(!TyphonMod.volcanoes.containsKey("gametest")
                 && !TyphonMod.dimension(level).runtime().store.volcanoes().names().contains("gametest"), "deleted, with its folder");
         helper.succeed();
+    }
+
+    /** Where a test's command acts: the test's origin, as the console gives it ({@code at <x> <y> <z> <world>}). */
+    private static String at(GameTestHelper helper) {
+        BlockPos p = helper.absolutePos(BlockPos.ZERO);
+        return " at " + p.getX() + " " + p.getY() + " " + p.getZ() + " " + helper.getLevel().dimension().identifier();
     }
 
     /** Ticks of a dimension as the server runs them: the simulation, then its reads and writes of the level. */
@@ -174,7 +180,7 @@ public class TyphonGameTest {
         }
         // the flat test world has one block under its sea level: too thin to derive the underground scale from
         server.getCommands().performPrefixedCommand(source, "typhon settings world scale.underground 50");
-        server.getCommands().performPrefixedCommand(source, "typhon create lavatest");
+        server.getCommands().performPrefixedCommand(source, "typhon create lavatest manual" + at(helper));
         FabricVolcano volcano = TyphonMod.volcanoes.get("lavatest");
         volcano.enabled(false); // only the lava is under test
         FabricWorld world = new FabricWorld(level);
@@ -276,7 +282,7 @@ public class TyphonGameTest {
 
         // deleting the volcano freezes what is molten: rock by real volume, no lava left behind
         LavaField field = volcano.lava();
-        server.getCommands().performPrefixedCommand(source, "typhon delete lavatest");
+        server.getCommands().performPrefixedCommand(source, "volcano lavatest delete");
         LavaField.Stats frozen = field.stats();
         helper.assertTrue(frozen.cells() == 0 && frozen.waitingCells() == 0, "nothing is molten or waiting: " + frozen);
         helper.assertTrue(Math.abs(frozen.eruptedM3() - frozen.solidifiedM3() - frozen.droppedM3()) < 1e-6 * frozen.eruptedM3()
@@ -360,7 +366,7 @@ public class TyphonGameTest {
         FabricVolcano left = TyphonMod.volcanoes.get("heattest"); // by a failed run
         if (left != null) TyphonMod.remove(left);
         server.getCommands().performPrefixedCommand(source, "typhon settings world scale.underground 50");
-        server.getCommands().performPrefixedCommand(source, "typhon create heattest");
+        server.getCommands().performPrefixedCommand(source, "typhon create heattest manual" + at(helper));
         FabricVolcano volcano = TyphonMod.volcanoes.get("heattest");
         helper.assertTrue(volcano != null, "created");
         volcano.enabled(false);
@@ -411,7 +417,7 @@ public class TyphonGameTest {
         helper.assertTrue(runtime.diagnostics.engines().stream().anyMatch(line -> line.startsWith("heat ")), "the engines report");
         server.getCommands().performPrefixedCommand(source, "typhon debug engines");
         server.getCommands().performPrefixedCommand(source, "typhon debug cell");
-        server.getCommands().performPrefixedCommand(source, "typhon debug cell " + x + " " + y + " " + z);
+        server.getCommands().performPrefixedCommand(source, "typhon debug cell at " + x + " " + y + " " + z);
 
         // groundwater and gas: a patch over the heat, fed by the cave observer's reads; simulated only
         helper.assertTrue(runtime.water.patchCount() > 0, "the heat brought a groundwater patch");
@@ -442,10 +448,10 @@ public class TyphonGameTest {
             helper.assertTrue(runtime.inspect.line(layer, x, y, z).equals(me.alex4386.typhon.core.inspect.Inspector.line(layer, sample)),
                     "the inspect line is the fields': " + runtime.inspect.line(layer, x, y, z));
         // the toggle needs a player: from the test's command source it says so and changes nothing
-        server.getCommands().performPrefixedCommand(source, "typhon debug inspect water");
+        server.getCommands().performPrefixedCommand(source, "typhon inspect layer water");
         helper.assertTrue(runtime.inspect.sessions() == 0, "no session without a player");
 
-        server.getCommands().performPrefixedCommand(source, "typhon delete heattest");
+        server.getCommands().performPrefixedCommand(source, "volcano heattest delete");
         helper.assertTrue(!TyphonMod.volcanoes.containsKey("heattest"), "deleted");
         helper.assertTrue(runtime.heat.section(sectionKey) != null, "the warm ground outlives its volcano");
         for (int i = 0; i < row.length; i++) {
@@ -470,7 +476,7 @@ public class TyphonGameTest {
         FabricVolcano left = TyphonMod.volcanoes.get("magmatest"); // by a failed run
         if (left != null) TyphonMod.remove(left);
         server.getCommands().performPrefixedCommand(source, "typhon settings world scale.underground 50");
-        server.getCommands().performPrefixedCommand(source, "typhon create magmatest");
+        server.getCommands().performPrefixedCommand(source, "typhon create magmatest manual" + at(helper));
         FabricVolcano volcano = TyphonMod.volcanoes.get("magmatest");
         helper.assertTrue(volcano != null, "created");
         TyphonMod.Dimension in = volcano.in;
@@ -625,7 +631,7 @@ public class TyphonGameTest {
         world.place(n, xs, ys, zs, kinds, modes);
 
         // leave the plot as it was
-        server.getCommands().performPrefixedCommand(source, "typhon delete magmatest");
+        server.getCommands().performPrefixedCommand(source, "volcano magmatest delete");
         helper.assertTrue(!TyphonMod.volcanoes.containsKey("magmatest"), "deleted");
         pump(reopened, 40); // the magma froze with its volcano: its blocks are written as rock
         int molten = 0;
@@ -720,6 +726,67 @@ public class TyphonGameTest {
             helper.assertTrue(erupted[0] >= 0, "waiting");
             helper.assertTrue(erupted[0] >= 14 * 20 && erupted[0] <= 32 * 20, "erupted after " + erupted[0] + " ticks: the countdown is not in seconds");
         });
+    }
+
+    /**
+     * The commands are the core's tree, whole: every node the mod runs is in the dispatcher under
+     * /typhon, /volcano and /vol, with nothing else; and a guided start through it is the core's.
+     */
+    @GameTest
+    public void theCommandTreeIsRegisteredWhole(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        me.alex4386.typhon.core.command.CommandTree tree = FabricCommands.tree;
+        java.util.Set<String> expected = new java.util.TreeSet<>();
+        for (me.alex4386.typhon.core.command.Node n : tree.all()) {
+            boolean shown = true;
+            for (me.alex4386.typhon.core.command.Node up = n; up != null; up = up.parent()) shown &= tree.visible(up);
+            if (shown) expected.add(n.path());
+        }
+        java.util.Set<String> registered = new java.util.TreeSet<>();
+        com.mojang.brigadier.tree.RootCommandNode<CommandSourceStack> root = server.getCommands().getDispatcher().getRoot();
+        for (String name : new String[] {"typhon", "volcano"}) walk(root.getChild(name), "/" + name, registered);
+        helper.assertTrue(expected.equals(registered), "the dispatcher holds the tree: missing " + diff(expected, registered) + ", extra "
+                + diff(registered, expected));
+        java.util.Set<String> alias = new java.util.TreeSet<>();
+        walk(root.getChild("vol"), "/volcano", alias);
+        helper.assertTrue(alias.equals(registered.stream().filter(p -> p.startsWith("/volcano")).collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new))),
+                "/vol is /volcano");
+        helper.assertTrue(root.getChild("typhon").getChild("gaia").getChild("candidates") != null && root.getChild("typhon").getChild("gaia").getChild("spawn") == null,
+                "what only the Paper plugin runs is not offered here");
+
+        CommandSourceStack source = server.createCommandSourceStack().withLevel(level)
+                .withPosition(Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO))).withSuppressedOutput();
+        FabricVolcano left = TyphonMod.volcanoes.get("treetest");
+        if (left != null) TyphonMod.remove(left);
+        server.getCommands().performPrefixedCommand(source, "typhon settings world scale.underground 50");
+        server.getCommands().performPrefixedCommand(source, "typhon create treetest" + at(helper));
+        FabricVolcano volcano = TyphonMod.volcanoes.get("treetest");
+        helper.assertTrue(volcano != null && volcano.core.mode() == me.alex4386.typhon.core.plumbing.ControlMode.GUIDED, "created guided");
+        server.getCommands().performPrefixedCommand(source, "vol treetest start hawaiian for 6h");
+        me.alex4386.typhon.core.plumbing.ConduitState c = volcano.core.plumbing.conduit("main");
+        helper.assertTrue(c != null && c.guidedStyle == me.alex4386.typhon.core.physics.EruptionClassifier.Style.HAWAIIAN
+                && c.guidedTargetS == 6 * 3600, "a guided start through the dispatcher");
+        server.getCommands().performPrefixedCommand(source, "volcano treetest stop");
+        helper.assertTrue(volcano.core.plumbing.conduit("main") == null, "stopped");
+        server.getCommands().performPrefixedCommand(source, "volcano treetest delete");
+        helper.assertTrue(!TyphonMod.volcanoes.containsKey("treetest"), "deleted");
+        helper.succeed();
+    }
+
+    private static void walk(com.mojang.brigadier.tree.CommandNode<CommandSourceStack> node, String path, java.util.Set<String> out) {
+        out.add(path);
+        for (com.mojang.brigadier.tree.CommandNode<CommandSourceStack> child : node.getChildren()) {
+            if (child.getName().equals("args")) continue; // the trailing arguments, which the core parses
+            String word = child instanceof com.mojang.brigadier.tree.ArgumentCommandNode<?, ?> ? "<" + child.getName() + ">" : child.getName();
+            walk(child, path + " " + word, out);
+        }
+    }
+
+    private static java.util.Set<String> diff(java.util.Set<String> a, java.util.Set<String> b) {
+        java.util.Set<String> d = new java.util.TreeSet<>(a);
+        d.removeAll(b);
+        return d;
     }
 
     private static String budgetOf(me.alex4386.typhon.core.water.WaterBudget b) {

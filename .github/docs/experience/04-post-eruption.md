@@ -33,7 +33,7 @@ When the eruption stops, you're left with a dramatically changed landscape:
 After stopping an eruption, the volcano doesn't immediately go dormant:
 
 ```
-/volcano <volcano_name> status
+/volcano <volcano_name>
 ```
 
 **Status progression after eruption:**
@@ -67,7 +67,7 @@ The volcano gradually cools down, with each stage taking time.
 
 **Emergency cleanup:**
 ```
-/volcano <volcano_name> quickcool
+/volcano <volcano_name> cool
 ```
 ⚠️ Only for emergency server management - instantly solidifies all lava but disrupts natural formation
 
@@ -182,9 +182,9 @@ More complex life returns.
 
 ### Global Volcano Control
 
-Enable or disable succession for entire volcano:
+Turn recovery on or off for the whole volcano (Paper plugin):
 ```
-/volcano <volcano_name> succession <true|false>
+/volcano <volcano_name> set recovery.enabled <on|off>
 ```
 
 **Disable if you want to:**
@@ -200,9 +200,9 @@ Enable or disable succession for entire volcano:
 
 ### Per-Vent Control
 
-Control succession around specific vents:
+Control recovery around one vent; it follows the volcano until set:
 ```
-/volcano <volcano_name> mainvent config succession:enable <true|false>
+/volcano <volcano_name> vent <vent> set recovery.enabled <on|off|inherit>
 ```
 
 Useful if you have multiple vents and want different behaviors.
@@ -211,17 +211,19 @@ Useful if you have multiple vents and want different behaviors.
 
 Speed up succession in specific areas:
 
-1. **Enable the tool:**
+1. **Get the recovery tool:**
 ```
-/typhon succession enable
+/typhon recover on
 ```
 
-2. **Use the wooden shovel** - Right-click volcanic terrain to trigger succession
+2. **Use the tool** - Right-click volcanic terrain to let plants return there
 
-3. **Disable when done:**
+3. **Put it away when done:**
 ```
-/typhon succession disable
+/typhon recover off
 ```
+
+Or run it once at a position: `/volcano <volcano_name> recover here`.
 
 ![Manual succession tool](placeholder-manual-succession.png)
 
@@ -288,19 +290,14 @@ Understanding the full lifecycle helps you plan:
 
 ### Repeating Eruptions
 
-**Polygenetic volcanoes** (default) can erupt multiple times:
-```
-/volcano <volcano_name> mainvent genesis polygenetic
-```
+Whether a vent erupts again follows from what lies under it, and `/volcano <volcano_name> vent <vent>`
+shows it:
 
-The volcano remains active and can erupt again, cycling through the stages.
+**Polygenetic vents** have a reservoir under them, so their conduit can reopen and the volcano
+cycles through the stages again.
 
-**Monogenetic volcanoes** erupt only once:
-```
-/volcano <volcano_name> mainvent genesis monogenetic
-```
-
-After eruption, they become extinct and never erupt again.
+**Monogenetic vents** were fed by a dike straight from the deep source: once it freezes, the next
+pulse breaks out somewhere else.
 
 ## Long-Term Changes
 

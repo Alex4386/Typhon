@@ -71,6 +71,12 @@ public final class EngineSet {
         return dueWork;
     }
 
+    /** Forgets the measured times: the means start again from the next step. */
+    public void resetStats() {
+        java.util.Arrays.fill(lastNanos, 0);
+        java.util.Arrays.fill(avgNanos, 0);
+    }
+
     public List<Engine> engines() {
         return Collections.unmodifiableList(engines);
     }

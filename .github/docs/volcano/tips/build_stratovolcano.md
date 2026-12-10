@@ -15,15 +15,13 @@ Usually the basin of the volcano have `1/2` of the total height., and considerin
 
 Thus, the height of the basin should be `200 * 2/3 = 133`., so the y-level of the basin should be `133 + 64 = 197`.
 
-1. `/volcano <name> mainvent style crater`  
-   Set the style of the eruption to `crater` for building the basin.
-2. `/volcano <name> mainvent style hawaiian`
-   Set the style of the eruption to `hawaiian` for building the basin.
-3. `/volcano <name> mainvent builder y_threshold 197`  
-   Set the y_threshold to `197` for the basin.
-4. `/volcano <name> mainvent builder enable`
-   Enable the builder.
-5. `/volcano <name> mainvent start`
+1. `/volcano <name> vent main set vent.shape crater`  
+   A crater vent for the basin.
+2. `/volcano <name> vent main set eruption.style hawaiian`
+   Ask for Hawaiian eruptions for the basin (guided mode).
+3. `/volcano <name> vent main build height 197`  
+   Build up to Y `197` for the basin.
+4. `/volcano <name> start`
    Start the eruption.
 
 The volcano will automatically stop erupting when the y-level of the volcano reaches the threshold., Now you can build the cone on top of the basin.
@@ -31,20 +29,18 @@ The volcano will automatically stop erupting when the y-level of the volcano rea
 ## Building the andesite top of the volcano
 For the andesite top, the y_threshold should be `64 + 200 = 264`.
 
-1. `/volcano <name> mainvent style vulcanian`  
-   Set the style of the eruption to `vulcanian` for building the andesite top.
-2. `/volcano <name> mainvent builder y_threshold 264`
-    Set the y_threshold to `264` for the andesite top.
-3. `/volcano <name> mainvent builder enable`
-    Enable the builder.
-4. `/volcano <name> mainvent start`
+1. `/volcano <name> vent main set eruption.style vulcanian`  
+   Ask for Vulcanian eruptions for the andesite top.
+2. `/volcano <name> vent main build height 264`
+    Build up to Y `264` for the andesite top.
+3. `/volcano <name> start`
     Start the eruption.
 
 
 ## Disabling the builder
 To disable the builder, you need to run the following command:
 ```
-/volcano <name> mainvent builder disable
+/volcano <name> vent main build off
 ```
 
 # Other Tips

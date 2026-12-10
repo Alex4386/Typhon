@@ -58,13 +58,19 @@ public final class TyphonMod implements ModInitializer {
     public static final long PERIOD_TICKS = 10;
 
     /** What a user could expect and does not get yet; said in the command feedback. */
-    public static final String NOT_SIMULATED = "The magma system (chamber, unrest, vent output) and the lava it erupts "
-            + "run, and lava is placed as blocks. Not simulated here yet: bombs, ash fall, pyroclastic flows, calderas.";
 
     /** The volcanoes of the running server, by name. Server thread only. */
     public static final Map<String, FabricVolcano> volcanoes = new LinkedHashMap<>();
     /** The settings every world inherits: the overrides in {@link #settingsFile()}. Replaced when a server starts. */
     public static SettingsLayer SETTINGS = new SettingsLayer(SettingsLayer.Level.GLOBAL, "global", null, WorldProfile.NONE);
+
+    /** The running server, from the moment it starts; null before. */
+    static MinecraftServer server;
+
+    /** The open dimensions. */
+    static java.util.Collection<Dimension> dimensions() {
+        return dimensions.values();
+    }
 
     /** One dimension and what the core runs in it: its settings, cached reads, store, lava and volcanoes. */
     public record Dimension(String id, ServerLevel level, FabricWorld world, WorldRuntime runtime) {}
@@ -204,7 +210,7 @@ public final class TyphonMod implements ModInitializer {
         if (in != null) in.runtime().blockChanged(x, y, z);
     }
 
-    /** Players with the inspect display on (/typhon debug inspect), and the layer each looks at. Server thread only. */
+    /** Players with the inspect display on (/typhon inspect), and the layer each looks at. Server thread only. */
     private static final Map<UUID, InspectLayer> inspecting = new HashMap<>();
 
     /** Turns the inspect display of a player on in that layer, or off (null). */
@@ -275,7 +281,9 @@ public final class TyphonMod implements ModInitializer {
             if (in != null) in.runtime().chunkUnloaded(chunk.getPos().x(), chunk.getPos().z());
         });
         ServerTickEvents.END_SERVER_TICK.register(TyphonMod::tick);
-        CommandRegistrationCallback.EVENT.register((dispatcher, registries, selection) -> TyphonCommand.register(dispatcher));
+        ServerLifecycleEvents.SERVER_STARTING.register(running -> server = running);
+        CommandRegistrationCallback.EVENT.register((dispatcher, registries, selection) ->
+                FabricCommands.register(dispatcher, me.alex4386.typhon.core.command.TyphonCommands.build(new FabricActions())));
     }
 
     private static void onMessage(ServerPlayer player, VisualPayload payload) {

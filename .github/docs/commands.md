@@ -1,0 +1,105 @@
+[<  Return to Typhon Docs](/DOCS.md)
+
+# Commands
+<p align="right">Last Updated: <b>v1</b></p>
+
+`/typhon` is the server's, `/volcano` (or `/vol`) a volcano's. Both work the same on the Paper plugin
+and the Fabric mod, and from the console and the web API.
+
+- `<v>` is a volcano's name, `<vent>` a vent's (a volcano's first vent is `main`).
+- `[at …]` is `at <x> <y> <z> [world]`. A player may leave it out; the console and the web must give it.
+- `<duration>` is time on the world's physical clock: `90m`, `6h`, `3d`, `2y`, or world ticks such as `12000t`.
+  At the default `scale.time` of 3.6 s per tick, `1d` is one Minecraft day.
+- `inherit` makes a setting or a node follow the layer above again.
+- Without arguments, a command that has subcommands lists them.
+
+## Modes
+| Mode | Supply | Who starts an eruption | How it ends |
+|---|---|---|---|
+| `dynamics` | applied | physics | physics |
+| `guided` | applied | you, by naming a style: `start [vent] <style> [kg/s] [for <duration>\|indefinite]` | physics, or `stop` |
+| `manual` | none | you: `start [vent]` erupts the vent's `magma.*` at `lava.supply` | only `stop` |
+
+A volcano you create is `guided`; one that Gaia creates is `dynamics`. In `guided` and `manual`
+mode no body erupts by itself: dikes do not leave the bodies, and the deep source stops taking
+supply when it is full.
+
+## All commands
+<!-- commands: generated from the command tree, do not edit by hand -->
+| Command | What it does | Permission |
+|---|---|---|
+| `/typhon` | Typhon: version and the commands you may use. | `typhon` |
+| `/typhon help [path]` | usage of any command path. | `typhon` |
+| `/typhon create <name> [dynamics\|guided\|manual] [at <x> <y> <z> [world]]` | a volcano with a site and a main vent. | `typhon.create` |
+| `/typhon list [world]` | volcanoes: mode, alert, erupting, distance. | `typhon.list` (everyone) |
+| `/typhon near [at <x> <y> <z> [world]]` | volcanoes and vents near a position, and the hazards there. | `typhon.near` (everyone) |
+| `/typhon inspect [on\|off]` | the inspect display: live values of the block you look at. | `typhon.inspect` |
+| `/typhon inspect layer <heat\|water\|gas>` | what the display shows. | `typhon.inspect` |
+| `/typhon settings global [key] [value\|inherit]` | list / show / set a server-wide setting. | `typhon.settings` |
+| `/typhon settings world [world] [key] [value\|inherit]` | list / show / set a setting of a world (yours without one). | `typhon.settings` |
+| `/typhon settings volcano <volcano> [key] [value\|inherit]` | list / show / set a setting or node of this volcano. | `typhon.settings` |
+| `/typhon gaia` | Gaia, which places new volcanoes: enabled worlds and quotas. | `typhon.gaia` |
+| `/typhon gaia enable <world>` | let Gaia place volcanoes in a world. Paper plugin only. | `typhon.gaia.worlds` |
+| `/typhon gaia disable <world>` | stop Gaia placing volcanoes in a world. Paper plugin only. | `typhon.gaia.worlds` |
+| `/typhon gaia spawn [here\|<world>] [at <x> <y> <z> [world]]` | here: a site at the position; else survey a world and pick. Paper plugin only. | `typhon.gaia.spawn` |
+| `/typhon gaia candidates [world]` | lava pockets seen in loaded chunks, with their scores. | `typhon.gaia` |
+| `/typhon gaia spacing [blocks]` | get or set the least distance between two volcanoes. Paper plugin only. | `typhon.gaia` |
+| `/typhon sprint <years> [world]` | run the history of every dynamics volcano of a world ahead. | `typhon.sprint` |
+| `/typhon recover [on\|off]` | the recovery tool. Paper plugin only. | `typhon.recover` |
+| `/typhon web [token] [duration]` | dashboard link, or a temporary token. Paper plugin only. | `typhon.web` |
+| `/typhon debug engines [reset] [world]` | per-engine tick cost, active and quiet cells, lag, writes. | `typhon.debug` |
+| `/typhon debug budget <heat\|water\|gas\|magma> [volcano] [world]` | energy, water, gas or magma books and their imbalance. | `typhon.debug` |
+| `/typhon debug section <heat\|water\|gas\|magma> <x1> <z1> <x2> <z2> [world] [file]` | cross-section of a layer along a line, written to a file. | `typhon.debug` |
+| `/typhon debug dump <volcano> [file]` | a volcano's whole plumbing as JSON, written to a file. | `typhon.debug` |
+| `/typhon debug cell [at <x> <y> <z> [world]]` | everything the fields hold for one block (default: the one you look at). | `typhon.debug` |
+| `/typhon debug map <volcano>` | re-render a volcano on the web map. Paper plugin only. | `typhon.debug` |
+| `/volcano` | volcanoes; same as /typhon list. | `typhon.list` (everyone) |
+| `/volcano <volcano>` | a volcano: mode, alert, vents, reservoirs, holds, sprint. | `typhon.volcano.info` (everyone) |
+| `/volcano <volcano> help` | what can be done with this volcano. | `typhon.volcano.info` (everyone) |
+| `/volcano <volcano> start [vent] [manual\|reservoir\|<style>] [kg/s] [for <duration>\|indefinite]` | open a conduit: your feed (manual), the reservoir, or a style (guided). | `typhon.volcano.start` |
+| `/volcano <volcano> stop [vent]` | plug the conduit (every vent's without one given). | `typhon.volcano.stop` |
+| `/volcano <volcano> pause` | halt this volcano's physics. | `typhon.volcano.pause` |
+| `/volcano <volcano> resume` | continue this volcano's physics. | `typhon.volcano.pause` |
+| `/volcano <volcano> mode [dynamics\|guided\|manual]` | dynamics, guided or manual. | `typhon.volcano.mode` |
+| `/volcano <volcano> set [key] [value\|inherit]` | volcano settings and nodes, with what each inherits. | `typhon.volcano.set` |
+| `/volcano <volcano> vent` | the vents of the volcano. | `typhon.volcano.vent` |
+| `/volcano <volcano> vent add <name> [crater\|fissure] [degrees\|auto] [at <x> <y> <z> [world]]` | a vent at your position. | `typhon.volcano.vent.add` |
+| `/volcano <volcano> vent <vent>` | a vent: alert, styles asked and observed, genesis, lava, summit. | `typhon.volcano.info` (everyone) |
+| `/volcano <volcano> vent <vent> help` | what can be done with this vent. | `typhon.volcano.info` (everyone) |
+| `/volcano <volcano> vent <vent> set [key] [value\|inherit]` | vent nodes, with what each inherits. | `typhon.volcano.vent.set` |
+| `/volcano <volcano> vent <vent> style <style> [apply]` | solve the conditions for a style on the reservoir under the vent. | `typhon.volcano.vent.style` |
+| `/volcano <volcano> vent <vent> extend <duration\|indefinite>` | change how long a guided eruption runs, counted from now. | `typhon.volcano.vent.extend` |
+| `/volcano <volcano> vent <vent> main` | make it the main vent. | `typhon.volcano.vent.main` |
+| `/volcano <volcano> vent <vent> goto [summit] [player]` | teleport yourself or a player to it or its summit. | `typhon.volcano.goto` |
+| `/volcano <volcano> vent <vent> cool` | freeze this vent's lava. | `typhon.volcano.cool` |
+| `/volcano <volcano> vent <vent> build [off\|height] [y]` | the cone builder: off, or build up to a height. Paper plugin only. | `typhon.volcano.vent.build` |
+| `/volcano <volcano> vent <vent> remove` | remove this vent. | `typhon.volcano.vent.remove` |
+| `/volcano <volcano> vent <vent> erupt dome <start\|stop\|explode>` | lava dome: start, stop, or explode it. Paper plugin only. | `typhon.volcano.vent.erupt` |
+| `/volcano <volcano> vent <vent> erupt flow [count] [full] [at <x> <y> <z> [world]]` | a pyroclastic flow (at your position, or the summit). Paper plugin only. | `typhon.volcano.vent.erupt` |
+| `/volcano <volcano> vent <vent> erupt collapse <start\|status\|cancel> [radius] [depth]` | caldera collapse: start, status, cancel. Paper plugin only. | `typhon.volcano.vent.erupt` |
+| `/volcano <volcano> vent <vent> erupt slide <start\|status\|cancel> [degrees\|auto]` | landslide or lateral blast: start, status, cancel. Paper plugin only. | `typhon.volcano.vent.erupt` |
+| `/volcano <volcano> vent <vent> erupt quake [magnitude]` | a felt earthquake at the vent. Paper plugin only. | `typhon.volcano.vent.erupt` |
+| `/volcano <volcano> plumbing` | supply, source, reservoirs, dikes, conduits, unrest. | `typhon.volcano.plumbing` |
+| `/volcano <volcano> plumbing chamber [id]` | pressure, volume, depth, composition, crystals, gas of a reservoir. | `typhon.volcano.plumbing` |
+| `/volcano <volcano> plumbing dikes` | dikes and sills: state, depth, opening, speed, arrest. | `typhon.volcano.plumbing` |
+| `/volcano <volcano> plumbing conduit` | per vent: feed, length, radius, openness, ascent, flux needed to stay open. | `typhon.volcano.plumbing` |
+| `/volcano <volcano> plumbing gas` | what the volcano's gas did. | `typhon.volcano.plumbing` |
+| `/volcano <volcano> plumbing unrest` | quakes, tremor, uplift, gas flux, alert. | `typhon.volcano.plumbing` |
+| `/volcano <volcano> plumbing freeze` | turn all magma of this volcano to rock. | `typhon.volcano.plumbing.freeze` |
+| `/volcano <volcano> sprint <years> [through]` | run the slow system ahead; stops at the first eruption unless through. | `typhon.volcano.sprint` |
+| `/volcano <volcano> sprint status` | how far the sprint is. | `typhon.volcano.sprint` |
+| `/volcano <volcano> sprint cancel` | stop the sprint. | `typhon.volcano.sprint` |
+| `/volcano <volcano> hold` | constraints you impose on the plumbing; alone: the list. | `typhon.volcano.hold` |
+| `/volcano <volcano> hold dikes [on\|off]` | no new dike leaves the volcano's bodies. | `typhon.volcano.hold` |
+| `/volcano <volcano> hold conduit <vent> [on\|off]` | a vent's conduit cannot close. | `typhon.volcano.hold` |
+| `/volcano <volcano> hold pressure <reservoir> <MPa\|off>` | a reservoir is held at an overpressure. | `typhon.volcano.hold` |
+| `/volcano <volcano> hold state <reservoir> [on\|off]` | a reservoir's temperature, crystals and composition stay as they are. | `typhon.volcano.hold` |
+| `/volcano <volcano> hold clear` | remove every hold. | `typhon.volcano.hold` |
+| `/volcano <volcano> intrude dike [m3]` | a dike under the main vent. | `typhon.volcano.intrude` |
+| `/volcano <volcano> intrude sill <depth m> [m3]` | a sill at a depth under the main vent. | `typhon.volcano.intrude` |
+| `/volcano <volcano> recover [here] [at <x> <y> <z> [world]]` | recovery status, or one run at a position. Paper plugin only. | `typhon.volcano.recover` |
+| `/volcano <volcano> goto [summit] [player]` | teleport to the main vent or the summit. | `typhon.volcano.goto` |
+| `/volcano <volcano> cool` | freeze all lava of the volcano. | `typhon.volcano.cool` |
+| `/volcano <volcano> rename <name>` | give the volcano another name. | `typhon.volcano.rename` |
+| `/volcano <volcano> delete` | freeze its magma and lava and delete it. | `typhon.volcano.delete` |
+<!-- end of commands -->

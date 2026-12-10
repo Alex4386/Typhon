@@ -4,23 +4,18 @@
 # Volcano Builder
 Volcano Builder is a feature of Typhon Plugin that allows you to build a volcano in a more controlled way.
 
-## Enable
-> [!NOTE]  
-> For simplicity of the documentation, the following commands will use commands for `mainvent`. For subvent, Please refer to the [Eruption Vents](./vents.md#commands) documentation.
-
-To enable the builder, you need to run the following command:
+## Use
+The builder is the Paper plugin's. It erupts a vent until its summit reaches a height, then stops it:
 ```
-/volcano <volcano_name> mainvent builder enable
+/volcano <v> vent <vent> build height <y>
 ```
 
-To disable the builder, you need to run the following command:
+To turn it off:
 ```
-/volcano <volcano_name> mainvent builder disable
+/volcano <v> vent <vent> build off
 ```
 
-## Modes
-- `y_threshold`: The builder will stop erupting when the y-level of the volcano reaches the threshold.
-  - Set: `/volcano <volcano_name> mainvent builder y_threshold <y_level>`
+`/volcano <v> vent <vent> build` alone shows what it is set to.
 
 ## Examples
 - [Build a Stratovolcano](./tips/build_stratovolcano.md)

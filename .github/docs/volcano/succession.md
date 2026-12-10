@@ -51,35 +51,20 @@ Succession processes are influenced by volcanic activity:
 
 ## Managing Succession in Your World
 
-### Global Volcano Succession Controls
+Recovery is the Paper plugin's. Its one switch is the node `recovery.enabled`.
 
-Enable or disable succession processes for an entire volcano:
+### For a whole volcano
 ```
-/volcano <volcano_name> succession <true|false>
+/volcano <v> set recovery.enabled <on|off>
 ```
+`/volcano <v> recover` shows whether it is on.
 
-### Individual Vent Succession Controls
-
-> [!NOTE]  
-> These commands refer to the main vent. For subsidiary vents, please refer to the [Eruption Vents](./vents.md#commands) documentation.
-
-Control succession around specific vents:
+### For one vent
+A vent follows its volcano until set:
 ```
-/volcano <volcano_name> mainvent config succession:enable <true|false>
+/volcano <v> vent <vent> set recovery.enabled <on|off|inherit>
 ```
 
-### Manual Succession
-
-Manually apply succession to specific areas:
-
-1. Activate the succession tool:
-   ```
-   /typhon succession enable
-   ```
-
-2. Use the provided `WOODEN_SHOVEL` by right-clicking on volcanic terrain to trigger succession at that location.
-
-3. When finished, deactivate the tool:
-   ```
-   /typhon succession disable
-   ```
+### By hand
+- At a position: `/volcano <v> recover here [at <x> <y> <z> [world]]`.
+- With the recovery tool: `/typhon recover on` gives it to you; use it on volcanic ground. `/typhon recover off` takes it back.

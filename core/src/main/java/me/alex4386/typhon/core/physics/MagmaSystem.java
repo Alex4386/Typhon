@@ -18,7 +18,7 @@ public final class MagmaSystem {
      */
     public record Step(VentOutput vent, Unrest unrest, boolean started, boolean ended, double eruptingS) {}
 
-    public final MagmaSystemConfig config;
+    public final ConduitConfig config;
 
     /** True while magma flows through the open conduit. */
     public boolean erupting;
@@ -29,7 +29,7 @@ public final class MagmaSystem {
     /** Estimates the style of the current (or last) eruption from what it did. */
     public final EruptionClassifier classifier = new EruptionClassifier();
 
-    public MagmaSystem(MagmaSystemConfig config) {
+    public MagmaSystem(ConduitConfig config) {
         this.config = config;
     }
 
@@ -44,7 +44,7 @@ public final class MagmaSystem {
      * history: an eruption may start, end, or do both inside one step.
      */
     public Step step(double dtS, MagmaFeed feed, VentEnvironment env) {
-        MagmaSystemConfig c = config;
+        ConduitConfig c = config;
         boolean started = false, ended = false;
         VentOutput vent = new VentOutput();
         double eruptingS = 0, imposed = feed.imposedFluxM3PerS();
@@ -75,12 +75,14 @@ public final class MagmaSystem {
                 vent.add(now, dt / dtS);
                 continue;
             }
-            if (now == null || now.drainM3PerS <= 0 || now.ascentSpeedMPerS < in.freezingSpeedMPerS() && !feed.heldOpen()) {
+            double plug = feed.plugPa();
+            if (now == null || now.drainM3PerS <= 0 || now.ascentSpeedMPerS < in.freezingSpeedMPerS() && !feed.heldOpen()
+                    || !erupting && plug == plug && feed.overpressurePa() < plug) {
                 if (erupting) {
                     erupting = false;
                     ended = true;
                 }
-                break; // between eruptions the feed pressurises itself
+                break; // between eruptions the feed pressurises itself; a plugged conduit waits for its plug to break
             }
             if (!erupting) {
                 erupting = started = true;

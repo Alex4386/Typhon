@@ -16,12 +16,14 @@ import java.util.Map;
  * {@link #engines} belong to the engines, which read them just as strictly (with {@link Json}).
  */
 public final class VolcanoRecord {
-    public static final int FORMAT = 3;
+    public static final int FORMAT = 4;
 
     /** What region data refers to, so that a rename touches no region. Never 0. */
     public long uid;
     public String name;
     public int ventX, ventY, ventZ;
+    /** Name of the main vent ({@link #ventX}): "main" until a user makes another vent the main one. */
+    public String ventName = "main";
     public boolean enabled;
     /** The volcano layer's overrides ({@code SettingsLayer.overrides()}). */
     public Map<String, Double> settings = new LinkedHashMap<>();
@@ -32,7 +34,7 @@ public final class VolcanoRecord {
         public static final String CRATER = "crater", FISSURE = "fissure", MAIN = "main", USER = "user", FLANK = "flank";
     }
 
-    /** {@code "manual"} or {@code "dynamics"}: who supplies magma and who opens conduits. */
+    /** {@code "dynamics"}, {@code "guided"} or {@code "manual"}: who supplies magma and who starts eruptions. */
     public String mode = "manual";
     /** Vents beyond the main one ({@link #ventX}); the main vent is written first into {@code vents[]}. */
     public List<Vent> vents = new ArrayList<>();
@@ -42,10 +44,18 @@ public final class VolcanoRecord {
     public JsonObject magma = new JsonObject();
     /** One object per lava field: {@code {field id, origin, clock, totals, sources}}; written by the lava engine. */
     public JsonArray lava = new JsonArray();
+    /** The config nodes kept by the core, per vent: {@code {"vents": {name: {key: value}}}}; a node not set there is inherited. */
+    public JsonObject nodes = emptyNodes();
     /** Extension point: one object per later engine, keyed by its id. */
     public JsonObject engines = new JsonObject();
 
     private static final SecureRandom RANDOM = new SecureRandom();
+
+    private static JsonObject emptyNodes() {
+        JsonObject o = new JsonObject();
+        o.add("vents", new JsonObject());
+        return o;
+    }
 
     /** A new volcano with a fresh uid. */
     public static VolcanoRecord create(String name, int ventX, int ventY, int ventZ) {
@@ -68,6 +78,7 @@ public final class VolcanoRecord {
         vent.addProperty("x", ventX);
         vent.addProperty("y", ventY);
         vent.addProperty("z", ventZ);
+        vent.addProperty("name", ventName);
         o.add("vent", vent);
         o.addProperty("enabled", enabled);
         o.addProperty("mode", mode);
@@ -90,13 +101,14 @@ public final class VolcanoRecord {
         o.add("pins", Json.numbers(pins));
         o.add("magma", magma);
         o.add("lava", lava);
+        o.add("nodes", nodes);
         o.add("engines", engines);
         return o;
     }
 
     public static VolcanoRecord fromJson(JsonObject o) throws IOException {
         if (!o.has("format") || Json.int32(o, "format") != FORMAT) throw new IOException("format is not " + FORMAT);
-        Json.keys(o, "volcano.json", "format", "uid", "name", "vent", "enabled", "mode", "vents", "plumbing", "settings", "pins", "magma", "lava", "engines");
+        Json.keys(o, "volcano.json", "format", "uid", "name", "vent", "enabled", "mode", "vents", "plumbing", "settings", "pins", "magma", "lava", "nodes", "engines");
         VolcanoRecord r = new VolcanoRecord();
         String uid = Json.string(o, "uid");
         try {
@@ -108,13 +120,15 @@ public final class VolcanoRecord {
         if (r.uid == 0) throw new IOException("\"uid\" is zero");
         r.name = Json.string(o, "name");
         JsonObject vent = Json.object(o, "vent");
-        Json.keys(vent, "vent", "x", "y", "z");
+        Json.keys(vent, "vent", "x", "y", "z", "name");
+        r.ventName = Json.string(vent, "name");
         r.ventX = Json.int32(vent, "x");
         r.ventY = Json.int32(vent, "y");
         r.ventZ = Json.int32(vent, "z");
         r.enabled = Json.bool(o, "enabled");
         r.mode = Json.string(o, "mode");
-        if (!r.mode.equals("manual") && !r.mode.equals("dynamics")) throw new IOException("\"mode\" is neither manual nor dynamics");
+        if (!r.mode.equals("manual") && !r.mode.equals("guided") && !r.mode.equals("dynamics"))
+            throw new IOException("\"mode\" is none of dynamics, guided and manual");
         for (com.google.gson.JsonElement e : Json.array(o, "vents")) {
             if (!e.isJsonObject()) throw new IOException("a vent is not an object");
             JsonObject v = e.getAsJsonObject();
@@ -127,6 +141,15 @@ public final class VolcanoRecord {
         r.pins = Json.numbers(o, "pins");
         r.magma = Json.object(o, "magma");
         r.lava = Json.array(o, "lava");
+        r.nodes = Json.object(o, "nodes");
+        Json.keys(r.nodes, "nodes", "vents");
+        for (var e : Json.object(r.nodes, "vents").entrySet()) {
+            if (!e.getValue().isJsonObject()) throw new IOException("the nodes of vent \"" + e.getKey() + "\" are not an object");
+            for (var n : e.getValue().getAsJsonObject().entrySet()) {
+                if (!n.getValue().isJsonPrimitive() || !n.getValue().getAsJsonPrimitive().isString())
+                    throw new IOException("node \"" + n.getKey() + "\" of vent \"" + e.getKey() + "\" is not text");
+            }
+        }
         r.engines = Json.object(o, "engines");
         return r;
     }

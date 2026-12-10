@@ -1,8 +1,7 @@
 package me.alex4386.plugin.typhon.web.server;
 
 import me.alex4386.plugin.typhon.TyphonPlugin;
-import me.alex4386.plugin.typhon.web.server.controller.VentConfigController;
-import me.alex4386.plugin.typhon.web.server.controller.VolcanoController;
+import me.alex4386.plugin.typhon.web.server.controller.ApiController;
 import org.bukkit.Bukkit;
 import org.json.simple.JSONObject;
 
@@ -32,32 +31,31 @@ public class TyphonAPIRouter {
         // Authenticated
         register("GET", "/v1/settings", this::handleSettings);
 
-        // Volcanoes
-        register("GET", "/v1/volcanoes", VolcanoController.INSTANCE::listVolcanoes);
-        register("GET", "/v1/volcanoes/{name}", VolcanoController.INSTANCE::getVolcano);
+        // The command tree, and any line of it
+        ApiController api = ApiController.INSTANCE;
+        register("GET", "/v1/commands", api::schema);
+        register("POST", "/v1/commands/run", api::runCommand);
 
-        // Vents
-        register("GET", "/v1/volcanoes/{name}/vents", VolcanoController.INSTANCE::listVents);
-        register("GET", "/v1/volcanoes/{name}/vents/{vent}", VolcanoController.INSTANCE::getVent);
-
-        // Vent metrics (lightweight, for polling)
-        register("GET", "/v1/volcanoes/{name}/vents/{vent}/metrics", VolcanoController.INSTANCE::getVentMetrics);
-
-        // Vent actions
-        register("POST", "/v1/volcanoes/{name}/vents/{vent}/start", VolcanoController.INSTANCE::startVent);
-        register("POST", "/v1/volcanoes/{name}/vents/{vent}/stop", VolcanoController.INSTANCE::stopVent);
-        register("POST", "/v1/volcanoes/{name}/vents/{vent}/status", VolcanoController.INSTANCE::setVentStatus);
-
-        // Vent configuration
-        register("GET", "/v1/volcanoes/{name}/vents/{vent}/config", VentConfigController.INSTANCE::getConfig);
-        register("PATCH", "/v1/volcanoes/{name}/vents/{vent}/config", VentConfigController.INSTANCE::patchConfig);
-
-        // Vent builder
-        register("GET", "/v1/volcanoes/{name}/vents/{vent}/builder", VolcanoController.INSTANCE::getBuilder);
-        register("POST", "/v1/volcanoes/{name}/vents/{vent}/builder", VolcanoController.INSTANCE::configureBuilder);
-
-        // Vent record (eruption history)
-        register("GET", "/v1/volcanoes/{name}/vents/{vent}/record", VolcanoController.INSTANCE::getVentRecord);
+        // Typed routes: thin wrappers over the same executors
+        register("GET", "/v1/volcanoes", api::listVolcanoes);
+        register("POST", "/v1/volcanoes", api::createVolcano);
+        register("GET", "/v1/volcanoes/{name}", api::getVolcano);
+        register("GET", "/v1/volcanoes/{name}/config", api::getConfig);
+        register("PATCH", "/v1/volcanoes/{name}/config", api::patchConfig);
+        register("GET", "/v1/volcanoes/{name}/vents", api::listVents);
+        register("GET", "/v1/volcanoes/{name}/vents/{vent}", api::getVent);
+        register("GET", "/v1/volcanoes/{name}/vents/{vent}/config", api::getConfig);
+        register("PATCH", "/v1/volcanoes/{name}/vents/{vent}/config", api::patchConfig);
+        register("POST", "/v1/volcanoes/{name}/start", api::start);
+        register("POST", "/v1/volcanoes/{name}/stop", api::stop);
+        register("POST", "/v1/volcanoes/{name}/mode", api::mode);
+        register("GET", "/v1/volcanoes/{name}/plumbing", api::plumbing);
+        register("GET", "/v1/inspect", api::inspect);
+        register("GET", "/v1/settings/{layer}", api::settings);
+        register("PATCH", "/v1/settings/{layer}", api::settings);
+        register("GET", "/v1/settings/{layer}/{target}", api::settings);
+        register("PATCH", "/v1/settings/{layer}/{target}", api::settings);
+        register("GET", "/v1/debug/engines", api::engines);
     }
 
     // ── System handlers (small, kept inline) ─────────────────────────────

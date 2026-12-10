@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 /** The per-conduit integrator on a bare elastic feed: what erupts follows from the magma, the pressure and the conduit. */
 class MagmaSystemTest {
-    static final double YEAR = MagmaSystemConfig.YEAR_S;
+    static final double YEAR = ConduitConfig.YEAR_S;
     static final Magma BASALT = new Magma(50, 1200, 0.5, 0.05), RHYOLITE = new Magma(72, 850, 5, 0);
 
     /** A body 5 km down with an open conduit, at an overpressure. */
@@ -25,7 +25,7 @@ class MagmaSystemTest {
 
     /** Steps until the eruption has ended; fails if it does not within {@code maxS}. */
     static MagmaSystem erupt(ElasticFeed f, VentEnvironment env, double stepS, double maxS) {
-        MagmaSystem s = new MagmaSystem(new MagmaSystemConfig());
+        MagmaSystem s = new MagmaSystem(new ConduitConfig());
         boolean started = false;
         for (double t = 0; t < maxS; t += stepS) {
             MagmaSystem.Step r = s.step(stepS, f, env);
@@ -66,7 +66,7 @@ class MagmaSystemTest {
         // the same code path, only the magma's water differs: dry rhyolite cannot foam and oozes out
         ElasticFeed f = feed(new Magma(72, 950, 0.1, 0), 25, 2e7);
         f.supplyM3PerS = 1;
-        MagmaSystem s = new MagmaSystem(new MagmaSystemConfig());
+        MagmaSystem s = new MagmaSystem(new ConduitConfig());
         for (double t = 0; t < 30 * 86400; t += 3600) s.step(3600, f, VentEnvironment.DRY);
         assertTrue(s.erupting);
         assertEquals(Style.LAVA_DOME, s.classifier.style());
@@ -76,7 +76,7 @@ class MagmaSystemTest {
 
     @Test
     void shallowWaterRaisesExplosivityAndDeepWaterSuppressesIt() {
-        ConduitInput in = new ConduitInput(5000, 2, 2700, new MagmaSystemConfig());
+        ConduitInput in = new ConduitInput(5000, 2, 2700, new ConduitConfig());
         Magma m = new Magma(50, 1200, 0.5, 0.05);
         double dry = Conduit.solve(in, m, 1e7, VentEnvironment.DRY).explosivity();
         VentOutput shallow = Conduit.solve(in, m, 1e7, new VentEnvironment(8));
@@ -95,7 +95,7 @@ class MagmaSystemTest {
 
     @Test
     void groundwaterFlowingIntoTheConduitMakesADryVentWet() {
-        ConduitInput in = new ConduitInput(5000, 2, 2700, new MagmaSystemConfig());
+        ConduitInput in = new ConduitInput(5000, 2, 2700, new ConduitConfig());
         VentOutput dry = Conduit.solve(in, BASALT, 1e7, VentEnvironment.DRY);
         VentOutput wet = Conduit.solve(in, BASALT, 1e7, new VentEnvironment(0, 0.2 * dry.massRateKgPerS));
         assertEquals(0, dry.wetKgPerS);
@@ -105,7 +105,7 @@ class MagmaSystemTest {
 
     @Test
     void theGasThatLeavesIsTheSumOfItsSpecies() {
-        ConduitInput in = new ConduitInput(5000, 2, 2700, new MagmaSystemConfig());
+        ConduitInput in = new ConduitInput(5000, 2, 2700, new ConduitConfig());
         VentOutput o = Conduit.solve(in, new Magma(50, 1200, 1, 0.2, 0.1, 0), 1e7, VentEnvironment.DRY);
         assertTrue(o.h2oKgPerS > 0 && o.co2KgPerS > 0 && o.so2KgPerS + o.h2sKgPerS > 0);
         assertEquals(o.gasKgPerS, o.h2oKgPerS + o.co2KgPerS + o.so2KgPerS + o.h2sKgPerS, 1e-9 * o.gasKgPerS);
@@ -118,7 +118,7 @@ class MagmaSystemTest {
     void anEruptionNeedsAnOpenConduitAndEndsByDrainingItsFeed() {
         ElasticFeed f = feed(BASALT, 2, 2e7);
         f.open = false;
-        MagmaSystem s = new MagmaSystem(new MagmaSystemConfig());
+        MagmaSystem s = new MagmaSystem(new ConduitConfig());
         for (int i = 0; i < 100; i++) assertFalse(s.step(3600, f, VentEnvironment.DRY).started(), "pressure alone starts nothing");
         assertEquals(2e7, f.overpressurePa);
         f.open = true;
@@ -137,7 +137,7 @@ class MagmaSystemTest {
     void whatEruptsIsWhatThePressureDropAndTheSupplyGave() {
         ElasticFeed f = feed(BASALT, 2, 2e7);
         f.supplyM3PerS = 0.5;
-        MagmaSystem s = new MagmaSystem(new MagmaSystemConfig());
+        MagmaSystem s = new MagmaSystem(new ConduitConfig());
         // with a constant capacity the books close exactly: erupted = supplied − V β ΔP
         ElasticFeed fixed = new ElasticFeed(BASALT, 1e10, 3.5e-10, 2700 * 9.81 * 5000) {
             @Override
@@ -159,7 +159,7 @@ class MagmaSystemTest {
 
     @Test
     void unrestGrowsTowardsFailure() {
-        MagmaSystem s = new MagmaSystem(new MagmaSystemConfig());
+        MagmaSystem s = new MagmaSystem(new ConduitConfig());
         ElasticFeed f = feed(BASALT, 2, 0);
         f.open = false;
         double last = 0;
@@ -186,9 +186,9 @@ class MagmaSystemTest {
         me.alex4386.typhon.core.plumbing.ManualFeed manual = new me.alex4386.typhon.core.plumbing.ManualFeed(BASALT, 5, 5000, 2700, budget);
         manual.fluxM3PerS = 3;
         manual.open = true;
-        manual.solve(new MagmaSystemConfig(), VentEnvironment.DRY);
+        manual.solve(new ConduitConfig(), VentEnvironment.DRY);
         assertTrue(manual.matched());
-        MagmaSystem s = new MagmaSystem(new MagmaSystemConfig());
+        MagmaSystem s = new MagmaSystem(new ConduitConfig());
         for (int i = 0; i < 1000; i++) {
             MagmaSystem.Step r = s.step(3600, manual, VentEnvironment.DRY);
             assertFalse(r.ended());

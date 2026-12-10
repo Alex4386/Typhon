@@ -21,18 +21,21 @@ class VolcanoAutoStartTest {
     }
 
     @Test
-    void everyTunableIsAConfigNode() {
-        for (String key : new String[] {"autostart:enable", "magma:supplySilicaWt",
-                "magma:supplyTemperatureC", "magma:supplyWaterWt", "magma:frictionFactor", "magma:fragmentationPorosity",
-                "scale.horizontal", "scale.time", "scale.volume", "scale.lavaDisplayThickness", "erupt:style"}) {
-            assertNotNull(VolcanoVentConfigNodeManager.getInfo(key), key);
+    void theOldTunablesAreSettingsAndNodesNow() {
+        // what were reflected "magma:" fields and plugin nodes are core settings and nodes, under their new names
+        for (String key : new String[] {"conduit.friction", "conduit.fragmentationPorosity", "clast.density", "unrest.backgroundQuakes",
+                "scale.horizontal", "scale.time", "scale.volume", "scale.lavaDisplayThickness"}) {
+            assertNotNull(me.alex4386.typhon.core.settings.Settings.byKey(key), key);
         }
+        for (String key : new String[] {"source.silica", "source.temperature", "source.water"})
+            assertNotNull(me.alex4386.typhon.core.command.ConfigNodes.get(me.alex4386.typhon.core.command.ConfigNode.Kind.VOLCANO, key), key);
+        for (String key : new String[] {"eruption.style", "lava.supply", "magma.silica", "magma.water", "bombs.power.min", "vent.shape"})
+            assertNotNull(me.alex4386.typhon.core.command.ConfigNodes.get(me.alex4386.typhon.core.command.ConfigNode.Kind.VENT, key), key);
     }
 
     @Test
     void thePluginsOwnStateSurvivesSaveAndLoad() throws Exception {
         VolcanoAutoStart saved = new VolcanoAutoStart(null);
-        saved.setSupplyMagma(66, 950, 4);
         saved.activeVent = "fiss_1";
 
         // through text, as on disk: numbers come back as Long or Double
@@ -44,7 +47,7 @@ class VolcanoAutoStartTest {
         loaded.importConfig(json);
         assertEquals("fiss_1", loaded.activeVent);
         assertEquals(json, new JSONParser().parse(loaded.exportConfig().toJSONString()));
-        assertEquals(true, json.get("seeded"), "the magma was set by hand: it is not derived from the vent again");
+        assertFalse(json.containsKey("seeded"), "the magma is the source.* nodes of the core");
         assertEquals(-1L, json.get("userBombCountMin"));
     }
 

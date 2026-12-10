@@ -20,7 +20,7 @@ class MagmaSystemBenchmark {
         long[] erupting = new long[1];
 
         long closed = BenchmarkReport.best(5, () -> {
-            MagmaSystem system = new MagmaSystem(new MagmaSystemConfig());
+            MagmaSystem system = new MagmaSystem(new ConduitConfig());
             ElasticFeed feed = MagmaSystemTest.feed(MagmaSystemTest.BASALT, 5, 2e7);
             feed.open = false;
             erupting[0] = 0;
@@ -30,7 +30,7 @@ class MagmaSystemBenchmark {
 
         // an eruption every time the last one ended: the feed is pressurised again
         long active = BenchmarkReport.best(5, () -> {
-            MagmaSystem system = new MagmaSystem(new MagmaSystemConfig());
+            MagmaSystem system = new MagmaSystem(new ConduitConfig());
             ElasticFeed feed = MagmaSystemTest.feed(MagmaSystemTest.BASALT, 5, 2e7);
             erupting[0] = 0;
             for (int i = 0; i < STEPS; i++) {

@@ -1,6 +1,6 @@
 package me.alex4386.typhon.core.driver;
 
-import me.alex4386.typhon.core.physics.MagmaSystemConfig;
+import me.alex4386.typhon.core.physics.ConduitConfig;
 import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.plumbing.ConduitState;
@@ -10,14 +10,10 @@ import me.alex4386.typhon.core.store.Json;
 import com.google.gson.JsonObject;
 
 import java.io.IOException;
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * What a volcano's eruptions mean for a host: the conduit coefficients of its vents
- * ({@link #config}), and the output of a vent turned into what the host's engines have to do, in
+ * ({@link #config}, read from its settings), and the output of a vent turned into what the host's engines have to do, in
  * blocks. Nothing here decides a style, a start or a stop, and nothing here is stepped: the
  * {@code plumbing} engine steps the conduits, and a host asks {@code Plumbing.poll} what a vent
  * did. Lengths and volumes go out through the volcano's {@link GeoScale}.
@@ -60,8 +56,8 @@ public final class EruptionDriver {
      */
     public record Feed(double lavaBlocksPerS, int bombs, boolean ashPlume, boolean pdc) {}
 
-    /** The conduit coefficients of every vent of the volcano: one object for the volcano's life, changed in place. */
-    public final MagmaSystemConfig config = new MagmaSystemConfig();
+    /** The conduit coefficients of every vent of the volcano, as its settings say: refreshed by the plumbing at each step. */
+    public final ConduitConfig config = new ConduitConfig();
 
     /** Erupted volume (blocks) the host has not placed in the world yet: lava and dome, bombs, ash and flows. */
     private double lavaOwed = 0, bombOwed = 0, ashOwed = 0;
@@ -121,28 +117,12 @@ public final class EruptionDriver {
 
     // ---- volcano.json ----
 
-    /** Every numeric tunable of {@link MagmaSystemConfig}, by field name. */
-    public static List<Field> tunables() {
-        List<Field> fields = new ArrayList<>();
-        for (Field field : MagmaSystemConfig.class.getFields()) {
-            if (field.getType() == double.class && !Modifier.isStatic(field.getModifiers())) fields.add(field);
-        }
-        return fields;
-    }
-
     /**
-     * The {@code magma} section of volcano.json: {@code config} (every tunable) and {@code state}
-     * (this driver's books of what the host still has to place). The magma itself is the plumbing's.
+     * The {@code magma} section of volcano.json: {@code state}, this driver's books of what the host
+     * still has to place. The coefficients are settings, and the magma itself is the plumbing's.
      */
     public JsonObject save() {
         JsonObject o = new JsonObject();
-        JsonObject c = new JsonObject();
-        try {
-            for (Field field : tunables()) c.addProperty(field.getName(), field.getDouble(config));
-        } catch (IllegalAccessException e) {
-            throw new IllegalStateException(e);
-        }
-        o.add("config", c);
         JsonObject state = new JsonObject();
         state.addProperty("lavaOwed", lavaOwed);
         state.addProperty("bombOwed", bombOwed);
@@ -161,24 +141,12 @@ public final class EruptionDriver {
      * load and leaves the driver as it was.
      */
     public void load(JsonObject o) throws IOException {
-        Json.keys(o, "magma", "config", "state");
-        JsonObject c = Json.object(o, "config");
-        List<Field> fields = tunables();
-        String[] names = new String[fields.size()];
-        for (int i = 0; i < names.length; i++) names[i] = fields.get(i).getName();
-        Json.keys(c, "magma config", names);
-        double[] values = new double[names.length];
-        for (int i = 0; i < names.length; i++) values[i] = Json.number(c, names[i]);
+        Json.keys(o, "magma", "state");
         JsonObject state = Json.object(o, "state");
         Json.keys(state, "magma state", "lavaOwed", "bombOwed", "ashOwed", "seenLava", "seenBombs", "seenAsh", "bombsThrown", "bombStart");
         double lava = Json.number(state, "lavaOwed"), bombs = Json.number(state, "bombOwed"), ash = Json.number(state, "ashOwed");
         Placed placed = new Placed(Json.integer(state, "seenLava"), Json.integer(state, "seenBombs"), Json.integer(state, "seenAsh"));
         long thrown = Json.integer(state, "bombsThrown"), start = Json.integer(state, "bombStart");
-        try {
-            for (int i = 0; i < names.length; i++) fields.get(i).setDouble(config, values[i]);
-        } catch (IllegalAccessException e) {
-            throw new IllegalStateException(e);
-        }
         lavaOwed = lava;
         bombOwed = bombs;
         ashOwed = ash;

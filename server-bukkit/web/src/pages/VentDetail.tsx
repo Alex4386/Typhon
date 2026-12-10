@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import type { VentDetail as VentDetailType, VentMetrics, ConfigNode, BuilderData, VentRecordData } from '@/transport/types';
+import type { ConfigNode, BuilderData } from '@/transport/types';
+import { toConfigNode, toVent, type ConfigData, type VentObject } from '@/transport/wire';
 import { getApi } from '@/transport/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,133 +20,85 @@ const METRICS_POLL_INTERVAL = 2000;
 
 export default function VentDetail() {
   const { name, ventName } = useParams<{ name: string; ventName: string }>();
-  const [vent, setVent] = useState<VentDetailType | null>(null);
-  const [metrics, setMetrics] = useState<VentMetrics | null>(null);
+  const [wire, setWire] = useState<VentObject | null>(null);
   const [config, setConfig] = useState<ConfigNode[]>([]);
-  const [builder, setBuilder] = useState<BuilderData | null>(null);
-  const [record, setRecord] = useState<VentRecordData | null>(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const settings = useSettings();
   const metricsTimer = useRef<ReturnType<typeof setInterval>>(undefined);
+  const base = name && ventName ? `/volcanoes/${encodeURIComponent(name)}/vents/${encodeURIComponent(ventName)}` : '';
 
+  // one object holds the vent: geometry, lava, bombs, ejecta, builder and record
   const fetchVent = useCallback(() => {
-    if (!name || !ventName) return;
-    getApi().get<VentDetailType>(
-      `/volcanoes/${encodeURIComponent(name)}/vents/${encodeURIComponent(ventName)}`
-    ).then(res => {
-      if (res.status === 200 && res.data) setVent(res.data);
+    if (!base) return;
+    getApi().get<VentObject>(base).then(res => {
+      if (res.status === 200 && res.data) setWire(res.data);
       else setError('Vent not found');
     }).catch(e => setError((e as Error).message));
-  }, [name, ventName]);
+  }, [base]);
+
+  const readConfig = useCallback((data: ConfigData | undefined) => {
+    if (data && ventName && data.vents?.[ventName]) setConfig(data.vents[ventName].map(toConfigNode));
+  }, [ventName]);
 
   const fetchConfig = useCallback(() => {
-    if (!name || !ventName) return;
-    getApi().get<ConfigNode[]>(
-      `/volcanoes/${encodeURIComponent(name)}/vents/${encodeURIComponent(ventName)}/config`
-    ).then(res => {
-      if (res.status === 200 && res.data) setConfig(res.data);
+    if (!base) return;
+    getApi().get<ConfigData>(`${base}/config`).then(res => {
+      if (res.status === 200) readConfig(res.data);
     }).catch(() => {});
-  }, [name, ventName]);
+  }, [base, readConfig]);
 
-  const fetchMetrics = useCallback(() => {
-    if (!name || !ventName) return;
-    getApi().get<VentMetrics>(
-      `/volcanoes/${encodeURIComponent(name)}/vents/${encodeURIComponent(ventName)}/metrics`
-    ).then(res => {
-      if (res.status === 200 && res.data) setMetrics(res.data);
-    }).catch(() => {});
-  }, [name, ventName]);
-
-  const fetchBuilder = useCallback(() => {
-    if (!name || !ventName) return;
-    getApi().get<BuilderData>(
-      `/volcanoes/${encodeURIComponent(name)}/vents/${encodeURIComponent(ventName)}/builder`
-    ).then(res => {
-      if (res.status === 200 && res.data) setBuilder(res.data);
-    }).catch(() => {});
-  }, [name, ventName]);
-
-  const fetchRecord = useCallback(() => {
-    if (!name || !ventName) return;
-    getApi().get<VentRecordData>(
-      `/volcanoes/${encodeURIComponent(name)}/vents/${encodeURIComponent(ventName)}/record`
-    ).then(res => {
-      if (res.status === 200 && res.data) setRecord(res.data);
-    }).catch(() => {});
-  }, [name, ventName]);
+  /** Runs a line of the command tree and shows what it answered. */
+  const command = useCallback(async (args: string[]) => {
+    const res = await getApi().post<{ ok: boolean; lines: string[] }>('/commands/run', { root: 'volcano', args });
+    setNotice(res.data?.lines?.join(' ') ?? '');
+    fetchVent();
+  }, [fetchVent]);
 
   const configureBuilder = useCallback(async (data: Partial<BuilderData & { args: Record<string, string> }>) => {
     if (!name || !ventName) return;
-    await getApi().post(
-      `/volcanoes/${encodeURIComponent(name)}/vents/${encodeURIComponent(ventName)}/builder`,
-      data
-    );
-    fetchBuilder();
-  }, [name, ventName, fetchBuilder]);
+    const y = data.args?.y_threshold ?? wire?.builder?.args?.y_threshold;
+    if (data.enabled === false || data.type === null || y == null) await command([name, 'vent', ventName, 'build', 'off']);
+    else await command([name, 'vent', ventName, 'build', 'height', String(Math.round(Number(y)))]);
+  }, [name, ventName, wire, command]);
 
   const ventAction = useCallback(async (action: 'start' | 'stop') => {
     if (!name || !ventName) return;
-    await getApi().post(
-      `/volcanoes/${encodeURIComponent(name)}/vents/${encodeURIComponent(ventName)}/${action}`
-    );
+    const res = await getApi().post<{ ok: boolean; lines: string[] }>(`/volcanoes/${encodeURIComponent(name)}/${action}`, { vent: ventName });
+    setNotice(res.data?.lines?.join(' ') ?? '');
     fetchVent();
-    fetchMetrics();
-  }, [name, ventName, fetchVent, fetchMetrics]);
+  }, [name, ventName, fetchVent]);
 
   // Initial load
-  useEffect(() => { fetchVent(); fetchConfig(); fetchMetrics(); fetchBuilder(); fetchRecord(); }, [fetchVent, fetchConfig, fetchMetrics, fetchBuilder, fetchRecord]);
+  useEffect(() => { fetchVent(); fetchConfig(); }, [fetchVent, fetchConfig]);
 
-  // Poll metrics + vent data (geometry changes during eruptions)
+  // Poll the vent object (geometry changes during eruptions)
   useEffect(() => {
-    metricsTimer.current = setInterval(() => { fetchMetrics(); fetchVent(); fetchRecord(); }, METRICS_POLL_INTERVAL);
+    metricsTimer.current = setInterval(fetchVent, METRICS_POLL_INTERVAL);
     return () => clearInterval(metricsTimer.current);
-  }, [fetchMetrics, fetchVent, fetchRecord]);
+  }, [fetchVent]);
 
-  // Merge static vent data with live metrics
-  const live = useMemo((): (VentDetailType & VentMetrics) | null => {
-    if (!vent) return null;
-    return {
-      ...vent,
-      ...(metrics ?? {}),
-      // metrics-only fields default to 0 before first poll
-      lavaFlowsPerSecond: metrics?.lavaFlowsPerSecond ?? 0,
-      activeLavaBlocks: metrics?.activeLavaBlocks ?? 0,
-      lavaSupplyM3PerS: metrics?.lavaSupplyM3PerS ?? 0,
-      lavaMoltenM3: metrics?.lavaMoltenM3 ?? 0,
-      lavaSolidifiedM3: metrics?.lavaSolidifiedM3 ?? 0,
-      lavaLagSeconds: metrics?.lavaLagSeconds ?? 0,
-      bombsPerSecond: metrics?.bombsPerSecond ?? 0,
-      activeBombs: metrics?.activeBombs ?? 0,
-      maxActiveBombs: metrics?.maxActiveBombs ?? 0,
-    } as VentDetailType & VentMetrics;
-  }, [vent, metrics]);
-
-  const setVentStatus = useCallback(async (status: string) => {
-    if (!name || !ventName) return;
-    await getApi().post(
-      `/volcanoes/${encodeURIComponent(name)}/vents/${encodeURIComponent(ventName)}/status`,
-      { status }
-    );
-    fetchVent();
-    fetchMetrics();
-  }, [name, ventName, fetchVent, fetchMetrics]);
+  const live = useMemo(() => (wire ? toVent(wire) : null), [wire]);
+  const vent = live;
+  const builder = wire?.builder ?? null;
+  const record = wire?.record ?? null;
 
   const setConfigNode = useCallback(async (key: string, value: string) => {
-    if (!name || !ventName) return;
-    const res = await getApi().patch<ConfigNode[]>(
-      `/volcanoes/${encodeURIComponent(name)}/vents/${encodeURIComponent(ventName)}/config`,
-      { [key]: value }
-    );
-    if (res.status === 200 && res.data) {
-      setConfig(res.data);
-      if (key === 'erupt:style') fetchVent();
+    if (!base) return;
+    const res = await getApi().patch<ConfigData & { lines?: string[] }>(`${base}/config`, { [key]: value });
+    if (res.status === 200) {
+      readConfig(res.data);
+      setNotice('');
+      if (key === 'eruption.style') fetchVent();
+    } else {
+      setNotice(res.data?.lines?.join(' ') ?? 'Not set');
     }
-  }, [name, ventName, fetchVent]);
+  }, [base, readConfig, fetchVent]);
 
   const configGroups = useMemo(() => {
     const groups: Record<string, ConfigNode[]> = {};
     for (const node of config) {
-      const prefix = node.key.split(':')[0];
+      const prefix = node.key.split('.')[0];
       if (!groups[prefix]) groups[prefix] = [];
       groups[prefix].push(node);
     }
@@ -177,7 +130,7 @@ export default function VentDetail() {
                 <span className={`inline-block size-2 rounded-full ${STATUS_COLORS[vent.status] || 'bg-gray-400'}`} />
                 {vent.status.replace(/_/g, ' ')}
               </Badge>
-              {!vent.enabled && <Badge variant="outline">Disabled</Badge>}
+              {wire?.genesis && <Badge variant="outline" title={wire.genesis}>{wire.genesis.split(':')[0]}</Badge>}
               <div className="flex items-center gap-1 ml-auto">
                 {live?.isErupting ? (
                   <Button variant="destructive" size="sm" className="gap-1.5" onClick={() => ventAction('stop')}>
@@ -190,7 +143,8 @@ export default function VentDetail() {
                 )}
               </div>
             </div>
-            <p className="text-sm text-muted-foreground">{vent.type} &middot; {vent.style}</p>
+            <p className="text-sm text-muted-foreground">{vent.type} &middot; {wire?.style ? `asked ${wire.style.toLowerCase()}, ` : ''}{vent.style ? `observed ${vent.style.toLowerCase()}` : 'not erupting'}</p>
+            {notice && <p className="text-sm text-muted-foreground mt-1">{notice}</p>}
           </>
         )}
       </div>
@@ -232,11 +186,11 @@ export default function VentDetail() {
             </TabsContent>
 
             <TabsContent value="eruption">
-              <EruptionTab vent={live} configNodes={configGroups['erupt'] || []} ventGeometryNodes={configGroups['vent'] || []} onSetConfig={setConfigNode} onSetStatus={setVentStatus} />
+              <EruptionTab vent={live} configNodes={configGroups['eruption'] || []} ventGeometryNodes={configGroups['vent'] || []} onSetConfig={setConfigNode} />
             </TabsContent>
 
             <TabsContent value="lavaflow">
-              <LavaFlowTab vent={live} configNodes={configGroups['lavaflow'] || []} onSetConfig={setConfigNode} />
+              <LavaFlowTab vent={live} configNodes={[...(configGroups['magma'] || []), ...(configGroups['lava'] || [])]} onSetConfig={setConfigNode} />
             </TabsContent>
 
             <TabsContent value="bombs">

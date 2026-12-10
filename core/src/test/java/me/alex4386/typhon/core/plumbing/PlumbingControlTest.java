@@ -200,13 +200,18 @@ class PlumbingControlTest {
 
     @Test
     void holdsKeepWhatTheyNameAndAreBooked() {
-        // dikes: the source goes past its limit and nothing leaves it
+        // dikes: the source fills to its limit, nothing leaves it, and the back-pressure stops the supply
         PlumbingRig rig = rig().dynamics(3, 1e9);
         Plumbing p = rig.plumbing;
         p.holdDikes = true;
         assertEquals(List.of("dikes"), p.holds());
         rig.sprint(3);
-        assertTrue(p.source().overpressurePa() > 2 * p.sourceLimitPa(), "held in: " + p.source().overpressurePa());
+        double held = p.source().overpressurePa();
+        assertTrue(held >= p.sourceLimitPa() && held < 1.5 * p.sourceLimitPa(), "held in at its limit: " + held);
+        assertTrue(p.sourceBlocked(), "the supply cannot enter a source that may not rupture");
+        double supplied = p.budget().get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME);
+        rig.sprint(1);
+        assertEquals(supplied, p.budget().get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME), "nothing is booked while it is blocked");
         assertTrue(p.dikes().isEmpty());
         p.clearHolds();
         assertTrue(p.holds().isEmpty());
@@ -228,7 +233,8 @@ class PlumbingControlTest {
     /** A body made by hand: a thick sill becomes molten cells, a reservoir whose pressure and state can be held. */
     @Test
     void aReservoirCanBeHeldAtAPressureAndInItsState() {
-        PlumbingRig rig = rig();
+        // dynamics without supply: the body may rupture and drain once it is let go, as physics has it
+        PlumbingRig rig = rig().dynamics(0, 1e10);
         Plumbing p = rig.plumbing;
         p.intrude(Plumbing.Intrusion.SILL, 1.5e7, 300);
         assertEquals(1.5e7, p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME));

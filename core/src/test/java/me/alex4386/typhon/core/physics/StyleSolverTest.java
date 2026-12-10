@@ -17,7 +17,7 @@ class StyleSolverTest {
     static final StyleSolver.Conditions OPEN = conditions(false);
 
     static StyleSolver.Conditions conditions(boolean fixedMagma) {
-        return new StyleSolver.Conditions(5000, 2700, new MagmaSystemConfig(), 3e7, fixedMagma);
+        return new StyleSolver.Conditions(5000, 2700, new ConduitConfig(), 3e7, fixedMagma);
     }
 
     @Test

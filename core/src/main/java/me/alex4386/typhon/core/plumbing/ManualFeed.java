@@ -4,7 +4,7 @@ import me.alex4386.typhon.core.physics.Conduit;
 import me.alex4386.typhon.core.physics.ConduitInput;
 import me.alex4386.typhon.core.physics.EruptionClassifier;
 import me.alex4386.typhon.core.physics.Magma;
-import me.alex4386.typhon.core.physics.MagmaSystemConfig;
+import me.alex4386.typhon.core.physics.ConduitConfig;
 import me.alex4386.typhon.core.physics.VentEnvironment;
 import me.alex4386.typhon.core.physics.VentOutput;
 
@@ -46,7 +46,7 @@ public final class ManualFeed implements MagmaFeed {
      * Finds the overpressure at which the conduit carries the imposed flux. Call when the magma, the
      * flux, the conduit or the vent's surroundings changed.
      */
-    public void solve(MagmaSystemConfig config, VentEnvironment env) {
+    public void solve(ConduitConfig config, VentEnvironment env) {
         ConduitInput in = new ConduitInput(lengthM, radiusM, crustDensityKgPerM3, config);
         if (!(fluxM3PerS > 0)) {
             pressurePa = DEFAULT_OVERPRESSURE_PA;

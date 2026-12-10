@@ -7,7 +7,10 @@ import me.alex4386.typhon.core.driver.EruptionDriver;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.lava.LavaConfig;
 import me.alex4386.typhon.core.lava.LavaField;
+import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.plumbing.ConduitState;
 import me.alex4386.typhon.core.plumbing.ControlMode;
+import me.alex4386.typhon.core.plumbing.ManualFeed;
 import me.alex4386.typhon.core.plumbing.Plumbing;
 import me.alex4386.typhon.core.plumbing.PlumbingEvent;
 import me.alex4386.typhon.core.settings.GeoScale;
@@ -60,24 +63,252 @@ public final class WorldVolcano {
         domain = world.domains.create(record.uid, scale);
         domain.follow(settings);
         plumbing = plumbing();
+        applyNodes();
     }
 
     private Plumbing plumbing() {
         Plumbing p = new Plumbing(world.plumbing, record.uid, settings, () -> domain, driver.config, record.ventX, record.ventY, record.ventZ,
                 Plumbing.defaultSupply());
         p.enabled = record.enabled;
+        p.mainVent = record.ventName;
         p.onFlank = this::flank;
         return p;
     }
 
     /** A dike broke out on the flank: the volcano has a vent there from now on. */
     private void flank(PlumbingEvent.FlankBreakout e) {
+        if (vent(e.ventName()) != null) return;
         record.vents.add(new VolcanoRecord.Vent(e.ventName(), e.x(), e.y(), e.z(), VolcanoRecord.Vent.FISSURE, e.strikeRad(), e.lengthBlocks(),
                 VolcanoRecord.Vent.FLANK));
     }
 
     public ControlMode mode() {
         return plumbing.mode();
+    }
+
+    // ---- vents ----
+
+    /**
+     * A vent of the volcano.
+     *
+     * @param angleRad direction of a fissure (radians); the main vent is a crater
+     * @param origin main, user (added by a command) or flank (opened by a dike)
+     */
+    public record Vent(String name, int x, int y, int z, String shape, double angleRad, int length, String origin, boolean main) {}
+
+    /** Every vent, the main one first. */
+    public List<Vent> vents() {
+        List<Vent> list = new ArrayList<>();
+        list.add(new Vent(record.ventName, record.ventX, record.ventY, record.ventZ, VolcanoRecord.Vent.CRATER, 0, 0, VolcanoRecord.Vent.MAIN, true));
+        for (VolcanoRecord.Vent v : record.vents) list.add(new Vent(v.name(), v.x(), v.y(), v.z(), v.shape(), v.angle(), v.length(), v.origin(), false));
+        return list;
+    }
+
+    /** The vent of that name, or null. */
+    public Vent vent(String name) {
+        for (Vent v : vents()) if (v.name().equals(name)) return v;
+        return null;
+    }
+
+    public Vent mainVent() {
+        return vents().get(0);
+    }
+
+    /**
+     * Adds a vent a user asked for.
+     *
+     * @throws IllegalArgumentException if the name is taken or cannot be a vent's
+     */
+    public Vent addVent(String name, int x, int y, int z, String shape, double angleRad, int length) {
+        if (name == null || !name.matches("[A-Za-z0-9_-]{1,32}")) throw new IllegalArgumentException("a vent name is 1 to 32 letters, digits, - or _");
+        if (vent(name) != null) throw new IllegalArgumentException("vent \"" + name + "\" exists already");
+        record.vents.add(new VolcanoRecord.Vent(name, x, y, z, shape, angleRad, length, VolcanoRecord.Vent.USER));
+        return vent(name);
+    }
+
+    /**
+     * Removes a vent that is not the main one; its conduit is closed and its nodes are forgotten.
+     *
+     * @throws IllegalArgumentException for the main vent or an unknown name
+     */
+    public void removeVent(String name) {
+        if (name.equals(record.ventName)) throw new IllegalArgumentException("the main vent goes only with the volcano");
+        if (!record.vents.removeIf(v -> v.name().equals(name))) throw new IllegalArgumentException("there is no vent \"" + name + "\"");
+        plumbing.close(name);
+        ventNodes().remove(name);
+    }
+
+    /** Makes a vent the main one: the old main vent becomes an ordinary vent under its name. */
+    public void makeMain(String name) {
+        Vent now = vent(name);
+        if (now == null) throw new IllegalArgumentException("there is no vent \"" + name + "\"");
+        if (now.main()) return;
+        record.vents.removeIf(v -> v.name().equals(name));
+        record.vents.add(0, new VolcanoRecord.Vent(record.ventName, record.ventX, record.ventY, record.ventZ, VolcanoRecord.Vent.CRATER, 0, 0,
+                VolcanoRecord.Vent.USER));
+        record.ventName = name;
+        record.ventX = now.x();
+        record.ventY = now.y();
+        record.ventZ = now.z();
+        plumbing.mainVent = name;
+        plumbing.ventX = now.x();
+        plumbing.ventY = now.y();
+        plumbing.ventZ = now.z();
+    }
+
+    /** The floor at a vent's column: what the world reads say, else the vent's own height. */
+    public int ventFloor(Vent vent) {
+        return world.reads.cached(vent.x(), vent.z()) ? world.reads.floorY(vent.x(), vent.z(), vent.y()) : vent.y();
+    }
+
+    // ---- config nodes kept by the core ----
+
+    private JsonObject ventNodes() {
+        return record.nodes.getAsJsonObject("vents");
+    }
+
+    private JsonObject nodesOf(String vent, boolean make) {
+        JsonObject all = ventNodes();
+        JsonObject o = all.getAsJsonObject(vent);
+        if (o == null && make) all.add(vent, o = new JsonObject());
+        return o;
+    }
+
+    /** Whether a vent node is set on the vent itself (not inherited). Volcano nodes are always set. */
+    public boolean nodeSet(String vent, me.alex4386.typhon.core.command.ConfigNode node) {
+        if (node.kind() == me.alex4386.typhon.core.command.ConfigNode.Kind.VOLCANO) return true;
+        JsonObject o = nodesOf(vent, false);
+        return o != null && o.has(node.key());
+    }
+
+    /** The value in effect of a node the core keeps, as text. */
+    public String node(String vent, me.alex4386.typhon.core.command.ConfigNode node) {
+        Magma site = plumbing.site().supply;
+        switch (node.key()) {
+            case "source.silica": return fmt(site.silicaWt());
+            case "source.temperature": return fmt(site.temperatureC());
+            case "source.water": return fmt(site.waterWt());
+            case "source.co2": return fmt(site.co2Wt());
+            case "source.sulfur": return fmt(site.sulfurWt());
+            default: break;
+        }
+        JsonObject o = vent == null ? null : nodesOf(vent, false);
+        if (o != null && o.has(node.key())) return o.get(node.key()).getAsString();
+        if (node.inherits() != null) {
+            var parent = me.alex4386.typhon.core.command.ConfigNodes.get(me.alex4386.typhon.core.command.ConfigNode.Kind.VOLCANO, node.inherits());
+            if (parent != null && parent.owner() == me.alex4386.typhon.core.command.ConfigNode.Owner.CORE) return node(null, parent);
+        }
+        return node.defaultText();
+    }
+
+    /**
+     * Sets a node the core keeps; null makes a vent node follow what it inherits again. Volcano nodes
+     * ({@code source.*}) change what the deep source is supplied with from now on.
+     */
+    public void node(String vent, me.alex4386.typhon.core.command.ConfigNode node, String value) {
+        if (node.kind() == me.alex4386.typhon.core.command.ConfigNode.Kind.VOLCANO) {
+            if (value == null) return;
+            Magma m = plumbing.site().supply;
+            double d = Double.parseDouble(value);
+            plumbing.site().supply = switch (node.key()) {
+                case "source.silica" -> new Magma(d, m.temperatureC(), m.waterWt(), m.co2Wt(), m.sulfurWt(), 0);
+                case "source.temperature" -> new Magma(m.silicaWt(), d, m.waterWt(), m.co2Wt(), m.sulfurWt(), 0);
+                case "source.water" -> new Magma(m.silicaWt(), m.temperatureC(), d, m.co2Wt(), m.sulfurWt(), 0);
+                case "source.co2" -> new Magma(m.silicaWt(), m.temperatureC(), m.waterWt(), d, m.sulfurWt(), 0);
+                case "source.sulfur" -> new Magma(m.silicaWt(), m.temperatureC(), m.waterWt(), m.co2Wt(), d, 0);
+                default -> throw new IllegalArgumentException("not a node of the core: " + node.key());
+            };
+        } else if (value == null) {
+            JsonObject o = nodesOf(vent, false);
+            if (o != null) {
+                o.remove(node.key());
+                if (o.size() == 0) ventNodes().remove(vent);
+            }
+        } else {
+            nodesOf(vent, true).addProperty(node.key(), value);
+        }
+        applyNodes();
+    }
+
+    /** The magma a vent's manual feed erupts: its {@code magma.*} nodes, each following {@code source.*} unless set. */
+    public Magma ventMagma(String vent) {
+        return new Magma(num(vent, "magma.silica"), num(vent, "magma.temperature"), num(vent, "magma.water"), num(vent, "magma.co2"),
+                num(vent, "magma.sulfur"), 0);
+    }
+
+    /** The flux a vent's manual feed erupts (m³/s); 0 = what its conduit carries at a typical overpressure. */
+    public double ventFlux(String vent) {
+        return num(vent, "lava.supply");
+    }
+
+    /** The style a guided start at a vent asks for when none is given, or null. */
+    public me.alex4386.typhon.core.physics.EruptionClassifier.Style ventStyle(String vent) {
+        String s = node(vent, me.alex4386.typhon.core.command.ConfigNodes.ERUPTION_STYLE);
+        return s.equals("none") ? null : me.alex4386.typhon.core.physics.EruptionClassifier.Style.valueOf(s.toUpperCase(java.util.Locale.ROOT));
+    }
+
+    public boolean ventKeepStyle(String vent) {
+        return node(vent, me.alex4386.typhon.core.command.ConfigNodes.ERUPTION_KEEP_STYLE).equals("on");
+    }
+
+    private double num(String vent, String key) {
+        return Double.parseDouble(node(vent, me.alex4386.typhon.core.command.ConfigNodes.get(me.alex4386.typhon.core.command.ConfigNode.Kind.VENT, key)));
+    }
+
+    private static String fmt(double d) {
+        return me.alex4386.typhon.core.command.ConfigNode.fmt(Math.round(d * 1e6) / 1e6);
+    }
+
+    /** What the nodes say, given to the plumbing: the main vent's feed for intrusions, and open manual and guided feeds. */
+    void applyNodes() {
+        plumbing.manualMagma = ventMagma(record.ventName);
+        plumbing.manualFluxM3PerS = ventFlux(record.ventName);
+        for (ConduitState c : plumbing.conduits()) {
+            if (c.feed() instanceof ManualFeed manual) {
+                manual.magma = ventMagma(c.vent);
+                manual.fluxM3PerS = ventFlux(c.vent);
+                manual.keepStyle = ventKeepStyle(c.vent);
+                plumbing.resolveManual(c);
+            } else if (c.feed() instanceof me.alex4386.typhon.core.plumbing.GuidedFeed guided) {
+                guided.keepStyle = ventKeepStyle(c.vent);
+            }
+        }
+    }
+
+    // ---- starting and stopping ----
+
+    /**
+     * Opens a conduit at a vent on a user's flux: the vent's {@code magma.*} and {@code lava.supply}
+     * as they are, until {@code stop}.
+     */
+    public ConduitState openManual(String vent) {
+        Vent v = vent(vent);
+        if (v == null) return null;
+        Magma before = plumbing.manualMagma;
+        double flux = plumbing.manualFluxM3PerS;
+        plumbing.manualMagma = ventMagma(vent);
+        plumbing.manualFluxM3PerS = ventFlux(vent);
+        ConduitState c = plumbing.open(vent, v.x(), ventFloor(v), v.z(), Plumbing.FeedChoice.MANUAL);
+        plumbing.manualMagma = before;
+        plumbing.manualFluxM3PerS = flux;
+        if (c != null && c.feed() instanceof ManualFeed manual) manual.keepStyle = ventKeepStyle(vent);
+        return c;
+    }
+
+    /** Opens a conduit at a vent on the shallowest reservoir under it; null where there is none. */
+    public ConduitState openReservoir(String vent) {
+        Vent v = vent(vent);
+        return v == null ? null : plumbing.open(vent, v.x(), ventFloor(v), v.z(), Plumbing.FeedChoice.RESERVOIR);
+    }
+
+    /** A guided start at a vent (see {@link Plumbing#startGuided}). */
+    public Plumbing.GuidedStart startGuided(String vent, me.alex4386.typhon.core.physics.EruptionClassifier.Style style, double intensityKgPerS,
+                                            double durationS) {
+        Vent v = vent(vent);
+        Plumbing.GuidedStart start = plumbing.startGuided(vent, v.x(), ventFloor(v), v.z(), style, null, intensityKgPerS, durationS, ventMagma(vent));
+        if (start.conduit() != null && start.conduit().feed() instanceof me.alex4386.typhon.core.plumbing.GuidedFeed guided)
+            guided.keepStyle = ventKeepStyle(vent);
+        return start;
     }
 
     /**
@@ -133,7 +364,7 @@ public final class WorldVolcano {
         Plumbing p = plumbing();
         try {
             p.load(record.plumbing);
-            p.mode = record.mode.equals("dynamics") ? ControlMode.DYNAMICS : ControlMode.MANUAL;
+            p.mode = ControlMode.of(record.mode);
         } catch (IOException | RuntimeException e) {
             world.plumbing.remove(p);
             settings.detach();
@@ -141,6 +372,7 @@ public final class WorldVolcano {
             throw e instanceof IOException io ? io : new IOException(e.getMessage() == null ? e.toString() : e.getMessage());
         }
         plumbing = p;
+        applyNodes();
         saved = Json.bytesAsString(toJson());
     }
 
@@ -268,7 +500,7 @@ public final class WorldVolcano {
     private JsonObject toJson() {
         record.settings = settings.overrides();
         record.pins = settings.pins();
-        record.mode = plumbing.mode() == ControlMode.DYNAMICS ? "dynamics" : "manual";
+        record.mode = plumbing.mode().id();
         record.plumbing = plumbing.toJson();
         record.magma = driver.save();
         JsonArray lava = new JsonArray();

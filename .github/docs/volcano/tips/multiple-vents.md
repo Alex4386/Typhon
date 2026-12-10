@@ -2,49 +2,28 @@
 [<< Return to Volcano Docs](../index.md)  
 
 # Create a Volcano with Multiple Vents
-You can have multiple vents in a volcano to create a more realistic eruption.
+A volcano can have several vents, each erupting on its own.
 
-## Create a subvent
-1. Create a volcano with a mainvent.
-   Refer to [Create and Erupt a Volcano](./volcano-quickstart.md) for more information.  
-2. Head to the location where you want to create a subvent.
-3. Run the following command to create a subvent:
+## Add a vent
+1. Create a volcano. Its first vent is `main`.
+   Refer to [Create and Erupt a Volcano](./volcano-quickstart.md) for more information.
+2. Go where the new vent should be.
+3. Add it:
    ```
-   /volcano <volcano_name> create <subvent_type> <subvent_name>
+   /volcano <volcano_name> vent add <vent_name> [crater|fissure] [degrees|auto]
    ```
-    - `<volcano_name>`: The name of the volcano.
-    - `<subvent_type>`: The type of subvent for the volcano. (`crater`, `fissure`)  
-      Refer to [Eruption Vents](../vents.md#vent-types) for more information.
-    - `<subvent_name>`: The name of the subvent.
-4. Configure the subvent type
-    ```
-    /volcano <volcano_name> subvent <subvent_name> style <vent_type>
-    ```
-      - `<vent_type>`: The type of vent for the subvent. (`crater`, `fissure`)  
-        Refer to [Eruption Vents](../vents.md#vent-types) for more information.
-5. Configure the subvent eruption style
-    ```
-    /volcano <volcano_name> subvent <subvent_name> style <eruption_style>
-    ```
-      - `<eruption_style>`: The style of eruption for the subvent. (`hawaiian`, `strombolian`, `vulcanian`)  
-        Refer to [Eruption Styles](../eruption.md#eruption-style) for more information.
-
-## Erupt the Volcano
-1. Start the eruption
+   - The angle is the direction of a fissure; `auto` takes the direction you look in.
+4. Erupt it:
    ```
-   /volcano <volcano_name> subvent <subvent_name> start
+   /volcano <volcano_name> start <vent_name> <style>
+   ```
+5. Stop it:
+   ```
+   /volcano <volcano_name> stop <vent_name>
    ```
 
-## Stop the Eruption
-1. Stop the eruption
-   ```
-   /volcano <volcano_name> subvent <subvent_name> stop
-   ```
-
-## Make subvent a mainvent
-1. Make the subvent a mainvent
-   ```
-   /volcano <volcano_name> subvent <subvent_name> switch
-   ```
-    The subvent will become the mainvent and the mainvent will become the subvent with the same name. Refer to [Eruption Vents](../vents.md#switching-vent) for more information.
-
+## Make it the main vent
+```
+/volcano <volcano_name> vent <vent_name> main
+```
+The old main vent stays as an ordinary vent under its name. Refer to [Eruption Vents](../vents.md#several-vents) for more information.

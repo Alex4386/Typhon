@@ -6,13 +6,11 @@ import me.alex4386.typhon.core.driver.EruptionDriver;
 import me.alex4386.typhon.core.physics.EruptionClassifier;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.MagmaSystem;
-import me.alex4386.typhon.core.physics.MagmaSystemConfig;
 import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.field.PhaseModel;
 import me.alex4386.typhon.core.plumbing.ConduitState;
 import me.alex4386.typhon.core.plumbing.ControlMode;
-import me.alex4386.typhon.core.plumbing.ManualFeed;
 import me.alex4386.typhon.core.plumbing.Plumbing;
 import me.alex4386.typhon.core.plumbing.PlumbingEvent;
 import me.alex4386.typhon.core.settings.Clock;
@@ -26,8 +24,6 @@ import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import org.bukkit.Location;
 import org.json.simple.JSONObject;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -53,8 +49,6 @@ public class VolcanoAutoStart {
     private final java.util.Map<String, String> flankVents = new java.util.HashMap<>();
     /** A roof that foundered since the last step: the volume it fell into (m³), or 0. */
     private double collapsedM3 = 0;
-    /** False until the magma inputs were set by someone; then they are no longer derived from the vent's manual settings. */
-    private boolean seeded = false;
 
     /** Name of the vent the current eruption comes out of, or null. */
     public String activeVent = null;
@@ -107,15 +101,15 @@ public class VolcanoAutoStart {
         return plumbing().site().supply;
     }
 
-    /** Sets what the deep source is fed with (and what a conduit opened by hand erupts). */
-    public void setSupplyMagma(double silicaWt, double temperatureC, double waterWt) {
-        seeded = true;
-        Plumbing plumbing = plumbing();
-        if (plumbing == null) return;
-        Magma old = plumbing.site().supply;
+    /** Sets what the deep source is fed with: the {@code source.*} nodes (which a vent's {@code magma.*} inherit). */
+    public void setSupplyMagma(Magma supply) {
+        if (volcano == null) return;
         synchronized (volcano.runtime()) {
-            plumbing.site().supply = new Magma(silicaWt, temperatureC, waterWt, old.co2Wt(), old.sulfurWt(), 0);
-            plumbing.manualMagma = plumbing.site().supply;
+            volcano.core.node(null, me.alex4386.typhon.core.command.ConfigNodes.SOURCE_SILICA, Double.toString(supply.silicaWt()));
+            volcano.core.node(null, me.alex4386.typhon.core.command.ConfigNodes.SOURCE_TEMPERATURE, Double.toString(supply.temperatureC()));
+            volcano.core.node(null, me.alex4386.typhon.core.command.ConfigNodes.SOURCE_WATER, Double.toString(supply.waterWt()));
+            volcano.core.node(null, me.alex4386.typhon.core.command.ConfigNodes.SOURCE_CO2, Double.toString(supply.co2Wt()));
+            volcano.core.node(null, me.alex4386.typhon.core.command.ConfigNodes.SOURCE_SULFUR, Double.toString(supply.sulfurWt()));
         }
     }
 
@@ -124,31 +118,15 @@ public class VolcanoAutoStart {
         return driving;
     }
 
-    /** Derives the magma from the vent's manual knobs: SiO2 from silicateLevel, H2O as gasContent × saturation at the deep source, at its liquidus. */
-    private void seedFromVent() {
-        VolcanoVent vent = volcano.mainVent;
-        double silica = Math.clamp(vent.lavaFlow.settings.silicateLevel * 100, 40, 78);
-        double water = vent.lavaFlow.settings.gasContent * Magma.waterSolubilityWt(plumbing().source().lithostaticPa);
-        setSupplyMagma(silica, PhaseModel.liquidusC(silica, water), water);
-    }
-
-    /** The config to tune; the first touch fixes the magma inputs so enabling no longer derives them from the vent. */
-    public MagmaSystemConfig tune() {
-        if (!seeded) seedFromVent();
-        return driver.config;
-    }
-
+    /** Dynamics mode on, or back to guided (a user-created volcano's mode). */
     public void setEnabled(boolean enabled) {
-        if (enabled) {
-            tune();
-            registerTask(); // a volcano created this session was never started up
-        }
+        if (enabled) registerTask(); // a volcano created this session was never started up
         if (!enabled) {
             resume = false;
             releaseKnobs(getActiveVent()); // the running eruption is the user's from here on
         }
         synchronized (volcano.runtime()) {
-            volcano.core.mode(enabled ? ControlMode.DYNAMICS : ControlMode.MANUAL);
+            volcano.core.mode(enabled ? ControlMode.DYNAMICS : ControlMode.GUIDED);
         }
     }
 
@@ -198,7 +176,7 @@ public class VolcanoAutoStart {
 
     public void step() {
         VolcanoVent vent = getActiveVent();
-        if (!canAutoStart() || vent.builder.isRunning() || volcano.mainVent.builder.isRunning()) return;
+        if (vent.builder.isRunning() || volcano.mainVent.builder.isRunning()) return;
 
         Plumbing plumbing = plumbing();
         GeoScale scale = getScale();
@@ -217,7 +195,7 @@ public class VolcanoAutoStart {
             if (conduit() == null || !driving && !erupting()) {
                 conduitVent = null;
                 for (ConduitState c : plumbing.conduits()) {
-                    if (!c.system.erupting || c.feed() instanceof ManualFeed) continue;
+                    if (!c.system.erupting) continue;
                     conduitVent = c.vent;
                     break;
                 }
@@ -270,9 +248,15 @@ public class VolcanoAutoStart {
             VolcanoVent made = vent.erupt.openFissure(new Location(vent.location.getWorld(), flank.x(), flank.y(), flank.z()), flank.strikeRad(),
                     flank.lengthBlocks());
             if (made != null) {
+                // the plugin's vent takes the core's name, so that commands find it by that name
+                volcano.subVents.remove(made.name);
+                made.name = conduitVent;
+                volcano.subVents.put(conduitVent, made);
                 flankVents.put(conduitVent, made.name);
                 vent = made;
             }
+        } else if (conduitVent != null && volcano.subVents.get(conduitVent) != null) {
+            vent = volcano.subVents.get(conduitVent); // a vent a user added
         } else if (conduitVent != null && flankVents.containsKey(conduitVent) && volcano.subVents.get(flankVents.get(conduitVent)) != null) {
             vent = volcano.subVents.get(flankVents.get(conduitVent));
         }
@@ -388,55 +372,12 @@ public class VolcanoAutoStart {
         }
     }
 
-    /** One line per fact, for the status command. */
-    public List<String> describe() {
-        List<String> lines = new ArrayList<>();
-        Plumbing plumbing = plumbing();
-        ConduitState conduit = conduit();
-        boolean erupting = erupting();
-        Magma m = magma();
-        GeoScale s = getScale();
-        lines.add("Mode: " + (canAutoStart() ? "dynamics" : "manual"));
-        lines.add(String.format("Deep source: %.2f / %.2f MPa overpressure, supply %.4f m3/s; %d dikes, %d sills, %d reservoirs, %d conduits",
-                plumbing.source().overpressurePa() / 1e6, plumbing.sourceLimitPa() / 1e6, plumbing.siteSupplyM3PerS(),
-                plumbing.dikes().size(), plumbing.sills().size(), plumbing.reservoirs().size(), plumbing.conduits().size()));
-        if (plumbing.sprintStatus() != null) lines.add(String.format("Sprint: %.0f of %.0f years", plumbing.sprintStatus().doneYears(),
-                plumbing.sprintStatus().targetYears()));
-        for (String hold : plumbing.holds()) lines.add("Hold: " + hold);
-        lines.add(String.format("Magma: %.1f wt%% SiO2, %.0f C, %.2f wt%% H2O, %.0f%% crystals",
-                m.silicaWt(), m.temperatureC(), m.waterWt(), m.crystalFraction() * 100));
-        lines.add(String.format("Unrest: %.1f quakes/day, uplift %.3f m, gas %.1f kg/s",
-                lastUnrest.quakesPerDay(), lastUnrest.upliftM(), lastUnrest.gasFluxKgPerS()));
-        if (erupting) {
-            MagmaSystem system = conduit.system;
-            lines.add(String.format("Erupting from %s: %s (%s), VEI %d so far", getActiveVent().getName(),
-                    system.classifier.style(), system.classifier.cause(), system.classifier.vei()));
-            lines.add(String.format("Lava %.1f m3/s, bombs %.0f kg/s, ash %.0f kg/s, flows %.0f kg/s, plume %.0f m",
-                    lastOutput.lavaM3PerS() + lastOutput.domeM3PerS(), lastOutput.bombKgPerS,
-                    lastOutput.ashKgPerS, lastOutput.pdcKgPerS, lastOutput.plumeHeightM));
-        }
-        lines.add(String.format("Scale: %.2f m/block (%.2f below Y %d), %.2f s/tick, %.0f m3/block",
-                s.metresPerBlock(), s.undergroundMetresPerBlock(), s.datumY(), settings().get(Settings.SCALE_TIME),
-                s.cubicMetresPerBlock()));
-        return lines;
-    }
-
-    /** Every numeric tunable of {@link MagmaSystemConfig}, by field name. */
-    public static List<Field> tunables() {
-        List<Field> fields = new ArrayList<>();
-        for (Field field : MagmaSystemConfig.class.getFields()) {
-            if (field.getType() == double.class && !Modifier.isStatic(field.getModifiers())) fields.add(field);
-        }
-        return fields;
-    }
-
     /**
      * What only the plugin keeps of the automatic volcano, in the {@code autoStart} object of
      * paper/core.json: how the bridge stands to the vents. Everything else is the core's. Strict:
      * every key is required.
      */
     public void importConfig(JSONObject configData) {
-        this.seeded = (boolean) TyphonUtils.need(configData, "seeded");
         this.activeVent = (String) configData.get("activeVent"); // null: no eruption of ours
         this.resume = (boolean) TyphonUtils.need(configData, "driving"); // let go at the first step unless its conduit still erupts
         this.conduitVent = (String) configData.get("conduitVent"); // null: the bridge follows no conduit
@@ -447,7 +388,6 @@ public class VolcanoAutoStart {
     @SuppressWarnings("unchecked")
     public JSONObject exportConfig() {
         JSONObject configData = new JSONObject();
-        configData.put("seeded", seeded);
         configData.put("activeVent", activeVent);
         configData.put("conduitVent", conduitVent);
         configData.put("driving", driving || resume);

@@ -58,6 +58,13 @@ public class TyphonAPIResponse {
         return this;
     }
 
+    /** A body that is JSON text already (what the core's Gson objects write). */
+    public TyphonAPIResponse jsonText(String json) {
+        this.body = json;
+        this.contentType = "application/json";
+        return this;
+    }
+
     @SuppressWarnings("unchecked")
     public TyphonAPIResponse json(JSONArray arr) {
         this.body = arr.toJSONString();
