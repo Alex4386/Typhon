@@ -1,6 +1,6 @@
 # Typhon v1 — foundation stage design
 
-Status: design; Step A (settings and scales) is implemented, B to D are not. Branch `v1`. This document is the contract for the four
+Status: design; Steps A (settings and scales) and B (platform API and persistence) are implemented, C and D are not. Branch `v1`. This document is the contract for the four
 implementation steps at the end (A to D). Where it says "decision", the choice is made; where it
 says "open", the implementing step must verify and may adjust, saying so in its commit.
 
@@ -182,7 +182,9 @@ volcanic everywhere. At the surface 10 m/block it would be 1.2 km down.
 Observing the lava level (`core.world.LavaLevelObserver`): in loaded sections around a position,
 for up to 4096 columns scan `[minY, seaLevel)` for the highest `LAVA` block with a block that is
 not lava above it; the level is the mode of those Ys if at least 8 columns agree. The result is
-stored in the world file and reused. It is observed when the world store is opened (around spawn,
+stored in the world file and reused. (Step B: columns are sampled every 4 blocks, so 4096 columns
+cover 256×256 blocks; lava whose top is hidden in an unloaded section is not counted; a world
+without a bottom is searched 4096 blocks below sea level, in loaded sections only.) It is observed when the world store is opened (around spawn,
 if loaded) and again when a volcano is created (around the vent) until one succeeds. Fallbacks, in
 order: the stored observation; `minY` (reported as "lava level not observed, using the world
 bottom"). A world that is not vertically bounded and has no observation cannot derive the value:
@@ -228,13 +230,15 @@ single-long block key. Addressing is two-level:
 | `Keys.region(rx, ry, rz)` (256³ blocks, 16 sections a side) | same layout on `section >> 4` | — |
 | local index in a section | `(y&15)<<8 \| (z&15)<<4 \| (x&15)` | 12 bits |
 
-`Keys` has the pack/unpack statics and `sectionOf(x, y, z)`, `regionOf(...)`. `BlockPos` stays a
+`Keys` has the pack/unpack statics and `sectionOf(x, y, z)`, `regionOf(...)`, `regionOfSection(key)`
+and `sectionInRegion(key)` (0..4095, for per-region section bit sets). `BlockPos` stays a
 record for API edges; it is never a map key. Maps are `Long2ObjectOpenHashMap` and relatives.
 
 fastutil and Gson in core: `compileOnly` (plus `testImplementation`) of `it.unimi.dsi:fastutil:8.5.18`
 and `com.google.code.gson:gson:2.14.0`. Both servers ship both unrelocated (Paper exposes them
 through paper-api, Minecraft bundles them), so neither the shaded plugin jar nor the Fabric
-jar-in-jar carries a copy. Open: Step B confirms the versions the two hosts resolve and aligns.
+jar-in-jar carries a copy. Confirmed in Step B: paper-api 26.3 and Minecraft 26.3 both resolve exactly
+fastutil 8.5.18 and Gson 2.14.0.
 
 ### 3.2 `HostWorld`
 
@@ -278,6 +282,15 @@ public interface HostWorld {
   same call usable for cubic hosts and, later, for lava in caves.
 - `Host` loses `dataDirectory()` and gains `Path globalSettingsFile()`.
 
+Notes from Step B (implemented):
+- The answers are `byte` constants on `HostWorld`: `STATE_OPEN`, `STATE_CLOSED`, `STATE_UNKNOWN`,
+  `MODE_PLACE`, `MODE_CONVERT`. `hintY` may be null (every hint unknown).
+- Until C and D the new methods are defaults over the column API: `probe` calls `columns` (hint and
+  reach ignored; a column whose floor is below `minY` is `UNKNOWN`), `loaded` checks the vertical
+  range and `open(x, z)`, `place` with `CONVERT` leaves air, fluids, vegetation and `OTHER` alone,
+  `seaLevel()` is `UNKNOWN` and `saveDirectory()` is null. Hosts are untouched.
+- `Host.dataDirectory` / `globalSettingsFile` are left to Step D, with the hosts.
+
 ### 3.3 World-read caches (`core.world.WorldReads`)
 
 One per world, shared by every engine. Tiles of 16×16 columns in a
@@ -287,19 +300,38 @@ are registered by later engines (`aquiferLevel` is the first expected one).
 
 ```java
 public final class WorldReads {
-    public WorldReads(HostWorld world);
-    public int floorY(int x, int z, int hintY);         // HostWorld.UNKNOWN if not OPEN
+    public WorldReads(HostWorld world);                 // (world, reach): how far around a hint a probe searches
+    public int floorY(int x, int z, int hintY);         // HostWorld.UNKNOWN if not OPEN; a miss asks the host at once
     public int water(int x, int z);
     public byte state(int x, int z);
+    public BlockKind surfaceKind(int x, int z);         // kind of the floor block, null if not OPEN
+    public boolean cached(int x, int z);
     public void request(int x, int z, int hintY);       // batched: resolved by flush()
     public void flush();                                // one HostWorld.probe for everything requested
+    public void update(int x, int z, int floorY, int water, BlockKind surfaceKind);  // what the core wrote itself
     // invalidation, called by the host
-    public void blockChanged(int x, int y, int z);      // clears the column if y >= floorY − 1
+    public void blockChanged(int x, int y, int z);      // clears the column if y >= floorY − 1, or if it has no known floor
+    public void invalidate(int x, int z);
     public void chunkLoaded(int cx, int cz); public void chunkUnloaded(int cx, int cz);
+    public void step(long step);                        // the stamp reads get from now on
     public void expire(long olderThanStep);             // safety net, see below
-    public Channel channel(String name);                // extension point
+    public void listen(Listener l);                     // columnInvalidated(x, z), tileInvalidated(cx, cz)
+    public Channel channel(String name);                // extension point: float per column, NaN = not set
+    public long hits, misses, probes;                   // counters for tests and benchmarks
 }
 ```
+
+Notes from Step B (implemented):
+- A column caches one surface, the one the last probe found. An engine that wants another level
+  (a cave under the cached floor) calls `invalidate` and asks again with its hint.
+- Closed and unknown answers are cached like open ones; `chunkLoaded` drops the tile so they are
+  asked again.
+- `Listener` is how the lava field of Step C wakes cells (5.4): it is told about every dropped
+  column or tile, including tiles dropped by `expire`. `update` tells nobody.
+- A channel value is dropped with its column. A later engine whose value depends on blocks far
+  below the floor (the aquifer) must invalidate on its own terms as well.
+- Measured (`WorldReadsBenchmark`, test world): a hit costs about 5 ns, against 1.5 to 3 µs for a
+  column read from the host.
 
 Host contract for invalidation: Fabric hooks `LevelChunk.setBlockState` (exact). Paper has no single
 block-change event: it listens to the block events listed in 7.1, and `WorldReads` also expires
@@ -335,18 +367,20 @@ public interface RegionLayer<R> {                       // implemented by engine
     void write(R region, DataOutput out) throws IOException;
     R read(long regionKey, DataInput in) throws IOException;
     boolean isEmpty(R region);                          // an empty region's file is deleted
-    /** Called once per section of a region read from disk, the first time that section is loaded. */
-    void reconcile(R region, long sectionKey, HostWorld world);
+    default void beforeSave(R region) {}                // prune before isEmpty and write (cold ground, 5.3)
+    /** Called once per section of a region read from disk, while that section is loaded. True if it dropped anything. */
+    boolean reconcile(R region, long sectionKey, HostWorld world);
 }
 
 public final class WorldStore implements AutoCloseable {
     public static WorldStore open(Path typhonDirectory, StoreIo io) throws IOException;
     public <R> LayerStore<R> layer(RegionLayer<R> layer);
     public WorldFile world();                           // world.json, with its own dirty flag
-    public VolcanoFiles volcanoes();                    // list, read, write, delete, rename
+    public VolcanoFiles volcanoes();                    // names, read, write, delete, rename, hostDirectory
     public SaveReport save();                           // the save hook: writes every dirty file
-    public void sectionLoaded(long sectionKey);         // drives reconcile
-    public void close();                                // save, then wait for the writer
+    public void sectionLoaded(long sectionKey, HostWorld world);  // reconciles regions that are in memory
+    public void unloadIdle(long idleNanos);
+    public void close();                                // save, then wait for the writer (the io is shared, not closed)
 }
 
 public final class LayerStore<R> {
@@ -354,9 +388,41 @@ public final class LayerStore<R> {
     public R ifLoaded(long regionKey);
     public void markDirty(long regionKey);
     public boolean verified(long sectionKey);           // false until reconcile ran for it
-    public void unloadIdle(long olderThanNanos);        // clean regions nobody touched
+    public boolean verify(long sectionKey, HostWorld world);  // reconciles now if the section is loaded
+    public void unloadIdle(long idleNanos);             // clean regions nobody touched
 }
 ```
+
+Notes from Step B (implemented):
+- Reconcile has two triggers, because a region is read lazily, usually long after the host loaded
+  the chunks around it. `WorldStore.sectionLoaded` reconciles regions that are in memory when the
+  host loads a section; `LayerStore.verify` is what an engine calls when it meets an unverified
+  section: it reconciles on the spot if `HostWorld.loaded` says the section is there. Both take the
+  `HostWorld`, which `open` does not have. A section is reconciled once per time its region is read.
+- `reconcile` returns whether it dropped anything, so a region that matched the world is not
+  rewritten by the next save.
+- `beforeSave` was added so that a layer can prune before the store asks `isEmpty`.
+- `StoreIo.write` takes a `Content` that is evaluated on the writer thread: the world thread only
+  serialises the payload; deflate, CRC and the file are the writer's. A read waits for queued
+  writes first, so a region dropped from memory right after a save is read back complete.
+- A failed write is logged and counted in the next `SaveReport.failures`; the region is not marked
+  dirty again (the old file stays, which is what the atomic rename is for).
+- `world.json`: `format`, `regionShift`, `saveSequence`, `settings`, `lavaLevelY` (null until
+  observed), `clockS`. It is written only when something else was, or when one of its values
+  changed: a world Typhon does nothing in gets no folder.
+- `VolcanoRecord` (`core.store`) is the strict envelope of `volcano.json`; `uid` is written as 16
+  hex digits. `magma`, `lava` and `engines` are kept as JSON trees: their codecs belong to the
+  classes they serialise (`EruptionDriver` has private state, the lava field is rewritten in C) and
+  are written with the same strict helpers (`core.store.Json`) in Steps C and D. The runtime object
+  of section 4 wraps this record.
+- `VolcanoFiles.write` queues the record; the file is written by the next `save()` from the record
+  as it is then. `checkName` refuses names that are not folder names on every operating system.
+  Names differing only in case collide on Windows and macOS; the per-server uniqueness check of
+  Step D must compare case-insensitively.
+- A file that cannot be read is moved to `<name>.unreadable` (replacing an older one) and the
+  region, volcano or world file starts empty.
+- Measured (`RegionStoreBenchmark`, 100k cells in 12 regions, 1.2 MB raw): the world thread pays
+  about 6 ms to serialise everything, 1 ms when one cell changed, 1 µs when nothing did.
 
 - Dirty tracking: a `LongOpenHashSet` of region keys per layer; `save()` writes only those, then
   `world.json` (carrying the save sequence) last. Unchanged regions are never rewritten.
