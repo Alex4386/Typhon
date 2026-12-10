@@ -1434,6 +1434,29 @@ where a conduit, dike or chamber really meets a cave. It needs a shown block, so
 loaded sections and is caught up when a section is observed after loading. `effects.breach` (WORLD toggle, default on) lets a server
 forbid the block writes; the pressure physics is not affected.
 
+**Thin-wall failure (owner, 2026-12-10).** A tunnel does not have to touch the body. Rock left
+between a cavity and a pressurised body is a plate loaded by the overpressure, and it breaks when
+the plate stress exceeds the rock's tensile strength:
+
+- `σ = 0.75 ΔP (a / t)²` (clamped circular plate), with `ΔP` = magma pressure at the wall minus the
+  cavity pressure, `a` = half the cavity's width facing the body, `t` = the rock thickness between
+  them, both in metres through `GeoScale`. Failure when `σ > rock.tensileStrength` (a setting; hot
+  rock above `peakC` 300 °C counts at half strength, flagged in 2.12).
+- On failure the septum blocks along the shortest line are removed and the ordinary `Breach` runs
+  through the opening. So a tunnel dug close to a highly pressurised chamber bursts by itself, and
+  the same tunnel beside a slack or mushy body holds.
+- If the flooded cavity reaches open sky, the existing `FlankBreakout` makes it a vent: whether it
+  erupts, and for how long, is decided by the pressure left after the head `ρ_m g Δz` to that exit.
+  A shaft from the surface down to a chamber is therefore a possible eruption path.
+- No periodic scan. The check runs on events only: a block turning to air in a section whose cell
+  flag `nearBody` is set (a cell within `express.wallProbe` = 4 blocks of a shown lava or magma
+  block; maintained when expression writes), and a cell's expression changing next to known air.
+  The probe is a bounded walk of bit tests on `FieldView.holds` and `HostWorld.open`; mining
+  elsewhere costs one flag lookup.
+- Tests: a septum of given thickness holds below and fails above the analytic pressure; no check
+  runs outside flagged cells (counter); a shaft to the sky over a pressurised body ends as a
+  `FlankBreakout`, over a slack body it only fills to the level the pressure supports.
+
 ## 6. Persistence
 
 Region layers (all version 1; payload per section or patch present; vertically sparse by key).
