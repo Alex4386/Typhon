@@ -62,6 +62,26 @@
 | **succession:treeProbability** | Sets the probability of succession cycle can generate tree. (0-100)                                                        |
 
 
+## Magma system
+These nodes belong to the whole volcano; you can reach them through any of its vents. See [Automatic volcanoes](../gaia.md).
+
+| **Parameter** | **Description** |
+|---|---|
+| **autostart:enable** | Whether the magma system runs this volcano. Same as `/vol <name> autostart enable/disable`. |
+| **magma:supplyRateM3PerS** | Magma entering the chamber from depth (m³/s). |
+| **magma:supplySilicaWt** | SiO2 of the supplied magma (wt%, 40 to 78). Setting it also refills the chamber with this magma. |
+| **magma:supplyTemperatureC** | Temperature of the supplied magma (°C). Also refills the chamber. |
+| **magma:supplyWaterWt** | Water in the supplied magma (wt%, 0 to 10). Also refills the chamber. |
+| **magma:chamberVolumeM3** | Chamber volume (m³). Larger chambers erupt more per eruption and less often. |
+| **magma:chamberDepthM** | Depth of the chamber below the vent (m). |
+| **magma:wallStrengthPa** | Chamber overpressure at which an eruption starts (Pa). |
+| **magma:roofStrengthPa** | Chamber underpressure at which the summit collapses into a caldera (Pa). |
+| **magma:conduitRadiusM** | Radius of the conduit (m). Controls how fast an eruption drains the chamber. |
+| **magma:&lt;name&gt;** | Every other numeric field of `MagmaSystemConfig` under its own name; the name ends in its unit. Tab completion lists them. |
+| **scale:metresPerBlock** | Real metres one block stands for. |
+| **scale:secondsPerTick** | Simulated seconds per server tick. |
+| **scale:cubicMetresPerBlock** | Real magma volume one placed block stands for (m³). |
+
 ## Vent
 | **Parameter**         | **Description**                                                                                                   |
 |-----------------------|-------------------------------------------------------------------------------------------------------------------|

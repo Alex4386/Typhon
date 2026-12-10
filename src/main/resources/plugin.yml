@@ -21,5 +21,17 @@ permissions:
   typhon.web:
     description: Allow using the Typhon web control panel
     default: op
+  typhon.gaia:
+    description: Allow viewing Gaia, which places new volcanoes as the world grows
+    default: op
+  typhon.gaia.worlds:
+    description: Allow viewing and filling a world's volcano quota
+    default: op
+  typhon.gaia.worlds.enable:
+    description: Allow letting Gaia create volcanoes in a world
+    default: op
+  typhon.gaia.worlds.disable:
+    description: Allow stopping Gaia creating volcanoes in a world
+    default: op
   volcano.*:
     description: Allow using volcano plugins

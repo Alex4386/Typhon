@@ -1,26 +1,67 @@
+[<  Return to Typhon Docs](/DOCS.md)
 
-# Using Typhon Plugin with Gaia
-Gaia is a new volcano management system (added on `0.7.0-rc2`) that creates volcanoes, automatically depending on currently available chunks. `Gaia` automatically adds volcanoes when your world expands, providing randomly generated volcano when you need so.    
+# Automatic volcanoes: the magma system and Gaia
+<p align="right">Last Updated: <b>v1</b></p>
 
-## Using Gaia on manual volcano creation
-The volcano creation now automatically creates volcano name if you don't supply it.    
-You can now use `/typhon create` in-game to create new volcano with automatic settings.  
-  
-## Allow Gaia to automatically generate volcanoes in your world
-By default, (preventing mass destruction), `Gaia` can't generate volcanoes in any of your worlds.  
-You can allow Gaia to generate volcanoes in specified world by running `/typhon gaia enable-world <world>`.  
+Typhon can run a volcano by itself. Nothing is rolled or timed: every automatic volcano owns a simulated magma chamber, and what the volcano does follows from the state of that chamber.
 
-### How does Gaia generate volcanoes?
-Gaia searches through previously generated chunks (a.k.a. the chunks that have mca files), and generate one near by the volcano.  
-To prevent world basically "filled" with volcano, Gaia implements a `"bubble"` system.  
-It means, if the volcano is generated, a `"bubble"` (by default, 4000x4000 blocks) becomes a no-volcano zone. (This means, by default, 62500 chunks should be discovered in order to create 1 more volcano).  
-  
-You can configure this via running `/typhon gaia bubble <bubble>`.  
+Manual control is unchanged. A volcano only runs itself after you enable it, and you can still start, stop and configure any vent by command.
 
-### How can I check for Gaia's status?
-To check Gaia's current status and quota for the volcanoes, You can run `/typhon gaia worlds <world>`  
+## How an automatic volcano behaves
+- **Recharge.** Magma enters the chamber at the supply rate and raises its pressure. The vent status follows the unrest this causes: `DORMANT`, `MINOR_ACTIVITY`, `MAJOR_ACTIVITY`, then `ERUPTION_IMMINENT` shortly before the chamber wall fails.
+- **Eruption.** The eruption starts when the chamber pressure reaches the wall strength. It ends when the pressure has drained so far that the magma freezes in the conduit. There is no eruption timer.
+- **Style.** Lava output, bombs, ash and pyroclastic flows follow from the magma (composition, temperature, water), the conduit and any water over the vent. The eruption style shown by `/vol <name> mainvent style` is an estimate made from what the eruption is doing; it is not an input.
+- **Between eruptions** the magma cools and crystallises, becoming richer in silica and water, unless fresh supply keeps it mafic.
+- **Flank vents.** When the volcano has grown so tall that the chamber can no longer push magma to the summit, the next eruption opens a new vent on the flank.
+- **Caldera.** When an eruption drains the chamber below the strength of its roof, the summit collapses into a caldera.
+- **Water.** A vent under shallow water erupts explosively (Surtseyan); deep water suppresses the explosions.
 
-### How can I force gaia to generate new volcano?
-You can force Gaia to generate a new volcano by running `/typhon gaia worlds <world> spawn`.  
-If you don't want it to be random, use `/typhon create` mentioned above.  
+## Running a volcano automatically
+| Command | Effect |
+|---|---|
+| `/vol <name> autostart` | Show the chamber pressure, magma, unrest, current eruption and scale. |
+| `/vol <name> autostart enable` | Let the magma system run this volcano. |
+| `/vol <name> autostart disable` | Return to manual control. A running eruption keeps going until you stop it. |
 
+The first time you enable it on a volcano you configured by hand, the magma is derived from the main vent: silica from `lavaflow:silicateLevel`, water from `lavaflow:gasContent`.
+
+While the volcano runs itself, these settings of the erupting vent are set for you: eruption style, `lavaflow:silicateLevel`, the lava output and `explosion:bombs:min/max` (set to 0, because the bombs are thrown from the simulated bomb output; your values return when the eruption ends). If you stop the vent by hand during an automatic eruption, it stays stopped until the next eruption.
+
+## Tuning
+All tunables are [config nodes](./volcano/config_nodes.md#magma-system) of any vent of the volcano, for example:
+
+```
+/vol <name> mainvent config magma:supplyRateM3PerS 0.2
+/vol <name> mainvent config magma:supplySilicaWt 68
+/vol <name> mainvent config scale:secondsPerTick 60
+```
+
+### Scale
+Real volcanoes do not fit in a Minecraft world, so three scale factors translate between the two:
+
+| Node | Meaning | Default |
+|---|---|---|
+| `scale:metresPerBlock` | Real metres one block stands for. | 4000 m over the world's build height (about 10.4 m in a 384-block world) |
+| `scale:secondsPerTick` | Simulated seconds per server tick. | 3.6 (one Minecraft day is one real day) |
+| `scale:cubicMetresPerBlock` | Real magma volume one placed block stands for. | `metresPerBlock`³ |
+
+With the defaults, a basaltic volcano erupts about every three simulated years, which is about 15 days of server uptime, and one eruption places a few thousand blocks of lava within about ten minutes. Raise `scale:secondsPerTick` for more frequent eruptions and lower `scale:cubicMetresPerBlock` for larger ones.
+
+## Gaia: new volcanoes as the world grows
+Gaia creates volcanoes in the worlds you allow. Each new volcano gets randomly drawn magma (48 to 75 wt% SiO2, 0.2 to 6 wt% water, a supply of 0.001 to 0.1 m³/s), has autostart enabled, and erupts for the first time as soon as it appears. A volcano that appears under water interacts with that water.
+
+By default Gaia is not allowed in any world.
+
+| Command | Effect |
+|---|---|
+| `/typhon gaia` | List the enabled worlds. |
+| `/typhon gaia enable-world <world>` | Let Gaia create volcanoes in the world. |
+| `/typhon gaia disable-world <world>` | Stop Gaia creating volcanoes in the world. |
+| `/typhon gaia bubble <?blocks>` | Get or set the distance kept between volcanoes (default 4000). |
+| `/typhon gaia worlds <world>` | Show how many volcanoes the world has and should have. |
+| `/typhon gaia worlds <world> balance` | Create volcanoes up to that number now. |
+| `/typhon gaia worlds <world> spawn` | Create one volcano now. |
+
+Gaia looks at the region files the world has already generated and places a volcano near one of them, at least one bubble away from every other volcano. Once an hour it checks whether the world has grown enough for another one.
+
+`/typhon create` without a name creates a volcano with random magma at your location. It stays manual until you run `/vol <name> autostart enable`.

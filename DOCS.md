@@ -12,3 +12,4 @@ This plugin was designed to create an immersive experience for players by simula
 ## Quick Links
 - [Installation](/.github/docs/installation.md)
 - [Volcano Creation and Management](/.github/docs/volcano/index.md)
+- [Automatic volcanoes: the magma system and Gaia](/.github/docs/gaia.md)

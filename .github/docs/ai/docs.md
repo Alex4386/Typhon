@@ -70,9 +70,8 @@ me.alex4386.plugin.typhon/
 │   ├── bombs/         # Projectile physics
 │   ├── ash/           # Ash and pyroclastic systems
 │   └── lava/          # Lava flow dynamics
-├── gaia/              # Environmental systems
-│   ├── succession/    # Ecological succession
-│   └── weather/       # Weather effects
+├── physics/           # Magma system (chamber, conduit, classifier, scale) in SI units, no Bukkit
+├── TyphonGaia         # Places new volcanoes as the world grows
 └── utils/             # Utility classes
 ```
 
