@@ -99,6 +99,20 @@ public final class MagmaSystem {
     }
 
     /**
+     * Whether the chamber can push magma up an edifice this high above the vent's base (bubble-free
+     * magma column; the chamber is assumed too deep to feel the cone's weight). If not, the dike
+     * breaks out on the flank instead (Pinel & Jaupart 2004).
+     */
+    public boolean reachesSummit(double edificeHeightM) {
+        return overpressurePa >= magma.density() * Magma.GRAVITY * edificeHeightM;
+    }
+
+    /** Whether the eruption has drained the chamber so far that its roof founders (caldera collapse). */
+    public boolean roofFails() {
+        return erupting && overpressurePa <= -config.roofStrengthPa;
+    }
+
+    /**
      * Recharge mixing, cooling, crystallisation and crystal settling, gas loss. Returns the gas
      * leaking from the chamber to the surface (kg/s).
      */

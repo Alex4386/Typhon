@@ -21,6 +21,8 @@ public class MagmaSystemConfig {
     public double wallStrengthPa = 2e7;
     /** Relative spread of the wall strength between cycles (rock heterogeneity and healing), 0 = none. */
     public double wallStrengthVariation = 0.1;
+    /** Underpressure at which the drained chamber's roof founders and a caldera collapses (Pa). Uncalibrated. */
+    public double roofStrengthPa = 2e7;
     public double crustDensityKgPerM3 = 2700;
     /** Wall-rock temperature the chamber cools towards (°C). */
     public double hostTemperatureC = 400;
@@ -93,6 +95,19 @@ public class MagmaSystemConfig {
     public double seismicEfficiency = 1e-3;
 
     public static final double YEAR_S = 365.25 * 86400;
+
+    /**
+     * A volcano fed by this magma: it arrives at its liquidus, through a conduit as wide as that magma needs.
+     * shortcut: the radius is interpolated between the two tested cases (basalt 2 m, rhyolite 25 m);
+     * derive it from the dike's thermal survival (Bruce & Huppert 1989) once that is modelled.
+     */
+    public static MagmaSystemConfig forMagma(double silicaWt, double waterWt, double supplyRateM3PerS) {
+        MagmaSystemConfig c = new MagmaSystemConfig();
+        c.supplyRateM3PerS = supplyRateM3PerS;
+        c.supply = new Magma(silicaWt, c.liquidusC(silicaWt, waterWt), waterWt, 0);
+        c.conduitRadiusM = 2 * Math.pow(25.0 / 2, Magma.felsic(silicaWt));
+        return c;
+    }
 
     /** Slowest ascent that still keeps the conduit molten (m/s). */
     public double freezingSpeedMPerS() {

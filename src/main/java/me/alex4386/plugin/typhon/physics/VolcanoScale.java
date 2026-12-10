@@ -15,6 +15,9 @@ public record VolcanoScale(double metresPerBlock, double secondsPerTick, double 
     /** Real seconds in one server tick. */
     public static final double REAL_TIME_SECONDS_PER_TICK = 0.05;
 
+    /** One Minecraft day (24000 ticks) stands for one real day. */
+    public static final double DAY_PER_MINECRAFT_DAY_SECONDS_PER_TICK = 86400.0 / 24000;
+
     public VolcanoScale {
         if (!(metresPerBlock > 0 && secondsPerTick > 0 && cubicMetresPerBlock > 0))
             throw new IllegalArgumentException("scale factors must be positive");

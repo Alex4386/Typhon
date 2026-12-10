@@ -219,6 +219,50 @@ class MagmaSystemTest {
     }
 
     @Test
+    void anyGeneratedMagmaEruptsAndStopsOnItsOwn() {
+        for (double silica : new double[] {48, 55, 62, 68, 75}) {
+            for (double water : new double[] {0.2, 2, 6}) {
+                MagmaSystemConfig c = MagmaSystemConfig.forMagma(silica, water, 0.001);
+                assertEquals(0, c.equilibriumCrystals(c.supply), 1e-9, "arrives at its liquidus");
+                MagmaSystem s = new MagmaSystem(c, new Random(1));
+                s.overpressurePa = s.wallStrengthPa; // a newborn volcano: the wall is about to fail
+                assertTrue(s.step(72, VentEnvironment.DRY).started(), "starts at " + silica + "/" + water);
+                boolean ended = false;
+                for (double t = 0; t < YEAR && !ended; t += 72) ended = s.step(72, VentEnvironment.DRY).ended();
+                assertTrue(ended, "ends at " + silica + "/" + water);
+                assertNotNull(s.classifier.style());
+            }
+        }
+    }
+
+    @Test
+    void alertLevelRisesWithPressureAndNeverFalls() {
+        MagmaSystemConfig c = basaltic();
+        MagmaSystem s = new MagmaSystem(c, new Random(1));
+        int level = 0;
+        while (s.overpressurePa < s.wallStrengthPa) {
+            int now = s.step(86400, VentEnvironment.DRY).unrest().alertLevel(c.backgroundQuakesPerDay);
+            assertTrue(now >= level);
+            level = now;
+        }
+        assertEquals(Unrest.ALERT_QUAKE_RATIOS.length, level);
+        assertEquals(0, new Unrest(c.backgroundQuakesPerDay, 0, 0, 0).alertLevel(c.backgroundQuakesPerDay));
+    }
+
+    @Test
+    void tallEdificeSendsTheMagmaToTheFlankAndDeepDrainFailsTheRoof() {
+        MagmaSystem s = new MagmaSystem(basaltic(), new Random(1));
+        s.overpressurePa = 2e7;
+        assertTrue(s.reachesSummit(300));
+        assertFalse(s.reachesSummit(3000));
+
+        assertFalse(s.roofFails(), "not while the chamber is full");
+        s.erupting = true;
+        s.overpressurePa = -1.01 * s.config.roofStrengthPa;
+        assertTrue(s.roofFails());
+    }
+
+    @Test
     void styleNamesMatchThePluginEnums() {
         for (Style style : Style.values()) assertNotNull(VolcanoEruptStyle.valueOf(style.name()));
         for (EruptionClassifier.Cause cause : EruptionClassifier.Cause.values()) {
