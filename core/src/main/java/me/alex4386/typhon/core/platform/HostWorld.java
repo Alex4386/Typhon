@@ -15,8 +15,15 @@ public interface HostWorld {
 
     BlockKind kind(int x, int y, int z);
 
-    /** Blocks of standing water above the solid block at {@code floor}; 0 if the block above it is not water. */
-    int waterDepth(BlockPos floor);
+    /**
+     * Blocks of water standing directly on the block at {@code floor}, counted up to the first block that
+     * is not water: 0 if the block above it is not water, and whatever stands over the water is not counted.
+     */
+    default int waterDepth(BlockPos floor) {
+        int depth = 0;
+        while (floor.y() + depth + 1 < maxY() && kind(floor.x(), floor.y() + depth + 1, floor.z()) == BlockKind.WATER) depth++;
+        return depth;
+    }
 
     /** Places a block. Only the kinds not documented as read only have to be supported. */
     void place(int x, int y, int z, BlockKind kind);

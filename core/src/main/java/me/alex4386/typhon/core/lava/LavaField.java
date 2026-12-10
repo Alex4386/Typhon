@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.PriorityQueue;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The lava of one vent (or fissure): a sparse field of columns, one per block column, each holding a
@@ -55,13 +56,21 @@ import java.util.PriorityQueue;
  * moves; the block world shows frozen lava to the nearest block, the error spread over neighbouring
  * columns (a sheet thinner than a block becomes scattered blocks of the same volume), while the field
  * itself keeps flowing over the real, unrounded ground.
+ *
+ * <p>Lengths are {@link VolcanoScale#metresPerBlock} in every direction, so the flow sees the slopes the
+ * blocks show. {@link VolcanoScale#cubicMetresPerBlock} only says how much erupted volume a block of lava
+ * stands for: exaggerating it makes the same eruption a smaller flow, it does not tilt the ground.
+ *
+ * <p>Several fields may share a world ({@link #step(HostWorld, long, Iterable)}): a column holds the lava
+ * of one field at a time. shortcut: lava of two fields does not merge, the second ponds against the first
+ * until that has frozen; give the vents one field if merging flows matter.
  */
 public final class LavaField {
     private static final int[] DX = {1, -1, 0, 0}, DZ = {0, 0, 1, -1};
     private static final double STEFAN_BOLTZMANN = 5.670374e-8, WATER_DENSITY = 1000;
     /** Heat that turns a kilogram of sea water into steam, apart from warming it to the boil (J/kg). */
     private static final double WATER_HEAT_CAPACITY = 4186, VAPORISATION_J_PER_KG = 2.26e6;
-    private static final int SAVE_VERSION = 1;
+    private static final int SAVE_VERSION = 2; // 1 is still read
 
     static final class Cell {
         final int x, z;
@@ -81,6 +90,10 @@ public final class LavaField {
         int index;
         /** Whether lava has come in since the cell was last updated; whether it is in the write queue. */
         boolean fed, queued;
+        /** Whether lava from a vent ({@link #source}) has reached this cell, not only a splash ({@link #add}). */
+        boolean vent;
+        /** The frozen cell this one froze on top of, if that was not written yet. */
+        Cell below;
         final Cell[] neighbours = new Cell[4];
 
         Cell(int x, int z, int base, int water, double veneer) {
@@ -114,17 +127,22 @@ public final class LavaField {
     private static final class Source {
         int x, z;
         double m3PerS, temperatureC, silica, pendingM3;
+        /** Time over which the pending volume was supplied (s): it is let out at that rate, however long it waited. */
+        double owedS;
+        /** Set by {@link #source}: a vent, whose lava counts for the flow length. */
+        boolean vent;
     }
 
     /**
      * Where the volume is and how far the lava got.
      *
      * @param eruptedM3 everything handed to the field so far
-     * @param pendingM3 of that, not yet let out of the vents (the field lags, or a vent column is closed)
+     * @param pendingM3 of that, not yet let out of the vents (the field lags, or a vent column is closed);
+     *     it comes out at the rate it was supplied, not at once
      * @param fieldM3 standing in the field, molten or waiting to be written as rock
      * @param solidifiedM3 turned to rock; {@code placedBlocks} blocks stand for it, give or take one
      * @param waitingBlocks of those blocks, not yet written to the world (block budget, or their column is closed)
-     * @param lengthM farthest the lava has reached from the field's origin
+     * @param lengthM farthest lava of a vent has reached from the field's origin; splashes do not count
      * @param areaM2 ground under lava now
      * @param lagSeconds physical time the field still has to catch up (grows while the work budget binds)
      * @param steamKgPerS water boiled off by lava in water over the last internal step
@@ -136,15 +154,19 @@ public final class LavaField {
     public final LavaConfig config;
     public final VolcanoScale scale;
     private final int originX, originZ;
-    /** Height of a block, area of a column and the distance between columns (m), and the internal step (s). */
+    /**
+     * Edge of a block, which is also the distance between columns (m); erupted volume a metre of lava in
+     * a column stands for (m³ per m: the column's real area unless volumes are exaggerated); the internal step (s).
+     */
     private final double block, area, spacing, dt;
 
     private final ArrayList<Cell> cells = new ArrayList<>();
-    private final HashMap<Long, Cell> byColumn = new HashMap<>();
+    /** Concurrent, as {@link #unwritten}: another field's thread may ask whether a column is taken. */
+    private final ConcurrentHashMap<Long, Cell> byColumn = new ConcurrentHashMap<>();
     private final HashMap<Long, Column> terrain = new HashMap<>();
     private final LinkedHashSet<Long> wanted = new LinkedHashSet<>();
     /** The topmost frozen cell of each column whose rock is not in the world yet: what the terrain there will be. */
-    private final HashMap<Long, Cell> unwritten = new HashMap<>();
+    private final ConcurrentHashMap<Long, Cell> unwritten = new ConcurrentHashMap<>();
     /** Every column lava has frozen on. shortcut: never pruned, 40 bytes a column; drop entries with no veneer and a forgotten age if fields get huge. */
     private final HashMap<Long, Ground> ground = new HashMap<>();
     private final ArrayDeque<Cell> dirty = new ArrayDeque<>();
@@ -154,6 +176,8 @@ public final class LavaField {
     private long placedBlocks, waitingBlocks, steps;
     private int cursor, ceiling = Integer.MAX_VALUE, updates, written;
     private boolean inSweep;
+    /** The other fields of this world, for the step that is running. */
+    private Iterable<LavaField> others = List.of();
 
     private final double[] out = new double[4];
     private int[] wx = new int[256], wy = new int[256], wz = new int[256];
@@ -167,7 +191,7 @@ public final class LavaField {
         this.originZ = originZ;
         block = scale.metresPerBlock();
         area = scale.cubicMetresPerBlock() / block;
-        spacing = Math.sqrt(area);
+        spacing = block;
         dt = spacing / config.courantSpeedMPerS;
     }
 
@@ -179,6 +203,12 @@ public final class LavaField {
         source.m3PerS = Math.max(0, m3PerS);
         source.temperatureC = magma.temperatureC();
         source.silica = magma.silicaWt();
+        source.vent = true;
+    }
+
+    /** Ends every supply; volume still waiting at a vent comes out yet. For a host that lost track of its sources (a restart). */
+    public void endSupply() {
+        for (Source source : sources) source.m3PerS = 0;
     }
 
     /** Drops a volume of lava on the column (x, z) at once: a bomb's splash, a poured bucket. */
@@ -208,10 +238,21 @@ public final class LavaField {
      * budgets of {@link LavaConfig}. Work that does not fit stays owed: see {@link Stats#lagSeconds}.
      */
     public void step(HostWorld world, long ticks) {
+        step(world, ticks, List.of());
+    }
+
+    /**
+     * @param others the other fields in this world (this one may be among them): columns they hold lava
+     *     on, molten or not yet written as rock, are closed to this field. Asking is safe from another thread.
+     */
+    public void step(HostWorld world, long ticks, Iterable<LavaField> others) {
+        this.others = others;
         ceiling = world.maxY() - 1;
         double elapsed = scale.ticksToSeconds(ticks);
         for (Source source : sources) {
+            if (source.m3PerS <= 0) continue;
             source.pendingM3 += source.m3PerS * elapsed;
+            source.owedS += elapsed;
             eruptedM3 += source.m3PerS * elapsed;
         }
         debt += elapsed;
@@ -242,6 +283,14 @@ public final class LavaField {
             steamJ = 0;
         }
         sync(world, config.maxBlocksPerStep);
+        this.others = List.of();
+    }
+
+    private boolean taken(long key) {
+        for (LavaField other : others) {
+            if (other != this && (other.byColumn.containsKey(key) || other.unwritten.containsKey(key))) return true;
+        }
+        return false;
     }
 
     /** Reads the columns the last sweep ran into, in one call, and lets the vents' lava out. */
@@ -267,9 +316,11 @@ public final class LavaField {
             if (source.pendingM3 <= 0) continue;
             Cell cell = cellAt(source.x, source.z);
             if (cell == null) continue; // not read yet, or closed: the volume waits at the vent
-            double volume = source.pendingM3 * Math.min(1, dt / debt);
-            receive(cell, volume / area, source.temperatureC, source.silica);
+            // at the rate it was supplied: a backlog (the field lagged, the column was closed) is not dumped at once
+            double volume = source.pendingM3 * Math.min(1, dt / source.owedS);
+            receive(cell, volume / area, source.temperatureC, source.silica, source.vent);
             source.pendingM3 -= volume;
+            source.owedS = Math.max(0, source.owedS - dt);
         }
     }
 
@@ -299,10 +350,10 @@ public final class LavaField {
         solidifiedM3 += cell.h * area;
         placedBlocks += cell.rock;
         waitingBlocks += cell.rock;
-        remove(cell);
         long key = key(cell.x, cell.z);
+        cell.below = unwritten.put(key, cell); // before it leaves byColumn: the column stays taken throughout
+        remove(cell);
         ground.put(key, new Ground(cell.above() - cell.rock * block, cell.age, seconds));
-        unwritten.put(key, cell);
         terrain.put(key, above(cell));
         queue(cell);
     }
@@ -344,7 +395,7 @@ public final class LavaField {
                     wanted.add(key);
                     continue;
                 }
-                if (!column.open) continue; // a wall: the lava ponds against it or goes round
+                if (!column.open || taken(key)) continue; // a wall: the lava ponds against it or goes round
                 Ground under = ground.get(key);
                 toHead = column.base * block + (under == null ? 0 : under.veneer);
             }
@@ -360,18 +411,24 @@ public final class LavaField {
             cell.drive = Math.max(cell.drive, stress);
         }
         if (sum <= 0) return;
-        double share = Math.min(1, melt / sum);
+        double share = Math.min(1, melt / sum), moved = 0;
         for (int k = 0; k < 4; k++) {
             if (out[k] <= 0) continue;
             Cell to = cell.neighbours[k];
             if (to == null) to = cellAt(cell.x + DX[k], cell.z + DZ[k]);
-            receive(to, out[k] * share, cell.t, cell.silica);
+            if (to == null) continue; // another field took the column this instant
+            receive(to, out[k] * share, cell.t, cell.silica, cell.vent);
+            moved += out[k] * share;
         }
-        cell.h -= sum * share;
-        cell.shear = sum * share * spacing / dt / (melt * melt); // mean speed over depth
+        cell.h -= moved;
+        cell.shear = moved * spacing / dt / (melt * melt); // mean speed over depth
     }
 
-    private void receive(Cell cell, double thickness, double temperatureC, double silica) {
+    private void receive(Cell cell, double thickness, double temperatureC, double silica, boolean vent) {
+        if (vent && !cell.vent) {
+            cell.vent = true;
+            lengthM = Math.max(lengthM, Math.hypot(cell.x - originX, cell.z - originZ) * block);
+        }
         double melt = Math.max(0, cell.h - cell.crust);
         cell.t = (cell.t * melt + temperatureC * thickness) / (melt + thickness);
         cell.silica = (cell.silica * cell.h + silica * thickness) / (cell.h + thickness);
@@ -388,7 +445,7 @@ public final class LavaField {
 
         // What the surface loses freezes melt onto the crust; the core under it keeps its heat.
         double loss = surfaceLoss(cell.t, cell.crust, wet);
-        if (wet) steamJ += loss * dt * area;
+        if (wet) steamJ += loss * dt * spacing * spacing;
         double enthalpy = enthalpy(cell.t, liquidus, solidus);
         double grown = Math.min(melt, loss * dt / (density * (enthalpy - heatCapacity * solidus)));
         cell.crust += grown;
@@ -465,7 +522,7 @@ public final class LavaField {
         if (cell != null) return cell;
         Column column = terrain.get(key);
         if (column == null) wanted.add(key);
-        if (column == null || !column.open) return null;
+        if (column == null || !column.open || taken(key)) return null;
         Ground under = ground.get(key);
         cell = link(new Cell(x, z, column.base, column.water, under == null ? 0 : under.veneer));
         // ground that lava has heated before takes as long to forget it
@@ -482,7 +539,6 @@ public final class LavaField {
             cell.neighbours[k] = other;
             if (other != null) other.neighbours[k ^ 1] = cell;
         }
-        lengthM = Math.max(lengthM, Math.hypot(cell.x - originX, cell.z - originZ) * block);
         return cell;
     }
 
@@ -526,12 +582,17 @@ public final class LavaField {
     /**
      * Writes queued cells to the world, oldest first, until the next would take it past {@code budget}
      * blocks. A column is never split, so one taller than the whole budget is still written, alone.
-     * Closed columns wait.
+     * Closed columns wait. Whatever waits keeps its place in the order: a column's cells are written oldest first.
      */
     private void sync(HostWorld world, int budget) {
         written = 0;
+        boolean full = false;
         for (int left = dirty.size(); left > 0; left--) {
             Cell cell = dirty.poll();
+            if (full) {
+                dirty.add(cell);
+                continue;
+            }
             boolean solid = cell.rock >= 0;
             int blocks = solid ? cell.rock : shownBlocks(cell);
             BlockKind kind = shownKind(cell);
@@ -541,8 +602,9 @@ public final class LavaField {
                 continue;
             }
             if (written > 0 && written + cost > budget) {
-                dirty.addFirst(cell);
-                break;
+                dirty.add(cell);
+                full = true;
+                continue;
             }
             cell.queued = false;
             for (int i = 1; i <= Math.max(blocks, cell.shown); i++) {
@@ -556,7 +618,7 @@ public final class LavaField {
                     put(cell, i, kind);
                 }
             }
-            cell.shown = blocks;
+            cell.shown = solid ? 0 : blocks; // rock is the world's from here on
             cell.shownKind = kind;
             if (solid) {
                 waitingBlocks -= blocks;
@@ -582,14 +644,17 @@ public final class LavaField {
 
     /**
      * Freezes every cell where it stands, ends the supply and writes everything that is waiting, whatever
-     * the block budget: an admin's quick cool, or a host shutting down without saving. Rock for closed
-     * columns keeps waiting ({@link Stats#waitingBlocks}); call again, or {@link #step}, once they are open.
+     * the block budget: an admin's quick cool, or a host shutting down without saving. Lava still waiting
+     * at a vent never erupts. Rock for closed columns keeps waiting ({@link Stats#waitingBlocks}); call
+     * again, or {@link #step}, once they are open, and keep the field until then.
      */
     public void freezeAll(HostWorld world) {
         ceiling = world.maxY() - 1;
         inSweep = false;
         while (!cells.isEmpty()) freeze(cells.getLast());
-        for (Source source : sources) source.m3PerS = 0;
+        for (Source source : sources) eruptedM3 -= source.pendingM3;
+        sources.clear();
+        debt = 0;
         sync(world, Integer.MAX_VALUE);
     }
 
@@ -600,7 +665,21 @@ public final class LavaField {
         for (Source source : sources) pending += source.pendingM3;
         for (Cell cell : cells) standing += cell.h * area;
         return new Stats(eruptedM3, pending, standing, solidifiedM3, placedBlocks, waitingBlocks, cells.size(), lengthM,
-                cells.size() * area, seconds, debt, steamKgPerS, updates, written);
+                cells.size() * spacing * spacing, seconds, debt, steamKgPerS, updates, written);
+    }
+
+    /**
+     * Whether the block (x, y, z) is one this field put in the world as lava (LAVA or MOLTEN_CRUST) and
+     * has not written as rock yet: the host keeps vanilla's fluid rules off exactly these.
+     */
+    public boolean holds(int x, int y, int z) {
+        long key = key(x, z);
+        Cell live = byColumn.get(key);
+        if (live != null && y > live.base && y <= live.base + live.shown) return true;
+        for (Cell frozen = unwritten.get(key); frozen != null; frozen = frozen.below) {
+            if (y > frozen.base && y <= frozen.base + frozen.shown) return true;
+        }
+        return false;
     }
 
     /** Frozen thickness not standing as blocks, summed over all columns (m of one column); about a block at most. */
@@ -682,6 +761,8 @@ public final class LavaField {
             data.writeDouble(source.temperatureC);
             data.writeDouble(source.silica);
             data.writeDouble(source.pendingM3);
+            data.writeDouble(source.owedS);
+            data.writeBoolean(source.vent);
         }
         ArrayList<Cell> all = new ArrayList<>();
         for (Cell cell : dirty) if (cell.rock >= 0) all.add(cell); // frozen, waiting to be written: first, in that order
@@ -701,6 +782,7 @@ public final class LavaField {
             data.writeDouble(cell.crust);
             data.writeDouble(cell.silica);
             data.writeDouble(cell.age);
+            data.writeBoolean(cell.vent);
         }
         data.flush();
     }
@@ -709,7 +791,7 @@ public final class LavaField {
     public static LavaField load(InputStream stream, LavaConfig config, VolcanoScale scale) throws IOException {
         DataInputStream data = new DataInputStream(stream);
         int version = data.readInt();
-        if (version != SAVE_VERSION) throw new IOException("unknown lava save version " + version);
+        if (version < 1 || version > SAVE_VERSION) throw new IOException("unknown lava save version " + version);
         LavaField field = new LavaField(config, scale, data.readInt(), data.readInt());
         field.seconds = data.readDouble();
         field.debt = data.readDouble();
@@ -732,6 +814,8 @@ public final class LavaField {
             source.temperatureC = data.readDouble();
             source.silica = data.readDouble();
             source.pendingM3 = data.readDouble();
+            source.owedS = version >= 2 ? data.readDouble() : field.debt;
+            source.vent = version < 2 || data.readBoolean();
             field.sources.add(source);
         }
         for (int n = data.readInt(); n > 0; n--) {
@@ -742,7 +826,7 @@ public final class LavaField {
                 field.link(cell);
             } else {
                 field.waitingBlocks += cell.rock;
-                field.unwritten.put(key(cell.x, cell.z), cell);
+                cell.below = field.unwritten.put(key(cell.x, cell.z), cell);
             }
             cell.shownKind = data.readBoolean() ? BlockKind.MOLTEN_CRUST : BlockKind.LAVA;
             cell.h = data.readDouble();
@@ -750,6 +834,7 @@ public final class LavaField {
             cell.crust = data.readDouble();
             cell.silica = data.readDouble();
             cell.age = data.readDouble();
+            cell.vent = version < 2 || data.readBoolean();
             field.queue(cell); // whatever was waiting to be written is found again
         }
         field.lengthM = length;
