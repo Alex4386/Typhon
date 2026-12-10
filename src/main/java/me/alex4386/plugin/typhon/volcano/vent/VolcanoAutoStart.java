@@ -106,7 +106,10 @@ public class VolcanoAutoStart {
             tune();
             registerTask(); // a volcano created this session was never started up
         }
-        if (!enabled) releaseKnobs(getActiveVent());
+        if (!enabled) {
+            driving = false; // the running eruption is the user's from here on
+            releaseKnobs(getActiveVent());
+        }
         this.canAutoStart = enabled;
     }
 
