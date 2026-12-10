@@ -54,7 +54,9 @@ public class TyphonGameTest {
         helper.assertTrue(world.seaLevel() == level.getSeaLevel(), "sea level");
         helper.assertTrue(world.loaded(x >> 4, y >> 4, z >> 4) && !world.loaded(x >> 4, (world.maxY() >> 4) + 1, z >> 4)
                 && !world.loaded((x >> 4) + 4000, y >> 4, z >> 4), "sections: loaded here, not above the world, not far away");
-        helper.assertTrue(Files.isDirectory(world.saveDirectory().resolve("region")),
+        // a fresh test world (after `clean`) has no region folder before its first save, so the path is checked too
+        helper.assertTrue(Files.isDirectory(world.saveDirectory().resolve("region"))
+                        || world.saveDirectory().normalize().endsWith(Path.of("dimensions", "minecraft", "overworld")),
                 "the save directory is the one holding the dimension's region folder: " + world.saveDirectory());
         BlockKind floor = world.kind(x, y, z);
         helper.assertTrue(floor != BlockKind.AIR && floor != BlockKind.WATER, "the vent floor is solid, it is " + floor);
