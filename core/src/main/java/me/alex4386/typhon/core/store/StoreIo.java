@@ -44,7 +44,9 @@ public final class StoreIo implements AutoCloseable {
 
     private final ExecutorService writer; // null: inline
     private final Log log;
-    private final AtomicInteger queued = new AtomicInteger(), failures = new AtomicInteger();
+    private final AtomicInteger queued = new AtomicInteger();
+    /** The path of every operation that failed and was not taken yet. One writer serves several worlds. */
+    private final java.util.concurrent.ConcurrentLinkedQueue<Path> failures = new java.util.concurrent.ConcurrentLinkedQueue<>();
     /** Paths with an operation queued or running, and how many. */
     private final ConcurrentHashMap<Path, Integer> pending = new ConcurrentHashMap<>();
     private final AtomicBoolean warnedNotAtomic = new AtomicBoolean();
@@ -190,7 +192,20 @@ public final class StoreIo implements AutoCloseable {
 
     /** Operations that failed since the last call. */
     public int takeFailures() {
-        return failures.getAndSet(0);
+        int count = 0;
+        while (failures.poll() != null) count++;
+        return count;
+    }
+
+    /** Operations on {@code directory} or something in it that failed and were not taken yet: the failures of one world. */
+    public int takeFailures(Path directory) {
+        int[] count = new int[1];
+        failures.removeIf(path -> {
+            if (!path.startsWith(directory)) return false;
+            count[0]++;
+            return true;
+        });
+        return count[0];
     }
 
     /** Waits for the queue and stops the writer. */
@@ -212,7 +227,7 @@ public final class StoreIo implements AutoCloseable {
             try {
                 operation.run();
             } catch (IOException | RuntimeException e) {
-                failures.incrementAndGet();
+                failures.add(path);
                 log.log(Level.ERROR, "Typhon store: could not " + what + ": " + e);
                 // before the path stops counting as pending: who sees it settled also sees that it failed
                 if (onFailure != null) onFailure.run();

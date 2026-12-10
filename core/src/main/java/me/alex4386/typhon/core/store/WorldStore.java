@@ -109,7 +109,7 @@ public final class WorldStore implements AutoCloseable {
             bytes[0] += json.length;
         }
         return new SaveReport(world.saveSequence(), counts[0], counts[1], files, bytes[0], System.nanoTime() - start,
-                counts[2] + io.takeFailures());
+                counts[2] + io.takeFailures(directory));
     }
 
     /**

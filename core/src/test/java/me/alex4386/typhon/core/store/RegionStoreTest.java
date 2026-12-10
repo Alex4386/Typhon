@@ -410,6 +410,31 @@ class RegionStoreTest {
     }
 
     @Test
+    void aFailedWriteIsReportedByTheWorldWhoseFileItWas() throws IOException {
+        CellLayer layerA = new CellLayer(), layerB = new CellLayer();
+        // two worlds on one writer, as on a server
+        try (WorldStore a = WorldStore.open(dir.resolve("a"), io); WorldStore b = WorldStore.open(dir.resolve("b"), io)) {
+            LayerStore<CellLayer.Region> cellsA = a.layer(layerA), cellsB = b.layer(layerB);
+            CellLayer.put(cellsA, 1, 1, 1, 1);
+            CellLayer.put(cellsB, 1, 1, 1, 1);
+            assertEquals(0, a.save().failures());
+            assertEquals(0, b.save().failures());
+            Path file = cellsA.file(Keys.region(0, 0, 0));
+            Files.delete(file);
+            Files.createDirectories(file);
+            Files.writeString(file.resolve("in the way"), "x");
+            CellLayer.put(cellsA, 1, 1, 1, 2);
+            CellLayer.put(cellsB, 1, 1, 1, 2);
+            SaveReport ofA = a.save();
+            assertEquals(0, b.save().failures(), "the other world's save does not take the failure");
+            assertEquals(1, ofA.failures());
+            Files.delete(file.resolve("in the way"));
+            Files.delete(file);
+            assertEquals(0, a.save().failures());
+        }
+    }
+
+    @Test
     void aReadDoesNotWaitForTheWriterUnlessItIsItsOwnFile() throws Exception {
         java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1),
                 release = new java.util.concurrent.CountDownLatch(1);
