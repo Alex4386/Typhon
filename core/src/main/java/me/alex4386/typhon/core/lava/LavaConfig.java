@@ -1,0 +1,56 @@
+package me.alex4386.typhon.core.lava;
+
+/**
+ * Every tunable of a lava field, in SI units. Each is a material property (with where the number comes
+ * from), or marked numerical (bounds work or resolution, no physical meaning) or presentation.
+ */
+public class LavaConfig {
+    // --- material ---
+    /** Bulk density of flowing lava (kg/m³): dense basaltic melt ~2700, vesicular flows 2000-2600. */
+    public double densityKgPerM3 = 2600;
+    /** Heat capacity of silicate melt (J/kg/K), 1100-1500. */
+    public double specificHeatJPerKgK = 1150;
+    /** Latent heat of crystallisation (J/kg), 3.5-4.2e5 for basalt; released between liquidus and solidus. */
+    public double latentHeatJPerKg = 4e5;
+    /** Emissivity of a lava surface, 0.9-0.99. */
+    public double emissivity = 0.95;
+    /** Convective heat transfer from the surface to air (W/m²/K); order of magnitude for wind over a flow. */
+    public double convectionWPerM2K = 50;
+    /** Heat transfer from lava into boiling water (W/m²/K); poorly constrained, order of magnitude. */
+    public double waterHeatTransferWPerM2K = 3000;
+    /** Conductivity of the vesicular crust (W/m/K): gives a pond crust of ~0.3-0.4 m after a day (Hon et al. 1994). */
+    public double crustConductivityWPerMK = 1;
+    /**
+     * Tensile strength of a cooling-jointed crust (Pa): intact basalt ~1e7, taken an order weaker as rock
+     * masses are. A crust thinner than (driving stress × cell length / this) is carried and stirred back
+     * by the flow; a thicker one stands as a roof. 0 = no crust ever stands over moving lava.
+     */
+    public double crustTensileStrengthPa = 1e6;
+    /** Conductivity (W/m/K) and volumetric heat capacity (J/m³/K) of the ground under the flow. */
+    public double groundConductivityWPerMK = 2, groundHeatCapacityJPerM3K = 2.4e6;
+    /** Air and ground temperature, and water temperature (°C). */
+    public double ambientC = 25, waterC = 15;
+    /**
+     * Water depth over which quench fragmentation dies out (m), as exp(-depth/this): shallower lava
+     * shatters to hyaloclastite, deeper lava stays coherent (pillows).
+     */
+    public double quenchFragmentationDepthM = 60;
+
+    // --- numerical ---
+    /** Fastest flow the grid resolves (m/s): the internal time step is one cell length at this speed. */
+    public double courantSpeedMPerS = 10;
+    /** Largest share of a head difference moved to one neighbour per internal step (below 0.5 for stability). */
+    public double relaxation = 0.25;
+    /** Films thinner than this (m) count as frozen. A yield-strength stop happens well above it. */
+    public double minFilmM = 1e-3;
+    /** Most cell updates and most block changes in one {@link LavaField#step}. */
+    public int maxCellUpdatesPerStep = 20000, maxBlocksPerStep = 500;
+    /** Internal steps after which the terrain around the field (and closed columns) is read again. */
+    public int terrainRefreshSteps = 256;
+
+    // --- presentation ---
+    /** Lava thinner than this share of a block is not shown as a block (vanilla's lowest fluid level is 1/8). */
+    public double displayThresholdBlocks = 0.125;
+    /** Crust thickness (m) at which a surface shows no glow any more: shown as MOLTEN_CRUST, crust share 1. */
+    public double opaqueCrustM = 0.04;
+}
