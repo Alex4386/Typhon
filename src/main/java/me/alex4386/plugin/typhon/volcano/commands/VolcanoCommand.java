@@ -167,20 +167,19 @@ public class VolcanoCommand {
                                             + " has cooled all flowing lava!");
                             break;
                         case AUTO_START: {
-                            if (args.length == 2) {
-                                msg.info(
-                                        "AutoStart: "
-                                                + (this.volcano.autoStart.canAutoStart ? "enabled" : "disabled"));
-                            } else {
+                            if (args.length > 2) {
                                 String value = args[2];
                                 if (value.equalsIgnoreCase("enable")) {
-                                    this.volcano.autoStart.canAutoStart = true;
+                                    this.volcano.autoStart.setEnabled(true);
                                     msg.ok("AutoStart has been enabled!");
                                 } else if (value.equalsIgnoreCase("disable")) {
-                                    this.volcano.autoStart.canAutoStart = false;
+                                    this.volcano.autoStart.setEnabled(false);
                                     msg.ok("AutoStart has been disabled!");
                                 }
+                                this.volcano.trySave(true);
                             }
+                            for (String line : this.volcano.autoStart.describe()) msg.info(line);
+                            break;
                         }
                         case SUCCESSION:
                             if (args.length >= 3) {

@@ -4,8 +4,6 @@ import java.io.File;
 import java.io.IOException;
 import java.util.*;
 
-import me.alex4386.plugin.typhon.gaia.TyphonGaia;
-import me.alex4386.plugin.typhon.gaia.TyphonGaiaCommand;
 import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.commands.VolcanoCommand;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
@@ -58,8 +56,8 @@ public class TyphonCommand {
             sender.sendMessage(ChatColor.DARK_RED + "New volcano has been generated!");
             sender.sendMessage(ChatColor.DARK_RED + "Name : " + volcano.name);
             sender.sendMessage(ChatColor.DARK_RED + "Vent : " + volcano.mainVent.getType().toString());
-            sender.sendMessage(ChatColor.DARK_RED + "Style: " + volcano.mainVent.erupt.getStyle().toString());
-            sender.sendMessage(ChatColor.DARK_RED + "SiO2%: " + String.format("%.2f", volcano.mainVent.lavaFlow.settings.silicateLevel)+"%");
+            for (String line : volcano.autoStart.describe()) sender.sendMessage(ChatColor.DARK_RED + line);
+            sender.sendMessage(ChatColor.DARK_RED + "Run /vol " + volcano.name + " autostart enable to let its magma system run it.");
         } else if (args.length >= 2) {
             String volcanoName = args[1];
             File volcanoDir = new File(TyphonPlugin.volcanoDir, volcanoName);
@@ -339,6 +337,8 @@ public class TyphonCommand {
                             }
                             return search(args[2], str);
                         }
+                    } else if (action.equals(TyphonCommandAction.GAIA)) {
+                        return TyphonGaia.onTabComplete(args);
                     } else if (action.equals(TyphonCommandAction.DEBUG)) {
                         if (args.length == 2) {
                             if (TyphonDebugCommand.canRunDebug(sender)) {
@@ -388,7 +388,7 @@ public class TyphonCommand {
                         showConstructions(sender, command, label, args);
                         break;
                     case GAIA:
-                        return TyphonGaiaCommand.onCommand(sender, command, label, args);
+                        return TyphonGaia.onCommand(sender, args);
                     case DEBUG:
                         if (TyphonDebugCommand.canRunDebug(sender)) {
                             return TyphonDebugCommand.onCommand(

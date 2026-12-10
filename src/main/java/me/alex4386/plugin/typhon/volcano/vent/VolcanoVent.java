@@ -78,8 +78,6 @@ public class VolcanoVent {
     public VolcanoVentSurtseyan surtseyan = new VolcanoVentSurtseyan(this);
     public VolcanoVentBuilder builder = new VolcanoVentBuilder(this);
 
-    // get update via VolcanoAutoStart?
-    public boolean autoStyleUpdate = false;
     public boolean enableSuccession = true;
     public double successionProbability = 0.05;
     public double successionTreeProbability = 0.05;
@@ -959,7 +957,6 @@ public class VolcanoVent {
         this.longestAshNormalFlowLength = (double) configData.getOrDefault("longestAshNormalFlowLength", 0.0);
         this.genesis = VolcanoVentGenesis.getGenesisType((String) configData.get("genesis"));
         this.calderaRadius = (double) configData.getOrDefault("calderaRadius" , -1.0);
-        this.autoStyleUpdate = (boolean) configData.getOrDefault("autoStyleUpdate", true);
         this.enableSuccession = (boolean) configData.getOrDefault("enableSuccession", true);
         this.successionProbability = (double) configData.getOrDefault("successionProbability", 0.05);
         this.successionTreeProbability = (double) configData.getOrDefault("successionTreeProbability", 0.05);
@@ -996,7 +993,6 @@ public class VolcanoVent {
         configData.put("fissureLength", this.fissureLength);
         configData.put("maxFissureLength", this.maxFissureLength);
 
-        configData.put("autoStyleUpdate", this.autoStyleUpdate);
         configData.put("enableSuccession", this.enableSuccession);
         configData.put("successionProbability", this.successionProbability);
         configData.put("successionTreeProbability", this.successionTreeProbability);

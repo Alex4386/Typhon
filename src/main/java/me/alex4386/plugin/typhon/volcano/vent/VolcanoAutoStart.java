@@ -1,383 +1,422 @@
 package me.alex4386.plugin.typhon.volcano.vent;
 
-import me.alex4386.plugin.typhon.TyphonPlugin;
 import me.alex4386.plugin.typhon.TyphonScheduler;
 import me.alex4386.plugin.typhon.TyphonUtils;
+import me.alex4386.plugin.typhon.physics.EruptionClassifier;
+import me.alex4386.plugin.typhon.physics.Magma;
+import me.alex4386.plugin.typhon.physics.MagmaSystem;
+import me.alex4386.plugin.typhon.physics.MagmaSystemConfig;
+import me.alex4386.plugin.typhon.physics.Unrest;
+import me.alex4386.plugin.typhon.physics.VentEnvironment;
+import me.alex4386.plugin.typhon.physics.VentOutput;
+import me.alex4386.plugin.typhon.physics.VolcanoScale;
 import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 
-import org.bukkit.Bukkit;
-import org.bukkit.event.Listener;
-import org.bukkit.event.block.BlockFromToEvent;
-import org.bukkit.plugin.PluginManager;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.json.simple.JSONObject;
 
-import java.io.IOException;
-import java.util.*;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
 
-public class VolcanoAutoStart implements Listener {
+/**
+ * The automatic volcano: one magma system per volcano, stepped on the physical clock. Its outputs
+ * set the knobs the manual commands set; nothing here decides a style, a start or a stop.
+ */
+public class VolcanoAutoStart {
+    /** Alert level (0..3) of {@link Unrest#alertLevel} as a vent status. */
+    private static final VolcanoVentStatus[] ALERT_STATUS = {
+        VolcanoVentStatus.DORMANT, VolcanoVentStatus.MINOR_ACTIVITY,
+        VolcanoVentStatus.MAJOR_ACTIVITY, VolcanoVentStatus.ERUPTION_IMMINENT
+    };
+    /** The style follows what the eruption did over this much physical time, so the engine shows its current phase (s). */
+    public static final double STYLE_WINDOW_S = 6 * 3600;
+
     public Volcano volcano;
 
-    public static boolean defaultCanAutoStart = false;
+    public boolean canAutoStart = false;
+    public MagmaSystemConfig config;
+    public MagmaSystem system;
+    /** Null until read from the save file or derived from the world height. */
+    private VolcanoScale scale;
+    /** False until the magma inputs were set by someone; then they are no longer derived from the vent's manual settings. */
+    private boolean seeded = false;
 
-    public boolean canAutoStart = defaultCanAutoStart;
-    public boolean pourLavaStart = true;
+    /** Name of the vent the current eruption comes out of, or null. */
+    public String activeVent = null;
+    /** The bomb counts the user had set, kept while the physics throws the bombs itself. */
+    private int[] userBombCount = null;
+    /** True while the eruption on the active vent is ours to drive; false once someone stopped it by hand. */
+    private boolean driving = false;
+    /** Set when a save file with an eruption under way was loaded: the vent is started again on the next step. */
+    private boolean resume = false;
+    /** Bomb volume (blocks) and quakes not yet shown, carried between steps. */
+    private double bombBlocks = 0, quakes = 0;
+    public VentOutput lastOutput = new VentOutput();
+    public Unrest lastUnrest = new Unrest(0, 0, 0, 0);
 
-    public boolean createSubVent = true;
-
-    public VolcanoAutoStartProbability probability = new VolcanoAutoStartProbability();
-
-    // 72000 / 20 = 1h
-    public long statusCheckInterval = getMinutes(60);
-    public long flankEruptionGracePeriod = getMinutes(5);
-
-    public long eruptionTimer = 20*60*30;
     public int scheduleID = -1;
-    public int styleChangeId = -1;
-
-    public boolean registeredEvent = false;
-
-    public static long getSeconds(long seconds) {
-        return seconds * 20;
-    }
-
-    public static long getMinutes(long minutes) {
-        return getSeconds(minutes * 60);
-    }
 
     public VolcanoAutoStart(Volcano volcano) {
         this.volcano = volcano;
+        this.reset(new MagmaSystemConfig());
+        this.seeded = false;
     }
 
-    public void registerTask() {
-        if (scheduleID >= 0 || styleChangeId >= 0) {
-            return;
-        }
-
-        scheduleID = TyphonScheduler.registerTask(
-                null,
-                    () -> {
-                        updateStatus();
-                    },
-                    Math.max(1, (statusCheckInterval / 20) * volcano.updateRate));
-
-        styleChangeId = TyphonScheduler.registerTask(
-                null,
-                () -> {
-                    updateStyles();
-                },
-                Math.max(1, (statusCheckInterval / 20) * volcano.updateRate));
-
+    /** Gives the volcano a new magma system, starting from rest. */
+    public void reset(MagmaSystemConfig config) {
+        this.config = config;
+        this.system = new MagmaSystem(config, new Random());
+        this.system.classifier.windowS = STYLE_WINDOW_S;
+        this.seeded = true;
     }
 
-    public void unregisterTask() {
-        if (scheduleID >= 0) {
-            TyphonScheduler.unregisterTask(scheduleID);
-            scheduleID = -1;
-        }
-        if (styleChangeId >= 0) {
-            TyphonScheduler.unregisterTask(styleChangeId);
-            styleChangeId = -1;
-        }
+    /** Sets what the chamber is fed with and refills the chamber with it (mixing alone would take centuries). */
+    public void setSupplyMagma(double silicaWt, double temperatureC, double waterWt) {
+        config.supply = new Magma(silicaWt, temperatureC, waterWt, 0);
+        system.magma = new Magma(silicaWt, temperatureC, waterWt, config.equilibriumCrystals(config.supply));
+        seeded = true;
     }
 
-    public void registerEvent() {
-        if (!registeredEvent) {
-            PluginManager pm = Bukkit.getPluginManager();
-            pm.registerEvents(this, TyphonPlugin.plugin);
-            registeredEvent = true;
-        }
+    /** Derives the magma from the vent's manual knobs: SiO2 from silicateLevel, H2O as gasContent × saturation at the chamber. */
+    private void seedFromVent() {
+        VolcanoVent vent = volcano.mainVent;
+        MagmaSystemConfig defaults = new MagmaSystemConfig();
+        double chamberPressure = defaults.crustDensityKgPerM3 * Magma.GRAVITY * defaults.chamberDepthM;
+        this.reset(MagmaSystemConfig.forMagma(
+                Math.clamp(vent.lavaFlow.settings.silicateLevel * 100, 40, 78),
+                vent.lavaFlow.settings.gasContent * Magma.waterSolubilityWt(chamberPressure),
+                defaults.supplyRateM3PerS));
     }
 
-    public void unregisterEvent() {
-        if (registeredEvent) {
-            BlockFromToEvent.getHandlerList().unregisterAll(this);
-            registeredEvent = false;
+    /** The config to tune; the first touch fixes the magma inputs so enabling no longer derives them from the vent. */
+    public MagmaSystemConfig tune() {
+        if (!seeded) seedFromVent();
+        return config;
+    }
+
+    public void setEnabled(boolean enabled) {
+        if (enabled) {
+            tune();
+            registerTask(); // a volcano created this session was never started up
         }
+        if (!enabled) releaseKnobs(getActiveVent());
+        this.canAutoStart = enabled;
+    }
+
+    public VolcanoScale getScale() {
+        if (scale == null) {
+            World world = volcano.location.getWorld();
+            scale = VolcanoScale.forWorld(world.getMinHeight(), world.getMaxHeight())
+                    .withSecondsPerTick(VolcanoScale.DAY_PER_MINECRAFT_DAY_SECONDS_PER_TICK);
+        }
+        return scale;
+    }
+
+    public void setScale(VolcanoScale scale) {
+        this.scale = scale;
+    }
+
+    private long stepTicks() {
+        return Math.max(1, volcano.updateRate);
     }
 
     public void initialize() {
         this.volcano.logger.log(VolcanoLogClass.AUTOSTART, "Intializing Volcano Autostart...");
+        if (canAutoStart && !seeded) seedFromVent(); // save file from before the magma system existed
+        registerTask();
+    }
 
-        this.registerTask();
-        this.registerEvent();
+    private void registerTask() {
+        if (scheduleID < 0) scheduleID = TyphonScheduler.registerGlobalTask(this::step, stepTicks());
     }
 
     public void shutdown() {
         this.volcano.logger.log(VolcanoLogClass.AUTOSTART, "Shutting down Volcano Autostart...");
-
-        this.unregisterTask();
-        this.unregisterEvent();
-    }
-
-    public void updateStyles() {
-        for (VolcanoVent vent : volcano.manager.getVents()) {
-            if (vent.builder.isRunning()) continue;
-            if (!vent.autoStyleUpdate) continue;
-
-            if (vent.getType() == VolcanoVentType.FISSURE) {
-                if (vent.record.getTotalEjecta() >= 100000) {
-                    if (Math.random() < 0.7 || vent.lavaFlow.settings.silicateLevel > 0.5) {
-                        vent.setType(VolcanoVentType.CRATER);
-                    }
-                }
-            } else {
-                // try to do magma evolutions
-                double random = Math.random();
-                if (random < 0.002) {
-                    vent.lavaFlow.settings.silicateLevel += 0.001;
-                } else if (random < 0.003) {
-                    vent.lavaFlow.settings.silicateLevel -= 0.001;
-                }
-
-                if (vent.lavaFlow.settings.silicateLevel < 0.2) {
-                    vent.lavaFlow.settings.silicateLevel = 0.2;
-                }
-
-                VolcanoEruptStyle prevStyle = vent.erupt.getStyle();
-
-                if (vent.lavaFlow.settings.silicateLevel > 0.75) {
-                    vent.erupt.setStyle(VolcanoEruptStyle.PLINIAN);
-                    vent.lavaFlow.settings.silicateLevel = 0.63;
-                } else if (vent.lavaFlow.settings.silicateLevel > 0.57) {
-                    if (vent.erupt.getStyle() == VolcanoEruptStyle.PLINIAN) {
-                        vent.erupt.setStyle(VolcanoEruptStyle.VULCANIAN);
-                    }
-
-                    if (Math.random() < 0.125) {
-                        if (vent.erupt.getStyle() == VolcanoEruptStyle.VULCANIAN) {
-                            vent.erupt.setStyle(VolcanoEruptStyle.PELEAN);
-                        } else {
-                            vent.erupt.setStyle(VolcanoEruptStyle.VULCANIAN);
-                        }
-                    }
-                } else {
-                    if (vent.erupt.getStyle() != VolcanoEruptStyle.HAWAIIAN &&
-                        vent.erupt.getStyle() != VolcanoEruptStyle.STROMBOLIAN) {
-                        vent.erupt.setStyle(Math.random() < 0.5 ? VolcanoEruptStyle.HAWAIIAN : VolcanoEruptStyle.STROMBOLIAN);
-                    }
-
-                    if (Math.random() < 0.25) {
-                        if (vent.erupt.getStyle() == VolcanoEruptStyle.HAWAIIAN) {
-                            vent.erupt.setStyle(VolcanoEruptStyle.STROMBOLIAN);
-                        }
-                    }
-                }
-
-                if (prevStyle != vent.erupt.getStyle()) {
-                    vent.erupt.autoConfig(false);
-                }
-            }
+        if (scheduleID >= 0) {
+            TyphonScheduler.unregisterTask(scheduleID);
+            scheduleID = -1;
         }
     }
 
+    /** Legacy gate of the manual "create flank" command. */
     public boolean canDoFlankEruption() {
-        double silicateLevel = volcano.mainVent.lavaFlow.settings.silicateLevel;
-        double basaltiness = (0.53 - silicateLevel) / (0.53 - 0.46);
-
-        return basaltiness >= 0;
+        return volcano.mainVent.lavaFlow.settings.silicateLevel <= 0.53;
     }
 
-    public void startVentWithGracePeriod(VolcanoVent vent) {
-        this.startVentWithGracePeriod(vent, null);
+    private VolcanoVent getActiveVent() {
+        VolcanoVent vent = activeVent == null ? null : volcano.subVents.get(activeVent);
+        return vent == null ? volcano.mainVent : vent;
     }
 
-    public void startVentWithGracePeriod(VolcanoVent vent, Runnable callback) {
-        // emulate lava to migrating to target.
-        vent.setStatus(VolcanoVentStatus.MAJOR_ACTIVITY);
-        TyphonScheduler.runDelayed(vent.location.getChunk(), () -> {
+    public void step() {
+        VolcanoVent vent = getActiveVent();
+        if (!canAutoStart || vent.builder.isRunning() || volcano.mainVent.builder.isRunning()) return;
+
+        VolcanoScale scale = getScale();
+        double dtS = scale.ticksToSeconds(stepTicks());
+        // The surroundings only matter while magma is on its way out.
+        boolean rising = system.erupting || system.overpressurePa >= system.wallStrengthPa;
+        MagmaSystem.Step r = system.step(dtS, rising ? new VentEnvironment(waterDepthM(vent, scale)) : VentEnvironment.DRY);
+        lastOutput = r.vent();
+        lastUnrest = r.unrest();
+
+        if (r.started()) {
+            vent = startEruption(scale);
+        } else if (resume && system.erupting) {
+            applyStyle(vent);
             vent.start();
+            driving = true;
+        }
+        resume = false;
+        vent.lavaFlow.settings.silicateLevel = system.magma.silicaWt() / 100;
+        volcano.mainVent.lavaFlow.settings.silicateLevel = system.magma.silicaWt() / 100;
+        if (system.erupting) drive(vent, r.vent(), scale);
+        if (r.ended()) endEruption(vent);
 
-            if (callback != null) callback.run();
-        }, (flankEruptionGracePeriod / 20) * volcano.updateRate);
+        VolcanoVent main = volcano.mainVent;
+        boolean frozen = config.supplyRateM3PerS <= 0 && system.magma.crystalFraction() >= Magma.MAX_PACKING;
+        VolcanoVentStatus level = frozen ? VolcanoVentStatus.EXTINCT
+                : ALERT_STATUS[r.unrest().alertLevel(config.backgroundQuakesPerDay)];
+        boolean changed = r.started() || r.ended();
+        if (!main.isStarted() && !main.erupt.isErupting() && !main.caldera.isForming() && main.getStatus() != level) {
+            main.setStatus(level);
+            changed = true;
+        }
+
+        quakes += r.unrest().quakesPerDay() * dtS / 86400;
+        if (quakes >= 1) {
+            quakes -= Math.floor(quakes);
+            if (!main.location.getWorld().getPlayers().isEmpty()) main.tremor.runTremorCycle();
+        }
+
+        if (changed) volcano.trySave(true);
     }
 
-    public void updateStatus() {
-        if (volcano.autoStart.canAutoStart) {
-            volcano.logger.debug(
-                    VolcanoLogClass.AUTOSTART, "Volcano AutoStart interval Checking...");
+    /** Water standing over the vent (m). */
+    private double waterDepthM(VolcanoVent vent, VolcanoScale scale) {
+        Block rock = vent.getLowestCoreBlock();
+        if (!TyphonUtils.containsLiquidWater(rock.getRelative(BlockFace.UP))) return 0;
+        int surface = rock.getWorld().getHighestBlockYAt(rock.getX(), rock.getZ());
+        return scale.blocksToMetres(Math.max(0, surface - rock.getY()));
+    }
 
-            for (VolcanoVent vent : volcano.manager.getVents()) {
-                if (vent.builder.isRunning()) continue;
+    private VolcanoVent startEruption(VolcanoScale scale) {
+        VolcanoVent vent = volcano.mainVent;
+        double edificeM = scale.blocksToMetres(Math.max(0, vent.getSummitBlock().getY() - vent.location.getBlockY()));
+        boolean spent = !vent.genesis.canEruptAgain() && vent.record.getTotalEjecta() > 0;
+        if (spent || !system.reachesSummit(edificeM)) {
+            VolcanoVent flank = vent.erupt.openFissure();
+            if (flank != null) vent = flank;
+        }
 
-                boolean canEscalate = vent.genesis.canEruptAgain();
+        activeVent = vent.name;
+        driving = true;
+        bombBlocks = 0;
+        userBombCount = new int[] { vent.explosion.settings.minBombCount, vent.explosion.settings.maxBombCount };
+        volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
+                "Chamber wall failed at %.1f MPa; erupting from vent %s", system.wallStrengthPa / 1e6, vent.getName()));
 
-                VolcanoVentStatus status = vent.getStatus();
-                double a = Math.random();
+        applyStyle(vent);
+        vent.initialize();
+        vent.start();
+        return vent;
+    }
 
-                switch (vent.getStatus()) {
-                    case DORMANT:
-                        if (a <= probability.dormant.increase) {
-                            if (canEscalate) vent.setStatus(vent.getStatus().increase());
-                        } else if (a <= probability.dormant.increase + probability.dormant.decrease) {
-                            if (!canEscalate) {
-                                if (!vent.isMainVent()) {
-                                    vent.setStatus(VolcanoVentStatus.EXTINCT);
-                                }
-                            }
-                        }
-                        break;
-                    case MINOR_ACTIVITY:
-                        if (a <= probability.minor_activity.increase) {
-                            if (canEscalate) vent.setStatus(vent.getStatus().increase());
-                        } else if (a
-                                <= probability.minor_activity.increase
-                                        + probability.minor_activity.decrease) {
-                            vent.setStatus(vent.getStatus().decrease());
-                        }
-                        break;
-                    case MAJOR_ACTIVITY:
-                        if (a <= probability.major_activity.increase) {
-                            if (!canEscalate) break;
-                            boolean canTryFlank = (vent.getSummitBlock().getY() - vent.location.getY() > 60);
-                            boolean reachedWorldHeight = vent.getSummitBlock().getY() >= vent.location.getWorld().getMaxHeight() - 5;
+    /** The style field shows the classifier's estimate; the engine renders lava, bombs and ash by it. */
+    private void applyStyle(VolcanoVent vent) {
+        EruptionClassifier.Style estimate = system.classifier.style();
+        if (estimate == null || vent.caldera.isForming()) return;
+        VolcanoEruptStyle style = VolcanoEruptStyle.valueOf(estimate.name());
+        if (vent.erupt.getStyle() != style) vent.erupt.setStyle(style);
+    }
 
-                            if (reachedWorldHeight || canTryFlank && Math.random() < 0.1) {
-                                if (vent.erupt.getStyle().flowsLava() && !vent.erupt.getStyle().canFormCaldera) {
-                                    if (this.canDoFlankEruption()) {
-                                        if (reachedWorldHeight) {
-                                            if (Math.random() < 0.1) {
-                                                vent.volcano.logger.log(
-                                                        VolcanoLogClass.AUTOSTART,
-                                                        "volcano starting caldera forming eruption since it has reached the world height");
+    private void drive(VolcanoVent vent, VentOutput out, VolcanoScale scale) {
+        if (!driving) return;
+        if (!vent.erupt.isErupting() && !vent.caldera.isForming()) {
+            // stopped by hand, or by a caldera that finished collapsing: leave the vent alone
+            driving = false;
+            releaseKnobs(vent);
+            return;
+        }
+        applyStyle(vent);
+        if (!vent.caldera.isForming() && vent.getStatus() != VolcanoVentStatus.ERUPTING) {
+            vent.setStatus(VolcanoVentStatus.ERUPTING);
+        }
 
-                                                vent.caldera.autoSetup();
-                                                vent.caldera.startErupt();
-                                            }
-                                            break;
-                                        }
+        // Lava and dome: blocks per second into the existing flow engine.
+        vent.lavaFlow.setLavaInflux(scale.dischargeToBlocksPerTick(out.lavaM3PerS() + out.domeM3PerS()) * 20);
 
-                                        vent.volcano.logger.log(
-                                                VolcanoLogClass.AUTOSTART,
-                                                "volcano starting flank eruption due to increment from major_activity");
+        // Bombs: the engine's own per-style count is switched off and the erupted bomb volume is thrown instead.
+        vent.explosion.settings.minBombCount = 0;
+        vent.explosion.settings.maxBombCount = 0;
+        bombBlocks += scale.dischargeToBlocksPerTick(out.bombKgPerS / config.clastDensityKgPerM3) * stepTicks();
+        double bombRadius = Math.max(1, (vent.bombs.minBombRadius + vent.bombs.maxBombRadius) / 2.0);
+        double blocksPerBomb = 4.0 / 3 * Math.PI * bombRadius * bombRadius * bombRadius;
+        int bombs = (int) (bombBlocks / blocksPerBomb);
+        if (bombs > 0) {
+            bombBlocks -= bombs * blocksPerBomb;
+            vent.explosion.explode(bombs);
+        }
 
-                                        VolcanoVent flankVent = vent.erupt.openFissure();
-                                        if (flankVent != null) this.startVentWithGracePeriod(flankVent, () -> {
-                                            TyphonScheduler.runDelayed(flankVent.location.getChunk(),
-                                                    () -> {
-                                                        flankVent.stop();
-                                                        flankVent.setStatus(flankVent.getStatus().decrease());
-                                                    },
-                                                    volcano.autoStart.eruptionTimer);
-                                        });
-                                    }
-                                }
-                            }
-
-                            vent.volcano.logger.log(
-                                VolcanoLogClass.AUTOSTART,
-                                "volcano starting due to increment from major_activity");
-                            vent.setStatus(vent.getStatus().increase());
-                            vent.start();
-                            TyphonScheduler.runDelayed(
-                                    vent.location.getChunk(),
-                                            () -> {
-                                                vent.volcano.logger.log(
-                                                        VolcanoLogClass.AUTOSTART,
-                                                        "Volcano ended eruption session. back to"
-                                                            + " MAJOR_ACTIVITY");
-                                                vent.stop();
-                                                vent.setStatus(vent.getStatus().decrease());
-                                            },
-                                            volcano.autoStart.eruptionTimer);
-                        } else if (a
-                                <= probability.major_activity.increase
-                                        + probability.major_activity.decrease) {
-                            vent.setStatus(vent.getStatus().decrease());
-                        }
-                        break;
-                    default:
-                        break;
-                }
-
-                if (vent.getStatus() != status) {
-                    volcano.logger.debug(
-                            VolcanoLogClass.AUTOSTART,
-                            "Volcano has changed status to" + vent.getStatus().toString());
-                }
-            }
-
-            try {
-                volcano.save();
-            } catch (IOException e) {
-
+        // Caldera: the roof founders into the drained chamber; its bowl holds the fragmented magma erupted so far.
+        if (system.roofFails() && !vent.caldera.isForming() && vent.caldera.canCreateCaldera()) {
+            double eruptedBlocks = scale.cubicMetresToBlocks(system.classifier.tephraKg / system.magma.density());
+            int radius = (int) Math.cbrt(5.25 * eruptedBlocks / Math.PI); // cone-shaped bowl about radius/1.75 deep
+            if (radius > vent.craterRadius) {
+                volcano.logger.log(VolcanoLogClass.AUTOSTART, "Chamber roof failed; caldera of radius " + radius + " collapsing");
+                vent.caldera.autoSetup(radius);
+                vent.caldera.startErupt();
             }
         }
     }
 
-    public void importConfig(JSONObject configData) {
-        this.canAutoStart = (boolean) configData.get("canAutoStart");
-        this.createSubVent = (boolean) configData.get("createSubVent");
-        this.pourLavaStart = (boolean) configData.get("pourLavaStart");
-        this.eruptionTimer = (long) configData.get("eruptionTimer");
-        this.statusCheckInterval = (long) configData.get("statusCheckInterval");
-        this.probability.importConfig((JSONObject) configData.get("probability"));
+    private void endEruption(VolcanoVent vent) {
+        volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
+                "Conduit of vent %s froze; eruption over (VEI %d)", vent.getName(), system.classifier.vei()));
+        if (driving && !vent.caldera.isForming()) vent.stop(); // a collapsing caldera finishes on its own
+        driving = false;
+        releaseKnobs(vent);
+        if (!vent.isMainVent()) {
+            vent.setStatus(vent.genesis.canEruptAgain() ? VolcanoVentStatus.DORMANT : VolcanoVentStatus.EXTINCT);
+        }
+        activeVent = null;
     }
 
+    /** Hands the knobs the physics was holding back to the user. */
+    private void releaseKnobs(VolcanoVent vent) {
+        vent.lavaFlow.setLavaInflux(-1);
+        if (userBombCount != null) {
+            vent.explosion.settings.minBombCount = userBombCount[0];
+            vent.explosion.settings.maxBombCount = userBombCount[1];
+            userBombCount = null;
+        }
+    }
+
+    /** One line per fact, for the status command. */
+    public List<String> describe() {
+        List<String> lines = new ArrayList<>();
+        Magma m = system.magma;
+        VolcanoScale s = scale;
+        lines.add("AutoStart: " + (canAutoStart ? "enabled" : "disabled"));
+        lines.add(String.format("Chamber: %.2f / %.2f MPa overpressure, supply %.4f m3/s",
+                system.overpressurePa / 1e6, system.wallStrengthPa / 1e6, config.supplyRateM3PerS));
+        lines.add(String.format("Magma: %.1f wt%% SiO2, %.0f C, %.2f wt%% H2O, %.0f%% crystals",
+                m.silicaWt(), m.temperatureC(), m.waterWt(), m.crystalFraction() * 100));
+        lines.add(String.format("Unrest: %.1f quakes/day, uplift %.3f m, gas %.1f kg/s",
+                lastUnrest.quakesPerDay(), lastUnrest.upliftM(), lastUnrest.gasFluxKgPerS()));
+        if (system.erupting) {
+            lines.add(String.format("Erupting from %s: %s (%s), VEI %d so far", getActiveVent().getName(),
+                    system.classifier.style(), system.classifier.cause(), system.classifier.vei()));
+            lines.add(String.format("Lava %.1f m3/s, bombs %.0f kg/s, ash %.0f kg/s, flows %.0f kg/s, plume %.0f m",
+                    lastOutput.lavaM3PerS() + lastOutput.domeM3PerS(), lastOutput.bombKgPerS,
+                    lastOutput.ashKgPerS, lastOutput.pdcKgPerS, lastOutput.plumeHeightM));
+        }
+        if (s != null) lines.add(String.format("Scale: %.2f m/block, %.2f s/tick, %.0f m3/block",
+                s.metresPerBlock(), s.secondsPerTick(), s.cubicMetresPerBlock()));
+        return lines;
+    }
+
+    /** Every numeric tunable of {@link MagmaSystemConfig}, by field name. */
+    public static List<Field> tunables() {
+        List<Field> fields = new ArrayList<>();
+        for (Field field : MagmaSystemConfig.class.getFields()) {
+            if (field.getType() == double.class && !Modifier.isStatic(field.getModifiers())) fields.add(field);
+        }
+        return fields;
+    }
+
+    private static double number(JSONObject json, String key, double fallback) {
+        return json.get(key) instanceof Number n ? n.doubleValue() : fallback;
+    }
+
+    /** Old files (canAutoStart, eruptionTimer, statusCheckInterval, probability, ...) load too: unknown keys are ignored. */
+    public void importConfig(JSONObject configData) {
+        this.canAutoStart = Boolean.TRUE.equals(configData.get("canAutoStart"));
+
+        if (configData.get("scale") instanceof JSONObject s) {
+            try {
+                this.scale = new VolcanoScale(number(s, "metresPerBlock", 0), number(s, "secondsPerTick", 0),
+                        number(s, "cubicMetresPerBlock", 0));
+            } catch (IllegalArgumentException e) {
+                this.scale = null; // derived from the world again
+            }
+        }
+
+        if (!(configData.get("magma") instanceof JSONObject magma)) return;
+        MagmaSystemConfig c = new MagmaSystemConfig();
+        try {
+            for (Field field : tunables()) field.setDouble(c, number(magma, field.getName(), field.getDouble(c)));
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
+        }
+        Magma d = c.supply;
+        c.supply = new Magma(number(magma, "supplySilicaWt", d.silicaWt()),
+                number(magma, "supplyTemperatureC", d.temperatureC()), number(magma, "supplyWaterWt", d.waterWt()), 0);
+        this.reset(c);
+
+        if (configData.get("state") instanceof JSONObject state) {
+            Magma m = system.magma;
+            system.magma = new Magma(number(state, "silicaWt", m.silicaWt()), number(state, "temperatureC", m.temperatureC()),
+                    number(state, "waterWt", m.waterWt()), number(state, "crystalFraction", m.crystalFraction()));
+            system.overpressurePa = number(state, "overpressurePa", 0);
+            system.wallStrengthPa = number(state, "wallStrengthPa", system.wallStrengthPa);
+            system.erupting = Boolean.TRUE.equals(state.get("erupting"));
+            system.eruptionElapsedS = number(state, "eruptionElapsedS", 0);
+            this.activeVent = (String) state.get("activeVent");
+            this.resume = system.erupting;
+            if (state.get("userBombCountMin") instanceof Number min && state.get("userBombCountMax") instanceof Number max) {
+                this.userBombCount = new int[] { min.intValue(), max.intValue() };
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
     public JSONObject exportConfig() {
         JSONObject configData = new JSONObject();
-
         configData.put("canAutoStart", this.canAutoStart);
-        configData.put("pourLavaStart", this.pourLavaStart);
-        configData.put("createSubVent", this.createSubVent);
-        configData.put("eruptionTimer", this.eruptionTimer);
-        configData.put("statusCheckInterval", this.statusCheckInterval);
-        configData.put("probability", this.probability.exportConfig());
 
-        return configData;
-    }
-}
+        if (scale != null) {
+            JSONObject s = new JSONObject();
+            s.put("metresPerBlock", scale.metresPerBlock());
+            s.put("secondsPerTick", scale.secondsPerTick());
+            s.put("cubicMetresPerBlock", scale.cubicMetresPerBlock());
+            configData.put("scale", s);
+        }
 
-class VolcanoAutoStartProbability {
-    public VolcanoAutoStartStatusProbability dormant =
-            new VolcanoAutoStartStatusProbability(0.05, 0.001);
-    public VolcanoAutoStartStatusProbability minor_activity =
-            new VolcanoAutoStartStatusProbability(0.1, 0.05);
-    public VolcanoAutoStartStatusProbability major_activity =
-            new VolcanoAutoStartStatusProbability(0.2, 0.25);
+        if (!seeded) return configData;
+        JSONObject magma = new JSONObject();
+        try {
+            for (Field field : tunables()) magma.put(field.getName(), field.getDouble(config));
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
+        }
+        magma.put("supplySilicaWt", config.supply.silicaWt());
+        magma.put("supplyTemperatureC", config.supply.temperatureC());
+        magma.put("supplyWaterWt", config.supply.waterWt());
+        configData.put("magma", magma);
 
-    public void importConfig(JSONObject configData) {
-        dormant = new VolcanoAutoStartStatusProbability((JSONObject) configData.get("dormant"));
-        minor_activity =
-                new VolcanoAutoStartStatusProbability(
-                        (JSONObject) configData.get("minor_activity"));
-        major_activity =
-                new VolcanoAutoStartStatusProbability(
-                        (JSONObject) configData.get("major_activity"));
-    }
-
-    public JSONObject exportConfig() {
-        JSONObject configData = new JSONObject();
-        configData.put("dormant", dormant.exportConfig());
-        configData.put("minor_activity", minor_activity.exportConfig());
-        configData.put("major_activity", major_activity.exportConfig());
-        return configData;
-    }
-}
-
-class VolcanoAutoStartStatusProbability {
-    public double increase;
-    public double decrease;
-
-    public VolcanoAutoStartStatusProbability(double increase, double decrease) {
-        this.increase = increase;
-        this.decrease = decrease;
-    }
-
-    public VolcanoAutoStartStatusProbability(JSONObject configData) {
-        this.importConfig(configData);
-    }
-
-    public void importConfig(JSONObject configData) {
-        this.increase = (double) configData.get("increase");
-        this.decrease = (double) configData.get("decrease");
-    }
-
-    public JSONObject exportConfig() {
-        JSONObject configData = new JSONObject();
-        configData.put("increase", this.increase);
-        configData.put("decrease", this.decrease);
+        JSONObject state = new JSONObject();
+        state.put("silicaWt", system.magma.silicaWt());
+        state.put("temperatureC", system.magma.temperatureC());
+        state.put("waterWt", system.magma.waterWt());
+        state.put("crystalFraction", system.magma.crystalFraction());
+        state.put("overpressurePa", system.overpressurePa);
+        state.put("wallStrengthPa", system.wallStrengthPa);
+        state.put("erupting", system.erupting);
+        state.put("eruptionElapsedS", system.eruptionElapsedS);
+        state.put("activeVent", activeVent);
+        if (userBombCount != null) {
+            state.put("userBombCountMin", userBombCount[0]);
+            state.put("userBombCountMax", userBombCount[1]);
+        }
+        configData.put("state", state);
 
         return configData;
     }

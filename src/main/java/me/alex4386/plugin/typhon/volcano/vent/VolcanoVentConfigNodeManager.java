@@ -1,9 +1,12 @@
 package me.alex4386.plugin.typhon.volcano.vent;
 
+import me.alex4386.plugin.typhon.physics.Magma;
+import me.alex4386.plugin.typhon.physics.VolcanoScale;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
 import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
 
+import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -112,6 +115,20 @@ public class VolcanoVentConfigNodeManager {
 
     private static BiFunction<VolcanoVent, String, String> setBool(java.util.function.BiConsumer<VolcanoVent, Boolean> consumer) {
         return (v, s) -> { consumer.accept(v, Boolean.parseBoolean(s)); return null; };
+    }
+
+    private static NodeInfo scaleNode(String key, Function<VolcanoScale, Object> getter,
+                                      BiFunction<VolcanoScale, Double, VolcanoScale> with) {
+        return node(key, NodeType.DOUBLE)
+                .get(v -> getter.apply(v.volcano.autoStart.getScale()))
+                .set((v, s) -> {
+                    try {
+                        v.volcano.autoStart.setScale(with.apply(v.volcano.autoStart.getScale(), Double.parseDouble(s)));
+                        return null;
+                    } catch (IllegalArgumentException e) {
+                        return e.getMessage();
+                    }
+                }).build();
     }
 
     // ── Node registry ───────────────────────────────────────────────────
@@ -248,6 +265,60 @@ public class VolcanoVentConfigNodeManager {
         m.put("ash:fullPyroclasticFlowProbability", node("ash:fullPyroclasticFlowProbability", NodeType.DOUBLE)
                 .get(v -> v.fullPyroclasticFlowProbability)
                 .set(setDouble((v, d) -> v.fullPyroclasticFlowProbability = d)).build());
+
+        // ── magma system and scale (one per volcano, reachable through any of its vents) ──
+        m.put("autostart:enable", node("autostart:enable", NodeType.BOOLEAN)
+                .get(v -> v.volcano.autoStart.canAutoStart)
+                .set(setBool((v, b) -> v.volcano.autoStart.setEnabled(b))).build());
+
+        m.put("magma:supplySilicaWt", node("magma:supplySilicaWt", NodeType.DOUBLE).range(40, 78)
+                .get(v -> v.volcano.autoStart.config.supply.silicaWt())
+                .set(setDouble((v, d) -> {
+                    Magma s = v.volcano.autoStart.tune().supply;
+                    v.volcano.autoStart.setSupplyMagma(Math.clamp(d, 40, 78), s.temperatureC(), s.waterWt());
+                })).build());
+
+        m.put("magma:supplyTemperatureC", node("magma:supplyTemperatureC", NodeType.DOUBLE)
+                .get(v -> v.volcano.autoStart.config.supply.temperatureC())
+                .set(setDouble((v, d) -> {
+                    Magma s = v.volcano.autoStart.tune().supply;
+                    v.volcano.autoStart.setSupplyMagma(s.silicaWt(), d, s.waterWt());
+                })).build());
+
+        m.put("magma:supplyWaterWt", node("magma:supplyWaterWt", NodeType.DOUBLE).range(0, 10)
+                .get(v -> v.volcano.autoStart.config.supply.waterWt())
+                .set(setDouble((v, d) -> {
+                    Magma s = v.volcano.autoStart.tune().supply;
+                    v.volcano.autoStart.setSupplyMagma(s.silicaWt(), s.temperatureC(), Math.clamp(d, 0, 10));
+                })).build());
+
+        // every numeric field of MagmaSystemConfig, named as in the code (the name carries the unit)
+        for (Field field : VolcanoAutoStart.tunables()) {
+            String key = "magma:" + field.getName();
+            m.put(key, node(key, NodeType.DOUBLE)
+                    .get(v -> {
+                        try {
+                            return field.getDouble(v.volcano.autoStart.config);
+                        } catch (IllegalAccessException e) {
+                            return null;
+                        }
+                    })
+                    .set((v, s) -> {
+                        try {
+                            field.setDouble(v.volcano.autoStart.tune(), Double.parseDouble(s));
+                            return null;
+                        } catch (IllegalAccessException e) {
+                            return e.getMessage();
+                        }
+                    }).build());
+        }
+
+        m.put("scale:metresPerBlock", scaleNode("scale:metresPerBlock", VolcanoScale::metresPerBlock,
+                (s, d) -> new VolcanoScale(d, s.secondsPerTick(), s.cubicMetresPerBlock())));
+        m.put("scale:secondsPerTick", scaleNode("scale:secondsPerTick", VolcanoScale::secondsPerTick,
+                VolcanoScale::withSecondsPerTick));
+        m.put("scale:cubicMetresPerBlock", scaleNode("scale:cubicMetresPerBlock", VolcanoScale::cubicMetresPerBlock,
+                VolcanoScale::withCubicMetresPerBlock));
 
         NODES = Collections.unmodifiableMap(m);
     }

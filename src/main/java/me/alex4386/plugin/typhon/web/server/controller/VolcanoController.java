@@ -577,6 +577,7 @@ public class VolcanoController {
 
         if (detailed) {
             json.put("silicateLevel", volcano.silicateLevel);
+            json.put("autoStart", volcano.autoStart.exportConfig());
 
             JSONArray vents = new JSONArray();
             for (VolcanoVent vent : volcano.manager.getVents()) {
