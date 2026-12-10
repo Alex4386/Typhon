@@ -78,8 +78,9 @@ public final class WorldVolcano {
     /** A dike broke out on the flank: the volcano has a vent there from now on. */
     private void flank(PlumbingEvent.FlankBreakout e) {
         if (vent(e.ventName()) != null) return;
-        record.vents.add(new VolcanoRecord.Vent(e.ventName(), e.x(), e.y(), e.z(), VolcanoRecord.Vent.FISSURE, e.strikeRad(), e.lengthBlocks(),
-                VolcanoRecord.Vent.FLANK));
+        // the dike's strike is atan2(dz, dx); a vent's angle is the plugins' (and a command's): direction (sin a, cos a)
+        record.vents.add(new VolcanoRecord.Vent(e.ventName(), e.x(), e.y(), e.z(), e.lengthBlocks() > 1 ? VolcanoRecord.Vent.FISSURE : VolcanoRecord.Vent.CRATER,
+                Math.PI / 2 - e.strikeRad(), e.lengthBlocks(), VolcanoRecord.Vent.FLANK));
     }
 
     public ControlMode mode() {
@@ -91,7 +92,7 @@ public final class WorldVolcano {
     /**
      * A vent of the volcano.
      *
-     * @param angleRad direction of a fissure (radians); the main vent is a crater
+     * @param angleRad direction of a fissure (radians): along (sin a, cos a) in (x, z), as {@code -yaw}; the main vent is a crater
      * @param origin main, user (added by a command) or flank (opened by a dike)
      */
     public record Vent(String name, int x, int y, int z, String shape, double angleRad, int length, String origin, boolean main) {}

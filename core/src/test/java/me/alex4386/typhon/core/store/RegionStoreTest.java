@@ -359,6 +359,35 @@ class RegionStoreTest {
         }
     }
 
+    /** A region an engine reads through its own map is not idle; one the layer keeps is read first when the world opens. */
+    @Test
+    void usedRegionsStayAndActiveOnesAreIndexed() throws IOException {
+        CellLayer layer = new CellLayer();
+        layer.keep = 7;
+        try (WorldStore store = WorldStore.open(dir, io)) {
+            LayerStore<CellLayer.Region> cells = store.layer(layer);
+            CellLayer.put(cells, 0, 0, 0, 1);
+            CellLayer.put(cells, 600, 0, 0, 2);
+            CellLayer.put(cells, 300, 0, 0, 7); // kept: active (and asked last, which the store stamps itself)
+            store.save();
+            try {
+                Thread.sleep(40);
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+            cells.touch(Keys.region(0, 0, 0)); // used since the last unload: stamped now
+            store.unloadIdle(20_000_000L); // idle for 20 ms: all but the one used
+            assertNotNull(cells.ifLoaded(Keys.region(0, 0, 0)), "a region in use is not idle");
+            assertNotNull(cells.ifLoaded(Keys.region(1, 0, 0)));
+            assertNull(cells.ifLoaded(Keys.region(2, 0, 0)));
+        }
+        try (WorldStore store = WorldStore.open(dir, io)) {
+            LayerStore<CellLayer.Region> cells = store.layer(layer);
+            assertEquals(3, cells.stored().length);
+            assertArrayEquals(new long[] {Keys.region(1, 0, 0)}, cells.activeStored(), "only the active region is read at open");
+        }
+    }
+
     @Test
     void layersAreKeptApart() throws IOException {
         CellLayer a = new CellLayer(), b = new CellLayer();

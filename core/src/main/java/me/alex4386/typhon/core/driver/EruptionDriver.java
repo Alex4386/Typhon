@@ -57,7 +57,16 @@ public final class EruptionDriver {
     public record Feed(double lavaBlocksPerS, int bombs, boolean ashPlume, boolean pdc) {}
 
     /** The conduit coefficients of every vent of the volcano, as its settings say: refreshed by the plumbing at each step. */
-    public final ConduitConfig config = new ConduitConfig();
+    public final ConduitConfig config;
+
+    public EruptionDriver() {
+        this(new ConduitConfig());
+    }
+
+    /** Books of another vent of the same volcano: the coefficients are shared. */
+    public EruptionDriver(ConduitConfig config) {
+        this.config = config;
+    }
 
     /** Erupted volume (blocks) the host has not placed in the world yet: lava and dome, bombs, ash and flows. */
     private double lavaOwed = 0, bombOwed = 0, ashOwed = 0;

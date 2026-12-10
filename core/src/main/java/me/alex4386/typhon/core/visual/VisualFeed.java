@@ -368,16 +368,21 @@ public final class VisualFeed {
     private void features(Viewer v, double range) {
         featureList.clear();
         double r2 = range * range;
-        for (Feature f : runtime.geo.all()) {
-            if (f.kind() == me.alex4386.typhon.core.geo.FeatureKind.NONE) continue;
+        // only the regions near the player; a feature's anchor lies within its region's neighbours
+        runtime.geo.near(v.x(), v.z(), range + 16, f -> {
+            if (f.kind() == me.alex4386.typhon.core.geo.FeatureKind.NONE || featureList.size() == 0xFFFF) return;
             int x = f.anchored() ? f.anchorX() : f.x(), z = f.anchored() ? f.anchorZ() : f.z();
             double dx = x - v.x(), dz = z - v.z();
-            if (dx * dx + dz * dz > r2) continue;
+            if (dx * dx + dz * dz > r2) return;
             int stage = f.kind().pool() ? f.waterBlocks() : f.spikeSegments();
             featureList.add(new FeaturesState.Feature(f.kind().ordinal(), stage, x, f.anchored() ? f.anchorY() : runtime.surfaceY(x, z), z));
-            if (featureList.size() == 0xFFFF) break;
-        }
-        queueChanged(v, FEATURES, 0, 0, new FeaturesState(featureList));
+        });
+        // unchanged content is told by the list itself, before anything is encoded
+        long key = key(VisualProtocol.FEATURES, 0);
+        int hash = featureList.hashCode();
+        if (v.sent.containsKey(key) && v.sent.get(key) == hash) return;
+        byte[] bytes = VisualProtocol.encode(new FeaturesState(List.copyOf(featureList)));
+        queueChanged(v, FEATURES, key, 0, bytes, hash);
     }
 
     // ---- the subsurface streams, for subscribed players ----
@@ -388,14 +393,15 @@ public final class VisualFeed {
             double d = Math.hypot(volcano.record.ventX - v.x(), volcano.record.ventZ - v.z());
             if (d <= range) queueBuilt(v, PLUMBING, VisualProtocol.PLUMBING, volcano.uid(), (int) d, () -> plumbing(volcano));
         }
-        for (MagmaCells.Section sec : runtime.plumbing.cells.sections()) {
+        // only the sections of the regions near the player
+        runtime.plumbing.cells.sectionsNear(v.x(), v.z(), range, sec -> {
             double d2 = sectionDistance2(sec.key, v);
             if (d2 <= r2) queueBuilt(v, MAGMA, VisualProtocol.MAGMA_CELLS, sec.key, (int) Math.sqrt(d2), () -> magma(sec));
-        }
-        for (HeatSection sec : runtime.heat.sections()) {
+        });
+        runtime.heat.sectionsNear(v.x(), v.z(), range, sec -> {
             double d2 = sectionDistance2(sec.key, v);
             if (d2 <= r2) queueBuilt(v, HEAT, VisualProtocol.HEAT_SLICE, sec.key, (int) Math.sqrt(d2), () -> heat(sec));
-        }
+        });
         runtime.gas.layers((key, shift, x0, z0, w, h) -> {
             int px = Keys.regionX(key) << Keys.REGION_SHIFT, pz = Keys.regionZ(key) << Keys.REGION_SHIFT;
             double cx = Math.clamp(v.x(), px + (x0 << shift), px + ((x0 + w) << shift)), cz = Math.clamp(v.z(), pz + (z0 << shift), pz + ((z0 + h) << shift));

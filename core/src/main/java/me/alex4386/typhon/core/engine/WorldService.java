@@ -198,6 +198,10 @@ public final class WorldService {
             budget.work(SURFACE_UNITS);
         }
         int kept = 0;
+        // once one section of the chunk is read, the rest asked for go too, past the tick's limit: a
+        // host reads a chunk at a time (Paper takes a snapshot of the whole chunk), and a chunk served
+        // over several ticks pays for that every tick
+        boolean begun = false;
         for (int i = 0; i < w.n; i++) {
             long section = w.sections[i];
             int sy = Keys.sectionY(section);
@@ -205,10 +209,11 @@ public final class WorldService {
             long start = System.nanoTime();
             if (outside) {
                 Arrays.fill(kinds, (byte) BlockKind.AIR.ordinal()); // no block exists there, loaded or not
-            } else if (budget.spent() || limited() || !world.readSection(chunkX, sy, chunkZ, kinds)) {
+            } else if (!begun && (budget.spent() || limited()) || !world.readSection(chunkX, sy, chunkZ, kinds)) {
                 w.sections[kept++] = section;
                 continue;
             } else {
+                begun = true;
                 sectionsRead++;
                 readThisTick++;
                 readNanos += System.nanoTime() - start;

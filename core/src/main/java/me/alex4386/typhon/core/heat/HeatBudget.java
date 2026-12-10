@@ -39,6 +39,8 @@ public final class HeatBudget {
      * is counted and not left to average out.
      */
     public double roundedJ;
+    /** Carried out of the ground by magma that left its cells (erupted, bucketed by a player). */
+    public double takenJ;
     /** What the field held at the last save (J): not a flow. A reopened world counts it as held until its sections are read. */
     public double storedJ;
     /** Heat a source offered where the field has no geometry (no volcano and no resolvable world scale). Not in the field. */
@@ -46,12 +48,12 @@ public final class HeatBudget {
 
     /** What the field should hold: everything in, minus everything out. */
     public double expectedJ() {
-        return sourceJ + surfaceJ + sourceConductedJ + materialJ - deepJ - lostToAirJ - steamJ - relaxedJ - catchUpJ - roundedJ;
+        return sourceJ + surfaceJ + sourceConductedJ + materialJ - deepJ - lostToAirJ - steamJ - takenJ - relaxedJ - catchUpJ - roundedJ;
     }
 
     public boolean isZero() {
         return sourceJ == 0 && surfaceJ == 0 && sourceConductedJ == 0 && deepJ == 0 && lostToAirJ == 0 && relaxedJ == 0
-                && catchUpJ == 0 && materialJ == 0 && rejectedJ == 0 && roundedJ == 0 && steamJ == 0;
+                && catchUpJ == 0 && materialJ == 0 && rejectedJ == 0 && roundedJ == 0 && steamJ == 0 && takenJ == 0;
     }
 
     public JsonObject toJson() {
@@ -62,6 +64,7 @@ public final class HeatBudget {
         o.addProperty("deepJ", deepJ);
         o.addProperty("lostToAirJ", lostToAirJ);
         o.addProperty("steamJ", steamJ);
+        o.addProperty("takenJ", takenJ);
         o.addProperty("relaxedJ", relaxedJ);
         o.addProperty("catchUpJ", catchUpJ);
         o.addProperty("materialJ", materialJ);
@@ -72,7 +75,7 @@ public final class HeatBudget {
     }
 
     public void load(JsonObject o) throws IOException {
-        Json.keys(o, "heat budget", "sourceJ", "surfaceJ", "sourceConductedJ", "deepJ", "lostToAirJ", "steamJ", "relaxedJ",
+        Json.keys(o, "heat budget", "sourceJ", "surfaceJ", "sourceConductedJ", "deepJ", "lostToAirJ", "steamJ", "takenJ", "relaxedJ",
                 "catchUpJ", "materialJ", "rejectedJ", "roundedJ", "storedJ");
         sourceJ = Json.number(o, "sourceJ");
         surfaceJ = Json.number(o, "surfaceJ");
@@ -80,6 +83,7 @@ public final class HeatBudget {
         deepJ = Json.number(o, "deepJ");
         lostToAirJ = Json.number(o, "lostToAirJ");
         steamJ = Json.number(o, "steamJ");
+        takenJ = Json.number(o, "takenJ");
         relaxedJ = Json.number(o, "relaxedJ");
         catchUpJ = Json.number(o, "catchUpJ");
         materialJ = Json.number(o, "materialJ");

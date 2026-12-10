@@ -49,6 +49,8 @@ public final class Viewer {
     }
 
     private final ArrayList<Pending> pending = new ArrayList<>();
+    /** The entries of {@link #pending} by key: a replacement is found without a walk. */
+    private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Pending> pendingByKey = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
     private final ArrayDeque<byte[]> inFlight = new ArrayDeque<>();
     private int inFlightType;
     private final Chunker chunker = new Chunker();
@@ -166,20 +168,27 @@ public final class Viewer {
 
     /**
      * Queues an encoded message under a key: one still waiting under the same key is replaced (a
-     * newer state of the same thing). Lower priorities go first.
+     * newer state of the same thing). Lower priorities go first. Called under the world lock, which
+     * also guards {@link #sent}.
      */
     synchronized void queue(long key, int priority, byte[] bytes) {
         int type = bytes[0] & 0xff;
-        for (Pending p : pending) {
-            if (p.key == key) {
-                p.bytes = bytes;
-                return;
-            }
+        Pending waiting = pendingByKey.get(key);
+        if (waiting != null) {
+            waiting.bytes = bytes;
+            return;
         }
         int at = pending.size();
         while (at > 0 && pending.get(at - 1).priority > priority) at--;
-        pending.add(at, new Pending(key, priority, type, bytes));
-        if (pending.size() > MAX_PENDING) pending.removeLast(); // the least urgent; its key is planned again when it changes
+        Pending added = new Pending(key, priority, type, bytes);
+        pending.add(at, added);
+        pendingByKey.put(key, added);
+        if (pending.size() > MAX_PENDING) {
+            // the least urgent goes; it was never delivered, so it is not counted as sent and is planned again
+            Pending dropped = pending.removeLast();
+            pendingByKey.remove(dropped.key);
+            sent.remove(dropped.key);
+        }
     }
 
     /** Messages that may wait for one player; beyond, the least urgent is dropped. */
@@ -187,8 +196,7 @@ public final class Viewer {
 
     /** Whether something is waiting under a key. */
     synchronized boolean waiting(long key) {
-        for (Pending p : pending) if (p.key == key) return true;
-        return false;
+        return pendingByKey.containsKey(key);
     }
 
     /**
@@ -211,6 +219,7 @@ public final class Viewer {
                     return;
                 }
                 Pending next = pending.removeFirst();
+                pendingByKey.remove(next.key);
                 inFlightType = next.type;
                 inFlight.addAll(chunker.split(next.bytes));
                 messages++;
@@ -225,6 +234,7 @@ public final class Viewer {
     /** Drops what is waiting and forgets what was sent: the player left, or changed worlds. */
     synchronized void reset() {
         pending.clear();
+        pendingByKey.clear();
         inFlight.clear();
         credit = 0;
         view = null;

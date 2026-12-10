@@ -57,4 +57,40 @@ class MagmaCellsTest {
         assertEquals(2 * cell + b.get(MagmaBudget.ASSIMILATED, MagmaBudget.VOLUME), b.get(MagmaBudget.FROZEN, MagmaBudget.VOLUME), cell * 1e-5);
         assertEquals(0, rig.volumeGap(), cell * 1e-5);
     }
+
+    /** A rock cell heated through melt fractions 0.2, 0.4, 0.6 ends 0.6 magma, as the latent heat paid says. */
+    @Test
+    void assimilationCountsTheMeltOfTheWholeRockPart() {
+        double m = 0, melted = 0;
+        for (double melt : new double[] {0.2, 0.4, 0.6}) {
+            m += PlumbingWorld.assimilated(m, melted, melt);
+            melted = melt;
+        }
+        assertEquals(0.6, m, 1e-12);
+        // a cell that was a quarter intruded magma: 0.6 of its three quarters of rock
+        m = 0.25;
+        melted = 0;
+        for (double melt : new double[] {0.3, 0.6}) {
+            m += PlumbingWorld.assimilated(m, melted, melt);
+            melted = melt;
+        }
+        assertEquals(0.25 + 0.6 * 0.75, m, 1e-12);
+    }
+
+    /** Magma taken out of a cell takes its heat along: the cell does not melt the volume back from nothing. */
+    @Test
+    void removedMagmaTakesItsHeatAndDoesNotComeBack() {
+        PlumbingRig rig = new PlumbingRig().crust(-1500);
+        MagmaCells cells = rig.world.cells;
+        int y = -20;
+        double cell = rig.domain.grid.volumeM3(y), background = rig.heat.backgroundC(0, y, 0);
+        cells.intrude(0, y, 0, cell, BASALT, y);
+        rig.tick(1);
+        assertEquals(cell, cells.volumeM3(rig.domain), cell * 1e-5);
+        assertEquals(cell, cells.remove(0, y, 0, cell), cell * 1e-5);
+        assertTrue(rig.heat.budget.takenJ > 0, "the heat left with the magma");
+        assertEquals(background, rig.heat.temperatureC(0, y, 0), 1, "the cell is back at its background");
+        rig.run(20, 60);
+        assertEquals(0, cells.volumeM3(rig.domain), cell * 1e-6, "nothing melts back");
+    }
 }

@@ -148,10 +148,9 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             layer = LayerStore.inMemory(waterLayer);
         } else {
             layer = store.layer(waterLayer);
-            for (long key : layer.stored()) {
-                known.add(key);
-                toLoad.enqueue(key);
-            }
+            // every region on disk is known and read when asked for; only those active at the last save are read now
+            for (long key : layer.stored()) known.add(key);
+            for (long key : layer.activeStored()) if (known.contains(key)) toLoad.enqueue(key);
         }
         surface.listen(this);
         if (heat != null) heat.onSection(this::heatAt);
@@ -191,6 +190,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         if (key == lastKey) return lastPatch;
         WaterPatch p = patches.get(key);
         if (p == null && !known.isEmpty() && known.contains(key)) p = load(key);
+        else if (p != null) layer.touch(key); // read through this map: not idle to the store
         lastKey = key;
         lastPatch = p;
         return p;
@@ -208,6 +208,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
 
     private void adopt(WaterPatch p) {
         patches.put(p.key, p);
+        patchesChanged++;
         lastKey = Long.MIN_VALUE;
         p.stale = anyStale = true;
         Arrays.fill(p.faceS, p.lastStepS);
@@ -230,6 +231,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         p.allocate(domain);
         domains.retain(domain);
         patches.put(key, p);
+        patchesChanged++;
         known.add(key);
         lastKey = Long.MIN_VALUE;
         p.lastStepS = clockS;
@@ -259,11 +261,19 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         }
         if (p.heapSlot >= 0) remove(p);
         patches.remove(p.key);
+        patchesChanged++;
         lastKey = Long.MIN_VALUE;
     }
 
     private void touch(WaterPatch p) {
         p.dirty = true;
+    }
+
+    /** Counts every change to the set of patches in memory (one claimed, read or dropped). */
+    private long patchesChanged;
+
+    public long patchesChanged() {
+        return patchesChanged;
     }
 
     /** Patches in memory. */
@@ -1332,6 +1342,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             }
             if (p.heapSlot >= 0) remove(p);
             it.remove();
+            patchesChanged++;
         }
         lastKey = Long.MIN_VALUE;
     }

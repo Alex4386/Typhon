@@ -102,6 +102,15 @@ public final class MagmaCells {
     final Long2ObjectOpenHashMap<Section> sections = new Long2ObjectOpenHashMap<>();
     private final ArrayList<MagmaLayer.Region> regions = new ArrayList<>();
     private final Long2ObjectOpenHashMap<MagmaLayer.Region> byRegion = new Long2ObjectOpenHashMap<>();
+    /** Sections to be looked at by the next evolve: their heat stepped, or their cells changed. */
+    final it.unimi.dsi.fastutil.longs.LongOpenHashSet due = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
+    /** The section is looked at with the next evolve, whatever the heat field did. */
+    void due(Section sec) {
+        sec.seenStepS = Double.NaN;
+        due.add(sec.key);
+    }
+
     /** Set when a cell joined or left the set of reservoir cells: the labelling is stale. */
     boolean membershipChanged;
     /** Rock volume displaced by intruded magma since it was last taken (m³), with where: the deformation books it. */
@@ -110,6 +119,8 @@ public final class MagmaCells {
     }
 
     Displaced displaced = (x, y, z, v) -> {};
+    /** Heat the last {@link #remove} took out of the ground with the magma (J). */
+    public double lastTakenJ;
     private long lastKey;
     private Section last;
 
@@ -136,6 +147,7 @@ public final class MagmaCells {
             domains.retain(sec.domain); // a domain row stays for as long as magma refers to it
             sec.region = region;
             sections.put(sec.key, sec);
+            due.add(sec.key);
         }
     }
 
@@ -185,6 +197,7 @@ public final class MagmaCells {
         domains.retain(sec.domain);
         sec.region = region;
         sections.put(key, sec);
+        due.add(key);
         return sec;
     }
 
@@ -217,6 +230,21 @@ public final class MagmaCells {
 
     public int sectionCount() {
         return sections.size();
+    }
+
+    /** The sections whose region comes within {@code range} blocks of x, z: one test per region, then its sections. */
+    public void sectionsNear(double x, double z, double range, java.util.function.Consumer<Section> each) {
+        for (MagmaLayer.Region region : regions) {
+            if (!regionNear(region.key, x, z, range)) continue;
+            for (Section sec : region.sections.values()) each.accept(sec);
+        }
+    }
+
+    /** Whether a region's column (256 blocks square) comes within {@code range} of x, z horizontally. */
+    private static boolean regionNear(long key, double x, double z, double range) {
+        int x0 = Keys.regionX(key) << Keys.REGION_SHIFT, z0 = Keys.regionZ(key) << Keys.REGION_SHIFT;
+        double dx = Math.clamp(x, x0, x0 + (1 << Keys.REGION_SHIFT)) - x, dz = Math.clamp(z, z0, z0 + (1 << Keys.REGION_SHIFT)) - z;
+        return dx * dx + dz * dz <= range * range;
     }
 
     public Iterable<Section> sections() {
@@ -286,7 +314,7 @@ public final class MagmaCells {
             // the cell takes the magma's law (at the temperature it has) before the magma's heat is added by that law
             if (!wasMajority && sec.m[i] >= MAJORITY) heat.material(x, y, z, law(sec.silica[i]));
             heat.addJ(x, y, z, put * (heat.enthalpyJPerM3(law, magma.temperatureC()) - heat.enthalpyJPerM3(law, cellC)));
-            sec.seenStepS = Double.NaN; // looked at with the next step
+            due(sec); // looked at with the next step
             displaced.at(x, y, z, put);
             touch(sec);
             left -= put;
@@ -296,6 +324,9 @@ public final class MagmaCells {
 
     /**
      * Takes magma out of the cell of a block (an eruption drew the body down, a player bucketed it).
+     * The magma takes its heat above the cell's background with it (booked as taken out of the
+     * ground), and what the rock part of the cell has of melt is counted as melted already, so the
+     * heat left behind is not taken for new melt.
      *
      * @return the volume removed (m³)
      */
@@ -306,6 +337,19 @@ public final class MagmaCells {
         int i = grid.cell(x, y, z);
         double cell = grid.volumeM3(y), take = Math.min(volumeM3, sec.m[i] * cell);
         if (!(take > 0)) return 0;
+        BlockKind law = heat.material(x, y, z);
+        if (law != null) {
+            double temperature = heat.temperatureC(x, y, z), background = heat.backgroundC(x, y, z);
+            double joules = take * (heat.enthalpyJPerM3(law, temperature) - heat.enthalpyJPerM3(law, background));
+            heat.takeJ(x, y, z, joules);
+            lastTakenJ = joules;
+            double left = heat.temperatureC(x, y, z);
+            int k = law.ordinal();
+            double melt = left > heat.rockSolidusC(k) ? PhaseModel.meltFraction(left, heat.silicaWt(k), heat.waterWt(k)) : 0;
+            sec.melted[i] = (float) Math.max(sec.melted[i], melt);
+        } else {
+            lastTakenJ = 0;
+        }
         boolean wasMember = sec.member(i);
         sec.m[i] = (float) Math.max(0, sec.m[i] - take / cell);
         if (sec.m[i] < 1e-6f) {
@@ -370,6 +414,13 @@ public final class MagmaCells {
     }
 
     /** Cells that hold magma or a sheet. */
+    /** Cells of molten magma as of the last look at each section (for stats). */
+    public int cellsMolten() {
+        int n = 0;
+        for (Section sec : sections.values()) n += sec.molten;
+        return n;
+    }
+
     public int cellsUsed() {
         int n = 0;
         for (Section sec : sections.values()) n += sec.used;
@@ -387,6 +438,7 @@ public final class MagmaCells {
                 it.remove();
                 domains.release(sec.domain);
                 sections.remove(sec.key);
+                due.remove(sec.key);
                 if (last == sec) last = null;
             }
             layer.markDirty(region.key);

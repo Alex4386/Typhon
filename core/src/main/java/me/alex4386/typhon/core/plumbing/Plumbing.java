@@ -1335,6 +1335,19 @@ public final class Plumbing {
         everHeld = true;
     }
 
+    /**
+     * A share of the gas that is exsolved at a pressure leaves a body of magma of {@code massKg}.
+     * Puts the kg of H2O, CO2 and S that left into {@code outKg[0..2]} and returns the magma that stays.
+     */
+    static Magma outgas(Magma m, double pressurePa, double massKg, double share, double[] outKg) {
+        double[] wt = new double[3];
+        m.exsolved(pressurePa, wt);
+        // exsolved() gives wt%: a mass is wt% / 100 of the magma
+        for (int i = 0; i < 3; i++) outKg[i] = massKg * wt[i] / 100 * share;
+        return new Magma(m.silicaWt(), m.temperatureC(), Math.max(0, m.waterWt() - wt[0] * share), Math.max(0, m.co2Wt() - wt[1] * share),
+                Math.max(0, m.sulfurWt() - wt[2] * share), m.crystalFraction());
+    }
+
     /** Settling, outgassing, wall creep, rupture and the roof of one reservoir over {@code dtS} of volcano time. */
     private void kinetics(Reservoir r, double dtS, ScaleDomain domain) {
         double p = r.overpressurePa();
@@ -1346,12 +1359,11 @@ public final class Plumbing {
             r.settledM3 += Math.min(phi * r.volumeM3, phi * settling * r.volumeM3 / r.heightM() * dtS);
             // exsolved gas leaves at the roof: e-folding time 2R / v_Stokes of a bubble
             double[] gas = new double[3];
-            if (m.exsolved(r.lithostaticPa + p, gas) > 0) {
+            if (m.exsolved(r.lithostaticPa + p, null) > 0) {
                 double rise = m.density() * Magma.GRAVITY * RESERVOIR_BUBBLE_M * RESERVOIR_BUBBLE_M / (18 * melt);
                 double share = -Math.expm1(-dtS * rise / r.heightM()), mass = r.volumeM3 * m.density();
-                double h2o = mass * gas[0] * share, co2 = mass * gas[1] * share, sulfur = mass * gas[2] * share;
-                r.magma = m = new Magma(m.silicaWt(), m.temperatureC(), m.waterWt() - 100 * h2o / mass, m.co2Wt() - 100 * co2 / mass,
-                        m.sulfurWt() - 100 * sulfur / mass, m.crystalFraction());
+                r.magma = m = outgas(m, r.lithostaticPa + p, mass, share, gas);
+                double h2o = gas[0], co2 = gas[1], sulfur = gas[2];
                 r.changed();
                 budget.add(MagmaBudget.OUTGASSED, 0, h2o + co2 + sulfur, 0, h2o, co2, sulfur);
                 stepOutgassedKgPerS += (h2o + co2 + sulfur) / dtS;
@@ -1715,7 +1727,7 @@ public final class Plumbing {
                     Magma in = attached(d, body) ? body.magma() : magma;
                     double v = transfer(d, body, p, to.capacityM3PerPa(), dtS, magma);
                     if (v > 0) {
-                        to.give(v, in);
+                        world.finder.recharge(to, v, in);
                         delivered += v;
                     }
                 }

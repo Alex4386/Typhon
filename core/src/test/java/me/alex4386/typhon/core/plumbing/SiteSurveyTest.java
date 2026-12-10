@@ -54,4 +54,15 @@ class SiteSurveyTest {
         SiteSurvey.Candidate flat = SiteSurvey.best(List.of(new CaveObserver.LavaPocket(0, -54, 0, 999)), new int[0], -54, 0, 0, 100);
         assertEquals(SiteSurvey.MAX_DISTANCE_BLOCKS / SiteSurvey.DISTANCE_BLOCKS_PER_POINT, flat.score(), 1e-9);
     }
+
+    /** Gaia's choice: the best pocket anywhere that keeps the spacing from every site; none if no pocket does. */
+    @Test
+    void gaiaTakesTheBestPocketOutsideTheSpacing() {
+        List<CaveObserver.LavaPocket> pockets = List.of(new CaveObserver.LavaPocket(100, 40, 100, 4000),
+                new CaveObserver.LavaPocket(9000, -10, 9000, 50));
+        assertEquals(100, SiteSurvey.choose(pockets, new int[0], -54, 2000).x(), "the elevated pocket wins");
+        assertEquals(9000, SiteSurvey.choose(pockets, new int[] {0, 0}, -54, 2000).x(), "the other is within the spacing of a site");
+        assertNull(SiteSurvey.choose(pockets, new int[] {0, 0, 9000, 9100}, -54, 2000));
+        assertEquals(SiteSurvey.draw(7, 1, 2, 3), SiteSurvey.draw(7, 1, 2, 3));
+    }
 }

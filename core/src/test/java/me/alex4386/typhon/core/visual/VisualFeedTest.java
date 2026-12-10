@@ -36,6 +36,20 @@ class VisualFeedTest {
         return n;
     }
 
+    /** A message dropped from a full outbox was never delivered: its content is not counted as sent, so it is planned again. */
+    @Test
+    void aDroppedMessageIsNotCountedAsSent() {
+        Viewer v = new Viewer(UUID.randomUUID());
+        byte[] bytes = {(byte) VisualProtocol.HEAT_SLICE, 1, 2, 3};
+        for (int k = 0; k <= Viewer.MAX_PENDING; k++) {
+            v.sent.put(k, 42);
+            v.queue(k, k, bytes); // the last key is the least urgent
+        }
+        assertEquals(Viewer.MAX_PENDING, v.waitingKeys().size());
+        assertFalse(v.sent.containsKey(Viewer.MAX_PENDING), "the dropped key is forgotten");
+        assertTrue(v.sent.containsKey(0));
+    }
+
     @Test
     void onlyWhatIsInRangeGoesAndSubsurfaceOnlyToSubscribers() throws IOException {
         try (RuntimeRig rig = new RuntimeRig(24)) {

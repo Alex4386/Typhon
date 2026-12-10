@@ -147,8 +147,8 @@ public final class Diagnostics {
         lines.add(f("heat budget (J above background): holds %.4g, booked %.4g, difference %.2g", held, expected, held - expected));
         lines.add(f("  in: sources %.4g, surface %.4g, deep melt %.4g, material corrections %.4g", b.sourceJ, b.surfaceJ,
                 b.sourceConductedJ, b.materialJ));
-        lines.add(f("  out: air and water %.4g, steam %.4g, deep crust %.4g, freed %.4g, catch-up %.4g, float rounding %.3g; rejected %.4g",
-                b.lostToAirJ, b.steamJ, b.deepJ, b.relaxedJ, b.catchUpJ, b.roundedJ, b.rejectedJ));
+        lines.add(f("  out: air and water %.4g, steam %.4g, magma taken out %.4g, deep crust %.4g, freed %.4g, catch-up %.4g, float rounding %.3g; rejected %.4g",
+                b.lostToAirJ, b.steamJ, b.takenJ, b.deepJ, b.relaxedJ, b.catchUpJ, b.roundedJ, b.rejectedJ));
         return lines;
     }
 }

@@ -93,6 +93,8 @@ public final class BlockExpression implements Engine {
         long[] sheet, sheetMush;
         /** Observed since it loaded: {@link #kinds} is what its blocks are. */
         boolean open, requested, wanted, queued, nearBody;
+        /** Counted in {@link #drawnChunks}: something is drawn in it, or is being. */
+        boolean counted;
         byte[] kinds;
         int voids, inFlight;
         final long[] pendingSheet = new long[64];
@@ -119,6 +121,8 @@ public final class BlockExpression implements Engine {
         // raster parameters, in blocks
         double ax, az, bx, bz, cos, sin, from, extent, radius;
         int ya, yb;
+        /** The sections it is drawn in as last rastered (those its blocks fall in, not its bounding box); null while not drawn. */
+        LongOpenHashSet footprint;
     }
 
     private final PlumbingWorld plumbing;
@@ -138,7 +142,8 @@ public final class BlockExpression implements Engine {
     private final Long2ObjectOpenHashMap<Breach> fills = new Long2ObjectOpenHashMap<>();
     /** Water blocks being boiled off, by the lava block that does it. */
     private final Long2LongOpenHashMap dry = new Long2LongOpenHashMap();
-    private final LongOpenHashSet drawnChunks = new LongOpenHashSet();
+    /** Sections with something drawn, by chunk column: a column with none is not in it. */
+    private final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap drawnChunks = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
     /** Where water was boiled off since a host last took the list ({@link CavityFlow#pack}): a steam effect each. */
     public final LongArrayList steam = new LongArrayList();
     /** Since the engine was made: drawn blocks found gone, water blocks boiled off, wall checks run, septa broken, flank breakouts. */
@@ -248,7 +253,7 @@ public final class BlockExpression implements Engine {
 
     /** Whether expression has drawn anything in a chunk column: lava there is the simulation's, not a cave's. */
     public boolean draws(int chunkX, int chunkZ) {
-        return drawnChunks.contains(Keys.column(chunkX, chunkZ));
+        return drawnChunks.containsKey(Keys.column(chunkX, chunkZ));
     }
 
     /** Publishes the lava expression holds in a section. */
@@ -309,7 +314,10 @@ public final class BlockExpression implements Engine {
 
     /** A drawn block makes its section and the six around it places where a changed block is checked against the body. */
     private void near(Open o) {
-        drawnChunks.add(Keys.column(o.sx, o.sz));
+        if (!o.counted) {
+            o.counted = true;
+            drawnChunks.addTo(Keys.column(o.sx, o.sz), 1);
+        }
         if (o.nearBody) return;
         o.nearBody = true;
         for (int d = 0; d < 6; d++) {
@@ -417,7 +425,7 @@ public final class BlockExpression implements Engine {
             Item item = drawn.get(i);
             if (item.seen) continue;
             // gone: what it drew turns to rock where it was
-            if (item.drawn) wantBox(item);
+            if (item.footprint != null) wantAll(item.footprint);
             items.remove(item.ref);
             drawn.remove(i);
         }
@@ -517,7 +525,7 @@ public final class BlockExpression implements Engine {
         sig = sig * 4 + (show ? 2 : 0) + (mush ? 1 : 0);
         if (sig == item.sig && show == item.drawn) return;
         // the sections it was drawn in and those it is drawn in now compare again
-        if (item.drawn) wantBox(item);
+        LongOpenHashSet was = item.footprint;
         item.sig = sig;
         item.drawn = show;
         item.mush = mush;
@@ -527,14 +535,64 @@ public final class BlockExpression implements Engine {
         item.x1 = x1;
         item.y1 = y1;
         item.z1 = z1;
-        if (show) wantBox(item);
+        item.footprint = show ? footprint(item) : null;
+        if (was != null) wantAll(was);
+        if (item.footprint != null) for (long key : item.footprint) if (was == null || !was.contains(key)) want(open(key));
     }
 
-    private void wantBox(Item item) {
-        if (item.x0 > item.x1) return;
-        for (int sy = item.y0 >> 4; sy <= item.y1 >> 4; sy++)
-            for (int sz = item.z0 >> 4; sz <= item.z1 >> 4; sz++)
-                for (int sx = item.x0 >> 4; sx <= item.x1 >> 4; sx++) want(open(Keys.section(sx, sy, sz)));
+    private void wantAll(LongOpenHashSet keys) {
+        for (long key : keys) want(open(key));
+    }
+
+    /**
+     * The sections an item's blocks fall in. A dike's blade is walked level by level as {@link
+     * #raster} draws it, each level's segment through the 16-block grid, so a slanted blade wants
+     * the sections it crosses and not its whole bounding box.
+     */
+    private static LongOpenHashSet footprint(Item item) {
+        LongOpenHashSet keys = new LongOpenHashSet();
+        if (item.x0 > item.x1) return keys;
+        if (item.kind != DIKE) {
+            for (int sy = item.y0 >> 4; sy <= item.y1 >> 4; sy++)
+                for (int sz = item.z0 >> 4; sz <= item.z1 >> 4; sz++)
+                    for (int sx = item.x0 >> 4; sx <= item.x1 >> 4; sx++) keys.add(Keys.section(sx, sy, sz));
+            return keys;
+        }
+        int span = item.yb - item.ya;
+        double lean = span == 0 ? 0 : Math.max(Math.abs(item.bx - item.ax), Math.abs(item.bz - item.az)) / span;
+        int sub = Math.max(1, (int) Math.ceil(lean));
+        double s0 = item.from, s1 = item.from + item.extent;
+        for (int y = item.ya; y <= item.yb; y++) {
+            int sy = y >> 4;
+            for (int k = 0; k < sub; k++) {
+                double f = span == 0 ? 0 : Math.min(1, (y - item.ya + (double) k / sub) / span);
+                double cx = item.ax + (item.bx - item.ax) * f, cz = item.az + (item.bz - item.az) * f;
+                segment(cx + s0 * item.cos, cz + s0 * item.sin, cx + s1 * item.cos, cz + s1 * item.sin, sy, keys);
+            }
+        }
+        return keys;
+    }
+
+    /** Adds the sections of layer {@code sy} a horizontal segment passes through (a grid walk over 16-block cells). */
+    static void segment(double x0, double z0, double x1, double z1, int sy, LongOpenHashSet keys) {
+        int cx = (int) Math.floor(x0) >> 4, cz = (int) Math.floor(z0) >> 4;
+        int ex = (int) Math.floor(x1) >> 4, ez = (int) Math.floor(z1) >> 4;
+        keys.add(Keys.section(cx, sy, cz));
+        double dx = x1 - x0, dz = z1 - z0;
+        int stepX = dx > 0 ? 1 : -1, stepZ = dz > 0 ? 1 : -1;
+        double tx = dx == 0 ? Double.POSITIVE_INFINITY : ((stepX > 0 ? (cx + 1) * 16 : cx * 16) - x0) / dx;
+        double tz = dz == 0 ? Double.POSITIVE_INFINITY : ((stepZ > 0 ? (cz + 1) * 16 : cz * 16) - z0) / dz;
+        double ddx = dx == 0 ? Double.POSITIVE_INFINITY : 16 / Math.abs(dx), ddz = dz == 0 ? Double.POSITIVE_INFINITY : 16 / Math.abs(dz);
+        for (int guard = Math.abs(ex - cx) + Math.abs(ez - cz) + 2; (cx != ex || cz != ez) && guard > 0; guard--) {
+            if (tx < tz) {
+                cx += stepX;
+                tx += ddx;
+            } else {
+                cz += stepZ;
+                tz += ddz;
+            }
+            keys.add(Keys.section(cx, sy, cz));
+        }
     }
 
     private interface BlockVisitor {
@@ -545,6 +603,7 @@ public final class BlockExpression implements Engine {
     private void raster(Item item, Open o, BlockVisitor visitor) {
         int bx = o.sx << 4, by = o.sy << 4, bz = o.sz << 4;
         if (!item.drawn || item.x1 < bx || item.x0 > bx + 15 || item.y1 < by || item.y0 > by + 15 || item.z1 < bz || item.z0 > bz + 15) return;
+        if (item.footprint != null && !item.footprint.contains(o.key)) return; // in its box, but its blade misses the section
         switch (item.kind) {
             case DIKE -> {
                 int span = item.yb - item.ya;
@@ -633,6 +692,7 @@ public final class BlockExpression implements Engine {
             if (complete) {
                 o.queued = false;
                 o.wanted = false;
+                settle(o);
             } else {
                 again.add(o);
             }
@@ -643,6 +703,28 @@ public final class BlockExpression implements Engine {
         queue.addAll(again);
         again.clear();
         if (starved) writer.unmet(BlockWriter.MAGMA, Math.max(1, queue.size()) * 16);
+    }
+
+    /**
+     * After a complete pass: a section with nothing drawn in it any more leaves {@link #drawnChunks},
+     * and one that nothing refers to (no magma, nothing drawn or under way, not beside a body) is
+     * forgotten with its block kinds; it is read again if something wants it later.
+     */
+    private void settle(Open o) {
+        if (o.inFlight > 0) return;
+        boolean drawsAny = o.magma != null && (any(o.magma.shown) || any(o.magma.sheet)) || any(o.sheet);
+        if (o.counted && !drawsAny) {
+            o.counted = false;
+            long column = Keys.column(o.sx, o.sz);
+            if (drawnChunks.addTo(column, -1) <= 1) drawnChunks.remove(column);
+        }
+        forgetIfIdle(o);
+    }
+
+    private void forgetIfIdle(Open o) {
+        if (o.inFlight > 0 || o.counted || o.nearBody || o.wanted || o.queued || o.magma != null || any(o.sheet) || any(o.sheetMush)
+                || any(o.pendingSheet) || o.probes != null && !o.probes.isEmpty()) return;
+        sections.remove(o.key);
     }
 
     private long distance(Open o) {
@@ -1240,13 +1322,11 @@ public final class BlockExpression implements Engine {
         if (domain == null) return;
         int cell = sec.domain.grid.cell(x, y, z);
         double silica = sec.silica[cell], water = sec.h2o[cell], co2 = sec.co2[cell], sulfur = sec.sulfur[cell];
-        double temperature = heat.temperatureC(x, y, z), background = heat.backgroundC(x, y, z);
-        BlockKind law = heat.material(x, y, z);
+        double temperature = heat.temperatureC(x, y, z);
+        // the cells take the magma's heat out of the ground with it
         double taken = cells.remove(x, y, z, sec.domain.grid.blockVolumeM3(y));
         if (!(taken > 0)) return;
-        double joules = taken * (heat.enthalpyJPerM3(law, temperature) - heat.enthalpyJPerM3(law, background));
-        heat.addJ(x, y, z, -joules);
-        removedJ += joules;
+        removedJ += cells.lastTakenJ;
         Plumbing p = plumbing.volcanoAt(x, z);
         if (p != null) p.removed(taken, new Magma(silica, temperature, water, co2, sulfur, 1 - PhaseModel.meltFraction(temperature, silica, water)));
     }
@@ -1425,6 +1505,8 @@ public final class BlockExpression implements Engine {
             boolean wanted = o.wanted;
             want(o);
             o.wanted = wanted;
+        } else {
+            forgetIfIdle(o);
         }
     }
 

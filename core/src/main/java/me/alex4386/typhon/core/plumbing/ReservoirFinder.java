@@ -36,6 +36,22 @@ final class ReservoirFinder {
         return byId.get(id);
     }
 
+    /**
+     * Magma arriving in a reservoir: its volume and composition go to the pool, and the heat it holds
+     * above the same volume at the pool's temperature (latent heat included) waits in
+     * {@link Reservoir#pendingJ} for the next refresh to put it into the cells.
+     */
+    void recharge(Reservoir to, double m3, Magma in) {
+        if (!(m3 > 0)) return;
+        boolean held = to.holdPressurePa == to.holdPressurePa;
+        if (!held && !to.holdState) {
+            BlockKind law = MagmaCells.law(in.silicaWt());
+            to.pendingJ += m3 * (heat.enthalpyJPerM3(law, in.temperatureC()) - heat.enthalpyJPerM3(law, to.magma.temperatureC()));
+        }
+        to.give(m3, in);
+        to.stale = true;
+    }
+
     /** A reservoir read from a volcano's file: it takes up its cells at the first labelling. */
     void restore(Reservoir r) {
         byId.put(r.id, r);
@@ -144,8 +160,12 @@ final class ReservoirFinder {
                     heir = idOf[c];
                 }
             }
+            if (heir != 0) {
+                now.get(heir).pendingJ += old.pendingJ;
+                old.pendingJ = 0;
+            }
             if (heir != 0 && old.excessM3 > 0) {
-                now.get(heir).give(old.excessM3, old.magma);
+                recharge(now.get(heir), old.excessM3, old.magma);
             } else if (heir != 0 && old.excessM3 < 0) {
                 // a body that was drawn below what its cells hold passes the deficit on
                 Reservoir to = now.get(heir);
@@ -184,7 +204,25 @@ final class ReservoirFinder {
         double volume = 0, sx = 0, sz = 0, sm = 0, top = Double.NEGATIVE_INFINITY, bottom = Double.POSITIVE_INFINITY;
         double silica = 0, h2o = 0, co2 = 0, sulfur = 0, enthalpy = 0, weight = 0, minC = Double.POSITIVE_INFINITY, maxC = Double.NEGATIVE_INFINITY;
         int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE, roofY = Integer.MIN_VALUE;
-        BlockKind law = MagmaCells.law(r.magma.silicaWt());
+        if (r.pendingJ != 0 && r.cellCount > 0) {
+            // the heat recharge brought goes into the cells by their volume
+            double total = 0;
+            int[] at = new int[3];
+            for (int c = 0; c < r.cellCount; c++) {
+                MagmaCells.Section sec = r.sections[c];
+                position(r, c, at);
+                total += sec.m[r.cells[c]] * sec.domain.grid.volumeM3(at[1]);
+            }
+            if (total > 0) {
+                for (int c = 0; c < r.cellCount; c++) {
+                    MagmaCells.Section sec = r.sections[c];
+                    position(r, c, at);
+                    heat.addJ(at[0], at[1], at[2], r.pendingJ * sec.m[r.cells[c]] * sec.domain.grid.volumeM3(at[1]) / total);
+                }
+                r.pendingJ = 0;
+            }
+        }
+        java.util.Arrays.fill(kindVolume, 0);
         for (int c = 0; c < r.cellCount; c++) {
             MagmaCells.Section sec = r.sections[c];
             int i = r.cells[c];
@@ -206,7 +244,11 @@ final class ReservoirFinder {
             h2o += v * (pooled ? r.magma.waterWt() : sec.h2o[i]);
             co2 += v * (pooled ? r.magma.co2Wt() : sec.co2[i]);
             sulfur += v * (pooled ? r.magma.sulfurWt() : sec.sulfur[i]);
-            enthalpy += cell * heat.enthalpyJPerM3(law, t);
+            // each cell by the law the field steps it with, so mixing to the mean moves heat and makes none
+            BlockKind kind = heat.material(x, y, z);
+            if (kind == null) kind = MagmaCells.law(sec.silica[i]);
+            enthalpy += cell * heat.enthalpyJPerM3(kind, t);
+            kindVolume[kind.ordinal()] += cell;
             weight += cell;
             minC = Math.min(minC, t);
             maxC = Math.max(maxC, t);
@@ -233,7 +275,7 @@ final class ReservoirFinder {
         r.bottomM = bottom;
         double block = r.sections[0].domain.scale.horizontalMetresPerBlock();
         r.breadthM = Math.max(maxX - minX, maxZ - minZ) * block;
-        double meanC = heat.temperatureOf(law, enthalpy / weight);
+        double meanC = meanC(enthalpy, minC, maxC);
         if (r.holdState) {
             if (r.heldC != r.heldC) r.heldC = meanC;
             meanC = r.heldC;
@@ -256,21 +298,41 @@ final class ReservoirFinder {
                 int n = grid.side, size = 1 << grid.shift;
                 int x = (Keys.sectionX(sec.key) << 4) + (i % n) * size, y = (Keys.sectionY(sec.key) << 4) + i / grid.layer, z = (Keys.sectionZ(sec.key) << 4) + (i % grid.layer / n) * size;
                 double t = heat.temperatureC(x, y, z);
-                if (Math.abs(t - meanC) > 0.05) {
-                    BlockKind kind = heat.material(x, y, z);
+                BlockKind kind = heat.material(x, y, z);
+                if (Math.abs(t - meanC) > 0.05 && kind != null) {
                     double joules = grid.volumeM3(y) * (heat.enthalpyJPerM3(kind, meanC) - heat.enthalpyJPerM3(kind, t));
                     heat.addJ(x, y, z, joules);
                     if (r.holdState && r.budget != null) r.budget.add(joules > 0 ? MagmaBudget.HELD_IN : MagmaBudget.HELD_OUT, 0, 0, Math.abs(joules), 0, 0, 0);
                 }
+                // the cell takes the pool's composition, and with it the pool's law (the change is booked as a material correction)
+                BlockKind pool = MagmaCells.law(r.magma.silicaWt());
+                if (kind != pool && sec.m[i] >= MagmaCells.MAJORITY) heat.material(x, y, z, pool);
                 sec.silica[i] = (float) r.magma.silicaWt();
                 sec.h2o[i] = (float) r.magma.waterWt();
                 sec.co2[i] = (float) r.magma.co2Wt();
                 sec.sulfur[i] = (float) r.magma.sulfurWt();
                 sec.flags[i] |= MagmaCells.POOLED;
-                sec.seenStepS = Double.NaN;
+                cells.due(sec);
             }
         }
         r.changed();
+    }
+
+    /** Volume of the cells of a reservoir by the {@link BlockKind} the field steps them with (scratch of the refresh). */
+    private final double[] kindVolume = new double[BlockKind.values().length];
+
+    /** The temperature at which the cells, each by its own law, hold {@code enthalpyJ}: bisection between the coldest and the hottest. */
+    private double meanC(double enthalpyJ, double minC, double maxC) {
+        if (!(maxC > minC)) return minC;
+        BlockKind[] kinds = BlockKind.values();
+        double lo = minC, hi = maxC;
+        for (int it = 0; it < 60 && hi - lo > 1e-6; it++) {
+            double mid = 0.5 * (lo + hi), h = 0;
+            for (int k = 0; k < kinds.length; k++) if (kindVolume[k] > 0) h += kindVolume[k] * heat.enthalpyJPerM3(kinds[k], mid);
+            if (h < enthalpyJ) lo = mid;
+            else hi = mid;
+        }
+        return 0.5 * (lo + hi);
     }
 
     /** Block coordinates of member cell {@code c} of a reservoir into {@code out} (x, y, z). */

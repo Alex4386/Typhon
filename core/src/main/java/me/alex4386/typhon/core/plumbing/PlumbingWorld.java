@@ -52,7 +52,6 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     private double[] scratch = new double[0];
     private boolean marksStale;
     private long sectionsEvolved;
-    private int moltenCells;
 
     /**
      * @param water the groundwater conduits draw on, or null
@@ -68,6 +67,10 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         this.service = service;
         this.cells = new MagmaCells(heat, domainAt, domains, store);
         heat.magmaLaw(cells::lawOf);
+        // the heat field names the sections it stepped: the magma there is looked at, and no other
+        heat.onStepped(key -> {
+            if (cells.sections.containsKey(key)) cells.due.add(key);
+        });
         this.finder = new ReservoirFinder(cells);
         this.deformation = new Deformation(store);
         // what the ground gives way to is booked where it happens, as a point source at its depth
@@ -241,7 +244,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
                 heat.addJ(x, y, z, -joules);
                 taken += joules;
             }
-            sec.seenStepS = Double.NaN;
+            cells.due(sec);
         }
         return taken;
     }
@@ -326,26 +329,42 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         }
     }
 
-    /** Looks at the magma sections whose cells the heat field has stepped since they were last looked at. */
+    /**
+     * Looks at the magma sections whose cells the heat field has stepped since they were last looked
+     * at, or whose cells changed: only those (the heat field names them), and no more than the budget
+     * allows; the rest wait for the next tick.
+     */
     private void evolve(StepBudget budget) {
-        moltenCells = 0;
-        // a new section may be made while the others are walked (magma next to a boundary)
-        ArrayList<MagmaCells.Section> all = new ArrayList<>(cells.sections.values());
-        for (MagmaCells.Section sec : all) {
-            HeatSection hs = heat.section(sec.key);
+        if (cells.due.isEmpty()) return;
+        dueScratch.clear();
+        dueScratch.addAll(cells.due);
+        for (int k = 0; k < dueScratch.size() && !budget.spent(); k++) {
+            long key = dueScratch.getLong(k);
+            cells.due.remove(key);
+            MagmaCells.Section sec = cells.sections.get(key);
+            if (sec == null) continue;
+            HeatSection hs = heat.section(key);
             if (hs == null) continue;
             double stepped = heat.steppedToS(hs);
-            if (stepped == sec.seenStepS) {
-                moltenCells += sec.molten;
-                continue;
-            }
+            if (stepped == sec.seenStepS) continue;
             boolean heatStepped = sec.seenStepS == sec.seenStepS;
             sec.seenStepS = stepped;
             evolve(sec, hs, heatStepped);
-            moltenCells += sec.molten;
             sectionsEvolved++;
             budget.work(sec.m.length);
         }
+    }
+
+    private final it.unimi.dsi.fastutil.longs.LongArrayList dueScratch = new it.unimi.dsi.fastutil.longs.LongArrayList();
+
+    /**
+     * Volume fraction of a cell that joins its magma when the rock part's melt fraction rises from
+     * {@code melted} to {@code melt}. The melt fractions are of the rock the cell had before it began
+     * to melt, {@code (1 - m) / (1 - melted)}, not of what is left of it.
+     */
+    static double assimilated(double m, double melted, double melt) {
+        if (!(melt > melted) || melted >= 1) return 0;
+        return (melt - melted) * (1 - m) / (1 - melted);
     }
 
     private void evolve(MagmaCells.Section sec, HeatSection hs, boolean heatStepped) {
@@ -370,7 +389,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
                 double rockSilica = heat.silicaWt(mats[i]), rockWater = heat.waterWt(mats[i]);
                 double melt = PhaseModel.meltFraction(temperature, rockSilica, rockWater);
                 if (melt > sec.melted[i]) {
-                    double add = (melt - sec.melted[i]) * (1 - m), now = m + add;
+                    double add = assimilated(m, sec.melted[i], melt), now = m + add;
                     sec.silica[i] = (float) ((sec.silica[i] * m + rockSilica * add) / now);
                     sec.h2o[i] = (float) ((sec.h2o[i] * m + rockWater * add) / now);
                     sec.co2[i] = (float) (sec.co2[i] * m / now);
@@ -451,6 +470,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             // what it stored elastically stays where its roof was
             ScaleDomain domain = cells.domainAt(old.roofX, old.roofZ);
             if (domain == null) continue;
+            if (old.pendingJ != 0) heat.addJ(old.roofX, old.roofY, old.roofZ, old.pendingJ);
+            old.pendingJ = 0;
             if (old.excessM3 < 0) {
                 // it was drawn below what its cells held: the deficit comes out of the cell its roof was, and
                 // what that cell cannot give closes with the cavity (booked against what breached)
@@ -577,6 +598,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** Active: cells of molten magma. Sleeping: the other cells that hold magma or a sheet. */
     @Override
     public EngineStats stats() {
+        int moltenCells = cells.cellsMolten();
         return new EngineStats(0, 0, moltenCells, Math.max(0, cells.cellsUsed() - moltenCells), lagS, 0, 0, 0);
     }
 

@@ -164,10 +164,9 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         } else {
             layer = store.layer(heatLayer);
             // nothing is read now: the regions come in over the first steps, inside the budget
-            for (long key : layer.stored()) {
-                known.add(key);
-                toLoad.enqueue(key);
-            }
+            // every region on disk is known and read when asked for; only those active at the last save are read now
+            for (long key : layer.stored()) known.add(key);
+            for (long key : layer.activeStored()) if (known.contains(key)) toLoad.enqueue(key);
         }
         surface.listen(this);
         properties();
@@ -181,6 +180,17 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     /** The Y above the highest block the world can hold, or {@link HostWorld#UNKNOWN}. */
     public void ceilingY(IntSupplier ceilingY) {
         this.ceilingY = ceilingY;
+    }
+
+    /** Is told the key of every section whose clock moved (stepped, caught up, or its time given up): the magma looks at those only. */
+    public void onStepped(java.util.function.LongConsumer listener) {
+        this.steppedListener = listener;
+    }
+
+    private java.util.function.LongConsumer steppedListener;
+
+    private void stepped(HeatSection sec) {
+        if (steppedListener != null) steppedListener.accept(sec.key);
     }
 
     /** Who is told the key of every section that comes into memory, allocated or read: the groundwater, which has to exist over heat. */
@@ -259,18 +269,34 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
             }
         }
         if (sec != null) {
+            if (Keys.regionOfSection(key) != Keys.regionOfSection(lastKey)) layer.touch(Keys.regionOfSection(key)); // not idle to the store
             lastKey = key;
             lastSection = sec;
         }
         return sec;
     }
 
-    /** Sections in memory. */
+    /** The sections in memory whose region comes within {@code range} blocks of x, z: one test per region, then its sections. */
+    public void sectionsNear(double x, double z, double range, java.util.function.Consumer<HeatSection> each) {
+        for (HeatLayer.Region region : regions.values()) {
+            if (!regionNear(region.key, x, z, range)) continue;
+            for (HeatSection sec : region.sections.values()) each.accept(sec);
+        }
+    }
+
+    /** Whether a region's column (256 blocks square) comes within {@code range} of x, z horizontally. */
+    private static boolean regionNear(long key, double x, double z, double range) {
+        int x0 = Keys.regionX(key) << Keys.REGION_SHIFT, z0 = Keys.regionZ(key) << Keys.REGION_SHIFT;
+        double dx = Math.clamp(x, x0, x0 + (1 << Keys.REGION_SHIFT)) - x, dz = Math.clamp(z, z0, z0 + (1 << Keys.REGION_SHIFT)) - z;
+        return dx * dx + dz * dz <= range * range;
+    }
+
     /** Every section held in memory, in no order: for readers that pick what is near a player (the visual feed). */
     public Iterable<HeatSection> sections() {
         return sections.values();
     }
 
+    /** Sections in memory. */
     public int sectionCount() {
         return sections.size();
     }
@@ -723,6 +749,13 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         if (delivering >= 0) sourceJ[delivering] += joules;
     }
 
+    /** Heat that magma leaving the cell of a block carries out of the ground (erupted, bucketed): booked as {@code takenJ}. */
+    public void takeJ(int x, int y, int z, double joules) {
+        if (joules == 0) return;
+        if (!add(x, y, z, -joules)) return;
+        budget.takenJ += joules;
+    }
+
     /** Heat arriving on the surface of a column (ash, bombs, pyroclastic flows of later stages). */
     public void addSurfaceHeat(int x, int z, double joules) {
         if (joules == 0) return;
@@ -1086,6 +1119,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
                     // fed and too far behind: the time is given up, said aloud
                     skippedS += to - sec.lastStepS;
                     sec.lastStepS = to;
+                    stepped(sec);
                     for (int d = 0; d < 6; d++) face(sec, d, to);
                     sec.dueS = nextDue(to, sec.rate);
                     sift(sec);
@@ -1287,6 +1321,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         }
         sec.maxAbsTheta = (float) maxTheta;
         sec.lastStepS = t1;
+        stepped(sec);
         steps++;
         cellSteps += sec.solid;
 
@@ -1464,6 +1499,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         }
         caughtUp++;
         sec.lastStepS = to;
+        stepped(sec);
         for (int d = 0; d < 6; d++) face(sec, d, to);
         sec.dueS = nextDue(to, sec.rate);
     }
@@ -1542,7 +1578,9 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
 
     @Override
     public void beforeSave() {
-        budget.storedJ = energyJ();
+        // what the field holds is what its books say it holds (they close to the precision of double, the
+        // float rounding is booked): no walk over every cell in memory at each save
+        budget.storedJ = budget.expectedJ();
         for (HeatLayer.Region region : dirty) {
             region.dirty = false;
             layer.markDirty(region.key);
@@ -1552,6 +1590,9 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
 
     /** Call after the store dropped idle regions from memory: their sections leave the field until they are asked for again. */
     public void afterSave() {
+        // the next use of a region misses the cache and stamps the region as used for the store
+        lastSection = null;
+        lastKey = Long.MIN_VALUE;
         if (regions.isEmpty()) return;
         for (var it = regions.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
             var entry = it.next();

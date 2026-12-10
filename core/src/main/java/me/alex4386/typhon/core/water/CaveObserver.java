@@ -162,7 +162,9 @@ public final class CaveObserver implements Engine {
 
     /** The next patch of the groundwater that was not walked yet. */
     private boolean next() {
-        if (walked.size() >= water.patchCount()) return false;
+        // every patch in memory was walked as of this change count: nothing to look for until a patch comes or goes
+        // (the walked set also holds patches that left memory, so its size says nothing)
+        if (allWalkedAt == water.patchesChanged()) return false;
         for (WaterPatch p : water.patches()) {
             if (walked.contains(p.key)) continue;
             walking = p;
@@ -171,8 +173,12 @@ public final class CaveObserver implements Engine {
             sectionTop = Integer.MIN_VALUE;
             return true;
         }
+        allWalkedAt = water.patchesChanged();
         return false;
     }
+
+    /** {@link Groundwater#patchesChanged} when every patch in memory was found walked; -1: not since the last change. */
+    private long allWalkedAt = -1;
 
     @Override
     public void blockChanged(int x, int y, int z) {

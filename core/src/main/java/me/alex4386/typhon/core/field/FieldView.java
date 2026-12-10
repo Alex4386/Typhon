@@ -201,23 +201,49 @@ public final class FieldView {
         return chunk;
     }
 
+    /**
+     * Temperatures closer than this to what is published are not published again (K). What reads the
+     * view (effects, features, inspect) does not tell such a step apart; a stepping heat field moves
+     * its exposed cells by less than this most of the time, and each publish copies the chunk table.
+     */
+    static final float QUANTUM_K = 0.05f;
+
+    /** The chunk as it stands for the next publish, or null if nothing of it changed. */
+    private Chunk current(int x, int z) {
+        long key = Keys.column(x >> 4, z >> 4);
+        Chunk chunk = pending.get(key);
+        return chunk != null ? chunk : chunks.get(key);
+    }
+
+    private static boolean same(float was, float now) {
+        return was != was ? now != now : now == now && Math.abs(now - was) < QUANTUM_K;
+    }
+
     /** Sets the temperature of the heat field's top cell at the column cell holding x, z in the next publish. Writer only. */
     public void groundC(int x, int z, float celsius) {
+        Chunk chunk = current(x, z);
+        if (same(chunk == null ? Float.NaN : chunk.ground[index(x, z)], celsius)) return;
         edit(x, z).ground[index(x, z)] = celsius;
     }
 
     /** Sets the shallow temperature of the groundwater there (NaN: none). Writer only. */
     public void shallowC(int x, int z, float celsius) {
+        Chunk chunk = current(x, z);
+        if (same(chunk == null ? Float.NaN : chunk.shallow[index(x, z)], celsius)) return;
         edit(x, z).shallow[index(x, z)] = celsius;
     }
 
     /** Sets the gas hazard level there. Writer only. */
     public void setGasLevel(int x, int z, int level) {
+        Chunk chunk = current(x, z);
+        if ((chunk == null ? 0 : chunk.gas[index(x, z)]) == level) return;
         edit(x, z).gas[index(x, z)] = (byte) level;
     }
 
     /** Sets the acid gas dose there (ppm·s). Writer only. */
     public void acidDose(int x, int z, float ppmS) {
+        Chunk chunk = current(x, z);
+        if ((chunk == null ? 0 : chunk.acid[index(x, z)]) == ppmS) return;
         edit(x, z).acid[index(x, z)] = ppmS;
     }
 

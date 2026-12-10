@@ -119,6 +119,18 @@ class CommandTreeTest {
         return tree.complete(sender, t[0], java.util.Arrays.copyOfRange(t, 1, t.length));
     }
 
+    /** A line as the dispatcher has it: under execute ... run, or with the namespaced root. */
+    @Test
+    void theCommandIsFoundInsideExecuteAndUnderItsNamespace() {
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new String[] {"typhon", "inspect", "on"},
+                tree.commandTokens("execute as @p run typhon inspect on", false));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new String[] {"vol", "Etna", "start"},
+                tree.commandTokens("/execute positioned 0 64 0 run execute as @p run vol Etna start", false));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new String[] {"typhon", "list"}, tree.commandTokens("typhon:typhon list", false));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new String[] {"typhon", ""}, tree.commandTokens("execute run typhon ", true));
+        org.junit.jupiter.api.Assertions.assertEquals(0, tree.commandTokens("execute run say hi", false).length);
+    }
+
     @Test
     void pathsAndPermissionsAreUniqueAndEveryNodeSaysWhatItDoes() {
         Set<String> paths = new HashSet<>();

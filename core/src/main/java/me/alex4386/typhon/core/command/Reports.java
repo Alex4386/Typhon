@@ -184,13 +184,23 @@ public final class Reports {
     /** Polygenetic while a reservoir is connected under the vent; monogenetic when a dike fed it straight from the source. */
     static String genesis(WorldVolcano v, WorldVolcano.Vent vent) {
         ConduitState c = v.plumbing.conduit(vent.name());
-        for (Reservoir r : v.plumbing.reservoirs()) {
-            if (Math.hypot(r.centreX - vent.x(), r.centreZ - vent.z()) * v.scale().horizontalMetresPerBlock() <= Math.max(r.breadthM, 500))
-                return "polygenetic: reservoir #" + r.id + " lies under it, so its conduit can reopen";
-        }
+        Reservoir under = reservoirUnder(v, vent);
+        if (under != null) return "polygenetic: reservoir #" + under.id + " lies under it, so its conduit can reopen";
         if (c != null && c.feedId == ConduitState.SOURCE)
             return "monogenetic: fed by a dike straight from the deep source; once it freezes the next pulse breaks out elsewhere";
         return "monogenetic: no reservoir lies under it";
+    }
+
+    /** Whether a vent can erupt again: a reservoir lies under it. Derived, never stored. */
+    public static boolean polygenetic(WorldVolcano v, WorldVolcano.Vent vent) {
+        return reservoirUnder(v, vent) != null;
+    }
+
+    private static Reservoir reservoirUnder(WorldVolcano v, WorldVolcano.Vent vent) {
+        for (Reservoir r : v.plumbing.reservoirs()) {
+            if (Math.hypot(r.centreX - vent.x(), r.centreZ - vent.z()) * v.scale().horizontalMetresPerBlock() <= Math.max(r.breadthM, 500)) return r;
+        }
+        return null;
     }
 
     static JsonObject ventJson(WorldVolcano v, WorldVolcano.Vent vent) {
@@ -480,17 +490,22 @@ public final class Reports {
 
     /**
      * A vertical cross-section of a layer along a line, one row per block column and cell height,
-     * from the bottom of the world to a little above the surface.
+     * from the bottom of the world (or, in a world without one, the top of the melt source) to a
+     * little above the surface. A column whose surface is not observed in a world without a top is
+     * left out.
      *
      * @return the rows (header first) and how many cells were sampled
+     * @throws CommandException if no column of the line has a known top
      */
-    static List<String> section(WorldRuntime runtime, String layer, int x1, int z1, int x2, int z2) {
+    static List<String> section(WorldRuntime runtime, String layer, int x1, int z1, int x2, int z2) throws CommandException {
         List<String> rows = new ArrayList<>();
         rows.add(header(layer));
         int steps = Math.max(Math.abs(x2 - x1), Math.abs(z2 - z1));
+        int unknown = me.alex4386.typhon.core.platform.HostWorld.UNKNOWN;
         int minY = runtime.world.minY(), maxY = runtime.world.maxY();
-        if (minY == me.alex4386.typhon.core.platform.HostWorld.UNKNOWN) minY = -64;
-        if (maxY == me.alex4386.typhon.core.platform.HostWorld.UNKNOWN) maxY = 320;
+        // no bottom: the deepest the simulation reaches is the melt source, where magma is drawn
+        if (minY == unknown) minY = runtime.plumbing.floorY();
+        int columns = 0;
         FieldSample s = new FieldSample();
         for (int i = 0; i <= steps; i++) {
             double t = steps == 0 ? 0 : (double) i / steps;
@@ -498,7 +513,10 @@ public final class Reports {
             var domain = runtime.domainAt(x, z);
             double hm = domain == null ? 1 : domain.scale.horizontalMetresPerBlock();
             double distance = Math.hypot(x - x1, z - z1) * hm;
-            int top = Math.min(maxY, (runtime.reads.cached(x, z) ? runtime.reads.floorY(x, z, maxY) : maxY) + 16);
+            int floor = runtime.reads.cached(x, z) ? runtime.reads.floorY(x, z, maxY) : unknown;
+            int top = floor != unknown ? (maxY != unknown ? Math.min(maxY, floor + 16) : floor + 16) : maxY;
+            if (top == unknown) continue; // neither the surface nor the world's top is known here
+            columns++;
             int dy = 4;
             for (int y = minY; y <= top; y += dy) {
                 runtime.fields.sample(x, y, z, s);
@@ -516,6 +534,7 @@ public final class Reports {
                 rows.add(row);
             }
         }
+        if (columns == 0) throw new CommandException("no column of the line has a known surface, and the world has no top: walk along it first");
         return rows;
     }
 

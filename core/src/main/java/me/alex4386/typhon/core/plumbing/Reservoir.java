@@ -52,6 +52,11 @@ public final class Reservoir implements MagmaFeed, Body {
     /** Whether a user holds temperature, crystals and composition as they are. */
     public boolean holdState;
     double heldC = Double.NaN;
+    /**
+     * Heat that recharge brought above what the same volume holds at the pool's temperature (J), not
+     * yet in the cells: the next refresh spreads it over them ({@link ReservoirFinder#recharge}).
+     */
+    double pendingJ;
 
     double compressibilityPerPa = 3.5e-10;
     private double cachedPa = Double.NaN;
@@ -181,13 +186,16 @@ public final class Reservoir implements MagmaFeed, Body {
         changed();
     }
 
-    /** Two magmas mixed by volume (their densities are close); the crystals follow from the new temperature. */
+    /**
+     * Two magmas mixed by volume (their densities are close) at the temperature of the first: the
+     * heat the second brings is not mixed here but put into the cells by enthalpy ({@link #pendingJ}).
+     */
     static Magma blend(Magma a, double va, Magma b, double vb) {
         double t = va + vb;
         if (!(t > 0)) return a;
         double fa = va / t, fb = vb / t;
         double silica = a.silicaWt() * fa + b.silicaWt() * fb, water = a.waterWt() * fa + b.waterWt() * fb;
-        double temperature = a.temperatureC() * fa + b.temperatureC() * fb;
+        double temperature = a.temperatureC();
         return new Magma(silica, temperature, water, a.co2Wt() * fa + b.co2Wt() * fb, a.sulfurWt() * fa + b.sulfurWt() * fb,
                 1 - PhaseModel.meltFraction(temperature, silica, water));
     }
@@ -227,11 +235,12 @@ public final class Reservoir implements MagmaFeed, Body {
         o.addProperty("holdState", holdState);
         o.addProperty("heldC", heldC == heldC ? heldC : -1e9);
         o.addProperty("heldSupplyM3PerS", heldSupplyM3PerS);
+        o.addProperty("pendingJ", pendingJ);
         return o;
     }
 
     static Reservoir fromJson(JsonObject o) throws IOException {
-        Json.keys(o, "reservoir", "id", "magma", "excessM3", "settledM3", "withdrawnM3", "holdPressurePa", "holdState", "heldC", "heldSupplyM3PerS");
+        Json.keys(o, "reservoir", "id", "magma", "excessM3", "settledM3", "withdrawnM3", "holdPressurePa", "holdState", "heldC", "heldSupplyM3PerS", "pendingJ");
         Reservoir r = new Reservoir(Json.int32(o, "id"));
         r.magma = Plumbing.magma(Json.object(o, "magma"));
         r.excessM3 = Json.number(o, "excessM3");
@@ -243,6 +252,7 @@ public final class Reservoir implements MagmaFeed, Body {
         double held = Json.number(o, "heldC");
         r.heldC = held <= -1e9 ? Double.NaN : held;
         r.heldSupplyM3PerS = Json.number(o, "heldSupplyM3PerS");
+        r.pendingJ = Json.number(o, "pendingJ");
         return r;
     }
 }

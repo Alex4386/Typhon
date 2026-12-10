@@ -55,6 +55,28 @@ public final class CommandTree {
         return r != null ? r : roots.get(aliases.get(n));
     }
 
+    /**
+     * The words of this tree's command in a line as a host's dispatcher has it: the line may be a
+     * command that runs ours ({@code execute ... run typhon ...}), and the root may carry a namespace
+     * ({@code typhon:typhon}). The first word that names a root, at the start or after {@code run},
+     * begins the command; its namespace is dropped. Empty if no root is named.
+     */
+    public String[] commandTokens(String line, boolean keepTrailing) {
+        if (line.startsWith("/")) line = line.substring(1);
+        String[] tokens = tokens(line, keepTrailing);
+        for (int i = 0; i < tokens.length; i++) {
+            if (i > 0 && !tokens[i - 1].equals("run")) continue;
+            String name = tokens[i].substring(tokens[i].indexOf(':') + 1);
+            // the word being typed is no root yet
+            if (keepTrailing && i == tokens.length - 1) break;
+            if (rootOf(name) == null) continue;
+            String[] own = java.util.Arrays.copyOfRange(tokens, i, tokens.length);
+            own[0] = name;
+            return own;
+        }
+        return new String[0];
+    }
+
     /** Whether a node is shown on this host: it needs no host verb, or the host runs it. */
     public boolean visible(Node node) {
         return node.verb == null || host.supports(node.verb);

@@ -166,10 +166,9 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
             layer = LayerStore.inMemory(features);
         } else {
             layer = store.layer(features);
-            for (long key : layer.stored()) {
-                known.add(key);
-                toLoad.enqueue(key);
-            }
+            // every region on disk is known and read when asked for; only those active at the last save are read now
+            for (long key : layer.stored()) known.add(key);
+            for (long key : layer.activeStored()) if (known.contains(key)) toLoad.enqueue(key);
         }
         water.listen(this);
         gas.listen(this);
@@ -244,6 +243,7 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         if (key == lastKey) return lastPatch;
         GeoPatch p = patches.get(key);
         if (p == null && !known.isEmpty() && known.contains(key)) p = load(key);
+        else if (p != null) layer.touch(key); // read through this map: not idle to the store
         lastKey = key;
         lastPatch = p;
         return p;
@@ -1262,6 +1262,18 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         int n = 0;
         for (int i = 0; i < all.size(); i++) if (all.get(i).kind == kind) n++;
         return n;
+    }
+
+    /** The features in memory of the regions within {@code range} blocks of x, z (the caller tests each feature's own distance). */
+    public void near(double x, double z, double range, java.util.function.Consumer<Feature> each) {
+        int r0x = (int) Math.floor(x - range) >> Keys.REGION_SHIFT, r1x = (int) Math.floor(x + range) >> Keys.REGION_SHIFT;
+        int r0z = (int) Math.floor(z - range) >> Keys.REGION_SHIFT, r1z = (int) Math.floor(z + range) >> Keys.REGION_SHIFT;
+        for (int rz = r0z; rz <= r1z; rz++) {
+            for (int rx = r0x; rx <= r1x; rx++) {
+                GeoPatch p = patches.get(Keys.region(rx, 0, rz));
+                if (p != null) for (Feature f : p.list) each.accept(f);
+            }
+        }
     }
 
     public Iterable<Feature> all() {

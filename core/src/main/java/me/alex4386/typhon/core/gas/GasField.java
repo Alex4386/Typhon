@@ -106,10 +106,9 @@ public final class GasField implements Engine, SurfaceModel.Listener {
             layer = LayerStore.inMemory(gasLayer);
         } else {
             layer = store.layer(gasLayer);
-            for (long key : layer.stored()) {
-                known.add(key);
-                toLoad.enqueue(key);
-            }
+            // every region on disk is known and read when asked for; only those active at the last save are read now
+            for (long key : layer.stored()) known.add(key);
+            for (long key : layer.activeStored()) if (known.contains(key)) toLoad.enqueue(key);
         }
         surface.listen(this);
     }
@@ -133,6 +132,7 @@ public final class GasField implements Engine, SurfaceModel.Listener {
         if (key == lastKey) return lastPatch;
         GasPatch p = patches.get(key);
         if (p == null && !known.isEmpty() && known.contains(key)) p = load(key);
+        else if (p != null) layer.touch(key); // read through this map: not idle to the store
         lastKey = key;
         lastPatch = p;
         return p;

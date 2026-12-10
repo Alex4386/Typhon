@@ -76,7 +76,8 @@ public final class Hydrothermal {
     private final double[] kTable = new double[KINDS], porosity = new double[KINDS], conductivity = new double[KINDS];
 
     // scratch
-    private HeatSection[] stack = new HeatSection[32], east = new HeatSection[32], south = new HeatSection[32];
+    private HeatSection[] stack = new HeatSection[32], east = new HeatSection[32], south = new HeatSection[32], west = new HeatSection[32],
+            north = new HeatSection[32];
     private double[] elev = new double[512], dyL = new double[512], capK = new double[512], sideA = new double[512], volL = new double[512];
     private double[] head = new double[18 * 18];
     private double limit;
@@ -125,16 +126,14 @@ public final class Hydrothermal {
         if (lo > hi || !(dtS > 0) || !field.holdsColumn(sx, sz)) return Double.NaN;
         // the sections of the chunk, lowest first; those of another geometry than the lowest are left out
         HeatSection first = null, last = null;
-        boolean active = false;
         for (int sy = lo; sy <= hi; sy++) {
             HeatSection sec = field.held(sx, sy, sz);
             if (sec == null) continue;
             if (first == null) first = sec;
             if (sec.domain.grid != first.domain.grid) continue;
             last = sec;
-            active |= sec.maxAbsTheta >= QUIET_K || sec.touched;
         }
-        if (first == null || !active) return Double.NaN;
+        if (first == null || !active(sx, sz, lo, hi)) return Double.NaN;
         ScaleDomain domain = first.domain;
         CellGrid grid = domain.grid;
         GeoScale scale = domain.scale;
@@ -150,6 +149,8 @@ public final class Hydrothermal {
             stack = new HeatSection[count];
             east = new HeatSection[count];
             south = new HeatSection[count];
+            west = new HeatSection[count];
+            north = new HeatSection[count];
         }
         if (elev.length < levels) {
             elev = new double[levels];
@@ -165,6 +166,14 @@ public final class Hydrothermal {
             east[n] = sec != null && sec.domain.grid == grid ? sec : null;
             sec = field.held(sx, loSy + n, sz + 1);
             south[n] = sec != null && sec.domain.grid == grid ? sec : null;
+        }
+        // a neighbour to -x or -z that is quiet makes no pass of its own: the faces towards it are this chunk's
+        boolean westQuiet = !active(sx - 1, sz, lo, hi), northQuiet = !active(sx, sz - 1, lo, hi);
+        for (int n = 0; n < count; n++) {
+            HeatSection sec = westQuiet ? field.held(sx - 1, loSy + n, sz) : null;
+            west[n] = sec != null && sec.domain.grid == grid ? sec : null;
+            sec = northQuiet ? field.held(sx, loSy + n, sz - 1) : null;
+            north[n] = sec != null && sec.domain.grid == grid ? sec : null;
         }
         double sigmaK = domain.conductionSpeed(), sigmaH = domain.hydrothermalSpeed();
         double weathered = settings.get(Settings.WATER_WEATHERED_DEPTH), dx = grid.dxM(), areaTop = grid.areaTopM2();
@@ -202,7 +211,23 @@ public final class Hydrothermal {
         Arrays.fill(stack, 0, count, null);
         Arrays.fill(east, 0, count, null);
         Arrays.fill(south, 0, count, null);
+        Arrays.fill(west, 0, count, null);
+        Arrays.fill(north, 0, count, null);
         return limit;
+    }
+
+    /** Whether a chunk holds heat worth a pass of its own: a section of it is warm or was touched. */
+    private boolean active(int sx, int sz, int lo, int hi) {
+        if (!field.holdsColumn(sx, sz)) return false;
+        HeatSection first = null;
+        for (int sy = lo; sy <= hi; sy++) {
+            HeatSection sec = field.held(sx, sy, sz);
+            if (sec == null) continue;
+            if (first == null) first = sec;
+            if (sec.domain.grid != first.domain.grid) continue;
+            if (sec.maxAbsTheta >= QUIET_K || sec.touched) return true;
+        }
+        return false;
     }
 
     /** Hydraulic conductivity of a cell (m/s): its kind near the surface, the crust's curve below, times the hydrothermal speed. */
@@ -242,6 +267,17 @@ public final class Hydrothermal {
                         if (e < hb && ha != hb) {
                             if (zc + 1 < side) face(sec, i, sec, i + side, level, (ha - hb) * flowArea, dt);
                             else if (south[n] != null) face(sec, i, south[n], j * layer + xc, level, (ha - hb) * flowArea, dt);
+                        }
+                        // the faces towards a quiet neighbour to -x and -z, which makes no pass to run them
+                        if (xc == 0 && west[n] != null) {
+                            double hw = head[(zc + 1) * ring];
+                            int iw = (j * side + zc) * side + side - 1;
+                            if (e < hw && ha != hw && !field.isVoid(west[n].mat[iw])) face(west[n], iw, sec, i, level, (hw - ha) * flowArea, dt);
+                        }
+                        if (zc == 0 && north[n] != null) {
+                            double hn = head[xc + 1];
+                            int in = (j * side + side - 1) * side + xc;
+                            if (e < hn && ha != hn && !field.isVoid(north[n].mat[in])) face(north[n], in, sec, i, level, (hn - ha) * flowArea, dt);
                         }
                     }
                 }

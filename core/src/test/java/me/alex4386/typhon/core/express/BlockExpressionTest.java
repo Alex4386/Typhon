@@ -575,4 +575,20 @@ class BlockExpressionTest {
         assertTrue(me.alex4386.typhon.core.plumbing.CavityFlow.pack(100, -5, -100) < me.alex4386.typhon.core.plumbing.CavityFlow.pack(-100, 0, 100));
         assertTrue(me.alex4386.typhon.core.plumbing.CavityFlow.pack(-100, 0, 100) < me.alex4386.typhon.core.plumbing.CavityFlow.pack(-30_000_000, 1, -30_000_000));
     }
+
+    /** A slanted blade wants the sections it crosses, not those of its bounding box. */
+    @Test
+    void aSheetWantsTheSectionsItCrossesOnly() {
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet keys = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        // 500 blocks at 45 degrees: about 32 sections on the line, against 23 x 23 in the box
+        BlockExpression.segment(0.5, 0.5, 354, 354, 0, keys);
+        assertTrue(keys.size() <= 2 * 23 + 1, keys.size() + " sections");
+        for (int i = 0; i <= 354; i++) {
+            assertTrue(keys.contains(me.alex4386.typhon.core.platform.Keys.section(i >> 4, 0, i >> 4)), "the blade's own section at " + i);
+        }
+        keys.clear();
+        BlockExpression.segment(-20.5, 3, -20.5, 3, 2, keys);
+        assertEquals(1, keys.size(), "a point is one section");
+        assertTrue(keys.contains(me.alex4386.typhon.core.platform.Keys.section(-2, 2, 0)));
+    }
 }

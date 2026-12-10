@@ -27,6 +27,8 @@ public final class LayerStore<R> {
     private static final class Entry<R> {
         R region;
         long touchedNanos;
+        /** Used by an engine through its own map since the last {@link #unloadIdle} ({@link #touch}). */
+        boolean used;
         /** One bit per section that still has to be reconciled; null when none is left (or the region never was on disk). */
         long[] unverified;
         int unverifiedCount;
@@ -73,6 +75,43 @@ public final class LayerStore<R> {
         return keys.toLongArray();
     }
 
+    /** The index of the regions that were active at the last save, next to the region files. */
+    static final String ACTIVE_FILE = "active.keys";
+    /** The regions that were active at the last save and have not been read since: still active as far as is known. */
+    private LongOpenHashSet activeAway;
+    /** What the index file says now, to write it only when it changes. */
+    private long[] activeWritten = new long[0];
+
+    /**
+     * The regions that were active when the world was saved (a region the layer had to {@link
+     * RegionLayer#keep keep} in memory): what an engine reads when the world opens. The others stay
+     * on disk until something asks for them. Empty if there is no index.
+     */
+    public long[] activeStored() {
+        if (io == null) return new long[0];
+        if (activeAway == null) {
+            activeAway = new LongOpenHashSet();
+            try {
+                byte[] bytes = io.read(directory.resolve(ACTIVE_FILE));
+                if (bytes != null) {
+                    DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
+                    int n = in.readInt();
+                    if (n < 0 || n * 8L != bytes.length - 4) throw new IOException("an index of " + n + " keys in " + bytes.length + " bytes");
+                    for (int i = 0; i < n; i++) activeAway.add(in.readLong());
+                }
+            } catch (IOException failure) {
+                // only an index: without it every region is read when it is first asked for
+                io.log(System.Logger.Level.WARNING, "Typhon store: ignoring " + directory.resolve(ACTIVE_FILE) + ": " + failure.getMessage());
+                activeAway.clear();
+            }
+            activeWritten = activeAway.toLongArray();
+            java.util.Arrays.sort(activeWritten);
+            // those in memory already say by their own keep() whether they are active
+            activeAway.removeIf(regions::containsKey);
+        }
+        return activeAway.toLongArray();
+    }
+
     /** The region, read from disk on first use; an empty one if there is no (readable) file. Never null. */
     public R region(long regionKey) {
         return entry(regionKey).region;
@@ -82,6 +121,15 @@ public final class LayerStore<R> {
     public R ifLoaded(long regionKey) {
         Entry<R> e = lastEntry != null && lastKey == regionKey ? lastEntry : regions.get(regionKey);
         return e == null ? null : e.region;
+    }
+
+    /**
+     * An engine used the region through its own map: it is not idle. Cheap (one lookup, no clock):
+     * the use is stamped with the time at the next {@link #unloadIdle}. Reads nothing.
+     */
+    public void touch(long regionKey) {
+        Entry<R> e = lastEntry != null && lastKey == regionKey ? lastEntry : regions.get(regionKey);
+        if (e != null) e.used = true;
     }
 
     /** The region changed and has to be written by the next save. */
@@ -156,6 +204,28 @@ public final class LayerStore<R> {
         for (Long key = failed.poll(); key != null; key = failed.poll()) dirty.add(key.longValue());
     }
 
+    /** Writes the index of active regions if it changed: those in memory the layer keeps, and those still away. */
+    private void saveIndex() {
+        activeStored(); // what the file says now, before it is compared
+        LongOpenHashSet active = new LongOpenHashSet(activeAway);
+        for (ObjectIterator<Long2ObjectOpenHashMap.Entry<Entry<R>>> it = regions.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
+            Long2ObjectOpenHashMap.Entry<Entry<R>> e = it.next();
+            if (layer.keep(e.getValue().region) && !layer.isEmpty(e.getValue().region)) active.add(e.getLongKey());
+        }
+        long[] keys = active.toLongArray();
+        java.util.Arrays.sort(keys);
+        if (java.util.Arrays.equals(keys, activeWritten)) return;
+        activeWritten = keys;
+        Path file = directory.resolve(ACTIVE_FILE);
+        if (keys.length == 0) {
+            io.delete(file);
+            return;
+        }
+        byte[] bytes = new byte[4 + 8 * keys.length];
+        java.nio.ByteBuffer.wrap(bytes).putInt(keys.length).asLongBuffer().put(keys);
+        io.write(file, () -> bytes);
+    }
+
     /** Drops regions from memory that are not dirty and were not asked for during the last {@code idleNanos}. */
     public void unloadIdle(long idleNanos) {
         if (io == null) return; // in memory only: there is no file to read it back from
@@ -167,6 +237,10 @@ public final class LayerStore<R> {
         LongOpenHashSet idle = new LongOpenHashSet();
         for (ObjectIterator<Long2ObjectOpenHashMap.Entry<Entry<R>>> it = regions.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
             Long2ObjectOpenHashMap.Entry<Entry<R>> e = it.next();
+            if (e.getValue().used) {
+                e.getValue().used = false;
+                e.getValue().touchedNanos = now;
+            }
             if (now - e.getValue().touchedNanos < idleNanos || layer.keep(e.getValue().region)
                     || io.pending(file(e.getLongKey()))) continue;
             idle.add(e.getLongKey());
@@ -194,7 +268,10 @@ public final class LayerStore<R> {
         // the region asked last is not stamped again: engines ask in runs, and the clock is not free
         if (lastEntry != null && lastKey == regionKey) return lastEntry;
         Entry<R> e = regions.get(regionKey);
-        if (e == null) regions.put(regionKey, e = load(regionKey));
+        if (e == null) {
+            regions.put(regionKey, e = load(regionKey));
+            if (activeAway != null) activeAway.remove(regionKey); // in memory: its own keep() says from now on
+        }
         e.touchedNanos = System.nanoTime();
         lastKey = regionKey;
         lastEntry = e;
@@ -244,6 +321,7 @@ public final class LayerStore<R> {
             return;
         }
         takeFailed();
+        saveIndex();
         if (dirty.isEmpty()) return;
         ByteArrayOutputStream buffer = new ByteArrayOutputStream(1 << 16);
         LongOpenHashSet kept = null;

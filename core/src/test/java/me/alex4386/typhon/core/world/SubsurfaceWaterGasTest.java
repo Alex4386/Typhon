@@ -170,8 +170,8 @@ class SubsurfaceWaterGasTest {
             assertTrue(steam > 0);
             double air = runtime.airC(8, 8);
             assertTrue(runtime.fields.groundC(8, 8) > air + 30, "hot ground: " + runtime.fields.groundC(8, 8) + " °C under air of " + air);
-            assertEquals(runtime.fields.groundC(8, 8), runtime.view().groundC(8, 8), 1e-3, "the view shows the shallow temperature");
-            assertEquals(runtime.water.shallowC(8, 8), runtime.view().groundC(8, 8), 1e-3);
+            assertEquals(runtime.fields.groundC(8, 8), runtime.view().groundC(8, 8), 0.05, "the view shows the shallow temperature (to its 0.05 K quantum)");
+            assertEquals(runtime.water.shallowC(8, 8), runtime.view().groundC(8, 8), 0.05);
 
             // gas let out under the steaming column comes out with the steam; elsewhere it waits in the ground
             runtime.gas.injectSubsurface(8, 61, 8, GasSpecies.CO2, 5e4, uid);

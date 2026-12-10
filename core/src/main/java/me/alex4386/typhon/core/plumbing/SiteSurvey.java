@@ -30,7 +30,7 @@ public final class SiteSurvey {
     public static Candidate best(List<CaveObserver.LavaPocket> pockets, int[] sites, int lavaLevelY, int centreX, int centreZ, int radius) {
         Candidate best = null;
         for (CaveObserver.LavaPocket p : pockets) {
-            if (Math.abs(p.x() - centreX) > radius || Math.abs(p.z() - centreZ) > radius) continue;
+            if (Math.abs((long) p.x() - centreX) > radius || Math.abs((long) p.z() - centreZ) > radius) continue;
             double nearest = MAX_DISTANCE_BLOCKS;
             for (int i = 0; i + 1 < sites.length; i += 2) nearest = Math.min(nearest, Math.hypot(sites[i] - p.x(), sites[i + 1] - p.z()));
             double score = Math.log1p(p.blocks()) * Math.max(0, p.y() - lavaLevelY) + nearest / DISTANCE_BLOCKS_PER_POINT;
@@ -38,6 +38,26 @@ public final class SiteSurvey {
                 best = new Candidate(p.x(), p.y(), p.z(), score);
         }
         return best;
+    }
+
+    /**
+     * Where Gaia puts its next volcano: the best of all observed pockets that lie at least
+     * {@code spacingBlocks} from every site, or null if no pocket does (the host then falls back to a
+     * column drawn from the seed, {@link #draw}).
+     */
+    public static Candidate choose(List<CaveObserver.LavaPocket> pockets, int[] sites, int lavaLevelY, int spacingBlocks) {
+        java.util.ArrayList<CaveObserver.LavaPocket> free = new java.util.ArrayList<>();
+        outer:
+        for (CaveObserver.LavaPocket p : pockets) {
+            for (int i = 0; i + 1 < sites.length; i += 2) if (Math.hypot(sites[i] - p.x(), sites[i + 1] - p.z()) < spacingBlocks) continue outer;
+            free.add(p);
+        }
+        return best(free, sites, lavaLevelY, 0, 0, Integer.MAX_VALUE);
+    }
+
+    /** A number in [0, 1) that the seed and a column (or any two integers) give, one per stream: world generation, never per event. */
+    public static double draw(long seed, int x, int z, int stream) {
+        return unit(seed, x, z, stream);
     }
 
     private static double unit(long seed, int x, int z, int stream) {
