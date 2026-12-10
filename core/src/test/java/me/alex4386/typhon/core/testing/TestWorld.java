@@ -1,0 +1,144 @@
+package me.alex4386.typhon.core.testing;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.platform.Keys;
+
+/**
+ * A world in memory that implements the new {@link HostWorld} methods itself: sections can be
+ * unloaded one by one, columns protected, and the vertical range may be unknown.
+ */
+public class TestWorld implements HostWorld {
+    private static final BlockKind[] KINDS = BlockKind.values();
+
+    public int minY = -64, maxY = 320, seaLevel = 63;
+    /** What a probe without a hint starts from when there is no maxY. */
+    public int knownTop = 320;
+    private final Long2ObjectOpenHashMap<byte[]> sections = new Long2ObjectOpenHashMap<>();
+    public final LongOpenHashSet unloaded = new LongOpenHashSet();
+    /** Protected columns (Keys.column). */
+    public final LongOpenHashSet closed = new LongOpenHashSet();
+    public int probeCalls, probedColumns, kindCalls;
+
+    @Override
+    public int minY() {
+        return minY;
+    }
+
+    @Override
+    public int maxY() {
+        return maxY;
+    }
+
+    @Override
+    public int seaLevel() {
+        return seaLevel;
+    }
+
+    @Override
+    public BlockKind kind(int x, int y, int z) {
+        kindCalls++;
+        byte[] section = sections.get(Keys.sectionOf(x, y, z));
+        return section == null ? BlockKind.AIR : KINDS[section[Keys.local(x, y, z)]];
+    }
+
+    public void set(int x, int y, int z, BlockKind kind) {
+        long key = Keys.sectionOf(x, y, z);
+        byte[] section = sections.get(key);
+        if (section == null) {
+            if (kind == BlockKind.AIR) return;
+            sections.put(key, section = new byte[4096]);
+        }
+        section[Keys.local(x, y, z)] = (byte) kind.ordinal();
+    }
+
+    /** Fills [y0, y1] of a column. */
+    public void fill(int x, int z, int y0, int y1, BlockKind kind) {
+        for (int y = y0; y <= y1; y++) set(x, y, z, kind);
+    }
+
+    /** Rock from {@code bottom} up to {@code top} on every column of [x0, x1] × [z0, z1]. */
+    public void ground(int x0, int z0, int x1, int z1, int bottom, int top) {
+        for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) fill(x, z, bottom, top, BlockKind.ROCK);
+    }
+
+    public void unload(int sx, int sy, int sz) {
+        unloaded.add(Keys.section(sx, sy, sz));
+    }
+
+    public void load(int sx, int sy, int sz) {
+        unloaded.remove(Keys.section(sx, sy, sz));
+    }
+
+    @Override
+    public void place(int x, int y, int z, BlockKind kind) {
+        set(x, y, z, kind);
+    }
+
+    @Override
+    public boolean loaded(int sx, int sy, int sz) {
+        int y = sy << 4;
+        if (minY != UNKNOWN && y + 15 < minY) return false;
+        if (maxY != UNKNOWN && y >= maxY) return false;
+        return !unloaded.contains(Keys.section(sx, sy, sz));
+    }
+
+    @Override
+    public boolean open(int x, int y, int z) {
+        return loaded(x >> 4, y >> 4, z >> 4) && !closed.contains(Keys.column(x, z));
+    }
+
+    @Override
+    public boolean open(int x, int z) {
+        return !closed.contains(Keys.column(x, z));
+    }
+
+    @Override
+    public int surfaceY(int x, int z) {
+        for (int y = (maxY == UNKNOWN ? knownTop : maxY) - 1; y >= (minY == UNKNOWN ? -4096 : minY); y--)
+            if (kind(x, y, z) != BlockKind.AIR) return y;
+        return (minY == UNKNOWN ? -4096 : minY) - 1;
+    }
+
+    private static boolean solid(BlockKind kind) {
+        return switch (kind) {
+            case AIR, WATER, LAVA, VEGETATION, OTHER -> false;
+            default -> true;
+        };
+    }
+
+    @Override
+    public void probe(int n, int[] xs, int[] zs, int[] hintY, int reach, int[] floorY, int[] water, byte[] state) {
+        probeCalls++;
+        probedColumns += n;
+        for (int i = 0; i < n; i++) {
+            int x = xs[i], z = zs[i];
+            int hint = hintY == null ? UNKNOWN : hintY[i];
+            int top = hint == UNKNOWN ? (maxY == UNKNOWN ? knownTop : maxY) - 1 : hint + reach;
+            int bottom = hint == UNKNOWN ? (minY == UNKNOWN ? top - 1024 : minY) : hint - reach;
+            if (maxY != UNKNOWN) top = Math.min(top, maxY - 1);
+            if (minY != UNKNOWN) bottom = Math.max(bottom, minY);
+            state[i] = STATE_CLOSED;
+            if (closed.contains(Keys.column(x, z))) continue;
+            boolean gap = false; // an unloaded section above: what is over a floor found below it cannot be told
+            for (int y = top; y >= bottom; y--) {
+                if (!loaded(x >> 4, y >> 4, z >> 4)) {
+                    gap = true;
+                    y = (y >> 4 << 4); // the loop steps to the section below
+                    continue;
+                }
+                state[i] = STATE_UNKNOWN;
+                if (!solid(kind(x, y, z))) continue;
+                if (gap || y == top && hint != UNKNOWN) break; // under something unknown, or the search started inside rock
+                int w = 0;
+                while (kind(x, y + 1 + w, z) == BlockKind.WATER) w++;
+                floorY[i] = y;
+                water[i] = w;
+                state[i] = STATE_OPEN;
+                break;
+            }
+        }
+    }
+}
