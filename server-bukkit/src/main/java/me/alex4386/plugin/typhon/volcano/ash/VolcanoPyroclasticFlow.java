@@ -593,6 +593,7 @@ public class VolcanoPyroclasticFlow {
 
         //Bukkit.getPlayer("Alex4386").teleport(location.add(0, 10, 0));
 
+        TyphonVisualChannel.vanillaOnly(bd);
         pyroclasticClouds.add(bd);
         TyphonScheduler.runDelayed(bd.getChunk(), () -> {
             bd.remove();

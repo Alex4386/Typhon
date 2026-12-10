@@ -35,6 +35,7 @@ public final class TyphonPlugin extends JavaPlugin {
 
     public static Plugin plugin;
     public static VolcanoBombListener vbl;
+    public static TyphonVisualChannel visualChannel;
     public static TyphonToolEvents events;
 
     public static BlueMapAPI blueMap = null;
@@ -163,6 +164,9 @@ public final class TyphonPlugin extends JavaPlugin {
 
         events = new TyphonToolEvents();
         events.initialize();
+
+        visualChannel = new TyphonVisualChannel();
+        visualChannel.initialize();
 
         // Start Web API server if any web feature is configured
         if (plugin.getConfig().isConfigurationSection("web")) {
@@ -298,6 +302,7 @@ public final class TyphonPlugin extends JavaPlugin {
         }
 
         vbl.shutdown();
+        visualChannel.shutdown();
         events.shutdown();
         VolcanoBombs.unregisterBombGlowTeams();
         isShuttingdown = false;

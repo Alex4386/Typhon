@@ -4,10 +4,12 @@ import me.alex4386.plugin.typhon.TyphonCache;
 import me.alex4386.plugin.typhon.TyphonScheduler;
 import me.alex4386.plugin.typhon.TyphonSounds;
 import me.alex4386.plugin.typhon.TyphonUtils;
+import me.alex4386.plugin.typhon.TyphonVisualChannel;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import me.alex4386.plugin.typhon.volcano.utils.VolcanoMath;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
+import me.alex4386.typhon.core.visual.VentVisual;
 
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentType;
 import org.bukkit.*;
@@ -145,6 +147,7 @@ public class VolcanoAsh {
             bd.setTransformation(new Transformation(new Vector3f(-sizeHalf, -sizeHalf, -sizeHalf), new AxisAngle4f(), new Vector3f(size, size, size), new AxisAngle4f()));
             bd.setInvulnerable(true);
         });
+        TyphonVisualChannel.vanillaOnly(result);
         VolcanoAshCloudData data = new VolcanoAshCloudData(this, result, 1);
         ashBlockDisplays.add(data);
 
@@ -416,6 +419,30 @@ public class VolcanoAsh {
 
     public int activePyroclasticFlows() {
         return this.pyroclasticFlows.size();
+    }
+
+    /** The ash clouds as a modded client draws them, relative to {@code origin}; their temperature is not modelled. */
+    public List<VentVisual.AshPuff> visualPuffs(Location origin) {
+        List<VentVisual.AshPuff> puffs = new ArrayList<>();
+        for (VolcanoAshCloudData data : this.ashBlockDisplays) {
+            if (!data.bd.isValid()) continue;
+            Location at = data.bd.getLocation();
+            puffs.add(new VentVisual.AshPuff((float) (at.getX() - origin.getX()), (float) (at.getY() - origin.getY()),
+                    (float) (at.getZ() - origin.getZ()), data.bd.getTransformation().getScale().x, Float.NaN));
+        }
+        return puffs;
+    }
+
+    /** The heads of the running pyroclastic flows, relative to {@code origin}; their temperature is not modelled. */
+    public List<VentVisual.PdcFront> visualFlows(Location origin) {
+        List<VentVisual.PdcFront> fronts = new ArrayList<>();
+        for (VolcanoPyroclasticFlow flow : this.pyroclasticFlows) {
+            if (flow.isFinished) continue;
+            fronts.add(new VentVisual.PdcFront((float) (flow.location.getX() - origin.getX()),
+                    (float) (flow.location.getY() - origin.getY()), (float) (flow.location.getZ() - origin.getZ()),
+                    flow.radius, Float.NaN));
+        }
+        return fronts;
     }
 
     public void processAshCloudHeat(BlockDisplay bd) {
