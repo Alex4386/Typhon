@@ -18,12 +18,18 @@ Rules that apply everywhere (in addition to the foundation rules):
   or lava level constant in code. Surface height may be unknown; load checks are per 16³ section.
 - Behaviour is emergent: simulate, then classify. No switch, timer or random roll decides whether
   something starts or stops. `java.util.Random`/`RandomGenerator` do not appear in the new core
-  packages (a test greps for it). Every remaining threshold is in the table of section 2.12 with a
-  reason.
+  packages (a test greps for it). That test only proves that nothing is drawn per event: values
+  derived once from a hash of the world seed and coordinates (Gaia site properties,
+  `plumbing.stressAzimuth`) are random boundary conditions and are listed as such in 2.12. Every
+  remaining threshold is in the table of section 2.12 with a reason.
 - One physical clock (`WorldRuntime.clockS`). `speed.*` multipliers scale transport coefficients,
-  never elapsed time.
-- The simulation is authoritative and never depends on chunks being loaded. Block writes are
-  rate-limited, go only to loaded, open sections, and catch up on load.
+  never elapsed time. Each multiplier is applied to exactly one coefficient family (table in 2.11);
+  nothing is multiplied twice.
+- The simulation is authoritative and never depends on chunks being loaded (one stated exception:
+  a dike arriving at a surface nobody has seen yet waits for that column, 2.6). Block writes are
+  rate-limited, go only to loaded, open sections, and catch up on load. Engines never call
+  `HostWorld` from the simulation step: world access is requested and served on a thread that owns
+  the chunk (1.1), so the same code runs on Paper, Folia and Fabric.
 - Speed over memory: packed keys, fastutil primitive maps, active lists and due heaps, no boxing
   and no full scans on a tick path. Every engine reports its cost and has a benchmark.
 - No backward compatibility: file formats and command/config names change without loaders or aliases.
@@ -34,13 +40,16 @@ Rules that apply everywhere (in addition to the foundation rules):
 |---|---|---|
 | Whose geometry does a world field use? | Per section: the `ScaleDomain` (pinned `GeoScale` + cell shift) of the volcano that first claimed the section. | Keeps the foundation decision that geometry is pinned per volcano; a world-scope scale would reverse it. Faces use each side's own half-length, so exchange across a domain seam is well defined and conservative. |
 | Cell shape | `2^s × 1 × 2^s` blocks, `s = clamp(round(log2(underground / horizontal)), 0, 4)`; vanilla defaults give s = 2 (40 × 42.7 × 40 m below the datum). | Near-isotropic cells underground, 16× fewer cells than per-block, full vertical block resolution. |
-| What is a chamber? | Not an object. One sparse enthalpy + composition field; a reservoir is a connected set of cells whose crystal fraction is below lock-up, found by labelling. | Wall melting, assimilation, mush, plutons and incubation all follow from conservation; nothing is placed and heat is never counted twice. |
+| What is a chamber? | Not a placed object. One sparse enthalpy + composition field; a reservoir is a connected set of cells whose crystal fraction is below lock-up, found by labelling. The convecting interior of a reservoir is held as one pool (one enthalpy, one composition) so its cost does not grow with its cell count (2.6). | Wall melting, assimilation, mush, plutons and incubation all follow from conservation; nothing is placed and heat is never counted twice. |
+| Sheets thinner than a cell | A dike or sill keeps its own enthalpy and crystal state while it is thinner than half a cell, and exchanges heat with the host cells by the analytic Stefan solution. It is handed to the cells when it freezes or when the cell becomes majority magma. | A 1–5 m sheet averaged into a 40 m cell would read as frozen at once; one owner of the molten state at any time (2.6). |
+| Lava ↔ heat field | The lava field's own half-space ground loss stays the only ground-cooling model; the joules it removes are delivered into the heat field (`LavaWorld` is a `HeatSource`). No Dirichlet face. | Energy is booked once; no column is read from inside a heat step (2.2). |
+| Threads (Folia) | The simulation runs under the world lock on any thread and never touches the world. Reads, writes and observations are queued per chunk and served by a thread that owns the chunk; listeners read lock-free snapshots. | Folia's global tick thread owns no chunk; the same hand-off costs nothing on Paper and Fabric (1.1, 3). |
 | Stepping | Per-section power-of-two rate classes in a due heap; a face between two sections is exchanged pairwise by the slower side over its span. | Event-driven cost (the conduction limit is ~1e8 s); pairwise exchange is exactly conservative without a flux register. |
 | Reconcile of magma blocks | Blocks win against what was *written* (`shown` mask); the difference between `shown` and the current desired state is ordinary catch-up. | Matches `RegionLayer.reconcile` (blocks win, nothing written to repair) and makes digging or bucketing really remove magma; unloaded regions still catch up. |
 | Blocks per cell | Count-true: `round(m × blocksPerCell)` blocks, filled in the order of the interpolated magma fraction. | Volume-true (reconcile can book one block's share) and still smooth. |
 | Metamorphism table | Core `AlterationTable` of namespaced block-id rules, applied by `HostWorld.alter`; tree routines stay in hosts. | One table for both hosts without inflating `BlockKind` to ~40 values. |
-| Slow chamber formation | Supply is a boundary condition (`plumbing.supply`); a site can be aged by running the same engines ahead (`plumbing age`, `gaia.siteAge`). No supply-speed multiplier. | A multiplier on supply alone would change the incubation ratio silently; ageing is plain simulation. |
-| Lock-up | Crystal fraction 0.5 (setting `magma.lockUp`); `Magma.MAX_PACKING` 0.6 stays the Einstein–Roscoe parameter of the viscosity law. | One flagged rheological threshold; the viscosity divergence is a different quantity. |
+| Slow chamber formation and pace | Supply is a boundary condition (`plumbing.supply`). One multiplier `speed.plumbing` (default 1000, **owner to confirm**) scales the supply and every slow thermal and kinetic coefficient of the volcano's domain together, so the incubation ratio (supply against conduction) is unchanged; fast flow (dike ascent, conduit, eruption) stays in real physical time. A site can also be aged ahead (`plumbing age`, `gaia.siteAge`). | At speed 1 a source pulse comes every ~66 simulated years, about 11 months of uptime at the default `scale.time`: a dynamics volcano would be static for players. A multiplier on supply alone would change the incubation ratio silently; scaling both sides does not (2.6 "Pace"). |
+| Lock-up | Crystal fraction 0.5 (setting `plumbing.lockUp`); `Magma.MAX_PACKING` 0.6 stays the Einstein–Roscoe parameter of the viscosity law. | One flagged rheological threshold; the viscosity divergence is a different quantity. |
 | Commands on Paper | Paper Brigadier lifecycle registration generated from the core tree (open: S6 verifies; fallback is a `BasicCommand` walker over the same tree). | Client-side argument hints for free; the tree stays host-neutral so the web API can use it. |
 | Config nodes | Tunables that make sense at every layer become core `Setting`s; per-object values become core `ConfigNode`s that a host binds to its engines. | Inherited/overridden display for free; nodes of engines a host lacks are reported, not faked. |
 
@@ -68,6 +77,8 @@ Claims checked while writing this document:
     `sulfur_caves` exists.
   - Consequence: Typhon never sets the potent-sulfur state. It writes the supporting blocks
     (water sources above, magma block or a held lava source below) and vanilla does the rest.
+- Not verified: whether a placed `SULFUR_SPIKE` grows by itself (S5 checks in a game test; 2.9 has
+  the fallback).
 - Not verified: literature coefficients marked *(verify)*. They must be checked against the paper
   by the step that implements them before user docs cite them as sourced.
 
@@ -76,14 +87,14 @@ Claims checked while writing this document:
 All new code is in `core` (`me.alex4386.typhon.core`), host-free as before.
 
 ```
-engine     Engine, EngineStats, EngineSet, StepBudget, BlockWriter
-field      CellGrid, ScaleDomain, RockTable, PhaseModel, WaterSaturation, CylinderConduction,
-           CrustColumn, Fields (read facade), FieldSample
+engine     Engine, EngineStats, EngineSet, StepBudget, BlockWriter, WorldService, Diagnostics
+field      CellGrid, ScaleDomain, Domains, SurfaceModel, RockTable, PhaseModel, WaterSaturation,
+           CylinderConduction, CrustColumn, Fields (read facade), FieldSample, FieldView (lock-free snapshot)
 heat       HeatField, HeatSection, HeatLayer, HeatSource, HeatSink
 water      Groundwater, WaterPatch, WaterLayer, CaveObserver, WaterBudget, Shallow
 gas        GasField, GasPatch, GasLayer, GasSpecies, GasBudget, GasHazard
-plumbing   PlumbingWorld, Plumbing, Site, MeltSource, Dike, Sill, Reservoir, ReservoirFinder,
-           ConduitState, MagmaCells, MagmaLayer, DikeMechanics, MagmaTransfer, MagmaFeed,
+plumbing   PlumbingWorld, Plumbing, Site, MeltSource, Dike, Sill, Sheet, Reservoir, Pool, ReservoirFinder,
+           ConduitState, AgeJob, MagmaBudget, MagmaCells, MagmaLayer, DikeMechanics, MagmaTransfer, MagmaFeed,
            ManualFeed, Deformation, Seismicity, SeismicEvent, PlumbingEvent, ControlMode, SiteSurvey
 express    BlockExpression, Breach, AlterationTable, Alteration
 geo        Geothermal, Feature, FeatureKind, FeatureLayer, EffectRules, WorldEffect
@@ -97,48 +108,84 @@ visual     (extended) VisualFeed, Viewer, Chunker, Reassembler, new messages
 ```java
 public interface Engine {
     String id();                                    // "caves", "plumbing", "lava", "heat", "water", "gas", "geo", "express"
-    /** Resumable: returns when the work due at {@code clockS} is done or the budget is spent. */
+    /** Resumable: returns when the work due at {@code clockS} is done or the budget is spent. Never calls HostWorld. */
     void step(double clockS, StepBudget budget);
     void blockChanged(int x, int y, int z);         // only called for sections the engine claimed
-    void sectionLoaded(long sectionKey);            // catch-up; reconcile has run already
+    void sectionObserved(long sectionKey, byte[] kinds4096);   // a served bulk read: materials, reconcile, catch-up
     void sectionUnloaded(long sectionKey);
-    void beforeSave();                              // mark dirty regions, quantise, prune
+    void beforeSave();                              // mark dirty regions, prune
     EngineStats stats();
 }
 public record EngineStats(long lastNanos, long avgNanos /*EMA*/, int activeCells, int sleepingCells,
-                          double lagS, double skippedS, long blocksWritten, long blocksParked) {}
+                          double lagS, double skippedS, long blocksWritten, int cellsAwaitingLoad) {}
 public final class StepBudget {                     // System.nanoTime sampled every 64 work units
     public boolean spent(); public long remainingNanos(); public void work(int units);
 }
 public final class EngineSet {                      // fixed order, nanoTime around each step
-    public void add(Engine e, double share);        // share of budget.tickMillis; unused share rolls on
+    public void add(Engine e, double share);        // share of this world's slice; unused share rolls on
     public void step(double clockS, long budgetNanos);
     public List<Engine> engines();
+}
+/** Everything that touches the world, queued per chunk by the engines and run by a thread that owns the chunk. */
+public final class WorldService {
+    public void requestSection(long sectionKey, int priority);   // bulk read wanted (observer, reconcile, materials)
+    public void pendingChunks(LongConsumer chunkKeys);            // chunks with queued reads, writes or alterations
+    /** Serves one chunk: flushes its writes and alterations, performs its reads, refreshes its WorldReads columns. */
+    public void serve(int chunkX, int chunkZ, HostWorld world, StepBudget budget);
+    public void serveAll(HostWorld world, StepBudget budget);     // hosts with one world thread
 }
 ```
 
 `WorldRuntime` gains (all public final): `double clockS()`, `EngineSet engines`, `BlockWriter writes`,
-`HeatField heat`, `Groundwater water`, `GasField gas`, `PlumbingWorld plumbing`,
-`BlockExpression express`, `Geothermal geo`, `Fields fields`, `Inspector inspect`, `VisualFeed feed`.
+`WorldService service`, `HeatField heat`, `Groundwater water`, `GasField gas`, `PlumbingWorld plumbing`,
+`BlockExpression express`, `Geothermal geo`, `Fields fields`, `Inspector inspect`, `VisualFeed feed`,
+and the lock-free `FieldView view()` (3 "Threading").
 
 ```java
-public void tick(long ticks) {                      // the only per-tick entry point of a host
+public void tick(long ticks, long budgetNanos) {    // simulation only; any thread, under the world lock
     clockS += Clock.seconds(settings, ticks);       // always runs; LavaWorld reads it, no longer owns it
     reads.step(++tickCount);
-    engines.step(clockS, budgetNanos);              // order below
-    writes.flush(world);                            // one HostWorld.place for everything written this tick
-    inspect.tick(tickCount); feed.tick(tickCount);
+    engines.step(clockS, budgetNanos);              // order below; engines queue world work in `service`/`writes`
+    inspect.tick(tickCount); feed.tick(tickCount);  // from viewer snapshots, no world access
+    view.publish();                                 // swaps the snapshots of patches and sections that changed
 }
-public boolean holds(int x, int y, int z) {         // the one predicate hosts' fluid hooks ask
-    return lava.holds(x, y, z) || express.holds(x, y, z) || geo.holds(x, y, z);
-}
+public void serve(int chunkX, int chunkZ);          // world access for one chunk; the caller owns the chunk
+public void serveAll();                             // Paper (non-Folia) and Fabric call this right after tick()
 ```
+
+Host tick, the only per-tick entry points:
+
+- Paper without Folia, Fabric: `synchronized (runtime) { runtime.tick(1, slice); runtime.serveAll(); }`
+  on the server thread.
+- Folia: the global tick task runs `tick` under the lock, then asks `service.pendingChunks` and
+  schedules one `RegionScheduler.run(world, cx, cz, …)` task per pending chunk (at most one task in
+  flight per chunk); the task takes the lock and calls `serve(cx, cz)`. Work for a chunk that is not
+  loaded stays queued as a per-section flag and costs nothing per tick. Viewer positions and look
+  targets come from per-player snapshots that each player's `EntityScheduler` task refreshes;
+  entity effects (cooking, burning, gas hazard) run in entity or region tasks and read `FieldView`
+  without the lock.
+- A read that misses in `WorldReads` on a thread that does not own the chunk returns `UNKNOWN` (the
+  foundation's `chunkOpen` rule) and files a column request in `service`; the value is cached when
+  served. On hosts with one world thread nothing changes.
+
+Lava: S4 moves lava-field stepping into the `lava` engine. On Folia the field then steps on the
+global thread and sees other regions' columns through the cache and served requests, one tick late
+at the flow front. Open: S4 tests the front advance on a two-region set-up; if the latency changes
+flow fronts measurably, the fallback is the present arrangement (the vent's region steps the field
+through `EngineSet.stepOnly("lava")`), and nothing else in this design depends on which is used.
 
 Engine order (one tick): `caves` (observer) → `plumbing` (sources, dikes, sills, reservoirs,
 conduits, then per-volcano `EruptionDriver`) → `lava` → `heat` → `water` → `gas` → `geo` → `express`.
 `blockChanged(x,y,z)` goes to `reads` and then to each engine that has claimed the block's section
-(one hash probe each). Budgets: `budget.tickMillis` (GLOBAL, default 2 ms for all subsurface engines
-of a world) and `world.blockWrites` (WORLD, default 800 blocks/tick shared by every writer).
+(one hash probe each). Budgets: `budget.tickMillis` (GLOBAL, default 2 ms, the total for all
+subsurface engines of **all** worlds; the host gives each world a slice in proportion to its due
+work of the last tick, with a floor of 5 %) and `world.blockWrites` (WORLD, default 800 blocks/tick
+shared by every writer). Served bulk reads are charged to the `caves` share.
+
+`Diagnostics` (S1) is a host-free class of pure text reports — `cell(x, y, z)` (every raw value of
+`Fields.sample`) and `engines()` (the `EngineStats` table) — so that the steps before the command
+system can be debugged in game: until S6 each host calls it from a two-line hook in its existing
+debug command; S6 binds the same methods to `/typhon debug cell|engines`.
 
 ### 1.2 Field geometry
 
@@ -160,12 +207,36 @@ public final class CellGrid {                       // pure maths on a ScaleDoma
 
 `GeoScale.cubicMetresPerBlock()` is never used below the datum. A face between cells a and b has
 conductance `G = A_face / (d_a/(2 k_a) + d_b/(2 k_b))` with each side's own half-length, so faces
-across the datum and across two domains are defined. A section is claimed by the nearest site at
-allocation; the owner uid is stored in the section header and never changes. A re-scale of the
-owner (`WorldVolcano.set` of a pinned scale) freezes its magma to rock at the current temperature
-and drops its heat sections (the same rule as lava: geometry changed, state is not reprojected).
-Flagged approximation: where volcanoes with different pins overlap, the other volcano's sources are
-converted through the owner's scale.
+across the datum and across two domains are defined.
+
+Domains outlive volcanoes. `Domains` is a table in `world.json` (`domains[]`: id, the pinned
+`GeoScale` values, shift, the uid of the volcano that created it or 0); a section header stores the
+domain **id**, which never changes, so a section always has a defined geometry. A section is
+claimed with the domain of the nearest site at allocation. Deleting a volcano clears the owner uid
+of its domains and nothing else: the sections keep their geometry and relax as ordinary rock, and a
+domain row is dropped when no section refers to it (reference count kept per row). A re-scale of a
+volcano (`WorldVolcano.set` of a pinned scale) freezes its magma to rock at the current temperature
+and gives the volcano a new domain for sections claimed from then on; the old sections keep the old
+domain and their heat (state is never reprojected and no energy is dropped). Flagged approximation:
+where sections of different domains meet, a source is converted through the receiving section's
+domain.
+
+`SurfaceModel` — the top of the ground per column cell, needed where chunks were never seen:
+
+```java
+public final class SurfaceModel {                   // i16 per column cell, persisted in the layer field.surface
+    public int topY(int x, int z);                  // observed floor, else the estimate below
+    public boolean observed(int x, int z);
+}
+```
+
+An observed floor (`WorldReads` floors, written through on every observation and kept across
+unloads) always wins. Where no floor was ever observed the estimate is the nearest observed column
+cell of the same 64 × 64 patch, else `scale.datumY` of the domain (a setting, not a constant).
+Cells above `topY` are void. When an observation corrects the estimate: a cell that turns out to be
+air gives its enthalpy above the background to the budget entry `lostToAirJ` (it would have been
+lost through the surface) and is cleared; a cell that turns out to be rock starts at the
+background. Both corrections are counted in `/typhon debug budget heat`.
 
 ### 1.3 Read facade
 
@@ -179,10 +250,23 @@ public final class Fields {                         // O(1), allocation-free, ba
     public double ppm(GasSpecies s, int x, int y, int z);
     public double waterTableDepthM(int x, int z);     public double saturation(int x, int y, int z);
     public double steamFluxKgPerM2S(int x, int z);
-    public long volcanoAt(int x, int z);              // uid of the domain owner, or 0
+    public long volcanoAt(int x, int z);              // uid of the nearest site whose plumbing or heat reaches the column, or 0
     public void sample(int x, int y, int z, FieldSample out);  // everything at once, for inspect
 }
+/** Immutable snapshots for listeners and entity tasks: no lock, at most one tick old. */
+public final class FieldView {
+    public boolean holds(int x, int y, int z);        // per-section bitset (lava field, expression, features)
+    public float groundC(int x, int z);               // per column cell: Shallow.shallowC or lava rock
+    public float airC(int x, int y, int z);           // groundC decayed with height; for buckets, items, spawns
+    public int gasLevel(int x, int y, int z);         // GasHazard level 0..3 of the column cell
+    public float acidDose(int x, int z);
+}
 ```
+
+`Fields` is used under the world lock (engines, commands, inspect). `FieldView` holds one volatile
+reference per 64 × 64 patch and per section; `view.publish()` replaces the arrays of what changed
+in this tick (copy on write, a few kB per changed patch), so a spawn or flow event costs two array
+reads and never waits for a simulation step.
 
 Other signatures are given with their models in section 2.
 
@@ -196,30 +280,38 @@ heat, K hydraulic conductivity (m/s), g = 9.81 m/s².
 `RockTable` — static arrays indexed by `BlockKind` ordinal; values from the hephaestus
 `MaterialTable`:
 
-| Kind | ρ | k | c | log10 K | porosity | SiO2 wt% | tensile MPa |
-|---|---|---|---|---|---|---|---|
-| BASALT | 2600 | 1.7 | 840 | −5 | 0.10 | 50 | 15 |
-| ANDESITE | 2600 | 2.0 | 840 | −7 | 0.08 | 58 | 15 |
-| RHYOLITE, OBSIDIAN | 2450 | 2.5 | 850 | −8 | 0.05 | 72 | 15 |
-| GRANITE | 2650 | 3.0 | 790 | −10 | 0.01 | 72 | 15 |
-| DIORITE | 2800 | 2.5 | 820 | −10 | 0.01 | 58 | 15 |
-| GABBRO | 3000 | 2.2 | 840 | −10 | 0.01 | 50 | 15 |
-| ROCK (stone family, the generic crust) | 2650 | 2.5 | 800 | −8 | 0.03 | 66 | 15 |
-| DENSE_ROCK (deepslate family) | 2850 | 2.5 | 800 | −10 | 0.01 | 58 | 15 |
-| SEDIMENT (sandstone, tuff, terracotta) | 2300 | 2.0 | 900 | −6.5 | 0.20 | 66 | 5 |
-| SCORIA | 1500 | 0.5 | 900 | −3 | 0.50 | 50 | 1 |
-| ASH | 1000 | 0.3 | 900 | −4 | 0.55 | 60 | 0.5 |
-| GRAVEL | 2000 | 1.5 | 900 | −3.5 | 0.30 | 66 | 0 |
-| SAND | 1800 | 1.2 | 900 | −4 | 0.35 | 80 | 0 |
-| SOIL | 1500 | 0.8 | 1200 | −5 | 0.45 | 66 | 0 |
-| CLAY | 1800 | 1.2 | 1100 | −9 | 0.40 | 60 | 0 |
-| SULFUR, POTENT_SULFUR, SULFUR_SPIKE | 2000 | 0.27 | 710 | −8 | 0.10 | — | 1 |
-| CINNABAR | 2700 | 2.0 | 800 | −8 | 0.03 | — | 10 |
-| MAGMA_BLOCK, LAVA, MOLTEN_CRUST | from the magma cell | | | no water | 0 | | |
-| AIR, WATER, VEGETATION, OTHER, ICE, SNOW | void: k 0, K 0, porosity 0 (insulate, carry no groundwater) | | | | | | |
+| Kind | ρ | k | c | log10 K | porosity | SiO2 wt% | H2O wt% | tensile MPa |
+|---|---|---|---|---|---|---|---|---|
+| BASALT | 2600 | 1.7 | 840 | −5 | 0.10 | 50 | 0.5 | 15 |
+| ANDESITE | 2600 | 2.0 | 840 | −7 | 0.08 | 58 | 0.5 | 15 |
+| RHYOLITE | 2450 | 2.5 | 850 | −8 | 0.05 | 72 | 0.5 | 15 |
+| OBSIDIAN | 2400 | 1.3 | 840 | −10 | 0.01 | 72 | 0.3 | 15 |
+| GRANITE | 2650 | 3.0 | 790 | −10 | 0.01 | 72 | 0.5 | 15 |
+| DIORITE | 2800 | 2.5 | 820 | −10 | 0.01 | 58 | 0.5 | 15 |
+| GABBRO | 3000 | 2.2 | 840 | −10 | 0.01 | 50 | 0.3 | 15 |
+| ROCK (stone family, the generic crust) | 2650 | 2.5 | 800 | −8 | 0.03 | `rock.crustSilica` (66) | 1.0 | 15 |
+| DENSE_ROCK (deepslate family) | 2850 | 2.5 | 800 | −10 | 0.01 | `rock.deepCrustSilica` (58) | 0.5 | 15 |
+| SEDIMENT (sandstone, tuff, terracotta) | 2400 | 2.5 | 900 | −6 | 0.15 | 66 | 3.0 | 5 |
+| SCORIA | 1500 | 0.5 | 900 | −3 | 0.50 | 50 | 0.5 | 1 |
+| ASH | 1000 | 0.3 | 900 | −4 | 0.55 | 60 | 1.0 | 0.5 |
+| GRAVEL | 2000 | 1.5 | 900 | −3.5 | 0.30 | 66 | 1.0 | 0 |
+| SAND | 1800 | 1.2 | 900 | −4 | 0.35 | 80 | 0.5 | 0 |
+| SOIL | 1500 | 0.8 | 1200 | −5 | 0.45 | 66 | 5.0 | 0 |
+| CLAY | 1800 | 1.2 | 1100 | −9 | 0.40 | 60 | 8.0 | 0 |
+| SULFUR, POTENT_SULFUR, SULFUR_SPIKE | 2000 | 0.27 | 710 | −8 | 0.10 | — | — | 1 |
+| CINNABAR | 2700 | 2.0 | 800 | −8 | 0.03 | — | — | 10 |
+| MAGMA_BLOCK, LAVA, MOLTEN_CRUST | from the magma cell | | | no water | 0 | | | |
+| AIR, WATER, VEGETATION, OTHER, ICE, SNOW | void: k 0, K 0, porosity 0 (insulate, carry no groundwater) | | | | | | | |
 
-Rows for DIORITE, ROCK, DENSE_ROCK, SEDIMENT, SAND and CINNABAR are not in hephaestus and are
-chosen here from its neighbours (flagged). The stone/deepslate density step (2650 → 2850) is what
+Rows for DIORITE, ROCK, DENSE_ROCK, SAND and CINNABAR are not in hephaestus and are chosen here
+from its neighbours (flagged); SEDIMENT and OBSIDIAN are the hephaestus rows. The SiO2 and H2O
+columns (bound water that assimilation mixes into the melt) are not in hephaestus at all: chosen,
+flagged. The generic crust decides where every vanilla chamber evolves, so its silica is a WORLD
+setting, not a table constant: `rock.crustSilica` 66 wt% (upper continental crust, Rudnick & Gao
+2003, *(verify)*) and `rock.deepCrustSilica` 58 wt%. Consequence, stated: a basaltic body in stone
+drifts towards andesite and dacite as it assimilates, at a rate limited by heat; S3 reports the
+silica drift of the default site over `gaia.siteAge`, and a server that wants basaltic volcanoes to
+stay basaltic lowers `rock.crustSilica`. The stone/deepslate density step (2650 → 2850) is what
 gives a level of neutral buoyancy in a vanilla crust; S3 has a parameter-sweep test on it (section
 11). Deeper than `water.weatheredDepth` (default 50 m, flagged) hydraulic K follows
 `log10 k[m²] = −14 − 3.2 log10(z_km)` (Manning & Ingebritsen 1999, *(verify)*), capped by the
@@ -264,16 +356,25 @@ are ported from hephaestus unchanged as pure static functions.
 
 ### 2.2 Heat field (`heat`)
 
-State per cell: volumetric enthalpy `h` (float, J/m³), host material (`byte`, `BlockKind` ordinal of
-the majority of the cell's blocks), `peakC` (float; highest temperature reached). Temperature is
+State per cell: volumetric enthalpy `h` (float, J/m³; stored bit-exact, never quantised), host
+material (`byte`, `BlockKind` ordinal of the majority of the cell's blocks), `peakC` (float; highest temperature reached). Temperature is
 derived: `T = PhaseModel.temperatureC(h, …)` with the cell's composition (rock silica from
 `RockTable`, or the magma cell's bulk values).
 
 ```
 ∂h/∂t = ∇·(k_eff ∇T) − ρ_w c_w u·∇T + q_src − q_boil + q_condense
-k_eff  = speed.heatConduction × harmonic(k_i, k_j) × (1 + (Nu − 1) × speed.hydrothermal)
+k_eff  = σ_κ × harmonic(k_i, k_j) × Nu,     σ_κ = speed.heatConduction × speed.plumbing
 ρc     = ρ c_rock + porosity × sat × (1 − steam) × ρ_w c_w
 ```
+
+`σ_κ` is read through one accessor, `ScaleDomain.conductionSpeed()`, and every analytic user of a
+diffusivity in the slow domain takes it from there too: the solidification of stalled sheets and
+their wall flux, the freezing of a quiet conduit, `CylinderConduction` and the reservoir wall flux.
+Fast events are solved wholly in real physical time with the plain κ (2.6 "Pace"). Flagged: σ_κ
+applies to the whole domain, so ground warmed by surface lava also relaxes faster in the heat field
+(the lava field itself is not scaled). `Nu` already
+contains the hydraulic conductivity, which carries `speed.hydrothermal` once (2.4); it is not
+multiplied again.
 
 - Conduction: explicit, flux form over the six faces with the conductance of 1.2. Stability
   `Δt ≤ 0.4 / (2 κ_eff (2/dx² + 1/dy²))`, about 1e8 s at vanilla scale and speed 1; it only binds
@@ -282,9 +383,27 @@ k_eff  = speed.heatConduction × harmonic(k_i, k_j) × (1 + (Nu − 1) × speed.
   (hephaestus). `T_surface` = `HostWorld.climate` temperature of the column minus 6.5 K/km above the
   datum. Unallocated cells read as background and cost no memory. `LavaConfig.ambientC` (25 °C
   constant) is replaced by `T_surface` for new lava ground entries.
-- Top boundary: Robin, 20 W/m²/K to air, 500 W/m²/K under standing water (hephaestus values).
-  Where `LavaWorld` holds the column the top face is Dirichlet at `LavaWorld.rockTemperatureC(x,z)`,
-  read lazily when the section steps (this is the surface-lava source).
+- Top boundary, at `SurfaceModel.topY`: Robin, 20 W/m²/K to air, 500 W/m²/K under standing water
+  (hephaestus values).
+- Surface lava is a source, not a boundary value. `LavaField` keeps its half-space ground loss (the
+  flux `k ΔT / √(π κ t)` it already integrates per column; a 40 m cell cannot resolve that boundary
+  layer), and `LavaWorld` implements `HeatSource`: the joules each column removed from its lava since
+  the last delivery are added to the rock cell under it, summed over the cell's block columns, so
+  there is no question of which column is sampled and nothing is read from inside a heat step. A
+  column covered by lava or by a slab still above the cell temperature has its Robin face closed
+  (the lava field already books that loss to air or water). When a column freezes, the slab becomes
+  rock of the cell: its sensible heat above the cell temperature is delivered once. From then on
+  `LavaGround`'s erf profile is only the sub-cell **readout** of where that heat sits
+  (`LavaWorld.rockTemperatureC`, used by `Fields.surfaceTemperatureC`), not a second energy path.
+  The lava field's `groundC` (how warm the ground under new lava is) reads
+  `max(slab readout, heat cell temperature)`. `LavaWorld.sections()` reports the sections under
+  columns that delivered heat, so they are allocated and woken. Flagged: the cell-mean temperature
+  under-estimates the early loss of a fresh slab to air; the readout hides this from players.
+- Bottom boundary, at the melt-source level (the bottom of the generated world): Dirichlet. Outside
+  a supplied site it is the background value, so unallocated cells stay exact. Inside the footprint
+  of a `MeltSource` (2.6) it is the supply magma's temperature; the joules that enter are booked as
+  `sourceConductedJ`. The crust above a supplied site is therefore pre-heated from below, which
+  dikes then travel through.
 - Sources (`HeatSource`), all in joules so that energy is booked:
 
 ```java
@@ -298,8 +417,9 @@ public interface HeatSink { void addJ(int x, int y, int z, double joules); doubl
 ```
 
   Conduit wall loss `q = k ΔT / r × CylinderConduction.flux(κ t / r²) × 2π r dy` per cell along the
-  conduit; dike sheet `ρ (c ΔT + L) w A` per crossed cell (both from S3); `addSurfaceHeat(x, z, J)`
-  for ash, bombs and flows later. Magma is not a source: magma cells are cells of the same field.
+  conduit; thin sheets (dikes and sills) by their Stefan flux (2.6); lava (above);
+  `addSurfaceHeat(x, z, J)` for ash, bombs and pyroclastic flows later. Resolved magma is not a
+  source: magma cells are cells of the same field.
 - Advection, Nusselt, boiling and steam are added by S2 (section 2.4).
 
 `HeatField` API: `temperatureC`, `peakC`, `addJ`, `addSource(HeatSource)`, `removeSource`,
@@ -312,22 +432,32 @@ One head per column cell (the 2^s × 2^s footprint), Dupuit unconfined:
 
 ```
 S_y ∂h/∂t = ∇·(T ∇h) + R − Q_boil − Q_spring − Q_conduit
-T_face    = harmonic(K_a, K_b) × mean saturated thickness,   K × speed.hydrothermal
+T_face    = harmonic(K_a, K_b) × mean saturated thickness    (K carries speed.hydrothermal, 2.4)
 S_y       = porosity of the near-surface material (RockTable), 0.1 where unknown
 ```
 
 Inputs in priority order (decision 6):
 
-1. Surface water: `reads.water(x,z) > 0` → fixed head at the water surface (`FIXED_SURFACE`).
-2. Vanilla aquifers: `CaveObserver` (below) found a water surface inside a flooded cave under the
-   column → fixed head at that level (`FIXED_AQUIFER`), cached in the `WorldReads` channel
-   `aquiferY` and persisted in the layer so it survives unload. Fabric may answer the optional
+1. Surface water: a column cell is `FIXED_SURFACE` (fixed head at the water surface) when at least
+   half of its block columns have `reads.water(x,z) > 0` **and** it belongs to a connected cluster
+   of at least `water.minBodyCells` such cells (default 4, about 64 blocks of water surface;
+   flagged). Smaller water — a puddle, a player's bucket, a farm channel — is ignored: it is neither
+   a fixed head nor a source.
+2. Vanilla aquifers: `CaveObserver` (below) found water under the surface floor of the column. A
+   water run with air above it is an exact water surface → fixed head at that level
+   (`FIXED_AQUIFER`). A fully flooded cave (rock above the highest water block, the common vanilla
+   case) only proves that the head is at least that high → a one-sided constraint
+   `head ≥ level` (`AQUIFER_FLOOR`), applied in the solver as a projection after each sweep. Both
+   are cached in the `WorldReads` channel `aquiferY` (with the flag) and persisted in the layer so
+   they survive unload. Fabric may answer the optional
    `HostWorld.aquiferLevel(x, y, z)` from the generator (default `UNKNOWN`; open: only if cheap).
 3. Otherwise: initial head `datum + f (surface − datum) − water.initialDepth` with the topography
    factor `f` of Haitjema & Mitchell-Bruker 2005 (hephaestus `waterTableTopographyFactor`), then
    relaxed under recharge `R = precipitation × infiltration`, `infiltration = min(1, K_top / rate)`.
    `precipitation` = `HostWorld.climate` downfall (0..1) × `water.rainMax` (default 2 m/yr, flagged
-   mapping).
+   mapping). The surface is `SurfaceModel.topY`; a column whose floor was never observed uses the
+   estimate and is flagged `ASSUMED` until an observation replaces it (its head is then re-seated
+   by the same formula; the difference is booked in `WaterBudget`).
 
 Permeability comes from the heat lattice's material column where a section is allocated, else from
 `reads.surfaceKind` down to `water.weatheredDepth` and the generic crust below. Bottom-of-world lava
@@ -356,12 +486,22 @@ public final class Groundwater implements Engine {
 }
 ```
 
-`CaveObserver` (engine `caves`): budgeted bulk reads (`water.scanSectionsPerTick`, default 4) of
-loaded sections near sites, active patches and heat sections, using
-`HostWorld.readSection(sx, sy, sz, byte[] kinds4096)`. One read serves three consumers: the heat
-section's material bytes, flooded-cave water surfaces (WATER with AIR above, below the surface
-floor), and lava pockets above the world lava level (LAVA with AIR above and `y > lavaLevelY`),
-recorded as Gaia candidates.
+`CaveObserver` (engine `caves`) is the **only** place bulk block reads come from. It files
+`WorldService.requestSection` for loaded sections near sites, active patches, heat sections and
+sections awaiting reconcile (these first), at most `water.scanSectionsPerTick` (default 4) per tick
+and inside the `caves` time share, whichever binds first. The served read
+(`HostWorld.readSection(sx, sy, sz, byte[] kinds4096)`) is passed to every engine through
+`Engine.sectionObserved`, so one read serves: the heat section's material bytes, `SurfaceModel`,
+magma reconcile (section 5), flooded-cave levels (highest water run under the surface floor, with
+the exact/floor flag of input 2), and lava pockets above the world lava level (LAVA with
+`y > lavaLevelY`, where the lava level is known), recorded as Gaia candidates.
+
+Host cost of `readSection` (the present Paper `BukkitWorld.kind` is a `getBlockAt` per block, far
+too slow for 4096 blocks): Paper takes one `ChunkSnapshot` per chunk and tick (requests are served
+chunk by chunk, so the sections of one chunk share it) and maps `Material.ordinal()` through a
+prebuilt `byte[]` kind table; an empty section is answered from `isSectionEmpty`. Fabric reads the
+`LevelChunkSection` palette directly with a per-palette-entry kind cache and the `hasOnlyAir`
+shortcut. `ExpressionBenchmark` and `/typhon debug engines` report the cost per section on both.
 
 `Shallow` — per column cell, the sub-cell near-surface state that features and effects read
 (hephaestus resolves the top metres with thin levels; a 10–40 m cell cannot):
@@ -369,27 +509,37 @@ recorded as Gaia candidates.
 ```
 shallowC   steady balance at the shallow depth R = geo.reservoirDepth (10 m):
            k (T_cell − T_s)/(d/2) + L_v × steamCondensed = h_top (T_s − T_surface)
-sat        liquid saturation w = clamp(0.5 + (R − d_table)/(2R), 0, 1)     (hephaestus)
+sat        liquid saturation w = clamp(0.5 + (R − d_table)/(2R), 0, 1)     (hephaestus ramp, flagged in 2.12)
 steamFlux  kg/m²/s leaving the ground (2.4)
 ```
 
 ### 2.4 Hydrothermal advection, boiling and steam (in `heat`, S2)
 
-- Lateral advection: Darcy flow per face from groundwater heads, `q = −K ∇h` (K × speed.hydrothermal),
+`speed.hydrothermal` multiplies the hydraulic conductivity `K` and the vapour mobility, once, where
+they are read from `RockTable`; Darcy flux, transmissivity, the Rayleigh number, boiling resupply
+and the conduit inflow all use that `K` and are not scaled again.
+
+- Lateral advection: Darcy flow per face from groundwater heads, `q = −K ∇h`,
   upwind `ρ_w c_w q A (T_j − T_i)`, only below both water tables and outside melt; clamped to 0.2 of
   the smaller cell's heat capacity per step (hephaestus). The net converging volume of a column is
   routed up or down its saturated segment so converging flow rises.
 - Convection: porous Rayleigh number over the contiguous saturated permeable span of a column,
-  `Ra = ρ_w c_w α K ΔT H / λ` (α = 7e-4 1/K), `Nu = clamp(Ra / 40, 1, 200)` (Lapwood criterion
+  `Ra = ρ_w c_w α K ΔT H / λ` (α = 7e-4 1/K, water near 100 °C; flagged in 2.12), `Nu = clamp(Ra / 40, 1, 200)` (Lapwood criterion
   4π² ≈ 40; cap 200 flagged) applied to the vertical conductance of those cells.
 - Boiling: a saturated cell with `T > T_bp = WaterSaturation.boilingPointC(p_atm(elevation of the table) + ρ_w g d)`
   makes steam `m = min(pore water, Darcy resupply ρ_w K A Δt, (h − h(T_bp)) V / L_v)`, `L_v = 2.26e6 J/kg`.
   No boiling at or above the critical point (373.946 °C, 22.064 MPa), in cells with melt, or above
   the table.
-- Steam heat pipe: within the same step the steam rises through the column and condenses in the
-  first cell below its boiling point, releasing `L_v` there; what reaches the top leaves as
-  `steamFlux`. The rate is capped by the vapour mobility
-  `ṁ ≤ k_perm ρ_s (ρ_w − ρ_s) g / μ_s × A × speed.hydrothermal`. This, not conduction, is what
+- Steam heat pipe: the steam rises through the column and condenses in the first cell below its
+  boiling point, releasing `L_v` there (never raising that cell above its boiling point; the rest
+  rises on); what reaches the top leaves as `steamFlux`. The rate is capped by the vapour mobility
+  `ṁ ≤ k_perm ρ_s (ρ_w − ρ_s) g / μ_s × A`.
+- Who steps it: boiling and the steam and gas pass are a **column operator of the water engine**,
+  run at the step of the column's patch, not inside a heat-section step. It reads the current `h`
+  of the column's cells and applies its result as booked additions and removals through `HeatSink`
+  (the same primitive as any source), waking the sections it touched. A column may therefore cross
+  sections of different rate classes without touching their pairwise face exchange; the boiling
+  resupply time enters the rate class of the patch and of the sections it boils in. This, not conduction, is what
   makes a surface anomaly appear in hours to days. Boiled mass goes to `Groundwater.withdrawKg`.
 - Gas rides the same upward pass (2.5).
 
@@ -412,10 +562,18 @@ column cell, `float` kg/m³ per species, active patches only:
 
 ```
 ∂C/∂t = D ∇²C − ∇·(C u_d) + E/(A H) − C w_e / H
-D     = gas.eddyDiffusivity (5 m²/s, flagged) × speed.gasDiffusion
-u_d   = −sqrt(g' H) × slope_hat × min(1, |slope| / 0.05) × speed.gasDiffusion,   g' = g (ρ_mix − ρ_air)/ρ_air
+D     = gas.eddyDiffusivity (5 m²/s, flagged)
+u_d   = −sqrt(g' H) × slope_hat × min(1, |slope| / 0.05),   g' = g (ρ_mix − ρ_air)/ρ_air
 w_e   = gas.entrainment (0.01 m/s, flagged; later from weather)
 ```
+
+`speed.gasDiffusion` ("speed of gas moving through the ground") scales the **subsurface** path only.
+Gas that is not carried by steam crosses the column at the buoyant Darcy speed
+`v_g = k_perm (ρ_w − ρ_g) g / μ_g × speed.gasDiffusion`; it is held per column as mass in transit
+and released at `inTransit × v_g / L` (one box per column and species, O(1)). The surface layer is air and runs in
+real physical time, so a steady surface concentration is the same at every speed; only the delay
+between exsolution and arrival changes. The slope for `u_d` comes from `SurfaceModel` (zero where
+neighbours are only estimated).
 
 The dense-gas drift replaces the hephaestus pooling multiplier: CO2 fills hollows by transport.
 `ppm(species, x, y, z)`: layer value within `H` of the floor, `exp(−(y − floor)/H)` above; in a cave
@@ -434,10 +592,12 @@ public final class GasField implements Engine {
 ### 2.6 Magma plumbing (`plumbing`)
 
 Per volcano, `Plumbing` holds: one `Site`, an optional `MeltSource`, lists of `Dike`, `Sill` (molten
-only) and `ConduitState`, the derived `Reservoir[]`, the `ControlMode`. The magma itself lives in
-`MagmaCells` of heat sections: per cell `m` (volume fraction of intruded or melted material, 0..1),
-bulk `silica`, `h2o`, `co2`, `s` (wt%), `bodyId` (short), `shown` mask (S4). Its enthalpy is the
-heat field's `h`: one field, one temperature.
+only) and `ConduitState`, links to the `Reservoir`s it feeds or erupts from, the `ControlMode`.
+Reservoirs belong to the world (`PlumbingWorld`), because the magma lives in the world's field:
+`MagmaCells` of heat sections, per cell `m` (volume fraction of resolved magma, 0..1), bulk
+`silica`, `h2o`, `co2`, `s` (wt%), `sheetM` (volume fraction held by thin sheets crossing the cell,
+display and volume booking only), `bodyId` (short), flags, `shown` mask (S4). The enthalpy of
+resolved magma is the heat field's `h`: one field, one temperature.
 
 ```java
 public final class Plumbing {                        // one per WorldVolcano; stepped by PlumbingWorld
@@ -446,9 +606,12 @@ public final class Plumbing {                        // one per WorldVolcano; st
     public List<Dike> dikes();          public List<Sill> sills();
     public List<Reservoir> reservoirs();public List<ConduitState> conduits();
     public double supplyRateM3PerS();   // measured: volume delivered by dikes, running mean
+    public double reposeEstimateS();    // V_s β_s ΔP_c / Q of the source, shown in dumps
     public EruptionDriver.Tick lastTick();
     public void intrude(Intrusion kind /*DIKE, SILL*/, double volumeM3, double depthM);   // by hand, both modes
-    public AgeJob age(double years);    // 2.6 "Ageing"
+    public ConduitState open(String vent, FeedChoice feed);   public void close(String vent);   // start / stop, 2.8
+    public AgeJob age(double years);    // "Ageing"
+    public MagmaBudget budget();        // mass, enthalpy and volatiles: supplied, manual, erupted, frozen, assimilated, breached, removed by players
     public void drainEvents(Consumer<PlumbingEvent> to);
 }
 public sealed interface PlumbingEvent {
@@ -462,22 +625,88 @@ public sealed interface PlumbingEvent {
 
 **Site and melt source.** `Site(uid, x, z, supplyM3PerS, Magma supply, stressAzimuthRad)`. The
 world-bottom lava layer is the top of the deep melt everywhere, but it is a source only at a site.
-`MeltSource` sits at the observed lava level (`WorldProfile.lavaLevelY`, elevation
-−`scale.meltSourceDepth`):
+`MeltSource` sits at the bottom of the domain, elevation −`scale.meltSourceDepth`. That is block
+`WorldProfile.lavaLevelY` where a lava level was observed; the source itself is simulation state
+and needs no lava blocks, so in a world without a lava layer (superflat, nether-like, custom) the
+foundation's `GeoScale` rule for the bottom applies, and where it cannot derive one (`scale.underground`
+must be explicit) creating a site is refused with a message naming that setting. Its footprint, for
+the heat bottom boundary (2.2) and for where dikes leave it, is a disc of the equivalent-sphere
+radius of `V_s`.
 
 ```
 dP/dt = (Q_supply − Q_dikes) / (V_s β_s),   V_s = plumbing.sourceVolume (1e10 m³, unobservable, flagged)
-β_s   = 1e-10 /Pa (melt) + 3/(4 μ) (cavity, McTigue 1987),  μ = rock.shearModulus
+β_s   = plumbing.meltCompressibility (1e-10 /Pa) + 3/(4 μ) (cavity, McTigue 1987),  μ = rock.shearModulus
+Q_supply = plumbing.supply × speed.plumbing
 ```
 
-`Q_supply = plumbing.supply` (m³/s) is a boundary condition of the site, like the composition; 0
-means no source. A dike nucleates when `P_over ≥ 2 × tensile(rock at the source top)` (hoop stress,
-Tait et al. 1989), so supply arrives as discrete, physics-timed pulses. The supply rate shown in
-dumps is the measured mean of the delivered volume. The Gaussian wall-strength roll is deleted.
+`plumbing.supply` (m³/s) is a boundary condition of the site, like the composition; 0 means no
+source. A dike nucleates when `P_over ≥ 2 × tensile(rock at the source top)` (hoop stress, Tait et
+al. 1989), so supply arrives as discrete, physics-timed pulses of `V_s β_s ΔP_c` (about 1e8 m³ at
+the defaults). `plumbing.sourceVolume` therefore sets the pulse size and, with the supply, the
+repose `V_s β_s ΔP_c / Q`: it is the one unobservable parameter with that much influence, it is
+flagged as such in 2.12, and `plumbing` dumps print the repose it implies so that nobody mistakes
+it for a hidden timer. The supply rate shown in dumps is the measured mean of the delivered volume.
+The Gaussian wall-strength roll is deleted.
+
+**Pace.** With the defaults one pulse leaves the source every 2.1e9 s, 66 simulated years; at the
+default `scale.time` (3.6 s per tick, 72 × real time) that is about 11 months of server uptime, and
+one heat cell warms through in `d²/κ` ≈ 50 simulated years. Left alone, a dynamics volcano would do
+nothing a player ever sees, and the baked aureole of decision 4 would exist only as an ageing
+product. Decision (**owner to confirm the default**): `speed.plumbing` (VOLCANO, LIVE, default
+1000) multiplies, together,
+
+- the supply `Q_supply`;
+- the conduction coefficient of the volcano's domain (`σ_κ`, 2.2) and every slow analytic user of
+  it: solidification of stalled sheets, their wall flux, reservoir wall flux, freezing of a quiet
+  conduit;
+- the slow kinetics inside a body: crystal settling velocity, wall creep rate, bubble outgassing.
+
+All of these are rates of the same slow system, so scaling them by one factor is exactly a faster
+clock for that system: the incubation ratio (heat supplied against heat conducted away), the
+compositions and the eruption sizes are those of speed 1. Not scaled, because they are fast and
+compete only with each other: dike and sill propagation including the freezing test of a moving
+tip, magma flow through connections, conduit flow and its wall heat balance while erupting, the
+eruption itself, elastic response, and everything outside plumbing (groundwater and gas have their
+own multipliers). Stated consequences: repose shrinks by the factor while an eruption lasts as long
+and erupts as much as before; at 1000 a pulse comes every ~8 hours of uptime and a cell of aureole
+bakes in about 6; a reservoir still needs many pulses, which is what `gaia.siteAge` covers.
+`speed.heatConduction` alone still exists and does change the incubation ratio; its description
+says so. Flagged assumption: separation of time scales (a fast event is short against the scaled
+slow times); S3 reports the ratio for the default site.
+
+**Thin sheets.** A dike or sill is far thinner than a cell (1–5 m against 40 m). Averaged into the
+cell it would be below the solidus at once, while its object still said "molten". So a `Sheet`
+(the common state of `Dike` and `Sill`) owns its magma while it is thin: volume, area, mean
+thickness, composition and its **own** enthalpy, hence its own temperature and crystal fraction
+through `PhaseModel`. It is a `HeatSource`:
+
+```
+flux per face   q(t) = k (T_sheet − T_wall) / sqrt(π κ t_age)        (half-space; Carslaw & Jaeger)
+delivered       2 q A Δt leaves the sheet's enthalpy and enters the crossed cells by area share
+solidification  t_s = (w/2)² / (4 κ λ²),  λ from exp(−λ²)/(λ(1 + erf λ)) = L√π/(c (T_m − T_wall))   (Turcotte & Schubert 4.18)
+```
+
+`T_wall` is the heat-field temperature of the crossed cells, so each sheet warms its walls and the
+next one loses heat more slowly; when the wall approaches the solidus `t_s` grows without bound and
+sheets stop freezing. That is thermal incubation (Annen et al. 2006) with no rule of its own, and
+it is also the freezing criterion of sills, which the first draft lacked. Deliveries follow the
+`√t` decay on a geometric schedule (about 30 per sheet life), not every tick. A sheet has exactly
+one of three ends, and the magma has one owner at any time:
+
+1. Its crystal fraction passes lock-up → it stops being a connection; below the solidus → `FROZEN`:
+   its volume and remaining enthalpy are handed to the cells as plutonic `m`, the object is dropped.
+2. In a cell where molten sheets fill at least half the cell (`sheetM ≥ 0.5`), or whose rock has
+   itself passed its solidus, that part of the sheet (volume, enthalpy, composition) is handed to
+   the cell through `MagmaCells.intrude`: the cell is now resolved magma and can join a reservoir.
+3. It merges into a reservoir it reached (below).
+
+S3 reports the simulated incubation time beside the closed form
+`t_inc = π k² (T_sol − T_0)² / (4 q² κ)`, `q = ρ v (c ΔT + L)/2`.
 
 **Dike** (parametric sheet; hephaestus `DikePropagation` port in `DikeMechanics`): path polyline in
-metres, tip, breadth `b`, opening `w`, volume, `Magma`, state
-`{PROPAGATING, STALLED_MOLTEN, FEEDING_SILL, FROZEN, ERUPTING}`, arrest cause, `stalledS`.
+metres, tip, breadth `b`, opening `w`, state
+`{PROPAGATING, LATERAL, ARRIVING, STALLED_MOLTEN, FEEDING_SILL, FROZEN, ERUPTING}`, arrest cause,
+`stalledS`.
 
 ```
 drive      ∫ (1 − ρ_m(P)/ρ_rock) dP along the path, 8-point Gauss–Legendre;
@@ -487,71 +716,114 @@ opening    w = (1 − ν) P_mean b / μ                                   (Polla
 speed      min(laminar (πw/4)² G / (12 η), turbulent Blasius)         (Lister & Kerr 1991)
 TOUGHNESS  K_I = ΔP sqrt(π b / 2) < K_c = plumbing.fractureToughness (10 MPa·m^0.5)
 NEUTRAL    tip buoyancy drive ≤ 0 (level of neutral buoyancy)
-FROZE      speed < H / t_s,  t_s = (w/2)² / (4 κ λ²),  λ from exp(−λ²)/(λ(1 + erf λ)) = L√π/(c (T_m − T_wall))
-           (Turcotte & Schubert 4.18);  T_wall = mean of 8 HeatField samples along the path
+FROZE      speed < H / t_s with the plain κ (a moving tip is a fast event);  T_wall = mean of 8 HeatField samples along the path
 ```
 
 Because the wall temperature is read from the heat field, earlier intrusions pre-heat the path and
 later dikes travel further. The tip advances in distance sub-steps of at most one cell (a tip
-crosses a block in seconds on the default clock), bounded by `speed × Δt`. Each crossed cell gets
-the sheet's volume share, composition and enthalpy through `MagmaCells.intrude`.
+crosses a block in seconds on the default clock), bounded by `speed × Δt`.
 
-Path: vertical, tilted down the gradient of surface load (`ρ g h_surface` from `WorldReads` floors,
-smoothed over a length equal to the tip depth) with `plumbing.loadDeflection` = 3 over a depth scale
-of 1500 m (hephaestus values; parametrised, flagged). The hephaestus Ornstein–Uhlenbeck noise is
-removed. Strike is radial to an existing reservoir or edifice, else `plumbing.stressAzimuth`
-(derived default: hash of the site uid; PINNED; a stand-in for the regional stress the game does
-not model, flagged). Starting breadth: the source's equivalent diameter for a `MeltSource`, the
-reservoir's width for a reservoir (at least one cell). `plumbing.maxMoltenDikes` (default 8) is a
-performance budget; an existing molten dike always takes new excess first.
+Where a dike starts and which way it goes are computed, not fixed:
+
+- Nucleation point: the boundary cell of the body where the excess of magma pressure over the
+  wall's confining stress, `P_ref − ρ_m g (z − z_ref) − σ_lith(z) − tensile`, is largest. For
+  buoyant magma that is the roof; for magma denser than its wall rock (a body sitting above its
+  neutral level) it is the floor or the side, and the dike leaves sideways.
+- Direction: up while the buoyancy drive is positive. At the neutral level with pressure to spare
+  but not enough to lift the roof, the dike turns `LATERAL`: a blade propagating along strike at
+  that level, driven by the source pressure minus the viscous loss, tilted down the surface-load
+  gradient. It erupts where falling terrain meets it, which is how vents far down a flank arise.
+- Tilt of a rising dike: down the gradient of surface load (`ρ g h_surface` from `SurfaceModel`,
+  smoothed over a length equal to the tip depth) with `plumbing.loadDeflection` = 3 over a depth
+  scale of 1500 m (hephaestus values; parametrised, flagged). The hephaestus Ornstein–Uhlenbeck
+  noise is removed.
+- Strike: perpendicular to the least compressive stress. Around a pressurised body or under an
+  edifice load that stress is circumferential, so the strike is radial from the body centre or the
+  load maximum; on flat ground with neither it is `plumbing.stressAzimuth` (derived default: hash
+  of the site uid; PINNED; a stand-in for the regional stress the game does not model). Both are
+  flagged as geometric closures in 2.12.
+- Starting breadth: the horizontal extent of the nucleating boundary patch whose excess is within
+  10 % of the maximum, at least one cell (flagged closure).
+- Which path takes new excess: the one that needs the least overpressure. An open molten dike
+  needs only its viscous loss, so it takes excess before a new fracture forms; this is the rule,
+  not a preference written into code.
+- `plumbing.maxMoltenDikes` (default 8) is a performance cap. When it is reached no new fracture
+  opens: the excess is **not** discarded, it stays as overpressure of the body, goes into the
+  existing molten paths and into wall creep, and `EngineStats`/`plumbing` report `dikeCapHits`. A
+  volcano that reports hits is being distorted by the cap; the documentation says to raise it.
 
 Outcomes (all decided by the above):
 
-1. The tip enters a cell whose crystal fraction is below lock-up → the dike merges; its volume and
-   enthalpy recharge that reservoir. While molten the dike is a connection (below).
+1. The tip enters a cell that belongs to a reservoir (of any volcano) → the dike merges; its volume
+   and enthalpy recharge that reservoir. While molten the dike is a connection (below).
 2. Stalled molten with magma pressure above `σ_v + tensile` → becomes a `Sill`.
-3. Stalled otherwise → `STALLED_MOLTEN` for `t_s`, retried with new excess each step; then `FROZEN`:
-   the object is dropped, its cells keep `m` and cool to a plutonic sheet.
-4. The tip reaches the surface → a `ConduitState` opens there. Inside the main vent's crater it
-   feeds that vent; elsewhere core raises `PlumbingEvent.FlankBreakout` and adds a vent record
-   (`EruptionDriver.opensOnFlank`, `MagmaSystem.reachesSummit` and Paper's `canDoFlankEruption` are
-   deleted). The tip reaching an air cavity underground hands over to `Breach` (section 5).
+3. Stalled otherwise → `STALLED_MOLTEN`, retried with new excess each step, until the sheet freezes.
+4. The tip reaches the surface (`SurfaceModel.topY`) → a `ConduitState` opens there. Inside the main
+   vent's crater it feeds that vent; elsewhere core raises `PlumbingEvent.FlankBreakout` and adds a
+   vent record (`EruptionDriver.opensOnFlank`, `MagmaSystem.reachesSummit` and Paper's
+   `canDoFlankEruption` are deleted). If the surface of that column was never observed, the tip
+   holds one cell below the estimate as `ARRIVING` (it keeps losing heat and can freeze) and breaks
+   out when the column is first observed. This is the one place where the simulation waits for the
+   world, as the foundation's lava does for an unloaded vent; the alternative is erupting onto
+   terrain nobody has seen. The tip reaching an air cavity underground hands over to `Breach`
+   (section 5).
 
 **Sill** (penny crack at the arrest level): grows while `K_I = 2 ΔP sqrt(R/π) ≥ K_c`;
 `V = 8 (1 − ν) ΔP R³ / (3 μ)`, `w0 = 4 (1 − ν) ΔP R / (π μ)` (standard LEFM; Menand 2011 for the
-criteria, *(verify)*). Each growth increment is deposited into the cells of the disc.
+criteria, *(verify)*). `ΔP` is the pressure delivered through the feeding dike by `MagmaTransfer`,
+so it falls as the pulse is spent; the rim is a moving tip with the same `FROZE` test. Hand check:
+a whole 1e8 m³ pulse at a constant 5 MPa would give a disc about 3 km in radius and 5 m thick,
+600 blocks wide; the falling pressure and the rim freezing make it smaller, and when the radius
+exceeds the depth the roof bends instead (laccolith; clamped circular plate
+`w = ΔP R⁴ / (64 D)`, `D = E d³ / (12 (1 − ν²))`, Pollard & Johnson 1973 *(verify)*) so further
+volume thickens it. A large sill touches on the order of 1e4 cells (about 1000 sections, 1–2 MB);
+`PlumbingBenchmark` reports the cost of one such pulse.
 
-**Deposition and incubation.** `MagmaCells.intrude(cell, volumeM3, Magma)`: `x = V/V_cell`,
+**Deposition into cells.** `MagmaCells.intrude(cell, volumeM3, Magma, enthalpyJ)`: `x = V/V_cell`,
 `m += x (1 − m)`, composition and volatiles mix by mass, `h = h (1 − x) + h_magma x`; the displaced
 rock volume is booked to `Deformation` (uplift readout; the column is not moved — flagged). A cell
-that is full passes the excess to the cell above. A thin sill inside a 40 m cell freezes by cell
-averaging; repeated intrusion raises the mean enthalpy until the cell stays above its solidus. That
-is thermal incubation (Annen et al. 2006) with no rule of its own. Flagged bias: a smeared thin
-sill cools slower than a real one near its contacts and faster than the stack interior; S3 reports
-the simulated incubation time beside the closed form
-`t_inc = π k² (T_sol − T_0)² / (4 q² κ)`, `q = ρ v (c ΔT + L)/2`.
+that is full passes the excess to the cell above.
 
 **Wall and roof melting, assimilation, crystallisation.** A rock cell heated above its own solidus
-(`RockTable` silica through `PhaseModel`) gains `m` by its melt fraction; the latent heat is already
-in `h`; its silica and water mix into the bulk, moving the body towards silica and costing heat
-(energy-constrained assimilation falls out of conservation). Where loss wins, `T` falls and `X`
-rises; below the solidus the cell's magma part is plutonic rock and the body has shrunk.
+(`RockTable` silica and H2O through `PhaseModel`) gains `m` by its melt fraction; the latent heat is
+already in `h`; its silica and water mix into the bulk, moving the body towards silica and costing
+heat (energy-constrained assimilation falls out of conservation). Where loss wins, `T` falls and
+`X` rises; below the solidus the cell's magma part is plutonic rock and the body has shrunk.
 
-**Reservoir** (derived): connected component (6 neighbours) of cells with `m ≥ 0.5` and
-`X < magma.lockUp`. `ReservoirFinder` labels incrementally: cells crossing the threshold are queued,
-a bounded union-find pass runs per plumbing step, with a rebuild of a component when a cell leaves
-it. A stable id follows the component with the largest overlap. Several reservoirs coexist, merge
-when they touch and split when a neck freezes. Per reservoir and plumbing step:
+**Reservoir** (derived, world-level): connected component (6 neighbours) of cells with `m ≥ 0.5`
+and crystal fraction below lock-up, whoever's dikes put the magma there. Two volcanoes whose bodies
+touch share one reservoir; each `Plumbing` lists the reservoirs it has a dike, connection or
+conduit on, and budgets are split by delivered volume. `ReservoirFinder` labels incrementally and
+never rebuilds for a routine change: a cell joins at `X < lockUp − 0.05` and leaves at
+`X ≥ lockUp` (numerical hysteresis, flagged), a joining cell is a union, and a leaving cell starts
+a split check only if its molten neighbours are not connected to each other inside its 3 × 3 × 3
+neighbourhood (then a budgeted breadth-first search over that component only). A stable id follows
+the component with the largest overlap. Reservoirs merge when they touch and split when a neck
+freezes.
+
+Cost must not grow with the body. A reservoir above the convection threshold
+(`Ra = g α ΔT L³ / (κ ν) > 1e3`) holds its interior as one `Pool`: one enthalpy, one bulk
+composition, one volatile budget, total volume. Its member cells are flagged `POOLED` and are not
+stepped as heat cells: a neighbouring section treats them as a boundary at the pool temperature and
+adds the energy it exchanged to the pool's accumulator when it commits its step (O(1) per face,
+exactly conservative, and it does not disturb the rate classes, because nothing writes into a
+section outside its own step). The pool then does its own bookkeeping per plumbing step in O(1) plus
+the cells that change state. Below the threshold (a small or very viscous body) there is no pool:
+the cells keep their own values and step as ordinary heat cells, and the reservoir's totals are
+kept incrementally as cells change. Mixing to the mean on pooling erases compositional zoning inside
+a convecting body (flagged in 2.12).
 
 ```
-convection     if Ra = g α ΔT L³ / (κ ν) > 1e3 (onset of convection in an enclosed fluid body): member cells
-               are mixed to the mass/enthalpy mean; otherwise cells keep their own values
-wall flux      F = 0.1 ρ c (g α κ² / ν)^(1/3) ΔT^(4/3)   (Huppert & Sparks 1988, (verify)); F A Δt moves from
-               the pool to each boundary cell, capped so the boundary cell does not pass the pool temperature
-settling       crystals leave to floor cells at v = Δρ g d² / (18 η) × (1 − X)^4.65, d = magma.crystalSize (2 mm);
-               they carry crystalSilicaDeficitWt (6 wt% below the melt): the melt gains silica and volatiles,
-               the floor becomes cumulate mush and then gabbro
-pressure       dP/dt = (Q_in − Q_out + dV_phase/dt + dV_gas/dt) / (V β),  β = 1e-10 + 3/(4 μ) + φ_gas / P
+wall flux      F = 0.1 ρ c (g α κ² / ν)^(1/3) ΔT^(4/3)   (Huppert & Sparks 1988, (verify)) is the conductance used on
+               the faces between the pool and its boundary cells, capped at what conduction through the
+               boundary cell can carry away
+margins        a boundary cell that passes its solidus and lock-up joins the pool with its mass and enthalpy
+               (wall and roof melting); pool crystals settle at v = Δρ g d² / (18 η) × (1 − X)^4.65,
+               d = plumbing.crystalSize (2 mm), and fill the lowest pooled cells at the packing fraction: those
+               cells leave the pool as cumulate mush and later freeze to plutonic rock (the body shrinks from
+               its floor and its cold margins); crystals carry plumbing.crystalSilicaDeficit (6 wt% below the
+               melt), so the melt gains silica and volatiles
+pressure       dP/dt = (Q_in − Q_out + dV_phase/dt + dV_gas/dt) / (V β),  β = plumbing.meltCompressibility + 3/(4 μ) + φ_gas / P
 volatiles      dissolved H2O ≤ 0.411 sqrt(P_MPa) wt% (Wilson & Head 1981); CO2 ≤ 5e-4 P_MPa wt% (Dixon 1997, (verify));
                S_melt = S_tot / (1 + x_gas (D − 1)), D from 30 (mafic) to 300 (silicic), log-interpolated
                (Wallace & Edmonds 2011, (verify), flagged); exsolved gas by ideal gas per species
@@ -559,23 +831,26 @@ outgassing     exsolved gas leaves through the roof with e-folding time 2R / v_S
                GasField.injectSubsurface at the roof cells; through an open conduit in proportion to its openness
 wall creep     τ_r = η_wall(T_shell) / ΔP, η = 1e19 Pa·s at 700 °C, E_a = 3e5 J/mol (Jellinek & DePaolo 2003, (verify));
                the share τ_c/(τ_c + τ_r) of an excess is absorbed as inelastic growth (booked as uplift)
-rupture        P_over ≥ 2 × tensile(roof) → a dike nucleates at the highest member cell
+rupture        P_over ≥ 2 × tensile(wall) at the nucleation point defined above → a dike nucleates there
 roof collapse  P_over ≤ −rock.roofStrength → PlumbingEvent.RoofCollapse(volume = withdrawn volume) (caldera hook)
-death          when no cell is below lock-up the reservoir leaves the list; its cells cool as mush, then plutonic rock
+death          when the pool passes lock-up its cells are un-pooled once with the mean state and the reservoir
+               leaves the list; the cells cool as mush, then plutonic rock
 ```
 
 **Connections.** A molten dike joining source and reservoir, or two reservoirs, moves magma by the
 hephaestus `MagmaTransfer` exact pairwise relaxation with slot conductance `C = w³ l / (12 η L)`:
 `moved = |ΔP₀| (1 − exp(−C (1/S_f + 1/S_t) Δt)) / (1/S_f + 1/S_t)`, `S = V β`; stable at any step.
-It freezes on stall after `(a²/κ)(1 + L/(c ΔT))`.
+It ends when the sheet locks up or freezes.
 
 **Conduit.** `ConduitState(feedId, ventX, ventY, ventZ, lengthM, radiusM, quietS)`. The radius starts
 from the dike opening and follows the wall heat balance (Bruce & Huppert 1989):
 `dr/dt = (q_adv − q_cond) / (ρ (L + c ΔT))`, replacing the 2..25 m interpolation by composition.
 Openness `1 − sqrt(quiet/freeze)`, `freeze = (r²/κ)(1 + L/(c ΔT))`; reopening needs plug failure
 `2 C δ / r` (hephaestus). Groundwater enters between the water table and the fragmentation depth as
-a well screen (Hvorslev 1951): `Q = ρ_w F K L/2`, `F = 2π L / ln(L/r + sqrt(1 + (L/r)²))`, K ×
-`speed.hydrothermal`.
+a well screen (Hvorslev 1951): `Q = ρ_w F K L/2`, `F = 2π L / ln(L/r + sqrt(1 + (L/r)²))`. The
+conduit is also in the cells: the cells along its path carry its cross-section as `sheetM` with the
+flag `CONDUIT`, so it is drawn as blocks, can be dug into and breaches into caves it crosses
+(section 5).
 
 **Unrest** (per volcano, from real sources, deterministic accumulators): quakes = dike tip advance
 (`unrest.hypocentresPerKm` 25, each a `SeismicEvent(x, y, z, magnitude)` with moment `μ w ΔA`) + the
@@ -585,14 +860,30 @@ only, never written to blocks); tremor = `seismicEfficiency × drain × drivingP
 from `GasBudget`. Felt amplitude at a player `10^M (100 m / r)^1.5` (hephaestus presentation
 heuristic, flagged).
 
-**Ageing.** `Plumbing.age(years)` runs plumbing and the heat sections of that volcano's domain ahead
-by the given physical time under the tick budget (a resumable job; faces to other domains are held
-at their current values; groundwater of the domain is relaxed to steady state afterwards). It is
-the same code as normal stepping and catch-up, produces no blocks until it ends, and does not move
-`clockS`: it computes the site's history before the player met it. Hand estimate (not simulated):
-at the default 0.05 m³/s a pulse of ~1e8 m³ leaves the source every ~66 years, so a reservoir needs
-thousands of years; `gaia.siteAge` therefore defaults to 10 000 years (boundary condition, flagged;
-open: S3 prints time-to-first-reservoir and the ageing cost for the defaults and may change it).
+**Ageing.** `Plumbing.age(years)` computes the site's history before the player met it; it does not
+move `clockS`. It is the same plumbing and heat code, run on a **private copy** of the volcano's
+domain (its own `HeatField` instance and plumbing objects; faces to other domains held at their
+current values) on the store's worker thread, and merged into the world under the lock when it
+ends. This is the one place a second thread runs engine code; it touches no world and no shared
+state. What ageing does differently, each flagged:
+
+- Hydrothermal transport is not time-stepped (its steps are 100 to 1000 times shorter than
+  conduction's): groundwater is held at steady state and convection enters as the Nusselt factor of
+  2.4; boiling, steam and gas transport are spun up live after the merge.
+- Eruptions happen (a dike reaches the surface, the conduit drains the reservoir with the normal
+  sub-stepping, which is short). Their products have nowhere to go: no block is written and the
+  terrain stays the world's. Each is recorded in the volcano file (`aged.eruptions[]`: time, dense
+  volume, style) and totalled in `/volcano <v>`; building an edifice from that record is a hook for
+  the products stage, not done here.
+- The surface and the groundwater inputs are those of the moment the job started.
+
+The job is resumable: `plumbing.age { targetS, doneS }` is in the volcano file, the private state
+is checkpointed into the normal layers when the world saves, and an interrupted job continues on
+open. Its time budget is its own (`budget.ageMillis`, GLOBAL, default 10 ms per tick of worker time)
+and its progress is shown by `plumbing age`. Hand estimate (not simulated): a reservoir needs
+thousands of years of supply; `gaia.siteAge` therefore defaults to 10 000 years (boundary
+condition, flagged; open: S3 prints time-to-first-reservoir and the ageing cost for the defaults and
+may change it).
 
 ### 2.7 The eruption end of the plumbing: replacing the lumped `MagmaSystem`
 
@@ -609,7 +900,7 @@ public interface MagmaFeed {                        // what MagmaSystem/Conduit 
 ```
 
 Implemented by `Reservoir`, by `MeltSource` (deep-fed vents with no reservoir on the way) and by
-`ManualFeed`. `MagmaSystem` shrinks to the per-conduit integrator:
+`ManualFeed` (an imposed-flux boundary, 2.8). `MagmaSystem` shrinks to the per-conduit integrator:
 `Step step(double dtS, MagmaFeed feed, VentEnvironment env)`. It keeps the adaptive sub-stepping
 (`MAX_CHANGE_PER_SUBSTEP`, numerical), the exact relaxation of the driving pressure, the classifier
 and the Voight term. What changes:
@@ -636,43 +927,87 @@ classifier. `Magma` becomes `Magma(silicaWt, temperatureC, waterWt, co2Wt, sulfu
 crystalFraction)` (all call sites, tests and JSON updated; density from the hephaestus `MeltDensity`
 (Ochs & Lange 1999), viscosity unchanged). `VentOutput` gains `h2oKgPerS, co2KgPerS, so2KgPerS,
 h2sKgPerS` (`gasKgPerS` stays their sum). The end of an eruption is unchanged (drain ≤ 0 or ascent
-below the freezing speed), now on the real length and radius. `EruptionDriver.feed`, `Placed` and
+below the freezing speed), now on the real length and radius; it is not applied to a `ManualFeed`
+conduit, which only `stop` ends (2.8). `EruptionDriver.feed`, `Placed` and
 `EruptionClassifier` are unchanged. Driver stepping moves from the hosts into the `plumbing`
 engine; hosts read `Plumbing.lastTick()` (`EruptionDriver.Tick`) and `PlumbingEvent`s.
 
 ### 2.8 Control modes
 
-`ControlMode { MANUAL, DYNAMICS }` in `VolcanoRecord` (format 2); `enabled` stays a pause of the
-volcano's physics. Both modes feed the same engines.
+`ControlMode { MANUAL, DYNAMICS }` in `VolcanoRecord` (format 2). Both modes feed the same engines
+and **neither switches physics off**: a body that exists keeps cooling, crystallising, pressurising
+and, if it ruptures, sending dikes, in either mode. The only thing the mode changes is who supplies
+magma and who opens conduits.
 
-- **DYNAMICS**: the site supplies; nucleation, vents, start, style and end are outcomes.
-  `start`/`stop` resume and pause the site's supply and plumbing (they do not force an eruption).
-- **MANUAL**: the site supply is not applied and nothing nucleates by itself. `start [vent]` opens a
-  `ConduitState` at that vent fed by a `ManualFeed`: the user's magma (`magma.*` nodes), an
-  overpressure solved by bisection so that `Conduit.solve` delivers `lava.supply` (0 = the style's
-  typical rate) and unlimited capacity. `stop` closes it. The style is forced by the user
-  (`eruption.style`), exactly as today; on Paper the existing vent engines keep doing what the
-  manual commands make them do, and core additionally gets the conduit's heat, gas and groundwater
-  inflow, so a manual volcano grows an aureole and fumaroles too. `intrude` places a dike or sill
-  pulse by hand through the same `MagmaCells.intrude` path (available in both modes). Existing
-  intrusions and reservoirs keep cooling under physics.
-- Switching mode never resets field state.
+| | DYNAMICS | MANUAL |
+|---|---|---|
+| Site supply | applied | not applied (`Q_supply = 0`) |
+| Conduits | opened by dikes; the user may also open or close one | opened and closed by the user; a dike from an existing body can still open one |
+| Feed of a user-opened conduit | the reservoir under the vent | `ManualFeed`, or the reservoir if the user says so |
+| Style | classified from the conduit solution | forced by the user (`eruption.style`); the classification is shown beside it |
+
+One meaning per verb, in both modes:
+
+- `start [vent] [manual|reservoir]` opens a conduit at the vent (`Plumbing.open`). The default feed
+  is `manual` in manual mode and `reservoir` in dynamics mode. With `reservoir` the conduit is
+  opened by hand on the shallowest reservoir connected to the vent's column and physics runs and
+  ends the eruption; with no eruptible magma below, the reply says so and nothing opens.
+- `stop [vent]` closes the conduit (`Plumbing.close`): the user plugs it. An eruption that physics
+  started can be stopped this way too.
+- `pause` / `resume` set the volcano's `enabled` flag: its plumbing and its sources stop being
+  stepped (the heat already in the ground keeps relaxing). This is the old `enabled` pause and the
+  only switch that halts physics; it is the user's explicit act and is shown in every status line.
+
+`ManualFeed` is an imposed boundary condition at the conduit inlet, not a reservoir:
+
+- The user gives the magma (`magma.*` vent nodes) and the dense-rock volume flux (`lava.supply`,
+  0 = the style's typical rate). That flux is imposed for every style, effusive or explosive; the
+  forced style decides how the host engines turn it into lava, bombs, ash and flows, as today.
+- `Conduit.solve` still runs on it, with the overpressure found by bisection to match the flux. Its
+  result is used for the classification shown to the user, for conduit heat, gas and groundwater
+  inflow, and for a warning when the flux cannot be matched or would freeze ("not self-sustaining").
+  It never ends the eruption: the radius is held and the physical end criteria are not applied.
+  A manual eruption ends only on `stop`.
+- It does not draw on an existing reservoir. Its mass, enthalpy and volatiles are booked in
+  `MagmaBudget` as `manualIn`, so budgets close and the dumps show how much magma the user created.
+- Core gets the conduit's heat, gas and groundwater inflow, so a manual volcano grows an aureole and
+  fumaroles too.
+
+Other manual actions, available in both modes: `intrude` places a dike or sill pulse through the
+same sheet and `MagmaCells.intrude` path; `plumbing freeze` turns all magma of the volcano to rock
+at its current temperature (the user's way to make a volcano safe, and what `delete` does first).
+The legacy manual status (`vent status <STATUS>`) is gone and has no stand-in: "active but not
+erupting" is now a real shallow body, made with `intrude sill <depth>` or by ageing, and the alert
+level is derived from its unrest.
+
+Switching mode never resets field state. Switching to manual while a physics-opened conduit is
+erupting leaves it open on its reservoir until physics ends it or the user stops it. Switching to
+dynamics while a `ManualFeed` conduit is open closes that conduit (its feed has no physical
+source), with a message.
 
 Gaia: `SiteSurvey` scores candidate columns from `CaveObserver` records (already-loaded data only):
 an elevated lava-filled cave above the candidate raises the score, as does distance from other
-sites; the best candidate in the searched area wins, ties by coordinate order. Gaia creates a
-volcano in dynamics mode with a site (supply and composition) and ages it by `gaia.siteAge`; it
-sets no overpressure. Which area Gaia searches and which supply and composition a site gets are
-world generation (seeded from the world and the site coordinates), not physics: flagged as boundary
-conditions.
+sites; the best candidate in the searched area wins, ties by coordinate order.
+`gaia spawn here` skips the survey and uses the sender's column. Gaia creates a volcano in dynamics
+mode with a site (supply and composition) and ages it by `gaia.siteAge`; it sets no overpressure.
+Which area Gaia searches and which supply and composition a site gets are world generation: a hash
+of the world seed and the site coordinates, i.e. a random draw made once per site and never per
+event. Flagged as boundary conditions; the "no `Random`" test does not cover them and does not
+claim to.
 
 ### 2.9 Geothermal features (`geo`)
 
 Evaluated for active column cells only (steam flux > 0, `shallowC` more than 5 K above climate, gas
 above 1 ppm, or spring discharge), when a shallow value changes by a quantum. One feature per cell.
 `boil_s = T_sat(p_atm(elevation))`; `boil_r = T_sat` at the pressure at depth `R` below the table.
-Placement inside the cell is deterministic: springs, pools and geysers at the block column with the
-lowest floor, fumaroles at the column with the highest-K surface kind; ties by coordinate order.
+Placement inside the cell is deterministic and uses block-level data, so features do not line up
+with the cell grid: the shallow fields are interpolated bilinearly between cell centres to each
+block column; springs, pools and geysers go to the column where interpolated head minus the real
+floor is largest, fumaroles to the column where interpolated steam flux × the surface kind's K is
+largest. Only exact ties fall back to coordinate order (flagged closure).
+A scaled block is thousands of m³, so "one block of sulfur = one block volume of sulfur" would need
+thousands of tonnes and never appear; a real fumarole crust is centimetres thick, hence the display
+thickness (S5 reports the time to the first sulfur block in its reference scenario).
 There are no rolls, count caps or spacing rules: a feature takes heat (advective discharge) and
 water (`Q_spring`, boil-off) out of its own cell, which is what spaces features.
 
@@ -680,7 +1015,7 @@ water (`Q_spring`, boil-off) out of its own cell, which is what spaces features.
 |---|---|---|
 | WARM_GROUND | `shallowC` > 0 °C and above climate | snow and ice melt, no snow forms (effects) |
 | FUMAROLE | steam flux > what the soil condenses, `k (boil_s − T_surface)/R / L_v`; table below the floor | `WorldEffect.FUMAROLE(intensity = flux)`: particles and sound, no blocks |
-| SULFUR_DEPOSIT | column `sulfurKgPerM2 × area ≥` one block's sulfur mass (`ρ_S × blockVolume`) | one `SULFUR` block per block's worth of mass (the mass is debited); `SULFUR_SPIKE` on sulfur once its neighbours are sulfur (vanilla then grows it to its own limit of 2) |
+| SULFUR_DEPOSIT | deposit thickness `sulfurKgPerM2 / ρ_S ≥ scale.sulfurDisplayThickness` (default 0.02 m, a display scale like `scale.lavaDisplayThickness`) | one `SULFUR` block per display thickness (that mass is debited); `SULFUR_SPIKE` on sulfur once its neighbours are sulfur. Open: whether vanilla grows a spike by itself is unverified; if the S5 game test shows it does not, Typhon places the second segment from the next display thickness |
 | HOT_SPRING | head ≥ ground (spring discharge > 0), 37 °C ≤ `shallowC` < `boil_s` | pit 1 to 4 deep (depth = head excess in blocks, at most vanilla's 4), water sources; the floor becomes `POTENT_SULFUR` once the column has scrubbed sulfur (vanilla: bubbling pool with nausea) |
 | GEYSER (periodic) | `boil_s ≤ shallowC ≤ boil_r`, saturation ≥ 0.6, resupply < boil-off | pool as above + `MAGMA_BLOCK` under the potent sulfur |
 | GEYSER (continuous) | `shallowC > boil_r`, Darcy resupply ≥ boil-off | pool + a held `LAVA` source under the potent sulfur |
@@ -708,13 +1043,13 @@ active cells near viewers and delivered as `WorldEffect`s (particles, sounds, tr
 | No snow, snow and ice melt | ground temperature > 0 °C | checks the *forming* state (the legacy check read the old block) |
 | Vegetation die-off | soil > 60 °C, or SO2 dose | `Alteration.SCORCH`/`KILL_PLANT`/`KILL_TREE`, budgeted |
 | Burnt trees | lava contact or > 300 °C | `Alteration.BURN_TREE`; flood-fill and timbering stay host code |
-| Rock metamorphism | `peakC` ≥ 300 °C baked (dirt family → coarse dirt → stone, sand → sandstone, red sand → red sandstone, clay → terracotta, gravel/cobblestone/infested → stone); lava or magma contact: stone → rock of the intruding composition | `AlterationTable` (the legacy `VolcanoMetamorphism.metamorphoseBlock` table with its unreachable stone and copper branches made reachable); applied once per block (baked bit) |
-| Copper oxidation | one stage per `acidDose` threshold | waxed copper skipped; the host scans the cell on crossing |
+| Rock metamorphism | visible within hours of uptime only because of `speed.plumbing` (2.6 "Pace"); at speed 1 one cell takes ~50 simulated years. `peakC` ≥ 300 °C baked (dirt family → coarse dirt → stone, sand → sandstone, red sand → red sandstone, clay → terracotta, gravel/cobblestone/infested → stone); lava or magma contact: stone → rock of the intruding composition | `AlterationTable` (the legacy `VolcanoMetamorphism.metamorphoseBlock` table with its unreachable stone and copper branches made reachable); applied once per block (baked bit) |
+| Copper oxidation | one stage per `effects.copperDose` of acid dose (default 3.6e5 ppm·s of SO2, i.e. 100 ppm for an hour; gameplay value, flagged) | waxed copper skipped; the host scans the cell on crossing |
 | Gas hazard | `GasHazard.effect(so2, h2s, co2)` → nausea, poison level, damage per second | the host applies potion effects and damage; poison-immune mobs take the damage directly (legacy rule) |
 | Entity burning | ground > 120 °C or in a fumarole jet | fire ticks proportional to the excess (the legacy formula grew with distance) |
-| Dropped food cooking | item entity position, dose `∫(T − 70 °C) dt` ≥ cook dose | the host scans item entities in active cells only |
+| Dropped food cooking | item entity position, dose `∫(T − 70 °C) dt` ≥ `effects.cookDose` (default 3000 K·s: 10 s of game time at 370 °C, the time a furnace takes; counted in game seconds, gameplay value, flagged) | the host scans item entities in active cells only, in entity tasks on Folia |
 | Mob spawn suppression | spawn block > 50 °C or gas at nausea level | |
-| Lava seeping into caves | `Breach` (section 5) | replaces the random seep and the cone formula |
+| Lava seeping into caves | `Breach` (section 5), for conduits, dikes, sills and reservoirs | replaces the random seep and the cone formula; happens where the section is loaded and is caught up on load |
 | Tremor | `SeismicEvent`s, felt amplitude by distance | every event is shown; no status roll |
 | Succession gating | `EffectRules.plantsTolerate(soilC, so2ppm)` | replaces every `getHeatValue`/`scaleFactor` test in `VolcanoSuccession`; nothing else there changes |
 
@@ -725,13 +1060,20 @@ All are registered in a class loaded together with `Settings`, and listed in
 
 | Key | Default | Scope / apply | Meaning |
 |---|---|---|---|
-| `budget.tickMillis` | 2 | GLOBAL, LIVE | wall time per tick for the subsurface engines of one world |
+| `budget.tickMillis` | 2 | GLOBAL, LIVE | wall time per tick for the subsurface engines of all worlds together (sliced per world by due work) |
+| `budget.ageMillis` | 10 | GLOBAL, LIVE | worker-thread time per tick for ageing jobs |
+| `speed.plumbing` | 1000 (owner to confirm) | VOLCANO, LIVE | pace of the slow magmatic system: supply, domain conduction, slow kinetics (2.6 "Pace") |
 | `world.blockWrites` | 800 | WORLD, LIVE | blocks written per tick by all engines |
 | `heat.geothermalGradient` | 30 K/km | WORLD, LIVE | background geotherm |
 | `water.initialDepth` | 20 m | WORLD, LIVE | initial table depth under high ground |
 | `water.rainMax` | 2 m/yr | WORLD, LIVE | precipitation at biome downfall 1 |
 | `water.weatheredDepth` | 50 m | WORLD, LIVE | depth to which the surface kind sets permeability |
-| `water.scanSectionsPerTick` | 4 | WORLD, LIVE | cave observer budget |
+| `water.scanSectionsPerTick` | 4 | WORLD, LIVE | upper bound of bulk section reads per tick (the `caves` time share also binds) |
+| `water.minBodyCells` | 4 | WORLD, LIVE | smallest cluster of wet column cells that counts as a water body |
+| `rock.crustSilica`, `rock.deepCrustSilica` | 66, 58 wt% | WORLD, LIVE | SiO2 of the stone and deepslate families (what chambers assimilate) |
+| `scale.sulfurDisplayThickness` | 0.02 m | VOLCANO, LIVE | real sulfur crust shown as one `SULFUR` block |
+| `scale.sheetDisplayThickness` | 1 m | VOLCANO, LIVE | real thickness of a dike, sill or conduit from which it is drawn as a one-block sheet |
+| `express.replaceOres` | off | WORLD toggle | whether magma and baking may replace ore blocks |
 | `gas.layerHeight`, `gas.eddyDiffusivity`, `gas.entrainment`, `gas.scrubLength` | 10 m, 5 m²/s, 0.01 m/s, 100 m | WORLD, LIVE | surface gas layer and scrubbing |
 | `geo.reservoirDepth` | 10 m | WORLD, LIVE | shallow depth that features read |
 | `plumbing.supply` | 0.05 m³/s | VOLCANO, LIVE | deep supply of the site (0 = none) |
@@ -740,15 +1082,31 @@ All are registered in a class loaded together with `Settings`, and listed in
 | `plumbing.loadDeflection` | 3 | VOLCANO, LIVE | dike tilt per unit load slope |
 | `plumbing.stressAzimuth` | auto: from the site uid | VOLCANO, PINNED | regional stress direction |
 | `plumbing.maxMoltenDikes` | 8 | VOLCANO, LIVE | performance budget |
-| `magma.lockUp` | 0.5 | VOLCANO, LIVE | crystal fraction where a mush stops flowing |
-| `magma.crystalSize` | 0.002 m | VOLCANO, LIVE | settling |
+| `plumbing.lockUp` | 0.5 | VOLCANO, LIVE | crystal fraction where a mush stops flowing |
+| `plumbing.crystalSize` | 0.002 m | VOLCANO, LIVE | settling |
+| `plumbing.meltCompressibility`, `plumbing.crystalSilicaDeficit` | 1e-10 /Pa, 6 wt% | VOLCANO, LIVE | melt compressibility; silica of crystals below the melt (were `MagmaSystemConfig` fields) |
+| `conduit.friction`, `.fragmentationPorosity`, `.permeability`, `.gasViscosity`, `.bubbleDiameter`, `.coalescenceViscosity`, `.slugLength`, `.slugEjectaRatio`, `.thermalDiffusivity`, `.criticalGraetz`, `.brittleStress`, `.domeViscosity`, `.collapseRichardson`, `.fountainOpacityRate`, `.waterAccess`, `.optimalWaterRatio`, `.waterSuppressionDepth` (17) | the present default of the `MagmaSystemConfig` field each replaces (7.3) | VOLCANO, LIVE | conduit model coefficients; registered in S6 when the reflected nodes go |
+| `clast.ashMedian`, `.fluidMedian`, `.sigmaPhi`, `.bombSize`, `.pdcFinesSize`, `.density`, `.drag`, `.heatCapacity`, `.heatTransfer` (9) | as above | VOLCANO, LIVE | fragment sizes and properties; registered in S6 |
+| `unrest.backgroundQuakes`, `unrest.seismicEfficiency` | as above | VOLCANO, LIVE | registered in S6 |
+| `unrest.hypocentresPerKm` | 25 | VOLCANO, LIVE | quakes per km of dike tip advance (hephaestus); registered in S3 |
 | `rock.shearModulus`, `rock.poissonRatio`, `rock.roofStrength` | 3e9 Pa, 0.25, 2e7 Pa | VOLCANO, LIVE | elastic crust (tensile strength comes from `RockTable`) |
 | `gaia.siteAge` | 10000 yr | WORLD, LIVE | history simulated for a Gaia site |
 | `effects.evaporation`, `effects.burn`, `effects.gasDamage`, `effects.spawnSuppression`, `effects.breach` | on | WORLD toggles | server-admin switches for what touches players' worlds; they gate the host effect, never the physics |
+| `effects.copperDose`, `effects.cookDose` | 3.6e5 ppm·s, 3000 K·s | WORLD, LIVE | gameplay doses (2.10) |
 | `inspect.updateTicks` | 5 | GLOBAL, LIVE | inspect refresh |
 | `visual.bytesPerTick` | 4096 | GLOBAL, LIVE | per-viewer protocol budget |
 
-Existing `speed.heatConduction`, `speed.hydrothermal`, `speed.gasDiffusion` are used as in 2.2–2.5.
+What each multiplier scales — each coefficient family has exactly one owner, and a test per
+multiplier checks that a pure case of its family runs that many times faster and reaches the same
+steady state:
+
+| Multiplier | Scales | Does not scale |
+|---|---|---|
+| `speed.heatConduction` | rock conduction `k` everywhere it is used in the slow domain (through `ScaleDomain.conductionSpeed()`) | supply (so, alone, it changes the incubation ratio: said in its description) |
+| `speed.plumbing` | supply, the same conduction accessor, settling, wall creep, bubble outgassing | dike and sill propagation, connections, conduit flow, eruptions, elastic response |
+| `speed.hydrothermal` | hydraulic conductivity `K` and vapour mobility, once at the `RockTable` read | conduction; `Nu`, Darcy flux, resupply and conduit inflow are not scaled a second time |
+| `speed.gasDiffusion` | buoyant gas transit through the ground | the surface gas layer, sources |
+
 `Clock.seconds(layer, ticks, speed)` is deleted.
 
 ### 2.12 Remaining thresholds and chosen constants
@@ -757,16 +1115,40 @@ Everything not derived. Material properties and published law coefficients are n
 
 | Value | Where | Kind | Reason it remains |
 |---|---|---|---|
-| crystal fraction 0.5 (`magma.lockUp`) | reservoir membership, lava vs magma block | rheological | Marsh 1981: a crystal mush stops behaving as a liquid near 50–60 %; a sharp limit stands in for a steep viscosity rise. Setting. |
+| crystal fraction 0.5 (`plumbing.lockUp`) | reservoir membership, lava vs magma block | rheological | Marsh 1981: a crystal mush stops behaving as a liquid near 50–60 %; a sharp limit stands in for a steep viscosity rise. Setting. |
 | `m ≥ 0.5` | a cell counts as magma for reservoirs | numerical | majority rule of a mixed cell |
 | Ra > 1e3 for mixing | reservoir convection | physical criterion | onset of convection in an enclosed body; order of magnitude only |
 | Nu cap 200, Ra_c 40 | hydrothermal convection | 40 is the Lapwood value; 200 bounds the explicit step | the cap is numerical |
 | 2 × tensile strength | dike nucleation | physical criterion | hoop stress at a pressurised cavity (Tait et al. 1989) |
-| `plumbing.sourceVolume` 1e10 m³ | melt source | unobservable | sets the pulse size; nothing in a Minecraft world constrains it |
+| `plumbing.sourceVolume` 1e10 m³ | melt source | unobservable | sets the pulse size and, with the supply, the repose (`V_s β_s ΔP_c / Q`, printed in dumps); nothing in a Minecraft world constrains it. The parameter with the most influence in this table |
+| `speed.plumbing` 1000 | pace | scale knob | chosen so that a pulse comes within hours of uptime; owner to confirm |
+| join at lock-up − 0.05, leave at lock-up | reservoir labelling | numerical hysteresis | keeps a mushy margin from relabelling every step |
+| mix to the mean when pooled | reservoir | closure | a convecting body is taken as well mixed; zoning inside it is lost |
+| sheet hand-over at `sheetM ≥ 0.5` | thin sheets | numerical | majority rule, the same as `m ≥ 0.5` |
+| dike strike radial / `stressAzimuth`; breadth = patch within 10 % of the maximum excess; excess to the path needing least overpressure | dike geometry | geometric closures | stand-ins for a stress solution that is out of scope; each has a physical reading (2.6) |
+| laccolith transition at R > depth | sills | physical criterion | roof bending overtakes elastic opening (Pollard & Johnson 1973, *(verify)*) |
+| `rock.roofStrength` 2e7 Pa | roof collapse | uncertain coefficient | rock-mass strength at km scale, order of magnitude; setting |
+| `plumbing.crystalSize` 2 mm | settling | uncertain coefficient | typical phenocryst; setting |
+| wall creep 1e19 Pa·s at 700 °C, E_a 3e5 J/mol | reservoir growth | uncertain coefficients | Jellinek & DePaolo 2003 *(verify)* |
+| 0.5 × ΔT_w in the solidus, solidus clamp 700–1000 °C | `PhaseModel` | chosen fit | water lowers the solidus less than the liquidus; the clamp is the hephaestus 700 °C floor and the dry basalt solidus |
+| exponent b = 1 − 0.5 felsic(S) | melt-fraction curve | chosen fit | Huber et al. 2009 form *(verify)* |
+| Huppert–Sparks coefficient 0.1 | wall flux | published coefficient, unverified | *(verify)* |
+| `rock.crustSilica` 66, `rock.deepCrustSilica` 58, `RockTable` H2O column | assimilation | chosen | vanilla stone has no composition; upper-crust average; setting |
+| `water.initialDepth` 20 m, S_y 0.1 where unknown, `infiltration = min(1, K/rate)` | groundwater | initial condition / closure | relaxed away by recharge within the first simulated years |
+| `water.minBodyCells` 4 | fixed heads | chosen | separates a lake from a puddle or a bucket |
+| saturation ramp `0.5 + (R − d)/(2R)` | shallow state | closure | hephaestus capillary ramp |
+| α = 7e-4 1/K | porous Rayleigh number | material constant | water near 100 °C; varies 2e-4 to 1e-3 |
+| advection clamp 0.2 of a cell's heat capacity per step | hydrothermal | numerical | hephaestus stability bound |
+| lazy catch-up after more than 8 owed steps | heat stepping | numerical | below that, stepping is cheaper than the closed form |
+| 5 K feature evaluation quantum | features | numerical | re-evaluation trigger only |
+| `scale.sulfurDisplayThickness` 0.02 m, `scale.sheetDisplayThickness` 1 m | expression | display | a scaled block is far larger than the real thing it stands for |
+| `effects.copperDose`, `effects.cookDose` | effects | gameplay | no physical single value at block scale |
+| write shares 50 / 25 / 12.5 / 12.5 %, world slice floor 5 % | budgets | performance | keep every writer and every world moving |
+| legacy `recovery.soilChance`, `recovery.treeChance`, `bombs.interval`, `bombs.count.min|max`, `bombs.power.min|max`, `bombs.radius.min|max` | Paper engines not rebuilt in this stage | legacy rolls and timers | kept unchanged until the succession and products stages replace them; they are random draws and are listed here so nobody takes them for physics |
 | `plumbing.loadDeflection` 3, 1500 m | dike path | parametrised | hephaestus values; a full stress solution is out of scope |
 | `plumbing.stressAzimuth` from a hash | dike strike on flat ground | boundary condition | regional tectonics is not modelled; fixed per site, not drawn per event |
-| `plumbing.maxMoltenDikes` 8 | plumbing | performance | not physics; reported when hit |
-| Gaia site choice, supply, composition, `gaia.siteAge` | Gaia | boundary conditions | world generation |
+| `plumbing.maxMoltenDikes` 8 | plumbing | performance | not physics; when hit the excess stays as overpressure and `dikeCapHits` is reported |
+| Gaia site choice, supply, composition, `gaia.siteAge` | Gaia | boundary conditions | world generation: one seeded draw per site, never per event |
 | sulfur partition D 30–300 | volatiles | uncertain coefficient | literature range, *(verify)* |
 | SO2 share `(T − 100)/300` | gas speciation | empirical | hephaestus fit; a gas equilibrium model is out of scope |
 | `gas.scrubLength` 100 m | scrubbing | uncertain coefficient | concept from Symonds et al. 2001, value chosen |
@@ -779,7 +1161,7 @@ Everything not derived. Material properties and published law coefficients are n
 | felt amplitude `10^M (100 m/r)^1.5` | tremor effect | presentation | hephaestus heuristic; affects shaking only |
 | 1 K allocation, 0.05 K sleep, 1 mm head, 1 ppm gas | activity | numerical tolerances | decide what is stored and stepped, not what happens |
 | `MAX_CHANGE_PER_SUBSTEP` 0.01 | `MagmaSystem` | numerical | existing |
-| cell shift `s`, dike display floor (one block), blackstone as gabbro | expression | display | block resolution, like `scale.lavaDisplayThickness` |
+| cell shift `s`, blackstone as gabbro | expression | display | block resolution, like `scale.lavaDisplayThickness` |
 | `FIXED_SURFACE` water ≥ 2 blocks never evaporates | effects | world protection | removing a sea block by block is not evaporation at this scale |
 | classifier thresholds, `Unrest` alert ratios | naming | existing | observe-only |
 
@@ -790,9 +1172,9 @@ cache and six cached neighbour references per section (fixed up on allocate/free
 
 ```java
 final class HeatSection {
-    final long key; final ScaleDomain domain;
+    final long key; final ScaleDomain domain;   // by domain id (1.2)
     float[] h;            // J/m³ per cell
-    byte[]  mat;          // BlockKind ordinal; the generic crust until a bulk read verified it
+    byte[]  mat;          // BlockKind ordinal; the generic crust (void above SurfaceModel.topY) until a bulk read verified it
     float[] peakC;        // null until something exceeded the aureole grade
     MagmaCells magma;     // null unless a cell holds intruded or melted material (S3)
     double lastStepS; byte rate; int heapSlot; boolean materialVerified;
@@ -807,8 +1189,11 @@ magma is freed. Water, gas, shallow and feature state use 2D patches of 64 × 64
 `Long2ObjectOpenHashMap<…Patch>`, allocated near active volcanoes only.
 
 **The simulation does not need loaded chunks.** A section allocated under unloaded blocks uses the
-generic crust material and is flagged unverified; the first `readSection` after a load fills the
-real materials (blocks win). Only expression, observation and effects need loaded sections.
+generic crust material below `SurfaceModel.topY` and void above, and is flagged unverified; when it
+is loaded it is queued for the observer, and the served read fills the real materials (blocks win;
+the enthalpy correction of 1.2 applies). Nothing reads 4096 blocks in the chunk-load path: a player
+flying over a mature volcano only sets flags, and the observer works them off inside its budget,
+nearest viewer first. Only expression, observation and effects need loaded sections.
 
 **Stepping.** Every engine keeps a binary heap of sections or patches by due time (the house
 pattern of `LavaField`'s sleep heap). A section's own step is
@@ -831,28 +1216,49 @@ roll-over; one block budget per world and tick (`world.blockWrites`) in `BlockWr
 
 ```java
 public final class BlockWriter {
-    public static final int LAVA = 0, MAGMA = 1, FEATURE = 2, ALTER = 3;          // priority classes
-    public void place(int priority, int x, int y, int z, BlockKind kind, byte mode);
-    public void alter(int priority, int x, int y, int z, Alteration op);
-    public void flush(HostWorld world);            // one place() and one alter() call per tick; nearest viewer first within a class
-    public void sectionLoaded(long sectionKey);    // releases what was parked for it
-    public long written(); public long parked();
+    public static final int LAVA = 0, MAGMA = 1, FEATURE = 2, ALTER = 3;          // classes
+    public int allowance(int cls);                 // blocks this class may still queue this tick
+    public void place(int cls, int x, int y, int z, BlockKind kind, byte mode);
+    public void alter(int cls, int x, int y, int z, Alteration op);
+    public void flush(int chunkX, int chunkZ, HostWorld world);   // called by WorldService.serve: one place() and one alter() per chunk
+    public long written();
 }
 ```
 
-Writes to sections that are not `open()` are parked per section in primitive buckets at no per-tick
-cost. `LavaField.sync` is rerouted through it at the highest priority (its own 500-block cap becomes
-its share), so there is one world-wide budget. Per-tick work that is not heap-driven is limited to
+There is no parking. Every writer already knows what it has drawn (`shown` bits for magma, the
+feature stage for features, the baked bit for alterations, the lava field's own sync state), so a
+write for a section that is not open is simply not made; the cell is counted in
+`EngineStats.cellsAwaitingLoad` and is queued again by the ordinary desired-against-shown
+comparison when the section is observed. Nothing unbounded is held for unloaded chunks and nothing
+goes stale. Each class has a guaranteed share of `world.blockWrites` — LAVA 50 %, MAGMA 25 %,
+FEATURE 12.5 %, ALTER 12.5 % (flagged, performance) — and what a class leaves unused goes to the
+others in class order, so a large eruption cannot starve chamber expression or features, and lava
+gets everything when it is alone. `LavaField.sync` is rerouted through it (its own 500-block cap is
+deleted), so there is one world-wide budget. Engines ask `allowance` before building writes. Per-tick work that is not heap-driven is limited to
 plumbing ODEs (a few objects per volcano), dike tips, write draining and inspect sampling. Target
 (reported by a benchmark, not asserted): 50 volcanoes ≤ 2 ms/tick, ≤ 64 MB of fields.
 
-**Threading.** One writer per `WorldRuntime`, as now: Paper wraps every use in
-`synchronized(runtime)`, Fabric runs on the server thread. No engine starts threads. Listener-side
-reads (`holds`, `Fields`) take the same lock on Paper; open: S4 measures `BlockFromTo` contention
-and, if it shows, publishes `holds` as an immutable per-section bitset snapshot. Hook, not enabled:
-heat section steps read neighbours' previous values and write their own section only, so a due
-batch is structured as compute-then-commit and can be fanned out later; `HostWorld` and
-`WorldReads` stay on the world thread.
+**Threading.** One writer per `WorldRuntime`, as now: every use of the simulation state is inside
+`synchronized(runtime)` on Paper, and Fabric runs on the server thread. Three rules make this work
+on Folia as well and keep the lock away from hot listeners:
+
+1. *Simulation never touches the world.* `tick` runs on whatever thread the host uses (Folia: the
+   global tick thread, which owns no chunk). Reads, writes, alterations and observations are queued
+   per chunk and performed by `serve(chunkX, chunkZ)` on a thread that owns the chunk (1.1). On
+   Paper and Fabric the same queue is drained in the same tick by `serveAll`.
+2. *Listeners never take the lock.* Fluid flow, block form, ignite, bucket, creature spawn, item
+   and entity scans ask `FieldView` (1.3): immutable snapshots swapped once per tick. Spawn and flow
+   events are far too frequent to queue behind a heat step. Block changes are noted in the
+   foundation's lock-free change queue, which the next tick drains.
+3. *Viewers are snapshots.* `Host.viewers` returns positions, look targets and held tools captured
+   on the players' own threads (Folia: `EntityScheduler`), so inspect and the feed need no entity
+   access.
+
+Engines start no threads, with the one exception of the ageing job on a private copy (2.6). Hook,
+not enabled: heat section steps read neighbours' previous values and write their own section only,
+so a due batch is structured as compute-then-commit and can be fanned out later. S1 builds
+`WorldService` and `FieldView` (with the heat part) because they shape `Engine`, `HeatSource` and
+`WorldRuntime.tick`; S4 completes them for writes and `holds`.
 
 ## 4. Engine coupling
 
@@ -867,7 +1273,8 @@ MagmaCells ─▶ ReservoirFinder ─▶ Reservoir (pressure, volatiles) ─▶ 
 Reservoir | MeltSource | ManualFeed = MagmaFeed ─▶ MagmaSystem.step ─▶ Conduit.solve ─▶ VentOutput
 VentOutput ─▶ EruptionDriver.feed ─▶ lava (LavaField.source), bombs, ash, flows (host engines, later stages)
            ─▶ GasField.injectSurface (species)        ─▶ HeatField (conduit wall loss, HeatSource)
-LavaWorld.rockTemperatureC ─▶ HeatField top boundary
+LavaWorld (HeatSource: the lava's ground loss, in joules) ─▶ HeatField top cells ─▶ boiling of shallow groundwater
+LavaField.steam over a FIXED_SURFACE column ─▶ steam effect only;  elsewhere ─▶ Groundwater.withdrawKg
 Groundwater ─▶ HeatField (Darcy advection, Nusselt, boiling resupply) ─▶ steam ─▶ Groundwater.withdrawKg
 Groundwater ─▶ ConduitState (Hvorslev inflow) ─▶ VentEnvironment.aquiferInflowKgPerS ─▶ Conduit wet branch
 Reservoir roof, stalled dikes ─▶ GasField.injectSubsurface ─▶ scrubbing (sulfurKgPerM2, acidDose) ─▶ surface layer
@@ -896,8 +1303,10 @@ boolean climate(int x, int z, float[] out);
 void alter(int n, int[] xs, int[] ys, int[] zs, byte[] ops);
 default int aquiferLevel(int x, int y, int z) { return UNKNOWN; }       // generator aquifer, optional
 default void setBiome(int x, int y, int z, String biomeId) {}           // optional, only with world.biomeChanges
+/** Whether expression may replace this block: natural ground, and ores only with express.replaceOres. */
+boolean convertible(int x, int y, int z);
 // Host
-Collection<Viewer> viewers(HostWorld world);        // players: uuid, position, look target, mod version or 0
+Collection<Viewer> viewers(HostWorld world);        // snapshots: uuid, position, look target, held tool, mod version or 0
 void send(Viewer viewer, byte[] message);           // typhon:visual; only for viewers with a mod version
 void effect(HostWorld world, WorldEffect effect);   // vanilla rendering: particles, sounds, shake
 void show(Viewer viewer, InspectView view);         // action bar, boss bar, marker particles
@@ -911,17 +1320,32 @@ The simulation is authoritative; blocks are its expression, written late and onl
 
 | Cell state | Blocks |
 |---|---|
-| `m > 0`, X < `magma.lockUp` | `round(m × blocksPerCell)` blocks of `LAVA` (source, held) |
+| `m > 0`, X < `plumbing.lockUp` | `round(m × blocksPerCell)` blocks of `LAVA` (source, held) |
 | `m > 0`, lock-up ≤ X, T ≥ solidus | the same count of `MAGMA_BLOCK` (mush) |
 | `m > 0`, T < solidus | the same count of `PhaseModel.plutonic(silica)`: `GABBRO` (< 52 wt%), `DIORITE` (< 63), `GRANITE` |
 | rock with `peakC` ≥ 300 °C | `Alteration.BAKE` once (baked bit); `Alteration.CONTACT` on rock blocks adjacent to a shown lava or magma block |
-| dike or sill cell on the sheet's path, molten | at least one block along the sheet plane (display floor, flagged); the true volume stays in `m` |
+| thin sheet (dike, sill) or conduit crossing the cell, real thickness ≥ `scale.sheetDisplayThickness` | every block the sheet plane (or the conduit axis, out to its radius) crosses, one block thick: `LAVA` while molten and flowing, `MAGMA_BLOCK` when locked up or plugging, plutonic rock when frozen. A continuous wall or pipe, not one block per cell. Thinner sheets are not drawn. The true volume stays in the sheet |
 
 Which blocks of a cell are filled: the cell's blocks are ranked by the magma fraction interpolated
 bilinearly from the neighbouring cells to each block centre (ties by local index), so bodies are
 smooth and the count stays volume-true; sheets rank along their plane. Only natural ground is
-replaced (`MODE_CONVERT`): air, fluids, block entities, protected blocks and player builds are
-left alone, and such a block is simply not `shown`. Air is filled only by `Breach`.
+replaced (`MODE_CONVERT`, `HostWorld.convertible`): air, fluids, block entities, protected blocks
+and player builds are left alone, and such a block is simply not `shown`. Ores are not natural
+ground unless `express.replaceOres` is on (default off): a chamber grows around ore blocks and does
+not destroy a world's resources; with the toggle on they are assimilated like stone. Air is filled
+only by `Breach`.
+
+Display blocks of a thin sheet stand for more volume than the sheet has there. Removing one debits
+the sheet by one block's real volume, clamped to what the sheet holds; a sheet that reaches zero is
+dropped and its remaining display blocks turn to plutonic rock. A bucket therefore never takes more
+magma than exists.
+
+Vanilla side effects of the blocks, accepted and stated: `magma_block` damages entities standing on
+it and makes a downward bubble column under water (so a flooded cave over a mushy margin pulls
+swimmers down); lava sources emit light, and a large body is on the order of 2e5 lava blocks per
+km³, so its first expression costs lighting updates. Those are paid inside the write budget, mostly
+in enclosed rock where light does not propagate; `ExpressionBenchmark` and a Fabric game test
+report the cost per 1000 lava blocks, and the MAGMA share is the knob if it is too high.
 
 **Change-driven.** A cell is queued when its class or count changes (X crossing lock-up, T crossing
 the solidus, `m` crossing a block's worth, `peakC` crossing the grade). The queue goes to
@@ -930,18 +1354,20 @@ block, plus the cell's shown kind) records what was actually written; it is set 
 flushed to an `open()` block.
 
 **Suppression of vanilla lava.** `express.holds(x, y, z)` = the block is shown as `LAVA`: one hash
-probe and a bit test. `WorldRuntime.holds` ORs it with `lava.holds` and `geo.holds`; both hosts'
-hooks ask only that:
+probe and a bit test. `FieldView.holds` (1.3) is the published union of it with `lava.holds` and
+`geo.holds`, one bitset per section; both hosts' hooks ask only that, without the world lock:
 
 - Paper `TyphonWorlds`: `BlockFromToEvent` (no flow from or into a held block), `BlockFormEvent`
   (no cobblestone/stone/obsidian from held lava), `PlayerBucketFillEvent` (see below),
   `BlockIgniteEvent`/`BlockBurnEvent` with cause `LAVA` from a held block (no fire spread from
   chamber lava through cave air).
 - Fabric: `FlowingFluidMixin`, `LavaFluidMixin` (random-tick fire), `LiquidBlockMixin` (reactions)
-  ask `TyphonMod.holds`, which becomes `runtime.holds`.
+  ask `TyphonMod.holds`, which becomes `runtime.view().holds`.
 
 **Player interaction and reconcile (blocks win against `shown`).** While loaded through
-`blockChanged`, on load through `RegionLayer.reconcile` of `magma.cells` (one `readSection`):
+`blockChanged`; after a load through the observer's served read (`Engine.sectionObserved`), not in
+the chunk-load path. `RegionLayer.reconcile` of `magma.cells` itself reads no blocks: it marks the
+section as awaiting observation, and the section stays closed for expression until that read came:
 
 | Found | Result |
 |---|---|
@@ -959,10 +1385,15 @@ magma pressure there (`lithostatic + overpressure − ρ_m g Δz`) exceeds the c
 `Q = C ΔP` through a one-block slot (`C = w³ l / (12 η L)` with block dimensions), bounded by the
 write budget; the volume is withdrawn from the feeding body; filled blocks become magma cells
 (held, cooled, tracked like the rest). A viscous or locked body barely moves; a hot basaltic one
-floods a tunnel. If the cavity reaches open sky the breach is handed to plumbing as a
-`FlankBreakout` and the lava field takes over. This is what a player digging into a chamber
-causes, and it is the kept "lava seeping into caves during eruption" effect, now where a conduit,
-dike or chamber really meets a cave. `effects.breach` (WORLD toggle, default on) lets a server
+floods a tunnel. In cave-rich rock this means that every cave touching a pressurised body fills,
+continuously while the pressure lasts: that is what magma does to voids, the volume is conserved
+(it leaves the body, which depressurises), and the rate is bounded by the slot law and the write
+share. Caves inside the footprint of a body that formed during ageing are filled the same way as it
+is first expressed. If the cavity reaches open sky the breach is handed to plumbing as a
+`FlankBreakout` and the lava field takes over. This is what a player digging into a chamber or
+an active conduit causes, and it is the kept "lava seeping into caves during eruption" effect, now
+where a conduit, dike or chamber really meets a cave. It needs a shown block, so it happens in
+loaded sections and is caught up when a section is observed after loading. `effects.breach` (WORLD toggle, default on) lets a server
 forbid the block writes; the pressure physics is not affected.
 
 ## 6. Persistence
@@ -973,10 +1404,11 @@ matches (rule stated in each layer's javadoc).
 
 | Layer id | Step | Content | `keep()` | Reconcile (blocks win) |
 |---|---|---|---|---|
-| `heat.cells` | S1 | per section: owner uid, shift, lastStepS, rate, flags; `mat` bytes; temperature quantised to u16 (0.05 K, −200..3076 °C) converted to/from enthalpy; `peakC` u8 log scale where present | regions with a due section inside the lag window | `mat` re-derived from blocks; state itself is not block-derived |
+| `heat.cells` | S1 | per section: domain id, lastStepS, rate, flags; `mat` bytes; `h` as raw f32 (bit-exact, so conservation holds across a save); `peakC` u8 log scale where present | regions with a due section inside the lag window | none in the load path: the section is flagged unverified and queued for the observer, which re-derives `mat` |
+| `field.surface` | S1 | per patch: `SurfaceModel` top y (i16) and observed bit per column cell | no | none (observations overwrite) |
 | `water.columns` | S2 | per patch: head f32, flags, observed aquifer level, shallowC, steam flux, budget counters | no | fixed-head flags re-derived from `WorldReads` when loaded |
 | `gas.surface` | S2 | per patch: 3 species u16 log scale, `sulfurKgPerM2` f32, `acidDose` f32, vegetation dose | no | none |
-| `magma.cells` | S3 (+`shown` used from S4) | per section with magma: `m` u8, silica u8 (40 + 0.15625 b wt%), h2o/co2/s u16 (wt% × 1e3), bodyId u16, flags (plutonic, baked), shown kind + shown bits | always (the simulation needs magma while chunks are unloaded) | section 5 |
+| `magma.cells` | S3 (+`shown` used from S4) | per section with magma: `m` u8, `sheetM` u8, silica u8 (40 + 0.15625 b wt%), h2o/co2/s u16 (wt% × 1e3), bodyId u16, flags (plutonic, baked, pooled, conduit), shown kind + shown bits | always (the simulation needs magma while chunks are unloaded) | section 5, through the observer |
 | `geo.features` | S5 | per patch: feature kind, stage, anchor x/y/z, stored water and sulfur mass, the original blocks of the pit for restoration | no | a feature whose anchor block is gone is retired |
 
 Regions are read lazily, when a due step, a query near a loaded section or a volcano's index needs
@@ -984,11 +1416,17 @@ them; nothing is read wholesale at world open (unlike `lava.cells`). Each volcan
 region keys with live magma or due heat sections so the heaps can be rebuilt on open without
 listing directories. Each engine tracks its dirty regions in a `LongOpenHashSet` and marks them in
 `beforeSave` (no scan). `WorldRuntime.save()` calls every engine's `beforeSave` before
-`store.save()`. `delete(volcano)` freezes the volcano's magma cells to rock (they stay in the
-world), drops its plumbing objects and releases its domain's heat sections to the world layer.
+`store.save()`. Ownership: **the step that creates a layer wires it completely** — registration,
+`save`, `close`, `delete`, `sectionObserved`/unload and its round-trip test — so S1 to S3 each end
+with their state surviving a restart; S4 adds only what expression needs. Conservation tests
+compare the float fields against budget counters kept in double, to a relative 1e-5 (float
+rounding; the counters themselves close to 1e-9). `delete(volcano)` freezes the volcano's magma to
+rock (it stays in the world), drops its plumbing objects and clears the owner of its domains; the
+sections keep their domain and relax (1.2).
 
 `world.json` format 2 (strict keys): `clockS` is owned and always written by `WorldRuntime`; adds
-`lavaPockets` (at most 256 Gaia candidates `x, y, z, blocks` from `CaveObserver`).
+`domains[]` (1.2) and `lavaPockets` (at most 256 Gaia candidates `x, y, z, blocks` from
+`CaveObserver`).
 
 `volcano.json` format 2 (strict keys): adds
 
@@ -996,17 +1434,23 @@ world), drops its plumbing objects and releases its domain's heat sections to th
 mode        "manual" | "dynamics"
 vents[]     { name, x, y, z, shape: "crater"|"fissure", angle, length, origin: "main"|"user"|"flank" }
 plumbing    { site { supply Magma, stressAzimuth }, source { overpressurePa } | null,
-              dikes[] { id, state, arrest, path[], breadthM, openingM, volumeM3, magma, stalledS },
-              sills[] { id, x, y, z, radiusM, volumeM3 },
+              dikes[] { id, state, arrest, path[], breadthM, openingM, volumeM3, enthalpyJ, ageS, magma, stalledS },
+              sills[] { id, x, y, z, radiusM, thicknessM, volumeM3, enthalpyJ, ageS, magma },
               conduits[] { vent, feed, lengthM, radiusM, quietS },
-              reservoirs[] { id, overpressurePa, gas { h2o, co2, so2, h2s } },   // geometry is rebuilt from cells
-              crust[] { depthM, densityKgPerM3 }, gasBudget { … }, deformation { upliftM },
+              reservoirLinks[] { id },                                           // reservoirs are in world.json: see below
+              crust[] { depthM, densityKgPerM3 }, gasBudget { … }, magmaBudget { … }, deformation { upliftM },
+              age { targetS, doneS } | null, aged { eruptions[] { atS, volumeM3, style } },
               regions[] }                                                        // region keys with live state
 magma       { config (the remaining fields), state (driver bookkeeping: erupting, eruptionElapsedS, owed/seen counters) }
 ```
 
-Reconcile on open: reservoirs are re-labelled from `magma.cells`; a stored reservoir id with no
-cells is dropped; a dike or sill whose cells are gone is dropped. No migrations: files of format 1
+Reservoirs are world-level, so `world.json` holds `reservoirs[] { id, overpressurePa,
+gas { h2o, co2, so2, h2s }, pool { enthalpyJ, volumeM3, silica, h2o, co2, s } | null }`: the pool
+state is authoritative for pooled cells and must be stored; the geometry is rebuilt from cells.
+
+Reconcile on open: reservoirs are re-labelled from `magma.cells` (pooled flags restore pool
+membership); a stored reservoir id with no cells is dropped; a dike or sill whose volume is zero is
+dropped. No migrations: files of format 1
 are set aside as `.unreadable`, as the store already does.
 
 ## 7. Commands
@@ -1040,6 +1484,12 @@ public final class CommandTree {
 public final class TyphonCommands { public static CommandTree build(Host host); }   // the one definition
 ```
 
+Position rule: a command that acts "at your position" takes an optional trailing
+`at <x> <y> <z> [world]` (`Arg.position`). A player may leave it out; console and web must give it,
+and the error says so. No command needs a player to exist, so the whole tree is usable from the
+console and from the web API. Every group node run without arguments prints the usage of its
+children that the sender may use, and `/typhon help [path…]` prints the same for any path.
+
 Executors call `WorldRuntime`/`WorldVolcano`/`Plumbing` directly, plus a small `HostActions`
 interface for what only a host can do (teleport a player, give the inspect tool, legacy Paper-only
 engines: bombs, flows, caldera, landslide, builder, succession, web tokens, map re-render). A verb
@@ -1067,27 +1517,45 @@ Adapters (thin; no command logic):
   `POST /v1/commands/run {root, args[]}` dispatches with a `WebSender` and returns `Reply.data` and
   lines. A token carries a permission set (default `typhon.*`; configurable per token in the web
   config). The typed routes stay as thin wrappers over the same executors:
-  `GET /volcanoes`, `GET /volcanoes/{v}`, `GET|PATCH /volcanoes/{v}/config`,
+  `GET /volcanoes`, `POST /volcanoes {name, mode, world, x, y, z}` (create; the web had none),
+  `GET /volcanoes/{v}`, `GET|PATCH /volcanoes/{v}/config`,
   `GET /volcanoes/{v}/vents[/{vent}]`, `POST /volcanoes/{v}/start|stop` (optional `vent`),
   `POST /volcanoes/{v}/mode`, `GET /volcanoes/{v}/plumbing`, `GET /inspect?world&x&y&z`,
   `GET|PATCH /settings/{global|world/{w}|volcano/{v}}`, `GET /debug/engines`. Removed: the
-  per-vent `metrics`, `status`, `builder` and `record` routes (their data is in `GET /volcanoes/{v}`
-  and the vent object). The bundled web UI is updated in the same commit; the remote UI at
+  per-vent `metrics`, `status`, `builder` and `record` routes. Their data moves into the vent
+  object of `GET /volcanoes/{v}/vents/{vent}`, and `VolcanoCrossSection.tsx`, `VentDetail.tsx` and
+  `VolcanoDetail.tsx` are changed to read it there:
+
+  | Old metrics field | New field of the vent object |
+  |---|---|
+  | `summitY`, `baseY`, `lowestCoreY`, `averageVentHeight` | `geometry.summitY`, `.baseY`, `.lowestCoreY`, `.averageVentHeight` |
+  | `craterRadius`, `calderaRadius`, `isCaldera` | `geometry.craterRadius`, `.calderaRadius`, `.caldera` |
+  | `isFlowingLava`, `currentFlowLength`, `longestFlowLength` | `lava.flowing`, `lava.currentFlowLength`, `lava.longestFlowLength` |
+  | `silicateLevel` (fraction) | `magma.silicaWt` (wt%; the colour functions take wt%) |
+  | `bombMaxDistance` | `bombs.maxDistance` (Paper only; absent elsewhere) |
+  | `seaLevel` | `datumY` (the world's `scale.datumY`) |
+  | `statusScaleFactor` | removed; the UI shows `alert` and the `unrest` numbers |
+  | `style`, `name` | unchanged; adds `classifiedStyle` |
+
+  The bundled web UI is updated in the same commit; the remote UI at
   typhon-ui.alex4386.me must be deployed together with the release.
 
 ### 7.2 The command tree
 
-`<v>` is a volcano name, `<vent>` a vent name; `[x]` optional; `a|b` a choice. `/vol` is an alias of
-`/volcano`. Permission nodes are in the right column.
+`<v>` is a volcano name, `<vent>` a vent name (the first vent is `main`); `[x]` optional; `a|b` a
+choice; `[at …]` is the position rule of 7.1. `/vol` is an alias of `/volcano`. Permission nodes
+are in the right column; a line without one uses its parent's.
 
 ```
 /typhon                                            version, help for what the sender may use         typhon
-/typhon create <name> [manual|dynamics]            volcano with a site and a main vent at your position   typhon.create
+/typhon help [path…]                               usage of any command path
+/typhon create <name> [manual|dynamics] [at …]     volcano with a site and a main vent               typhon.create
 /typhon list [world]                               volcanoes: mode, alert, erupting, distance         typhon.list
-/typhon near                                       volcanoes and vents affecting your position, hazards here   typhon.near
+/typhon near [at …]                                volcanoes and vents affecting the position, hazards there   typhon.near
 /typhon inspect [on|off]                           toggle inspect mode (gives the tool)               typhon.inspect
 /typhon inspect layer <overview|heat|water|gas|lava|magma>
-/typhon inspect pin [label]                        pin the block you look at (at most 8)
+/typhon inspect depth <blocks|off>                 probe that far below the block you look at
+/typhon inspect pin [label] [at …]                 pin the block you look at, or a position (at most 8)
 /typhon inspect unpin <n|all>
 /typhon inspect pins                               table of pinned points, current values
 /typhon inspect watch [seconds]                    trend of the pins over the window (default 60)
@@ -1096,59 +1564,93 @@ Adapters (thin; no command logic):
 /typhon settings volcano <v> [key] [value|inherit]
 /typhon gaia                                       status: enabled worlds, quotas                     typhon.gaia
 /typhon gaia enable|disable <world>                                                                   typhon.gaia.worlds
-/typhon gaia spawn [world]                         survey loaded candidates and create a site now     typhon.gaia.spawn
-/typhon gaia candidates [world]                    lava pockets seen, with scores                     typhon.gaia
-/typhon gaia spacing [blocks]                      get/set the minimum distance between sites (was bubble)   typhon.gaia
-/typhon recover [on|off]                           succession tool (was successor)                    typhon.recover
+/typhon gaia spawn [here|<world>] [at …]           here: a site at the position; else survey and pick   typhon.gaia.spawn
+/typhon gaia candidates [world]                    lava pockets seen, with scores
+/typhon gaia spacing [blocks]                      get/set the minimum distance between sites (was bubble)
+/typhon recover [on|off]                           recovery tool (was successor)                      typhon.recover
 /typhon web [token [duration]]                     dashboard link / temporary token                   typhon.web
 /typhon debug engines [reset]                      per-engine tick cost, active/sleeping cells, lag, writes   typhon.debug
-/typhon debug budget <heat|water|gas> [v]          energy / water / gas budgets and imbalance
-/typhon debug section <heat|water|gas|magma> <x1> <z1> <x2> <z2> [file]   cross-section along a line → file
+/typhon debug budget <heat|water|gas|magma> [v]    energy / water / gas / magma budgets and imbalance
+/typhon debug section <heat|water|gas|magma> <x1> <z1> <x2> <z2> [world] [file]   cross-section along a line → file
 /typhon debug dump <v> [file]                      full plumbing state as JSON → file
-/typhon debug cell [x y z]                         raw cell values (default: the block you look at)
+/typhon debug cell [x y z [world]]                 raw cell values (default: the block you look at)
 /typhon debug map <v>                              re-render the web map of a volcano (was bluemap_rerender)
 
 /volcano                                           same as /typhon list                               typhon.list
-/volcano <v>                                       info: mode, alert, style, vents, reservoirs, record   typhon.volcano.info
-/volcano <v> start [vent]                          dynamics: run supply and physics; manual: erupt the vent   typhon.volcano.start
-/volcano <v> stop [vent]                           dynamics: pause; manual: end the eruption          typhon.volcano.stop
+/volcano <v>                                       info: mode, paused, alert, style, vents, reservoirs, record, aged eruptions   typhon.volcano.info
+/volcano <v> help                                  what can be done with this volcano
+/volcano <v> start [vent] [manual|reservoir]       open a conduit at the vent (2.8)                   typhon.volcano.start
+/volcano <v> stop [vent]                           close it                                           typhon.volcano.stop
+/volcano <v> pause | resume                        halt / continue this volcano's physics             typhon.volcano.pause
 /volcano <v> mode [manual|dynamics]                                                                   typhon.volcano.mode
-/volcano <v> set [key] [value|inherit]             config nodes and volcano settings (shows inherited / overridden)   typhon.volcano.set
+/volcano <v> set [key] [value|inherit]             volcano settings and volcano nodes (shows inherited / overridden)   typhon.volcano.set
 /volcano <v> vent                                  list vents                                         typhon.volcano.vent
-/volcano <v> vent add <name> [crater|fissure] [angle|auto]     at your position                       typhon.volcano.vent.add
-/volcano <v> vent <vent>                           info
-/volcano <v> vent <vent> set [key] [value]         vent-scoped config nodes                           typhon.volcano.vent.set
+/volcano <v> vent add <name> [crater|fissure] [angle|auto] [at …]                                     typhon.volcano.vent.add
+/volcano <v> vent <vent>                           info: alert, forced and classified style, lava and dome statistics, summit with direction and distance from you
+/volcano <v> vent <vent> help
+/volcano <v> vent <vent> set [key] [value|inherit] vent nodes                                         typhon.volcano.vent.set
 /volcano <v> vent <vent> main                      make it the main vent (was switch)                 typhon.volcano.vent.main
-/volcano <v> vent <vent> goto                                                                         typhon.volcano.goto
+/volcano <v> vent <vent> goto [summit] [player]    teleport yourself or a player                      typhon.volcano.goto
+/volcano <v> vent <vent> cool                      freeze this vent's lava (was quickcool)            typhon.volcano.cool
+/volcano <v> vent <vent> build [off|height <y>]    builder (was builder y_threshold)                  typhon.volcano.vent.build
 /volcano <v> vent <vent> remove                                                                       typhon.volcano.vent.remove
-/volcano <v> plumbing                              summary: supply rate, source, reservoirs, dikes, conduits, unrest   typhon.volcano.plumbing
+/volcano <v> vent <vent> erupt dome <start|stop|explode>          manual products (Paper engines)     typhon.volcano.vent.erupt
+/volcano <v> vent <vent> erupt flow [count] [full] [at …]         pyroclastic flow (was pyroclast)
+/volcano <v> vent <vent> erupt collapse <start [radius] [depth]|status|cancel>   caldera (was caldera)
+/volcano <v> vent <vent> erupt slide <start [angle|auto]|status|cancel>          landslide / lateral blast
+/volcano <v> vent <vent> erupt quake [magnitude]                  tremor effect
+/volcano <v> plumbing                              summary: supply, repose estimate, source, reservoirs, dikes, conduits, unrest   typhon.volcano.plumbing
 /volcano <v> plumbing chamber [id]                 pressure, volume, depth, SiO2, T, crystals, H2O/CO2/S, gas fraction
-/volcano <v> plumbing dikes                        id, tip depth, opening, speed, state, arrest cause
-/volcano <v> plumbing conduit                      per vent: length, radius, openness, ascent speed, groundwater inflow
+/volcano <v> plumbing dikes                        id, tip depth, opening, speed, state, arrest cause, cap hits
+/volcano <v> plumbing conduit                      per vent: feed, length, radius, openness, ascent speed, groundwater inflow
 /volcano <v> plumbing gas                          species budget and surface flux
 /volcano <v> plumbing unrest                       quakes/day, tremor, uplift, gas flux, alert
-/volcano <v> plumbing age <years>                  simulate the site's history ahead (job; reports progress)   typhon.volcano.plumbing.age
+/volcano <v> plumbing age <years>|status|cancel    simulate the site's history ahead (job)            typhon.volcano.plumbing.age
+/volcano <v> plumbing freeze                       turn all magma of this volcano to rock             typhon.volcano.plumbing.freeze
 /volcano <v> intrude dike [volumeM3]               one dike pulse from the source or shallowest reservoir   typhon.volcano.intrude
 /volcano <v> intrude sill <depthM> [volumeM3]      one sill at that depth
-/volcano <v> erupt dome <start|stop|explode>       manual products (Paper engines)                    typhon.volcano.erupt
-/volcano <v> erupt flow [count] [full]             pyroclastic flow (was pyroclast)
-/volcano <v> erupt collapse [radius] [depth]       caldera (was caldera; no oceanY argument)
-/volcano <v> erupt slide [angle|auto]              landslide / lateral blast
-/volcano <v> erupt quake [magnitude]               tremor effect
-/volcano <v> build [off|height <y>]                builder (was builder y_threshold)                  typhon.volcano.build
-/volcano <v> recover [on|off|here]                 succession (was succession / trigger)              typhon.volcano.recover
-/volcano <v> goto [summit]                         teleport to the main vent or the summit            typhon.volcano.goto
-/volcano <v> cool                                  freeze all lava (was quickcool)                    typhon.volcano.cool
+/volcano <v> recover [here [at …]]                 recovery status / run it once at the position (was succession trigger)   typhon.volcano.recover
+/volcano <v> goto [summit] [player]                teleport to the main vent or the summit            typhon.volcano.goto
+/volcano <v> cool                                  freeze all lava of the volcano                     typhon.volcano.cool
 /volcano <v> rename <name>                                                                            typhon.volcano.rename
 /volcano <v> delete                                                                                   typhon.volcano.delete
 ```
+
+Notes on what changed in behaviour, so nothing is lost silently:
+
+- **Manual products are per vent**, as they were (`vent <vent> erupt …`); the volcano level has no
+  `erupt`. `erupt flow` starts at the given position; for a player the default is their own
+  position, as today, and for console and web it is the vent's summit.
+- **Collapse and slide keep their life cycle**: `start`, `status` (the old progress display) and
+  `cancel` (was `clear`/`reset`). The landslide direction is the vent node `slide.angle`
+  (`set slide.angle <degrees|auto>`, was `setAngle`); the old `config` step runs as part of
+  `start`. `auto` is the azimuth of the steepest descending flank around the vent, read from the
+  terrain: the legacy `Math.random()` direction is gone. `erupt collapse` has no `oceanY` argument
+  (the water level is read from the world).
+- **Dome statistics** (the old `lavadome` with no argument) and the **summit** (position, direction
+  and distance from the sender, the old `summit`) are part of `vent <vent>`. `summit reset` is
+  removed: the summit is read from the cached terrain, which block changes invalidate.
+- **Teleporting another player** is kept (`goto … [player]`).
+- **Recovery has one switch**: the node `recovery.enabled` (volcano node, vent override). The
+  command only reports and triggers; `/typhon recover` only toggles the tool.
+- **A volcano at your feet without a name** (the old `/typhon create` with no arguments) is
+  `/typhon gaia spawn here`.
+- **Listing per world** (the old `gaia worlds <w> volcano`) is `/typhon list [world]`. The two
+  permissions `typhon.gaia.worlds.enable` and `.disable` are one node, `typhon.gaia.worlds`.
+- **Manual status** is gone (2.8 says what replaces it). **Per-volcano and per-vent `help`** are
+  kept as `help` nodes generated from the tree.
+- **Names that stay**: besides `/typhon`, `/volcano`, `/vol`, `create`, `start` and `stop`, the
+  words `list`, `near`, `settings`, `gaia`, `web`, `debug`, `set`, `rename`, `delete`, `help` and
+  the node groups `bombs.*`, `explosion.*`, `vent.*` are kept on purpose: they were reviewed and
+  are already the plain word for what they do. Everything else is renamed (tables in 7.3).
 
 Example output:
 
 ```
 > /typhon create Etna dynamics
 Created volcano "Etna" (dynamics) at 120, 71, -340.
-Site: supply 0.05 m3/s of basalt (50.0 wt% SiO2, 1200 C, 1.0 wt% H2O, 0.2 wt% CO2, 0.12 wt% S); melt source 5000 m below the datum.
+Site: supply 0.05 m3/s of basalt (50.0 wt% SiO2, 1200 C, 1.0 wt% H2O, 0.2 wt% CO2, 0.12 wt% S) at pace x1000; melt source 5000 m below the datum.
+The source sends a pulse of about 0.1 km3 every 66 simulated years (about 8 h of uptime at this pace).
 No reservoir yet. Use "/volcano Etna plumbing age <years>" to simulate its history, or wait.
 
 > /volcano Etna mode
@@ -1156,7 +1658,7 @@ Etna is in dynamics mode: physics decides eruptions. "/volcano Etna mode manual"
 
 > /volcano Etna plumbing
 Etna - dynamics, alert MINOR_ACTIVITY, not erupting
-Supply    0.048 m3/s delivered (site 0.050 m3/s); source at 21.4 / 30.0 MPa
+Supply    0.048 m3/s delivered (site 0.050 m3/s, pace x1000); source at 21.4 / 30.0 MPa, repose 66 y
 Reservoir #1  1.9 km deep, 0.82 km3, 12.6 / 30.0 MPa, 54.1 wt% SiO2, 1068 C, 31 % crystals, gas 2.1 vol%
 Reservoir #2  3.6 km deep, 0.11 km3, 4.0 / 30.0 MPa, 50.3 wt% SiO2, 1150 C, 12 % crystals
 Dikes     3 molten (1 propagating, tip 1.2 km deep, 0.4 m/s), 17 frozen
@@ -1168,13 +1670,17 @@ Unrest    14 quakes/day, uplift 3.1 cm, gas 41 kg/s (CO2 33, SO2 2, H2S 6)
 #20 STALLED_MOLTEN tip 2480 m deep, opening 1.4 m, arrest NEUTRAL, freezes in 3.2 y
 #19 FEEDING_SILL  sill 2470 m deep, radius 610 m, 0.9 m thick
 
-> /volcano Etna set magma.lockUp
-magma.lockUp = 0.5 (inherited from global "config")
+> /volcano Etna start
+Etna is in dynamics mode, so "start" opens a conduit on the reservoir under vent "main" by hand.
+Opened: reservoir #1 at 12.6 MPa. Physics decides how it erupts and when it ends; "/volcano Etna stop" plugs it.
+
+> /volcano Etna set plumbing.lockUp
+plumbing.lockUp = 0.5 (inherited from global "config")
 > /volcano Etna set plumbing.supply 0.5
 plumbing.supply = 0.5 m3/s (set on volcano "Etna"; global "config" has 0.05)
 
 > /typhon debug engines
-engine    last ms  avg ms  active  sleeping  lag s  written  parked
+engine    last ms  avg ms  active  sleeping  lag s  written  awaiting load
 plumbing    0.021   0.018       6         0      0        0       0
 heat        0.412   0.230    1843     30112      0        0       0
 water       0.090   0.071     512      7680      0        0       0
@@ -1187,13 +1693,26 @@ lava        0.000   0.000       0         0      0        0       0
 Wrote 3 420 cells to typhon/dumps/section-heat-1733812345.tsv (columns: distanceM, y, elevationM, temperatureC, peakC, melt, magma, saturation)
 
 > /typhon inspect on
-Inspect mode on. Look at a block; right-click to change the layer, left-click to pin.
+Inspect mode on. Look at a block; right-click to change the layer, left-click to pin, sneak + scroll to probe deeper.
 ```
 
 ### 7.3 Config nodes
 
 `ConfigNode(key, type, min, max, unit, description, scope VOLCANO|VENT, choices)`; the registry
-`ConfigNodes` uses the key grammar of settings (dots). `/volcano <v> set` lists settings of volcano
+`ConfigNodes` uses the key grammar of settings (dots). Settings and nodes share one key space
+under `set`, so a group prefix (the text before the first dot) belongs to exactly one kind, and
+registration fails on a clash (test):
+
+- settings: `scale`, `speed`, `world`, `budget`, `heat`, `water`, `gas`, `geo`, `plumbing`, `rock`,
+  `conduit`, `clast`, `unrest`, `effects`, `express`, `gaia`, `inspect`, `visual`;
+- volcano nodes: `source` (the magma the site supplies), `lava.acceptPoured`, `lava.allowPickUp`,
+  `recovery`;
+- vent nodes: `magma` (the magma of this vent's manual feed), `eruption`, `lava.supply`, `bombs`,
+  `explosion`, `vent`, `slide`, and `recovery` as an override.
+
+`set` lists its keys grouped by prefix with the kind beside each group. A node may be set to
+`inherit`: a vent's `magma.*` then follows the volcano's `source.*`, and `recovery.*` on a vent
+follows the volcano. `/volcano <v> set` lists settings of volcano
 scope (through `Resolved.describe()`, so inherited and overridden values are shown) and volcano
 nodes; `/volcano <v> vent <vent> set` lists vent nodes. The web `GET|PATCH config` returns both with
 `{key, type, value, min, max, unit, description, choices, source, inherited, pinned}`; the UI
@@ -1206,24 +1725,25 @@ groups by the text before the first dot. One behaviour per node on every path (c
 | `erupt:style` | `eruption.style` | vent node (manual mode) |
 | `erupt:autoconfig confirm` (command only) | removed (`eruption.style` always applies its preset) | |
 | `lavaflow:supply` | `lava.supply` (m³/s; 0 = the style's rate) | vent node |
-| `lavaflow:silicateLevel` (fraction) | `magma.silica` (wt%) | volcano node |
-| `lavaflow:gasContent` (0..1) | `magma.water` (wt%) | volcano node |
-| `magma:supplySilicaWt`, `magma:supplyTemperatureC`, `magma:supplyWaterWt` | `magma.silica`, `magma.temperature`, `magma.water`; new `magma.co2`, `magma.sulfur` | volcano nodes (the site's supply and the manual feed share them) |
+| `lavaflow:silicateLevel` (fraction, per vent) | `magma.silica` (wt%) | vent node: composition stays per vent |
+| `lavaflow:gasContent` (0..1, per vent) | `magma.water` (wt% H2O) | vent node. The old value was a dimensionless knob with no defined relation to a water content, so no conversion exists or is offered; the documentation gives typical values (basalt 0.5–1, andesite 2–4, rhyolite 4–6 wt%) |
+| `magma:supplySilicaWt`, `magma:supplyTemperatureC`, `magma:supplyWaterWt` | `source.silica`, `source.temperature`, `source.water`; new `source.co2`, `source.sulfur` | volcano nodes (the site's supply). The vent nodes `magma.silica`, `magma.temperature`, `magma.water`, `magma.co2`, `magma.sulfur` inherit them |
 | `magma:supplyRateM3PerS` | `plumbing.supply` | setting |
 | `autostart:enable` | `/volcano <v> mode` | |
 | `magma:chamberVolumeM3`, `chamberDepthM`, `hostTemperatureC`, `coolingTimeS`, `crystalSettlingTimeS`, `degassingTimeS`, `wallStrengthPa`, `wallStrengthVariation`, `conduitRadiusM`, `liquidusBasaltC`, `liquidusRhyoliteC`, `liquidusWaterDepressionCPerWt`, `crystallisationIntervalC` | removed (emergent, or `PhaseModel`) | |
 | `magma:roofStrengthPa`, `shearModulusPa`, `poissonRatio`, `crustDensityKgPerM3` | `rock.roofStrength`, `rock.shearModulus`, `rock.poissonRatio`; crust density from blocks | settings |
-| `magma:compressibilityPerPa`, `crystalSilicaDeficitWt` | `magma.compressibility`, `magma.crystalSilicaDeficit` | settings |
+| `magma:compressibilityPerPa`, `crystalSilicaDeficitWt` | `plumbing.meltCompressibility`, `plumbing.crystalSilicaDeficit` | settings |
 | `magma:frictionFactor`, `fragmentationPorosity`, `permeabilityM2`, `gasViscosityPaS`, `bubbleDiameterM`, `coalescenceViscosityPaS`, `slugLengthRadii`, `slugEjectaMassRatio`, `thermalDiffusivityM2PerS`, `criticalGraetz`, `brittleStressPa`, `domeViscosityPaS`, `collapseRichardson`, `fountainOpacityRateKgPerS` | `conduit.friction`, `conduit.fragmentationPorosity`, `conduit.permeability`, `conduit.gasViscosity`, `conduit.bubbleDiameter`, `conduit.coalescenceViscosity`, `conduit.slugLength`, `conduit.slugEjectaRatio`, `conduit.thermalDiffusivity`, `conduit.criticalGraetz`, `conduit.brittleStress`, `conduit.domeViscosity`, `conduit.collapseRichardson`, `conduit.fountainOpacityRate` | settings |
 | `magma:ashMedianM`, `fluidClastMedianM`, `clastSigmaPhi`, `bombSizeM`, `pdcFinesSizeM`, `clastDensityKgPerM3`, `clastDragCoefficient`, `clastHeatCapacityJPerKgK`, `clastHeatTransferWPerM2K` | `clast.ashMedian`, `clast.fluidMedian`, `clast.sigmaPhi`, `clast.bombSize`, `clast.pdcFinesSize`, `clast.density`, `clast.drag`, `clast.heatCapacity`, `clast.heatTransfer` | settings |
 | `magma:atmosphericPressurePa`, `airDensityKgPerM3`, `waterDensityKgPerM3` | removed (standard atmosphere from elevation; constants) | |
 | `magma:waterAccessCoefficient`, `optimalWaterRatio`, `waterSuppressionDepthM` | `conduit.waterAccess`, `conduit.optimalWaterRatio`, `conduit.waterSuppressionDepth` | settings |
 | `magma:backgroundQuakesPerDay`, `seismicEfficiency` | `unrest.backgroundQuakes`, `unrest.seismicEfficiency` | settings |
 | `lavaflow:usePouredLava`, `lavaflow:allowPickUp` | `lava.acceptPoured`, `lava.allowPickUp` | volcano nodes |
-| `bombs:explosionPower:min|max`, `bombs:radius:min|max`, `bombs:delay`, `bombs:baseY` | `bombs.power.min|max`, `bombs.radius.min|max`, `bombs.interval`, `bombs.baseY` | vent nodes (Paper) |
+| `bombs:explosionPower:min|max`, `bombs:radius:min|max`, `bombs:delay`, `bombs:baseY` (value or `reset`) | `bombs.power.min|max`, `bombs.radius.min|max`, `bombs.interval`, `bombs.baseY` (a y or `auto`, the old `reset`) | vent nodes (Paper); legacy ranges and timer, flagged in 2.12 |
+| landslide `setAngle`, `config` (commands) | `slide.angle` (degrees or `auto`) | vent node (Paper) |
 | `explosion:bombs:min|max`, `explosion:scheduler:size`, `explosion:scheduler:damagingSize` | `bombs.count.min|max`, `explosion.size`, `explosion.damageSize` | vent nodes (Paper) |
 | `vent:craterRadius`, `vent:type`, `vent:fissureLength`, `vent:fissureAngle` | `vent.radius`, `vent.shape`, `vent.fissure.length`, `vent.fissure.angle` | vent nodes |
-| `succession:enable`, `succession:probability`, `succession:treeProbability` | `recovery.enabled`; the two probabilities stay as `recovery.soilChance`, `recovery.treeChance` until the succession stage (flagged legacy rolls) | volcano nodes (Paper) |
+| `succession:enable` (per vent), `succession [enable|disable]` (per volcano), `succession:probability`, `succession:treeProbability` | `recovery.enabled` (the only switch; volcano node with vent override); the two probabilities stay as `recovery.soilChance`, `recovery.treeChance` until the succession stage (flagged legacy rolls) | volcano nodes with vent override (Paper) |
 | `ash:fullPyroclasticFlowProbability` | removed (column collapse comes from `Conduit`); `erupt flow … full` remains for manual use | |
 | `geoThermal.doEvaporation`, `doFireTicks`, `deterMobSpawn` (JSON only) | `effects.evaporation`, `effects.burn`, `effects.spawnSuppression` | settings |
 | `scale.*`, `speed.*`, `world.biomeChanges` | unchanged | settings |
@@ -1232,27 +1752,30 @@ Command renames:
 
 | Old | New |
 |---|---|
-| `/typhon create [name] [style]` | `/typhon create <name> [manual|dynamics]` (style: `vent <vent> set eruption.style`) |
+| `/typhon create <name> [style]` | `/typhon create <name> [manual|dynamics] [at …]` (style: `vent <vent> set eruption.style`) |
+| `/typhon create` (no name: Gaia volcano at your position) | `/typhon gaia spawn here` |
 | `/typhon successor` | `/typhon recover` |
 | `/typhon constructions`, `/typhon debug test`, `/typhon list` (dead) | removed; `/typhon list` now works |
 | `/typhon debug bluemap_rerender` | `/typhon debug map` |
-| `/typhon gaia worlds <w> …`, `bubble`, `enable-world`, `disable-world` | `/typhon gaia`, `gaia spacing`, `gaia enable|disable <w>`, `gaia spawn`, `gaia candidates` (`balance` removed) |
+| `/typhon gaia worlds <w> …`, `bubble`, `enable-world`, `disable-world` | `/typhon gaia`, `gaia spacing`, `gaia enable|disable <w>`, `gaia spawn`, `gaia candidates` (`balance` removed; `gaia worlds <w> volcano` is `/typhon list <w>`; permissions `typhon.gaia.worlds.enable|disable` become `typhon.gaia.worlds`) |
 | `/vol <v> mainvent …`, `/vol <v> subvent <vent> …` | `/vol <v> vent <vent> …` (main vent is named `main`) |
-| `/vol <v> create <crater|fissure|flank|autovent> <name>` | `/vol <v> vent add <name> [crater|fissure]`; flank vents are made by dikes |
-| `mainvent start` / `stop` (Paper), `/typhon start|stop <v>` (Fabric) | `/vol <v> start [vent]` / `stop [vent]` |
-| `autostart [enable|disable]` | `mode [manual|dynamics]`; the dump is `plumbing` |
+| `/vol <v> create <crater|fissure|flank|autovent> <name>` | `/vol <v> vent add <name> [crater|fissure] [angle|auto] [at …]`; flank vents are made by dikes |
+| `mainvent start` / `stop` (Paper), `/typhon start|stop <v>` (Fabric) | `/vol <v> start [vent] [manual|reservoir]` / `stop [vent]` |
+| `autostart [enable|disable]` | `mode [manual|dynamics]`; the dump is `plumbing`; the `enabled` flag is `pause` / `resume` |
 | `mainvent config <node> [value]` | `set` / `vent <vent> set` |
-| `mainvent status [STATUS]` | removed (alert is derived; `vent <vent>` shows it) |
+| `mainvent status [STATUS]` | removed (alert is derived; `vent <vent>` shows it; a restless volcano is made with `intrude`, 2.8) |
 | `mainvent style [value]` | `vent <vent> set eruption.style` / `vent.shape` |
-| `mainvent info`, `status`, `record`, `summit` | `/vol <v>`, `/vol <v> vent <vent>` |
+| `mainvent info`, `status`, `record`, `summit` | `/vol <v>`, `/vol <v> vent <vent>` (summit position, direction and distance are in the vent info; `summit reset` removed) |
+| `mainvent help`, `/vol <v> help` | `/vol <v> vent <vent> help`, `/vol <v> help` (generated) |
 | `heat` | `/typhon inspect` |
 | `magmachamber`, `dike` (dead) | `plumbing …`, `intrude dike|sill` |
-| `quickcool` | `cool` |
-| `teleport` | `goto` |
-| `succession [enable|disable|trigger]` | `recover [on|off|here]` |
-| `lavadome`, `pyroclast`, `caldera`, `landslide`, `tremor` | `erupt dome`, `erupt flow`, `erupt collapse`, `erupt slide`, `erupt quake` |
+| `quickcool` (per vent) | `vent <vent> cool`; `/vol <v> cool` for all vents |
+| `teleport [player]` | `goto [summit] [player]`, per volcano and per vent |
+| `succession [enable|disable|trigger]` | `set recovery.enabled`, `recover here` |
+| `lavadome` (no argument: statistics) | part of `vent <vent>` |
+| `lavadome <…>`, `pyroclast`, `caldera [r] [d] [oceanY]`/`start`/`clear`, `landslide start|setAngle|config|clear`, `tremor` | `vent <vent> erupt dome <…>`, `erupt flow`, `erupt collapse <start|status|cancel>`, `erupt slide <start|status|cancel>` + `slide.angle`, `erupt quake` |
 | `switch` | `vent <vent> main` |
-| `builder` | `build` |
+| `builder` | `vent <vent> build` |
 | `genesis`, `updaterate`, `shutdown`, `reload`, `save`, `debug`, `reset`, `near` (per volcano) | removed (`/typhon near` remains; saving follows the world save) |
 | `/typhon status <v>`, `/typhon delete <v>` (Fabric) | `/volcano <v>`, `/volcano <v> delete` |
 
@@ -1273,7 +1796,7 @@ public final class InspectSample {                   // mutable, reused; filled 
     public double chamberOverpressurePa, chamberFailurePa;  public FeatureKind feature;
 }
 public final class InspectSession {                  // one per player uuid; dropped on quit
-    public boolean on; public InspectLayer layer; public boolean overlay;
+    public boolean on; public InspectLayer layer; public boolean overlay; public int probeDepth;   // blocks below the target
     public final Pin[] pins = new Pin[8];            // position, label, ring buffer of 120 samples of the layer's value
 }
 public record InspectView(String actionBar, String barTitle, float barFraction, int barColour,
@@ -1288,7 +1811,10 @@ public final class Inspector {
 ```
 
 Every `inspect.updateTicks` (default 5) the inspector takes each inspecting viewer's look target
-(ray of 100 blocks, fluids included, done by the host as part of `Viewer`), samples it, samples
+(ray of 100 blocks, fluids included, captured by the host in the `Viewer` snapshot), moves the
+sample point down by the session's probe depth (so a chamber, a water table or a dike under one's
+feet can be read live without digging or pinning; the action bar then starts with `-40 m`), samples
+it, samples
 pins every 20 ticks into their ring buffers, and builds the view. Layers and what they show:
 
 | Layer | Action bar (vanilla) | Boss bar |
@@ -1304,7 +1830,10 @@ pins every 20 ticks into their ring buffers, and builds the view. Layers and wha
 quit; the tool is a recovery-compass-style item tagged in its `PersistentDataContainer`
 (`typhon:tool = inspect`), not recognised by material. While holding it: right click = next layer,
 sneak + right click = previous layer, left click = pin or unpin the looked-at block, scrolling the
-hotbar while sneaking = change layer (`PlayerItemHeldEvent` cancelled). Without the tool the
+hotbar while sneaking = probe depth up or down by one cell height (`PlayerItemHeldEvent` cancelled).
+A left click with the tool never breaks the block: `PlayerInteractEvent` (left click block),
+`BlockDamageEvent` and, for creative mode, `BlockBreakEvent` are cancelled while the tool is held;
+on Fabric `AttackBlockCallback` returns `FAIL`. Without the tool the
 commands do the same. Output: action bar (the layer's line), boss bar (title + fraction, one bar
 per player, removed when inspect is off), dust particles outlining the target block and each pin
 (colour from the layer's value), only sent to that player. `inspect pins` prints the comparison
@@ -1331,7 +1860,7 @@ bytes before allocating.
 |---|---|---|
 | `PART(3)` | both | `u32 stream, u16 index, u16 count, bytes`. Any encoded message over 32 KiB is split by `Chunker`; `Reassembler` caps a stream at 4 MiB and 64 open streams and drops a stream idle for 10 s. Replaces the refusal of states over 1 MiB. |
 | `INSPECT(4)` | S→C | layer, target `i32 x,y,z`, `u8 kind`, `f32[]` values by fixed slot id (the `InspectSample` fields), volcano name, reservoir id, pins[] (pos, label, last value, 16 history samples) |
-| `INSPECT_CONTROL(5)` | C→S | `u8 op` (ON, OFF, LAYER_NEXT, LAYER_PREV, LAYER_SET, PIN, UNPIN, CLEAR, OVERLAY_ON, OVERLAY_OFF, SUBSCRIBE), `i32 arg`; validated against the player's permission `typhon.inspect` and rate-limited (10 per second) |
+| `INSPECT_CONTROL(5)` | C→S | `u8 op` (ON, OFF, LAYER_NEXT, LAYER_PREV, LAYER_SET, PIN, UNPIN, CLEAR, OVERLAY_ON, OVERLAY_OFF, SUBSCRIBE, DEPTH), `i32 arg`; validated against the player's permission `typhon.inspect` and rate-limited (10 per second) |
 | `PLUMBING(6)` | S→C | volcano uid, mode, supply rate, reservoirs[] (id, bbox, centroid, volume, P, P_fail, T, SiO2, crystals, gas fraction), dikes[] (id, state, polyline as i16 deltas, opening, breadth), sills[] (centre, radius, thickness), conduits[] (vent, length, radius, openness) |
 | `MAGMA_CELLS(7)` | S→C | section key, shift, per cell `u8 m`, `u8 crystals`, `u8 silica`; only sections within range, sent when their version changed |
 | `HEAT_SLICE(8)` | S→C | section key, shift, per cell `u8` log temperature and `u2` state (rock, mush, melt, void); sent when changed by more than one quantum |
@@ -1344,7 +1873,9 @@ bytes before allocating.
 subscriptions, lastSentVersion per key)`. Only volcanoes, sections and patches within the viewer's
 view distance + 64 blocks; nearest first; content version per key so unchanged data is not resent;
 at most `visual.bytesPerTick` per viewer per tick; a new Hello resets the versions (stateless
-resync). Subsurface streams (`PLUMBING`, `MAGMA_CELLS`, `HEAT_SLICE`, `GAS`) are sent only to
+resync). `PLUMBING` and `MAGMA_CELLS` have no vanilla fallback and no consumer in this stage beyond
+the inspect HUD's reservoir line: they are the hook for the later cross-section screens, encoded
+and tested now so that the protocol version does not change again. Subsurface streams (`PLUMBING`, `MAGMA_CELLS`, `HEAT_SLICE`, `GAS`) are sent only to
 viewers who subscribed (inspect on, or a later screen), so ordinary mod players pay nothing for
 them. Snapshot building moves from the hosts (`FabricVolcano.snapshot`, Paper
 `TyphonVisualChannel`) into core.
@@ -1369,6 +1900,7 @@ Core:
   clamp; `EruptionDriver.opensOnFlank`, `reset(new Random())`, `tunables()` (S6).
 - `LavaRheology.liquidusC/solidusC` bodies (delegate to `PhaseModel`); `LavaConfig.ambientC`.
 - `VisualProtocol.MAX_BYTES` refusal path.
+- `LavaField`'s own 500-block cap (`maxBlocksPerStep`), replaced by the LAVA share of `BlockWriter`.
 
 Paper (`server-bukkit`):
 
@@ -1386,7 +1918,8 @@ Paper (`server-bukkit`):
   `VolcanoVentConfigNodeManager`, the `commands:` section of `plugin.yml`.
 - `VolcanoMetamorphism.metamorphoseBlock/evaporateBlock` tables (moved to core `AlterationTable`;
   the tree and plant routines stay), `VolcanoSuccession.returnToNormalBiome` (empty stub),
-  `VolcanoGeoThermal.createTuffRing`, `doSOxDamage`.
+  `VolcanoGeoThermal.createTuffRing` (dead code: it has no caller, so no behaviour is lost),
+  `doSOxDamage`.
 - `TyphonToolEvents`'s `Map<Player, Boolean>` and material-only tool test.
 - Web: `VentConfigController`'s node manager path, per-vent `metrics/status/builder/record` routes,
   `statusScaleFactor` JSON field.
@@ -1404,13 +1937,14 @@ Core JUnit; benchmarks use `BenchmarkReport`, print numbers and never assert tim
 | Area | Tests |
 |---|---|
 | Phase, saturation | enthalpy ↔ temperature round trip and monotonicity; liquidus depression; IAPWS boiling points against table values; `plutonic()` limits |
-| Heat (S1) | 1-D conduction against the erf solution on anisotropic cells; energy conserved to 1e-6 across multi-rate faces, the datum and a domain seam; allocation halo and freeing; closed-form catch-up within tolerance of stepped decay; `speed.heatConduction` scales the result as time does for a pure conduction case; lava rock temperature warms the ground below; step-size independence (1-tick vs 100-tick calls); layer round trip, another version set aside; runs with every section unloaded |
-| Water, steam, gas (S2) | steady head between two fixed heads (analytic parabola); mound relaxation; budget imbalance at rounding level; input priority (surface > aquifer > recharge); sleep and wake; cave observer finds a flooded cave and a lava pocket; boiling latent-heat balance; heat pipe moves energy upward; no boiling above the critical point; gas mass budget closes; CO2 pools in a bowl; scrubbing yields sulfur mass; `speed.hydrothermal` and `speed.gasDiffusion` scaling |
-| Plumbing (S3) | dike arrests by toughness, by neutral buoyancy at the stone/deepslate step, by freezing; parameter sweep of crust densities and magma water (report + assert that all three outcomes occur in the sweep); a warmer path travels further; sill volume law; repeated sills at high supply build a reservoir, at low supply only a pluton (both directions); simulated incubation time within a factor of 3 of the closed form; assimilation raises silica, lowers T, conserves energy and SiO2/H2O/CO2/S mass to 1e-6; cooling: crystals rise, the reservoir leaves the list, cells end plutonic by silica; merge and split labelling; connection relaxation exact at any step; a dynamics eruption starts only through a surface-reaching dike and off-summit arrival raises `FlankBreakout`; groundwater inflow makes the classifier say PHREATOMAGMATIC; manual feed delivers the configured supply and feeds heat and gas; mode switch keeps state; ageing equals stepping the same time; volcano.json format 2 round trip; no `Random` in new packages (grep test) |
-| Expression (S4) | lava inside, magma-block margin, pluton after cooling, baked aureole; block count equals volume; `holds` true exactly for shown lava; write budget shared and respected; parked writes released on load; unloaded catch-up; reconcile: mined lava lowers `m` and `h`, changed pluton is released, water contact is consumed; breach fills a cavity and withdraws volume, a locked body does not flow; unverified sections stay closed |
-| Geothermal (S5) | each feature appears from fields only and retires; determinism (same inputs → same features); sulfur blocks equal deposited mass; pool support blocks give the vanilla states (game test); `EffectRules` and `GasHazard` limits; sea water is never removed; `AlterationTable` covers the legacy table including stone and copper |
-| Commands (S6) | unique paths and permissions; every node has help; dispatch and completion goldens; chat reply and web `Reply.data` come from one executor; generated `plugin.yml` permissions equal the tree; `docs` command table generated from the tree and compared (like `SettingsDocTest`); old names are not accepted |
-| Inspect, protocol (S7) | session lifecycle, pins and ring buffers; sample equals `Fields`; v2 round trip of every message; `PART` reassembly of a 3 MiB state; hostile lengths and stream floods; feed range filter, versioning and byte budget; fallback selection by `modVersion` |
+| Heat (S1) | 1-D conduction against the erf solution on anisotropic cells; energy conserved (relative 1e-5 on the float field against double budget counters) across multi-rate faces, the datum, a domain seam and a save and reload; allocation halo and freeing; closed-form catch-up within tolerance of stepped decay; `speed.heatConduction` scales the result as time does for a pure conduction case; the joules a lava column loses to the ground equal what the heat field gains, and no column is read during a heat step; hot bottom boundary inside a source footprint and background outside; a wrongly assumed surface is corrected with the energy booked; step-size independence (1-tick vs 100-tick calls); layer round trip, another version set aside; runs with every section unloaded |
+| Runtime, threads (S1, completed in S4) | a `TestWorld` that refuses every access outside `serve` of the owning chunk (the Folia contract): engines step, reads are requested and served, nothing touches the world from `tick`; `FieldView` equals `Fields` one tick later and is readable without the lock from another thread; world slices of `budget.tickMillis` sum to the total; a chunk load performs no bulk read |
+| Water, steam, gas (S2) | a bucket of water and a 3-block puddle are not fixed heads, a lake is; a fully flooded cave gives a one-sided constraint; a steam column crossing sections of different rate classes conserves energy; each `speed.*` multiplier changes the time to a steady state and not the state; steady head between two fixed heads (analytic parabola); mound relaxation; budget imbalance at rounding level; input priority (surface > aquifer > recharge); sleep and wake; cave observer finds a flooded cave and a lava pocket; boiling latent-heat balance; heat pipe moves energy upward; no boiling above the critical point; gas mass budget closes; CO2 pools in a bowl; scrubbing yields sulfur mass; `speed.hydrothermal` and `speed.gasDiffusion` scaling; minimal inspect line equals `Fields` |
+| Plumbing (S3) | dike arrests by toughness, by neutral buoyancy at the stone/deepslate step, by freezing; parameter sweep of crust densities and magma water (report + assert that all three outcomes occur in the sweep); a warmer path travels further; a dike from a body denser than its walls leaves sideways and a lateral dike erupts down-slope; sill volume law, rim freezing and laccolith thickening; a thin sheet keeps its own temperature, freezes after `t_s` and hands exactly its volume and enthalpy to the cells; repeated sills at high supply build a reservoir, at low supply only a pluton (both directions); the same run at `speed.plumbing` 1 and 1000 gives the same body at 1/1000 of the time (within tolerance) and the same eruption volume; pooled reservoir: cost per step independent of cell count, energy exchanged through pool faces conserved, un-pooling restores per-cell state; hysteresis prevents relabel thrash at a mushy margin; two volcanoes' bodies merge into one reservoir; dike cap hit keeps the overpressure; simulated incubation time within a factor of 3 of the closed form; assimilation raises silica, lowers T, conserves energy and SiO2/H2O/CO2/S mass to 1e-6; cooling: crystals rise, the reservoir leaves the list, cells end plutonic by silica; merge and split labelling; connection relaxation exact at any step; a dynamics eruption starts only through a surface-reaching dike and off-summit arrival raises `FlankBreakout`; groundwater inflow makes the classifier say PHREATOMAGMATIC; manual feed delivers the configured flux for effusive and explosive styles, is booked as `manualIn`, never ends by itself and feeds heat and gas; `start … reservoir` erupts and ends by physics; a pressurised body ruptures in manual mode too; mode switch keeps state and the stated conduit rules; ageing with hydrothermal held steady equals stepping the same time with hydrothermal off; an ageing job survives a save and reopen; aged eruptions are recorded and write no block; a site in a world with no lava level; volcano.json format 2 round trip; no `Random` in new packages (grep test) |
+| Expression (S4) | lava inside, magma-block margin, pluton after cooling, baked aureole; block count equals volume; `holds` true exactly for shown lava; write budget shared and respected, with every class getting its share during a large eruption; nothing is held for unloaded sections and they catch up when observed; a conduit and a 1 m dike are drawn as continuous blocks; ores are left alone unless `express.replaceOres`; removing display blocks never debits more than the sheet holds; reconcile: mined lava lowers `m` and `h`, changed pluton is released, water contact is consumed; breach fills a cavity and withdraws volume, a locked body does not flow; unverified sections stay closed |
+| Geothermal (S5) | each feature appears from fields only and retires; determinism (same inputs → same features); sulfur blocks equal deposited mass at the display thickness; features do not align to the cell grid on sloping ground; pool support blocks give the vanilla states (game test); `EffectRules` and `GasHazard` limits; sea water is never removed; `AlterationTable` covers the legacy table including stone and copper |
+| Commands (S6) | unique paths and permissions; every node has help; dispatch and completion goldens; chat reply and web `Reply.data` come from one executor; generated `plugin.yml` permissions equal the tree; `docs` command table generated from the tree and compared (like `SettingsDocTest`); old names are not accepted; every command runs from a console sender when given `at …`; settings and nodes never share a prefix |
+| Inspect, protocol (S7) | session lifecycle, pins and ring buffers; probe depth; sample equals `Fields`; v2 round trip of every message; `PART` reassembly of a 3 MiB state; hostile lengths and stream floods; feed range filter, versioning and byte budget; fallback selection by `modVersion` |
 | Hosts | Fabric game tests: chamber lava does not flow or ignite; digging into a pressurised body breaches; magma survives save and reload; potent-sulfur pool, periodic and continuous geyser states; `/volcano` tree registered; inspect packet reaches a mod client. Paper: existing tests keep passing; a MockBukkit-free unit test of `PaperSender`/`AlterationTable` id lookup |
 
 Benchmarks: `HeatFieldBenchmark` (ns/cell, section steps per ms, quiet and plume-active, 10k
@@ -1423,16 +1957,30 @@ completion), `InspectBenchmark`, `VisualFeedBenchmark` (100 viewers), `Subsurfac
 
 ## 12. Implementation steps
 
-Each step ends with the full build green
-(`./gradlew build`, including the Fabric game tests) and one or more conventional commits. A step
-appends an "as built" note to this document where it had to differ.
+Seven steps, in this order. A large step is delivered in **parts**, each its own commit (or
+commits) with the full build green (`./gradlew build`, including the Fabric game tests) before it;
+a part never leaves the tree in a state the next part must repair. A step appends an "as built"
+note to this document where it had to differ.
+
+Debugging is available from the first step, because the inspect tool and the command system come
+late: S1 gives `Diagnostics` (cell values and engine statistics) through each host's existing debug
+command, S2 adds a minimal live inspect line (action bar) for heat, water and gas, and S7 completes
+the tool. Greps in acceptance criteria run over tracked files (`git grep`), so stray copies under
+untracked folders such as `.claude/worktrees/` do not count.
+
+The three questions that shape S1's interfaces are decided above: the threading model (1.1, 3),
+the heat bottom boundary (2.2) and the energy booking between lava and the heat field (2.2).
 
 ### S1 — subsurface grid and heat field
 
-Scope: `engine` (`Engine`, `EngineStats`, `EngineSet`, `StepBudget`; `BlockWriter` is S4), the
+Scope: `engine` (`Engine`, `EngineStats`, `EngineSet`, `StepBudget`, `WorldService` for reads and
+observations, `Diagnostics` with a hook in each host's existing debug command; `BlockWriter` is S4),
+`FieldView` with its ground-temperature part, `Domains` and `SurfaceModel` (`field.surface`), the
+fast `readSection` paths on both hosts, the world slice of `budget.tickMillis`, the setting
+`speed.plumbing` with the conduction accessor, the
 runtime clock, `field` (`ScaleDomain`, `CellGrid`, `RockTable`, `PhaseModel`, `WaterSaturation`,
 `CylinderConduction`, `Fields` with the heat part), `heat` (conduction, Robin top, background,
-lava top boundary, `HeatSource`/`HeatSink`, rate classes, due heap, pairwise faces, lazy catch-up,
+bottom boundary, `LavaWorld` as a `HeatSource` with the closed Robin face under lava, `HeatSource`/`HeatSink`, rate classes, due heap, pairwise faces, lazy catch-up,
 speed multiplier), `HeatLayer` (`heat.cells`), `HostWorld.readSection` and `climate` on all five
 implementations, the read-only `BlockKind` additions (`DENSE_ROCK, SEDIMENT, SOIL, SAND, GRAVEL,
 CLAY, ICE, SNOW`) with both hosts' mappings and exhaustive `ground()` switches.
@@ -1445,7 +1993,10 @@ save), `lava/LavaWorld.java` (reads the runtime clock; `ambientC` → climate),
 `fabric/.../FabricWorld.java`; tests `core/src/test/.../testing/{TestWorld,TerrainWorld}.java`,
 new `field/*Test`, `heat/*Test`, `heat/HeatFieldBenchmark`; `.github/docs/settings.md`.
 
-Acceptance: the S1 tests of section 11 pass; `HeatFieldBenchmark` writes its report; a world with
+Acceptance: the S1 and runtime tests of section 11 pass, including the Folia-contract test world;
+`heat.cells` and `field.surface` survive a save and reopen (S1 wires its own layers);
+`Diagnostics.cell` and `.engines` print in game on both hosts; `HeatFieldBenchmark` writes its
+report, including `readSection` cost per section; a world with
 no volcano allocates no heat section and the heat engine costs nothing per tick; an in-memory
 world (`store == null`) works; `WorldRuntimeTest`/`LavaStoreTest` pass with the promoted clock;
 both hosts build and their existing tests pass.
@@ -1458,7 +2009,10 @@ Scope: `water` (`Groundwater`, `WaterPatch`, `WaterLayer` `water.columns`, `Wate
 Nusselt convection, boiling and the steam heat pipe inside `HeatField`, `gas` (`GasField`,
 `GasPatch`, `GasLayer` `gas.surface`, `GasSpecies`, `GasBudget`, subsurface path with scrubbing,
 surface layer with dense-gas drift, `ppm`), `GasHazard` limits, the water and gas parts of
-`Fields`, optional `HostWorld.aquiferLevel` (default only; Fabric generator query only if cheap).
+`Fields` and `FieldView`, persistence wiring of `water.columns` and `gas.surface`, a minimal
+`Inspector` (one session per player, layers HEAT, WATER and GAS, action-bar line through
+`Host.show`, toggled from the hosts' existing debug command; S7 replaces the toggle and adds the
+rest), optional `HostWorld.aquiferLevel` (default only; Fabric generator query only if cheap).
 
 Files: new `core/.../{water,gas}/*`; changed `heat/HeatField.java`, `field/Fields.java`,
 `world/WorldRuntime.java`, `world/WorldReads.java` (only if a channel helper is needed),
@@ -1470,6 +2024,24 @@ produces steam flux at the surface within simulated days while pure conduction a
 (test); water and gas budgets close; no water block is written by anything; benchmarks report.
 
 ### S3 — magma plumbing, replacing the lumped model, control modes
+
+Three parts, each green and committed on its own:
+
+- **S3a, behaviour-preserving refactor.** `PhaseModel` adopted by `LavaRheology` and the conduit
+  (tests re-baselined), `Magma` with CO2 and sulfur, `VentOutput` species, `MagmaFeed` with
+  `ManualFeed`, `MagmaSystem` as the per-conduit integrator, `EruptionDriver` stepped by the
+  `plumbing` engine, `ControlMode`, `VolcanoRecord` format 2. After S3a every volcano runs on
+  `ManualFeed` (and a `MeltSource`-fed conduit standing in for the old chamber in dynamics mode);
+  manual eruptions behave as before. The `MagmaSystemConfig` fields that the table of 2.7 removes
+  go here, and `.github/docs/volcano/config_nodes.md` loses their rows in the same commit, so the
+  reflected node list, the web UI (which lists whatever is reflected) and the docs stay true
+  between S3 and S6.
+- **S3b, formation.** `Site`, `MeltSource`, `Sheet`, `Dike`, `Sill`, `DikeMechanics`, `MagmaCells` +
+  `MagmaLayer`, `ReservoirFinder`, `Reservoir` with `Pool`, `MagmaTransfer`, `ConduitState`, heat
+  and gas coupling, `speed.plumbing` on the plumbing side, `start`/`stop`/`pause` semantics of 2.8,
+  `intrude`, `plumbing freeze`.
+- **S3c, history and unrest.** `AgeJob` (private copy, worker thread, persistence), `SiteSurvey`
+  and Gaia, `Deformation`, `Seismicity`, `PlumbingEvent` handling on both hosts.
 
 Scope: `plumbing` (everything of 2.6–2.8: `Site`, `MeltSource`, `DikeMechanics`, `Dike`, `Sill`,
 `MagmaCells` + `MagmaLayer` `magma.cells`, `ReservoirFinder`, `Reservoir`, `MagmaTransfer`,
@@ -1483,7 +2055,7 @@ heat coupling (`HeatSource` for conduits, `intrude`, wall flux); gas coupling (o
 species). Hosts: mechanical edits only — Paper `VolcanoAutoStart` reads `Plumbing.lastTick()` and
 events instead of stepping the driver, flank vents come from `FlankBreakout`, `TyphonGaia` creates
 a site and ages it; Fabric `FabricVolcano` likewise. The remaining `MagmaSystemConfig` doubles stay
-reflected under their old node names until S6.
+reflected under their old node names until S6 (S3a keeps the docs page in step, above).
 
 Files: new `core/.../plumbing/*`, `field/CrustColumn.java`; changed `physics/*` (all),
 `driver/EruptionDriver.java`, `lava/LavaRheology.java`, `store/VolcanoRecord.java`,
@@ -1497,22 +2069,33 @@ Files: new `core/.../plumbing/*`, `field/CrustColumn.java`; changed `physics/*` 
 Acceptance: the S3 tests pass, in particular formation in both directions, conservation, the
 neutral-buoyancy sweep and "no `Random`"; a fresh dynamics volcano has no reservoir and no
 eruption until a dike has built one or reached the surface; manual `start`/`stop` and style still
-work on Paper as before (existing manual tests and a new parity test); the benchmark prints time
-to first reservoir and ageing cost for the defaults, and `gaia.siteAge` is confirmed or changed
+work on Paper as before (existing manual tests and a new parity test, already at the end of S3a);
+the benchmark prints time to first reservoir, the silica drift over `gaia.siteAge`, the
+time-scale separation ratio at the default `speed.plumbing`, the cost of one large sill pulse and
+the ageing cost for the defaults, and `gaia.siteAge` and `speed.plumbing` are confirmed or changed
 with a note.
 
 ### S4 — block expression, both hosts
+
+Two parts:
+
+- **S4a, one writer.** `BlockWriter` with class shares and no parking, `WorldService` completed for
+  writes and alterations, `LavaField.sync` rerouted and lava stepping moved into the `lava` engine,
+  `FieldView.holds`, both hosts' fluid hooks on `FieldView`. This is the Folia-sensitive part: it
+  includes the two-region lava front test of 1.1 and records which lava arrangement was kept.
+- **S4b, expression.** `express`, reconcile through the observer, `Breach`, `AlterationTable`, the
+  writable kinds, the game tests.
 
 Scope: `engine/BlockWriter` (shared budget, parking, `LavaField.sync` rerouted, lava-field
 stepping moved into the `lava` engine of `WorldRuntime.tick`), writable `BlockKind` additions
 (`MAGMA_BLOCK, GABBRO, DIORITE, GRANITE`) on both hosts, `express` (`BlockExpression`, `shown`
 mask, change queue, `holds`, reconcile, `blockChanged`, water contact, `Breach`),
 `AlterationTable` + `Alteration` + `HostWorld.alter` on both hosts (`BAKE`, `CONTACT`),
-`WorldRuntime.holds` and the complete persistence wiring of all engines in `WorldRuntime`
-(`save`, `close`, `delete`, `sectionLoaded`, `chunkLoaded`, re-scale), `Host.viewers` (positions
-only, for write priority). Paper: `TyphonWorlds` suppression hooks on `runtime.holds`, fire
+`FieldView.holds`, the `shown` part of `magma.cells` (earlier layers were wired by their own
+steps), delete and re-scale through `Domains`, `Host.viewers` (position snapshots only, for write
+priority). Paper: `TyphonWorlds` suppression hooks on `FieldView.holds`, fire
 events, bucket rule; `VolcanoLavaFlow` no longer steps fields or calls metamorphism itself.
-Fabric: mixins on `runtime.holds`, `FabricWorld.alter`, game tests.
+Fabric: mixins on `FieldView.holds`, `FabricWorld.alter`, game tests.
 
 Files: new `core/.../express/*`, `engine/BlockWriter.java`; changed `lava/{LavaField,LavaWorld}.java`,
 `plumbing/{MagmaCells,MagmaLayer}.java`, `platform/{HostWorld,Host,BlockKind}.java`,
@@ -1523,8 +2106,9 @@ moves out); `fabric/.../{TyphonMod,FabricWorld,FabricVolcano}.java`, `mixin/*`,
 
 Acceptance: the S4 tests pass; Fabric game tests: chamber lava neither flows nor ignites, a dug
 breach extrudes, magma survives save and reload and an unloaded region catches up on load; total
-blocks written per tick never exceed `world.blockWrites` (test with lava and magma writing at
-once); lock contention of `holds` on Paper measured and noted.
+blocks written per tick never exceed `world.blockWrites` and each class gets its share (test with
+lava and magma writing at once); no listener takes the world lock (test: every hook reads
+`FieldView`); the lighting cost per 1000 lava blocks is reported.
 
 ### S5 — geothermal features and effects
 
@@ -1546,17 +2130,31 @@ Files: new `core/.../geo/*`; changed `express/{AlterationTable,Alteration}.java`
 `TyphonEffects.java`, changed `volcano/{Volcano,VolcanoManager}.java`,
 `volcano/vent/{VolcanoVent,VolcanoVentStatus,VolcanoTremor}.java`,
 `volcano/succession/VolcanoSuccession.java`, `volcano/intrusions/VolcanoMetamorphism.java`,
-`volcano/commands/VolcanoCommand.java` (the `heat` action removed), `TyphonWorlds.java`,
+`volcano/commands/VolcanoCommand.java` (only the deletion of the `heat` action; S6 deletes the file, so nothing is built on it), `TyphonWorlds.java`,
 `TyphonPlugin.java`, `volcano/log/VolcanoLogClass.java`; deleted `volcano/VolcanoGeoThermal.java`,
 `volcano/utils/VolcanoConstruction*.java`; Fabric: new `FabricEffects.java`, mixins, game tests;
 docs `.github/docs/volcano/geothermal.md`, `CHANGELOG.md`.
 
-Acceptance: the S5 tests pass; grep finds no `getHeatValue`, `VolcanoGeoThermal` or
-`VolcanoConstruction` in the repository; every row of table 2.10 has a test or game test naming
+Acceptance: the S5 tests pass; `git grep` finds no `getHeatValue`, `VolcanoGeoThermal` or
+`VolcanoConstruction` in tracked sources; the game test settles whether sulfur spikes grow by
+themselves and the note is appended to 2.9; the time to the first sulfur block of the reference
+scenario is reported; every row of table 2.10 has a test or game test naming
 its driver; a volcano with a hot shallow body and a water table grows a fumarole field, sulfur and
 a pool without any roll (scenario test with fixed inputs gives identical features twice).
 
 ### S6 — command system, config nodes, docs
+
+Three parts:
+
+- **S6a, the tree.** `command` core model, `TyphonCommands` with every executor of 7.2,
+  `HostActions`, Paper and Fabric adapters, generated `plugin.yml` permissions, deletion of the old
+  command classes; nodes are still served through a thin bridge to the reflected fields.
+- **S6b, keys.** `ConfigNode`/`ConfigNodes`, conversion of the remaining `MagmaSystemConfig` fields
+  into settings, removal of the reflection nodes, the class and `VolcanoVentConfigNodeManager`,
+  the prefix-ownership test.
+- **S6c, web and docs.** Web routes on the executors including `POST /volcanoes`, the bundled UI on
+  the new keys and the vent-object fields of 7.1, all documentation pages, `CHANGELOG.md` with both
+  rename tables and the behaviour notes of 7.2.
 
 Scope: `command` (model, `TyphonCommands`, `ConfigNode`/`ConfigNodes`, `HostActions`), every
 executor of 7.2 including mode, settings, plumbing dumps, `debug engines/budget/section/dump/cell`,
@@ -1579,12 +2177,12 @@ lateral_blast,status,succession}.md`, `tips/*.md`, `gaia.md`, `settings.md`, `ex
 
 Acceptance: the S6 tests pass; both hosts expose exactly the tree of 7.2 (Fabric game test walks
 the dispatcher; Paper test walks the generated tree); no old command or node name is accepted or
-mentioned outside the rename tables (grep test over docs and sources); web `POST /v1/commands/run`
+mentioned outside the rename tables (`git grep` test over tracked docs and sources); web `POST /v1/commands/run`
 and chat give the same `Reply.data`; the web UI builds.
 
 ### S7 — inspect tool and protocol v2
 
-Scope: `inspect` (sessions, pins, views), `Fields.sample` completed, `Host.viewers` with look
+Scope: `inspect` completed from the S2 minimum (tool, sessions, pins, probe depth, all layers, boss bar, markers, views), `Fields.sample` completed, `Host.viewers` with look
 targets and mod version, `Host.show`; protocol v2 (`PART`, `INSPECT`, `INSPECT_CONTROL`,
 `PLUMBING`, `MAGMA_CELLS`, `HEAT_SLICE`, `GAS`, `FEATURES`, `EFFECTS`, `INSPECT_CELLS`),
 `Chunker`/`Reassembler`, `VisualFeed` with per-viewer range, versions, budget and subscriptions,
@@ -1610,9 +2208,20 @@ view); on Fabric a mod client receives `INSPECT` and a vanilla client the fallba
 
 ## 13. Risks
 
-- **Formation time and ageing cost** are hand estimates until S3 measures them. If ageing 10 kyr is
-  too slow under the budget, the answer is a coarser ageing step for heat (already allowed by the
-  stability limit) — not a shortcut model.
+- **Pace.** `speed.plumbing` = 1000 is a proposal for the owner. It rests on a separation of time
+  scales between the slow system and fast events; S3 reports the ratio. If the owner prefers
+  speed 1, dynamics volcanoes are in practice ageing products and the documentation must say so.
+- **Formation time and ageing cost** are hand estimates until S3 measures them. Ageing holds the
+  hydrothermal system steady and runs on a private copy off the tick thread; if 10 kyr is still too
+  slow, the answer is a coarser ageing step for heat (already allowed by the stability limit) — not
+  a shortcut model.
+- **Aged eruptions build no edifice.** A Gaia volcano aged 10 kyr may have erupted many times with
+  nothing to show at the surface but its record. Building terrain from that record belongs to the
+  products stage; the owner may want it sooner.
+- **Folia.** The request-and-serve model adds one tick between a wish and a read or write in other
+  regions. Lava fronts are the sensitive case and have a stated fallback (1.1).
+- **Pooled reservoirs** trade internal zoning for cost; **thin sheets** trade a resolved thermal
+  profile for an analytic one. Both are tested against closed forms, not against each other.
 - **Sub-cell bodies.** A 40 m cell cannot resolve metre-scale sills; incubation by cell averaging
   is biased. S3 reports the bias; the cell shift can be lowered per volcano at a memory cost.
 - **Neutral buoyancy in a vanilla crust** depends on two `RockTable` densities. If the sweep shows
@@ -1620,13 +2229,88 @@ view); on Fabric a mod client receives `INSPECT` and a vanilla client the fallba
   added.
 - **Per-section geometry ownership** is approximate where volcanoes with different pins overlap.
 - **Mix-to-mean convection** is gated by a Rayleigh number of order-of-magnitude accuracy.
+- **Unknown surface.** Until a column is observed its top is an estimate; a correction moves energy
+  into a budget entry rather than hiding it, and a dike waits for the column before breaking out.
+- **Vanilla side effects** of real magma and lava blocks (damage, bubble columns, light) are accepted.
 - **Blast radius of S3 and S6**: the `Magma` record, the trimmed config and strict JSON turn
   existing dev worlds' volcano files into `.unreadable` (allowed), and many tests are re-baselined.
 - **Paper Brigadier registration** and **Fabric generator aquifer query** are open items with
   stated fallbacks.
-- **Lock contention** from frequent Paper listeners calling `holds` is to be measured in S4.
+- **Listener cost** is two array reads on `FieldView`; the snapshot is at most one tick old, so a
+  block held since this tick can flow for one tick before the hook sees it (the lava field's own
+  sync repairs it, as today for late hooks).
 - **Breach** can be used to farm lava; it is bounded by the body's volume and pressure and by the
   write budget, and can be switched off per world.
 - **Literature coefficients** marked *(verify)* and hephaestus citations that its own
   `references.md` marks unverified carry that caveat into user docs until checked.
 - **Remote web UI** must be deployed with the release that contains S6.
+
+## 14. Review notes
+
+A completeness review of the first draft was checked point by point against the code, hephaestus
+and hand calculations. Nearly all of it was right and is worked into the sections above. This
+section records what was verified, where the review was wrong or was answered differently from its
+suggestion, and what the owner still has to decide.
+
+Verified as stated by the review:
+
+- Pace: `V_s β_s ΔP_c` = 1e10 × 3.5e-10 × 3e7 ≈ 1.05e8 m³; at 0.05 m³/s that is 2.1e9 s = 66.5 y;
+  at `scale.time` 3.6 s/tick (`Settings.SCALE_TIME`) and 20 ticks/s that is 335 days of uptime.
+- Sill size: a 1e8 m³ pulse at a constant 5 MPa gives R ≈ 3.1 km and w0 ≈ 4.9 m.
+- hephaestus `MaterialTable` has `SEDIMENT` (2400 / 2.5 / 900 / −6 / 0.15) and its own `OBSIDIAN`
+  row (2400 / 1.3 / 840 / −10 / 0.01); the first draft was wrong on both and `RockTable` now uses them.
+- Folia: `BukkitWorld.chunkOpen` requires `Bukkit.isOwnedByCurrentRegion`, `VolcanoLavaFlow` steps
+  lava on the vent's region thread, and `TyphonWorlds.tick` is a global task. The first draft's
+  single `tick` + `flush` could not work there.
+- `BukkitWorld.kind` is a `getBlockAt` per block; `LayerStore.sectionLoaded` reconciles
+  synchronously in the load path; `LavaField` already removes a half-space ground flux from its lava
+  and `LavaWorld.rockTemperatureC` can read a column.
+- Legacy command behaviour: `/typhon create` without a name spawns a Gaia volcano at the player,
+  `lavadome` without an argument prints statistics, `summit` prints navigation, `teleport` takes a
+  player, `landslide … auto` used `Math.random()`, `bombs:baseY` accepts `reset`.
+- 2.11 lacked about 40 settings that 7.3 created.
+
+Where the review was wrong, or only partly right:
+
+- *"The legacy tuff ring is deleted with no replacement."* `VolcanoGeoThermal.createTuffRing` has no
+  caller anywhere in the tracked sources: it is dead code and no behaviour is lost. A tuff ring from
+  phreatomagmatic ejecta belongs to the products stage.
+- *"Mix-to-mean is flagged in risks only."* The Rayleigh gate was already in 2.12. The mixing itself
+  now has its own row, and the mechanism changed (pool).
+- *"Reservoir connections exist only within one volcano."* Partly: a dike could already merge into
+  any molten cell, because the test is on cells; but reservoirs were listed per volcano. They are
+  now world-level.
+- *"`plumbing.sourceVolume` is a timer in disguise."* Not accepted as a defect. It is a compressible
+  storage whose rupture is decided by pressure; with a different supply or strength the repose
+  changes, which a timer's would not. It stays, flagged as the most influential unobservable, with
+  the implied repose printed.
+- *"`speed.gasDiffusion` should also scale entrainment."* Answered differently: the multiplier now
+  applies only to gas moving through the ground, which is what the setting is described as; the
+  surface layer is unscaled, so steady concentrations do not depend on it.
+- *"Drop parking for MAGMA."* Went further: nothing is parked for any class.
+- *"Split S3, S4 and S6 into more steps."* The seven-step split is kept as instructed; those steps
+  are delivered in parts with a green build each (section 12).
+- *"Names kept despite 'no old names kept'."* Kept on purpose after review; 7.2 lists them.
+
+Suggestions taken in a different form:
+
+- Pace: instead of leaving the choice open, the document proposes `speed.plumbing` with a default
+  and marks it for confirmation.
+- Sheets: instead of only stating the averaging bias, thin sheets carry their own thermal state.
+- Reservoir cost: a pool with face accumulators instead of per-cell mixing.
+- Manual mode: no physics is suppressed in either mode; `start`/`stop` have one meaning;
+  `pause`/`resume` are the explicit halt.
+
+For the owner to decide:
+
+1. The default of `speed.plumbing` (proposed 1000; 1 means dynamics volcanoes are effectively
+   static between ageing and the first eruption a player sees).
+2. Whether eruptions during ageing should build an edifice now or stay a record until the products
+   stage.
+3. `ManualFeed` creates magma (booked as `manualIn`) rather than draining an existing reservoir;
+   `start … reservoir` is the way to erupt real stored magma by hand. Confirm that this is what
+   "manual keeps working" should mean.
+4. `express.replaceOres` defaults to off (chambers leave ores in place).
+5. A body that ruptures in manual mode still sends dikes and can erupt; `plumbing freeze` and
+   `pause` are the user's ways to prevent it. The alternative is a mode that suppresses physics,
+   which the principles rule out.
