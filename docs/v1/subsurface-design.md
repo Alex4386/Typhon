@@ -243,6 +243,60 @@ forced style decides how the host engines turn the flux into products.
 - S6 adds the commands and the solver's duration target; the forecast needs the reduced model, so
   it lands with S8.
 
+**Where fluids get out: a permeability structure (2026-12-11, for S8).**
+
+S2 takes permeability from the surface block kind and a generic depth curve, so geothermal ground
+comes out as a round patch over the heat source. Real fields follow structure. The structure is
+already in the simulation; this makes the fluids see it. One 2D field per water cell,
+`perm.columns`: `damage` (dimensionless), `seal` (0..1), `alteration` (0..1), and the conductance
+used by groundwater, steam and gas becomes `K = K_rock × (1 + damage) × (1 − seal)`.
+
+`K_rock` from what the ground is made of, not only its top block:
+
+- the lava field's deposits (`lava.ground`): massive lava is tight, its rubbly margins and flow
+  fronts are open (springs and steam come out at the toe and the edges of a flow), scoria and
+  ash are open;
+- loose sediment open, clay tight, as now.
+
+`damage` is added where rock actually broke, at the position it broke:
+
+- each `SeismicEvent` adds damage in proportion to its moment around its hypocentre column, so the
+  trace of a dike that came up under a flank becomes a line of fumaroles (a rift);
+- surface extension from `Deformation`: where the horizontal strain over an inflating body is
+  tensile beyond the rock's limit, damage grows. Over a shallow chamber that is a ring near the
+  edge of the uplift and radial cracks, without anyone drawing a ring;
+- conduits, including frozen ones: a brecciated pipe stays permeable, so an old crater keeps
+  steaming long after its eruption;
+- breach and thin-wall failures, flank breakouts, and (products stage) collapse faults and
+  impact craters.
+
+`seal` and `alteration` grow where fluids pass:
+
+- minerals deposited by boiling and cooling fluid (the sulfur and silica the gas and water carry)
+  close the paths they use: `seal` rises with the deposited mass per area;
+- acid gas turns rock to clay: `alteration` rises with the stored `acidDose`. Altered ground is
+  written as blocks (clay, white and light gray terracotta, calcite at the fringe: the bleached
+  ground of a real field), is tight, and is weak. The weakness is kept per column for the flank
+  collapse trigger of the products stage.
+- new damage reopens sealed ground.
+
+What follows without further rules:
+
+- zoning: dry fumaroles and sulfur high up where steam reaches the surface above the water table,
+  steam-heated acid pools lower, hot springs where the water table meets the ground at the foot
+  of slopes and at the margins of lava flows;
+- features move: a vent seals itself, the steam finds the next open path, a quake opens a new one;
+- hydrothermal explosions: where a sealed cap holds boiling water, steam pressure under it
+  (`T_sat⁻¹` of the shallow temperature) rises; when it exceeds the weight and strength of the cap,
+  the cap is thrown out: a steam-blast crater with a debris apron, a `PlumbingEvent`, and damage
+  that reopens the ground. Decided by pressure against load; no roll. Until the products stage
+  the ejecta are written directly as a crater and rim.
+
+Cost: one more 2D layer on the water patches; the damage sources are events, not scans. Tests:
+a dike trace gives a line of features along its strike; an inflating body gives a ring; a sealed
+boiling cell explodes at the analytic pressure and not below; two identical runs give identical
+fields.
+
 **Coarse sprint (owner, 2026-12-11).** A sprint does not need the live model's accuracy; it needs
 the state a volcano would plausibly be in after the years asked for.
 
