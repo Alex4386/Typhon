@@ -18,6 +18,16 @@ Lava is now simulated by Typhon's physics core (thickness, temperature and crust
 - The scales of a volcano are [settings](/.github/docs/settings.md): the config nodes `scale.horizontal`, `scale.time`, `scale.volume` and `scale.lavaDisplayThickness` replace `scale:metresPerBlock`, `scale:secondsPerTick` and `scale:cubicMetresPerBlock`.
 - Lava is saved with the world and flows on after a restart. Lava in unloaded chunks waits for its chunk.
 
+### The ground holds heat
+First part of the subsurface: a heat field under every volcano. Nothing is drawn or placed from it yet.
+
+- Rock warmed by lava keeps that heat and passes it on: every joule lava loses to the ground is in the rock under it, conducts through the crust and leaves through the surface. Ground far from anything warm costs no memory and no time.
+- The ground starts at the temperature of its biome, colder with altitude, and 30 K/km warmer with depth (`heat.geothermalGradient`). Lava cools against that air instead of a fixed 25 °C.
+- New settings `speed.plumbing`, `budget.tickMillis`, `heat.geothermalGradient`, `rock.crustSilica`, `rock.deepCrustSilica`. See [Settings](/.github/docs/settings.md).
+- `/typhon debug engines` and `/typhon debug cell` print what the engines cost and what the ground holds at a block.
+- The heat field is saved with the world (`heat.cells`, `field.surface`). `world.json` is format 2; a format 1 file is set aside like any file this version cannot read.
+- Each world has one physical clock that runs whether or not it has lava.
+
 ### Volcanoes are saved with the world
 - Everything Typhon stores is in the folder `typhon` of the world's (dimension's) save folder and is written when the world saves: `world.json`, `volcanoes/<name>/volcano.json` and region files for per-block data. See [Installation](/.github/docs/installation.md).
 - The plugin and the Fabric mod read and write the same files: a world moves between them with its volcanoes. A world saved by Paper needs one file copied before Fabric or vanilla opens it (`world_gen_settings.dat`, see [Installation](/.github/docs/installation.md)); that is Paper's world layout, not Typhon's.

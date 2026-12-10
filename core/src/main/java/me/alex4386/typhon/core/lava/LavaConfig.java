@@ -28,8 +28,8 @@ public class LavaConfig {
     public double crustTensileStrengthPa = 1e6;
     /** Conductivity (W/m/K) and volumetric heat capacity (J/m³/K) of the ground under the flow. */
     public double groundConductivityWPerMK = 2, groundHeatCapacityJPerM3K = 2.4e6;
-    /** Air and ground temperature, and water temperature (°C). */
-    public double ambientC = 25, waterC = 15;
+    /** Water temperature (°C). The air and ground temperature is the world's ({@code LavaWorld.ambientC}). */
+    public double waterC = 15;
     /**
      * Water depth over which quench fragmentation dies out (m), as exp(-depth/this): shallower lava
      * shatters to hyaloclastite, deeper lava stays coherent (pillows).

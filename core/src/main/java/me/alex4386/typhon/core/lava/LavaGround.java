@@ -127,9 +127,12 @@ final class LavaGround implements RegionLayer<LavaGround.Region> {
     /** Rock that is cold again and has nothing left over a block is not worth a line in the file. */
     @Override
     public void beforeSave(Region region) {
+        int x0 = Keys.regionX(region.key) << Keys.REGION_SHIFT, z0 = Keys.regionZ(region.key) << Keys.REGION_SHIFT;
         for (ObjectIterator<Int2ObjectMap.Entry<Ground>> it = region.columns.int2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
-            Ground g = it.next().getValue();
-            if (g.residualM == 0 && lava.temperatureC(g) - lava.rock.ambientC < lava.rock.coldRockK) it.remove();
+            Int2ObjectMap.Entry<Ground> e = it.next();
+            Ground g = e.getValue();
+            double ambient = lava.ambientC(x0 + (e.getIntKey() & 255), z0 + (e.getIntKey() >> 8));
+            if (g.residualM == 0 && lava.temperatureC(g, ambient) - ambient < lava.rock.coldRockK) it.remove();
         }
     }
 

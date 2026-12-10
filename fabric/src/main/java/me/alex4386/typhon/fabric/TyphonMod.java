@@ -1,6 +1,7 @@
 package me.alex4386.typhon.fabric;
 
 import me.alex4386.typhon.core.driver.EruptionDriver;
+import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.settings.WorldProfile;
 import me.alex4386.typhon.core.store.GlobalSettingsFile;
@@ -246,8 +247,20 @@ public final class TyphonMod implements ModInitializer {
 
     private static void tick(MinecraftServer server) {
         boolean period = server.getTickCount() % PERIOD_TICKS == 0;
-        // the lava clock of each dimension runs at its world's time scale, whatever its volcanoes do
-        for (Dimension in : dimensions.values()) in.runtime().tick(1);
+        // Each dimension's clock runs at its world's time scale, and its subsurface engines step inside its
+        // slice of budget.tickMillis. One thread owns every chunk here, so what the engines asked of the
+        // world is served right after.
+        int n = dimensions.size();
+        if (n > 0) {
+            WorldRuntime[] runtimes = new WorldRuntime[n];
+            int i = 0;
+            for (Dimension in : dimensions.values()) runtimes[i++] = in.runtime();
+            long[] slices = WorldRuntime.slices(runtimes, (long) (SETTINGS.get(Settings.BUDGET_TICK_MILLIS) * 1e6));
+            for (i = 0; i < n; i++) {
+                runtimes[i].tick(1, slices[i]);
+                runtimes[i].serveAll();
+            }
+        }
         for (FabricVolcano volcano : volcanoes.values()) {
             if (!period) {
                 volcano.stepLava(1);

@@ -201,13 +201,55 @@ public final class TyphonWorlds implements Listener {
     /** Before the worlds are opened and after they are closed nothing is queued: a write happens where it is asked. */
     private static final StoreIo INLINE = StoreIo.inline(TyphonHost.INSTANCE::log);
 
-    /** The world's lava clock runs at the world's time scale, whatever its volcanoes do. */
+    /** Folia: chunks of each world with a region task on its way to serve them. At most one per chunk. */
+    private static final Map<UUID, java.util.Set<Long>> serving = new ConcurrentHashMap<>();
+
+    /**
+     * Each world's clock runs at its time scale, and its subsurface engines step inside its slice of
+     * {@code budget.tickMillis}. The step touches no chunk, so on Folia it runs here on the global
+     * thread; what the engines asked of the world is then served by the region that owns each chunk.
+     * Everywhere else this thread owns every chunk and serves them at once.
+     */
     private static void tick() {
+        int n = 0;
+        UUID[] ids = new UUID[worlds.size()];
+        WorldRuntime[] runtimes = new WorldRuntime[ids.length];
         for (Map.Entry<UUID, WorldRuntime> entry : worlds.entrySet()) {
-            WorldRuntime runtime = entry.getValue();
+            if (n == ids.length) break; // a world opened meanwhile takes its first tick next time
+            ids[n] = entry.getKey();
+            runtimes[n++] = entry.getValue();
+        }
+        if (n < ids.length) {
+            ids = java.util.Arrays.copyOf(ids, n);
+            runtimes = java.util.Arrays.copyOf(runtimes, n);
+        }
+        long[] slices = WorldRuntime.slices(runtimes, (long) (SETTINGS.get(Settings.BUDGET_TICK_MILLIS) * 1e6));
+        for (int i = 0; i < n; i++) {
+            WorldRuntime runtime = runtimes[i];
+            UUID id = ids[i];
             synchronized (runtime) {
-                applyChanges(entry.getKey(), runtime);
-                runtime.tick(1);
+                applyChanges(id, runtime);
+                runtime.tick(1, slices[i]);
+                if (!TyphonMultithreading.isPaperMultithread) {
+                    runtime.serveAll();
+                    continue;
+                }
+                World world = Bukkit.getWorld(id);
+                if (world == null) continue;
+                java.util.Set<Long> flying = serving.computeIfAbsent(id, k -> ConcurrentHashMap.newKeySet());
+                runtime.service.pendingChunks(key -> {
+                    if (!flying.add(key)) return;
+                    int cx = me.alex4386.typhon.core.platform.Keys.columnX(key), cz = me.alex4386.typhon.core.platform.Keys.columnZ(key);
+                    Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, world, cx, cz, task -> {
+                        try {
+                            synchronized (runtime) {
+                                if (!runtime.closed()) runtime.serve(cx, cz);
+                            }
+                        } finally {
+                            flying.remove(key);
+                        }
+                    });
+                });
             }
         }
     }
@@ -286,6 +328,7 @@ public final class TyphonWorlds implements Listener {
     public void onWorldUnload(WorldUnloadEvent event) {
         WorldRuntime runtime = worlds.remove(event.getWorld().getUID());
         changes.remove(event.getWorld().getUID());
+        serving.remove(event.getWorld().getUID());
         TyphonHost.forget(event.getWorld());
         if (runtime == null) return;
         for (Volcano volcano : volcanoesOf(runtime)) {

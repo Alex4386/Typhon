@@ -101,6 +101,28 @@ public class TestWorld implements HostWorld {
         return !unloaded.contains(Keys.section(sx, sy, sz));
     }
 
+    /** Bulk reads served, and what {@link #climate} answers (null: not known). */
+    public int sectionReads;
+    public float[] climate = {15f, 0.5f};
+
+    @Override
+    public boolean readSection(int sx, int sy, int sz, byte[] kinds) {
+        if (!loaded(sx, sy, sz)) return false;
+        sectionReads++;
+        byte[] section = sections.get(Keys.section(sx, sy, sz));
+        if (section == null) java.util.Arrays.fill(kinds, (byte) BlockKind.AIR.ordinal());
+        else System.arraycopy(section, 0, kinds, 0, 4096);
+        return true;
+    }
+
+    @Override
+    public boolean climate(int x, int z, float[] out) {
+        if (climate == null || !loaded(x >> 4, seaLevel == UNKNOWN ? 0 : seaLevel >> 4, z >> 4)) return false;
+        out[0] = climate[0];
+        out[1] = climate[1];
+        return true;
+    }
+
     @Override
     public boolean open(int x, int y, int z) {
         return loaded(x >> 4, y >> 4, z >> 4) && !closed.contains(Keys.column(x, z));

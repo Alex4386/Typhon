@@ -1,10 +1,22 @@
 package me.alex4386.typhon.core.world;
 
+import me.alex4386.typhon.core.engine.Diagnostics;
+import me.alex4386.typhon.core.engine.EngineSet;
+import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.engine.WorldService;
+import me.alex4386.typhon.core.field.Domains;
+import me.alex4386.typhon.core.field.FieldView;
+import me.alex4386.typhon.core.field.Fields;
+import me.alex4386.typhon.core.field.ScaleDomain;
+import me.alex4386.typhon.core.field.SurfaceModel;
+import me.alex4386.typhon.core.heat.HeatField;
 import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.lava.LavaWorld;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
 import me.alex4386.typhon.core.settings.Clock;
+import me.alex4386.typhon.core.settings.GeoScale;
+import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.settings.UnresolvedSettingException;
 import me.alex4386.typhon.core.settings.WorldProfile;
@@ -25,7 +37,8 @@ import java.util.Map;
 
 /**
  * Everything Typhon runs in one world (dimension), wired the same way on every host: the world's
- * settings layer, its cached reads, its store, its lava and its volcanoes.
+ * settings layer, its physical clock, its cached reads, its store, its lava, its subsurface engines
+ * and its volcanoes.
  *
  * <p>The host opens one per loaded world, tells it what happens to the world ({@link #blockChanged},
  * {@link #chunkLoaded} and {@link #chunkUnloaded}, or {@link #sectionLoaded} and
@@ -33,6 +46,11 @@ import java.util.Map;
  * {@link #save} whenever the host saves that world and {@link #close} when the world unloads or the
  * server stops. Used from one thread at a time: a host with several world threads (Folia) guards each
  * runtime with one lock.
+ *
+ * <p>{@link #tick} is the simulation and never touches the world, so it may run on a thread that owns
+ * no chunk. What the engines want from the world is queued in {@link #service} and performed by
+ * {@link #serve} on a thread that owns the chunk ({@link #serveAll} where one thread owns them all).
+ * Listeners on other threads read {@link #view()} without the lock.
  */
 public final class WorldRuntime implements AutoCloseable {
     /** Regions nobody asked for in this long are dropped from memory by a save. */
@@ -45,6 +63,25 @@ public final class WorldRuntime implements AutoCloseable {
     /** Null for a world without a save directory: everything lives in memory. */
     public final WorldStore store;
     public final LavaWorld lava;
+    /** The subsurface engines in their order, each with its share of the world's time slice. */
+    public final EngineSet engines = new EngineSet();
+    /** Where the ground ends under chunks nobody has loaded, and the climate. */
+    public final SurfaceModel surface;
+    /** The geometries field sections are in. */
+    public final Domains domains = new Domains();
+    public final WorldService service;
+    public final HeatField heat;
+    public final Fields fields;
+    public final Diagnostics diagnostics;
+    private final FieldView view = new FieldView();
+    private final StepBudget serveBudget = new StepBudget(0);
+    /** Share of a tick's time slice that serving the world's reads may take on top of it, and the least it gets (ns). */
+    private static final double SERVICE_SHARE = 0.25;
+    private static final long SERVICE_MIN_NANOS = 100_000;
+    private double clockS;
+    private long tickCount, sliceNanos;
+    private ScaleDomain worldDomain;
+    private long worldDomainTried = -1;
     private final StoreIo io;
     private final Map<String, WorldVolcano> volcanoes = new LinkedHashMap<>();
     /** Places (256-block squares) where a look at loaded chunks found no lava level. */
@@ -57,7 +94,71 @@ public final class WorldRuntime implements AutoCloseable {
         this.store = store;
         this.io = io;
         this.reads = new WorldReads(world);
+        this.surface = new SurfaceModel(store);
+        reads.observe(surface::observe);
+        this.service = new WorldService(reads, surface, engines);
+        this.heat = new HeatField(surface, domains, this::domainAt, settings, store, service);
+        // the melt-source level is the bottom of the generated world; not the observed lava level, which a
+        // world without natural lava has none of (and a lava flow near the first vent would be taken for it)
+        heat.bottomY(world::minY);
+        heat.ceilingY(world::maxY);
+        heat.view(view);
+        engines.add(heat, 1);
         this.lava = store == null ? new LavaWorld(reads) : new LavaWorld(reads, store);
+        lava.ambient = this::airC;
+        lava.heat = heat;
+        heat.addSource(lava);
+        this.fields = new Fields(heat, surface, lava, this::domainAt);
+        this.diagnostics = new Diagnostics(fields, engines, heat, service);
+        if (store != null) clockS = store.world().clockS();
+        lava.clock(clockS);
+    }
+
+    /** The world's physical clock (s): every engine's time. It runs at the world's {@code scale.time} from the day the world was first opened. */
+    public double clockS() {
+        return clockS;
+    }
+
+    /** Snapshots of the fields for listeners on other threads: no lock, at most one tick old. */
+    public FieldView view() {
+        return view;
+    }
+
+    /**
+     * The geometry a field section at a column is allocated in: the domain of the nearest volcano,
+     * or the world's own where it has none. Null where the world's scale has no value (it needs an
+     * explicit {@code scale.underground} and has no volcano): no field can be allocated there.
+     */
+    public ScaleDomain domainAt(int x, int z) {
+        WorldVolcano nearest = null;
+        long best = Long.MAX_VALUE;
+        for (WorldVolcano volcano : volcanoes.values()) {
+            long dx = volcano.record.ventX - x, dz = volcano.record.ventZ - z, d = dx * dx + dz * dz;
+            if (d < best) {
+                best = d;
+                nearest = volcano;
+            }
+        }
+        if (nearest != null) return nearest.domain();
+        if (worldDomain != null || worldDomainTried == tickCount) return worldDomain;
+        worldDomainTried = tickCount; // an unresolved scale is asked about once per tick, not once per cell
+        try {
+            GeoScale scale = GeoScale.resolve(settings);
+            worldDomain = domains.ownerless(scale);
+            if (worldDomain == null) worldDomain = domains.create(0, scale);
+            worldDomain.follow(settings);
+        } catch (UnresolvedSettingException e) {
+            worldDomain = null;
+        }
+        return worldDomain;
+    }
+
+    /** Air temperature over a column (°C): the biome climate at the datum, colder with the height of the ground above it. */
+    public double airC(int x, int z) {
+        double climate = surface.climateC(x, z);
+        ScaleDomain domain = domainAt(x, z);
+        if (domain == null || !surface.observed(x, z)) return climate;
+        return climate - SurfaceModel.LAPSE_K_PER_M * Math.max(0, domain.scale.elevationM(surface.topY(x, z, domain.scale.datumY()) + 1));
     }
 
     /**
@@ -86,6 +187,15 @@ public final class WorldRuntime implements AutoCloseable {
         }
         WorldRuntime runtime = new WorldRuntime(world, settings, store, io);
         if (store != null) {
+            try {
+                runtime.domains.load(store.world().domains());
+                if (store.world().heatBudget() != null) {
+                    runtime.heat.budget.load(store.world().heatBudget());
+                    runtime.heat.stored(runtime.heat.budget.storedJ);
+                }
+            } catch (IOException e) {
+                throw new IOException("world.json: " + e.getMessage());
+            }
             VolcanoFiles files = store.volcanoes();
             for (String volcano : files.names()) {
                 VolcanoRecord record = files.read(volcano);
@@ -94,6 +204,16 @@ public final class WorldRuntime implements AutoCloseable {
                     runtime.volcanoes.put(record.name, new WorldVolcano(runtime, record, true));
                 } catch (IOException e) {
                     files.setAside(volcano, e.getMessage());
+                }
+            }
+            // a domain follows the speed settings of its volcano, or of the world once that is gone
+            for (ScaleDomain domain : new ArrayList<>(runtime.domains.all())) {
+                WorldVolcano owner = domain.ownerUid() == 0 ? null : runtime.volcano(domain.ownerUid());
+                if (owner != null) {
+                    domain.follow(owner.settings);
+                } else {
+                    domain.follow(settings);
+                    if (domain.ownerUid() != 0) runtime.domains.clearOwner(domain.ownerUid());
                 }
             }
         }
@@ -144,6 +264,12 @@ public final class WorldRuntime implements AutoCloseable {
         return volcanoes.get(name);
     }
 
+    /** The volcano of that uid, or null. */
+    public WorldVolcano volcano(long uid) {
+        for (WorldVolcano volcano : volcanoes.values()) if (volcano.record.uid == uid) return volcano;
+        return null;
+    }
+
     /** The volcano whose name differs from {@code name} at most in case, or null: two such names are one folder on Windows and macOS. */
     public WorldVolcano volcanoIgnoringCase(String name) {
         for (WorldVolcano volcano : volcanoes.values()) if (volcano.record.name.equalsIgnoreCase(name)) return volcano;
@@ -177,6 +303,9 @@ public final class WorldRuntime implements AutoCloseable {
         if (volcanoes.remove(volcano.record.name) != volcano) return;
         volcano.deleted = true;
         for (LavaField field : volcano.lavaFields()) lava.remove(field);
+        // its field sections keep their geometry and relax as ordinary rock, at the world's speeds
+        for (ScaleDomain domain : new ArrayList<>(domains.all())) if (domain.ownerUid() == volcano.record.uid) domain.follow(settings);
+        domains.clearOwner(volcano.record.uid);
         volcano.settings.detach();
         if (store != null) store.volcanoes().delete(volcano.record.name);
     }
@@ -213,14 +342,62 @@ public final class WorldRuntime implements AutoCloseable {
 
     // ---- what the host reports ----
 
-    /** One or more server ticks passed: the world's lava clock runs at the world's {@code scale.time}. */
+    /** {@link #tick(long, long)} with all of {@code budget.tickMillis}: for a host with one world, and tests. */
     public void tick(long ticks) {
-        lava.advance(world, Clock.seconds(settings, ticks));
+        tick(ticks, (long) (settings.get(Settings.BUDGET_TICK_MILLIS) * 1e6));
+    }
+
+    /**
+     * One or more server ticks passed: the world's clock runs on at the world's {@code scale.time}
+     * and the engines do what is due, within {@code budgetNanos} of wall time (this world's slice of
+     * {@code budget.tickMillis}: {@link StepBudget#slices} by {@link EngineSet#dueWork}).
+     * Simulation only: nothing here touches the world, so any thread may call it under the world's lock.
+     */
+    public void tick(long ticks, long budgetNanos) {
+        clockS += Clock.seconds(settings, ticks);
+        tickCount++;
+        lava.clock(clockS);
+        sliceNanos = budgetNanos;
+        engines.step(clockS, budgetNanos);
+        heat.publish();
+        view.publish();
+    }
+
+    /**
+     * This tick's share of {@code totalNanos} ({@code budget.tickMillis} of the global layer) for each
+     * world: in proportion to the work its engines had due in their last tick, with a floor of 5 %.
+     * The shares sum to the total.
+     */
+    public static long[] slices(WorldRuntime[] worlds, long totalNanos) {
+        long[] due = new long[worlds.length], out = new long[worlds.length];
+        for (int i = 0; i < worlds.length; i++) due[i] = worlds[i].engines.dueWork();
+        StepBudget.slices(totalNanos, due, out);
+        return out;
+    }
+
+    private StepBudget serveBudget() {
+        serveBudget.reset(Math.max(SERVICE_MIN_NANOS, (long) (sliceNanos * SERVICE_SHARE)));
+        return serveBudget;
+    }
+
+    /**
+     * World access for one chunk: the bulk reads, surface probes and climate the engines asked for
+     * there. The caller owns the chunk (Folia: a region task; ask {@code service.pendingChunks} after {@link #tick}).
+     */
+    public void serve(int chunkX, int chunkZ) {
+        service.serve(chunkX, chunkZ, world, serveBudget());
+    }
+
+    /** {@link #serve} for every chunk with queued work: for hosts where one thread owns the whole world. Call right after {@link #tick}. */
+    public void serveAll() {
+        lava.adopt(world);
+        service.serveAll(world, serveBudget());
     }
 
     /** A block changed by anything but the core's own writes. */
     public void blockChanged(int x, int y, int z) {
         reads.blockChanged(x, y, z);
+        engines.blockChanged(x, y, z);
     }
 
     /** A column of sections loaded (hosts with column chunks): every section of the vertical range. */
@@ -231,6 +408,7 @@ public final class WorldRuntime implements AutoCloseable {
         if (store != null && min != HostWorld.UNKNOWN && max != HostWorld.UNKNOWN)
             store.columnLoaded(cx, cz, min >> Keys.SECTION_SHIFT, (max - 1) >> Keys.SECTION_SHIFT, world);
         lava.columnLoaded(cx, cz);
+        service.chunkLoaded(cx, cz); // only a flag: nothing is read in the load path
     }
 
     /**
@@ -241,15 +419,20 @@ public final class WorldRuntime implements AutoCloseable {
         reads.sectionLoaded(sx, sy, sz);
         if (store != null) store.sectionLoaded(Keys.section(sx, sy, sz), world);
         lava.columnLoaded(sx, sz);
+        service.chunkLoaded(sx, sz);
     }
 
     public void chunkUnloaded(int cx, int cz) {
         reads.chunkUnloaded(cx, cz);
+        int min = world.minY(), max = world.maxY();
+        if (min != HostWorld.UNKNOWN && max != HostWorld.UNKNOWN)
+            for (int sy = min >> Keys.SECTION_SHIFT; sy <= (max - 1) >> Keys.SECTION_SHIFT; sy++) engines.sectionUnloaded(Keys.section(cx, sy, cz));
     }
 
     /** One 16³ section unloaded (hosts with cubic chunks): the cached columns whose surface was in it are forgotten. */
     public void sectionUnloaded(int sx, int sy, int sz) {
         reads.sectionUnloaded(sx, sy, sz);
+        engines.sectionUnloaded(Keys.section(sx, sy, sz));
     }
 
     // ---- saving ----
@@ -262,7 +445,12 @@ public final class WorldRuntime implements AutoCloseable {
      */
     public SaveReport save() {
         if (store == null || closed) return null;
+        engines.beforeSave();
         lava.beforeSave();
+        // the clock of a world that holds nothing is nobody's time: such a world is never written
+        if (!volcanoes.isEmpty() || !domains.all().isEmpty()) store.world().clockS(clockS);
+        if (domains.dirty()) store.world().domains(domains.toJson());
+        store.world().heatBudget(heat.budget.isZero() ? null : heat.budget.toJson());
         store.world().settings(settings.overrides());
         // a volcano.json that could not be written is written again, whether the volcano changed since or not
         for (String name : store.volcanoes().takeFailed()) {
@@ -275,6 +463,7 @@ public final class WorldRuntime implements AutoCloseable {
             io.log(Level.ERROR, "Typhon could not write " + report.failures() + " file(s) of world \"" + settings.name()
                     + "\"; the files of the save before are still there");
         store.unloadIdle(IDLE_NANOS);
+        heat.afterSave();
         return report;
     }
 

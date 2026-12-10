@@ -266,6 +266,137 @@ public class TyphonGameTest {
         helper.succeed();
     }
 
+    /** The subsurface step: bulk reads and climate as the engines get them, the new ground kinds, heat under a volcano, the debug reports. */
+    @GameTest
+    public void theGroundIsReadInBulkAndHeated(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        CommandSourceStack source = server.createCommandSourceStack().withLevel(level)
+                .withPosition(Vec3.atCenterOf(origin)).withSuppressedOutput();
+        FabricWorld world = new FabricWorld(level);
+
+        // the kinds the fields tell apart, in a row over the test's place
+        Object[][] row = {
+                {Blocks.STONE, BlockKind.ROCK}, {Blocks.DEEPSLATE, BlockKind.DENSE_ROCK}, {Blocks.SANDSTONE, BlockKind.SEDIMENT},
+                {Blocks.DIRT, BlockKind.SOIL}, {Blocks.SAND, BlockKind.SAND}, {Blocks.GRAVEL, BlockKind.GRAVEL},
+                {Blocks.CLAY, BlockKind.CLAY}, {Blocks.PACKED_ICE, BlockKind.ICE}, {Blocks.SNOW_BLOCK, BlockKind.SNOW},
+                {Blocks.BASALT, BlockKind.BASALT}, {Blocks.COBBLESTONE, BlockKind.ROCK},
+        };
+        BlockPos start = origin.offset(8, 6, 8); // away from the column the volcano below stands on
+        for (int i = 0; i < row.length; i++) {
+            // sand and gravel would fall: each block stands on a stone one
+            level.setBlockAndUpdate(start.offset(i, 0, 0), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(start.offset(i, 1, 0), ((net.minecraft.world.level.block.Block) row[i][0]).defaultBlockState());
+        }
+        for (int i = 0; i < row.length; i++) {
+            BlockPos at = start.offset(i, 1, 0);
+            BlockKind kind = world.kind(at.getX(), at.getY(), at.getZ());
+            helper.assertTrue(kind == row[i][1], row[i][0] + " is " + kind + ", not " + row[i][1]);
+            HostWorld.ground(kind); // every kind a host answers is in the core's switches
+        }
+
+        // a bulk read is what the per-block read says, for every section of the columns around
+        byte[] kinds = new byte[4096];
+        BlockKind[] all = BlockKind.values();
+        int sections = 0;
+        for (int sx = (origin.getX() >> 4) - 1; sx <= (origin.getX() >> 4) + 1; sx++) {
+            for (int sz = (origin.getZ() >> 4) - 1; sz <= (origin.getZ() >> 4) + 1; sz++) {
+                for (int sy = world.minY() >> 4; sy <= (start.getY() + 16) >> 4; sy++) {
+                    if (!world.readSection(sx, sy, sz, kinds)) continue;
+                    sections++;
+                    for (int i = 0; i < 4096; i++) {
+                        int x = (sx << 4) + (i & 15), y = (sy << 4) + (i >> 8), z = (sz << 4) + (i >> 4 & 15);
+                        if (y < world.minY() || y >= world.maxY()) continue;
+                        BlockKind single = world.kind(x, y, z);
+                        if (all[kinds[i]] != single)
+                            helper.assertTrue(false, "bulk read " + all[kinds[i]] + " at " + x + " " + y + " " + z + ", the block is " + single);
+                    }
+                }
+            }
+        }
+        helper.assertTrue(sections >= 2, "sections were read: " + sections);
+        helper.assertTrue(!world.readSection(origin.getX() >> 4, (world.minY() >> 4) - 2, origin.getZ() >> 4, kinds), "nothing under the world");
+        helper.assertTrue(!world.readSection((origin.getX() >> 4) + 4000, start.getY() >> 4, origin.getZ() >> 4, kinds),
+                "an unloaded chunk is not loaded to answer");
+        int osx = origin.getX() >> 4, osy = start.getY() >> 4, osz = origin.getZ() >> 4;
+        long begin = System.nanoTime();
+        for (int i = 0; i < 2000; i++) world.readSection(osx, osy, osz, kinds);
+        System.out.println("[Typhon gametest] readSection: " + (System.nanoTime() - begin) / 2000 + " ns per section");
+
+        float[] climate = new float[2];
+        helper.assertTrue(world.climate(origin.getX(), origin.getZ(), climate), "the climate of a loaded chunk is known");
+        helper.assertTrue(climate[0] > -40 && climate[0] < 60 && climate[1] >= 0 && climate[1] <= 1,
+                "a temperature in °C and a downfall: " + climate[0] + ", " + climate[1]);
+        helper.assertTrue(!world.climate(origin.getX() + 64000, origin.getZ(), climate), "not of an unloaded one");
+
+        // heat under a volcano: asked for by the field, read by the server tick's service, booked to the joule
+        FabricVolcano left = TyphonMod.volcanoes.get("heattest"); // by a failed run
+        if (left != null) TyphonMod.remove(left);
+        server.getCommands().performPrefixedCommand(source, "typhon settings world scale.underground 50");
+        server.getCommands().performPrefixedCommand(source, "typhon create heattest");
+        FabricVolcano volcano = TyphonMod.volcanoes.get("heattest");
+        helper.assertTrue(volcano != null, "created");
+        volcano.enabled(false);
+        me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonMod.dimension(level).runtime();
+        int x = volcano.x, y = volcano.y, z = volcano.z;
+        // ground of its own under the vent: the test world's is one block thick, and a heat cell is rock
+        // only where most of its 4 × 1 × 4 blocks are
+        int deep = y - 2;
+        long sectionKey = me.alex4386.typhon.core.platform.Keys.sectionOf(x, deep, z);
+        long read = runtime.service.sectionsRead;
+        int x0 = (x & ~3) - 4, z0 = (z & ~3) - 4;
+        for (int dx = 0; dx < 12; dx++)
+            for (int dz = 0; dz < 12; dz++)
+                for (int dy = 0; dy <= 3; dy++) level.setBlockAndUpdate(new BlockPos(x0 + dx, y - dy, z0 + dz), Blocks.STONE.defaultBlockState());
+        // The surface is seen first, as it is wherever a section was allocated before: until then it is an estimate.
+        // Lava of another test may have warmed this ground already: that section knew it as air under one block
+        // and has been told to read again. Reads are served within the tick budget, in the order asked: ticks pass
+        runtime.service.requestSurface(x >> 4, z >> 4);
+        for (int i = 0; i < 1000 && !(runtime.surface.observed(x, z) && runtime.surface.climateKnown(x, z)
+                && (runtime.heat.section(sectionKey) == null || runtime.heat.section(sectionKey).materialVerified())); i++) {
+            runtime.tick(1);
+            runtime.serveAll();
+        }
+        helper.assertTrue(runtime.surface.observed(x, z), "the surface of a loaded chunk is observed");
+        helper.assertTrue(runtime.heat.section(sectionKey) == null || runtime.heat.section(sectionKey).materialVerified(),
+                "a changed section is read again");
+        double background = runtime.heat.backgroundC(x, deep, z);
+        double rejected = runtime.heat.budget.rejectedJ;
+        runtime.heat.addJ(x, deep, z, 5e12);
+        helper.assertTrue(runtime.heat.budget.rejectedJ == rejected && runtime.heat.section(sectionKey) != null,
+                "the ground took the heat: rejected " + (runtime.heat.budget.rejectedJ - rejected) + " J at " + x + " " + deep + " " + z
+                        + ", surface " + runtime.surface.topY(x, z, -9999) + ", world from " + world.minY());
+        for (int i = 0; i < 1000 && !runtime.heat.section(sectionKey).materialVerified(); i++) {
+            runtime.tick(1);
+            runtime.serveAll();
+        }
+        helper.assertTrue(runtime.service.sectionsRead > read, "the field's sections were read in bulk");
+        helper.assertTrue(runtime.surface.observed(x, z) && runtime.surface.climateKnown(x, z), "surface and climate of the chunk are known");
+        helper.assertTrue(runtime.surface.topY(x, z, 0) == y, "the surface is where the vent stands: " + runtime.surface.topY(x, z, 0) + " against " + y);
+        me.alex4386.typhon.core.heat.HeatSection section = runtime.heat.section(sectionKey);
+        helper.assertTrue(section != null && section.materialVerified(), "the section has its materials from the world");
+        helper.assertTrue(runtime.heat.temperatureC(x, deep, z) > background + 1, "the ground under the vent is warm: "
+                + runtime.heat.temperatureC(x, deep, z) + " °C against " + background);
+        me.alex4386.typhon.core.heat.HeatBudget budget = runtime.heat.budget;
+        helper.assertTrue(Math.abs(runtime.heat.energyJ() - budget.expectedJ()) < 1e-6 * budget.sourceJ, "every joule is booked: holds "
+                + runtime.heat.energyJ() + ", booked " + budget.expectedJ());
+        helper.assertTrue(runtime.diagnostics.cell(x, deep, z).stream().anyMatch(line -> line.contains("heat cell")), "the cell report");
+        helper.assertTrue(runtime.diagnostics.engines().stream().anyMatch(line -> line.startsWith("heat ")), "the engines report");
+        server.getCommands().performPrefixedCommand(source, "typhon debug engines");
+        server.getCommands().performPrefixedCommand(source, "typhon debug cell");
+        server.getCommands().performPrefixedCommand(source, "typhon debug cell " + x + " " + y + " " + z);
+
+        server.getCommands().performPrefixedCommand(source, "typhon delete heattest");
+        helper.assertTrue(!TyphonMod.volcanoes.containsKey("heattest"), "deleted");
+        helper.assertTrue(runtime.heat.section(sectionKey) != null, "the warm ground outlives its volcano");
+        for (int i = 0; i < row.length; i++) {
+            level.setBlockAndUpdate(start.offset(i, 1, 0), Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(start.offset(i, 0, 0), Blocks.AIR.defaultBlockState());
+        }
+        helper.succeed();
+    }
+
     /** Blocks of a kind in the top of the columns around a vent (lava lies on the surface, wherever that is), in loaded chunks only. */
     private static int count(FabricWorld world, int x, int y, int z, BlockKind kind) {
         int count = 0;

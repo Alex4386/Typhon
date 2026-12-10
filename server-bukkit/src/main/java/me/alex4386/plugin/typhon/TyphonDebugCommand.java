@@ -18,6 +18,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 enum TyphonDebugCommandAction {
     TEST("test", "", "Test this feature"),
+    ENGINES("engines", "", "Cost and size of the subsurface engines of this world, and the heat budget"),
+    CELL("cell", "[x y z]", "What the subsurface fields hold for a block (default: the block you look at)"),
     BLUEMAP_RERENDER("bluemap_rerender", "", "Rerender the bluemap");
 
     String cmdline;
@@ -125,6 +127,34 @@ public class TyphonDebugCommand {
             Player player = (sender instanceof Player) ? (Player) sender : null;
 
             switch (action) {
+                case ENGINES:
+                case CELL: {
+                    // the reports of the core's Diagnostics, until the command system binds them
+                    org.bukkit.World world = player != null ? player.getWorld() : Bukkit.getWorlds().get(0);
+                    org.bukkit.block.Block at = player == null ? null : player.getTargetBlockExact(64);
+                    if (at == null && player != null) at = player.getLocation().getBlock().getRelative(0, -1, 0);
+                    int x, y, z;
+                    try {
+                        boolean given = newArgs.length >= 4;
+                        if (action == TyphonDebugCommandAction.CELL && !given && at == null) {
+                            sendMessage(sender, "Usage: debug cell <x> <y> <z>");
+                            return true;
+                        }
+                        x = given ? Integer.parseInt(newArgs[1]) : at == null ? 0 : at.getX();
+                        y = given ? Integer.parseInt(newArgs[2]) : at == null ? 0 : at.getY();
+                        z = given ? Integer.parseInt(newArgs[3]) : at == null ? 0 : at.getZ();
+                    } catch (NumberFormatException e) {
+                        sendMessage(sender, "Usage: debug cell <x> <y> <z>");
+                        return true;
+                    }
+                    me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonWorlds.of(world);
+                    List<String> lines;
+                    synchronized (runtime) {
+                        lines = action == TyphonDebugCommandAction.ENGINES ? runtime.diagnostics.engines() : runtime.diagnostics.cell(x, y, z);
+                    }
+                    for (String line : lines) sender.sendMessage(line);
+                    return true;
+                }
                 case TEST: {
                     onTest(sender, newArgs);
                     return true;

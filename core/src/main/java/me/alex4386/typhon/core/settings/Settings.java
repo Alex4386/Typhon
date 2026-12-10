@@ -70,10 +70,13 @@ public final class Settings {
             Apply.PINNED, Scope.VOLCANO, 1e-6, 1_000_000, 1, "×",
             "Real volume per volume of blocks; above 1 the same eruption builds a smaller edifice"));
 
-    // ---- speed multipliers (on top of scale.time) -----------------------------------------------
+    // ---- speed multipliers: each scales the coefficients of one process, never elapsed time ------
 
     public static final Setting SPEED_HEAT_CONDUCTION = speed("heatConduction", 1,
-            "Speed of heat conduction through rock");
+            "Speed of heat conduction through rock (alone, it changes how fast intrusions freeze against their supply)");
+    /** Pace of the slow magmatic system: supply, the conduction of the volcano's domain and slow kinetics together. */
+    public static final Setting SPEED_PLUMBING = speed("plumbing", 1000,
+            "Pace of the slow magmatic system: magma supply, heat conduction around the volcano and slow kinetics together");
     public static final Setting SPEED_HYDROTHERMAL = speed("hydrothermal", 1,
             "Speed of hydrothermal circulation and alteration");
     public static final Setting SPEED_GAS_DIFFUSION = speed("gasDiffusion", 1,
@@ -87,6 +90,30 @@ public final class Settings {
 
     public static final Setting WORLD_BIOME_CHANGES = register(Setting.toggle("world.biomeChanges",
             Scope.WORLD, false, "Whether volcanoes may change biomes in this world"));
+
+    // ---- budgets --------------------------------------------------------------------------------
+
+    /** Wall time per server tick that the subsurface engines of all worlds may use together. */
+    public static final Setting BUDGET_TICK_MILLIS = register(Setting.number("budget.tickMillis",
+            Apply.LIVE, Scope.GLOBAL, 0, 1000, 2, "ms",
+            "Wall time per tick for the subsurface engines of all worlds together"));
+
+    // ---- subsurface fields ----------------------------------------------------------------------
+
+    /** The background geotherm. */
+    public static final Setting HEAT_GEOTHERMAL_GRADIENT = register(Setting.number("heat.geothermalGradient",
+            Apply.LIVE, Scope.WORLD, 0, 1000, 30, "K/km",
+            "Background rise of rock temperature with depth"));
+
+    /** SiO2 of the stone family: the generic crust that chambers assimilate. */
+    public static final Setting ROCK_CRUST_SILICA = register(Setting.number("rock.crustSilica",
+            Apply.LIVE, Scope.WORLD, 40, 80, 66, "wt%",
+            "Silica content of ordinary stone"));
+
+    /** SiO2 of the deepslate family. */
+    public static final Setting ROCK_DEEP_CRUST_SILICA = register(Setting.number("rock.deepCrustSilica",
+            Apply.LIVE, Scope.WORLD, 40, 80, 58, "wt%",
+            "Silica content of deepslate"));
 
     private Settings() {}
 
@@ -108,8 +135,8 @@ public final class Settings {
     }
 
     /**
-     * Registers the speed multiplier {@code speed.<name>}: LIVE, per volcano, multiplying on top of
-     * {@code scale.time}. 0 stops the process.
+     * Registers the speed multiplier {@code speed.<name>}: LIVE, per volcano, scaling the transport
+     * coefficients of one process. 0 stops the process.
      */
     public static Setting speed(String name, double builtIn, String description) {
         return register(Setting.number("speed." + name, Apply.LIVE, Scope.VOLCANO, 0, 1_000_000_000, builtIn,

@@ -46,6 +46,24 @@ public class TerrainWorld implements HostWorld {
     }
 
     @Override
+    public boolean readSection(int sx, int sy, int sz, byte[] kinds) {
+        if (!loaded(sx, sy, sz)) return false;
+        for (int i = 0; i < 4096; i++)
+            kinds[i] = (byte) kind((sx << 4) + Keys.localX(i), (sy << 4) + Keys.localY(i), (sz << 4) + Keys.localZ(i)).ordinal();
+        return true;
+    }
+
+    /** Air temperature at the datum (°C) and downfall that {@link #climate} answers. */
+    public float climateC = 15, downfall = 0.5f;
+
+    @Override
+    public boolean climate(int x, int z, float[] out) {
+        out[0] = climateC;
+        out[1] = downfall;
+        return true;
+    }
+
+    @Override
     public boolean open(int x, int y, int z) {
         openCalls++;
         return y >= minY && y < maxY && !closed.test(x, z);

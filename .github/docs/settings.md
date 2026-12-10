@@ -39,14 +39,19 @@ Every setting is looked up through four layers:
 | `scale.lavaDisplayThickness` | 2.5 | m | live | volcano | The real thickness of molten lava that is shown as one full block. Real basalt flows are 1 to 5 m thick; at 10 m per block they would never be visible without this. It changes what is shown, not how much rock is left behind. |
 | `scale.time` | 3.6 | s/tick | live | volcano | Physical seconds per server tick. 3.6 makes one Minecraft day one real day (72 times real time); 0.05 is real time. |
 | `scale.volume` | 1 | × | pinned | volcano | Real m³ per m³ of block space. 1 is physical; above 1 the same eruption builds a smaller edifice. |
-| `speed.heatConduction` | 1 | × | live | volcano | Physical. Heat conduction is what sets how long rock stays warm, and that is observable against lava cooling, so it is not exaggerated. |
+| `speed.heatConduction` | 1 | × | live | volcano | Physical. Scales the conductivity of rock in the heat field and nothing else, so on its own it changes how fast intrusions freeze against their supply. |
+| `speed.plumbing` | 1000 | × | live | volcano | The pace of the slow magmatic system. It scales magma supply, heat conduction around the volcano and (from the plumbing step on) slow kinetics together, so the balance between supply and cooling that decides whether a chamber forms is unchanged. At 1 a source pulse arrives every 66 simulated years, about 11 months of uptime on the default clock. Fast events (dike ascent, eruptions) are never scaled. Ground warmed by surface lava relaxes faster by the same factor. |
 | `speed.hydrothermal` | 1 | × | live | volcano | Physical, for the same reason: it has to stay in step with the heat it carries. |
 | `speed.gasDiffusion` | 1 | × | live | volcano | Physical. |
 | `speed.succession` | 100 | × | live | volcano | Forest returns to new lava in 100 to 300 years. On the 72× clock that is 1.5 to 4 years of server uptime; ×100 brings it down to one to two weeks. Nothing else in the simulation depends on it, so it is sped up. |
 | `speed.weathering` | 1000 | × | live | volcano | Soil forms on basalt in 10³ to 10⁴ years; ×1000 gives days to weeks of uptime. |
 | `world.biomeChanges` | 0 (off) | toggle | live | world | Whether volcanoes may change biomes. Biome edits are not undone by anything, so each world has to opt in. |
+| `budget.tickMillis` | 2 | ms | live | global | Wall time per server tick that the subsurface engines (heat, later water, gas and plumbing) of all worlds may use together. Each world gets a share in proportion to the work it had due, never less than 5 %. Work that does not fit stays due and is reported as lag. |
+| `heat.geothermalGradient` | 30 | K/km | live | world | How fast rock gets warmer with depth where no volcano has heated it. 25 to 30 K/km is the continental average. |
+| `rock.crustSilica` | 66 | wt% | live | world | SiO2 of ordinary stone: upper continental crust. It sets where stone starts to melt. |
+| `rock.deepCrustSilica` | 58 | wt% | live | world | SiO2 of deepslate: a more mafic lower crust. |
 
-The speed multipliers multiply on top of `scale.time`: a process with `speed.succession = 100` at `scale.time = 3.6` advances 360 seconds per tick. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
+There is one physical clock per world, running at `scale.time`. A speed multiplier scales the coefficients of its own process (for `speed.heatConduction`, the conductivity of rock), never the elapsed time, so two multipliers never compound. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
 
 ## The underground scale and the lava level
 Typhon never assumes a world height or a lava level. It reads the world's lowest and highest Y and its sea level, and it **observes** the level of the lava lakes at the bottom of the world in loaded chunks. The observed level is stored with the world.
@@ -71,3 +76,6 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `scale.volume` | 0.000001 to 1000000 |
 | `speed.*` | 0 to 1000000000 |
 | `world.biomeChanges` | 0 or 1 |
+| `budget.tickMillis` | 0 to 1000 |
+| `heat.geothermalGradient` | 0 to 1000 |
+| `rock.crustSilica`, `rock.deepCrustSilica` | 40 to 80 |

@@ -156,7 +156,8 @@ class WorldRuntimeTest {
         TestWorld world = flat();
         try (WorldRuntime runtime = WorldRuntime.open(world, "w", global(), io)) {
             for (int tick = 0; tick < 200; tick++) runtime.tick(1);
-            assertFalse(runtime.save().wroteAnything(), "the nether of a server whose volcano is in the overworld");
+            SaveReport report = runtime.save();
+            assertFalse(report.wroteAnything(), "the nether of a server whose volcano is in the overworld: " + report);
         }
         assertFalse(Files.exists(dir.resolve("typhon")), "no folder, however long the server runs");
     }

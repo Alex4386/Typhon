@@ -3,7 +3,14 @@ package me.alex4386.typhon.fabric;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 
+import com.google.gson.JsonElement;
+import com.mojang.serialization.JsonOps;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Block;
@@ -76,13 +83,96 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         return chunk == null ? BlockKind.AIR : kind(chunk.getBlockState(READ_POS.set(x, y, z)));
     }
 
+    /** The kind of every block state met so far. Server thread only, as everything of a HostWorld. */
+    private static final IdentityHashMap<BlockState, BlockKind> KINDS = new IdentityHashMap<>();
+
     private static BlockKind kind(BlockState state) {
+        BlockKind kind = KINDS.get(state);
+        if (kind == null) KINDS.put(state, kind = classify(state));
+        return kind;
+    }
+
+    private static BlockKind classify(BlockState state) {
         if (state.isAir()) return BlockKind.AIR;
         if (state.getFluidState().is(FluidTags.WATER)) return BlockKind.WATER; // waterlogged blocks too
         BlockKind placed = READ.get(state.getBlock());
         if (placed != null) return placed;
         if (state.ignitedByLava()) return BlockKind.VEGETATION;
-        return state.isSolid() ? BlockKind.ROCK : BlockKind.OTHER;
+        if (!state.isSolid()) return BlockKind.OTHER; // the thin snow layer and powder snow too
+        // what the subsurface fields tell apart among solid ground (RockTable); everything else is the generic crust
+        if (state.is(BlockTags.ICE)) return BlockKind.ICE;
+        if (state.is(Blocks.SNOW_BLOCK)) return BlockKind.SNOW;
+        if (state.is(BlockTags.DIRT) || state.is(Blocks.FARMLAND) || state.is(Blocks.DIRT_PATH)) return BlockKind.SOIL;
+        if (state.is(BlockTags.SAND)) return BlockKind.SAND;
+        if (state.is(Blocks.GRAVEL)) return BlockKind.GRAVEL;
+        if (state.is(Blocks.CLAY)) return BlockKind.CLAY;
+        String name = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+        if (name.contains("deepslate")) return BlockKind.DENSE_ROCK;
+        if (name.contains("sandstone") || name.contains("terracotta")) return BlockKind.SEDIMENT;
+        return BlockKind.ROCK;
+    }
+
+    /** The section's own palette is read directly: no chunk lookup and no position object per block. */
+    @Override
+    public boolean readSection(int sectionX, int sectionY, int sectionZ, byte[] kinds) {
+        int y = sectionY << 4;
+        if (y + 15 < minY() || y >= maxY()) return false;
+        LevelChunk chunk = level.getChunkSource().getChunkNow(sectionX, sectionZ);
+        if (chunk == null) return false;
+        LevelChunkSection section = chunk.getSection(chunk.getSectionIndexFromSectionY(sectionY));
+        if (section.hasOnlyAir()) {
+            java.util.Arrays.fill(kinds, (byte) BlockKind.AIR.ordinal());
+            return true;
+        }
+        int i = 0;
+        // blocks come in runs of one state: the map is asked once per run
+        BlockState last = null;
+        byte lastKind = 0;
+        for (int by = 0; by < 16; by++) {
+            for (int bz = 0; bz < 16; bz++) {
+                for (int bx = 0; bx < 16; bx++) {
+                    BlockState state = section.getBlockState(bx, by, bz);
+                    if (state != last) {
+                        last = state;
+                        lastKind = (byte) kind(state).ordinal();
+                    }
+                    kinds[i++] = lastKind;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** Downfall of every biome asked so far. */
+    private static final IdentityHashMap<Biome, Float> DOWNFALL = new IdentityHashMap<>();
+
+    /** The biome at sea level, from the chunk if it is loaded: nothing is loaded or generated to answer. */
+    @Override
+    public boolean climate(int x, int z, float[] out) {
+        LevelChunk chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+        if (chunk == null) return false;
+        Biome biome = chunk.getNoiseBiome(x >> 2, level.getSeaLevel() >> 2, z >> 2).value();
+        out[0] = HostWorld.celsius(biome.getBaseTemperature());
+        Float downfall = DOWNFALL.get(biome);
+        if (downfall == null) DOWNFALL.put(biome, downfall = downfall(biome));
+        out[1] = downfall;
+        return true;
+    }
+
+    /**
+     * Vanilla keeps a biome's downfall private; it is read from the biome's own network encoding.
+     * Where that cannot be had, a biome with precipitation counts as 0.5 and one without as 0.
+     */
+    private float downfall(Biome biome) {
+        try {
+            JsonElement json = Biome.NETWORK_CODEC.encodeStart(RegistryOps.create(JsonOps.INSTANCE, level.registryAccess()), biome)
+                    .result().orElse(null);
+            if (json != null && json.isJsonObject() && json.getAsJsonObject().has("downfall"))
+                return Math.clamp(json.getAsJsonObject().get("downfall").getAsFloat(), 0f, 1f);
+        } catch (RuntimeException e) {
+            // falls through to the estimate
+        }
+        return biome.hasPrecipitation() ? 0.5f : 0f;
     }
 
     /**

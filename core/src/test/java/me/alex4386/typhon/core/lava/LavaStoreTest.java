@@ -312,19 +312,17 @@ class LavaStoreTest {
     }
 
     @Test
-    void aWorldWithoutLavaKeepsNoClock() throws IOException {
+    void theClockRunsWhetherTheWorldHasLavaOrNot() throws IOException {
+        // the clock is the world's, not the lava's: every engine measures time on it, from the world's first tick
         TestWorld world = slope();
         try (WorldStore store = WorldStore.open(dir, io)) {
             LavaWorld lava = new LavaWorld(new WorldReads(world), store);
             for (int tick = 0; tick < 100; tick++) lava.advance(world, 3.6);
             lava.beforeSave();
-            assertEquals(0, lava.clockS(), "the clock starts with the world's first lava field");
-            assertFalse(store.save().wroteAnything(), "ticking a world without lava writes nothing");
-            lava.field(7, "main", LavaFieldTest.unbounded(), SCALE, LavaFieldTest.settings(), 0, 0);
-            lava.advance(world, 3.6);
-            lava.beforeSave();
-            assertEquals(3.6, lava.clockS());
-            assertTrue(store.save().wroteAnything());
+            assertEquals(360, lava.clockS(), 1e-9);
+            assertTrue(store.save().wroteAnything(), "the clock is always written");
+            assertEquals(lava.clockS(), store.world().clockS());
+            assertFalse(store.save().wroteAnything(), "and nothing else while nothing changes");
         }
         assertTrue(log.isEmpty(), log.toString());
     }

@@ -34,6 +34,11 @@ public final class WorldReads {
         void tileInvalidated(int cx, int cz);
     }
 
+    /** Told every open floor as it is stored, read from the host or written by the core: what outlives this cache (the surface model). */
+    public interface FloorObserver {
+        void floor(int x, int z, int floorY, boolean wet);
+    }
+
     /** One named value per column, cached with the surface: dropped when the column is. NaN = not set. */
     public final class Channel {
         public final String name;
@@ -87,6 +92,7 @@ public final class WorldReads {
     private final ArrayDeque<Tile> order = new ArrayDeque<>();
     private final List<Channel> channels = new ArrayList<>();
     private final List<Listener> listeners = new ArrayList<>();
+    private FloorObserver floorObserver;
     /** How far above and below a hint a probe searches (blocks). */
     private final int reach;
 
@@ -230,6 +236,7 @@ public final class WorldReads {
             t.valid[i >> 6] |= 1L << i;
             t.validCount++;
         }
+        if (floorObserver != null && state == HostWorld.STATE_OPEN) floorObserver.floor(x, z, floorY, water > 0);
     }
 
     // ---- invalidation ----
@@ -383,6 +390,11 @@ public final class WorldReads {
 
     public void listen(Listener listener) {
         listeners.add(listener);
+    }
+
+    /** Sets who is told every open floor this cache stores. */
+    public void observe(FloorObserver observer) {
+        floorObserver = observer;
     }
 
     /** Tiles held. */

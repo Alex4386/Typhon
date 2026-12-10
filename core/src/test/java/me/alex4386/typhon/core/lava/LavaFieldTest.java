@@ -659,7 +659,7 @@ class LavaFieldTest {
         TerrainWorld world = new TerrainWorld((x, z) -> x == 0 && z == 0 ? 90 : 100);
         LavaField field = field(world, unbounded(), ten);
         LavaWorld lava = field.lava;
-        assertEquals(lava.rock.ambientC, lava.rockTemperatureC(0, 0), "cold ground");
+        assertEquals(lava.defaultAmbientC, lava.rockTemperatureC(0, 0), "cold ground");
         field.add(0, 0, 6 * ten.columnAreaM2(), BASALT);
         field.step(world, 10);
         field.freezeAll(world);
@@ -668,7 +668,7 @@ class LavaFieldTest {
         lava.advance(world, 30 * 86400.0);
         double month = lava.rockTemperatureC(0, 0);
         assertTrue(month < fresh && month > 400, "a 6 m slab after a month: " + month);
-        assertEquals(lava.rock.ambientC + (fresh - lava.rock.ambientC) * LavaWorld.erf(6 / (2 * Math.sqrt(2 / 2.4e6 * 30 * 86400))),
+        assertEquals(lava.defaultAmbientC + (fresh - lava.defaultAmbientC) * LavaWorld.erf(6 / (2 * Math.sqrt(2 / 2.4e6 * 30 * 86400))),
                 month, 1, "ambient + ΔT·erf(slab / 2√(κt))");
 
         // the same thin lava on that warm rock and on cold ground, an hour on
@@ -688,9 +688,9 @@ class LavaFieldTest {
         field.freezeAll(world);
         lava.advance(world, 500 * 365.25 * 86400);
         double centuries = lava.rockTemperatureC(0, 0);
-        assertTrue(centuries < 100 && centuries > lava.rock.ambientC, "after 500 years: " + centuries);
+        assertTrue(centuries < 100 && centuries > lava.defaultAmbientC, "after 500 years: " + centuries);
         lava.advance(world, 1e5 * 365.25 * 86400);
-        assertEquals(lava.rock.ambientC, lava.rockTemperatureC(0, 0), lava.rock.coldRockK);
+        assertEquals(lava.defaultAmbientC, lava.rockTemperatureC(0, 0), lava.rock.coldRockK);
     }
 
     // ---- active and sleeping cells ----

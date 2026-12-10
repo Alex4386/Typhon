@@ -71,8 +71,33 @@ public interface HostWorld {
     static boolean ground(BlockKind kind) {
         return switch (kind) {
             case AIR, WATER, LAVA, MOLTEN_CRUST, VEGETATION, OTHER -> false;
-            default -> true;
+            case BASALT, ANDESITE, RHYOLITE, SCORIA, ASH, OBSIDIAN, ROCK, DENSE_ROCK, SEDIMENT, SOIL, SAND, GRAVEL,
+                    CLAY, ICE, SNOW -> true;
         };
+    }
+
+    /**
+     * Kinds of the 4096 blocks of one section, as {@link BlockKind} ordinals at index {@link Keys#local}.
+     * Loads nothing: false, and {@code kinds} untouched, if the section is not loaded or this thread
+     * may not touch it. The bulk read of the subsurface engines; a host makes it cheaper than 4096
+     * {@link #kind} calls. Water inside another block (waterlogged) need not be told apart here.
+     */
+    boolean readSection(int sectionX, int sectionY, int sectionZ, byte[] kinds);
+
+    /**
+     * Biome climate of a column: {@code out[0]} the air temperature in °C at the datum (see
+     * {@link #celsius}), {@code out[1]} the downfall 0..1. False, and {@code out} untouched, if it is
+     * not known without loading or generating anything.
+     */
+    boolean climate(int x, int z, float[] out);
+
+    /**
+     * Air temperature (°C) that a vanilla biome temperature stands for: 0.15, where vanilla starts to
+     * snow, is 0 °C, and one unit is 22 K, which puts plains (0.8) at 14 °C and a desert (2.0) at 41 °C.
+     * A presentation choice shared by the hosts, not physics.
+     */
+    static float celsius(float biomeTemperature) {
+        return (biomeTemperature - 0.15f) * 22f;
     }
 
     /**

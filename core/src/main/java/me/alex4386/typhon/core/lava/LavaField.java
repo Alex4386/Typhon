@@ -125,6 +125,11 @@ public final class LavaField {
         double h, t, crust, silica, age;
         /** The ground the lava stands on: its temperature when the lava arrived (°C) and the warm rock's thickness (m). */
         double groundC, groundSlabM;
+        /** Air temperature over the column (°C); NaN until first asked of the world's lava. */
+        double airC = Double.NaN;
+        /** Heat this lava gave to the ground under it that the world's heat field has not been handed yet (J), and whether the cell is listed for that. */
+        double groundJ;
+        boolean owes;
         /**
          * The field's clock up to which the cell was cooled, and the rates of that cooling: the crust's
          * growth (m/s) and the core's cooling (K/s).
@@ -244,6 +249,8 @@ public final class LavaField {
     private final ArrayList<Source> sources = new ArrayList<>();
 
     private double seconds, debt, skippedS, eruptedM3, solidifiedM3, residualM3, droppedM3, lengthM, steamJ, steamKgPerS;
+    /** Heat this field's lava has given to the ground since the field was made (J): what the world's heat field receives. */
+    private double groundLossJ;
     /** Sum of the thickness of every molten cell (m). */
     private double standingM;
     private long placedBlocks, waitingBlocks, steps, calls;
@@ -471,6 +478,13 @@ public final class LavaField {
         cell.frozenC = cell.slabM > 0 ? (frozen * cell.h + cell.groundC * cell.groundSlabM) / cell.slabM : frozen;
         cell.frozenAt = now();
         cell.seq = lava.sequence++;
+        // The slab becomes rock of the heat field's cell: what it holds above that cell's temperature is
+        // handed over once. From here on the erf profile of the ground entry is only the read-out of
+        // where that heat sits within the cell, not a second way for it to leave.
+        double sensible = config.densityKgPerM3 * config.specificHeatJPerKgK * cell.h * area
+                * Math.max(0, frozen - lava.rockCellC(cell.x, cell.base, cell.z));
+        groundLossJ += sensible;
+        lava.owe(cell, sensible);
 
         solidifiedM3 += cell.h * area;
         residualM3 += (cell.h - cell.rock * block) * area;
@@ -611,15 +625,17 @@ public final class LavaField {
         double density = config.densityKgPerM3, heatCapacity = config.specificHeatJPerKgK;
         double liquidus = LavaRheology.liquidusC(cell.silica), solidus = LavaRheology.solidusC(cell.silica);
         boolean wet = underWater(cell);
+        if (cell.airC != cell.airC) cell.airC = lava.ambientC(cell.x, cell.z);
+        double airC = cell.airC;
 
         // What the surface loses freezes melt onto the crust; the core under it keeps its heat.
-        double loss = surfaceLoss(cell.t, cell.crust, wet);
+        double loss = surfaceLoss(cell.t, cell.crust, wet, airC);
         double enthalpy = enthalpy(cell.t, liquidus, solidus);
         double perLoss = step / (density * (enthalpy - heatCapacity * solidus));
         // A long step of a sleeping cell: the loss falls as the crust thickens, and the rate it began with
         // would overshoot. The mean of the loss now and under the crust that rate would give (Heun) is
         // within a thousandth of the exact growth where the crust conducts all of it (c² rising evenly).
-        if (step > dt) loss = 0.5 * (loss + surfaceLoss(cell.t, cell.crust + Math.min(melt, loss * perLoss), wet));
+        if (step > dt) loss = 0.5 * (loss + surfaceLoss(cell.t, cell.crust + Math.min(melt, loss * perLoss), wet, airC));
         if (wet) steamJ += loss * step * block * block;
         double grown = Math.min(melt, loss * perLoss);
         cell.crust += grown;
@@ -643,12 +659,19 @@ public final class LavaField {
         double toGround = config.groundConductivityWPerMK * Math.max(0, cell.t - cell.groundC) * 2
                 * (Math.sqrt(cell.age) - Math.sqrt(since)) / Math.sqrt(Math.PI * diffusivity);
         enthalpy -= toGround / (density * melt);
-        cell.t = Math.max(wet ? config.waterC : config.ambientC, temperature(enthalpy, liquidus, solidus));
+        // This is the only model of the ground's cooling of lava. The joules it takes are handed to the
+        // world's heat field, which warms the rock under the column by exactly as much.
+        if (toGround > 0) {
+            double joules = toGround * area;
+            groundLossJ += joules;
+            lava.owe(cell, joules);
+        }
+        cell.t = Math.max(wet ? config.waterC : airC, temperature(enthalpy, liquidus, solidus));
         cell.cooling = (before - cell.t) / step;
     }
 
     /** Heat leaving the top of a column (W/m²): what conduction through the crust delivers to its surface. */
-    private double surfaceLoss(double coreC, double crust, boolean wet) {
+    private double surfaceLoss(double coreC, double crust, boolean wet, double airC) {
         double conductance = config.crustConductivityWPerMK / crust; // infinite without a crust
         // A crust stirred down to almost nothing (lava pouring over a cliff) conducts infinitely too, and
         // infinity times the zero temperature step across it is not a number: it counts as no crust.
@@ -657,7 +680,7 @@ public final class LavaField {
             double h = config.waterHeatTransferWPerM2K;
             return (crust > 0 ? conductance * h / (conductance + h) : h) * (coreC - config.waterC);
         }
-        double core = coreC + 273.15, air = config.ambientC + 273.15;
+        double core = coreC + 273.15, air = airC + 273.15;
         double radiation = config.emissivity * STEFAN_BOLTZMANN, convection = config.convectionWPerM2K;
         double air4 = air * air * air * air;
         if (crust <= 0) return radiation * (core * core * core * core - air4) + convection * (core - air);
@@ -722,7 +745,7 @@ public final class LavaField {
             lookBase = top.base + top.rock;
             lookWater = Math.max(0, top.water - top.rock);
             lookVeneer = top.residual;
-            lookGroundC = lava.temperatureC(top.frozenC, top.slabM, top.frozenAt, config);
+            lookGroundC = lava.temperatureC(top.frozenC, top.slabM, top.frozenAt, config, lava.ambientC(x, z));
             lookSlabM = top.slabM;
             lookAge = remembered(top.age, top.frozenAt);
             lookBelow = top;
@@ -739,21 +762,24 @@ public final class LavaField {
             if (g == LavaWorld.UNVERIFIED) return UNREAD;
             if (g == null) {
                 lookVeneer = 0;
-                lookGroundC = config.ambientC;
+                lookGroundC = lava.ambientC(x, z);
                 lookSlabM = 0;
                 lookAge = 0;
             } else {
                 // what stands on the floor is a share of a block, whatever length the depositing field gave a block
                 lookVeneer = g.blockM == (float) block ? g.residualM : g.residualM / g.blockM * block;
-                lookGroundC = lava.temperatureC(g.frozenC, g.slabM, g.frozenAtS, config);
+                lookGroundC = lava.temperatureC(g.frozenC, g.slabM, g.frozenAtS, config, lava.ambientC(x, z));
                 lookSlabM = g.slabM;
                 lookAge = remembered(g.heatedS, g.frozenAtS);
             }
         }
-        if (lookGroundC - config.ambientC < config.coldRockK) {
-            lookGroundC = config.ambientC;
+        double ambient = lava.ambientC(x, z);
+        if (lookGroundC - ambient < config.coldRockK) {
+            lookGroundC = ambient;
             lookSlabM = 0;
         }
+        // rock that something else has warmed (the heat field's cell under the column) is as warm as that
+        lookGroundC = lava.heatC(x, lookBase, z, lookGroundC);
         lookGroundM = lookBase * block + lookVeneer;
         return OPEN;
     }
@@ -1023,6 +1049,11 @@ public final class LavaField {
     }
 
     // --- what others read ---
+
+    /** Heat this field's lava has lost to the ground under it since the field was made (J). */
+    public double groundLossJ() {
+        return groundLossJ;
+    }
 
     public Stats stats() {
         double pending = 0;

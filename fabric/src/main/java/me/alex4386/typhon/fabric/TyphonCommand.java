@@ -12,10 +12,12 @@ import me.alex4386.typhon.core.settings.Setting;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.settings.UnresolvedSettingException;
+import me.alex4386.typhon.core.world.WorldRuntime;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 
@@ -43,6 +45,13 @@ public final class TyphonCommand {
                 .then(Commands.literal("create")
                         .then(Commands.argument("name", StringArgumentType.word()).executes(TyphonCommand::create)))
                 .then(Commands.literal("list").executes(TyphonCommand::list))
+                // the reports of the subsurface engines (core Diagnostics), until the command system binds them
+                .then(Commands.literal("debug")
+                        .then(Commands.literal("engines").executes(c -> diagnostics(c, null)))
+                        .then(Commands.literal("cell")
+                                .executes(c -> diagnostics(c, BlockPos.containing(c.getSource().getPosition()).below()))
+                                .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                                        .executes(c -> diagnostics(c, BlockPosArgument.getBlockPos(c, "pos"))))))
                 .then(Commands.literal("status").then(volcano().executes(on((c, v) -> String.join("\n", v.describe())
                         + "\n" + TyphonMod.NOT_SIMULATED))))
                 .then(Commands.literal("start").then(volcano().executes(on((c, v) -> {
@@ -105,6 +114,14 @@ public final class TyphonCommand {
                         .then(Commands.argument("value", DoubleArgumentType.doubleArg())
                                 .executes(c -> settings(c, target.apply(c), StringArgumentType.getString(c, "key"),
                                         DoubleArgumentType.getDouble(c, "value")))));
+    }
+
+    /** The engines' table, or everything the fields hold for one block. */
+    private static int diagnostics(CommandContext<CommandSourceStack> context, BlockPos at) {
+        WorldRuntime runtime = TyphonMod.dimension(context.getSource().getLevel()).runtime();
+        List<String> lines = at == null ? runtime.diagnostics.engines() : runtime.diagnostics.cell(at.getX(), at.getY(), at.getZ());
+        context.getSource().sendSuccess(() -> Component.literal(String.join("\n", lines)), false);
+        return 1;
     }
 
     private static int settings(CommandContext<CommandSourceStack> context, Target target, String key, Double value) {

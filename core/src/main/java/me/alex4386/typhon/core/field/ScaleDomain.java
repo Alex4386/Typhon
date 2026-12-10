@@ -1,0 +1,65 @@
+package me.alex4386.typhon.core.field;
+
+import me.alex4386.typhon.core.settings.GeoScale;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.settings.SettingsLayer;
+
+import java.util.function.DoubleSupplier;
+
+/**
+ * The geometry a field section is in: a pinned {@link GeoScale} and a cell shift. A section keeps the
+ * domain it was claimed with for as long as it exists, so its stored state always has a defined
+ * geometry: domains outlive the volcano that made them (see {@link Domains}).
+ */
+public final class ScaleDomain {
+    /** Never changes; what section headers store. */
+    public final int id;
+    public final GeoScale scale;
+    public final int shift;
+    public final CellGrid grid;
+    /** uid of the volcano the domain belongs to, or 0 once that volcano is gone (or for the world's own domain). */
+    long ownerUid;
+    /** Sections that refer to this domain, in memory or on disk. */
+    int sections;
+    private DoubleSupplier conductionSpeed = () -> 1;
+
+    public ScaleDomain(int id, long ownerUid, GeoScale scale, int shift) {
+        this.id = id;
+        this.ownerUid = ownerUid;
+        this.scale = scale;
+        this.shift = shift;
+        this.grid = new CellGrid(scale, shift);
+    }
+
+    public long ownerUid() {
+        return ownerUid;
+    }
+
+    public int sections() {
+        return sections;
+    }
+
+    /**
+     * σ_κ: what rock conductivity is multiplied by in this domain,
+     * {@code speed.heatConduction × speed.plumbing} of the layer the domain follows. The one accessor
+     * every user of a diffusivity in the slow domain goes through, so nothing is scaled twice.
+     */
+    public double conductionSpeed() {
+        return conductionSpeed.getAsDouble();
+    }
+
+    /** The domain follows this layer's speed settings from now on (its volcano's, or the world's once that is gone). */
+    public void follow(SettingsLayer layer) {
+        conductionSpeed = () -> layer.get(Settings.SPEED_HEAT_CONDUCTION) * layer.get(Settings.SPEED_PLUMBING);
+    }
+
+    /** A fixed σ_κ, for tests and tools. */
+    public void conductionSpeed(double value) {
+        conductionSpeed = () -> value;
+    }
+
+    @Override
+    public String toString() {
+        return "domain " + id + " (" + grid.dxM() + " m cells" + (ownerUid == 0 ? "" : ", volcano " + Long.toHexString(ownerUid)) + ")";
+    }
+}

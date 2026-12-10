@@ -17,7 +17,7 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
     private static final double SILICA_BASALT = 48, SILICA_RHYOLITE = 75; // wt%
 
     /** 0 for basalt, 1 for rhyolite. */
-    static double felsic(double silicaWt) {
+    public static double felsic(double silicaWt) {
         return Math.clamp((silicaWt - SILICA_BASALT) / (SILICA_RHYOLITE - SILICA_BASALT), 0, 1);
     }
 

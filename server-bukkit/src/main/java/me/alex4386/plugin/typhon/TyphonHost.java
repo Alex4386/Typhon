@@ -6,6 +6,7 @@ import me.alex4386.typhon.core.platform.Host;
 import me.alex4386.typhon.core.platform.HostWorld;
 
 import org.bukkit.Bukkit;
+import org.bukkit.ChunkSnapshot;
 import org.bukkit.HeightMap;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -111,14 +112,51 @@ public final class TyphonHost implements Host {
         TyphonPlugin.plugin.getLogger().log(julLevel, message);
     }
 
+    /** The kind of every material asked so far: one array read per block. Filled lazily, as tags need a running server. */
+    private static final BlockKind[] KINDS = new BlockKind[Material.values().length];
+
     static BlockKind kind(Material material) {
+        BlockKind kind = KINDS[material.ordinal()];
+        if (kind == null) KINDS[material.ordinal()] = kind = classify(material);
+        return kind;
+    }
+
+    private static BlockKind classify(Material material) {
         if (material.isAir()) return BlockKind.AIR;
         for (Map.Entry<BlockKind, Material> entry : PLACED.entrySet()) {
             if (entry.getValue() == material) return entry.getKey();
         }
         if (Tag.LEAVES.isTagged(material) || Tag.LOGS.isTagged(material) || material.isBurnable()) return BlockKind.VEGETATION;
-        return material.isSolid() ? BlockKind.ROCK : BlockKind.OTHER;
+        if (!material.isSolid()) return BlockKind.OTHER; // the thin snow layer and powder snow too
+        // what the subsurface fields tell apart among solid ground (RockTable); everything else is the generic crust
+        if (Tag.ICE.isTagged(material)) return BlockKind.ICE;
+        if (material == Material.SNOW_BLOCK) return BlockKind.SNOW;
+        if (Tag.DIRT.isTagged(material) || material == Material.FARMLAND || material == Material.DIRT_PATH) return BlockKind.SOIL;
+        if (Tag.SAND.isTagged(material)) return BlockKind.SAND;
+        if (material == Material.GRAVEL) return BlockKind.GRAVEL;
+        if (material == Material.CLAY) return BlockKind.CLAY;
+        String name = material.name();
+        if (name.contains("DEEPSLATE")) return BlockKind.DENSE_ROCK;
+        if (name.contains("SANDSTONE") || name.contains("TERRACOTTA")) return BlockKind.SEDIMENT;
+        return BlockKind.ROCK;
     }
+
+    /** The kind a bulk read gives a material: as {@link #kind}, with the plants that only grow in water read as the water they stand in. */
+    private static byte bulkKind(Material material) {
+        return switch (material) {
+            case WATER, KELP, KELP_PLANT, SEAGRASS, TALL_SEAGRASS, BUBBLE_COLUMN -> (byte) BlockKind.WATER.ordinal();
+            default -> (byte) kind(material).ordinal();
+        };
+    }
+
+    /** The chunk snapshot the calling thread took last, kept for the tick: an engine reads several sections of one chunk in a row. */
+    private static final class Snapshot {
+        java.util.UUID world;
+        int chunkX, chunkZ, tick = -1;
+        ChunkSnapshot blocks;
+    }
+
+    private static final ThreadLocal<Snapshot> SNAPSHOT = ThreadLocal.withInitial(Snapshot::new);
 
     private record BukkitWorld(World world, Writes writes, Path saveDirectory) implements HostWorld {
         @Override
@@ -160,6 +198,41 @@ public final class TyphonHost implements Host {
         public boolean open(int x, int y, int z) {
             return y >= world.getMinHeight() && y < world.getMaxHeight() && chunkOpen(x >> 4, z >> 4)
                     && TyphonBlocks.canModifyBlock(new Location(world, x, y, z));
+        }
+
+        /**
+         * Through a snapshot of the chunk's block palettes (no light, no biomes): 4096 palette reads
+         * instead of 4096 block objects. Water inside another block (waterlogged) reads as that block.
+         */
+        @Override
+        public boolean readSection(int sectionX, int sectionY, int sectionZ, byte[] kinds) {
+            if (!loaded(sectionX, sectionY, sectionZ)) return false;
+            Snapshot cache = SNAPSHOT.get();
+            int tick = Bukkit.getCurrentTick();
+            if (cache.blocks == null || cache.tick != tick || cache.chunkX != sectionX || cache.chunkZ != sectionZ
+                    || !world.getUID().equals(cache.world)) {
+                cache.blocks = world.getChunkAt(sectionX, sectionZ).getChunkSnapshot(false, false, false);
+                cache.world = world.getUID();
+                cache.chunkX = sectionX;
+                cache.chunkZ = sectionZ;
+                cache.tick = tick;
+            }
+            ChunkSnapshot blocks = cache.blocks;
+            int y0 = sectionY << 4, i = 0;
+            for (int y = 0; y < 16; y++)
+                for (int z = 0; z < 16; z++)
+                    for (int x = 0; x < 16; x++) kinds[i++] = bulkKind(blocks.getBlockType(x, y0 + y, z));
+            return true;
+        }
+
+        /** The biome at sea level, where the chunk is loaded and this thread's: nothing is loaded or generated to answer. */
+        @Override
+        public boolean climate(int x, int z, float[] out) {
+            if (!chunkOpen(x >> 4, z >> 4)) return false;
+            int y = world.getSeaLevel();
+            out[0] = HostWorld.celsius((float) world.getTemperature(x, y, z));
+            out[1] = (float) Math.clamp(world.getHumidity(x, y, z), 0, 1);
+            return true;
         }
 
         @Override

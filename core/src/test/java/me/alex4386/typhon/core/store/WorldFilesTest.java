@@ -59,15 +59,17 @@ class WorldFilesTest {
 
     @Test
     void aWorldFileOfAnotherShapeIsSetAside() throws IOException {
-        String good = "{\"format\":1,\"regionShift\":8,\"saveSequence\":3,\"settings\":{},\"lavaLevelY\":null,\"clockS\":0}";
+        String good = "{\"format\":2,\"regionShift\":8,\"saveSequence\":3,\"settings\":{},\"lavaLevelY\":null,\"clockS\":0,"
+                + "\"domains\":[],\"heatBudget\":null}";
         String[] bad = {
-                good.replace("\"format\":1", "\"format\":2"),
+                good.replace("\"format\":2", "\"format\":1"), // no migration: a file of the format before is set aside
+                good.replace(",\"domains\":[]", ""),
                 good.replace("\"regionShift\":8", "\"regionShift\":9"),
                 good.replace(",\"clockS\":0", ""),
                 good.replace("\"clockS\":0", "\"clockS\":0,\"timeScale\":3.6"),
                 good.replace("\"settings\":{}", "\"settings\":{\"scale.time\":\"fast\"}"),
                 good.replace("\"lavaLevelY\":null", "\"lavaLevelY\":-54.5"),
-                "{\"format\":1",
+                "{\"format\":2",
                 "[]",
         };
         Files.writeString(dir.resolve("world.json"), good);

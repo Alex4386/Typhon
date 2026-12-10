@@ -1,0 +1,113 @@
+package me.alex4386.typhon.core.field;
+
+import me.alex4386.typhon.core.platform.BlockKind;
+
+/**
+ * Material properties by {@link BlockKind}, in SI units. Values are those of the hephaestus
+ * {@code MaterialTable} where it has the row (basalt, andesite, rhyolite, obsidian, granite-like
+ * rows, sediment, scoria, ash, gravel, soil, clay); the rows of the generic crust (ROCK, DENSE_ROCK)
+ * and SAND are chosen here from their neighbours. The SiO2 and bound-H2O columns are chosen here
+ * altogether. All of that is flagged in the design's table of chosen constants.
+ *
+ * <p>Void kinds (air, water, plants, ice, snow and anything unknown) insulate and carry no
+ * groundwater: the fields skip them. Lava and molten crust read as basalt until magma cells give
+ * them their own properties.
+ */
+public final class RockTable {
+    private RockTable() {}
+
+    private static final int N = BlockKind.values().length;
+    private static final double[] DENSITY = new double[N], CONDUCTIVITY = new double[N], SPECIFIC_HEAT = new double[N],
+            LOG10_K = new double[N], POROSITY = new double[N], SILICA = new double[N], WATER = new double[N],
+            TENSILE_PA = new double[N];
+    private static final boolean[] VOID = new boolean[N];
+
+    private static void row(BlockKind kind, double density, double conductivity, double specificHeat, double log10K,
+                            double porosity, double silica, double water, double tensileMPa) {
+        int i = kind.ordinal();
+        DENSITY[i] = density;
+        CONDUCTIVITY[i] = conductivity;
+        SPECIFIC_HEAT[i] = specificHeat;
+        LOG10_K[i] = log10K;
+        POROSITY[i] = porosity;
+        SILICA[i] = silica;
+        WATER[i] = water;
+        TENSILE_PA[i] = tensileMPa * 1e6;
+    }
+
+    static {
+        for (BlockKind kind : BlockKind.values()) {
+            switch (kind) {
+                case BASALT, LAVA, MOLTEN_CRUST -> row(kind, 2600, 1.7, 840, -5, 0.10, 50, 0.5, 15);
+                case ANDESITE -> row(kind, 2600, 2.0, 840, -7, 0.08, 58, 0.5, 15);
+                case RHYOLITE -> row(kind, 2450, 2.5, 850, -8, 0.05, 72, 0.5, 15);
+                case OBSIDIAN -> row(kind, 2400, 1.3, 840, -10, 0.01, 72, 0.3, 15);
+                // silica NaN: the world's rock.crustSilica and rock.deepCrustSilica
+                case ROCK -> row(kind, 2650, 2.5, 800, -8, 0.03, Double.NaN, 1.0, 15);
+                case DENSE_ROCK -> row(kind, 2850, 2.5, 800, -10, 0.01, Double.NaN, 0.5, 15);
+                case SEDIMENT -> row(kind, 2400, 2.5, 900, -6, 0.15, 66, 3.0, 5);
+                case SCORIA -> row(kind, 1500, 0.5, 900, -3, 0.50, 50, 0.5, 1);
+                case ASH -> row(kind, 1000, 0.3, 900, -4, 0.55, 60, 1.0, 0.5);
+                case GRAVEL -> row(kind, 2000, 1.5, 900, -3.5, 0.30, 66, 1.0, 0);
+                case SAND -> row(kind, 1800, 1.2, 900, -4, 0.35, 80, 0.5, 0);
+                case SOIL -> row(kind, 1500, 0.8, 1200, -5, 0.45, 66, 5.0, 0);
+                case CLAY -> row(kind, 1800, 1.2, 1100, -9, 0.40, 60, 8.0, 0);
+                case AIR, WATER, VEGETATION, OTHER, ICE, SNOW -> {
+                    VOID[kind.ordinal()] = true;
+                    LOG10_K[kind.ordinal()] = Double.NEGATIVE_INFINITY;
+                }
+            }
+        }
+    }
+
+    /** Whether the kind is no rock to the fields: it insulates, stores nothing and carries no groundwater. */
+    public static boolean isVoid(BlockKind kind) {
+        return VOID[kind.ordinal()];
+    }
+
+    public static boolean isVoid(int ordinal) {
+        return VOID[ordinal];
+    }
+
+    /** kg/m³; 0 for a void kind (as every property below). */
+    public static double density(BlockKind kind) {
+        return DENSITY[kind.ordinal()];
+    }
+
+    /** W/m/K. */
+    public static double conductivity(BlockKind kind) {
+        return CONDUCTIVITY[kind.ordinal()];
+    }
+
+    /** J/kg/K. */
+    public static double specificHeat(BlockKind kind) {
+        return SPECIFIC_HEAT[kind.ordinal()];
+    }
+
+    /** log10 of the hydraulic conductivity (m/s) near the surface; −∞ for a void kind. */
+    public static double log10HydraulicConductivity(BlockKind kind) {
+        return LOG10_K[kind.ordinal()];
+    }
+
+    public static double porosity(BlockKind kind) {
+        return POROSITY[kind.ordinal()];
+    }
+
+    /**
+     * SiO2 (wt%).
+     *
+     * @param crustSilica,deepCrustSilica the world's {@code rock.crustSilica} and {@code rock.deepCrustSilica}
+     */
+    public static double silicaWt(BlockKind kind, double crustSilica, double deepCrustSilica) {
+        return kind == BlockKind.ROCK ? crustSilica : kind == BlockKind.DENSE_ROCK ? deepCrustSilica : SILICA[kind.ordinal()];
+    }
+
+    /** Bound H2O (wt%) that melting sets free. */
+    public static double waterWt(BlockKind kind) {
+        return WATER[kind.ordinal()];
+    }
+
+    public static double tensileStrengthPa(BlockKind kind) {
+        return TENSILE_PA[kind.ordinal()];
+    }
+}

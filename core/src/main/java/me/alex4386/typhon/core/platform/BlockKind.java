@@ -14,5 +14,15 @@ public enum BlockKind {
     /** Burns or is buried: plants, wood, leaves. Read only. */
     VEGETATION,
     /** Anything else the simulation does not care about. Read only. */
-    OTHER
+    OTHER,
+    // Read only, added for the subsurface fields (RockTable): appended, so earlier ordinals stay.
+    /** The deepslate family: the denser lower crust. */
+    DENSE_ROCK,
+    /** Sandstone, terracotta and the like. */
+    SEDIMENT,
+    SOIL, SAND, GRAVEL, CLAY,
+    /** Ice of any kind; solid ground for lava, void for the heat field. */
+    ICE,
+    /** Snow blocks (not the thin layer, which is OTHER). */
+    SNOW
 }

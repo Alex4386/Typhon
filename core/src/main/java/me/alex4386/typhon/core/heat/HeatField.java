@@ -1,0 +1,1415 @@
+package me.alex4386.typhon.core.heat;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import me.alex4386.typhon.core.engine.Engine;
+import me.alex4386.typhon.core.engine.EngineStats;
+import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.engine.WorldService;
+import me.alex4386.typhon.core.field.CellGrid;
+import me.alex4386.typhon.core.field.Domains;
+import me.alex4386.typhon.core.field.PhaseModel;
+import me.alex4386.typhon.core.field.RockTable;
+import me.alex4386.typhon.core.field.ScaleDomain;
+import me.alex4386.typhon.core.field.SurfaceModel;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.settings.GeoScale;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.settings.SettingsLayer;
+import me.alex4386.typhon.core.store.LayerStore;
+import me.alex4386.typhon.core.store.WorldStore;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.function.IntSupplier;
+
+/**
+ * The temperature of the ground of one world: conduction of heat through rock, sparse in every
+ * direction. A section of cells exists only where rock departs from the background geotherm or a
+ * source touches; everything else reads as background and costs nothing.
+ *
+ * <p>State is the volumetric enthalpy of each cell above that of its background temperature;
+ * temperature follows from it through {@link PhaseModel}, so rock that passes its solidus takes up
+ * latent heat. Conduction acts on the departure from the background (the geotherm is taken as the
+ * steady state it is, whatever the rock conducts), so the background itself never drifts and cells
+ * that were never allocated stay exact. Storing the departure rather than the absolute enthalpy
+ * keeps a float exact at the background and precise for small anomalies: an observation that moves
+ * the background (a surface, a climate) changes no stored energy.
+ *
+ * <p>Stepping is event driven. Each section has a step of 2^rate seconds, chosen from how fast its
+ * cells change and bounded by the explicit stability limit, and is due at multiples of it. A face
+ * between two sections is exchanged pairwise by the slower side over the time since that face was
+ * last exchanged, with the energy applied to both cells at once: exactly conservative. Neighbours
+ * differ by at most one class. Nothing here reads the world: surfaces, materials and climate arrive
+ * as observations ({@link SurfaceModel}, {@link #sectionObserved}).
+ *
+ * <p>Used under the world lock.
+ */
+public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener {
+    /** Picks the geometry of a section that has to be allocated: the domain of the nearest volcano, or the world's own. Null: none can be had. */
+    public interface DomainAt {
+        ScaleDomain at(int x, int z);
+    }
+
+    /**
+     * The bottom boundary inside the footprint of a melt source: the temperature the deep melt holds
+     * the base of the crust at (°C), or NaN outside every footprint, where the base stays at its
+     * background.
+     */
+    public interface Bottom {
+        double temperatureC(int x, int z);
+    }
+
+    // ---- chosen constants (all in the design's table of thresholds) ----
+    /** A boundary cell this far (K) from its background makes the section beyond it exist. */
+    public static final double ALLOCATE_K = 1;
+    /** A section whose every cell is within this (K) of the background, and that no source touches, is freed. */
+    public static final double RELAXED_K = 0.25;
+    /** Heat transfer from a bare rock surface to air and to standing water (W/m²/K), the hephaestus values. */
+    public static final double AIR_W_PER_M2K = 20, WATER_W_PER_M2K = 500;
+    /** Share of the explicit stability limit a step may use. */
+    static final double STABILITY = 0.4;
+    /** A section steps so that its fastest cell changes by about this (K) per step, sixteen such steps apart at most. */
+    static final double RATE_K = 0.05;
+    static final int RATE_STEPS = 16;
+    /** The grade from which the highest temperature of a cell is remembered (°C): where rock starts to bake. */
+    public static final double AUREOLE_C = 300;
+    /** A section owing more than this many of its own steps, past {@link #maxLagS}, is caught up in closed form. */
+    static final int CATCH_UP_STEPS = 8;
+    static final byte MIN_RATE = -20, MAX_RATE = 40;
+    /** A region stays in memory while a section of it steps at least this often (s). */
+    static final double KEEP_AWAKE_S = 86_400;
+
+    /**
+     * Physical time (s) work may be behind the clock before it is given up: caught up in closed form
+     * where nothing feeds the section, skipped and counted in {@link EngineStats#skippedS} otherwise.
+     */
+    public double maxLagS = 600;
+    /**
+     * Whether a hot boundary cell makes the section beyond it exist. False closes the field at the
+     * sections it has (an insulated box): for tests against analytic solutions, never for a world.
+     */
+    public boolean halo = true;
+
+    private final SurfaceModel surface;
+    private final Domains domains;
+    private final DomainAt domainAt;
+    private final SettingsLayer settings;
+    private final WorldService service;
+    private final LayerStore<HeatLayer.Region> layer;
+    private IntSupplier bottomY = () -> HostWorld.UNKNOWN;
+    private IntSupplier ceilingY = () -> HostWorld.UNKNOWN;
+    private Bottom bottom;
+    private me.alex4386.typhon.core.field.FieldView view;
+
+    private final Long2ObjectOpenHashMap<HeatSection> sections = new Long2ObjectOpenHashMap<>();
+    private long lastKey;
+    private HeatSection lastSection;
+    private HeatSection[] heap = new HeatSection[64];
+    private int heapSize;
+    private final ArrayList<HeatSource> sources = new ArrayList<>();
+    private double[] sourceJ = new double[0];
+    private int delivering = -1;
+    private final ArrayList<HeatSection> reshape = new ArrayList<>();
+    /** Sections with a face to the air whose temperatures changed since the last {@link #publish}. */
+    private final ArrayList<HeatSection> surfaced = new ArrayList<>();
+    /** Regions that have a file or had sections this session; those of them in memory; those waiting to be read after the world opened. */
+    private final LongOpenHashSet known = new LongOpenHashSet();
+    private final Long2ObjectOpenHashMap<HeatLayer.Region> regions = new Long2ObjectOpenHashMap<>();
+    private final LongArrayFIFOQueue toLoad = new LongArrayFIFOQueue();
+    private final ArrayList<HeatLayer.Region> dirty = new ArrayList<>();
+    private int minSy = Integer.MAX_VALUE, maxSy = Integer.MIN_VALUE;
+
+    public final HeatBudget budget = new HeatBudget();
+    private double clockS, deliveredS = Double.NaN, lagS, skippedS;
+    /** Energy of the sections that are on disk and not in memory (J). */
+    private double awayJ;
+    private long steps, cellSteps, caughtUp, allocated, freed;
+
+    // material properties by BlockKind ordinal, at the world's rock silica
+    private static final int KINDS = BlockKind.values().length;
+    private final boolean[] isVoid = new boolean[KINDS];
+    private final double[] rhoC = new double[KINDS], invRhoC = new double[KINDS], rho = new double[KINDS], halfR = new double[KINDS],
+            hSolidus = new double[KINDS], solidusC = new double[KINDS], silica = new double[KINDS], water = new double[KINDS],
+            kappa = new double[KINDS];
+    private double crustSilica = Double.NaN, deepSilica = Double.NaN, gradientKPerM = Double.NaN;
+
+    // scratch, sized for the finest grid
+    private final double[] theta = new double[4096], dE = new double[4096], resist = new double[4096];
+    private final int[] counts = new int[KINDS];
+    private final byte[] majority = new byte[4096];
+
+    /**
+     * @param settings the world layer: {@code heat.geothermalGradient} and the rock silica settings are read from it
+     * @param store null keeps the field in memory
+     * @param service where bulk reads and surface probes are asked for; null in tools that feed observations themselves
+     */
+    public HeatField(SurfaceModel surface, Domains domains, DomainAt domainAt, SettingsLayer settings, WorldStore store,
+                     WorldService service) {
+        this.surface = surface;
+        this.domains = domains;
+        this.domainAt = domainAt;
+        this.settings = settings;
+        this.service = service;
+        HeatLayer heatLayer = new HeatLayer(this, domains);
+        if (store == null) {
+            layer = LayerStore.inMemory(heatLayer);
+        } else {
+            layer = store.layer(heatLayer);
+            // nothing is read now: the regions come in over the first steps, inside the budget
+            for (long key : layer.stored()) {
+                known.add(key);
+                toLoad.enqueue(key);
+            }
+        }
+        surface.listen(this);
+        properties();
+    }
+
+    /** The Y of the lowest layer of rock: the melt-source level. {@link HostWorld#UNKNOWN} if the world has none. */
+    public void bottomY(IntSupplier bottomY) {
+        this.bottomY = bottomY;
+    }
+
+    /** The Y above the highest block the world can hold, or {@link HostWorld#UNKNOWN}. */
+    public void ceilingY(IntSupplier ceilingY) {
+        this.ceilingY = ceilingY;
+    }
+
+    public void bottom(Bottom bottom) {
+        this.bottom = bottom;
+    }
+
+    @Override
+    public String id() {
+        return "heat";
+    }
+
+    // ---- materials ----
+
+    /** Reads the settings the material arrays and backgrounds depend on; a change re-bases every section. */
+    private void properties() {
+        double crust = settings.get(Settings.ROCK_CRUST_SILICA), deep = settings.get(Settings.ROCK_DEEP_CRUST_SILICA);
+        double gradient = settings.get(Settings.HEAT_GEOTHERMAL_GRADIENT) / 1000;
+        boolean rocks = crust != crustSilica || deep != deepSilica;
+        if (!rocks && gradient == gradientKPerM) return;
+        boolean first = crustSilica != crustSilica;
+        if (rocks) {
+            crustSilica = crust;
+            deepSilica = deep;
+            BlockKind[] kinds = BlockKind.values();
+            for (int i = 0; i < KINDS; i++) {
+                BlockKind kind = kinds[i];
+                isVoid[i] = RockTable.isVoid(kind);
+                if (isVoid[i]) {
+                    halfR[i] = Double.POSITIVE_INFINITY;
+                    continue;
+                }
+                rho[i] = RockTable.density(kind);
+                rhoC[i] = rho[i] * RockTable.specificHeat(kind);
+                invRhoC[i] = 1 / rhoC[i];
+                halfR[i] = 1 / (2 * RockTable.conductivity(kind));
+                kappa[i] = RockTable.conductivity(kind) / rhoC[i];
+                silica[i] = RockTable.silicaWt(kind, crust, deep);
+                water[i] = RockTable.waterWt(kind);
+                solidusC[i] = PhaseModel.solidusC(silica[i], water[i]);
+                hSolidus[i] = rhoC[i] * solidusC[i];
+            }
+        }
+        double oldGradient = gradientKPerM;
+        gradientKPerM = gradient;
+        if (first || gradient == oldGradient) return;
+        // The geotherm changed: every cell keeps its departure from the background.
+        for (HeatSection sec : sections.values()) background(sec);
+    }
+
+    /** Departure from the background (K) of a rock cell holding {@code a} J/m³ above the enthalpy of its background {@code bg}. */
+    private double theta(int kind, double a, double bg) {
+        if (bg <= solidusC[kind] && rhoC[kind] * bg + a <= hSolidus[kind]) return a * invRhoC[kind];
+        return PhaseModel.temperatureC(enthalpy(kind, bg) + a, rhoC[kind], rho[kind], silica[kind], water[kind]) - bg;
+    }
+
+    private double enthalpy(int kind, double tC) {
+        return tC <= solidusC[kind] ? rhoC[kind] * tC : PhaseModel.enthalpyJPerM3(tC, rhoC[kind], rho[kind], silica[kind], water[kind]);
+    }
+
+    // ---- sections ----
+
+    /** The section if the field holds one there; reads its region if that is on disk and not in memory. */
+    public HeatSection section(long key) {
+        if (lastSection != null && lastKey == key) return lastSection;
+        HeatSection sec = sections.get(key);
+        if (sec == null && !known.isEmpty()) {
+            long regionKey = Keys.regionOfSection(key);
+            if (known.contains(regionKey) && !regions.containsKey(regionKey)) {
+                load(regionKey);
+                sec = sections.get(key);
+            }
+        }
+        if (sec != null) {
+            lastKey = key;
+            lastSection = sec;
+        }
+        return sec;
+    }
+
+    /** Sections in memory. */
+    public int sectionCount() {
+        return sections.size();
+    }
+
+    /** Sections that step at least once a day of physical time. */
+    public int sectionsActive() {
+        int n = 0;
+        for (HeatSection sec : sections.values()) if (sec.stepS() <= KEEP_AWAKE_S) n++;
+        return n;
+    }
+
+    /**
+     * Makes the section exist in the given geometry (a source is about to touch it). Returns the
+     * section there, which keeps the domain it was first claimed with; null where no rock can be.
+     */
+    public HeatSection claim(long sectionKey, ScaleDomain domain) {
+        HeatSection sec = section(sectionKey);
+        return sec != null ? sec : allocate(sectionKey, domain, clockS);
+    }
+
+    private HeatLayer.Region region(long sectionKey) {
+        long regionKey = Keys.regionOfSection(sectionKey);
+        HeatLayer.Region region = regions.get(regionKey);
+        if (region == null) region = load(regionKey);
+        return region;
+    }
+
+    /** Brings a region into memory (from its file, if it has one) and takes up its sections. */
+    private HeatLayer.Region load(long regionKey) {
+        HeatLayer.Region region = layer.region(regionKey);
+        regions.put(regionKey, region);
+        known.add(regionKey);
+        for (HeatSection sec : region.sections.values()) {
+            sec.region = region;
+            adopt(sec);
+        }
+        return region;
+    }
+
+    /** A section read from disk: shaped, linked and scheduled; its materials wait for a new observation. */
+    private void adopt(HeatSection sec) {
+        awayJ -= energyJ(sec);
+        sections.put(sec.key, sec);
+        lastSection = null;
+        shape(sec);
+        link(sec);
+        Arrays.fill(sec.faceS, sec.lastStepS);
+        for (int d = 0; d < 6; d++) if (sec.link[d] != null) sec.faceS[d] = sec.link[d].faceS[d ^ 1];
+        sec.dueS = nextDue(sec.lastStepS, sec.rate);
+        push(sec);
+        minSy = Math.min(minSy, sec.sy);
+        maxSy = Math.max(maxSy, sec.sy);
+        sec.materialVerified = false;
+        if (service != null) service.requestSection(sec.key, 0);
+    }
+
+    private HeatSection allocate(long key, ScaleDomain domain, double nowS) {
+        if (domain == null) return null;
+        int sy = Keys.sectionY(key), floor = bottomY.getAsInt(), ceiling = ceilingY.getAsInt();
+        if (floor != HostWorld.UNKNOWN && (sy << 4) + 15 < floor) return null;
+        if (ceiling != HostWorld.UNKNOWN && sy << 4 >= ceiling) return null;
+        HeatSection sec = new HeatSection(key, domain);
+        tops(sec);
+        guess(sec, null);
+        sec.surfC = surface.climateC((sec.sx << 4) + 8, (sec.sz << 4) + 8);
+        background(sec);
+        shape(sec);
+        if (sec.solid == 0) return null; // nothing but air: not worth a section
+        sec.lastStepS = nowS;
+        Arrays.fill(sec.faceS, nowS);
+        sec.rate = rateFor(sec, Double.POSITIVE_INFINITY);
+        sec.region = region(key);
+        sec.region.sections.put(Keys.sectionInRegion(key), sec);
+        touch(sec.region);
+        sections.put(key, sec);
+        lastSection = null;
+        domains.retain(domain);
+        link(sec);
+        for (int d = 0; d < 6; d++) {
+            HeatSection nb = sec.link[d];
+            if (nb == null) continue;
+            sec.faceS[d] = nb.faceS[d ^ 1] = Math.max(nowS, nb.lastStepS);
+            if (nb.rate + 1 < sec.rate) sec.rate = (byte) (nb.rate + 1);
+        }
+        sec.dueS = nextDue(nowS, sec.rate);
+        push(sec);
+        minSy = Math.min(minSy, sy);
+        maxSy = Math.max(maxSy, sy);
+        allocated++;
+        if (service != null) {
+            service.requestSection(key, 0);
+            boolean seen = true;
+            int step = 1 << SurfaceModel.SHIFT;
+            for (int dz = step >> 1; dz < 16 && seen; dz += step)
+                for (int dx = step >> 1; dx < 16 && seen; dx += step) seen = surface.observed((sec.sx << 4) + dx, (sec.sz << 4) + dz);
+            if (!seen || !surface.climateKnown(sec.sx << 4, sec.sz << 4)) service.requestSurface(sec.sx, sec.sz);
+        }
+        return sec;
+    }
+
+    private static final int[] DX = {-1, 1, 0, 0, 0, 0}, DY = {0, 0, -1, 1, 0, 0}, DZ = {0, 0, 0, 0, -1, 1};
+
+    private void link(HeatSection sec) {
+        for (int d = 0; d < 6; d++) {
+            HeatSection nb = sections.get(Keys.section(sec.sx + DX[d], sec.sy + DY[d], sec.sz + DZ[d]));
+            sec.link[d] = nb;
+            if (nb != null) {
+                nb.link[d ^ 1] = sec;
+                nb.closed &= ~(1 << (d ^ 1));
+            }
+        }
+    }
+
+    private void unlink(HeatSection sec) {
+        for (int d = 0; d < 6; d++) {
+            HeatSection nb = sec.link[d];
+            if (nb != null) nb.link[d ^ 1] = null;
+            sec.link[d] = null;
+        }
+        if (sec.heapSlot >= 0) remove(sec);
+        sections.remove(sec.key);
+        lastSection = null;
+    }
+
+    /** A fully relaxed section leaves the field; what it still held is booked. */
+    private void free(HeatSection sec) {
+        write(sec, false);
+        budget.relaxedJ += energyJ(sec);
+        unlink(sec);
+        sec.region.sections.remove(Keys.sectionInRegion(sec.key));
+        touch(sec.region);
+        domains.release(sec.domain);
+        freed++;
+    }
+
+    /** The section's surface temperatures have to be published again. */
+    private void surfaced(HeatSection sec) {
+        if (sec.published || sec.exposed.length == 0) return;
+        sec.published = true;
+        surfaced.add(sec);
+    }
+
+    /** A ground this close (K) to its background is published as "not warmed". */
+    static final double VIEW_K = 0.5;
+
+    /**
+     * Writes the ground temperatures that changed since the last call into the lock-free view (the
+     * caller swaps it in). Costs nothing while no section with a surface stepped.
+     */
+    public void publish() {
+        if (surfaced.isEmpty()) return;
+        for (int s = 0; s < surfaced.size(); s++) {
+            HeatSection sec = surfaced.get(s);
+            sec.published = false;
+            if (sections.get(sec.key) == sec) write(sec, true);
+        }
+        surfaced.clear();
+    }
+
+    /** Writes the temperatures of a section's exposed cells into the view, or takes them out of it. */
+    private void write(HeatSection sec, boolean live) {
+        if (view == null) return;
+        int cell = 1 << SurfaceModel.SHIFT;
+        CellGrid grid = sec.domain.grid;
+        int size = Math.max(cell, 1 << grid.shift), layer = grid.layer;
+        for (int e = 0; e < sec.exposed.length; e++) {
+            int i = sec.exposed[e], c = i % layer;
+            double theta = live ? theta(sec.mat[i], sec.h[i], sec.bg[i]) : 0;
+            float value = Math.abs(theta) < VIEW_K ? Float.NaN : (float) (sec.bg[i] + theta);
+            int x0 = (sec.sx << 4) + ((c % grid.side) << grid.shift), z0 = (sec.sz << 4) + ((c / grid.side) << grid.shift);
+            for (int dz = 0; dz < size; dz += cell) for (int dx = 0; dx < size; dx += cell) view.groundC(x0 + dx, z0 + dz, value);
+        }
+    }
+
+    /** The lock-free view the ground temperatures are written to; null: none. */
+    public void view(me.alex4386.typhon.core.field.FieldView view) {
+        this.view = view;
+    }
+
+    private void touch(HeatLayer.Region region) {
+        if (region.dirty) return;
+        region.dirty = true;
+        dirty.add(region);
+    }
+
+    // ---- geometry of a section: tops, assumed materials, background, exposed faces ----
+
+    /** Reads the top of every column of cells from the surface model. Returns whether one changed. */
+    private boolean tops(HeatSection sec) {
+        CellGrid grid = sec.domain.grid;
+        int n = grid.side, half = (1 << grid.shift) >> 1, datum = sec.domain.scale.datumY();
+        boolean changed = false;
+        for (int zc = 0; zc < n; zc++) {
+            for (int xc = 0; xc < n; xc++) {
+                int x = (sec.sx << 4) + (xc << grid.shift) + half, z = (sec.sz << 4) + (zc << grid.shift) + half;
+                short top = (short) Math.clamp(surface.topY(x, z, datum), Short.MIN_VALUE, Short.MAX_VALUE);
+                if (sec.top[zc * n + xc] != top) changed = true;
+                sec.top[zc * n + xc] = top;
+            }
+        }
+        return changed;
+    }
+
+    /**
+     * The materials of a section nobody has read: the generic crust up to the top of each column, void
+     * above it and below the melt-source level. With {@code before} (the tops as they were), cells
+     * that turn out to be air give what they held to the air, and cells that turn out to be rock
+     * start at their background.
+     */
+    private void guess(HeatSection sec, short[] before) {
+        CellGrid grid = sec.domain.grid;
+        int layer = grid.layer, floor = bottomY.getAsInt();
+        byte rock = (byte) BlockKind.ROCK.ordinal(), air = (byte) BlockKind.AIR.ordinal();
+        for (int j = 0; j < 16; j++) {
+            int y = (sec.sy << 4) + j;
+            for (int c = 0; c < layer; c++) {
+                int i = j * layer + c;
+                byte kind = y > sec.top[c] || floor != HostWorld.UNKNOWN && y < floor ? air : rock;
+                if (before != null) remat(sec, i, j, kind);
+                else sec.mat[i] = kind;
+            }
+        }
+    }
+
+    /** Changes the material of one cell, keeping its temperature and booking what that does to the energy. */
+    private void remat(HeatSection sec, int i, int j, byte kind) {
+        byte old = sec.mat[i];
+        if (old == kind) return;
+        boolean wasVoid = isVoid[old], nowVoid = isVoid[kind];
+        sec.mat[i] = kind;
+        if (wasVoid && nowVoid) return;
+        if (nowVoid) {
+            // it would have been lost through the surface
+            budget.lostToAirJ += sec.h[i] * sec.vol[j];
+            sec.h[i] = 0;
+        } else if (wasVoid) {
+            sec.h[i] = 0; // rock that was not known of starts at its background
+        } else if (sec.h[i] != 0) {
+            double bg = sec.bg[i], t = bg + theta(old, sec.h[i], bg);
+            float h = (float) (enthalpy(kind, t) - enthalpy(kind, bg));
+            budget.materialJ += (h - sec.h[i]) * sec.vol[j];
+            sec.h[i] = h;
+        }
+    }
+
+    /**
+     * Background temperature at a block height: the air temperature at the datum, colder with height
+     * above it, plus the geotherm below the column's surface.
+     */
+    private double backgroundC(GeoScale scale, double surfC, int topY, double y) {
+        double surfaceM = scale.elevationM(topY + 1);
+        return surfC - SurfaceModel.LAPSE_K_PER_M * Math.max(0, surfaceM) + gradientKPerM * Math.max(0, surfaceM - scale.elevationM(y));
+    }
+
+    /** Fills the background of every cell. What each cell holds above its background stays what it is. */
+    void background(HeatSection sec) {
+        int layer = sec.domain.grid.layer;
+        for (int j = 0; j < 16; j++) {
+            double y = (sec.sy << 4) + j + 0.5;
+            for (int c = 0; c < layer; c++) sec.bg[j * layer + c] = (float) backgroundC(sec.domain.scale, sec.surfC, sec.top[c], y);
+        }
+    }
+
+    /** Derives what stepping needs from the materials and tops: exposed faces, the stability limit, the count of rock cells. */
+    private void shape(HeatSection sec) {
+        CellGrid grid = sec.domain.grid;
+        int layer = grid.layer, n = grid.side, solid = 0, exposed = 0;
+        int[] list = new int[layer];
+        boolean[] wet = new boolean[layer];
+        double dx = grid.dxM(), limit = Double.POSITIVE_INFINITY;
+        int half = (1 << grid.shift) >> 1;
+        for (int c = 0; c < layer; c++) {
+            int top = sec.top[c], jTop = top - (sec.sy << 4);
+            for (int j = 0; j < 16; j++) {
+                int kind = sec.mat[j * layer + c];
+                if (isVoid[kind]) continue;
+                solid++;
+                limit = Math.min(limit, STABILITY / (2 * kappa[kind] * (2 / (dx * dx) + 1 / (sec.dy[j] * sec.dy[j]))));
+            }
+            // the face to the air: the cell at the top, or the one under it where the top cell itself reads as void
+            int j = -1;
+            if (jTop >= 0 && jTop < 16 && !isVoid[sec.mat[jTop * layer + c]]) j = jTop;
+            else if (jTop >= 1 && jTop <= 16 && !isVoid[sec.mat[(jTop - 1) * layer + c]] && (jTop == 16 || isVoid[sec.mat[jTop * layer + c]])) j = jTop - 1;
+            if (j < 0) continue;
+            wet[exposed] = surface.wet((sec.sx << 4) + ((c % n) << grid.shift) + half, (sec.sz << 4) + ((c / n) << grid.shift) + half);
+            list[exposed++] = j * layer + c;
+        }
+        sec.exposed = Arrays.copyOf(list, exposed);
+        sec.exposedWet = Arrays.copyOf(wet, exposed);
+        sec.solid = solid;
+        sec.stableS = limit;
+        sec.closed = 0;
+    }
+
+    @Override
+    public void surfaceChanged(int x, int z, int oldTopY, int topY) {
+        mark(x >> 4, z >> 4);
+    }
+
+    @Override
+    public void climateChanged(int chunkX, int chunkZ) {
+        mark(chunkX, chunkZ);
+    }
+
+    /** The surface or the climate of a chunk was observed: its sections look again at the next step. */
+    private void mark(int sx, int sz) {
+        if (sections.isEmpty()) return;
+        for (int sy = minSy; sy <= maxSy; sy++) {
+            HeatSection sec = sections.get(Keys.section(sx, sy, sz));
+            if (sec == null || sec.reshape) continue;
+            sec.reshape = true;
+            reshape.add(sec);
+        }
+    }
+
+    private void reshape() {
+        for (int r = 0; r < reshape.size(); r++) {
+            HeatSection sec = reshape.get(r);
+            sec.reshape = false;
+            if (sections.get(sec.key) != sec) continue;
+            short[] before = sec.top.clone();
+            boolean moved = tops(sec);
+            double surfC = surface.climateC((sec.sx << 4) + 8, (sec.sz << 4) + 8);
+            if (moved && !sec.materialVerified) guess(sec, before);
+            if (moved || surfC != sec.surfC) {
+                sec.surfC = surfC;
+                background(sec);
+            }
+            write(sec, false); // the columns its surface was on may no longer be its own
+            shape(sec);
+            surfaced(sec);
+            wake(sec, clockS);
+            touch(sec.region);
+        }
+        reshape.clear();
+    }
+
+    // ---- observations ----
+
+    @Override
+    public void blockChanged(int x, int y, int z) {
+        if (sections.isEmpty()) return;
+        HeatSection sec = sections.get(Keys.sectionOf(x, y, z));
+        if (sec == null || !sec.materialVerified) return;
+        sec.materialVerified = false; // one flag per section, however many blocks change
+        if (service != null) service.requestSection(sec.key, 0);
+    }
+
+    /** A bulk read was served: each cell takes the kind of most of its blocks. */
+    @Override
+    public void sectionObserved(long sectionKey, byte[] kinds) {
+        HeatSection sec = sections.get(sectionKey);
+        if (sec == null) return;
+        CellGrid grid = sec.domain.grid;
+        int n = grid.side, s = grid.shift, size = 1 << s, layer = grid.layer, floor = bottomY.getAsInt();
+        byte air = (byte) BlockKind.AIR.ordinal();
+        for (int j = 0; j < 16; j++) {
+            int y = (sec.sy << 4) + j;
+            for (int zc = 0; zc < n; zc++) {
+                for (int xc = 0; xc < n; xc++) {
+                    byte kind;
+                    if (floor != HostWorld.UNKNOWN && y < floor) {
+                        kind = air;
+                    } else if (s == 0) {
+                        kind = kinds[j << 8 | zc << 4 | xc];
+                    } else {
+                        int voids = 0, best = -1, bestCount = 0, voidKind = air, voidCount = 0;
+                        for (int dz = 0; dz < size; dz++) {
+                            int row = j << 8 | (zc << s) + dz << 4 | xc << s;
+                            for (int dx = 0; dx < size; dx++) counts[kinds[row + dx]]++;
+                        }
+                        for (int k = 0; k < KINDS; k++) {
+                            int count = counts[k];
+                            if (count == 0) continue;
+                            counts[k] = 0;
+                            if (isVoid[k]) {
+                                voids += count;
+                                if (count > voidCount) {
+                                    voidCount = count;
+                                    voidKind = k;
+                                }
+                            } else if (count > bestCount) {
+                                bestCount = count;
+                                best = k;
+                            }
+                        }
+                        kind = (byte) (best < 0 || 2 * voids > size * size ? voidKind : best);
+                    }
+                    majority[(j * n + zc) * n + xc] = kind;
+                }
+            }
+        }
+        for (int j = 0; j < 16; j++) for (int c = 0; c < layer; c++) remat(sec, j * layer + c, j, majority[j * layer + c]);
+        sec.materialVerified = true;
+        write(sec, false);
+        shape(sec);
+        surfaced(sec);
+        wake(sec, clockS);
+        touch(sec.region);
+        if (sec.solid == 0 && sec.peakC == null) free(sec);
+    }
+
+    @Override
+    public void sectionUnloaded(long sectionKey) {
+        // nothing: the field does not depend on loaded sections
+    }
+
+    // ---- sources ----
+
+    public void addSource(HeatSource source) {
+        sources.add(source);
+        sourceJ = Arrays.copyOf(sourceJ, sources.size());
+    }
+
+    public void removeSource(HeatSource source) {
+        int i = sources.indexOf(source);
+        if (i < 0) return;
+        sources.remove(i);
+        System.arraycopy(sourceJ, i + 1, sourceJ, i, sourceJ.length - i - 1);
+        sourceJ = Arrays.copyOf(sourceJ, sources.size());
+    }
+
+    /** Joules each source has delivered since the field was made, in the order they were added. */
+    public double deliveredJ(HeatSource source) {
+        int i = sources.indexOf(source);
+        return i < 0 ? 0 : sourceJ[i];
+    }
+
+    @Override
+    public void addJ(int x, int y, int z, double joules) {
+        if (joules == 0) return;
+        if (!add(x, y, z, joules)) {
+            budget.rejectedJ += joules;
+            return;
+        }
+        budget.sourceJ += joules;
+        if (delivering >= 0) sourceJ[delivering] += joules;
+    }
+
+    /** Heat arriving on the surface of a column (ash, bombs, pyroclastic flows of later stages). */
+    public void addSurfaceHeat(int x, int z, double joules) {
+        if (joules == 0) return;
+        ScaleDomain domain = domainAt.at(x, z);
+        if (domain == null || !add(x, surface.topY(x, z, domain.scale.datumY()), z, joules)) budget.rejectedJ += joules;
+        else budget.surfaceJ += joules;
+    }
+
+    private boolean add(int x, int y, int z, double joules) {
+        HeatSection sec = section(Keys.sectionOf(x, y, z));
+        if (sec == null) sec = allocate(Keys.sectionOf(x, y, z), domainAt.at(x, z), clockS);
+        CellGrid grid;
+        int i;
+        if (sec == null || isVoid[sec.mat[i = (grid = sec.domain.grid).cell(x, y, z)]]) {
+            // above the ground (or in a cave): the top rock cell of the column takes it
+            ScaleDomain domain = sec != null ? sec.domain : domainAt.at(x, z);
+            if (domain == null) return false;
+            int top = sec != null ? sec.top[sec.domain.grid.column(x, z)] : surface.topY(x, z, domain.scale.datumY());
+            if (top >= y) top = y - 1;
+            for (int tries = 0; ; tries++, top--) {
+                if (tries == 4) return false;
+                sec = section(Keys.sectionOf(x, top, z));
+                if (sec == null) sec = allocate(Keys.sectionOf(x, top, z), domain, clockS);
+                if (sec == null) continue;
+                grid = sec.domain.grid;
+                if (!isVoid[sec.mat[i = grid.cell(x, top, z)]]) break;
+            }
+        }
+        float was = sec.h[i];
+        double vol = sec.vol[i / grid.layer];
+        sec.h[i] = (float) (was + joules / vol);
+        budget.roundedJ += joules - ((double) sec.h[i] - was) * vol;
+        sec.touched = true;
+        surfaced(sec);
+        peak(sec, i);
+        wake(sec, clockS);
+        touch(sec.region);
+        return true;
+    }
+
+    private void peak(HeatSection sec, int i) {
+        int kind = sec.mat[i];
+        if (sec.h[i] < rhoC[kind] * (AUREOLE_C - sec.bg[i])) return;
+        float t = (float) (sec.bg[i] + theta(kind, sec.h[i], sec.bg[i]));
+        if (sec.peakC == null) sec.peakC = new float[sec.h.length];
+        if (t > sec.peakC[i]) sec.peakC[i] = t;
+    }
+
+    // ---- reading ----
+
+    /** Temperature of the rock cell holding a block (°C); the background where the field holds nothing or the cell is void. */
+    @Override
+    public double temperatureC(int x, int y, int z) {
+        HeatSection sec = section(Keys.sectionOf(x, y, z));
+        if (sec == null) return backgroundC(x, y, z);
+        int i = sec.domain.grid.cell(x, y, z), kind = sec.mat[i];
+        return isVoid[kind] ? sec.bg[i] : sec.bg[i] + theta(kind, sec.h[i], sec.bg[i]);
+    }
+
+    /** The background at a block: what the field reads where nothing has heated the ground. */
+    public double backgroundC(int x, int y, int z) {
+        ScaleDomain domain = domainAt.at(x, z);
+        if (domain == null) return surface.climateC(x, z);
+        return backgroundC(domain.scale, surface.climateC(x, z), surface.topY(x, z, domain.scale.datumY()), y + 0.5);
+    }
+
+    /** Departure of a cell from its background (K); 0 where the field holds nothing; NaN in a void cell. */
+    private double thetaAt(int x, int y, int z) {
+        HeatSection sec = section(Keys.sectionOf(x, y, z));
+        if (sec == null) return 0;
+        int i = sec.domain.grid.cell(x, y, z), kind = sec.mat[i];
+        return isVoid[kind] ? Double.NaN : theta(kind, sec.h[i], sec.bg[i]);
+    }
+
+    /**
+     * Temperature at a block (°C), interpolated between the centres of the cells around it (cells are
+     * one block high, so between the four nearest of its layer). Void cells are left out.
+     */
+    public double interpolatedC(int x, int y, int z) {
+        HeatSection sec = section(Keys.sectionOf(x, y, z));
+        ScaleDomain domain = sec != null ? sec.domain : domainAt.at(x, z);
+        if (domain == null) return surface.climateC(x, z);
+        int s = domain.grid.shift;
+        double base = sec != null ? sec.bg[domain.grid.cell(x, y, z)]
+                : backgroundC(domain.scale, surface.climateC(x, z), surface.topY(x, z, domain.scale.datumY()), y + 0.5);
+        if (s == 0) {
+            double theta = thetaAt(x, y, z);
+            return base + (theta == theta ? theta : 0);
+        }
+        int size = 1 << s;
+        double fx = (x + 0.5) / size - 0.5, fz = (z + 0.5) / size - 0.5;
+        int x0 = (int) Math.floor(fx), z0 = (int) Math.floor(fz);
+        double wx = fx - x0, wz = fz - z0, sum = 0, weight = 0;
+        for (int k = 0; k < 4; k++) {
+            double w = ((k & 1) == 0 ? 1 - wx : wx) * ((k & 2) == 0 ? 1 - wz : wz);
+            if (w == 0) continue;
+            double theta = thetaAt((x0 + (k & 1)) << s, y, (z0 + (k >> 1)) << s);
+            if (theta != theta) continue;
+            sum += w * theta;
+            weight += w;
+        }
+        return weight > 0 ? base + sum / weight : base;
+    }
+
+    /** Highest temperature the cell holding a block reached (°C): its present temperature where no peak is kept. */
+    public double peakC(int x, int y, int z) {
+        HeatSection sec = section(Keys.sectionOf(x, y, z));
+        if (sec == null) return backgroundC(x, y, z);
+        int i = sec.domain.grid.cell(x, y, z);
+        double now = isVoid[sec.mat[i]] ? sec.bg[i] : sec.bg[i] + theta(sec.mat[i], sec.h[i], sec.bg[i]);
+        return sec.peakC == null ? now : Math.max(now, sec.peakC[i]);
+    }
+
+    /** Temperatures of the cells of one block column from {@code yFrom} up to {@code yTo} (inclusive) into {@code out}. */
+    public void profile(int x, int z, int yFrom, int yTo, double[] out) {
+        for (int y = yFrom; y <= yTo; y++) out[y - yFrom] = temperatureC(x, y, z);
+    }
+
+    /** The clock a section is stepped up to (s). */
+    public double steppedToS(HeatSection sec) {
+        return sec.lastStepS;
+    }
+
+    /** The background of the cell of a block in a section the field holds (°C). */
+    public double backgroundOf(HeatSection sec, int x, int y, int z) {
+        return sec.bg[sec.domain.grid.cell(x, y, z)];
+    }
+
+    /** Material the field takes the cell of a block to be. */
+    public BlockKind material(int x, int y, int z) {
+        HeatSection sec = section(Keys.sectionOf(x, y, z));
+        return sec == null ? null : BlockKind.values()[sec.mat[sec.domain.grid.cell(x, y, z)]];
+    }
+
+    /** Energy the section holds above its background (J). */
+    public double energyJ(HeatSection sec) {
+        double sum = 0;
+        int layer = sec.domain.grid.layer;
+        for (int j = 0; j < 16; j++) {
+            double layerSum = 0;
+            for (int i = j * layer, end = i + layer; i < end; i++) layerSum += sec.h[i]; // 0 in void cells
+            sum += layerSum * sec.vol[j];
+        }
+        return sum;
+    }
+
+    /**
+     * Energy the whole field holds above the background (J): the sections in memory, and what those
+     * held that are only on disk ({@link #stored}). Walks every cell in memory: for tests and reports.
+     */
+    public double energyJ() {
+        double sum = awayJ;
+        for (HeatSection sec : sections.values()) sum += energyJ(sec);
+        return sum;
+    }
+
+    // ---- stepping ----
+
+    @Override
+    public void step(double clockS, StepBudget stepBudget) {
+        this.clockS = clockS;
+        properties();
+        while (!toLoad.isEmpty() && !stepBudget.spent()) {
+            long key = toLoad.dequeueLong();
+            if (!regions.containsKey(key)) load(key);
+            stepBudget.work(StepBudget.SAMPLE);
+        }
+        if (!reshape.isEmpty()) reshape();
+        if (!sources.isEmpty()) {
+            double from = deliveredS == deliveredS ? deliveredS : clockS;
+            for (int i = 0; i < sources.size(); i++) {
+                delivering = i;
+                sources.get(i).deliver(from, clockS, this);
+                sources.get(i).sections(this::keepAwake);
+            }
+            delivering = -1;
+        }
+        deliveredS = clockS;
+        while (heapSize > 0 && heap[0].dueS <= clockS && !stepBudget.spent()) {
+            HeatSection sec = heap[0];
+            double lag = clockS - sec.dueS, dt = sec.stepS();
+            if (lag > maxLagS && lag > CATCH_UP_STEPS * dt) {
+                double to = Math.floor(clockS / dt) * dt;
+                if (sec.touched) {
+                    // fed and too far behind: the time is given up, said aloud
+                    skippedS += to - sec.lastStepS;
+                    sec.lastStepS = to;
+                    for (int d = 0; d < 6; d++) face(sec, d, to);
+                    sec.dueS = nextDue(to, sec.rate);
+                    sift(sec);
+                    continue;
+                }
+                catchUp(sec, to);
+            } else {
+                step(sec, sec.dueS);
+            }
+            stepBudget.work(1 + (sec.h.length >> 6));
+            if (halo && !sec.touched && sec.maxAbsTheta < RELAXED_K && relaxed(sec)) {
+                if (sec.peakC == null) {
+                    free(sec);
+                    continue;
+                }
+                settle(sec);
+            }
+            sec.touched = false;
+            touch(sec.region);
+            surfaced(sec);
+            if (sec.heapSlot >= 0) sift(sec);
+        }
+        lagS = heapSize > 0 && heap[0].dueS < clockS ? clockS - heap[0].dueS : 0;
+    }
+
+    /**
+     * A relaxed section that is kept for the peak temperatures it remembers: what it still holds is
+     * booked as relaxed, so that its later steps have nothing to conduct.
+     */
+    private void settle(HeatSection sec) {
+        if (sec.maxAbsTheta == 0) return;
+        budget.relaxedJ += energyJ(sec);
+        Arrays.fill(sec.h, 0);
+        sec.maxAbsTheta = 0;
+    }
+
+    private void keepAwake(long sectionKey) {
+        HeatSection sec = section(sectionKey);
+        if (sec == null) sec = allocate(sectionKey, domainAt.at((Keys.sectionX(sectionKey) << 4) + 8, (Keys.sectionZ(sectionKey) << 4) + 8), clockS);
+        if (sec == null) return;
+        sec.touched = true;
+        wake(sec, clockS);
+    }
+
+    /** Whether no neighbour would bring the section straight back. */
+    private boolean relaxed(HeatSection sec) {
+        for (int d = 0; d < 6; d++) if (sec.link[d] != null && sec.link[d].maxAbsTheta >= ALLOCATE_K) return false;
+        return true;
+    }
+
+    private void face(HeatSection sec, int d, double t) {
+        if (sec.faceS[d] >= t) return;
+        sec.faceS[d] = t;
+        if (sec.link[d] != null) sec.link[d].faceS[d ^ 1] = t;
+    }
+
+    private static double nextDue(double afterS, int rate) {
+        double dt = Math.scalb(1.0, rate);
+        return (Math.floor(afterS / dt) + 1) * dt;
+    }
+
+    /** Makes the section due now, at the latest. */
+    private void wake(HeatSection sec, double nowS) {
+        if (sec.heapSlot < 0 || sec.dueS <= nowS) return;
+        if (nowS <= sec.lastStepS) return; // it just stepped up to here
+        sec.dueS = nowS;
+        sift(sec);
+    }
+
+    /** The step class for a section whose fastest cell changes by {@code kPerS}: the accuracy rule within the stability limit of itself and its neighbours. */
+    private byte rateFor(HeatSection sec, double dtAccuracy) {
+        double sigma = sec.domain.conductionSpeed(), dt = Math.min(dtAccuracy, sec.stableS / sigma);
+        for (int d = 0; d < 6; d++) {
+            HeatSection nb = sec.link[d];
+            if (nb != null) dt = Math.min(dt, nb.stableS / nb.domain.conductionSpeed());
+        }
+        if (!(dt < Double.POSITIVE_INFINITY)) return MAX_RATE;
+        return (byte) Math.clamp(Math.getExponent(dt), MIN_RATE, MAX_RATE);
+    }
+
+    /** One explicit step of a section up to {@code t1}. */
+    private void step(HeatSection sec, double t1) {
+        double dt = t1 - sec.lastStepS;
+        if (dt < 0) dt = 0;
+        CellGrid grid = sec.domain.grid;
+        final int n = grid.side, layer = grid.layer, cells = sec.h.length;
+        final float[] h = sec.h, bg = sec.bg;
+        final byte[] mat = sec.mat;
+        final double[] th = theta, e = dE, r = resist;
+        double sigma = sec.domain.conductionSpeed(), maxTheta = 0;
+        for (int i = 0; i < cells; i++) {
+            int kind = mat[i];
+            e[i] = 0;
+            if (isVoid[kind]) {
+                th[i] = 0;
+                r[i] = Double.POSITIVE_INFINITY;
+                continue;
+            }
+            double a = h[i], d = a == 0 ? 0 : theta(kind, a, bg[i]);
+            th[i] = d;
+            r[i] = halfR[kind];
+            if (d > maxTheta) maxTheta = d;
+            else if (-d > maxTheta) maxTheta = -d;
+        }
+        double maxRate = 0;
+        // the bottom of a melt-source footprint drives a section that holds nothing yet
+        int floorY = bottomY.getAsInt();
+        boolean driven = bottom != null && floorY != HostWorld.UNKNOWN && floorY >> 4 == sec.sy;
+        if (dt > 0 && sigma > 0 && (maxTheta > 0 || driven)) {
+            // faces inside the section: each is visited from its low cell
+            double dx = grid.dxM(), k = sigma * dt, areaTop = grid.areaTopM2();
+            for (int j = 0; j < 16; j++) {
+                double side = grid.areaSideM2((sec.sy << 4) + j) / dx * k, up = j < 15 ? areaTop * k : 0;
+                double dyj = sec.dy[j], dyUp = j < 15 ? sec.dy[j + 1] : 0;
+                for (int zc = 0; zc < n; zc++) {
+                    int i = (j * n + zc) * n;
+                    for (int xc = 0; xc < n; xc++, i++) {
+                        double ri = r[i];
+                        if (ri == Double.POSITIVE_INFINITY) continue;
+                        double ti = th[i];
+                        if (xc + 1 < n) {
+                            double q = side * (ti - th[i + 1]) / (ri + r[i + 1]);
+                            e[i] -= q;
+                            e[i + 1] += q;
+                        }
+                        if (zc + 1 < n) {
+                            double q = side * (ti - th[i + n]) / (ri + r[i + n]);
+                            e[i] -= q;
+                            e[i + n] += q;
+                        }
+                        if (j < 15) {
+                            double q = up * (ti - th[i + layer]) / (dyj * ri + dyUp * r[i + layer]);
+                            e[i] -= q;
+                            e[i + layer] += q;
+                        }
+                    }
+                }
+            }
+            // the face to the air or to standing water: Robin; closed where a source lies on it and books that loss itself
+            HeatSource cover = null;
+            for (int s = 0; s < sources.size(); s++) if (sources.get(s).coversAny()) cover = sources.get(s);
+            double lost = 0;
+            for (int x = 0; x < sec.exposed.length; x++) {
+                int i = sec.exposed[x], j = i / layer;
+                if (th[i] == 0) continue;
+                double open = cover == null ? 1 : open(sec, i - j * layer, cover);
+                if (open == 0) continue;
+                double g = areaTop * open / (1 / (sec.exposedWet[x] ? WATER_W_PER_M2K : AIR_W_PER_M2K) + sec.dy[j] * r[i] / sigma);
+                double q = g * th[i] * dt;
+                e[i] -= q;
+                lost += q;
+            }
+            budget.lostToAirJ += lost;
+            // the bottom boundary, at the melt-source level
+            int floor = bottomY.getAsInt(), jb = floor - (sec.sy << 4);
+            if (floor != HostWorld.UNKNOWN && jb >= 0 && jb < 16) {
+                int half = (1 << grid.shift) >> 1;
+                double in = 0, out = 0;
+                for (int c = 0; c < layer; c++) {
+                    int i = jb * layer + c;
+                    if (r[i] == Double.POSITIVE_INFINITY) continue;
+                    double g = areaTop * k / (sec.dy[jb] * r[i]);
+                    double held = bottom == null ? Double.NaN
+                            : bottom.temperatureC((sec.sx << 4) + ((c % n) << grid.shift) + half, (sec.sz << 4) + ((c / n) << grid.shift) + half);
+                    if (held == held) {
+                        double q = g * (held - bg[i] - th[i]);
+                        e[i] += q;
+                        in += q;
+                    } else {
+                        double q = g * th[i];
+                        e[i] -= q;
+                        out += q;
+                    }
+                }
+                budget.sourceConductedJ += in;
+                budget.deepJ += out;
+            }
+            // commit
+            boolean hot = false;
+            double rounded = 0;
+            for (int j = 0; j < 16; j++) {
+                double vol = sec.vol[j], inv = 1 / vol;
+                for (int i = j * layer, end = i + layer; i < end; i++) {
+                    double de = e[i];
+                    if (de == 0) continue;
+                    int kind = mat[i];
+                    double dh = de * inv;
+                    float was = h[i];
+                    h[i] = (float) (was + dh);
+                    rounded += de - ((double) h[i] - was) * vol;
+                    double change = Math.abs(dh) * invRhoC[kind];
+                    if (change > maxRate) maxRate = change;
+                    if (h[i] >= rhoC[kind] * (AUREOLE_C - bg[i])) hot = true;
+                }
+            }
+            budget.roundedJ += rounded;
+            if (hot || sec.peakC != null) for (int i = 0; i < cells; i++) if (!isVoid[mat[i]]) peak(sec, i);
+            maxRate /= dt;
+        }
+        sec.maxAbsTheta = (float) maxTheta;
+        sec.lastStepS = t1;
+        steps++;
+        cellSteps += sec.solid;
+
+        // faces to other sections: the slower side exchanges, over the time since the face was last exchanged
+        for (int d = 0; d < 6; d++) {
+            HeatSection nb = sec.link[d];
+            if (nb == null) {
+                if (!halo || (sec.closed >> d & 1) != 0 || maxTheta < ALLOCATE_K || !boundaryHot(sec, d)) continue;
+                nb = section(Keys.section(sec.sx + DX[d], sec.sy + DY[d], sec.sz + DZ[d])); // on disk, perhaps
+                if (nb == null) nb = allocate(Keys.section(sec.sx + DX[d], sec.sy + DY[d], sec.sz + DZ[d]),
+                        domainAt.at(((sec.sx + DX[d]) << 4) + 8, ((sec.sz + DZ[d]) << 4) + 8), t1);
+                if (nb == null) {
+                    sec.closed |= 1 << d;
+                    continue;
+                }
+            }
+            if (sec.rate > nb.rate || sec.rate == nb.rate && (d & 1) == 0) {
+                double span = t1 - sec.faceS[d];
+                if (span > 0) exchange(sec, nb, d, span);
+                sec.faceS[d] = nb.faceS[d ^ 1] = t1;
+            }
+        }
+
+        // the next step
+        double fastest = Math.max(maxRate, sec.faceRate);
+        sec.faceRate = 0;
+        byte rate = rateFor(sec, fastest > 0 ? RATE_STEPS * RATE_K / fastest : Double.POSITIVE_INFINITY);
+        for (int d = 0; d < 6; d++) {
+            HeatSection nb = sec.link[d];
+            if (nb != null && nb.rate + 1 < rate) rate = (byte) (nb.rate + 1);
+        }
+        sec.rate = rate;
+        sec.dueS = nextDue(t1, rate);
+        for (int d = 0; d < 6; d++) {
+            HeatSection nb = sec.link[d];
+            if (nb == null || nb.rate <= rate + 1) continue;
+            nb.rate = (byte) (rate + 1);
+            double due = nextDue(Math.max(nb.lastStepS, t1), nb.rate);
+            if (due < nb.dueS) {
+                nb.dueS = due;
+                sift(nb);
+            }
+        }
+    }
+
+    /** Share of an exposed cell's top that no source covers. */
+    private double open(HeatSection sec, int column, HeatSource cover) {
+        CellGrid grid = sec.domain.grid;
+        int size = 1 << grid.shift, x0 = (sec.sx << 4) + ((column % grid.side) << grid.shift), z0 = (sec.sz << 4) + ((column / grid.side) << grid.shift);
+        int covered = 0;
+        for (int dz = 0; dz < size; dz++) for (int dx = 0; dx < size; dx++) if (cover.covers(x0 + dx, z0 + dz)) covered++;
+        return 1 - (double) covered / (size * size);
+    }
+
+    /** Whether a cell on the face towards {@code d} is far enough from its background to need the section beyond. */
+    private boolean boundaryHot(HeatSection sec, int d) {
+        int n = sec.domain.grid.side, layer = n * n;
+        final double[] th = theta;
+        switch (d >> 1) {
+            case 0 -> {
+                int xc = (d & 1) == 0 ? 0 : n - 1;
+                for (int i = xc; i < sec.h.length; i += n) if (Math.abs(th[i]) >= ALLOCATE_K) return true;
+            }
+            case 1 -> {
+                int from = (d & 1) == 0 ? 0 : 15 * layer;
+                for (int i = from; i < from + layer; i++) if (Math.abs(th[i]) >= ALLOCATE_K) return true;
+            }
+            default -> {
+                int zc = (d & 1) == 0 ? 0 : n - 1;
+                for (int j = 0; j < 16; j++)
+                    for (int i = (j * n + zc) * n, end = i + n; i < end; i++) if (Math.abs(th[i]) >= ALLOCATE_K) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Exchanges heat across the face of {@code a} towards {@code d} with its neighbour {@code b} for
+     * {@code span} seconds. Each side contributes its own half cell, material, conduction speed and
+     * block size, so the face is defined across the datum and between two domains; where the cells of
+     * the two sides differ in size, the finer side's cells are paired with the coarser cell they touch.
+     */
+    private void exchange(HeatSection a, HeatSection b, int d, double span) {
+        CellGrid ga = a.domain.grid, gb = b.domain.grid;
+        double sa = a.domain.conductionSpeed(), sb = b.domain.conductionSpeed();
+        if (!(sa > 0 && sb > 0)) return;
+        int shift = Math.min(ga.shift, gb.shift), fine = 16 >> shift, size = 1 << shift;
+        int axis = d >> 1;
+        boolean high = (d & 1) != 0;
+        double scaleA = ga.scale.horizontalMetresPerBlock(), scaleB = gb.scale.horizontalMetresPerBlock();
+        double volumeA = ga.scale.volumeScale(), volumeB = gb.scale.volumeScale();
+        double moved = 0;
+        if (axis == 1) {
+            int ja = high ? 15 : 0, jb = high ? 0 : 15;
+            double area = size * size * Math.min(scaleA * scaleA * volumeA, scaleB * scaleB * volumeB);
+            double halfA = a.dy[ja] / sa, halfB = b.dy[jb] / sb;
+            for (int zf = 0; zf < fine; zf++) {
+                for (int xf = 0; xf < fine; xf++) {
+                    int ia = (ja * ga.side + (zf << shift >> ga.shift)) * ga.side + (xf << shift >> ga.shift);
+                    int ib = (jb * gb.side + (zf << shift >> gb.shift)) * gb.side + (xf << shift >> gb.shift);
+                    moved += pair(a, ia, ja, b, ib, jb, area, halfA, halfB, span);
+                }
+            }
+        } else {
+            int ca = high ? ga.side - 1 : 0, cb = high ? 0 : gb.side - 1;
+            double halfA = ga.dxM() / sa, halfB = gb.dxM() / sb;
+            for (int j = 0; j < 16; j++) {
+                double area = size * Math.min(scaleA * a.dy[j] * volumeA, scaleB * b.dy[j] * volumeB);
+                for (int f = 0; f < fine; f++) {
+                    int oa = f << shift >> ga.shift, ob = f << shift >> gb.shift;
+                    int ia = axis == 0 ? (j * ga.side + oa) * ga.side + ca : (j * ga.side + ca) * ga.side + oa;
+                    int ib = axis == 0 ? (j * gb.side + ob) * gb.side + cb : (j * gb.side + cb) * gb.side + ob;
+                    moved += pair(a, ia, j, b, ib, j, area, halfA, halfB, span);
+                }
+            }
+        }
+        if (moved != 0) touch(b.region);
+    }
+
+    /** One pair of cells across a face; returns the energy moved (J, absolute). */
+    private double pair(HeatSection a, int ia, int ja, HeatSection b, int ib, int jb, double area, double halfA, double halfB,
+                        double span) {
+        int ka = a.mat[ia], kb = b.mat[ib];
+        if (isVoid[ka] || isVoid[kb]) return 0;
+        double ta = theta(ka, a.h[ia], a.bg[ia]), tb = theta(kb, b.h[ib], b.bg[ib]);
+        double difference = ta - tb;
+        if (difference == 0) return 0;
+        double q = area / (halfA * halfR[ka] + halfB * halfR[kb]) * difference * span;
+        // never past half way to equal temperatures, whatever the span
+        double capA = rhoC[ka] * a.vol[ja], capB = rhoC[kb] * b.vol[jb];
+        double most = 0.5 * Math.abs(difference) * capA * capB / (capA + capB);
+        if (q > most) q = most;
+        else if (q < -most) q = -most;
+        float wasA = a.h[ia], wasB = b.h[ib];
+        a.h[ia] = (float) (wasA - q / a.vol[ja]);
+        b.h[ib] = (float) (wasB + q / b.vol[jb]);
+        budget.roundedJ -= ((double) a.h[ia] - wasA) * a.vol[ja] + ((double) b.h[ib] - wasB) * b.vol[jb];
+        double rate = Math.abs(q) / span;
+        a.faceRate = Math.max(a.faceRate, rate / capA);
+        b.faceRate = Math.max(b.faceRate, rate / capB);
+        peak(b, ib);
+        peak(a, ia);
+        double tbNew = Math.abs(tb + q / capB);
+        if (tbNew > b.maxAbsTheta) b.maxAbsTheta = (float) tbNew;
+        return Math.abs(q);
+    }
+
+    /**
+     * Brings a section that nothing feeds up to {@code to} in closed form: its departure from the
+     * background decays as the slowest mode of a box the size of the run of sections it sits in,
+     * θ ← θ exp(−κ π² Δt (1/Lx² + 1/Ly² + 1/Lz²)). An approximation (the heat is taken to have left,
+     * and is booked as such), used only for time that would otherwise be given up.
+     */
+    private void catchUp(HeatSection sec, double to) {
+        double dt = to - sec.lastStepS;
+        if (dt > 0 && sec.solid > 0) {
+            CellGrid grid = sec.domain.grid;
+            double mean = 0;
+            for (int i = 0; i < sec.h.length; i++) if (!isVoid[sec.mat[i]]) mean += kappa[sec.mat[i]];
+            mean = mean / sec.solid * sec.domain.conductionSpeed();
+            double height = 0;
+            for (int j = 0; j < 16; j++) height += sec.dy[j];
+            double lx = 16 * grid.scale.horizontalMetresPerBlock() * run(sec, 0), ly = height * run(sec, 2), lz = 16 * grid.scale.horizontalMetresPerBlock() * run(sec, 4);
+            double factor = Math.exp(-mean * Math.PI * Math.PI * dt * (1 / (lx * lx) + 1 / (ly * ly) + 1 / (lz * lz)));
+            double before = energyJ(sec);
+            float max = 0;
+            for (int i = 0; i < sec.h.length; i++) {
+                int kind = sec.mat[i];
+                if (isVoid[kind] || sec.h[i] == 0) continue;
+                sec.h[i] = (float) (sec.h[i] * factor);
+                max = Math.max(max, (float) Math.abs(theta(kind, sec.h[i], sec.bg[i])));
+            }
+            sec.maxAbsTheta = max;
+            budget.catchUpJ += before - energyJ(sec);
+        }
+        caughtUp++;
+        sec.lastStepS = to;
+        for (int d = 0; d < 6; d++) face(sec, d, to);
+        sec.dueS = nextDue(to, sec.rate);
+    }
+
+    /** Sections in a row through this one along an axis (d = 0, 2 or 4), up to eight each way. */
+    private static int run(HeatSection sec, int d) {
+        int n = 1;
+        for (HeatSection s = sec.link[d]; s != null && n < 9; s = s.link[d]) n++;
+        for (HeatSection s = sec.link[d + 1]; s != null && n < 17; s = s.link[d + 1]) n++;
+        return n;
+    }
+
+    // ---- the due heap: by time, then by key so that the order is the same on every run ----
+
+    private static boolean before(HeatSection a, HeatSection b) {
+        return a.dueS < b.dueS || a.dueS == b.dueS && a.key < b.key;
+    }
+
+    private void push(HeatSection sec) {
+        if (heapSize == heap.length) heap = Arrays.copyOf(heap, heapSize * 2);
+        sec.heapSlot = heapSize;
+        heap[heapSize++] = sec;
+        up(sec.heapSlot);
+    }
+
+    private void remove(HeatSection sec) {
+        int slot = sec.heapSlot;
+        HeatSection moved = heap[--heapSize];
+        heap[heapSize] = null;
+        sec.heapSlot = -1;
+        if (moved == sec) return;
+        heap[slot] = moved;
+        moved.heapSlot = slot;
+        sift(moved);
+    }
+
+    private void sift(HeatSection sec) {
+        up(sec.heapSlot);
+        down(sec.heapSlot);
+    }
+
+    private void up(int slot) {
+        HeatSection sec = heap[slot];
+        while (slot > 0) {
+            int parent = (slot - 1) >> 1;
+            if (!before(sec, heap[parent])) break;
+            heap[slot] = heap[parent];
+            heap[slot].heapSlot = slot;
+            slot = parent;
+        }
+        heap[slot] = sec;
+        sec.heapSlot = slot;
+    }
+
+    private void down(int slot) {
+        HeatSection sec = heap[slot];
+        for (int child; (child = 2 * slot + 1) < heapSize; slot = child) {
+            if (child + 1 < heapSize && before(heap[child + 1], heap[child])) child++;
+            if (!before(heap[child], sec)) break;
+            heap[slot] = heap[child];
+            heap[slot].heapSlot = slot;
+        }
+        heap[slot] = sec;
+        sec.heapSlot = slot;
+    }
+
+    // ---- saving ----
+
+    /**
+     * The world was opened and its sections are all on disk still: what they held at the last save
+     * ({@link HeatBudget#storedJ}) counts as held until each is read.
+     */
+    public void stored(double joules) {
+        awayJ = joules;
+    }
+
+    @Override
+    public void beforeSave() {
+        budget.storedJ = energyJ();
+        for (HeatLayer.Region region : dirty) {
+            region.dirty = false;
+            layer.markDirty(region.key);
+        }
+        dirty.clear();
+    }
+
+    /** Call after the store dropped idle regions from memory: their sections leave the field until they are asked for again. */
+    public void afterSave() {
+        if (regions.isEmpty()) return;
+        for (var it = regions.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
+            var entry = it.next();
+            if (layer.ifLoaded(entry.getLongKey()) != null) continue;
+            for (HeatSection sec : entry.getValue().sections.values()) {
+                awayJ += energyJ(sec);
+                unlink(sec);
+            }
+            it.remove();
+        }
+    }
+
+    boolean keep(HeatLayer.Region region) {
+        for (HeatSection sec : region.sections.values()) if (sec.touched || sec.stepS() <= KEEP_AWAKE_S || sec.reshape) return true;
+        return false;
+    }
+
+    // ---- reports ----
+
+    @Override
+    public EngineStats stats() {
+        int active = 0, quiet = 0, awaiting = 0;
+        for (HeatSection sec : sections.values()) {
+            if (sec.stepS() <= KEEP_AWAKE_S) active += sec.solid;
+            else quiet += sec.solid;
+            if (!sec.materialVerified) awaiting += sec.h.length;
+        }
+        return new EngineStats(0, 0, active, quiet, lagS, skippedS, 0, awaiting);
+    }
+
+    /** Section steps, cell updates, sections caught up in closed form, allocated and freed, since the field was made. */
+    public long steps() {
+        return steps;
+    }
+
+    public long cellSteps() {
+        return cellSteps;
+    }
+
+    public long caughtUp() {
+        return caughtUp;
+    }
+
+    public long allocated() {
+        return allocated;
+    }
+
+    public long freed() {
+        return freed;
+    }
+
+    public double clockS() {
+        return clockS;
+    }
+
+    /** The time the next section is due, or +∞ when nothing is scheduled. */
+    public double nextDueS() {
+        return heapSize == 0 ? Double.POSITIVE_INFINITY : heap[0].dueS;
+    }
+
+    Iterable<HeatSection> sections() {
+        return sections.values();
+    }
+}

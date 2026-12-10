@@ -424,7 +424,6 @@ class SettingsLayerTest {
         assertEquals(72, Clock.seconds(volcano, 20), 1e-12);
         global.set(Settings.SCALE_TIME, Clock.REAL_TIME_SECONDS_PER_TICK);
         assertEquals(1, Clock.seconds(volcano, 20), 1e-12);
-        assertEquals(100, Clock.seconds(volcano, 20, Settings.SPEED_SUCCESSION), 1e-9);
         assertEquals(20, Clock.ticks(volcano, 1), 1e-9);
     }
 }

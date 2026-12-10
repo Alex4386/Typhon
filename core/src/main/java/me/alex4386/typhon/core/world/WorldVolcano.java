@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import me.alex4386.typhon.core.driver.EruptionDriver;
+import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.lava.LavaConfig;
 import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.settings.GeoScale;
@@ -32,6 +33,8 @@ public final class WorldVolcano {
     /** The magma system. */
     public final EruptionDriver driver;
     private GeoScale scale;
+    /** The geometry field sections around this volcano are allocated in. */
+    private ScaleDomain domain;
     /** volcano.json as last handed to the store, to write it only when it changed. */
     private String saved;
     boolean deleted;
@@ -49,6 +52,8 @@ public final class WorldVolcano {
             settings.detach();
             throw e;
         }
+        domain = world.domains.create(record.uid, scale);
+        domain.follow(settings);
     }
 
     /** A volcano read from its file. Strict: anything this version does not know fails the load. */
@@ -83,6 +88,9 @@ public final class WorldVolcano {
             for (LavaField field : made) world.lava.remove(field);
             throw e instanceof IOException io ? io : new IOException(e.getMessage() == null ? e.toString() : e.getMessage());
         }
+        domain = world.domains.of(record.uid);
+        if (domain == null || !domain.scale.equals(scale)) domain = world.domains.create(record.uid, scale);
+        domain.follow(settings);
         saved = Json.bytesAsString(toJson());
     }
 
@@ -97,6 +105,14 @@ public final class WorldVolcano {
     /** The pinned geometry. Time is not in it: {@code scale.time} is read from {@link #settings} at every step. */
     public GeoScale scale() {
         return scale;
+    }
+
+    /**
+     * The geometry field sections around this volcano are allocated in. A re-scale gives the volcano a
+     * new one; sections claimed before keep the old, and their heat.
+     */
+    public ScaleDomain domain() {
+        return domain;
     }
 
     /** The lava field of that id (a vent's name), or null if the volcano has none yet. */
@@ -160,7 +176,14 @@ public final class WorldVolcano {
         boolean rescale = setting.apply == Setting.Apply.PINNED && setting.scope == Setting.Scope.VOLCANO;
         if (rescales(setting, value)) for (LavaField field : lavaFields()) field.freezeAll(world.world);
         SetResult result = settings.set(setting, value);
-        if (rescale && result.applied()) scale = GeoScale.resolve(settings);
+        if (rescale && result.applied()) {
+            GeoScale now = GeoScale.resolve(settings);
+            if (!now.equals(scale)) {
+                scale = now;
+                domain = world.domains.create(record.uid, scale);
+                domain.follow(settings);
+            }
+        }
         return result;
     }
 

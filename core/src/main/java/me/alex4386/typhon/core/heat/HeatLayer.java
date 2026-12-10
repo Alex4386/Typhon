@@ -1,0 +1,143 @@
+package me.alex4386.typhon.core.heat;
+
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import me.alex4386.typhon.core.field.Domains;
+import me.alex4386.typhon.core.field.ScaleDomain;
+import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.store.RegionLayer;
+
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
+
+/**
+ * The region layer {@code heat.cells}: the sections of the heat field. Per section: the id of its
+ * domain, its clock and step class, the tops and climate its background was made with, the
+ * materials, the enthalpy as raw floats (bit-exact, so energy is conserved across a save) and, where
+ * kept, the peak temperature on a logarithmic byte scale.
+ *
+ * <p>Nothing is compared with blocks when a region is read: its sections are flagged unverified and
+ * ask for a bulk read, which derives their materials again.
+ */
+final class HeatLayer implements RegionLayer<HeatLayer.Region> {
+    static final class Region {
+        final long key;
+        /** By {@code Keys.sectionInRegion}. */
+        final Int2ObjectOpenHashMap<HeatSection> sections = new Int2ObjectOpenHashMap<>();
+        boolean dirty;
+
+        Region(long key) {
+            this.key = key;
+        }
+    }
+
+    private static final int VERIFIED = 1, PEAK = 2;
+    /** The peak scale: byte b ≥ 1 is PEAK_MIN_C × PEAK_RATIO^((b − 1) / 254); 0 is "none". */
+    private static final double PEAK_MIN_C = 50, PEAK_RATIO = 40;
+
+    private final HeatField field;
+    private final Domains domains;
+
+    HeatLayer(HeatField field, Domains domains) {
+        this.field = field;
+        this.domains = domains;
+    }
+
+    static int peakByte(float c) {
+        if (!(c >= PEAK_MIN_C)) return 0;
+        return (int) Math.clamp(Math.round(Math.log(c / PEAK_MIN_C) / Math.log(PEAK_RATIO) * 254) + 1, 1, 255);
+    }
+
+    static float peakC(int b) {
+        return b == 0 ? 0 : (float) (PEAK_MIN_C * Math.pow(PEAK_RATIO, (b - 1) / 254.0));
+    }
+
+    @Override
+    public String id() {
+        return "heat.cells";
+    }
+
+    @Override
+    public int version() {
+        return 1;
+    }
+
+    @Override
+    public Region empty(long regionKey) {
+        return new Region(regionKey);
+    }
+
+    @Override
+    public boolean isEmpty(Region region) {
+        return region.sections.isEmpty();
+    }
+
+    @Override
+    public boolean keep(Region region) {
+        return field.keep(region);
+    }
+
+    @Override
+    public void write(Region region, DataOutput out) throws IOException {
+        out.writeInt(region.sections.size());
+        for (Int2ObjectMap.Entry<HeatSection> e : region.sections.int2ObjectEntrySet()) {
+            HeatSection sec = e.getValue();
+            out.writeShort(e.getIntKey());
+            out.writeInt(sec.domain.id);
+            out.writeDouble(sec.lastStepS);
+            out.writeByte(sec.rate);
+            out.writeByte((sec.materialVerified ? VERIFIED : 0) | (sec.peakC != null ? PEAK : 0));
+            out.writeDouble(sec.surfC);
+            for (short top : sec.top) out.writeShort(top);
+            out.write(sec.mat);
+            for (float h : sec.h) out.writeInt(Float.floatToRawIntBits(h));
+            if (sec.peakC != null) for (float peak : sec.peakC) out.writeByte(peakByte(peak));
+        }
+    }
+
+    @Override
+    public Region read(long regionKey, DataInput in) throws IOException {
+        Region region = new Region(regionKey);
+        int n = in.readInt();
+        if (n < 0 || n > Keys.REGION_SECTIONS) throw new IOException(n + " sections in a region");
+        int rx = Keys.regionX(regionKey) << Keys.REGION_SECTION_SHIFT, ry = Keys.regionY(regionKey) << Keys.REGION_SECTION_SHIFT,
+                rz = Keys.regionZ(regionKey) << Keys.REGION_SECTION_SHIFT;
+        int kinds = me.alex4386.typhon.core.platform.BlockKind.values().length;
+        for (int s = 0; s < n; s++) {
+            int index = in.readUnsignedShort();
+            if (index >= Keys.REGION_SECTIONS || region.sections.containsKey(index)) throw new IOException("a section twice, or outside its region");
+            ScaleDomain domain = domains.byId(in.readInt());
+            if (domain == null) throw new IOException("a section of a domain that world.json does not list");
+            long key = Keys.section(rx + Keys.localX(index), ry + Keys.localY(index), rz + Keys.localZ(index));
+            HeatSection sec = new HeatSection(key, domain);
+            sec.lastStepS = in.readDouble();
+            sec.rate = in.readByte();
+            int flags = in.readUnsignedByte();
+            sec.surfC = in.readDouble();
+            if (!Double.isFinite(sec.lastStepS) || !Double.isFinite(sec.surfC) || sec.rate < HeatField.MIN_RATE || sec.rate > HeatField.MAX_RATE)
+                throw new IOException("a section that cannot be");
+            for (int c = 0; c < sec.top.length; c++) sec.top[c] = in.readShort();
+            in.readFully(sec.mat);
+            for (byte kind : sec.mat) if (kind < 0 || kind >= kinds) throw new IOException("a material this version does not know");
+            for (int i = 0; i < sec.h.length; i++) {
+                sec.h[i] = Float.intBitsToFloat(in.readInt());
+                if (!Float.isFinite(sec.h[i])) throw new IOException("an enthalpy that is not a number");
+            }
+            if ((flags & PEAK) != 0) {
+                sec.peakC = new float[sec.h.length];
+                for (int i = 0; i < sec.h.length; i++) sec.peakC[i] = peakC(in.readUnsignedByte());
+            }
+            field.background(sec);
+            region.sections.put(index, sec);
+        }
+        return region;
+    }
+
+    /** Nothing in the load path: the field asks for a bulk read of each section, and blocks win there. */
+    @Override
+    public boolean reconcile(Region region, long sectionKey, HostWorld world) {
+        return false;
+    }
+}

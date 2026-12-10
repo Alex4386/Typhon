@@ -356,7 +356,9 @@ are ported from hephaestus unchanged as pure static functions.
 
 ### 2.2 Heat field (`heat`)
 
-State per cell: volumetric enthalpy `h` (float, J/m³; stored bit-exact, never quantised), host
+State per cell: volumetric enthalpy `h` **above the enthalpy of the cell's background
+temperature** (float, J/m³; stored bit-exact, never quantised; as built in S1, see "S1 as built"
+in section 12 for why it is not the absolute enthalpy), host
 material (`byte`, `BlockKind` ordinal of the majority of the cell's blocks), `peakC` (float; highest temperature reached). Temperature is
 derived: `T = PhaseModel.temperatureC(h, …)` with the cell's composition (rock silica from
 `RockTable`, or the magma cell's bulk values).
@@ -1160,6 +1162,17 @@ Everything not derived. Material properties and published law coefficients are n
 | SO2 5 / 100 ppm, H2S 100 / 500 ppm, CO2 40 000 ppm | `GasHazard` | health limits | NIOSH irritation and IDLH values *(verify)*; nausea at the first, damage at the second |
 | felt amplitude `10^M (100 m/r)^1.5` | tremor effect | presentation | hephaestus heuristic; affects shaking only |
 | 1 K allocation, 0.05 K sleep, 1 mm head, 1 ppm gas | activity | numerical tolerances | decide what is stored and stepped, not what happens |
+| heat: free a section under 0.25 K (`RELAXED_K`) whose neighbours are under 1 K (`ALLOCATE_K`) | heat activity (S1) | numerical tolerance | a quarter of the allocation limit, so a freed section is not allocated straight back; what it held is booked (`relaxedJ`) |
+| heat: step length = 16 × 0.05 K ÷ fastest cell change, within stability 0.4 (`RATE_STEPS`, `RATE_K`, `STABILITY`) | heat rate classes (S1) | numerical | the "0.05 K sleep" tolerance as an accuracy rule: no cell changes by more than 0.8 K in one step; power-of-two classes 2^-20 to 2^40 s |
+| heat: face exchange never past half way to equal temperatures | pairwise faces (S1) | numerical | bounds the exchange over a long span between sections of different rates; energy is moved, never made |
+| heat: `maxLagS` 600 s of physical time before owed work is caught up or skipped | heat stepping (S1) | performance | with the 8-step rule: under it stepping is exact and cheap enough. Field of `HeatField`, not yet a setting |
+| heat: region kept in memory while a section steps at least once a day (`KEEP_AWAKE_S`) | heat persistence (S1) | performance | decides only what is evicted after a save |
+| view: ground within 0.5 K of its background is published as "not warmed" (`VIEW_K`) | `FieldView` (S1) | numerical | keeps the lock-free map to the warm places only |
+| standard air 15 °C where no biome was seen; lapse 6.5 K/km; biome temperature t → (t − 0.15) × 22 °C | `SurfaceModel`, `HostWorld.celsius` (S1) | chosen mapping | ISA sea-level values; the linear map puts the vanilla snow line (0.15) at 0 °C and desert (2.0) near 41 °C. Gameplay temperatures have no unit; this is the one place they get one |
+| surface model: 4-block column cells, nearest observation within 8 cells, else the region mean, else the datum | `SurfaceModel` (S1) | resolution / closure | an estimate only until the column is observed; corrected with the energy booked |
+| a cell is void if more than half its blocks are; else the commonest rock | heat materials (S1) | majority rule | the same rule as `m ≥ 0.5` |
+| service: 25 % of the world's slice on top of it, at least 0.1 ms per tick | `WorldRuntime.serve` (S1) | performance | bulk reads are world access, outside the engines' slice; becomes a share of the `caves` reader in S2 |
+| `RockTable` rows of ROCK, DENSE_ROCK, SAND; all SiO2 and H2O columns | materials (S1) | chosen | the hephaestus table has no generic crust; neighbours' values |
 | `MAX_CHANGE_PER_SUBSTEP` 0.01 | `MagmaSystem` | numerical | existing |
 | cell shift `s`, blackstone as gabbro | expression | display | block resolution, like `scale.lavaDisplayThickness` |
 | `FIXED_SURFACE` water ≥ 2 blocks never evaporates | effects | world protection | removing a sea block by block is not evaporation at this scale |
@@ -2000,6 +2013,78 @@ report, including `readSection` cost per section; a world with
 no volcano allocates no heat section and the heat engine costs nothing per tick; an in-memory
 world (`store == null`) works; `WorldRuntimeTest`/`LavaStoreTest` pass with the promoted clock;
 both hosts build and their existing tests pass.
+
+#### S1 as built
+
+Where the code differs from the text above, and why. Later steps build on what is here.
+
+- **Enthalpy is stored above the background.** `HeatSection.h` is the cell's volumetric enthalpy
+  minus that of its background temperature, and conduction acts on θ = T − T_bg. Reason: with the
+  absolute value a cell at its background holds ~1e9 J/m³ in a float, the geotherm is not exactly
+  steady, a changed surface estimate would need a re-base of every cell, and "at background" could
+  not be tested as `h == 0`. As built the geotherm is exact, an untouched section is exactly zero,
+  and re-shaping a section changes `bg[]` only. The phase model is still exact: temperature is
+  `PhaseModel.temperatureC(H(T_bg) + h)`, with a linear fast path below the solidus. Consequence
+  for S2 and S3: energy in the books is "above background"; a magma cell's `h` is large and its
+  temperature goes through the same inverse.
+- **Float rounding is booked, not assumed small.** `HeatBudget.roundedJ` counts what every write of a
+  float cell lost or gained. `expectedJ()` therefore closes against `energyJ()` to double precision
+  (tests: 1e-9 of the gross flows); the rounding itself stays under 1e-5 of the flows in transient
+  cases and reached 3e-5 in a section driven at a steady state for 50 000 steps (a change far below
+  a cell's ulp does not register, always in one direction). The acceptance figure "1e-5" is met by
+  the books, and by the rounding except in that case.
+- **`ScaleDomain` is a class with an id**, kept in `Domains` (`world.json` `domains[]`: id, owner
+  uid, the four scale values, shift, `sections` reference count). A domain is dropped when it has no
+  owner and no section. `conductionSpeed()` follows the volcano's settings layer, the world's once
+  the volcano is gone. Where no volcano is, sections take a world-level ownerless domain made from
+  the world's own scale on first use; where that scale cannot be resolved, heat is rejected and
+  booked (`rejectedJ`).
+- **`world.json` format 2** also holds `heatBudget` (the counters above, and `storedJ`: what the
+  field held at the save), so conservation can be checked across restarts and while regions of the
+  field are on disk only: `HeatField.energyJ()` is what is in memory plus what was evicted or not yet read. The clock runs in every world but is written only while the world has a
+  volcano or a field domain: a world Typhon does nothing in still gets no folder.
+- **`PhaseModel.PlutonicRock`** (GABBRO, DIORITE, GRANITE, each with its volcanic `BlockKind`) stands
+  in for the plutonic block kinds, which are write kinds and come with expression in S4.
+- **`SurfaceModel`** stores per 4-block column cell the observed top (through one representative
+  column, `(x & 3) == 2 && (z & 3) == 2`) and a wet bit, and per chunk the climate in °C and the
+  downfall. It is fed by every open column `WorldReads` stores, and by `WorldService` surface
+  requests. An unobserved column is estimated (table 2.12).
+- **`HeatSource` has `covers(x, z)` / `coversAny()`**: how the heat field learns that lava lies on a
+  column and closes its Robin face there. `LavaWorld` books the loss to the ground per lava cell
+  (`owe`) and hands it over in `deliver`; a frozen column's sensible heat above the rock cell's
+  temperature is handed over once. `lava.heat == null` (a `LavaWorld` outside a runtime) books nothing.
+- **`LavaConfig.ambientC` is gone**; `LavaWorld.ambientC(x, z)` asks the runtime (`airC`: climate
+  minus the lapse over the observed ground), 25 °C standalone.
+- **Catch-up**: a section is caught up in closed form only when it is more than `maxLagS` *and* more
+  than 8 of its own steps behind, and only if nothing fed it since its last step; a fed section that
+  far behind skips the time, counted in `EngineStats.skippedS`. Sections of a region on disk are
+  queued at open and read over the first steps inside the budget (and on demand by `section()`).
+- **A section that remembers a peak is never freed**; once relaxed its remaining energy is booked
+  (`relaxedJ`) and zeroed, so its later steps conduct nothing. Known limit: it still takes an empty
+  step at its stability interval and keeps its region in memory.
+- **The bottom boundary** acts at `bottomY` = the world's `minY` (none in a world without a vertical
+  range); the observed lava level is not used, because a world without natural lava has none and
+  surface lava near the first vent can be taken for it (seen in the Fabric game test world). It is
+  only evaluated in sections that exist, and a section over a footprint is stepped even while it
+  holds nothing. Until S3 supplies `HeatField.Bottom`, the bottom is at its background everywhere.
+- **`Fields.temperatureC`** interpolates θ bilinearly between cell centres within a layer;
+  `HeatField.temperatureC` is the raw cell. `FieldView.groundC` is NaN where the ground is not
+  warmed (table 2.12).
+- **Threading**: `WorldRuntime.tick(ticks, sliceNanos)` is simulation only; `serve(chunkX, chunkZ)`
+  is the only world access of the engines and is called per owned chunk (Folia: one
+  `RegionScheduler` task per `service.pendingChunks`), `serveAll()` on hosts with one world thread.
+  A read that finds its chunk unloaded waits for `chunkLoaded`, which only sets a flag.
+- **`HeatField.halo`** (default true) is a test switch: false makes the field a closed box of the
+  sections it has, for the analytic tests. Never set in a world.
+- **Not re-booked**: a change of `rock.crustSilica` at run time changes the solidus of cells without
+  touching their stored enthalpy; below the solidus that changes nothing.
+- **Benchmark** (`build/reports/benchmarks/heat-field.txt`, OpenJ9 27, one thread): 16 ns per cell
+  step in 4096-cell sections, 47 to 65 ns in 256-cell (vanilla) sections where the faces between
+  sections dominate; 60 to 80 section steps per ms; a tick with no section 50 ns; `sectionObserved`
+  12 µs (vanilla). `readSection` on the real hosts is logged by the Fabric game test: about 100 µs
+  per non-empty section on Fabric (4096 `getBlockState` calls), so the service reads a handful of
+  sections per tick inside its 0.5 ms; a palette-wise read is the obvious next step if S2's cave
+  reader needs more.
 
 ### S2 — groundwater, hydrothermal transport, gas field
 

@@ -3,6 +3,8 @@ package me.alex4386.typhon.core.lava;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import me.alex4386.typhon.core.lava.LavaCells.Pending;
 import me.alex4386.typhon.core.lava.LavaField.Cell;
+import me.alex4386.typhon.core.heat.HeatSink;
+import me.alex4386.typhon.core.heat.HeatSource;
 import me.alex4386.typhon.core.lava.LavaGround.Ground;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
@@ -26,14 +28,23 @@ import java.util.List;
  * {@link #holds} are one lookup, whatever the number of fields.
  * <li>The ground table ({@code lava.ground}): what a column keeps of the lava that froze on it,
  * the thickness no block shows and how warm the rock still is.
- * <li>The world's lava clock, which the warmth of frozen rock is measured on. It runs from the
- * world's first lava field on, so a world without lava has nothing to save.
+ * <li>The heat its lava gives to the ground: the lava's own half-space loss stays the only model of
+ * that cooling, and the joules it takes are handed to the world's heat field ({@link HeatSource}),
+ * so the energy is booked once.
  * </ul>
+ *
+ * Frozen rock cools on the world's physical clock, which the world's runtime owns and sets here
+ * ({@link #clock}); a lava world used on its own (tests, tools) runs it with {@link #advance}.
  *
  * With a {@link WorldStore} both tables are region layers of it and survive a restart; without one
  * they live in memory. Used from one thread at a time.
  */
-public final class LavaWorld implements WorldReads.Listener {
+public final class LavaWorld implements WorldReads.Listener, HeatSource {
+    /** The air temperature over a column (°C). */
+    public interface Ambient {
+        double at(int x, int z);
+    }
+
     public final WorldReads reads;
     /** The constants frozen rock cools by where no field is asked: ambient, ground diffusivity, {@code coldRockK}. */
     public final LavaConfig rock = new LavaConfig();
@@ -58,9 +69,24 @@ public final class LavaWorld implements WorldReads.Listener {
     private static final int ADOPT_POLL_CALLS = 200;
 
     private double clockS;
-    /** Whether the clock runs: the world has, or had when it was opened, lava data. */
-    private boolean started;
+    /** The clock is advanced here ({@link #advance}) and not by a world's runtime, which then also stores it. */
+    private boolean ownClock;
     private long ticks, refreshTick = -1;
+    /**
+     * The air temperature where no {@link #ambient} is set: a lava world on its own has no climate.
+     * A world's runtime sets {@link #ambient} to its biome climate instead.
+     */
+    public double defaultAmbientC = 25;
+    /** Where the air temperature comes from; null: {@link #defaultAmbientC}. */
+    public Ambient ambient;
+    /** The world's heat field, for the temperature of rock that something other than lava has warmed; null: none. */
+    public HeatSink heat;
+    /** Cells whose lava gave heat to the ground that is not handed to the heat field yet, and heat of cells that are gone. */
+    private final ArrayList<Cell> owing = new ArrayList<>();
+    private int[] goneX = new int[16], goneY = new int[16], goneZ = new int[16];
+    private double[] goneJ = new double[16];
+    private int gone;
+    private final it.unimi.dsi.fastutil.longs.LongArrayList delivered = new it.unimi.dsi.fastutil.longs.LongArrayList();
     private int refreshLeft;
     /** The order frozen cells froze in; above that of every stored cell. */
     long sequence;
@@ -98,7 +124,6 @@ public final class LavaWorld implements WorldReads.Listener {
             // lava in flight is little and has to be found without knowing where it is: read it all now
             long[] stored = cells.stored();
             for (long key : stored) cells.region(key);
-            started = stored.length > 0 || ground.stored().length > 0;
         }
         reads.listen(this);
     }
@@ -119,7 +144,6 @@ public final class LavaWorld implements WorldReads.Listener {
         for (LavaField field : fields) if (field.volcano == volcano && field.id.equals(id)) return field;
         LavaField field = new LavaField(this, volcano, id, config, scale, settings, originX, originZ);
         fields.add(field);
-        started = true;
         for (LavaCells.Region region : unadopted) {
             for (ArrayList<Pending> list : region.pending.values()) {
                 for (Pending p : list) if (p.volcano == volcano && p.field.equals(id)) field.expect(p.cell, 1);
@@ -149,20 +173,102 @@ public final class LavaWorld implements WorldReads.Listener {
 
     // ---- the clock ----
 
-    /** Physical seconds since the world's first lava; frozen rock cools on this clock. */
+    /** The world's physical clock (s); frozen rock cools on it. */
     public double clockS() {
         return clockS;
     }
 
     /**
-     * Advances the world's lava clock; call once per host tick with the world's time scale. Also takes
-     * up cells read from disk whose sections have loaded since. In a world that never had lava the
-     * clock stands still, and nothing of it is saved.
+     * One host tick passed and the world's clock stands at {@code clockS}: what a world's runtime
+     * calls. Touches nothing of the world.
+     */
+    public void clock(double clockS) {
+        reads.step(++ticks);
+        this.clockS = clockS;
+    }
+
+    /**
+     * For a lava world used on its own: advances the clock by {@code seconds} and takes up cells read
+     * from disk whose sections have loaded since. Call once per host tick, on a thread that may read the world.
      */
     public void advance(HostWorld world, double seconds) {
-        reads.step(++ticks);
-        if (started) clockS += seconds;
+        ownClock = true;
+        clock(clockS + seconds);
         if (pendingCells > 0) adopt(world);
+    }
+
+    /** The air temperature over a column (°C). */
+    public double ambientC(int x, int z) {
+        return ambient == null ? defaultAmbientC : ambient.at(x, z);
+    }
+
+    /** The warmer of {@code readoutC} and the heat field's rock cell at a block. */
+    double heatC(int x, int y, int z, double readoutC) {
+        return heat == null ? readoutC : Math.max(readoutC, heat.temperatureC(x, y, z));
+    }
+
+    /** Temperature of the heat field's rock cell at a block (°C); the air temperature where the world has no heat field. */
+    double rockCellC(int x, int y, int z) {
+        return heat == null ? ambientC(x, z) : heat.temperatureC(x, y, z);
+    }
+
+    // ---- the heat the lava gives to the ground ----
+
+    /** A cell's lava lost {@code joules} to the ground under it. Kept only where a heat field takes it. */
+    void owe(Cell cell, double joules) {
+        if (heat == null || !(joules > 0)) return;
+        cell.groundJ += joules;
+        if (cell.owes) return;
+        cell.owes = true;
+        owing.add(cell);
+    }
+
+    /** Hands over what the lava lost to the ground since the last call: each column's joules to the rock cell under it. */
+    @Override
+    public void deliver(double fromS, double toS, HeatSink sink) {
+        delivered.clear();
+        long last = Long.MIN_VALUE;
+        for (int i = 0; i < owing.size(); i++) {
+            Cell cell = owing.get(i);
+            cell.owes = false;
+            if (cell.groundJ == 0) continue; // handed over when the cell left the tables
+            sink.addJ(cell.x, cell.base, cell.z, cell.groundJ);
+            cell.groundJ = 0;
+            long key = Keys.sectionOf(cell.x, cell.base, cell.z);
+            if (key != last) delivered.add(last = key);
+        }
+        owing.clear();
+        for (int i = 0; i < gone; i++) {
+            sink.addJ(goneX[i], goneY[i], goneZ[i], goneJ[i]);
+            long key = Keys.sectionOf(goneX[i], goneY[i], goneZ[i]);
+            if (key != last) delivered.add(last = key);
+        }
+        gone = 0;
+    }
+
+    /** The sections under the columns that delivered heat at the last {@link #deliver}. */
+    @Override
+    public void sections(java.util.function.LongConsumer sectionKeys) {
+        for (int i = 0; i < delivered.size(); i++) sectionKeys.accept(delivered.getLong(i));
+    }
+
+    /** A column under lava, or under a slab that is not written as rock yet, loses nothing to the air through the heat field: the lava books that loss. */
+    @Override
+    public boolean covers(int x, int z) {
+        return columns.containsKey(Keys.column(x, z));
+    }
+
+    @Override
+    public boolean coversAny() {
+        return !columns.isEmpty();
+    }
+
+    /** Heat this world's lava still owes the heat field (J). */
+    public double owedJ() {
+        double sum = 0;
+        for (Cell cell : owing) sum += cell.groundJ;
+        for (int i = 0; i < gone; i++) sum += goneJ[i];
+        return sum;
     }
 
     /**
@@ -225,16 +331,17 @@ public final class LavaWorld implements WorldReads.Listener {
 
     /**
      * Temperature of the surface rock of a column (°C): the lava standing there if any, else the
-     * frozen lava as it has cooled since, else ambient. Extension point for the heat field,
-     * geothermal effects and succession. Reads the column if it is not cached.
+     * frozen lava as it has cooled since, else ambient. This is the read-out within the heat field's
+     * cell of where the heat of a slab sits; the energy itself is the heat field's. Reads the column if it is not cached.
      */
     public double rockTemperatureC(int x, int z) {
         Cell cell = columns.get(Keys.column(x, z));
-        if (cell != null) return cell.rock < 0 ? cell.t : temperatureC(cell.frozenC, cell.slabM, cell.frozenAt, rock);
+        double ambient = ambientC(x, z);
+        if (cell != null) return cell.rock < 0 ? cell.t : temperatureC(cell.frozenC, cell.slabM, cell.frozenAt, rock, ambient);
         int floor = reads.floorY(x, z, HostWorld.UNKNOWN);
-        if (floor == HostWorld.UNKNOWN) return rock.ambientC;
+        if (floor == HostWorld.UNKNOWN) return ambient;
         Ground g = groundAt(x, floor, z);
-        return g == null || g == UNVERIFIED ? rock.ambientC : temperatureC(g);
+        return g == null || g == UNVERIFIED ? ambient : temperatureC(g, ambient);
     }
 
     /**
@@ -256,23 +363,24 @@ public final class LavaWorld implements WorldReads.Listener {
     static boolean ground(BlockKind kind) {
         return switch (kind) {
             case AIR, WATER, LAVA, MOLTEN_CRUST, VEGETATION, OTHER -> false;
-            default -> true;
+            case BASALT, ANDESITE, RHYOLITE, SCORIA, ASH, OBSIDIAN, ROCK, DENSE_ROCK, SEDIMENT, SOIL, SAND, GRAVEL,
+                    CLAY, ICE, SNOW -> true;
         };
     }
 
-    double temperatureC(Ground g) {
-        return temperatureC(g.frozenC, g.slabM, g.frozenAtS, rock);
+    double temperatureC(Ground g, double ambientC) {
+        return temperatureC(g.frozenC, g.slabM, g.frozenAtS, rock, ambientC);
     }
 
     /**
      * A slab of rock {@code slabM} thick that froze at {@code frozenC}, cooling into the ground below:
      * ambient + (frozenC − ambient)·erf(slab / (2√(κ t))).
      */
-    double temperatureC(double frozenC, double slabM, double frozenAtS, LavaConfig config) {
+    double temperatureC(double frozenC, double slabM, double frozenAtS, LavaConfig config, double ambientC) {
         double elapsed = clockS - frozenAtS;
         if (!(elapsed > 0)) return frozenC;
         double diffusivity = config.groundConductivityWPerMK / config.groundHeatCapacityJPerM3K;
-        return config.ambientC + (frozenC - config.ambientC) * erf(slabM / (2 * Math.sqrt(diffusivity * elapsed)));
+        return ambientC + (frozenC - ambientC) * erf(slabM / (2 * Math.sqrt(diffusivity * elapsed)));
     }
 
     /** Abramowitz and Stegun 7.1.26, good to 1.5e-7. */
@@ -363,6 +471,21 @@ public final class LavaWorld implements WorldReads.Listener {
             }
         }
         cell.below = null;
+        if (cell.groundJ != 0) {
+            // the cell leaves: what it still owes the heat field is kept by position
+            if (gone == goneJ.length) {
+                int size = gone * 2;
+                goneX = java.util.Arrays.copyOf(goneX, size);
+                goneY = java.util.Arrays.copyOf(goneY, size);
+                goneZ = java.util.Arrays.copyOf(goneZ, size);
+                goneJ = java.util.Arrays.copyOf(goneJ, size);
+            }
+            goneX[gone] = cell.x;
+            goneY[gone] = cell.base;
+            goneZ[gone] = cell.z;
+            goneJ[gone++] = cell.groundJ;
+            cell.groundJ = 0;
+        }
         if (cell.region != null) {
             LavaCells.Region region = cell.region;
             region.remove(cell);
@@ -427,7 +550,7 @@ public final class LavaWorld implements WorldReads.Listener {
      * ({@link #columnLoaded}) and, in case that was missed, once in {@value #ADOPT_POLL_CALLS} calls:
      * a call in between costs nothing.
      */
-    void adopt(HostWorld world) {
+    public void adopt(HostWorld world) {
         if (pendingCells == 0) return;
         if (!adoptNow && ++adoptCalls < ADOPT_POLL_CALLS) return;
         adoptNow = false;
@@ -478,7 +601,7 @@ public final class LavaWorld implements WorldReads.Listener {
 
     /**
      * Call before {@link WorldStore#save()}: marks the regions whose lava changed since the last save
-     * and stores the clock. Nothing happens without a store.
+     * and, for a lava world used on its own, stores the clock (a world's runtime stores its own). Nothing happens without a store.
      */
     public void beforeSave() {
         for (LavaCells.Region region : dirtyScan) {
@@ -487,6 +610,6 @@ public final class LavaWorld implements WorldReads.Listener {
             cells.markDirty(region.key);
         }
         dirtyScan.clear();
-        if (store != null && started) store.world().clockS(clockS);
+        if (store != null && ownClock) store.world().clockS(clockS);
     }
 }
