@@ -297,6 +297,66 @@ a dike trace gives a line of features along its strike; an inflating body gives 
 boiling cell explodes at the analytic pressure and not below; two identical runs give identical
 fields.
 
+**Fracture comes from stress; quakes and weak ground come from fracture (owner, 2026-12-11, for S8).**
+
+This corrects the causal order of the permeability structure above and of "Unrest" in 2.6. There,
+quakes were generated from dike advance and a rate formula, and damage was added where quakes
+were. The owner's point: the forces the bodies put on the rock are known, with their directions,
+so compute where the rock fails. A failure is the event; the quake, the broken ground and the
+fault are what it leaves.
+
+- Stress at a point is a superposition of closed forms, as a full tensor:
+  - lithostatic load with the real topography above (the edifice loads its base and unloads where
+    a flank is missing);
+  - each reservoir as a pressurised cavity (Mogi/McTigue stress, not only its surface uplift);
+  - each dike and sill as an opening dislocation (Okada), which compresses its walls and pulls its
+    tip region apart;
+  - the regional term (`plumbing.stressAzimuth` with a small differential stress, flagged);
+  - pore pressure from the groundwater and steam fields, which lowers the effective normal stress.
+- Failure test per cell: Mohr–Coulomb on the effective stress, `τ ≥ c + μ (σ_n − p)`, and tensile
+  opening where `σ_3 − p < −T`. Cohesion and tensile strength come from `RockTable`, reduced by
+  `alteration` and by existing damage. The criterion also gives the plane: strike and dip of the
+  failure plane, normal, reverse or strike-slip sense. So ring faults dip the way the pressure
+  change dictates (outward over inflation, inward over withdrawal), and cracks over a dike run
+  along its strike, without a rule for either.
+- A failing cell drops its shear stress to the residual. That is one `SeismicEvent` at the cell,
+  with moment `μ × area × slip` from the stress drop and the cell size, and the mechanism
+  (strike, dip, rake) attached. The drop is passed to the neighbouring cells along the plane, so
+  one failure can trigger the next: swarms, mainshocks with aftershocks and the size distribution
+  come from the cascade. The Voight rate term and `unrest.hypocentresPerKm` are deleted; the quake
+  count shown in `plumbing unrest` is the count of failures.
+- What a failure leaves, stored sparsely on the heat sections (layer `stress.cells`, only cells
+  that ever failed): damage (u8), the plane's strike and dip (2 bytes), accumulated slip (f32).
+  Connected failed cells with a common plane are a fault. `perm.columns` is the projection of this
+  to the surface, so fluid comes out along the trace of the fault, and `K` is larger along the
+  plane than across it.
+- Slip is displacement. A fault's accumulated slip is added to the per-column deformation vector;
+  when it crosses a whole block the terrain is offset there (a scarp), by the block-writing rule
+  of the deformation decision.
+- Consumers, each reading the same field:
+  - dikes: the path of least resistance already follows the least compressive stress; it now reads
+    this stress field and prefers failed planes (a dike re-uses a fault);
+  - geothermal ground: fumaroles, springs and sulfur line up on fault traces;
+  - caldera: `RoofCollapse` drops the block bounded by the ring fault that actually formed;
+  - flank collapse and lateral blast (products stage): the slide surface is the connected failed
+    surface with the lowest factor of safety, and its direction is the slip direction;
+  - forecast and inspect: `/volcano <v> forecast` lists the stressed zones close to failure
+    ("north flank, 0.8 of strength"), and the inspect tool gets a `stress` layer (how close to
+    failure, plane, slip).
+- When it is evaluated: not every tick. A body re-evaluates the cells in its neighbourhood (a few
+  body radii, on the heat grid's coarse levels) when its pressure, volume or a dike tip changed
+  by a quantum, and a cell is re-tested when its pore pressure or the load above it changed
+  (lava added, flank removed). The cascade is bounded per step by the engine budget and continues
+  in the next. `StressBenchmark` reports the cost of one re-evaluation of the default site.
+- Limits, flagged: elastic half-space solutions superposed, so no stress shadowing between bodies
+  beyond superposition and no plastic flow; the edifice enters as a load, not as geometry; one
+  plane per cell.
+- Tests: an inflating sphere gives failure first where the analytic solution has its maximum
+  shear, with the analytic plane; a deflating one gives inward-dipping ring failure; a dike gives
+  tensile failure ahead of its tip along strike; raising pore pressure alone triggers failure
+  (swarm without magma movement); the cascade conserves moment (released = stress drop × volume);
+  identical runs give identical catalogues.
+
 **Coarse sprint (owner, 2026-12-11).** A sprint does not need the live model's accuracy; it needs
 the state a volcano would plausibly be in after the years asked for.
 
