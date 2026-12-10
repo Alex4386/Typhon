@@ -494,6 +494,7 @@ public class VolcanoBomb {
                         TyphonBlocks.setBlockType(bombBlock, material);
                     else
                         vent.lavaFlow.queueBlockUpdate(bombBlock, material);
+                    vent.bombs.blocksPlaced++;
                 }
             }
 
@@ -524,6 +525,7 @@ public class VolcanoBomb {
                         TyphonBlocks.setBlockType(bombBlock, material);
                     else
                         vent.lavaFlow.queueBlockUpdate(bombBlock, material);
+                    vent.bombs.blocksPlaced++;
                 }
             }
 

@@ -519,6 +519,7 @@ public class VolcanoPyroclasticFlow {
                         }
                         this.ash.vent.lavaFlow.queueBlockUpdate(targetBlock, Material.TUFF);
                         this.ash.vent.record.addEjectaVolume(1, this.ejectaRecordIdx);
+                        this.ash.blocksPlaced++;
                     }
 
                     if (!this.underTheWater) {

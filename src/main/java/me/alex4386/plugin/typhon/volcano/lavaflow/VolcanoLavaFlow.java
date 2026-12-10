@@ -86,6 +86,8 @@ public class VolcanoLavaFlow implements Listener {
     private double rootlessConeProbability = (0.0 / 10.0);
 
     private double configuredLavaInflux = -1;
+    /** Blocks registered as lava of this vent (each cools to one block of rock), not counting lava from bombs. */
+    public long lavaBlocksPlaced = 0;
     private double queuedLavaInflux = 0;
     private double prevQueuedLavaInflux = 0;
 
@@ -1204,6 +1206,8 @@ public class VolcanoLavaFlow implements Listener {
 
         if (vent != null) {
             vent.record.addEjectaVolume(1, recordIdx);
+            if (isBomb) vent.bombs.blocksPlaced++;
+            else lavaBlocksPlaced++;
         }
 
         return result;
@@ -1869,7 +1873,8 @@ public class VolcanoLavaFlow implements Listener {
                     this.vent.lavadome.ooze();
                 }
             }
-        } else if (this.vent.erupt.getStyle().lavaMultiplier > 0) {
+        } else if (this.vent.erupt.getStyle().lavaMultiplier > 0 || configuredLavaInflux >= 0) {
+            // a set influx is lava that erupted: it flows whatever the style is called
             int flowableCounts = 0;
             for (Block whereToFlow : whereToFlows) {
                 if (TyphonUtils.isBlockFlowable(whereToFlow)) {
@@ -1999,7 +2004,8 @@ public class VolcanoLavaFlow implements Listener {
         }
 
         prevQueuedLavaInflux = queuedLavaInflux;
-        queuedLavaInflux = 0;
+        // A set influx keeps its fraction of a block for the next tick; the built-in rate is drawn anew every tick.
+        queuedLavaInflux = configuredLavaInflux >= 0 ? queuedLavaInflux - Math.floor(queuedLavaInflux) : 0;
 
         // Update flow rate tracking
         flowedBlocksSinceRateCalc += flowedBlocks;

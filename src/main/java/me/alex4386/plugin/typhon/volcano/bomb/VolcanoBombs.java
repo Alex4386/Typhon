@@ -43,6 +43,8 @@ public class VolcanoBombs {
     public double maxDistance = 0;
 
     public int maximumFallingBlocks = 1000;
+    /** Blocks of rock and lava the landed bombs of this vent have placed. */
+    public long blocksPlaced = 0;
     public int baseY = Integer.MIN_VALUE;
 
     boolean isBaseYConfigured = true;

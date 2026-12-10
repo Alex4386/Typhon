@@ -35,6 +35,8 @@ public class VolcanoAsh {
     List<VolcanoAshCloudData> ashBlockDisplays = new ArrayList<>();
 
     private int queuedAshClouds = 0;
+    /** Blocks of ash this vent's ash fall and pyroclastic flows have placed. */
+    public long blocksPlaced = 0;
     private boolean shuttingDown = false;
 
     public void registerTask() {
@@ -282,6 +284,7 @@ public class VolcanoAsh {
                 Block pileUp = circleTarget.getRelative(0, i, 0);
                 this.vent.lavaFlow.queueBlockUpdate(pileUp, Material.TUFF);
                 this.vent.record.addEjectaVolume(1, this.vent.record.getCurrentRecordIndex());
+                this.blocksPlaced++;
             }
         }
     }
