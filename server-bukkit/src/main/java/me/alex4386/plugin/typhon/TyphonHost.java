@@ -6,6 +6,7 @@ import me.alex4386.typhon.core.platform.Host;
 import me.alex4386.typhon.core.platform.HostWorld;
 
 import org.bukkit.Bukkit;
+import org.bukkit.HeightMap;
 import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.World;
@@ -90,7 +91,7 @@ public final class TyphonHost implements Host {
 
         @Override
         public int surfaceY(int x, int z) {
-            return world.getHighestBlockYAt(x, z);
+            return world.getHighestBlockYAt(x, z, HeightMap.WORLD_SURFACE); // the default heightmap skips plants and snow layers
         }
 
         @Override
