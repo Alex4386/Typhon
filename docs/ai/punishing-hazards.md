@@ -28,7 +28,13 @@ These override the rest of this note where they disagree.
   - Buildings caught by an eruption are at least buried, or destroyed and carried off in the pyroclastic flow with the rest of its load. That is the baseline, always on, with or without this layer.
   - So `punishing.buildDamage` is removed. The damage rules under "Impact damage" and "Pure physics on player blocks" move to the eruption products stage as ordinary behaviour.
   - Debris from wrecked buildings joins the flow's load and ends up in its deposit.
-  - This layer is left with the slight player tilt only.
+  - This layer is left with slight player tilts only: bombs and pyroclastic flows.
+- **Pyroclastic flows also lean slightly toward players.**
+  - Candidates are only the directions the physics already allows. Where the column collapses, the low points of the crater rim, the oversteepened sides of a dome, and how the mass splits where a divide can be overtopped by every lobe.
+  - The flow's volume, speed, temperature and runout are never tilted. Neither are the plume and the wind.
+  - The same rejection rule and the same player score `Tp` as for bombs. A player out of every lobe's reach is never a target.
+  - Setting `punishing.pdc.playerOdds`, default 0.1, gated by `punishing.enabled`.
+  - A flow crosses about 10 blocks per tick, so nobody outruns it. The warning is the unrest and an unstable column before it; the counter is distance, ridges and staying out of valleys that lead from the vent.
 
 ## Gating
 
@@ -504,6 +510,7 @@ Unless noted, each is a "Gameplay value" and is inert while `punishing.enabled` 
 | `punishing.targets.respawnGraceSeconds` | number, WORLD, s (real), 0–600 | 60 | Player not eligible after respawn. |
 | `punishing.targets.legacyMaterials` | toggle, WORLD | on | Count block entities and BUILT palettes in inhabited chunks. |
 | `punishing.bombs.playerOdds` | number, VOLCANO, 0–3 | 0.1 | kP, only for exposed, eligible players. |
+| `punishing.pdc.playerOdds` | number, VOLCANO, 0–3 | 0.1 | Slight lean of collapse sector and lobe split toward exposed, eligible players. |
 | `punishing.bombs.maxTries` | number, VOLCANO, 1–64 | 8 | Rejection tries before the natural fallback. |
 
 Dropped from the earlier drafts:
