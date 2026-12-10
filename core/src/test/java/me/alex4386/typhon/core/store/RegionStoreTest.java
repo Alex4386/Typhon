@@ -429,4 +429,42 @@ class RegionStoreTest {
             Files.delete(tmp);
         }
     }
+
+    @Test
+    void aLayerCanKeepARegionInMemoryAndListWhatIsOnDisk() throws IOException {
+        CellLayer layer = new CellLayer();
+        layer.keep = 5;
+        try (WorldStore store = WorldStore.open(dir, io)) {
+            LayerStore<CellLayer.Region> cells = store.layer(layer);
+            assertEquals(0, cells.stored().length, "nothing saved yet");
+            CellLayer.put(cells, 0, 0, 0, 5);
+            CellLayer.put(cells, 300, 0, 0, 1);
+            CellLayer.put(cells, -1, 700, -1, 2);
+            store.save();
+            long[] stored = cells.stored();
+            java.util.Arrays.sort(stored);
+            long[] expected = {Keys.region(0, 0, 0), Keys.region(1, 0, 0), Keys.region(-1, 2, -1)};
+            java.util.Arrays.sort(expected);
+            assertArrayEquals(expected, stored);
+            store.unloadIdle(0);
+            assertEquals(1, cells.loaded());
+            assertNotNull(cells.ifLoaded(Keys.region(0, 0, 0)), "the layer said to keep it");
+        }
+    }
+
+    @Test
+    void aLayerInMemoryHasNoFiles() throws IOException {
+        TestWorld world = new TestWorld();
+        CellLayer layer = new CellLayer();
+        LayerStore<CellLayer.Region> cells = LayerStore.inMemory(layer);
+        CellLayer.put(cells, 0, 0, 0, 1);
+        assertEquals(1, CellLayer.get(cells, 0, 0, 0));
+        assertEquals(0, cells.stored().length);
+        assertTrue(cells.verify(Keys.sectionOf(0, 0, 0), world), "nothing came from disk: nothing to reconcile");
+        assertTrue(layer.reconciled.isEmpty());
+        cells.unloadIdle(0);
+        assertEquals(1, CellLayer.get(cells, 0, 0, 0), "and nothing is ever dropped");
+        assertEquals(0, layer.writes + layer.reads);
+        assertTrue(files(dir).isEmpty());
+    }
 }

@@ -112,6 +112,20 @@ public final class StoreIo implements AutoCloseable {
         }
     }
 
+    /** The names of the files in a folder; none if it does not exist. */
+    public java.util.List<String> list(Path directory) {
+        drain();
+        java.util.List<String> names = new java.util.ArrayList<>();
+        try (java.util.stream.Stream<Path> files = Files.list(directory)) {
+            files.forEach(file -> names.add(file.getFileName().toString()));
+        } catch (NoSuchFileException e) {
+            // nothing was ever saved here
+        } catch (IOException e) {
+            log.log(Level.ERROR, "Typhon store: could not list " + directory + ": " + e);
+        }
+        return names;
+    }
+
     public boolean exists(Path path) {
         drain();
         return Files.exists(path);

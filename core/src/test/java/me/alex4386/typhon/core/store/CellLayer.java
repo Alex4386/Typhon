@@ -29,6 +29,8 @@ final class CellLayer implements RegionLayer<CellLayer.Region> {
     int version = 1;
     final List<Long> reconciled = new ArrayList<>();
     int writes, reads;
+    /** Regions holding this value are kept in memory. */
+    double keep = Double.NaN;
 
     static int index(int x, int y, int z) {
         return (y & 255) << 16 | (z & 255) << 8 | (x & 255);
@@ -48,6 +50,7 @@ final class CellLayer implements RegionLayer<CellLayer.Region> {
     @Override public int version() { return version; }
     @Override public Region empty(long regionKey) { return new Region(regionKey); }
     @Override public boolean isEmpty(Region region) { return region.cells.isEmpty(); }
+    @Override public boolean keep(Region region) { return region.cells.containsValue(keep); }
 
     @Override
     public void write(Region region, DataOutput out) throws IOException {

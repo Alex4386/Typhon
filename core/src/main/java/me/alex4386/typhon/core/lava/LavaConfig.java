@@ -35,6 +35,8 @@ public class LavaConfig {
      * shatters to hyaloclastite, deeper lava stays coherent (pillows).
      */
     public double quenchFragmentationDepthM = 60;
+    /** Frozen lava within this of the ambient temperature (K) counts as cold: its warmth is forgotten. */
+    public double coldRockK = 5;
 
     // --- numerical ---
     /** Fastest flow the grid resolves (m/s): the internal time step is one cell length at this speed. */
@@ -45,8 +47,16 @@ public class LavaConfig {
     public double minFilmM = 1e-3;
     /** Most cell updates and most block changes in one {@link LavaField#step}. */
     public int maxCellUpdatesPerStep = 20000, maxBlocksPerStep = 500;
-    /** Internal steps after which the terrain around the field (and closed columns) is read again. */
+    /**
+     * Internal steps after which what was read of the terrain (closed columns too) is dropped and read
+     * again: the safety net for hosts that cannot report every block change. 0 = never, for a host that can.
+     */
     public int terrainRefreshSteps = 256;
+    /**
+     * Whether cells that move nothing and are not fed leave the list swept every internal step and are
+     * only cooled in turns. False keeps every cell in the sweep: the reference the sleeping field is tested against.
+     */
+    public boolean sleep = true;
 
     // --- presentation ---
     /** Lava thinner than this share of a block is not shown as a block (vanilla's lowest fluid level is 1/8). */

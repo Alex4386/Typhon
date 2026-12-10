@@ -1,7 +1,9 @@
 package me.alex4386.plugin.typhon.volcano.vent;
 
 import me.alex4386.typhon.core.physics.Magma;
-import me.alex4386.typhon.core.physics.VolcanoScale;
+import me.alex4386.typhon.core.settings.SetResult;
+import me.alex4386.typhon.core.settings.Setting;
+import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
 import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
@@ -117,17 +119,25 @@ public class VolcanoVentConfigNodeManager {
         return (v, s) -> { consumer.accept(v, Boolean.parseBoolean(s)); return null; };
     }
 
-    private static NodeInfo scaleNode(String key, Function<VolcanoScale, Object> getter,
-                                      BiFunction<VolcanoScale, Double, VolcanoScale> with) {
-        return node(key, NodeType.DOUBLE)
-                .get(v -> getter.apply(v.volcano.autoStart.getScale()))
+    /**
+     * A setting of the core's registry on the volcano's layer: shows the value in effect, takes a number
+     * or -1 (follow the world again; for a pinned scale: pin what the world says now).
+     * shortcut: the source of the value and the warnings of a change that was applied are not shown
+     * here; step D gives the settings their own surface.
+     */
+    private static NodeInfo settingNode(Setting setting) {
+        return node(setting.key, setting.type == Setting.Type.NUMBER ? NodeType.DOUBLE
+                : setting.type == Setting.Type.INTEGER ? NodeType.INT : NodeType.BOOLEAN)
+                .get(v -> {
+                    double value = v.volcano.autoStart.settings().getOrNaN(setting);
+                    if (setting.type == Setting.Type.TOGGLE) return value != 0;
+                    return Double.isNaN(value) ? null : setting.type == Setting.Type.INTEGER ? (Object) (long) value : (Object) value;
+                })
                 .set((v, s) -> {
-                    try {
-                        v.volcano.autoStart.setScale(with.apply(v.volcano.autoStart.getScale(), Double.parseDouble(s)));
-                        return null;
-                    } catch (IllegalArgumentException e) {
-                        return e.getMessage();
-                    }
+                    double value = setting.type != Setting.Type.TOGGLE ? Double.parseDouble(s)
+                            : s.equals("-1") ? Settings.INHERIT : Boolean.parseBoolean(s) ? 1 : 0;
+                    SetResult result = v.volcano.autoStart.settings().set(setting, value);
+                    return result.applied() ? null : String.join(" ", result.warnings());
                 }).build();
     }
 
@@ -310,12 +320,10 @@ public class VolcanoVentConfigNodeManager {
                     }).build());
         }
 
-        m.put("scale:metresPerBlock", scaleNode("scale:metresPerBlock", VolcanoScale::metresPerBlock,
-                (s, d) -> new VolcanoScale(d, s.secondsPerTick(), s.cubicMetresPerBlock())));
-        m.put("scale:secondsPerTick", scaleNode("scale:secondsPerTick", VolcanoScale::secondsPerTick,
-                VolcanoScale::withSecondsPerTick));
-        m.put("scale:cubicMetresPerBlock", scaleNode("scale:cubicMetresPerBlock", VolcanoScale::cubicMetresPerBlock,
-                VolcanoScale::withCubicMetresPerBlock));
+        // every setting of the core's registry that a volcano may hold, under its registry key
+        for (Setting setting : Settings.all()) {
+            if (setting.scope == Setting.Scope.VOLCANO) m.put(setting.key, settingNode(setting));
+        }
 
         NODES = Collections.unmodifiableMap(m);
     }

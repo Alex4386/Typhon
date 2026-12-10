@@ -37,21 +37,6 @@ class MagmaSystemTest {
     }
 
     @Test
-    void scaleRoundTripsAndFollowsWorldHeight() {
-        VolcanoScale scale = VolcanoScale.forWorld(-64, 320);
-        assertEquals(VolcanoScale.DEFAULT_REAL_HEIGHT_SPAN_M / 384, scale.metresPerBlock(), 1e-12);
-        assertEquals(1234.5, scale.blocksToMetres(scale.metresToBlocks(1234.5)), 1e-9);
-        assertEquals(98.7, scale.ticksToSeconds(scale.secondsToTicks(98.7)), 1e-9);
-        assertEquals(5e6, scale.blocksToCubicMetres(scale.cubicMetresToBlocks(5e6)), 1e-3);
-        assertEquals(384, scale.metresToBlocks(VolcanoScale.DEFAULT_REAL_HEIGHT_SPAN_M), 1e-9);
-        // a taller world resolves the same mountain with smaller blocks
-        assertTrue(VolcanoScale.forWorld(-64, 1024).metresPerBlock() < scale.metresPerBlock());
-        // the volume knob moves independently of length
-        assertEquals(2, scale.withCubicMetresPerBlock(50).cubicMetresToBlocks(100), 1e-12);
-        assertEquals(100.0 / scale.metresPerBlock(), scale.withSecondsPerTick(1).speedToBlocksPerTick(100), 1e-9);
-    }
-
-    @Test
     void viscosityAndDensityFollowTheMagma() {
         Magma basalt = new Magma(50, 1200, 0, 0), rhyolite = new Magma(75, 800, 0, 0);
         assertTrue(basalt.viscosity(0) > 10 && basalt.viscosity(0) < 1e3, "dry basalt ~1e2 Pa s");

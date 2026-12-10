@@ -1,0 +1,319 @@
+package me.alex4386.typhon.core.lava;
+
+import static me.alex4386.typhon.core.lava.LavaFieldTest.BASALT;
+import static me.alex4386.typhon.core.lava.LavaFieldTest.MINUTE;
+import static me.alex4386.typhon.core.lava.LavaFieldTest.SCALE;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.google.gson.JsonObject;
+import me.alex4386.typhon.core.lava.LavaGround.Ground;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.store.StoreIo;
+import me.alex4386.typhon.core.store.WorldStore;
+import me.alex4386.typhon.core.testing.TestWorld;
+import me.alex4386.typhon.core.world.WorldReads;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Lava through the world store: the two region layers, the clock, and what happens when the blocks changed meanwhile. */
+class LavaStoreTest {
+    @TempDir
+    Path dir;
+
+    private final List<String> log = new ArrayList<>();
+    private final StoreIo io = StoreIo.inline((level, message) -> log.add(message));
+
+    /** Ground falling one block every three blocks towards +x, from Y 100 at the vent, in real blocks. */
+    static TestWorld slope() {
+        TestWorld world = new TestWorld();
+        for (int x = -40; x <= 120; x++) for (int z = -40; z <= 40; z++) world.fill(x, z, 40, 100 - Math.floorDiv(x, 3), BlockKind.ROCK);
+        return world;
+    }
+
+    /** One opening of the world: its store, its lava and the field of the vent at the origin. */
+    private final class Session implements AutoCloseable {
+        final TestWorld world;
+        final WorldStore store;
+        final LavaWorld lava;
+        final LavaField field;
+
+        Session(TestWorld world) throws IOException {
+            this.world = world;
+            store = WorldStore.open(dir, io);
+            lava = new LavaWorld(new WorldReads(world), store);
+            field = lava.field(7, "main", LavaFieldTest.unbounded(), SCALE, LavaFieldTest.settings(), 0, 0);
+        }
+
+        void run(int seconds) {
+            for (int t = 0; t < seconds; t += 10) {
+                lava.advance(world, 10);
+                field.step(world, 10);
+            }
+        }
+
+        JsonObject save() {
+            JsonObject saved = field.save();
+            lava.beforeSave();
+            store.save();
+            return saved;
+        }
+
+        @Override
+        public void close() {
+            store.close();
+        }
+    }
+
+    static long count(TestWorld world, BlockKind kind) {
+        long n = 0;
+        for (int x = -40; x <= 120; x++) for (int z = -40; z <= 40; z++) for (int y = 60; y <= 110; y++) if (world.kind(x, y, z) == kind) n++;
+        return n;
+    }
+
+    static long molten(TestWorld world) {
+        return count(world, BlockKind.LAVA) + count(world, BlockKind.MOLTEN_CRUST);
+    }
+
+    static void assertBooks(LavaField.Stats stats) {
+        assertEquals(stats.eruptedM3(), stats.pendingM3() + stats.fieldM3() + stats.solidifiedM3() + stats.droppedM3(),
+                1e-5 * stats.eruptedM3(), "erupted = waiting at the vent + standing + rock + dropped");
+    }
+
+    @Test
+    void aSavedFieldGoesOnWhereItWas() throws IOException {
+        TestWorld world = slope();
+        JsonObject saved;
+        LavaField.Stats before;
+        double clock, thickness, temperature, crust;
+        try (Session s = new Session(world)) {
+            s.field.source(0, 0, 2, BASALT);
+            s.run(20 * MINUTE);
+            saved = s.save();
+            before = s.field.stats();
+            clock = s.lava.clockS();
+            thickness = s.field.thicknessM(3, 0);
+            temperature = s.field.temperatureC(3, 0);
+            crust = s.field.crustM(3, 0);
+            assertTrue(before.cells() > 30 && thickness > 0, "a flow to save: " + before);
+            assertTrue(RegionStoreTestFiles.any(dir, "lava.cells"), "the cells are in their region layer");
+            assertTrue(RegionStoreTestFiles.any(dir, "lava.ground"), "and the ground in its own");
+        }
+        assertEquals(clock, 20.0 * MINUTE);
+
+        try (Session s = new Session(world)) {
+            assertEquals(clock, s.lava.clockS(), "the world's lava clock is in world.json");
+            assertEquals(before.cells(), s.lava.pendingCells() - before.waitingCells(), "every cell waits for its section");
+            s.field.restore(saved);
+            LavaField.Stats restored = s.field.stats();
+            assertEquals(before.eruptedM3(), restored.eruptedM3());
+            assertEquals(before.fieldM3(), restored.fieldM3(), 1e-4 * before.fieldM3(), "what waits on disk is already in the books");
+            assertEquals(before.solidifiedM3(), restored.solidifiedM3(), 1e-9 * before.eruptedM3());
+            assertEquals(before.seconds(), restored.seconds());
+            assertBooks(restored);
+
+            s.field.step(world, 0); // nothing simulated: the cells are only taken up
+            LavaField.Stats adopted = s.field.stats();
+            assertEquals(0, s.lava.pendingCells());
+            assertEquals(0, s.lava.cellsDropped + s.lava.orphansDropped, "the blocks still show every cell");
+            assertEquals(before.cells(), adopted.cells());
+            assertEquals(before.waitingCells(), adopted.waitingCells());
+            assertEquals(before.fieldM3(), adopted.fieldM3(), 1e-4 * before.fieldM3());
+            assertEquals(thickness, s.field.thicknessM(3, 0), 1e-5);
+            assertEquals(temperature, s.field.temperatureC(3, 0), 1e-2);
+            assertEquals(crust, s.field.crustM(3, 0), 1e-5);
+            assertTrue(s.lava.holds(3, 100, 3 - 3) || s.field.holds(3, 100, 0), "its lava blocks are its own again");
+
+            // the supply was saved too: the flow grows on, then freezes without leaving lava behind
+            s.run(10 * MINUTE);
+            assertEquals(2.0 * 30 * MINUTE, s.field.stats().eruptedM3(), 1e-6);
+            assertTrue(s.field.stats().lengthM() >= before.lengthM());
+            s.field.freezeAll(world);
+            assertEquals(0, molten(world));
+            assertEquals(0, s.field.stats().cells() + s.field.stats().waitingCells());
+            assertBooks(s.field.stats());
+            s.save();
+        }
+
+        // nothing is in flight any more: no cell file is left, the ground stays
+        assertFalse(RegionStoreTestFiles.any(dir, "lava.cells"));
+        try (Session s = new Session(world)) {
+            assertEquals(0, s.lava.pendingCells());
+            assertTrue(s.lava.residualM(3, 0) > 0, "what froze thinner than a block is still on its column");
+            assertTrue(s.lava.rockTemperatureC(3, 0) > 500, "and still hot");
+        }
+        assertTrue(log.isEmpty(), log.toString());
+    }
+
+    @Test
+    void aSavedFieldRefusesWhatIsNotItsOwn() throws IOException {
+        try (Session s = new Session(slope())) {
+            s.field.source(0, 0, 2, BASALT);
+            s.run(MINUTE);
+            JsonObject saved = s.save();
+            LavaField other = s.lava.field(7, "flank", LavaFieldTest.unbounded(), SCALE, LavaFieldTest.settings(), 0, 0);
+            assertThrows(IOException.class, () -> other.restore(saved), "another field's id");
+            LavaField moved = s.lava.field(8, "main", LavaFieldTest.unbounded(), SCALE, LavaFieldTest.settings(), 5, 0);
+            assertThrows(IOException.class, () -> moved.restore(saved), "another origin");
+            JsonObject old = saved.deepCopy();
+            old.addProperty("format", 0);
+            LavaField fresh = s.lava.field(9, "main", LavaFieldTest.unbounded(), SCALE, LavaFieldTest.settings(), 0, 0);
+            assertThrows(IOException.class, () -> fresh.restore(old), "another format");
+            JsonObject extra = saved.deepCopy();
+            extra.addProperty("cells", "AAAA");
+            assertThrows(IOException.class, () -> fresh.restore(extra), "an unknown key");
+            assertEquals(0, fresh.stats().eruptedM3(), "and nothing was changed");
+            fresh.restore(saved);
+            assertThrows(IllegalStateException.class, () -> s.field.restore(saved), "a field in use");
+        }
+    }
+
+    @Test
+    void cellsWhoseBlocksAreGoneAreDroppedAndTheRestKept() throws IOException {
+        TestWorld world = slope();
+        JsonObject saved;
+        LavaField.Stats before;
+        try (Session s = new Session(world)) {
+            s.field.source(0, 0, 2, BASALT);
+            s.run(20 * MINUTE);
+            s.field.source(0, 0, 0, BASALT);
+            s.run(10);
+            saved = s.save();
+            before = s.field.stats();
+        }
+        // while the plugin was away somebody took the lava off the columns of x = 2..4 and dug out the ground under x = 6
+        int removed = 0;
+        for (int x = 2; x <= 6; x++) {
+            for (int z = -40; z <= 40; z++) {
+                int floor = 100 - Math.floorDiv(x, 3);
+                BlockKind shown = world.kind(x, floor + 1, z);
+                if (shown != BlockKind.LAVA && shown != BlockKind.MOLTEN_CRUST) continue;
+                if (x == 5) continue;
+                removed++;
+                world.set(x, floor + 1, z, BlockKind.AIR);
+                if (x == 6) world.set(x, floor, z, BlockKind.AIR);
+            }
+        }
+        assertTrue(removed >= 4, "the flow crossed those columns: " + removed);
+
+        try (Session s = new Session(world)) {
+            s.field.restore(saved);
+            s.field.step(world, 0);
+            LavaField.Stats after = s.field.stats();
+            assertEquals(removed, s.lava.cellsDropped, "one cell for every column that no longer shows its lava");
+            assertEquals(before.cells() - removed, after.cells(), "the others are taken up");
+            assertTrue(after.droppedM3() > 0, "what the dropped cells held is in the books as dropped");
+            assertEquals(before.fieldM3(), after.fieldM3() + after.droppedM3(), 1e-4 * before.fieldM3());
+            assertBooks(after);
+            assertEquals(0, s.field.thicknessM(3, 0));
+            assertTrue(s.field.thicknessM(5, 0) > 0);
+            // the lava that is left flows into the gap again and everything freezes
+            s.run(10 * MINUTE);
+            s.field.freezeAll(world);
+            assertEquals(0, molten(world));
+            assertBooks(s.field.stats());
+        }
+    }
+
+    @Test
+    void cellsOfAVolcanoThatIsGoneAreDropped() throws IOException {
+        TestWorld world = slope();
+        try (Session s = new Session(world)) {
+            s.field.source(0, 0, 2, BASALT);
+            s.run(5 * MINUTE);
+            s.save();
+            assertTrue(s.field.stats().cells() > 0);
+        }
+        try (WorldStore store = WorldStore.open(dir, io)) {
+            LavaWorld lava = new LavaWorld(new WorldReads(world), store);
+            assertTrue(lava.pendingCells() > 0);
+            int pending = lava.pendingCells();
+            // nobody registers volcano 7: its cells have no field to go to
+            LavaField other = lava.field(8, "main", LavaFieldTest.unbounded(), SCALE, LavaFieldTest.settings(), 60, 0);
+            lava.advance(world, 10);
+            other.step(world, 10);
+            assertEquals(pending, lava.orphansDropped);
+            assertEquals(0, lava.pendingCells());
+            assertEquals(0, lava.columns());
+            lava.beforeSave();
+            store.save();
+        }
+        try (WorldStore store = WorldStore.open(dir, io)) {
+            assertEquals(0, new LavaWorld(new WorldReads(world), store).pendingCells(), "and they are off the disk");
+        }
+    }
+
+    @Test
+    void groundIsKeptUntilItsBlockChangesAndPrunedOnlyWhenColdWithNothingLeft() throws IOException {
+        TestWorld world = slope();
+        double residual, hot;
+        try (Session s = new Session(world)) {
+            s.field.add(0, 0, 400, BASALT);
+            s.run(5 * MINUTE);
+            s.field.freezeAll(world);
+            residual = s.lava.residualM(0, 0);
+            hot = s.lava.rockTemperatureC(0, 0);
+            assertTrue(residual > 0 && s.lava.residualM(1, 0) > 0 && s.lava.residualM(0, 1) > 0, "thin lava froze on the columns round the vent");
+            assertEquals(BlockKind.BASALT, world.kind(0, 100, 0));
+            s.save();
+        }
+        // one column is dug out, one is built on; the third is left alone
+        world.set(1, 100, 0, BlockKind.AIR);
+        world.set(0, 101, 1, BlockKind.ROCK);
+        try (Session s = new Session(world)) {
+            assertEquals(residual, s.lava.residualM(0, 0), 1e-6, "the ground remembers what froze on it");
+            assertEquals(hot, s.lava.rockTemperatureC(0, 0), 1e-3);
+            assertEquals(0, s.lava.residualM(1, 0), "dug out: the entry went with the block");
+            assertEquals(0, s.lava.residualM(0, 1), "built on: what is the surface now is not lava rock");
+            assertEquals(2, s.lava.groundDropped);
+            s.lava.advance(world, 10 * 86400);
+            assertTrue(s.lava.rockTemperatureC(0, 0) < hot, "and cools by the world's lava clock");
+            s.save();
+        }
+
+        // pruning: cold rock with nothing left over a block is not kept, warm rock and leftovers are
+        try (WorldStore store = WorldStore.open(dir, io)) {
+            LavaWorld lava = new LavaWorld(new WorldReads(world), store);
+            LavaGround layer = new LavaGround(lava);
+            LavaGround.Region region = layer.empty(Keys.regionOf(0, 100, 0));
+            region.columns.put(LavaGround.local(1, 1), ground(100, 0, lava.clockS() - 1e13));
+            region.columns.put(LavaGround.local(2, 1), ground(100, 0, lava.clockS() - 60));
+            region.columns.put(LavaGround.local(3, 1), ground(100, 0.5f, lava.clockS() - 1e13));
+            layer.beforeSave(region);
+            assertFalse(region.columns.containsKey(LavaGround.local(1, 1)), "cold and nothing left: pruned");
+            assertNotNull(region.columns.get(LavaGround.local(2, 1)), "still warm: kept");
+            assertNotNull(region.columns.get(LavaGround.local(3, 1)), "half a metre of rock no block shows: kept for ever");
+        }
+        assertTrue(log.isEmpty(), log.toString());
+    }
+
+    private static Ground ground(int topY, float residualM, double frozenAtS) {
+        Ground g = new Ground();
+        g.topY = topY;
+        g.residualM = residualM;
+        g.frozenC = 1000;
+        g.slabM = 5;
+        g.frozenAtS = frozenAtS;
+        g.silica = 50;
+        return g;
+    }
+
+    /** Region files by layer. */
+    static final class RegionStoreTestFiles {
+        static boolean any(Path dir, String layer) throws IOException {
+            try (java.util.stream.Stream<Path> all = Files.walk(dir)) {
+                return all.anyMatch(p -> Files.isRegularFile(p) && dir.relativize(p).toString().contains(layer));
+            }
+        }
+    }
+}

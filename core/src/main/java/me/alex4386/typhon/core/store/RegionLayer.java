@@ -34,6 +34,14 @@ public interface RegionLayer<R> {
     default void beforeSave(R region) {}
 
     /**
+     * Whether the region has to stay in memory although it is clean and idle: the engine holds
+     * references into it (the live lava cells of a region).
+     */
+    default boolean keep(R region) {
+        return false;
+    }
+
+    /**
      * Compares what a region read from disk holds in one section with the blocks, and drops what
      * does not match: the block world always wins and nothing is written to repair it. Called once
      * per section, and only while that section is loaded.

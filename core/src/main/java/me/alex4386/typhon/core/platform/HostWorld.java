@@ -65,10 +65,27 @@ public interface HostWorld {
      * and ask again later. {@code hintY} may be null (every hint unknown).
      */
     default void probe(int n, int[] xs, int[] zs, int[] hintY, int reach, int[] floorY, int[] water, byte[] state) {
-        boolean[] open = new boolean[n];
-        columns(n, xs, zs, floorY, water, open);
-        for (int i = 0; i < n; i++)
-            state[i] = !open[i] ? STATE_CLOSED : minY() != UNKNOWN && floorY[i] < minY() ? STATE_UNKNOWN : STATE_OPEN;
+        int min = minY();
+        for (int i = 0; i < n; i++) {
+            int x = xs[i], z = zs[i];
+            if (!open(x, z)) {
+                state[i] = STATE_CLOSED;
+                continue;
+            }
+            int y = surfaceY(x, z);
+            int bottom = min != UNKNOWN ? min : y - 4096; // a world without a bottom is not searched for ever
+            while (y >= bottom && switch (kind(x, y, z)) {
+                case AIR, WATER, LAVA, MOLTEN_CRUST, VEGETATION, OTHER -> true;
+                default -> false;
+            }) y--;
+            if (y < bottom) {
+                state[i] = STATE_UNKNOWN;
+                continue;
+            }
+            floorY[i] = y;
+            water[i] = waterDepth(new BlockPos(x, y, z));
+            state[i] = STATE_OPEN;
+        }
     }
 
     /**
@@ -88,7 +105,7 @@ public interface HostWorld {
         }
     }
 
-    // ---- the column API below is replaced by the methods above; it is removed in foundation steps C and D ----
+    // ---- the column API below is replaced by the methods above; it is removed in foundation step D ----
 
     /** Y of the highest block that is not air in this column; below {@link #minY()} if the column is empty. */
     int surfaceY(int x, int z);
@@ -101,7 +118,7 @@ public interface HostWorld {
      */
     default int waterDepth(BlockPos floor) {
         int depth = 0;
-        while (floor.y() + depth + 1 < maxY() && kind(floor.x(), floor.y() + depth + 1, floor.z()) == BlockKind.WATER) depth++;
+        while ((maxY() == UNKNOWN || floor.y() + depth + 1 < maxY()) && kind(floor.x(), floor.y() + depth + 1, floor.z()) == BlockKind.WATER) depth++;
         return depth;
     }
 
@@ -114,29 +131,5 @@ public interface HostWorld {
      */
     default boolean open(int x, int z) {
         return true;
-    }
-
-    /**
-     * Bulk read of the columns (xs[i], zs[i]), i &lt; n, for the lava field. For an open column:
-     * {@code floorY[i]} is the Y of the highest block lava cannot push aside (not air, water, lava,
-     * vegetation or OTHER), below {@link #minY()} if there is none, and {@code water[i]} the blocks of
-     * water standing on it. A column that is not {@link #open} gets {@code open[i] = false} and is not read.
-     */
-    default void columns(int n, int[] xs, int[] zs, int[] floorY, int[] water, boolean[] open) {
-        for (int i = 0; i < n; i++) {
-            if (!(open[i] = open(xs[i], zs[i]))) continue;
-            int y = surfaceY(xs[i], zs[i]);
-            while (y >= minY() && switch (kind(xs[i], y, zs[i])) {
-                case AIR, WATER, LAVA, VEGETATION, OTHER -> true;
-                default -> false;
-            }) y--;
-            floorY[i] = y;
-            water[i] = waterDepth(new BlockPos(xs[i], y, zs[i]));
-        }
-    }
-
-    /** Places n blocks at once, so a host can queue them, log them and update light once. */
-    default void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds) {
-        for (int i = 0; i < n; i++) place(xs[i], ys[i], zs[i], kinds[i]);
     }
 }

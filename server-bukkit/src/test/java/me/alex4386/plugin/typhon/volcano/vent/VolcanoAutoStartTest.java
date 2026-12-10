@@ -30,7 +30,7 @@ class VolcanoAutoStartTest {
     void everyTunableIsAConfigNode() {
         for (String key : new String[] {"autostart:enable", "magma:supplyRateM3PerS", "magma:supplySilicaWt",
                 "magma:supplyTemperatureC", "magma:supplyWaterWt", "magma:wallStrengthPa", "magma:conduitRadiusM",
-                "scale:metresPerBlock", "scale:secondsPerTick", "scale:cubicMetresPerBlock", "erupt:style"}) {
+                "scale.horizontal", "scale.time", "scale.volume", "scale.lavaDisplayThickness", "erupt:style"}) {
             assertNotNull(VolcanoVentConfigNodeManager.getInfo(key), key);
         }
     }
@@ -61,6 +61,23 @@ class VolcanoAutoStartTest {
         assertTrue(loaded.driver.system.erupting);
         assertEquals("fiss_1", loaded.activeVent);
         assertEquals(json, loaded.exportConfig());
+    }
+
+    @Test
+    void theVolcanoKeepsItsCoreIdentityAndSettings() throws Exception {
+        VolcanoAutoStart saved = new VolcanoAutoStart(null);
+        long uid = saved.uid();
+        assertNotEquals(0, uid);
+        assertEquals(uid, saved.uid(), "made once");
+        JSONObject json = (JSONObject) new JSONParser().parse(saved.exportConfig().toJSONString());
+        assertFalse(json.containsKey("pins"), "nothing is pinned before the volcano met its world");
+        // as a volcano that has run writes it
+        json.putAll((JSONObject) new JSONParser().parse(
+                "{\"settings\":{\"scale.time\":0.05},\"pins\":{\"scale.horizontal\":8.0,\"scale.volume\":1.0}}"));
+        VolcanoAutoStart loaded = new VolcanoAutoStart(null);
+        loaded.importConfig(json);
+        assertEquals(uid, loaded.uid());
+        assertEquals(json, new JSONParser().parse(loaded.exportConfig().toJSONString()), "kept until the layer exists");
     }
 
     @Test

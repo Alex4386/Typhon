@@ -30,6 +30,22 @@ final class RegionFile {
         return "r." + Keys.regionX(regionKey) + "." + Keys.regionY(regionKey) + "." + Keys.regionZ(regionKey) + ".bin";
     }
 
+    /** What {@link #key} answers for a file name that is not a region's. */
+    static final long NO_KEY = Long.MIN_VALUE;
+
+    /** The region a file name stands for, or {@link #NO_KEY} (a .tmp, an .unreadable, anything else). */
+    static long key(String name) {
+        String[] parts = name.split("\\.");
+        if (parts.length != 5 || !parts[0].equals("r") || !parts[4].equals("bin")) return NO_KEY;
+        try {
+            int rx = Integer.parseInt(parts[1]), ry = Integer.parseInt(parts[2]), rz = Integer.parseInt(parts[3]);
+            long key = Keys.region(rx, ry, rz);
+            return name(key).equals(name) ? key : NO_KEY;
+        } catch (NumberFormatException e) {
+            return NO_KEY;
+        }
+    }
+
     static byte[] encode(String layerId, int layerVersion, long regionKey, long sequence, byte[] raw, int length)
             throws IOException {
         CRC32 crc = new CRC32();

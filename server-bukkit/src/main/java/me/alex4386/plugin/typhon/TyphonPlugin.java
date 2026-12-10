@@ -301,6 +301,7 @@ public final class TyphonPlugin extends JavaPlugin {
             }
         }
 
+        TyphonLava.shutdown();
         vbl.shutdown();
         visualChannel.shutdown();
         events.shutdown();

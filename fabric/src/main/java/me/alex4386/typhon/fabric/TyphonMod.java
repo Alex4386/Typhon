@@ -1,6 +1,13 @@
 package me.alex4386.typhon.fabric;
 
 import me.alex4386.typhon.core.driver.EruptionDriver;
+import me.alex4386.typhon.core.lava.LavaField;
+import me.alex4386.typhon.core.lava.LavaWorld;
+import me.alex4386.typhon.core.settings.Clock;
+import me.alex4386.typhon.core.settings.SettingsLayer;
+import me.alex4386.typhon.core.settings.WorldProfile;
+import me.alex4386.typhon.core.world.LavaLevelObserver;
+import me.alex4386.typhon.core.world.WorldReads;
 import me.alex4386.typhon.core.visual.Hello;
 import me.alex4386.typhon.core.visual.VisualProtocol;
 
@@ -51,6 +58,35 @@ public final class TyphonMod implements ModInitializer {
 
     /** The volcanoes of the running server, by name. Server thread only. */
     public static final Map<String, FabricVolcano> volcanoes = new LinkedHashMap<>();
+    /** The settings every world inherits. shortcut: built-in defaults only until step D reads config/typhon.json. */
+    public static final SettingsLayer SETTINGS = new SettingsLayer(SettingsLayer.Level.GLOBAL, "global", null, WorldProfile.NONE);
+
+    /**
+     * What the volcanoes of one dimension share: its settings, its cached world reads and its lava.
+     * shortcut: the lava is in memory only, and the reads are not told about block changes (they are
+     * re-read every {@code LavaConfig.terrainRefreshSteps}); both come with the world runtime of step D.
+     */
+    public record Dimension(String id, FabricWorld world, SettingsLayer settings, WorldReads reads, LavaWorld lava) {}
+
+    /** By dimension id. Server thread only. */
+    private static final Map<String, Dimension> dimensions = new HashMap<>();
+
+    public static Dimension dimension(ServerLevel level) {
+        return dimensions.computeIfAbsent(level.dimension().identifier().toString(), id -> {
+            FabricWorld world = new FabricWorld(level);
+            WorldReads reads = new WorldReads(world);
+            return new Dimension(id, world, new SettingsLayer(SettingsLayer.Level.WORLD, id, SETTINGS,
+                    LavaLevelObserver.profile(world)), reads, new LavaWorld(reads));
+        });
+    }
+
+    /** Takes a volcano off the server: its lava field (freeze it first) and its settings go with it. */
+    public static void remove(MinecraftServer server, FabricVolcano volcano) {
+        volcanoes.remove(volcano.name);
+        volcano.settings.detach();
+        Dimension in = dimensions.get(volcano.dimension);
+        if (in != null) in.lava().remove(volcano.lava);
+    }
     /** Players who said hello, with the protocol version agreed with them. Server thread only. */
     private static final Map<UUID, Integer> modPlayers = new HashMap<>();
 
@@ -64,9 +100,12 @@ public final class TyphonMod implements ModInitializer {
 
         ServerLifecycleEvents.SERVER_STARTED.register(TyphonMod::load);
         ServerLifecycleEvents.AFTER_SAVE.register((server, flush, force) -> save(server));
-        ServerLifecycleEvents.SERVER_STOPPING.register(TyphonMod::save);
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            freeze(server);
+            save(server);
+        });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
-            volcanoes.clear();
+            clear();
             modPlayers.clear();
         });
         ServerTickEvents.END_SERVER_TICK.register(TyphonMod::tick);
@@ -95,8 +134,29 @@ public final class TyphonMod implements ModInitializer {
         return id == null ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, id));
     }
 
+    private static void clear() {
+        for (FabricVolcano volcano : volcanoes.values()) volcano.settings.detach();
+        volcanoes.clear();
+        for (Dimension in : dimensions.values()) in.settings().detach();
+        dimensions.clear();
+    }
+
+    /**
+     * Lava is not saved yet, so what is molten when the server stops becomes rock where it stands:
+     * left as lava blocks it would be vanilla lava after the restart. Lava in chunks that are not
+     * loaded stays as it is.
+     */
+    private static void freeze(MinecraftServer server) {
+        for (FabricVolcano volcano : volcanoes.values()) {
+            ServerLevel level = level(server, volcano);
+            if (level != null) volcano.lava.freezeAll(new FabricWorld(level));
+        }
+    }
+
     private static void tick(MinecraftServer server) {
         if (server.getTickCount() % PERIOD_TICKS != 0) return;
+        // the lava clock of each dimension runs at its world's time scale, whatever its volcanoes do
+        for (Dimension in : dimensions.values()) in.lava().advance(in.world(), Clock.seconds(in.settings(), PERIOD_TICKS));
         for (FabricVolcano volcano : volcanoes.values()) {
             ServerLevel level = level(server, volcano);
             if (level == null) continue; // its dimension is gone (a removed mod or datapack); kept in the save
@@ -125,11 +185,9 @@ public final class TyphonMod implements ModInitializer {
      * written as rock: the field moves it, not the vanilla fluid tick. Other lava in the column is vanilla's.
      */
     public static boolean holdsLava(ServerLevel level, net.minecraft.core.BlockPos pos) {
-        for (FabricVolcano volcano : volcanoes.values()) {
-            if (volcano.lava.holds(pos.getX(), pos.getY(), pos.getZ())
-                    && volcano.dimension.equals(level.dimension().identifier().toString())) return true;
-        }
-        return false;
+        if (dimensions.isEmpty()) return false;
+        Dimension in = dimensions.get(level.dimension().identifier().toString());
+        return in != null && in.lava().holds(pos.getX(), pos.getY(), pos.getZ());
     }
 
     private static void announce(MinecraftServer server, String message) {
@@ -142,12 +200,23 @@ public final class TyphonMod implements ModInitializer {
     }
 
     private static void load(MinecraftServer server) {
-        volcanoes.clear();
+        clear();
         Path file = saveFile(server);
         try {
-            volcanoes.putAll(FabricVolcano.load(file));
+            for (FabricVolcano.Loaded saved : FabricVolcano.load(file).values()) {
+                Identifier id = Identifier.tryParse(saved.dimension());
+                ServerLevel level = id == null ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, id));
+                // shortcut: a volcano of a dimension that is gone is not kept (it was, while the scale was in the file);
+                // step D keeps volcanoes with their world's save instead
+                if (level == null) {
+                    LOGGER.warn("Volcano {} is in {}, which this server does not have: not loaded", saved.name(), saved.dimension());
+                    continue;
+                }
+                volcanoes.put(saved.name(), FabricVolcano.place(saved, dimension(level)));
+            }
             LOGGER.info("Loaded {} volcano(es) from {}", volcanoes.size(), file);
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException e) {
+            clear();
             // set aside, so the next save does not overwrite what a person could still repair
             Path broken = file.resolveSibling("volcanoes.broken.json");
             LOGGER.error("Could not read {}; moving it to {} and starting without volcanoes", file, broken, e);

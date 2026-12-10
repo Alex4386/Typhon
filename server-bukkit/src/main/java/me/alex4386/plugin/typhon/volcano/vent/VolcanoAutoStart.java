@@ -1,6 +1,7 @@
 package me.alex4386.plugin.typhon.volcano.vent;
 
 import me.alex4386.plugin.typhon.TyphonHost;
+import me.alex4386.plugin.typhon.TyphonLava;
 import me.alex4386.typhon.core.driver.EruptionDriver;
 import me.alex4386.typhon.core.physics.EruptionClassifier;
 import me.alex4386.typhon.core.physics.Magma;
@@ -8,9 +9,11 @@ import me.alex4386.typhon.core.physics.MagmaSystem;
 import me.alex4386.typhon.core.physics.MagmaSystemConfig;
 import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentOutput;
-import me.alex4386.typhon.core.physics.VolcanoScale;
 import me.alex4386.typhon.core.platform.BlockPos;
-import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.settings.Clock;
+import me.alex4386.typhon.core.settings.GeoScale;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
@@ -21,7 +24,10 @@ import org.json.simple.JSONObject;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * The automatic volcano on Paper: the core's {@link EruptionDriver} steps one magma system per volcano
@@ -34,8 +40,16 @@ public class VolcanoAutoStart {
     public boolean canAutoStart = false;
     /** The magma system and its bookkeeping; host independent. */
     public final EruptionDriver driver = new EruptionDriver();
-    /** Null until read from the save file or derived from the world height. */
-    private VolcanoScale scale;
+    /** Names the volcano in what the core keeps by volcano (its lava fields); 0 until first asked for. */
+    private long uid;
+    /**
+     * The volcano's settings layer under its world's: null until first asked for, which needs the world.
+     * Until then what the save file said waits in {@link #savedSettings} and {@link #savedPins}.
+     */
+    private SettingsLayer settings;
+    private Map<String, Double> savedSettings = Map.of(), savedPins;
+    /** The pinned geometry the layer resolved to; null until asked for, and again after a re-scale. */
+    private GeoScale scale;
     /** False until the magma inputs were set by someone; then they are no longer derived from the vent's manual settings. */
     private boolean seeded = false;
 
@@ -101,17 +115,46 @@ public class VolcanoAutoStart {
         this.canAutoStart = enabled;
     }
 
-    public VolcanoScale getScale() {
-        if (scale == null) {
-            HostWorld world = TyphonHost.world(volcano.location.getWorld());
-            scale = VolcanoScale.forWorld(world.minY(), world.maxY())
-                    .withSecondsPerTick(VolcanoScale.DAY_PER_MINECRAFT_DAY_SECONDS_PER_TICK);
-        }
-        return scale;
+    /** Names the volcano in what the core keeps by volcano; made on first use and saved from then on. */
+    public synchronized long uid() {
+        while (uid == 0) uid = ThreadLocalRandom.current().nextLong();
+        return uid;
     }
 
-    public void setScale(VolcanoScale scale) {
-        this.scale = scale;
+    /**
+     * The volcano's settings: what it overrides of its world's, and its pinned geometry. A volcano that
+     * has no pins yet (it is new) pins what its world says now.
+     *
+     * @throws IllegalArgumentException if the save file held a setting this version does not know
+     */
+    public synchronized SettingsLayer settings() {
+        if (settings == null) {
+            SettingsLayer layer = new SettingsLayer(SettingsLayer.Level.VOLCANO, volcano.name,
+                    TyphonLava.of(volcano.location.getWorld()).settings(), null);
+            try {
+                layer.load(savedSettings);
+                if (savedPins == null) layer.pinAll();
+                else layer.loadPins(savedPins);
+            } catch (RuntimeException e) {
+                layer.detach();
+                throw e;
+            }
+            layer.onChange(changed -> scale = null); // a re-scale: the lava field notices and starts anew
+            settings = layer;
+        }
+        return settings;
+    }
+
+    /** The volcano's pinned geometry. Time is not in it: see {@link #seconds}. */
+    public GeoScale getScale() {
+        GeoScale now = scale;
+        if (now == null) scale = now = GeoScale.resolve(settings());
+        return now;
+    }
+
+    /** Physical seconds that {@code ticks} server ticks stand for at this volcano now ({@code scale.time}, live). */
+    public double seconds(long ticks) {
+        return Clock.seconds(settings(), ticks);
     }
 
     private long stepTicks() {
@@ -151,9 +194,9 @@ public class VolcanoAutoStart {
         if (!canAutoStart || vent.builder.isRunning() || volcano.mainVent.builder.isRunning()) return;
 
         MagmaSystem system = driver.system;
-        VolcanoScale scale = getScale();
+        GeoScale scale = getScale();
         VolcanoVent stepped = vent;
-        EruptionDriver.Tick r = driver.step(stepTicks(), scale, TyphonHost.world(vent.location.getWorld()), () -> {
+        EruptionDriver.Tick r = driver.step(seconds(stepTicks()), scale, TyphonHost.world(vent.location.getWorld()), () -> {
             Block rock = stepped.getLowestCoreBlock();
             return new BlockPos(rock.getX(), rock.getY(), rock.getZ());
         });
@@ -187,7 +230,7 @@ public class VolcanoAutoStart {
         if (changed) volcano.trySave(true);
     }
 
-    private VolcanoVent startEruption(VolcanoScale scale) {
+    private VolcanoVent startEruption(GeoScale scale) {
         VolcanoVent vent = volcano.mainVent;
         if (vent.isStarted() || vent.erupt.isErupting()) {
             // started by hand: that eruption stays the user's, the chamber drains without the bridge touching the vent
@@ -234,7 +277,7 @@ public class VolcanoAutoStart {
         if (vent.erupt.getStyle() != style) vent.erupt.setStyle(style);
     }
 
-    private void drive(VolcanoVent vent, VentOutput out, VolcanoScale scale) {
+    private void drive(VolcanoVent vent, VentOutput out, GeoScale scale) {
         if (!driving) return;
         if (!vent.erupt.isErupting() && !vent.caldera.isForming()) {
             // stopped by hand, or by a caldera that finished collapsing: leave the vent alone
@@ -249,7 +292,7 @@ public class VolcanoAutoStart {
         // What erupted is owed to the world in blocks; the driver feeds each engine only while its debt is open.
         long ticks = stepTicks();
         int queued = vent.explosion.queuedBombs;
-        EruptionDriver.Feed feed = driver.feed(out, scale, ticks, placed(vent), queued + vent.bombs.bombMap.size(),
+        EruptionDriver.Feed feed = driver.feed(out, scale, seconds(ticks), ticks, placed(vent), queued + vent.bombs.bombMap.size(),
                 vent.explosion.settings.queueSize * ticks - queued,
                 Math.max(1, (vent.bombs.minBombRadius + vent.bombs.maxBombRadius) / 2.0));
 
@@ -309,7 +352,7 @@ public class VolcanoAutoStart {
         VentOutput lastOutput = driver.lastOutput;
         Unrest lastUnrest = driver.lastUnrest;
         Magma m = system.magma;
-        VolcanoScale s = scale;
+        GeoScale s = volcano == null ? null : getScale();
         lines.add("AutoStart: " + (canAutoStart ? "enabled" : "disabled"));
         lines.add(String.format("Chamber: %.2f / %.2f MPa overpressure, supply %.4f m3/s",
                 system.overpressurePa / 1e6, system.wallStrengthPa / 1e6, config.supplyRateM3PerS));
@@ -325,7 +368,7 @@ public class VolcanoAutoStart {
                     lastOutput.ashKgPerS, lastOutput.pdcKgPerS, lastOutput.plumeHeightM));
         }
         if (s != null) lines.add(String.format("Scale: %.2f m/block, %.2f s/tick, %.0f m3/block",
-                s.metresPerBlock(), s.secondsPerTick(), s.cubicMetresPerBlock()));
+                s.metresPerBlock(), settings().get(Settings.SCALE_TIME), s.cubicMetresPerBlock()));
         return lines;
     }
 
@@ -338,6 +381,22 @@ public class VolcanoAutoStart {
         return fields;
     }
 
+    @SuppressWarnings("unchecked")
+    private static JSONObject json(Map<String, Double> numbers) {
+        JSONObject json = new JSONObject();
+        json.putAll(numbers);
+        return json;
+    }
+
+    private static Map<String, Double> numbers(JSONObject json) {
+        Map<String, Double> map = new LinkedHashMap<>();
+        for (Object key : json.keySet()) {
+            if (!(json.get(key) instanceof Number n)) throw new IllegalArgumentException(key + " is not a number");
+            map.put((String) key, n.doubleValue());
+        }
+        return map;
+    }
+
     private static double number(JSONObject json, String key, double fallback) {
         return json.get(key) instanceof Number n ? n.doubleValue() : fallback;
     }
@@ -346,14 +405,10 @@ public class VolcanoAutoStart {
     public void importConfig(JSONObject configData) {
         this.canAutoStart = Boolean.TRUE.equals(configData.get("canAutoStart"));
 
-        if (configData.get("scale") instanceof JSONObject s) {
-            try {
-                this.scale = new VolcanoScale(number(s, "metresPerBlock", 0), number(s, "secondsPerTick", 0),
-                        number(s, "cubicMetresPerBlock", 0));
-            } catch (IllegalArgumentException e) {
-                this.scale = null; // derived from the world again
-            }
-        }
+        // the volcano's identity and settings as the core names them; a volcano without them is new to the core
+        if (configData.get("uid") instanceof Number id) this.uid = id.longValue();
+        if (configData.get("settings") instanceof JSONObject s) this.savedSettings = numbers(s);
+        if (configData.get("pins") instanceof JSONObject p) this.savedPins = numbers(p);
 
         if (!(configData.get("magma") instanceof JSONObject magma)) return;
         MagmaSystemConfig c = new MagmaSystemConfig();
@@ -389,13 +444,11 @@ public class VolcanoAutoStart {
         JSONObject configData = new JSONObject();
         configData.put("canAutoStart", this.canAutoStart);
 
-        if (scale != null) {
-            JSONObject s = new JSONObject();
-            s.put("metresPerBlock", scale.metresPerBlock());
-            s.put("secondsPerTick", scale.secondsPerTick());
-            s.put("cubicMetresPerBlock", scale.cubicMetresPerBlock());
-            configData.put("scale", s);
-        }
+        if (uid != 0) configData.put("uid", uid);
+        Map<String, Double> overrides = settings == null ? savedSettings : settings.overrides();
+        Map<String, Double> pins = settings == null ? savedPins : settings.pins();
+        if (!overrides.isEmpty()) configData.put("settings", json(overrides));
+        if (pins != null) configData.put("pins", json(pins));
 
         if (!seeded) return configData;
         MagmaSystem system = driver.system;

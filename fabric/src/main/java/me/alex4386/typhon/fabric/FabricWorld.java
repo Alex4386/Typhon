@@ -45,6 +45,11 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     }
 
     @Override
+    public int seaLevel() {
+        return level.getSeaLevel();
+    }
+
+    @Override
     public int surfaceY(int x, int z) {
         return level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1;
     }

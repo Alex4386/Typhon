@@ -68,13 +68,21 @@ public class TyphonGameTest {
 
         // the world save
         TyphonMod.save(server);
-        FabricVolcano loaded = FabricVolcano.load(TyphonMod.saveFile(server)).get("gametest");
-        helper.assertTrue(loaded != null && loaded.x == x && loaded.y == y && loaded.z == z, "saved and loaded");
-        helper.assertTrue(loaded.scale.equals(volcano.scale) && loaded.driver.system.erupting
-                && loaded.driver.system.overpressurePa == volcano.driver.system.overpressurePa
-                && loaded.driver.system.magma.equals(volcano.driver.system.magma)
-                && loaded.driver.config.supply.equals(volcano.driver.config.supply)
-                && loaded.driver.config.chamberVolumeM3 == volcano.driver.config.chamberVolumeM3, "state survives the save");
+        FabricVolcano.Loaded loaded = FabricVolcano.load(TyphonMod.saveFile(server)).get("gametest");
+        helper.assertTrue(loaded != null && loaded.x() == x && loaded.y() == y && loaded.z() == z && loaded.uid() == volcano.uid,
+                "saved and loaded");
+        helper.assertTrue(loaded.pins().equals(volcano.settings.pins()) && !loaded.pins().isEmpty()
+                && loaded.settings().equals(volcano.settings.overrides()), "its pinned scale and its settings survive the save");
+        helper.assertTrue(loaded.driver().system.erupting
+                && loaded.driver().system.overpressurePa == volcano.driver.system.overpressurePa
+                && loaded.driver().system.magma.equals(volcano.driver.system.magma)
+                && loaded.driver().config.supply.equals(volcano.driver.config.supply)
+                && loaded.driver().config.chamberVolumeM3 == volcano.driver.config.chamberVolumeM3, "state survives the save");
+        // the time scale is the volcano's own setting, live
+        server.getCommands().performPrefixedCommand(source, "typhon timescale gametest 0.05");
+        helper.assertTrue(volcano.secondsPerTick() == 0.05, "the command sets scale.time on the volcano");
+        helper.assertTrue(FabricVolcano.load(TyphonMod.saveFile(server)).get("gametest").settings().get("scale.time") == 0.05,
+                "and it is saved as an override");
 
         server.getCommands().performPrefixedCommand(source, "typhon stop gametest");
         helper.assertTrue(!volcano.enabled, "stop pauses");
@@ -84,9 +92,12 @@ public class TyphonGameTest {
         helper.succeed();
     }
 
-    /** A splash of basalt on a real level: shown as lava, held still by the mixins, saved, loaded, frozen to rock. */
+    /**
+     * A splash of basalt on a real level: shown as lava, held still by the mixins, frozen to rock.
+     * The lava is not saved between foundation steps C and D; the saved-lava assertions return with the world store.
+     */
     @GameTest
-    public void lavaIsPlacedHeldSavedAndFreezes(GameTestHelper helper) throws IOException {
+    public void lavaIsPlacedHeldAndFreezes(GameTestHelper helper) throws IOException {
         ServerLevel level = helper.getLevel();
         MinecraftServer server = level.getServer();
         CommandSourceStack source = server.createCommandSourceStack().withLevel(level)
@@ -150,37 +161,27 @@ public class TyphonGameTest {
         for (int i = 0; i < 5; i++) volcano.stepLava(level, TyphonMod.PERIOD_TICKS);
         LavaField.Stats flowing = volcano.lava.stats();
         helper.assertTrue(flowing.cells() > 1, "the lava spreads, over " + flowing.cells() + " columns");
-        helper.assertTrue(Math.abs(flowing.eruptedM3() - flowing.pendingM3() - flowing.fieldM3() - flowing.solidifiedM3())
-                < 1e-6 * flowing.eruptedM3(), "volume is conserved: " + flowing);
+        helper.assertTrue(Math.abs(flowing.eruptedM3() - flowing.pendingM3() - flowing.fieldM3() - flowing.solidifiedM3()
+                - flowing.droppedM3()) < 1e-6 * flowing.eruptedM3(), "volume is conserved: " + flowing);
         VolcanoVisual visual = volcano.snapshot(server.getTickCount());
         helper.assertTrue(!visual.vents().get(0).lava().isEmpty(), "the raw field is in the visual state");
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         VisualPayload.CODEC.encode(buf, new VisualPayload(visual));
         helper.assertTrue(VisualProtocol.decode(VisualPayload.CODEC.decode(buf).data()).equals(visual), "payload round trip");
 
-        // the world save carries the field: the loaded one is the same and goes on
-        TyphonMod.save(server);
-        FabricVolcano loaded = FabricVolcano.load(TyphonMod.saveFile(server)).get("lavatest");
-        LavaField.Stats restored = loaded.lava.stats();
-        helper.assertTrue(restored.cells() == flowing.cells() && restored.fieldM3() == flowing.fieldM3()
-                && restored.eruptedM3() == flowing.eruptedM3() && restored.placedBlocks() == flowing.placedBlocks()
-                && loaded.lava.thicknessM(x, z) == volcano.lava.thicknessM(x, z), "the field survives the save");
-        TyphonMod.volcanoes.put("lavatest", loaded);
-        for (int i = 0; i < 5; i++) loaded.stepLava(level, TyphonMod.PERIOD_TICKS);
-        LavaField.Stats later = loaded.lava.stats();
-        helper.assertTrue(Math.abs(later.eruptedM3() - later.pendingM3() - later.fieldM3() - later.solidifiedM3())
-                < 1e-6 * later.eruptedM3(), "volume is conserved after the load");
-
-        // deleting the volcano freezes what is molten: rock for the volume, no lava left behind
+        // deleting the volcano freezes what is molten: rock by real volume, no lava left behind
         server.getCommands().performPrefixedCommand(source, "typhon delete lavatest");
-        LavaField.Stats frozen = loaded.lava.stats();
-        helper.assertTrue(frozen.cells() == 0 && frozen.placedBlocks() >= 2 && frozen.placedBlocks() <= 4,
-                "three blocks' worth froze to " + frozen.placedBlocks() + " blocks");
+        LavaField.Stats frozen = volcano.lava.stats();
+        helper.assertTrue(frozen.cells() == 0 && frozen.waitingCells() == 0, "nothing is molten or waiting: " + frozen);
+        helper.assertTrue(Math.abs(frozen.eruptedM3() - frozen.solidifiedM3() - frozen.droppedM3()) < 1e-6 * frozen.eruptedM3()
+                && Math.abs(frozen.solidifiedM3() - volcano.scale.blocksToCubicMetres(frozen.placedBlocks()) - frozen.residualM3())
+                        < 1e-6 * frozen.eruptedM3(), "rock = blocks + what is thinner than a block: " + frozen);
         int rock = count(world, x, y, z, BlockKind.BASALT) - rockBefore;
-        helper.assertTrue(rock == frozen.placedBlocks() - frozen.waitingBlocks(),
-                "every frozen block is in the world: " + rock + " of " + frozen);
+        helper.assertTrue(rock >= Math.max(1, frozen.placedBlocks()),
+                "the frozen blocks and the surface the thin lava froze on are basalt: " + rock + " of " + frozen);
         helper.assertTrue(count(world, x, y, z, BlockKind.LAVA) + count(world, x, y, z, BlockKind.MOLTEN_CRUST) == 0,
                 "no molten block is left");
+        helper.assertTrue(!TyphonMod.holdsLava(level, new BlockPos(x, y + 1, z)), "and the dimension's lava holds nothing of it");
         helper.assertTrue(!TyphonMod.volcanoes.containsKey("lavatest"), "deleted");
         helper.succeed();
     }

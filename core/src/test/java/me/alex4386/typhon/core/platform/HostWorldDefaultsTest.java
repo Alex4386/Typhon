@@ -49,6 +49,22 @@ class HostWorldDefaultsTest {
     }
 
     @Test
+    void whatStandsOverTheWaterIsNotWater() {
+        OldWorld world = new OldWorld();
+        world.place(0, 60, 0, BlockKind.ROCK);
+        world.place(0, 61, 0, BlockKind.WATER);
+        world.place(0, 62, 0, BlockKind.WATER);
+        world.place(0, 63, 0, BlockKind.LAVA); // lava shown over the sea is not sea
+        world.place(0, 64, 0, BlockKind.WATER);
+        int[] floor = new int[1], water = new int[1];
+        byte[] state = new byte[1];
+        world.probe(1, new int[1], new int[1], null, 32, floor, water, state);
+        assertEquals(HostWorld.STATE_OPEN, state[0]);
+        assertEquals(60, floor[0]);
+        assertEquals(2, water[0], "the water that stands on the floor, no further");
+    }
+
+    @Test
     void sectionsOutsideTheVerticalRangeAreNotLoaded() {
         OldWorld world = new OldWorld();
         assertTrue(world.loaded(0, 0, 0));

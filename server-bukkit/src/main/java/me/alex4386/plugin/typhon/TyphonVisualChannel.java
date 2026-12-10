@@ -4,10 +4,10 @@ import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.bomb.VolcanoBomb;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoAutoStart;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
+import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.physics.EruptionClassifier;
 import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentOutput;
-import me.alex4386.typhon.core.physics.VolcanoScale;
 import me.alex4386.typhon.core.platform.BlockPos;
 import me.alex4386.typhon.core.visual.Hello;
 import me.alex4386.typhon.core.visual.VentVisual;
@@ -146,7 +146,7 @@ public final class TyphonVisualChannel implements PluginMessageListener, Listene
             if (vent == driven) {
                 // only an eruption the magma system drives has a column and a fountain with real numbers
                 VentOutput out = auto.driver.lastOutput;
-                VolcanoScale scale = auto.getScale();
+                GeoScale scale = auto.getScale();
                 float temperature = (float) auto.driver.system.magma.temperatureC();
                 if (out.plumeHeightM > 0) {
                     plume = new VentVisual.Plume((float) scale.metresToBlocks(out.plumeHeightM), vent.craterRadius,

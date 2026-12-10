@@ -6,6 +6,9 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 
+import me.alex4386.typhon.core.settings.SetResult;
+import me.alex4386.typhon.core.settings.Settings;
+
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -42,24 +45,25 @@ public final class TyphonCommand {
                 }))))
                 .then(Commands.literal("timescale").then(volcano()
                         .then(Commands.argument("secondsPerTick", DoubleArgumentType.doubleArg(1e-3, 1e9)).executes(on((c, v) -> {
-                            v.setSecondsPerTick(DoubleArgumentType.getDouble(c, "secondsPerTick"));
-                            return String.format("%s now simulates %.3f physical seconds per tick (0.05 is real time).",
-                                    v.name, v.scale.secondsPerTick());
+                            SetResult result = v.settings.set(Settings.SCALE_TIME, DoubleArgumentType.getDouble(c, "secondsPerTick"));
+                            TyphonMod.save(c.getSource().getServer());
+                            return String.format("%s now simulates %.3f physical seconds per tick (0.05 is real time).%s",
+                                    v.name, v.secondsPerTick(), result.warnings().isEmpty() ? "" : " " + String.join(" ", result.warnings()));
                         })))))
                 .then(Commands.literal("delete").then(volcano().executes(on((c, v) -> {
                     // lava still molten freezes where it stands: left as vanilla lava it would start to run
                     ServerLevel level = TyphonMod.level(c.getSource().getServer(), v);
                     if (level != null) v.lava.freezeAll(new FabricWorld(level));
-                    long waiting = v.lava.stats().waitingBlocks();
+                    int waiting = v.lava.stats().waitingCells();
                     if (level != null && waiting > 0) {
                         // deleted now, its lava there would be vanilla lava when those chunks load
                         v.enabled = false;
                         TyphonMod.save(c.getSource().getServer());
-                        return String.format("%s is stopped and its lava frozen, but %d blocks of it are in chunks that are"
+                        return String.format("%s is stopped and its lava frozen, but %d columns of it are in chunks that are"
                                 + " not loaded. It is kept until they are written as rock: go there (or wait until"
                                 + " they load) and run the command again.", v.name, waiting);
                     }
-                    TyphonMod.volcanoes.remove(v.name);
+                    TyphonMod.remove(c.getSource().getServer(), v);
                     TyphonMod.save(c.getSource().getServer());
                     return "Deleted " + v.name + ".";
                 })))));
@@ -101,7 +105,7 @@ public final class TyphonCommand {
         source.sendSuccess(() -> Component.literal(String.format(
                 "Created volcano %s with its vent at %d %d %d; its magma system is running with the default basaltic"
                         + " magma at %.2f s/tick. %s", name, volcano.x, volcano.y, volcano.z,
-                volcano.scale.secondsPerTick(), TyphonMod.NOT_SIMULATED)), true);
+                volcano.secondsPerTick(), TyphonMod.NOT_SIMULATED)), true);
         return 1;
     }
 

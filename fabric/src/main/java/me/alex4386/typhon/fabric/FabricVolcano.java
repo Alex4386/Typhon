@@ -5,32 +5,32 @@ import me.alex4386.typhon.core.lava.LavaConfig;
 import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.MagmaSystem;
-import me.alex4386.typhon.core.physics.MagmaSystemConfig;
 import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentOutput;
-import me.alex4386.typhon.core.physics.VolcanoScale;
 import me.alex4386.typhon.core.platform.BlockPos;
+import me.alex4386.typhon.core.settings.Clock;
+import me.alex4386.typhon.core.settings.GeoScale;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.visual.VentVisual;
 import me.alex4386.typhon.core.visual.VisualProtocol;
 import me.alex4386.typhon.core.visual.VolcanoVisual;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
 
 import net.minecraft.server.level.ServerLevel;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * One volcano on a Fabric server: a vent position, the core's automatic-volcano driver and its lava field.
@@ -48,61 +48,64 @@ public final class FabricVolcano {
     public final int x, y, z;
     /** False while the user has paused the magma system. */
     public boolean enabled = true;
-    public VolcanoScale scale;
-    public final EruptionDriver driver = new EruptionDriver();
+    /** Names the volcano in what the core stores by volcano; never reused. */
+    public final long uid;
+    /** The volcano's settings: its pinned geometry, and what it overrides of its world's settings. */
+    public final SettingsLayer settings;
+    /** The pinned geometry. Time is not in it: {@code scale.time} is read from {@link #settings} at every step. */
+    public final GeoScale scale;
+    public final EruptionDriver driver;
     public EruptionDriver.Alert alert = EruptionDriver.Alert.DORMANT;
     public final LavaConfig lavaConfig = new LavaConfig();
-    /** The lava of the vent, molten and frozen; kept in the save file, so a flow goes on after a restart. */
-    public LavaField lava;
-    /** Whether the vent was supplying lava at the last step. Not saved: the field keeps its sources itself. */
+    /**
+     * The lava of the vent, molten and frozen, in the lava of its dimension. shortcut: kept in memory
+     * only until the world store is wired in (foundation step D); lava is frozen when the server stops.
+     */
+    public final LavaField lava;
+    /** Whether the vent was supplying lava at the last step. */
     private boolean supplying = true;
 
-    public FabricVolcano(String name, String dimension, int x, int y, int z, VolcanoScale scale) {
+    /**
+     * @param overrides the volcano's own settings, by key
+     * @param pins its pinned geometry, by key; null for a new volcano, which pins what its world says now
+     * @throws IllegalArgumentException if a setting is unknown, out of range or not the volcano's to hold
+     */
+    FabricVolcano(String name, TyphonMod.Dimension in, int x, int y, int z, long uid, Map<String, Double> overrides,
+            Map<String, Double> pins, EruptionDriver driver) {
         this.name = name;
-        this.dimension = dimension;
+        this.driver = driver;
+        this.dimension = in.id();
         this.x = x;
         this.y = y;
         this.z = z;
-        this.scale = scale;
-        this.lava = new LavaField(lavaConfig, scale, x, z);
-    }
-
-    /** Changes how fast time runs. The lava field is fixed to its scale, so it is rebuilt around the new clock. */
-    public void setSecondsPerTick(double value) {
-        scale = scale.withSecondsPerTick(value);
-        lava = decodeLava(encodeLava());
-    }
-
-    private String encodeLava() {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        this.uid = uid;
+        settings = new SettingsLayer(SettingsLayer.Level.VOLCANO, name, in.settings(), null);
         try {
-            lava.save(bytes);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e); // a byte array does not fail
+            settings.load(overrides);
+            if (pins == null) settings.pinAll();
+            else settings.loadPins(pins);
+            scale = GeoScale.resolve(settings);
+        } catch (RuntimeException e) {
+            settings.detach();
+            throw e;
         }
-        return Base64.getEncoder().encodeToString(bytes.toByteArray());
+        lava = in.lava().field(uid, "main", lavaConfig, scale, settings, x, z);
     }
 
-    /** @throws IllegalArgumentException or UncheckedIOException if the text is not a saved field */
-    private LavaField decodeLava(String saved) {
-        try {
-            return LavaField.load(new ByteArrayInputStream(Base64.getDecoder().decode(saved)), lavaConfig, scale);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
+    /** Physical seconds one server tick stands for at this volcano now. */
+    public double secondsPerTick() {
+        return settings.get(Settings.SCALE_TIME);
     }
 
-    /** A new volcano under {@code x, z}, with the plugin's default scale: the build height is a large stratovolcano, a Minecraft day a day. */
+    /** A new volcano under {@code x, z}, with the scales its world's settings give. */
     public static FabricVolcano create(String name, ServerLevel level, int x, int z) {
-        FabricWorld world = new FabricWorld(level);
-        return new FabricVolcano(name, level.dimension().identifier().toString(), x, FabricWorld.floor(level, x, z).y(), z,
-                VolcanoScale.forWorld(world.minY(), world.maxY())
-                        .withSecondsPerTick(VolcanoScale.DAY_PER_MINECRAFT_DAY_SECONDS_PER_TICK));
+        return new FabricVolcano(name, TyphonMod.dimension(level), x, FabricWorld.floor(level, x, z).y(), z,
+                ThreadLocalRandom.current().nextLong(), Map.of(), null, new EruptionDriver());
     }
 
     /** Advances the magma system by {@code ticks} server ticks. */
     public EruptionDriver.Tick step(ServerLevel level, long ticks) {
-        EruptionDriver.Tick tick = driver.step(ticks, scale, new FabricWorld(level),
+        EruptionDriver.Tick tick = driver.step(Clock.seconds(settings, ticks), scale, new FabricWorld(level),
                 // the floor moves once engines build on it; an unloaded chunk is not loaded for it
                 () -> new FabricWorld(level).open(x, z) ? FabricWorld.floor(level, x, z) : new BlockPos(x, y, z));
         alert = tick.alert();
@@ -118,10 +121,7 @@ public final class FabricVolcano {
         double supply = enabled && driver.system.erupting ? out.lavaM3PerS() + out.domeM3PerS() : 0;
         if (supply > 0 || supplying) lava.source(x, z, supply, driver.system.magma); // also the one call that ends it
         supplying = supply > 0;
-        // the fields of the other volcanoes here: a column holds the lava of one field at a time
-        List<LavaField> fields = new ArrayList<>();
-        for (FabricVolcano other : TyphonMod.volcanoes.values()) if (other.dimension.equals(dimension)) fields.add(other.lava);
-        lava.step(new FabricWorld(level), ticks, fields);
+        lava.step(new FabricWorld(level), Clock.seconds(settings, ticks));
     }
 
     /**
@@ -171,38 +171,33 @@ public final class FabricVolcano {
         }
         LavaField.Stats flow = lava.stats();
         if (flow.eruptedM3() > 0) {
-            lines.add(String.format("Lava field: %.0f m3 molten in %d columns, %.0f m3 frozen (%d blocks), reached %.0f m",
-                    flow.fieldM3(), flow.cells(), flow.solidifiedM3(), flow.placedBlocks(), flow.lengthM()));
-            if (flow.lagSeconds() > scale.ticksToSeconds(2 * TyphonMod.PERIOD_TICKS) || flow.waitingBlocks() > 0) {
+            lines.add(String.format("Lava field: %.0f m3 molten in %d columns (%d moving), %.0f m3 frozen (%d blocks), reached %.0f m",
+                    flow.fieldM3(), flow.cells(), flow.activeCells(), flow.solidifiedM3(), flow.placedBlocks(), flow.lengthM()));
+            if (flow.lagSeconds() > Clock.seconds(settings, 2 * TyphonMod.PERIOD_TICKS) || flow.waitingCells() > 0) {
                 lines.add(String.format("Lava field is behind: %.0f s of flow still to simulate (the field is too large for"
-                        + " this time scale), %.0f m3 waiting at the vent, %d blocks of rock waiting for their chunks",
-                        flow.lagSeconds(), flow.pendingM3(), flow.waitingBlocks()));
+                        + " this time scale), %.0f m3 waiting at the vent, %d columns of rock waiting for their chunks",
+                        flow.lagSeconds(), flow.pendingM3(), flow.waitingCells()));
             }
         }
         lines.add(String.format("Scale: %.2f m/block, %.2f s/tick, %.0f m3/block",
-                scale.metresPerBlock(), scale.secondsPerTick(), scale.cubicMetresPerBlock()));
+                scale.metresPerBlock(), secondsPerTick(), scale.cubicMetresPerBlock()));
         return lines;
     }
 
     /**
-     * The save file's entry for one volcano. The eruption record of the classifier is not kept, as in the plugin.
-     *
-     * @param lava the lava field as {@link LavaField#save} writes it, in Base64; null in files from before it existed.
-     *     shortcut: the whole field is rewritten into the JSON on every save (32 bytes a column lava ever
-     *     froze on); move it to a file of its own if fields grow past a few megabytes.
+     * The save file's entry for one volcano: where it is, its settings and the magma system as
+     * {@link EruptionDriver#save} writes it. The lava is not in it (see {@link #lava}).
      */
-    private record Saved(String name, String dimension, int x, int y, int z, boolean enabled, VolcanoScale scale,
-            MagmaSystemConfig config, Magma magma, double overpressurePa, double wallStrengthPa, boolean erupting,
-            double eruptionElapsedS, String lava) {}
+    private record Saved(String name, String dimension, int x, int y, int z, boolean enabled, long uid,
+            Map<String, Double> settings, Map<String, Double> pins, JsonObject driver) {}
 
     private record SaveFile(List<Saved> volcanoes) {}
 
     public static void save(Path file, Map<String, FabricVolcano> volcanoes) throws IOException {
         List<Saved> saved = new ArrayList<>();
         for (FabricVolcano v : volcanoes.values()) {
-            MagmaSystem s = v.driver.system;
-            saved.add(new Saved(v.name, v.dimension, v.x, v.y, v.z, v.enabled, v.scale, v.driver.config, s.magma,
-                    s.overpressurePa, s.wallStrengthPa, s.erupting, s.eruptionElapsedS, v.encodeLava()));
+            saved.add(new Saved(v.name, v.dimension, v.x, v.y, v.z, v.enabled, v.uid, v.settings.overrides(), v.settings.pins(),
+                    v.driver.save()));
         }
         Files.createDirectories(file.getParent());
         // written beside the file and moved over it, so a crash mid-write leaves the old file
@@ -211,32 +206,42 @@ public final class FabricVolcano {
         Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
-    /** The volcanoes in {@code file}, none if it does not exist. Throws on a file that cannot be read as one. */
-    public static Map<String, FabricVolcano> load(Path file) throws IOException {
-        Map<String, FabricVolcano> volcanoes = new LinkedHashMap<>();
+    /** One volcano of a save file, before it is put into a dimension. */
+    public record Loaded(String name, String dimension, int x, int y, int z, boolean enabled, long uid,
+            Map<String, Double> settings, Map<String, Double> pins, EruptionDriver driver) {}
+
+    /**
+     * The volcanoes in {@code file}, none if it does not exist. Throws on a file that cannot be read as
+     * one, or that is not complete: nothing of an entry is optional.
+     */
+    public static Map<String, Loaded> load(Path file) throws IOException {
+        Map<String, Loaded> volcanoes = new LinkedHashMap<>();
         if (!Files.exists(file)) return volcanoes;
-        SaveFile data;
         try {
-            data = GSON.fromJson(Files.readString(file), SaveFile.class);
+            SaveFile data = GSON.fromJson(Files.readString(file), SaveFile.class);
             for (Saved s : data.volcanoes()) {
-                FabricVolcano v = new FabricVolcano(s.name(), s.dimension(), s.x(), s.y(), s.z(), s.scale());
-                v.enabled = s.enabled();
-                v.driver.reset(s.config());
-                MagmaSystem system = v.driver.system;
-                system.magma = s.magma();
-                system.overpressurePa = s.overpressurePa();
-                system.wallStrengthPa = s.wallStrengthPa();
-                system.erupting = s.erupting();
-                system.eruptionElapsedS = s.eruptionElapsedS();
-                if (v.name == null || v.dimension == null || v.scale == null || system.magma == null) {
+                if (s.name() == null || s.dimension() == null || s.settings() == null || s.pins() == null || s.driver() == null) {
                     throw new IOException("incomplete volcano entry");
                 }
-                if (s.lava() != null) v.lava = v.decodeLava(s.lava());
-                volcanoes.put(v.name, v);
+                EruptionDriver driver = new EruptionDriver();
+                driver.load(s.driver());
+                volcanoes.put(s.name(), new Loaded(s.name(), s.dimension(), s.x(), s.y(), s.z(), s.enabled(), s.uid(),
+                        s.settings(), s.pins(), driver));
             }
-        } catch (RuntimeException e) { // Gson's parse errors, a scale that is not positive, a missing list, a broken lava field
+        } catch (RuntimeException e) { // Gson's parse errors, a missing list
             throw new IOException(e);
         }
         return volcanoes;
+    }
+
+    /**
+     * Puts a loaded volcano into its dimension.
+     *
+     * @throws IllegalArgumentException if its settings are not ones this version knows
+     */
+    public static FabricVolcano place(Loaded s, TyphonMod.Dimension in) {
+        FabricVolcano v = new FabricVolcano(s.name(), in, s.x(), s.y(), s.z(), s.uid(), s.settings(), s.pins(), s.driver());
+        v.enabled = s.enabled();
+        return v;
     }
 }

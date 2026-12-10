@@ -1,6 +1,6 @@
 # Typhon v1 — foundation stage design
 
-Status: design; Steps A (settings and scales) and B (platform API and persistence) are implemented, C and D are not. Branch `v1`. This document is the contract for the four
+Status: design; Steps A (settings and scales), B (platform API and persistence) and C (lava) are implemented, D is not. Where Step C had to differ from this text, the text was changed and the reason is in "Step C as built" at the end of section 5. Branch `v1`. This document is the contract for the four
 implementation steps at the end (A to D). Where it says "decision", the choice is made; where it
 says "open", the implementing step must verify and may adjust, saying so in its commit.
 
@@ -478,9 +478,15 @@ a time. Folia hosts guard each runtime with one lock (7.1).
   `holds(x, y, z)` with one lookup for every field of the world (today each vent is asked), and
   "is this column taken" without iterating fields.
 - `LavaField` (one per vent): sources, totals, stats, and its cells. Constructed by
-  `LavaWorld.field(volcano, id, config, originX, originZ)`. Keeps `source`, `add`, `endSupply`,
-  `freezeAll`, `stats`, `visual`, `steam`, `thicknessM`, `crustM`. `step(HostWorld, double seconds)`
-  replaces `step(world, ticks, others)`. `save`/`load` streams and `carriedM` are gone.
+  `LavaWorld.field(volcanoUid, id, config, geoScale, volcanoSettings, originX, originZ)` (the runtime
+  volcano object is Step D's; until then the caller passes what it would hold). Keeps `source`, `add`,
+  `endSupply`, `freezeAll`, `stats`, `visual`, `steam`, `thicknessM`, `crustM`.
+  `step(HostWorld, double seconds)` replaces `step(world, ticks, others)`. `save`/`load` streams and
+  `carriedM` are gone; `save()`/`restore(JsonObject)` carry the field scalars for `volcano.json`.
+- The world's clock is advanced by the host: `LavaWorld.advance(world, seconds)` once per tick with the
+  world layer's `scale.time`; it also adopts stored cells whose sections have loaded. Fields must be
+  registered before the first `advance`/`step`: a stored cell without a field is dropped as an orphan.
+  A host calls `LavaWorld.beforeSave()` before `WorldStore.save()`.
 - A column still holds the lava of one field at a time.
 
 ### 5.2 Eight directions
@@ -505,16 +511,17 @@ agree within 10 % (today the ratio is about 0.7).
 ### 5.3 Display thickness and deposit by real volume
 
 Display (molten). With `D = scale.lavaDisplayThickness` (read live) and `B = metresPerBlock`:
-shown thickness `d(h) = min(h·B/D, max(h, B))`, in metres of block space: thin lava is exaggerated
+shown thickness `d(h) = max(h, min(h·B/D, B))`, in metres of block space: thin lava is exaggerated
 by `B/D` until it shows as one full block (at `h = D`), stays one block until the real thickness
-passes a block, then is true to scale. Blocks shown: 0 below `displayThresholdBlocks` of a block,
+passes a block, then is true to scale. (Corrected in Step C: the first draft's
+`min(h·B/D, max(h, B))` shows lava thinner than it is when blocks are smaller than `D`.) Blocks shown: 0 below `displayThresholdBlocks` of a block,
 else `max(1, round(d / B))`. Decision: not a plain linear ×(B/D), because a 50 m dome would stand
 20 blocks tall molten and shrink to 5 on freezing. `VentVisual.LavaCell.thickness` carries `d / B`.
 
 Deposit (frozen). Each column has a ground entry in `LavaWorld`:
 
 ```
-Ground { int topY; float residualM; float frozenC; float slabM; double frozenAtS; float silica; }
+Ground { int topY; float residualM; float frozenC; float slabM; double frozenAtS; float heatedS; float silica; }
 ```
 
 When a cell with thickness `h` freezes on a floor at `topY` with residual `r`:
@@ -527,16 +534,26 @@ When a cell with thickness `h` freezes on a floor at `topY` with residual `r`:
   `topY·B + residual`. Ten flows of 2 m raise a 10 m block column by exactly two blocks.
 - Volume is exact: `solidified = placed blocks·B·area + Σ residual·area`. The error-diffusion carry
   is deleted; `Stats` gains `residualM3` and `droppedM3`.
-- A ground entry whose column no longer has its floor at `topY`, or whose block there is not a lava
-  rock, is dropped (reconcile, and again whenever the cache for the column is refreshed).
+- The floor is converted only once: a cell that froze on ground that already carries a residual
+  does not write the floor again (front toes freeze on the same column many times).
+- The entry is written when the frozen cell's blocks are written, not when it freezes: until then
+  the frozen cell itself is in the column table and answers for the column.
+- A ground entry whose column no longer has its floor at `topY`, or whose block there is no longer
+  solid ground with nothing solid on it, is dropped (reconcile, and again when lava next reads the
+  column). "Solid ground", not "a lava rock": a host may place lava rock from its own palette, which
+  reads back as `ROCK`.
 - Two volcanoes with different pinned lengths meeting on one column each read the residual with
   their own block size; the column stays consistent in metres.
 
 Warm rock. `frozenC`, `slabM` and `frozenAtS` (on `LavaWorld`'s clock, advanced with the world's
 `scale.time`) give the rock's temperature in closed form,
 `T(t) = ambient + (frozenC − ambient)·erf(slabM / (2·√(κ·(t − frozenAtS))))`, so cooling rock costs
-nothing per tick. New lava arriving on warm rock conducts into ground at `T`, replacing today's
-`age`/`frozenAt` bookkeeping. An entry is deleted only when it is cold (`T − ambient <
+nothing per tick. New lava arriving on warm rock conducts into ground at `T`. The `age`/`frozenAt`
+bookkeeping is kept beside it as `heatedS` (how long lava had been heating the ground when it froze;
+the ground forgets it in the time it took): the half-space flux `k ΔT / √(π κ t)` is singular at
+`t = 0`, and a flow front advances by thin toes that freeze and are overrun within seconds. Without
+the memory every toe meets "fresh" ground, freezes at once, and the flow builds a rampart round its
+vent instead of advancing (measured in Step C: 15 m instead of 190 m for 0.3 m³/s on the test slope). An entry is deleted only when it is cold (`T − ambient <
 LavaConfig.coldRockK`, default 5 K) **and** `residualM == 0`; this is checked when a region is
 saved. `LavaWorld.rockTemperatureC(x, z)` is the extension point for the heat field, geothermal and
 succession.
@@ -560,15 +577,45 @@ receives lava, a neighbour's surface drops, or the terrain beside it changes. So
 ### 5.5 Persistence layers
 
 - `lava.cells` (volatile): per region, a table of `(volcano uid, field id)` and the cells that
-  refer to it: local x, z (8 bits each), `base`, `water`, `h`, `t`, `crust`, `silica` (doubles),
-  `shown`, `rock`, flags (kind shown, vent, frozen-and-unwritten, sleeping). Frozen cells waiting
-  to be written keep their order. Region = that of `(x, base, z)`.
-- `lava.ground` (changes only on freezing): per region, the `Ground` entries, 26 bytes a column.
+  refer to it: local x, z (8 bits each), `base`, `water`, `shown`, `rock`, flags (crust shown, vent,
+  stacked on an unwritten frozen cell), `veneer`, `h`, `t`, `crust`, `silica`, `age`, the ground's
+  temperature and slab (doubles), and for a frozen cell what it leaves as ground and its freeze
+  sequence. Frozen cells waiting to be written keep their order. There is no "sleeping" flag: loaded
+  cells start awake and go back to sleep in one update. Region = that of `(x, base, z)`. All cell
+  regions are read when the world's lava opens (lava in flight is little, and has to be found without
+  knowing where it is); a region with cells in memory is never unloaded (`RegionLayer.keep`).
+- `lava.ground` (changes only on freezing): per region, the `Ground` entries, 34 bytes a column.
   Loaded on demand when lava comes near, unloaded when idle and clean.
 - Field scalars (clock, debt, totals, sources) are in `volcano.json`.
 - Reconcile, per loaded section: a live or waiting cell is kept only if its floor is still the
   floor at `base` and the blocks it shows are still `LAVA` / `MOLTEN_CRUST` there; otherwise it is
   dropped and its volume counted in `droppedM3`. Cells of a volcano that no longer exists are dropped.
+
+### 5.6 Step C as built
+
+What differs from the text above as first written, and why (the text above is already corrected):
+
+- Display function, `heatedS`, convert-once, ground written with the block, "solid ground" check,
+  cell payload and entry size: see 5.1, 5.3 and 5.5.
+- `Stats` also has `waitingCells` (frozen columns still to be written; a thin flow has no waiting
+  blocks, only a floor to convert), besides `residualM3`, `droppedM3`, `activeCells`, `sleepingCells`.
+- Sleeping-bucket updates count against `maxCellUpdatesPerStep` like any other update.
+- `LavaConfig.terrainRefreshSteps` now drives `WorldReads.expire` through the world's sweep counter
+  (0 = never: for a host that reports every block change, which is Step D).
+- The probe hint is only passed where the world has no top; with a known top the whole column is read.
+- Store additions needed by the layers: `RegionLayer.keep`, `LayerStore.inMemory` (a world without a
+  store, as the hosts run between C and D), `LayerStore.stored`, `StoreIo.list`.
+- `EruptionDriver` has a strict JSON codec (`save`/`load`) for `volcano.json`'s magma section.
+- Hosts between C and D: one in-memory `LavaWorld`, `WorldReads` and world `SettingsLayer` per world
+  (`TyphonMod.Dimension`, plugin `TyphonLava`), a volcano settings layer pinned at creation, lava
+  frozen on shutdown because it is not saved. The plugin's `scale:*` nodes are replaced now by one
+  node per volcano-scoped setting under its registry key (they could not outlive `VolcanoScale`);
+  Fabric's `/typhon timescale` sets `scale.time` on the volcano until the settings command of Step D.
+  `autostart.json` and `volcanoes.json` carry `uid`, `settings` and `pins` instead of the scale.
+- Measured (`LavaTickBenchmark`, one host tick of 3.6 s = 7 internal steps, budgets off): about
+  0.6 to 0.9 µs per cell update; a 100 000-cell lake at rest costs 16 ms a tick against 380 ms with
+  sleeping off; a 100 000-cell sheet that all moves is about 1 s a tick, which is what
+  `maxCellUpdatesPerStep` is for. The per-update cost is the next thing to work on.
 
 ---
 
@@ -668,7 +715,7 @@ Core unit tests
   sleeping against never-sleeping reference, a saved field resumes through the store, reconcile drops
   cells whose blocks were removed and keeps the rest, two fields in one `LavaWorld` never share a column.
 
-Benchmarks (`@Tag("benchmark")`, run with `:core:test`, a few seconds each, print a table and write
+Benchmarks (`@Tag("benchmark")`, run with `:core:test`, a few seconds each (`LavaTickBenchmark`: about half a minute), print a table and write
 `core/build/reports/benchmarks/<name>.txt`; they assert only sanity, never timings):
 `LavaTickBenchmark` (sheet on a plane, channel on a slope, ponded lake; 1k/10k/100k cells: ms per
 host tick, cell updates per tick, active against total), `MagmaSystemBenchmark` (driver step),

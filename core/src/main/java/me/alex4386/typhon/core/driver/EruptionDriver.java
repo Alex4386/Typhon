@@ -6,17 +6,27 @@ import me.alex4386.typhon.core.physics.MagmaSystemConfig;
 import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentEnvironment;
 import me.alex4386.typhon.core.physics.VentOutput;
-import me.alex4386.typhon.core.physics.VolcanoScale;
 import me.alex4386.typhon.core.platform.BlockPos;
 import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.settings.GeoScale;
+import me.alex4386.typhon.core.store.Json;
+
+import com.google.gson.JsonObject;
+
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
 
 import java.util.Random;
 import java.util.function.Supplier;
 
 /**
  * The automatic volcano without a host: one magma system stepped on the physical clock, and its
- * output turned into what a host has to do, in blocks and ticks. Nothing here decides a style, a
- * start or a stop; the host applies the results to whatever engines it has.
+ * output turned into what a host has to do, in blocks. Nothing here decides a style, a start or a
+ * stop; the host applies the results to whatever engines it has. Time comes in as physical seconds
+ * ({@code Clock.seconds} of the host's ticks), lengths and volumes go out through the volcano's {@link GeoScale}.
  */
 public final class EruptionDriver {
     /** The style follows what the eruption did over this much physical time, so it names the current phase (s). */
@@ -83,12 +93,11 @@ public final class EruptionDriver {
     }
 
     /**
-     * Advances the magma system by {@code ticks} server ticks.
+     * Advances the magma system by {@code dtS} physical seconds.
      *
      * @param ventFloor the solid floor of the vent; only asked for while magma is on its way out
      */
-    public Tick step(long ticks, VolcanoScale scale, HostWorld world, Supplier<BlockPos> ventFloor) {
-        double dtS = scale.ticksToSeconds(ticks);
+    public Tick step(double dtS, GeoScale scale, HostWorld world, Supplier<BlockPos> ventFloor) {
         // The surroundings only matter while magma is on its way out.
         boolean rising = system.erupting || system.overpressurePa >= system.wallStrengthPa;
         MagmaSystem.Step r = system.step(dtS, rising
@@ -131,18 +140,19 @@ public final class EruptionDriver {
      * shortcut: on/off control, so the placed volume runs ahead by what is already under way (one bomb,
      * one plume, the lava still spreading); feed in proportion to a measured blocks-per-unit if that shows.
      *
+     * @param seconds physical time the output lasted, and {@code ticks} the server ticks that took
      * @param placed the engines' counters now
      * @param bombsUnderWay bombs queued or flying
      * @param bombRoom most bombs the host can still take before the next step
      * @param bombRadiusBlocks radius a bomb is assumed to have until the first ones have landed
      */
-    public Feed feed(VentOutput out, VolcanoScale scale, long ticks, Placed placed,
+    public Feed feed(VentOutput out, GeoScale scale, double seconds, long ticks, Placed placed,
             int bombsUnderWay, long bombRoom, double bombRadiusBlocks) {
-        double lava = scale.dischargeToBlocksPerTick(out.lavaM3PerS() + out.domeM3PerS()) * ticks;
+        double lava = scale.cubicMetresToBlocks((out.lavaM3PerS() + out.domeM3PerS()) * seconds);
         lavaOwed += lava - Math.max(0, placed.lava() - seen.lava()); // the dome's counter starts again with a new dome
-        bombOwed += scale.dischargeToBlocksPerTick(out.bombKgPerS / config.clastDensityKgPerM3) * ticks
+        bombOwed += scale.cubicMetresToBlocks(out.bombKgPerS / config.clastDensityKgPerM3 * seconds)
                 - (placed.bombs() - seen.bombs());
-        ashOwed += scale.dischargeToBlocksPerTick((out.ashKgPerS + out.pdcKgPerS) / config.clastDensityKgPerM3) * ticks
+        ashOwed += scale.cubicMetresToBlocks((out.ashKgPerS + out.pdcKgPerS) / config.clastDensityKgPerM3 * seconds)
                 - (placed.ash() - seen.ash());
         seen = placed;
 
@@ -167,9 +177,115 @@ public final class EruptionDriver {
      * Radius (blocks) of the caldera the foundering chamber roof leaves, or 0 while the roof holds.
      * Its bowl holds the fragmented magma erupted so far.
      */
-    public int calderaRadiusBlocks(VolcanoScale scale) {
+    public int calderaRadiusBlocks(GeoScale scale) {
         if (!system.roofFails()) return 0;
         double eruptedBlocks = scale.cubicMetresToBlocks(system.classifier.tephraKg / system.magma.density());
         return (int) Math.cbrt(5.25 * eruptedBlocks / Math.PI); // cone-shaped bowl about radius/1.75 deep
+    }
+
+    // ---- volcano.json ----
+
+    /** Every numeric tunable of {@link MagmaSystemConfig}, by field name. */
+    public static List<Field> tunables() {
+        List<Field> fields = new ArrayList<>();
+        for (Field field : MagmaSystemConfig.class.getFields()) {
+            if (field.getType() == double.class && !Modifier.isStatic(field.getModifiers())) fields.add(field);
+        }
+        return fields;
+    }
+
+    /**
+     * The {@code magma} section of volcano.json: {@code config} (every tunable), {@code supply} (the
+     * magma the chamber is fed with) and {@code state} (the chamber and this driver's books). The
+     * eruption record of the classifier is not kept: a restart classifies what erupts from then on.
+     */
+    public JsonObject save() {
+        JsonObject o = new JsonObject();
+        JsonObject c = new JsonObject();
+        try {
+            for (Field field : tunables()) c.addProperty(field.getName(), field.getDouble(config));
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
+        }
+        o.add("config", c);
+        o.add("supply", magma(config.supply));
+        JsonObject state = magma(system.magma);
+        state.addProperty("overpressurePa", system.overpressurePa);
+        state.addProperty("wallStrengthPa", system.wallStrengthPa);
+        state.addProperty("erupting", system.erupting);
+        state.addProperty("eruptionElapsedS", system.eruptionElapsedS);
+        state.addProperty("lavaOwed", lavaOwed);
+        state.addProperty("bombOwed", bombOwed);
+        state.addProperty("ashOwed", ashOwed);
+        state.addProperty("seenLava", seen.lava());
+        state.addProperty("seenBombs", seen.bombs());
+        state.addProperty("seenAsh", seen.ash());
+        state.addProperty("bombsThrown", bombsThrown);
+        state.addProperty("bombStart", bombStart);
+        state.addProperty("quakes", quakes);
+        o.add("state", state);
+        return o;
+    }
+
+    private static JsonObject magma(Magma m) {
+        JsonObject o = new JsonObject();
+        o.addProperty("silicaWt", m.silicaWt());
+        o.addProperty("temperatureC", m.temperatureC());
+        o.addProperty("waterWt", m.waterWt());
+        o.addProperty("crystalFraction", m.crystalFraction());
+        return o;
+    }
+
+    private static Magma magma(JsonObject o) throws IOException {
+        return new Magma(Json.number(o, "silicaWt"), Json.number(o, "temperatureC"), Json.number(o, "waterWt"),
+                Json.number(o, "crystalFraction"));
+    }
+
+    /**
+     * Sets the volcano to what {@link #save} wrote. Strict: a missing or unknown key anywhere fails the
+     * load and leaves the driver as it was.
+     */
+    public void load(JsonObject o) throws IOException {
+        Json.keys(o, "magma", "config", "supply", "state");
+        JsonObject c = Json.object(o, "config");
+        List<Field> fields = tunables();
+        String[] names = new String[fields.size()];
+        for (int i = 0; i < names.length; i++) names[i] = fields.get(i).getName();
+        Json.keys(c, "magma config", names);
+        MagmaSystemConfig read = new MagmaSystemConfig();
+        try {
+            for (Field field : fields) field.setDouble(read, Json.number(c, field.getName()));
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
+        }
+        JsonObject supply = Json.object(o, "supply");
+        Json.keys(supply, "magma supply", "silicaWt", "temperatureC", "waterWt", "crystalFraction");
+        read.supply = magma(supply);
+        JsonObject state = Json.object(o, "state");
+        Json.keys(state, "magma state", "silicaWt", "temperatureC", "waterWt", "crystalFraction", "overpressurePa",
+                "wallStrengthPa", "erupting", "eruptionElapsedS", "lavaOwed", "bombOwed", "ashOwed", "seenLava",
+                "seenBombs", "seenAsh", "bombsThrown", "bombStart", "quakes");
+        Magma magma = magma(state);
+        double overpressure = Json.number(state, "overpressurePa"), wall = Json.number(state, "wallStrengthPa");
+        boolean erupting = Json.bool(state, "erupting");
+        double elapsed = Json.number(state, "eruptionElapsedS");
+        double lava = Json.number(state, "lavaOwed"), bombs = Json.number(state, "bombOwed"), ash = Json.number(state, "ashOwed");
+        Placed placed = new Placed(Json.integer(state, "seenLava"), Json.integer(state, "seenBombs"), Json.integer(state, "seenAsh"));
+        long thrown = Json.integer(state, "bombsThrown"), start = Json.integer(state, "bombStart");
+        double pendingQuakes = Json.number(state, "quakes");
+
+        reset(read);
+        system.magma = magma;
+        system.overpressurePa = overpressure;
+        system.wallStrengthPa = wall;
+        system.erupting = erupting;
+        system.eruptionElapsedS = elapsed;
+        lavaOwed = lava;
+        bombOwed = bombs;
+        ashOwed = ash;
+        seen = placed;
+        bombsThrown = thrown;
+        bombStart = start;
+        quakes = pendingQuakes;
     }
 }

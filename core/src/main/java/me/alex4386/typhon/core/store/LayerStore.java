@@ -49,6 +49,25 @@ public final class LayerStore<R> {
         this.io = io;
     }
 
+    /**
+     * A layer that lives in memory only: nothing is read, written or unloaded. For an engine running
+     * without a world store (tests, and hosts that are not wired to one yet).
+     */
+    public static <R> LayerStore<R> inMemory(RegionLayer<R> layer) {
+        return new LayerStore<>(layer, null, null);
+    }
+
+    /** The keys of the regions that have a file, in no order. Reads no region. */
+    public long[] stored() {
+        if (io == null) return new long[0];
+        it.unimi.dsi.fastutil.longs.LongArrayList keys = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        for (String name : io.list(directory)) {
+            long key = RegionFile.key(name);
+            if (key != RegionFile.NO_KEY) keys.add(key);
+        }
+        return keys.toLongArray();
+    }
+
     /** The region, read from disk on first use; an empty one if there is no (readable) file. Never null. */
     public R region(long regionKey) {
         return entry(regionKey).region;
@@ -109,10 +128,13 @@ public final class LayerStore<R> {
 
     /** Drops regions from memory that are not dirty and were not asked for during the last {@code idleNanos}. */
     public void unloadIdle(long idleNanos) {
+        if (io == null) return; // in memory only: there is no file to read it back from
         long now = System.nanoTime();
+        if (lastEntry != null) lastEntry.touchedNanos = now; // asked for without a stamp, see entry()
         for (ObjectIterator<Long2ObjectOpenHashMap.Entry<Entry<R>>> it = regions.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
             Long2ObjectOpenHashMap.Entry<Entry<R>> e = it.next();
-            if (now - e.getValue().touchedNanos < idleNanos || dirty.contains(e.getLongKey())) continue;
+            if (now - e.getValue().touchedNanos < idleNanos || dirty.contains(e.getLongKey())
+                    || layer.keep(e.getValue().region)) continue;
             it.remove();
         }
         lastEntry = null;
@@ -128,7 +150,9 @@ public final class LayerStore<R> {
     }
 
     private Entry<R> entry(long regionKey) {
-        Entry<R> e = lastEntry != null && lastKey == regionKey ? lastEntry : regions.get(regionKey);
+        // the region asked last is not stamped again: engines ask in runs, and the clock is not free
+        if (lastEntry != null && lastKey == regionKey) return lastEntry;
+        Entry<R> e = regions.get(regionKey);
         if (e == null) regions.put(regionKey, e = load(regionKey));
         e.touchedNanos = System.nanoTime();
         lastKey = regionKey;
@@ -138,6 +162,10 @@ public final class LayerStore<R> {
 
     private Entry<R> load(long regionKey) {
         Entry<R> e = new Entry<>();
+        if (io == null) {
+            e.region = layer.empty(regionKey);
+            return e;
+        }
         Path file = file(regionKey);
         try {
             byte[] bytes = io.read(file);
@@ -164,6 +192,10 @@ public final class LayerStore<R> {
 
     /** Queues every dirty region. Serialises on the caller; compression, checksum and the file happen on the writer. */
     void save(long sequence, int[] counts, long[] bytes) {
+        if (io == null) {
+            dirty.clear();
+            return;
+        }
         if (dirty.isEmpty()) return;
         ByteArrayOutputStream buffer = new ByteArrayOutputStream(1 << 16);
         for (LongIterator it = dirty.iterator(); it.hasNext(); ) {

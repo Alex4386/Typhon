@@ -104,6 +104,11 @@ public final class TyphonHost implements Host {
         }
 
         @Override
+        public int seaLevel() {
+            return world.getSeaLevel();
+        }
+
+        @Override
         public int surfaceY(int x, int z) {
             return world.getHighestBlockYAt(x, z, HeightMap.WORLD_SURFACE); // the default heightmap skips plants and snow layers
         }
