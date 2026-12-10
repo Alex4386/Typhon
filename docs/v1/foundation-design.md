@@ -180,14 +180,28 @@ Decision — the underground default is derived, not constant:
 volcanic everywhere. At the surface 10 m/block it would be 1.2 km down.
 
 Observing the lava level (`core.world.LavaLevelObserver`): in loaded sections around a position,
-for up to 4096 columns scan `[minY, seaLevel)` for the highest `LAVA` block with a block that is
-not lava above it; the level is the mode of those Ys if at least 8 columns agree. The result is
+for up to 4096 columns scan `[minY, seaLevel − 8)` for the highest `LAVA` block with a block that is
+not lava above it; the level is the mode of those Ys if at least 8 columns, and a third of those
+that found lava, agree. The result is
 stored in the world file and reused. (Step B: columns are sampled every 4 blocks, so 4096 columns
 cover 256×256 blocks; lava whose top is hidden in an unloaded section is not counted; a world
-without a bottom is searched 4096 blocks below sea level, in loaded sections only.) It is observed when the world store is opened (around spawn,
+without a bottom is searched 4096 blocks below sea level, in loaded sections only.) The work is
+bounded (review round): one look reads at most 2¹⁹ blocks whatever the world's depth, the columns
+are visited in an order that covers the whole area from the first hundred on, and it ends as soon
+as one level has 64 votes and two thirds of all. Lava within 8 blocks of sea level is not the
+bottom lava and is not looked at (the Nether's ocean lies one block under its sea level), and
+scattered springs do not make a level. A place where loaded chunks showed no level is remembered by
+the runtime until the world is opened again, so a world without bottom lava costs one look per
+place and not one per volcano. It is observed when the world store is opened (around spawn,
 if loaded) and again when a volcano is created (around the vent) until one succeeds. Fallbacks, in
 order: the stored observation; `minY` (reported as "lava level not observed, using the world
-bottom"). A world that is not vertically bounded and has no observation cannot derive the value:
+bottom"). The derivation has bounds: fewer than 8 blocks (`Settings.MIN_UNDERGROUND_BLOCKS`)
+between the datum and the lava level or bottom derive nothing (superflat, the End), and neither does
+a result outside the setting's own range; the exception's message says which. So the Nether gets
+5000 / 32 ≈ 156 m/block for every volcano (its ocean is never "observed"), and the End and a
+superflat world need an explicit `scale.underground`. `pinAll` range-checks every value it pins and
+pins nothing otherwise, and a pin may be −1 (a datum at Y −1): what is pinned can always be read back.
+A world that is not vertically bounded and has no observation cannot derive the value:
 `get` and `pinAll` throw `UnresolvedSettingException("scale.underground needs an explicit value in
 world \"<name>\"")` and no volcano is created until an admin sets it. (An observation alone is
 enough: an unbounded world with an observed lava level and a sea level derives the value.) The same holds for `scale.datumY` where
@@ -313,11 +327,12 @@ public final class WorldReads {
     public void blockChanged(int x, int y, int z);      // clears the column if y >= floorY − 1, or if it has no known floor
     public void invalidate(int x, int z);
     public void chunkLoaded(int cx, int cz); public void chunkUnloaded(int cx, int cz);
-    public void step(long step);                        // the stamp reads get from now on
-    public void expire(long olderThanStep);             // safety net, see below
+    public void sectionLoaded(int sx, int sy, int sz); public void sectionUnloaded(int sx, int sy, int sz);  // cubic hosts
+    public void step(long step);                        // the stamp tiles get from now on (host ticks)
+    public int refresh(long olderThanStep, int maxTiles);  // safety net, see below
     public void listen(Listener l);                     // columnInvalidated(x, z), tileInvalidated(cx, cz)
     public Channel channel(String name);                // extension point: float per column, NaN = not set
-    public long hits, misses, probes;                   // counters for tests and benchmarks
+    public long hits, misses, probes, tilesRefreshed, columnsChanged;  // counters for tests and benchmarks
 }
 ```
 
@@ -327,15 +342,28 @@ Notes from Step B (implemented):
 - Closed and unknown answers are cached like open ones; `chunkLoaded` drops the tile so they are
   asked again.
 - `Listener` is how the lava field of Step C wakes cells (5.4): it is told about every dropped
-  column or tile, including tiles dropped by `expire`. `update` tells nobody.
+  column or tile, and about every column a `refresh` found changed. `update` tells nobody.
+- `refresh` (review round, replaces `expire`): tiles are kept in the order of their last refresh; a
+  call re-probes at most `maxTiles` of those older than the given step, each with one bulk probe
+  asked with the hints its columns were first asked with, and compares. A column that reads the same
+  costs nothing more; a changed one is stored and reported, so only lava beside a real change wakes.
+  A tile whose chunk the calling thread may not touch (Folia) keeps its turn. `LavaWorld` drives it
+  from the field steps, by host ticks: `terrainRefreshTicks` (200; 0 on Fabric), at most
+  `max(2, tiles / period + 1)` tiles per tick, so the work is spread over the period and does not
+  grow with the number of fields.
+- A cubic host reports sections: `sectionLoaded` drops only the columns cached as closed or unknown
+  and those whose floor is in the section or just under it; `sectionUnloaded` those whose floor or
+  the block on it was in it.
 - A channel value is dropped with its column. A later engine whose value depends on blocks far
   below the floor (the aquifer) must invalidate on its own terms as well.
 - Measured (`WorldReadsBenchmark`, test world): a hit costs about 5 ns, against 1.5 to 3 µs for a
   column read from the host.
 
 Host contract for invalidation: Fabric hooks `LevelChunk.setBlockState` (exact). Paper has no single
-block-change event: it listens to the block events listed in 7.1, and `WorldReads` also expires
-tiles it has not re-read for `LavaConfig.terrainRefreshSteps` internal steps. Writes made through
+block-change event: it listens to the block events listed in 7.1, reports every block the plugin's
+own engines set (`TyphonBlocks.setBlockType`, the block queue and the few direct writes call
+`TyphonWorlds.changed`; the API fires no event for them), and leaves what neither sees (`/fill`,
+`/setblock`, other plugins) to the staggered `refresh` above. Writes made through
 `HostWorld.place` by the core update the cache directly.
 
 ### 3.4 Persistence (`core.store`)
@@ -405,11 +433,19 @@ Notes from Step B (implemented):
 - `StoreIo.write` takes a `Content` that is evaluated on the writer thread: the world thread only
   serialises the payload; deflate, CRC and the file are the writer's. A read waits for queued
   writes first, so a region dropped from memory right after a save is read back complete.
-- A failed write is logged and counted in the next `SaveReport.failures`; the region is not marked
-  dirty again (the old file stays, which is what the atomic rename is for).
+- A failed write is logged and counted in the next `SaveReport.failures`, and it is retried: the
+  writer tells the layer (a callback per write), the region is dirty again at the next save, and a
+  region whose file is still queued is not dropped from memory by `unloadIdle`. A region that could
+  not be serialised stays dirty. The same holds for `volcano.json` (`VolcanoFiles.takeFailed`) and
+  `world.json`. The old file stays meanwhile, which is what the atomic rename is for.
+- Reads do not wait for the writer (review round): `StoreIo` keeps the paths with an operation
+  queued, and `read`/`list`/`exists`/`setAside` wait only when their own path, a folder above it or
+  something inside it is among them. A region load in the tick path during a save costs no drain.
 - `world.json`: `format`, `regionShift`, `saveSequence`, `settings`, `lavaLevelY` (null until
   observed), `clockS`. It is written only when something else was, or when one of its values
-  changed: a world Typhon does nothing in gets no folder.
+  changed: a world Typhon does nothing in gets no folder. The lava clock runs only from the world's
+  first lava field on (or where lava data is on disk), so ticking a dimension without volcanoes
+  changes nothing and writes nothing.
 - `VolcanoRecord` (`core.store`) is the strict envelope of `volcano.json`; `uid` is written as 16
   hex digits. `magma`, `lava` and `engines` are kept as JSON trees: their codecs belong to the
   classes they serialise (`EruptionDriver` has private state, the lava field is rewritten in C) and
@@ -489,7 +525,11 @@ a time. Folia hosts guard each runtime with one lock (7.1).
   `carriedM` are gone; `save()`/`restore(JsonObject)` carry the field scalars for `volcano.json`.
 - The world's clock is advanced by the host: `LavaWorld.advance(world, seconds)` once per tick with the
   world layer's `scale.time`; it also adopts stored cells whose sections have loaded. Fields must be
-  registered before the first `advance`/`step`: a stored cell without a field is dropped as an orphan.
+  registered before the first `advance`/`step`: a stored cell without a field is dropped as an orphan,
+  at the first look, loaded or not. Adoption is driven by the host (`WorldRuntime.chunkLoaded` /
+  `sectionLoaded` → `LavaWorld.columnLoaded`); in between a call costs nothing, with a full look
+  once in 200 calls in case a load was missed. A restored field's sources are ended by the core
+  (`WorldVolcano`): no host knows them, the host sets what erupts now.
   A host calls `LavaWorld.beforeSave()` before `WorldStore.save()`.
 - A column still holds the lava of one field at a time.
 
@@ -569,9 +609,20 @@ receives lava, a neighbour's surface drops, or the terrain beside it changes. So
 
 - `active`: array list of cells that moved lava, were fed, or were woken, swept every internal step
   under `maxCellUpdatesPerStep` exactly as today (cursor, debt, lag).
-- `sleeping`: cells that moved nothing in their last update and were not fed. They sit in 16
-  buckets; each internal step one bucket is cooled over the time since its last turn (sub-stepped
-  so the crust grows by at most a tenth of itself per sub-step) and tested for freezing.
+- `sleeping`: cells that moved nothing in their last update and were not fed. They sit in a binary
+  heap by the internal step their next turn is due (review round; before: 16 buckets, one per step,
+  which made a still field cost N/16 updates per internal step for ever). A turn cools the cell over
+  the time since its last one (sub-stepped so the crust grows by at most a tenth of itself per
+  sub-step, a long sub-step with the mean of the loss at its start and end) and tests it for
+  freezing; the next turn is due when its crust, its melt or its margin over the solidus would have
+  changed by a tenth at the rates of that cooling, between 16 and 16384 steps on. A crust grows as
+  √t, so the turns grow apart: a 100k-cell lake costs 23k updates per tick fresh, 3.7k after 100
+  ticks and 1.5k after 300 (`LavaTickBenchmark`), independent of how many internal steps a tick
+  holds. A sleeping cell's state is therefore up to a tenth stale: the single-cell readers
+  (`thicknessM`, `crustM`, `temperatureC`) cool it to now first, and the time it has not been cooled
+  over is saved with it (`lava.cells` version 2).
+- Time the budget could not pay for is owed up to `LavaConfig.maxLagS` (600 s); beyond that it is
+  given up (`Stats.skippedSeconds`) and the field runs in slow motion. Erupted volume is never given up.
 - Wake (move to `active`): `receive`, a neighbour moving lava out or being removed,
   `WorldReads` invalidating a neighbouring column, `freezeAll`, a changed display thickness.
 - Cost is proportional to the moving part of the field (front and channels), not to its area.
@@ -583,12 +634,16 @@ receives lava, a neighbour's surface drops, or the terrain beside it changes. So
 - `lava.cells` (volatile): per region, a table of `(volcano uid, field id)` and the cells that
   refer to it: local x, z (8 bits each), `base`, `water`, `shown`, `rock`, flags (crust shown, vent,
   stacked on an unwritten frozen cell), `veneer`, `h`, `t`, `crust`, `silica`, `age`, the ground's
-  temperature and slab (doubles), and for a frozen cell what it leaves as ground and its freeze
-  sequence. Frozen cells waiting to be written keep their order. There is no "sleeping" flag: loaded
+  temperature and slab (doubles), the time a sleeping cell has not been cooled over, and for a
+  frozen cell what it leaves as ground and its freeze
+  sequence. Frozen cells waiting to be written keep their order; the world's sequence starts above
+  that of every stored cell, so what freezes after a restart sorts after them. There is no "sleeping" flag: loaded
   cells start awake and go back to sleep in one update. Region = that of `(x, base, z)`. All cell
   regions are read when the world's lava opens (lava in flight is little, and has to be found without
   knowing where it is); a region with cells in memory is never unloaded (`RegionLayer.keep`).
-- `lava.ground` (changes only on freezing): per region, the `Ground` entries, 34 bytes a column.
+- `lava.ground` (changes only on freezing): per region, the `Ground` entries, 38 bytes a column
+  (version 2: with the block length of the field that left the residual, since the layer is shared
+  by every field of the world; a field of another scale reads the residual as that share of a block).
   Loaded on demand when lava comes near, unloaded when idle and clean.
 - Field scalars (clock, debt, totals, sources) are in `volcano.json`.
 - Reconcile, per loaded section: a live or waiting cell is kept only if its floor is still the
@@ -603,9 +658,13 @@ What differs from the text above as first written, and why (the text above is al
   cell payload and entry size: see 5.1, 5.3 and 5.5.
 - `Stats` also has `waitingCells` (frozen columns still to be written; a thin flow has no waiting
   blocks, only a floor to convert), besides `residualM3`, `droppedM3`, `activeCells`, `sleepingCells`.
-- Sleeping-bucket updates count against `maxCellUpdatesPerStep` like any other update.
-- `LavaConfig.terrainRefreshSteps` now drives `WorldReads.expire` through the world's sweep counter
-  (0 = never: for a host that reports every block change, which is Step D).
+- Turns of sleeping cells count against `maxCellUpdatesPerStep` like any other update.
+- `LavaWorld.terrainRefreshTicks` drives `WorldReads.refresh` by host ticks (0 = never: for a host
+  that reports every block change). `LavaConfig.terrainRefreshSteps` and the shared sweep counter are gone.
+- Writing (`sync`): the queue is not looked at beyond the block budget, the budget is checked before
+  the host is asked, and a cell whose column is closed is parked with its chunk (later cells of its
+  column behind it) until `LavaWorld.columnLoaded` or, every 64 steps, a retry. Lava on the top
+  block of the world asks about its floor, not the block above the world.
 - The probe hint is only passed where the world has no top; with a known top the whole column is read.
 - Store additions needed by the layers: `RegionLayer.keep`, `LayerStore.inMemory` (a world without a
   store, as the hosts run between C and D), `LayerStore.stored`, `StoreIo.list`.
@@ -712,21 +771,31 @@ Where the hosts differ from 7.1 and 7.2, and why:
 - **Fabric events**: `ServerLevelEvents.LOAD/UNLOAD` (the name in Fabric API for 26.3). The mixin does
   not report the core's own writes: `WorldReads` is told by the core itself when it places a block.
   Lava is not frozen when the server stops; it is saved.
-- **Paper save folder**: found by looking (world folder if it holds `region`, else
-  `dimensions/<namespace>/<path>`, else `DIM-1`/`DIM1`, else the world folder), once per loaded world.
-  The layout of a live Paper 26.3 server could not be checked from the build; `TyphonHostSaveDirectoryTest`
-  pins the rule. `probe` walks down from `HeightMap.WORLD_SURFACE` with `HostWorld.ground` instead of
+- **Paper save folder**: `dimensions/<namespace>/<path>` of the world's key under `World.getWorldPath()`
+  (or that path itself where it already ends so). That is where Minecraft 26.3 keeps every dimension,
+  the overworld included (`DimensionType.getStorageFolder`, checked in the 26.3 jar; the Fabric mod
+  calls it), and it does not depend on what is on disk: the earlier rule looked for a `region` folder
+  and moved a fresh world's data after its first save. What `getWorldPath()` answers on a live Paper
+  26.3 server could not be checked from the build; `TyphonHostSaveDirectoryTest` pins the rule,
+  including that a fresh world and the same world after its first save get the same folder. `probe` walks down from `HeightMap.WORLD_SURFACE` with `HostWorld.ground` instead of
   using `OCEAN_FLOOR`, so that both hosts and the core agree on what a floor is (leaves, logs).
 - **Plugin state**: what only the plugin knows stays in `volcanoes/<name>/paper/` in its old file
   layout, read strictly (a missing key fails the load). The plugin's autostart bookkeeping
   (`seeded`, `activeVent`, `driving`, the held-back bomb counts) is the `autoStart` object of
   `paper/core.json`; `autostart:enable` is `enabled` of `volcano.json`, which the Fabric mod reads as
   running or paused. `VolcanoAutoStart.importConfig/exportConfig` therefore still exist, for that
-  object only. The `paper/` files are written when the plugin saves a volcano (as before) and
-  `volcano.json`, `world.json` and the regions on the world save.
+  object only. The `paper/` files go through the world's `StoreIo` like the core's (temporary file,
+  forced, atomic rename, on the writer thread), only those that changed, and only on the world save
+  (`Volcano.write` from `TyphonWorlds.saveVolcanoes`) and at `create`/explicit save; `trySave` no
+  longer writes anything. Folding this state into `volcano.json`'s `engines` object is left for the
+  stages that move those engines into the core.
 - **Locking on Paper**: every use of a runtime is `synchronized (runtime)`; where a vent's lava
   monitor is also held, that one is taken first. On Folia stored cells are stepped by the region
-  thread of their vent, as before.
+  thread of their vent, as before. Block changes do not wait for that lock on Folia: they are put in
+  a per-world queue that the next tick or field step applies first (`TyphonWorlds.applyChanges`), so
+  a region firing block events is not held up by another region's lava step. Still one lock: the
+  fields of a world do not step in parallel, and `holds` (the fluid-event guard) takes it. Sharding
+  the lava per region is not done.
 - **Settings surface**: `/typhon settings [global | world <world> | volcano <volcano>] [key] [value]`
   on Paper (the volcano form was added for symmetry with Fabric; the config nodes do the same).
   The web API serves the nodes with `source`, `inherited`, `pinned`, `unit` and `description`, but

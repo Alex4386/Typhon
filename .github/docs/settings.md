@@ -54,6 +54,10 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 - Until a lava level has been observed, the bottom of the world is used instead (the value is slightly smaller, and volcanoes created in that time keep it).
 - A height-extended world gets the same real depth spread over more blocks: sea level 63 with lava at Y −2022 gives about 2.4 m/block.
 - A world without a finite vertical range and without an observed lava level has no default for `scale.underground` (and, if the host reports no sea level, none for `scale.datumY`). Set both on the world; until then no volcano can be created there and a query shows `needs an explicit value`.
+- Lava within 8 blocks of sea level is not taken for the lava of the world's bottom. **The Nether** (sea level 32, lava ocean up to Y 31) therefore always uses its bottom: 5000 m over 32 blocks, about 156 m/block, the same for every volcano there.
+- At least 8 blocks must lie between the datum and the lava level (or the bottom) to derive a value. **The End** (sea level at the world's bottom) and **superflat** worlds have fewer: `scale.underground` needs an explicit value there, and the message says so (`only 1 blocks lie between the datum ... at least 8 are needed`).
+- A derived value outside the limits below is not used either (for example `scale.meltSourceDepth = 1` in the overworld gives 0.0085 m/block): the query shows why, and no volcano is created until one of the two settings is changed.
+- `-1` always means "follow the parent" when you set a value. A world whose sea level is Y −1 still works: its volcanoes pin −1 as their datum; only setting `scale.datumY` to −1 by hand is not possible.
 
 ## Limits
 | Key | Accepted values |
