@@ -1,0 +1,94 @@
+package me.alex4386.typhon.core.store;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+
+import java.io.IOException;
+import java.security.SecureRandom;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * {@code volcano.json}: one volcano as it is kept in its world's folder, the same on both hosts.
+ * The store reads and writes the envelope strictly; the sections {@link #magma}, {@link #lava} and
+ * {@link #engines} belong to the engines, which read them just as strictly (with {@link Json}).
+ */
+public final class VolcanoRecord {
+    public static final int FORMAT = 1;
+
+    /** What region data refers to, so that a rename touches no region. Never 0. */
+    public long uid;
+    public String name;
+    public int ventX, ventY, ventZ;
+    public boolean enabled;
+    /** The volcano layer's overrides ({@code SettingsLayer.overrides()}). */
+    public Map<String, Double> settings = new LinkedHashMap<>();
+    /** The pinned geometry ({@code SettingsLayer.pins()}). */
+    public Map<String, Double> pins = new LinkedHashMap<>();
+    /** {@code {config, supply, state}} of the magma system; written by the eruption driver. */
+    public JsonObject magma = new JsonObject();
+    /** One object per lava field: {@code {field id, origin, clock, totals, sources}}; written by the lava engine. */
+    public JsonArray lava = new JsonArray();
+    /** Extension point: one object per later engine, keyed by its id. */
+    public JsonObject engines = new JsonObject();
+
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    /** A new volcano with a fresh uid. */
+    public static VolcanoRecord create(String name, int ventX, int ventY, int ventZ) {
+        VolcanoRecord r = new VolcanoRecord();
+        do r.uid = RANDOM.nextLong(); while (r.uid == 0);
+        r.name = name;
+        r.ventX = ventX;
+        r.ventY = ventY;
+        r.ventZ = ventZ;
+        r.enabled = true;
+        return r;
+    }
+
+    public JsonObject toJson() {
+        JsonObject o = new JsonObject();
+        o.addProperty("format", FORMAT);
+        o.addProperty("uid", String.format("%016x", uid));
+        o.addProperty("name", name);
+        JsonObject vent = new JsonObject();
+        vent.addProperty("x", ventX);
+        vent.addProperty("y", ventY);
+        vent.addProperty("z", ventZ);
+        o.add("vent", vent);
+        o.addProperty("enabled", enabled);
+        o.add("settings", Json.numbers(settings));
+        o.add("pins", Json.numbers(pins));
+        o.add("magma", magma);
+        o.add("lava", lava);
+        o.add("engines", engines);
+        return o;
+    }
+
+    public static VolcanoRecord fromJson(JsonObject o) throws IOException {
+        if (!o.has("format") || Json.int32(o, "format") != FORMAT) throw new IOException("format is not " + FORMAT);
+        Json.keys(o, "volcano.json", "format", "uid", "name", "vent", "enabled", "settings", "pins", "magma", "lava", "engines");
+        VolcanoRecord r = new VolcanoRecord();
+        String uid = Json.string(o, "uid");
+        try {
+            if (uid.length() != 16) throw new NumberFormatException();
+            r.uid = Long.parseUnsignedLong(uid, 16);
+        } catch (NumberFormatException e) {
+            throw new IOException("\"uid\" is not 16 hex digits");
+        }
+        if (r.uid == 0) throw new IOException("\"uid\" is zero");
+        r.name = Json.string(o, "name");
+        JsonObject vent = Json.object(o, "vent");
+        Json.keys(vent, "vent", "x", "y", "z");
+        r.ventX = Json.int32(vent, "x");
+        r.ventY = Json.int32(vent, "y");
+        r.ventZ = Json.int32(vent, "z");
+        r.enabled = Json.bool(o, "enabled");
+        r.settings = Json.numbers(o, "settings");
+        r.pins = Json.numbers(o, "pins");
+        r.magma = Json.object(o, "magma");
+        r.lava = Json.array(o, "lava");
+        r.engines = Json.object(o, "engines");
+        return r;
+    }
+}
