@@ -36,7 +36,7 @@ Silica content determines lava viscosity and flow behavior. Low-silica lava flow
 | **Rhyolitic** | >72% | Extremely viscous | STONE, OBSIDIAN, QUARTZ_BLOCK, AMETHYST_BLOCK, GRANITE |
 
 > [!TIP]  
-> Curious about the technical implementation? Check the [VolcanoComposition.java](/src/main/java/me/alex4386/plugin/typhon/volcano/VolcanoComposition.java) source code for details.
+> Curious about the technical implementation? Check the [VolcanoComposition.java](/server-bukkit/src/main/java/me/alex4386/plugin/typhon/volcano/VolcanoComposition.java) source code for details.
 
 ### Viscosity
 

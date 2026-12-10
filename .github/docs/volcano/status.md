@@ -13,7 +13,7 @@ Each vent can exist in one of five distinct states:
 
 | Extinct | Dormant |  Minor Activity  |  Major Activity  | Erupting |
 |:-------:|:-------:|:----------------:|:----------------:|:--------:|
-| ![Extinct](/src/main/resources/icons/[footage]/extinct.svg) | ![Dormant](/src/main/resources/icons/[footage]/dormant.svg) | ![Minor Activity](/src/main/resources/icons/[footage]/minor-activity.svg) | ![Major Activity](/src/main/resources/icons/[footage]/major-activity.svg) | ![Erupting](/src/main/resources/icons/[footage]/erupting.svg) |
+| ![Extinct](/server-bukkit/src/main/resources/icons/[footage]/extinct.svg) | ![Dormant](/server-bukkit/src/main/resources/icons/[footage]/dormant.svg) | ![Minor Activity](/server-bukkit/src/main/resources/icons/[footage]/minor-activity.svg) | ![Major Activity](/server-bukkit/src/main/resources/icons/[footage]/major-activity.svg) | ![Erupting](/server-bukkit/src/main/resources/icons/[footage]/erupting.svg) |
 
 ### Extinct
 <img src="/.github/docs/volcano/assets/status/extinct.png" alt="Extinct volcano Image" width="300" height="200"/>

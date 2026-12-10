@@ -12,7 +12,7 @@
 
 ## Install
 1. Download the latest version of the plugin from the [releases page](https://github.com/Alex4386/Typhon/releases/latest)
-   - **Note**: If you want to test the latest features, you can download the latest build from the [actions page](https://github.com/Alex4386/Typhon/actions/workflows/maven.yml)
+   - **Note**: If you want to test the latest features, you can download the latest build from the [actions page](https://github.com/Alex4386/Typhon/actions/workflows/build.yml)
 2. If you are going to use `BlueMap`, download and install the plugin.
 3. Place the downloaded jar file in the `plugins` folder of your server.
 4. Start the server.

@@ -33,7 +33,7 @@ Want to try out?
 - [Docs](/DOCS.md)
 
 ## Downloads
-Nightly builds *(GitHub Login Required)*: [GitHub Actions](https://github.com/Alex4386/Typhon-Plugin/actions/workflows/maven.yml)  
+Nightly builds *(GitHub Login Required)*: [GitHub Actions](https://github.com/Alex4386/Typhon-Plugin/actions/workflows/build.yml)  
 Stable builds: [Release Page](https://github.com/Alex4386/Typhon-Plugin/releases/latest)
 
 **Also available at:**
