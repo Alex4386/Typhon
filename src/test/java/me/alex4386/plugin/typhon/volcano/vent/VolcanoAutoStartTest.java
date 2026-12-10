@@ -58,4 +58,19 @@ class VolcanoAutoStartTest {
         assertEquals("fiss_1", loaded.activeVent);
         assertEquals(json, loaded.exportConfig());
     }
+
+    @Test
+    void anEruptionStoppedByHandIsNotResumedAfterARestart() throws Exception {
+        VolcanoAutoStart saved = new VolcanoAutoStart(null);
+        saved.reset(MagmaSystemConfig.forMagma(50, 2, 0.01));
+        saved.system.erupting = true; // the chamber still drains, but the bridge has let go of the vent
+        JSONObject json = (JSONObject) new JSONParser().parse(saved.exportConfig().toJSONString());
+        assertEquals(false, ((JSONObject) json.get("state")).get("driving"));
+
+        // only an eruption the bridge was driving is picked up again, and stays so until the first step
+        ((JSONObject) json.get("state")).put("driving", true);
+        VolcanoAutoStart loaded = new VolcanoAutoStart(null);
+        loaded.importConfig(json);
+        assertEquals(true, ((JSONObject) loaded.exportConfig().get("state")).get("driving"));
+    }
 }

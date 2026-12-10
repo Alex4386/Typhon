@@ -25,7 +25,9 @@ Manual control is unchanged. A volcano only runs itself after you enable it, and
 
 The first time you enable it on a volcano you configured by hand, the magma is derived from the main vent: silica from `lavaflow:silicateLevel`, water from `lavaflow:gasContent`.
 
-While the volcano runs itself, these settings of the erupting vent are set for you: eruption style, `lavaflow:silicateLevel`, the lava output and `explosion:bombs:min/max` (set to 0, because the bombs are thrown from the simulated bomb output; your values return when the eruption ends). If you stop the vent by hand during an automatic eruption, it stays stopped until the next eruption.
+While the volcano runs itself, these settings of the erupting vent are set for you: eruption style, `lavaflow:silicateLevel`, the lava output and `explosion:bombs:min/max` (set to 0, because the bombs are thrown from the simulated bomb output; your values return when the eruption ends). If you stop the vent by hand during an automatic eruption, it stays stopped until the next eruption. If you started the main vent by hand before the chamber fails, that eruption stays yours: the chamber drains, but your style, bombs and lava output are not touched and the vent is not stopped for you.
+
+Lava, bombs and ash are each placed until the blocks in the world add up to the erupted volume divided by `scale:cubicMetresPerBlock`.
 
 ## Tuning
 All tunables are [config nodes](./volcano/config_nodes.md#magma-system) of any vent of the volcano, for example:

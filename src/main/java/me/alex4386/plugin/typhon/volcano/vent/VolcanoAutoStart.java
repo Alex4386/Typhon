@@ -56,8 +56,14 @@ public class VolcanoAutoStart {
     private boolean driving = false;
     /** Set when a save file with an eruption under way was loaded: the vent is started again on the next step. */
     private boolean resume = false;
-    /** Bomb volume (blocks) and quakes not yet shown, carried between steps. */
-    private double bombBlocks = 0, quakes = 0;
+    /** Erupted volume (blocks) the engines have not placed in the world yet: lava and dome, bombs, ash and flows. */
+    private double lavaOwed = 0, bombOwed = 0, ashOwed = 0;
+    /** The engines' placed-block counters at the last step. */
+    private long lavaSeen = 0, bombSeen = 0, ashSeen = 0;
+    /** Bombs handed to the engine in this eruption, and its bomb counter when the eruption was taken over. */
+    private long bombsThrown = 0, bombStart = 0;
+    /** Quakes not yet shown, carried between steps. */
+    private double quakes = 0;
     public VentOutput lastOutput = new VentOutput();
     public Unrest lastUnrest = new Unrest(0, 0, 0, 0);
 
@@ -107,8 +113,8 @@ public class VolcanoAutoStart {
             registerTask(); // a volcano created this session was never started up
         }
         if (!enabled) {
-            driving = false; // the running eruption is the user's from here on
-            releaseKnobs(getActiveVent());
+            resume = false;
+            releaseKnobs(getActiveVent()); // the running eruption is the user's from here on
         }
         this.canAutoStart = enabled;
     }
@@ -172,22 +178,25 @@ public class VolcanoAutoStart {
 
         if (r.started()) {
             vent = startEruption(scale);
-        } else if (resume && system.erupting) {
+        } else if (resume && system.erupting && vent.isStarted()) {
             applyStyle(vent);
             vent.start();
-            driving = true;
+            takeOver(vent);
+        } else if (resume) {
+            releaseKnobs(vent); // stopped by hand just before the shutdown
         }
         resume = false;
         vent.lavaFlow.settings.silicateLevel = system.magma.silicaWt() / 100;
         volcano.mainVent.lavaFlow.settings.silicateLevel = system.magma.silicaWt() / 100;
-        if (system.erupting) drive(vent, r.vent(), scale);
+        boolean wasDriving = driving;
+        drive(vent, r.vent(), scale); // also the last step of an eruption, and one that began and ended within the step
         if (r.ended()) endEruption(vent);
 
         VolcanoVent main = volcano.mainVent;
         boolean frozen = config.supplyRateM3PerS <= 0 && system.magma.crystalFraction() >= Magma.MAX_PACKING;
         VolcanoVentStatus level = frozen ? VolcanoVentStatus.EXTINCT
                 : ALERT_STATUS[r.unrest().alertLevel(config.backgroundQuakesPerDay)];
-        boolean changed = r.started() || r.ended();
+        boolean changed = r.started() || r.ended() || wasDriving != driving;
         if (!main.isStarted() && !main.erupt.isErupting() && !main.caldera.isForming() && main.getStatus() != level) {
             main.setStatus(level);
             changed = true;
@@ -212,6 +221,12 @@ public class VolcanoAutoStart {
 
     private VolcanoVent startEruption(VolcanoScale scale) {
         VolcanoVent vent = volcano.mainVent;
+        if (vent.isStarted() || vent.erupt.isErupting()) {
+            // started by hand: that eruption stays the user's, the chamber drains without the bridge touching the vent
+            volcano.logger.log(VolcanoLogClass.AUTOSTART, "Chamber wall failed; vent " + vent.getName() + " is already erupting by hand");
+            activeVent = null;
+            return vent;
+        }
         double edificeM = scale.blocksToMetres(Math.max(0, vent.getSummitBlock().getY() - vent.location.getBlockY()));
         boolean spent = !vent.genesis.canEruptAgain() && vent.record.getTotalEjecta() > 0;
         if (spent || !system.reachesSummit(edificeM)) {
@@ -220,8 +235,6 @@ public class VolcanoAutoStart {
         }
 
         activeVent = vent.name;
-        driving = true;
-        bombBlocks = 0;
         userBombCount = new int[] { vent.explosion.settings.minBombCount, vent.explosion.settings.maxBombCount };
         volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
                 "Chamber wall failed at %.1f MPa; erupting from vent %s", system.wallStrengthPa / 1e6, vent.getName()));
@@ -229,7 +242,22 @@ public class VolcanoAutoStart {
         applyStyle(vent);
         vent.initialize();
         vent.start();
+        takeOver(vent);
         return vent;
+    }
+
+    /** From here the eruption on the vent is ours to drive; nothing is owed and what is already placed is not ours. */
+    private void takeOver(VolcanoVent vent) {
+        driving = true;
+        lavaOwed = bombOwed = ashOwed = 0;
+        lavaSeen = lavaPlaced(vent);
+        bombSeen = bombStart = vent.bombs.blocksPlaced;
+        bombsThrown = 0;
+        ashSeen = vent.ash.blocksPlaced;
+    }
+
+    private static long lavaPlaced(VolcanoVent vent) {
+        return vent.lavaFlow.lavaBlocksPlaced + vent.lavadome.getPlumbedLava();
     }
 
     /** The style field shows the classifier's estimate; the engine renders lava, bombs and ash by it. */
@@ -244,7 +272,6 @@ public class VolcanoAutoStart {
         if (!driving) return;
         if (!vent.erupt.isErupting() && !vent.caldera.isForming()) {
             // stopped by hand, or by a caldera that finished collapsing: leave the vent alone
-            driving = false;
             releaseKnobs(vent);
             return;
         }
@@ -253,19 +280,51 @@ public class VolcanoAutoStart {
             vent.setStatus(VolcanoVentStatus.ERUPTING);
         }
 
-        // Lava and dome: blocks per second into the existing flow engine.
-        vent.lavaFlow.setLavaInflux(scale.dischargeToBlocksPerTick(out.lavaM3PerS() + out.domeM3PerS()) * 20);
+        // The erupted volume is owed to the world in blocks; what the engines report as placed pays it off.
+        // An engine unit (a lava source that spreads, a bomb, a plume) places an unknown number of blocks,
+        // so each engine is fed only while its debt is open.
+        // shortcut: on/off control, so the placed volume runs ahead by what is already under way (one bomb,
+        // one plume, the lava still spreading); feed in proportion to a measured blocks-per-unit if that shows.
+        long ticks = stepTicks();
+        long lavaNow = lavaPlaced(vent), bombNow = vent.bombs.blocksPlaced, ashNow = vent.ash.blocksPlaced;
+        double lava = scale.dischargeToBlocksPerTick(out.lavaM3PerS() + out.domeM3PerS()) * ticks;
+        lavaOwed += lava - Math.max(0, lavaNow - lavaSeen); // the dome's counter starts again with a new dome
+        bombOwed += scale.dischargeToBlocksPerTick(out.bombKgPerS / config.clastDensityKgPerM3) * ticks - (bombNow - bombSeen);
+        ashOwed += scale.dischargeToBlocksPerTick((out.ashKgPerS + out.pdcKgPerS) / config.clastDensityKgPerM3) * ticks
+                - (ashNow - ashSeen);
+        lavaSeen = lavaNow;
+        bombSeen = bombNow;
+        ashSeen = ashNow;
+
+        // Lava and dome: sources per second into the existing flow engine, whatever the style is called.
+        // A source leaves at least one block, so never more sources than the blocks that erupted.
+        if (!vent.lavaFlow.settings.flowing && !vent.caldera.isForming()) vent.erupt.startFlowingLava();
+        vent.lavaFlow.setLavaInflux(Math.clamp(lavaOwed, 0, lava) * 20 / ticks);
 
         // Bombs: the engine's own per-style count is switched off and the erupted bomb volume is thrown instead.
         vent.explosion.settings.minBombCount = 0;
         vent.explosion.settings.maxBombCount = 0;
-        bombBlocks += scale.dischargeToBlocksPerTick(out.bombKgPerS / config.clastDensityKgPerM3) * stepTicks();
-        double bombRadius = Math.max(1, (vent.bombs.minBombRadius + vent.bombs.maxBombRadius) / 2.0);
-        double blocksPerBomb = 4.0 / 3 * Math.PI * bombRadius * bombRadius * bombRadius;
-        int bombs = (int) (bombBlocks / blocksPerBomb);
-        if (bombs > 0) {
-            bombBlocks -= bombs * blocksPerBomb;
-            vent.explosion.explode(bombs);
+        if (bombOwed >= 1) {
+            int queued = vent.explosion.queuedBombs;
+            int underWay = queued + vent.bombs.bombMap.size();
+            // What a bomb of this eruption has placed so far; before the first lands, a sphere of the mid radius.
+            long landed = bombsThrown - underWay;
+            double bombRadius = Math.max(1, (vent.bombs.minBombRadius + vent.bombs.maxBombRadius) / 2.0);
+            double blocksPerBomb = landed > 0 && bombNow > bombStart ? Math.max(1, (double) (bombNow - bombStart) / landed)
+                    : 4.0 / 3 * Math.PI * bombRadius * bombRadius * bombRadius;
+            // no more than the engine throws before the next step; the rest stays owed
+            long room = vent.explosion.settings.queueSize * ticks - queued;
+            int bombs = (int) Math.min(room, Math.ceil(bombOwed / blocksPerBomb) - underWay);
+            if (bombs > 0) {
+                bombsThrown += bombs;
+                vent.explosion.explode(bombs);
+            }
+        }
+
+        // Ash and pyroclastic flows: a plume rains ash while it lives, a flow leaves its deposit.
+        if (ashOwed >= 1 && !vent.caldera.isForming()) {
+            if (out.pdcKgPerS > 0 && vent.ash.activePyroclasticFlows() == 0) vent.ash.triggerPyroclasticFlow();
+            if (out.ashKgPerS > 0) vent.ash.createAshPlume();
         }
 
         // Caldera: the roof founders into the drained chamber; its bowl holds the fragmented magma erupted so far.
@@ -284,7 +343,6 @@ public class VolcanoAutoStart {
         volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
                 "Conduit of vent %s froze; eruption over (VEI %d)", vent.getName(), system.classifier.vei()));
         if (driving && !vent.caldera.isForming()) vent.stop(); // a collapsing caldera finishes on its own
-        driving = false;
         releaseKnobs(vent);
         if (!vent.isMainVent()) {
             vent.setStatus(vent.genesis.canEruptAgain() ? VolcanoVentStatus.DORMANT : VolcanoVentStatus.EXTINCT);
@@ -292,8 +350,10 @@ public class VolcanoAutoStart {
         activeVent = null;
     }
 
-    /** Hands the knobs the physics was holding back to the user. */
+    /** Lets go of the vent and hands the knobs the physics was holding back to the user. */
     private void releaseKnobs(VolcanoVent vent) {
+        if (driving) vent.explosion.queuedBombs = 0; // ours, not thrown yet
+        driving = false;
         vent.lavaFlow.setLavaInflux(-1);
         if (userBombCount != null) {
             vent.explosion.settings.minBombCount = userBombCount[0];
@@ -373,7 +433,7 @@ public class VolcanoAutoStart {
             system.erupting = Boolean.TRUE.equals(state.get("erupting"));
             system.eruptionElapsedS = number(state, "eruptionElapsedS", 0);
             this.activeVent = (String) state.get("activeVent");
-            this.resume = system.erupting;
+            this.resume = system.erupting && Boolean.TRUE.equals(state.get("driving"));
             if (state.get("userBombCountMin") instanceof Number min && state.get("userBombCountMax") instanceof Number max) {
                 this.userBombCount = new int[] { min.intValue(), max.intValue() };
             }
@@ -415,6 +475,7 @@ public class VolcanoAutoStart {
         state.put("erupting", system.erupting);
         state.put("eruptionElapsedS", system.eruptionElapsedS);
         state.put("activeVent", activeVent);
+        state.put("driving", driving || resume);
         if (userBombCount != null) {
             state.put("userBombCountMin", userBombCount[0]);
             state.put("userBombCountMax", userBombCount[1]);
