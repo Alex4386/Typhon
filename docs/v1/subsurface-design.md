@@ -213,6 +213,14 @@ forced style decides how the host engines turn the flux into products.
 - `/volcano <v> vent <vent> extend <duration|indefinite>` changes the target of a running guided
   eruption: the solver runs again from the current state. `extend` with a shorter time than has
   passed ends it by letting the pressure fall, not by plugging.
+- `extend` always counts from now: `extend 2d` on an eruption of any target, `indefinite`
+  included, means "ends about two days from this moment". `extend indefinite` removes the end.
+- Unit of a duration: the world's physical clock (`clockS`), which advances `scale.time` seconds
+  per world tick. At the default 3.6 s per tick one simulated day is 24 000 ticks, exactly one
+  Minecraft day, so `1d` is one in-game day and `6h` a quarter of one. With another `scale.time`
+  the two differ and the physical clock is the one meant. Suffixes `s m h d y` are physical time;
+  `t` is world ticks (`for 12000t`). The clock follows ticks, not wall time: a lagging server
+  stretches it. Replies show the duration as physical time, in-game days and ticks.
 - What a duration target adds or holds is a hold like the others: listed, saved, booked.
 
 **Forecast.** `/volcano <v> forecast [vent]` (permission `typhon.volcano.forecast`), any mode.
