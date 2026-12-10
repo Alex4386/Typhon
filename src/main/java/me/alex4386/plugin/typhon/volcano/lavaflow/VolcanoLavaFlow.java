@@ -85,7 +85,7 @@ public class VolcanoLavaFlow implements Listener {
     // Disable rootless cone for now.
     private double rootlessConeProbability = (0.0 / 10.0);
 
-    private int configuredLavaInflux = -1;
+    private double configuredLavaInflux = -1;
     private double queuedLavaInflux = 0;
     private double prevQueuedLavaInflux = 0;
 
@@ -130,14 +130,16 @@ public class VolcanoLavaFlow implements Listener {
             return influxRate;
         }
 
-        return configuredLavaInflux;
+        return (int) configuredLavaInflux;
     }
 
     public double getCurrentLavaInfluxPerTick() {
+        if (configuredLavaInflux >= 0) return configuredLavaInflux / 20.0;
         return (double) this.getCurrentLavaInflux() / 20.0;
     }
 
-    public void setLavaInflux(int currentLavaInflux) {
+    /** Blocks per second; negative restores the built-in rate derived from the vent size. */
+    public void setLavaInflux(double currentLavaInflux) {
         this.configuredLavaInflux = currentLavaInflux;
     }
 
