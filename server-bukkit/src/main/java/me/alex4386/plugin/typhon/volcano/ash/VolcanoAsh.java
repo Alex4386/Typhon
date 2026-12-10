@@ -426,6 +426,7 @@ public class VolcanoAsh {
         List<VentVisual.AshPuff> puffs = new ArrayList<>();
         for (VolcanoAshCloudData data : this.ashBlockDisplays) {
             if (!data.bd.isValid()) continue;
+            if (puffs.size() >= 0xFFFF) break; // what one message carries, as for bombs
             Location at = data.bd.getLocation();
             puffs.add(new VentVisual.AshPuff((float) (at.getX() - origin.getX()), (float) (at.getY() - origin.getY()),
                     (float) (at.getZ() - origin.getZ()), data.bd.getTransformation().getScale().x, Float.NaN));

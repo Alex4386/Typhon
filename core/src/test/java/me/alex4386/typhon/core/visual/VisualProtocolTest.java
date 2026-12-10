@@ -60,6 +60,14 @@ class VisualProtocolTest {
     }
 
     @Test
+    void aStateTooLargeForOneMessageIsRefused() {
+        List<LavaCell> cells = java.util.Collections.nCopies(VisualProtocol.MAX_BYTES / 9 + 1, new LavaCell(0, 0, 0, 1, 1000, 0));
+        VentVisual vent = new VentVisual("main", 0, 64, 0, 3, true, null, new UnrestVisual(0, 0, 0, 0), null, null,
+                List.of(), List.of(), List.of(), cells);
+        assertThrows(IllegalArgumentException.class, () -> VisualProtocol.encode(new VolcanoVisual("v", 0, List.of(vent))));
+    }
+
+    @Test
     void garbageIsRejectedNotAllocated() {
         byte[] good = VisualProtocol.encode(sample());
         assertThrows(IOException.class, () -> VisualProtocol.decode(new byte[0]));

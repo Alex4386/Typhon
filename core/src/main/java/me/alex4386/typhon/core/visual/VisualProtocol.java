@@ -43,6 +43,13 @@ public final class VisualProtocol {
     /** Plugin-message channel / custom-payload id. */
     public static final String CHANNEL = "typhon:visual";
     public static final int VERSION = 1;
+    /**
+     * The longest message either host can send: the limit of a Bukkit plugin message and of a vanilla
+     * clientbound custom payload alike.
+     * shortcut: a state over it is refused whole, which about 116,000 lava cells reach; split or send
+     * changes only (a new {@link #VERSION}) when the lava rebuild starts sending cells.
+     */
+    public static final int MAX_BYTES = 1 << 20;
 
     private static final int HELLO = 1, STATE = 2;
     private static final int ERUPTING = 1, PLUME = 2, FOUNTAIN = 4;
@@ -56,6 +63,7 @@ public final class VisualProtocol {
         return Math.max(0, Math.min(theirs, VERSION));
     }
 
+    /** @throws IllegalArgumentException if the message does not fit the wire: over {@link #MAX_BYTES}, or a list over 65535 entries */
     public static byte[] encode(VisualMessage message) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(bytes)) {
@@ -76,6 +84,7 @@ public final class VisualProtocol {
         } catch (IOException e) {
             throw new IllegalArgumentException(e); // a name over 64 kB; the stream itself cannot fail
         }
+        if (bytes.size() > MAX_BYTES) throw new IllegalArgumentException(bytes.size() + " bytes, over the limit of " + MAX_BYTES);
         return bytes.toByteArray();
     }
 

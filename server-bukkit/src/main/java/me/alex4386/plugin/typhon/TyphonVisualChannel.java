@@ -27,8 +27,10 @@ import org.bukkit.util.Vector;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -43,6 +45,8 @@ public final class TyphonVisualChannel implements PluginMessageListener, Listene
 
     /** Players who said hello, with the protocol version agreed with them. */
     private final Map<UUID, Integer> modPlayers = new ConcurrentHashMap<>();
+    /** Volcanoes whose state could not be sent, so the log names each once. */
+    private final Set<String> unsendable = new HashSet<>();
     private Runnable cancelTask = null;
 
     public void initialize() {
@@ -105,8 +109,16 @@ public final class TyphonVisualChannel implements PluginMessageListener, Listene
                 if (hasMod(player)) players.add(player);
             }
             if (players.isEmpty()) continue;
-            byte[] state = VisualProtocol.encode(snapshot(volcano));
-            for (Player player : players) player.sendPluginMessage(TyphonPlugin.plugin, VisualProtocol.CHANNEL, state);
+            try {
+                byte[] state = VisualProtocol.encode(snapshot(volcano));
+                for (Player player : players) player.sendPluginMessage(TyphonPlugin.plugin, VisualProtocol.CHANNEL, state);
+            } catch (RuntimeException e) {
+                // one volcano that cannot be sent must not cost the others their state; said once, not every period
+                if (unsendable.add(volcano.name)) {
+                    TyphonPlugin.plugin.getLogger().log(java.util.logging.Level.WARNING, "No visual state of volcano "
+                            + volcano.name + " reaches players with the mod: " + e.getMessage(), e);
+                }
+            }
         }
     }
 
