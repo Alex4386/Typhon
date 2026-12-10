@@ -968,6 +968,7 @@ public class TyphonUtils {
     public static List<File> getAllChunkFiles(World world) {
         File regionDirectory = new File(world.getWorldFolder(), "region");
         File[] regions = regionDirectory.listFiles();
+        if (regions == null) return new ArrayList<>(); // no region folder there (e.g. nether and end keep theirs under DIM-1, DIM1)
         List<File> regionFiles = Arrays.stream(regions)
                 .filter(file ->
                         !file.isDirectory() && file.getName().endsWith(".mca")
