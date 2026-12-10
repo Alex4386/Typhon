@@ -309,9 +309,15 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
             TyphonUtils.createRisingSteam(location, 1, 2);
         }
 
+        rerender(Set.of());
+    }
+
+    /** Has BlueMap draw the chunks this vent's engines changed again, at most every five minutes. */
+    private synchronized void rerender(Set<Chunk> changed) {
+        rerenderTargets.addAll(changed);
         if (TyphonBlueMapUtils.isInitialized && !rerenderTargets.isEmpty()
                 && System.currentTimeMillis() - previousRerender > RERENDER_INTERVAL_MS) {
-            TyphonBlueMapUtils.updateChunks(w, rerenderTargets);
+            TyphonBlueMapUtils.updateChunks(vent.location.getWorld(), rerenderTargets);
             previousRerender = System.currentTimeMillis();
             rerenderTargets.clear();
         }
@@ -491,11 +497,7 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
     public void registerTask() {
         if (taskId == -1) {
             taskId = TyphonScheduler.registerGlobalTask(this::tick, 1L);
-            blockQueue.setDirtyChunkListener(chunks -> {
-                synchronized (this) {
-                    rerenderTargets.addAll(chunks);
-                }
-            });
+            blockQueue.setDirtyChunkListener(this::rerender);
         }
     }
 

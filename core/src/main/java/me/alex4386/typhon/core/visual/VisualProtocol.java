@@ -46,10 +46,13 @@ public final class VisualProtocol {
     /**
      * The longest message either host can send: the limit of a Bukkit plugin message and of a vanilla
      * clientbound custom payload alike.
-     * shortcut: a state over it is refused whole, which about 116,000 lava cells reach; split or send
-     * changes only (a new {@link #VERSION}) when the lava rebuild starts sending cells.
+     * shortcut: a state over it is refused whole, which about 116,000 lava cells reach; hosts send at
+     * most {@link #MAX_LAVA_CELLS} a vent. Split or send changes only (a new {@link #VERSION}) when a
+     * client needs the whole field.
      */
     public static final int MAX_BYTES = 1 << 20;
+    /** Most lava cells a host puts in one vent: 37 kB, so a volcano with many vents stays far below {@link #MAX_BYTES}. */
+    public static final int MAX_LAVA_CELLS = 4096;
 
     private static final int HELLO = 1, STATE = 2;
     private static final int ERUPTING = 1, PLUME = 2, FOUNTAIN = 4;
