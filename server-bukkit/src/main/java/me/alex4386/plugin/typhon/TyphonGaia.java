@@ -107,7 +107,7 @@ public class TyphonGaia {
 
             Volcano volcano = spawnVolcano(target);
             if (volcano == null) return null;
-            volcano.autoStart.system.overpressurePa = volcano.autoStart.system.wallStrengthPa;
+            volcano.autoStart.driver.system.overpressurePa = volcano.autoStart.driver.system.wallStrengthPa;
             volcano.autoStart.setEnabled(true);
             volcano.trySave(true);
             TyphonPlugin.logger.log(VolcanoLogClass.GAIA, "Gaia has created a new volcano: " + volcano.name);

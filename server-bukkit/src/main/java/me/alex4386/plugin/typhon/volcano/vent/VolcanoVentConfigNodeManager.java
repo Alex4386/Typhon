@@ -272,21 +272,21 @@ public class VolcanoVentConfigNodeManager {
                 .set(setBool((v, b) -> v.volcano.autoStart.setEnabled(b))).build());
 
         m.put("magma:supplySilicaWt", node("magma:supplySilicaWt", NodeType.DOUBLE).range(40, 78)
-                .get(v -> v.volcano.autoStart.config.supply.silicaWt())
+                .get(v -> v.volcano.autoStart.driver.config.supply.silicaWt())
                 .set(setDouble((v, d) -> {
                     Magma s = v.volcano.autoStart.tune().supply;
                     v.volcano.autoStart.setSupplyMagma(Math.clamp(d, 40, 78), s.temperatureC(), s.waterWt());
                 })).build());
 
         m.put("magma:supplyTemperatureC", node("magma:supplyTemperatureC", NodeType.DOUBLE)
-                .get(v -> v.volcano.autoStart.config.supply.temperatureC())
+                .get(v -> v.volcano.autoStart.driver.config.supply.temperatureC())
                 .set(setDouble((v, d) -> {
                     Magma s = v.volcano.autoStart.tune().supply;
                     v.volcano.autoStart.setSupplyMagma(s.silicaWt(), d, s.waterWt());
                 })).build());
 
         m.put("magma:supplyWaterWt", node("magma:supplyWaterWt", NodeType.DOUBLE).range(0, 10)
-                .get(v -> v.volcano.autoStart.config.supply.waterWt())
+                .get(v -> v.volcano.autoStart.driver.config.supply.waterWt())
                 .set(setDouble((v, d) -> {
                     Magma s = v.volcano.autoStart.tune().supply;
                     v.volcano.autoStart.setSupplyMagma(s.silicaWt(), s.temperatureC(), Math.clamp(d, 0, 10));
@@ -298,7 +298,7 @@ public class VolcanoVentConfigNodeManager {
             m.put(key, node(key, NodeType.DOUBLE)
                     .get(v -> {
                         try {
-                            return field.getDouble(v.volcano.autoStart.config);
+                            return field.getDouble(v.volcano.autoStart.driver.config);
                         } catch (IllegalAccessException e) {
                             return null;
                         }

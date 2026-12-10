@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptCauseType;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
+import me.alex4386.typhon.core.driver.EruptionDriver;
 import me.alex4386.typhon.core.physics.EruptionClassifier;
 import me.alex4386.typhon.core.physics.MagmaSystemConfig;
 import org.json.simple.JSONObject;
@@ -39,9 +40,9 @@ class VolcanoAutoStartTest {
         VolcanoAutoStart saved = new VolcanoAutoStart(null);
         saved.canAutoStart = true;
         saved.reset(MagmaSystemConfig.forMagma(66, 4, 0.02));
-        saved.config.chamberVolumeM3 = 5e9;
-        saved.system.overpressurePa = 1.2e7;
-        saved.system.erupting = true;
+        saved.driver.config.chamberVolumeM3 = 5e9;
+        saved.driver.system.overpressurePa = 1.2e7;
+        saved.driver.system.erupting = true;
         saved.activeVent = "fiss_1";
 
         // through text, as on disk: numbers come back as Long or Double
@@ -50,14 +51,14 @@ class VolcanoAutoStartTest {
         loaded.importConfig(json);
 
         assertTrue(loaded.canAutoStart);
-        assertEquals(saved.config.supply, loaded.config.supply);
-        assertEquals(0.02, loaded.config.supplyRateM3PerS);
-        assertEquals(5e9, loaded.config.chamberVolumeM3);
-        assertEquals(saved.config.conduitRadiusM, loaded.config.conduitRadiusM);
-        assertEquals(saved.system.magma, loaded.system.magma);
-        assertEquals(1.2e7, loaded.system.overpressurePa);
-        assertEquals(saved.system.wallStrengthPa, loaded.system.wallStrengthPa);
-        assertTrue(loaded.system.erupting);
+        assertEquals(saved.driver.config.supply, loaded.driver.config.supply);
+        assertEquals(0.02, loaded.driver.config.supplyRateM3PerS);
+        assertEquals(5e9, loaded.driver.config.chamberVolumeM3);
+        assertEquals(saved.driver.config.conduitRadiusM, loaded.driver.config.conduitRadiusM);
+        assertEquals(saved.driver.system.magma, loaded.driver.system.magma);
+        assertEquals(1.2e7, loaded.driver.system.overpressurePa);
+        assertEquals(saved.driver.system.wallStrengthPa, loaded.driver.system.wallStrengthPa);
+        assertTrue(loaded.driver.system.erupting);
         assertEquals("fiss_1", loaded.activeVent);
         assertEquals(json, loaded.exportConfig());
     }
@@ -66,7 +67,7 @@ class VolcanoAutoStartTest {
     void anEruptionStoppedByHandIsNotResumedAfterARestart() throws Exception {
         VolcanoAutoStart saved = new VolcanoAutoStart(null);
         saved.reset(MagmaSystemConfig.forMagma(50, 2, 0.01));
-        saved.system.erupting = true; // the chamber still drains, but the bridge has let go of the vent
+        saved.driver.system.erupting = true; // the chamber still drains, but the bridge has let go of the vent
         JSONObject json = (JSONObject) new JSONParser().parse(saved.exportConfig().toJSONString());
         assertEquals(false, ((JSONObject) json.get("state")).get("driving"));
 
@@ -85,6 +86,9 @@ class VolcanoAutoStartTest {
         }
         for (EruptionClassifier.Cause cause : EruptionClassifier.Cause.values()) {
             assertNotNull(VolcanoEruptCauseType.valueOf(cause.name()));
+        }
+        for (EruptionDriver.Alert alert : EruptionDriver.Alert.values()) {
+            assertNotNull(VolcanoVentStatus.valueOf(alert.name()));
         }
     }
 }
