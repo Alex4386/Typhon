@@ -22,7 +22,7 @@ public record Resolved(Setting setting, double value, SettingsLayer.Level source
         return !Double.isNaN(parentValue) && parentValue != value;
     }
 
-    /** One line for a listing, e.g. {@code scale.time = 3.6 s/tick (inherited from global "config")}. */
+    /** One line for a listing, e.g. {@code scale.time = 3.6 s/tick (inherited from global "global")}. */
     public String describe() {
         String head = setting.key + " = " + Setting.format(value)
                 + (unresolved() || setting.type == Setting.Type.TOGGLE ? "" : " " + setting.unit);

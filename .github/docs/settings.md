@@ -21,7 +21,7 @@ Every setting is looked up through four layers:
 
 - A world or a volcano stores only the values you changed there. Everything else follows the layer above **live**: change the global value and every world and volcano that did not override it uses the new value on its next step. Nothing is copied when a world or volcano is created (except pinned values, below).
 - Setting a value to `inherit` (or `-1`) removes the override, so the value follows the layer above again.
-- Asking for a setting always tells you where the value comes from, for example `scale.time = 3.6 s/tick (inherited from global "config")` or `speed.succession = 20 × (set on this volcano; parent says 100)`.
+- Asking for a setting always tells you where the value comes from, for example `scale.time = 3.6 s/tick (inherited from global "global")` or `speed.succession = 20 × (set on this volcano; parent says 100)`.
 - The *scope* of a setting is the lowest layer that may override it. `world.biomeChanges` cannot be set on a single volcano.
 
 ### Live and pinned settings
