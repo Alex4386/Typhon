@@ -563,16 +563,10 @@ public class TyphonCommand {
                 sender.sendMessage(ChatColor.GRAY + "Originally developed by diwaly");
                 sender.sendMessage(ChatColor.GRAY + "Distributed under GPLv3");
                 sender.sendMessage("");
-                sender.sendMessage(
-                        ChatColor.YELLOW
-                                + "/typhon create <name> <?style>"
-                                + ChatColor.GRAY
-                                + " : Create a volcano");
-                sender.sendMessage(
-                        ChatColor.YELLOW
-                                + "/typhon near"
-                                + ChatColor.GRAY
-                                + " : get near-by volcanoes");
+                // every subcommand the sender may use, not a list kept by hand
+                for (String manual : TyphonCommandAction.getAllManual(sender, label).split("\n")) {
+                    if (!manual.isEmpty()) sender.sendMessage(manual);
+                }
             }
         } else if (commandName.equals("volcano") || commandName.equals("vol")) {
             if (args.length >= 1) {
