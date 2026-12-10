@@ -190,6 +190,51 @@ forced style decides how the host engines turn the flux into products.
 - S6 implements the third mode in core (`ControlMode.GUIDED`, the no-self-eruption rule for
   `guided` and `manual`, tests) together with the commands.
 
+**Duration of a guided eruption, and forecasts (owner, 2026-12-11).**
+
+- `start [vent] <style> [intensity] [for <duration>|indefinite]` in `guided` mode. The duration is
+  a third target of `StyleSolver`, beside style and intensity.
+  - No duration given: the typical duration of that style, from a table with sources kept beside
+    the intensity table (order of magnitude: Strombolian and Hawaiian episodes hours to days,
+    Vulcanian minutes to hours with repeats, Plinian hours to a day, dome growth months to
+    years). The reply states the duration chosen.
+  - `for <duration>` (`90m`, `6h`, `3d`, `2y`; simulated time, shown also as uptime at the current
+    `scale.time`): the solver sizes the feed so that the physics ends the eruption after about
+    that long. On a solved feed that is the eruptible volume `V = Q × duration` at a capacity
+    `V β` that keeps the pressure inside the style's region over the whole decline. On a real
+    reservoir the volume is what it is, so the solver adds the recharge needed (a held supply to
+    that reservoir, booked as held) and says how much.
+  - `indefinite`: the solver finds a steady state: recharge equal to the eruption rate, at a flux
+    above what the conduit needs to stay open against its wall heat loss (2.6 "Conduit"). The
+    eruption then has no physical end and runs until `stop`. If no steady state exists for the
+    style (a Vulcanian or Plinian eruption is transient by nature), the reply says so and offers
+    the repeating form: the solver sets a recharge that brings the reservoir back to rupture
+    every so often, and reports the expected interval.
+- `/volcano <v> vent <vent> extend <duration|indefinite>` changes the target of a running guided
+  eruption: the solver runs again from the current state. `extend` with a shorter time than has
+  passed ends it by letting the pressure fall, not by plugging.
+- What a duration target adds or holds is a hold like the others: listed, saved, booked.
+
+**Forecast.** `/volcano <v> forecast [vent]` (permission `typhon.volcano.forecast`), any mode.
+
+- It runs the coarse model (the reduced model of the coarse sprint, below, on a copy of the
+  current state) forward and prints what it expects; nothing in the world changes.
+- Not erupting: time to the next rupture at the present supply and pressure, with the vent or
+  flank it is most likely to reach, and the style and size the reservoir's present magma would
+  give. A volcano that will not erupt as it stands says why (no supply, body locked up, pressure
+  falling).
+- Erupting: remaining time, remaining volume, the expected sequence of phases (for example an
+  explosive opening, then effusion as the pressure falls), peak column height, how far lava is
+  expected to run on the present terrain (from the flux, the rheology and the slope; a length,
+  not a map), and what ends it (pressure spent, conduit freezing, held supply ending).
+- Every figure is given as a range. The forecast is an estimate from a reduced model: the reply
+  says so, and it does not steer the simulation. Tests: on the cases used for the coarse sprint,
+  the live run ends inside the forecast range.
+- The inspect tool's `magma` layer shows the one-line forecast of the volcano under the pinned or
+  looked-at point. The web API serves the same data.
+- S6 adds the commands and the solver's duration target; the forecast needs the reduced model, so
+  it lands with S8.
+
 **Coarse sprint (owner, 2026-12-11).** A sprint does not need the live model's accuracy; it needs
 the state a volcano would plausibly be in after the years asked for.
 
