@@ -65,7 +65,7 @@ class WorldRuntimeTest {
     private static void run(WorldRuntime runtime, LavaField field, int ticks) {
         for (int t = 0; t < ticks; t++) {
             runtime.tick(1);
-            field.step(runtime.world, runtime.settings.get(Settings.SCALE_TIME));
+            runtime.serveAll(); // the lava engine stepped the field in the tick; its blocks are written here
         }
     }
 

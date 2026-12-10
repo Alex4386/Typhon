@@ -3,7 +3,7 @@ package me.alex4386.plugin.typhon;
 import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
-import me.alex4386.typhon.core.lava.LavaField;
+import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.settings.SetResult;
 import me.alex4386.typhon.core.settings.Setting;
 import me.alex4386.typhon.core.settings.Settings;
@@ -32,6 +32,7 @@ import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockFormEvent;
 import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.event.block.BlockGrowEvent;
+import org.bukkit.event.block.BlockIgniteEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
@@ -71,8 +72,8 @@ import java.util.logging.Level;
  * a world may be stepped by different region threads on Folia; events, commands and the web come from others).
  * Block changes do not wait for that lock on Folia: they are noted in a queue that whoever next
  * steps or ticks the world empties first, so a region thread firing block events is not held up by
- * another region's lava step. shortcut: the fields of one world still share that one lock, and
- * {@link #holds} takes it; shard the lava per region if eruptions in several regions of one world matter.
+ * another region's tick. The listeners that keep vanilla off Typhon's lava ({@link #holds}: fluid flow,
+ * block form, fire, buckets) read the runtime's published view and take no lock at all.
  */
 public final class TyphonWorlds implements Listener {
     /** The settings every world inherits: the {@code settings:} section of config.yml. */
@@ -138,7 +139,7 @@ public final class TyphonWorlds implements Listener {
         WorldRuntime runtime = worlds.get(world.getUID());
         if (runtime != null) return runtime;
         try {
-            runtime = WorldRuntime.open(TyphonHost.world(world), world.getName(), SETTINGS, io);
+            runtime = WorldRuntime.open(TyphonHost.world(world, new Router(world)), world.getName(), SETTINGS, io);
         } catch (IOException e) {
             throw new IllegalStateException("Typhon cannot read its files of world " + world.getName(), e);
         }
@@ -150,6 +151,60 @@ public final class TyphonWorlds implements Listener {
             for (WorldVolcano core : runtime.volcanoes()) load(core, world);
         }
         return runtime;
+    }
+
+    /**
+     * What the plugin adds to the blocks the core writes in a world: the rock palette of the nearest
+     * vent's composition for lava that froze, and that vent's bookkeeping (map, chunk tickets, summit).
+     * Called on the thread that writes, which owns the chunk.
+     */
+    private record Router(World world) implements TyphonHost.Writes {
+        @Override
+        public Material material(Block block, me.alex4386.typhon.core.platform.BlockKind kind) {
+            switch (kind) {
+                case BASALT, ANDESITE, RHYOLITE -> {
+                    VolcanoVent vent = nearestVent(block);
+                    return vent == null ? null : vent.lavaFlow.material(block, kind);
+                }
+                default -> {
+                    return null;
+                }
+            }
+        }
+
+        @Override
+        public void written(Block block, me.alex4386.typhon.core.platform.BlockKind kind) {
+            switch (kind) {
+                case LAVA, MOLTEN_CRUST, BASALT, ANDESITE, RHYOLITE, OBSIDIAN, SCORIA -> {
+                    // underground it is the magma's block, not a flow's: nothing of a vent's to keep
+                    if (block.getY() < block.getWorld().getHighestBlockYAt(block.getX(), block.getZ()) - 8) return;
+                    VolcanoVent vent = nearestVent(block);
+                    if (vent != null) vent.lavaFlow.written(block, kind);
+                }
+                default -> {}
+            }
+        }
+    }
+
+    /** The volcano of the block's world whose main vent is nearest, or null. No lock. */
+    public static Volcano nearestVolcano(Block block) {
+        Volcano nearest = null;
+        double best = Double.MAX_VALUE;
+        for (Volcano volcano : TyphonPlugin.listVolcanoes.values()) {
+            if (volcano.location.getWorld() != block.getWorld()) continue;
+            double dx = volcano.location.getX() - block.getX(), dz = volcano.location.getZ() - block.getZ(), d = dx * dx + dz * dz;
+            if (d < best) {
+                best = d;
+                nearest = volcano;
+            }
+        }
+        return nearest;
+    }
+
+    /** The nearest vent of the nearest volcano of the block's world, or null. No lock. */
+    public static VolcanoVent nearestVent(Block block) {
+        Volcano volcano = nearestVolcano(block);
+        return volcano == null ? null : volcano.manager.getNearestVent(block);
     }
 
     /** Attaches the plugin's engines to a volcano read from a world's folder. */
@@ -212,6 +267,7 @@ public final class TyphonWorlds implements Listener {
      * Everywhere else this thread owns every chunk and serves them at once.
      */
     private static void tick() {
+        tickCount++;
         int n = 0;
         UUID[] ids = new UUID[worlds.size()];
         WorldRuntime[] runtimes = new WorldRuntime[ids.length];
@@ -228,17 +284,24 @@ public final class TyphonWorlds implements Listener {
         for (int i = 0; i < n; i++) {
             WorldRuntime runtime = runtimes[i];
             UUID id = ids[i];
+            World world = Bukkit.getWorld(id);
+            long[] steam = null;
             synchronized (runtime) {
                 applyChanges(id, runtime);
+                if (world != null && (tickCount & 15) == 0) viewers(world, runtime);
                 runtime.tick(1, slices[i]);
-                if (!TyphonMultithreading.isPaperMultithread) {
-                    runtime.serveAll();
+                if (!TyphonMultithreading.isPaperMultithread) runtime.serveAll();
+                if (!runtime.express.steam.isEmpty()) {
+                    steam = runtime.express.steam.toLongArray();
+                    runtime.express.steam.clear();
+                }
+                if (!TyphonMultithreading.isPaperMultithread || world == null) {
+                    if (world != null && steam != null) steam(world, steam);
                     continue;
                 }
-                World world = Bukkit.getWorld(id);
-                if (world == null) continue;
+                if (steam != null) steam(world, steam);
                 java.util.Set<Long> flying = serving.computeIfAbsent(id, k -> ConcurrentHashMap.newKeySet());
-                runtime.service.pendingChunks(key -> {
+                runtime.pendingChunks(key -> {
                     if (!flying.add(key)) return;
                     int cx = me.alex4386.typhon.core.platform.Keys.columnX(key), cz = me.alex4386.typhon.core.platform.Keys.columnZ(key);
                     Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, world, cx, cz, task -> {
@@ -252,6 +315,36 @@ public final class TyphonWorlds implements Listener {
                     });
                 });
             }
+        }
+    }
+
+    private static long tickCount;
+    private static int[] viewerX = new int[8], viewerZ = new int[8];
+
+    /** Where the world's players are: block expression writes what is nearest to one first. */
+    private static void viewers(World world, WorldRuntime runtime) {
+        List<org.bukkit.entity.Player> players = world.getPlayers();
+        int n = 0;
+        if (viewerX.length < players.size()) {
+            viewerX = new int[players.size() * 2];
+            viewerZ = new int[viewerX.length];
+        }
+        for (org.bukkit.entity.Player player : players) {
+            if (n == viewerX.length) break;
+            Location at = player.getLocation();
+            viewerX[n] = at.getBlockX();
+            viewerZ[n++] = at.getBlockZ();
+        }
+        runtime.viewers(n, viewerX, viewerZ);
+    }
+
+    /** Water that magma boiled off: a puff of steam where each block was, by the thread that owns the place. */
+    private static void steam(World world, long[] blocks) {
+        for (long block : blocks) {
+            Location at = new Location(world, me.alex4386.typhon.core.plumbing.CavityFlow.x(block) + 0.5,
+                    me.alex4386.typhon.core.plumbing.CavityFlow.y(block), me.alex4386.typhon.core.plumbing.CavityFlow.z(block) + 0.5);
+            if (!TyphonMultithreading.isPaperMultithread) TyphonUtils.createRisingSteam(at, 1, 5);
+            else Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, at, task -> TyphonUtils.createRisingSteam(at, 1, 5));
         }
     }
 
@@ -481,29 +574,19 @@ public final class TyphonWorlds implements Listener {
 
     // ---- vanilla kept off the lava the fields hold: one lookup per event, whatever the number of vents ----
 
-    /** Whether the block is lava a field of its world put there, molten or frozen and not yet written as rock. */
+    /**
+     * Whether the block is lava Typhon put there and still moves itself: a flow's, a chamber's, a
+     * dike's. The published view of the world's runtime: no lock, at most a tick old.
+     */
     public static boolean holds(Block block) {
         WorldRuntime runtime = worlds.get(block.getWorld().getUID());
-        if (runtime == null) return false;
-        synchronized (runtime) {
-            return runtime.lava.holds(block.getX(), block.getY(), block.getZ());
-        }
+        return runtime != null && runtime.view().holds(block.getX(), block.getY(), block.getZ());
     }
 
-    /** The vent whose lava field holds the lava on this column, or null. */
-    public static VolcanoVent ventAt(Block block) {
+    /** Whether the block is held as magma under the ground (a body, a dike, a conduit, a cavity it flowed into), not as a flow's lava. */
+    public static boolean holdsMagma(Block block) {
         WorldRuntime runtime = worlds.get(block.getWorld().getUID());
-        if (runtime == null) return null;
-        LavaField field;
-        synchronized (runtime) {
-            field = runtime.lava.fieldAt(block.getX(), block.getZ());
-        }
-        if (field == null) return null;
-        for (Volcano volcano : TyphonPlugin.listVolcanoes.values()) {
-            if (volcano.core.uid() != field.volcano || volcano.core.world != runtime) continue;
-            return volcano.mainVent.lavaFlow.fieldId().equals(field.id) ? volcano.mainVent : volcano.subVents.get(field.id);
-        }
-        return null;
+        return runtime != null && runtime.view().holds(FieldView.HOLD_EXPRESS, block.getX(), block.getY(), block.getZ());
     }
 
     /** The field's lava does not run as a vanilla fluid, and water does not run into its place. */
@@ -523,17 +606,60 @@ public final class TyphonWorlds implements Listener {
         }
     }
 
+    /** Held lava sets nothing on fire: what a flow burns it burns by contact, and a chamber does not light a cave. */
+    @EventHandler(ignoreCancelled = true)
+    public void onBlockIgnite(BlockIgniteEvent event) {
+        if (event.getCause() != BlockIgniteEvent.IgniteCause.LAVA) return;
+        Block from = event.getIgnitingBlock();
+        if (from != null ? holds(from) : heldNear(event.getBlock())) event.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onBlockBurnt(BlockBurnEvent event) {
+        Block from = event.getIgnitingBlock();
+        if (from != null && from.getType() == Material.LAVA && holds(from)) event.setCancelled(true);
+    }
+
+    /** Whether held lava is within the reach of vanilla's lava fire (one block around and two up from the lava). */
+    private static boolean heldNear(Block block) {
+        WorldRuntime runtime = worlds.get(block.getWorld().getUID());
+        if (runtime == null || runtime.view().heldSections() == 0) return false;
+        for (int dy = -3; dy <= 0; dy++)
+            for (int dz = -2; dz <= 2; dz++)
+                for (int dx = -2; dx <= 2; dx++)
+                    if (runtime.view().holds(block.getX() + dx, block.getY() + dy, block.getZ() + dz)) return true;
+        return false;
+    }
+
+    /**
+     * A bucket on held lava. Magma under the ground may be taken: the player has a bucket of lava and
+     * the body really loses the block's volume and heat (the change is reported like any other).
+     * A flow's lava only where its vent allows it.
+     */
     @EventHandler(ignoreCancelled = true)
     public void onBucketFill(PlayerBucketFillEvent event) {
         Block target = event.getBlockClicked().getRelative(event.getBlockFace());
-        if (target.getType() != Material.LAVA || !holds(target)) return;
+        if (target.getType() != Material.LAVA || !holds(target) || holdsMagma(target)) return;
         // shortcut: a bucket that is allowed takes the block but not the volume, which the field shows
         // again when the column next changes; give LavaField a way to remove volume if that is abused.
-        VolcanoVent vent = ventAt(target);
+        VolcanoVent vent = nearestVent(target);
         if (vent != null && vent.lavaFlow.settings.allowPickUp) return;
 
         TyphonUtils.createRisingSteam(target.getLocation(), 1, 5);
         event.getPlayer().sendMessage(ChatColor.RED + "Volcano is erupting and you can't stop lava! Run!");
         event.setCancelled(true);
+    }
+
+    /** What a bucket took or poured is a block change like any other. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBucketFilled(PlayerBucketFillEvent event) {
+        changed(event.getBlockClicked().getRelative(event.getBlockFace()));
+        changed(event.getBlockClicked());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBucketEmptied(org.bukkit.event.player.PlayerBucketEmptyEvent event) {
+        changed(event.getBlockClicked().getRelative(event.getBlockFace()));
+        changed(event.getBlockClicked());
     }
 }

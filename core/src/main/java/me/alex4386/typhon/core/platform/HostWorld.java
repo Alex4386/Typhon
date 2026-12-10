@@ -81,9 +81,29 @@ public interface HostWorld {
         return switch (kind) {
             case AIR, WATER, LAVA, MOLTEN_CRUST, VEGETATION, OTHER -> false;
             case BASALT, ANDESITE, RHYOLITE, SCORIA, ASH, OBSIDIAN, ROCK, DENSE_ROCK, SEDIMENT, SOIL, SAND, GRAVEL,
-                    CLAY, ICE, SNOW -> true;
+                    CLAY, ICE, SNOW, GABBRO, DIORITE, GRANITE, ORE -> true;
         };
     }
+
+    /**
+     * Whether block expression may replace this block: natural ground that nobody would miss. Not air,
+     * fluids, plants, block entities, unbreakable or protected blocks; ore only if {@code ores}
+     * ({@code express.replaceOres}). Only asked where {@link #open} is true. A host overrides it with
+     * what it knows of its blocks.
+     */
+    default boolean convertible(int x, int y, int z, boolean ores) {
+        BlockKind kind = kind(x, y, z);
+        return ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW && (ores || kind != BlockKind.ORE);
+    }
+
+    /**
+     * Applies alterations to n blocks: {@code ops[i]} is the ordinal of an
+     * {@code express.Alteration}. The host looks each block's id up in the core's
+     * {@code AlterationTable} and sets what that says; what happens to trees and other plants is the
+     * host's own routine. Blocks without a rule are left alone. Only called for loaded sections, on a
+     * thread that owns them; a host skips blocks that are protected.
+     */
+    default void alter(int n, int[] xs, int[] ys, int[] zs, byte[] ops) {}
 
     /**
      * Kinds of the 4096 blocks of one section, as {@link BlockKind} ordinals at index {@link Keys#local}.

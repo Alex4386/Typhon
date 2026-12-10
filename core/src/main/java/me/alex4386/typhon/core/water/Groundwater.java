@@ -387,7 +387,8 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             }
             if (p.fix[c] == FREE && (float) yield != p.yield[c]) {
                 // the same head in ground that holds another amount of water
-                p.budget.seatedKg += WATER_DENSITY * ((float) yield - p.yield[c]) * p.areaM2 * p.head[c];
+                // each yield is a float, their difference is taken in double: a float difference is rounded, and the budget would not close
+                p.budget.seatedKg += WATER_DENSITY * ((double) (float) yield - (double) p.yield[c]) * p.areaM2 * p.head[c];
             }
             p.yield[c] = (float) yield;
             p.inv[c] = 1 / (p.yield[c] * p.dxM * p.dxM);

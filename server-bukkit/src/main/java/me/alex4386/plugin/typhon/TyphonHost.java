@@ -1,5 +1,8 @@
 package me.alex4386.plugin.typhon;
 
+import me.alex4386.plugin.typhon.volcano.Volcano;
+import me.alex4386.typhon.core.express.Alteration;
+import me.alex4386.typhon.core.express.AlterationTable;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.BlockPos;
 import me.alex4386.typhon.core.platform.Host;
@@ -25,17 +28,24 @@ public final class TyphonHost implements Host {
     public static final TyphonHost INSTANCE = new TyphonHost();
 
     /** The block each kind is placed as, and read back as. */
-    private static final Map<BlockKind, Material> PLACED = new EnumMap<>(Map.of(
-            BlockKind.AIR, Material.AIR,
-            BlockKind.WATER, Material.WATER,
-            BlockKind.LAVA, Material.LAVA,
-            BlockKind.MOLTEN_CRUST, Material.MAGMA_BLOCK,
-            BlockKind.BASALT, Material.BASALT,
-            BlockKind.ANDESITE, Material.ANDESITE,
-            BlockKind.RHYOLITE, Material.GRANITE,
-            BlockKind.SCORIA, Material.BLACKSTONE,
-            BlockKind.ASH, Material.TUFF,
-            BlockKind.OBSIDIAN, Material.OBSIDIAN));
+    private static final Map<BlockKind, Material> PLACED = new EnumMap<>(BlockKind.class);
+
+    static {
+        PLACED.put(BlockKind.AIR, Material.AIR);
+        PLACED.put(BlockKind.WATER, Material.WATER);
+        PLACED.put(BlockKind.LAVA, Material.LAVA);
+        PLACED.put(BlockKind.MOLTEN_CRUST, Material.MAGMA_BLOCK);
+        PLACED.put(BlockKind.BASALT, Material.BASALT);
+        PLACED.put(BlockKind.ANDESITE, Material.ANDESITE);
+        PLACED.put(BlockKind.RHYOLITE, Material.GRANITE);
+        PLACED.put(BlockKind.SCORIA, Material.BLACKSTONE);
+        PLACED.put(BlockKind.ASH, Material.TUFF);
+        PLACED.put(BlockKind.OBSIDIAN, Material.OBSIDIAN);
+        // magma that froze at depth: the coarse rock of its composition. Granite reads back as RHYOLITE, which is the same block
+        PLACED.put(BlockKind.GABBRO, Material.SMOOTH_BASALT);
+        PLACED.put(BlockKind.DIORITE, Material.DIORITE);
+        PLACED.put(BlockKind.GRANITE, Material.GRANITE);
+    }
 
     private TyphonHost() {}
 
@@ -136,6 +146,8 @@ public final class TyphonHost implements Host {
         if (material == Material.GRAVEL) return BlockKind.GRAVEL;
         if (material == Material.CLAY) return BlockKind.CLAY;
         String name = material.name();
+        // before the rock they sit in: block expression leaves ore alone unless the world says otherwise
+        if (name.endsWith("_ORE") || material == Material.ANCIENT_DEBRIS || name.startsWith("RAW_") && name.endsWith("_BLOCK")) return BlockKind.ORE;
         if (name.contains("DEEPSLATE")) return BlockKind.DENSE_ROCK;
         if (name.contains("SANDSTONE") || name.contains("TERRACOTTA")) return BlockKind.SEDIMENT;
         return BlockKind.ROCK;
@@ -268,6 +280,49 @@ public final class TyphonHost implements Host {
                 floorY[i] = y;
                 water[i] = depth;
                 state[i] = STATE_OPEN;
+            }
+        }
+
+        /** Natural ground nobody would miss: no container, nothing unbreakable; ore only where the world allows it. */
+        @Override
+        public boolean convertible(int x, int y, int z, boolean ores) {
+            Block block = world.getBlockAt(x, y, z);
+            Material there = block.getType();
+            BlockKind kind = TyphonHost.kind(there);
+            return HostWorld.ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW && (ores || kind != BlockKind.ORE)
+                    && there.getHardness() >= 0 && !(block.getState(false) instanceof TileState);
+        }
+
+        /**
+         * The core's alteration table by block id; trees and other plants by the plugin's own routines
+         * (a tree dies or goes as a whole). The caller owns the chunk; a protected block is left alone.
+         */
+        @Override
+        public void alter(int n, int[] xs, int[] ys, int[] zs, byte[] ops) {
+            if (TyphonPlugin.isShuttingdown) return;
+            for (int i = 0; i < n; i++) {
+                Block block = world.getBlockAt(xs[i], ys[i], zs[i]);
+                Material there = block.getType();
+                if (there.isAir() || block.isLiquid()) continue;
+                Alteration op = Alteration.of(ops[i]);
+                if (TyphonHost.kind(there) == BlockKind.VEGETATION) {
+                    AlterationTable.Plants plants = AlterationTable.plants(op);
+                    if (plants == AlterationTable.Plants.KEEP || !TyphonBlocks.canModifyBlock(block.getLocation())) continue;
+                    if (Tag.LOGS.isTagged(there) || Tag.LEAVES.isTagged(there)) {
+                        Volcano near = TyphonWorlds.nearestVolcano(block);
+                        if (near == null) continue;
+                        if (plants == AlterationTable.Plants.KILL) near.metamorphism.killTree(block);
+                        else near.metamorphism.removeTree(block);
+                    } else if (TyphonBlocks.setBlockTypeFromCore(block, Material.AIR, false)) {
+                        TyphonWorlds.changed(block);
+                    }
+                    continue;
+                }
+                String to = AlterationTable.target(op, there.getKey().toString());
+                Material target = to == null ? null : Material.matchMaterial(to);
+                if (target == null || target == there || block.getState(false) instanceof TileState) continue;
+                if (!TyphonBlocks.canModifyBlock(block.getLocation())) continue;
+                if (TyphonBlocks.setBlockTypeFromCore(block, target, false)) TyphonWorlds.changed(block);
             }
         }
 

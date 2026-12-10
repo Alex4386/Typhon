@@ -67,6 +67,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         this.gas = gas;
         this.service = service;
         this.cells = new MagmaCells(heat, domainAt, domains, store);
+        heat.magmaLaw(cells::lawOf);
         this.finder = new ReservoirFinder(cells);
         this.deformation = new Deformation(store);
         // what the ground gives way to is booked where it happens, as a point source at its depth
@@ -247,6 +248,18 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
 
     // ---- stepping ----
 
+    /** The volcano a column's magma is booked with: the owner of its domain, else the nearest site; null in a world without volcanoes. */
+    public Plumbing volcanoAt(int x, int z) {
+        ScaleDomain domain = cells.domainAt(x, z);
+        Plumbing owner = domain == null ? null : owner(domain.ownerUid());
+        return owner != null ? owner : nearest(x, z);
+    }
+
+    /** The lowest block level magma is drawn at. */
+    public int floorY() {
+        return bottomY();
+    }
+
     private Plumbing owner(long uid) {
         for (int i = 0; i < volcanoes.size(); i++) if (volcanoes.get(i).uid == uid) return volcanoes.get(i);
         return null;
@@ -383,9 +396,10 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
                 // frozen through: it is rock of its kind from here on, and melts again as rock does
                 frozenM3 += m * grid.volumeM3(y);
                 frozenSilica += m * grid.volumeM3(y) * sec.silica[i];
+                sec.pluton[i] = Math.min(1, sec.pluton[i] + m); // block expression writes it as plutonic rock of its silica
                 sec.m[i] = 0;
                 sec.melted[i] = 0;
-                sec.flags[i] = 0;
+                sec.flags[i] &= MagmaCells.BAKE_DUE | MagmaCells.BAKED;
                 if (sec.sheetM[i] == 0) sec.used--;
                 if (member) cells.membershipChanged = true;
                 touched = true;

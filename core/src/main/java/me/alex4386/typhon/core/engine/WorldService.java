@@ -18,8 +18,9 @@ import java.util.function.LongConsumer;
  *
  * <p>Three kinds of work: a bulk read of one section ({@link #requestSection}, answered through
  * {@link Engine#sectionObserved}), the surface of a chunk's columns and its climate
- * ({@link #requestSurface}, answered into the world's {@link SurfaceModel}). Block writes join in the
- * expression step.
+ * ({@link #requestSurface}, answered into the world's {@link SurfaceModel}), the columns the cached
+ * reads were asked for while the simulation stepped, and the block writes and alterations queued in
+ * the world's {@link BlockWriter}.
  *
  * <p>Work for a chunk that turns out not to be loaded is set aside and costs nothing until the host
  * says the chunk loaded ({@link #chunkLoaded}). Used under the world lock.
@@ -49,6 +50,7 @@ public final class WorldService {
     private final WorldReads reads;
     private final SurfaceModel surface;
     private final EngineSet engines;
+    private final BlockWriter writes;
     /** Chunks to serve, and chunks found unloaded that wait for {@link #chunkLoaded}. By {@code Keys.column} of the chunk. */
     private final Long2ObjectOpenHashMap<Work> ready = new Long2ObjectOpenHashMap<>(), waiting = new Long2ObjectOpenHashMap<>();
     private final LongArrayFIFOQueue urgent = new LongArrayFIFOQueue(), order = new LongArrayFIFOQueue();
@@ -74,9 +76,14 @@ public final class WorldService {
     public long readNanos;
 
     public WorldService(WorldReads reads, SurfaceModel surface, EngineSet engines) {
+        this(reads, surface, engines, new BlockWriter());
+    }
+
+    public WorldService(WorldReads reads, SurfaceModel surface, EngineSet engines, BlockWriter writes) {
         this.reads = reads;
         this.surface = surface;
         this.engines = engines;
+        this.writes = writes;
     }
 
     private Work work(long chunkKey, boolean urgentNow) {
@@ -119,6 +126,13 @@ public final class WorldService {
         // the reads an engine computes with come before the cave walk: the tick's allowance of sections is theirs first
         for (var e : ready.long2ObjectEntrySet()) if (e.getValue().urgent) chunkKeys.accept(e.getLongKey());
         for (var e : ready.long2ObjectEntrySet()) if (!e.getValue().urgent) chunkKeys.accept(e.getLongKey());
+        // chunks with nothing but writes or column reads: a chunk told twice is scheduled once by the host
+        writes.pendingChunks(key -> {
+            if (!ready.containsKey(key)) chunkKeys.accept(key);
+        });
+        reads.pendingChunks(key -> {
+            if (!ready.containsKey(key) && !writes.pending(key)) chunkKeys.accept(key);
+        });
     }
 
     /** Chunks to serve, and chunks whose work waits for them to load. */
@@ -148,6 +162,9 @@ public final class WorldService {
      */
     public void serve(int chunkX, int chunkZ, HostWorld world, StepBudget budget) {
         long key = Keys.column(chunkX, chunkZ);
+        // writes first: what is read after them is what the world now holds
+        writes.flush(chunkX, chunkZ, world);
+        if (reads.pendingColumns() > 0) reads.flushChunk(chunkX, chunkZ);
         Work w = ready.remove(key);
         if (w == null) return;
         w.queued = w.urgent = false;
@@ -169,7 +186,7 @@ public final class WorldService {
                     }
                 }
             }
-            reads.flush(); // open columns reach the surface model through the reads' floor observer
+            reads.flushChunk(chunkX, chunkZ); // open columns reach the surface model through the reads' floor observer
             boolean any = asked == 0;
             for (int dz = at; dz < 16 && !any; dz += step)
                 for (int dx = at; dx < 16 && !any; dx += step)
@@ -214,6 +231,8 @@ public final class WorldService {
 
     /** Serves queued chunks, urgent ones first, until the budget is spent: for hosts with one world thread. */
     public void serveAll(HostWorld world, StepBudget budget) {
+        writes.flushAll(world);
+        reads.flushNow();
         for (int n = urgent.size(); n > 0 && !budget.spent(); n--) {
             long key = urgent.dequeueLong();
             if (onlyLimited(key)) urgent.enqueue(key);

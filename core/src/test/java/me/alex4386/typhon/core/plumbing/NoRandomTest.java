@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Nothing below the ground is rolled: the plumbing, the conduit physics and the fields use no random generator. */
 class NoRandomTest {
-    private static final String[] PACKAGES = {"plumbing", "physics", "field", "heat", "water", "gas"};
+    private static final String[] PACKAGES = {"plumbing", "physics", "field", "heat", "water", "gas", "express", "engine"};
     private static final String[] FORBIDDEN = {"java.util.Random", "RandomGenerator", "ThreadLocalRandom", "Math.random", "SecureRandom", "SplittableRandom"};
 
     @Test

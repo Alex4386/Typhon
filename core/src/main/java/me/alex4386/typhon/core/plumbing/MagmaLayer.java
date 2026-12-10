@@ -17,9 +17,13 @@ import java.io.IOException;
  * its domain and, per cell, the magma fraction, its composition, the sheet share, the melted share
  * of the rock, the reservoir id and the flags.
  *
- * <p>Nothing is compared with blocks when a region is read: until the expression step writes magma
- * as blocks there is nothing in the world to compare with. That step adds the {@code shown} mask and
- * the reconcile (blocks win against what was written).
+ * With them what block expression keeps: the share of each cell that froze and is still to be
+ * written as plutonic rock, and the masks of the blocks it drew ({@code shown}, {@code mush},
+ * {@code sheet}, {@code sheetMush}; one bit per block, written only where a bit is set).
+ *
+ * <p>Nothing is compared with blocks when a region is read, and nothing is read in the chunk-load
+ * path: block expression asks for a bulk read of each section it has drawn in, and compares when
+ * that is served (blocks win against what was written). Until then the section is closed to it.
  */
 final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
     static final class Region {
@@ -45,7 +49,7 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
 
     @Override
     public int version() {
-        return 1;
+        return 2;
     }
 
     @Override
@@ -80,8 +84,27 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
                 out.writeFloat(sec.melted[i]);
                 out.writeShort(sec.body[i]);
                 out.writeByte(sec.flags[i]);
+                out.writeFloat(sec.pluton[i]);
             }
+            mask(out, sec.shown);
+            mask(out, sec.mush);
+            mask(out, sec.sheet);
+            mask(out, sec.sheetMush);
         }
+    }
+
+    private static void mask(DataOutput out, long[] bits) throws IOException {
+        boolean any = false;
+        if (bits != null) for (long b : bits) any |= b != 0;
+        out.writeBoolean(any);
+        if (any) for (long b : bits) out.writeLong(b);
+    }
+
+    private static long[] mask(DataInput in) throws IOException {
+        if (!in.readBoolean()) return null;
+        long[] bits = new long[64];
+        for (int i = 0; i < 64; i++) bits[i] = in.readLong();
+        return bits;
     }
 
     @Override
@@ -108,11 +131,17 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
                 sec.melted[i] = in.readFloat();
                 sec.body[i] = in.readShort();
                 sec.flags[i] = in.readByte();
+                sec.pluton[i] = in.readFloat();
+                if (!(sec.pluton[i] >= 0 && sec.pluton[i] <= 1)) throw new IOException("a magma cell that cannot be");
                 if (!(sec.m[i] >= 0 && sec.m[i] <= 1) || !(sec.sheetM[i] >= 0) || !(sec.melted[i] >= 0 && sec.melted[i] <= 1)
                         || !Float.isFinite(sec.silica[i]) || !Float.isFinite(sec.h2o[i]) || !Float.isFinite(sec.co2[i]) || !Float.isFinite(sec.sulfur[i]))
                     throw new IOException("a magma cell that cannot be");
                 if (sec.m[i] > 0 || sec.sheetM[i] > 0) sec.used++;
             }
+            sec.shown = mask(in);
+            sec.mush = mask(in);
+            sec.sheet = mask(in);
+            sec.sheetMush = mask(in);
             region.sections.put(index, sec);
         }
         return region;

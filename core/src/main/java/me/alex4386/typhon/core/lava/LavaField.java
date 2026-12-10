@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import me.alex4386.typhon.core.lava.LavaGround.Ground;
 import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.engine.BlockWriter;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.BlockPos;
 import me.alex4386.typhon.core.platform.HostWorld;
@@ -336,10 +337,42 @@ public final class LavaField {
      * @param world where the blocks are written; the terrain is read through the world's {@link LavaWorld#reads}
      */
     public void step(HostWorld world, double elapsed) {
-        ceiling = world.maxY() == HostWorld.UNKNOWN ? Integer.MAX_VALUE : world.maxY() - 1;
+        if (lava.writer != null)
+            throw new IllegalStateException("this field's world steps its lava itself (the lava engine of its runtime)");
+        run(world, elapsed);
+    }
+
+    /**
+     * The same step for a field of a world's runtime, called by its lava engine: nothing here touches
+     * the world. Terrain is read from the cached reads (a column not cached yet is asked for and is
+     * there after the world was next served), and blocks are queued in the world's {@code BlockWriter}
+     * within the lava class's allowance.
+     */
+    public void advance(double elapsed) {
+        if (lava.writer == null) throw new IllegalStateException("a field outside a runtime is stepped with step(world, seconds)");
+        run(null, elapsed);
+    }
+
+    /** Chunks with a parked cell whose column was not cached: read by the next step, and tried again then. */
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet recheck = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
+    /** Columns asked for ahead of a flow front per missing neighbour, while reads are deferred: a tick holds this many sweeps. */
+    private int ahead;
+
+    private void run(HostWorld world, double elapsed) {
+        int top = (world != null ? world : lava.reads.world()).maxY();
+        ceiling = top == HostWorld.UNKNOWN ? Integer.MAX_VALUE : top - 1;
         stepStart = seconds;
-        lava.adopt(world);
-        lava.refreshTerrain();
+        ahead = world == null ? (int) Math.clamp(Math.ceil(elapsed / dt), 1, 4) : 0;
+        if (world != null) {
+            lava.adopt(world);
+            lava.refreshTerrain();
+        }
+        if (!recheck.isEmpty()) {
+            // columns that were not cached when their cells were to be written have been read since
+            for (long chunk : recheck) unpark(Keys.columnX(chunk), Keys.columnZ(chunk));
+            recheck.clear();
+        }
         if (++calls % UNPARK_CALLS == 0) unparkAll();
         double display = settings.get(Settings.SCALE_LAVA_DISPLAY_THICKNESS);
         if (display != displayM) {
@@ -392,7 +425,17 @@ public final class LavaField {
                     / (WATER_HEAT_CAPACITY * Math.max(0, 100 - config.waterC) + VAPORISATION_J_PER_KG);
             steamJ = 0;
         }
-        sync(world, config.maxBlocksPerStep);
+        if (world != null) {
+            sync(world, config.maxBlocksPerStep);
+        } else {
+            sync(null, lava.writer.allowance(BlockWriter.LAVA));
+            if (!dirty.isEmpty()) lava.writer.unmet(BlockWriter.LAVA, dirty.size());
+        }
+    }
+
+    /** Cell updates of the last step: what the lava engine counts as its work. */
+    public int lastUpdates() {
+        return updates;
     }
 
     /** Reads the columns the last sweep ran into, in one call, and lets the vents' lava out. */
@@ -567,7 +610,12 @@ public final class LavaField {
             if (out[k] <= 0) continue;
             Cell to = cell.neighbours[k];
             if (to == null) to = cellAt(cell.x + DX[k], cell.z + DZ[k], hint(cell));
-            if (to == null) continue;
+            if (to == null) {
+                // the answer comes a tick later, which holds several sweeps: the columns beyond are asked for with it
+                for (int a = 2; a <= ahead + 1 && !lava.reads.cached(cell.x + DX[k], cell.z + DZ[k]); a++)
+                    lava.reads.request(cell.x + a * DX[k], cell.z + a * DZ[k], hint(cell));
+                continue;
+            }
             receive(to, out[k] * share, cell.t, cell.silica, cell.vent);
             moved += out[k] * share;
         }
@@ -929,6 +977,8 @@ public final class LavaField {
      */
     private void sync(HostWorld world, int budget) {
         written = 0;
+        syncAlters = 0;
+        BlockWriter writer = world == null ? lava.writer : null;
         while (!dirty.isEmpty()) {
             Cell cell = dirty.peek();
             long column = Keys.column(cell.x, cell.z);
@@ -947,16 +997,29 @@ public final class LavaField {
             boolean convert = floor != null && cell.veneer == 0;
             int cost = (solid || kind != cell.shownKind ? Math.max(blocks, cell.shown) : Math.abs(blocks - cell.shown))
                     + (convert ? 1 : 0);
-            if (written > 0 && written + cost > budget) break; // the rest keeps its place for the next step
+            if (written > 0 && written + syncAlters + cost > budget) break; // the rest keeps its place for the next step
+            // through the world's writer a column taller than the allowance waits for a tick that has room for it,
+            // unless no tick ever has (it is taller than the whole budget)
+            if (writer != null && cost > budget && cost <= writer.limit()) break;
             dirty.poll();
             // asked at the highest block it writes: its floor where it shows nothing (a film, or the top of the world)
             int tall = Math.max(blocks, cell.shown);
-            if (!world.open(cell.x, tall == 0 ? cell.base : Math.min(cell.base + 1, ceiling), cell.z)) {
+            boolean open, cached = true;
+            if (world != null) {
+                open = world.open(cell.x, tall == 0 ? cell.base : Math.min(cell.base + 1, ceiling), cell.z);
+            } else {
+                // the column as the cached reads know it: closed where its chunk is not loaded or the block is protected
+                cached = lava.reads.cached(cell.x, cell.z);
+                if (!cached) lava.reads.request(cell.x, cell.z, hint(cell));
+                open = cached && lava.reads.state(cell.x, cell.z) == HostWorld.STATE_OPEN;
+            }
+            if (!open) {
                 long chunk = Keys.column(cell.x >> 4, cell.z >> 4);
                 ArrayList<Cell> waiting = parked.get(chunk);
                 if (waiting == null) parked.put(chunk, waiting = new ArrayList<>());
                 waiting.add(cell);
                 parkedColumns.add(column);
+                if (!cached) recheck.add(chunk); // read by the time of the next step
                 continue;
             }
             cell.queued = false;
@@ -969,8 +1032,10 @@ public final class LavaField {
                     put(cell, i, top = rock(cell, i), HostWorld.MODE_PLACE);
                 } else if (i > cell.shown || kind != cell.shownKind) {
                     put(cell, i, kind, HostWorld.MODE_PLACE);
+                    if (writer != null && i > cell.shown) contact(writer, cell.x, cell.base + i, cell.z, i == 1);
                 }
             }
+            lava.held(cell, cell.shown, solid ? 0 : blocks);
             cell.shown = solid ? 0 : blocks; // rock is the world's from here on
             cell.shownKind = kind;
             if (solid) {
@@ -981,7 +1046,48 @@ public final class LavaField {
                 lava.touch(cell.region);
             }
         }
-        if (written > 0) world.place(written, wx, wy, wz, wk, wm);
+        if (written == 0) return;
+        if (world != null) {
+            world.place(written, wx, wy, wz, wk, wm);
+        } else {
+            for (int i = 0; i < written; i++) writer.place(BlockWriter.LAVA, wx[i], wy[i], wz[i], wk[i], wm[i]);
+        }
+    }
+
+    /** Alterations queued by the pass of {@link #sync} that is running: they share the tick's blocks with its lava. */
+    private int syncAlters;
+
+    /**
+     * What new lava touches burns or bakes: the contact alteration of the blocks beside it (and under
+     * the first block of a column), queued in the alteration class while that has room. The lava does
+     * not wait for it.
+     */
+    private void contact(BlockWriter writer, int x, int y, int z, boolean floor) {
+        // the lava of this pass is queued after it: its blocks count against the same tick
+        if (writer.allowance(BlockWriter.ALTER) - written < 5) {
+            writer.unmet(BlockWriter.ALTER, 5);
+            return;
+        }
+        syncAlters += floor ? 5 : 4;
+        int op = me.alex4386.typhon.core.express.Alteration.CONTACT.ordinal();
+        writer.alter(BlockWriter.ALTER, x + 1, y, z, op);
+        writer.alter(BlockWriter.ALTER, x - 1, y, z, op);
+        writer.alter(BlockWriter.ALTER, x, y, z + 1, op);
+        writer.alter(BlockWriter.ALTER, x, y, z - 1, op);
+        if (floor) writer.alter(BlockWriter.ALTER, x, y - 1, z, op);
+    }
+
+    /** A queued write of this field's molten lava was refused: the cell is drawn again once its chunk can be written. */
+    void refused(Cell cell) {
+        lava.held(cell, cell.shown, 0);
+        cell.shown = 0;
+        if (cell.queued) return;
+        cell.queued = true;
+        long chunk = Keys.column(cell.x >> 4, cell.z >> 4);
+        ArrayList<Cell> waiting = parked.get(chunk);
+        if (waiting == null) parked.put(chunk, waiting = new ArrayList<>());
+        waiting.add(cell);
+        parkedColumns.add(Keys.column(cell.x, cell.z));
     }
 
     /** The rock of the block {@code above} the cell's floor (0: the floor itself), by composition and water depth. */
@@ -1034,9 +1140,13 @@ public final class LavaField {
      * the block budget: an admin's quick cool, or a change of the volcano's geometry. Lava still waiting
      * at a vent never erupts. Rock for closed columns keeps waiting ({@link Stats#waitingBlocks}); call
      * again, or {@link #step}, once they are open, and keep the field until then.
+     *
+     * @param world the world, if the caller's thread owns all of it; null in a runtime whose chunks
+     *              belong to several threads: the rock is then written as each chunk is served
      */
     public void freezeAll(HostWorld world) {
-        ceiling = world.maxY() == HostWorld.UNKNOWN ? Integer.MAX_VALUE : world.maxY() - 1;
+        int top = (world != null ? world : lava.reads.world()).maxY();
+        ceiling = top == HostWorld.UNKNOWN ? Integer.MAX_VALUE : top - 1;
         stepStart = seconds;
         inSweep = false;
         while (!active.isEmpty()) freeze(active.getLast());
@@ -1045,7 +1155,10 @@ public final class LavaField {
         sources.clear();
         debt = 0;
         unparkAll();
-        sync(world, Integer.MAX_VALUE);
+        // in a runtime the rock is queued in the world's writer, all of it: an admin's order is not rationed
+        sync(lava.writer != null ? null : world, Integer.MAX_VALUE);
+        // the caller owns the world it passes: written now. With null the blocks are written as their chunks are served
+        if (lava.writer != null && world != null) lava.writer.flushAll(world);
     }
 
     // --- what others read ---
@@ -1191,6 +1304,7 @@ public final class LavaField {
             standingM += cell.h;
             link(cell);
         }
+        lava.held(cell, 0, cell.shown);
         queue(cell); // whatever was waiting to be written is found again
         return true;
     }

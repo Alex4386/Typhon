@@ -97,18 +97,21 @@ public final class PhaseModel {
     }
 
     /**
-     * The plutonic rock classes. They become {@link BlockKind}s of their own in the expression step,
-     * which is the first to write them; until then {@link #volcanic} names the kind of the same
-     * composition that exists already.
+     * The plutonic rock classes: {@link #kind} is the block a frozen intrusion is written as, and
+     * {@link #volcanic} the extrusive rock of the same silica range, whose law the heat field steps
+     * a magma of that composition with.
      */
     public enum PlutonicRock {
-        GABBRO(BlockKind.BASALT), DIORITE(BlockKind.ANDESITE), GRANITE(BlockKind.RHYOLITE);
+        GABBRO(BlockKind.BASALT, BlockKind.GABBRO), DIORITE(BlockKind.ANDESITE, BlockKind.DIORITE), GRANITE(BlockKind.RHYOLITE, BlockKind.GRANITE);
 
         /** The extrusive rock of the same silica range. */
         public final BlockKind volcanic;
+        /** The block kind expression writes. */
+        public final BlockKind kind;
 
-        PlutonicRock(BlockKind volcanic) {
+        PlutonicRock(BlockKind volcanic, BlockKind kind) {
             this.volcanic = volcanic;
+            this.kind = kind;
         }
     }
 }

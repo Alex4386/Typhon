@@ -1,5 +1,7 @@
 package me.alex4386.typhon.fabric;
 
+import me.alex4386.typhon.core.express.Alteration;
+import me.alex4386.typhon.core.express.AlterationTable;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 
@@ -29,17 +31,24 @@ import java.util.Map;
 /** A dimension of a Fabric server (integrated or dedicated) as the simulation core sees it. */
 public record FabricWorld(ServerLevel level) implements HostWorld {
     /** The block each kind is placed as, and read back as. The same choices as the plugin's TyphonHost. */
-    private static final Map<BlockKind, Block> PLACED = new EnumMap<>(Map.of(
-            BlockKind.AIR, Blocks.AIR,
-            BlockKind.WATER, Blocks.WATER,
-            BlockKind.LAVA, Blocks.LAVA,
-            BlockKind.MOLTEN_CRUST, Blocks.MAGMA_BLOCK,
-            BlockKind.BASALT, Blocks.BASALT,
-            BlockKind.ANDESITE, Blocks.ANDESITE,
-            BlockKind.RHYOLITE, Blocks.GRANITE,
-            BlockKind.SCORIA, Blocks.BLACKSTONE,
-            BlockKind.ASH, Blocks.TUFF,
-            BlockKind.OBSIDIAN, Blocks.OBSIDIAN));
+    private static final Map<BlockKind, Block> PLACED = new EnumMap<>(BlockKind.class);
+
+    static {
+        PLACED.put(BlockKind.AIR, Blocks.AIR);
+        PLACED.put(BlockKind.WATER, Blocks.WATER);
+        PLACED.put(BlockKind.LAVA, Blocks.LAVA);
+        PLACED.put(BlockKind.MOLTEN_CRUST, Blocks.MAGMA_BLOCK);
+        PLACED.put(BlockKind.BASALT, Blocks.BASALT);
+        PLACED.put(BlockKind.ANDESITE, Blocks.ANDESITE);
+        PLACED.put(BlockKind.RHYOLITE, Blocks.GRANITE);
+        PLACED.put(BlockKind.SCORIA, Blocks.BLACKSTONE);
+        PLACED.put(BlockKind.ASH, Blocks.TUFF);
+        PLACED.put(BlockKind.OBSIDIAN, Blocks.OBSIDIAN);
+        // magma that froze at depth: the coarse rock of its composition. Granite reads back as RHYOLITE, which is the same block
+        PLACED.put(BlockKind.GABBRO, Blocks.SMOOTH_BASALT);
+        PLACED.put(BlockKind.DIORITE, Blocks.DIORITE);
+        PLACED.put(BlockKind.GRANITE, Blocks.GRANITE);
+    }
 
     /** The solid floor of a column: the highest block that is neither air nor fluid. */
     public static me.alex4386.typhon.core.platform.BlockPos floor(ServerLevel level, int x, int z) {
@@ -71,7 +80,8 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     private static final Map<Block, BlockKind> READ = new IdentityHashMap<>();
 
     static {
-        for (Map.Entry<BlockKind, Block> entry : PLACED.entrySet()) READ.put(entry.getValue(), entry.getKey());
+        // the first kind of a block wins: granite is RHYOLITE
+        for (Map.Entry<BlockKind, Block> entry : PLACED.entrySet()) READ.putIfAbsent(entry.getValue(), entry.getKey());
     }
 
     /** The position of the block being read. Server thread only, as everything of a HostWorld. */
@@ -107,6 +117,8 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         if (state.is(Blocks.GRAVEL)) return BlockKind.GRAVEL;
         if (state.is(Blocks.CLAY)) return BlockKind.CLAY;
         String name = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+        // before the rock they sit in: block expression leaves ore alone unless the world says otherwise
+        if (name.endsWith("_ore") || name.equals("ancient_debris") || name.startsWith("raw_") && name.endsWith("_block")) return BlockKind.ORE;
         if (name.contains("deepslate")) return BlockKind.DENSE_ROCK;
         if (name.contains("sandstone") || name.contains("terracotta")) return BlockKind.SEDIMENT;
         return BlockKind.ROCK;
@@ -226,6 +238,70 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
             floorY[i] = y;
             water[i] = depth;
             state[i] = STATE_OPEN;
+        }
+    }
+
+    /** Natural ground nobody would miss: no block entity, nothing unbreakable; ore only where the world allows it. */
+    @Override
+    public boolean convertible(int x, int y, int z, boolean ores) {
+        BlockPos pos = new BlockPos(x, y, z);
+        BlockState there = level.getBlockState(pos);
+        BlockKind kind = kind(there);
+        return HostWorld.ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW && (ores || kind != BlockKind.ORE)
+                && !there.hasBlockEntity() && there.getDestroySpeed(level, pos) >= 0;
+    }
+
+    /** The block of every id the alteration table answered with so far (null: the game has no such block). */
+    private static final Map<String, Block> TARGETS = new java.util.HashMap<>();
+    /** Most blocks of one tree that are looked at: a forest is not one tree. */
+    private static final int TREE_BLOCKS = 256;
+
+    /**
+     * The core's alteration table by block id. Plants are this host's routine: a tree is taken as a
+     * whole (its leaves when it is killed, leaves and wood when it is removed), anything else that
+     * burns goes. These changes are reported like any other block change.
+     */
+    @Override
+    public void alter(int n, int[] xs, int[] ys, int[] zs, byte[] ops) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int i = 0; i < n; i++) {
+            pos.set(xs[i], ys[i], zs[i]);
+            BlockState there = level.getBlockState(pos);
+            if (there.isAir() || !there.getFluidState().isEmpty() && there.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock) continue;
+            Alteration op = Alteration.of(ops[i]);
+            if (kind(there) == BlockKind.VEGETATION) {
+                AlterationTable.Plants plants = AlterationTable.plants(op);
+                if (plants == AlterationTable.Plants.KEEP) continue;
+                if (there.is(BlockTags.LOGS) || there.is(BlockTags.LEAVES)) tree(pos.immutable(), plants == AlterationTable.Plants.REMOVE);
+                else level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+                continue;
+            }
+            if (there.hasBlockEntity()) continue;
+            String id = BuiltInRegistries.BLOCK.getKey(there.getBlock()).toString(), to = AlterationTable.target(op, id);
+            if (to == null) continue;
+            Block target = TARGETS.computeIfAbsent(to, name -> BuiltInRegistries.BLOCK.getOptional(net.minecraft.resources.Identifier.parse(name)).orElse(null));
+            if (target != null && target != there.getBlock()) level.setBlock(pos, target.defaultBlockState(), Block.UPDATE_CLIENTS);
+        }
+    }
+
+    /** The tree a block is of: its leaves go, and its wood too where it is removed. */
+    private void tree(BlockPos start, boolean wood) {
+        java.util.ArrayDeque<BlockPos> open = new java.util.ArrayDeque<>();
+        java.util.HashSet<BlockPos> seen = new java.util.HashSet<>();
+        open.add(start);
+        seen.add(start);
+        while (!open.isEmpty() && seen.size() <= TREE_BLOCKS) {
+            BlockPos at = open.poll();
+            BlockState state = level.getBlockState(at);
+            boolean log = state.is(BlockTags.LOGS), leaves = state.is(BlockTags.LEAVES);
+            if (!log && !leaves) continue;
+            if (leaves || wood) level.setBlock(at, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dz = -1; dz <= 1; dz++)
+                    for (int dx = -1; dx <= 1; dx++) {
+                        BlockPos next = at.offset(dx, dy, dz);
+                        if (level.getChunkSource().getChunkNow(next.getX() >> 4, next.getZ() >> 4) != null && seen.add(next)) open.add(next);
+                    }
         }
     }
 

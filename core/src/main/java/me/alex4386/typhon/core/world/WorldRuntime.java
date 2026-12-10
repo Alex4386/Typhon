@@ -1,9 +1,11 @@
 package me.alex4386.typhon.core.world;
 
+import me.alex4386.typhon.core.engine.BlockWriter;
 import me.alex4386.typhon.core.engine.Diagnostics;
 import me.alex4386.typhon.core.engine.EngineSet;
 import me.alex4386.typhon.core.engine.StepBudget;
 import me.alex4386.typhon.core.engine.WorldService;
+import me.alex4386.typhon.core.express.BlockExpression;
 import me.alex4386.typhon.core.field.Domains;
 import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.field.Fields;
@@ -12,6 +14,7 @@ import me.alex4386.typhon.core.field.SurfaceModel;
 import me.alex4386.typhon.core.gas.GasField;
 import me.alex4386.typhon.core.heat.HeatField;
 import me.alex4386.typhon.core.inspect.Inspector;
+import me.alex4386.typhon.core.lava.LavaEngine;
 import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.lava.LavaWorld;
 import me.alex4386.typhon.core.platform.HostWorld;
@@ -75,6 +78,10 @@ public final class WorldRuntime implements AutoCloseable {
     /** The geometries field sections are in. */
     public final Domains domains = new Domains();
     public final WorldService service;
+    /** The one writer of blocks: every engine queues here, and a tick's writes are shared out between the classes. */
+    public final BlockWriter writes = new BlockWriter();
+    /** Writes the magma into the world's blocks and takes back what is done to them. */
+    public final BlockExpression express;
     public final HeatField heat;
     /** The water table: simulated only, no water block is ever written for it. */
     public final Groundwater water;
@@ -109,7 +116,7 @@ public final class WorldRuntime implements AutoCloseable {
         this.io = io;
         this.reads = new WorldReads(world);
         this.surface = new SurfaceModel(store);
-        this.service = new WorldService(reads, surface, engines);
+        this.service = new WorldService(reads, surface, engines, writes);
         this.heat = new HeatField(surface, domains, this::domainAt, settings, store, service);
         // the melt-source level is the bottom of the generated world; not the observed lava level, which a
         // world without natural lava has none of (and a lava flow near the first vent would be taken for it)
@@ -133,19 +140,28 @@ public final class WorldRuntime implements AutoCloseable {
         plumbing.bottomY(this::sourceY);
         plumbing.standingWater((x, z) -> reads.cached(x, z) ? reads.water(x, z) : 0);
         heat.bottom(plumbing);
-        engines.add(caves, 0.05);
-        // before the heat field: what the magma gives the ground this tick is conducted this tick
-        engines.add(plumbing, 0.25);
-        engines.add(heat, 1);
-        engines.add(water, 0.5);
-        engines.add(gas, 0.25);
         this.lava = store == null ? new LavaWorld(reads) : new LavaWorld(reads, store);
         lava.ambient = this::airC;
         lava.heat = heat;
+        lava.writer = writes;
+        lava.view = view;
+        writes.receipt(BlockWriter.LAVA, lava::receipt);
         heat.addSource(lava);
-        caves.ownLava(column -> lava.taken(Keys.columnX(column), Keys.columnZ(column)));
+        this.express = new BlockExpression(plumbing, surface, service, writes, view, settings);
+        engines.add(caves, 0.05);
+        // before the heat field: what the magma gives the ground this tick is conducted this tick
+        engines.add(plumbing, 0.25);
+        // after the plumbing: what erupts this tick flows this tick; before the heat field, which the flows warm
+        engines.add(new LavaEngine(lava), 1);
+        engines.add(heat, 1);
+        engines.add(water, 0.5);
+        engines.add(gas, 0.25);
+        // last: it draws what the tick made of the magma
+        engines.add(express, 0.25);
+        caves.ownLava(column -> lava.taken(Keys.columnX(column), Keys.columnZ(column))
+                || express.draws(Keys.columnX(column) >> Keys.SECTION_SHIFT, Keys.columnZ(column) >> Keys.SECTION_SHIFT));
         this.fields = new Fields(heat, water, gas, surface, lava, this::domainAt);
-        this.diagnostics = new Diagnostics(fields, engines, heat, water, gas, caves, service);
+        this.diagnostics = new Diagnostics(fields, engines, heat, water, gas, caves, service, writes);
         this.inspect = new Inspector(fields, settings);
         if (store != null) clockS = store.world().clockS();
         lava.clock(clockS);
@@ -235,6 +251,7 @@ public final class WorldRuntime implements AutoCloseable {
         if (store != null) {
             try {
                 runtime.domains.load(store.world().domains());
+                runtime.plumbing.cells.load();
                 if (store.world().heatBudget() != null) {
                     runtime.heat.budget.load(store.world().heatBudget());
                     runtime.heat.stored(runtime.heat.budget.storedJ);
@@ -410,7 +427,14 @@ public final class WorldRuntime implements AutoCloseable {
         sliceNanos = budgetNanos;
         service.newTick((int) settings.get(Settings.WATER_SCAN_SECTIONS_PER_TICK));
         for (WorldVolcano volcano : volcanoes.values()) volcano.plumbing.enabled = volcano.record.enabled; // hosts set the record
-        engines.step(clockS, budgetNanos);
+        writes.newTick((int) settings.get(Settings.WORLD_BLOCK_WRITES));
+        // the tick owns no chunk: a read of terrain that is not cached is asked for, and made when the world is served
+        reads.defer(true);
+        try {
+            engines.step(clockS, budgetNanos);
+        } finally {
+            reads.defer(false);
+        }
         heat.publish();
         view.publish();
         inspect.tick(tickCount);
@@ -434,16 +458,32 @@ public final class WorldRuntime implements AutoCloseable {
     }
 
     /**
-     * World access for one chunk: the bulk reads, surface probes and climate the engines asked for
-     * there. The caller owns the chunk (Folia: a region task; ask {@code service.pendingChunks} after {@link #tick}).
+     * World access for one chunk: the block writes queued there, and the bulk reads, terrain columns,
+     * surface probes and climate the engines asked for there. The caller owns the chunk (Folia: a
+     * region task; ask {@link #pendingChunks} after {@link #tick}).
      */
     public void serve(int chunkX, int chunkZ) {
+        lava.adopt(world, chunkX, chunkZ);
+        view.publishHeld();
         service.serve(chunkX, chunkZ, world, serveBudget());
+    }
+
+    /** Chunks with work for {@link #serve}: a host with region threads schedules one call for each after {@link #tick}. */
+    public void pendingChunks(java.util.function.LongConsumer chunkKeys) {
+        service.pendingChunks(chunkKeys);
+        lava.pendingChunks(chunkKeys);
+    }
+
+    /** Where players are (blocks): what is nearest to one is written first. */
+    public void viewers(int n, int[] xs, int[] zs) {
+        express.viewers(n, xs, zs);
     }
 
     /** {@link #serve} for every chunk with queued work: for hosts where one thread owns the whole world. Call right after {@link #tick}. */
     public void serveAll() {
         lava.adopt(world);
+        view.publishHeld();
+        lava.refreshTerrain();
         service.serveAll(world, serveBudget());
     }
 

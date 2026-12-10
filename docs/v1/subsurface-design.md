@@ -434,7 +434,7 @@ heat, K hydraulic conductivity (m/s), g = 9.81 m/s².
 | CLAY | 1800 | 1.2 | 1100 | −9 | 0.40 | 60 | 8.0 | 0 |
 | SULFUR, POTENT_SULFUR, SULFUR_SPIKE | 2000 | 0.27 | 710 | −8 | 0.10 | — | — | 1 |
 | CINNABAR | 2700 | 2.0 | 800 | −8 | 0.03 | — | — | 10 |
-| MAGMA_BLOCK, LAVA, MOLTEN_CRUST | from the magma cell | | | no water | 0 | | | |
+| LAVA, MOLTEN_CRUST (`magma_block`) | from the magma cell | | | no water | 0 | | | |
 | AIR, WATER, VEGETATION, OTHER, ICE, SNOW | void: k 0, K 0, porosity 0 (insulate, carry no groundwater) | | | | | | | |
 
 Rows for DIORITE, ROCK, DENSE_ROCK, SAND and CINNABAR are not in hephaestus and are chosen here
@@ -452,12 +452,13 @@ gives a level of neutral buoyancy in a vanilla crust; S3 has a parameter-sweep t
 table value.
 
 `BlockKind` after this stage — writable: `AIR, WATER, LAVA, MOLTEN_CRUST, BASALT, ANDESITE, RHYOLITE,
-SCORIA, ASH, OBSIDIAN, MAGMA_BLOCK, GABBRO, DIORITE, GRANITE, SULFUR, POTENT_SULFUR, SULFUR_SPIKE,
-CINNABAR`; read-only: `ROCK, DENSE_ROCK, SEDIMENT, SOIL, SAND, GRAVEL, CLAY, ICE, SNOW, VEGETATION,
+SCORIA, ASH, OBSIDIAN, GABBRO, DIORITE, GRANITE, SULFUR, POTENT_SULFUR, SULFUR_SPIKE,
+CINNABAR`; read-only: `ORE, ROCK, DENSE_ROCK, SEDIMENT, SOIL, SAND, GRAVEL, CLAY, ICE, SNOW, VEGETATION,
 OTHER`. Both `ground()` switches (`HostWorld.ground`, `LavaWorld.ground`) become exhaustive with no
 `default`, and a core test asserts every kind is classified. Host palette (flagged choice, one table
-line per host): `GABBRO → minecraft:blackstone` (does not generate in the overworld, so it reads
-back unambiguously), `DIORITE → diorite`, `GRANITE → granite`, `MAGMA_BLOCK → magma_block`.
+line per host): `GABBRO → minecraft:smooth_basalt` (blackstone is `SCORIA` already, and a block
+reads back as one kind), `DIORITE → diorite`, `GRANITE → granite`; mush is `MOLTEN_CRUST`, which is
+`magma_block` already (no separate `MAGMA_BLOCK` kind, see "S4 as built").
 
 `PhaseModel` — the one phase diagram. `LavaRheology` and `MagmaSystemConfig` delegate to it from S3
 (their own liquidus/solidus fields and constants are deleted; tests are re-baselined on purpose).
@@ -1156,7 +1157,7 @@ water (`Q_spring`, boil-off) out of its own cell, which is what spaces features.
 | FUMAROLE | steam flux > what the soil condenses, `k (boil_s − T_surface)/R / L_v`; table below the floor | `WorldEffect.FUMAROLE(intensity = flux)`: particles and sound, no blocks |
 | SULFUR_DEPOSIT | deposit thickness `sulfurKgPerM2 / ρ_S ≥ scale.sulfurDisplayThickness` (default 0.02 m, a display scale like `scale.lavaDisplayThickness`) | one `SULFUR` block per display thickness (that mass is debited); `SULFUR_SPIKE` on sulfur once its neighbours are sulfur. Open: whether vanilla grows a spike by itself is unverified; if the S5 game test shows it does not, Typhon places the second segment from the next display thickness |
 | HOT_SPRING | head ≥ ground (spring discharge > 0), 37 °C ≤ `shallowC` < `boil_s` | pit 1 to 4 deep (depth = head excess in blocks, at most vanilla's 4), water sources; the floor becomes `POTENT_SULFUR` once the column has scrubbed sulfur (vanilla: bubbling pool with nausea) |
-| GEYSER (periodic) | `boil_s ≤ shallowC ≤ boil_r`, saturation ≥ 0.6, resupply < boil-off | pool as above + `MAGMA_BLOCK` under the potent sulfur |
+| GEYSER (periodic) | `boil_s ≤ shallowC ≤ boil_r`, saturation ≥ 0.6, resupply < boil-off | pool as above + `MOLTEN_CRUST` (`magma_block`) under the potent sulfur |
 | GEYSER (continuous) | `shallowC > boil_r`, Darcy resupply ≥ boil-off | pool + a held `LAVA` source under the potent sulfur |
 | CINNABAR | 80–160 °C, saturation ≥ 0.5, a spring or geyser in the cell or a neighbour, scrubbed sulfur present | `CINNABAR` converts pool-rim rock |
 | biome | `world.biomeChanges` on and a POTENT_SULFUR feature exists | `HostWorld.setBiome(x, y, z, SULFUR_CAVES)` (optional host method) |
@@ -1324,7 +1325,16 @@ Everything not derived. Material properties and published law coefficients are n
 | service: 25 % of the world's slice on top of it, at least 0.1 ms per tick | `WorldRuntime.serve` (S1) | performance | bulk reads are world access, outside the engines' slice; becomes a share of the `caves` reader in S2 |
 | `RockTable` rows of ROCK, DENSE_ROCK, SAND; all SiO2 and H2O columns | materials (S1) | chosen | the hephaestus table has no generic crust; neighbours' values |
 | `MAX_CHANGE_PER_SUBSTEP` 0.01 | `MagmaSystem` | numerical | existing |
-| cell shift `s`, blackstone as gabbro | expression | display | block resolution, like `scale.lavaDisplayThickness` |
+| cell shift `s`, smooth basalt as gabbro (S4: blackstone is `SCORIA`) | expression | display | block resolution, like `scale.lavaDisplayThickness` |
+| write shares LAVA 50 %, MAGMA 25 %, FEATURE 12.5 %, ALTER 12.5 % of `world.blockWrites` (800) | `BlockWriter` (S4) | performance | what is seen first gets most; a share nobody asks for goes to the others |
+| `WALL_PROBE` 4 blocks; cavity extent looked at up to 8 blocks each way | thin-wall check (S4) | performance | bounds the walk per dug block; a thicker septum is not checked |
+| hot rock (peak ≥ 300 °C) at half its tensile strength | thin-wall check (S4) | chosen | strength falls with temperature; one step because the field keeps one grade |
+| rank jitter 0.05 | which blocks of a cell are drawn (S4) | presentation | large enough to break ties of the interpolation, too small to reorder a real gradient |
+| breach credit at most 64 blocks | `Breach` (S4) | numerical | flow a tick's writes could not use is not saved up for a burst |
+| lava asks up to 4 columns ahead of an unread neighbour | `LavaField.advance` (S4) | numerical | covers the tick between asking for a column and its read |
+| tree of at most 256 blocks | Fabric `FabricWorld.alter` (S4) | performance | a forest is not one tree |
+| contact rock is deepslate | `AlterationTable` (S4) | display | an alteration carries no composition |
+| breach blocks packed with 12 bits of y (−2048 … 2047) | `CavityFlow.pack` (S4) | representation | one long per block; covers every vanilla world height |
 | `FIXED_SURFACE` water ≥ 2 blocks never evaporates | effects | world protection | removing a sea block by block is not evaporation at this scale |
 | dike breadth = min(source breadth, depth of its base) | `Plumbing.nucleate` (S3) | geometric closure | the breadth of a blade is not solved for; a dike is not broader than it can grow tall |
 | a sill opens at the tip or at a crust layer top, whichever has the greater overpressure over strength | `Plumbing.settle` (S3) | closure | the overpressure profile of a static column has its maximum at a density step; only layer tops are tried |
@@ -1497,7 +1507,7 @@ The simulation is authoritative; blocks are its expression, written late and onl
 | Cell state | Blocks |
 |---|---|
 | `m > 0`, X < `plumbing.lockUp` | `round(m × blocksPerCell)` blocks of `LAVA` (source, held) |
-| `m > 0`, lock-up ≤ X, T ≥ solidus | the same count of `MAGMA_BLOCK` (mush) |
+| `m > 0`, lock-up ≤ X, T ≥ solidus | the same count of `MOLTEN_CRUST` (`magma_block`, mush) |
 | `m > 0`, T < solidus | the same count of `PhaseModel.plutonic(silica)`: `GABBRO` (< 52 wt%), `DIORITE` (< 63), `GRANITE` |
 | rock with `peakC` ≥ 300 °C | `Alteration.BAKE` once (baked bit); `Alteration.CONTACT` on rock blocks adjacent to a shown lava or magma block |
 | thin sheet (dike, sill) or conduit crossing the cell, real thickness ≥ `scale.sheetDisplayThickness` | every block the sheet plane (or the conduit axis, out to its radius) crosses, one block thick: `LAVA` while molten and flowing, `MAGMA_BLOCK` when locked up or plugging, plutonic rock when frozen. A continuous wall or pipe, not one block per cell. Thinner sheets are not drawn. The true volume stays in the sheet |
@@ -1532,7 +1542,7 @@ fraction, from the outside in:
 | rock or cave air ≥ `effects.warmRock` (60 °C) | sparse heat-shimmer particles on exposed rock faces, low ambient rumble | S5 |
 | ≥ 100 °C | water touching the rock boils away with steam (the kept evaporation effect); exposed hot faces hiss | S5 |
 | `peakC` ≥ 300 °C | `Alteration.BAKE` (above) | S4 |
-| wall rock above its solidus, `m` rising from 0 | `MAGMA_BLOCK` speckle whose density is `m` (rule below) | S4 |
+| wall rock above its solidus, `m` rising from 0 | `MOLTEN_CRUST` speckle whose density is `m` (rule below) | S4 |
 | `m` high and X < lock-up | `LAVA` | S4 |
 
 - The speckle is the mush rule of the table above applied to a wall cell that is melting: the
@@ -1603,7 +1613,7 @@ the plate stress exceeds the rock's tensile strength:
 
 - `σ = 0.75 ΔP (a / t)²` (clamped circular plate), with `ΔP` = magma pressure at the wall minus the
   cavity pressure, `a` = half the cavity's width facing the body, `t` = the rock thickness between
-  them, both in metres through `GeoScale`. Failure when `σ > rock.tensileStrength` (a setting; hot
+  them, both in metres through `GeoScale`. Failure when `σ` exceeds `RockTable.tensileStrengthPa` of the septum's rock (per kind, not a setting; hot
   rock above `peakC` 300 °C counts at half strength, flagged in 2.12).
 - On failure the septum blocks along the shortest line are removed and the ordinary `Breach` runs
   through the opening. So a tunnel dug close to a highly pressurised chamber bursts by itself, and
@@ -1612,8 +1622,10 @@ the plate stress exceeds the rock's tensile strength:
   erupts, and for how long, is decided by the pressure left after the head `ρ_m g Δz` to that exit.
   A shaft from the surface down to a chamber is therefore a possible eruption path.
 - No periodic scan. The check runs on events only: a block turning to air in a section whose cell
-  flag `nearBody` is set (a cell within `express.wallProbe` = 4 blocks of a shown lava or magma
-  block; maintained when expression writes), and a cell's expression changing next to known air.
+  flag `nearBody` is set (a section with a drawn lava or magma block, or one of its six
+  neighbours; the walk itself goes `WALL_PROBE` = 4 blocks; maintained when expression writes).
+  A cell's expression changing next to known air is not a trigger as built (S4): a body growing
+  into a cave breaches the ordinary way.
   The probe is a bounded walk of bit tests on `FieldView.holds` and `HostWorld.open`; mining
   elsewhere costs one flag lookup.
 - Tests: a septum of given thickness holds below and fails above the analytic pressure; no check
@@ -2526,12 +2538,12 @@ Two parts:
 
 Scope: `engine/BlockWriter` (shared budget, parking, `LavaField.sync` rerouted, lava-field
 stepping moved into the `lava` engine of `WorldRuntime.tick`), writable `BlockKind` additions
-(`MAGMA_BLOCK, GABBRO, DIORITE, GRANITE`) on both hosts, `express` (`BlockExpression`, `shown`
+(`GABBRO, DIORITE, GRANITE`, read-only `ORE`) on both hosts, `express` (`BlockExpression`, `shown`
 mask, change queue, `holds`, reconcile, `blockChanged`, water contact, `Breach`),
 `AlterationTable` + `Alteration` + `HostWorld.alter` on both hosts (`BAKE`, `CONTACT`),
 `FieldView.holds`, the `shown` part of `magma.cells` (earlier layers were wired by their own
-steps), delete and re-scale through `Domains`, `Host.viewers` (position snapshots only, for write
-priority). Paper: `TyphonWorlds` suppression hooks on `FieldView.holds`, fire
+steps), delete and re-scale through `Domains`, viewer positions set on the runtime by the host
+(`WorldRuntime.viewers`, snapshots only, for write priority). Paper: `TyphonWorlds` suppression hooks on `FieldView.holds`, fire
 events, bucket rule; `VolcanoLavaFlow` no longer steps fields or calls metamorphism itself.
 Fabric: mixins on `FieldView.holds`, `FabricWorld.alter`, game tests.
 
@@ -2547,6 +2559,107 @@ breach extrudes, magma survives save and reload and an unloaded region catches u
 blocks written per tick never exceed `world.blockWrites` and each class gets its share (test with
 lava and magma writing at once); no listener takes the world lock (test: every hook reads
 `FieldView`); the lighting cost per 1000 lava blocks is reported.
+
+**S4 as built** (what differs from the text above and from sections 1.1, 3 and 5, and why):
+
+- **The lava arrangement kept: the engine.** The fields are stepped by the `lava` engine inside
+  `WorldRuntime.tick`, after `plumbing` and before `heat`, and touch no world there
+  (`LavaField.advance`; `LavaField.step(HostWorld, s)` remains for a `LavaWorld` used on its own
+  and throws inside a runtime). A column that is not cached reads as a wall and is asked for
+  (`WorldReads.defer`), and is read when its chunk is next served; to pay for that tick of latency a
+  cell that meets an unread neighbour asks for `clamp(ceil(elapsed / dt), 1, 4)` columns beyond it.
+  `LavaRegionsTest` runs the same flow down a slope across chunk borders on a host with one world
+  thread and on one where every read and write is made by the task of its chunk (any other access
+  fails the test): after 900 ticks both fronts are at the same block, with the same 5078 cells, and
+  were so at every look. The fallback (`EngineSet.stepOnly("lava")` under the region's thread) was
+  not needed and is not wired.
+- **Parking is kept for lava, as the field's own sync state.** A lava cell whose column is closed
+  (not loaded, protected, not read yet) waits in the field's `parked` lists as before S4; that is
+  "the lava field's own sync state" of section 3, not a queue of the writer. `BlockWriter` itself
+  holds only the blocks of chunks that are flushed in the same tick (`serve`) and tells each class
+  what became of them (`Receipt`: written, or refused because the block was not open or not what
+  the mode asks for). A refused molten lava cell is drawn again; refused *rock* of a lava cell is
+  lost on a region host (its chunk unloaded between the tick and its task), which is counted
+  (`LavaWorld.refusedRock`) and not repaired. Limits of a region host, stated: the staggered
+  terrain refresh runs only in `serveAll`, and stored lava is adopted chunk by chunk as chunks
+  load (`LavaWorld.adopt(world, cx, cz)`, named by `WorldRuntime.pendingChunks`).
+- **Shares.** An allowance is the budget less what is queued and less what each other class is
+  expected to take of its own share, which is what it asked for in the last tick (queued plus
+  `unmet`). So a class has its share from the tick after it starts asking, and one that asks for
+  nothing leaves it. Alterations take beyond their share only what nobody asked for (they ran first
+  in the tick and took the magma's spare otherwise). One exception to the budget, kept from the
+  field: a lava column taller than the whole budget is written in one tick, since no tick would
+  ever have room for it.
+- **No `MAGMA_BLOCK` kind.** `MOLTEN_CRUST` already is `magma_block` on both hosts (the lava
+  field's crust); mush and plugged sheets are written as that kind. A second kind for one block
+  could not be read back apart.
+- **Gabbro is `smooth_basalt`, not blackstone.** `SCORIA` is blackstone on both hosts and a block
+  reads back as one kind. Granite is the block of `RHYOLITE` already and reads back as that.
+  `ORE` is a read-only kind (ores, ancient debris, raw-metal blocks) with the generic crust's row.
+- **Frozen magma is written once and let go.** S3 empties a cell that freezes; it now notes the
+  fraction in `pluton[cell]`. Expression turns the cell's drawn blocks to `PhaseModel.plutonic`
+  rock (and draws the count for magma that froze before it was ever seen), then clears the bits and
+  the note: the rock is the world's, a player changing it releases nothing and costs nothing.
+  A cell whose fraction falls (an eruption or a breach drew the body down at its roof) turns its
+  worst-ranked blocks to the same rock; a roof that collapses into the void is not modelled.
+- **What is saved.** `magma.cells` is layer version 2: per cell `pluton`, and per section the masks
+  `shown`, `mush` (those of `shown` that are magma blocks), `sheet` and `sheetMush` (display blocks
+  of dikes, sills, conduits and cavity flows); the flags `BAKE_DUE` and `BAKED` join the cell
+  flags, so a magma section also exists where rock only baked. Floats stay floats (S3). No
+  migration: older files are set aside. `MagmaCells` now reads its regions after the domains
+  (`load()`), which the S3 constructor did before them (a world with stored magma lost it at
+  reopen; found by the first test that reopens one). `volcano.json` is format 3 (`flows`).
+- **Rank.** Bilinear interpolation of the fraction (of `pluton` for frozen cells) between cell
+  centres at the block, plus 0.05 × a hash of the block's coordinates, so near-ties speckle.
+  Blocks are added or taken only when a cell's count changes: a body does not shimmer.
+- **Sections, not cells, are queued,** and only observed ones are compared. A section with
+  something to draw asks for a bulk read (priority over the cave walk) and is closed again when it
+  unloads. Reads are bounded by `water.scanSectionsPerTick` (4 per tick): that, not the write
+  budget, limits how fast a large body first appears; raise it for worlds with big bodies.
+  `nearBody` is a flag of the section (and its six neighbours), not of the cell; the neighbours are
+  read once, so that a cave beside a body is known.
+- **Breach lava is a `CavityFlow`,** a sheet with its own enthalpy and block list, not magma
+  cells: one block of lava in a cell of air and rock would average to a cold cell and freeze in
+  the tick it arrived. It cools by the sheet law and is handed to the cells when frozen. Filling is
+  lowest block first from one frontier per feeding body, at the slot law with the aperture of one
+  block's height, with at most 64 blocks of unspent credit. A block is filled only in an observed
+  section and only if it still is air when written (`MODE_FILL`). The sky is `y` above
+  `SurfaceModel.topY` of an observed column; an unobserved column is never sky.
+- **Thin walls.** As specified, on a block reported as changed to air in a `nearBody` section; the
+  walk goes at most `WALL_PROBE` = 4 blocks in the six axis directions to a drawn lava block,
+  through natural ground only. `a` is half the smaller extent of the cavity across the direction
+  (air run, at most 8 blocks each way), `t` the septum. The strength is
+  `RockTable.tensileStrengthPa` of the first septum block, not a setting `rock.tensileStrength`:
+  the table has it per rock and one number for all rock would contradict it. The second trigger
+  of the text (a cell's expression changing beside known air) is not implemented: a body that
+  grows towards a cave reaches it and breaches the ordinary way.
+- **Alterations carry no composition:** `CONTACT` makes stone deepslate (the contact rock a
+  vanilla crust has) where the text says "rock of the intruding composition". Trees and plants are
+  the hosts' routines (`AlterationTable.plants`: killed by `BAKE`, removed by `CONTACT`); the Paper
+  `VolcanoMetamorphism.metamorphoseBlock` now asks the same table. Baking is per cell, once
+  (`BAKED`), for the cells of a heat section whose peak passed 300 °C.
+- **Viewers** are set on the runtime by the host every 16 ticks (`WorldRuntime.viewers`), not
+  asked through `Host`; the queue of sections is sorted by distance to the nearest one every 16
+  steps.
+- **Hosts.** Both ask `FieldView.holds` (published, lock-free; a block is held from the tick its
+  write is queued). Paper: flow, form, ignite/burn from held lava, bucket (held magma may be
+  bucketed and is debited through the reported change; a flow's lava by `allowPickUp` of the
+  nearest vent); the rock palette and vent bookkeeping of lava writes go through a router by
+  nearest vent; `VolcanoLavaFlow` sets no source while its vent's chunk is not loaded. Fabric:
+  the three mixins plus `LavaFluid.randomTick` (fire). Bucket changes are reported as block changes.
+- **Found by the game tests on a real level, and fixed.** (1) `CavityFlow.pack` kept 22 bits of x
+  and z, so a breach more than two million blocks from the origin filled nothing; it now keeps 26
+  bits of each and y in the top 12 bits, signed, so that the frontier's order is lowest block
+  first below zero too. The limit is flagged: a breach is not followed above y 2047 or below
+  −2048 (a taller world needs a second long). (2) Lava taken up from the store when its chunk is
+  served is held from that call (`FieldView.publishHeld`), not from the next tick's publish:
+  vanilla would have moved it in between. (3) With time for one section per tick, expression
+  kept working on the first unfinished section of its queue; an unfinished section now goes to
+  the back. (4) S2: the seating of a changed specific yield took the difference of two floats in
+  float, so the groundwater budget was off by a rounding of the cell's mass; it is taken in double.
+- **Measured** (`ExpressionBenchmark`, test world, one thread): expression about 900 blocks/ms,
+  flush and receipts about 350 blocks/ms, `FieldView.holds` 10 ns, a block change away from magma
+  8 ns, an idle step 4 µs. The Fabric game test logs the cost of 1000 lava blocks on a real level.
 
 ### S5 — geothermal features and effects
 

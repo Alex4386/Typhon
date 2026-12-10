@@ -1,0 +1,288 @@
+package me.alex4386.typhon.core.engine;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.platform.Keys;
+
+import java.util.Arrays;
+import java.util.function.LongConsumer;
+
+/**
+ * Every block the engines of one world write, under one budget ({@code world.blockWrites} per tick).
+ * Engines queue writes while they step, which touches no world; the writes of a chunk are made by
+ * {@link #flush} on a thread that owns the chunk, and each one is answered through the
+ * {@link Receipt} of its class: made, or refused.
+ *
+ * <p>Nothing is kept for chunks that are not loaded: a write whose block is not open when its
+ * chunk is flushed is refused, and its writer finds it again when it next compares what it wants
+ * with what it has drawn.
+ *
+ * <p>Each class has a guaranteed share of the budget; what a class did not ask for goes to the
+ * others. Shares are performance constants (flagged in the design's table of chosen constants).
+ * Used under the world lock.
+ */
+public final class BlockWriter {
+    /** Write classes. */
+    public static final int LAVA = 0, MAGMA = 1, FEATURE = 2, ALTER = 3, CLASSES = 4;
+    public static final String[] NAMES = {"lava", "magma", "feature", "alter"};
+    /** Guaranteed share of {@code world.blockWrites} per class. */
+    public static final double[] SHARE = {0.5, 0.25, 0.125, 0.125};
+
+    /**
+     * Modes beyond those of {@link HostWorld#place}; the host sees {@link HostWorld#MODE_PLACE} for
+     * all of them once the writer has checked the block.
+     * <ul>
+     * <li>{@link #MODE_NATURAL}: only {@link HostWorld#convertible} ground, ore excluded;
+     * <li>{@link #MODE_NATURAL_ORES}: the same, ore included;
+     * <li>{@link #MODE_OWN}: only a block that still is lava or molten crust (one the writer drew);
+     * <li>{@link #MODE_FILL}: only air;
+     * <li>{@link #MODE_DRY}: only water;
+     * <li>{@link #MODE_ALTER}: an alteration, the kind byte is the {@code Alteration} ordinal.
+     * </ul>
+     * {@link HostWorld#MODE_PLACE} is checked for a loaded section only (the lava fields look at
+     * protection when they read a column); every other mode also needs {@link HostWorld#open}.
+     */
+    public static final byte MODE_NATURAL = 16, MODE_NATURAL_ORES = 17, MODE_OWN = 18, MODE_FILL = 19, MODE_DRY = 20, MODE_ALTER = 21;
+
+    /** Told of every queued write once its chunk was flushed. Called on the flushing thread, under the world lock. */
+    public interface Receipt {
+        /**
+         * @param kind ordinal of the {@code BlockKind} written, or of the {@code Alteration} for {@link #MODE_ALTER}
+         * @param done false: the block was not open, or was not what the mode asks for; nothing was changed
+         */
+        void written(int x, int y, int z, int kind, byte mode, boolean done);
+    }
+
+    private static final class Chunk {
+        int n;
+        int[] x = new int[16], y = new int[16], z = new int[16];
+        byte[] kind = new byte[16], mode = new byte[16], cls = new byte[16];
+
+        void add(int cls, int bx, int by, int bz, int kindOrOp, byte mode) {
+            if (n == x.length) {
+                int size = n * 2;
+                x = Arrays.copyOf(x, size);
+                y = Arrays.copyOf(y, size);
+                z = Arrays.copyOf(z, size);
+                kind = Arrays.copyOf(kind, size);
+                this.mode = Arrays.copyOf(this.mode, size);
+                this.cls = Arrays.copyOf(this.cls, size);
+            }
+            x[n] = bx;
+            y[n] = by;
+            z[n] = bz;
+            kind[n] = (byte) kindOrOp;
+            this.mode[n] = mode;
+            this.cls[n++] = (byte) cls;
+        }
+    }
+
+    private static final BlockKind[] KINDS = BlockKind.values();
+    private static final int LAVA_ORDINAL = BlockKind.LAVA.ordinal(), CRUST_ORDINAL = BlockKind.MOLTEN_CRUST.ordinal();
+
+    private final Long2ObjectOpenHashMap<Chunk> chunks = new Long2ObjectOpenHashMap<>();
+    private final Receipt[] receipts = new Receipt[CLASSES];
+    private int limit = Integer.MAX_VALUE;
+    /** Blocks queued this tick, and what each class asked for in the tick before (queued plus what it said it left). */
+    private final int[] used = new int[CLASSES], wanted = new int[CLASSES], demand = new int[CLASSES];
+    private int usedTotal;
+    private final long[] written = new long[CLASSES], refused = new long[CLASSES];
+    /** The most blocks any tick queued so far: what tests hold against the limit. */
+    public int peakPerTick;
+
+    // scratch of flush
+    private int[] px = new int[64], py = new int[64], pz = new int[64], ax = new int[64], ay = new int[64], az = new int[64];
+    private BlockKind[] pk = new BlockKind[64];
+    private byte[] pm = new byte[64], ao = new byte[64];
+    private boolean[] done = new boolean[64];
+
+    /** A tick begins: {@code limit} blocks ({@code world.blockWrites}) may be queued until the next. */
+    public void newTick(int limit) {
+        this.limit = Math.max(0, limit);
+        peakPerTick = Math.max(peakPerTick, usedTotal);
+        for (int c = 0; c < CLASSES; c++) {
+            wanted[c] = used[c] + demand[c];
+            used[c] = demand[c] = 0;
+        }
+        usedTotal = 0;
+    }
+
+    public int limit() {
+        return limit;
+    }
+
+    public void receipt(int cls, Receipt receipt) {
+        receipts[cls] = receipt;
+    }
+
+    private int share(int cls) {
+        return (int) Math.ceil(limit * SHARE[cls]);
+    }
+
+    /**
+     * Blocks this class may still queue this tick: the budget less what is queued and less what the
+     * other classes are still expected to take of their own shares (what they asked for in the last
+     * tick, at most their share). A class that asks for nothing leaves its share to the others; one
+     * that starts asking has its share from the next tick on.
+     *
+     * <p>Alterations are the one class that does not take what the others leave while any of them
+     * still wants it: they have their share, and beyond it only what nobody asked for. Rock beside
+     * lava can be baked a tick later; lava that is not drawn cannot be seen.
+     */
+    public int allowance(int cls) {
+        if (limit == Integer.MAX_VALUE) return Integer.MAX_VALUE;
+        int left = limit - usedTotal;
+        if (cls == ALTER) {
+            int spare = left;
+            for (int o = 0; o < CLASSES; o++) if (o != cls) spare -= Math.max(0, wanted[o] - used[o]);
+            return Math.max(0, Math.min(left, Math.max(spare, share(cls) - used[cls])));
+        }
+        for (int o = 0; o < CLASSES; o++) if (o != cls) left -= Math.max(0, Math.min(share(o), wanted[o]) - used[o]);
+        return Math.max(0, left);
+    }
+
+    /** A class had this many more blocks to write than its allowance let it: counted as asked for. */
+    public void unmet(int cls, int blocks) {
+        demand[cls] += Math.max(0, blocks);
+    }
+
+    /** Queues one block. The allowance is the caller's to respect ({@link #allowance}). */
+    public void place(int cls, int x, int y, int z, BlockKind kind, byte mode) {
+        add(cls, x, y, z, kind.ordinal(), mode);
+    }
+
+    /** Queues one alteration: {@code op} is the ordinal of an {@code express.Alteration}. */
+    public void alter(int cls, int x, int y, int z, int op) {
+        add(cls, x, y, z, op, MODE_ALTER);
+    }
+
+    private void add(int cls, int x, int y, int z, int kindOrOp, byte mode) {
+        long key = Keys.column(x >> 4, z >> 4);
+        Chunk chunk = chunks.get(key);
+        if (chunk == null) chunks.put(key, chunk = new Chunk());
+        chunk.add(cls, x, y, z, kindOrOp, mode);
+        used[cls]++;
+        usedTotal++;
+    }
+
+    /** Blocks queued since the tick began, of all classes and of one. */
+    public int queuedThisTick() {
+        return usedTotal;
+    }
+
+    public int queuedThisTick(int cls) {
+        return used[cls];
+    }
+
+    /** Chunks with queued writes. */
+    public int pending() {
+        return chunks.size();
+    }
+
+    public boolean pending(long chunkKey) {
+        return chunks.containsKey(chunkKey);
+    }
+
+    public void pendingChunks(LongConsumer chunkKeys) {
+        for (long key : chunks.keySet()) chunkKeys.accept(key);
+    }
+
+    /** Blocks written, and writes refused, since the writer was made. */
+    public long written() {
+        long sum = 0;
+        for (long w : written) sum += w;
+        return sum;
+    }
+
+    public long written(int cls) {
+        return written[cls];
+    }
+
+    public long refused(int cls) {
+        return refused[cls];
+    }
+
+    private void grow(int n) {
+        if (px.length >= n) return;
+        int size = Math.max(n, px.length * 2);
+        px = new int[size];
+        py = new int[size];
+        pz = new int[size];
+        ax = new int[size];
+        ay = new int[size];
+        az = new int[size];
+        pk = new BlockKind[size];
+        pm = new byte[size];
+        ao = new byte[size];
+        done = new boolean[size];
+    }
+
+    /**
+     * Makes the queued writes of one chunk: one {@link HostWorld#place} and one {@link HostWorld#alter},
+     * then the receipts in the order the writes were queued. The caller owns the chunk.
+     */
+    public void flush(int chunkX, int chunkZ, HostWorld world) {
+        Chunk chunk = chunks.remove(Keys.column(chunkX, chunkZ));
+        if (chunk == null) return;
+        int n = chunk.n, places = 0, alters = 0;
+        grow(n);
+        int lastSection = Integer.MIN_VALUE;
+        boolean sectionLoaded = false;
+        for (int i = 0; i < n; i++) {
+            int x = chunk.x[i], y = chunk.y[i], z = chunk.z[i];
+            byte mode = chunk.mode[i];
+            if (y >> 4 != lastSection) {
+                lastSection = y >> 4;
+                sectionLoaded = world.loaded(chunkX, lastSection, chunkZ);
+            }
+            boolean ok = sectionLoaded;
+            if (ok && mode != HostWorld.MODE_PLACE) {
+                ok = world.open(x, y, z);
+                if (ok) {
+                    switch (mode) {
+                        case MODE_NATURAL -> ok = world.convertible(x, y, z, false);
+                        case MODE_NATURAL_ORES -> ok = world.convertible(x, y, z, true);
+                        case MODE_OWN -> {
+                            int there = world.kind(x, y, z).ordinal();
+                            ok = there == LAVA_ORDINAL || there == CRUST_ORDINAL;
+                        }
+                        case MODE_FILL -> ok = world.kind(x, y, z) == BlockKind.AIR;
+                        case MODE_DRY -> ok = world.kind(x, y, z) == BlockKind.WATER;
+                        default -> {}
+                    }
+                }
+            }
+            done[i] = ok;
+            if (!ok) continue;
+            if (mode == MODE_ALTER) {
+                ax[alters] = x;
+                ay[alters] = y;
+                az[alters] = z;
+                ao[alters++] = chunk.kind[i];
+            } else {
+                px[places] = x;
+                py[places] = y;
+                pz[places] = z;
+                pk[places] = KINDS[chunk.kind[i]];
+                pm[places++] = mode == HostWorld.MODE_CONVERT ? HostWorld.MODE_CONVERT : HostWorld.MODE_PLACE;
+            }
+        }
+        if (places > 0) world.place(places, px, py, pz, pk, pm);
+        if (alters > 0) world.alter(alters, ax, ay, az, ao);
+        for (int i = 0; i < n; i++) {
+            int cls = chunk.cls[i];
+            if (done[i]) written[cls]++;
+            else refused[cls]++;
+            Receipt receipt = receipts[cls];
+            if (receipt != null) receipt.written(chunk.x[i], chunk.y[i], chunk.z[i], chunk.kind[i], chunk.mode[i], done[i]);
+        }
+    }
+
+    /** {@link #flush} for every chunk with queued writes: for hosts where one thread owns the whole world. */
+    public void flushAll(HostWorld world) {
+        if (chunks.isEmpty()) return;
+        long[] keys = chunks.keySet().toLongArray();
+        for (long key : keys) flush(Keys.columnX(key), Keys.columnZ(key), world);
+    }
+}

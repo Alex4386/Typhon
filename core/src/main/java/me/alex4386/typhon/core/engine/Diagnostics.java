@@ -26,12 +26,14 @@ public final class Diagnostics {
     private final EngineSet engines;
     private final HeatField heat;
     private final WorldService service;
+    private final BlockWriter writes;
     private final Groundwater water;
     private final GasField gas;
     private final CaveObserver caves;
     private final FieldSample sample = new FieldSample();
 
-    public Diagnostics(Fields fields, EngineSet engines, HeatField heat, Groundwater water, GasField gas, CaveObserver caves, WorldService service) {
+    public Diagnostics(Fields fields, EngineSet engines, HeatField heat, Groundwater water, GasField gas, CaveObserver caves, WorldService service, BlockWriter writes) {
+        this.writes = writes;
         this.fields = fields;
         this.engines = engines;
         this.heat = heat;
@@ -101,6 +103,10 @@ public final class Diagnostics {
         lines.add(f("world service: %d sections read (%.1f µs each), %d surfaces, %d chunks queued, %d waiting for a load",
                 service.sectionsRead, service.sectionsRead == 0 ? 0.0 : service.readNanos / 1e3 / service.sectionsRead,
                 service.surfacesRead, service.pending(), service.waiting()));
+        lines.add(f("block writer: %d per tick (peak %d queued), %d waiting; written lava %d, magma %d, feature %d, alter %d; refused %d, %d, %d, %d",
+                writes.limit(), writes.peakPerTick, writes.pending(), writes.written(BlockWriter.LAVA), writes.written(BlockWriter.MAGMA),
+                writes.written(BlockWriter.FEATURE), writes.written(BlockWriter.ALTER), writes.refused(BlockWriter.LAVA),
+                writes.refused(BlockWriter.MAGMA), writes.refused(BlockWriter.FEATURE), writes.refused(BlockWriter.ALTER)));
         return lines;
     }
 

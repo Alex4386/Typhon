@@ -43,7 +43,10 @@ public final class RockTable {
                 case RHYOLITE -> row(kind, 2450, 2.5, 850, -8, 0.05, 72, 0.5, 15);
                 case OBSIDIAN -> row(kind, 2400, 1.3, 840, -10, 0.01, 72, 0.3, 15);
                 // silica NaN: the world's rock.crustSilica and rock.deepCrustSilica
-                case ROCK -> row(kind, 2650, 2.5, 800, -8, 0.03, Double.NaN, 1.0, 15);
+                case ROCK, ORE -> row(kind, 2650, 2.5, 800, -8, 0.03, Double.NaN, 1.0, 15);
+                case GRANITE -> row(kind, 2650, 3.0, 790, -10, 0.01, 72, 0.5, 15);
+                case DIORITE -> row(kind, 2800, 2.5, 820, -10, 0.01, 58, 0.5, 15);
+                case GABBRO -> row(kind, 3000, 2.2, 840, -10, 0.01, 50, 0.3, 15);
                 case DENSE_ROCK -> row(kind, 2850, 2.5, 800, -10, 0.01, Double.NaN, 0.5, 15);
                 case SEDIMENT -> row(kind, 2400, 2.5, 900, -6, 0.15, 66, 3.0, 5);
                 case SCORIA -> row(kind, 1500, 0.5, 900, -3, 0.50, 50, 0.5, 1);
@@ -141,7 +144,7 @@ public final class RockTable {
      * @param crustSilica,deepCrustSilica the world's {@code rock.crustSilica} and {@code rock.deepCrustSilica}
      */
     public static double silicaWt(BlockKind kind, double crustSilica, double deepCrustSilica) {
-        return kind == BlockKind.ROCK ? crustSilica : kind == BlockKind.DENSE_ROCK ? deepCrustSilica : SILICA[kind.ordinal()];
+        return kind == BlockKind.ROCK || kind == BlockKind.ORE ? crustSilica : kind == BlockKind.DENSE_ROCK ? deepCrustSilica : SILICA[kind.ordinal()];
     }
 
     /** Bound H2O (wt%) that melting sets free. */

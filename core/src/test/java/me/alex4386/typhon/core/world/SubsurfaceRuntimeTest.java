@@ -121,7 +121,7 @@ class SubsurfaceRuntimeTest {
         world.owned = GuardedWorld.NOTHING;
         runtime.tick(1, NO_LIMIT);
         List<Long> chunks = new ArrayList<>();
-        runtime.service.pendingChunks(chunks::add);
+        runtime.pendingChunks(chunks::add);
         for (long chunk : chunks) {
             world.owned = chunk;
             runtime.serve(Keys.columnX(chunk), Keys.columnZ(chunk));
@@ -257,7 +257,6 @@ class SubsurfaceRuntimeTest {
                 assertTrue(kinds == world.kindCalls && probes == world.probeCalls && loads == world.loadedCalls && reads == world.sectionReads,
                         "a tick of the engines reads nothing from the world");
                 runtime.serveAll();
-                field.step(world, runtime.settings.get(Settings.SCALE_TIME));
                 if (t == 300) field.source(0, 0, 0, BASALT);
             }
             double lost = field.groundLossJ(), delivered = runtime.heat.deliveredJ(runtime.lava);

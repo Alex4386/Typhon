@@ -92,9 +92,57 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
     long sequence;
     private int pendingCells, adoptCalls;
     private boolean adoptNow;
+    /** Chunks that loaded while stored cells waited: where a host with region threads adopts. */
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet adoptChunks = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
 
     /** Since this object was made: ground entries and cells dropped because the blocks no longer matched, and cells of fields that do not exist. */
     public long groundDropped, cellsDropped, orphansDropped;
+
+    /**
+     * The block writer of the world's runtime, or null for a lava world used on its own. With a writer
+     * the fields are stepped by the runtime's lava engine ({@link LavaField#advance}), read terrain
+     * from the cached reads only and queue their blocks here; without, {@link LavaField#step} reads
+     * and writes the world itself.
+     */
+    public me.alex4386.typhon.core.engine.BlockWriter writer;
+    /** Where the blocks the fields hold are published for listeners on other threads, or null. */
+    public me.alex4386.typhon.core.field.FieldView view;
+
+    /** Told of every block a field's queued write put in the world: for a host that keeps books per vent. */
+    public interface Written {
+        void block(int x, int y, int z, BlockKind kind);
+    }
+
+    public Written onWritten;
+    /** Queued lava writes that were refused when their chunk was flushed: molten cells are drawn again, rock is lost. */
+    public long refusedMolten, refusedRock;
+    /** Sections whose stored ground could not be compared with the blocks while the fields stepped: done when the world is next served. */
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet unverifiedGround = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
+    /** The receipt of the lava class of the world's writer. */
+    public void receipt(int x, int y, int z, int kind, byte mode, boolean done) {
+        if (done) {
+            if (onWritten != null) onWritten.block(x, y, z, KINDS[kind]);
+            return;
+        }
+        for (Cell cell = columns.get(Keys.column(x, z)); cell != null; cell = cell.below) {
+            if (cell.rock < 0 && y > cell.base && y <= cell.base + Math.max(1, cell.shown)) {
+                refusedMolten++;
+                cell.field.refused(cell);
+                return;
+            }
+        }
+        refusedRock++;
+    }
+
+    private static final BlockKind[] KINDS = BlockKind.values();
+
+    /** A cell shows {@code to} blocks where it showed {@code from}: the blocks held change with it. */
+    void held(Cell cell, int from, int to) {
+        if (view == null || from == to) return;
+        for (int i = Math.min(from, to) + 1; i <= Math.max(from, to); i++)
+            view.hold(me.alex4386.typhon.core.field.FieldView.HOLD_LAVA, cell.x, cell.base + i, cell.z, to > from);
+    }
 
     /** Says that a ground lookup met a section whose data cannot be used yet. */
     static final Ground UNVERIFIED = new Ground();
@@ -276,7 +324,7 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
      * the ticks of a period. Called by every field's step, on the thread that may touch its chunks;
      * the share of a tick is taken once, whoever calls.
      */
-    void refreshTerrain() {
+    public void refreshTerrain() {
         int period = terrainRefreshTicks;
         if (period <= 0 || reads.tiles() == 0) return;
         if (refreshTick != ticks) {
@@ -291,7 +339,10 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
      * are taken up at the next step, and frozen lava that could not be written there is tried again.
      */
     public void columnLoaded(int cx, int cz) {
-        if (pendingCells > 0) adoptNow = true;
+        if (pendingCells > 0) {
+            adoptNow = true;
+            if (writer != null) adoptChunks.add(Keys.column(cx, cz));
+        }
         for (int i = 0; i < fields.size(); i++) fields.get(i).unpark(cx, cz);
     }
 
@@ -364,7 +415,7 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
         return switch (kind) {
             case AIR, WATER, LAVA, MOLTEN_CRUST, VEGETATION, OTHER -> false;
             case BASALT, ANDESITE, RHYOLITE, SCORIA, ASH, OBSIDIAN, ROCK, DENSE_ROCK, SEDIMENT, SOIL, SAND, GRAVEL,
-                    CLAY, ICE, SNOW -> true;
+                    CLAY, ICE, SNOW, GABBRO, DIORITE, GRANITE, ORE -> true;
         };
     }
 
@@ -399,7 +450,16 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
      */
     Ground groundAt(int x, int floorY, int z) {
         long regionKey = Keys.regionOf(x, floorY, z);
-        if (!ground.verify(Keys.sectionOf(x, floorY, z), reads.world())) return UNVERIFIED;
+        long section = Keys.sectionOf(x, floorY, z);
+        if (reads.deferred()) {
+            // the simulation step: the blocks are compared when the world is next served
+            if (!ground.verified(section)) {
+                unverifiedGround.add(section);
+                return UNVERIFIED;
+            }
+        } else if (!ground.verify(section, reads.world())) {
+            return UNVERIFIED;
+        }
         LavaGround.Region region = ground.region(regionKey);
         if (region.columns.isEmpty()) return null;
         int local = LavaGround.local(x, z);
@@ -457,6 +517,7 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
 
     /** Takes a cell out of the column table and its region. */
     void release(Cell cell) {
+        held(cell, cell.shown, 0);
         long key = Keys.column(cell.x, cell.z);
         Cell top = columns.get(key);
         if (top == cell) {
@@ -551,16 +612,51 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
      * a call in between costs nothing.
      */
     public void adopt(HostWorld world) {
+        adoptChunks.clear();
+        adopt(world, true, 0);
+    }
+
+    /**
+     * {@link #adopt(HostWorld)} for one chunk, by the thread that owns it: only sections of that chunk
+     * are read. For hosts where no thread owns the whole world; {@link #pendingChunks} names the chunks.
+     */
+    public void adopt(HostWorld world, int chunkX, int chunkZ) {
+        long chunk = Keys.column(chunkX, chunkZ);
+        boolean loaded = adoptChunks.remove(chunk);
+        if (!loaded && unverifiedGround.isEmpty()) return;
+        adopt(world, false, chunk);
+    }
+
+    /** Chunks where stored lava or stored frozen ground waits to be compared with the world. */
+    public void pendingChunks(java.util.function.LongConsumer chunkKeys) {
+        for (long chunk : adoptChunks) chunkKeys.accept(chunk);
+        for (long section : unverifiedGround) {
+            long chunk = Keys.column(Keys.sectionX(section), Keys.sectionZ(section));
+            if (!adoptChunks.contains(chunk)) chunkKeys.accept(chunk);
+        }
+    }
+
+    private void adopt(HostWorld world, boolean all, long chunk) {
+        if (!unverifiedGround.isEmpty()) {
+            for (var it = unverifiedGround.iterator(); it.hasNext(); ) {
+                long section = it.nextLong();
+                if (!all && Keys.column(Keys.sectionX(section), Keys.sectionZ(section)) != chunk) continue;
+                if (ground.verify(section, world)) it.remove();
+            }
+        }
         if (pendingCells == 0) return;
-        if (!adoptNow && ++adoptCalls < ADOPT_POLL_CALLS) return;
-        adoptNow = false;
-        adoptCalls = 0;
+        if (all) {
+            if (!adoptNow && ++adoptCalls < ADOPT_POLL_CALLS) return;
+            adoptNow = false;
+            adoptCalls = 0;
+        }
         ArrayList<Pending> ready = new ArrayList<>();
         for (int r = unadopted.size() - 1; r >= 0; r--) {
             LavaCells.Region region = unadopted.get(r);
             // verify may drop cells and empty lists: collect the sections first
             long[] sections = region.pending.keySet().toLongArray();
             for (long section : sections) {
+                if (!all && Keys.column(Keys.sectionX(section), Keys.sectionZ(section)) != chunk) continue;
                 ArrayList<Pending> waiting = region.pending.get(section);
                 if (waiting != null && waiting.removeIf(p -> find(p.volcano, p.field) == null)) {
                     int gone = region.pendingCount;

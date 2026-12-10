@@ -13,7 +13,11 @@ import java.util.Arrays;
  * <p>Held per chunk, one value per {@link SurfaceModel#CELL} × CELL block columns: the temperature
  * of the ground (the shallow temperature the groundwater works out where heat lies under a column,
  * else the heat field's top cell), the gas hazard level of the air next to the ground and
- * the acid gas dose the ground has taken. {@code holds} joins with block expression.
+ * the acid gas dose the ground has taken.
+ *
+ * <p>{@link #holds} is held per 16³ section, one bit per block and layer: the blocks the lava
+ * fields, block expression and (later) geothermal features put in the world as lava and keep
+ * vanilla's fluid rules off.
  */
 public final class FieldView {
     /** Values per chunk. */
@@ -78,6 +82,78 @@ public final class FieldView {
         return chunk == null ? 0 : chunk.acid[index(x, z)];
     }
 
+    /** Who holds a block: the layers of {@link #hold}. */
+    public static final int HOLD_LAVA = 0, HOLD_EXPRESS = 1, HOLD_FEATURE = 2, HOLD_LAYERS = 3;
+    private static final int WORDS = 64;
+
+    private volatile Long2ObjectOpenHashMap<long[]> held = new Long2ObjectOpenHashMap<>();
+    private final Long2ObjectOpenHashMap<long[]> heldPending = new Long2ObjectOpenHashMap<>();
+
+    /**
+     * Whether the block is lava that Typhon put in the world and still moves itself (a lava field's
+     * lava, a chamber's, a dike's): vanilla must not let it flow, react with water or set fire.
+     * One hash probe and a bit test. Callable from any thread.
+     */
+    public boolean holds(int x, int y, int z) {
+        Long2ObjectOpenHashMap<long[]> map = held;
+        if (map.isEmpty()) return false;
+        long[] bits = map.get(Keys.sectionOf(x, y, z));
+        if (bits == null) return false;
+        int i = Keys.local(x, y, z), w = i >> 6;
+        return ((bits[w] | bits[WORDS + w] | bits[2 * WORDS + w]) & 1L << i) != 0;
+    }
+
+    /** {@link #holds} for one layer: who it is that holds the block. Callable from any thread. */
+    public boolean holds(int layer, int x, int y, int z) {
+        Long2ObjectOpenHashMap<long[]> map = held;
+        if (map.isEmpty()) return false;
+        long[] bits = map.get(Keys.sectionOf(x, y, z));
+        if (bits == null) return false;
+        int i = Keys.local(x, y, z);
+        return (bits[layer * WORDS + (i >> 6)] & 1L << i) != 0;
+    }
+
+    /** Sections with a held block. */
+    public int heldSections() {
+        return held.size();
+    }
+
+    private long[] editHeld(long sectionKey) {
+        long[] bits = heldPending.get(sectionKey);
+        if (bits == null) {
+            long[] old = held.get(sectionKey);
+            heldPending.put(sectionKey, bits = old == null ? new long[HOLD_LAYERS * WORDS] : old.clone());
+        }
+        return bits;
+    }
+
+    /** Holds or lets go of one block in a layer, in the next publish. Writer only. */
+    public void hold(int layer, int x, int y, int z, boolean on) {
+        long key = Keys.sectionOf(x, y, z);
+        int i = Keys.local(x, y, z), w = layer * WORDS + (i >> 6);
+        long[] pending = heldPending.get(key);
+        if (pending == null) {
+            long[] old = held.get(key);
+            if (old == null ? !on : (old[w] & 1L << i) != 0 == on) return; // as published already
+            pending = editHeld(key);
+        }
+        if (on) pending[w] |= 1L << i;
+        else pending[w] &= ~(1L << i);
+    }
+
+    /** Replaces a layer's bits of one section ({@code bits}: 64 longs at index {@code Keys.local}, or null for none). Writer only. */
+    public void hold(int layer, long sectionKey, long[] bits) {
+        if (bits == null && heldPending.get(sectionKey) == null && held.get(sectionKey) == null) return;
+        long[] pending = editHeld(sectionKey);
+        if (bits == null) Arrays.fill(pending, layer * WORDS, (layer + 1) * WORDS, 0);
+        else System.arraycopy(bits, 0, pending, layer * WORDS, WORDS);
+    }
+
+    private static boolean none(long[] bits) {
+        for (long b : bits) if (b != 0) return false;
+        return true;
+    }
+
     /** Chunks with anything published. */
     public int chunks() {
         return chunks.size();
@@ -117,6 +193,7 @@ public final class FieldView {
 
     /** Swaps in what changed since the last call: a copy of the chunk table with the new chunks. Costs nothing when nothing changed. */
     public void publish() {
+        publishHeld();
         if (pending.isEmpty()) return;
         Long2ObjectOpenHashMap<Chunk> next = chunks.clone();
         for (var entry : pending.long2ObjectEntrySet()) {
@@ -126,5 +203,20 @@ public final class FieldView {
         }
         pending.clear();
         chunks = next;
+    }
+
+    /**
+     * Swaps in the held blocks that changed since the last publish. Writer only. Also called when the
+     * world is served: lava taken up from the store there must be held before the host ticks its fluids.
+     */
+    public void publishHeld() {
+        if (heldPending.isEmpty()) return;
+        Long2ObjectOpenHashMap<long[]> next = held.clone();
+        for (var entry : heldPending.long2ObjectEntrySet()) {
+            if (none(entry.getValue())) next.remove(entry.getLongKey());
+            else next.put(entry.getLongKey(), entry.getValue());
+        }
+        heldPending.clear();
+        held = next;
     }
 }

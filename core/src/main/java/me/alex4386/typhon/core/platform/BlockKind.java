@@ -24,5 +24,13 @@ public enum BlockKind {
     /** Ice of any kind; solid ground for lava, void for the heat field. */
     ICE,
     /** Snow blocks (not the thin layer, which is OTHER). */
-    SNOW
+    SNOW,
+    // Added with block expression: the plutonic rocks a frozen intrusion is written as, and ore.
+    /** Coarse mafic rock: what basaltic magma freezes to at depth. */
+    GABBRO,
+    DIORITE,
+    /** Coarse felsic rock. A host whose RHYOLITE is the same block reads it back as RHYOLITE. */
+    GRANITE,
+    /** Any ore: solid ground that expression leaves alone unless {@code express.replaceOres} is on. Read only. */
+    ORE
 }

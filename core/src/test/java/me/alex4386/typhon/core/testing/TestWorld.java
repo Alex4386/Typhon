@@ -86,10 +86,28 @@ public class TestWorld implements HostWorld {
 
     @Override
     public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
+        placeCalls++;
+        placedBlocks += n;
         for (int i = 0; i < n; i++) {
             if (modes[i] == MODE_CONVERT && !HostWorld.ground(kind(xs[i], ys[i], zs[i]))) continue;
             set(xs[i], ys[i], zs[i], kinds[i]);
         }
+    }
+
+    /** Alterations applied, by block ({@code Keys.section}-style packing is not needed: x, y, z as given), newest last. */
+    public final java.util.ArrayList<int[]> alterations = new java.util.ArrayList<>();
+    public int placeCalls, placedBlocks;
+
+    @Override
+    public void alter(int n, int[] xs, int[] ys, int[] zs, byte[] ops) {
+        for (int i = 0; i < n; i++) alterations.add(new int[] {xs[i], ys[i], zs[i], ops[i]});
+    }
+
+    /** How many blocks were altered with that operation (ordinal of {@code Alteration}). */
+    public int altered(int op) {
+        int count = 0;
+        for (int[] a : alterations) if (a[3] == op) count++;
+        return count;
     }
 
     @Override

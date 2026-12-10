@@ -109,48 +109,22 @@ public class VolcanoMetamorphism {
         } else if (block.getType().isBurnable()) {
             this.setBlock(block, Material.AIR);
             return;
-        } else {
-
-            boolean typeOfDirt = VolcanoMetamorphism.isDirt(material);
-
-            if (block.isLiquid()) {
-                // if it is lava, cool it down if it is not registered
-                return;
-            }
-            
-            if (typeOfDirt) {
-                if (block.getType() == Material.COARSE_DIRT) {
-                    target = Material.STONE;
-                } else {
-                    target = Material.COARSE_DIRT;
-                }
-            } else if (blockTypeName.contains("cobblestone") || blockTypeName.contains("gravel") || blockTypeName.contains("infested")) {
-                if (blockTypeName.contains("infested")) {
-                    block.getWorld().playSound(block.getLocation(), Sound.ENTITY_SILVERFISH_DEATH, 1f, 0f);
-                }
-
-                target = Material.STONE;
-            } else if (material == Material.SAND) {
-                target = Material.SANDSTONE;
-            } else if (material == Material.RED_SAND) {
-                target = Material.RED_SANDSTONE;
-            } else if (material == Material.CLAY) {
-                target = Material.TERRACOTTA;
-            } else {
-                return;
-            }
         }
 
-        if (material == Material.STONE) {
-            target = VolcanoComposition.getExtrusiveRock(vent.lavaFlow.settings.silicateLevel);
-        } else if (blockTypeName.contains("copper")) {
-            target = oxidizeCopperBlock(block);
+        if (block.isLiquid()) return;
+        if (blockTypeName.contains("infested")) {
+            block.getWorld().playSound(block.getLocation(), Sound.ENTITY_SILVERFISH_DEATH, 1f, 0f);
         }
+
+        // the rules are the core's table, shared with the Fabric mod and with block expression
+        String to = me.alex4386.typhon.core.express.AlterationTable.target(
+                isLavaContact ? me.alex4386.typhon.core.express.Alteration.CONTACT : me.alex4386.typhon.core.express.Alteration.BAKE,
+                material.getKey().toString());
+        target = to == null ? null : Material.matchMaterial(to);
 
         if (target != null) {
             vent.lavaFlow.queueBlockUpdate(block, target);
         }
-        return;
     }
 
     public void setBlock(Block block, Material material) {

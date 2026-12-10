@@ -149,6 +149,14 @@ public class TyphonGameTest {
         helper.succeed();
     }
 
+    /** Ticks of a dimension as the server runs them: the simulation, then its reads and writes of the level. */
+    private static void pump(TyphonMod.Dimension in, int ticks) {
+        for (int i = 0; i < ticks; i++) {
+            in.runtime().tick(1);
+            in.runtime().serveAll();
+        }
+    }
+
     /**
      * A splash of basalt on a real level: shown as lava, held still by the mixins, frozen to rock.
      * It is kept in the world's store: it survives the dimension closing, and reconciles with the blocks.
@@ -175,13 +183,19 @@ public class TyphonGameTest {
 
         // three blocks' worth on the vent; one tick is enough for the column to be read and the lava to stand on it
         volcano.lava().add(x, z, volcano.scale().blocksToCubicMetres(3), new Magma(50, 1150, 0, 0));
-        volcano.stepLava(1);
+        pump(volcano.in, 3); // read the column, flow, write
         BlockKind shown = world.kind(x, y + 1, z);
         helper.assertTrue(shown == BlockKind.LAVA || shown == BlockKind.MOLTEN_CRUST, "lava stands on the vent, it is " + shown);
         helper.assertTrue(TyphonMod.holdsLava(level, new BlockPos(x, y + 1, z)), "the field holds its lava");
         helper.assertTrue(!TyphonMod.holdsLava(level, new BlockPos(x + 40, y + 1, z)), "and no other");
 
         helper.assertTrue(!TyphonMod.holdsLava(level, new BlockPos(x, y - 20, z)), "nor lava of a cave under its own");
+
+        // The columns around the vent are read when the world is served, a tick after the lava asked for
+        // them: it spreads over them in the ticks that follow.
+        for (int i = 0; i < 200 && volcano.lava().stats().cells() < 3; i++) pump(volcano.in, 1);
+        pump(volcano.in, 2);
+        helper.assertTrue(volcano.lava().stats().cells() >= 3, "the lava spreads from the vent: " + volcano.lava().stats());
 
         // Vanilla's fluid tick is run on every lava block the field shows. The field only places source
         // blocks, so flowing lava anywhere means vanilla moved it; the edge of the field has air beside it.
@@ -233,21 +247,23 @@ public class TyphonGameTest {
         TyphonMod.Dimension reopened = TyphonMod.dimension(level);
         FabricVolcano restored = TyphonMod.volcanoes.get("lavatest");
         helper.assertTrue(restored != null && restored != volcano && restored.core.uid() == volcano.core.uid(), "the volcano is back");
-        reopened.runtime().tick(1); // takes up the stored cells of loaded sections
-        restored.lava().step(reopened.world(), 0); // nothing simulated: the cells are only taken up
+        pump(reopened, 2); // takes up the stored cells of loaded sections, and publishes what is held
         LavaField.Stats resumed = restored.lava().stats();
         helper.assertTrue(reopened.runtime().lava.cellsDropped == 1 && reopened.runtime().lava.orphansDropped == 0,
                 "the block world wins: one cell dropped, " + reopened.runtime().lava.cellsDropped);
         helper.assertTrue(!TyphonMod.holdsLava(level, front) && level.getBlockState(front).isAir(), "the removed block stays removed");
         int heldAgain = 0;
         for (BlockPos pos : held) if (TyphonMod.holdsLava(level, pos)) heldAgain++;
-        helper.assertTrue(heldAgain == held.size() - 1, "the rest is held again: " + heldAgain + " of " + held.size());
+        StringBuilder seen = new StringBuilder();
+        for (BlockPos pos : held) seen.append(' ').append(level.getBlockState(pos).getBlock()).append(reopened.runtime().lava.holds(pos.getX(), pos.getY(), pos.getZ()) ? "+" : "-");
+        helper.assertTrue(heldAgain == held.size() - 1, "the rest is held again: " + heldAgain + " of " + held.size() + ":" + seen + ", " + resumed
+                + " after " + saved + ", clock " + reopened.runtime().clockS());
         helper.assertTrue(resumed.cells() >= 1 && resumed.droppedM3() > 0
                 && Math.abs(resumed.eruptedM3() - saved.eruptedM3()) < 1e-6 * saved.eruptedM3(),
                 "the field goes on where it was: " + resumed + " after " + saved);
         volcano = restored;
 
-        for (int i = 0; i < 5; i++) volcano.stepLava(TyphonMod.PERIOD_TICKS);
+        pump(volcano.in, (int) (5 * TyphonMod.PERIOD_TICKS));
         LavaField.Stats flowing = volcano.lava().stats();
         helper.assertTrue(flowing.cells() > 1, "the lava spreads, over " + flowing.cells() + " columns");
         helper.assertTrue(Math.abs(flowing.eruptedM3() - flowing.pendingM3() - flowing.fieldM3() - flowing.solidifiedM3()
@@ -412,7 +428,7 @@ public class TyphonGameTest {
         helper.assertTrue(runtime.water.flags(x, z) != me.alex4386.typhon.core.water.WaterPatch.ASSUMED, "the floor over the vent was seen");
         double[] balance = runtime.water.balanceKg();
         helper.assertTrue(Math.abs(balance[0] - balance[1]) <= 1e-9 * Math.max(1, balance[2]), "every kilogram of groundwater is booked: holds "
-                + balance[0] + ", booked " + balance[1]);
+                + balance[0] + ", booked " + balance[1] + " of " + balance[2] + " moved" + budgetOf(runtime.water.totalBudget()) + ", patches " + runtime.water.patchCount());
         double ppm = runtime.fields.ppm(me.alex4386.typhon.core.gas.GasSpecies.CO2, x, y + 1, z);
         helper.assertTrue(ppm > 0, "CO2 lies on the ground at the vent: " + ppm + " ppm");
         helper.assertTrue(Math.abs(runtime.gas.heldKg(me.alex4386.typhon.core.gas.GasSpecies.CO2)
@@ -437,6 +453,197 @@ public class TyphonGameTest {
             level.setBlockAndUpdate(start.offset(i, 0, 0), Blocks.AIR.defaultBlockState());
         }
         helper.succeed();
+    }
+
+    /**
+     * Magma under rock on a real level: drawn as lava that vanilla neither moves nor lets burn, a
+     * pressurised body that flows into a hole dug beside it, and a world that still holds it after
+     * a restart, with what the magma and the players did meanwhile.
+     */
+    @GameTest
+    public void magmaIsDrawnHeldBreachesAndSurvivesAReload(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        CommandSourceStack source = server.createCommandSourceStack().withLevel(level)
+                .withPosition(Vec3.atCenterOf(origin)).withSuppressedOutput();
+        FabricVolcano left = TyphonMod.volcanoes.get("magmatest"); // by a failed run
+        if (left != null) TyphonMod.remove(left);
+        server.getCommands().performPrefixedCommand(source, "typhon settings world scale.underground 50");
+        server.getCommands().performPrefixedCommand(source, "typhon create magmatest");
+        FabricVolcano volcano = TyphonMod.volcanoes.get("magmatest");
+        helper.assertTrue(volcano != null, "created");
+        TyphonMod.Dimension in = volcano.in;
+        me.alex4386.typhon.core.world.WorldRuntime runtime = in.runtime();
+        me.alex4386.typhon.core.field.CellGrid grid = volcano.core.domain().grid;
+        int size = 1 << grid.shift;
+        helper.assertTrue(size == 4, "cells of 4 x 4 blocks at the default scale: " + size);
+
+        // The test world's ground is a few blocks thick: the magma gets rock of its own, a block of stone
+        // over the plot, with the body in its middle. Cells are aligned to the grid.
+        int x0 = origin.getX() & -size, z0 = origin.getZ() & -size, y0 = volcano.y + 6;
+        int bx = x0 + 8, bz = z0 + 8, by = y0 + 4; // the body: 8 x 4 x 8 blocks from here
+        for (BlockPos pos : BlockPos.betweenClosed(x0, y0, z0, x0 + 23, y0 + 11, z0 + 23))
+            level.setBlock(pos, Blocks.STONE.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        level.setBlock(new BlockPos(bx + 1, by + 1, bz + 1), Blocks.IRON_ORE.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        for (int cx = x0 >> 4; cx <= x0 + 23 >> 4; cx++) for (int cz = z0 >> 4; cz <= z0 + 23 >> 4; cz++) runtime.service.requestSurface(cx, cz);
+        runtime.settings.set(Settings.EFFECTS_BREACH, 0); // first what stays where it is
+        pump(in, 10);
+
+        Magma basalt = new Magma(50, 1200, 0.5, 0);
+        for (int y = by; y < by + 4; y++)
+            for (int z = bz; z < bz + 8; z += size)
+                for (int x = bx; x < bx + 8; x += size) runtime.plumbing.cells.intrude(x, y, z, grid.volumeM3(y), basalt, y);
+        int lava = 0;
+        for (int i = 0; i < 400 && lava < 255; i++) {
+            pump(in, 1);
+            lava = 0;
+            for (BlockPos pos : BlockPos.betweenClosed(bx, by, bz, bx + 7, by + 3, bz + 7)) if (level.getBlockState(pos).is(Blocks.LAVA)) lava++;
+        }
+        pump(in, 2);
+        helper.assertTrue(lava == 255, "the body is drawn as lava, all but the ore in it: " + lava + " of 256 blocks");
+        helper.assertTrue(level.getBlockState(new BlockPos(bx + 1, by + 1, bz + 1)).is(Blocks.IRON_ORE), "ore is left alone");
+        helper.assertTrue(!volcano.core.plumbing.reservoirs().isEmpty(), "the cells are a reservoir");
+        int outside = 0, held = 0;
+        for (BlockPos pos : BlockPos.betweenClosed(x0 - 1, y0 - 1, z0 - 1, x0 + 24, y0 + 12, z0 + 24)) {
+            boolean body = pos.getX() >= bx && pos.getX() < bx + 8 && pos.getY() >= by && pos.getY() < by + 4 && pos.getZ() >= bz && pos.getZ() < bz + 8;
+            boolean isLava = level.getBlockState(pos).is(Blocks.LAVA);
+            if (isLava && !body) outside++;
+            if (TyphonMod.holdsLava(level, pos)) {
+                held++;
+                helper.assertTrue(isLava, "only lava is held: " + pos + " is " + level.getBlockState(pos));
+            }
+        }
+        helper.assertTrue(outside == 0 && held == 255, "exactly the body is lava, and all of it is held: " + outside + " outside, " + held + " held");
+
+        // A hole beside the body, with wood in it. Vanilla's fluid tick is run on every block of the body,
+        // and its random tick (the fire) many times: nothing flows and nothing burns.
+        BlockPos hole = new BlockPos(bx + 8, by + 1, bz + 4), wood = hole.east(), face = hole.west();
+        level.setBlock(hole, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        level.setBlock(hole.above(), Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        level.setBlock(wood, Blocks.OAK_PLANKS.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        pump(in, 6);
+        helper.assertTrue(level.getBlockState(face).is(Blocks.LAVA) && TyphonMod.holdsLava(level, face), "lava beside the hole");
+        for (BlockPos pos : BlockPos.betweenClosed(bx, by, bz, bx + 7, by + 3, bz + 7)) {
+            if (!level.getBlockState(pos).is(Blocks.LAVA)) continue;
+            level.getFluidState(pos).tick(level, pos, level.getBlockState(pos));
+        }
+        for (int i = 0; i < 400; i++) level.getFluidState(face).randomTick(level, face, level.getRandom());
+        pump(in, 4);
+        helper.assertTrue(level.getBlockState(hole).isAir() && level.getBlockState(hole.above()).isAir(), "chamber lava ran into the hole: "
+                + level.getBlockState(hole));
+        helper.assertTrue(level.getBlockState(wood).is(Blocks.OAK_PLANKS), "the wood is " + level.getBlockState(wood));
+        for (BlockPos pos : BlockPos.betweenClosed(x0 - 1, y0 - 1, z0 - 1, x0 + 24, y0 + 13, z0 + 24)) {
+            helper.assertTrue(!level.getBlockState(pos).is(net.minecraft.tags.BlockTags.FIRE), "chamber lava lit a fire at " + pos);
+            net.minecraft.world.level.material.FluidState fluid = level.getFluidState(pos);
+            helper.assertTrue(!fluid.is(net.minecraft.tags.FluidTags.LAVA) || fluid.isSource(), "vanilla lava ran to " + pos);
+        }
+        // the same random tick on lava that is nobody's does light the wood beside it: the test would see a fire
+        level.setBlock(wood, Blocks.STONE.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+
+        // The body under pressure, and the hole dug again: the magma comes out into it, and the body gives what it takes.
+        int reservoir = volcano.core.plumbing.reservoirs().get(0).id;
+        helper.assertTrue(volcano.core.plumbing.holdPressure(reservoir, 5e6), "the body is held at 5 MPa");
+        runtime.settings.set(Settings.EFFECTS_BREACH, 1);
+        level.setBlock(hole, Blocks.STONE.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        level.setBlock(hole.above(), Blocks.STONE.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        pump(in, 4);
+        level.setBlock(hole, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS); // a player digs
+        for (int i = 0; i < 200 && !level.getBlockState(hole).is(Blocks.LAVA); i++) pump(in, 1);
+        pump(in, 2);
+        double[] feed = new double[8];
+        boolean fed = volcano.core.plumbing.feedState(me.alex4386.typhon.core.plumbing.CavityFlow.RESERVOIR, reservoir, feed);
+        helper.assertTrue(level.getBlockState(hole).is(Blocks.LAVA), "a dug breach extrudes: the hole is " + level.getBlockState(hole)
+                + "; reservoirs " + volcano.core.plumbing.reservoirs().size() + ", fed " + fed + " " + java.util.Arrays.toString(feed)
+                + ", breaches " + runtime.express.breaches().size() + ", " + runtime.express.stats()
+                + ", wall checks " + runtime.express.wallChecks + ", open " + runtime.express.openSections() + " of " + runtime.express.trackedSections());
+        helper.assertTrue(TyphonMod.holdsLava(level, hole), "and what came out is held like the body");
+        helper.assertTrue(volcano.core.plumbing.flows().size() == 1 && volcano.core.plumbing.flows().get(0).blocks.size() == 1,
+                "one block of one outflow: " + volcano.core.plumbing.flows().size());
+        helper.assertTrue(level.getBlockState(hole.east()).is(Blocks.STONE) && level.getBlockState(hole.above()).is(Blocks.STONE),
+                "it fills the hole and takes no rock: " + level.getBlockState(hole.east()));
+
+        // A restart. Before it the magma grows by a layer that is not drawn yet; while the mod is away a
+        // block of the body is taken. Afterwards the layer is drawn and the taken block's magma is gone.
+        runtime.settings.set(Settings.EFFECTS_BREACH, 0);
+        volcano.core.plumbing.clearHolds();
+        for (int z = bz; z < bz + 8; z += size)
+            for (int x = bx; x < bx + 8; x += size) runtime.plumbing.cells.intrude(x, by + 4, z, grid.volumeM3(by + 4), basalt, by + 4);
+        double volume = runtime.plumbing.cells.volumeM3();
+        TyphonMod.close(level);
+        helper.assertTrue(!TyphonMod.holdsLava(level, face), "closed: nothing is held");
+        BlockPos taken = new BlockPos(bx + 5, by + 2, bz + 5);
+        level.setBlock(taken, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS
+                | net.minecraft.world.level.block.Block.UPDATE_KNOWN_SHAPE);
+        TyphonMod.Dimension reopened = TyphonMod.dimension(level);
+        FabricVolcano restored = TyphonMod.volcanoes.get("magmatest");
+        helper.assertTrue(restored != null && restored != volcano, "the volcano is back");
+        runtime = reopened.runtime();
+        helper.assertTrue(Math.abs(runtime.plumbing.cells.volumeM3() - volume) < 1e-6 * volume, "the magma is in the save: "
+                + runtime.plumbing.cells.volumeM3() + " of " + volume + " m³");
+        pump(reopened, 1);
+        helper.assertTrue(TyphonMod.holdsLava(level, face), "held from the first tick");
+        int layer = 0;
+        for (int i = 0; i < 400 && (layer < 64 || runtime.express.blocksGone == 0); i++) {
+            pump(reopened, 1);
+            layer = 0;
+            for (BlockPos pos : BlockPos.betweenClosed(bx, by + 4, bz, bx + 7, by + 4, bz + 7)) if (level.getBlockState(pos).is(Blocks.LAVA)) layer++;
+        }
+        pump(reopened, 4);
+        helper.assertTrue(layer == 64, "what the magma did before the restart is drawn after it: " + layer + " of 64 blocks");
+        helper.assertTrue(runtime.express.blocksGone == 1 && level.getBlockState(taken).isAir() && !TyphonMod.holdsLava(level, taken),
+                "the taken block stays taken, and its magma went with it: " + runtime.express.blocksGone);
+        helper.assertTrue(Math.abs(runtime.plumbing.cells.m(taken.getX(), taken.getY(), taken.getZ()) - 15f / 16) < 1e-4, "the cell holds fifteen sixteenths: "
+                + runtime.plumbing.cells.m(taken.getX(), taken.getY(), taken.getZ()));
+        helper.assertTrue(TyphonMod.holdsLava(level, face) && TyphonMod.holdsLava(level, hole), "the rest is held again");
+
+        // What a thousand lava blocks cost the level: the writes themselves, and the light that follows them.
+        FabricWorld world = reopened.world();
+        int n = 1000, k = 0;
+        int[] xs = new int[n], ys = new int[n], zs = new int[n];
+        BlockKind[] kinds = new BlockKind[n];
+        byte[] modes = new byte[n];
+        for (int y = 0; y < 10; y++) for (int z = 0; z < 10; z++) for (int x = 0; x < 10; x++, k++) {
+            xs[k] = x0 + 2 * x;
+            ys[k] = y0 + 16 + 2 * y;
+            zs[k] = z0 + 2 * z;
+            kinds[k] = BlockKind.LAVA;
+        }
+        net.minecraft.server.level.ThreadedLevelLightEngine light = level.getChunkSource().getLightEngine();
+        long start = System.nanoTime();
+        world.place(n, xs, ys, zs, kinds, modes);
+        long placed = System.nanoTime();
+        light.tryScheduleUpdate();
+        while (light.hasLightWork() && System.nanoTime() - placed < 20_000_000_000L) {
+            light.tryScheduleUpdate();
+            Thread.onSpinWait();
+        }
+        long lit = System.nanoTime();
+        TyphonMod.LOGGER.info(String.format("Typhon game test: 1000 lava blocks written in %.2f ms, their light updated in %.2f ms (off the server thread)",
+                (placed - start) / 1e6, (lit - placed) / 1e6));
+        java.util.Arrays.fill(kinds, BlockKind.AIR);
+        world.place(n, xs, ys, zs, kinds, modes);
+
+        // leave the plot as it was
+        server.getCommands().performPrefixedCommand(source, "typhon delete magmatest");
+        helper.assertTrue(!TyphonMod.volcanoes.containsKey("magmatest"), "deleted");
+        pump(reopened, 40); // the magma froze with its volcano: its blocks are written as rock
+        int molten = 0;
+        for (BlockPos pos : BlockPos.betweenClosed(x0 - 1, y0 - 1, z0 - 1, x0 + 24, y0 + 12, z0 + 24)) {
+            if (level.getBlockState(pos).is(Blocks.LAVA) || level.getBlockState(pos).is(Blocks.MAGMA_BLOCK)) molten++;
+            helper.assertTrue(!TyphonMod.holdsLava(level, pos), "nothing is held after the volcano is deleted: " + pos);
+        }
+        helper.assertTrue(molten == 0, "a deleted volcano leaves rock, not lava: " + molten + " molten blocks");
+        helper.assertTrue(level.getBlockState(face).is(Blocks.SMOOTH_BASALT), "basalt that froze at depth is " + level.getBlockState(face));
+        for (BlockPos pos : BlockPos.betweenClosed(x0, y0, z0, x0 + 23, y0 + 11, z0 + 23))
+            level.setBlock(pos, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        pump(reopened, 4);
+        helper.succeed();
+    }
+
+    private static String budgetOf(me.alex4386.typhon.core.water.WaterBudget b) {
+        return ": seated " + b.seatedKg + ", rain " + b.rainKg + ", fixed " + b.fixedKg + ", edge " + b.edgeKg + ", face " + b.faceKg
+                + ", boiled " + b.boiledKg + ", conduit " + b.conduitKg + ", spring " + b.springKg + ", pools " + b.poolsKg;
     }
 
     /** Blocks of a kind in the top of the columns around a vent (lava lies on the surface, wherever that is), in loaded chunks only. */

@@ -129,8 +129,9 @@ public final class FabricVolcano {
     }
 
     /**
-     * Feeds the lava field what the vent erupts (lava and dome alike, at the magma's temperature) and
-     * advances it by {@code ticks}. Lava already out goes on flowing and cooling while the magma system is paused.
+     * Feeds the lava field what the vent erupts (lava and dome alike, at the magma's temperature).
+     * The field itself is stepped by the lava engine of the dimension's runtime, on the world's clock:
+     * lava already out goes on flowing and cooling while the magma system is paused.
      */
     public void stepLava(long ticks) {
         LavaField lava = lava();
@@ -141,7 +142,6 @@ public final class FabricVolcano {
             supplying = supply > 0;
         }
         // else: the volcano was re-scaled; its old field only writes the rock it still owes closed columns
-        lava.step(in.world(), Clock.seconds(settings, ticks));
     }
 
     /**

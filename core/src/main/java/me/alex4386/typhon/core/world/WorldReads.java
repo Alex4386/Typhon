@@ -176,6 +176,8 @@ public final class WorldReads {
     /** Asks for a column to be read by the next {@link #flush}; nothing happens if it is cached. */
     public void request(int x, int z, int hintY) {
         if (cached(x, z)) return;
+        // deferred requests wait a tick, and many cells ask for the same column meanwhile: each is read once
+        if (deferred && !pendingKeys.add(Keys.column(x, z))) return;
         if (pending == pendingX.length) {
             int size = pending * 2;
             pendingX = Arrays.copyOf(pendingX, size);
@@ -187,11 +189,88 @@ public final class WorldReads {
         pendingHint[pending++] = hintY;
     }
 
-    /** Reads everything requested with one {@link HostWorld#probe}. */
+    /** Stands in for a column that is not cached while reads are deferred: closed, as any column nobody may read now. */
+    private static final Tile DEFERRED = new Tile(0, 0);
+
+    static {
+        Arrays.fill(DEFERRED.state, HostWorld.STATE_CLOSED);
+    }
+
+    private boolean deferred;
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet pendingKeys = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
+    /**
+     * While deferred, nothing here touches the world: a column that is not cached reads as closed
+     * and is requested, {@link #flush} does nothing, and the requests wait for {@link #flushNow} or
+     * {@link #flushChunk} on a thread that may read them. This is how the simulation step reads
+     * terrain on a thread that owns no chunk.
+     */
+    public void defer(boolean deferred) {
+        this.deferred = deferred;
+    }
+
+    public boolean deferred() {
+        return deferred;
+    }
+
+    /** Columns requested and not read yet. */
+    public int pendingColumns() {
+        return pending;
+    }
+
+    /** The chunks of the columns that wait to be read: each once in a row, not necessarily once in all. */
+    public void pendingChunks(java.util.function.LongConsumer chunkKeys) {
+        long last = Long.MIN_VALUE;
+        for (int i = 0; i < pending; i++) {
+            long key = Keys.column(pendingX[i] >> 4, pendingZ[i] >> 4);
+            if (key != last) chunkKeys.accept(last = key);
+        }
+    }
+
+    /** Reads everything requested with one {@link HostWorld#probe}; nothing while reads are deferred. */
     public void flush() {
+        if (!deferred) flushNow();
+    }
+
+    /** Reads the requested columns of one chunk, whether reads are deferred or not: the caller owns that chunk. */
+    public void flushChunk(int cx, int cz) {
+        int n = pending, mine = 0, kept = 0;
+        if (n == 0) return;
+        if (outFloor.length < n) {
+            outFloor = new int[pendingX.length];
+            outWater = new int[pendingX.length];
+            outState = new byte[pendingX.length];
+        }
+        int[] qx = new int[n], qz = new int[n], qh = new int[n];
+        for (int i = 0; i < n; i++) {
+            if (pendingX[i] >> 4 == cx && pendingZ[i] >> 4 == cz) {
+                pendingKeys.remove(Keys.column(pendingX[i], pendingZ[i]));
+                qx[mine] = pendingX[i];
+                qz[mine] = pendingZ[i];
+                qh[mine++] = pendingHint[i];
+            } else {
+                pendingX[kept] = pendingX[i];
+                pendingZ[kept] = pendingZ[i];
+                pendingHint[kept++] = pendingHint[i];
+            }
+        }
+        pending = kept;
+        if (mine == 0) return;
+        probes++;
+        misses += mine;
+        world.probe(mine, qx, qz, qh, reach, outFloor, outWater, outState);
+        for (int i = 0; i < mine; i++) {
+            byte kind = outState[i] == HostWorld.STATE_OPEN ? (byte) world.kind(qx[i], outFloor[i], qz[i]).ordinal() : 0;
+            store(qx[i], qz[i], outFloor[i], outWater[i], outState[i], kind, qh[i]);
+        }
+    }
+
+    /** Reads everything requested with one {@link HostWorld#probe}, whether reads are deferred or not. */
+    public void flushNow() {
         int n = pending;
         if (n == 0) return;
         pending = 0;
+        pendingKeys.clear();
         if (outFloor.length < n) {
             outFloor = new int[pendingX.length];
             outWater = new int[pendingX.length];
@@ -213,9 +292,10 @@ public final class WorldReads {
             hits++;
             return t;
         }
-        // a miss outside a batch: flush what is pending together with this column
         request(x, z, hintY);
-        flush();
+        if (deferred) return DEFERRED;
+        // a miss outside a batch: flush what is pending together with this column
+        flushNow();
         return tile(x >> 4, z >> 4);
     }
 

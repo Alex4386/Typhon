@@ -665,7 +665,13 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
                 }
             }
         }
-        for (int j = 0; j < 16; j++) for (int c = 0; c < layer; c++) remat(sec, j * layer + c, j, majority[j * layer + c]);
+        for (int j = 0; j < 16; j++) {
+            for (int c = 0; c < layer; c++) {
+                // a cell that is mostly magma keeps the magma's law: its blocks read as lava, whatever the magma is
+                int law = magmaLaw.lawOf(sectionKey, j * layer + c);
+                remat(sec, j * layer + c, j, law >= 0 ? (byte) law : majority[j * layer + c]);
+            }
+        }
         sec.materialVerified = true;
         write(sec, false);
         shape(sec);
@@ -830,7 +836,30 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         if (sec.h[i] < rhoC[kind] * (AUREOLE_C - sec.bg[i])) return;
         float t = (float) (sec.bg[i] + theta(kind, sec.h[i], sec.bg[i]));
         if (sec.peakC == null) sec.peakC = new float[sec.h.length];
-        if (t > sec.peakC[i]) sec.peakC[i] = t;
+        if (t > sec.peakC[i]) {
+            if (sec.peakC[i] < AUREOLE_C && t >= AUREOLE_C) baked.add(sec.key); // the cell's first time past the grade
+            sec.peakC[i] = t;
+        }
+    }
+
+    /** Sections with a cell that passed the aureole grade for the first time since block expression last took the set. */
+    public final it.unimi.dsi.fastutil.longs.LongOpenHashSet baked = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
+    /** Says which cells are magma whatever their blocks read as: such a cell keeps the law the magma gave it. */
+    public interface MagmaLaw {
+        /** The {@code BlockKind} ordinal of the law of a cell, or −1 where the blocks decide. */
+        int lawOf(long sectionKey, int cell);
+    }
+
+    private MagmaLaw magmaLaw = (key, cell) -> -1;
+
+    public void magmaLaw(MagmaLaw law) {
+        this.magmaLaw = law;
+    }
+
+    /** Highest temperature each cell of a section reached (°C), or null while none passed the aureole grade. The array is the field's: read only. */
+    public float[] peaks(HeatSection sec) {
+        return sec.peakC;
     }
 
     // ---- reading ----

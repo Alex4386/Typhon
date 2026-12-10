@@ -16,7 +16,7 @@ import java.util.Map;
  * {@link #engines} belong to the engines, which read them just as strictly (with {@link Json}).
  */
 public final class VolcanoRecord {
-    public static final int FORMAT = 2;
+    public static final int FORMAT = 3;
 
     /** What region data refers to, so that a rename touches no region. Never 0. */
     public long uid;

@@ -74,9 +74,6 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
 
     /** Most columns the supply is spread over; a longer fissure is sampled evenly. */
     private static final int MAX_SOURCES = 32;
-    private static final BlockFace[] CONTACT = {
-        BlockFace.DOWN, BlockFace.UP, BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST
-    };
     private static final long RERENDER_INTERVAL_MS = 1000 * 60 * 5;
 
     public VolcanoVent vent;
@@ -220,6 +217,8 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     /** Points the field's sources at the vent's core blocks; returns the rate now supplied (m³/s). */
     private double applySupply() {
         double rate = getSupplyM3PerS();
+        // nothing erupts into a chunk that is not loaded: the vent waits, and no supply piles up behind it
+        if (rate > 0 && !vent.location.getWorld().isChunkLoaded(vent.location.getBlockX() >> 4, vent.location.getBlockZ() >> 4)) rate = 0;
         if (rate <= 0 && supply == null) return 0;
 
         Magma magma = magma();
@@ -297,13 +296,11 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
         if (second) everySecond();
     }
 
-    private void stepField(double seconds) {
-        WorldRuntime runtime = runtime();
-        synchronized (runtime) {
-            TyphonWorlds.applyChanges(vent.location.getWorld(), runtime);
-            field.step(world(), seconds);
-        }
-    }
+    /**
+     * The field is stepped by the lava engine of its world's runtime, on the world's clock; this
+     * engine only feeds it and reads what it did.
+     */
+    private void stepField(double seconds) {}
 
     private LavaField.Stats stats() {
         synchronized (runtime()) {
@@ -406,13 +403,7 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
             case AIR, WATER -> {}
             case LAVA, MOLTEN_CRUST -> {
                 recent[(int) (written % recent.length)] = block;
-                if (TyphonPlugin.isShuttingdown) return;
-                // contact metamorphism: what the lava touches burns, bakes or falls
-                for (BlockFace face : CONTACT) {
-                    Block touched = block.getRelative(face);
-                    if (!block.getWorld().isChunkLoaded(touched.getX() >> 4, touched.getZ() >> 4)) continue;
-                    getVolcano().metamorphism.metamorphoseBlock(vent, touched, true);
-                }
+                // what the lava touches burns, bakes or falls: the core queues that as contact alterations
             }
             default -> { // rock
                 vent.flushSummitCacheByLocation(block);
@@ -540,7 +531,8 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     public synchronized void cooldownAll() {
         if (field == null) return;
         synchronized (runtime()) {
-            field.freezeAll(world());
+            // where no thread owns the whole world the rock is written chunk by chunk, as each is served
+            field.freezeAll(TyphonMultithreading.isPaperMultithread ? null : world());
         }
         supply = null;
         sourceColumns = new long[0];

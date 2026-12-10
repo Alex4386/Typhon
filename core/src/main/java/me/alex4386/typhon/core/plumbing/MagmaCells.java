@@ -32,6 +32,10 @@ public final class MagmaCells {
     public static final byte CONDUIT = 8;
     /** Member of a reservoir whose interior convects and is held as one pool. */
     public static final byte POOLED = 16;
+    /** The rock of the cell passed the aureole grade and its blocks are still to be baked. */
+    public static final byte BAKE_DUE = 32;
+    /** The blocks of the cell were baked: it is not done twice. */
+    public static final byte BAKED = 64;
     /** A mixed cell counts as magma from this volume fraction: the majority rule. */
     public static final double MAJORITY = 0.5;
     /** Numerical hysteresis of reservoir membership, in crystal fraction. */
@@ -49,6 +53,16 @@ public final class MagmaCells {
         public final float[] sheetM;
         /** Highest melt fraction the rock part of the cell reached: what of it has joined the magma. */
         public final float[] melted;
+        /** Volume fraction that froze through and is not written to the world as plutonic rock yet (block expression). */
+        public final float[] pluton;
+        /**
+         * What block expression has drawn in this section, one bit per block at index {@code Keys.local}; null until used.
+         * {@code shown}: blocks written for the cells' magma; {@code mush}: those of them that are magma blocks, not lava.
+         * {@code sheet} and {@code sheetMush}: the same for the display blocks of dikes, sills, conduits and cavity flows.
+         */
+        public long[] shown, mush, sheet, sheetMush;
+        /** Changed since block expression last looked. */
+        public boolean expressDirty;
         /** Id of the reservoir the cell belongs to, or 0. */
         public final short[] body;
         public final byte[] flags;
@@ -71,6 +85,7 @@ public final class MagmaCells {
             sulfur = new float[n];
             sheetM = new float[n];
             melted = new float[n];
+            pluton = new float[n];
             body = new short[n];
             flags = new byte[n];
         }
@@ -104,8 +119,14 @@ public final class MagmaCells {
         this.domains = domains;
         MagmaLayer magmaLayer = new MagmaLayer(domains);
         layer = store == null ? LayerStore.inMemory(magmaLayer) : store.layer(magmaLayer);
-        // magma is small against a world: everything stored is taken up at once and stays in memory
-        for (long key : layer.stored()) adopt(key, layer.region(key));
+    }
+
+    /**
+     * Takes up everything stored: magma is small against a world, and stays in memory. Call once the
+     * world's domains are read, which the sections name.
+     */
+    public void load() {
+        for (long key : layer.stored()) if (!byRegion.containsKey(key)) adopt(key, layer.region(key));
     }
 
     private void adopt(long key, MagmaLayer.Region region) {
@@ -167,8 +188,31 @@ public final class MagmaCells {
         return sec;
     }
 
-    void touch(Section sec) {
+    /** Sections changed since block expression took the list: each once. */
+    public final ArrayList<Section> changed = new ArrayList<>();
+
+    /** The section's saved state changed without anything for expression to compare. */
+    public void dirty(Section sec) {
         sec.region.dirty = true;
+    }
+
+    public void touch(Section sec) {
+        sec.region.dirty = true;
+        if (!sec.expressDirty) {
+            sec.expressDirty = true;
+            changed.add(sec);
+        }
+    }
+
+    /** The section there, made if the heat field can hold one: for block expression, which keeps what it drew with the cells. */
+    public Section sectionFor(int x, int y, int z) {
+        return ensure(x, y, z);
+    }
+
+    /** The law the field keeps for a cell that is mostly magma, whatever blocks an observation finds there; −1: none. */
+    public int lawOf(long sectionKey, int cell) {
+        Section sec = section(sectionKey);
+        return sec != null && sec.m[cell] >= MAJORITY ? law(sec.silica[cell]).ordinal() : -1;
     }
 
     public int sectionCount() {
@@ -237,6 +281,7 @@ public final class MagmaCells {
             sec.sulfur[i] = (float) ((sec.sulfur[i] * was + magma.sulfurWt() * put) / now);
             if (sec.m[i] == 0 && sec.sheetM[i] == 0) sec.used++;
             boolean wasMajority = sec.m[i] >= MAJORITY;
+            sec.pluton[i] = 0; // molten again: what waited to be written as rock is magma
             sec.m[i] = (float) Math.min(1, now / cell);
             // the cell takes the magma's law (at the temperature it has) before the magma's heat is added by that law
             if (!wasMajority && sec.m[i] >= MAJORITY) heat.material(x, y, z, law(sec.silica[i]));
@@ -338,7 +383,7 @@ public final class MagmaCells {
             // a section that holds nothing any more is not kept
             for (var it = region.sections.int2ObjectEntrySet().iterator(); it.hasNext(); ) {
                 Section sec = it.next().getValue();
-                if (sec.used > 0 || holdsMelt(sec)) continue;
+                if (sec.used > 0 || holdsMelt(sec) || drawn(sec)) continue;
                 it.remove();
                 domains.release(sec.domain);
                 sections.remove(sec.key);
@@ -346,6 +391,19 @@ public final class MagmaCells {
             }
             layer.markDirty(region.key);
         }
+    }
+
+    /** Whether block expression still keeps something with the section: blocks it drew, rock to write, cells to bake. */
+    private static boolean drawn(Section sec) {
+        if (any(sec.shown) || any(sec.sheet)) return true;
+        for (float f : sec.pluton) if (f > 0) return true;
+        for (byte f : sec.flags) if ((f & (BAKE_DUE | BAKED)) != 0) return true;
+        return false;
+    }
+
+    private static boolean any(long[] bits) {
+        if (bits != null) for (long b : bits) if (b != 0) return true;
+        return false;
     }
 
     private static boolean holdsMelt(Section sec) {

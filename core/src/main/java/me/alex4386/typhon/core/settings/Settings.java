@@ -229,6 +229,24 @@ public final class Settings {
             Apply.LIVE, Scope.WORLD, 0, 1e9, 10_000, "yr",
             "Years of history simulated for a volcano that Gaia creates"));
 
+    // ---- block expression -------------------------------------------------------------------------
+
+    /** One block budget per world and tick, shared by lava, magma, features and alterations. */
+    public static final Setting WORLD_BLOCK_WRITES = register(Setting.number("world.blockWrites",
+            Apply.LIVE, Scope.WORLD, 0, 1_000_000, 800, "blocks/tick",
+            "Most blocks all engines together write to a world per tick"));
+
+    /** Real thickness from which a dike, sill or conduit is drawn as a sheet one block thick. */
+    public static final Setting SCALE_SHEET_DISPLAY_THICKNESS = register(Setting.number("scale.sheetDisplayThickness",
+            Apply.LIVE, Scope.VOLCANO, 0.001, 10_000, 1, "m",
+            "Real thickness from which a dike, sill or conduit is shown as blocks"));
+
+    public static final Setting EXPRESS_REPLACE_ORES = register(Setting.toggle("express.replaceOres",
+            Scope.WORLD, false, "Whether magma and its heat may replace ore blocks"));
+
+    public static final Setting EFFECTS_BREACH = register(Setting.toggle("effects.breach",
+            Scope.WORLD, true, "Whether magma under pressure flows into caves and tunnels that reach it"));
+
     public static final Setting INSPECT_UPDATE_TICKS = register(Setting.number("inspect.updateTicks",
             Apply.LIVE, Scope.GLOBAL, 1, 1200, 5, "ticks",
             "Ticks between two updates of the inspect display"));

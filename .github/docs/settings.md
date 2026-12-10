@@ -74,6 +74,10 @@ Every setting is looked up through four layers:
 | `rock.roofStrength` | 20000000 | Pa | live | volcano | The underpressure at which the roof of a drained reservoir founders (a caldera collapse). |
 | `unrest.hypocentresPerKm` | 25 | 1/km | live | volcano | Earthquakes reported per kilometre a dike tip advances. It only sets how many events a host is told of, not their total moment. 0 = none. |
 | `gaia.siteAge` | 10000 | yr | live | world | The years of history a volcano that Gaia creates lives through before players meet it: a sprint in the background, through eruptions, which places no blocks. |
+| `world.blockWrites` | 800 | blocks/tick | live | world | The most blocks all of Typhon's engines together write to a world per tick. Lava flows get half, magma a quarter, and surface features and rock alteration an eighth each; a share nobody uses goes to the others. |
+| `scale.sheetDisplayThickness` | 1 | m | live | volcano | Real thickness from which a dike, a sill or a conduit is drawn as blocks, one block thick. Thinner sheets exist in the simulation only. |
+| `express.replaceOres` | 0 (off) | toggle | live | world | Whether magma, and the heat around it, may replace ore blocks. Off: ores stay where magma is drawn around them. |
+| `effects.breach` | 1 (on) | toggle | live | world | Whether magma under pressure flows into caves and tunnels that reach it, and breaks thin walls. Off: a body that is dug into stays where it is. |
 | `inspect.updateTicks` | 5 | ticks | live | global | Server ticks between two updates of the inspect display. |
 
 There is one physical clock per world, running at `scale.time`. A speed multiplier scales the coefficients of its own process (for `speed.heatConduction`, the conductivity of rock), never the elapsed time, so two multipliers never compound. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
@@ -128,4 +132,6 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `gas.entrainment` | 0 to 100 |
 | `gas.scrubLength` | 0.01 to 1000000 |
 | `geo.reservoirDepth` | 0.1 to 1000 |
+| `world.blockWrites` | 0 to 1000000. `0` stops every block write: the simulation runs on and the world catches up when it is raised. |
+| `scale.sheetDisplayThickness` | 0.001 to 10000 |
 | `inspect.updateTicks` | 1 to 1200 |

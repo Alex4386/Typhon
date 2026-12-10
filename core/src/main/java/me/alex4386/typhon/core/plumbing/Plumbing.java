@@ -94,6 +94,8 @@ public final class Plumbing {
     final MagmaBudget budget = new MagmaBudget();
     MeltSource source;
     private final ArrayList<Dike> dikes = new ArrayList<>();
+    /** Magma that left a body into a cave or tunnel and has not frozen yet. */
+    private final ArrayList<CavityFlow> flows = new ArrayList<>();
     private final ArrayList<Sill> sills = new ArrayList<>();
     private final ArrayList<ConduitState> conduits = new ArrayList<>();
     private final ArrayDeque<PlumbingEvent> events = new ArrayDeque<>();
@@ -188,6 +190,10 @@ public final class Plumbing {
         return Collections.unmodifiableList(dikes);
     }
 
+    public List<CavityFlow> flows() {
+        return Collections.unmodifiableList(flows);
+    }
+
     public List<Sill> sills() {
         return Collections.unmodifiableList(sills);
     }
@@ -265,6 +271,7 @@ public final class Plumbing {
         double sum = source.storedM3 + world.cells.volumeM3(domainOf.get());
         for (Dike d : dikes) sum += d.volumeM3;
         for (Sill s : sills) sum += s.volumeM3;
+        for (CavityFlow f : flows) sum += f.volumeM3;
         for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid) sum += r.excessM3;
         return sum;
     }
@@ -465,8 +472,10 @@ public final class Plumbing {
         for (ConduitState c : new ArrayList<>(conduits)) close(c.vent);
         for (Dike d : dikes) handOver(d, domain, true);
         for (Sill s : sills) handOver(s, domain, true);
+        for (CavityFlow f : flows) handOver(f, domain, true);
         dikes.clear();
         sills.clear();
+        flows.clear();
         if (source != null && source.storedM3 != 0) {
             budget.add(source.storedM3 > 0 ? MagmaBudget.HELD_OUT : MagmaBudget.HELD_IN, Math.abs(source.storedM3), site.supply);
             source.storedM3 = 0;
@@ -603,8 +612,153 @@ public final class Plumbing {
         lockUp = settings.get(Settings.PLUMBING_LOCK_UP);
     }
 
-    double lockUp() {
+    public SettingsLayer settings() {
+        return settings;
+    }
+
+    /** Whether a sheet's magma still flows: its crystals are below lock-up. */
+    public boolean flows(Sheet s) {
+        return s.crystalFraction(world.cells) < lockUp();
+    }
+
+    public double lockUp() {
         return settings.get(Settings.PLUMBING_LOCK_UP);
+    }
+
+    // ---- what block expression asks: breaches, and blocks taken out of what it drew ----
+
+    /** Index of what {@link #feedState} tells of a body that could feed a breach. */
+    public static final int FEED_PRESSURE = 0, FEED_ELEVATION = 1, FEED_DENSITY = 2, FEED_VISCOSITY = 3, FEED_VOLUME = 4;
+
+    private Sheet sheet(int feedKind, int feedId) {
+        if (feedKind == CavityFlow.DIKE) {
+            for (Dike d : dikes) if (d.id == feedId) return d;
+        } else if (feedKind == CavityFlow.SILL) {
+            return sill(feedId);
+        }
+        return null;
+    }
+
+    /**
+     * The state of a body as a breach sees it: its absolute pressure (Pa) at a reference elevation (m),
+     * the density (kg/m³) and viscosity (Pa·s) of its magma, and the volume it can give (m³).
+     *
+     * @return false if the body is gone, is not this volcano's, or its magma is locked up and does not flow
+     */
+    public boolean feedState(int feedKind, int feedId, double[] out) {
+        readSettings();
+        if (feedKind == CavityFlow.RESERVOIR) {
+            Reservoir r = world.finder.byId(feedId);
+            if (r == null || r.cells() == 0 || !(r.volumeM3 > 0)) return false;
+            Magma m = r.magma;
+            if (m.crystalFraction() >= lockUp) return false;
+            out[FEED_PRESSURE] = r.lithostaticPa + r.overpressurePa();
+            out[FEED_ELEVATION] = r.centreM;
+            out[FEED_DENSITY] = m.density();
+            out[FEED_VISCOSITY] = m.viscosity(m.waterWt());
+            out[FEED_VOLUME] = Math.max(0, r.volumeM3 + r.excessM3);
+            return true;
+        }
+        Sheet s = sheet(feedKind, feedId);
+        if (s == null || !(s.volumeM3 > 0)) return false;
+        Magma m = s.magma(world.cells);
+        if (m.crystalFraction() >= lockUp) return false;
+        double level = s instanceof Sill sill ? sill.elevationM : (((Dike) s).baseM + ((Dike) s).tipM) / 2;
+        out[FEED_PRESSURE] = site.crust.pressurePa(level) + (s instanceof Sill sill ? Math.max(0, sill.overpressurePa(mu, nu)) : 0);
+        out[FEED_ELEVATION] = level;
+        out[FEED_DENSITY] = m.density();
+        out[FEED_VISCOSITY] = m.viscosity(m.waterWt());
+        out[FEED_VOLUME] = s.volumeM3;
+        return true;
+    }
+
+    /** The cavity flow a body feeds, made on first use. */
+    public CavityFlow flow(int feedKind, int feedId, double blockAreaM2) {
+        for (CavityFlow f : flows) if (f.feedKind == feedKind && f.feedId == feedId) return f;
+        Magma m = feedKind == CavityFlow.RESERVOIR ? world.finder.byId(feedId).magma : sheet(feedKind, feedId).composition;
+        CavityFlow f = new CavityFlow(nextSheet++, m, feedKind, feedId);
+        f.blockAreaM2 = blockAreaM2;
+        flows.add(f);
+        return f;
+    }
+
+    /**
+     * A breach filled one block: its volume leaves the feeding body (which loses pressure by it) and
+     * joins the flow, at the body's composition and temperature. Volume is conserved between the two.
+     *
+     * @return the volume moved (m³): less than asked where the body holds less
+     */
+    public double extrude(CavityFlow flow, long block, double m3) {
+        double v;
+        Magma magma;
+        if (flow.feedKind == CavityFlow.RESERVOIR) {
+            Reservoir r = world.finder.byId(flow.feedId);
+            if (r == null) return 0;
+            v = Math.min(m3, Math.max(0, r.volumeM3 + r.excessM3));
+            magma = r.magma;
+            if (v > 0) r.take(v);
+        } else {
+            Sheet s = sheet(flow.feedKind, flow.feedId);
+            if (s == null) return 0;
+            v = Math.min(m3, s.volumeM3);
+            magma = s.magma(world.cells);
+            if (v > 0) {
+                s.enthalpyJ -= s.enthalpyJ * v / s.volumeM3;
+                s.volumeM3 -= v;
+            }
+        }
+        if (v > 0) flow.fill(block, v, magma, world.cells);
+        return v;
+    }
+
+    /**
+     * A display block of a thin sheet was taken out of the world (mined, bucketed): the sheet loses
+     * one block's real volume, at most what it holds, and its heat with it.
+     *
+     * @return the volume removed (m³)
+     */
+    public double debit(Sheet s, double m3) {
+        double v = Math.min(m3, s.volumeM3);
+        if (!(v > 0)) return 0;
+        Magma magma = s.magma(world.cells);
+        s.enthalpyJ -= s.enthalpyJ * v / s.volumeM3;
+        s.volumeM3 -= v;
+        if (s instanceof CavityFlow f) f.areaM2 = Math.max(0, f.areaM2 - f.blockAreaM2);
+        budget.add(MagmaBudget.REMOVED, v, magma);
+        return v;
+    }
+
+    /** Magma a player took out of resolved cells: booked as removed. */
+    public void removed(double m3, Magma magma) {
+        budget.add(MagmaBudget.REMOVED, m3, magma);
+    }
+
+    /**
+     * A breach reached the open sky: the cavity is a path to the surface, and a conduit on the
+     * reservoir opens where it came out, as for a dike that arrived off the summit. Whether it
+     * erupts, and for how long, is the conduit's physics: the pressure left after the magma's head
+     * to that exit.
+     */
+    public ConduitState breakout(int x, int y, int z, int reservoirId) {
+        Reservoir r = world.finder.byId(reservoirId);
+        ScaleDomain domain = domainOf.get();
+        if (r == null || domain == null) return null;
+        for (ConduitState c : conduits) if (c.feedId == reservoirId && Math.abs(c.ventX - x) <= MAIN_VENT_BLOCKS && Math.abs(c.ventZ - z) <= MAIN_VENT_BLOCKS) return c;
+        double surfaceM = domain.scale.elevationM(y + 1);
+        String vent = "flank-" + ++flankCount;
+        PlumbingEvent.FlankBreakout e = new PlumbingEvent.FlankBreakout(x, y, z, 0, 1, vent);
+        onFlank.accept(e);
+        event(e);
+        ConduitState c = new ConduitState(vent, x, y, z, r.id, r, config);
+        // the slot a block leaves: a pipe of the same cross-section
+        c.radiusM = Math.sqrt(domain.grid.areaTopM2() / domain.grid.blocksPerCell() / Math.PI);
+        c.lengthM = Math.max(1, surfaceM - r.topM);
+        c.crustDensityKgPerM3 = site.crust.meanDensity(surfaceM - c.lengthM, surfaceM);
+        c.wallC = world.heat.backgroundC(x, (int) Math.floor(domain.scale.yAtElevation(surfaceM - c.lengthM / 2)), z);
+        conduits.add(c);
+        world.mark(c, domain, true);
+        everHeld = true;
+        return c;
     }
 
     /** β of a body: the melt and the cavity it sits in, 3 / (4 μ) for a sphere. */
@@ -632,7 +786,7 @@ public final class Plumbing {
         return dx * dx + dz * dz <= r * r;
     }
 
-    ScaleDomain domain() {
+    public ScaleDomain domain() {
         return domainOf.get();
     }
 
@@ -677,6 +831,13 @@ public final class Plumbing {
             if (d.state == Dike.State.FROZEN) dikes.remove(i--);
         }
         for (int i = 0; i < sills.size(); i++) if (stepSill(sills.get(i), conduction, domain)) sills.remove(i--);
+        for (int i = 0; i < flows.size(); i++) {
+            CavityFlow f = flows.get(i);
+            // lava in a cavity cools like any thin body, and is cells of rock once it has frozen
+            if (!(f.volumeM3 > 0) || !cool(f, conduction)) continue;
+            handOver(f, domain, true);
+            flows.remove(i--);
+        }
         if (slow > 0) {
             double window = Math.max(slow, Math.min(10 * reposeEstimateS(), 1e12));
             deliveredMeanM3PerS += (delivered / slow - deliveredMeanM3PerS) * Math.min(1, slow / window);
@@ -1420,6 +1581,9 @@ public final class Plumbing {
         for (Sill sill : sills) list.add(sill.toJson());
         o.add("sills", list);
         list = new JsonArray();
+        for (CavityFlow f : flows) list.add(f.toJson());
+        o.add("flows", list);
+        list = new JsonArray();
         for (ConduitState c : conduits) list.add(c.toJson());
         o.add("conduits", list);
         list = new JsonArray();
@@ -1458,7 +1622,7 @@ public final class Plumbing {
 
     /** Sets the plumbing to what {@link #toJson} wrote. Strict: a missing or unknown key fails the load. */
     public void load(JsonObject o) throws IOException {
-        Json.keys(o, "plumbing", "site", "source", "manual", "dikes", "sills", "conduits", "reservoirs", "holds", "budget", "sprint", "aged", "state");
+        Json.keys(o, "plumbing", "site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "holds", "budget", "sprint", "aged", "state");
         JsonObject s = Json.object(o, "site");
         Json.keys(s, "site", "x", "z", "supply", "stressAzimuth", "crust", "crustObserved");
         site.x = Json.int32(s, "x");
@@ -1479,6 +1643,8 @@ public final class Plumbing {
         for (JsonElement e : Json.array(o, "dikes")) dikes.add(Dike.fromJson(object(e)));
         sills.clear();
         for (JsonElement e : Json.array(o, "sills")) sills.add(Sill.fromJson(object(e)));
+        flows.clear();
+        for (JsonElement e : Json.array(o, "flows")) flows.add(CavityFlow.fromJson(object(e)));
         for (JsonElement e : Json.array(o, "reservoirs")) {
             Reservoir r = Reservoir.fromJson(object(e));
             if (world.finder.byId(r.id) != null) throw new IOException("two volcanoes keep reservoir " + r.id);

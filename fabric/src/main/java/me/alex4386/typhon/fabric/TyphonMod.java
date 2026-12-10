@@ -302,10 +302,12 @@ public final class TyphonMod implements ModInitializer {
             int i = 0;
             for (Dimension in : dimensions.values()) runtimes[i++] = in.runtime();
             long[] slices = WorldRuntime.slices(runtimes, (long) (SETTINGS.get(Settings.BUDGET_TICK_MILLIS) * 1e6));
+            if (server.getTickCount() % 16 == 0) for (Dimension in : dimensions.values()) viewers(in);
             for (i = 0; i < n; i++) {
                 runtimes[i].tick(1, slices[i]);
                 runtimes[i].serveAll();
             }
+            for (Dimension in : dimensions.values()) steam(in);
         }
         for (FabricVolcano volcano : volcanoes.values()) {
             if (!period) {
@@ -337,14 +339,46 @@ public final class TyphonMod implements ModInitializer {
         }
     }
 
+    private static int[] viewerX = new int[8], viewerZ = new int[8];
+
+    /** Where the dimension's players are: block expression writes what is nearest to one first. */
+    private static void viewers(Dimension in) {
+        List<ServerPlayer> players = in.level().players();
+        if (viewerX.length < players.size()) {
+            viewerX = new int[players.size() * 2];
+            viewerZ = new int[viewerX.length];
+        }
+        int n = 0;
+        for (ServerPlayer player : players) {
+            viewerX[n] = player.getBlockX();
+            viewerZ[n++] = player.getBlockZ();
+        }
+        in.runtime().viewers(n, viewerX, viewerZ);
+    }
+
+    /** Water that magma boiled off: a puff of steam and a hiss where each block was. */
+    private static void steam(Dimension in) {
+        it.unimi.dsi.fastutil.longs.LongArrayList blocks = in.runtime().express.steam;
+        if (blocks.isEmpty()) return;
+        for (int i = 0; i < blocks.size(); i++) {
+            long block = blocks.getLong(i);
+            double x = me.alex4386.typhon.core.plumbing.CavityFlow.x(block) + 0.5, y = me.alex4386.typhon.core.plumbing.CavityFlow.y(block) + 0.5,
+                    z = me.alex4386.typhon.core.plumbing.CavityFlow.z(block) + 0.5;
+            in.level().sendParticles(net.minecraft.core.particles.ParticleTypes.CLOUD, x, y, z, 8, 0.25, 0.25, 0.25, 0.02);
+            in.level().playSound(null, x, y, z, net.minecraft.sounds.SoundEvents.FIRE_EXTINGUISH, net.minecraft.sounds.SoundSource.BLOCKS, 0.6f, 1.2f);
+        }
+        blocks.clear();
+    }
+
     /**
-     * Whether the block here is lava a volcano's lava field put in the world, molten or frozen and not yet
-     * written as rock: the field moves it, not the vanilla fluid tick. Other lava in the column is vanilla's.
+     * Whether the block here is lava Typhon put in the world and still moves itself: a flow's, a
+     * chamber's, a dike's. Vanilla's fluid tick, its reactions with water and its fire leave it alone.
+     * The published view of the dimension's runtime: one lookup, no lock.
      */
     public static boolean holdsLava(ServerLevel level, net.minecraft.core.BlockPos pos) {
         if (dimensions.isEmpty()) return false;
         Dimension in = dimensions.get(level);
-        return in != null && in.runtime().lava.holds(pos.getX(), pos.getY(), pos.getZ());
+        return in != null && in.runtime().view().holds(pos.getX(), pos.getY(), pos.getZ());
     }
 
     private static void announce(MinecraftServer server, String message) {
