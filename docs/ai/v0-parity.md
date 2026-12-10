@@ -51,9 +51,12 @@ Sections 1 to 6 are the audit report as it came out.
 - That cylinder widens or freezes as a whole by its wall heat balance (`ConduitState`).
   So there is no per-segment freezing, and no focusing.
 - Lava output:
-  - Paper: the flank event opens a legacy fissure vent, and up to 32 columns along its line
-    get an equal share of the flow (`VolcanoLavaFlow.setSources`).
-  - Fabric: only the main vent column is fed. Flank vents are announced, nothing comes out.
+  - The core records the flank vent as a fissure along the dike's strike, as long as its blade
+    (`WorldVolcano.flank`). Both hosts make their vent from that record.
+  - Paper: every erupting conduit is driven (`VolcanoAutoStart.drives`); up to 32 columns along
+    the fissure get an equal share of the flow (`VolcanoLavaFlow.setSources`).
+  - Fabric: every erupting conduit feeds its own lava field, up to 8 columns along a fissure
+    (`FabricVolcano.stepLava`).
 - Plan: split the fissure conduit into segments, each with its own width and heat balance.
   Flow goes as width³, so narrow segments freeze first and the widest takes over.
   When one segment is left, the vent becomes a crater. Each segment feeds its own lava columns.
@@ -376,6 +379,7 @@ These exist in v1 but behave differently. Duplicates are merged.
 
 **Gaia and tools**
 - Spawn: the new volcano is not started. It is pre-aged by `gaia.siteAge` and its magma comes from a seed hash. The region-coordinate bug is fixed.
+- Site: the best observed lava pocket that keeps `gaia.spacing` (`SiteSurvey.choose`); while no pocket is known, a column drawn from the world seed, the number of volcanoes and the attempt (`TyphonGaia.seededLocation`). No `Math.random`.
 - `create`: world-stored. Modes are planned instead of styles.
 - Scheduler, queue and caches: replaced in core by `BlockWriter` and `WorldReads`.
 - Autostart: enables the magma system; it will become `mode`.
@@ -432,7 +436,7 @@ These exist in v1 but behave differently. Duplicates are merged.
 
 | Feature | Decision |
 |---|---|
-| Style presets and autoConfig, per-style multipliers, lava presets | Owner decision: "a requested style is solved for, never forced" (S8 deletes them) |
+| Style presets and autoConfig, per-style multipliers, lava presets | Owner decision: "a requested style is solved for, never forced" (deleted) |
 | Manual vent status (command and web selector) | 2.8 and 7.3: the alert is derived, with no stand-in |
 | Distance heat value, status scale factor as an effect gate | Section 10 |
 | Ore generation, plug enrichment, no-ore-after-eruption, ore weathering | Owner ruling of 2026-12-10: returns later as gameplay |

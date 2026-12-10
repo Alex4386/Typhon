@@ -29,7 +29,7 @@ Volcanoes are part of the world they are in. Everything Typhon knows about a wor
 
 - The data is written when the world is saved (autosave, `/save-all`, shutdown), so a backup of the world folder is a consistent backup of its volcanoes. Copying or moving a world moves its volcanoes with it.
 - `plugins/Typhon/config.yml` keeps the server-wide options only. On Fabric the server-wide settings are in `config/typhon-server.json`.
-- Typhon's own files are the same under the plugin and under the Fabric mod: a world saved by one is read by the other. The mod runs the magma system and the lava of the main vent; it leaves the `paper/` folder as it is.
+- Typhon's own files are the same under the plugin and under the Fabric mod: a world saved by one is read by the other. The mod runs the magma system and the lava of every vent; it leaves the `paper/` folder as it is.
 - **Paper world to Fabric or vanilla (single-player included): one extra step.** Paper keeps the overworld's `world_gen_settings.dat` in `<world>/dimensions/minecraft/overworld/data/minecraft/`, where vanilla does not look for it, and the copied world is refused with "Overworld settings missing". Copy that file to `<world>/data/minecraft/world_gen_settings.dat` (create the folders if they are missing) before you open the world. This is how Paper lays out a world, not something Typhon writes; the `typhon` folders need no change.
 - A file Typhon cannot read is never overwritten: it is renamed (set aside) and reported in the log.
 

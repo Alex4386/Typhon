@@ -53,7 +53,7 @@ Every setting is looked up through four layers:
 | `water.initialDepth` | 20 | m | live | world | How far under the ground the water table lies before it has been simulated. Under permeable ground the table starts near the datum instead, however high the terrain is. |
 | `water.rainMax` | 2 | m/yr | live | world | Precipitation of a biome whose downfall is 1. A biome with downfall 0.5 gets half. 2 m/yr is a wet temperate climate. Rain is what refills the groundwater. |
 | `water.weatheredDepth` | 50 | m | live | world | Down to this depth the surface block decides how permeable the ground is (sand and gravel let water through, clay does not). Below it the ground is treated as ordinary crust, which gets tighter with depth. |
-| `water.scanSectionsPerTick` | 4 | sections | live | world | The most 16-block sections Typhon reads from the world per tick to find flooded caves, lava pockets and rock kinds. One read costs about 0.1 ms. |
+| `water.scanSectionsPerTick` | 4 | sections | live | world | The most 16-block sections Typhon reads from the world per tick to find flooded caves, lava pockets and rock kinds. Once a chunk is being read, the rest of what is asked of it is read in the same tick. One read costs about 0.1 ms. |
 | `water.minBodyCells` | 4 | cells | live | world | The smallest patch of surface water that holds the water table at its level, counted in cells of 4 × 4 blocks. A bucket of water or a puddle does not count; a pond does. |
 | `gas.layerHeight` | 10 | m | live | world | The height of the layer of air next to the ground that volcanic gas is mixed into. Gas concentrations are the average of this layer. |
 | `gas.eddyDiffusivity` | 5 | m²/s | live | world | How fast gas spreads sideways in calm air. |

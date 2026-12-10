@@ -389,8 +389,8 @@ the state a volcano would plausibly be in after the years asked for.
   The tolerances are stated in the doc and in the command's reply ("coarse").
 - Step S8, after this stage's review and fix: coarse sprint; `StyleSolver` default intensity taken
   from the middle of each style's observed range (Hawaiian 1e4–1e6 kg/s and so on, table with
-  sources) instead of the point deepest inside the region; deletion of Paper's `erupt:autoconfig`
-  presets; the depth rule (underground scale 40 m per block as the primary value) if S3 left it
+  sources) instead of the point deepest inside the region; Paper's `erupt:autoconfig`
+  presets are already deleted (review fix of S7); the depth rule (underground scale 40 m per block as the primary value) if S3 left it
   out; an energy-conservation test for the plumbing.
 
 **Earlier additions of the same day**, already in place below: approach cues and thin-wall failure
@@ -1359,7 +1359,9 @@ source), with a message.
 
 Gaia: `SiteSurvey` scores candidate columns from `CaveObserver` records (already-loaded data only):
 an elevated lava-filled cave above the candidate raises the score, as does distance from other
-sites; the best candidate in the searched area wins, ties by coordinate order.
+sites; the best candidate wins, ties by coordinate order. As built (review fix of S7): every
+observed pocket at least `gaia.spacing` from the other sites is a candidate (`SiteSurvey.choose`);
+only while there is none is the column a hash of the seed (`TyphonGaia.seededLocation`).
 `gaia spawn here` skips the survey and uses the sender's column. Gaia creates a volcano in dynamics
 mode with a site (supply and composition) and ages it by `gaia.siteAge`; it sets no overpressure.
 Which area Gaia searches and which supply and composition a site gets are world generation: a hash
@@ -2674,7 +2676,8 @@ Where the code differs from the text above, and why. Later steps build on what i
   it per column for other threads (`setGasLevel` is the writer). No effect is applied yet (S5).
 - **`water.scanSectionsPerTick` limits every bulk read** of the tick in `WorldService.newTick`, not
   only the cave walk. Heat's own requests and changed sections have priority 1 and are served
-  first, so the walk cannot starve them.
+  first, so the walk cannot starve them. Review fix of S7: a chunk whose reading began in a tick
+  is read to the end in that tick (Paper snapshots the whole chunk for a read), past the limit.
 - **`world.json` format 3**: `lavaPockets` (x, y, z, blocks; at most 256), `gasBudgets` (per uid),
   and `heatBudget.steamJ`. `water.columns` holds head, flags, aquifer level and the budget per
   patch; `gas.surface` holds layer, transit, sulfur and acid sections, each only when not empty.
@@ -2782,8 +2785,8 @@ with a note.
 - **Hosts.** `EruptionDriver` is the conduit constants and the owed-block accounting only; hosts
   read `Plumbing.poll(vent)` and `drainEvents`. A created volcano is `MANUAL`; Gaia sets `DYNAMICS`,
   takes the site's magma and supply from `SiteSurvey` (a hash of the world's seed and the column, no
-  generator) and sprints `gaia.siteAge`. Paper's legacy style presets (`erupt:autoconfig`) are still
-  there: they go with the command revamp (S6). `Seismicity` is not a class: quakes are
+  generator) and sprints `gaia.siteAge`. Paper's legacy style presets (`erupt:autoconfig`) and the
+  random flank vent of `openFissure` are deleted (review fix of S7). `Seismicity` is not a class: quakes are
   `PlumbingEvent.Quake` from the dike tips (`unrest.hypocentresPerKm`).
 - **`scale.underground` 40 m/block, `speed.plumbing` 1** (owner decisions): tests written for the old
   defaults pin the old values; the lava persistence test's tolerance is relative now (the lava's
@@ -3110,7 +3113,7 @@ Deviations, with reasons:
 - **A user-intruded dike** never opens a conduit (its feed has nothing behind it), so `intrude`
   makes no eruption in any mode; the reply says what was placed.
 - **Fabric** runs `goto`, `cool` and `inspect`; the other host verbs, Gaia but `candidates`, and the
-  Paper-only nodes are not shown there. Lava on Fabric still comes out of the main vent only.
+  Paper-only nodes are not shown there. Lava on Fabric comes out of every erupting vent (`FabricVolcano`), spread along a fissure.
 - **Paper's manual eruptions** now go through the core (`ManualFeed`): the bridge follows any
   erupting conduit in any mode and renders it; the legacy `erupt dome start` still starts the dome
   engine by hand, as the decision on legacy engines allows until the products stage.

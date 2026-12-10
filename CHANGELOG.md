@@ -5,7 +5,7 @@
 Lava is now simulated by Typhon's physics core (thickness, temperature and crust per column) instead of vanilla lava blocks with a countdown. See [Lava](/.github/docs/volcano/lava.md).
 
 - Lava flows while the push of its weight exceeds its yield strength and stops when it has cooled; supply, temperature and silica decide how far it goes.
-- Manual and automatic eruptions feed the same lava field. New node `lavaflow:supply` (m³/s) sets the effusion rate of a manual eruption; left at 0 it is the typical real-world rate of the eruption style.
+- Manual and automatic eruptions feed the same lava field. New node `lava.supply` (m³/s) sets the effusion rate of a manual eruption; left at 0 it is the typical real-world rate of the eruption style.
 - Lava is shown as whole `LAVA` blocks (glowing), `MAGMA_BLOCK` (crusted or under water) and rock (frozen). Vanilla flow of these blocks is switched off.
 - Lava no longer loads chunks, and respects WorldGuard regions as walls instead of flowing in and staying liquid.
 - Players with the Fabric mod receive the raw lava field (not drawn yet).
@@ -94,6 +94,15 @@ Behaviour that changed with the names, so that nothing is lost silently:
   restless volcano with `intrude sill <depth>`.
 - Genesis is derived: `/volcano <v> vent <vent>` says whether the vent is polygenetic (a reservoir
   lies under it) or monogenetic (fed straight from the source), with the reason.
+  A flank vent with no reservoir under it goes extinct when its eruption ends.
+- A flank vent opened by a dike is a fissure along the dike's strike and as long as its blade, on
+  the plugin and the Fabric mod. Every vent erupts its own lava, also several at once, and lava of a
+  vent whose chunk is not loaded comes out when it loads.
+- The style presets (`erupt:autoconfig`, the per-style bomb counts and silica) are gone; Gaia sets no
+  style and no status on its volcanoes.
+- Gaia places a new volcano at the best elevated lava pocket the cave observer has seen (see
+  `gaia candidates`), at least `gaia.spacing` from other volcanoes; while none is known, at a column
+  drawn from the world seed. The `config.yml` key `gaia.bubbleRadius` is now `gaia.spacing`.
 
 | Old command | New command |
 |---|---|
@@ -180,7 +189,7 @@ See [Inspect tool](/.github/docs/inspect.md).
 - New command `/typhon settings (global | world | volcano) [key] [value]` on both, permission `typhon.settings` on Paper. See [Settings](/.github/docs/settings.md).
 - Global settings: section `settings:` of `config.yml` (Paper), `config/typhon-server.json` (Fabric).
 - **No migration**: the files of earlier versions (`plugins/Typhon/Volcanoes`, the Fabric mod's `typhon/volcanoes.json`) are not read. Save files are read strictly; one that does not fit is set aside and reported, never guessed at.
-- Removed: `/vol <name> start` and `stop` (deprecated aliases), `/typhon timescale` on Fabric (use `/typhon settings`), `autostart.json`.
+- Removed: `/typhon timescale` on Fabric (use `/typhon settings`), `autostart.json`.
 
 **Removed**
 - Config nodes `lavaflow:flowed` and `lavaflow:delay` (lifetime of a lava block in ticks).
@@ -192,7 +201,7 @@ See [Inspect tool](/.github/docs/inspect.md).
 **Changed**
 - Lava standing in a caldera that starts to collapse freezes instead of vanishing.
 - Lava that breaks into a tunnel dug toward the conduit is a plain vanilla lava source.
-- Only lava of a vent's field is protected from buckets (`lavaflow:allowPickUp`), not every lava block near a volcano.
+- Only lava of a vent's field is protected from buckets (`lava.allowPickUp`), not every lava block near a volcano.
 - "Normal" and total flow length are the same number now.
 
 ### Updating to latest versions
