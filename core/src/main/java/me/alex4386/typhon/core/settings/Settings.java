@@ -1,0 +1,147 @@
+package me.alex4386.typhon.core.settings;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import me.alex4386.typhon.core.settings.Setting.Apply;
+import me.alex4386.typhon.core.settings.Setting.Scope;
+import me.alex4386.typhon.core.settings.Setting.Type;
+
+/**
+ * The registry of every {@link Setting}, and the built-in ones. Later stages add their own with
+ * {@link #register} (or {@link #speed} for a speed multiplier) from a static initialiser.
+ *
+ * <p>The defaults and their rationale are published in {@code .github/docs/settings.md}; a test
+ * keeps that table and this class in step.
+ */
+public final class Settings {
+    /** "Follow the parent", at every layer. Never a valid explicit value. */
+    public static final double INHERIT = -1;
+
+    private static final Map<String, Setting> BY_KEY = new ConcurrentHashMap<>();
+    private static volatile Setting[] all = new Setting[0];
+
+    // ---- scales -------------------------------------------------------------------------------
+
+    /** Real metres per block: horizontally, and vertically at and above the datum. */
+    public static final Setting SCALE_HORIZONTAL = register(Setting.number("scale.horizontal",
+            Apply.PINNED, Scope.VOLCANO, 0.01, 10_000, 10, "m/block",
+            "Real metres one block stands for above ground"));
+
+    /** The Y where the vertical scale changes from the surface length to the underground length. */
+    public static final Setting SCALE_DATUM_Y = register(Setting.derived("scale.datumY", Type.INTEGER,
+            Apply.PINNED, Scope.VOLCANO, -8_000_000, 8_000_000,
+            (world, at) -> world.seaLevelY() == WorldProfile.UNKNOWN ? Double.NaN : world.seaLevelY(),
+            "auto: the world's sea level", "Y",
+            "Height below which the underground scale applies"));
+
+    /** Real depth from the datum down to the lava at the world's bottom. */
+    public static final Setting SCALE_MELT_SOURCE_DEPTH = register(Setting.number("scale.meltSourceDepth",
+            Apply.PINNED, Scope.WORLD, 1, 1_000_000, 5000, "m",
+            "Real depth the lava level at the bottom of the world stands for"));
+
+    /** Real metres per block of depth below the datum. */
+    public static final Setting SCALE_UNDERGROUND = register(Setting.derived("scale.underground", Type.NUMBER,
+            Apply.PINNED, Scope.VOLCANO, 0.01, 100_000, Settings::deriveUnderground,
+            "auto: `scale.meltSourceDepth / (scale.datumY − lava level)`", "m/block",
+            "Real metres one block of depth stands for below the datum"));
+
+    /** Real lava thickness that is drawn as one full block. */
+    public static final Setting SCALE_LAVA_DISPLAY_THICKNESS = register(Setting.number(
+            "scale.lavaDisplayThickness", Apply.LIVE, Scope.VOLCANO, 0.01, 1000, 2.5, "m",
+            "Real thickness of molten lava that is shown as one block"));
+
+    /** Physical seconds per server tick. */
+    public static final Setting SCALE_TIME = register(Setting.number("scale.time",
+            Apply.LIVE, Scope.VOLCANO, 0.001, 1_000_000, 3.6, "s/tick",
+            "Physical seconds simulated per server tick (0.05 is real time)"));
+
+    /** Real m³ per m³ of block space. */
+    public static final Setting SCALE_VOLUME = register(Setting.number("scale.volume",
+            Apply.PINNED, Scope.VOLCANO, 1e-6, 1_000_000, 1, "×",
+            "Real volume per volume of blocks; above 1 the same eruption builds a smaller edifice"));
+
+    // ---- speed multipliers (on top of scale.time) -----------------------------------------------
+
+    public static final Setting SPEED_HEAT_CONDUCTION = speed("heatConduction", 1,
+            "Speed of heat conduction through rock");
+    public static final Setting SPEED_HYDROTHERMAL = speed("hydrothermal", 1,
+            "Speed of hydrothermal circulation and alteration");
+    public static final Setting SPEED_GAS_DIFFUSION = speed("gasDiffusion", 1,
+            "Speed of gas moving through the ground");
+    public static final Setting SPEED_SUCCESSION = speed("succession", 100,
+            "Speed of vegetation returning to new ground");
+    public static final Setting SPEED_WEATHERING = speed("weathering", 1000,
+            "Speed of rock weathering to soil");
+
+    // ---- world ----------------------------------------------------------------------------------
+
+    public static final Setting WORLD_BIOME_CHANGES = register(Setting.toggle("world.biomeChanges",
+            Scope.WORLD, false, "Whether volcanoes may change biomes in this world"));
+
+    private Settings() {}
+
+    /**
+     * Adds a setting. Call once per key, from a static initialiser, before layers are read on
+     * other threads.
+     *
+     * @throws IllegalArgumentException on a duplicate key
+     */
+    public static synchronized Setting register(Setting s) {
+        if (s.ordinal >= 0 || BY_KEY.containsKey(s.key))
+            throw new IllegalArgumentException("setting registered twice: " + s.key);
+        Setting[] grown = Arrays.copyOf(all, all.length + 1);
+        s.ordinal = all.length;
+        grown[s.ordinal] = s;
+        BY_KEY.put(s.key, s);
+        all = grown;
+        return s;
+    }
+
+    /**
+     * Registers the speed multiplier {@code speed.<name>}: LIVE, per volcano, multiplying on top of
+     * {@code scale.time}. 0 stops the process.
+     */
+    public static Setting speed(String name, double builtIn, String description) {
+        return register(Setting.number("speed." + name, Apply.LIVE, Scope.VOLCANO, 0, 1_000_000_000, builtIn,
+                "×", description));
+    }
+
+    /** The setting of that key, or null. */
+    public static Setting byKey(String key) {
+        return BY_KEY.get(key);
+    }
+
+    /** Every setting, in registration order. */
+    public static List<Setting> all() {
+        return List.of(all);
+    }
+
+    static int count() {
+        return all.length;
+    }
+
+    static Setting at(int ordinal) {
+        return all[ordinal];
+    }
+
+    /**
+     * The sea level (datum) down to the lava at the world's bottom stands for the depth of the melt
+     * source. Without an observed lava level the world bottom is used; a world with neither a
+     * bottom nor an observation has no default.
+     */
+    private static double deriveUnderground(WorldProfile world, SettingsLayer at) {
+        double datum = at.getOrNaN(SCALE_DATUM_Y);
+        double depth = at.getOrNaN(SCALE_MELT_SOURCE_DEPTH);
+        int lava = world.lavaLevelY();
+        if (lava == WorldProfile.UNKNOWN) {
+            if (!world.verticallyBounded()) return Double.NaN;
+            lava = world.minY();
+        }
+        double blocks = datum - lava;
+        if (!(blocks > 0)) return Double.NaN; // also when the datum is unresolved
+        return depth / blocks;
+    }
+}

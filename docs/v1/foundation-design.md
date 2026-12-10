@@ -1,6 +1,6 @@
 # Typhon v1 — foundation stage design
 
-Status: design, not implemented. Branch `v1`. This document is the contract for the four
+Status: design; Step A (settings and scales) is implemented, B to D are not. Branch `v1`. This document is the contract for the four
 implementation steps at the end (A to D). Where it says "decision", the choice is made; where it
 says "open", the implementing step must verify and may adjust, saying so in its commit.
 
@@ -37,7 +37,7 @@ Rules that apply everywhere:
 ```java
 /** One tunable. Registered once; engines of later stages register their own. */
 public final class Setting {
-    public enum Type { NUMBER, TOGGLE }                 // a toggle is 0 or 1
+    public enum Type { NUMBER, INTEGER, TOGGLE }        // a toggle is 0 or 1; INTEGER is a block Y
     public enum Apply { LIVE, PINNED }                  // PINNED: fixed per volcano when it is created
     public enum Scope { GLOBAL, WORLD, VOLCANO }        // the lowest layer that may override it
     public final String key;                            // "scale.horizontal"
@@ -46,11 +46,15 @@ public final class Setting {
     public final String unit, description;
     /** The built-in default: a number, or derived from the world (may be unresolvable). */
     public final Derivation builtIn;
+    public final boolean derived; public final String defaultText;   // "10", "auto: the world's sea level"
     public interface Derivation { double value(WorldProfile world, SettingsLayer at); } // NaN = cannot be derived
+    public static Setting number(...); public static Setting derived(...); public static Setting toggle(...);
+    public String check(double value);                  // why an explicit value is refused, or null
 }
 
 public final class Settings {                           // the registry
     public static Setting register(Setting s);          // throws on a duplicate key
+    public static Setting speed(String name, double builtIn, String description);  // registers speed.<name>
     public static Setting byKey(String key);            // null if unknown
     public static List<Setting> all();                  // registration order
     public static final double INHERIT = -1;            // "follow the parent", at every layer
@@ -62,19 +66,25 @@ public final class SettingsLayer {
     public enum Level { BUILT_IN, GLOBAL, WORLD, VOLCANO }
     public SettingsLayer(Level level, String name, SettingsLayer parent, WorldProfile world);
     public double get(Setting s);                       // effective value; throws UnresolvedSettingException
-    public Resolved resolve(Setting s);                 // value + where it comes from
+    public double getOrNaN(Setting s);                  // the same, NaN instead of throwing
+    public Resolved resolve(Setting s);                 // value + where it comes from; never throws (value NaN = unresolved)
     public SetResult set(Setting s, double value);      // INHERIT clears the override
     public Map<String, Double> overrides();             // what to persist: nothing else is written
     public void load(Map<String, Double> overrides);    // unknown keys are an error, not ignored
+    public void pinAll();                               // volcano creation: pins every volcano-pinned setting, or throws Unresolved and pins nothing
     public void pin(Setting s, double value);           // volcano layer only, PINNED settings
-    public Map<String, Double> pins();
-    public void onChange(Consumer<Setting> listener);   // fires for this layer and every ancestor
+    public Map<String, Double> pins(); public void loadPins(Map<String, Double> pins);
+    public WorldProfile profile(); public void profile(WorldProfile world);  // nearest layer that has one; replaced when the lava level is observed
+    public void detach(); public void rename(String name);  // a deleted or renamed volcano
+    public void onChange(Consumer<Setting> listener);   // fires when a value this layer follows was written here or above
 }
 
-/** @param source the layer the value comes from; pinned = frozen at creation, parentValue = what the parent says now */
+/** @param source the layer the value comes from; pinned = held by the volcano; inherited = source is not the layer asked;
+ *  parentValue = what the parent says now */
 public record Resolved(Setting setting, double value, SettingsLayer.Level source, String sourceName,
-                       boolean pinned, double parentValue) {
-    public boolean inherited();                         // source is not the layer asked
+                       boolean pinned, boolean inherited, double parentValue) {
+    public boolean unresolved();                        // value is NaN: an admin has to set it
+    public String describe();                           // the one-line form hosts print
 }
 public record SetResult(boolean applied, List<String> warnings) {}
 ```
@@ -82,6 +92,26 @@ public record SetResult(boolean applied, List<String> warnings) {}
 Storage inside a layer is a `double[]` indexed by registration ordinal (`NaN` = not set), so a
 `get` is a short loop up at most four layers, without allocation. Engines read through `get` at the
 start of each step, never caching across steps: that is what makes `-1` live.
+
+Notes from Step A (implemented):
+- `BUILT_IN` is not a layer object. A global layer has no parent; when no layer overrides, the
+  setting's `Derivation` is evaluated with the profile of the layer asked and that layer itself, so a
+  derived default sees overrides of its inputs (`scale.underground` reads `scale.meltSourceDepth`
+  and `scale.datumY` where the question is asked).
+- `Resolved` carries `inherited` as a component (a record cannot know which layer was asked), and
+  `resolve` never throws: listings must be able to show "needs an explicit value".
+- A pin does not remember the layer its value came from at creation. `pins()` persists values only
+  and the origin has no use after creation; a pinned value reports the volcano as its source,
+  `pinned = true`, and the parent's current value.
+- On a volcano, a volcano-pinned setting exists only as a pin, never as an override: `set` replaces
+  the pin (the re-scale), `load` refuses such a key in `settings`, `loadPins` reads `pins`.
+- `scale.meltSourceDepth` is `PINNED` with scope `WORLD`: it is not copied into the volcano (its
+  effect is pinned through `scale.underground`), but changing it warns like any pinned setting.
+- The "N existing volcanoes keep their value" warning counts only volcanoes that follow the layer
+  being changed: a world that overrides the setting shields its volcanoes from a global change.
+- `-1` is "follow the parent" for every setting, so `scale.datumY = -1` cannot be set explicitly.
+  Documented as a limit rather than giving one setting a different sentinel.
+- `Type.INTEGER` was added for `scale.datumY`.
 
 ### 2.2 Layering rules
 
@@ -97,9 +127,9 @@ start of each step, never caching across steps: that is what makes `-1` live.
   on the next step of every volcano that inherits them.
 - `PINNED` settings (lengths, datum, volume) define the geometry a volcano's stored state is in.
   When a volcano is created, the effective value of every pinned setting is written into the
-  volcano as a **pin**. A pin is not an override: `resolve` reports `pinned = true`, the layer the
-  value came from at creation, and the parent's current value. This is the single place a value is
-  copied, and it is what "apply to new volcanoes only" means.
+  volcano as a **pin**. A pin is not an override: `resolve` reports `pinned = true` and the
+  parent's current value. This is the single place a value is copied, and it is what "apply to new
+  volcanoes only" means.
   - Setting a pinned setting on the global or world layer while volcanoes exist below it: applied,
     and `SetResult.warnings` says "N existing volcanoes keep their value (list); new volcanoes use
     the new one".
@@ -113,7 +143,9 @@ start of each step, never caching across steps: that is what makes `-1` live.
 /** What a world is, as far as scales need it. Any field may be unknown. */
 public record WorldProfile(int minY, int maxY, int seaLevelY, int lavaLevelY) {
     public static final int UNKNOWN = Integer.MIN_VALUE;
+    public static final WorldProfile NONE;              // nothing known: what the global layer sees
     public boolean verticallyBounded();                 // minY and maxY known
+    public boolean lavaLevelObserved(); public WorldProfile withLavaLevel(int y);
 }
 
 /** The pinned geometry of one volcano. Immutable; replaces VolcanoScale. */
@@ -132,7 +164,9 @@ public record GeoScale(double horizontalMetresPerBlock, double undergroundMetres
 ```
 
 Time is not part of `GeoScale`: it is `LIVE`. `core.settings.Clock.seconds(SettingsLayer, long ticks)`
-= `ticks × get(SCALE_TIME)`; engines take elapsed seconds.
+= `ticks × get(SCALE_TIME)`; engines take elapsed seconds. `Clock.seconds(layer, ticks, speed)`
+multiplies a `speed.*` setting on top. `columnAreaM2` is `metresPerBlock² × volumeScale`, so that
+one block of lava height in a column is one block of volume.
 
 Decision — where each length applies. Surface engines (lava now; ash, flows, bombs later) use the
 horizontal length in every direction, also on the sea floor, so a flow sees the slopes the blocks
@@ -152,11 +186,12 @@ stored in the world file and reused. It is observed when the world store is open
 if loaded) and again when a volcano is created (around the vent) until one succeeds. Fallbacks, in
 order: the stored observation; `minY` (reported as "lava level not observed, using the world
 bottom"). A world that is not vertically bounded and has no observation cannot derive the value:
-`resolve` throws `UnresolvedSettingException("scale.underground needs an explicit value in this
-world")` and no volcano is created until an admin sets it. The same holds for `scale.datumY` where
+`get` and `pinAll` throw `UnresolvedSettingException("scale.underground needs an explicit value in
+world \"<name>\"")` and no volcano is created until an admin sets it. (An observation alone is
+enough: an unbounded world with an observed lava level and a sea level derives the value.) The same holds for `scale.datumY` where
 the host reports no sea level.
 
-### 2.4 Defaults (draft of the table Step A publishes in `.github/docs/settings.md`)
+### 2.4 Defaults (published in `.github/docs/settings.md`; `SettingsDocTest` keeps that table and the registry in step)
 
 | Key | Default | Unit | Applies | Scope | Why |
 |---|---|---|---|---|---|
@@ -166,7 +201,7 @@ the host reports no sea level.
 | `scale.underground` | auto: `meltSourceDepth / (datumY − lavaLevelY)` (vanilla ≈ 42.7) | m/block | pinned | volcano | See 2.3. Explicit value needed in worlds without a finite vertical range |
 | `scale.lavaDisplayThickness` | 2.5 | m shown as one block | live | volcano | Real basalt flows are 1 to 5 m thick; at 10 m/block they would never show. See 5.3 |
 | `scale.time` | 3.6 | s/tick | live | volcano | One Minecraft day is one real day (72× real time); 0.05 is real time. Unchanged from today |
-| `scale.volume` | 1 | real m³ per block-space m³ | pinned | volcano | Physical. Above 1 makes the same eruption a smaller edifice |
+| `scale.volume` | 1 | × (real m³ per block-space m³) | pinned | volcano | Physical. Above 1 makes the same eruption a smaller edifice |
 | `speed.heatConduction` | 1 | × | live | volcano | Physical. Consumed by the heat field (next stage) |
 | `speed.hydrothermal` | 1 | × | live | volcano | Physical. Next stage |
 | `speed.gasDiffusion` | 1 | × | live | volcano | Physical. Next stage |

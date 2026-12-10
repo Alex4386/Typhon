@@ -1,0 +1,63 @@
+[<  Return to Typhon Docs](/DOCS.md)
+
+# Settings and scales
+<p align="right">Last Updated: <b>v1</b></p>
+
+Typhon simulates in real units (metres, seconds, m³) and converts to blocks and ticks only where it touches the world. The settings on this page say how that conversion is done and how fast the slow processes run. The plugin and the Fabric mod share them.
+
+> [!NOTE]
+> This page describes the settings model of v1. The commands and config nodes that read and change these settings are being added with the rest of the v1 foundation work; until then the hosts still use the `scale:*` nodes described in [Automatic volcanoes](/.github/docs/gaia.md).
+
+## Layers
+Every setting is looked up through four layers:
+
+**built-in default → global (server config) → world → volcano**
+
+- A world or a volcano stores only the values you changed there. Everything else follows the layer above **live**: change the global value and every world and volcano that did not override it uses the new value on its next step. Nothing is copied when a world or volcano is created (except pinned values, below).
+- Setting a value to `-1` removes the override, so the value follows the layer above again.
+- Asking for a setting always tells you where the value comes from, for example `scale.time = 3.6 s/tick (inherited from global "config")` or `speed.succession = 20 × (set on this volcano; parent says 100)`.
+- The *scope* of a setting is the lowest layer that may override it. `world.biomeChanges` cannot be set on a single volcano.
+
+### Live and pinned settings
+- **Live** settings (time scale, lava display thickness, the speed multipliers, toggles) take effect at once, everywhere they are inherited.
+- **Pinned** settings (lengths, datum, volume) define the geometry a volcano's lava and other stored state are measured in. A volcano keeps the values it was created with: they are pinned to it. Changing a pinned setting on the global or world layer is applied, warns you with the list of volcanoes that keep their value, and is used by **new volcanoes only**. A query on a pinned volcano shows both, e.g. `scale.horizontal = 10 m/block (pinned on this volcano; parent says 20)`.
+- Changing a pinned setting on a volcano itself re-scales that volcano: its molten lava is frozen first. `-1` re-pins it to the current value of its world.
+
+## Defaults
+| Key | Default | Unit | Applies | Scope | Why |
+|---|---|---|---|---|---|
+| `scale.horizontal` | 10 | m/block | pinned | volcano | Real metres per block above ground, horizontally and vertically. A 150-block cone is a 1.5 km stratovolcano and flows of a few km fit in loaded chunks. It does not depend on the build height, so a taller world does not shrink the volcano. |
+| `scale.datumY` | auto: the world's sea level | Y | pinned | volcano | The height where the vertical scale changes from `scale.horizontal` to `scale.underground`. Needs an explicit value in a world whose host reports no sea level. |
+| `scale.meltSourceDepth` | 5000 | m | pinned | world | The real depth that the lava at the bottom of the world stands for, measured from the datum. Shallow crustal magma reservoirs lie 2 to 10 km down. It reaches volcanoes through `scale.underground`, so it is also "new volcanoes only". |
+| `scale.underground` | auto: `scale.meltSourceDepth / (scale.datumY − lava level)` | m/block | pinned | volcano | Real metres per block of depth below the datum. A vanilla overworld (sea level 63, lava observed at Y −54, 117 blocks) gets about 42.7 m/block, which puts the lava level 5 km down. With the surface 10 m/block it would be only 1.2 km down and every world would sit on top of a magma source. |
+| `scale.lavaDisplayThickness` | 2.5 | m | live | volcano | The real thickness of molten lava that is shown as one full block. Real basalt flows are 1 to 5 m thick; at 10 m per block they would never be visible without this. It changes what is shown, not how much rock is left behind. |
+| `scale.time` | 3.6 | s/tick | live | volcano | Physical seconds per server tick. 3.6 makes one Minecraft day one real day (72 times real time); 0.05 is real time. |
+| `scale.volume` | 1 | × | pinned | volcano | Real m³ per m³ of block space. 1 is physical; above 1 the same eruption builds a smaller edifice. |
+| `speed.heatConduction` | 1 | × | live | volcano | Physical. Heat conduction is what sets how long rock stays warm, and that is observable against lava cooling, so it is not exaggerated. |
+| `speed.hydrothermal` | 1 | × | live | volcano | Physical, for the same reason: it has to stay in step with the heat it carries. |
+| `speed.gasDiffusion` | 1 | × | live | volcano | Physical. |
+| `speed.succession` | 100 | × | live | volcano | Forest returns to new lava in 100 to 300 years. On the 72× clock that is 1.5 to 4 years of server uptime; ×100 brings it down to one to two weeks. Nothing else in the simulation depends on it, so it is sped up. |
+| `speed.weathering` | 1000 | × | live | volcano | Soil forms on basalt in 10³ to 10⁴ years; ×1000 gives days to weeks of uptime. |
+| `world.biomeChanges` | 0 (off) | toggle | live | world | Whether volcanoes may change biomes. Biome edits are not undone by anything, so each world has to opt in. |
+
+The speed multipliers multiply on top of `scale.time`: a process with `speed.succession = 100` at `scale.time = 3.6` advances 360 seconds per tick. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
+
+## The underground scale and the lava level
+Typhon never assumes a world height or a lava level. It reads the world's lowest and highest Y and its sea level, and it **observes** the level of the lava lakes at the bottom of the world in loaded chunks. The observed level is stored with the world.
+
+- Until a lava level has been observed, the bottom of the world is used instead (the value is slightly smaller, and volcanoes created in that time keep it).
+- A height-extended world gets the same real depth spread over more blocks: sea level 63 with lava at Y −2022 gives about 2.4 m/block.
+- A world without a finite vertical range and without an observed lava level has no default for `scale.underground` (and, if the host reports no sea level, none for `scale.datumY`). Set both on the world; until then no volcano can be created there and a query shows `needs an explicit value`.
+
+## Limits
+| Key | Accepted values |
+|---|---|
+| `scale.horizontal` | 0.01 to 10000 |
+| `scale.datumY` | whole numbers, −8000000 to 8000000. `-1` always means "follow the parent", so a datum at exactly Y −1 cannot be set. |
+| `scale.meltSourceDepth` | 1 to 1000000 |
+| `scale.underground` | 0.01 to 100000 |
+| `scale.lavaDisplayThickness` | 0.01 to 1000 |
+| `scale.time` | 0.001 to 1000000 |
+| `scale.volume` | 0.000001 to 1000000 |
+| `speed.*` | 0 to 1000000000 |
+| `world.biomeChanges` | 0 or 1 |
