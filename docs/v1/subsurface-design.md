@@ -1700,6 +1700,13 @@ Notes on what changed in behaviour, so nothing is lost silently:
   permissions `typhon.gaia.worlds.enable` and `.disable` are one node, `typhon.gaia.worlds`.
 - **Manual status** is gone (2.8 says what replaces it). **Per-volcano and per-vent `help`** are
   kept as `help` nodes generated from the tree.
+- **Genesis is derived, not set** (owner, 2026-12-10). The legacy `genesis` flag (monogenetic or
+  polygenetic: may this vent erupt again) is a readout computed from the plumbing, shown in
+  `/volcano <v> vent <vent>` and in the web API with its reason. A vent is *polygenetic* while a
+  reservoir is connected under it (its conduit can reopen by plug failure, and new dikes take the
+  pre-heated path); it is *monogenetic* when it was fed by a dike straight from the source with no
+  reservoir on the way, so that once the dike freezes the next pulse breaks out elsewhere. The
+  value can change over a volcano's life as a reservoir forms or dies. No command sets it.
 - **Names that stay**: besides `/typhon`, `/volcano`, `/vol`, `create`, `start` and `stop`, the
   words `list`, `near`, `settings`, `gaia`, `web`, `debug`, `set`, `rename`, `delete`, `help` and
   the node groups `bombs.*`, `explosion.*`, `vent.*` are kept on purpose: they were reviewed and
@@ -1837,7 +1844,8 @@ Command renames:
 | `lavadome <…>`, `pyroclast`, `caldera [r] [d] [oceanY]`/`start`/`clear`, `landslide start|setAngle|config|clear`, `tremor` | `vent <vent> erupt dome <…>`, `erupt flow`, `erupt collapse <start|status|cancel>`, `erupt slide <start|status|cancel>` + `slide.angle`, `erupt quake` |
 | `switch` | `vent <vent> main` |
 | `builder` | `vent <vent> build` |
-| `genesis`, `updaterate`, `shutdown`, `reload`, `save`, `debug`, `reset`, `near` (per volcano) | removed (`/typhon near` remains; saving follows the world save) |
+| `genesis` | derived readout in `vent <vent>` (see the notes of 7.2) |
+| `updaterate`, `shutdown`, `reload`, `save`, `debug`, `reset`, `near` (per volcano) | removed (`/typhon near` remains; saving follows the world save) |
 | `/typhon status <v>`, `/typhon delete <v>` (Fabric) | `/volcano <v>`, `/volcano <v> delete` |
 
 ## 8. Inspect tool (`inspect`)
