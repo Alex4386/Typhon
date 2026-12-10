@@ -1,7 +1,8 @@
 ## gitignore file:
 
 out/
-target/
+build/
+.gradle/
 .DS_Store
 .idea/
 
@@ -10,8 +11,8 @@ target/
 
 google-java-formatter.jar
 
-web/node_modules/
-web/dist/
+server-bukkit/web/node_modules/
+server-bukkit/web/dist/
 
 .env
 .deploy/typhon.jar

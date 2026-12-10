@@ -1,0 +1,190 @@
+package me.alex4386.typhon.core.physics;
+
+/**
+ * Steady flow from the chamber to the vent, and what it turns into at the surface. Lumped: one
+ * pressure balance over the conduit instead of a profile. Nothing here knows about eruption styles.
+ */
+final class Conduit {
+    private Conduit() {}
+
+    static VentOutput solve(MagmaSystemConfig c, Magma m, double overpressurePa, VentEnvironment env) {
+        VentOutput o = new VentOutput();
+        double g = Magma.GRAVITY, r = c.conduitRadiusM, length = c.chamberDepthM, area = Math.PI * r * r;
+        double waterDepth = Math.max(0, env.waterDepthM());
+        double ambient = c.atmosphericPressurePa + c.waterDensityKgPerM3 * g * waterDepth;
+        double chamber = ambient + c.crustDensityKgPerM3 * g * length + overpressurePa;
+        double rho = m.density(), rt = Magma.WATER_GAS_CONSTANT * m.temperatureK();
+        double eta = m.viscosity(Math.min(m.waterWt(), Magma.waterSolubilityWt(chamber)));
+        double light = (1 - c.fragmentationPorosity) * rho;
+
+        // Coherent magma all the way up: chamber overpressure plus buoyancy against wall friction.
+        double drive = overpressurePa + (c.crustDensityKgPerM3 - rho) * g * length;
+        double speed = speed(c, eta, rho, drive / length);
+        if (speed <= 0) return o;
+
+        // Gas leaks out of slowly rising magma through its bubble network (Darcy flow under the
+        // magma's own weight; first-order loss over the permeable path gives e^(-w/u)).
+        double dissolvedAtVent = Math.min(m.waterWt(), Magma.waterSolubilityWt(ambient));
+        double darcySpeed = c.permeabilityM2 / c.gasViscosityPaS * rho * g;
+        double retainedWt = dissolvedAtVent + (m.waterWt() - dissolvedAtVent) * Math.exp(-darcySpeed / speed);
+        double fragmentationPressure = fragmentationPressure(c, retainedWt, rho, rt, ambient, chamber);
+        boolean fragmented = fragmentationPressure > ambient;
+        if (fragmented) {
+            // Above the fragmentation level the gas carries the clasts: light and nearly frictionless.
+            double fragmentationDepth = Math.min(length - r, (fragmentationPressure - ambient) / (light * g));
+            double viscousLength = length - fragmentationDepth;
+            drive = overpressurePa + (c.crustDensityKgPerM3 - rho) * g * viscousLength
+                    + (c.crustDensityKgPerM3 - light) * g * fragmentationDepth;
+            speed = speed(c, eta, rho, drive / viscousLength);
+            if (speed <= 0) return o;
+        }
+
+        double rising = rho * area * speed; // kg/s
+        // Bubbles outrun slow, fluid magma and merge into slugs (Stokes rise; coalescence only in fluid
+        // melt). The magma they leave is dense and sinks back instead of erupting (conduit convection).
+        double bubbleRise = rho * g * c.bubbleDiameterM * c.bubbleDiameterM / (18 * eta);
+        double segregated = bubbleRise / (bubbleRise + speed) / (1 + eta / c.coalescenceViscosityPaS);
+        double gasFraction = (m.waterWt() - dissolvedAtVent) / 100;
+        double slugGas = rising * segregated * gasFraction;
+        double burst = Math.min(rising * segregated, slugGas * c.slugEjectaMassRatio);
+        double main = rising * (1 - segregated);
+        double carriedGas = (retainedWt - dissolvedAtVent) / 100;
+
+        double lava = 0, dome = 0, bombs = 0, ash = 0, pdc = 0, jetSpeed = 0, bombSize = c.fluidClastMedianM;
+        if (!fragmented) {
+            o.exitViscosityPaS = m.viscosity(dissolvedAtVent);
+            double domeShare = o.exitViscosityPaS / (o.exitViscosityPaS + c.domeViscosityPaS);
+            // shortcut: a dome's collapsing share is taken as its remaining gas porosity relative to
+            // the fragmentation porosity; replace with a dome stability model when domes are built in-world.
+            double collapsing = porosity(carriedGas, rho, rt, ambient) / c.fragmentationPorosity;
+            lava = main * (1 - domeShare);
+            dome = main * domeShare * (1 - collapsing);
+            pdc = main * domeShare * collapsing;
+        } else {
+            double meltViscosity = m.meltViscosity(Math.min(retainedWt, Magma.waterSolubilityWt(fragmentationPressure)));
+            o.exitViscosityPaS = m.viscosity(Math.min(retainedWt, Magma.waterSolubilityWt(fragmentationPressure)));
+            double exitSpeed = speed / (1 - c.fragmentationPorosity);
+            jetSpeed = Math.sqrt(exitSpeed * exitSpeed + 2 * carriedGas * rt * Math.log(fragmentationPressure / ambient));
+            // Papale (1999): melt strained faster than it can relax breaks into ash; fluid melt tears into clots.
+            double brittleness = meltViscosity * jetSpeed / r / c.brittleStressPa;
+            double brittle = brittleness / (1 + brittleness);
+            double median = Math.exp((1 - brittle) * Math.log(c.fluidClastMedianM)
+                    + brittle * Math.log(c.ashMedianM / (1 + 20 * carriedGas)));
+            // The jet carries clasts whose terminal velocity is below its speed; the rest fall back.
+            double carriedSize = Math.min(c.bombSizeM, 3 * c.clastDragCoefficient * (ambient / rt) * jetSpeed * jetSpeed
+                    / (4 * c.clastDensityKgPerM3 * g));
+            double carried = finerThan(c, carriedSize, median);
+            double jetDensity = 1 / (carriedGas * rt / ambient + (1 - carriedGas) / rho);
+            double richardson = g * r * Math.max(0, jetDensity - c.airDensityKgPerM3)
+                    / (c.airDensityKgPerM3 * jetSpeed * jetSpeed);
+            double collapse = richardson * richardson
+                    / (richardson * richardson + c.collapseRichardson * c.collapseRichardson);
+            // A collapsing column sorts itself: fines run out as pyroclastic flows, the rest falls back.
+            pdc = main * collapse * Math.min(carried, finerThan(c, c.pdcFinesSizeM, median));
+            ash = main * (1 - collapse) * carried;
+            double fallback = main - pdc - ash;
+            bombSize = Math.max(median, carriedSize);
+            // Clasts landing still molten weld into lava; a dense fountain shields its interior from cooling.
+            double flightTime = 2 * jetSpeed / g * Math.exp(-main / c.fountainOpacityRateKgPerS);
+            double coolingTime = c.clastDensityKgPerM3 * c.clastHeatCapacityJPerKgK * bombSize
+                    / (6 * c.clastHeatTransferWPerM2K);
+            double molten = Math.exp(-flightTime / coolingTime);
+            lava = fallback * molten;
+            bombs = fallback * (1 - molten);
+        }
+
+        double slugPressure = ambient + rho * g * c.slugLengthRadii * r;
+        double burstSpeed = Math.sqrt(2 * rt / (1 + c.slugEjectaMassRatio) * Math.log(slugPressure / ambient));
+        o.bombSpeedMPerS = bombs + burst > 0 ? (bombs * jetSpeed + burst * burstSpeed) / (bombs + burst) : 0;
+        o.burstsPerS = slugGas * rt / slugPressure / (area * c.slugLengthRadii * r);
+        bombs += burst;
+
+        double erupted = main + burst;
+        if (waterDepth > 0) {
+            // Magma–water explosivity peaks at a water/magma ratio near 0.3 (Sheridan & Wohletz 1983)
+            // and is suppressed by the water's own pressure with depth.
+            double waterFlux = c.waterDensityKgPerM3 * c.waterAccessCoefficient * 2 * Math.PI * r * waterDepth
+                    * Math.sqrt(g * waterDepth);
+            double ratio = waterFlux / erupted / c.optimalWaterRatio;
+            double wet = ratio * Math.exp(1 - ratio) * Math.exp(-waterDepth / c.waterSuppressionDepthM);
+            double dry = 1 - wet;
+            lava *= dry;
+            dome *= dry;
+            bombs *= dry;
+            burst *= dry;
+            ash *= dry;
+            pdc *= dry;
+            double surge = erupted * wet * ratio / (ratio + 1); // wet fallout and base surges
+            pdc += surge;
+            ash += erupted * wet - surge;
+            o.wetKgPerS = erupted * wet;
+            o.waterMagmaRatio = waterFlux / erupted;
+        }
+
+        o.massRateKgPerS = erupted;
+        o.lavaKgPerS = lava;
+        o.domeKgPerS = dome;
+        o.bombKgPerS = bombs;
+        o.burstKgPerS = burst;
+        o.bombDiameterM = bombSize;
+        o.bombsPerS = bombs / (c.clastDensityKgPerM3 * Math.PI / 6 * bombSize * bombSize * bombSize);
+        o.ashKgPerS = ash;
+        o.pdcKgPerS = pdc;
+        // Plume height from the dense-rock volume rate: H = 2.00 V^0.241 km (Mastin et al. 2009).
+        o.plumeHeightM = ash > 0 ? 2000 * Math.pow(ash / rho, 0.241) : 0;
+        o.fountainHeightM = jetSpeed * jetSpeed / (2 * g);
+        o.gasKgPerS = slugGas + main * gasFraction;
+        o.magmaDensityKgPerM3 = rho;
+        o.ascentSpeedMPerS = speed;
+        o.drivingPressurePa = drive;
+        o.drainM3PerS = erupted / rho;
+        return o;
+    }
+
+    /** Mean speed (m/s) under a pressure gradient (Pa/m): laminar (Poiseuille) plus turbulent wall friction. */
+    private static double speed(MagmaSystemConfig c, double viscosity, double density, double gradient) {
+        if (gradient <= 0) return 0;
+        double laminar = 8 * viscosity / (c.conduitRadiusM * c.conduitRadiusM);
+        double turbulent = c.frictionFactor * density / (4 * c.conduitRadiusM);
+        return 2 * gradient / (laminar + Math.sqrt(laminar * laminar + 4 * turbulent * gradient));
+    }
+
+    /** Gas volume fraction of magma carrying {@code gasFraction} (mass) of free gas at a pressure. */
+    static double porosity(double gasFraction, double density, double rt, double pressure) {
+        double gas = gasFraction * rt / pressure, melt = (1 - gasFraction) / density;
+        return gas / (gas + melt);
+    }
+
+    /** Pressure at which the rising foam reaches the fragmentation porosity; {@code ambient} if it never does. */
+    private static double fragmentationPressure(
+            MagmaSystemConfig c, double waterWt, double density, double rt, double ambient, double chamber) {
+        double lo = ambient, hi = chamber;
+        if (foam(c, waterWt, density, rt, lo) <= 0) return ambient;
+        if (foam(c, waterWt, density, rt, hi) >= 0) return chamber;
+        for (int i = 0; i < 40; i++) {
+            double mid = 0.5 * (lo + hi);
+            if (foam(c, waterWt, density, rt, mid) > 0) lo = mid;
+            else hi = mid;
+        }
+        return 0.5 * (lo + hi);
+    }
+
+    private static double foam(MagmaSystemConfig c, double waterWt, double density, double rt, double pressure) {
+        double gas = Math.max(0, waterWt - Magma.waterSolubilityWt(pressure)) / 100;
+        return porosity(gas, density, rt, pressure) - c.fragmentationPorosity;
+    }
+
+    /** Mass share of log-normal clasts (median {@code median}) finer than {@code size}. */
+    private static double finerThan(MagmaSystemConfig c, double size, double median) {
+        double z = Math.log(size / median) / Math.log(2) / c.clastSigmaPhi;
+        return 0.5 * (1 + erf(z / Math.sqrt(2)));
+    }
+
+    /** Abramowitz & Stegun 7.1.26, |error| < 1.5e-7. */
+    private static double erf(double x) {
+        double t = 1 / (1 + 0.3275911 * Math.abs(x));
+        double y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592)
+                * t * Math.exp(-x * x);
+        return x >= 0 ? y : -y;
+    }
+}
