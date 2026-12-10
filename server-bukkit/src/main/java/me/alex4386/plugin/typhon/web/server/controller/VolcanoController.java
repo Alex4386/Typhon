@@ -552,7 +552,7 @@ public class VolcanoController {
         json.put("ventCount", 1 + (volcano.subVents != null ? volcano.subVents.size() : 0));
 
         if (detailed) {
-            json.put("silicateLevel", volcano.silicateLevel);
+            json.put("silicateLevel", volcano.mainVent.lavaFlow.settings.silicateLevel);
             json.put("autoStart", volcano.autoStart.exportConfig());
 
             JSONArray vents = new JSONArray();

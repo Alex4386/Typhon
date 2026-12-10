@@ -96,6 +96,8 @@ public class VolcanoVent {
         this.volcano = volcano;
         this.location = location;
         this.name = name;
+        // a new vent of a volcano erupts that volcano's melt
+        if (volcano.mainVent != null) this.lavaFlow.settings.silicateLevel = volcano.mainVent.lavaFlow.settings.silicateLevel;
     }
 
     public VolcanoVent(Volcano volcano, JSONObject configData) {

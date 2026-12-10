@@ -72,9 +72,6 @@ public class Volcano implements Listener {
     public VolcanoVent mainVent;
     public Map<String, VolcanoVent> subVents = new HashMap<>();
 
-    // default silicate
-    public double silicateLevel = 0.63;
-
     // updateRate
     public long updateRate = 20;
 
@@ -117,6 +114,8 @@ public class Volcano implements Listener {
         } else {
             // its files are written with the world, like everything else of it
             logger.log(VolcanoLogClass.CORE, "Typhon is setting up Volcano " + this.name + " for this server.");
+            // one melt: the lava has the composition of the magma system, not a default of its own
+            this.mainVent.lavaFlow.settings.follow(core.driver.system.magma);
             this.startup(); // as after a restart: a volcano is the same before and after one
         }
     }
