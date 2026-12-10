@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "typhon-test",
+  "version": "1.0.0",
+  "name": "Typhon game tests",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-gametest": ["me.alex4386.typhon.fabric.TyphonGameTest"]
+  }
+}

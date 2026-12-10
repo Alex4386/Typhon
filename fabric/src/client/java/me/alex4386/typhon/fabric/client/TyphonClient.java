@@ -1,0 +1,154 @@
+package me.alex4386.typhon.fabric.client;
+
+import me.alex4386.typhon.core.visual.Hello;
+import me.alex4386.typhon.core.visual.VentVisual;
+import me.alex4386.typhon.core.visual.VisualMessage;
+import me.alex4386.typhon.core.visual.VisualProtocol;
+import me.alex4386.typhon.core.visual.VolcanoVisual;
+import me.alex4386.typhon.fabric.TyphonMod;
+import me.alex4386.typhon.fabric.VisualPayload;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.resources.Identifier;
+
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Random;
+
+/**
+ * The client half of the mod: says hello to the server, keeps the eruption state it sends, and draws
+ * from it. The server is the integrated one, a Fabric server with this mod, or a Paper server with
+ * the Typhon plugin; all three speak {@link VisualProtocol}.
+ *
+ * Drawn so far: the ash plume and the lava fountain, as particles. Not drawn: ash puffs, pyroclastic
+ * flows, bombs and lava cells, although they are received and kept.
+ */
+public final class TyphonClient implements ClientModInitializer {
+    /** A state older than this is no longer drawn: the server stopped sending it (volcano deleted, other dimension). */
+    private static final long STALE_MS = 5000;
+    /**
+     * Half-angle spread of a turbulent buoyant plume: its radius grows by 6/5 of the entrainment
+     * coefficient (about 0.09) per unit of height (Morton, Taylor and Turner 1956).
+     */
+    private static final double PLUME_SPREAD = 1.2 * 0.09;
+
+    /** A volcano's last state and when it arrived (System.currentTimeMillis). */
+    public record Received(VolcanoVisual visual, long atMs) {}
+
+    public static TyphonConfig config = new TyphonConfig();
+    /** Last state of each volcano, by name. Client thread only. */
+    public static final Map<String, Received> volcanoes = new LinkedHashMap<>();
+    /** What the server called itself in its hello, or null while it has not answered. */
+    public static String serverSoftware = null;
+
+    private static boolean helloPending = false;
+    private static final Random RANDOM = new Random();
+
+    @Override
+    public void onInitializeClient() {
+        config = TyphonConfig.load();
+
+        ClientPlayNetworking.registerGlobalReceiver(VisualPayload.TYPE, (payload, context) -> onMessage(payload));
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> helloPending = true);
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            volcanoes.clear();
+            serverSoftware = null;
+            helloPending = false;
+        });
+        ClientTickEvents.END_CLIENT_TICK.register(TyphonClient::tick);
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(TyphonMod.MOD_ID, "debug"), TyphonClient::debugOverlay);
+    }
+
+    private static void onMessage(VisualPayload payload) {
+        try {
+            VisualMessage message = VisualProtocol.decode(payload.data());
+            if (message instanceof Hello hello) {
+                serverSoftware = hello.software();
+                TyphonMod.LOGGER.info("Server runs {} and speaks visual protocol {}", hello.software(), hello.version());
+            } else if (message instanceof VolcanoVisual visual) {
+                // a state is taken without a hello before it: only this client's hello makes a server send one
+                volcanoes.put(visual.volcano(), new Received(visual, System.currentTimeMillis()));
+            }
+        } catch (IOException e) {
+            TyphonMod.LOGGER.warn("Dropped a {} message that could not be read: {}", VisualProtocol.CHANNEL, e.getMessage());
+        }
+    }
+
+    private static void tick(Minecraft client) {
+        if (helloPending && client.getConnection() != null) {
+            // One tick after joining, not in the join event: a Paper server only sends on channels the client has
+            // registered, and Fabric sends that registration right after the join event. A server without Typhon
+            // ignores the hello.
+            helloPending = false;
+            ClientPlayNetworking.send(new VisualPayload(new Hello(VisualProtocol.VERSION, "typhon-fabric " + TyphonMod.version())));
+        }
+
+        ClientLevel level = client.level;
+        if (level == null || client.player == null) return;
+        long now = System.currentTimeMillis();
+        volcanoes.values().removeIf(received -> now - received.atMs() > STALE_MS);
+        if (!config.render || client.isPaused()) return;
+
+        double reach = client.options.getEffectiveRenderDistance() * 16.0;
+        for (Received received : volcanoes.values()) {
+            for (VentVisual vent : received.visual().vents()) {
+                double dx = vent.x() - client.player.getX(), dz = vent.z() - client.player.getZ();
+                if (dx * dx + dz * dz > reach * reach) continue;
+                if (vent.plume() != null) {
+                    column(level, ParticleTypes.CAMPFIRE_SIGNAL_SMOKE, vent, vent.plume().height(), vent.plume().baseRadius(),
+                            PLUME_SPREAD, 0.07);
+                }
+                if (vent.fountain() != null) {
+                    column(level, ParticleTypes.FLAME, vent, vent.fountain().height(), vent.craterRadius(), 0, 0.1);
+                }
+            }
+        }
+    }
+
+    /**
+     * shortcut: a column of the simulated height and spread, filled with vanilla particles spread evenly over
+     * its height, so a tall plume is thin; replace with a mesh or custom particles when the plume gets its own look.
+     */
+    private static void column(ClientLevel level, ParticleOptions particle, VentVisual vent, double height,
+            double baseRadius, double spread, double riseSpeed) {
+        for (int i = 0; i < config.plumeParticlesPerTick; i++) {
+            double h = RANDOM.nextDouble() * height;
+            double r = (baseRadius + spread * h) * Math.sqrt(RANDOM.nextDouble()), angle = RANDOM.nextDouble() * 2 * Math.PI;
+            // always visible: vanilla drops ordinary particles beyond 32 blocks
+            level.addAlwaysVisibleParticle(particle, true, vent.x() + r * Math.cos(angle), vent.y() + h,
+                    vent.z() + r * Math.sin(angle), 0, riseSpeed, 0);
+        }
+    }
+
+    private static void debugOverlay(GuiGraphicsExtractor graphics, DeltaTracker delta) {
+        Minecraft client = Minecraft.getInstance();
+        if (!config.debugOverlay || client.player == null || client.getDebugOverlay().showDebugScreen()) return;
+        int y = 4;
+        graphics.text(client.font, "Typhon: server " + (serverSoftware == null ? "has not answered" : serverSoftware)
+                + ", " + volcanoes.size() + " volcano(es)", 4, y, 0xFFFFFFFF, true);
+        for (Received received : volcanoes.values()) {
+            for (VentVisual vent : received.visual().vents()) {
+                y += 10;
+                VentVisual.UnrestVisual unrest = vent.unrest();
+                graphics.text(client.font, String.format("%s/%s: %s, alert %d, %.1f quakes/day, uplift %.3f m, gas %.1f kg/s,"
+                                + " plume %s, fountain %s, %.0f blocks away", received.visual().volcano(), vent.name(),
+                        vent.erupting() ? "erupting " + (vent.style() == null ? "" : vent.style()) : "quiet",
+                        unrest.alertLevel(), unrest.quakesPerDay(), unrest.upliftM(), unrest.gasFluxKgPerS(),
+                        vent.plume() == null ? "none" : String.format("%.0f blocks", vent.plume().height()),
+                        vent.fountain() == null ? "none" : String.format("%.0f blocks", vent.fountain().height()),
+                        Math.sqrt(client.player.distanceToSqr(vent.x(), vent.y(), vent.z()))), 4, y, 0xFFFFFFFF, true);
+            }
+        }
+    }
+}

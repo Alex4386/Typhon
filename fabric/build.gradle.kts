@@ -1,0 +1,53 @@
+// The Fabric mod: hosts the core on the integrated or dedicated server and draws its state on the client.
+// Minecraft 26.x ships unobfuscated, so this is the non-remapping Loom plugin without mappings,
+// as in FabricMC/fabric-example-mod (branch 26.3).
+plugins {
+    id("net.fabricmc.fabric-loom") version "1.19.7"
+}
+
+base.archivesName = "typhon-fabric"
+
+repositories {
+    maven("https://maven.terraformersmc.com/releases/") // ModMenu
+}
+
+loom {
+    splitEnvironmentSourceSets()
+
+    mods {
+        register("typhon") {
+            sourceSet(sourceSets["main"])
+            sourceSet(sourceSets["client"])
+        }
+    }
+}
+
+// Game tests in src/gametest run on a headless server; `check` (and so `build`) runs them as runGameTest.
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = "typhon-test"
+        enableClientGameTests = false
+    }
+}
+
+dependencies {
+    minecraft("com.mojang:minecraft:26.3")
+    implementation("net.fabricmc:fabric-loader:0.20.1")
+    implementation("net.fabricmc.fabric-api:fabric-api:0.169.0+26.3")
+
+    // the simulation, shipped inside the mod jar (jar-in-jar)
+    implementation(project(":core"))
+    include(project(":core"))
+
+    // optional at run time: only the config screen entrypoint touches it
+    "clientCompileOnly"("com.terraformersmc:modmenu:21.0.2") { isTransitive = false }
+}
+
+tasks.processResources {
+    val version = project.version
+    inputs.property("version", version)
+    filesMatching("fabric.mod.json") {
+        expand("version" to version)
+    }
+}

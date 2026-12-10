@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "typhon",
+  "version": "${version}",
+  "name": "Typhon",
+  "description": "Volcano simulation: runs the Typhon core in single-player and on Fabric servers, and draws eruptions from the simulation's raw state.",
+  "authors": ["Alex4386"],
+  "contact": {
+    "sources": "https://github.com/Alex4386/Typhon"
+  },
+  "license": "GPL-3.0",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["me.alex4386.typhon.fabric.TyphonMod"],
+    "client": ["me.alex4386.typhon.fabric.client.TyphonClient"],
+    "modmenu": ["me.alex4386.typhon.fabric.client.TyphonModMenu"]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "modmenu": "*"
+  }
+}

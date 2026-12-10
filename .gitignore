@@ -3,6 +3,7 @@
 out/
 build/
 .gradle/
+run/
 .DS_Store
 .idea/
 
