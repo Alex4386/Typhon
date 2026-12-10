@@ -9,9 +9,14 @@ Lava is now simulated by Typhon's physics core (thickness, temperature and crust
 - Lava is shown as whole `LAVA` blocks (glowing), `MAGMA_BLOCK` (crusted or under water) and rock (frozen). Vanilla flow of these blocks is switched off.
 - Lava no longer loads chunks, and respects WorldGuard regions as walls instead of flowing in and staying liquid.
 - Players with the Fabric mod receive the raw lava field (not drawn yet).
-- The plugin keeps each vent's lava field in the volcano's folder (`lava/<vent>.bin`): a flow survives a crash, and rock for chunks that were not loaded at shutdown is placed when they load.
 - A lava bucket joins a vent's field only when emptied into the vent or on or beside that field's lava. Bomb splashes and buckets no longer count as flow length.
-- Fabric mod: the lava of a volcano is simulated and placed as blocks in single-player and on Fabric servers, with the same block rule, and is kept in the world save (`<world>/typhon/volcanoes.json`), so a flow goes on after a restart. The client still shows the blocks only; drawing the raw field is not implemented.
+- Fabric mod: the lava of a volcano is simulated and placed as blocks in single-player and on Fabric servers, with the same block rule. The client still shows the blocks only; drawing the raw field is not implemented.
+- Lava spreads to all eight neighbours, so a flow on level ground is round instead of a diamond.
+- Thin lava is visible: molten lava thinner than a block is drawn thicker than it is (`scale.lavaDisplayThickness`, 2.5 m of real lava shows as one block). Frozen lava is placed by its real volume: a thin flow turns the surface block into lava rock without raising the ground, and repeated flows add up exactly.
+- Rock that lava froze to stays warm, and the next lava over it runs further.
+- A lava field only works on the part that moves: ponded and stagnant lava costs almost nothing per tick.
+- The scales of a volcano are [settings](/.github/docs/settings.md): the config nodes `scale.horizontal`, `scale.time`, `scale.volume` and `scale.lavaDisplayThickness` replace `scale:metresPerBlock`, `scale:secondsPerTick` and `scale:cubicMetresPerBlock`.
+- Lava in flight is not kept across a restart in this development version (it freezes on shutdown); the world save takes it over in the next step.
 
 **Removed**
 - Config nodes `lavaflow:flowed` and `lavaflow:delay` (lifetime of a lava block in ticks). Old save files load; the values are ignored.

@@ -27,7 +27,7 @@ The first time you enable it on a volcano you configured by hand, the magma is d
 
 While the volcano runs itself, these settings of the erupting vent are set for you: eruption style, `lavaflow:silicateLevel`, the lava output and `explosion:bombs:min/max` (set to 0, because the bombs are thrown from the simulated bomb output; your values return when the eruption ends). If you stop the vent by hand during an automatic eruption, it stays stopped until the next eruption. If you started the main vent by hand before the chamber fails, that eruption stays yours: the chamber drains, but your style, bombs and lava output are not touched and the vent is not stopped for you.
 
-Lava, bombs and ash are each placed until the blocks in the world add up to the erupted volume divided by `scale:cubicMetresPerBlock`.
+Lava, bombs and ash are each placed until the blocks in the world add up to the erupted volume divided by the volume one block stands for (`scale.horizontal`³ × `scale.volume`).
 
 ## Tuning
 All tunables are [config nodes](./volcano/config_nodes.md#magma-system) of any vent of the volcano, for example:
@@ -35,19 +35,20 @@ All tunables are [config nodes](./volcano/config_nodes.md#magma-system) of any v
 ```
 /vol <name> mainvent config magma:supplyRateM3PerS 0.2
 /vol <name> mainvent config magma:supplySilicaWt 68
-/vol <name> mainvent config scale:secondsPerTick 60
+/vol <name> mainvent config scale.time 60
 ```
 
 ### Scale
-Real volcanoes do not fit in a Minecraft world, so three scale factors translate between the two:
+Real volcanoes do not fit in a Minecraft world, so scale settings translate between the two. They are [settings](./settings.md) of the volcano, set like any config node under their settings key (`-1` follows the world again):
 
 | Node | Meaning | Default |
 |---|---|---|
-| `scale:metresPerBlock` | Real metres one block stands for. | 4000 m over the world's build height (about 10.4 m in a 384-block world) |
-| `scale:secondsPerTick` | Simulated seconds per server tick. | 3.6 (one Minecraft day is one real day) |
-| `scale:cubicMetresPerBlock` | Real magma volume one placed block stands for. | `metresPerBlock`³ |
+| `scale.horizontal` | Real metres one block stands for. Pinned when the volcano is created; changing it re-scales the volcano, and lava that is out freezes first. | 10 |
+| `scale.time` | Simulated seconds per server tick. Live. | 3.6 (one Minecraft day is one real day) |
+| `scale.volume` | Real m³ per m³ of block space. Pinned. | 1 |
+| `scale.lavaDisplayThickness` | Real thickness of molten lava that is shown as one full block. Live. | 2.5 |
 
-With the defaults, a basaltic volcano erupts about every three simulated years, which is about 15 days of server uptime, and one eruption places a few thousand blocks of lava within about ten minutes. Raise `scale:secondsPerTick` for more frequent eruptions and lower `scale:cubicMetresPerBlock` for larger ones.
+With the defaults, a basaltic volcano erupts about every three simulated years, which is about 15 days of server uptime. Raise `scale.time` for more frequent eruptions and lower `scale.volume` for larger ones.
 
 ## Gaia: new volcanoes as the world grows
 Gaia creates volcanoes in the worlds you allow. Each new volcano gets randomly drawn magma (48 to 75 wt% SiO2, 0.2 to 6 wt% water, a supply of 0.001 to 0.1 m³/s), has autostart enabled, and erupts for the first time as soon as it appears. A volcano that appears under water interacts with that water.

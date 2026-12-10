@@ -78,9 +78,7 @@ These nodes belong to the whole volcano; you can reach them through any of its v
 | **magma:roofStrengthPa** | Chamber underpressure at which the summit collapses into a caldera (Pa). |
 | **magma:conduitRadiusM** | Radius of the conduit (m). Controls how fast an eruption drains the chamber. |
 | **magma:&lt;name&gt;** | Every other numeric field of `MagmaSystemConfig` under its own name; the name ends in its unit. Tab completion lists them. |
-| **scale:metresPerBlock** | Real metres one block stands for. |
-| **scale:secondsPerTick** | Simulated seconds per server tick. |
-| **scale:cubicMetresPerBlock** | Real magma volume one placed block stands for (m³). |
+| **scale.horizontal**, **scale.time**, **scale.volume**, **scale.lavaDisplayThickness**, … | Every [setting](../settings.md) a volcano may hold, under its settings key. Shows the value in effect; takes a number, or `-1` to follow the world again. |
 
 ## Vent
 | **Parameter**         | **Description**                                                                                                   |

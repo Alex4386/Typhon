@@ -7,9 +7,9 @@ Lava is the core eruption mechanic, defining volcano shape, behavior, and hazard
 
 ## How lava flows
 
-Each vent has one lava field, simulated by Typhon's physics core in real units (metres, seconds, °C) and shown in the world through the volcano's [scale](config_nodes.md) (`scale:metresPerBlock`, `scale:secondsPerTick`, `scale:cubicMetresPerBlock`).
+Each vent has one lava field, simulated by Typhon's physics core in real units (metres, seconds, °C) and shown in the world through the volcano's [scale settings](../settings.md) (`scale.horizontal`, `scale.time`, `scale.volume`, `scale.lavaDisplayThickness`).
 
-- **Flow**: lava moves to a lower neighbouring column only where the push of its own weight exceeds its yield strength, and then as fast as its viscosity allows. Both follow from its temperature and silica content.
+- **Flow**: lava moves to a lower neighbouring column, straight or diagonal (so a flow on level ground is round), only where the push of its own weight exceeds its yield strength, and then as fast as its viscosity allows. Both follow from its temperature and silica content.
 - **Cooling**: the surface radiates and loses heat to the air (or boils water), the base loses heat to the ground. A crust grows on lava that stands still; lava that keeps moving under a crust stays hot and travels further.
 - **Stopping**: lava becomes rock when it has cooled to its solidus or its crust has reached the ground. There are no timers and no dice: more supply, hotter or less silicic lava goes further.
 
@@ -21,17 +21,17 @@ A column of the field is shown as whole blocks standing on the ground:
 
 | State of the column | Blocks |
 |---|---|
-| Molten, surface still glowing | `LAVA` source blocks, one per block of thickness (rounded, at least one once the lava is 1/8 block thick) |
+| Molten, surface still glowing | `LAVA` source blocks. Lava thinner than a block is drawn thicker than it is: `scale.lavaDisplayThickness` (2.5 m) of real lava shows as one full block. From one block of real thickness on, one block per block of thickness. |
 | Molten under a crust, or under water | `MAGMA_BLOCK` |
 | Frozen | Rock of the vent's composition (see the table below); under water, mafic lava shatters to `TUFF` in shallow water and silicic lava quenches to `OBSIDIAN` |
 
-- Vanilla lava levels are not used: a column is full blocks or nothing. Lava thinner than 1/8 of a block is not shown while it flows; when it freezes, its volume is placed as scattered whole blocks so the total stays right. With the default scale a block is about 10 m, thicker than most real lava flows, so thin sheets appear as rock building up rather than as a visible lava surface. Lower `scale:metresPerBlock` to see more of the flow itself.
+- Vanilla lava levels are not used: a column is full blocks or nothing. Frozen lava is placed by its real volume: lava thinner than a block turns the surface block it froze on into lava rock and raises nothing, and the column remembers the thickness, so later flows add up (ten flows of 2 m raise a 10 m block by two blocks). The rock stays warm for a long time, and lava that runs over warm rock loses less heat to it.
 - The lava blocks are placed without block updates and vanilla flow out of them is cancelled, so lava moves only where the simulation moves it. It still burns and hurts as vanilla lava does.
 - Lava never loads chunks. It flows in loaded chunks and keeps the chunks it is moving in from unloading; an unloaded chunk and a WorldGuard region without the build flag act as walls. With the vent's own chunk unloaded, the lava waits.
-- On shutdown and on `quickcool` lava freezes where it stands. The field is also written to the volcano's folder (`lava/<vent>.bin`, every minute while it holds anything): after a crash the flow goes on from there, and rock that could not be placed because its chunk was not loaded or is protected is placed once it can be.
+- On shutdown and on `quickcool` lava freezes where it stands. Lava in flight is not kept across a restart in this development version: the world save takes it over in the next step of the v1 rewrite. Rock that cannot be placed because its chunk is not loaded or is protected is placed once it can be, while the server runs.
 - A lava bucket joins a vent's field only when emptied into the vent or on or beside lava of that field; anywhere else it is vanilla lava.
 - A column holds the lava of one vent at a time: where two vents' flows meet, the second ponds against the first until it has frozen.
-- `scale:cubicMetresPerBlock` only sets how much erupted volume a block stands for. Raising it makes the same eruption a smaller flow; slopes stay as the blocks show them.
+- `scale.volume` only sets how much erupted volume a block stands for. Raising it makes the same eruption a smaller flow; slopes stay as the blocks show them.
 
 ### Supply
 
