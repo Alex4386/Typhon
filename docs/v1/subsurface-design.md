@@ -114,6 +114,57 @@ imposed. Nothing is held unless a user asked for it.
 - S3 implements the holds in core with tests (each hold: the constrained quantity stays fixed,
   the rest evolves, the budget closes with the held terms); S6 adds the commands.
 
+**A requested style is solved for, never forced.**
+
+The legacy idea of a style (a preset that tells the old engines what to throw) is dropped. The
+only thing that produces an eruption is the conduit calculation. When a user asks for a style,
+core works backwards to a configuration under which the physics gives that style, applies it, and
+says what it chose. This replaces "Style: forced by the user" in 2.8 and the sentence that the
+forced style decides how the host engines turn the flux into products.
+
+- `StyleSolver.solve(target, cause, intensity, environment, conduit, start)` returns a
+  `StyleSolution(magma, overpressurePa, fluxM3PerS, radiusM, margin, predicted VentOutput, notes)`
+  or `Infeasible(reason, what would be needed)`.
+  - `target` is an `EruptionClassifier.Style`; `cause` optional (phreatomagmatic needs water at the
+    vent or an aquifer inflow, else infeasible with that reason); `intensity` optional (mass rate,
+    or column height), default the middle of the range the style allows there.
+  - Forward model: `Conduit.solve` at steady state, then the classifier's own rule. The rule in
+    `EruptionClassifier.style()` moves to a pure function over product shares, viscosity and
+    column height, used by both, so the solver and the observer cannot disagree.
+  - Unknowns: magma (silica, temperature, water, CO2, sulfur, crystals), feed overpressure and
+    conduit radius. Admissible box: temperature between solidus and liquidus of the silica
+    (`PhaseModel`), volatiles at or below solubility at the feed pressure, overpressure below the
+    wall's rupture limit, radius within what the conduit heat balance can hold open.
+  - Choice among solutions ("happy configuration"): the one deepest inside the style's region,
+    i.e. the largest margin to the nearest style boundary in normalised parameters, with the
+    smallest departure from `start` (the vent's `magma.*` nodes, or the site's `source.*`) as the
+    tie-break. Deterministic: coarse scan of the box, then local refinement; no random numbers.
+  - Tests: for every style the solution, run forward for a classifier window, is classified as
+    that style; margins are positive; an impossible request (Plinian from a conduit too short to
+    fragment, phreatomagmatic on dry ground) is `Infeasible` with a reason; the solve is
+    reproducible. `StyleSolverBenchmark` reports the cost of one solve.
+- Manual mode: `/volcano <v> vent <vent> set eruption.style <style>` runs the solver and writes the
+  solution into the vent's `ManualFeed` (magma, flux, radius). The reply lists the chosen values
+  and the margin. `magma.*` and `lava.supply` set afterwards by hand are respected: the next solve
+  starts from them, and the status line shows the requested style beside the observed one.
+- `eruption.keepStyle` (vent node, default on in manual mode): when the observed style over the
+  classifier window differs from the requested one (the sea reached the vent, the cone grew), the
+  solver runs again from the current state. It is a controller the user switched on, listed with
+  the holds; off means the request is solved once.
+- On a real reservoir (dynamics mode, or `start … reservoir`):
+  `/volcano <v> vent <vent> style <style> [apply]` solves for overpressure and radius only, with
+  the reservoir's actual magma, and prints the result. `apply` sets the matching holds (`hold
+  pressure`, `hold conduit`). If the reservoir's magma cannot give the style, the reply says what
+  the magma would have to be; a real body's composition is not rewritten.
+- Legacy engines. The owner is considering dropping them entirely, so nothing new may depend on
+  them. In this stage the Paper engines for bombs, ash, pyroclastic flows and domes only render
+  the conduit's `VentOutput`; the style presets (`erupt:autoconfig`, per-style constants) are
+  deleted now. The engines themselves and the manual triggers `erupt dome|flow|collapse|slide|quake`
+  are marked for deletion in the products stage, where each is replaced by its physical cause.
+  They are not ported or extended.
+- S3 implements `StyleSolver`, the pure classifier rule and the `ManualFeed` change; S6 the
+  commands and the node.
+
 **Earlier additions of the same day**, already in place below: approach cues and thin-wall failure
 (section 5), genesis as a derived readout (7.2).
 
@@ -1734,6 +1785,7 @@ are in the right column; a line without one uses its parent's.
 /volcano <v> vent <vent>                           info: alert, forced and classified style, lava and dome statistics, summit with direction and distance from you
 /volcano <v> vent <vent> help
 /volcano <v> vent <vent> set [key] [value|inherit] vent nodes                                         typhon.volcano.vent.set
+/volcano <v> vent <vent> style <style> [apply]        solve the conditions for a style on the real reservoir   typhon.volcano.vent.style
 /volcano <v> vent <vent> main                      make it the main vent (was switch)                 typhon.volcano.vent.main
 /volcano <v> vent <vent> goto [summit] [player]    teleport yourself or a player                      typhon.volcano.goto
 /volcano <v> vent <vent> cool                      freeze this vent's lava (was quickcool)            typhon.volcano.cool
