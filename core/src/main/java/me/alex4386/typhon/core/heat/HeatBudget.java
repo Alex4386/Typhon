@@ -25,6 +25,8 @@ public final class HeatBudget {
     public double deepJ;
     /** Lost through the surface to air or water, and held by cells that an observation showed to be air. */
     public double lostToAirJ;
+    /** Latent heat of the steam that boiling groundwater carried out through the surface. */
+    public double steamJ;
     /** Left in sections that were freed as relaxed. */
     public double relaxedJ;
     /** Removed by the closed-form decay of sections that were caught up instead of stepped. */
@@ -44,12 +46,12 @@ public final class HeatBudget {
 
     /** What the field should hold: everything in, minus everything out. */
     public double expectedJ() {
-        return sourceJ + surfaceJ + sourceConductedJ + materialJ - deepJ - lostToAirJ - relaxedJ - catchUpJ - roundedJ;
+        return sourceJ + surfaceJ + sourceConductedJ + materialJ - deepJ - lostToAirJ - steamJ - relaxedJ - catchUpJ - roundedJ;
     }
 
     public boolean isZero() {
         return sourceJ == 0 && surfaceJ == 0 && sourceConductedJ == 0 && deepJ == 0 && lostToAirJ == 0 && relaxedJ == 0
-                && catchUpJ == 0 && materialJ == 0 && rejectedJ == 0 && roundedJ == 0;
+                && catchUpJ == 0 && materialJ == 0 && rejectedJ == 0 && roundedJ == 0 && steamJ == 0;
     }
 
     public JsonObject toJson() {
@@ -59,6 +61,7 @@ public final class HeatBudget {
         o.addProperty("sourceConductedJ", sourceConductedJ);
         o.addProperty("deepJ", deepJ);
         o.addProperty("lostToAirJ", lostToAirJ);
+        o.addProperty("steamJ", steamJ);
         o.addProperty("relaxedJ", relaxedJ);
         o.addProperty("catchUpJ", catchUpJ);
         o.addProperty("materialJ", materialJ);
@@ -69,13 +72,14 @@ public final class HeatBudget {
     }
 
     public void load(JsonObject o) throws IOException {
-        Json.keys(o, "heat budget", "sourceJ", "surfaceJ", "sourceConductedJ", "deepJ", "lostToAirJ", "relaxedJ",
+        Json.keys(o, "heat budget", "sourceJ", "surfaceJ", "sourceConductedJ", "deepJ", "lostToAirJ", "steamJ", "relaxedJ",
                 "catchUpJ", "materialJ", "rejectedJ", "roundedJ", "storedJ");
         sourceJ = Json.number(o, "sourceJ");
         surfaceJ = Json.number(o, "surfaceJ");
         sourceConductedJ = Json.number(o, "sourceConductedJ");
         deepJ = Json.number(o, "deepJ");
         lostToAirJ = Json.number(o, "lostToAirJ");
+        steamJ = Json.number(o, "steamJ");
         relaxedJ = Json.number(o, "relaxedJ");
         catchUpJ = Json.number(o, "catchUpJ");
         materialJ = Json.number(o, "materialJ");

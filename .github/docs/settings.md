@@ -41,15 +41,26 @@ Every setting is looked up through four layers:
 | `scale.volume` | 1 | × | pinned | volcano | Real m³ per m³ of block space. 1 is physical; above 1 the same eruption builds a smaller edifice. |
 | `speed.heatConduction` | 1 | × | live | volcano | Physical. Scales the conductivity of rock in the heat field and nothing else, so on its own it changes how fast intrusions freeze against their supply. |
 | `speed.plumbing` | 1000 | × | live | volcano | The pace of the slow magmatic system. It scales magma supply, heat conduction around the volcano and (from the plumbing step on) slow kinetics together, so the balance between supply and cooling that decides whether a chamber forms is unchanged. At 1 a source pulse arrives every 66 simulated years, about 11 months of uptime on the default clock. Fast events (dike ascent, eruptions) are never scaled. Ground warmed by surface lava relaxes faster by the same factor. |
-| `speed.hydrothermal` | 1 | × | live | volcano | Physical, for the same reason: it has to stay in step with the heat it carries. |
-| `speed.gasDiffusion` | 1 | × | live | volcano | Physical. |
+| `speed.hydrothermal` | 1 | × | live | volcano | Physical, for the same reason: it has to stay in step with the heat it carries. It scales how fast groundwater flows, how fast it is recharged by rain, and how fast water and steam carry heat; the water table it settles at stays the same. |
+| `speed.gasDiffusion` | 1 | × | live | volcano | Physical. It scales how fast gas rises through the ground. Gas in the air always moves in real physical time. |
 | `speed.succession` | 100 | × | live | volcano | Forest returns to new lava in 100 to 300 years. On the 72× clock that is 1.5 to 4 years of server uptime; ×100 brings it down to one to two weeks. Nothing else in the simulation depends on it, so it is sped up. |
 | `speed.weathering` | 1000 | × | live | volcano | Soil forms on basalt in 10³ to 10⁴ years; ×1000 gives days to weeks of uptime. |
 | `world.biomeChanges` | 0 (off) | toggle | live | world | Whether volcanoes may change biomes. Biome edits are not undone by anything, so each world has to opt in. |
-| `budget.tickMillis` | 2 | ms | live | global | Wall time per server tick that the subsurface engines (heat, later water, gas and plumbing) of all worlds may use together. Each world gets a share in proportion to the work it had due, never less than 5 %. Work that does not fit stays due and is reported as lag. |
+| `budget.tickMillis` | 2 | ms | live | global | Wall time per server tick that the subsurface engines (heat, groundwater and gas, later plumbing) of all worlds may use together. Each world gets a share in proportion to the work it had due, never less than 5 %. Work that does not fit stays due and is reported as lag. |
 | `heat.geothermalGradient` | 30 | K/km | live | world | How fast rock gets warmer with depth where no volcano has heated it. 25 to 30 K/km is the continental average. |
 | `rock.crustSilica` | 66 | wt% | live | world | SiO2 of ordinary stone: upper continental crust. It sets where stone starts to melt. |
 | `rock.deepCrustSilica` | 58 | wt% | live | world | SiO2 of deepslate: a more mafic lower crust. |
+| `water.initialDepth` | 20 | m | live | world | How far under the ground the water table lies before it has been simulated. Under permeable ground the table starts near the datum instead, however high the terrain is. |
+| `water.rainMax` | 2 | m/yr | live | world | Precipitation of a biome whose downfall is 1. A biome with downfall 0.5 gets half. 2 m/yr is a wet temperate climate. Rain is what refills the groundwater. |
+| `water.weatheredDepth` | 50 | m | live | world | Down to this depth the surface block decides how permeable the ground is (sand and gravel let water through, clay does not). Below it the ground is treated as ordinary crust, which gets tighter with depth. |
+| `water.scanSectionsPerTick` | 4 | sections | live | world | The most 16-block sections Typhon reads from the world per tick to find flooded caves, lava pockets and rock kinds. One read costs about 0.1 ms. |
+| `water.minBodyCells` | 4 | cells | live | world | The smallest patch of surface water that holds the water table at its level, counted in cells of 4 × 4 blocks. A bucket of water or a puddle does not count; a pond does. |
+| `gas.layerHeight` | 10 | m | live | world | The height of the layer of air next to the ground that volcanic gas is mixed into. Gas concentrations are the average of this layer. |
+| `gas.eddyDiffusivity` | 5 | m²/s | live | world | How fast gas spreads sideways in calm air. |
+| `gas.entrainment` | 0.01 | m/s | live | world | How fast the gas layer mixes into the air above it. With the default layer height, gas that is no longer fed thins to a third in about 17 minutes. |
+| `gas.scrubLength` | 100 | m | live | world | Sulfur dioxide that rises through this much water-filled rock is reduced to about a third (1/e). The sulfur stays in the ground. |
+| `geo.reservoirDepth` | 10 | m | live | world | The depth of the shallow ground whose wetness the surface shows. The ground counts as half wet when the water table is at this depth. |
+| `inspect.updateTicks` | 5 | ticks | live | global | Server ticks between two updates of the inspect display. |
 
 There is one physical clock per world, running at `scale.time`. A speed multiplier scales the coefficients of its own process (for `speed.heatConduction`, the conductivity of rock), never the elapsed time, so two multipliers never compound. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
 
@@ -79,3 +90,14 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `budget.tickMillis` | 0 to 1000 |
 | `heat.geothermalGradient` | 0 to 1000 |
 | `rock.crustSilica`, `rock.deepCrustSilica` | 40 to 80 |
+| `water.initialDepth` | 0 to 10000 |
+| `water.rainMax` | 0 to 100 |
+| `water.weatheredDepth` | 0 to 100000 |
+| `water.scanSectionsPerTick` | 0 to 4096. `0` stops all bulk reads: rock kinds, flooded caves and lava pockets are then never read. |
+| `water.minBodyCells` | 1 to 4096 |
+| `gas.layerHeight` | 0.1 to 1000 |
+| `gas.eddyDiffusivity` | 0 to 10000 |
+| `gas.entrainment` | 0 to 100 |
+| `gas.scrubLength` | 0.01 to 1000000 |
+| `geo.reservoirDepth` | 0.1 to 1000 |
+| `inspect.updateTicks` | 1 to 1200 |

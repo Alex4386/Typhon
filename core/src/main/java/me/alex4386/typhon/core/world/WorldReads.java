@@ -36,7 +36,11 @@ public final class WorldReads {
 
     /** Told every open floor as it is stored, read from the host or written by the core: what outlives this cache (the surface model). */
     public interface FloorObserver {
-        void floor(int x, int z, int floorY, boolean wet);
+        /**
+         * @param water blocks of water standing on the floor
+         * @param surfaceKind {@code BlockKind} ordinal of the floor block
+         */
+        void floor(int x, int z, int floorY, int water, byte surfaceKind);
     }
 
     /** One named value per column, cached with the surface: dropped when the column is. NaN = not set. */
@@ -236,7 +240,7 @@ public final class WorldReads {
             t.valid[i >> 6] |= 1L << i;
             t.validCount++;
         }
-        if (floorObserver != null && state == HostWorld.STATE_OPEN) floorObserver.floor(x, z, floorY, water > 0);
+        if (floorObserver != null && state == HostWorld.STATE_OPEN) floorObserver.floor(x, z, floorY, water, kind);
     }
 
     // ---- invalidation ----
@@ -390,6 +394,15 @@ public final class WorldReads {
 
     public void listen(Listener listener) {
         listeners.add(listener);
+    }
+
+    /** Tells the floor observer a column again that is cached and open; false if it is not. Reads nothing from the host. */
+    public boolean tell(int x, int z) {
+        Tile t = tile(x >> 4, z >> 4);
+        int i = index(x, z);
+        if (t == null || !valid(t, i) || t.state[i] != HostWorld.STATE_OPEN) return false;
+        if (floorObserver != null) floorObserver.floor(x, z, t.floorY[i], t.water[i], t.kind[i]);
+        return true;
     }
 
     /** Sets who is told every open floor this cache stores. */

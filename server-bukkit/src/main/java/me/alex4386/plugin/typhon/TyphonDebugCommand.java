@@ -20,6 +20,7 @@ enum TyphonDebugCommandAction {
     TEST("test", "", "Test this feature"),
     ENGINES("engines", "", "Cost and size of the subsurface engines of this world, and the heat budget"),
     CELL("cell", "[x y z]", "What the subsurface fields hold for a block (default: the block you look at)"),
+    INSPECT("inspect", "[heat|water|gas|off]", "One line above the hotbar about the block you look at (no layer: toggles heat)"),
     BLUEMAP_RERENDER("bluemap_rerender", "", "Rerender the bluemap");
 
     String cmdline;
@@ -96,6 +97,8 @@ public class TyphonDebugCommand {
             String searchQuery = newArgs[0];
             return TyphonCommand.search(searchQuery, TyphonDebugCommandAction.getCmdlineValues());
         }
+        if (newArgs.length == 2 && TyphonDebugCommandAction.getAction(newArgs[0]) == TyphonDebugCommandAction.INSPECT)
+            return TyphonCommand.search(newArgs[1], Arrays.asList("heat", "water", "gas", "off"));
 
         return null;
     }
@@ -153,6 +156,24 @@ public class TyphonDebugCommand {
                         lines = action == TyphonDebugCommandAction.ENGINES ? runtime.diagnostics.engines() : runtime.diagnostics.cell(x, y, z);
                     }
                     for (String line : lines) sender.sendMessage(line);
+                    return true;
+                }
+                case INSPECT: {
+                    if (player == null) {
+                        sendMessage(sender, "Only a player can inspect: the display is about the block you look at.");
+                        return true;
+                    }
+                    me.alex4386.typhon.core.inspect.InspectLayer layer;
+                    if (newArgs.length < 2) {
+                        layer = TyphonInspect.layer(player) == null ? me.alex4386.typhon.core.inspect.InspectLayer.HEAT : null;
+                    } else if (newArgs[1].equalsIgnoreCase("off")) {
+                        layer = null;
+                    } else if ((layer = me.alex4386.typhon.core.inspect.InspectLayer.of(newArgs[1])) == null) {
+                        sendMessage(sender, "Usage: debug inspect [heat|water|gas|off]");
+                        return true;
+                    }
+                    TyphonInspect.set(player, layer);
+                    sendMessage(sender, layer == null ? "Inspect is off." : "Inspecting " + layer.name().toLowerCase(java.util.Locale.ROOT) + ": look at a block.");
                     return true;
                 }
                 case TEST: {

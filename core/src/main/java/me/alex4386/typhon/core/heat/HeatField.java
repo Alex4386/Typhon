@@ -1,5 +1,6 @@
 package me.alex4386.typhon.core.heat;
 
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -103,9 +104,12 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     private IntSupplier bottomY = () -> HostWorld.UNKNOWN;
     private IntSupplier ceilingY = () -> HostWorld.UNKNOWN;
     private Bottom bottom;
+    private java.util.function.LongConsumer sectionListener;
     private me.alex4386.typhon.core.field.FieldView view;
 
     private final Long2ObjectOpenHashMap<HeatSection> sections = new Long2ObjectOpenHashMap<>();
+    /** Sections in memory per chunk column: what the column operators of the water engine look up. */
+    private final Long2IntOpenHashMap columns = new Long2IntOpenHashMap();
     private long lastKey;
     private HeatSection lastSection;
     private HeatSection[] heap = new HeatSection[64];
@@ -179,6 +183,11 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         this.ceilingY = ceilingY;
     }
 
+    /** Who is told the key of every section that comes into memory, allocated or read: the groundwater, which has to exist over heat. */
+    public void onSection(java.util.function.LongConsumer listener) {
+        this.sectionListener = listener;
+    }
+
     public void bottom(Bottom bottom) {
         this.bottom = bottom;
     }
@@ -227,12 +236,12 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     }
 
     /** Departure from the background (K) of a rock cell holding {@code a} J/m³ above the enthalpy of its background {@code bg}. */
-    private double theta(int kind, double a, double bg) {
+    double theta(int kind, double a, double bg) {
         if (bg <= solidusC[kind] && rhoC[kind] * bg + a <= hSolidus[kind]) return a * invRhoC[kind];
         return PhaseModel.temperatureC(enthalpy(kind, bg) + a, rhoC[kind], rho[kind], silica[kind], water[kind]) - bg;
     }
 
-    private double enthalpy(int kind, double tC) {
+    double enthalpy(int kind, double tC) {
         return tC <= solidusC[kind] ? rhoC[kind] * tC : PhaseModel.enthalpyJPerM3(tC, rhoC[kind], rho[kind], silica[kind], water[kind]);
     }
 
@@ -300,6 +309,8 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     private void adopt(HeatSection sec) {
         awayJ -= energyJ(sec);
         sections.put(sec.key, sec);
+        columns.addTo(Keys.column(sec.sx, sec.sz), 1);
+        if (sectionListener != null) sectionListener.accept(sec.key);
         lastSection = null;
         shape(sec);
         link(sec);
@@ -310,7 +321,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         minSy = Math.min(minSy, sec.sy);
         maxSy = Math.max(maxSy, sec.sy);
         sec.materialVerified = false;
-        if (service != null) service.requestSection(sec.key, 0);
+        if (service != null) service.requestSection(sec.key, 1);
     }
 
     private HeatSection allocate(long key, ScaleDomain domain, double nowS) {
@@ -332,6 +343,8 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         sec.region.sections.put(Keys.sectionInRegion(key), sec);
         touch(sec.region);
         sections.put(key, sec);
+        columns.addTo(Keys.column(sec.sx, sec.sz), 1);
+        if (sectionListener != null) sectionListener.accept(key);
         lastSection = null;
         domains.retain(domain);
         link(sec);
@@ -347,7 +360,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         maxSy = Math.max(maxSy, sy);
         allocated++;
         if (service != null) {
-            service.requestSection(key, 0);
+            service.requestSection(key, 1);
             boolean seen = true;
             int step = 1 << SurfaceModel.SHIFT;
             for (int dz = step >> 1; dz < 16 && seen; dz += step)
@@ -377,7 +390,10 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
             sec.link[d] = null;
         }
         if (sec.heapSlot >= 0) remove(sec);
-        sections.remove(sec.key);
+        if (sections.remove(sec.key) != null) {
+            long column = Keys.column(sec.sx, sec.sz);
+            if (columns.addTo(column, -1) == 1) columns.remove(column);
+        }
         lastSection = null;
     }
 
@@ -602,7 +618,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         HeatSection sec = sections.get(Keys.sectionOf(x, y, z));
         if (sec == null || !sec.materialVerified) return;
         sec.materialVerified = false; // one flag per section, however many blocks change
-        if (service != null) service.requestSection(sec.key, 0);
+        if (service != null) service.requestSection(sec.key, 1);
     }
 
     /** A bulk read was served: each cell takes the kind of most of its blocks. */
@@ -734,6 +750,79 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         wake(sec, clockS);
         touch(sec.region);
         return true;
+    }
+
+    // ---- what the column operators of the water engine use (Hydrothermal) ----
+
+    /** Whether a source (lava) lies on a block column and has closed the ground's face to the air there. */
+    public boolean covered(int x, int z) {
+        for (int s = 0; s < sources.size(); s++) if (sources.get(s).coversAny() && sources.get(s).covers(x, z)) return true;
+        return false;
+    }
+
+    /** Whether the field holds a section in memory in this chunk column. */
+    public boolean holdsColumn(int sectionX, int sectionZ) {
+        return !columns.isEmpty() && columns.containsKey(Keys.column(sectionX, sectionZ));
+    }
+
+    /** The lowest and highest section Y the field holds in memory; lowest above highest while it holds none. */
+    public int minSectionY() {
+        return minSy;
+    }
+
+    public int maxSectionY() {
+        return maxSy;
+    }
+
+    /** The section if it is in memory. Reads nothing. */
+    HeatSection held(int sx, int sy, int sz) {
+        return sections.get(Keys.section(sx, sy, sz));
+    }
+
+    /** Makes the section of a chunk column exist in the geometry of the sections around it; null where no rock can be. */
+    HeatSection claimNow(int sx, int sy, int sz, ScaleDomain domain) {
+        HeatSection sec = section(Keys.section(sx, sy, sz));
+        return sec != null ? sec : allocate(Keys.section(sx, sy, sz), domain, clockS);
+    }
+
+    boolean isVoid(int kind) {
+        return isVoid[kind];
+    }
+
+    /** Heat capacity (J/m³/K), thermal resistance of half a metre (m·K/W ÷ 1 m) and solidus (°C) of a kind of rock. */
+    double rhoC(int kind) {
+        return rhoC[kind];
+    }
+
+    double halfR(int kind) {
+        return halfR[kind];
+    }
+
+    double solidusC(int kind) {
+        return solidusC[kind];
+    }
+
+    /** Departure of a cell of a section from its background (K); 0 in a void cell. */
+    double thetaOf(HeatSection sec, int i) {
+        float a = sec.h[i];
+        return a == 0 ? 0 : theta(sec.mat[i], a, sec.bg[i]);
+    }
+
+    /**
+     * Moves heat into (or out of) one rock cell of a section in memory. Books nothing but the float
+     * rounding: the caller moves the same energy out of another cell, or books where it went.
+     */
+    void move(HeatSection sec, int i, double joules) {
+        if (joules == 0) return;
+        float was = sec.h[i];
+        double vol = sec.vol[i / sec.domain.grid.layer];
+        sec.h[i] = (float) (was + joules / vol);
+        budget.roundedJ += joules - ((double) sec.h[i] - was) * vol;
+        sec.touched = true;
+        surfaced(sec);
+        peak(sec, i);
+        wake(sec, clockS);
+        touch(sec.region);
     }
 
     private void peak(HeatSection sec, int i) {

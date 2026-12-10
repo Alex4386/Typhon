@@ -142,6 +142,7 @@ public final class TyphonWorlds implements Listener {
         } catch (IOException e) {
             throw new IllegalStateException("Typhon cannot read its files of world " + world.getName(), e);
         }
+        runtime.inspect.display(TyphonInspect::show);
         worlds.put(world.getUID(), runtime);
         Location spawn = world.getSpawnLocation();
         synchronized (runtime) {
@@ -339,6 +340,11 @@ public final class TyphonWorlds implements Listener {
         synchronized (runtime) {
             runtime.close();
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
+        TyphonInspect.stop(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

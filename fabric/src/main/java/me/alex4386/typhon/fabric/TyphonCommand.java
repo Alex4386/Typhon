@@ -6,6 +6,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 
+import me.alex4386.typhon.core.inspect.InspectLayer;
 import me.alex4386.typhon.core.settings.Resolved;
 import me.alex4386.typhon.core.settings.SetResult;
 import me.alex4386.typhon.core.settings.Setting;
@@ -51,7 +52,13 @@ public final class TyphonCommand {
                         .then(Commands.literal("cell")
                                 .executes(c -> diagnostics(c, BlockPos.containing(c.getSource().getPosition()).below()))
                                 .then(Commands.argument("pos", BlockPosArgument.blockPos())
-                                        .executes(c -> diagnostics(c, BlockPosArgument.getBlockPos(c, "pos"))))))
+                                        .executes(c -> diagnostics(c, BlockPosArgument.getBlockPos(c, "pos")))))
+                        // the minimal inspect display: one line above the hotbar about the block looked at
+                        .then(Commands.literal("inspect")
+                                .executes(c -> inspect(c, null))
+                                .then(Commands.argument("layer", StringArgumentType.word())
+                                        .suggests((c, builder) -> SharedSuggestionProvider.suggest(List.of("heat", "water", "gas", "off"), builder))
+                                        .executes(c -> inspect(c, StringArgumentType.getString(c, "layer"))))))
                 .then(Commands.literal("status").then(volcano().executes(on((c, v) -> String.join("\n", v.describe())
                         + "\n" + TyphonMod.NOT_SIMULATED))))
                 .then(Commands.literal("start").then(volcano().executes(on((c, v) -> {
@@ -117,6 +124,29 @@ public final class TyphonCommand {
     }
 
     /** The engines' table, or everything the fields hold for one block. */
+    /** Turns the inspect display of the player on in a layer, or off; without a layer it toggles (heat). */
+    private static int inspect(CommandContext<CommandSourceStack> context, String name) {
+        CommandSourceStack source = context.getSource();
+        net.minecraft.server.level.ServerPlayer player = source.getPlayer();
+        if (player == null) {
+            source.sendFailure(Component.literal("Only a player can inspect: the display is about the block you look at."));
+            return 0;
+        }
+        InspectLayer layer;
+        if (name == null) {
+            layer = TyphonMod.inspecting(player) == null ? InspectLayer.HEAT : null;
+        } else if (name.equalsIgnoreCase("off")) {
+            layer = null;
+        } else if ((layer = InspectLayer.of(name)) == null) {
+            source.sendFailure(Component.literal("There is no inspect layer named " + name + ": heat, water, gas or off."));
+            return 0;
+        }
+        TyphonMod.inspect(player, layer);
+        String text = layer == null ? "Inspect is off." : "Inspecting " + layer.name().toLowerCase(java.util.Locale.ROOT) + ": look at a block.";
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
     private static int diagnostics(CommandContext<CommandSourceStack> context, BlockPos at) {
         WorldRuntime runtime = TyphonMod.dimension(context.getSource().getLevel()).runtime();
         List<String> lines = at == null ? runtime.diagnostics.engines() : runtime.diagnostics.cell(at.getX(), at.getY(), at.getZ());

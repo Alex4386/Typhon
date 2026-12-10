@@ -115,6 +115,58 @@ public final class Settings {
             Apply.LIVE, Scope.WORLD, 40, 80, 58, "wt%",
             "Silica content of deepslate"));
 
+    // ---- groundwater, gas, shallow ground --------------------------------------------------------
+
+    /** Depth of the water table under high ground before recharge has relaxed it. */
+    public static final Setting WATER_INITIAL_DEPTH = register(Setting.number("water.initialDepth",
+            Apply.LIVE, Scope.WORLD, 0, 10_000, 20, "m",
+            "Depth of the water table under the ground where nothing has been simulated yet"));
+
+    /** Precipitation where the biome's downfall is 1. */
+    public static final Setting WATER_RAIN_MAX = register(Setting.number("water.rainMax",
+            Apply.LIVE, Scope.WORLD, 0, 100, 2, "m/yr",
+            "Precipitation of a biome with full downfall"));
+
+    /** Depth to which the kind of the surface block sets the permeability of the ground. */
+    public static final Setting WATER_WEATHERED_DEPTH = register(Setting.number("water.weatheredDepth",
+            Apply.LIVE, Scope.WORLD, 0, 100_000, 50, "m",
+            "Depth to which the surface material sets how permeable the ground is"));
+
+    /** Upper bound of bulk section reads per tick. */
+    public static final Setting WATER_SCAN_SECTIONS_PER_TICK = register(Setting.number("water.scanSectionsPerTick",
+            Apply.LIVE, Scope.WORLD, 0, 4096, 4, "sections",
+            "Most 16-block sections read from the world per tick (flooded caves, lava pockets, rock kinds)"));
+
+    /** Smallest cluster of wet surface cells (4 x 4 blocks each) that is a water body with a fixed level. */
+    public static final Setting WATER_MIN_BODY_CELLS = register(Setting.number("water.minBodyCells",
+            Apply.LIVE, Scope.WORLD, 1, 4096, 4, "cells",
+            "Smallest patch of surface water (in 4 x 4 block cells) that feeds the groundwater"));
+
+    public static final Setting GAS_LAYER_HEIGHT = register(Setting.number("gas.layerHeight",
+            Apply.LIVE, Scope.WORLD, 0.1, 1000, 10, "m",
+            "Height of the layer of air next to the ground that volcanic gas is mixed into"));
+
+    public static final Setting GAS_EDDY_DIFFUSIVITY = register(Setting.number("gas.eddyDiffusivity",
+            Apply.LIVE, Scope.WORLD, 0, 10_000, 5, "m²/s",
+            "How fast gas spreads sideways in still air"));
+
+    public static final Setting GAS_ENTRAINMENT = register(Setting.number("gas.entrainment",
+            Apply.LIVE, Scope.WORLD, 0, 100, 0.01, "m/s",
+            "How fast the gas layer is diluted into the air above it"));
+
+    public static final Setting GAS_SCRUB_LENGTH = register(Setting.number("gas.scrubLength",
+            Apply.LIVE, Scope.WORLD, 0.01, 1_000_000, 100, "m",
+            "Length of water-filled rock that removes all but 1/e of the sulfur dioxide passing through"));
+
+    /** The shallow depth whose temperature and wetness the surface shows. */
+    public static final Setting GEO_RESERVOIR_DEPTH = register(Setting.number("geo.reservoirDepth",
+            Apply.LIVE, Scope.WORLD, 0.1, 1000, 10, "m",
+            "Depth of the shallow ground that hot springs, fumaroles and the inspect tool read"));
+
+    public static final Setting INSPECT_UPDATE_TICKS = register(Setting.number("inspect.updateTicks",
+            Apply.LIVE, Scope.GLOBAL, 1, 1200, 5, "ticks",
+            "Ticks between two updates of the inspect display"));
+
     private Settings() {}
 
     /**

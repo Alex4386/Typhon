@@ -199,7 +199,7 @@ class SubsurfaceRuntimeTest {
             assertEquals(15, runtime.surface.climateC(18, 18), 1e-6);
             assertEquals(BlockKind.ROCK, runtime.heat.material(18, 60, 18));
             assertEquals(BlockKind.ROCK, runtime.heat.material(18, 63, 18), "rock above what was taken for the surface");
-            assertEquals(0, runtime.service.pending(), "all served");
+            assertTrue(runtime.service.pending() <= 1, "all served but what the cave observer asked for this tick");
             assertBooksClose(runtime);
             assertTrue(runtime.heat.temperatureC(18, 60, 18) > runtime.heat.backgroundC(18, 60, 18) + 5);
 
@@ -212,10 +212,10 @@ class SubsurfaceRuntimeTest {
             assertFalse(section.materialVerified());
             assertEquals(reads, world.sectionReads);
             foliaTick(runtime, world);
-            assertTrue(section.materialVerified() && world.sectionReads == reads + 1);
+            assertTrue(section.materialVerified() && world.sectionReads > reads && world.sectionReads <= reads + 4, "within water.scanSectionsPerTick");
 
             // sections unload: the field steps on, its reads wait for the chunk and no load path reads
-            for (int sx = -4; sx < 4; sx++) for (int sz = -4; sz < 4; sz++) for (int sy = -4; sy < 20; sy++) world.unload(sx, sy, sz);
+            for (int sx = -16; sx < 16; sx++) for (int sz = -16; sz < 16; sz++) for (int sy = -4; sy < 20; sy++) world.unload(sx, sy, sz);
             world.owned = Keys.column(1, 1);
             runtime.blockChanged(18, 61, 18);
             long steps = runtime.heat.steps();
@@ -276,7 +276,7 @@ class SubsurfaceRuntimeTest {
             List<String> cell = runtime.diagnostics.cell(0, 100, 0);
             assertTrue(cell.stream().anyMatch(line -> line.contains("heat cell: ROCK (read)")), cell.toString());
             assertTrue(runtime.diagnostics.cell(4000, 10, 4000).stream().anyMatch(line -> line.contains("no heat section")));
-            EngineStats stats = runtime.engines.stats(0);
+            EngineStats stats = runtime.heat.stats();
             assertTrue(stats.activeCells() > 0 && stats.lagS() == 0 && stats.skippedS() == 0, stats.toString());
             FieldSample sample = new FieldSample();
             runtime.fields.sample(0, 100, 0, sample);
@@ -470,11 +470,11 @@ class SubsurfaceRuntimeTest {
             runtime.heat.addJ(3, 95, 3, 1e13);
             for (int i = 0; i < 20; i++) runtime.tick(1000, 0); // no time at all
             assertEquals(0, runtime.heat.steps());
-            assertTrue(runtime.engines.stats(0).lagS() > 0, "the lag is reported");
+            assertTrue(runtime.heat.stats().lagS() > 0, "the lag is reported");
             double held = runtime.heat.energyJ();
             runtime.tick(1, NO_LIMIT);
             assertTrue(runtime.heat.steps() > 0);
-            assertEquals(0, runtime.engines.stats(0).lagS());
+            assertEquals(0, runtime.heat.stats().lagS());
             assertTrue(held > 0);
             assertBooksClose(runtime);
         }

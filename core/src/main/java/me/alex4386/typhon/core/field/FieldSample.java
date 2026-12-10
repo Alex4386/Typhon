@@ -28,4 +28,12 @@ public final class FieldSample {
     public double cellDxM, cellDyM;
     public int domainId;
     public long volcanoUid;
+    /** Head of the water table (m above the datum), its depth under the floor of the column (m) and the liquid saturation at the block. */
+    public double headM, tableDepthM, saturation;
+    /** Boiling point of water at the block (°C), the shallow temperature of the column (°C, NaN where nothing warms it) and the steam leaving its ground (kg/m²/s). */
+    public double boilingC, shallowC, steamFluxKgPerM2S;
+    /** {@code WaterPatch} flags of the column: what holds its head. */
+    public int waterFlags;
+    /** Gas at the block (ppm by volume), sulfur left in the ground of the column (kg/m²) and the acid gas dose it has taken (ppm·s). */
+    public double co2Ppm, so2Ppm, h2sPpm, sulfurKgPerM2, acidDosePpmS;
 }

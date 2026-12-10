@@ -38,6 +38,15 @@ public interface HostWorld {
      */
     boolean loaded(int sectionX, int sectionY, int sectionZ);
 
+    /**
+     * The level the world generator fills caves with water up to around a block (the y of the top
+     * water block), or {@link #UNKNOWN}: for a host that can ask its generator cheaply. Nothing may
+     * be loaded or generated for it. Flooded caves that are loaded are read from their blocks anyway.
+     */
+    default int aquiferLevel(int x, int y, int z) {
+        return UNKNOWN;
+    }
+
     /** Whether the block's section is loaded and no protection forbids changing this block. */
     boolean open(int x, int y, int z);
 

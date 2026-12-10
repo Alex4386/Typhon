@@ -21,7 +21,7 @@ public final class ScaleDomain {
     long ownerUid;
     /** Sections that refer to this domain, in memory or on disk. */
     int sections;
-    private DoubleSupplier conductionSpeed = () -> 1;
+    private DoubleSupplier conductionSpeed = () -> 1, hydrothermalSpeed = () -> 1, gasSpeed = () -> 1;
 
     public ScaleDomain(int id, long ownerUid, GeoScale scale, int shift) {
         this.id = id;
@@ -51,6 +51,27 @@ public final class ScaleDomain {
     /** The domain follows this layer's speed settings from now on (its volcano's, or the world's once that is gone). */
     public void follow(SettingsLayer layer) {
         conductionSpeed = () -> layer.get(Settings.SPEED_HEAT_CONDUCTION) * layer.get(Settings.SPEED_PLUMBING);
+        hydrothermalSpeed = () -> layer.get(Settings.SPEED_HYDROTHERMAL);
+        gasSpeed = () -> layer.get(Settings.SPEED_GAS_DIFFUSION);
+    }
+
+    /**
+     * {@code speed.hydrothermal} of the layer the domain follows: what the hydraulic conductivity, the
+     * vapour mobility and the recharge of the ground are multiplied by, once, where they are read.
+     */
+    public double hydrothermalSpeed() {
+        return hydrothermalSpeed.getAsDouble();
+    }
+
+    /** {@code speed.gasDiffusion} of the layer the domain follows: the speed of gas rising through the ground. */
+    public double gasSpeed() {
+        return gasSpeed.getAsDouble();
+    }
+
+    /** Fixed water and gas speeds, for tests and tools. */
+    public void transportSpeeds(double hydrothermal, double gas) {
+        hydrothermalSpeed = () -> hydrothermal;
+        gasSpeed = () -> gas;
     }
 
     /** A fixed σ_κ, for tests and tools. */

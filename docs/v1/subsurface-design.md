@@ -600,10 +600,10 @@ Permeability comes from the heat lattice's material column where a section is al
 is world-gen decoration: `LAVA` at or below the observed lava level is treated as impermeable crust
 unless the column belongs to a `MeltSource`.
 
-Solver: red-black Gauss–Seidel on the implicit equation with frozen transmissivity, 2 sweeps per
-patch step, on active patches only; patch step interval from `S_y dx² / (4 T)` in the same due
-heap/rate-class scheme as heat. A patch whose largest |Δh| is below 1 mm sleeps with geometric
-back-off and wakes on a boundary change, boiling, a conduit or a new observation. Columns never
+Solver (as built in S2, see "S2 as built"): explicit flux-form steps with the transmissivity frozen
+over a look, on active patches only; patch step interval half of `S_y dx² / ΣT_face` of the
+tightest cell, in the same due heap/rate-class scheme as heat. A patch whose largest |Δh| is below
+1 mm doubles its step and wakes on a boundary change, boiling, a conduit or a new observation. Columns never
 observed keep their initial head. There is no global solve. A `WaterBudget` (rain, fixed-head
 exchange, boiled, conduit, spring, pools) is kept per patch; its imbalance is printed by
 `/typhon debug budget water`.
@@ -625,7 +625,8 @@ public final class Groundwater implements Engine {
 `CaveObserver` (engine `caves`) is the **only** place bulk block reads come from. It files
 `WorldService.requestSection` for loaded sections near sites, active patches, heat sections and
 sections awaiting reconcile (these first), at most `water.scanSectionsPerTick` (default 4) per tick
-and inside the `caves` time share, whichever binds first. The served read
+and inside the `caves` time share, whichever binds first (as built the limit is enforced in
+`WorldService` on every bulk section read of the tick, whoever asked). The served read
 (`HostWorld.readSection(sx, sy, sz, byte[] kinds4096)`) is passed to every engine through
 `Engine.sectionObserved`, so one read serves: the heat section's material bytes, `SurfaceModel`,
 magma reconcile (section 5), flooded-cave levels (highest water run under the surface floor, with
@@ -651,9 +652,11 @@ steamFlux  kg/m²/s leaving the ground (2.4)
 
 ### 2.4 Hydrothermal advection, boiling and steam (in `heat`, S2)
 
-`speed.hydrothermal` multiplies the hydraulic conductivity `K` and the vapour mobility, once, where
-they are read from `RockTable`; Darcy flux, transmissivity, the Rayleigh number, boiling resupply
-and the conduit inflow all use that `K` and are not scaled again.
+`speed.hydrothermal` multiplies the hydraulic conductivity `K`, the vapour mobility and the
+recharge, once; Darcy flux, transmissivity, boiling resupply and the conduit inflow use that `K`
+and are not scaled again. The Rayleigh number is computed from the unscaled `K` (whether a column
+convects does not depend on the pace) and the multiplier is applied to the convective part
+`(Nu − 1)` of the conductance (as built in S2).
 
 - Lateral advection: Darcy flow per face from groundwater heads, `q = −K ∇h`,
   upwind `ρ_w c_w q A (T_j − T_i)`, only below both water tables and outside melt; clamped to 0.2 of
@@ -1289,6 +1292,19 @@ Everything not derived. Material properties and published law coefficients are n
 | SO2 share `(T − 100)/300` | gas speciation | empirical | hephaestus fit; a gas equilibrium model is out of scope |
 | `gas.scrubLength` 100 m | scrubbing | uncertain coefficient | concept from Symonds et al. 2001, value chosen |
 | `gas.layerHeight` 10 m, `eddyDiffusivity` 5 m²/s, `entrainment` 0.01 m/s, slope 0.05 | gas field | closure of a 2D layer model | no weather or wind model yet |
+| water: step = 0.5 × `S_y dx² / ΣT_face` (`STABILITY`); at most 4 base steps per look (`STEPS_PER_LOOK`) | groundwater stepping (S2) | numerical / performance | half the explicit limit; a patch that is late advances four steps and drops the rest (`skippedS` when it was not quiet), so one patch cannot take the slice |
+| water: a patch with boiling or heated columns is looked at every 2^12 s, sooner by log2 of `speed.hydrothermal` (`HEATED_RATE`) | boiling cadence (S2) | numerical | about an hour of physical time; boiling comes in pulses of that length, the energy and mass are exact |
+| water: saturated thickness never below 0.25 m in the transmissivity (`TRANS_M`) | groundwater (S2) | numerical | keeps a drained cell able to refill from its neighbours |
+| water: downfall 0.5 where no climate was seen (`UNKNOWN_DOWNFALL`); topography factor with L = the patch side (256 blocks) | groundwater initial state (S2) | initial condition | replaced by the first observation; the factor needs a drainage length and the patch is the only one known |
+| water: far-field head = the initial estimate, held one cell beyond a patch edge with no neighbour | groundwater boundary (S2) | closure | the world beyond what is simulated; its exchange is booked (`edgeKg`) |
+| water: crust below `water.weatheredDepth` is ROCK (K 1e-8 m/s at the surface) with the Manning–Ingebritsen depth curve | transmissivity (S2) | chosen | vanilla stone has no permeability; closed-form depth integral |
+| hydrothermal: columns within 0.05 K of background are skipped (`QUIET_K`) | hydrothermal pass (S2) | numerical tolerance | the heat field's sleep tolerance |
+| gas: transit looked at every 1/64 of the fastest e-fold, at most 4096 s (`RISE_SHARE`, `MAX_RISE_STEP_S`); a rest worth under 1e-3 ppm in the layer is released at once (`SPREAD_PPM`) | gas subsurface path (S2) | numerical | bounds the error of the exponential release to 1/64 and ends its tail; all of it booked |
+| gas: layer exchange at most 0.25 (diffusion) and 0.2 (drift) of a cell per step | gas layer (S2) | numerical | explicit stability with margin |
+| gas: a full-drift slope of 0.05 (`FULL_DRIFT_SLOPE`), patch freed under 1 ppm (`CLEAR_PPM`); what it held is booked as ventilated | gas layer (S2) | closure / tolerance | as the rows above; nothing is dropped unbooked |
+| transit density 2 kg/m³, viscosity 1.8e-5 Pa·s for every species | gas subsurface path (S2) | simplification | one buoyant Darcy speed per column; the species differ by a few 10 % |
+| inspect: a view older than 4 updates is not shown (`STALE_UPDATES`); look reach 64 blocks on the hosts | `Inspector` (S2) | presentation | a player who stopped looking loses the line; S7 owns the final values |
+| `MAX_POCKETS` 256 lava pockets kept, the largest first | `CaveObserver` (S2) | performance | candidates for Gaia only |
 | `geo.reservoirDepth` 10 m | shallow state | resolution | sub-cell near-surface layer (hephaestus) |
 | 37 °C, saturation 0.6 and 0.5, 80–160 °C | feature names | naming / mineral stability | hot-spring definition (above body temperature); a geyser needs liquid; cinnabar deposition range (hephaestus) |
 | aureole 300 °C | baking | mineral reaction onset | hornfels-facies onset; one grade only because the block palette has one |
@@ -1619,7 +1635,7 @@ rounding; the counters themselves close to 1e-9). `delete(volcano)` freezes the 
 rock (it stays in the world), drops its plumbing objects and clears the owner of its domains; the
 sections keep their domain and relax (1.2).
 
-`world.json` format 2 (strict keys): `clockS` is owned and always written by `WorldRuntime`; adds
+`world.json` format 3 (strict keys; S1 wrote 2, S2 added `lavaPockets` and `gasBudgets` and wrote 3): `clockS` is owned and always written by `WorldRuntime`; adds
 `domains[]` (1.2) and `lavaPockets` (at most 256 Gaia candidates `x, y, z, blocks` from
 `CaveObserver`).
 
@@ -2289,7 +2305,7 @@ Nusselt convection, boiling and the steam heat pipe inside `HeatField`, `gas` (`
 surface layer with dense-gas drift, `ppm`), `GasHazard` limits, the water and gas parts of
 `Fields` and `FieldView`, persistence wiring of `water.columns` and `gas.surface`, a minimal
 `Inspector` (one session per player, layers HEAT, WATER and GAS, action-bar line through
-`Host.show`, toggled from the hosts' existing debug command; S7 replaces the toggle and adds the
+`Host.show` (as built: through `Inspector.Display`, see below), toggled from the hosts' existing debug command; S7 replaces the toggle and adds the
 rest), optional `HostWorld.aquiferLevel` (default only; Fabric generator query only if cheap).
 
 Files: new `core/.../{water,gas}/*`; changed `heat/HeatField.java`, `field/Fields.java`,
@@ -2300,6 +2316,71 @@ Files: new `core/.../{water,gas}/*`; changed `heat/HeatField.java`, `field/Field
 Acceptance: the S2 tests pass; a hot source placed through `HeatSource` under a water table
 produces steam flux at the surface within simulated days while pure conduction alone does not
 (test); water and gas budgets close; no water block is written by anything; benchmarks report.
+
+#### S2 as built
+
+Where the code differs from the text above, and why. Later steps build on what is here.
+
+- **The groundwater solver is explicit, not red-black Gauss–Seidel.** Each step computes every face
+  flux from the heads at the start of the step and then applies them (`Groundwater.flux`), at half
+  the stability limit. Reason: the flux form conserves water to rounding with no residual, which
+  two Gauss–Seidel sweeps do not, and a first sequential pairwise version gave an effective
+  transmissivity about 7 % off the analytic parabola between two fixed heads; the explicit form is
+  within 0.01 m of it. The `AQUIFER_FLOOR` projection is applied after each step and its water
+  booked. A late patch advances at most 4 base steps per look (2.12); a quiet one doubles its step.
+- **Patches** are 256 × 256-block region columns with `(256 >> shift)²` cells. A patch exists where
+  the heat field has a section (`HeatField.onSection`), where water was withdrawn or a query made a
+  claim; elsewhere `headM` answers from the initial estimate without storing anything. Heads are
+  doubles (a float head loses millimetres at y 300). A cell whose floor was never observed is
+  `ASSUMED` and held at its estimate; an edge without a neighbouring patch sees the far-field head
+  (2.12). Flags that depend on observations (water bodies, aquifers, kinds) are derived again when
+  a patch is marked stale, at the next engine step, inside the budget.
+- **Water bodies** are tested on `SurfaceModel` cells (4 blocks) with a bounded flood fill up to
+  `water.minBodyCells`; the level is the observed floor plus the standing depth. `CaveObserver`
+  asks for the surface of every chunk it reads again, so a lake found later reaches the patch.
+- **Transmissivity** is a closed form: the surface kind's K down to `water.weatheredDepth`, generic
+  crust with the depth curve below; no `pow` in the step. The heat lattice's material column is
+  *not* used for it (the design said it would be where a section exists): a patch cell spans many
+  sections and reading them per step was the largest cost in the first benchmark. Known limit: a
+  buried impermeable or very permeable body does not change the lateral flow. The hydrothermal
+  pass does use the lattice materials, cell by cell.
+- **`speed.hydrothermal`** scales K, the vapour mobility and the recharge (otherwise a sped-up
+  aquifer drains against unscaled rain), and the convective part of the Nusselt conductance; the
+  Rayleigh number uses unscaled properties. Section 2.4 is corrected.
+- **Boiling is a pulse per look.** The steam pass runs at the patch's look (about an hour, 2.12),
+  so `Shallow.steamFlux` is the flux of the last pass and can read 0 between pulses.
+  `HeatBudget.steamJ` and `WaterBudget` hold the totals. S5 features must average over time or read
+  the budget, not sample the flux once.
+- **Shallow temperature** includes the latent heat of the steam that leaves through the surface and
+  is capped at the boiling point there; the balance of 2.3 counted condensed steam only.
+- **Scrub length** is the saturated path minus the boiling height: a column boiling to the table
+  scrubs nothing, which is what lets SO2 through a dried-out vent.
+- **Gas transit is stepped by the gas engine**, not inside the steam pass: it reads the water
+  engine's steam flux, `scrubLengthM` and `pathConductivity` for the column. Reason: the engines
+  keep separate budgets and clocks, and gas without steam needs the pass anyway. The cadence and
+  the tail rule are in 2.12. Masses are doubles; sulfur and acid dose are floats per m².
+- **Gas layer**: one clock for the whole layer, in-place pairwise face exchange inside the box that
+  holds gas (the box grows by one cell per step where gas reaches its edge). Known limits: the
+  sequential order biases the effective diffusivity by a few per cent; the layer does not cross
+  between patches of different cell size (the face is closed). A freed patch books what it held as
+  ventilated. Gas with no volcano (`uid 0`) has its own budget.
+- **`GasHazard`** returns a level (`NONE`, `NAUSEA`, `DAMAGE`) from ppm; `FieldView.gasLevel` holds
+  it per column for other threads (`setGasLevel` is the writer). No effect is applied yet (S5).
+- **`water.scanSectionsPerTick` limits every bulk read** of the tick in `WorldService.newTick`, not
+  only the cave walk. Heat's own requests and changed sections have priority 1 and are served
+  first, so the walk cannot starve them.
+- **`world.json` format 3**: `lavaPockets` (x, y, z, blocks; at most 256), `gasBudgets` (per uid),
+  and `heatBudget.steamJ`. `water.columns` holds head, flags, aquifer level and the budget per
+  patch; `gas.surface` holds layer, transit, sulfur and acid sections, each only when not empty.
+- **Inspector display is a sink** (`Inspector.display(Display)`), not `Host.show`: the Fabric mod
+  has no `Host` object and Paper must send from the player's own scheduler. Each host sets the sink
+  and reports looks with `Inspector.look(uuid, layer, hasTarget, x, y, z)`. The toggle is
+  `/typhon debug inspect [heat|water|gas|off]` on both hosts.
+- **`HostWorld.aquiferLevel`** has the default only (`UNKNOWN`); no host answers it. A generator query on Fabric was not tried.
+- **Benchmarks** (`build/reports/benchmarks/groundwater.txt`, `gas-field.txt`, OpenJ9 27, one
+  thread): groundwater 31 to 43 ns per column step, 100 000 quiet columns 116 ns per tick; the
+  hydrothermal pass 41 to 50 ns per cell with every column hot; gas layer 76 to 110 ns per cell
+  step; a world with no gas 48 ns per tick.
 
 ### S3 — magma plumbing, replacing the lumped model, control modes
 

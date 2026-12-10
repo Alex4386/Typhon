@@ -387,6 +387,38 @@ public class TyphonGameTest {
         server.getCommands().performPrefixedCommand(source, "typhon debug cell");
         server.getCommands().performPrefixedCommand(source, "typhon debug cell " + x + " " + y + " " + z);
 
+        // groundwater and gas: a patch over the heat, fed by the cave observer's reads; simulated only
+        helper.assertTrue(runtime.water.patchCount() > 0, "the heat brought a groundwater patch");
+        // the walk may be over already: it began when the heat brought the patch
+        runtime.gas.injectSurface(x, z, me.alex4386.typhon.core.gas.GasSpecies.CO2, 5000, volcano.core.uid());
+        for (int i = 0; i < 40; i++) {
+            runtime.tick(1);
+            runtime.serveAll();
+        }
+        helper.assertTrue(runtime.caves.asked > 0 && runtime.caves.observed > 0, "the cave observer walks the sections under the patch: asked "
+                + runtime.caves.asked + ", seen " + runtime.caves.observed);
+        double table = runtime.fields.waterTableDepthM(x, z);
+        helper.assertTrue(table >= 0 && table < 1e5, "the water table has a depth here: " + table + " m");
+        helper.assertTrue(runtime.water.flags(x, z) != me.alex4386.typhon.core.water.WaterPatch.ASSUMED, "the floor over the vent was seen");
+        double[] balance = runtime.water.balanceKg();
+        helper.assertTrue(Math.abs(balance[0] - balance[1]) <= 1e-9 * Math.max(1, balance[2]), "every kilogram of groundwater is booked: holds "
+                + balance[0] + ", booked " + balance[1]);
+        double ppm = runtime.fields.ppm(me.alex4386.typhon.core.gas.GasSpecies.CO2, x, y + 1, z);
+        helper.assertTrue(ppm > 0, "CO2 lies on the ground at the vent: " + ppm + " ppm");
+        helper.assertTrue(Math.abs(runtime.gas.heldKg(me.alex4386.typhon.core.gas.GasSpecies.CO2)
+                - runtime.gas.totalBudget().expectedHeldKg(me.alex4386.typhon.core.gas.GasSpecies.CO2)) < 1e-6, "and every kilogram of it is booked");
+        for (String prefix : new String[] {"water budget", "gas budget", "caves:"})
+            helper.assertTrue(runtime.diagnostics.engines().stream().anyMatch(line -> line.startsWith(prefix)), "the engines report has " + prefix);
+        helper.assertTrue(runtime.diagnostics.cell(x, deep, z).stream().anyMatch(line -> line.contains("water: head")), "the cell report has the water");
+        me.alex4386.typhon.core.field.FieldSample sample = new me.alex4386.typhon.core.field.FieldSample();
+        runtime.fields.sample(x, y, z, sample);
+        for (me.alex4386.typhon.core.inspect.InspectLayer layer : me.alex4386.typhon.core.inspect.InspectLayer.values())
+            helper.assertTrue(runtime.inspect.line(layer, x, y, z).equals(me.alex4386.typhon.core.inspect.Inspector.line(layer, sample)),
+                    "the inspect line is the fields': " + runtime.inspect.line(layer, x, y, z));
+        // the toggle needs a player: from the test's command source it says so and changes nothing
+        server.getCommands().performPrefixedCommand(source, "typhon debug inspect water");
+        helper.assertTrue(runtime.inspect.sessions() == 0, "no session without a player");
+
         server.getCommands().performPrefixedCommand(source, "typhon delete heattest");
         helper.assertTrue(!TyphonMod.volcanoes.containsKey("heattest"), "deleted");
         helper.assertTrue(runtime.heat.section(sectionKey) != null, "the warm ground outlives its volcano");

@@ -89,6 +89,48 @@ public final class RockTable {
         return LOG10_K[kind.ordinal()];
     }
 
+    private static final double[] HYDRAULIC_K = new double[N];
+
+    static {
+        for (int i = 0; i < N; i++) HYDRAULIC_K[i] = VOID[i] ? 0 : Math.pow(10, LOG10_K[i]);
+    }
+
+    /** Hydraulic conductivity (m/s) of the kind near the surface; 0 for a void kind. Not scaled by any speed setting. */
+    public static double hydraulicConductivity(BlockKind kind) {
+        return HYDRAULIC_K[kind.ordinal()];
+    }
+
+    public static double hydraulicConductivity(int ordinal) {
+        return HYDRAULIC_K[ordinal];
+    }
+
+    /** Hydraulic conductivity of water at 20 °C per m² of permeability (1/(m·s)): ρ g / μ. */
+    public static final double CONDUCTIVITY_PER_PERMEABILITY = 1000 * 9.81 / 1.0e-3;
+
+    /**
+     * The most hydraulic conductivity (m/s) rock has at a depth: the permeability of the continental
+     * crust, log10 k[m²] = −14 − 3.2 log10(z[km]) (Manning and Ingebritsen 1999), as a conductivity of
+     * cold water. Unbounded towards the surface, where the kind of rock decides.
+     */
+    public static double conductivityAtDepth(double depthM) {
+        if (!(depthM > 0)) return Double.POSITIVE_INFINITY;
+        return 1e-14 * CONDUCTIVITY_PER_PERMEABILITY * Math.pow(depthM / 1000, -3.2);
+    }
+
+    /** Depth (m) below which {@link #conductivityAtDepth} is less than a conductivity: where the crust's curve takes over from the kind of rock. */
+    public static double depthOfConductivity(double conductivity) {
+        if (!(conductivity > 0)) return 0;
+        return 1000 * Math.pow(conductivity / (1e-14 * CONDUCTIVITY_PER_PERMEABILITY), -1 / 3.2);
+    }
+
+    public static double porosity(int ordinal) {
+        return POROSITY[ordinal];
+    }
+
+    public static double conductivity(int ordinal) {
+        return CONDUCTIVITY[ordinal];
+    }
+
     public static double porosity(BlockKind kind) {
         return POROSITY[kind.ordinal()];
     }

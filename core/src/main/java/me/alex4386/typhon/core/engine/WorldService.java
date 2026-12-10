@@ -2,7 +2,6 @@ package me.alex4386.typhon.core.engine;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
-import it.unimi.dsi.fastutil.longs.LongIterator;
 import me.alex4386.typhon.core.field.SurfaceModel;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
@@ -56,6 +55,19 @@ public final class WorldService {
     private final byte[] kinds = new byte[4096];
     private final float[] climate = new float[2];
 
+    /** Most bulk section reads per tick ({@code water.scanSectionsPerTick}), and those done since {@link #newTick}. */
+    private int sectionsPerTick = Integer.MAX_VALUE, readThisTick;
+
+    /** A tick begins: at most {@code sectionsPerTick} sections are read from the world until the next one. */
+    public void newTick(int sectionsPerTick) {
+        this.sectionsPerTick = sectionsPerTick;
+        readThisTick = 0;
+    }
+
+    private boolean limited() {
+        return readThisTick >= sectionsPerTick;
+    }
+
     /** Since construction: sections read, chunks whose surface was probed, chunks set aside as not loaded. */
     public long sectionsRead, surfacesRead, setAside;
     /** Wall time of the bulk reads, for the cost per section that benchmarks and diagnostics report. */
@@ -87,7 +99,8 @@ public final class WorldService {
     /**
      * Asks for a bulk read of a section. Asking again before it was served changes nothing.
      *
-     * @param priority above 0 is served before everything that is not (a viewer is near)
+     * @param priority above 0 is served before everything that is not: a section an engine computes
+     *                 with, or one whose blocks changed, before the walk that looks for caves
      */
     public void requestSection(long sectionKey, int priority) {
         work(Keys.column(Keys.sectionX(sectionKey), Keys.sectionZ(sectionKey)), priority > 0).add(sectionKey);
@@ -103,7 +116,9 @@ public final class WorldService {
         // such a host never calls serveAll: its order queues would only grow
         urgent.clear();
         order.clear();
-        for (LongIterator it = ready.keySet().iterator(); it.hasNext(); ) chunkKeys.accept(it.nextLong());
+        // the reads an engine computes with come before the cave walk: the tick's allowance of sections is theirs first
+        for (var e : ready.long2ObjectEntrySet()) if (e.getValue().urgent) chunkKeys.accept(e.getLongKey());
+        for (var e : ready.long2ObjectEntrySet()) if (!e.getValue().urgent) chunkKeys.accept(e.getLongKey());
     }
 
     /** Chunks to serve, and chunks whose work waits for them to load. */
@@ -147,9 +162,7 @@ public final class WorldService {
             for (int dz = at; dz < 16; dz += step) {
                 for (int dx = at; dx < 16; dx += step) {
                     int x = (chunkX << 4) + dx, z = (chunkZ << 4) + dz;
-                    if (reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN) {
-                        surface.observe(x, z, reads.floorY(x, z, HostWorld.UNKNOWN), reads.water(x, z) > 0);
-                    } else {
+                    if (!reads.tell(x, z)) {
                         reads.invalidate(x, z);
                         reads.request(x, z, HostWorld.UNKNOWN);
                         asked++;
@@ -175,11 +188,12 @@ public final class WorldService {
             long start = System.nanoTime();
             if (outside) {
                 Arrays.fill(kinds, (byte) BlockKind.AIR.ordinal()); // no block exists there, loaded or not
-            } else if (budget.spent() || !world.readSection(chunkX, sy, chunkZ, kinds)) {
+            } else if (budget.spent() || limited() || !world.readSection(chunkX, sy, chunkZ, kinds)) {
                 w.sections[kept++] = section;
                 continue;
             } else {
                 sectionsRead++;
+                readThisTick++;
                 readNanos += System.nanoTime() - start;
                 budget.work(SECTION_UNITS);
             }
@@ -187,7 +201,7 @@ public final class WorldService {
         }
         w.n = kept;
         if (w.empty()) return;
-        if (budget.spent() && kept > 0 && world.loaded(chunkX, Keys.sectionY(w.sections[0]), chunkZ)) {
+        if ((budget.spent() || limited()) && kept > 0 && world.loaded(chunkX, Keys.sectionY(w.sections[0]), chunkZ)) {
             // out of time, not out of world: due again
             ready.put(key, w);
             order.enqueue(key);
@@ -202,11 +216,20 @@ public final class WorldService {
     public void serveAll(HostWorld world, StepBudget budget) {
         for (int n = urgent.size(); n > 0 && !budget.spent(); n--) {
             long key = urgent.dequeueLong();
-            serve(Keys.columnX(key), Keys.columnZ(key), world, budget);
+            if (onlyLimited(key)) urgent.enqueue(key);
+            else serve(Keys.columnX(key), Keys.columnZ(key), world, budget);
         }
         for (int n = order.size(); n > 0 && !budget.spent(); n--) {
             long key = order.dequeueLong();
-            serve(Keys.columnX(key), Keys.columnZ(key), world, budget);
+            if (onlyLimited(key)) order.enqueue(key);
+            else serve(Keys.columnX(key), Keys.columnZ(key), world, budget);
         }
+    }
+
+    /** Whether a queued chunk waits for nothing but section reads that this tick has no allowance left for. */
+    private boolean onlyLimited(long chunkKey) {
+        if (!limited()) return false;
+        Work w = ready.get(chunkKey);
+        return w != null && w.flags == 0;
     }
 }

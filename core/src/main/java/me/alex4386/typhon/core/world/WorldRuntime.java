@@ -9,7 +9,9 @@ import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.field.Fields;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.field.SurfaceModel;
+import me.alex4386.typhon.core.gas.GasField;
 import me.alex4386.typhon.core.heat.HeatField;
+import me.alex4386.typhon.core.inspect.Inspector;
 import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.lava.LavaWorld;
 import me.alex4386.typhon.core.platform.HostWorld;
@@ -25,6 +27,8 @@ import me.alex4386.typhon.core.store.StoreIo;
 import me.alex4386.typhon.core.store.VolcanoFiles;
 import me.alex4386.typhon.core.store.VolcanoRecord;
 import me.alex4386.typhon.core.store.WorldStore;
+import me.alex4386.typhon.core.water.CaveObserver;
+import me.alex4386.typhon.core.water.Groundwater;
 
 import java.io.IOException;
 import java.lang.System.Logger.Level;
@@ -71,7 +75,14 @@ public final class WorldRuntime implements AutoCloseable {
     public final Domains domains = new Domains();
     public final WorldService service;
     public final HeatField heat;
+    /** The water table: simulated only, no water block is ever written for it. */
+    public final Groundwater water;
+    /** Reads flooded caves and lava pockets out of the loaded sections near the fields. */
+    public final CaveObserver caves;
+    public final GasField gas;
     public final Fields fields;
+    /** The live inspect display; the host sets how a line is shown. */
+    public final Inspector inspect;
     public final Diagnostics diagnostics;
     private final FieldView view = new FieldView();
     private final StepBudget serveBudget = new StepBudget(0);
@@ -95,7 +106,6 @@ public final class WorldRuntime implements AutoCloseable {
         this.io = io;
         this.reads = new WorldReads(world);
         this.surface = new SurfaceModel(store);
-        reads.observe(surface::observe);
         this.service = new WorldService(reads, surface, engines);
         this.heat = new HeatField(surface, domains, this::domainAt, settings, store, service);
         // the melt-source level is the bottom of the generated world; not the observed lava level, which a
@@ -103,13 +113,31 @@ public final class WorldRuntime implements AutoCloseable {
         heat.bottomY(world::minY);
         heat.ceilingY(world::maxY);
         heat.view(view);
+        this.water = new Groundwater(surface, domains, this::domainAt, settings, heat, store);
+        water.bottomY(world::minY);
+        water.air(this::airC);
+        water.view(view);
+        reads.observe((x, z, floorY, standing, kind) -> {
+            surface.observe(x, z, floorY, standing > 0);
+            water.observed(x, z, floorY, standing, kind);
+        });
+        this.caves = new CaveObserver(water, surface, service, reads, settings);
+        caves.range(world::minY, world::maxY, () -> profile().lavaLevelObserved() ? profile().lavaLevelY() : HostWorld.UNKNOWN);
+        this.gas = new GasField(surface, domains, this::domainAt, settings, water, heat, store);
+        gas.view(view);
+        // the observer first: what it learns of a flooded cave holds the heads the same tick
+        engines.add(caves, 0.05);
         engines.add(heat, 1);
+        engines.add(water, 0.5);
+        engines.add(gas, 0.25);
         this.lava = store == null ? new LavaWorld(reads) : new LavaWorld(reads, store);
         lava.ambient = this::airC;
         lava.heat = heat;
         heat.addSource(lava);
-        this.fields = new Fields(heat, surface, lava, this::domainAt);
-        this.diagnostics = new Diagnostics(fields, engines, heat, service);
+        caves.ownLava(column -> lava.taken(Keys.columnX(column), Keys.columnZ(column)));
+        this.fields = new Fields(heat, water, gas, surface, lava, this::domainAt);
+        this.diagnostics = new Diagnostics(fields, engines, heat, water, gas, caves, service);
+        this.inspect = new Inspector(fields, settings);
         if (store != null) clockS = store.world().clockS();
         lava.clock(clockS);
     }
@@ -193,6 +221,8 @@ public final class WorldRuntime implements AutoCloseable {
                     runtime.heat.budget.load(store.world().heatBudget());
                     runtime.heat.stored(runtime.heat.budget.storedJ);
                 }
+                runtime.caves.load(store.world().lavaPockets());
+                runtime.gas.loadBudgets(store.world().gasBudgets());
             } catch (IOException e) {
                 throw new IOException("world.json: " + e.getMessage());
             }
@@ -358,9 +388,11 @@ public final class WorldRuntime implements AutoCloseable {
         tickCount++;
         lava.clock(clockS);
         sliceNanos = budgetNanos;
+        service.newTick((int) settings.get(Settings.WATER_SCAN_SECTIONS_PER_TICK));
         engines.step(clockS, budgetNanos);
         heat.publish();
         view.publish();
+        inspect.tick(tickCount);
     }
 
     /**
@@ -451,6 +483,8 @@ public final class WorldRuntime implements AutoCloseable {
         if (!volcanoes.isEmpty() || !domains.all().isEmpty()) store.world().clockS(clockS);
         if (domains.dirty()) store.world().domains(domains.toJson());
         store.world().heatBudget(heat.budget.isZero() ? null : heat.budget.toJson());
+        if (caves.dirty()) store.world().lavaPockets(caves.toJson());
+        store.world().gasBudgets(gas.budgetsToJson());
         store.world().settings(settings.overrides());
         // a volcano.json that could not be written is written again, whether the volcano changed since or not
         for (String name : store.volcanoes().takeFailed()) {
@@ -464,6 +498,8 @@ public final class WorldRuntime implements AutoCloseable {
                     + "\"; the files of the save before are still there");
         store.unloadIdle(IDLE_NANOS);
         heat.afterSave();
+        water.afterSave();
+        gas.afterSave();
         return report;
     }
 
