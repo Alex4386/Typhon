@@ -34,6 +34,51 @@ Rules that apply everywhere (in addition to the foundation rules):
   and no full scans on a tick path. Every engine reports its cost and has a benchmark.
 - No backward compatibility: file formats and command/config names change without loaders or aliases.
 
+## Owner decisions of 2026-12-10
+
+These were made after the design was written. Where the text below differs, this section wins,
+and the step that touches the differing text corrects it.
+
+**Pace: sprint instead of a built-in speed-up.**
+
+- `speed.plumbing` defaults to 1 (real pace). It stays a setting for an admin who wants a
+  permanently faster underground, with the meaning of 2.6 "Pace". Every "1000", "x1000" and
+  "owner to confirm" about it below is void, including the example output.
+- The way to make time pass is a sprint: fast-forward a volcano's slow system by a number of years
+  on demand. It is the "Ageing" job of 2.6 under a new name and command:
+  `/volcano <v> sprint <years> [through]`, `/volcano <v> sprint status`, `/volcano <v> sprint cancel`
+  (permission `typhon.volcano.sprint`). `/volcano <v> plumbing age …` does not exist.
+- A sprint started by a user stops at the moment a dike reaches the surface, and says so: the
+  eruption then happens live, in the world, at normal speed. With `through` it does not stop;
+  eruptions inside the sprint are recorded as in 2.6 (no blocks; the products stage builds from
+  the record).
+- `/typhon sprint <years> [world]` sprints every dynamics volcano of a world, each stopping at its
+  own first eruption.
+- Gaia still pre-ages a new site by `gaia.siteAge` (10 000 years), running through.
+- Reply texts name the sprint where they named ageing ("No reservoir yet. Use
+  "/volcano Etna sprint <years>" to run its history ahead, or wait.").
+
+**Depth.** `scale.meltSourceDepth` stays 5000 m. The underground is not stretched to fit deep
+systems: the world holds the shallow part and the source at the bottom stands for the rest.
+
+**Deformation is a vector, and large deformation moves blocks.**
+
+- `Deformation` returns the displacement vector at a surface point (east, north, up), not only
+  uplift: Mogi for reservoirs, the dislocation solution for dikes and sills (opening pushes the
+  walls apart sideways), plus the booked intrusion volume.
+- Unrest readouts use it as before. The horizontal part is kept per surface column next to the
+  uplift, because the next stage needs it: a flank pushed outward and steepened by a shallow
+  intrusion is what fails as a landslide or lateral blast, and the push direction is the slide
+  direction.
+- Writing it to blocks is not in this stage. The rule is fixed here so that state is kept for it:
+  terrain is raised or lowered when the accumulated vertical displacement of a column crosses a
+  whole block (the lava residual rule), and shifted sideways when the horizontal part does. This
+  stage accumulates and persists the per-column vector (layer `deform.columns`, 2D) and shows it
+  in the inspect tool; the products stage writes the blocks and wires the collapse triggers.
+
+**Earlier additions of the same day**, already in place below: approach cues and thin-wall failure
+(section 5), genesis as a derived readout (7.2).
+
 ## 0. Decisions between the three proposals
 
 | Question | Decision | Why |
@@ -1628,6 +1673,7 @@ are in the right column; a line without one uses its parent's.
 /typhon gaia spawn [here|<world>] [at …]           here: a site at the position; else survey and pick   typhon.gaia.spawn
 /typhon gaia candidates [world]                    lava pockets seen, with scores
 /typhon gaia spacing [blocks]                      get/set the minimum distance between sites (was bubble)
+/typhon sprint <years> [world]                     sprint every dynamics volcano of a world              typhon.sprint
 /typhon recover [on|off]                           recovery tool (was successor)                      typhon.recover
 /typhon web [token [duration]]                     dashboard link / temporary token                   typhon.web
 /typhon debug engines [reset]                      per-engine tick cost, active/sleeping cells, lag, writes   typhon.debug
@@ -1666,7 +1712,7 @@ are in the right column; a line without one uses its parent's.
 /volcano <v> plumbing conduit                      per vent: feed, length, radius, openness, ascent speed, groundwater inflow
 /volcano <v> plumbing gas                          species budget and surface flux
 /volcano <v> plumbing unrest                       quakes/day, tremor, uplift, gas flux, alert
-/volcano <v> plumbing age <years>|status|cancel    simulate the site's history ahead (job)            typhon.volcano.plumbing.age
+/volcano <v> sprint <years> [through]|status|cancel   fast-forward the slow system; stops at the first eruption unless "through"   typhon.volcano.sprint
 /volcano <v> plumbing freeze                       turn all magma of this volcano to rock             typhon.volcano.plumbing.freeze
 /volcano <v> intrude dike [volumeM3]               one dike pulse from the source or shallowest reservoir   typhon.volcano.intrude
 /volcano <v> intrude sill <depthM> [volumeM3]      one sill at that depth
