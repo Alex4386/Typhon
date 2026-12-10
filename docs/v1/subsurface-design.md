@@ -1302,6 +1302,10 @@ engine; hosts read `Plumbing.lastTick()` (`EruptionDriver.Tick`) and `PlumbingEv
 
 ### 2.8 Control modes
 
+Superseded in part by the owner decision "Three control modes" at the top (S6 built it:
+`ControlMode { DYNAMICS, GUIDED, MANUAL }`, `volcano.json` format 4). What follows is the
+two-mode text of S3, still right for `dynamics` and `manual`.
+
 `ControlMode { MANUAL, DYNAMICS }` in `VolcanoRecord` (format 2). Both modes feed the same engines
 and **neither switches physics off**: a body that exists keeps cooling, crystallising, pressurising
 and, if it ruptures, sending dikes, in either mode. The only thing the mode changes is who supplies
@@ -1607,6 +1611,12 @@ Everything not derived. Material properties and published law coefficients are n
 | `effects.copperDose` 3.6e5 ppm·s, `effects.cookDose` 3000 K·s | settings (S5) | gameplay values | as 2.10 |
 | `effects.warmRock` 60 °C, `effects.magmaCueRange` 12 blocks | settings (S5) | presentation | as section 5 |
 | entities within 32 blocks of a player, once a second | `TyphonEffects`, `FabricEffects` (S5) | performance | effects where nobody is do not matter |
+| typical durations: Hawaiian 2 d, Strombolian 1 d, Vulcanian 1 h, Plinian 12 h, Pelean 30 d, lava dome 1 y | `StyleSolver.typicalDurationS` (S6) | chosen from the literature | the geometric middle of the ranges in the owner decision; sources in the code |
+| Vulcanian and Plinian have no steady state; they repeat, Vulcanian every 10 h, Plinian every 10 × its duration | `StyleSolver.transientStyle`, `repeatIntervalS` (S6) | classification / closure | Vulcanian explosions are plug failures (Morrissey & Mastin 2000), every 3–30 h at Soufrière Hills 1997 (Druitt et al. 2002); for Plinian phases no series exists, the factor 10 is a flagged closure |
+| a repeating guided conduit's plug breaks at the solved start pressure | `ConduitState.guidedPlugPa` (S6) | closure | the plug strength is not modelled; the start pressure is the one the style needs |
+| a full deep source takes no supply while its dikes are held (mode or hold) | `Plumbing.sourceBlocked` (S6) | physical criterion | supply is driven by the pressure below; at the rupture limit with the roof sealed the back-pressure stops it. Replaces S3's unbounded build-up under a hold |
+| decline integral: 128 midpoint samples in √(P − P_end) | `Decline` (S6) | numerical | the flux falls like √ of the driving pressure at the end; matches the stepped integrator within 1 % in the test |
+| a guided start on a solved feed searches overpressures up to 300 MPa | `Plumbing.startGuided` (S6) | chosen bound | as `requestStyle`; a reservoir uses its own rupture limit |
 | classifier thresholds, `Unrest` alert ratios | naming | existing | observe-only |
 
 ## 3. Grids, stepping, budgets, threading
@@ -3032,6 +3042,69 @@ Acceptance: the S6 tests pass; both hosts expose exactly the tree of 7.2 (Fabric
 the dispatcher; Paper test walks the generated tree); no old command or node name is accepted or
 mentioned outside the rename tables (`git grep` test over tracked docs and sources); web `POST /v1/commands/run`
 and chat give the same `Reply.data`; the web UI builds.
+
+#### S6 as built
+
+Delivered as one commit, not S6a/b/c.
+
+- **Command model** (`core/.../command`): `Node`, `Arg`, `Args`, `Cursor`, `Permission`, `Sender`,
+  `Reply`, `CommandException`, `CommandTree` (dispatch, completion, usage, help, schema),
+  `TyphonCommands` (every executor), `HostActions` (one `act(Verb, …)` for the host's engines plus
+  life-cycle hooks), `CommandHost`, `Setter` (settings and nodes for chat and web), `Reports`
+  (the info, plumbing and debug texts and data), `ConfigNode`/`ConfigNodes`, `PermissionsYaml`
+  (the generated `plugin.yml` section) and `CommandsDoc` (the generated table of
+  `.github/docs/commands.md`).
+- **Hosts**: both register the tree with Brigadier: one literal per word, a word argument per path
+  parameter, and one greedy `args` argument that the core parses. Paper uses
+  `LifecycleEvents.COMMANDS` (no fallback was needed). `/vol` is registered as a second copy of
+  the `/volcano` tree, not a redirect, so that `/vol` alone runs.
+- **Modes**: `ControlMode.GUIDED`. In `guided` and `manual` no dike nucleates (`dikesHeld()`), a dike
+  that was already rising stalls under the surface instead of opening a conduit, and a breach to
+  the sky opens none. A guided start is `Plumbing.startGuided`; durations and `extend` work as the
+  owner decision says, through `Decline` (2.12) and `GuidedFeed`, a solved elastic feed whose
+  eruption is booked as `heldIn`. On a reservoir the start sets its pressure once to the solution
+  (booked as held) and adds a held recharge (`Reservoir.heldSupplyM3PerS`). Duration targets are
+  listed with the holds and cleared by `hold clear`.
+- **Keys**: `MagmaSystemConfig` is gone. Its coefficients are the settings `conduit.*`, `clast.*`,
+  `unrest.backgroundQuakes`, `unrest.seismicEfficiency`; the plumbing copies them into
+  `ConduitConfig` (a plain snapshot for the solver's inner loop) at every step. The atmosphere and
+  water densities are constants. `volcano.json` is format 4 (`vent.name`, `nodes`; the driver's
+  `magma` section holds only its books).
+- **Nodes**: the core keeps `source.*` (as the site's supply) and the vent nodes `magma.*`,
+  `lava.supply`, `eruption.style`, `eruption.keepStyle` (in `volcano.json`). The Paper plugin keeps
+  `bombs.*`, `explosion.*`, `vent.*`, `slide.angle`, `recovery.*`, `lava.acceptPoured`,
+  `lava.allowPickUp` in its engines; the Fabric mod has none of them and does not list them.
+- **Vents** are the core's: `WorldVolcano.vents()`, `addVent`, `removeVent`, `makeMain`. Paper's
+  bridge names a flank vent's engines after the core's `flank-N`.
+- **Web**: `ApiController` builds command lines and runs them with a `WebSender` on the main thread;
+  vent objects get the Paper engines' numbers (bombs, ejecta, builder, record, crater and caldera)
+  added. A configured token may carry `permissions`. The bundled UI reads the new objects through
+  one adapter (`transport/wire.ts`).
+
+Deviations, with reasons:
+
+- **Inspect commands**: only `inspect [on|off]` and `inspect layer <heat|water|gas>` exist; `depth`,
+  `pin`, `unpin`, `pins`, `watch` and the other layers come with the S7 inspect tool, which owns the
+  sessions they act on.
+- **`/typhon debug cell`** takes `[at …]` like every other positioned command, not bare coordinates.
+- **The `start` grammar** merges 7.2 and the owner decision: `start [vent]
+  [manual|reservoir|<style>] [kg/s] [for <duration>|indefinite]`. A style is refused outside guided
+  mode (`vent <vent> style` is the way there). `stop` without a vent plugs every conduit.
+- **Guided duration** is the time until the conduit physics ends the eruption; when the style
+  changes on the way down (the tail of a declining eruption), that tail counts.
+- **Back-pressure** (2.12): S3 let a held source grow without bound; with three modes a guided site
+  would have done so for its whole life.
+- **A user-intruded dike** never opens a conduit (its feed has nothing behind it), so `intrude`
+  makes no eruption in any mode; the reply says what was placed.
+- **Fabric** runs `goto`, `cool` and `inspect`; the other host verbs, Gaia but `candidates`, and the
+  Paper-only nodes are not shown there. Lava on Fabric still comes out of the main vent only.
+- **Paper's manual eruptions** now go through the core (`ManualFeed`): the bridge follows any
+  erupting conduit in any mode and renders it; the legacy `erupt dome start` still starts the dome
+  engine by hand, as the decision on legacy engines allows until the products stage.
+- **Docs**: `docs/ai` notes were not rewritten; they are history.
+
+Measured (`CommandBenchmark`): building the tree 0.14 ms, a dispatch 0.2 ms, a completion 25 µs,
+the schema 0.7 ms, a guided start 25 ms (one style solve and the decline sizing), an `extend` 0.6 ms.
 
 ### S7 — inspect tool and protocol v2
 
