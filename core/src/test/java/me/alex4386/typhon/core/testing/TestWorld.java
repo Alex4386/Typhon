@@ -103,6 +103,16 @@ public class TestWorld implements HostWorld {
         for (int i = 0; i < n; i++) alterations.add(new int[] {xs[i], ys[i], zs[i], ops[i]});
     }
 
+    /** Biomes set, as {x, y, z}, and the id of the last one. */
+    public final java.util.ArrayList<int[]> biomes = new java.util.ArrayList<>();
+    public String biome;
+
+    @Override
+    public void setBiome(int x, int y, int z, String biomeId) {
+        biomes.add(new int[] {x, y, z});
+        biome = biomeId;
+    }
+
     /** How many blocks were altered with that operation (ordinal of {@code Alteration}). */
     public int altered(int op) {
         int count = 0;
@@ -154,7 +164,7 @@ public class TestWorld implements HostWorld {
 
     private static boolean solid(BlockKind kind) {
         return switch (kind) {
-            case AIR, WATER, LAVA, VEGETATION, OTHER -> false;
+            case AIR, WATER, LAVA, VEGETATION, OTHER, SULFUR_SPIKE -> false;
             default -> true;
         };
     }

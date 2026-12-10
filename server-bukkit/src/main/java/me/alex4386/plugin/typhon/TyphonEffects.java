@@ -1,0 +1,294 @@
+package me.alex4386.plugin.typhon;
+
+import me.alex4386.plugin.typhon.volcano.Volcano;
+import me.alex4386.typhon.core.express.Alteration;
+import me.alex4386.typhon.core.express.AlterationTable;
+import me.alex4386.typhon.core.field.FieldView;
+import me.alex4386.typhon.core.gas.GasHazard;
+import me.alex4386.typhon.core.geo.EffectRules;
+import me.alex4386.typhon.core.geo.WorldEffect;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.settings.SettingsLayer;
+import me.alex4386.typhon.core.world.WorldRuntime;
+
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.GameMode;
+import org.bukkit.HeightMap;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.SoundCategory;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Item;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockFormEvent;
+import org.bukkit.event.entity.CreatureSpawnEvent;
+import org.bukkit.event.player.PlayerBucketEmptyEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * What the ground's temperature and the gas over it do to players, mobs and items, on the fields
+ * the core publishes ({@link FieldView}: lock-free, at most a tick old), and how the effects the
+ * core makes near players ({@link WorldEffect}) are shown. Where and when is decided in core
+ * ({@link EffectRules}, {@link GasHazard}); this class only applies it. The world settings
+ * {@code effects.*} switch each effect off; they never touch the physics.
+ *
+ * <ul>
+ * <li>no snow or ice forms on ground above freezing;
+ * <li>a water or powder-snow bucket emptied where the ground boils water boils away;
+ * <li>no mob spawns on ground above 50 °C or in gas at the nausea level;
+ * <li>once a second, around each player: entities on hot ground catch fire, living things in the gas
+ * are sickened or hurt, and food dropped on hot ground takes a heat dose until it is cooked.
+ * </ul>
+ */
+public final class TyphonEffects implements Listener {
+    /** How far around a player (blocks) entities are looked at once a second. */
+    private static final double REACH = 32;
+    /** The heat dose an item has taken (K·s), kept on the item entity. */
+    private static NamespacedKey COOK_DOSE;
+    private static final Map<Material, Material> COOKED = new EnumMap<>(Material.class);
+
+    static {
+        COOKED.put(Material.PORKCHOP, Material.COOKED_PORKCHOP);
+        COOKED.put(Material.BEEF, Material.COOKED_BEEF);
+        COOKED.put(Material.RABBIT, Material.COOKED_RABBIT);
+        COOKED.put(Material.CHICKEN, Material.COOKED_CHICKEN);
+        COOKED.put(Material.COD, Material.COOKED_COD);
+        COOKED.put(Material.SALMON, Material.COOKED_SALMON);
+        COOKED.put(Material.MUTTON, Material.COOKED_MUTTON);
+        COOKED.put(Material.POTATO, Material.BAKED_POTATO);
+        COOKED.put(Material.KELP, Material.DRIED_KELP);
+    }
+
+    private static TyphonEffects listener;
+    private static int taskId = -1;
+    /** Entities already looked at in this second: two players near one mob do not burn it twice. */
+    private static final Set<UUID> seen = ConcurrentHashMap.newKeySet();
+
+    private TyphonEffects() {}
+
+    static synchronized void initialize() {
+        COOK_DOSE = new NamespacedKey(TyphonPlugin.plugin, "cook_dose");
+        listener = new TyphonEffects();
+        Bukkit.getPluginManager().registerEvents(listener, TyphonPlugin.plugin);
+        taskId = TyphonScheduler.registerGlobalTask(TyphonEffects::second, 20L);
+    }
+
+    static synchronized void shutdown() {
+        if (taskId != -1) TyphonScheduler.unregisterTask(taskId);
+        taskId = -1;
+        if (listener != null) HandlerList.unregisterAll(listener);
+        listener = null;
+    }
+
+    private static FieldView view(World world) {
+        WorldRuntime runtime = TyphonWorlds.opened(world);
+        return runtime == null ? null : runtime.view();
+    }
+
+    private static SettingsLayer settings(World world) {
+        WorldRuntime runtime = TyphonWorlds.opened(world);
+        return runtime == null ? null : runtime.settings;
+    }
+
+    /** Elevation of a block above the world's datum (m), by the scale of the nearest volcano; the datum where there is none. */
+    private static double elevationM(Block block) {
+        Volcano near = TyphonWorlds.nearestVolcano(block);
+        return near == null ? 0 : near.core.scale().elevationM(block.getY());
+    }
+
+    /** Blocks an entity at y stands above the surface of its column (negative: in a cave or a pit). */
+    private static int aboveSurface(World world, int x, int y, int z) {
+        return y - (world.getHighestBlockYAt(x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES) + 1);
+    }
+
+    // ---- events ----
+
+    /** No snow or ice forms on warm ground (the state being formed is checked, not the old block). */
+    @EventHandler(ignoreCancelled = true)
+    public void onSnowForm(BlockFormEvent event) {
+        Material formed = event.getNewState().getType();
+        if (formed != Material.SNOW && formed != Material.SNOW_BLOCK && formed != Material.ICE && formed != Material.POWDER_SNOW) return;
+        Block block = event.getBlock();
+        FieldView view = view(block.getWorld());
+        if (view != null && EffectRules.melts(view.groundC(block.getX(), block.getZ()))) event.setCancelled(true);
+    }
+
+    /** Water poured onto ground hotter than its boiling point boils away. */
+    @EventHandler(ignoreCancelled = true)
+    public void onBucketEmpty(PlayerBucketEmptyEvent event) {
+        Material bucket = event.getBucket();
+        if (bucket != Material.WATER_BUCKET && bucket != Material.POWDER_SNOW_BUCKET) return;
+        Block target = event.getBlockClicked().getRelative(event.getBlockFace());
+        World world = target.getWorld();
+        FieldView view = view(world);
+        SettingsLayer settings = settings(world);
+        if (view == null || !settings.enabled(Settings.EFFECTS_EVAPORATION)) return;
+        if (!EffectRules.onGround(aboveSurface(world, target.getX(), target.getY(), target.getZ()))) return;
+        if (!EffectRules.boils(view.groundC(target.getX(), target.getZ()), elevationM(target))) return;
+        TyphonUtils.createRisingSteam(target.getLocation(), 1, 5);
+        event.getPlayer().sendMessage(ChatColor.RED + "The ground is hot enough to boil it: your water is gone as steam.");
+        event.setCancelled(true);
+        if (event.getPlayer().getGameMode() != GameMode.CREATIVE) event.getPlayer().getInventory().setItem(event.getHand(), new ItemStack(Material.BUCKET));
+    }
+
+    /** Mobs do not spawn on hot ground or in gas that sickens. */
+    @EventHandler(ignoreCancelled = true)
+    public void onSpawn(CreatureSpawnEvent event) {
+        if (event.getSpawnReason() != CreatureSpawnEvent.SpawnReason.NATURAL) return;
+        Location at = event.getLocation();
+        World world = at.getWorld();
+        FieldView view = view(world);
+        if (view == null || !settings(world).enabled(Settings.EFFECTS_SPAWN_SUPPRESSION)) return;
+        int x = at.getBlockX(), y = at.getBlockY(), z = at.getBlockZ();
+        if (!EffectRules.onGround(aboveSurface(world, x, y, z))) return;
+        if (!EffectRules.spawnAllowed(view.groundC(x, z), view.gasLevel(x, y, z))) event.setCancelled(true);
+    }
+
+    // ---- once a second ----
+
+    private static void second() {
+        seen.clear();
+        for (World world : Bukkit.getWorlds()) {
+            if (TyphonWorlds.opened(world) == null) continue;
+            for (Player player : world.getPlayers()) {
+                // the entities near a player are the player's region's: looked at by its thread
+                if (TyphonMultithreading.isPaperMultithread) player.getScheduler().run(TyphonPlugin.plugin, task -> around(player), null);
+                else around(player);
+            }
+        }
+    }
+
+    private static void around(Player player) {
+        World world = player.getWorld();
+        FieldView view = view(world);
+        SettingsLayer settings = settings(world);
+        if (view == null) return;
+        boolean burn = settings.enabled(Settings.EFFECTS_BURN), gas = settings.enabled(Settings.EFFECTS_GAS_DAMAGE);
+        double cookDose = settings.get(Settings.EFFECTS_COOK_DOSE);
+        look(player, view, burn, gas, cookDose);
+        for (Entity entity : player.getNearbyEntities(REACH, REACH / 2, REACH)) look(entity, view, burn, gas, cookDose);
+    }
+
+    private static void look(Entity entity, FieldView view, boolean burn, boolean gas, double cookDose) {
+        if (!seen.add(entity.getUniqueId())) return;
+        Location at = entity.getLocation();
+        int x = at.getBlockX(), y = at.getBlockY(), z = at.getBlockZ();
+        float groundC = view.groundC(x, z);
+        int gasLevel = view.gasLevel(x, y, z);
+        if (groundC != groundC && gasLevel == 0) return; // nothing here
+        int above = aboveSurface(entity.getWorld(), x, y, z);
+        if (entity instanceof Item item) {
+            if (EffectRules.onGround(above)) cook(item, groundC, cookDose);
+            return;
+        }
+        if (!(entity instanceof LivingEntity living) || living.isDead()) return;
+        if (living instanceof Player player && (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR)) return;
+        if (burn && EffectRules.onGround(above)) {
+            int ticks = EffectRules.fireTicks(groundC);
+            if (ticks > 0 && !TyphonUtils.hasFireProtection(living)) living.setFireTicks(Math.max(living.getFireTicks(), ticks));
+        }
+        if (gas && EffectRules.inGas(above)) breathe(living, GasHazard.effect(gasLevel));
+    }
+
+    /** One second of breathing the gas: nausea, then poison; what poison does not touch (the undead) takes the damage itself. */
+    private static void breathe(LivingEntity living, GasHazard.Effect effect) {
+        if (effect.nausea()) living.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 80, 0));
+        if (effect.poisonLevel() <= 0) return;
+        if (TyphonUtils.isNotAffectedByPoisonEffect(living.getType())) living.damage(effect.damagePerSecond());
+        else living.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 40, effect.poisonLevel() - 1));
+    }
+
+    /** One second on hot ground: the item takes its dose and is cooked once it has the dose of a furnace. */
+    private static void cook(Item item, float groundC, double cookDose) {
+        ItemStack stack = item.getItemStack();
+        Material cooked = COOKED.get(stack.getType());
+        if (cooked == null) return;
+        double dose = EffectRules.cookDose(groundC, 1);
+        if (!(dose > 0)) return;
+        PersistentDataContainer data = item.getPersistentDataContainer();
+        double total = data.getOrDefault(COOK_DOSE, PersistentDataType.DOUBLE, 0.0) + dose;
+        if (total < cookDose) {
+            data.set(COOK_DOSE, PersistentDataType.DOUBLE, total);
+            return;
+        }
+        data.remove(COOK_DOSE);
+        stack.setType(cooked);
+        item.setItemStack(stack);
+    }
+
+    // ---- what the core shows near players ----
+
+    /** Shows one effect. Called on a thread that owns the place. */
+    static void show(World world, WorldEffect kind, int x, int y, int z, float intensity) {
+        Location at = new Location(world, x + 0.5, y + 0.1, z + 0.5);
+        switch (kind) {
+            case FUMAROLE -> {
+                // a jet of steam: denser where more leaves the ground
+                int count = (int) Math.clamp(4 + 2000 * intensity, 4, 24);
+                world.spawnParticle(Particle.CLOUD, at, count, 0.15, 0.4, 0.15, 0.06);
+                world.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, at, 1, 0.1, 0.1, 0.1, 0.02);
+                world.playSound(at, Sound.ENTITY_BREEZE_WIND_BURST, SoundCategory.BLOCKS, 0.4f, 0.1f);
+            }
+            case STEAM -> TyphonUtils.createRisingSteam(at, 1, 2, true);
+            case WARM_ROCK -> {
+                world.spawnParticle(Particle.WHITE_ASH, at.clone().add(0, 1, 0), 6, 2, 1, 2, 0);
+                TyphonSounds.EARTH_CRUMBLING.play(at, SoundCategory.AMBIENT, 0.15f, 0.6f);
+            }
+            case HISS -> {
+                world.spawnParticle(Particle.SMOKE, at.clone().add(0, 1, 0), 4, 1.5, 0.5, 1.5, 0.01);
+                world.playSound(at, Sound.BLOCK_FIRE_EXTINGUISH, SoundCategory.AMBIENT, 0.15f, 1.6f);
+            }
+            case RUMBLE -> {
+                float near = Math.clamp(intensity, 0f, 1f);
+                TyphonSounds.EARTH_CRUMBLING.play(at, SoundCategory.AMBIENT, 0.2f + 0.6f * near, 0.5f);
+                world.spawnParticle(Particle.FALLING_DUST, at.clone().add(0, 2.5, 0), (int) (2 + 10 * near), 2, 0.2, 2, 0,
+                        Material.STONE.createBlockData());
+            }
+            case COPPER -> oxidize(world, x, y, z, Math.max(1, (int) intensity));
+        }
+    }
+
+    /** One stage of weathering for the copper standing on the ground of a column of cells. */
+    private static void oxidize(World world, int x0, int y, int z0, int side) {
+        for (int x = x0; x < x0 + side; x++) {
+            for (int z = z0; z < z0 + side; z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+                int top = world.getHighestBlockYAt(x, z);
+                for (int by = Math.min(y, top) - 2; by <= Math.max(y, top) + 4; by++) {
+                    Block block = world.getBlockAt(x, by, z);
+                    Material there = block.getType();
+                    if (!there.name().contains("COPPER")) continue;
+                    String id = there.getKey().toString(), to = AlterationTable.target(Alteration.OXIDIZE, id);
+                    if (to == null || to.equals(id) || !TyphonBlocks.canModifyBlock(block.getLocation())) continue;
+                    // the same block a stage on: its shape and facing are kept
+                    try {
+                        block.setBlockData(Bukkit.createBlockData(block.getBlockData().getAsString().replace(id, to)), false);
+                    } catch (IllegalArgumentException e) {
+                        continue;
+                    }
+                    TyphonWorlds.changed(block);
+                }
+            }
+        }
+    }
+}

@@ -25,6 +25,9 @@ import me.alex4386.plugin.typhon.volcano.utils.VolcanoMath;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentStatus;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentType;
+import me.alex4386.typhon.core.field.FieldView;
+import me.alex4386.typhon.core.geo.EffectRules;
+import me.alex4386.typhon.core.world.WorldRuntime;
 
 public class VolcanoSuccession {
     // Implements Primary Succession
@@ -93,14 +96,10 @@ public class VolcanoSuccession {
         int successionCount = 0;
         if (vent.getStatus() == VolcanoVentStatus.ERUPTING || vent.getStatus() == VolcanoVentStatus.ERUPTION_IMMINENT || vent.lavaFlow.hasAnyLavaFlowing()) {
             successionCount = (int) (Math.random() * 2);
-        } else if (Math.random() > vent.getStatus().getScaleFactor()) {
+        } else {
+            // where plants can come back is decided per block by the ground's temperature and gas (tolerates)
             double circumference = vent.getVolcanicRadius() * Math.PI * 2;
-            double successionScale = Math.pow((1.0 - vent.getStatus().getScaleFactor()), 2);
-
-            double maxCount = Math.min(Math.max(0, circumference / 20), 2000 / cyclesPerTick);
-
-            double cycleCount = successionScale * maxCount;
-            successionCount = (int) cycleCount;
+            successionCount = (int) Math.min(Math.max(0, circumference / 20), 2000 / cyclesPerTick);
 
 //            vent.getVolcano().logger.debug(VolcanoLogClass.SUCCESSION, "Running succession for "+successionCount+" times on "+vent.getCoreBlock().getLocation().toString());
         }
@@ -192,29 +191,15 @@ public class VolcanoSuccession {
         }
     }
 
-    public boolean shouldCheckHeat(Block block) {
-        boolean shouldCheckHeat = false;
-        VolcanoVent vent = volcano.manager.getNearestVent(block);
-        if (vent != null) {
-            if (vent.getStatus().getScaleFactor() > 0.1) {
-                shouldCheckHeat = true;
-            }
-        }
-
-        return shouldCheckHeat;
-    }
-
-    public void returnToNormalBiome(Block block) {
-//        if (block.getY() > snowYAxis) {
-//            block.getWorld().setBiome(block.getLocation(), Biome.GROVE);
-//        } else if (block.getY() > peakThreshold) {
-//            block.getWorld().setBiome(block.getLocation(), Biome.JAGGED_PEAKS);
-//        } else {
-//            block.getWorld().setBiome(block.getLocation(), Biome.MEADOW);
-//        }
-//
-//        block.getWorld().refreshChunk(block.getChunk().getX(), block.getChunk().getZ());
-
+    /**
+     * Whether plants live at a block: the temperature of its ground and the gas over it, from the
+     * world's published fields ({@link EffectRules#plantsTolerate}). True where nothing warms it.
+     */
+    public boolean tolerates(Block block) {
+        WorldRuntime runtime = volcano.runtime();
+        if (runtime == null) return true;
+        FieldView view = runtime.view();
+        return EffectRules.plantsTolerate(view.groundC(block.getX(), block.getZ()), view.gasLevel(block.getX(), block.getY(), block.getZ()));
     }
 
     public boolean isValidSuccessionBlock(Block block) {
@@ -239,8 +224,6 @@ public class VolcanoSuccession {
         boolean isDebug = false;
 
         Block targetBlock = TyphonUtils.getHighestRocklikes(block);
-        double rawHeatValue = this.volcano.manager.getHeatValue(block.getLocation());
-        double heatValue = Math.sqrt(rawHeatValue);
 
         if (targetBlock.getY() < block.getWorld().getSeaLevel() - 1) {
             if (isDebug) this.volcano.logger.log(
@@ -253,34 +236,20 @@ public class VolcanoSuccession {
 
         if (isDebug) this.volcano.logger.log(
                 VolcanoLogClass.SUCCESSION,
-                "Succession on block "+TyphonUtils.blockLocationTostring(targetBlock)+" ACTIVE! / heatValue: "+heatValue+" / rawHeatValue: "+rawHeatValue);
+                "Succession on block "+TyphonUtils.blockLocationTostring(targetBlock)+" ACTIVE!");
 
 
         // first do the ore removal
         this.removeOre(targetBlock);
 
         if (!this.volcano.manager.isInAnyVent(block)) {
-            if (rawHeatValue < 0.5) {
-                // rawHeatValue 0.50 => heatValue 0.7
-                // rawHeatValue 0.33 => heatValue 0.5
-
+            if (force || tolerates(targetBlock)) {
                 // stage 3. is grass?
                 boolean isGrass = targetBlock.getType() == Material.GRASS_BLOCK || targetBlock.getType() == Material.PODZOL || targetBlock.getType() == Material.COARSE_DIRT;
                 if (isGrass) {
-                    boolean isHot = false;
-                    if (vent.getStatus().hasElevatedActivity()) {
-                        if (heatValue > 0.4) {
-                            double scaled = 1.0 - Math.min(1.0, (heatValue - 0.4) / 0.2);
-                            double result = Math.pow(scaled, 2);
-                            isHot = Math.random() < result;
-                        }
-                    }
-
                     // let me run some randoms.
                     double growProbability = vent.successionTreeProbability;
                     if (!block.getWorld().isClearWeather()) growProbability *= 1.5;
-
-                    if (isHot) growProbability = 0.0;
 
                     // force will override
                     if (force) growProbability = 1.0;
@@ -298,14 +267,11 @@ public class VolcanoSuccession {
                             }
                         } else if (yAxis < peakThreshold) {
 
-                            // tree can not grow if heatValue is high enough,
-                            // in that case, grass should be generated instead.
-                            if (shouldCheckHeat(block)) {
-                                if (heatValue > 0.6 || force) {
-                                    targetBlock.applyBoneMeal(BlockFace.UP);
-                                    spreadSoil(targetBlock);
-                                    return;
-                                }
+                            // above the tree line grass grows instead
+                            if (force) {
+                                targetBlock.applyBoneMeal(BlockFace.UP);
+                                spreadSoil(targetBlock);
+                                return;
                             }
                         }
                     }
@@ -368,23 +334,6 @@ public class VolcanoSuccession {
                         VolcanoLogClass.SUCCESSION,
                         "Succession on block "+TyphonUtils.blockLocationTostring(block)+" / try erosion failed"
                 );
-            } else if (rawHeatValue < 0.7) {
-                // for matching with probability of ~0.5
-                if (Math.random() < Math.pow(0.1, 3) * 0.5) return;
-
-                double firstHeat = Math.min(0.7, rawHeatValue);
-                double amount = 1 - Math.min(1, Math.max(0, (firstHeat - 0.5) / 0.2));
-
-                if (isDebug) this.volcano.logger.log(
-                        VolcanoLogClass.SUCCESSION,
-                        "Succession on block "+TyphonUtils.blockLocationTostring(block)+" / amount: "+amount);
-
-                if (Math.random() < Math.pow(amount, 2)) {
-                    targetBlock.applyBoneMeal(BlockFace.UP);
-                }
-
-                spreadSoil(targetBlock, (int)(amount * 5), false);
-                return;
             }
         }
     }
@@ -463,7 +412,6 @@ public class VolcanoSuccession {
     public void spreadSoil(Block block, int spreadRange, boolean withExtension) {
         int extension = (withExtension ? spreadRange / 3 : 0);
         List<Block> treeRange = VolcanoMath.getCircle(block, spreadRange + extension);
-        returnToNormalBiome(block);
 
         TyphonUtils.smoothBlockHeights(block, spreadRange + extension, Material.DIRT);
         VolcanoVent vent = this.volcano.manager.getNearestVent(block);
@@ -503,33 +451,8 @@ public class VolcanoSuccession {
         Block surfaceBlock = TyphonUtils.getHighestRocklikes(block);
         Block rockBlock = isSurface ? surfaceBlock : block;
 
-        VolcanoVent vent = this.volcano.manager.getNearestVent(block);
-        double scaleFactor = vent.getStatus().getScaleFactor();
-        double heatValue = this.volcano.manager.getHeatValue(block.getLocation());
-
-        if (scaleFactor >= 0.8) {
-            if (heatValue > 0.9) {
-                if (isTypeOfVolcanicOre(rockBlock.getType())) {
-                    if (vent != null) vent.lavaFlow.queueBlockUpdate(rockBlock, VolcanoComposition.getExtrusiveRock(vent.lavaFlow.settings.silicateLevel));
-                }
-                return false;
-            }
-        }
-
-        // remove ores first
-        if (heatValue > 0.97) {
-            if (isTypeOfVolcanicOre(rockBlock.getType())) {
-                if (vent != null) vent.lavaFlow.queueBlockUpdate(rockBlock, VolcanoComposition.getExtrusiveRock(vent.lavaFlow.settings.silicateLevel));
-            }
-            return false;
-        }
-
-        // if volcano is active, prevent soil generation
-        if (vent.getStatus().hasElevatedActivity()) {
-            if (Math.random() < scaleFactor) {
-                return false;
-            }
-        }
+        // no soil forms where plants cannot live
+        if (!tolerates(rockBlock)) return false;
 
         if (surfaceBlock.getY() - block.getY() > 3) return true;
 
@@ -609,27 +532,8 @@ public class VolcanoSuccession {
 
         spreadSoil(block);
 
+        if (!tolerates(rockBlock)) return false;
         int radius = 6;
-        if (shouldCheckHeat(block)) {
-            double heatValue = this.volcano.manager.getHeatValue(block.getLocation());
-            VolcanoVentStatus status = this.volcano.manager.getNearestVent(block).getStatus();
-            
-            if (status.getScaleFactor() >= 0.8) {
-                if (heatValue > 0.6) {
-                    return false;
-                }
-            } else if (status.hasElevatedActivity()) {
-                if (heatValue > 0.8) {
-                    return false;
-                }
-            } else if (status.isActive()) {
-                if (heatValue > 0.9) {
-                    return Math.random() < 0.001;
-                }
-            }
-
-            radius = (int) (Math.pow(3, heatValue) * 6);
-        }
 
         Block scanBaseBlock = rockBlock.getRelative(BlockFace.UP);
         List<Block> treeScan = VolcanoMath.getSphere(scanBaseBlock, radius);

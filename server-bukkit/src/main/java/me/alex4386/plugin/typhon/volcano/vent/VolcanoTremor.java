@@ -1,279 +1,71 @@
 package me.alex4386.plugin.typhon.volcano.vent;
 
-import me.alex4386.plugin.typhon.TyphonPlugin;
 import me.alex4386.plugin.typhon.TyphonScheduler;
 import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
+import me.alex4386.typhon.core.geo.EffectRules;
+import me.alex4386.typhon.core.plumbing.SeismicEvent;
+import me.alex4386.typhon.core.settings.GeoScale;
 
-import org.bukkit.Bukkit;
-import org.bukkit.Chunk;
 import org.bukkit.Location;
-import org.bukkit.block.Block;
+import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.logging.Level;
 
+/**
+ * Earthquakes as players feel them. Every quake of the plumbing ({@link SeismicEvent}) is shown:
+ * each player whose felt amplitude at their distance from the hypocentre reaches
+ * {@link EffectRules#FELT_AMPLITUDE} is shaken, harder and longer the stronger it is there.
+ */
 public class VolcanoTremor {
     public VolcanoVent vent;
-
-    public boolean enable = true;
-    public int scheduleID = -1;
-    public int tremorCycleRate = 200;
 
     public VolcanoTremor(VolcanoVent vent) {
         this.vent = vent;
     }
 
-    public Block getRandomTremorBlock() {
-        Volcano volcano = vent.getVolcano();
-
-        Location loc;
-        Random random = new Random();
-        int x = vent.location.getBlockX() + (int) (random.nextGaussian() * (vent.craterRadius * 2));
-        int z = vent.location.getBlockZ() + (int) (random.nextGaussian() * (vent.craterRadius * 2));
-        loc =
-                new Location(
-                        volcano.location.getWorld(),
-                        x,
-                        volcano.location.getWorld().getHighestBlockYAt(x, z),
-                        z);
-
-        return loc.getBlock();
-    }
-
-    public void registerTask() {
-        if (scheduleID >= 0) {
-            return;
-        }
-        scheduleID = TyphonScheduler.registerGlobalTask(
-                        () -> {
-                            if (!vent.isExploding()) {
-                                // runTremorCycle();
-                            }
-                        },
-                        Math.max(1, tremorCycleRate / 20 * vent.volcano.updateRate));
-    }
-
-    public void unregisterTask() {
-        if (scheduleID < 0) return;
-        TyphonScheduler.unregisterTask(scheduleID);
-        scheduleID = -1;
-    }
-
     public void initialize() {
         this.vent.volcano.logger.log(VolcanoLogClass.TREMOR, "Intializing Volcano Tremor...");
-        this.registerTask();
     }
 
-    public void shutdown() {
-        this.vent.volcano.logger.log(VolcanoLogClass.TREMOR, "Shutting down Volcano Tremor...");
-        this.unregisterTask();
-    }
+    public void shutdown() {}
 
-    public void runTremorCycle() {
+    /** Shakes the players who feel the quake. */
+    public void quake(SeismicEvent event) {
         Volcano volcano = vent.getVolcano();
-        if (shouldIDoIt()) {
-            volcano.logger.debug(VolcanoLogClass.TREMOR, "Volcano Tremor Cycle Started.");
-
-            Block block;
-            block = getRandomTremorBlock();
-
-            showTremorActivity(block, ((Math.random() / 2 + 0.5) * getTremorPower()));
+        World world = vent.location.getWorld();
+        GeoScale scale = volcano.core.scale();
+        for (Player player : world.getPlayers()) {
+            Location at = player.getLocation();
+            double dx = (at.getX() - event.x()) * scale.horizontalMetresPerBlock(), dz = (at.getZ() - event.z()) * scale.horizontalMetresPerBlock();
+            double dy = (at.getY() - event.y()) * scale.undergroundMetresPerBlock();
+            double shake = EffectRules.shake(event.feltAt(Math.sqrt(dx * dx + dy * dy + dz * dz)));
+            if (shake <= 0) continue;
+            volcano.logger.debug(VolcanoLogClass.TREMOR, String.format("M%.1f felt by %s, shake %.2f", event.magnitude(), player.getName(), shake));
+            shake(player, (int) Math.ceil(2 * shake), shake);
         }
     }
 
-    public void explosionTremor() {
-        explosionTremor((Math.random() / 2 + 0.5) * getTremorPower(VolcanoVentStatus.ERUPTING));
-    }
-
-    public void explosionTremor(double power) {
-        if (shouldIDoIt()) {
-            showTremorActivity(getRandomTremorBlock(), power);
-        }
-    }
-
-    public void tremorOnEntity(Entity entity, int tremorLength, double power) {
-        Volcano volcano = vent.getVolcano();
-
+    /** Shakes an entity standing on the ground for some seconds. Its own moves are left alone. */
+    public void shake(Entity entity, int seconds, double power) {
         AtomicInteger loop = new AtomicInteger();
-        AtomicInteger termorLength = new AtomicInteger(tremorLength * (int) volcano.updateRate);
-
-        AtomicReference<Location> prevLocation = new AtomicReference<>(entity.getLocation());
-
-        AtomicInteger scheduleID = new AtomicInteger();
-        Runnable tremorRunnable =
-                (Runnable)
-                        () -> {
-                            String name;
-                            if (entity instanceof Player) {
-                                Player player = (Player) entity;
-                                name = player.getName();
-                            } else {
-                                name = entity.getType().name();
-                            }
-
-                            if (entity.isOnGround()) {
-                                float xDelta = (float) ((Math.random() - 0.5) * 0.04 * power);
-                                float zDelta = (float) ((Math.random() - 0.5) * 0.04 * power);
-                                float yawDelta = (float) ((Math.random() - 0.5) * 0.4 * power);
-                                float pitchDelta = (float) ((Math.random() - 0.5) * 0.4 * power);
-
-                                Location newLocation = entity.getLocation();
-
-                                if (newLocation.distance(prevLocation.get()) != 0
-                                        && prevLocation.get().getYaw() != newLocation.getYaw()
-                                        && prevLocation.get().getPitch()
-                                                != newLocation.getPitch()) {
-                                    loop.getAndIncrement();
-                                } else {
-                                    Location location =
-                                            new Location(
-                                                    entity.getWorld(),
-                                                    entity.getLocation().getX() + xDelta,
-                                                    entity.getLocation().getY(),
-                                                    entity.getLocation().getZ() + zDelta,
-                                                    entity.getLocation().getYaw() + yawDelta,
-                                                    entity.getLocation().getPitch() + pitchDelta);
-
-                                    if (location.getBlock().getType().isAir())
-                                        entity.teleport(location);
-                                }
-                            }
-
-                            loop.getAndIncrement();
-
-                            if (loop.get() > termorLength.get()) {
-                                volcano.logger.debug(
-                                        VolcanoLogClass.TREMOR, name + " termor sequence Pass.");
-                                TyphonScheduler.unregisterTask(scheduleID.get());
-                            }
-
-                            prevLocation.set(entity.getLocation());
-                        };
-
-        scheduleID.set(
-                TyphonScheduler.registerGlobalTask(
-                        tremorRunnable,
-                        1L
-                ));
-    }
-
-    public void showTremorActivity(Block block, double power) {
-        Volcano volcano = vent.getVolcano();
-        /*
-        block.getWorld().playSound(
-                block.getLocation(),
-
-                power * 10f
-        );
-        */
-
-        TyphonPlugin.plugin
-                .getLogger()
-                .log(
-                        Level.FINEST,
-                        "[Volcano "
-                                + volcano.name
-                                + " Tremor] Running tremor for volcano "
-                                + volcano.name
-                                + " with power "
-                                + power
-                                + ".");
-
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            int radius = (int) vent.longestFlowLength * 2;
-            Location location = player.getLocation();
-
-            double distance =
-                    Math.sqrt(
-                            Math.pow(location.getBlockX() - block.getX(), 2)
-                                    + Math.pow(location.getBlockZ() - block.getZ(), 2));
-
-            if (player.getWorld().getUID() == block.getWorld().getUID() && distance < radius) {
-
-                double impactFactor = vent.getHeatValue(player.getLocation());
-
-                Chunk chunk = player.getLocation().getChunk();
-                Entity[] entities = chunk.getEntities();
-                Map<Entity, Location> entityLocation = new HashMap<>();
-                for (Entity entity : entities) {
-                    if (entity.isOnGround()) {
-                        if (entity.getType().isAlive()) {
-                            entityLocation.put(entity, entity.getLocation());
-                        }
-                    }
-                }
-
-                TyphonScheduler.runDelayed(
-                        chunk,
-                    (Runnable)
-                            () -> {
-                                for (Entity entity : entities) {
-                                    Location prevLocation = entityLocation.get(entity);
-                                    if (entity != null) {
-                                        Location nowLocation = entity.getLocation();
-
-                                        if (prevLocation != null) {
-                                            if (impactFactor > 0
-                                                    && prevLocation.distance(
-                                                                    nowLocation)
-                                                            == 0
-                                                    && prevLocation.getYaw()
-                                                            == nowLocation.getYaw()
-                                                    && prevLocation.getPitch()
-                                                            == nowLocation.getPitch()) {
-                                                tremorOnEntity(
-                                                        entity,
-                                                        (int)
-                                                                (2
-                                                                        + Math.max(
-                                                                                Math
-                                                                                                .random()
-                                                                                        * impactFactor,
-                                                                                2)),
-                                                        power * impactFactor);
-                                            }
-                                        }
-
-                                        entityLocation.remove(entity);
-                                        entityLocation.put(entity, nowLocation);
-                                    }
-                                }
-                            },
-                    2L);
+        int ticks = seconds * 20;
+        AtomicInteger task = new AtomicInteger();
+        Runnable step = () -> {
+            if (entity.isValid() && entity.isOnGround()) {
+                // a fixed pattern, not a roll: the shake alternates its direction every tick
+                int n = loop.get();
+                double sign = (n & 1) == 0 ? 1 : -1;
+                float delta = (float) (0.02 * power * sign);
+                Location now = entity.getLocation();
+                Location to = new Location(entity.getWorld(), now.getX() + delta, now.getY(), now.getZ() - delta,
+                        now.getYaw() + (float) (0.2 * power * sign), now.getPitch() - (float) (0.2 * power * sign));
+                if (to.getBlock().getType().isAir()) entity.teleport(to);
             }
-        }
-    }
-
-    public boolean shouldIDoIt() {
-        Volcano volcano = vent.getVolcano();
-
-        return Math.random() < vent.getStatus().getScaleFactor();
-    }
-
-    public double getTremorPower() {
-        return getTremorPower(this.vent.getStatus());
-    }
-
-    public double getTremorPower(VolcanoVentStatus status) {
-        switch (status) {
-            case DORMANT:
-                return 0.001;
-            case MINOR_ACTIVITY:
-                return 0.1;
-            case MAJOR_ACTIVITY:
-            case ERUPTION_IMMINENT:
-                return 0.9;
-            case ERUPTING:
-                return 3;
-            default:
-                return 0;
-        }
+            if (loop.incrementAndGet() > ticks) TyphonScheduler.unregisterTask(task.get());
+        };
+        task.set(TyphonScheduler.registerGlobalTask(step, 1L));
     }
 }

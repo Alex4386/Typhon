@@ -113,6 +113,36 @@ public final class FieldView {
         return (bits[layer * WORDS + (i >> 6)] & 1L << i) != 0;
     }
 
+    /**
+     * Distance (blocks) from a block to the nearest block one layer holds, or −1 if none is within
+     * {@code range}. Looks at the sections the range touches and, in those that hold anything, at
+     * the set bits only. Callable from any thread.
+     */
+    public double nearestHeld(int layer, int x, int y, int z, int range) {
+        Long2ObjectOpenHashMap<long[]> map = held;
+        if (map.isEmpty() || range <= 0) return -1;
+        long best = (long) range * range + 1;
+        for (int sy = y - range >> 4; sy <= y + range >> 4; sy++) {
+            for (int sz = z - range >> 4; sz <= z + range >> 4; sz++) {
+                for (int sx = x - range >> 4; sx <= x + range >> 4; sx++) {
+                    long[] bits = map.get(Keys.section(sx, sy, sz));
+                    if (bits == null) continue;
+                    for (int w = 0; w < WORDS; w++) {
+                        long word = bits[layer * WORDS + w];
+                        while (word != 0) {
+                            int i = (w << 6) + Long.numberOfTrailingZeros(word);
+                            word &= word - 1;
+                            long dx = (sx << 4) + Keys.localX(i) - x, dy = (sy << 4) + Keys.localY(i) - y, dz = (sz << 4) + Keys.localZ(i) - z;
+                            long d = dx * dx + dy * dy + dz * dz;
+                            if (d < best) best = d;
+                        }
+                    }
+                }
+            }
+        }
+        return best > (long) range * range ? -1 : Math.sqrt(best);
+    }
+
     /** Sections with a held block. */
     public int heldSections() {
         return held.size();

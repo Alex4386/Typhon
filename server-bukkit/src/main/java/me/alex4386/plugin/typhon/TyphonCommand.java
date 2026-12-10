@@ -7,7 +7,6 @@ import java.util.*;
 import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.commands.VolcanoCommand;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
-import me.alex4386.plugin.typhon.volcano.utils.VolcanoConstructionStatus;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentType;
 import me.alex4386.plugin.typhon.web.server.TyphonAPIServer;
@@ -306,75 +305,6 @@ public class TyphonCommand {
         return blank;
     }
 
-    public static void showConstructions(
-            CommandSender sender, Command command, String label, String[] args) {
-        if (!sender.hasPermission("volcano.constructions")) {
-            TyphonMessage.error(sender, "You don't have enough permission!");
-            return;
-        }
-
-        Volcano volcano = null;
-        if (args.length == 2) {
-            String volcanoName = args[1];
-            volcano = TyphonPlugin.listVolcanoes.get(volcanoName);
-        }
-
-        List<VolcanoConstructionStatus> statuses = new ArrayList<>();
-
-        if (volcano != null) {
-            for (VolcanoConstructionStatus status : TyphonPlugin.constructionStatuses) {
-                if (status.volcano.name.equals(volcano.name)) {
-                    statuses.add(status);
-                }
-            }
-
-            sender.sendMessage(
-                    ChatColor.DARK_RED
-                            + ""
-                            + ChatColor.BOLD
-                            + "[Constructions of Volcano "
-                            + volcano.name
-                            + "]");
-        } else {
-            statuses = TyphonPlugin.constructionStatuses;
-            sender.sendMessage(
-                    ChatColor.DARK_RED + "" + ChatColor.BOLD + "[Volcano Constructions]");
-        }
-
-        for (VolcanoConstructionStatus status : statuses) {
-            if (volcano == null)
-                sender.sendMessage(ChatColor.GOLD + "Volcano " + status.volcano.name);
-            sender.sendMessage(
-                    ChatColor.YELLOW
-                            + status.jobName
-                            + ChatColor.GRAY
-                            + ": "
-                            + status.currentStage
-                            + "/"
-                            + status.totalStages
-                            + " ("
-                            + String.format(
-                                    "%.2f", status.currentStage * 100 / (double) status.totalStages)
-                            + "%)");
-            if (status.hasSubStage) {
-                sender.sendMessage(
-                        ChatColor.GOLD
-                                + "SubStage: "
-                                + status.currentSubStage
-                                + "/"
-                                + status.totalSubStage
-                                + " ("
-                                + String.format(
-                                        "%.2f",
-                                        status.currentSubStage
-                                                * 100
-                                                / (double) status.totalSubStage)
-                                + "%)");
-            }
-            if (volcano == null) sender.sendMessage("");
-        }
-    }
-
     public static List<String> search(String key, List<String> haystack) {
         List<String> searchResult = new ArrayList<>();
         for (String word : haystack) {
@@ -409,9 +339,7 @@ public class TyphonCommand {
                 if (action == null) return null;
 
                 if (args.length >= 2) {
-                    if (action.equals(TyphonCommandAction.CONSTRUCTIONS)) {
-                        if (args.length == 2) return searchVolcano(args[1]);
-                    } else if (action.equals(TyphonCommandAction.CREATE)) {
+                    if (action.equals(TyphonCommandAction.CREATE)) {
                         if (args.length == 2) {
                             String[] str = {"<name>"};
                             return Arrays.asList(str);
@@ -486,9 +414,6 @@ public class TyphonCommand {
                         break;
                     case SETTINGS:
                         settings(sender, label, args);
-                        break;
-                    case CONSTRUCTIONS:
-                        showConstructions(sender, command, label, args);
                         break;
                     case GAIA:
                         return TyphonGaia.onCommand(sender, args);

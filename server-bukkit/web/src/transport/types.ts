@@ -56,7 +56,6 @@ export interface VentDetail extends VentSummary {
   seaLevel: number;
   averageVentHeight: number;
   bombMaxDistance: number;
-  statusScaleFactor: number;
   // Runtime eruption state (also in VentMetrics, included here for initial load)
   isErupting: boolean;
   isFlowingLava: boolean;
@@ -75,7 +74,6 @@ export interface VentDetail extends VentSummary {
 /** Lightweight metrics returned by GET /vents/:vent/metrics — poll-friendly */
 export interface VentMetrics {
   status: string;
-  statusScaleFactor: number;
   isErupting: boolean;
   isFlowingLava: boolean;
   isExploding: boolean;

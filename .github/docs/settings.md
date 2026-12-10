@@ -78,6 +78,15 @@ Every setting is looked up through four layers:
 | `scale.sheetDisplayThickness` | 1 | m | live | volcano | Real thickness from which a dike, a sill or a conduit is drawn as blocks, one block thick. Thinner sheets exist in the simulation only. |
 | `express.replaceOres` | 0 (off) | toggle | live | world | Whether magma, and the heat around it, may replace ore blocks. Off: ores stay where magma is drawn around them. |
 | `effects.breach` | 1 (on) | toggle | live | world | Whether magma under pressure flows into caves and tunnels that reach it, and breaks thin walls. Off: a body that is dug into stays where it is. |
+| `scale.sulfurDisplayThickness` | 0.02 | m | live | volcano | Real thickness of a sulfur crust that is shown as one block of sulfur. A real crust is centimetres thick, so a block stands for much less sulfur than it would hold. |
+| `effects.evaporation` | 1 (on) | toggle | live | world | Whether ground hotter than boiling boils away water standing on it and refuses water buckets. Seas and rivers are never boiled away. |
+| `effects.burn` | 1 (on) | toggle | live | world | Whether ground above 120 °C sets players and mobs standing on it on fire. |
+| `effects.gasDamage` | 1 (on) | toggle | live | world | Whether volcanic gas near the ground makes players and mobs sick (nausea) and hurts them (poison). |
+| `effects.spawnSuppression` | 1 (on) | toggle | live | world | Whether mobs stop spawning on ground above 50 °C or in gas that makes them sick. |
+| `effects.copperDose` | 360000 | ppm·s | live | world | Acid gas that weathers copper by one stage: 100 ppm for an hour. A gameplay value. |
+| `effects.cookDose` | 3000 | K·s | live | world | Heat above 70 °C that cooks food dropped on hot ground: about what a furnace gives in its 10 seconds. A gameplay value. |
+| `effects.warmRock` | 60 | °C | live | world | Rock temperature from which a player nearby sees a heat shimmer and hears a low rumble. Above boiling the rock hisses. |
+| `effects.magmaCueRange` | 12 | blocks | live | world | How near magma a player has to be, through rock, to hear it rumble and see dust fall. 0 = never. |
 | `inspect.updateTicks` | 5 | ticks | live | global | Server ticks between two updates of the inspect display. |
 
 There is one physical clock per world, running at `scale.time`. A speed multiplier scales the coefficients of its own process (for `speed.heatConduction`, the conductivity of rock), never the elapsed time, so two multipliers never compound. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
@@ -135,3 +144,8 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `world.blockWrites` | 0 to 1000000. `0` stops every block write: the simulation runs on and the world catches up when it is raised. |
 | `scale.sheetDisplayThickness` | 0.001 to 10000 |
 | `inspect.updateTicks` | 1 to 1200 |
+| `scale.sulfurDisplayThickness` | 0.0001 to 1000 |
+| `effects.copperDose` | 1 to 1e12 |
+| `effects.cookDose` | 1 to 1000000000 |
+| `effects.warmRock` | 0 to 2000 |
+| `effects.magmaCueRange` | 0 to 64 |

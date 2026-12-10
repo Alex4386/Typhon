@@ -193,6 +193,9 @@ public class VolcanoAutoStart {
         return vent == null ? volcano.mainVent : vent;
     }
 
+    /** Quakes drained from the plumbing this step, shown after the lock is let go. */
+    private final java.util.ArrayList<me.alex4386.typhon.core.plumbing.SeismicEvent> quakes = new java.util.ArrayList<>();
+
     public void step() {
         VolcanoVent vent = getActiveVent();
         if (!canAutoStart() || vent.builder.isRunning() || volcano.mainVent.builder.isRunning()) return;
@@ -206,6 +209,7 @@ public class VolcanoAutoStart {
             plumbing.drainEvents(event -> {
                 if (event instanceof PlumbingEvent.FlankBreakout flank) flanks.put(flank.ventName(), flank);
                 else if (event instanceof PlumbingEvent.RoofCollapse roof) collapsedM3 = Math.max(collapsedM3, roof.volumeM3());
+                else if (event instanceof PlumbingEvent.Quake quake) quakes.add(quake.event());
                 else if (event instanceof PlumbingEvent.SprintEnded sprint) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
                         "Sprint ended after %.0f years%s", sprint.yearsDone(), sprint.atEruption() ? ": a dike reached the surface" : ""));
             });
@@ -251,7 +255,9 @@ public class VolcanoAutoStart {
             changed = true;
         }
 
-        if (r.quake() && !main.location.getWorld().getPlayers().isEmpty()) main.tremor.runTremorCycle();
+        // every quake is shown; nobody near feels nothing
+        for (me.alex4386.typhon.core.plumbing.SeismicEvent quake : quakes) main.tremor.quake(quake);
+        quakes.clear();
 
         if (changed) volcano.trySave(true);
     }

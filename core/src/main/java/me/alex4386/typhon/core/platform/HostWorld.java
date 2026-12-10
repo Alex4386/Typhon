@@ -14,6 +14,12 @@ public interface HostWorld {
     byte STATE_OPEN = 0, STATE_CLOSED = 1, STATE_UNKNOWN = 2;
     /** Modes of the bulk {@link #place(int, int[], int[], int[], BlockKind[], byte[])}. */
     byte MODE_PLACE = 0, MODE_CONVERT = 1;
+    /**
+     * As {@link #MODE_PLACE}, and the game is told as it is of a block a player placed: the block and
+     * its neighbours work out their own states (a potent sulfur block under water becomes a pool or a
+     * geyser, a sulfur spike joins the one under it). For the blocks of geothermal features.
+     */
+    byte MODE_UPDATE = 2;
 
     /** Vertical range: blocks exist in [minY, maxY). {@link #UNKNOWN} for a side that has no limit (cubic chunks). */
     int minY();
@@ -79,9 +85,9 @@ public interface HostWorld {
     /** What lava cannot push aside: the floor a {@link #probe} looks for, and what {@link #MODE_CONVERT} converts. */
     static boolean ground(BlockKind kind) {
         return switch (kind) {
-            case AIR, WATER, LAVA, MOLTEN_CRUST, VEGETATION, OTHER -> false;
+            case AIR, WATER, LAVA, MOLTEN_CRUST, VEGETATION, OTHER, SULFUR_SPIKE -> false;
             case BASALT, ANDESITE, RHYOLITE, SCORIA, ASH, OBSIDIAN, ROCK, DENSE_ROCK, SEDIMENT, SOIL, SAND, GRAVEL,
-                    CLAY, ICE, SNOW, GABBRO, DIORITE, GRANITE, ORE -> true;
+                    CLAY, ICE, SNOW, GABBRO, DIORITE, GRANITE, ORE, SULFUR, POTENT_SULFUR, CINNABAR -> true;
         };
     }
 
@@ -104,6 +110,13 @@ public interface HostWorld {
      * thread that owns them; a host skips blocks that are protected.
      */
     default void alter(int n, int[] xs, int[] ys, int[] zs, byte[] ops) {}
+
+    /**
+     * Makes the biome of the 4 x 4 x 4 blocks around a block the one of that id ("minecraft:sulfur_caves").
+     * Optional: a host that cannot does nothing. Only called where {@code world.biomeChanges} is on,
+     * for a loaded section, on a thread that owns it.
+     */
+    default void setBiome(int x, int y, int z, String biomeId) {}
 
     /**
      * Kinds of the 4096 blocks of one section, as {@link BlockKind} ordinals at index {@link Keys#local}.

@@ -59,9 +59,6 @@ public class Volcano implements Listener {
     // Stone Metamorphism. that uses volcano's composition controller.
     public VolcanoMetamorphism metamorphism;
 
-    // geoThermal Activities: ?
-    public VolcanoGeoThermal geoThermal;
-
     // volcano successions
     public VolcanoSuccession succession;
 
@@ -103,7 +100,6 @@ public class Volcano implements Listener {
         this.manager = new VolcanoManager(this);
         this.autoStart = new VolcanoAutoStart(this);
         this.metamorphism = new VolcanoMetamorphism(this);
-        this.geoThermal = new VolcanoGeoThermal(this);
         this.succession = new VolcanoSuccession(this);
         this.chunkLoader = new VolcanoChunkLoader(this);
         this.mainVent = new VolcanoVent(this);
@@ -170,7 +166,6 @@ public class Volcano implements Listener {
 
     public void initialize() {
         autoStart.initialize();
-        geoThermal.initialize();
         succession.initialize();
         chunkLoader.initialize();
     }
@@ -221,7 +216,6 @@ public class Volcano implements Listener {
         }
 
         autoStart.shutdown();
-        geoThermal.shutdown();
         succession.shutdown();
         chunkLoader.shutdown();
 
@@ -378,7 +372,6 @@ public class Volcano implements Listener {
         this.maxEruptions = (int) (long) configData.get("maxEruptions");
         this.fieldRange = (int) (long) configData.get("fieldRange");
 
-        this.geoThermal.importConfig((JSONObject) TyphonUtils.need(configData, "geoThermal"));
         this.autoStart.importConfig((JSONObject) TyphonUtils.need(configData, "autoStart"));
     }
 
@@ -393,7 +386,6 @@ public class Volcano implements Listener {
         configData.put("maxEruptions", this.maxEruptions);
         configData.put("fieldRange", this.fieldRange);
 
-        configData.put("geoThermal", this.geoThermal.exportConfig());
         configData.put("autoStart", this.autoStart.exportConfig());
 
         return configData;

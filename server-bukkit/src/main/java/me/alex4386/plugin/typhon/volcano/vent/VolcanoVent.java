@@ -463,35 +463,6 @@ public class VolcanoVent {
         return this.cachedVentBlocks;
     }
 
-    public double getHeatValue(Location loc) {
-        double distance = this.getTwoDimensionalDistance(loc);
-        double killZone = this.getRadius();
-        double pillowRatio = 0.2;
-
-        double multiplier = this.status.getScaleFactor() <= VolcanoVentStatus.DORMANT.getScaleFactor() ? Math.sqrt(this.status.getScaleFactor()) : 1;
-        if (distance <= killZone) {
-            return multiplier;
-        }
-
-        double basinLength = this.getBasinLength();
-        double deltaFromNormalLava = (this.longestFlowLength - basinLength);
-
-        double correctedLavaLength = basinLength + (deltaFromNormalLava * pillowRatio);
-        double correctedDistance = distance;
-
-        if (correctedDistance > basinLength) {
-            double delta = correctedDistance - basinLength;
-            correctedDistance = basinLength + (pillowRatio * delta);
-        }
-
-        double converted = (correctedDistance - killZone) / (correctedLavaLength - killZone);
-
-        if (converted >= 1) return 0;
-        double reversed = Math.max(1 - converted, 0); 
-        
-        return Math.pow(reversed, 1.5) * multiplier;
-    }
-
     public int getRadius() {
         return this.craterRadius;
     }

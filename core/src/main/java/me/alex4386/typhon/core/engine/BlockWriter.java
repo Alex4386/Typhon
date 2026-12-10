@@ -44,6 +44,10 @@ public final class BlockWriter {
      * protection when they read a column); every other mode also needs {@link HostWorld#open}.
      */
     public static final byte MODE_NATURAL = 16, MODE_NATURAL_ORES = 17, MODE_OWN = 18, MODE_FILL = 19, MODE_DRY = 20, MODE_ALTER = 21;
+    /** Only air standing on sulfur or on a sulfur spike (a spike on its crust, a second segment on the first). */
+    public static final byte MODE_SPIKE = 22;
+    /** Air or {@link HostWorld#convertible} ground, ore excluded: a block of a pool, dug the first time and refilled after that. */
+    public static final byte MODE_POOL = 23;
 
     /** Told of every queued write once its chunk was flushed. Called on the flushing thread, under the world lock. */
     public interface Receipt {
@@ -248,7 +252,12 @@ public final class BlockWriter {
                             ok = there == LAVA_ORDINAL || there == CRUST_ORDINAL;
                         }
                         case MODE_FILL -> ok = world.kind(x, y, z) == BlockKind.AIR;
+                        case MODE_SPIKE -> {
+                            BlockKind under = world.kind(x, y - 1, z);
+                            ok = world.kind(x, y, z) == BlockKind.AIR && (under == BlockKind.SULFUR || under == BlockKind.SULFUR_SPIKE);
+                        }
                         case MODE_DRY -> ok = world.kind(x, y, z) == BlockKind.WATER;
+                        case MODE_POOL -> ok = world.kind(x, y, z) == BlockKind.AIR || world.convertible(x, y, z, false);
                         default -> {}
                     }
                 }
@@ -265,7 +274,9 @@ public final class BlockWriter {
                 py[places] = y;
                 pz[places] = z;
                 pk[places] = KINDS[chunk.kind[i]];
-                pm[places++] = mode == HostWorld.MODE_CONVERT ? HostWorld.MODE_CONVERT : HostWorld.MODE_PLACE;
+                // a feature's blocks are the game's to finish: potent sulfur and sulfur spikes take their state from their neighbours
+                pm[places++] = mode == HostWorld.MODE_CONVERT ? HostWorld.MODE_CONVERT
+                        : chunk.cls[i] == FEATURE ? HostWorld.MODE_UPDATE : HostWorld.MODE_PLACE;
             }
         }
         if (places > 0) world.place(places, px, py, pz, pk, pm);

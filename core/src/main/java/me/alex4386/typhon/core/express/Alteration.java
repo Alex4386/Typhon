@@ -10,7 +10,19 @@ public enum Alteration {
     /** The block touches molten rock: as {@link #BAKE}, stone becomes contact rock, and what burns is gone. */
     CONTACT,
     /** Acid gas over the ground: copper weathers one stage. */
-    OXIDIZE;
+    OXIDIZE,
+    /** Soil too hot for roots (60 °C): grass, moss and farmland become bare dirt. */
+    SCORCH,
+    /** Heat or acid gas that small plants do not survive: they go; trees and what people built of wood stay. */
+    KILL_PLANT,
+    /** As {@link #KILL_PLANT}, and a tree standing there dies: its leaves go, its wood stays. */
+    KILL_TREE,
+    /** Hot enough to light wood (300 °C): the tree goes as a whole. */
+    BURN_TREE,
+    /** Ground above freezing: the snow layer, snow block or ice there melts. */
+    MELT_SNOW,
+    /** Water standing on ground above its boiling point: the block boils away. */
+    EVAPORATE;
 
     private static final Alteration[] VALUES = values();
 

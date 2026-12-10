@@ -192,6 +192,11 @@ public final class TyphonMod implements ModInitializer {
         return open(level);
     }
 
+    /** The dimension of a level if it is open, without opening it: for the hot paths of the mixins. */
+    public static Dimension opened(ServerLevel level) {
+        return dimensions.isEmpty() ? null : dimensions.get(level);
+    }
+
     /** A block changed, by anything: called from the mixin on every change of a loaded chunk. */
     public static void blockChanged(ServerLevel level, int x, int y, int z) {
         if (coreWrites || dimensions.isEmpty()) return;
@@ -307,7 +312,13 @@ public final class TyphonMod implements ModInitializer {
                 runtimes[i].tick(1, slices[i]);
                 runtimes[i].serveAll();
             }
-            for (Dimension in : dimensions.values()) steam(in);
+            for (Dimension in : dimensions.values()) {
+                steam(in);
+                ServerLevel level = in.level();
+                in.runtime().geo.drainEffects((kind, x, y, z, intensity) -> FabricEffects.show(level, kind, x, y, z, intensity));
+                in.world().resendBiomes();
+            }
+            if (server.getTickCount() % 20 == 0) FabricEffects.second(server);
         }
         for (FabricVolcano volcano : volcanoes.values()) {
             if (!period) {
@@ -339,21 +350,23 @@ public final class TyphonMod implements ModInitializer {
         }
     }
 
-    private static int[] viewerX = new int[8], viewerZ = new int[8];
+    private static int[] viewerX = new int[8], viewerY = new int[8], viewerZ = new int[8];
 
-    /** Where the dimension's players are: block expression writes what is nearest to one first. */
+    /** Where the dimension's players are: block expression writes what is nearest to one first, and the geothermal effects are made around them. */
     private static void viewers(Dimension in) {
         List<ServerPlayer> players = in.level().players();
         if (viewerX.length < players.size()) {
             viewerX = new int[players.size() * 2];
+            viewerY = new int[viewerX.length];
             viewerZ = new int[viewerX.length];
         }
         int n = 0;
         for (ServerPlayer player : players) {
             viewerX[n] = player.getBlockX();
+            viewerY[n] = player.getBlockY();
             viewerZ[n++] = player.getBlockZ();
         }
-        in.runtime().viewers(n, viewerX, viewerZ);
+        in.runtime().viewers(n, viewerX, viewerY, viewerZ);
     }
 
     /** Water that magma boiled off: a puff of steam and a hiss where each block was. */

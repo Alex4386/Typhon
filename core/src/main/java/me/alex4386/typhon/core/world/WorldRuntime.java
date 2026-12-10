@@ -12,6 +12,7 @@ import me.alex4386.typhon.core.field.Fields;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.field.SurfaceModel;
 import me.alex4386.typhon.core.gas.GasField;
+import me.alex4386.typhon.core.geo.Geothermal;
 import me.alex4386.typhon.core.heat.HeatField;
 import me.alex4386.typhon.core.inspect.Inspector;
 import me.alex4386.typhon.core.lava.LavaEngine;
@@ -88,6 +89,8 @@ public final class WorldRuntime implements AutoCloseable {
     /** Reads flooded caves and lava pockets out of the loaded sections near the fields. */
     public final CaveObserver caves;
     public final GasField gas;
+    /** The geothermal features: what warm, wet and gassy ground is, and what of it stands in the world. */
+    public final Geothermal geo;
     /** The magma: resolved cells, reservoirs, deformation, and the plumbing of each volcano. */
     public final PlumbingWorld plumbing;
     public final Fields fields;
@@ -148,6 +151,9 @@ public final class WorldRuntime implements AutoCloseable {
         writes.receipt(BlockWriter.LAVA, lava::receipt);
         heat.addSource(lava);
         this.express = new BlockExpression(plumbing, surface, service, writes, view, settings);
+        this.geo = new Geothermal(surface, domains, this::domainAt, settings, water, gas, heat, reads, service, writes, view, store);
+        geo.air(this::airC);
+        writes.receipt(BlockWriter.FEATURE, geo);
         engines.add(caves, 0.05);
         // before the heat field: what the magma gives the ground this tick is conducted this tick
         engines.add(plumbing, 0.25);
@@ -156,9 +162,12 @@ public final class WorldRuntime implements AutoCloseable {
         engines.add(heat, 1);
         engines.add(water, 0.5);
         engines.add(gas, 0.25);
+        // after the fields it names its cells from
+        engines.add(geo, 0.25);
         // last: it draws what the tick made of the magma
         engines.add(express, 0.25);
         caves.ownLava(column -> lava.taken(Keys.columnX(column), Keys.columnZ(column))
+                || geo.holdsColumn(Keys.columnX(column), Keys.columnZ(column))
                 || express.draws(Keys.columnX(column) >> Keys.SECTION_SHIFT, Keys.columnZ(column) >> Keys.SECTION_SHIFT));
         this.fields = new Fields(heat, water, gas, surface, lava, this::domainAt);
         this.diagnostics = new Diagnostics(fields, engines, heat, water, gas, caves, service, writes);
@@ -466,17 +475,20 @@ public final class WorldRuntime implements AutoCloseable {
         lava.adopt(world, chunkX, chunkZ);
         view.publishHeld();
         service.serve(chunkX, chunkZ, world, serveBudget());
+        geo.serve(world, chunkX, chunkZ);
     }
 
     /** Chunks with work for {@link #serve}: a host with region threads schedules one call for each after {@link #tick}. */
     public void pendingChunks(java.util.function.LongConsumer chunkKeys) {
         service.pendingChunks(chunkKeys);
         lava.pendingChunks(chunkKeys);
+        geo.pendingChunks(chunkKeys);
     }
 
-    /** Where players are (blocks): what is nearest to one is written first. */
-    public void viewers(int n, int[] xs, int[] zs) {
+    /** Where players are (blocks): what is nearest to one is written first, and what is near one is shown and heard. */
+    public void viewers(int n, int[] xs, int[] ys, int[] zs) {
         express.viewers(n, xs, zs);
+        geo.viewers(n, xs, ys, zs);
     }
 
     /** {@link #serve} for every chunk with queued work: for hosts where one thread owns the whole world. Call right after {@link #tick}. */
@@ -485,6 +497,7 @@ public final class WorldRuntime implements AutoCloseable {
         view.publishHeld();
         lava.refreshTerrain();
         service.serveAll(world, serveBudget());
+        geo.serveAll(world);
     }
 
     /** A block changed by anything but the core's own writes. */
@@ -561,6 +574,7 @@ public final class WorldRuntime implements AutoCloseable {
         heat.afterSave();
         water.afterSave();
         gas.afterSave();
+        geo.afterSave();
         return report;
     }
 

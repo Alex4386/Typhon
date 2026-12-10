@@ -48,6 +48,11 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         PLACED.put(BlockKind.GABBRO, Blocks.SMOOTH_BASALT);
         PLACED.put(BlockKind.DIORITE, Blocks.DIORITE);
         PLACED.put(BlockKind.GRANITE, Blocks.GRANITE);
+        // what hot water and volcanic gas leave at the surface; the game works out the states of the last two
+        PLACED.put(BlockKind.SULFUR, Blocks.SULFUR);
+        PLACED.put(BlockKind.POTENT_SULFUR, Blocks.POTENT_SULFUR);
+        PLACED.put(BlockKind.SULFUR_SPIKE, Blocks.SULFUR_SPIKE);
+        PLACED.put(BlockKind.CINNABAR, Blocks.CINNABAR);
     }
 
     /** The solid floor of a column: the highest block that is neither air nor fluid. */
@@ -267,13 +272,28 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         for (int i = 0; i < n; i++) {
             pos.set(xs[i], ys[i], zs[i]);
             BlockState there = level.getBlockState(pos);
-            if (there.isAir() || !there.getFluidState().isEmpty() && there.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock) continue;
             Alteration op = Alteration.of(ops[i]);
+            if (op == Alteration.EVAPORATE) {
+                // standing water boils away: a source or flowing water block, not a waterlogged one
+                if (there.is(Blocks.WATER)) {
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    level.sendParticles(net.minecraft.core.particles.ParticleTypes.CLOUD, pos.getX() + 0.5, pos.getY() + 0.7, pos.getZ() + 0.5,
+                            4, 0.25, 0.2, 0.25, 0.02);
+                }
+                continue;
+            }
+            if (there.isAir() || !there.getFluidState().isEmpty() && there.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock) continue;
             if (kind(there) == BlockKind.VEGETATION) {
-                AlterationTable.Plants plants = AlterationTable.plants(op);
-                if (plants == AlterationTable.Plants.KEEP) continue;
-                if (there.is(BlockTags.LOGS) || there.is(BlockTags.LEAVES)) tree(pos.immutable(), plants == AlterationTable.Plants.REMOVE);
-                else level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+                if (there.is(BlockTags.LOGS) || there.is(BlockTags.LEAVES)) {
+                    AlterationTable.Plants plants = AlterationTable.plants(op);
+                    if (plants != AlterationTable.Plants.KEEP) tree(pos.immutable(), plants == AlterationTable.Plants.REMOVE);
+                    continue;
+                }
+                // small plants go with heat or acid; what else burns (planks, wool) only where wood lights
+                boolean herb = there.is(BlockTags.FLOWERS) || there.is(BlockTags.SAPLINGS) || there.is(BlockTags.CROPS)
+                        || there.is(BlockTags.REPLACEABLE_BY_TREES) || there.getBlock() instanceof net.minecraft.world.level.block.VegetationBlock;
+                if (herb ? AlterationTable.herbs(op) : AlterationTable.burnables(op))
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
                 continue;
             }
             if (there.hasBlockEntity()) continue;
@@ -318,11 +338,59 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
                     // natural ground only: nothing a player would miss, nothing that cannot be broken
                     if (!HostWorld.ground(kind(there)) || there.hasBlockEntity() || there.getDestroySpeed(level, pos) < 0) continue;
                 }
-                set(pos, kinds[i]);
+                if (modes[i] == MODE_UPDATE) settle(pos, kinds[i]);
+                else set(pos, kinds[i]);
             }
         } finally {
             TyphonMod.coreWrites = false;
         }
+    }
+
+    /**
+     * Places a block as a player would: the game works out its state from its neighbours (a potent sulfur
+     * block under water over magma is a geyser) and its neighbours are told.
+     */
+    private void settle(BlockPos pos, BlockKind kind) {
+        Block block = PLACED.get(kind);
+        if (block == null) throw new IllegalArgumentException(kind + " is read only");
+        level.setBlock(pos, Block.updateFromNeighbourShapes(block.defaultBlockState(), level, pos), Block.UPDATE_ALL);
+    }
+
+    /** The biome of the 4 x 4 x 4 cell around a block; clients see it when the chunk is sent again. */
+    @Override
+    public void setBiome(int x, int y, int z, String biomeId) {
+        LevelChunk chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+        if (chunk == null) return;
+        var key = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.BIOME,
+                net.minecraft.resources.Identifier.parse(biomeId));
+        var biome = level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BIOME).get(key).orElse(null);
+        if (biome == null) return;
+        int index = chunk.getSectionIndex(y);
+        if (index < 0 || index >= chunk.getSectionsCount()) return;
+        LevelChunkSection section = chunk.getSection(index);
+        int qx = x >> 2, qy = y >> 2, qz = z >> 2;
+        if (section.getNoiseBiome(qx & 3, qy & 3, qz & 3) == biome) return;
+        // the section's biomes are copied once with the one cell changed, as /fillbiome does
+        section.fillBiomesFromNoise((bx, by, bz) -> bx == qx && by == qy && bz == qz ? biome : section.getNoiseBiome(bx & 3, by & 3, bz & 3),
+                (x >> 4) << 2, chunk.getSectionYFromSectionIndex(index) << 2, (z >> 4) << 2);
+        chunk.markUnsaved();
+        BIOME_CHUNKS.add(chunk);
+    }
+
+    /** Chunks whose biomes changed since they were last sent: sent again once per tick. */
+    static final java.util.Set<LevelChunk> BIOME_CHUNKS = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+
+    /** Sends the chunks whose biomes changed to the players that see them. */
+    public void resendBiomes() {
+        if (BIOME_CHUNKS.isEmpty()) return;
+        java.util.List<net.minecraft.world.level.chunk.ChunkAccess> mine = new java.util.ArrayList<>();
+        for (var it = BIOME_CHUNKS.iterator(); it.hasNext(); ) {
+            LevelChunk chunk = it.next();
+            if (chunk.getLevel() != level) continue;
+            mine.add(chunk);
+            it.remove();
+        }
+        if (!mine.isEmpty()) level.getChunkSource().chunkMap.resendBiomesForChunks(mine);
     }
 
     /** Sets one block; for the mod's own code and tests. */

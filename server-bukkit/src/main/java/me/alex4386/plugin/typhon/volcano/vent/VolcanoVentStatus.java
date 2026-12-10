@@ -1,20 +1,18 @@
 package me.alex4386.plugin.typhon.volcano.vent;
 
 public enum VolcanoVentStatus {
-    EXTINCT("EXTINCT", 0.0, false),
-    DORMANT("DORMANT", 0.09, false),
-    MINOR_ACTIVITY("MINOR_ACTIVITY", 0.3, true),
-    MAJOR_ACTIVITY("MAJOR_ACTIVITY", 0.7, true),
-    ERUPTION_IMMINENT("ERUPTION_IMMINENT", 0.9, true),
-    ERUPTING("ERUPTING", 1, true);
+    EXTINCT("EXTINCT", false),
+    DORMANT("DORMANT", false),
+    MINOR_ACTIVITY("MINOR_ACTIVITY", true),
+    MAJOR_ACTIVITY("MAJOR_ACTIVITY", true),
+    ERUPTION_IMMINENT("ERUPTION_IMMINENT", true),
+    ERUPTING("ERUPTING", true);
 
     String string;
-    double scaleFactor;
     boolean elevated;
 
-    VolcanoVentStatus(String string, double scaleFactor, boolean elevated) {
+    VolcanoVentStatus(String string, boolean elevated) {
         this.string = string;
-        this.scaleFactor = scaleFactor;
         this.elevated = elevated;
     }
 
@@ -24,14 +22,6 @@ public enum VolcanoVentStatus {
 
     public String toString() {
         return this.string;
-    }
-
-    public double getScaleFactor() {
-        return this.scaleFactor;
-    }
-
-    public double getThermalScaleFactor() {
-        return Math.pow(this.scaleFactor, 1.5);
     }
 
     public static boolean isValidStatus(String string) {

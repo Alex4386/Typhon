@@ -9,7 +9,6 @@ import me.alex4386.plugin.typhon.volcano.bomb.VolcanoBombListener;
 import me.alex4386.plugin.typhon.volcano.bomb.VolcanoBombs;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogger;
-import me.alex4386.plugin.typhon.volcano.utils.VolcanoConstructionStatus;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 import me.alex4386.plugin.typhon.web.server.TyphonAPIServer;
 
@@ -29,7 +28,6 @@ public final class TyphonPlugin extends JavaPlugin {
     public static File dataDir;
 
     public static Map<String, Volcano> listVolcanoes = new HashMap<String, Volcano>();
-    public static List<VolcanoConstructionStatus> constructionStatuses = new ArrayList<>();
     public static VolcanoLogger logger = new VolcanoLogger();
 
     public static Plugin plugin;

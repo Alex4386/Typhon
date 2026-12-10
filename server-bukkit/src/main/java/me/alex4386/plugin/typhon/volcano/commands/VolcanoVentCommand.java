@@ -262,14 +262,12 @@ public class VolcanoVentCommand {
                 msg.ok("Vent " + vent.getName() + " is now stopped!");
                 break;
             case TREMOR:
-                if (newArgs.length == 1) {
-                    msg.ok("Creating tremor at " + vent.name);
-                    vent.tremor.runTremorCycle();
-                } else if (newArgs.length == 2) {
-                    double power = Double.parseDouble(newArgs[1]);
-                    vent.tremor.showTremorActivity(
-                            TyphonUtils.getHighestRocklikes(vent.location.getBlock()), power);
-                    msg.ok("Creating tremor at " + vent.name + " with power: " + power);
+                {
+                    // a quake of that magnitude under the vent (default M2), felt as any other
+                    double magnitude = newArgs.length >= 2 ? Double.parseDouble(newArgs[1]) : 2;
+                    org.bukkit.block.Block at = TyphonUtils.getHighestRocklikes(vent.location.getBlock());
+                    vent.tremor.quake(new me.alex4386.typhon.core.plumbing.SeismicEvent(at.getX(), at.getY(), at.getZ(), magnitude));
+                    msg.ok("Creating a magnitude " + magnitude + " quake at " + vent.name);
                 }
                 break;
             case RESET:

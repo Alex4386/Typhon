@@ -21,6 +21,28 @@ public final class GasHazard {
         return NONE;
     }
 
+    /**
+     * What a host does to somebody breathing air of a level, per second of breathing it.
+     *
+     * @param nausea whether they are sickened (the vanilla nausea effect)
+     * @param poisonLevel amplifier of the poison effect, 0 for none
+     * @param damagePerSecond health lost per second by what poison does not touch (the undead)
+     */
+    public record Effect(boolean nausea, int poisonLevel, double damagePerSecond) {
+        public static final Effect NONE = new Effect(false, 0, 0);
+    }
+
+    private static final Effect SICK = new Effect(true, 0, 0), HURT = new Effect(true, 1, 1);
+
+    /** Nausea from the first limit, poison and damage from the second. One point of damage per second is a gameplay value. */
+    public static Effect effect(int level) {
+        return level >= DAMAGE ? HURT : level == NAUSEA ? SICK : Effect.NONE;
+    }
+
+    public static Effect effect(double co2Ppm, double so2Ppm, double h2sPpm) {
+        return effect(level(co2Ppm, so2Ppm, h2sPpm));
+    }
+
     /** How near the worst of the three is to its damage limit: 1 at the limit. */
     public static double fraction(double co2Ppm, double so2Ppm, double h2sPpm) {
         return Math.max(co2Ppm / CO2_DAMAGE_PPM, Math.max(so2Ppm / SO2_DAMAGE_PPM, h2sPpm / H2S_DAMAGE_PPM));

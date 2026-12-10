@@ -29,10 +29,27 @@ public final class AlterationTable {
 
     public static Plants plants(Alteration op) {
         return switch (op) {
-            case BAKE -> Plants.KILL;
-            case CONTACT -> Plants.REMOVE;
-            case OXIDIZE -> Plants.KEEP;
+            case BAKE, KILL_TREE -> Plants.KILL;
+            case CONTACT, BURN_TREE -> Plants.REMOVE;
+            case OXIDIZE, SCORCH, KILL_PLANT, MELT_SNOW, EVAPORATE -> Plants.KEEP;
         };
+    }
+
+    /**
+     * Whether small plants (grass, flowers, crops, saplings, mushrooms) go under the alteration.
+     * Where {@link #burnables} is false the host leaves everything else that burns alone: a plank
+     * floor is not a plant.
+     */
+    public static boolean herbs(Alteration op) {
+        return switch (op) {
+            case BAKE, CONTACT, KILL_PLANT, KILL_TREE, BURN_TREE -> true;
+            case OXIDIZE, SCORCH, MELT_SNOW, EVAPORATE -> false;
+        };
+    }
+
+    /** Whether everything that burns goes, built or grown: only at the temperatures that light wood. */
+    public static boolean burnables(Alteration op) {
+        return op == Alteration.BAKE || op == Alteration.CONTACT || op == Alteration.BURN_TREE;
     }
 
     /**
@@ -48,6 +65,10 @@ public final class AlterationTable {
             case BAKE -> bake(name);
             case CONTACT -> name.equals("stone") ? "deepslate" : bake(name);
             case OXIDIZE -> oxidize(name);
+            case SCORCH -> scorch(name);
+            case MELT_SNOW -> melt(name);
+            case EVAPORATE -> name.equals("water") ? "air" : null;
+            case KILL_PLANT, KILL_TREE, BURN_TREE -> null;
         };
         return to == null ? null : NS + to;
     }
@@ -67,6 +88,20 @@ public final class AlterationTable {
         if (name.equals("gravel") || name.equals("cobblestone") || name.equals("mossy_cobblestone")) return "stone";
         if (name.startsWith("infested_")) return name.equals("infested_deepslate") ? "deepslate" : "stone";
         if (name.equals("cobbled_deepslate")) return "deepslate";
+        return null;
+    }
+
+    /** Living ground dries to bare dirt. */
+    private static String scorch(String name) {
+        if (name.equals("grass_block") || name.equals("podzol") || name.equals("mycelium") || name.equals("farmland")
+                || name.equals("moss_block") || name.equals("pale_moss_block") || name.equals("rooted_dirt") || name.equals("mud")) return "dirt";
+        return null;
+    }
+
+    /** Snow goes, ice becomes the water it is. Powder snow is snow; packed and blue ice are ice. */
+    private static String melt(String name) {
+        if (name.equals("snow") || name.equals("snow_block") || name.equals("powder_snow")) return "air";
+        if (name.equals("ice") || name.equals("frosted_ice") || name.equals("packed_ice") || name.equals("blue_ice")) return "water";
         return null;
     }
 

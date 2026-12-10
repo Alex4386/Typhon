@@ -247,6 +247,45 @@ public final class Settings {
     public static final Setting EFFECTS_BREACH = register(Setting.toggle("effects.breach",
             Scope.WORLD, true, "Whether magma under pressure flows into caves and tunnels that reach it"));
 
+    // ---- geothermal features and effects ---------------------------------------------------------
+
+    /** Real thickness of a sulfur crust that is drawn as one block: a display scale, like the lava's. */
+    public static final Setting SCALE_SULFUR_DISPLAY_THICKNESS = register(Setting.number("scale.sulfurDisplayThickness",
+            Apply.LIVE, Scope.VOLCANO, 1e-4, 1000, 0.02, "m",
+            "Real thickness of a sulfur crust that is shown as one block"));
+
+    public static final Setting EFFECTS_EVAPORATION = register(Setting.toggle("effects.evaporation",
+            Scope.WORLD, true, "Whether hot ground boils away water standing on it and refuses water buckets"));
+
+    public static final Setting EFFECTS_BURN = register(Setting.toggle("effects.burn",
+            Scope.WORLD, true, "Whether hot ground and fumaroles burn players and mobs"));
+
+    public static final Setting EFFECTS_GAS_DAMAGE = register(Setting.toggle("effects.gasDamage",
+            Scope.WORLD, true, "Whether volcanic gas sickens and hurts players and mobs"));
+
+    public static final Setting EFFECTS_SPAWN_SUPPRESSION = register(Setting.toggle("effects.spawnSuppression",
+            Scope.WORLD, true, "Whether mobs stay away from hot or gassy ground when they spawn"));
+
+    /** Gameplay value: no single physical dose weathers a block of copper. */
+    public static final Setting EFFECTS_COPPER_DOSE = register(Setting.number("effects.copperDose",
+            Apply.LIVE, Scope.WORLD, 1, 1e12, 3.6e5, "ppm·s",
+            "Acid gas dose that weathers copper by one stage (100 ppm for an hour)"));
+
+    /** Gameplay value: the heat a furnace gives an item in its 10 seconds. */
+    public static final Setting EFFECTS_COOK_DOSE = register(Setting.number("effects.cookDose",
+            Apply.LIVE, Scope.WORLD, 1, 1e9, 3000, "K·s",
+            "Heat dose above 70 °C that cooks food dropped on hot ground"));
+
+    /** Presentation: from where rock is warm enough to show and hear it. */
+    public static final Setting EFFECTS_WARM_ROCK = register(Setting.number("effects.warmRock",
+            Apply.LIVE, Scope.WORLD, 0, 2000, 60, "°C",
+            "Rock temperature from which a player near it sees heat shimmer and hears a rumble"));
+
+    /** Presentation: how far through rock a player notices magma. */
+    public static final Setting EFFECTS_MAGMA_CUE_RANGE = register(Setting.number("effects.magmaCueRange",
+            Apply.LIVE, Scope.WORLD, 0, 64, 12, "blocks",
+            "Distance through rock at which a player hears and sees that magma is near"));
+
     public static final Setting INSPECT_UPDATE_TICKS = register(Setting.number("inspect.updateTicks",
             Apply.LIVE, Scope.GLOBAL, 1, 1200, 5, "ticks",
             "Ticks between two updates of the inspect display"));

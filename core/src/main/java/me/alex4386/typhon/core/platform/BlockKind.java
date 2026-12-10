@@ -32,5 +32,14 @@ public enum BlockKind {
     /** Coarse felsic rock. A host whose RHYOLITE is the same block reads it back as RHYOLITE. */
     GRANITE,
     /** Any ore: solid ground that expression leaves alone unless {@code express.replaceOres} is on. Read only. */
-    ORE
+    ORE,
+    // Added with the geothermal features: what hot water and volcanic gas leave at the surface.
+    /** Native sulfur: the crust of a fumarole field. */
+    SULFUR,
+    /** The bed of a hot pool. A host places the plain block; its state (bubbling, geyser) is the game's own, from the blocks around it. */
+    POTENT_SULFUR,
+    /** A sulfur crystal standing on sulfur. Not ground: lava and probes pass it. */
+    SULFUR_SPIKE,
+    /** Mercury sulfide at the rim of a hot pool. */
+    CINNABAR
 }

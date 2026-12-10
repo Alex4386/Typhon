@@ -454,17 +454,6 @@ public class VolcanoCommand {
                             VolcanoVent vent = volcano.manager.getHighestStatusVent();
                             msg.info("Highest Status: " + vent.getStatus().name());
                             break;
-                        case HEAT:
-                            if (sender instanceof Player) {
-                                Player player = (Player) sender;
-                                msg.info(
-                                        "Heat value of current location: "
-                                                + this.volcano.manager.getHeatValue(
-                                                        player.getLocation()));
-                            } else {
-                                msg.error("This command is built for in-game only.");
-                            }
-                            break;
                         case RELOAD:
                             volcano.shutdown();
                             try {

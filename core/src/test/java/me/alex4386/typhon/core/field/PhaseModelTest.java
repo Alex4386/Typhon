@@ -111,7 +111,8 @@ class PhaseModelTest {
                 assertEquals(0, RockTable.porosity(kind));
                 continue;
             }
-            assertTrue(RockTable.density(kind) > 500 && RockTable.conductivity(kind) > 0 && RockTable.specificHeat(kind) > 500, kind + " has a row");
+            // cinnabar is dense and has a low specific heat: what is compared is the heat a volume holds
+            assertTrue(RockTable.density(kind) > 500 && RockTable.conductivity(kind) > 0 && RockTable.density(kind) * RockTable.specificHeat(kind) > 5e5, kind + " has a row");
             double silica = RockTable.silicaWt(kind, 66, 58);
             assertTrue(silica >= 45 && silica <= 80, kind + " has a silica content: " + silica);
             assertTrue(ground || kind == BlockKind.LAVA || kind == BlockKind.MOLTEN_CRUST, kind + " conducts, so it is ground or lava");

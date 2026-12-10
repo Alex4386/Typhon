@@ -225,15 +225,6 @@ public class VolcanoManager {
         return false;
     }
 
-    public double getHeatValue(Location loc) {
-        double accumulatedHeat = 0.0f;
-        for (VolcanoVent vent : volcano.manager.getVents()) {
-            double heat = vent.getHeatValue(loc);
-            if (accumulatedHeat < heat) accumulatedHeat = heat;
-        }
-        return Math.min(accumulatedHeat, 1.0);
-    }
-
     public List<VolcanoVent> getVentsInRange(Location loc, double range) {
         List<VolcanoVent> list = new ArrayList<>();
 
@@ -250,7 +241,7 @@ public class VolcanoManager {
         VolcanoVentStatus status = VolcanoVentStatus.EXTINCT;
 
         for (VolcanoVent vent : getVents()) {
-            if (status.getScaleFactor() < vent.getStatus().getScaleFactor()) {
+            if (status.ordinal() < vent.getStatus().ordinal()) {
                 highestVent = vent;
                 status = vent.getStatus();
             }

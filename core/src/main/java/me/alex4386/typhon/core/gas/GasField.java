@@ -332,6 +332,36 @@ public final class GasField implements Engine, SurfaceModel.Listener {
         return p == null || p.sulfur == null ? 0 : p.sulfur[p.cell(x, z)];
     }
 
+    /**
+     * Takes sulfur out of the ground of a column: what a feature shows as blocks. At most what the
+     * column of cells holds.
+     *
+     * @return the sulfur taken (kg of S)
+     */
+    public double takeSulfurKg(int x, int z, double kg) {
+        GasPatch p = !(kg > 0) || patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
+        if (p == null || p.sulfur == null) return 0;
+        int c = p.cell(x, z);
+        double held = p.sulfur[c] * p.areaM2, taken = Math.min(kg, held);
+        float left = (float) ((held - taken) / p.areaM2);
+        // the float is the store: what is taken is what it lost
+        taken = ((double) p.sulfur[c] - left) * p.areaM2;
+        p.sulfur[c] = left;
+        p.dirty = true;
+        return taken;
+    }
+
+    /** Told of a column of cells whose hazard level or acid dose changed or whose ground took sulfur, at a block in its middle. Called while the field steps. */
+    public interface Listener {
+        void gasChanged(int x, int z);
+    }
+
+    private Listener listener;
+
+    public void listen(Listener listener) {
+        this.listener = listener;
+    }
+
     /** Acid gas (SO2 and H2S) the ground of a column has taken: concentration × time (ppm·s). */
     public double acidDosePpmS(int x, int z) {
         GasPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
@@ -456,7 +486,10 @@ public final class GasField implements Engine, SurfaceModel.Listener {
                 so2 -= scrubbed;
                 budget.scrubbedKg[GasSpecies.SO2.ordinal()] += scrubbed;
                 budget.depositedSulfurKg += sulfur;
-                if (sulfur > 0) p.sulfur()[c] += (float) (sulfur * perM2);
+                if (sulfur > 0) {
+                    p.sulfur()[c] += (float) (sulfur * perM2);
+                    if (listener != null) listener.gasChanged(x, z);
+                }
             }
             if (so2 + h2s > 0 && heat != null) {
                 // sulfur gas leaves as SO2 where its path is hot and as H2S where it is cool
@@ -693,6 +726,7 @@ public final class GasField implements Engine, SurfaceModel.Listener {
         }
         p.level[c] = (byte) level;
         if (doseMoved) p.acidPublished[c] = dose;
+        if (listener != null) listener.gasChanged(p.x(c), p.z(c));
     }
 
     // ---- observations ----

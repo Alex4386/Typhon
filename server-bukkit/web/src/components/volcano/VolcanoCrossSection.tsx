@@ -223,6 +223,15 @@ function buildProfilePath(geo: Geo): string {
 
 // ── Raw SVG component (no card wrapper) ─────────────────────────────────────
 
+const STATUS_INTENSITY: Record<string, number> = {
+  EXTINCT: 0,
+  DORMANT: 0.09,
+  MINOR_ACTIVITY: 0.3,
+  MAJOR_ACTIVITY: 0.7,
+  ERUPTION_IMMINENT: 0.9,
+  ERUPTING: 1,
+};
+
 export function VolcanoCrossSectionRaw({ vent }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [svgW, setSvgW] = useState(DEFAULT_SVG_W);
@@ -257,7 +266,8 @@ export function VolcanoCrossSectionRaw({ vent }: Props) {
   const lavaColor = getLavaColor(silicate);
   const lavaGlow = getLavaGlow(silicate);
 
-  const scaleFactor = vent.statusScaleFactor ?? 0;
+  // drawing intensity of each alert level: presentation only
+  const scaleFactor = STATUS_INTENSITY[vent.status ?? ''] ?? 0;
   // Only ERUPTION_IMMINENT (0.9) and ERUPTING (1.0) show eruption effects
   const isErupting = scaleFactor >= 0.9;
   // MINOR_ACTIVITY (0.3), MAJOR_ACTIVITY (0.7) show fumarole/geothermal activity

@@ -3,10 +3,14 @@
   "package": "me.alex4386.typhon.fabric.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
+    "BiomeMixin",
+    "BucketItemMixin",
     "FlowingFluidMixin",
     "LavaFluidMixin",
     "LevelChunkMixin",
-    "LiquidBlockMixin"
+    "LiquidBlockMixin",
+    "NaturalSpawnerMixin",
+    "SolidBucketItemMixin"
   ],
   "injectors": {
     "defaultRequire": 1

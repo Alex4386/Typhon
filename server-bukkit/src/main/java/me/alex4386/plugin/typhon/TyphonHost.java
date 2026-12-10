@@ -45,6 +45,11 @@ public final class TyphonHost implements Host {
         PLACED.put(BlockKind.GABBRO, Material.SMOOTH_BASALT);
         PLACED.put(BlockKind.DIORITE, Material.DIORITE);
         PLACED.put(BlockKind.GRANITE, Material.GRANITE);
+        // what hot water and volcanic gas leave at the surface; the game works out the states of the last two
+        PLACED.put(BlockKind.SULFUR, Material.SULFUR);
+        PLACED.put(BlockKind.POTENT_SULFUR, Material.POTENT_SULFUR);
+        PLACED.put(BlockKind.SULFUR_SPIKE, Material.SULFUR_SPIKE);
+        PLACED.put(BlockKind.CINNABAR, Material.CINNABAR);
     }
 
     private TyphonHost() {}
@@ -303,17 +308,33 @@ public final class TyphonHost implements Host {
             for (int i = 0; i < n; i++) {
                 Block block = world.getBlockAt(xs[i], ys[i], zs[i]);
                 Material there = block.getType();
-                if (there.isAir() || block.isLiquid()) continue;
                 Alteration op = Alteration.of(ops[i]);
+                if (op == Alteration.EVAPORATE) {
+                    // standing water boils away: a source or flowing water block, not a waterlogged one
+                    if (there == Material.WATER && TyphonBlocks.canModifyBlock(block.getLocation())
+                            && TyphonBlocks.setBlockTypeFromCore(block, Material.AIR, false)) {
+                        TyphonUtils.createRisingSteam(block.getLocation(), 1, 2, true);
+                        TyphonWorlds.changed(block);
+                    }
+                    continue;
+                }
+                if (there.isAir() || block.isLiquid()) continue;
                 if (TyphonHost.kind(there) == BlockKind.VEGETATION) {
-                    AlterationTable.Plants plants = AlterationTable.plants(op);
-                    if (plants == AlterationTable.Plants.KEEP || !TyphonBlocks.canModifyBlock(block.getLocation())) continue;
+                    if (!TyphonBlocks.canModifyBlock(block.getLocation())) continue;
                     if (Tag.LOGS.isTagged(there) || Tag.LEAVES.isTagged(there)) {
+                        AlterationTable.Plants plants = AlterationTable.plants(op);
+                        if (plants == AlterationTable.Plants.KEEP) continue;
                         Volcano near = TyphonWorlds.nearestVolcano(block);
                         if (near == null) continue;
                         if (plants == AlterationTable.Plants.KILL) near.metamorphism.killTree(block);
                         else near.metamorphism.removeTree(block);
-                    } else if (TyphonBlocks.setBlockTypeFromCore(block, Material.AIR, false)) {
+                        continue;
+                    }
+                    // small plants go with heat or acid; what else burns (planks, wool) only where wood lights
+                    boolean herb = TyphonUtils.isMaterialPlant(there) || Tag.FLOWERS.isTagged(there) || Tag.SAPLINGS.isTagged(there)
+                            || Tag.CROPS.isTagged(there);
+                    if ((herb ? AlterationTable.herbs(op) : AlterationTable.burnables(op))
+                            && TyphonBlocks.setBlockTypeFromCore(block, Material.AIR, false)) {
                         TyphonWorlds.changed(block);
                     }
                     continue;
@@ -324,6 +345,15 @@ public final class TyphonHost implements Host {
                 if (!TyphonBlocks.canModifyBlock(block.getLocation())) continue;
                 if (TyphonBlocks.setBlockTypeFromCore(block, target, false)) TyphonWorlds.changed(block);
             }
+        }
+
+        /** Optional host method: the biome of the 4 x 4 x 4 cell around a block. */
+        @Override
+        public void setBiome(int x, int y, int z, String biomeId) {
+            org.bukkit.NamespacedKey key = org.bukkit.NamespacedKey.fromString(biomeId);
+            org.bukkit.block.Biome biome = key == null ? null : org.bukkit.Registry.BIOME.get(key);
+            if (biome == null || !chunkOpen(x >> 4, z >> 4)) return;
+            world.setBiome(x, y, z, biome);
         }
 
         @Override
@@ -345,10 +375,40 @@ public final class TyphonHost implements Host {
                 // queue: the engines read the world back and must find what they wrote. Without block physics, so
                 // a lava block placed here is not picked up by the vanilla fluid tick. WorldGuard is checked and
                 // CoreProtect told inside setBlockType.
-                if (TyphonBlocks.setBlockTypeFromCore(block, chosen, false) && writes != null) {
-                    writes.written(block, kind);
-                }
+                // a feature's block is placed as a player's would be: its neighbours are told
+                boolean update = modes[i] == MODE_UPDATE;
+                if (!TyphonBlocks.setBlockTypeFromCore(block, chosen, update)) continue;
+                if (update && chosen == Material.POTENT_SULFUR) settlePotentSulfur(block);
+                if (writes != null) writes.written(block, kind);
             }
+        }
+
+        /**
+         * The state the game gives a potent sulfur block that is placed by hand (PotentSulfurBlock's
+         * placement rule): dry without a water source above; with one, a periodic geyser over magma
+         * blocks, a continuous one over a lava source, wet otherwise. Bukkit places the default state;
+         * afterwards the game keeps the state up to date itself as the neighbours change.
+         */
+        private static void settlePotentSulfur(Block block) {
+            if (!(block.getBlockData() instanceof org.bukkit.block.data.type.PotentSulfur data)) return;
+            Block above = block.getRelative(0, 1, 0), below = block.getRelative(0, -1, 0);
+            org.bukkit.block.data.type.PotentSulfur.State state;
+            if (!waterSource(above)) state = org.bukkit.block.data.type.PotentSulfur.State.DRY;
+            else if (below.getType() == Material.LAVA && source(below)) state = org.bukkit.block.data.type.PotentSulfur.State.CONTINUOUS;
+            else if (below.getType() == Material.MAGMA_BLOCK) state = org.bukkit.block.data.type.PotentSulfur.State.DORMANT;
+            else state = org.bukkit.block.data.type.PotentSulfur.State.WET;
+            if (data.getPotentSulfurState() == state) return;
+            data.setPotentSulfurState(state);
+            block.setBlockData(data, true);
+        }
+
+        private static boolean waterSource(Block block) {
+            if (block.getType() == Material.WATER) return source(block);
+            return block.getBlockData() instanceof org.bukkit.block.data.Waterlogged w && w.isWaterlogged();
+        }
+
+        private static boolean source(Block block) {
+            return !(block.getBlockData() instanceof org.bukkit.block.data.Levelled levelled) || levelled.getLevel() == 0;
         }
     }
 }

@@ -55,7 +55,10 @@ public final class RockTable {
                 case SAND -> row(kind, 1800, 1.2, 900, -4, 0.35, 80, 0.5, 0);
                 case SOIL -> row(kind, 1500, 0.8, 1200, -5, 0.45, 66, 5.0, 0);
                 case CLAY -> row(kind, 1800, 1.2, 1100, -9, 0.40, 60, 8.0, 0);
-                case AIR, WATER, VEGETATION, OTHER, ICE, SNOW -> {
+                // hydrothermal minerals: thin at the surface, so only their being rock matters to the fields
+                case SULFUR, POTENT_SULFUR -> row(kind, 2070, 0.27, 710, -4, 0.30, 66, 0, 1); // a friable, porous crust
+                case CINNABAR -> row(kind, 8100, 2.0, 210, -8, 0.02, 66, 0, 5);
+                case AIR, WATER, VEGETATION, OTHER, ICE, SNOW, SULFUR_SPIKE -> {
                     VOID[kind.ordinal()] = true;
                     LOG10_K[kind.ordinal()] = Double.NEGATIVE_INFINITY;
                 }

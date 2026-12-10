@@ -366,8 +366,6 @@ public class VolcanoController {
                     json.put("bombMaxDistance", vent.bombs != null ? vent.bombs.maxDistance : 0);
                 } catch (Exception ignored) { json.put("bombMaxDistance", 0); }
 
-                json.put("statusScaleFactor", vent.getStatus() != null ? vent.getStatus().getScaleFactor() : 0);
-
                 try { json.put("isErupting", vent.erupt != null && vent.erupt.isErupting()); }
                 catch (Exception ignored) { json.put("isErupting", false); }
 
@@ -417,7 +415,6 @@ public class VolcanoController {
         JSONObject json = new JSONObject();
         try {
             json.put("status", vent.getStatus() != null ? vent.getStatus().toString() : "UNKNOWN");
-            json.put("statusScaleFactor", vent.getStatus() != null ? vent.getStatus().getScaleFactor() : 0);
 
             try { json.put("isErupting", vent.erupt != null && vent.erupt.isErupting()); }
             catch (Exception ignored) { json.put("isErupting", false); }

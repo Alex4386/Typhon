@@ -413,9 +413,9 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
     /** What can hold lava up: anything solid that is not itself shown lava. */
     static boolean ground(BlockKind kind) {
         return switch (kind) {
-            case AIR, WATER, LAVA, MOLTEN_CRUST, VEGETATION, OTHER -> false;
+            case AIR, WATER, LAVA, MOLTEN_CRUST, VEGETATION, OTHER, SULFUR_SPIKE -> false;
             case BASALT, ANDESITE, RHYOLITE, SCORIA, ASH, OBSIDIAN, ROCK, DENSE_ROCK, SEDIMENT, SOIL, SAND, GRAVEL,
-                    CLAY, ICE, SNOW, GABBRO, DIORITE, GRANITE, ORE -> true;
+                    CLAY, ICE, SNOW, GABBRO, DIORITE, GRANITE, ORE, SULFUR, POTENT_SULFUR, CINNABAR -> true;
         };
     }
 

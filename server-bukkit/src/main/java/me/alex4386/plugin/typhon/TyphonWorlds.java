@@ -101,12 +101,14 @@ public final class TyphonWorlds implements Listener {
         Bukkit.getPluginManager().registerEvents(listener, TyphonPlugin.plugin);
         for (World world : Bukkit.getWorlds()) open(world);
         taskId = TyphonScheduler.registerGlobalTask(TyphonWorlds::tick, 1L);
+        TyphonEffects.initialize();
     }
 
     /** Saves and closes every world; the plugin is disabled. Volcanoes must be shut down before. */
     public static synchronized void shutdown() {
         if (taskId != -1) TyphonScheduler.unregisterTask(taskId);
         taskId = -1;
+        TyphonEffects.shutdown();
         if (listener != null) HandlerList.unregisterAll(listener);
         listener = null;
         for (UUID id : new ArrayList<>(worlds.keySet())) {
@@ -127,6 +129,11 @@ public final class TyphonWorlds implements Listener {
         }
         if (io != null) io.close();
         io = null;
+    }
+
+    /** The runtime of a world if it is open, else null. Opens nothing: for listeners. */
+    public static WorldRuntime opened(World world) {
+        return worlds.get(world.getUID());
     }
 
     /** The runtime of a loaded world. */
@@ -286,6 +293,7 @@ public final class TyphonWorlds implements Listener {
             UUID id = ids[i];
             World world = Bukkit.getWorld(id);
             long[] steam = null;
+            int effects;
             synchronized (runtime) {
                 applyChanges(id, runtime);
                 if (world != null && (tickCount & 15) == 0) viewers(world, runtime);
@@ -295,11 +303,14 @@ public final class TyphonWorlds implements Listener {
                     steam = runtime.express.steam.toLongArray();
                     runtime.express.steam.clear();
                 }
+                effects = drainEffects(runtime);
                 if (!TyphonMultithreading.isPaperMultithread || world == null) {
                     if (world != null && steam != null) steam(world, steam);
+                    if (world != null) showEffects(world, effects);
                     continue;
                 }
                 if (steam != null) steam(world, steam);
+                showEffects(world, effects);
                 java.util.Set<Long> flying = serving.computeIfAbsent(id, k -> ConcurrentHashMap.newKeySet());
                 runtime.pendingChunks(key -> {
                     if (!flying.add(key)) return;
@@ -319,7 +330,46 @@ public final class TyphonWorlds implements Listener {
     }
 
     private static long tickCount;
-    private static int[] viewerX = new int[8], viewerZ = new int[8];
+    private static int[] viewerX = new int[8], viewerY = new int[8], viewerZ = new int[8];
+
+    // the geothermal effects of one world's tick, drained under its lock and shown after it
+    private static me.alex4386.typhon.core.geo.WorldEffect[] effectKind = new me.alex4386.typhon.core.geo.WorldEffect[64];
+    private static int[] effectX = new int[64], effectY = new int[64], effectZ = new int[64];
+    private static float[] effectIntensity = new float[64];
+
+    private static int drainEffects(WorldRuntime runtime) {
+        int[] n = {0};
+        runtime.geo.drainEffects((kind, x, y, z, intensity) -> {
+            int i = n[0]++;
+            if (i == effectX.length) {
+                effectKind = java.util.Arrays.copyOf(effectKind, i * 2);
+                effectX = java.util.Arrays.copyOf(effectX, i * 2);
+                effectY = java.util.Arrays.copyOf(effectY, i * 2);
+                effectZ = java.util.Arrays.copyOf(effectZ, i * 2);
+                effectIntensity = java.util.Arrays.copyOf(effectIntensity, i * 2);
+            }
+            effectKind[i] = kind;
+            effectX[i] = x;
+            effectY[i] = y;
+            effectZ[i] = z;
+            effectIntensity[i] = intensity;
+        });
+        return n[0];
+    }
+
+    /** Particles, sounds and copper weathering the features made near players: by the thread that owns each place. */
+    private static void showEffects(World world, int n) {
+        for (int i = 0; i < n; i++) {
+            me.alex4386.typhon.core.geo.WorldEffect kind = effectKind[i];
+            int x = effectX[i], y = effectY[i], z = effectZ[i];
+            float intensity = effectIntensity[i];
+            if (!TyphonMultithreading.isPaperMultithread) {
+                if (world.isChunkLoaded(x >> 4, z >> 4)) TyphonEffects.show(world, kind, x, y, z, intensity);
+            } else {
+                Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, world, x >> 4, z >> 4, task -> TyphonEffects.show(world, kind, x, y, z, intensity));
+            }
+        }
+    }
 
     /** Where the world's players are: block expression writes what is nearest to one first. */
     private static void viewers(World world, WorldRuntime runtime) {
@@ -327,15 +377,17 @@ public final class TyphonWorlds implements Listener {
         int n = 0;
         if (viewerX.length < players.size()) {
             viewerX = new int[players.size() * 2];
+            viewerY = new int[viewerX.length];
             viewerZ = new int[viewerX.length];
         }
         for (org.bukkit.entity.Player player : players) {
             if (n == viewerX.length) break;
             Location at = player.getLocation();
             viewerX[n] = at.getBlockX();
+            viewerY[n] = at.getBlockY();
             viewerZ[n++] = at.getBlockZ();
         }
-        runtime.viewers(n, viewerX, viewerZ);
+        runtime.viewers(n, viewerX, viewerY, viewerZ);
     }
 
     /** Water that magma boiled off: a puff of steam where each block was, by the thread that owns the place. */
@@ -648,6 +700,22 @@ public final class TyphonWorlds implements Listener {
         TyphonUtils.createRisingSteam(target.getLocation(), 1, 5);
         event.getPlayer().sendMessage(ChatColor.RED + "Volcano is erupting and you can't stop lava! Run!");
         event.setCancelled(true);
+    }
+
+    /**
+     * Lava poured from a bucket into a vent or onto its lava becomes lava of the vent's field, where
+     * the vent's settings say so, instead of a vanilla source.
+     */
+    @EventHandler(ignoreCancelled = true)
+    public void onLavaPoured(org.bukkit.event.player.PlayerBucketEmptyEvent event) {
+        if (event.getBucket() != Material.LAVA_BUCKET) return;
+        Block target = event.getBlockClicked().getRelative(event.getBlockFace());
+        VolcanoVent vent = nearestVent(target);
+        if (vent == null || !vent.lavaFlow.settings.usePouredLava || !vent.lavaFlow.pour(target)) return;
+        event.setCancelled(true);
+        if (event.getPlayer().getGameMode() != org.bukkit.GameMode.CREATIVE) {
+            event.getPlayer().getInventory().setItem(event.getHand(), new org.bukkit.inventory.ItemStack(Material.BUCKET));
+        }
     }
 
     /** What a bucket took or poured is a block change like any other. */

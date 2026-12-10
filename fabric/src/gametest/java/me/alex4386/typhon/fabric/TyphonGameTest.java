@@ -641,6 +641,87 @@ public class TyphonGameTest {
         helper.succeed();
     }
 
+    /** One block placed the way Geothermal writes its features (BlockWriter class FEATURE): with block updates. */
+    private static void feature(FabricWorld world, BlockPos at, BlockKind kind) {
+        world.place(1, new int[] {at.getX()}, new int[] {at.getY()}, new int[] {at.getZ()}, new BlockKind[] {kind},
+                new byte[] {HostWorld.MODE_UPDATE});
+    }
+
+    private static net.minecraft.world.level.block.state.properties.PotentSulfurState sulfurState(ServerLevel level, BlockPos at) {
+        return level.getBlockState(at).getValue(net.minecraft.world.level.block.PotentSulfurBlock.STATE);
+    }
+
+    /**
+     * The states of potent sulfur are the game's own: the core places the block with updates and the
+     * game derives dry, wet, a periodic geyser over magma blocks and a continuous one over lava, and
+     * keeps the state as the neighbours change. A spike standing on sulfur does not grow by itself
+     * (only one hanging under a sulfur block does), so the core places both segments of a spike.
+     */
+    @GameTest(maxTicks = 1000)
+    public void sulfurStatesAndSpikesAreTheGames(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        FabricWorld world = new FabricWorld(level);
+        // a stone slab to stand everything on, and a stone ring around each column so no fluid spreads
+        for (int dx = 0; dx < 8; dx++) for (int dz = 0; dz < 8; dz++) for (int dy = 0; dy < 5; dy++) helper.setBlock(dx, dy, dz, Blocks.STONE);
+        BlockPos dry = new BlockPos(1, 2, 1), wet = new BlockPos(3, 2, 1), periodic = new BlockPos(5, 2, 1), continuous = new BlockPos(1, 2, 4);
+        for (BlockPos at : new BlockPos[] {dry, wet, periodic, continuous}) {
+            helper.setBlock(at, Blocks.AIR);
+            helper.setBlock(at.above(), Blocks.AIR);
+            for (int up = 2; up < 4; up++) helper.setBlock(at.above(up), Blocks.AIR);
+        }
+        helper.setBlock(wet.above(), Blocks.WATER);
+        helper.setBlock(periodic.above(), Blocks.WATER);
+        helper.setBlock(periodic.below(), Blocks.MAGMA_BLOCK);
+        helper.setBlock(continuous.above(), Blocks.WATER);
+        helper.setBlock(continuous.below(), Blocks.LAVA);
+        for (BlockPos at : new BlockPos[] {dry, wet, periodic, continuous}) feature(world, helper.absolutePos(at), BlockKind.POTENT_SULFUR);
+        helper.assertTrue(sulfurState(level, helper.absolutePos(dry)).name().equals("DRY"), "no water over it: dry");
+        helper.assertTrue(sulfurState(level, helper.absolutePos(wet)).name().equals("WET"), "under water: wet, " + sulfurState(level, helper.absolutePos(wet)));
+        helper.assertTrue(sulfurState(level, helper.absolutePos(periodic)).name().equals("DORMANT"),
+                "under water over a magma block: a periodic geyser, waiting, " + sulfurState(level, helper.absolutePos(periodic)));
+        helper.assertTrue(sulfurState(level, helper.absolutePos(continuous)).name().equals("CONTINUOUS"),
+                "under water over lava: a continuous geyser, " + sulfurState(level, helper.absolutePos(continuous)));
+        // the game keeps the state: water poured on the dry block later makes it wet
+        helper.setBlock(dry.above(), Blocks.WATER);
+        helper.assertTrue(sulfurState(level, helper.absolutePos(dry)).name().equals("WET"), "water added later: the game updates it");
+
+        // a spike of two segments standing on sulfur: the game shapes it, and it does not grow
+        BlockPos base = new BlockPos(5, 2, 4), spike = base.above();
+        helper.setBlock(base, Blocks.SULFUR);
+        for (int up = 1; up < 4; up++) helper.setBlock(base.above(up), Blocks.AIR);
+        feature(world, helper.absolutePos(spike), BlockKind.SULFUR_SPIKE);
+        feature(world, helper.absolutePos(spike.above()), BlockKind.SULFUR_SPIKE);
+        var thickness = net.minecraft.world.level.block.SpeleothemBlock.THICKNESS;
+        helper.assertTrue(level.getBlockState(helper.absolutePos(spike)).getValue(thickness).getSerializedName().equals("frustum")
+                && level.getBlockState(helper.absolutePos(spike.above())).getValue(thickness).getSerializedName().equals("tip"),
+                "the game shapes the two segments: " + level.getBlockState(helper.absolutePos(spike)) + ", " + level.getBlockState(helper.absolutePos(spike.above())));
+        for (int i = 0; i < 4000; i++) {
+            helper.randomTick(spike);
+            helper.randomTick(spike.above());
+        }
+        helper.assertTrue(level.getBlockState(helper.absolutePos(spike.above(2))).isAir(), "a standing spike never grows by itself");
+        // one hanging under a sulfur block does: the game's own growth, which the core leaves to it
+        BlockPos roof = new BlockPos(3, 4, 4), hanging = roof.below();
+        helper.setBlock(roof, Blocks.SULFUR);
+        for (int down = 1; down < 3; down++) helper.setBlock(roof.below(down), Blocks.AIR);
+        helper.setBlock(hanging, Blocks.SULFUR_SPIKE.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.SpeleothemBlock.TIP_DIRECTION, net.minecraft.core.Direction.DOWN));
+        for (int i = 0; i < 4000 && level.getBlockState(helper.absolutePos(hanging.below())).isAir(); i++) helper.randomTick(hanging);
+        helper.assertTrue(level.getBlockState(helper.absolutePos(hanging.below())).is(Blocks.SULFUR_SPIKE), "a hanging spike under sulfur grows down");
+
+        // the countdown of a periodic geyser is counted in seconds: one step every 20 ticks. With one
+        // block of water the wait is 15 to 30 steps; it erupts after 15 to 30 seconds, not ticks
+        long start = helper.getTick();
+        long[] erupted = {-1};
+        helper.onEachTick(() -> {
+            if (erupted[0] < 0 && sulfurState(level, helper.absolutePos(periodic)).name().equals("ERUPTING")) erupted[0] = helper.getTick() - start;
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(erupted[0] >= 0, "waiting");
+            helper.assertTrue(erupted[0] >= 14 * 20 && erupted[0] <= 32 * 20, "erupted after " + erupted[0] + " ticks: the countdown is not in seconds");
+        });
+    }
+
     private static String budgetOf(me.alex4386.typhon.core.water.WaterBudget b) {
         return ": seated " + b.seatedKg + ", rain " + b.rainKg + ", fixed " + b.fixedKg + ", edge " + b.edgeKg + ", face " + b.faceKg
                 + ", boiled " + b.boiledKg + ", conduit " + b.conduitKg + ", spring " + b.springKg + ", pools " + b.poolsKg;

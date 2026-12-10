@@ -23,7 +23,6 @@ public enum VolcanoCommandAction {
     UPDATE_RATE("updaterate", "<value>", "get/set the updaterate"),
     DEBUG("debug", "<value>", "get/set the debug mode"),
     STATUS("status", "", "get the current highest status"),
-    HEAT("heat", "", "get heat value of current location"),
     TELEPORT("teleport", "", "teleport to mainvent of this volcano"),
     RECORD("record", "", "see the volcano's record"),
     SUCCESSION("succession", "<?enable/disable>", "get/set primary succession state"),

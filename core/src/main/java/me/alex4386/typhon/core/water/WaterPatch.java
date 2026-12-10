@@ -58,6 +58,8 @@ public final class WaterPatch {
     byte[] fix;
     /** Height of saturated rock at or above its boiling point (m), from the last hydrothermal pass. */
     float[] boilingM;
+    /** Water that ran off where the head reached the ground (kg/m²/s), over the last step. */
+    float[] spring;
     /** The initial heads of the cells beyond each edge that has no neighbour (−x, +x, −z, +z), n each. */
     float[] far;
     double dueS;
@@ -110,6 +112,7 @@ public final class WaterPatch {
         inv = new double[cells];
         fix = new byte[cells];
         boilingM = new float[cells];
+        spring = new float[cells];
         far = new float[4 * n];
     }
 

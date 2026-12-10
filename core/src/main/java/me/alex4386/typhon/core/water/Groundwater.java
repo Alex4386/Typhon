@@ -714,6 +714,29 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         return p == null ? 0 : p.steamFlux[p.cell(x, z)];
     }
 
+    /** Water running off at a column where the water table reaches the ground (kg/m²/s over the patch's last step): a spring. */
+    public double springKgPerM2S(int x, int z) {
+        WaterPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
+        return p == null ? 0 : p.spring[p.cell(x, z)];
+    }
+
+    /** Told of a column of cells whose shallow temperature or steam changed, at a block in its middle. Called while the engine steps. */
+    public interface ShallowListener {
+        void shallowChanged(int x, int z);
+    }
+
+    private ShallowListener shallowListener;
+
+    public void listen(ShallowListener listener) {
+        this.shallowListener = listener;
+    }
+
+    /** {@code geo.reservoirDepth}: the depth of the shallow ground (m). */
+    public double reservoirDepthM() {
+        readSettings();
+        return reservoirM;
+    }
+
     /** Cell flags of the column ({@link WaterPatch#FIXED_SURFACE} and the rest); 0 where no patch is. */
     public int flags(int x, int z) {
         WaterPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
@@ -802,6 +825,23 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         WaterPatch p = claim(x, z);
         if (p == null) return;
         take(p, p.cell(x, z), kg, use);
+        wake(p);
+    }
+
+    /**
+     * Gives water back to the ground at a column: a pool that drains. Booked against what pools took.
+     * Into a cell held at a water level the water goes into that level.
+     */
+    public void returnKg(int x, int z, double kg) {
+        if (!(kg > 0)) return;
+        WaterPatch p = claim(x, z);
+        if (p == null) return;
+        int c = p.cell(x, z);
+        p.budget.poolsKg -= kg;
+        if (p.fix[c] == HELD) p.budget.fixedKg -= kg;
+        else if (p.fix[c] == FAR) p.budget.edgeKg -= kg;
+        else p.head[c] += kg / (WATER_DENSITY * p.yield[c] * p.areaM2);
+        touch(p);
         wake(p);
     }
 
@@ -992,7 +1032,10 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
                 }
                 if (head[c] > p.surfM[c]) {
                     seeped += (head[c] - p.surfM[c]) * p.yield[c];
+                    p.spring[c] = (float) ((head[c] - p.surfM[c]) * p.yield[c] * WATER_DENSITY / span);
                     head[c] = p.surfM[c];
+                } else if (p.spring[c] != 0) {
+                    p.spring[c] = 0;
                 }
             }
             p.budget.fixedKg += raised * WATER_DENSITY * p.areaM2;
@@ -1173,6 +1216,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
                 if (p.shallowC[c] != p.shallowC[c]) continue;
                 p.shallowC[c] = Float.NaN;
                 publish(p, c, Float.NaN);
+                if (shallowListener != null) shallowListener.shallowChanged(x, z);
             }
         }
     }
@@ -1198,10 +1242,12 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             double boil = WaterSaturation.saturationTemperatureC(WaterSaturation.atmosphericPressurePa(p.surfM[c]));
             shallow = (float) Shallow.temperatureC(topC, topWPerM2K, transfer, air.airC(x, z), (condensedTopKg + steamKg) * perM2S, boil);
         }
-        if (Float.compare(shallow, p.shallowC[c]) != 0) {
+        boolean changed = Float.compare(shallow, p.shallowC[c]) != 0;
+        if (changed) {
             p.shallowC[c] = shallow;
             publish(p, c, shallow);
         }
+        if (shallowListener != null && (changed || steamKg > 0)) shallowListener.shallowChanged(x, z);
     }
 
     private void publish(WaterPatch p, int c, float shallowC) {
