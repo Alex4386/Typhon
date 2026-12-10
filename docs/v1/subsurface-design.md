@@ -87,6 +87,33 @@ and the step that touches the differing text corrects it.
   stage accumulates and persists the per-column vector (layer `deform.columns`, 2D) and shows it
   in the inspect tool; the products stage writes the blocks and wires the collapse triggers.
 
+**Holds: constraints a user imposes on the plumbing.**
+
+A hold is an explicit boundary condition set by a user, in either mode. Physics keeps running
+around it. Every hold is listed in `/volcano <v>` and `/volcano <v> plumbing`, is saved in
+`volcano.json` (`plumbing.holds[]`), and whatever magma, heat or gas it adds or removes is booked
+in `MagmaBudget` as `heldIn` / `heldOut`, so budgets still close and the dumps show what was
+imposed. Nothing is held unless a user asked for it.
+
+| Command | Effect |
+|---|---|
+| `/volcano <v> hold dikes [on\|off]` | no new dike nucleates from this volcano's bodies or source. Excess pressure stays in the body, in already molten paths and in wall creep (the behaviour of the `maxMoltenDikes` cap, chosen on purpose). Molten dikes keep moving and freezing |
+| `/volcano <v> hold conduit <vent> [on\|off]` | the vent's conduit cannot close: its radius is not allowed to shrink and the freezing end criterion is not applied. The eruption continues for as long as the feed's pressure drives any flow, and resumes by itself when pressure returns |
+| `/volcano <v> hold pressure <reservoir> <MPa\|off>` | the reservoir's overpressure is kept at the value: an imposed-pressure boundary. Volume, enthalpy and volatiles needed to keep it there enter or leave at the reservoir's current composition and are booked as held |
+| `/volcano <v> hold state <reservoir> [on\|off]` | the reservoir's temperature, crystal fraction and composition are kept as they are now (no cooling, settling or assimilation change of the pool); pressure still evolves |
+| `/volcano <v> hold` | lists the holds; `/volcano <v> hold clear` removes all |
+
+- Permission `typhon.volcano.hold`. The web API exposes the same list and switches.
+- A sustained eruption is therefore one of: a high enough `plumbing.supply` (the physical way: an
+  open conduit stays open while the flux through it beats its wall heat loss, 2.6 "Conduit"),
+  `hold pressure` with `hold conduit` on a real reservoir, or a manual-mode `start`
+  (`ManualFeed`). `/volcano <v> plumbing conduit` prints the flux the conduit needs to stay open
+  beside the flux it has, so a user can see how far a volcano is from being persistent.
+- `plumbing.maxMoltenDikes` stays as the performance cap; `hold dikes` is the same mechanism with
+  the cap at zero for new fractures.
+- S3 implements the holds in core with tests (each hold: the constrained quantity stays fixed,
+  the rest evolves, the budget closes with the held terms); S6 adds the commands.
+
 **Earlier additions of the same day**, already in place below: approach cues and thin-wall failure
 (section 5), genesis as a derived readout (7.2).
 
@@ -1725,6 +1752,7 @@ are in the right column; a line without one uses its parent's.
 /volcano <v> plumbing unrest                       quakes/day, tremor, uplift, gas flux, alert
 /volcano <v> sprint <years> [through]|status|cancel   fast-forward the slow system; stops at the first eruption unless "through"   typhon.volcano.sprint
 /volcano <v> plumbing freeze                       turn all magma of this volcano to rock             typhon.volcano.plumbing.freeze
+/volcano <v> hold [dikes|conduit <vent>|pressure <reservoir> <MPa>|state <reservoir>|clear]   impose a constraint (see the owner decisions)   typhon.volcano.hold
 /volcano <v> intrude dike [volumeM3]               one dike pulse from the source or shallowest reservoir   typhon.volcano.intrude
 /volcano <v> intrude sill <depthM> [volumeM3]      one sill at that depth
 /volcano <v> recover [here [at …]]                 recovery status / run it once at the position (was succession trigger)   typhon.volcano.recover
