@@ -345,4 +345,20 @@ class LavaFieldTest {
         }
         assertTrue(last < 30, "the 50 cells are the ones around the focus");
     }
+
+    /**
+     * Lava pouring off a plateau into a deep drop is stirred so hard that its crust shrinks to almost
+     * nothing; that must count as no crust, not as a number that is none (found by the Fabric game test).
+     */
+    @Test
+    void lavaOverACliffStaysFinite() {
+        World world = new World((x, z) -> Math.abs(x) + Math.abs(z) > 6 ? -65 : 3);
+        VolcanoScale scale = VolcanoScale.forWorld(-64, 320).withSecondsPerTick(3.6);
+        LavaField field = new LavaField(new LavaConfig(), scale, 0, 0);
+        field.add(0, 0, scale.blocksToCubicMetres(3), new Magma(50, 1200, 0, 0));
+        for (int i = 0; i < 10; i++) field.step(world, 10);
+        LavaField.Stats s = field.stats();
+        assertEquals(s.eruptedM3(), s.pendingM3() + s.fieldM3() + s.solidifiedM3(), 1e-6 * s.eruptedM3());
+        assertTrue(s.cells() < 500, "the lava stays near the plateau, it covers " + s.cells() + " columns");
+    }
 }

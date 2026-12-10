@@ -416,6 +416,9 @@ public final class LavaField {
     /** Heat leaving the top of a column (W/m²): what conduction through the crust delivers to its surface. */
     private double surfaceLoss(double coreC, double crust, boolean wet) {
         double conductance = config.crustConductivityWPerMK / crust; // infinite without a crust
+        // A crust stirred down to almost nothing (lava pouring over a cliff) conducts infinitely too, and
+        // infinity times the zero temperature step across it is not a number: it counts as no crust.
+        if (Double.isInfinite(conductance)) crust = 0;
         if (wet) {
             double h = config.waterHeatTransferWPerM2K;
             return (crust > 0 ? conductance * h / (conductance + h) : h) * (coreC - config.waterC);
