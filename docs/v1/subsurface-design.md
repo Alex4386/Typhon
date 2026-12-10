@@ -165,6 +165,57 @@ forced style decides how the host engines turn the flux into products.
 - S3 implements `StyleSolver`, the pure classifier rule and the `ManualFeed` change; S6 the
   commands and the node.
 
+**Three control modes (owner, 2026-12-11).** This replaces the two modes of 2.8.
+
+| | `dynamics` | `guided` | `manual` |
+|---|---|---|---|
+| Who starts and stops an eruption | physics | the user | the user |
+| Site supply | applied | applied | not applied |
+| New dikes and conduits opened by physics | yes | no | no |
+| What the user gives | nothing | a style, optionally an intensity | the magma and the flux directly (`magma.*`, `lava.supply`) |
+| How the eruption runs | conduit calculation on the real reservoir | `StyleSolver` finds the configuration, then the conduit calculation runs on it | imposed flux (`ManualFeed`); nothing is solved |
+| How it ends | physics | physics, or `stop` | only `stop` |
+
+- In `guided` and `manual` a body never erupts by itself: no dike nucleates and no conduit opens
+  unless the user asked. The bodies still exist, cool, crystallise and pressurise; excess pressure
+  stays in the body and in wall creep. This is `hold dikes` implied by the mode, shown as such in
+  the status line. The S3 behaviour "a reservoir in a manual-mode volcano still ruptures and
+  erupts by itself" is a defect against this rule.
+- `guided`: `start [vent] <style> [intensity]` solves on the real reservoir if one is connected
+  (pressure and radius, as `vent <vent> style … apply`), else on a solved feed. `eruption.keepStyle`
+  belongs to this mode. `manual`: `start` uses the vent's nodes as they are; `eruption.style` is not
+  a node in manual mode.
+- `/volcano <v> mode [dynamics|guided|manual]`; `/typhon create <name> [dynamics|guided|manual]`.
+  Default for a volcano a user creates: `guided`. Gaia creates `dynamics`.
+- S6 implements the third mode in core (`ControlMode.GUIDED`, the no-self-eruption rule for
+  `guided` and `manual`, tests) together with the commands.
+
+**Coarse sprint (owner, 2026-12-11).** A sprint does not need the live model's accuracy; it needs
+the state a volcano would plausibly be in after the years asked for.
+
+- `Plumbing.sprint` gets a reduced model and uses it by default. The live model stays available as
+  `sprint <years> exact`.
+- Reduced model: step by events, not by time. Between two source ruptures nothing fast happens, so
+  the clock jumps by the closed-form repose `V_s β_s ΔP_c / Q`. Each pulse is resolved in closed
+  form: arrest level from the crust column (neutral buoyancy, toughness, freezing length), sill
+  volume and thickness from the pulse volume. Heat is carried on a coarse 1D column per site
+  (depth only, the sill-stacking incubation of Annen et al. 2006) with the lateral loss as an
+  analytic term. The body is a lumped reservoir (volume, enthalpy, composition, crystals, gas)
+  that grows by pulses and wall melting and loses heat through the column. Eruptions inside a
+  sprint are counted from the lumped pressure balance.
+- At the end the lumped state is written back into the cells once: the body as an ellipsoid at its
+  depth with the aureole from the 1D profile, the frozen sheets as plutonic rock, budgets booked.
+  From then on the live model runs.
+- Target, to be reported by `SprintBenchmark`: 10 000 years of the default site in under 10 s of
+  wall time. Acceptance against `exact` on a short case (a few hundred years): reservoir volume and
+  depth within a factor of 2, mean temperature within 100 K, number of eruptions within ±1 or 30 %.
+  The tolerances are stated in the doc and in the command's reply ("coarse").
+- Step S8, after this stage's review and fix: coarse sprint; `StyleSolver` default intensity taken
+  from the middle of each style's observed range (Hawaiian 1e4–1e6 kg/s and so on, table with
+  sources) instead of the point deepest inside the region; deletion of Paper's `erupt:autoconfig`
+  presets; the depth rule (underground scale 40 m per block as the primary value) if S3 left it
+  out; an energy-conservation test for the plumbing.
+
 **Earlier additions of the same day**, already in place below: approach cues and thin-wall failure
 (section 5), genesis as a derived readout (7.2).
 
