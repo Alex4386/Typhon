@@ -20,7 +20,7 @@ Lava is now simulated by Typhon's physics core (thickness, temperature and crust
 
 ### Volcanoes are saved with the world
 - Everything Typhon stores is in the folder `typhon` of the world's (dimension's) save folder and is written when the world saves: `world.json`, `volcanoes/<name>/volcano.json` and region files for per-block data. See [Installation](/.github/docs/installation.md).
-- The plugin and the Fabric mod read and write the same files: a world moves between them with its volcanoes.
+- The plugin and the Fabric mod read and write the same files: a world moves between them with its volcanoes. A world saved by Paper needs one file copied before Fabric or vanilla opens it (`world_gen_settings.dat`, see [Installation](/.github/docs/installation.md)); that is Paper's world layout, not Typhon's.
 - New command `/typhon settings (global | world | volcano) [key] [value]` on both, permission `typhon.settings` on Paper. See [Settings](/.github/docs/settings.md).
 - Global settings: section `settings:` of `config.yml` (Paper), `config/typhon-server.json` (Fabric).
 - **No migration**: the files of earlier versions (`plugins/Typhon/Volcanoes`, the Fabric mod's `typhon/volcanoes.json`) are not read. Save files are read strictly; one that does not fit is set aside and reported, never guessed at.
