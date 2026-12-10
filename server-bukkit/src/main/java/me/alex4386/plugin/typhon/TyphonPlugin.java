@@ -113,7 +113,7 @@ public final class TyphonPlugin extends JavaPlugin {
                     TyphonBlueMapUtils.initialize();
                 });
             } catch (NoClassDefFoundError e) {
-                logger.warn(VolcanoLogClass.CORE, "Could not find BlueMapAPI, disabling BlueMap!");
+                TyphonBlueMapUtils.notifyBlueMapMissing();
             }
         }
 

@@ -34,7 +34,16 @@ public class TyphonBlueMapUtils {
   public static Map<Volcano, Long> lastRerender = new HashMap<>();
   public static long rerenderExpire = 1000 * 30;
 
+  /** BlueMap is optional: that it is not installed is said once, as information. */
+  public static void notifyBlueMapMissing() {
+    TyphonPlugin.enableBlueMap = false;
+    if (bluemapFailNotified) return;
+    bluemapFailNotified = true;
+    TyphonPlugin.logger.log(VolcanoLogClass.BLUE_MAP, "BlueMap is not installed: volcanoes are not shown on a map.");
+  }
+
   public static BlueMapAPI getBlueMapAPI() {
+    if (!TyphonPlugin.enableBlueMap) return null;
     if (TyphonPlugin.blueMap == null) {
       if (!isInitialized) {
         try {
@@ -42,12 +51,11 @@ public class TyphonBlueMapUtils {
 
           TyphonPlugin.logger.log(VolcanoLogClass.BLUE_MAP, "Bluemap Detected. Integrating...");
           initialize();
-        } catch(NoClassDefFoundError | NoSuchElementException e) {
-          if (!bluemapFailNotified) {
-            TyphonPlugin.logger.error(VolcanoLogClass.BLUE_MAP, "Failed to integrate with Bluemap! " + e.getLocalizedMessage());
-            bluemapFailNotified = true;
-          }
-
+        } catch(NoClassDefFoundError e) {
+          notifyBlueMapMissing();
+          return null;
+        } catch(NoSuchElementException e) {
+          // installed but not enabled yet: BlueMapAPI.onEnable tells the plugin when it is
           return null;
         }
       }
