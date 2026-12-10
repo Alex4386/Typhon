@@ -58,8 +58,19 @@ and the step that touches the differing text corrects it.
 - Reply texts name the sprint where they named ageing ("No reservoir yet. Use
   "/volcano Etna sprint <years>" to run its history ahead, or wait.").
 
-**Depth.** `scale.meltSourceDepth` stays 5000 m. The underground is not stretched to fit deep
-systems: the world holds the shallow part and the source at the bottom stands for the rest.
+**Depth follows the world.** 5 km is only what a vanilla world comes to; it is not a target.
+
+- The primary value is the underground scale, not the depth: `scale.underground` defaults to
+  40 m per block in every world. The depth of the melt source is then what the world has:
+  `scale.meltSourceDepth` = `scale.underground` × (datum − lava level), about 4.7 km in a vanilla
+  world and proportionally deeper in a height-extended one, where deep systems then fit at the
+  same resolution.
+- This reverses the foundation's derivation (depth fixed at 5000 m, scale derived). Precedence:
+  an explicit `scale.underground` wins; else an explicit `scale.meltSourceDepth` derives the scale
+  as before; else the 40 m default. A world with no finite bottom still needs an explicit depth.
+- S3 makes the change in `Settings`/`GeoScale` with its tests and the row in
+  `.github/docs/settings.md`. The foundation's rule that a world with fewer than 8 blocks of
+  underground needs an explicit value stays.
 
 **Deformation is a vector, and large deformation moves blocks.**
 
