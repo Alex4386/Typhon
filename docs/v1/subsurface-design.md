@@ -343,6 +343,16 @@ fault are what it leaves.
   - forecast and inspect: `/volcano <v> forecast` lists the stressed zones close to failure
     ("north flank, 0.8 of strength"), and the inspect tool gets a `stress` layer (how close to
     failure, plane, slip).
+- Life of the ground over an intrusion (owner, 2026-12-11). Activity needs two things at one
+  place: a path and heat. A rising dike makes both: failed cells above and beside it, and its
+  own heat. So features appear centred on the intrusion's trace while it is molten. When the
+  sheet freezes its heat flux falls as `1/√t` (2.6), the steam stops, features retire in the
+  order of their thresholds (geysers, then springs cool, then fumaroles), and the paths seal.
+  The broken, altered ground and the sulfur stay as the record. A frozen dike is itself tight
+  rock (`K` of plutonic rock across its plane), so it dams groundwater: the table stands higher
+  on its uphill side and cold springs can remain along it. A new intrusion re-uses the damaged
+  plane and the field wakes there first. Test: one dike pulse under a wet slope gives features
+  along its trace that all retire after the sheet freezes, in that order.
 - When it is evaluated: not every tick. A body re-evaluates the cells in its neighbourhood (a few
   body radii, on the heat grid's coarse levels) when its pressure, volume or a dike tip changed
   by a quantum, and a cell is re-tested when its pore pressure or the load above it changed
