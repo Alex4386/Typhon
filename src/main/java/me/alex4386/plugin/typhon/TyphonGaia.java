@@ -3,6 +3,8 @@ package me.alex4386.plugin.typhon;
 import me.alex4386.plugin.typhon.physics.MagmaSystemConfig;
 import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.VolcanoManager;
+import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
+import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentStatus;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import me.alex4386.plugin.typhon.volcano.utils.VolcanoNamer;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
@@ -114,7 +116,10 @@ public class TyphonGaia {
         return null;
     }
 
-    /** Creates a volcano with randomly drawn magma at the location; it stays manual until autostart is enabled. */
+    /**
+     * Creates a volcano with randomly drawn magma at the location; it stays manual until autostart is
+     * enabled, set up for a manual start the way it always was.
+     */
     public static Volcano spawnVolcano(Location target) {
         Block baseBlock = TyphonUtils.getHighestRocklikes(target);
         String name = VolcanoNamer.generate();
@@ -129,6 +134,13 @@ public class TyphonGaia {
                     minSupplyM3PerS * Math.pow(maxSupplyM3PerS / minSupplyM3PerS, random.nextDouble()));
             volcano.autoStart.reset(magma);
             volcano.mainVent.lavaFlow.settings.silicateLevel = magma.supply.silicaWt() / 100;
+
+            // Manual defaults only, by the legacy rule of thumb; an automatic eruption is styled by what it does.
+            VolcanoEruptStyle style = magma.supply.silicaWt() >= 55 ? VolcanoEruptStyle.VULCANIAN
+                    : random.nextDouble() < 0.2 ? VolcanoEruptStyle.STROMBOLIAN : VolcanoEruptStyle.HAWAIIAN;
+            volcano.mainVent.erupt.setStyle(style);
+            volcano.mainVent.erupt.autoConfig(false);
+            volcano.mainVent.setStatus(VolcanoVentStatus.MAJOR_ACTIVITY);
 
             volcano.trySave(true);
             TyphonPlugin.listVolcanoes.put(name, volcano);
