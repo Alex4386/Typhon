@@ -297,7 +297,10 @@ public class VolcanoLandslide {
         double x = xOffset * cos - zOffset * sin;
         double z = xOffset * sin + zOffset * cos;
 
-        Block baseBlock = this.vent.location.clone().add(x, 255, z).getBlock();
+        // from the top of the world, whatever its height: the surface is looked for downwards
+        org.bukkit.Location top = this.vent.location.clone().add(x, 0, z);
+        top.setY(top.getWorld().getMaxHeight() - 1);
+        Block baseBlock = top.getBlock();
         baseBlock = TyphonUtils.getHighestRocklikes(baseBlock);
 
         return TyphonUtils.getHighestRocklikes(baseBlock).getRelative(BlockFace.UP);

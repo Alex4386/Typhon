@@ -49,7 +49,10 @@ public final class TyphonMod implements ModInitializer {
     public static final String MOD_ID = "typhon";
     public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
-    /** Server ticks between two steps of the volcanoes, and between two states sent to clients. */
+    /**
+     * Server ticks between two steps of the magma systems, and between two states sent to clients.
+     * The lava is stepped every tick: its work budget is per step, and its blocks should move smoothly.
+     */
     public static final long PERIOD_TICKS = 10;
 
     /** What a user could expect and does not get yet; said in the command feedback. */
@@ -111,6 +114,9 @@ public final class TyphonMod implements ModInitializer {
         } catch (IOException e) {
             throw new IllegalStateException("Typhon cannot read its files of " + id + " in " + world.saveDirectory(), e);
         }
+        // the block changes of this host all reach the cached reads (a mixin on every change of a loaded
+        // chunk): nothing has to be read again on a timer
+        runtime.lava.terrainRefreshTicks = 0;
         Dimension in = new Dimension(id, level, world, runtime);
         dimensions.put(level, in);
         LevelData.RespawnData spawn = level.getServer().getRespawnData();
@@ -239,10 +245,14 @@ public final class TyphonMod implements ModInitializer {
     }
 
     private static void tick(MinecraftServer server) {
-        if (server.getTickCount() % PERIOD_TICKS != 0) return;
+        boolean period = server.getTickCount() % PERIOD_TICKS == 0;
         // the lava clock of each dimension runs at its world's time scale, whatever its volcanoes do
-        for (Dimension in : dimensions.values()) in.runtime().tick(PERIOD_TICKS);
+        for (Dimension in : dimensions.values()) in.runtime().tick(1);
         for (FabricVolcano volcano : volcanoes.values()) {
+            if (!period) {
+                volcano.stepLava(1);
+                continue;
+            }
             if (volcano.enabled()) {
                 EruptionDriver.Tick tick = volcano.step(PERIOD_TICKS);
                 if (tick.started()) announce(server, String.format("%s: the chamber wall failed, an eruption has started",
@@ -250,7 +260,7 @@ public final class TyphonMod implements ModInitializer {
                 if (tick.ended()) announce(server, String.format("%s: the conduit froze, the eruption is over (VEI %d)",
                         volcano.name, volcano.driver.system.classifier.vei()));
             }
-            volcano.stepLava(PERIOD_TICKS);
+            volcano.stepLava(1);
             if (modPlayers.isEmpty()) continue;
             // shortcut: every volcano of the dimension goes to every player with the mod in it;
             // filter by distance when worlds with many volcanoes show a need.

@@ -357,19 +357,6 @@ public class TyphonUtils {
         return null;
     }
 
-    public static void writeJSON(java.io.File file, org.json.simple.JSONObject jsonObject)
-            throws java.io.IOException {
-        writeString(file, jsonObject.toJSONString());
-    }
-
-    public static void writeString(java.io.File file, String string) throws java.io.IOException {
-        if (!file.exists()) file.createNewFile();
-
-        java.io.FileWriter writer = new java.io.FileWriter(file);
-        writer.write(string);
-        writer.close();
-    }
-
     public static String toLowerCaseDumbEdition(String pString) {
         if (pString != null) {
             char[] retChar = pString.toCharArray();
@@ -640,6 +627,7 @@ public class TyphonUtils {
                         for (int y = currentHeight; y > averageHeight; y--) {
                             Block b = targetBlock.getWorld().getBlockAt(targetBlock.getX(), y, targetBlock.getZ());
                             b.setType(Material.AIR);
+                            TyphonWorlds.changed(b);
                         }
                     }
                     
@@ -648,6 +636,7 @@ public class TyphonUtils {
                         for (int y = currentHeight + 1; y <= averageHeight; y++) {
                             Block b = targetBlock.getWorld().getBlockAt(targetBlock.getX(), y, targetBlock.getZ());
                             b.setType(smoothMaterial);
+                            TyphonWorlds.changed(b);
                         }
                     }
                 }
@@ -697,6 +686,7 @@ public class TyphonUtils {
             Block upperBlock = baseBlock.getRelative(BlockFace.UP);
             removeSeaGrass(upperBlock);
             baseBlock.setType(Material.WATER);
+            TyphonWorlds.changed(baseBlock);
         }
     }
 

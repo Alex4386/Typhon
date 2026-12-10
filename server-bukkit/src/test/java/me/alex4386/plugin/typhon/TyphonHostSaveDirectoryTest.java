@@ -35,37 +35,37 @@ class TyphonHostSaveDirectoryTest {
     }
 
     @Test
-    void theSaveFolderIsTheOneHoldingTheRegionFiles() throws Exception {
-        Path fresh = Files.createDirectories(dir.resolve("a"));
-        assertEquals(fresh, TyphonHost.saveDirectory(world(fresh, World.Environment.NORMAL, "overworld")),
-                "nothing saved yet: the world folder");
+    void theSaveFolderIsTheDimensionFolderOfTheWorldsKey() throws Exception {
+        Path level = Files.createDirectories(dir.resolve("a"));
+        assertEquals(level.resolve("dimensions").resolve("minecraft").resolve("overworld"),
+                TyphonHost.saveDirectory(world(level, World.Environment.NORMAL, "overworld")));
+        assertEquals(level.resolve("dimensions").resolve("minecraft").resolve("the_nether"),
+                TyphonHost.saveDirectory(world(level, World.Environment.NETHER, "the_nether")));
+        assertEquals(level.resolve("dimensions").resolve("minecraft").resolve("the_end"),
+                TyphonHost.saveDirectory(world(level, World.Environment.THE_END, "the_end")));
+        // a key with a path of several parts, as a datapack dimension has
+        assertEquals(level.resolve("dimensions").resolve("minecraft").resolve("moons").resolve("io"),
+                TyphonHost.saveDirectory(world(level, World.Environment.CUSTOM, "moons/io")));
 
-        Path rooted = Files.createDirectories(dir.resolve("b"));
-        Files.createDirectories(rooted.resolve("region"));
-        Files.createDirectories(rooted.resolve("DIM-1").resolve("region"));
-        assertEquals(rooted, TyphonHost.saveDirectory(world(rooted, World.Environment.NORMAL, "overworld")));
-
-        Path nether = Files.createDirectories(dir.resolve("c"));
-        Files.createDirectories(nether.resolve("DIM-1").resolve("region"));
-        assertEquals(nether.resolve("DIM-1"),
-                TyphonHost.saveDirectory(world(nether, World.Environment.NETHER, "the_nether")));
-
-        Path keyed = Files.createDirectories(dir.resolve("d"));
-        Path folder = keyed.resolve("dimensions").resolve("minecraft").resolve("the_end");
-        Files.createDirectories(folder.resolve("region"));
-        Files.createDirectories(keyed.resolve("DIM1").resolve("region"));
-        assertEquals(folder, TyphonHost.saveDirectory(world(keyed, World.Environment.THE_END, "the_end")),
-                "the keyed folder wins where both exist");
+        // a server that already answers with the dimension's folder
+        Path own = Files.createDirectories(dir.resolve("b").resolve("dimensions").resolve("minecraft").resolve("the_nether"));
+        assertEquals(own, TyphonHost.saveDirectory(world(own, World.Environment.NETHER, "the_nether")));
     }
 
     @Test
-    void theFolderIsLookedForOncePerWorld() throws Exception {
-        Path root = Files.createDirectories(dir.resolve("e"));
-        World world = world(root, World.Environment.NETHER, "the_nether");
-        assertEquals(root, TyphonHost.saveDirectory(world));
-        Files.createDirectories(root.resolve("DIM-1").resolve("region"));
-        assertEquals(root, TyphonHost.saveDirectory(world), "a running world's data does not move");
+    void aFreshWorldAndTheSameWorldAfterItsFirstSaveHaveTheSameFolder() throws Exception {
+        Path level = Files.createDirectories(dir.resolve("c"));
+        World world = world(level, World.Environment.NETHER, "the_nether");
+        Path fresh = TyphonHost.saveDirectory(world);
+
+        // the first save: chunks appear, in this layout and in the ones older servers used
+        Files.createDirectories(fresh.resolve("region"));
+        Files.createDirectories(level.resolve("region"));
+        Files.createDirectories(level.resolve("DIM-1").resolve("region"));
+        assertEquals(fresh, TyphonHost.saveDirectory(world), "a running world's data does not move");
+        // a restart: the folder is worked out again, and what the first session wrote is found
         TyphonHost.forget(world);
-        assertEquals(root.resolve("DIM-1"), TyphonHost.saveDirectory(world), "looked for again once the world was unloaded");
+        assertEquals(fresh, TyphonHost.saveDirectory(world), "nor does it move over a restart");
+        assertEquals(fresh, TyphonHost.saveDirectory(world(level, World.Environment.NETHER, "the_nether")));
     }
 }

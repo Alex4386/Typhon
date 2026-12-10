@@ -16,6 +16,7 @@ import net.minecraft.world.level.storage.LevelResource;
 
 import java.nio.file.Path;
 import java.util.EnumMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
 
 /** A dimension of a Fabric server (integrated or dedicated) as the simulation core sees it. */
@@ -59,18 +60,27 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         return DimensionType.getStorageFolder(level.dimension(), level.getServer().getWorldPath(LevelResource.ROOT));
     }
 
+    /** The kind each placed block is read back as: one identity lookup per block read. */
+    private static final Map<Block, BlockKind> READ = new IdentityHashMap<>();
+
+    static {
+        for (Map.Entry<BlockKind, Block> entry : PLACED.entrySet()) READ.put(entry.getValue(), entry.getKey());
+    }
+
+    /** The position of the block being read. Server thread only, as everything of a HostWorld. */
+    private static final BlockPos.MutableBlockPos READ_POS = new BlockPos.MutableBlockPos();
+
     @Override
     public BlockKind kind(int x, int y, int z) {
         LevelChunk chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
-        return chunk == null ? BlockKind.AIR : kind(chunk.getBlockState(new BlockPos(x, y, z)));
+        return chunk == null ? BlockKind.AIR : kind(chunk.getBlockState(READ_POS.set(x, y, z)));
     }
 
     private static BlockKind kind(BlockState state) {
         if (state.isAir()) return BlockKind.AIR;
         if (state.getFluidState().is(FluidTags.WATER)) return BlockKind.WATER; // waterlogged blocks too
-        for (Map.Entry<BlockKind, Block> entry : PLACED.entrySet()) {
-            if (state.is(entry.getValue())) return entry.getKey();
-        }
+        BlockKind placed = READ.get(state.getBlock());
+        if (placed != null) return placed;
         if (state.ignitedByLava()) return BlockKind.VEGETATION;
         return state.isSolid() ? BlockKind.ROCK : BlockKind.OTHER;
     }

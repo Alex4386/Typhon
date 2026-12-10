@@ -147,6 +147,7 @@ public class VolcanoBombListener implements Listener {
                 }
 
                 block.setType(Material.AIR);
+                TyphonWorlds.changed(block);
             }
 
             vent.record.addEjectaVolume(event.blockList().size());

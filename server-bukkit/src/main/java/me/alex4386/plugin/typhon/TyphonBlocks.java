@@ -51,6 +51,21 @@ public class TyphonBlocks {
      * @return true if the block was modified, false if blocked by WorldGuard
      */
     public static boolean setBlockType(Block block, Material material, Player player, boolean applyPhysics) {
+        if (!set(block, material, player, applyPhysics)) return false;
+        // Bukkit fires no event for a block set through the API: the world's cached reads hear of it here
+        TyphonWorlds.changed(block);
+        return true;
+    }
+
+    /**
+     * {@link #setBlockType(Block, Material, boolean)} for the blocks the simulation core writes
+     * ({@code HostWorld.place}): the core keeps its cached reads up to date for those itself.
+     */
+    static boolean setBlockTypeFromCore(Block block, Material material, boolean applyPhysics) {
+        return set(block, material, null, applyPhysics);
+    }
+
+    private static boolean set(Block block, Material material, Player player, boolean applyPhysics) {
         if (TyphonPlugin.worldGuard != null) {
             if (player == null) {
                 if (!TyphonPlugin.worldGuard.isAllowedAt(block.getLocation())) {

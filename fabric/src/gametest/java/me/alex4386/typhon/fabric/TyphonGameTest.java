@@ -37,6 +37,8 @@ public class TyphonGameTest {
                 .withPosition(Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO))).withSuppressedOutput();
 
         server.getCommands().performPrefixedCommand(source, "typhon delete gametest"); // left by a failed run
+        // the flat test world has one block under its sea level: too thin to derive the underground scale from
+        server.getCommands().performPrefixedCommand(source, "typhon settings world scale.underground 50");
         server.getCommands().performPrefixedCommand(source, "typhon create gametest");
         FabricVolcano volcano = TyphonMod.volcanoes.get("gametest");
         helper.assertTrue(volcano != null, "the command creates the volcano");
@@ -152,6 +154,8 @@ public class TyphonGameTest {
             left.lava().freezeAll(left.in.world());
             TyphonMod.remove(left);
         }
+        // the flat test world has one block under its sea level: too thin to derive the underground scale from
+        server.getCommands().performPrefixedCommand(source, "typhon settings world scale.underground 50");
         server.getCommands().performPrefixedCommand(source, "typhon create lavatest");
         FabricVolcano volcano = TyphonMod.volcanoes.get("lavatest");
         volcano.enabled(false); // only the lava is under test

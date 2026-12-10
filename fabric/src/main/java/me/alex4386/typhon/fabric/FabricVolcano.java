@@ -56,10 +56,6 @@ public final class FabricVolcano {
         this.z = core.record.ventZ;
         this.settings = core.settings;
         this.driver = core.driver;
-        // the block changes of this host all reach the cached reads: nothing has to be read again on a timer
-        lavaConfig.terrainRefreshSteps = 0;
-        LavaField restored = core.lava(VENT);
-        if (restored != null) restored.config.terrainRefreshSteps = 0;
     }
 
     /** False while the user has paused the magma system. */
@@ -166,6 +162,10 @@ public final class FabricVolcano {
                 lines.add(String.format("Lava field is behind: %.0f s of flow still to simulate (the field is too large for"
                         + " this time scale), %.0f m3 waiting at the vent, %d columns of rock waiting for their chunks",
                         flow.lagSeconds(), flow.pendingM3(), flow.waitingCells()));
+            }
+            if (flow.skippedSeconds() > 0) {
+                lines.add(String.format("Lava field runs in slow motion: %.0f s given up so far (lower scale.time, or raise"
+                        + " scale.horizontal, to let it keep up)", flow.skippedSeconds()));
             }
         }
         lines.add(String.format("Scale: %.2f m/block (%.2f below Y %d), %.2f s/tick, %.0f m3/block; /typhon settings volcano %s",

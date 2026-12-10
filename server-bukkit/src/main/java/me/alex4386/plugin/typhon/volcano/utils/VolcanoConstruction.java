@@ -133,6 +133,7 @@ public class VolcanoConstruction {
                 } else {
                     gapBlock.setType(raiseData.replacementMaterial);
                 }
+                TyphonWorlds.changed(gapBlock);
             }
             processingBlocks += raiseData.raiseAmount;
         }

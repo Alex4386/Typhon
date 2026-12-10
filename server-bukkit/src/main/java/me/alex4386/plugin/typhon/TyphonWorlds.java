@@ -69,6 +69,10 @@ import java.util.logging.Level;
  *
  * A runtime is used by one thread at a time: everything that touches one synchronizes on it (vents of
  * a world may be stepped by different region threads on Folia; events, commands and the web come from others).
+ * Block changes do not wait for that lock on Folia: they are noted in a queue that whoever next
+ * steps or ticks the world empties first, so a region thread firing block events is not held up by
+ * another region's lava step. shortcut: the fields of one world still share that one lock, and
+ * {@link #holds} takes it; shard the lava per region if eruptions in several regions of one world matter.
  */
 public final class TyphonWorlds implements Listener {
     /** The settings every world inherits: the {@code settings:} section of config.yml. */
@@ -77,6 +81,8 @@ public final class TyphonWorlds implements Listener {
     public static final String HOST = "paper";
 
     private static final Map<UUID, WorldRuntime> worlds = new ConcurrentHashMap<>();
+    /** Folia: block changes (x, y, z) not yet told to the world's cached reads. */
+    private static final Map<UUID, java.util.concurrent.ConcurrentLinkedQueue<int[]>> changes = new ConcurrentHashMap<>();
     private static StoreIo io;
     private static TyphonWorlds listener;
     private static int taskId = -1;
@@ -172,18 +178,43 @@ public final class TyphonWorlds implements Listener {
         return list;
     }
 
-    /** The plugin's own files of every volcano of a world. */
+    /** The plugin's own files of every volcano of a world: queued in the same store as the core's, by the same save. */
     private static void saveVolcanoes(WorldRuntime runtime) {
-        for (Volcano volcano : volcanoesOf(runtime)) volcano.trySave(true);
+        for (Volcano volcano : volcanoesOf(runtime)) volcano.write();
     }
+
+    /** The writer every world's store shares; the plugin's own files of a volcano go through it too. */
+    public static StoreIo io() {
+        StoreIo shared = io;
+        return shared != null ? shared : INLINE;
+    }
+
+    /** Before the worlds are opened and after they are closed nothing is queued: a write happens where it is asked. */
+    private static final StoreIo INLINE = StoreIo.inline(TyphonHost.INSTANCE::log);
 
     /** The world's lava clock runs at the world's time scale, whatever its volcanoes do. */
     private static void tick() {
-        for (WorldRuntime runtime : worlds.values()) {
+        for (Map.Entry<UUID, WorldRuntime> entry : worlds.entrySet()) {
+            WorldRuntime runtime = entry.getValue();
             synchronized (runtime) {
+                applyChanges(entry.getKey(), runtime);
                 runtime.tick(1);
             }
         }
+    }
+
+    /**
+     * Tells the world's cached reads the block changes noted since the last call. Call with the
+     * runtime's lock held, before stepping anything that reads the terrain.
+     */
+    public static void applyChanges(World world, WorldRuntime runtime) {
+        applyChanges(world.getUID(), runtime);
+    }
+
+    private static void applyChanges(UUID world, WorldRuntime runtime) {
+        java.util.concurrent.ConcurrentLinkedQueue<int[]> queue = changes.get(world);
+        if (queue == null) return;
+        for (int[] at = queue.poll(); at != null; at = queue.poll()) runtime.blockChanged(at[0], at[1], at[2]);
     }
 
     // ---- global settings: config.yml, section "settings" ----
@@ -245,11 +276,12 @@ public final class TyphonWorlds implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onWorldUnload(WorldUnloadEvent event) {
         WorldRuntime runtime = worlds.remove(event.getWorld().getUID());
+        changes.remove(event.getWorld().getUID());
         TyphonHost.forget(event.getWorld());
         if (runtime == null) return;
         for (Volcano volcano : volcanoesOf(runtime)) {
-            volcano.trySave(true);
             volcano.shutdown(false);
+            volcano.write();
             TyphonPlugin.listVolcanoes.remove(volcano.name);
         }
         synchronized (runtime) {
@@ -276,12 +308,25 @@ public final class TyphonWorlds implements Listener {
     }
 
     // ---- block changes: the cached reads of the world hear of every one Bukkit reports ----
-    // Paper has no single block-change event, so this is a list, and WorldReads also expires what it
-    // has not read again for LavaConfig.terrainRefreshSteps internal steps.
+    // Paper has no single block-change event, so this is a list; the plugin's own writes come in through
+    // TyphonBlocks. What neither sees (/fill, /setblock, other plugins) is found by the staggered
+    // re-read of LavaWorld.terrainRefreshTicks.
 
-    private static void changed(Block block) {
-        WorldRuntime runtime = worlds.get(block.getWorld().getUID());
+    /**
+     * A block changed, by anything but the core's own writes: an event, or the plugin's own engines
+     * (bombs, ash, cones and calderas, landslides, succession), which set blocks through the API
+     * where no event is fired.
+     */
+    public static void changed(Block block) {
+        UUID id = block.getWorld().getUID();
+        WorldRuntime runtime = worlds.get(id);
         if (runtime == null) return;
+        if (TyphonMultithreading.isPaperMultithread && !Thread.holdsLock(runtime)) {
+            // another region may be stepping its lava under the lock: noted, and told before the next step
+            changes.computeIfAbsent(id, k -> new java.util.concurrent.ConcurrentLinkedQueue<>())
+                    .add(new int[] {block.getX(), block.getY(), block.getZ()});
+            return;
+        }
         synchronized (runtime) {
             runtime.blockChanged(block.getX(), block.getY(), block.getZ());
         }

@@ -351,9 +351,12 @@ public class VolcanoController {
                 } catch (Exception ignored) {}
                 json.put("lowestCoreY", lowestCoreY);
 
+                // null where the world cannot be asked: a sea level is never assumed
+                Integer seaLevel = null;
                 try {
-                    json.put("seaLevel", vent.location != null && vent.location.getWorld() != null ? vent.location.getWorld().getSeaLevel() : 63);
-                } catch (Exception ignored) { json.put("seaLevel", 63); }
+                    if (vent.location != null && vent.location.getWorld() != null) seaLevel = vent.location.getWorld().getSeaLevel();
+                } catch (Exception ignored) {}
+                json.put("seaLevel", seaLevel);
 
                 try {
                     json.put("averageVentHeight", vent.isCacheInitialized() ? vent.averageVentHeight() : baseY);

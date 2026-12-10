@@ -167,11 +167,13 @@ public class VolcanoVentConfigNodeManager {
                 .set((v, s) -> {
                     double value = setting.type != Setting.Type.TOGGLE ? Double.parseDouble(s)
                             : s.equals("-1") ? Settings.INHERIT : Boolean.parseBoolean(s) ? 1 : 0;
-                    // a re-scale freezes the volcano's lava; here, so that it becomes the plugin's rock and is counted
-                    if (setting.apply == Setting.Apply.PINNED && value != v.volcano.core.settings.getOrNaN(setting)
-                            && (value == Settings.INHERIT || setting.check(value) == null)) {
-                        for (VolcanoVent vent : v.volcano.manager.getVents()) vent.lavaFlow.cooldownAll();
+                    // a re-scale freezes the volcano's lava; here, so that it becomes the plugin's rock and is
+                    // counted. Only a real one: -1 where the pin already is what the world says changes nothing.
+                    boolean rescales;
+                    synchronized (v.volcano.runtime()) {
+                        rescales = v.volcano.core.rescales(setting, value);
                     }
+                    if (rescales) for (VolcanoVent vent : v.volcano.manager.getVents()) vent.lavaFlow.cooldownAll();
                     SetResult result;
                     synchronized (v.volcano.runtime()) {
                         result = v.volcano.core.set(setting, value);

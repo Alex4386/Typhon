@@ -298,7 +298,9 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     }
 
     private void stepField(double seconds) {
-        synchronized (runtime()) {
+        WorldRuntime runtime = runtime();
+        synchronized (runtime) {
+            TyphonWorlds.applyChanges(vent.location.getWorld(), runtime);
             field.step(world(), seconds);
         }
     }

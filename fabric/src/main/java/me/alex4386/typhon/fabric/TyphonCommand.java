@@ -19,6 +19,8 @@ import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 
+import me.alex4386.typhon.core.lava.LavaField;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiFunction;
@@ -70,7 +72,10 @@ public final class TyphonCommand {
                 .then(Commands.literal("delete").then(volcano().executes(on((c, v) -> {
                     // lava still molten freezes where it stands: left as vanilla lava it would start to run
                     v.lava().freezeAll(v.in.world());
-                    int waiting = v.lava().stats().waitingCells();
+                    // cells() counts the molten lava read from disk that still waits for its chunk, which
+                    // freezeAll cannot reach; waitingCells() the frozen lava that is not written yet
+                    LavaField.Stats left = v.lava().stats();
+                    int waiting = left.cells() + left.waitingCells();
                     if (waiting > 0) {
                         // deleted now, its lava there would be vanilla lava when those chunks load
                         v.enabled(false);

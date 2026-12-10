@@ -1,6 +1,7 @@
 package me.alex4386.plugin.typhon.volcano;
 
 import me.alex4386.plugin.typhon.TyphonUtils;
+import me.alex4386.plugin.typhon.TyphonWorlds;
 
 import org.json.simple.JSONObject;
 import org.json.simple.parser.ParseException;
@@ -11,6 +12,10 @@ import java.nio.file.NotDirectoryException;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * The plugin's own files of a volcano, in the folder {@code paper} of the volcano's folder in its
+ * world's store: {@code core.json}, {@code mainVent.json} and {@code vents/<name>.json}.
+ */
 public class VolcanoDataLoader {
     public Volcano volcano;
 
@@ -37,20 +42,16 @@ public class VolcanoDataLoader {
         return TyphonUtils.parseJSON(file);
     }
 
-    public void setupDirectory() {
-        File ventDir = this.getFile(ventsDirname);
-
-        ventDir.mkdirs();
-    }
-
+    /** The files of a folder; none where it does not exist (a volcano without sub vents has no vents folder). */
     public File[] getDirectoryFiles(String dirname) throws IOException {
         File dir = this.getFile(dirname);
-        Map<String, JSONObject> map = new HashMap<>();
-
+        if (!dir.exists()) return new File[0];
         if (!dir.isDirectory())
             throw new NotDirectoryException(dir.getAbsolutePath() + " is not a directory!");
 
-        return dir.listFiles();
+        File[] files = dir.listFiles();
+        if (files == null) throw new IOException(dir.getAbsolutePath() + " cannot be listed");
+        return files;
     }
 
     public Map<String, JSONObject> getJSONsFromDirectoryToMap(String dirname)
@@ -71,10 +72,11 @@ public class VolcanoDataLoader {
         return map;
     }
 
+    /** Queued behind the writes of the same store, so that a write asked for earlier cannot bring the file back. */
     public void deleteJSONFromDirectory(String dirname, String filename) {
-        File dir = this.getFile(dirname);
-        File config = new File(dir.getPath(), filename + ".json");
-        config.delete();
+        String relative = dirname + "/" + filename + ".json";
+        written.remove(relative);
+        if (volcano.basePath != null) TyphonWorlds.io().delete(volcano.basePath.resolve(relative));
     }
 
     public Map<String, JSONObject> getSubVentConfigs() throws IOException, ParseException {
@@ -85,25 +87,32 @@ public class VolcanoDataLoader {
         this.deleteJSONFromDirectory(ventsDirname, string);
     }
 
-    public void setCoreConfig(JSONObject jsonObject) throws IOException {
-        File file = this.getFile(coreFilename);
-        TyphonUtils.writeJSON(file, jsonObject);
+    public void setCoreConfig(JSONObject jsonObject) {
+        put(coreFilename, jsonObject);
     }
 
-    public void setMainVentConfig(JSONObject jsonObject) throws IOException {
-        File file = this.getFile(mainVentFilename);
-        TyphonUtils.writeJSON(file, jsonObject);
+    public void setMainVentConfig(JSONObject jsonObject) {
+        put(mainVentFilename, jsonObject);
     }
 
-    public void setSubDirectoryJSONFile(String dirname, String filename, JSONObject jsonObject)
-            throws IOException {
-        File dir = this.getFile(dirname);
-        File file = new File(dir.getPath(), filename + ".json");
-
-        TyphonUtils.writeJSON(file, jsonObject);
+    public void setSubVentConfig(String name, JSONObject jsonObject) {
+        put(ventsDirname + "/" + name + ".json", jsonObject);
     }
 
-    public void setSubVentConfig(String name, JSONObject jsonObject) throws IOException {
-        setSubDirectoryJSONFile(ventsDirname, name, jsonObject);
+    /** What each file (by its path in the volcano's folder) was last handed to the store as. */
+    private final Map<String, String> written = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Hands a file to the world's store, which writes it as the core's own files: on the writer
+     * thread, as a temporary file that is forced to disk and renamed over the old one, so a crash
+     * leaves the old file or the new one and never half of one. A file that has not changed since it
+     * was last handed over is not written again; one whose write failed is.
+     */
+    private void put(String relative, JSONObject json) {
+        if (volcano.basePath == null) return;
+        String text = json.toJSONString();
+        if (text.equals(written.put(relative, text))) return;
+        byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        TyphonWorlds.io().write(volcano.basePath.resolve(relative), () -> bytes, () -> written.remove(relative, text));
     }
 }

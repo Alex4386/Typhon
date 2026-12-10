@@ -14,7 +14,6 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.TileState;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.Map;
@@ -76,13 +75,14 @@ public final class TyphonHost implements Host {
     }
 
     /**
-     * The folder that holds a world's {@code region} folder: the world's own folder, or the
-     * dimension folder inside it where the server keeps one ({@code DIM-1}, {@code DIM1},
-     * {@code dimensions/<namespace>/<path>}). Found by looking, so that it is right whichever layout
-     * the server version uses; a world with no chunks saved yet gets the world folder itself.
+     * The folder the server keeps a world's chunks in: {@code dimensions/<namespace>/<path>} of the
+     * world's key under the level folder, which is where Minecraft 26 stores every dimension, the
+     * overworld included (the same folder the Fabric mod takes from the game). It follows from the
+     * world's path and key alone and never from what has been saved so far: a world gets the same
+     * folder on its first start, before a single chunk is on disk, as on every later one.
      */
     public static Path saveDirectory(World world) {
-        // found once per world: the engines make a HostWorld per step
+        // worked out once per world: the engines make a HostWorld per step
         return SAVE_DIRECTORIES.computeIfAbsent(world.getUID(), id -> findSaveDirectory(world));
     }
 
@@ -95,18 +95,9 @@ public final class TyphonHost implements Host {
 
     private static Path findSaveDirectory(World world) {
         Path root = world.getWorldPath();
-        if (Files.isDirectory(root.resolve("region"))) return root;
-        Path keyed = root.resolve("dimensions").resolve(world.getKey().getNamespace()).resolve(world.getKey().getKey());
-        Path legacy = switch (world.getEnvironment()) {
-            case NETHER -> root.resolve("DIM-1");
-            case THE_END -> root.resolve("DIM1");
-            default -> null;
-        };
-        if (Files.isDirectory(keyed.resolve("region"))) return keyed;
-        if (legacy != null && Files.isDirectory(legacy.resolve("region"))) return legacy;
-        if (Files.isDirectory(keyed)) return keyed;
-        if (legacy != null && Files.isDirectory(legacy)) return legacy;
-        return root;
+        Path dimension = Path.of("dimensions", world.getKey().getNamespace()).resolve(world.getKey().getKey());
+        // a server whose API already answers with the dimension's own folder
+        return root.endsWith(dimension) ? root : root.resolve(dimension);
     }
 
     @Override
@@ -226,7 +217,7 @@ public final class TyphonHost implements Host {
                 // queue: the engines read the world back and must find what they wrote. Without block physics, so
                 // a lava block placed here is not picked up by the vanilla fluid tick. WorldGuard is checked and
                 // CoreProtect told inside setBlockType.
-                if (TyphonBlocks.setBlockType(block, chosen, false) && writes != null) {
+                if (TyphonBlocks.setBlockTypeFromCore(block, chosen, false) && writes != null) {
                     writes.written(block, kind);
                 }
             }

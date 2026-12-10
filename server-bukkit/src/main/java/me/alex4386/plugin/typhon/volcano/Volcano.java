@@ -37,7 +37,6 @@ public class Volcano implements Listener {
     public Path basePath;
     public String name;
 
-    long lastSave = System.currentTimeMillis();
 
     // Core data
     public Location location;
@@ -116,8 +115,8 @@ public class Volcano implements Listener {
             this.load();
             this.startup();
         } else {
+            // its files are written with the world, like everything else of it
             logger.log(VolcanoLogClass.CORE, "Typhon is setting up Volcano " + this.name + " for this server.");
-            this.save(true);
             this.startup(); // as after a restart: a volcano is the same before and after one
         }
     }
@@ -151,6 +150,7 @@ public class Volcano implements Listener {
             }
             throw e;
         }
+        volcano.write();
         synchronized (runtime) {
             runtime.save(); // a volcano exists from the moment it is created, not from the next world save
         }
@@ -282,48 +282,49 @@ public class Volcano implements Listener {
         TyphonBlueMapUtils.addVolcanoVentOnMap(vent);
     }
 
+    /** {@link #trySave(boolean)}. */
     public boolean trySave() {
         return this.trySave(false);
     }
 
+    /**
+     * Says that something of the volcano changed that is worth keeping. Nothing is written here:
+     * the plugin's files of a volcano are written when the server saves its world, together with
+     * what the core holds of it and with the blocks, so that after a crash all three are of the same
+     * moment. {@link #save(boolean)} writes at once.
+     */
     public boolean trySave(boolean force) {
-        try {
-            this.save(force);
-            return true;
-        } catch (IOException e) {
-            return false;
-        }
+        return true;
     }
 
     public void save() throws IOException {
-        this.save(false);
+        this.save(true);
     }
 
     /**
-     * Writes the plugin's own files of the volcano ({@code paper/}). What the core holds (settings,
-     * magma system, lava) is written with the world, by the world's runtime.
+     * Writes the volcano now, outside a world save: the plugin's own files and what the core holds
+     * (settings, magma system, lava) of its world. For an admin's explicit save.
      */
     public void save(boolean force) throws IOException {
-        if (basePath == null) return; // a world that keeps nothing
-        if (!force) {
-            int timeframe = 10;
-            if (System.currentTimeMillis() - lastSave < timeframe * 1000) return;
+        this.write();
+        WorldRuntime runtime = runtime();
+        synchronized (runtime) {
+            runtime.save();
         }
+    }
 
-        logger.debug(VolcanoLogClass.CORE, "Saving...");
-        this.dataLoader.setupDirectory();
+    /**
+     * Hands the plugin's own files of the volcano ({@code paper/}) to its world's store, which writes
+     * those that changed (temporary file, forced to disk, renamed over the old one) on its writer
+     * thread. Called whenever the world is saved; see {@link TyphonWorlds}.
+     */
+    public void write() {
+        if (basePath == null) return; // a world that keeps nothing, or a deleted volcano
         this.dataLoader.setCoreConfig(this.exportConfig());
         this.dataLoader.setMainVentConfig(this.mainVent.exportConfig());
-
         for (Map.Entry<String, VolcanoVent> subVentEntry : this.subVents.entrySet()) {
-            String name = subVentEntry.getKey();
-            VolcanoVent vent = subVentEntry.getValue();
-
-            this.dataLoader.setSubVentConfig(name, vent.exportConfig());
+            this.dataLoader.setSubVentConfig(subVentEntry.getKey(), subVentEntry.getValue().exportConfig());
         }
-        logger.debug(VolcanoLogClass.CORE, "Save Complete.");
-
-        lastSave = System.currentTimeMillis();
     }
 
     /** Stops the volcano, freezes its lava and deletes it with its folder. */
@@ -353,7 +354,7 @@ public class Volcano implements Listener {
         if (other != null && other != this) throw new IllegalArgumentException("a volcano named \"" + other.name + "\" exists already");
         logger.log(VolcanoLogClass.CORE, "Renaming...");
 
-        this.save(true);
+        this.write(); // queued before the folder moves
         WorldRuntime runtime = runtime();
         synchronized (runtime) {
             runtime.rename(core, newName);
