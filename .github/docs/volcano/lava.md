@@ -28,7 +28,10 @@ A column of the field is shown as whole blocks standing on the ground:
 - Vanilla lava levels are not used: a column is full blocks or nothing. Lava thinner than 1/8 of a block is not shown while it flows; when it freezes, its volume is placed as scattered whole blocks so the total stays right. With the default scale a block is about 10 m, thicker than most real lava flows, so thin sheets appear as rock building up rather than as a visible lava surface. Lower `scale:metresPerBlock` to see more of the flow itself.
 - The lava blocks are placed without block updates and vanilla flow out of them is cancelled, so lava moves only where the simulation moves it. It still burns and hurts as vanilla lava does.
 - Lava never loads chunks. It flows in loaded chunks and keeps the chunks it is moving in from unloading; an unloaded chunk and a WorldGuard region without the build flag act as walls. With the vent's own chunk unloaded, the lava waits.
-- Lava in flight is not saved by the plugin: on shutdown and on `quickcool` it freezes where it stands. (Lava that was flowing under a version before the lava field was simply dropped on shutdown as well.)
+- On shutdown and on `quickcool` lava freezes where it stands. The field is also written to the volcano's folder (`lava/<vent>.bin`, every minute while it holds anything): after a crash the flow goes on from there, and rock that could not be placed because its chunk was not loaded or is protected is placed once it can be.
+- A lava bucket joins a vent's field only when emptied into the vent or on or beside lava of that field; anywhere else it is vanilla lava.
+- A column holds the lava of one vent at a time: where two vents' flows meet, the second ponds against the first until it has frozen.
+- `scale:cubicMetresPerBlock` only sets how much erupted volume a block stands for. Raising it makes the same eruption a smaller flow; slopes stay as the blocks show them.
 
 ### Supply
 

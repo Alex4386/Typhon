@@ -246,7 +246,7 @@ me.alex4386.plugin.typhon/
 /volcano <name> mainvent config level:gasContent <0.0-1.0>      # Gas content
 
 # Flow behavior
-/volcano <name> mainvent config lavaflow:delay <ticks>          # Flow speed
+/volcano <name> mainvent config lavaflow:supply <m3_per_second> # Effusion rate (0 = typical for the style)
 ```
 - Realistic silica content variation (41-90%):
   - Ultramafic (<41%): Deepslate/Netherrack

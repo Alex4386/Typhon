@@ -131,9 +131,9 @@ me.alex4386.plugin.typhon/
 # 0.4-0.7 = moderate explosions
 # 0.8-1.0 = violent explosions
 
-# Adjust flow speed
-/volcano MyVolcano mainvent config lavaflow:delay 20
-# Lower = faster flow, Higher = slower flow (in ticks)
+# Adjust the effusion rate (m3/s of lava; 0 = the typical rate of the eruption style)
+/volcano MyVolcano mainvent config lavaflow:supply 10
+# Less supply = a shorter, smaller flow. How far lava runs follows from its supply, composition and cooling.
 ```
 
 **Lava compositions by silica level**:
@@ -422,7 +422,7 @@ ash:fullPyroclasticFlowProbability <0.0-1.0>
 # Higher values = longer-range pyroclastic flows
 
 # Lava Flow
-lavaflow:delay <ticks>              # Flow speed (lower = faster)
+lavaflow:supply <m3_per_second>     # Effusion rate (0 = typical for the style)
 lavaflow:silicaLevel <0.0-1.0>      # Viscosity (lower = more fluid)
 lavaflow:gasContent <0.0-1.0>       # Explosivity (higher = more explosive)
 lavaflow:usePouredLava <true|false> # Count player-poured lava
@@ -480,13 +480,13 @@ geothermal:deterMobSpawn <true|false>    # Prevent mob spawning
 ### "How do I make lava flow faster/slower?"
 
 ```bash
-# Faster flow (lower delay)
-/volcano <name> mainvent config lavaflow:delay 10
+# More lava (a longer flow)
+/volcano <name> mainvent config lavaflow:supply 100
 
-# Slower flow (higher delay)
-/volcano <name> mainvent config lavaflow:delay 40
+# Less lava (a shorter flow)
+/volcano <name> mainvent config lavaflow:supply 5
 
-# Default is around 20 ticks
+# Default is 0: the typical real-world rate of the eruption style
 ```
 
 ### "How do I make eruptions more/less explosive?"
@@ -524,8 +524,8 @@ Use the multi-phase building workflow (Section 4):
 # Option 1: Higher silica (more viscous)
 /volcano <name> mainvent config lavaflow:silicaLevel 0.70
 
-# Option 2: Slower flow
-/volcano <name> mainvent config lavaflow:delay 50
+# Option 2: Less supply
+/volcano <name> mainvent config lavaflow:supply 1
 
 # Option 3: Emergency stop
 /volcano <name> mainvent stop
@@ -594,7 +594,7 @@ Yes, succession automatically removes surface ores:
 1. **Limit concurrent eruptions**: Multiple active volcanoes strain server
 2. **Use quickcool sparingly**: Emergency only, disrupts realism
 3. **Configure bomb counts**: Lower explosion:scheduler:size for performance
-4. **Adjust flow delays**: Higher lavaflow:delay reduces processing
+4. **Lower the supply**: A smaller lavaflow:supply makes a smaller lava field, which is less to process
 5. **Succession probability**: Lower values reduce background processing
 
 ### Server Admin Tools
@@ -1518,8 +1518,8 @@ See [Changes from Diwaly's Volcano Plugin](/.github/docs/changes_from_diwaly.md)
 # Increase viscosity
 /volcano <name> mainvent config lavaflow:silicaLevel 0.70
 
-# Slow down flow
-/volcano <name> mainvent config lavaflow:delay 40
+# Reduce the flow
+/volcano <name> mainvent config lavaflow:supply 5
 
 # Emergency stop
 /volcano <name> quickcool
@@ -1530,8 +1530,8 @@ See [Changes from Diwaly's Volcano Plugin](/.github/docs/changes_from_diwaly.md)
 # Reduce bomb count
 /volcano <name> mainvent config explosion:scheduler:size 5
 
-# Slow down lava
-/volcano <name> mainvent config lavaflow:delay 30
+# Less lava
+/volcano <name> mainvent config lavaflow:supply 5
 
 # Stop eruption
 /volcano <name> mainvent stop
