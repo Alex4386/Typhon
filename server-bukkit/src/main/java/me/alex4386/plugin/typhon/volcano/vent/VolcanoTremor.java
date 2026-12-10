@@ -51,7 +51,7 @@ public class VolcanoTremor {
         if (scheduleID >= 0) {
             return;
         }
-        TyphonScheduler.registerGlobalTask(
+        scheduleID = TyphonScheduler.registerGlobalTask(
                         () -> {
                             if (!vent.isExploding()) {
                                 // runTremorCycle();
