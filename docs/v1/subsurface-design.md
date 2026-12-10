@@ -1360,6 +1360,31 @@ km³, so its first expression costs lighting updates. Those are paid inside the 
 in enclosed rock where light does not propagate; `ExpressionBenchmark` and a Fabric game test
 report the cost per 1000 lava blocks, and the MAGMA share is the knob if it is too high.
 
+**Approach cues (owner, 2026-12-10).** A player mining towards a body must be able to tell before
+breaking into lava. The warning is a ladder of cues, each driven by the heat field or the magma
+fraction, from the outside in:
+
+| Quantity at the block | Cue | Step |
+|---|---|---|
+| rock or cave air ≥ `effects.warmRock` (60 °C) | sparse heat-shimmer particles on exposed rock faces, low ambient rumble | S5 |
+| ≥ 100 °C | water touching the rock boils away with steam (the kept evaporation effect); exposed hot faces hiss | S5 |
+| `peakC` ≥ 300 °C | `Alteration.BAKE` (above) | S4 |
+| wall rock above its solidus, `m` rising from 0 | `MAGMA_BLOCK` speckle whose density is `m` (rule below) | S4 |
+| `m` high and X < lock-up | `LAVA` | S4 |
+
+- The speckle is the mush rule of the table above applied to a wall cell that is melting: the
+  count of magma blocks is `round(m × blocksPerCell)`, so it grows as the cell melts. Within the
+  ranking, ties and near-ties are broken by a per-block coordinate hash, so a melting wall shows
+  scattered magma blocks that close up into a shell, not a slab that appears along a cell edge.
+- The conductive aureole is thin at world scale (tens of metres in a simulated century: one or two
+  blocks vertically, a few horizontally), wider where groundwater carries the heat. So S5 also
+  gives a ranged cue that does not depend on the aureole's width: a viewer within
+  `effects.magmaCueRange` (12 blocks) of a shown lava or magma block of a body, through rock, hears
+  the rumble and sees dust fall from the ceiling, stronger when nearer. The distance comes from
+  `FieldView`; no block is changed.
+- 60 °C, 12 blocks and the particle rates are presentation constants: list them in 2.12.
+- Vanilla gives one more cue for free: a solid block with lava above it drips lava particles.
+
 **Change-driven.** A cell is queued when its class or count changes (X crossing lock-up, T crossing
 the solidus, `m` crossing a block's worth, `peakC` crossing the grade). The queue goes to
 `BlockWriter` (priority `MAGMA`, nearest viewer first). The `shown` mask of the cell (one bit per
