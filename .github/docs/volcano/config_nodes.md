@@ -26,7 +26,7 @@
 | **lavaflow:usePouredLava** | Whether a lava bucket emptied on open ground joins the nearest vent's lava field instead of becoming a vanilla lava source (default: `true`) |
 | **lavaflow:allowPickUp** | Allow players to pick up the volcanic lava with a bucket (default: `false`) |
 
-Removed: `lavaflow:flowed` and `lavaflow:delay`. They were tick counts (how long a lava block lived); lava now stops when it has cooled. Old save files that still carry them load, and the values are ignored.
+Removed: `lavaflow:flowed` and `lavaflow:delay`. They were tick counts (how long a lava block lived); lava now stops when it has cooled.
 
 ## Bombs
 | **Parameter**                | **Description**                                               |
@@ -78,7 +78,7 @@ These nodes belong to the whole volcano; you can reach them through any of its v
 | **magma:roofStrengthPa** | Chamber underpressure at which the summit collapses into a caldera (Pa). |
 | **magma:conduitRadiusM** | Radius of the conduit (m). Controls how fast an eruption drains the chamber. |
 | **magma:&lt;name&gt;** | Every other numeric field of `MagmaSystemConfig` under its own name; the name ends in its unit. Tab completion lists them. |
-| **scale.horizontal**, **scale.time**, **scale.volume**, **scale.lavaDisplayThickness**, … | Every [setting](../settings.md) a volcano may hold, under its settings key. Shows the value in effect; takes a number, or `-1` to follow the world again. |
+| **scale.horizontal**, **scale.time**, **scale.volume**, **scale.lavaDisplayThickness**, … | Every [setting](../settings.md) a volcano may hold, under its settings key. Shows the value in effect and where it comes from (this volcano, its world, the server, or the default); takes a number, or `-1` to follow the world again. The same as `/typhon settings volcano <name> <key> [value]`. |
 
 ## Vent
 | **Parameter**         | **Description**                                                                                                   |

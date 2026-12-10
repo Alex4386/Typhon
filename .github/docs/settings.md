@@ -5,8 +5,14 @@
 
 Typhon simulates in real units (metres, seconds, m³) and converts to blocks and ticks only where it touches the world. The settings on this page say how that conversion is done and how fast the slow processes run. The plugin and the Fabric mod share them.
 
-> [!NOTE]
-> This page describes the settings model of v1. The commands and config nodes that read and change these settings are being added with the rest of the v1 foundation work; until then the hosts still use the `scale:*` nodes described in [Automatic volcanoes](/.github/docs/gaia.md).
+## Reading and changing settings
+| Layer | Plugin (Paper) | Fabric mod | Stored in |
+|---|---|---|---|
+| global | `/typhon settings global [key] [value]` | `/typhon settings global [key] [value]` | Paper: the `settings:` section of `plugins/Typhon/config.yml`. Fabric: `config/typhon-server.json`. |
+| world | `/typhon settings world <world> [key] [value]` | `/typhon settings world [key] [value]` (the dimension you are in) | `typhon/world.json` in the world's save folder |
+| volcano | `/typhon settings volcano <volcano> [key] [value]`, or the config node of the same name: `/vol <name> mainvent config scale.time 60` | `/typhon settings volcano <name> [key] [value]` | `volcano.json` of the volcano |
+
+Without a key the command lists every setting of that layer with where its value comes from; with a key it shows that one; with a value it sets it. `/typhon settings` alone shows the global layer. On Paper the command needs the permission `typhon.settings`. A file with a setting Typhon does not know is not loaded: it is set aside under another name and reported in the log.
 
 ## Layers
 Every setting is looked up through four layers:

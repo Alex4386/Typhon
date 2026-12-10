@@ -39,7 +39,7 @@ All tunables are [config nodes](./volcano/config_nodes.md#magma-system) of any v
 ```
 
 ### Scale
-Real volcanoes do not fit in a Minecraft world, so scale settings translate between the two. They are [settings](./settings.md) of the volcano, set like any config node under their settings key (`-1` follows the world again):
+Real volcanoes do not fit in a Minecraft world, so scale settings translate between the two. They are [settings](./settings.md) of the volcano, set like any config node under their settings key (`-1` follows the world again). A volcano that does not set one follows its world, and the world the server: `/typhon settings world <world> scale.time 60` or `/typhon settings global scale.time 60` changes it for all of them at once.
 
 | Node | Meaning | Default |
 |---|---|---|

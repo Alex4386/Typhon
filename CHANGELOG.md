@@ -16,17 +16,24 @@ Lava is now simulated by Typhon's physics core (thickness, temperature and crust
 - Rock that lava froze to stays warm, and the next lava over it runs further.
 - A lava field only works on the part that moves: ponded and stagnant lava costs almost nothing per tick.
 - The scales of a volcano are [settings](/.github/docs/settings.md): the config nodes `scale.horizontal`, `scale.time`, `scale.volume` and `scale.lavaDisplayThickness` replace `scale:metresPerBlock`, `scale:secondsPerTick` and `scale:cubicMetresPerBlock`.
-- Lava in flight is not kept across a restart in this development version (it freezes on shutdown); the world save takes it over in the next step.
+- Lava is saved with the world and flows on after a restart. Lava in unloaded chunks waits for its chunk.
+
+### Volcanoes are saved with the world
+- Everything Typhon stores is in the folder `typhon` of the world's (dimension's) save folder and is written when the world saves: `world.json`, `volcanoes/<name>/volcano.json` and region files for per-block data. See [Installation](/.github/docs/installation.md).
+- The plugin and the Fabric mod read and write the same files: a world moves between them with its volcanoes.
+- New command `/typhon settings (global | world | volcano) [key] [value]` on both, permission `typhon.settings` on Paper. See [Settings](/.github/docs/settings.md).
+- Global settings: section `settings:` of `config.yml` (Paper), `config/typhon-server.json` (Fabric).
+- **No migration**: the files of earlier versions (`plugins/Typhon/Volcanoes`, the Fabric mod's `typhon/volcanoes.json`) are not read. Save files are read strictly; one that does not fit is set aside and reported, never guessed at.
+- Removed: `/vol <name> start` and `stop` (deprecated aliases), `/typhon timescale` on Fabric (use `/typhon settings`), `autostart.json`.
 
 **Removed**
-- Config nodes `lavaflow:flowed` and `lavaflow:delay` (lifetime of a lava block in ticks). Old save files load; the values are ignored.
+- Config nodes `lavaflow:flowed` and `lavaflow:delay` (lifetime of a lava block in ticks).
 - `lavadome reset`, and the saved `lavaDome` section (`baseLocation`, `baseY`, `plumbedLava`). A dome is now lava of the same field that is too stiff to flow away.
 - The automatic dome "ooze" and "explode" dice. `lavadome explode` still triggers a pyroclastic flow by hand.
 - Ore generation in cooling lava, the under-fill and lava-extension ("plumbing") mechanics, the lite/pillow fake-fluid modes, and the 10-block offset of bomb lava landing in water.
 - Web API fields `plumbedBlocksPerSecond`, `successfulPlumbsPerSecond`, `normalFlowEndBlocks`, `pillowFlowEndBlocks`, `underfillTargets`, `underfillLavaBlocks`, `terminalLavaBlocks`; replaced by `lavaSupplyM3PerS`, `lavaMoltenM3`, `lavaSolidifiedM3`, `lavaLagSeconds`.
 
 **Changed**
-- Lava that was in flight when a server running the previous version stopped is not carried over (it never was saved).
 - Lava standing in a caldera that starts to collapse freezes instead of vanishing.
 - Lava that breaks into a tunnel dug toward the conduit is a plain vanilla lava source.
 - Only lava of a vent's field is protected from buckets (`lavaflow:allowPickUp`), not every lava block near a volcano.
