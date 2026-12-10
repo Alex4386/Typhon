@@ -1,10 +1,7 @@
 <p align="center">
-<img height="150px" src="https://github.com/Alex4386/Typhon/assets/27724108/b09b204f-344f-4550-b844-3bfab731684c" />
+<img src=".github/banner.expanded.svg" alt="Typhon: real-life volcanoes for Minecraft, with lava flows built on physics" width="1280" />
 </p>
 
-<h1 align="center">
-Typhon
-</h1>
 <p align="center">
 Typhon Plugin aims to implement real-life volcanoes and its behavior in the restriction of vanilla as much as possible.<br>
 See plugin in action: <a href="https://www.youtube.com/watch?v=DDnQDAdq1Ok">YouTube</a> - <a href="#public-test-server">Public Test Server</a>
