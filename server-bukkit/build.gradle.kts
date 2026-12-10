@@ -35,16 +35,18 @@ dependencies {
 configurations.testImplementation { extendsFrom(configurations.compileOnly.get()) }
 
 // Web UI (Vite + React), bundled into the jar under /web. Needs node and npm on the PATH.
+// Windows has npm.cmd only, and a process is not started by a name without its extension there
+val npm = if (System.getProperty("os.name").startsWith("Windows")) "npm.cmd" else "npm"
 val npmInstall by tasks.registering(Exec::class) {
     workingDir = file("web")
-    commandLine("npm", "install")
+    commandLine(npm, "install")
     inputs.files("web/package.json", "web/package-lock.json")
     outputs.dir("web/node_modules")
 }
 val webBuild by tasks.registering(Exec::class) {
     dependsOn(npmInstall)
     workingDir = file("web")
-    commandLine("npm", "run", "build")
+    commandLine(npm, "run", "build")
     inputs.dir("web/src")
     inputs.files("web/index.html", "web/package.json", "web/package-lock.json", "web/vite.config.ts",
         "web/tsconfig.json", "web/components.json")
