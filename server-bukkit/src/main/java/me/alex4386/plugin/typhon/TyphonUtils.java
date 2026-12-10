@@ -272,16 +272,17 @@ public class TyphonUtils {
 
     public static String readFile(java.io.File file)
             throws java.io.FileNotFoundException, java.io.IOException {
-        java.io.BufferedReader bufferedReader =
-                new java.io.BufferedReader(new java.io.FileReader(file));
+        // closed before returning: on Windows an open handle stops the store from renaming over the file
+        try (java.io.BufferedReader bufferedReader =
+                new java.io.BufferedReader(new java.io.FileReader(file))) {
+            String str = "";
+            String tmp;
+            while ((tmp = bufferedReader.readLine()) != null) {
+                str += tmp + "\n";
+            }
 
-        String str = "";
-        String tmp;
-        while ((tmp = bufferedReader.readLine()) != null) {
-            str += tmp + "\n";
+            return str;
         }
-
-        return str;
     }
 
     public static org.json.simple.JSONObject parseJSON(java.io.File file)
