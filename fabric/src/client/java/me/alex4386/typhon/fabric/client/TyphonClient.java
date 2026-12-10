@@ -35,16 +35,21 @@ import java.util.Random;
  * flows, bombs and lava cells, although they are received and kept.
  */
 public final class TyphonClient implements ClientModInitializer {
-    /** A state older than this is no longer drawn: the server stopped sending it (volcano deleted, other dimension). */
-    private static final long STALE_MS = 5000;
+    /**
+     * A state older than this many client ticks is no longer drawn: the server stopped sending it (volcano deleted).
+     * Ticks, not seconds: they slow down with {@code /tick rate} as the server's sending does, and stop in a paused game.
+     * shortcut: a server lagging below 2 ticks per second still outruns it, since the client cannot tell that
+     * from silence; send the removal itself when the protocol next changes.
+     */
+    private static final long STALE_TICKS = 100;
     /**
      * Half-angle spread of a turbulent buoyant plume: its radius grows by 6/5 of the entrainment
      * coefficient (about 0.09) per unit of height (Morton, Taylor and Turner 1956).
      */
     private static final double PLUME_SPREAD = 1.2 * 0.09;
 
-    /** A volcano's last state and when it arrived (System.currentTimeMillis). */
-    public record Received(VolcanoVisual visual, long atMs) {}
+    /** A volcano's last state and when it arrived ({@link #ticks}). */
+    public record Received(VolcanoVisual visual, long atTick) {}
 
     public static TyphonConfig config = new TyphonConfig();
     /** Last state of each volcano, by name. Client thread only. */
@@ -53,6 +58,10 @@ public final class TyphonClient implements ClientModInitializer {
     public static String serverSoftware = null;
 
     private static boolean helloPending = false;
+    /** Client ticks of running game so far. */
+    private static long ticks = 0;
+    /** The level the kept states belong to: a state does not say its dimension, the server sends only the player's. */
+    private static ClientLevel stateLevel = null;
     private static final Random RANDOM = new Random();
 
     @Override
@@ -78,11 +87,19 @@ public final class TyphonClient implements ClientModInitializer {
                 TyphonMod.LOGGER.info("Server runs {} and speaks visual protocol {}", hello.software(), hello.version());
             } else if (message instanceof VolcanoVisual visual) {
                 // a state is taken without a hello before it: only this client's hello makes a server send one
-                volcanoes.put(visual.volcano(), new Received(visual, System.currentTimeMillis()));
+                keepFor(Minecraft.getInstance().level); // before the first tick in a new dimension too
+                volcanoes.put(visual.volcano(), new Received(visual, ticks));
             }
         } catch (IOException e) {
             TyphonMod.LOGGER.warn("Dropped a {} message that could not be read: {}", VisualProtocol.CHANNEL, e.getMessage());
         }
+    }
+
+    /** Drops what was kept for another dimension (or none): it is at that one's coordinates. */
+    private static void keepFor(ClientLevel level) {
+        if (level == stateLevel) return;
+        volcanoes.clear();
+        stateLevel = level;
     }
 
     private static void tick(Minecraft client) {
@@ -95,10 +112,11 @@ public final class TyphonClient implements ClientModInitializer {
         }
 
         ClientLevel level = client.level;
-        if (level == null || client.player == null) return;
-        long now = System.currentTimeMillis();
-        volcanoes.values().removeIf(received -> now - received.atMs() > STALE_MS);
-        if (!config.render || client.isPaused()) return;
+        keepFor(level);
+        if (level == null || client.player == null || client.isPaused()) return;
+        ticks++;
+        volcanoes.values().removeIf(received -> ticks - received.atTick() > STALE_TICKS);
+        if (!config.render) return;
 
         double reach = client.options.getEffectiveRenderDistance() * 16.0;
         for (Received received : volcanoes.values()) {
