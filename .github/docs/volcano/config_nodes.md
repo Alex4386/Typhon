@@ -20,13 +20,13 @@
 ## Lavaflow
 | **Parameter**             | **Description**                                                                                                                                                  |
 |---------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **lavaflow:delay**        | Sets the delay between lava flow iterations in ticks. A higher delay will cause the lava to flow slower, while a lower delay will cause the lava to flow faster. |
-| **lavaflow:flowed**       | Sets the amount of time that the lava has been flowing.                                                                                                          |
-| **lavaflow:silicateLevel**| Refer to [Silica Content](lava.md#silica-content)                                                                                                                |
+| **lavaflow:supply**      | Effusion rate of a manual eruption in m³/s of lava. `0` or less (the default) uses the typical real-world rate of the eruption style. See [Supply](lava.md#supply). |
+| **lavaflow:silicateLevel**| SiO2 content of the lava as a fraction. Sets its viscosity, its yield strength and the rock it freezes to. Refer to [Silica Content](lava.md#silica-content) |
 | **lavaflow:gasContent**   | Refer to [Gas Content](lava.md#gas-content).                                                                                                                     |
-| **lavaflow:usePouredLava** | Whether the player's lava poured from the lava bucket should be considered as volcanic lava (default: `true`)                                                    |
-| **lavaflow:allowPickUp** | Allow players to pickup the volcanic lava (default: `false`) |                                                                                                    |                                                                                                                      
-| **lavaflow:usePouredLava** | Whether the lava from player's bucket should be considered as volcanic lava which should be cooled (default: `true`) |
+| **lavaflow:usePouredLava** | Whether a lava bucket emptied on open ground joins the nearest vent's lava field instead of becoming a vanilla lava source (default: `true`) |
+| **lavaflow:allowPickUp** | Allow players to pick up the volcanic lava with a bucket (default: `false`) |
+
+Removed: `lavaflow:flowed` and `lavaflow:delay`. They were tick counts (how long a lava block lived); lava now stops when it has cooled. Old save files that still carry them load, and the values are ignored.
 
 ## Bombs
 | **Parameter**                | **Description**                                               |

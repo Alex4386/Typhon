@@ -1,6 +1,7 @@
 package me.alex4386.plugin.typhon.volcano.commands;
 
 import me.alex4386.plugin.typhon.TyphonCommand;
+import me.alex4386.plugin.typhon.TyphonSounds;
 import me.alex4386.plugin.typhon.TyphonUtils;
 import me.alex4386.plugin.typhon.volcano.ash.VolcanoPyroclasticFlow;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
@@ -10,10 +11,13 @@ import me.alex4386.plugin.typhon.volcano.vent.*;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
+import org.bukkit.SoundCategory;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+
+import me.alex4386.typhon.core.lava.LavaField;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -130,8 +134,6 @@ public class VolcanoVentCommand {
                             String searchQuery = args[baseOffset + 1];
                             List<String> results = new ArrayList<>();
 
-                            if ("reset".startsWith(searchQuery))
-                                results.add("reset");
 
                             return results;
                         }
@@ -200,8 +202,6 @@ public class VolcanoVentCommand {
                                 results.add("start");
                             if ("stop".startsWith(searchQuery))
                                 results.add("stop");
-                            if ("reset".startsWith(searchQuery))
-                                results.add("reset");
                             if ("explode".startsWith(searchQuery))
                                 results.add("explode");
 
@@ -560,21 +560,16 @@ public class VolcanoVentCommand {
                 break;
             case LAVA_DOME:
                 if (newArgs.length <= 1) {
-                    // show lava dome status
-                    msg.info("Lava Dome configuration");
-                    Location location = vent.lavadome.getBaseLocation();
-
-                    msg.info(" - baseY: " + vent.lavadome.baseY);
-                    msg.info(" - plumbedLava: " + vent.lavadome.getPlumbedLava());
-                    if (location == null) {
-                        msg.info("Lava Dome eruption was not configured");
-                    } else {
-                        double targetHeight = vent.lavadome.getTargetDomeHeight();
-                        msg.info(" - TargetHeight: " + String.format("%.2f", targetHeight) + " (y: "+ String.format("%.2f", (double) vent.lavadome.baseY + targetHeight) + ")");
-                        msg.info(" - Basin Width : " + String.format("%.2f", vent.lavadome.getTargetBasin()));
-                        msg.info(" - baseLocation: " + TyphonUtils.blockLocationTostring(location.getBlock()));
+                    // a dome is lava too stiff to run: the same field as any other lava
+                    LavaField.Stats lava = vent.lavaFlow.getStats();
+                    msg.info("Lava dome: lava of this vent's field that is too viscous to flow away");
+                    msg.info(" - SiO2  : " + String.format("%.1f", vent.lavaFlow.settings.silicateLevel * 100) + " wt%");
+                    msg.info(" - Supply: " + String.format("%.2f", vent.lavaFlow.getSupplyM3PerS()) + " m3/s");
+                    if (lava != null) {
+                        msg.info(" - Molten: " + String.format("%.0f", lava.fieldM3()) + " m3 in " + lava.cells() + " columns");
+                        msg.info(" - Frozen: " + String.format("%.0f", lava.solidifiedM3()) + " m3");
                     }
-                    msg.info(" - ActiveFlows : "+vent.lavadome.domeFlowCounts());
+                    msg.info(" - Summit: " + TyphonUtils.blockLocationTostring(vent.getSummitBlock()));
 
                     return true;
                 }
@@ -587,11 +582,9 @@ public class VolcanoVentCommand {
                 } else if (domeAction.equalsIgnoreCase("stop")) {
                     msg.ok("The lavadome eruption has stopped.");
                     vent.stop();
-                } else if (domeAction.equalsIgnoreCase("reset")) {
-                    vent.lavadome.resetAll();
-                    msg.ok("Lavadome build args have been reset.");
                 } else if (domeAction.equalsIgnoreCase("explode")) {
-                    vent.lavadome.explode();
+                    TyphonSounds.EARTH_CRACKING.play(vent.getSummitBlock().getLocation(), SoundCategory.BLOCKS, 2f, 0f);
+                    vent.ash.triggerPyroclasticFlow();
                     msg.ok("Lavadome just have fractured and released pyrocalstic flows");
                 }
                 break;

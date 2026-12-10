@@ -70,12 +70,6 @@ export interface VentDetail extends VentSummary {
   currentEjecta: number;
   totalEjecta: number;
   ejectaPerSecond: number;
-  plumbedBlocksPerSecond: number;
-  successfulPlumbsPerSecond: number;
-  normalFlowEndBlocks: number;
-  pillowFlowEndBlocks: number;
-  underfillTargets: number;
-  underfillLavaBlocks: number;
 }
 
 /** Lightweight metrics returned by GET /vents/:vent/metrics — poll-friendly */
@@ -96,13 +90,11 @@ export interface VentMetrics {
   ejectaPerSecond: number;
   lavaFlowsPerSecond: number;
   activeLavaBlocks: number;
-  terminalLavaBlocks: number;
-  plumbedBlocksPerSecond: number;
-  successfulPlumbsPerSecond: number;
-  normalFlowEndBlocks: number;
-  pillowFlowEndBlocks: number;
-  underfillTargets: number;
-  underfillLavaBlocks: number;
+  /** Lava field: supply at the vent (m³/s), molten and frozen volume (m³), physical time the simulation is behind (s) */
+  lavaSupplyM3PerS: number;
+  lavaMoltenM3: number;
+  lavaSolidifiedM3: number;
+  lavaLagSeconds: number;
   bombsPerSecond: number;
   activeBombs: number;
   maxActiveBombs: number;

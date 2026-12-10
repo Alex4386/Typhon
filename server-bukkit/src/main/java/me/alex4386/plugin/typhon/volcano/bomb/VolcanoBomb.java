@@ -366,7 +366,7 @@ public class VolcanoBomb {
                         return;
                     }
 
-                    nearestVent.lavaFlow.flowVentLavaFromBomb(targetVentBlock);
+                    nearestVent.lavaFlow.flowLavaFromBomb(targetVentBlock);
                     nearestVent.flushSummitCache();
                 }
                 return;
@@ -474,14 +474,13 @@ public class VolcanoBomb {
             if (temp.getY() < finalBlock.getY()) finalBlock = temp;
         }
 
-        int baseFlowLimit = Math.max(this.bombRadius / 2, 2);
         if (bombRadius <= 1) {
             List<Block> bomb = VolcanoMath.getSphere(
                     finalBlock, this.bombRadius);
 
             if (flowLava) {
                 for (Block bombBlock : bomb) {
-                    lavaFlow.flowLavaFromBomb(bombBlock, baseFlowLimit, ejectaRecordIdx);
+                    lavaFlow.flowLavaFromBomb(bombBlock, ejectaRecordIdx);
                 }
 
                 finalBlock.getWorld().createExplosion(finalBlock.getLocation(), 1, true, false);
@@ -514,7 +513,7 @@ public class VolcanoBomb {
                         break;
                     case 2:
                         if (flowLava) {
-                            lavaFlow.flowLavaFromBomb(bombBlock, 0, ejectaRecordIdx);
+                            lavaFlow.flowLavaFromBomb(bombBlock, ejectaRecordIdx);
                             material = null;
                         }
                         break;

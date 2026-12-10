@@ -161,13 +161,10 @@ public class VolcanoVentConfigNodeManager {
                 }).build());
 
         // ── lavaflow ──
-        m.put("lavaflow:delay", node("lavaflow:delay", NodeType.INT)
-                .get(v -> v.lavaFlow != null ? v.lavaFlow.settings.delayFlowed : 0)
-                .set(setInt((v, i) -> v.lavaFlow.settings.delayFlowed = i)).build());
-
-        m.put("lavaflow:flowed", node("lavaflow:flowed", NodeType.INT)
-                .get(v -> v.lavaFlow != null ? v.lavaFlow.settings.flowed : 0)
-                .set(setInt((v, i) -> v.lavaFlow.settings.flowed = i)).build());
+        // effusion rate of a manual eruption (m³/s); 0 or less = the typical rate of the eruption style
+        m.put("lavaflow:supply", node("lavaflow:supply", NodeType.DOUBLE)
+                .get(v -> v.lavaFlow != null ? v.lavaFlow.settings.supplyM3PerS : 0.0)
+                .set(setDouble((v, d) -> v.lavaFlow.settings.supplyM3PerS = d)).build());
 
         m.put("lavaflow:silicateLevel", node("lavaflow:silicateLevel", NodeType.DOUBLE).range(0.3, 0.9)
                 .get(v -> v.lavaFlow != null ? v.lavaFlow.settings.silicateLevel : 0.0)

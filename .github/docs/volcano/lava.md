@@ -5,18 +5,59 @@
 
 Lava is the core eruption mechanic, defining volcano shape, behavior, and hazards. Typhon simulates lava as a dynamic system based on real volcanic processes.
 
-## Pillow Lava
+## How lava flows
 
-When hot lava meets cold water, rapid cooling creates bulbous, pillow-shaped formations as the outer surface hardens while the inside remains molten.
+Each vent has one lava field, simulated by Typhon's physics core in real units (metres, seconds, °C) and shown in the world through the volcano's [scale](config_nodes.md) (`scale:metresPerBlock`, `scale:secondsPerTick`, `scale:cubicMetresPerBlock`).
+
+- **Flow**: lava moves to a lower neighbouring column only where the push of its own weight exceeds its yield strength, and then as fast as its viscosity allows. Both follow from its temperature and silica content.
+- **Cooling**: the surface radiates and loses heat to the air (or boils water), the base loses heat to the ground. A crust grows on lava that stands still; lava that keeps moving under a crust stays hot and travels further.
+- **Stopping**: lava becomes rock when it has cooled to its solidus or its crust has reached the ground. There are no timers and no dice: more supply, hotter or less silicic lava goes further.
+
+A manual eruption and an [automatic](/.github/docs/gaia.md) one feed the same field; they differ only in who sets the supply.
+
+### What you see in the world
+
+A column of the field is shown as whole blocks standing on the ground:
+
+| State of the column | Blocks |
+|---|---|
+| Molten, surface still glowing | `LAVA` source blocks, one per block of thickness (rounded, at least one once the lava is 1/8 block thick) |
+| Molten under a crust, or under water | `MAGMA_BLOCK` |
+| Frozen | Rock of the vent's composition (see the table below); under water, mafic lava shatters to `TUFF` in shallow water and silicic lava quenches to `OBSIDIAN` |
+
+- Vanilla lava levels are not used: a column is full blocks or nothing. Lava thinner than 1/8 of a block is not shown while it flows; when it freezes, its volume is placed as scattered whole blocks so the total stays right. With the default scale a block is about 10 m, thicker than most real lava flows, so thin sheets appear as rock building up rather than as a visible lava surface. Lower `scale:metresPerBlock` to see more of the flow itself.
+- The lava blocks are placed without block updates and vanilla flow out of them is cancelled, so lava moves only where the simulation moves it. It still burns and hurts as vanilla lava does.
+- Lava never loads chunks. It flows in loaded chunks and keeps the chunks it is moving in from unloading; an unloaded chunk and a WorldGuard region without the build flag act as walls. With the vent's own chunk unloaded, the lava waits.
+- Lava in flight is not saved by the plugin: on shutdown and on `quickcool` it freezes where it stands. (Lava that was flowing under a version before the lava field was simply dropped on shutdown as well.)
+
+### Supply
+
+The supply is the volume of lava leaving the vent, in m³/s. It enters the field at the vent's core: the centre of a crater, the line of a fissure.
+
+- An automatic volcano supplies what its magma system erupts.
+- A manual eruption uses `lavaflow:supply` if it is above 0, otherwise the typical rate of its eruption style:
+
+| Style | Typical supply | After |
+|---|---|---|
+| Hawaiian | 100 m³/s | Mauna Loa 1984, Kīlauea 2018 |
+| Strombolian | 1 m³/s | Effusive phases of Stromboli 2002-03, 2007 |
+| Vulcanian | 1 m³/s | Arenal |
+| Pelean, Lava dome | 3 m³/s | Soufrière Hills, Unzen |
+| Plinian | none | |
+
+`/volcano <volcano_name> mainvent config lavaflow:supply <m3_per_second>`
+
+### Lava domes
+
+A dome is not a separate mechanism: lava that is silicic and cool enough is too stiff to run and piles up over the vent. `/volcano <name> mainvent lavadome start` starts a `lava_dome` style eruption, which supplies lava slowly; whether a dome or a flow results depends on `lavaflow:silicateLevel`. `lavadome explode` sends a pyroclastic flow down from the vent.
+
+## Lava under water
+
+Lava that enters water is quenched: it shows as magma blocks, cools much faster, and sends up steam at the water surface.
 
 | In Nature | In Typhon |
 |:---------:|:--------:|
 | ![Image](https://github.com/user-attachments/assets/5926e99c-3b70-4d60-9dee-22c086c96e7b) | ![Pillow Lava in Typhon](/.github/docs/volcano/assets/pillow_lava.png) |
-
-**Features**:
-- Magma blocks appear when lava flows underwater
-- Pillows branch in multiple directions
-- Cooled volcanic rock trails form distinctive patterns
 
 ## Silica Content
 
@@ -46,18 +87,7 @@ Silica content determines lava viscosity:
 - **Medium-Silica (Andesitic)**: Creates shorter, thicker flows and steeper volcanoes
 - **High-Silica (Rhyolitic)**: Minimal flow, forms lava domes that grow upward
 
-**Implementation**:
-- Low-silica lava generates new source blocks as it travels, simulating fluid behavior
-- High-silica lava moves slower and shorter distances, creating steep structures
-
-### Mineral Deposits
-
-Volcanic activity concentrates minerals as magma cools and crystallizes.
-
-**Features**:
-- Lava flows have a chance to form ore blocks when cooling
-- Different lava compositions create different ore types
-- [Primary Succession](./succession.md) gradually removes surface ores over time to prevent resource farming
+Viscosity and yield strength are computed from the silica content and the temperature of the lava as it cools; see [How lava flows](#how-lava-flows).
 
 ## Gas Content
 
@@ -74,7 +104,7 @@ Gas content determines eruption explosivity. Gas-rich magma creates violent erup
 ### Setting Silica Content
 
 To adjust how fluid your volcano's lava is:
-`/volcano <volcano_name> mainvent config lavaflow:silicaLevel <silica_content>`
+`/volcano <volcano_name> mainvent config lavaflow:silicateLevel <silica_content>`
 
 The `<silica_content>` value (between 0 and 1) represents the percentage of silica:
 - Lower values (0.40-0.50): Hawaiian-style fluid lava
@@ -84,7 +114,7 @@ The `<silica_content>` value (between 0 and 1) represents the percentage of sili
 ### Setting Gas Content
 
 To adjust your volcano's explosive potential:
-`/volcano <volcano_name> mainvent config level:gasContent <gas_content>`
+`/volcano <volcano_name> mainvent config lavaflow:gasContent <gas_content>`
 
 The `<gas_content>` value (between 0 and 1) controls how explosive your eruptions will be:
 - Lower values: More gentle, effusive eruptions
@@ -99,11 +129,7 @@ For just the main vent:
 `/volcano <volcano_name> mainvent quickcool`
 
 > [!WARNING]
-> Using quickcool interrupts natural lava behavior and can result in:
-> - Incomplete or unrealistic volcanic formations
-> - Missing pillow lava structures in underwater areas
-> - Disrupted ore formation processes
-> - Irregular volcano shapes
+> Using quickcool freezes thick lava that would have kept flowing, which can leave unrealistic piles of rock.
 >
 > It's best reserved for emergency server management rather than normal gameplay.
 

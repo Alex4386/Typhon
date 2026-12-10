@@ -110,7 +110,10 @@ export default function VentDetail() {
       // metrics-only fields default to 0 before first poll
       lavaFlowsPerSecond: metrics?.lavaFlowsPerSecond ?? 0,
       activeLavaBlocks: metrics?.activeLavaBlocks ?? 0,
-      terminalLavaBlocks: metrics?.terminalLavaBlocks ?? 0,
+      lavaSupplyM3PerS: metrics?.lavaSupplyM3PerS ?? 0,
+      lavaMoltenM3: metrics?.lavaMoltenM3 ?? 0,
+      lavaSolidifiedM3: metrics?.lavaSolidifiedM3 ?? 0,
+      lavaLagSeconds: metrics?.lavaLagSeconds ?? 0,
       bombsPerSecond: metrics?.bombsPerSecond ?? 0,
       activeBombs: metrics?.activeBombs ?? 0,
       maxActiveBombs: metrics?.maxActiveBombs ?? 0,

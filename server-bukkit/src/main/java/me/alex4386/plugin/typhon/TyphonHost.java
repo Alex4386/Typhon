@@ -7,6 +7,7 @@ import me.alex4386.typhon.core.platform.HostWorld;
 
 import org.bukkit.Bukkit;
 import org.bukkit.HeightMap;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.World;
@@ -44,7 +45,21 @@ public final class TyphonHost implements Host {
     }
 
     public static HostWorld world(World world) {
-        return new BukkitWorld(world);
+        return new BukkitWorld(world, null);
+    }
+
+    /** The world for an engine that picks its own blocks and wants to hear of each one it wrote. */
+    public static HostWorld world(World world, Writes writes) {
+        return new BukkitWorld(world, writes);
+    }
+
+    /** What an engine adds to its block writes. Both are called on the thread that writes. */
+    public interface Writes {
+        /** The block to place for {@code kind} at {@code block}, or null for the host's own choice. */
+        Material material(Block block, BlockKind kind);
+
+        /** Called after {@code block} was set. */
+        void written(Block block, BlockKind kind);
     }
 
     @Override
@@ -78,7 +93,7 @@ public final class TyphonHost implements Host {
         return material.isSolid() ? BlockKind.ROCK : BlockKind.OTHER;
     }
 
-    private record BukkitWorld(World world) implements HostWorld {
+    private record BukkitWorld(World world, Writes writes) implements HostWorld {
         @Override
         public int minY() {
             return world.getMinHeight();
@@ -111,8 +126,26 @@ public final class TyphonHost implements Host {
         public void place(int x, int y, int z, BlockKind kind) {
             Material material = PLACED.get(kind);
             if (material == null) throw new IllegalArgumentException(kind + " is read only");
-            // shortcut: set directly; the rebuilt engines will want the block queue and CoreProtect logging
-            world.getBlockAt(x, y, z).setType(material);
+            Block block = world.getBlockAt(x, y, z);
+            Material chosen = writes == null ? null : writes.material(block, kind);
+            // Set on the calling thread, which open() has made sure owns the chunk, and not through the block
+            // queue: the engines read the world back and must find what they wrote. Without block physics, so
+            // a lava block placed here is not picked up by the vanilla fluid tick. WorldGuard is checked and
+            // CoreProtect told inside setBlockType.
+            if (TyphonBlocks.setBlockType(block, chosen == null ? material : chosen, false) && writes != null) {
+                writes.written(block, kind);
+            }
+        }
+
+        /** Loaded, owned by this thread (Folia), and not protected at its surface. Loads nothing. */
+        @Override
+        public boolean open(int x, int z) {
+            int chunkX = x >> 4, chunkZ = z >> 4;
+            if (!world.isChunkLoaded(chunkX, chunkZ)) return false;
+            if (TyphonMultithreading.isPaperMultithread && !Bukkit.isOwnedByCurrentRegion(world, chunkX, chunkZ)) return false;
+            // shortcut: one WorldGuard check per column, at its surface; a region that covers only part of
+            // the column's height is missed (setBlockType still refuses the block, the engine does not hear of it).
+            return TyphonBlocks.canModifyBlock(new Location(world, x, surfaceY(x, z), z));
         }
     }
 }

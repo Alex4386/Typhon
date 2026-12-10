@@ -11,6 +11,7 @@ import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentBuilderType;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentStatus;
 import me.alex4386.plugin.typhon.web.server.TyphonAPIRequest;
 import me.alex4386.plugin.typhon.web.server.TyphonAPIResponse;
+import me.alex4386.typhon.core.lava.LavaField;
 import org.bukkit.Location;
 import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
@@ -401,22 +402,6 @@ public class VolcanoController {
                     json.put("totalEjecta", 0);
                 }
 
-                try {
-                    json.put("plumbedBlocksPerSecond", vent.lavaFlow != null ? vent.lavaFlow.getPlumbedBlocksPerSecond() : 0);
-                    json.put("successfulPlumbsPerSecond", vent.lavaFlow != null ? vent.lavaFlow.getSuccessfulPlumbsPerSecond() : 0);
-                    json.put("normalFlowEndBlocks", vent.lavaFlow != null ? vent.lavaFlow.getNormalFlowEndBlockCount() : 0);
-                    json.put("pillowFlowEndBlocks", vent.lavaFlow != null ? vent.lavaFlow.getPillowFlowEndBlockCount() : 0);
-                    json.put("underfillTargets", vent.lavaFlow != null ? vent.lavaFlow.underfillTargets.size() : 0);
-                    json.put("underfillLavaBlocks", vent.lavaFlow != null ? vent.lavaFlow.getUnderfillLavaCount() : 0);
-                } catch (Exception ignored) {
-                    json.put("plumbedBlocksPerSecond", 0);
-                    json.put("successfulPlumbsPerSecond", 0);
-                    json.put("normalFlowEndBlocks", 0);
-                    json.put("pillowFlowEndBlocks", 0);
-                    json.put("underfillTargets", 0);
-                    json.put("underfillLavaBlocks", 0);
-                }
-
             }
         } catch (Exception e) {
             e.printStackTrace();
@@ -460,30 +445,18 @@ public class VolcanoController {
             try { json.put("ejectaPerSecond", vent.lavaFlow != null ? vent.lavaFlow.getProcessedBlocksPerSecond() : 0); }
             catch (Exception ignored) { json.put("ejectaPerSecond", 0); }
 
-            try { json.put("lavaFlowsPerSecond", vent.lavaFlow != null ? vent.lavaFlow.getFlowedBlocksPerSecond() : 0); }
+            try { json.put("lavaFlowsPerSecond", vent.lavaFlow != null ? Math.round(vent.lavaFlow.getFlowedBlocksPerSecond() * 100) / 100.0 : 0); }
             catch (Exception ignored) { json.put("lavaFlowsPerSecond", 0); }
 
             try { json.put("activeLavaBlocks", vent.lavaFlow != null ? vent.lavaFlow.getActiveLavaCount() : 0); }
             catch (Exception ignored) { json.put("activeLavaBlocks", 0); }
 
-            try { json.put("terminalLavaBlocks", vent.lavaFlow != null ? vent.lavaFlow.getTerminalBlockCount() : 0); }
-            catch (Exception ignored) { json.put("terminalLavaBlocks", 0); }
-
-            try {
-                json.put("plumbedBlocksPerSecond", vent.lavaFlow != null ? vent.lavaFlow.getPlumbedBlocksPerSecond() : 0);
-                json.put("successfulPlumbsPerSecond", vent.lavaFlow != null ? vent.lavaFlow.getSuccessfulPlumbsPerSecond() : 0);
-                json.put("normalFlowEndBlocks", vent.lavaFlow != null ? vent.lavaFlow.getNormalFlowEndBlockCount() : 0);
-                json.put("pillowFlowEndBlocks", vent.lavaFlow != null ? vent.lavaFlow.getPillowFlowEndBlockCount() : 0);
-                json.put("underfillTargets", vent.lavaFlow != null ? vent.lavaFlow.underfillTargets.size() : 0);
-                json.put("underfillLavaBlocks", vent.lavaFlow != null ? vent.lavaFlow.getUnderfillLavaCount() : 0);
-            } catch (Exception ignored) {
-                json.put("plumbedBlocksPerSecond", 0);
-                json.put("successfulPlumbsPerSecond", 0);
-                json.put("normalFlowEndBlocks", 0);
-                json.put("pillowFlowEndBlocks", 0);
-                json.put("underfillTargets", 0);
-                json.put("underfillLavaBlocks", 0);
-            }
+            // the lava field's own numbers; zero before any lava was supplied
+            LavaField.Stats lava = vent.lavaFlow != null ? vent.lavaFlow.getStats() : null;
+            json.put("lavaSupplyM3PerS", vent.lavaFlow != null ? vent.lavaFlow.getSupplyM3PerS() : 0);
+            json.put("lavaMoltenM3", lava != null ? lava.fieldM3() : 0);
+            json.put("lavaSolidifiedM3", lava != null ? lava.solidifiedM3() : 0);
+            json.put("lavaLagSeconds", lava != null ? lava.lagSeconds() : 0);
 
             try { json.put("bombsPerSecond", vent.bombs != null ? vent.bombs.getLaunchRate() : 0); }
             catch (Exception ignored) { json.put("bombsPerSecond", 0); }

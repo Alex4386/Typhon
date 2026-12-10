@@ -25,7 +25,7 @@ import java.util.List;
 
 /**
  * The automatic volcano on Paper: the core's {@link EruptionDriver} steps one magma system per volcano
- * on the physical clock, and this applies its results to the legacy engines by setting the knobs the
+ * on the physical clock, and this applies its results to the vent's engines by setting the inputs the
  * manual commands set. Nothing here decides a style, a start or a stop.
  */
 public class VolcanoAutoStart {
@@ -222,7 +222,7 @@ public class VolcanoAutoStart {
 
     /** The engines' placed-block counters. */
     private static EruptionDriver.Placed placed(VolcanoVent vent) {
-        return new EruptionDriver.Placed(vent.lavaFlow.lavaBlocksPlaced + vent.lavadome.getPlumbedLava(),
+        return new EruptionDriver.Placed(vent.lavaFlow.lavaBlocksPlaced,
                 vent.bombs.blocksPlaced, vent.ash.blocksPlaced);
     }
 
@@ -253,9 +253,10 @@ public class VolcanoAutoStart {
                 vent.explosion.settings.queueSize * ticks - queued,
                 Math.max(1, (vent.bombs.minBombRadius + vent.bombs.maxBombRadius) / 2.0));
 
-        // Lava and dome: sources per second into the existing flow engine, whatever the style is called.
+        // Lava and dome: the erupted volume goes into the lava field as it is, at the magma's temperature;
+        // the field's supplied volume, in blocks, is what pays the driver's lava debt.
         if (!vent.lavaFlow.settings.flowing && !vent.caldera.isForming()) vent.erupt.startFlowingLava();
-        vent.lavaFlow.setLavaInflux(feed.lavaBlocksPerS());
+        vent.lavaFlow.setSupply(out.lavaM3PerS() + out.domeM3PerS(), driver.system.magma.temperatureC());
 
         // Bombs: the engine's own per-style count is switched off and the erupted bomb volume is thrown instead.
         vent.explosion.settings.minBombCount = 0;
@@ -292,7 +293,7 @@ public class VolcanoAutoStart {
     private void releaseKnobs(VolcanoVent vent) {
         if (driving) vent.explosion.queuedBombs = 0; // ours, not thrown yet
         driving = false;
-        vent.lavaFlow.setLavaInflux(-1);
+        vent.lavaFlow.setSupply(-1, 0);
         if (userBombCount != null) {
             vent.explosion.settings.minBombCount = userBombCount[0];
             vent.explosion.settings.maxBombCount = userBombCount[1];

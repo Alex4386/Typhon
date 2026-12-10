@@ -8,6 +8,7 @@ import me.alex4386.typhon.core.physics.EruptionClassifier;
 import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.physics.VolcanoScale;
+import me.alex4386.typhon.core.platform.BlockPos;
 import me.alex4386.typhon.core.visual.Hello;
 import me.alex4386.typhon.core.visual.VentVisual;
 import me.alex4386.typhon.core.visual.VisualProtocol;
@@ -122,7 +123,14 @@ public final class TyphonVisualChannel implements PluginMessageListener, Listene
         }
     }
 
-    /** What the legacy engines and the magma system know right now. Lava still travels as blocks only. */
+    /**
+     * Most lava cells sent for one vent, those nearest the vent first: 9 bytes each, so a volcano with
+     * several vents stays far below the 1 MiB a plugin message may carry.
+     * shortcut: the same cells for every player; pick them by distance to each player once a client draws them.
+     */
+    static final int MAX_LAVA_CELLS = 4096;
+
+    /** What the engines and the magma system know right now, the raw lava field included. */
     static VolcanoVisual snapshot(Volcano volcano) {
         VolcanoAutoStart auto = volcano.autoStart;
         VolcanoVent driven = auto.canAutoStart && auto.isDriving() ? auto.getActiveVent() : null;
@@ -175,7 +183,8 @@ public final class TyphonVisualChannel implements PluginMessageListener, Listene
             vents.add(new VentVisual(vent.getName(), top.getX(), top.getY(), top.getZ(), vent.craterRadius, erupting,
                     style, new VentVisual.UnrestVisual(alert, (float) unrest.quakesPerDay(), (float) unrest.upliftM(),
                             (float) unrest.gasFluxKgPerS()),
-                    plume, fountain, vent.ash.visualPuffs(top), vent.ash.visualFlows(top), bombs, List.of()));
+                    plume, fountain, vent.ash.visualPuffs(top), vent.ash.visualFlows(top), bombs,
+                    vent.lavaFlow.visual(new BlockPos(top.getBlockX(), top.getBlockY(), top.getBlockZ()), MAX_LAVA_CELLS)));
         }
         return new VolcanoVisual(volcano.name, Bukkit.getCurrentTick(), vents);
     }

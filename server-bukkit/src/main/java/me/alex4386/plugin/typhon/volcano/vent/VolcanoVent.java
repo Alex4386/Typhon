@@ -5,7 +5,6 @@ import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.VolcanoComposition;
 import me.alex4386.plugin.typhon.volcano.ash.VolcanoAsh;
 import me.alex4386.plugin.typhon.volcano.bomb.VolcanoBombs;
-import me.alex4386.plugin.typhon.volcano.dome.VolcanoLavaDome;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoErupt;
 import me.alex4386.plugin.typhon.volcano.explosion.VolcanoExplosion;
 import me.alex4386.plugin.typhon.volcano.landslide.VolcanoLandslide;
@@ -71,7 +70,6 @@ public class VolcanoVent {
     public VolcanoVentRecord record = new VolcanoVentRecord(this);
     public VolcanoErupt erupt = new VolcanoErupt(this);
     public VolcanoAsh ash = new VolcanoAsh(this);
-    public VolcanoLavaDome lavadome = new VolcanoLavaDome(this);
     public VolcanoVentCaldera caldera = new VolcanoVentCaldera(this);
     public VolcanoLandslide landslide = new VolcanoLandslide(this);
 
@@ -196,7 +194,6 @@ public class VolcanoVent {
         explosion.initialize();
         lavaFlow.initialize();
         tremor.initialize();
-        lavadome.initialize();
         bombs.initialize();
         landslide.initialize();
         builder.initialize();
@@ -221,7 +218,6 @@ public class VolcanoVent {
         volcano.trySave(true);
 
         bombs.shutdown();
-        lavadome.shutdown();
         landslide.shutdown();
         builder.shutdown();
 
@@ -587,14 +583,6 @@ public class VolcanoVent {
         return this.lowestVentBlock().getY();
     }
 
-    public Block selectFlowVentBlock() {
-        return selectFlowVentBlock(true);
-    }
-
-    public Set<Block> selectFlowVentBlocks(int count) {
-        return selectFlowVentBlocks(true, count);
-    }
-
     public Block selectCoreBlock() {
         Collections.shuffle(this.coreBlocks);
 
@@ -615,103 +603,12 @@ public class VolcanoVent {
         return TyphonUtils.getHighestRocklikes(target);
     }
 
-    public Set<Block> selectFlowVentBlocks(boolean evenFlow, int count) {
-        if (count <= 0) return new HashSet<>();
-
-        Random random = new Random();
-        Set<Block> selectedBlocks = new HashSet<>();
-
-        List<Block> ventBlocks = this.getVentBlocks();
-        Collections.shuffle(ventBlocks);
-
-        if (evenFlow) {
-            boolean useLowest = false;
-            useLowest =
-                    Math.random()
-                            < ((this.lavaFlow.settings.silicateLevel - 0.22)
-                                    * (1 + this.lavaFlow.settings.silicateLevel));
-
-            double averageVentHeight = this.averageVentHeight();
-
-            if (useLowest) {
-                Block lowestVent = this.lowestVentBlock();
-                if (Math.round(lowestVent.getY()) < averageVentHeight) {
-                    ventBlocks.sort(Comparator.comparingInt(Block::getY));
-
-                    for (Block block : ventBlocks) {
-                        if (this.lavaFlow.isLavaOKForFlowOnTop(block)) {
-                            Block blockTop = TyphonUtils.getHighestRocklikes(block);
-                            selectedBlocks.add(blockTop);
-                            if (selectedBlocks.size() == count) return selectedBlocks;
-                        }
-                    }
-                }
-            }
-
-            Collections.shuffle(ventBlocks);
-
-            int minimumTolerantHeight;
-            if (this.type == VolcanoVentType.FISSURE)
-                minimumTolerantHeight = (int) averageVentHeight - 3;
-            else minimumTolerantHeight = (int) averageVentHeight - ((int) craterRadius / 7);
-
-            for (Block block : ventBlocks) {
-                int y = block.getY();
-
-                if (y < minimumTolerantHeight && !this.lavaFlow.isLavaOKForFlowOnTop(block)) {
-                    if (Math.random() < 0.2f) continue;
-                    Block blockTop = TyphonUtils.getHighestRocklikes(block);
-                    selectedBlocks.add(blockTop);
-                    if (selectedBlocks.size() == count) return selectedBlocks;
-                }
-            }
-        }
-
-        for (int i = 0; i < count; i++) {
-            Block block = ventBlocks.get(random.nextInt(ventBlocks.size()));
-            if (this.lavaFlow.isLavaOKForFlowOnTop(block)) {
-                Block blockTop = TyphonUtils.getHighestRocklikes(block);
-                selectedBlocks.add(blockTop);
-            }
-        }
-
-        return selectedBlocks;
-    }
-
-    public Block selectFlowVentBlock(boolean evenFlow) {
-        Set<Block> targetBlocks = this.selectFlowVentBlocks(evenFlow, 1);
-        if (targetBlocks.isEmpty()) {
-            List<Block> ventBlocks = this.getVentBlocks();
-            if (ventBlocks.isEmpty()) {
-                return TyphonUtils.getHighestRocklikes(this.location.getBlock());
-            }
-
-            int randomIdx = (int) (Math.random() * ventBlocks.size());
-            return TyphonUtils.getHighestRocklikes(ventBlocks.get(randomIdx));
-        }
-
-        return targetBlocks.iterator().next();
-    }
-
+    /** The air over a random vent block: where a bomb that falls back into the vent adds its lava. */
     public Block requestFlow() {
-        Block ventBlock = this.selectFlowVentBlock().getRelative(BlockFace.UP);
-        return ventBlock;
-    }
-
-    public List<Block> requestFlows(int count) {
-        Set<Block> ventBlocks = this.selectFlowVentBlocks(count);
-        List<Block> lavaFlowBlocks = new ArrayList<>();
-
-        for (Block ventBlock : ventBlocks) {
-            Block flowTarget = ventBlock.getRelative(BlockFace.UP);
-            if (this.lavaFlow.isLavaRegistered(flowTarget)) {
-                // this means it is currently flowing lava. Skip it.
-                continue;
-            }
-
-            lavaFlowBlocks.add(flowTarget);
-        }
-        return lavaFlowBlocks;
+        List<Block> ventBlocks = this.getVentBlocks();
+        Block ventBlock = ventBlocks.isEmpty() ? this.location.getBlock()
+                : ventBlocks.get((int) (Math.random() * ventBlocks.size()));
+        return TyphonUtils.getHighestRocklikes(ventBlock).getRelative(BlockFace.UP);
     }
 
     public boolean isBlockPotentialSummitUpdate(Block block) {
@@ -951,7 +848,7 @@ public class VolcanoVent {
         this.lavaFlow.importConfig((JSONObject) configData.get("lavaFlow"));
         this.record.importConfig((JSONObject) configData.get("record"));
         this.erupt.importConfig((JSONObject) configData.get("erupt"));
-        this.lavadome.importConfig((JSONObject) configData.get("lavaDome"));
+        // "lavaDome" of old files is not read: a dome is lava of the same field now
         this.longestFlowLength = (double) configData.get("longestFlowLength");
         this.longestNormalLavaFlowLength = (double) configData.get("longestNormalLavaFlowLength");
         this.longestAshNormalFlowLength = (double) configData.getOrDefault("longestAshNormalFlowLength", 0.0);
@@ -1011,9 +908,6 @@ public class VolcanoVent {
 
         JSONObject lavaFlowConfig = this.lavaFlow.exportConfig();
         configData.put("lavaFlow", lavaFlowConfig);
-
-        JSONObject lavadomeConfig = this.lavadome.exportConfig();
-        configData.put("lavaDome", lavadomeConfig);
 
         JSONObject recordConfig = this.record.exportConfig();
         configData.put("record", recordConfig);

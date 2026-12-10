@@ -479,7 +479,8 @@ public class VolcanoGeoThermal implements Listener {
             Block lavaTarget = block.getRelative(BlockFace.UP);
             this.playLavaGasReleasing(lavaTarget.getLocation());
 
-            vent.lavaFlow.flowLava(lavaTarget);
+            // a breach into a tunnel is plain vanilla lava: the lava field only knows the surface
+            TyphonBlocks.setBlockType(lavaTarget, Material.LAVA);
             return;
           }
         }
@@ -503,7 +504,8 @@ public class VolcanoGeoThermal implements Listener {
         if (diggingInY > 15) {
           Block lavaTarget = block.getRelative(BlockFace.UP);
 
-          vent.lavaFlow.flowLava(lavaTarget);
+          // a breach into a tunnel is plain vanilla lava: the lava field only knows the surface
+            TyphonBlocks.setBlockType(lavaTarget, Material.LAVA);
           return;
         }
       }
@@ -834,8 +836,12 @@ public class VolcanoGeoThermal implements Listener {
     if (bucket == Material.LAVA_BUCKET) {
       VolcanoVent vent = volcano.manager.getNearestVent(targetBlock);
       if (vent != null) {
-        if (vent.lavaFlow.settings.usePouredLava) {
-          vent.lavaFlow.flowLava(targetBlock);
+        // poured on open ground it becomes lava of the vent's field instead of a vanilla source
+        if (vent.lavaFlow.settings.usePouredLava && vent.lavaFlow.pour(targetBlock)) {
+          event.setCancelled(true);
+          if (event.getPlayer().getInventory().getItemInMainHand().getType() == bucket) {
+            event.getPlayer().getInventory().getItemInMainHand().setType(Material.BUCKET);
+          }
         }
       }
     }

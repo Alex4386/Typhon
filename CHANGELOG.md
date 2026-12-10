@@ -1,6 +1,29 @@
 ``![image](https://github.com/user-attachments/assets/8d9acc34-f98f-4dea-8667-4ccd25bd901e)
 
 ## What's new?
+### Lava flows rebuilt on physics
+Lava is now simulated by Typhon's physics core (thickness, temperature and crust per column) instead of vanilla lava blocks with a countdown. See [Lava](/.github/docs/volcano/lava.md).
+
+- Lava flows while the push of its weight exceeds its yield strength and stops when it has cooled; supply, temperature and silica decide how far it goes.
+- Manual and automatic eruptions feed the same lava field. New node `lavaflow:supply` (m³/s) sets the effusion rate of a manual eruption; left at 0 it is the typical real-world rate of the eruption style.
+- Lava is shown as whole `LAVA` blocks (glowing), `MAGMA_BLOCK` (crusted or under water) and rock (frozen). Vanilla flow of these blocks is switched off.
+- Lava no longer loads chunks, and respects WorldGuard regions as walls instead of flowing in and staying liquid.
+- Players with the Fabric mod receive the raw lava field (not drawn yet).
+
+**Removed**
+- Config nodes `lavaflow:flowed` and `lavaflow:delay` (lifetime of a lava block in ticks). Old save files load; the values are ignored.
+- `lavadome reset`, and the saved `lavaDome` section (`baseLocation`, `baseY`, `plumbedLava`). A dome is now lava of the same field that is too stiff to flow away.
+- The automatic dome "ooze" and "explode" dice. `lavadome explode` still triggers a pyroclastic flow by hand.
+- Ore generation in cooling lava, the under-fill and lava-extension ("plumbing") mechanics, the lite/pillow fake-fluid modes, and the 10-block offset of bomb lava landing in water.
+- Web API fields `plumbedBlocksPerSecond`, `successfulPlumbsPerSecond`, `normalFlowEndBlocks`, `pillowFlowEndBlocks`, `underfillTargets`, `underfillLavaBlocks`, `terminalLavaBlocks`; replaced by `lavaSupplyM3PerS`, `lavaMoltenM3`, `lavaSolidifiedM3`, `lavaLagSeconds`.
+
+**Changed**
+- Lava that was in flight when a server running the previous version stopped is not carried over (it never was saved).
+- Lava standing in a caldera that starts to collapse freezes instead of vanishing.
+- Lava that breaks into a tunnel dug toward the conduit is a plain vanilla lava source.
+- Only lava of a vent's field is protected from buckets (`lavaflow:allowPickUp`), not every lava block near a volcano.
+- "Normal" and total flow length are the same number now.
+
 ### Updating to latest versions
 - Typhon now targets for Minecraft `1.21.9`
   - SoundSeeds updated for `1.21.9`

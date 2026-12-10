@@ -41,8 +41,6 @@ public class VolcanoErupt {
         if (this.style == VolcanoEruptStyle.HAWAIIAN) {
             // this kind of eruption generates bigger base, therefore we should reset baseY.
             this.vent.bombs.resetBaseY();
-        } else if (this.style == VolcanoEruptStyle.LAVA_DOME) {
-            this.vent.lavadome.configure();
         }
 
         this.vent.resetCurrentMetrics();
@@ -63,8 +61,6 @@ public class VolcanoErupt {
     public void autoConfig(boolean updateSilicate) {
         if (this.style == VolcanoEruptStyle.HAWAIIAN) {
             this.vent.lavaFlow.settings.silicateLevel = 0.45 + (Math.random() * (0.49 - 0.45));
-            this.vent.lavaFlow.settings.flowed = 10;
-            this.vent.lavaFlow.settings.delayFlowed = 14;
 
             this.vent.explosion.settings.minBombCount = 3;
             this.vent.explosion.settings.maxBombCount = 6;
@@ -78,8 +74,6 @@ public class VolcanoErupt {
                     this.vent.lavaFlow.settings.silicateLevel = 0.45 + (Math.random() * (0.57 - 0.45));
                 }
 
-                this.vent.lavaFlow.settings.delayFlowed = 10;
-                this.vent.lavaFlow.settings.flowed = 7;
 
                 this.vent.explosion.settings.minBombCount = 10;
                 this.vent.explosion.settings.maxBombCount = 20;
@@ -177,7 +171,6 @@ public class VolcanoErupt {
             newVent.explosion.settings.minBombCount = this.vent.explosion.settings.minBombCount;
             newVent.explosion.settings.damagingExplosionSize = this.vent.explosion.settings.damagingExplosionSize;
 
-            newVent.lavaFlow.settings.flowed = this.vent.lavaFlow.settings.flowed;
             newVent.lavaFlow.settings.flowing = this.vent.lavaFlow.settings.flowing;
 
             newVent.lavaFlow.settings.silicateLevel = this.vent.lavaFlow.settings.silicateLevel;
@@ -284,8 +277,6 @@ public class VolcanoErupt {
         if (this.vent.getStatus() != VolcanoVentStatus.ERUPTING) {
             this.vent.record.endEjectaTrack();
         }
-
-        this.vent.lavadome.postConeBuildHandler();
     }
 
     public void startExploding() {
@@ -306,8 +297,6 @@ public class VolcanoErupt {
         if (this.vent.getStatus() != VolcanoVentStatus.ERUPTING) {
             this.vent.record.endEjectaTrack();
         }
-
-        this.vent.lavadome.postConeBuildHandler();
     }
 
     public void importConfig(JSONObject json) {
