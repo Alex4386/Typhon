@@ -24,11 +24,16 @@ These override the rest of this note where they disagree.
 - **Damage scale: player-built blocks count as 1 m.**
   - Damage thresholds for player-built blocks use the block's apparent size of 1 m, not the 10 m world scale.
   - One bomb that beats a block's threshold breaks that block.
+- **Damage to buildings is plain physics, not part of this layer.**
+  - Buildings caught by an eruption are at least buried, or destroyed and carried off in the pyroclastic flow with the rest of its load. That is the baseline, always on, with or without this layer.
+  - So `punishing.buildDamage` is removed. The damage rules under "Impact damage" and "Pure physics on player blocks" move to the eruption products stage as ordinary behaviour.
+  - Debris from wrecked buildings joins the flow's load and ends up in its deposit.
+  - This layer is left with the slight player tilt only.
 
 ## Gating
 
 - `punishing.enabled` is a WORLD toggle and is off by default. It is the only gate.
-- While it is off, every odds setting counts as 0 and `punishing.buildDamage` counts as off.
+- While it is off, every odds setting counts as 0.
 - Each setting has one built-in default (`Setting.number` and `Setting.toggle` take one value). There is no default that depends on another key. Each description says that `punishing.enabled` gates it.
 - Every key needs a row in `.github/docs/settings.md` (a test keeps the table in step with `Settings.java`). It also needs a "Gameplay value" label in its Javadoc.
 
@@ -135,7 +140,7 @@ M-candidate importance resampling was considered instead. It is approximate for 
 - Repeated hits on one house are what give a tilt away. `punishing.bombs.hitMemoryDays` lowers `Tb` for recently hit cells. It is named, persisted with the region store, and 0 (off) by default.
 - The tilt rides on real asymmetries: a field lopsided toward a town is something real vents produce.
 
-### Impact damage (needs `punishing.buildDamage`)
+### Impact damage (baseline physics, products stage)
 
 **Penetration.** Compare `E` from the drag-limited impact speed against a threshold for each material class.
 
@@ -214,7 +219,7 @@ Use this until the core launcher exists.
 
 They are ranked from pure physics (no tilt) to the strongest tilt. The user docs should show the same ladder, so a server owner knows what each setting does.
 
-### Pure physics on player blocks (`punishing.buildDamage` only)
+### Pure physics on player blocks (baseline, products stage)
 
 #### Ash load on roofs
 
@@ -427,7 +432,7 @@ The host keeps the record. It is the primary source and is accurate.
 
 - Append `BlockKind.BUILT` so ordinals stay the same. It covers materials natural terrain does not generate: glass, concrete, bricks, stone bricks, planks, wool, and terracotta outside badlands.
 - It also fixes a bug that exists today: `HostWorld.convertible()` lets magma expression replace stone-brick and concrete walls, because those classify as ROCK.
-- With `buildDamage` off, BUILT blocks are protected from conversion. With it on, they take real field damage instead of being converted.
+- BUILT blocks are not converted by magma expression or alteration. They take real hazard damage instead: they break, burn, or are buried and carried off.
 
 ### Patch rule (removed by owner decision)
 
@@ -494,7 +499,6 @@ Unless noted, each is a "Gameplay value" and is inert while `punishing.enabled` 
 |---|---|---|---|
 | `punishing.enabled` | toggle, WORLD | off | Master gate for the layer. |
 | `punishing.disclose` | toggle, WORLD | on | Inspect tool shows that the layer is on, the odds, target scores and the reach ring. |
-| `punishing.buildDamage` | toggle, WORLD | on | Real hazard damage applies to player-built blocks. Off: BUILT blocks are protected from conversion. |
 | `punishing.targets.players` | toggle, WORLD | on | Eligible players can be targets. |
 | `punishing.targets.playerKernelRadius` | number, VOLCANO, blocks, 0.5–16 | 4 | σ of the player score, matched to the viewer cadence. |
 | `punishing.targets.respawnGraceSeconds` | number, WORLD, s (real), 0–600 | 60 | Player not eligible after respawn. |
@@ -531,7 +535,7 @@ Dropped from the earlier drafts:
 ## Open questions for the owner
 
 1. Answered: player-built blocks use the 1 m scale.
-2. Should `punishing.buildDamage` default to on when the layer is enabled (proposed), or be a second opt-in?
+2. Answered: building damage is baseline physics, always on. `punishing.buildDamage` is removed.
 3. Should disclosure in the inspect tool be on by default? It is honest, but it removes the "it just happened" feel.
 4. Answered: players are the target; builds are not tilted toward.
 5. Should the legacy-material fallback stay on, given that villages and ruins will count as targets ("settlements get hit")?
