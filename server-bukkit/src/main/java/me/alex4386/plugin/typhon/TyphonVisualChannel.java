@@ -126,7 +126,7 @@ public final class TyphonVisualChannel implements PluginMessageListener, Listene
     /** What the engines and the magma system know right now, the raw lava field included. */
     static VolcanoVisual snapshot(Volcano volcano) {
         VolcanoAutoStart auto = volcano.autoStart;
-        VolcanoVent driven = auto.canAutoStart && auto.isDriving() ? auto.getActiveVent() : null;
+        VolcanoVent driven = auto.canAutoStart() && auto.isDriving() ? auto.getActiveVent() : null;
         List<VentVisual> vents = new ArrayList<>();
         for (VolcanoVent vent : volcano.manager.getVents()) {
             boolean erupting = vent.erupt.isErupting();
@@ -160,7 +160,7 @@ public final class TyphonVisualChannel implements PluginMessageListener, Listene
 
             // the vent status is the alert level for hand-run vents too; the measurements exist for the automatic one
             int alert = Math.clamp(vent.getStatus().ordinal() - 1, 0, 3);
-            Unrest unrest = auto.canAutoStart && vent.isMainVent() ? auto.driver.lastUnrest : new Unrest(0, 0, 0, 0);
+            Unrest unrest = auto.canAutoStart() && vent.isMainVent() ? auto.driver.lastUnrest : new Unrest(0, 0, 0, 0);
 
             List<VentVisual.Bomb> bombs = new ArrayList<>();
             for (Map.Entry<FallingBlock, VolcanoBomb> entry : vent.bombs.bombMap.entrySet()) {

@@ -6,22 +6,31 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 
+import me.alex4386.typhon.core.settings.Resolved;
 import me.alex4386.typhon.core.settings.SetResult;
+import me.alex4386.typhon.core.settings.Setting;
 import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.settings.SettingsLayer;
+import me.alex4386.typhon.core.settings.UnresolvedSettingException;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerLevel;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 
 /**
- * /typhon create|list|status|start|stop|timescale|delete. Start and stop run and pause the magma
+ * /typhon create|list|status|start|stop|settings|delete. Start and stop run and pause the magma
  * system; when an eruption starts and ends is the physics' decision, not a command. Lava that is
  * already out keeps flowing and cooling while the magma system is paused.
+ *
+ * <p>{@code /typhon settings (global | world | volcano <name>) [key] [value]} lists the settings of a
+ * layer with where each value comes from, shows one, or sets one; -1 follows the layer above again.
  */
 public final class TyphonCommand {
     private TyphonCommand() {}
@@ -35,38 +44,94 @@ public final class TyphonCommand {
                 .then(Commands.literal("status").then(volcano().executes(on((c, v) -> String.join("\n", v.describe())
                         + "\n" + TyphonMod.NOT_SIMULATED))))
                 .then(Commands.literal("start").then(volcano().executes(on((c, v) -> {
-                    v.enabled = true;
+                    v.enabled(true);
                     return "The magma system of " + v.name + " is running. An eruption starts when the chamber wall"
                             + " fails; /typhon status shows how far that is.";
                 }))))
                 .then(Commands.literal("stop").then(volcano().executes(on((c, v) -> {
-                    v.enabled = false;
+                    v.enabled(false);
                     return "The magma system of " + v.name + " is paused" + (v.driver.system.erupting ? " mid-eruption." : ".");
                 }))))
-                .then(Commands.literal("timescale").then(volcano()
-                        .then(Commands.argument("secondsPerTick", DoubleArgumentType.doubleArg(1e-3, 1e9)).executes(on((c, v) -> {
-                            SetResult result = v.settings.set(Settings.SCALE_TIME, DoubleArgumentType.getDouble(c, "secondsPerTick"));
-                            TyphonMod.save(c.getSource().getServer());
-                            return String.format("%s now simulates %.3f physical seconds per tick (0.05 is real time).%s",
-                                    v.name, v.secondsPerTick(), result.warnings().isEmpty() ? "" : " " + String.join(" ", result.warnings()));
-                        })))))
+                .then(Commands.literal("settings")
+                        .then(settings(Commands.literal("global"), c -> new Target(TyphonMod.SETTINGS,
+                                (setting, value) -> {
+                                    SetResult result = TyphonMod.SETTINGS.set(setting, value);
+                                    if (result.applied()) TyphonMod.saveSettings();
+                                    return result;
+                                })))
+                        .then(settings(Commands.literal("world"), c -> {
+                            SettingsLayer layer = TyphonMod.dimension(c.getSource().getLevel()).runtime().settings;
+                            return new Target(layer, layer::set);
+                        }))
+                        .then(Commands.literal("volcano").then(settings(volcano(), c -> {
+                            FabricVolcano v = TyphonMod.volcanoes.get(StringArgumentType.getString(c, "name"));
+                            return v == null ? null : new Target(v.settings, v.core::set);
+                        }))))
                 .then(Commands.literal("delete").then(volcano().executes(on((c, v) -> {
                     // lava still molten freezes where it stands: left as vanilla lava it would start to run
-                    ServerLevel level = TyphonMod.level(c.getSource().getServer(), v);
-                    if (level != null) v.lava.freezeAll(new FabricWorld(level));
-                    int waiting = v.lava.stats().waitingCells();
-                    if (level != null && waiting > 0) {
+                    v.lava().freezeAll(v.in.world());
+                    int waiting = v.lava().stats().waitingCells();
+                    if (waiting > 0) {
                         // deleted now, its lava there would be vanilla lava when those chunks load
-                        v.enabled = false;
-                        TyphonMod.save(c.getSource().getServer());
+                        v.enabled(false);
                         return String.format("%s is stopped and its lava frozen, but %d columns of it are in chunks that are"
                                 + " not loaded. It is kept until they are written as rock: go there (or wait until"
                                 + " they load) and run the command again.", v.name, waiting);
                     }
-                    TyphonMod.remove(c.getSource().getServer(), v);
-                    TyphonMod.save(c.getSource().getServer());
+                    TyphonMod.remove(v);
                     return "Deleted " + v.name + ".";
                 })))));
+    }
+
+    /** A settings layer and how a value is set on it (a volcano freezes its lava before a re-scale). */
+    private record Target(SettingsLayer layer, BiFunction<Setting, Double, SetResult> set) {}
+
+    /** {@code [key] [value]} under {@code node}: list, show one, set one. */
+    private static <T extends com.mojang.brigadier.builder.ArgumentBuilder<CommandSourceStack, T>> T settings(T node,
+            Function<CommandContext<CommandSourceStack>, Target> target) {
+        return node.executes(c -> settings(c, target.apply(c), null, null))
+                .then(Commands.argument("key", StringArgumentType.word())
+                        .suggests((context, builder) -> {
+                            List<String> keys = new ArrayList<>();
+                            for (Setting setting : Settings.all()) keys.add(setting.key);
+                            return SharedSuggestionProvider.suggest(keys, builder);
+                        })
+                        .executes(c -> settings(c, target.apply(c), StringArgumentType.getString(c, "key"), null))
+                        .then(Commands.argument("value", DoubleArgumentType.doubleArg())
+                                .executes(c -> settings(c, target.apply(c), StringArgumentType.getString(c, "key"),
+                                        DoubleArgumentType.getDouble(c, "value")))));
+    }
+
+    private static int settings(CommandContext<CommandSourceStack> context, Target target, String key, Double value) {
+        CommandSourceStack source = context.getSource();
+        if (target == null) {
+            source.sendFailure(Component.literal("There is no volcano named " + StringArgumentType.getString(context, "name") + "."));
+            return 0;
+        }
+        if (key == null) {
+            StringBuilder lines = new StringBuilder("Settings of " + target.layer() + ":");
+            for (Resolved resolved : target.layer().resolveAll()) lines.append("\n").append(resolved.describe());
+            source.sendSuccess(() -> Component.literal(lines.toString()), false);
+            return 1;
+        }
+        Setting setting = Settings.byKey(key);
+        if (setting == null) {
+            source.sendFailure(Component.literal("There is no setting named " + key + "."));
+            return 0;
+        }
+        if (value == null) {
+            source.sendSuccess(() -> Component.literal(target.layer().resolve(setting).describe() + "\n" + setting.description), false);
+            return 1;
+        }
+        SetResult result = target.set().apply(setting, value);
+        if (!result.applied()) {
+            source.sendFailure(Component.literal(String.join("\n", result.warnings())));
+            return 0;
+        }
+        StringBuilder lines = new StringBuilder(target.layer().resolve(setting).describe());
+        for (String warning : result.warnings()) lines.append("\nWarning: ").append(warning);
+        source.sendSuccess(() -> Component.literal(lines.toString()), true);
+        return 1;
     }
 
     /** The name of an existing volcano, with suggestions. */
@@ -94,14 +159,16 @@ public final class TyphonCommand {
     private static int create(CommandContext<CommandSourceStack> context) {
         CommandSourceStack source = context.getSource();
         String name = StringArgumentType.getString(context, "name");
-        if (TyphonMod.volcanoes.containsKey(name)) {
-            source.sendFailure(Component.literal("A volcano named " + name + " already exists."));
+        BlockPos at = BlockPos.containing(source.getPosition());
+        FabricVolcano volcano;
+        try {
+            volcano = TyphonMod.create(name, source.getLevel(), at.getX(), at.getZ());
+        } catch (IllegalArgumentException | UnresolvedSettingException e) {
+            // an unresolved scale: a world without a finite vertical range needs explicit values first
+            source.sendFailure(Component.literal("Cannot create " + name + ": " + e.getMessage()
+                    + (e instanceof UnresolvedSettingException ? ". Set it with /typhon settings world <key> <value>." : "")));
             return 0;
         }
-        BlockPos at = BlockPos.containing(source.getPosition());
-        FabricVolcano volcano = FabricVolcano.create(name, source.getLevel(), at.getX(), at.getZ());
-        TyphonMod.volcanoes.put(name, volcano);
-        TyphonMod.save(source.getServer());
         source.sendSuccess(() -> Component.literal(String.format(
                 "Created volcano %s with its vent at %d %d %d; its magma system is running with the default basaltic"
                         + " magma at %.2f s/tick. %s", name, volcano.x, volcano.y, volcano.z,

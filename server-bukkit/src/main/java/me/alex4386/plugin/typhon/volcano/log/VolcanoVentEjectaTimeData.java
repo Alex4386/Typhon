@@ -1,5 +1,6 @@
 package me.alex4386.plugin.typhon.volcano.log;
 
+import me.alex4386.plugin.typhon.TyphonUtils;
 import org.json.simple.JSONObject;
 
 public class VolcanoVentEjectaTimeData {
@@ -41,39 +42,34 @@ public class VolcanoVentEjectaTimeData {
         return summitY != Integer.MIN_VALUE;
     }
 
+    /** Every key is required; only the {@code metadata} object as a whole is absent for an eruption that recorded none. */
     public void load(JSONObject jsonObject) {
-        JSONObject timeData = (JSONObject) jsonObject.get("time");
-        this.startTime = (long) timeData.get("start");
-        this.endTime = (long) timeData.get("end");
-        this.endOfLavaFlowTime = (long) timeData.getOrDefault("endOfLavaFlow", this.endTime);
+        JSONObject timeData = (JSONObject) TyphonUtils.need(jsonObject, "time");
+        this.startTime = (long) TyphonUtils.need(timeData, "start");
+        this.endTime = (long) TyphonUtils.need(timeData, "end");
+        this.endOfLavaFlowTime = (long) TyphonUtils.need(timeData, "endOfLavaFlow");
+        this.startTick = (long) TyphonUtils.need(timeData, "startTick");
+        this.endTick = (long) TyphonUtils.need(timeData, "endTick");
+        this.endOfLavaFlowTick = (long) TyphonUtils.need(timeData, "endOfLavaFlowTick");
 
-        if (timeData.containsKey("startTick")) this.startTick = (long) timeData.get("startTick");
-        if (timeData.containsKey("endTick")) this.endTick = (long) timeData.get("endTick");
-        if (this.endTick != -1) this.endOfLavaFlowTick = (long) timeData.getOrDefault("endOfLavaFlowTick", this.endTick);
+        this.ejectaVolume = (int) (long) TyphonUtils.need(jsonObject, "volume");
 
-        this.ejectaVolume = (int) (long) jsonObject.get("volume");
-
-        // Load metadata if present (backward-compatible)
         JSONObject meta = (JSONObject) jsonObject.get("metadata");
         if (meta != null) {
-            JSONObject summit = (JSONObject) meta.get("summit");
-            if (summit != null) {
-                this.summitX = (int) (long) summit.get("x");
-                this.summitY = (int) (long) summit.get("y");
-                this.summitZ = (int) (long) summit.get("z");
-            }
-            if (meta.containsKey("baseY")) this.baseY = (int) (long) meta.get("baseY");
-            if (meta.containsKey("silicateLevel")) this.silicateLevel = (double) meta.get("silicateLevel");
-            if (meta.containsKey("gasContent")) this.gasContent = (double) meta.get("gasContent");
-            if (meta.containsKey("eruptionStyle")) this.eruptionStyle = (String) meta.get("eruptionStyle");
-            if (meta.containsKey("ventType")) this.ventType = (String) meta.get("ventType");
-            if (meta.containsKey("craterRadius")) this.craterRadius = (int) (long) meta.get("craterRadius");
-            if (meta.containsKey("longestFlowLength")) this.longestFlowLength = (double) meta.get("longestFlowLength");
-            if (meta.containsKey("longestNormalLavaFlowLength")) this.longestNormalLavaFlowLength = (double) meta.get("longestNormalLavaFlowLength");
-            if (meta.containsKey("currentFlowLength")) this.currentFlowLength = (double) meta.get("currentFlowLength");
-            if (meta.containsKey("currentNormalLavaFlowLength")) this.currentNormalLavaFlowLength = (double) meta.get("currentNormalLavaFlowLength");
-
-
+            JSONObject summit = (JSONObject) TyphonUtils.need(meta, "summit");
+            this.summitX = (int) (long) TyphonUtils.need(summit, "x");
+            this.summitY = (int) (long) TyphonUtils.need(summit, "y");
+            this.summitZ = (int) (long) TyphonUtils.need(summit, "z");
+            this.baseY = (int) (long) TyphonUtils.need(meta, "baseY");
+            this.silicateLevel = (double) TyphonUtils.need(meta, "silicateLevel");
+            this.gasContent = (double) TyphonUtils.need(meta, "gasContent");
+            this.eruptionStyle = (String) meta.get("eruptionStyle");
+            this.ventType = (String) meta.get("ventType");
+            this.craterRadius = (int) (long) TyphonUtils.need(meta, "craterRadius");
+            this.longestFlowLength = (double) TyphonUtils.need(meta, "longestFlowLength");
+            this.longestNormalLavaFlowLength = (double) TyphonUtils.need(meta, "longestNormalLavaFlowLength");
+            this.currentFlowLength = (double) TyphonUtils.need(meta, "currentFlowLength");
+            this.currentNormalLavaFlowLength = (double) TyphonUtils.need(meta, "currentNormalLavaFlowLength");
         }
     }
 
@@ -85,10 +81,10 @@ public class VolcanoVentEjectaTimeData {
         timeData.put("start", startTime);
         timeData.put("end", endTime);
         timeData.put("endOfLavaFlow", endOfLavaFlowTime > 0 ? endOfLavaFlowTime : endTime);
-        if (startTick >= 0) timeData.put("startTick", startTick);
-        if (endTick >= 0) timeData.put("endTick", endTick);
-        long lavaFlowTick = endOfLavaFlowTick >= 0 ? endOfLavaFlowTick : endTick;
-        if (lavaFlowTick >= 0) timeData.put("endOfLavaFlowTick", lavaFlowTick);
+        // -1: not known (the eruption is still running, or was recorded without server ticks)
+        timeData.put("startTick", startTick);
+        timeData.put("endTick", endTick);
+        timeData.put("endOfLavaFlowTick", endOfLavaFlowTick >= 0 ? endOfLavaFlowTick : endTick);
 
         jsonObject.put("time", timeData);
         jsonObject.put("volume", ejectaVolume);

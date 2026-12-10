@@ -20,14 +20,18 @@ class EruptionDriverTest {
     static final GeoScale SCALE = new GeoScale(10, 40, 63, 1);
 
     /** A flat world that counts how often the water over the vent was looked at. */
-    static class World implements HostWorld {
-        int water = 0, asked = 0;
-        public int minY() { return -64; }
-        public int maxY() { return 320; }
-        public int surfaceY(int x, int z) { return 64 + water; }
-        public BlockKind kind(int x, int y, int z) { return y <= 64 ? BlockKind.ROCK : BlockKind.AIR; }
-        public int waterDepth(BlockPos floor) { asked++; return water; }
-        public void place(int x, int y, int z, BlockKind kind) { throw new UnsupportedOperationException(); }
+    static class World extends me.alex4386.typhon.core.testing.TerrainWorld {
+        int asked = 0;
+
+        World() {
+            super((x, z) -> 64);
+        }
+
+        @Override
+        public BlockKind kind(int x, int y, int z) {
+            if (y == 65) asked++;
+            return super.kind(x, y, z);
+        }
     }
 
     static final BlockPos FLOOR = new BlockPos(0, 64, 0);

@@ -21,6 +21,9 @@ permissions:
   typhon.web:
     description: Allow using the Typhon web control panel
     default: op
+  typhon.settings:
+    description: Allow viewing and changing scales and speed multipliers (global, per world, per volcano)
+    default: op
   typhon.gaia:
     description: Allow viewing Gaia, which places new volcanoes as the world grows
     default: op

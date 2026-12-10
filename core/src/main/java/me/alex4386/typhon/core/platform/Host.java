@@ -13,8 +13,11 @@ public interface Host {
     /** Runs {@code task} every {@code periodTicks} server ticks on the host's world thread. Run the result to cancel. */
     Runnable repeat(Runnable task, long periodTicks);
 
-    /** Directory the simulation keeps its save files in. */
-    Path dataDirectory();
+    /**
+     * The file the server-wide setting overrides are kept in (the global layer of
+     * {@code core.settings}); everything else is kept with each world, in its {@code typhon} folder.
+     */
+    Path globalSettingsFile();
 
     void log(System.Logger.Level level, String message);
 }

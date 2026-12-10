@@ -104,40 +104,25 @@ public class VolcanoCommand {
             if (action != null) {
                 if (action.hasPermission(sender)) {
                     switch (action) {
-                        case START:
-                            msg.warn(
-                                    sender,
-                                    "Using Volcano's default start/stop has been deprecated.");
-                            msg.warn(
-                                    sender,
-                                    "Please, Use /volcano "
-                                            + this.volcano.name
-                                            + " mainVent start");
-                            this.volcano.start();
-                            msg.ok(sender, "Volcano " + this.volcano.name + " has started!");
-                            break;
-                        case STOP:
-                            msg.warn(
-                                    sender,
-                                    "Using Volcano's default start/stop has been deprecated.");
-                            msg.warn(
-                                    sender,
-                                    "Please, Use /volcano " + this.volcano.name + " mainVent stop");
-                            this.volcano.stop();
-                            msg.ok(sender, "Volcano " + this.volcano.name + " has stopped!");
-                            break;
                         case RENAME:
                         {
+                            if (args.length < 3) {
+                                msg.error(sender, "Usage: /volcano " + this.volcano.name + " rename <name>");
+                                break;
+                            }
                             String prevName = this.volcano.name;
                             try {
-                                String newName = args[2];
-                                this.volcano.rename(newName);
-                            } catch(IOException e) {
+                                this.volcano.rename(args[2]);
+                                msg.ok(sender, "Volcano " + prevName + " is now " + this.volcano.name + ".");
+                            } catch (IllegalArgumentException e) {
+                                msg.error(sender, "Volcano " + prevName + " was not renamed: " + e.getMessage());
+                            } catch (IOException e) {
                                 msg.error(
                                         sender,
                                         "Volcano " + prevName + " has failed to rename!");
                                 e.printStackTrace();
                             }
+                            break;
                         }
                         case DELETE:
                             try {

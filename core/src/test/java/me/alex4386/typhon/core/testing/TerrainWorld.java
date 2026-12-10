@@ -36,6 +36,17 @@ public class TerrainWorld implements HostWorld {
     @Override public int minY() { return minY; }
     @Override public int maxY() { return maxY; }
     @Override public int seaLevel() { return 63; }
+    @Override public java.nio.file.Path saveDirectory() { return null; }
+
+    @Override
+    public boolean loaded(int sx, int sy, int sz) {
+        return sy << 4 < maxY && (sy << 4) + 15 >= minY;
+    }
+
+    @Override
+    public boolean open(int x, int y, int z) {
+        return !closed.test(x, z);
+    }
 
     @Override
     public BlockKind kind(int x, int y, int z) {
@@ -45,7 +56,6 @@ public class TerrainWorld implements HostWorld {
         return y <= floor.applyAsInt(x, z) ? BlockKind.ROCK : y <= seaY ? BlockKind.WATER : BlockKind.AIR;
     }
 
-    @Override
     public void place(int x, int y, int z, BlockKind kind) {
         placeCalls++;
         if (closed.test(x, z)) closedWrites++;
@@ -70,9 +80,6 @@ public class TerrainWorld implements HostWorld {
         }
     }
 
-    @Override public boolean open(int x, int z) { return !closed.test(x, z); }
-
-    @Override
     public int surfaceY(int x, int z) {
         int y = Math.max(floor.applyAsInt(x, z), seaY);
         for (int up = top.get(Keys.column(x, z)); up > y; up--) if (kind(x, up, z) != BlockKind.AIR) return up;

@@ -9,25 +9,25 @@ import org.junit.jupiter.api.Test;
 
 class VolcanoLavaFlowSettingsTest {
     @Test
-    void lavaFlowSectionFromBeforeTheLavaFieldStillLoads() throws Exception {
+    void aLavaFlowSectionFromBeforeV1IsRefused() throws Exception {
         JSONObject old = (JSONObject) new JSONParser().parse("{\"flowing\":true,\"flowed\":10,\"delay\":14,"
                 + "\"silicateLevel\":0.47,\"gasContent\":0.2,\"allowPickUp\":true,\"usePouredLava\":false}");
-        VolcanoLavaFlowSettings settings = new VolcanoLavaFlowSettings();
-        settings.importConfig(old);
-        assertTrue(settings.flowing);
-        assertEquals(0.47, settings.silicateLevel);
-        assertEquals(0.2, settings.gasContent);
-        assertTrue(settings.allowPickUp);
-        assertFalse(settings.usePouredLava);
-        assertTrue(settings.supplyM3PerS <= 0, "no supply set: the style's typical rate is used");
+        assertThrows(IllegalArgumentException.class, () -> new VolcanoLavaFlowSettings().importConfig(old));
+    }
 
+    @Test
+    void theSettingsSurviveSaveAndLoad() throws Exception {
+        VolcanoLavaFlowSettings settings = new VolcanoLavaFlowSettings();
+        settings.silicateLevel = 0.47;
         settings.supplyM3PerS = 12.5;
+        settings.usePouredLava = false;
         JSONObject saved = (JSONObject) new JSONParser().parse(settings.exportConfig().toJSONString());
-        assertFalse(saved.containsKey("flowed") || saved.containsKey("delay"), "the timers are gone");
         VolcanoLavaFlowSettings loaded = new VolcanoLavaFlowSettings();
         loaded.importConfig(saved);
         assertEquals(12.5, loaded.supplyM3PerS);
         assertEquals(0.47, loaded.silicateLevel);
+        assertFalse(loaded.usePouredLava);
+        assertEquals(saved, new JSONParser().parse(loaded.exportConfig().toJSONString()));
     }
 
     @Test

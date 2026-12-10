@@ -15,7 +15,6 @@ public class VolcanoDataLoader {
     public Volcano volcano;
 
     public static String coreFilename = "core.json";
-    public static String autoStartFilename = "autostart.json";
     public static String mainVentFilename = "mainVent.json";
 
     public static String ventsDirname = "vents";
@@ -30,11 +29,6 @@ public class VolcanoDataLoader {
 
     public JSONObject getCoreConfig() throws IOException, ParseException {
         File file = this.getFile(coreFilename);
-        return TyphonUtils.parseJSON(file);
-    }
-
-    public JSONObject getAutostartConfig() throws IOException, ParseException {
-        File file = this.getFile(autoStartFilename);
         return TyphonUtils.parseJSON(file);
     }
 
@@ -93,11 +87,6 @@ public class VolcanoDataLoader {
 
     public void setCoreConfig(JSONObject jsonObject) throws IOException {
         File file = this.getFile(coreFilename);
-        TyphonUtils.writeJSON(file, jsonObject);
-    }
-
-    public void setAutostartConfig(JSONObject jsonObject) throws IOException {
-        File file = this.getFile(autoStartFilename);
         TyphonUtils.writeJSON(file, jsonObject);
     }
 

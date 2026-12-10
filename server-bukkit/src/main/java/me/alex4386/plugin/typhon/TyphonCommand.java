@@ -24,6 +24,15 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.json.simple.parser.ParseException;
 
+import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentConfigNodeManager;
+import me.alex4386.typhon.core.settings.Resolved;
+import me.alex4386.typhon.core.settings.SetResult;
+import me.alex4386.typhon.core.settings.Setting;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.settings.SettingsLayer;
+import me.alex4386.typhon.core.settings.UnresolvedSettingException;
+import me.alex4386.typhon.core.world.WorldRuntime;
+
 public class TyphonCommand {
 
     public static void createVolcano(
@@ -60,77 +69,153 @@ public class TyphonCommand {
             sender.sendMessage(ChatColor.DARK_RED + "Run /vol " + volcano.name + " autostart enable to let its magma system run it.");
         } else if (args.length >= 2) {
             String volcanoName = args[1];
-            File volcanoDir = new File(TyphonPlugin.volcanoDir, volcanoName);
 
-            if (TyphonPlugin.listVolcanoes.get(volcanoName) == null) {
-                try {
-                    Volcano volcano = new Volcano(volcanoDir.toPath(), location);
-                    volcano.load();
+            try {
+                Volcano volcano = Volcano.create(volcanoName, location);
 
-                    if (args.length >= 3) {
-                        VolcanoEruptStyle style = VolcanoEruptStyle.getVolcanoEruptStyle(args[2]);
+                if (args.length >= 3) {
+                    VolcanoEruptStyle style = VolcanoEruptStyle.getVolcanoEruptStyle(args[2]);
 
-                        if (style == null) {
-                            TyphonMessage.warn(
+                    if (style == null) {
+                        TyphonMessage.warn(
+                                sender,
+                                "Erupt Style "
+                                        + args[2]
+                                        + " is not valid! skipping configuration.");
+                    } else {
+                        volcano.mainVent.erupt.setStyle(style);
+                        volcano.mainVent.erupt.autoConfig();
+
+                        if (style == VolcanoEruptStyle.HAWAIIAN) {
+                            float yaw = -1 * ((Player) sender).getLocation().getYaw();
+                            yaw = (yaw % 360 + 360) % 360;
+
+                            volcano.mainVent.fissureAngle = Math.toRadians(yaw);
+
+                            TyphonMessage.info(
                                     sender,
-                                    "Erupt Style "
-                                            + args[2]
-                                            + " is not valid! skipping configuration.");
-                        } else {
-                            volcano.mainVent.erupt.setStyle(style);
-                            volcano.mainVent.erupt.autoConfig();
+                                    "Fissure angle was setted to your current viewing"
+                                            + " direction");
 
-                            if (style == VolcanoEruptStyle.HAWAIIAN) {
-                                if (sender instanceof Player) {
-                                    Player player = (Player) sender;
-
-                                    float yaw = -1 * player.getLocation().getYaw();
-                                    yaw = (yaw % 360 + 360) % 360;
-
-                                    volcano.mainVent.fissureAngle = Math.toRadians(yaw);
-
-                                    TyphonMessage.info(
-                                            sender,
-                                            "Fissure angle was setted to your current viewing"
-                                                    + " direction");
-                                } else {
-                                    volcano.mainVent.fissureAngle = Math.random() * Math.PI * 2;
-                                }
-
-                                volcano.mainVent.setType(VolcanoVentType.FISSURE);
-                            }
+                            volcano.mainVent.setType(VolcanoVentType.FISSURE);
                         }
-                    } else if (args.length == 2) {
-                        // Fallback mode to Diwaly's volcano plugin style.
-                        volcano.mainVent.erupt.setStyle(VolcanoEruptStyle.HAWAIIAN);
-                        volcano.mainVent.setType(VolcanoVentType.CRATER);
                     }
-
-                    volcano.trySave();
-
-                    TyphonPlugin.listVolcanoes.put(volcanoName, volcano);
-                    TyphonMessage.info(sender, "Volcano " + volcanoName + " was generated!");
-
-                    TyphonBlueMapUtils.addVolcanoOnMap(volcano);
-
-                } catch (IOException e) {
-                    TyphonMessage.error(
-                            sender,
-                            "I/O Exception was generated during creation of Volcano "
-                                    + volcanoName
-                                    + "!");
-                    e.printStackTrace();
-                } catch (ParseException e) {
-                    TyphonMessage.error(
-                            sender,
-                            "JSON Parsing Exception was generated during creation of Volcano "
-                                    + volcanoName
-                                    + "!");
+                } else {
+                    // Diwaly's volcano plugin style.
+                    volcano.mainVent.erupt.setStyle(VolcanoEruptStyle.HAWAIIAN);
+                    volcano.mainVent.setType(VolcanoVentType.CRATER);
                 }
-            } else {
-                TyphonMessage.error(sender, "Volcano " + volcanoName + " already exists!");
+
+                volcano.trySave(true);
+                TyphonMessage.info(sender, "Volcano " + volcanoName + " was generated!");
+
+                TyphonBlueMapUtils.addVolcanoOnMap(volcano);
+            } catch (IllegalArgumentException | UnresolvedSettingException e) {
+                // the name is taken or cannot be a folder; or the world has no finite height and needs explicit scales
+                TyphonMessage.error(sender, "Volcano " + volcanoName + " was not created: " + e.getMessage()
+                        + (e instanceof UnresolvedSettingException ? ". Set it with /typhon settings world "
+                                + location.getWorld().getName() + " <key> <value>." : ""));
+            } catch (IOException | ParseException e) {
+                TyphonMessage.error(
+                        sender,
+                        "I/O Exception was generated during creation of Volcano "
+                                + volcanoName
+                                + "!");
+                e.printStackTrace();
             }
         }
+    }
+
+    /**
+     * /typhon settings [global | world <name> | volcano <name>] [key] [value]: lists the settings of a
+     * layer with where each value comes from, shows one, or sets one. -1 follows the layer above again.
+     */
+    public static void settings(CommandSender sender, String label, String[] args) {
+        if (!sender.hasPermission("typhon.settings")) {
+            TyphonMessage.error(sender, "You don't have enough permission!");
+            return;
+        }
+        // args[0] is "settings"
+        int at = 1;
+        String scope = args.length > at ? args[at].toLowerCase() : "global";
+        SettingsLayer layer;
+        java.util.function.BiFunction<Setting, Double, SetResult> set;
+        Object lock;
+        if (scope.equals("world")) {
+            World world = args.length > at + 1 ? Bukkit.getWorld(args[at + 1]) : null;
+            if (world == null) {
+                TyphonMessage.error(sender, "Usage: /" + label + " settings world <world> [key] [value]"
+                        + (args.length > at + 1 ? " (there is no loaded world named " + args[at + 1] + ")" : ""));
+                return;
+            }
+            WorldRuntime runtime = TyphonWorlds.of(world);
+            layer = runtime.settings;
+            set = layer::set;
+            lock = runtime;
+            at += 2;
+        } else if (scope.equals("volcano")) {
+            Volcano volcano = args.length > at + 1 ? TyphonPlugin.listVolcanoes.get(args[at + 1]) : null;
+            if (volcano == null) {
+                TyphonMessage.error(sender, "Usage: /" + label + " settings volcano <volcano> [key] [value]"
+                        + (args.length > at + 1 ? " (there is no volcano named " + args[at + 1] + ")" : ""));
+                return;
+            }
+            layer = volcano.core.settings;
+            // through the config node: a re-scale freezes the lava as the plugin's rock first
+            set = (setting, value) -> {
+                // not a volcano's to hold: the layer says so
+                if (VolcanoVentConfigNodeManager.getInfo(setting.key) == null) return volcano.core.settings.set(setting, value);
+                String error = VolcanoVentConfigNodeManager.setValue(volcano.mainVent, setting.key, Setting.format(value));
+                if (error != null) return new SetResult(false, List.of(error));
+                volcano.trySave(true);
+                return new SetResult(true, VolcanoVentConfigNodeManager.takeWarnings());
+            };
+            lock = new Object();
+            at += 2;
+        } else {
+            layer = TyphonWorlds.SETTINGS;
+            set = TyphonWorlds::setGlobal;
+            lock = TyphonWorlds.class;
+            if (scope.equals("global")) at += 1;
+        }
+
+        if (args.length <= at) {
+            sender.sendMessage(ChatColor.DARK_RED + "" + ChatColor.BOLD + "[Typhon settings] " + ChatColor.RESET + layer);
+            for (Resolved resolved : layer.resolveAll()) {
+                // a volcano lists what a volcano may hold; the world's own settings are the world's
+                if (layer.level == SettingsLayer.Level.VOLCANO && resolved.setting().scope != Setting.Scope.VOLCANO) continue;
+                sender.sendMessage(resolved.describe());
+            }
+            return;
+        }
+        Setting setting = Settings.byKey(args[at]);
+        if (setting == null) {
+            TyphonMessage.error(sender, "There is no setting named " + args[at] + ".");
+            return;
+        }
+        if (args.length == at + 1) {
+            sender.sendMessage(layer.resolve(setting).describe());
+            sender.sendMessage(ChatColor.GRAY + setting.description);
+            return;
+        }
+        double value;
+        try {
+            value = setting.type == Setting.Type.TOGGLE && (args[at + 1].equalsIgnoreCase("true") || args[at + 1].equalsIgnoreCase("false"))
+                    ? (Boolean.parseBoolean(args[at + 1]) ? 1 : 0) : Double.parseDouble(args[at + 1]);
+        } catch (NumberFormatException e) {
+            TyphonMessage.error(sender, args[at + 1] + " is not a number. -1 follows the layer above.");
+            return;
+        }
+        SetResult result;
+        synchronized (lock) {
+            result = set.apply(setting, value);
+        }
+        if (!result.applied()) {
+            TyphonMessage.error(sender, String.join(" ", result.warnings()));
+            return;
+        }
+        sender.sendMessage(layer.resolve(setting).describe());
+        for (String warning : result.warnings()) TyphonMessage.warn(sender, warning);
     }
 
     public static void nearVolcano(
@@ -337,6 +422,21 @@ public class TyphonCommand {
                             }
                             return search(args[2], str);
                         }
+                    } else if (action.equals(TyphonCommandAction.SETTINGS)) {
+                        // settings [global | world <world> | volcano <volcano>] [key] [value]
+                        List<String> options = new ArrayList<>();
+                        String scope = args.length > 2 ? args[1].toLowerCase() : "";
+                        boolean named = scope.equals("world") || scope.equals("volcano");
+                        if (args.length == 2) {
+                            options.addAll(List.of("global", "world", "volcano"));
+                        } else if (args.length == 3 && scope.equals("world")) {
+                            for (World world : Bukkit.getWorlds()) options.add(world.getName());
+                        } else if (args.length == 3 && scope.equals("volcano")) {
+                            options.addAll(TyphonPlugin.listVolcanoes.keySet());
+                        } else if (args.length == (named ? 4 : 3)) {
+                            for (Setting setting : Settings.all()) options.add(setting.key);
+                        }
+                        return search(args[args.length - 1], options);
                     } else if (action.equals(TyphonCommandAction.GAIA)) {
                         return TyphonGaia.onTabComplete(args);
                     } else if (action.equals(TyphonCommandAction.DEBUG)) {
@@ -383,6 +483,9 @@ public class TyphonCommand {
                         break;
                     case NEAR:
                         nearVolcano(sender, command, label, args);
+                        break;
+                    case SETTINGS:
+                        settings(sender, label, args);
                         break;
                     case CONSTRUCTIONS:
                         showConstructions(sender, command, label, args);

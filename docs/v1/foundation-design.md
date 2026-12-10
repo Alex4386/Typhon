@@ -1,6 +1,6 @@
 # Typhon v1 — foundation stage design
 
-Status: design; Steps A (settings and scales), B (platform API and persistence) and C (lava) are implemented, D is not. Where Step C had to differ from this text, the text was changed and the reason is in "Step C as built" at the end of section 5. Branch `v1`. This document is the contract for the four
+Status: implemented; Steps A (settings and scales), B (platform API and persistence), C (lava) and D (hosts) are done. Where Step C had to differ from this text, the text was changed and the reason is in "Step C as built" at the end of section 5; for Step D see "Step D as built" (section 7.3). Branch `v1`. This document is the contract for the four
 implementation steps at the end (A to D). Where it says "decision", the choice is made; where it
 says "open", the implementing step must verify and may adjust, saying so in its commit.
 
@@ -435,7 +435,7 @@ Notes from Step B (implemented):
 - Save hook contract for hosts: call `WorldStore.save()` on the world's thread whenever the host
   saves that world, and `close()` when the world unloads or the server stops. No timer. Paper:
   `WorldSaveEvent`, `WorldUnloadEvent`, `onDisable`. Fabric: `ServerLifecycleEvents.BEFORE_SAVE`,
-  `ServerWorldEvents.UNLOAD`, `SERVER_STOPPING`.
+  `ServerLevelEvents.UNLOAD`, `SERVER_STOPPING`.
 - Reconciliation: data read from disk is unverified. An engine must treat an unverified section as
   closed. When the host reports a section loaded, the store calls `reconcile` for each layer with
   data there; the layer compares with the blocks and drops what does not match. The block world
@@ -450,20 +450,24 @@ So that the two hosts do not each wire the same objects:
 
 ```java
 public final class WorldRuntime implements AutoCloseable {
-    public static WorldRuntime open(HostWorld world, SettingsLayer global, StoreIo io) throws IOException;
+    public static WorldRuntime open(HostWorld world, String name, SettingsLayer global, StoreIo io) throws IOException;
     public final SettingsLayer settings;                // the world layer
     public final WorldReads reads; public final WorldStore store; public final LavaWorld lava;
     public WorldProfile profile();
-    public VolcanoRecord create(String name, int x, int y, int z);  // pins the geometry; may throw Unresolved
-    public Collection<VolcanoRecord> volcanoes();
-    public void delete(VolcanoRecord volcano); public void rename(VolcanoRecord volcano, String name);
+    public WorldVolcano create(String name, int x, int y, int z);   // pins the geometry; may throw Unresolved
+    public Collection<WorldVolcano> volcanoes(); public WorldVolcano volcano(String name);
+    public void delete(WorldVolcano volcano); public void rename(WorldVolcano volcano, String name);
+    public void tick(long ticks);                                   // world clock, lava level observer, reads flush
     public void blockChanged(int x, int y, int z); public void chunkLoaded(int cx, int cz); public void chunkUnloaded(int cx, int cz);
     public SaveReport save();
 }
 ```
 
-`VolcanoRecord` is the in-memory `volcano.json`: uid, name, vent, its `SettingsLayer`, `GeoScale`,
-`EruptionDriver`, and its `LavaField`s by id. Threading: a `WorldRuntime` is used from one thread at
+`VolcanoRecord` (Step B) is `volcano.json` as data. `WorldVolcano` is that record at work in a
+runtime: its `SettingsLayer` under the world's, its `GeoScale`, its `EruptionDriver`, its
+`LavaField`s by id (`lava(id)`, `lava(id, config, x, z)`, `dropLava`, `removeLava`), `set(setting,
+value)` (which applies the re-scale rule of 2.2: fields are frozen first) and the hosts' own JSON
+sections (`engine(id)`). Threading: a `WorldRuntime` is used from one thread at
 a time. Folia hosts guard each runtime with one lock (7.1).
 
 ---
@@ -686,11 +690,54 @@ Docs: CHANGELOG lines promising that old save files load; `lava/<vent>.bin` and
 - `FabricWorld` implements the new `HostWorld` (`saveDirectory` from the dimension's storage folder).
 - Mixin on `LevelChunk.setBlockState` → `WorldRuntime.blockChanged`; `ServerChunkEvents` →
   `chunkLoaded/Unloaded`.
-- `TyphonMod`: `ServerWorldEvents.LOAD/UNLOAD` open and close a runtime per level;
+- `TyphonMod`: `ServerLevelEvents.LOAD/UNLOAD` open and close a runtime per level;
   `BEFORE_SAVE` saves them; volcanoes come from the runtimes. `holdsLava` is one
-  `LavaWorld.holds` call. Global overrides in `config/typhon.json`.
+  `LavaWorld.holds` call. Global overrides in `config/typhon-server.json` (7.3).
 - `FabricVolcano` becomes a thin view of `VolcanoRecord`. Commands: `/typhon settings
   (global|world|volcano <name>) [key] [value]` replaces `timescale`.
+
+### 7.3 Step D as built
+
+Where the hosts differ from 7.1 and 7.2, and why:
+
+- **`WorldVolcano`, not `VolcanoRecord`, is what a runtime hands out** (section 4). The record is
+  plain data read by the store; settings layer, scale, driver and fields need the runtime. `open`
+  takes the world's name (it names the world layer in "inherited from ..." answers). A world whose
+  host has no save folder (`saveDirectory() == null`) gets a runtime without a store: nothing is kept.
+- **Unreadable files are set aside, never dropped or half read**: `world.json` with an unknown
+  setting, a `volcano.json` whose inner sections do not parse (`VolcanoFiles.setAside`), the global
+  settings file (`GlobalSettingsFile`, new in `core.store`, used by the Fabric host).
+- **Fabric global overrides are in `config/typhon-server.json`**, not `config/typhon.json`: that name
+  is the client's config file, and in single-player both live in one folder.
+- **Fabric events**: `ServerLevelEvents.LOAD/UNLOAD` (the name in Fabric API for 26.3). The mixin does
+  not report the core's own writes: `WorldReads` is told by the core itself when it places a block.
+  Lava is not frozen when the server stops; it is saved.
+- **Paper save folder**: found by looking (world folder if it holds `region`, else
+  `dimensions/<namespace>/<path>`, else `DIM-1`/`DIM1`, else the world folder), once per loaded world.
+  The layout of a live Paper 26.3 server could not be checked from the build; `TyphonHostSaveDirectoryTest`
+  pins the rule. `probe` walks down from `HeightMap.WORLD_SURFACE` with `HostWorld.ground` instead of
+  using `OCEAN_FLOOR`, so that both hosts and the core agree on what a floor is (leaves, logs).
+- **Plugin state**: what only the plugin knows stays in `volcanoes/<name>/paper/` in its old file
+  layout, read strictly (a missing key fails the load). The plugin's autostart bookkeeping
+  (`seeded`, `activeVent`, `driving`, the held-back bomb counts) is the `autoStart` object of
+  `paper/core.json`; `autostart:enable` is `enabled` of `volcano.json`, which the Fabric mod reads as
+  running or paused. `VolcanoAutoStart.importConfig/exportConfig` therefore still exist, for that
+  object only. The `paper/` files are written when the plugin saves a volcano (as before) and
+  `volcano.json`, `world.json` and the regions on the world save.
+- **Locking on Paper**: every use of a runtime is `synchronized (runtime)`; where a vent's lava
+  monitor is also held, that one is taken first. On Folia stored cells are stepped by the region
+  thread of their vent, as before.
+- **Settings surface**: `/typhon settings [global | world <world> | volcano <volcano>] [key] [value]`
+  on Paper (the volcano form was added for symmetry with Fabric; the config nodes do the same).
+  The web API serves the nodes with `source`, `inherited`, `pinned`, `unit` and `description`, but
+  does not return the warnings of a set.
+- **Cross-host limits**: the Fabric mod steps the magma system and the field `main` of a volcano. A
+  volcano made on Paper keeps its sub-vent fields in the store untouched under Fabric; they are not
+  stepped there.
+- **Plugin test of the cross-host guarantee** (section 8): not possible as a unit test, because
+  Bukkit's `Material` cannot initialise without a server's registries. The guarantee is tested in
+  core (`WorldRuntimeTest`: written by one runtime, read by the next, which is all either host
+  does) and in the Fabric game test (saved, closed, reopened through core).
 
 ---
 

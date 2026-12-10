@@ -101,7 +101,7 @@ public final class EruptionDriver {
         // The surroundings only matter while magma is on its way out.
         boolean rising = system.erupting || system.overpressurePa >= system.wallStrengthPa;
         MagmaSystem.Step r = system.step(dtS, rising
-                ? new VentEnvironment(scale.blocksToMetres(world.waterDepth(ventFloor.get()))) : VentEnvironment.DRY);
+                ? new VentEnvironment(scale.blocksToMetres(waterOn(world, ventFloor.get()))) : VentEnvironment.DRY);
         lastOutput = r.vent();
         lastUnrest = r.unrest();
 
@@ -112,6 +112,10 @@ public final class EruptionDriver {
         boolean quake = quakes >= 1;
         if (quake) quakes -= Math.floor(quakes);
         return new Tick(r.vent(), r.unrest(), r.started(), r.ended(), alert, quake);
+    }
+
+    private static int waterOn(HostWorld world, BlockPos floor) {
+        return HostWorld.waterOn(world, floor.x(), floor.y(), floor.z());
     }
 
     /**

@@ -3,7 +3,7 @@ package me.alex4386.plugin.typhon.volcano.lavaflow;
 import me.alex4386.plugin.typhon.TyphonBlockQueue;
 import me.alex4386.plugin.typhon.TyphonBlueMapUtils;
 import me.alex4386.plugin.typhon.TyphonHost;
-import me.alex4386.plugin.typhon.TyphonLava;
+import me.alex4386.plugin.typhon.TyphonWorlds;
 import me.alex4386.plugin.typhon.TyphonMultithreading;
 import me.alex4386.plugin.typhon.TyphonPlugin;
 import me.alex4386.plugin.typhon.TyphonScheduler;
@@ -23,9 +23,9 @@ import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.BlockPos;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.visual.VentVisual;
+import me.alex4386.typhon.core.world.WorldRuntime;
 
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -35,11 +35,6 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.Listener;
-import org.bukkit.event.block.BlockFormEvent;
-import org.bukkit.event.block.BlockFromToEvent;
-import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.json.simple.JSONObject;
 
 import java.util.ArrayList;
@@ -58,12 +53,12 @@ import java.util.function.Consumer;
  * In the world a column of the field is whole blocks standing on its floor: LAVA source blocks while the
  * surface glows, MAGMA_BLOCK once it has crusted over or stands under water, and rock when it has
  * frozen. They are written without block physics, and vanilla flow out of them is cancelled, so the
- * lava only moves where the field moves it. The field is one of the world's lava ({@link TyphonLava}),
- * which is in memory only until the world store is wired in: what is molten is frozen when the vent shuts down.
+ * lava only moves where the field moves it ({@link TyphonWorlds} cancels the vanilla events). The field
+ * is one of the world's lava in the core, kept in the world's store: it survives a restart as it stands.
  *
  * Also the block queue the other engines of the vent write through.
  */
-public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
+public class VolcanoLavaFlow implements TyphonHost.Writes {
     // Typical effusion rates (m³/s, dense rock) for a manual eruption that sets no supply of its own.
     // The figures are quoted from memory of the papers named, as orders of magnitude; lavaflow:supply overrides them.
     /** Fountain-fed basalt: Mauna Loa 1984 averaged ~100 m³/s (Lipman & Banks 1987), Kīlauea 2018 fissure 8 about the same (Neal et al. 2019). */
@@ -88,7 +83,6 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
     public VolcanoLavaFlowSettings settings = new VolcanoLavaFlowSettings();
     /** The material constants of the field; see {@link LavaConfig}. */
     public final LavaConfig config = new LavaConfig();
-    public boolean registeredEvent = false;
 
     /** Lava the vent has supplied to its field, in blocks; bomb splashes are counted with the bombs. */
     public long lavaBlocksPlaced = 0;
@@ -98,13 +92,12 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
     private long ticks = 0;
 
     /**
-     * Null until lava is supplied. Guarded by this object and, as everything of the world's lava, by
-     * the {@link TyphonLava.Here#lava()} it belongs to (taken second): stepped on the vent's thread,
-     * read by events, commands and the web.
+     * Null until lava is supplied, or found in the world's store when the vent starts up. Guarded by
+     * this object and, as everything of the world's core runtime, by {@link #runtime()} (taken
+     * second): stepped on the vent's thread, read by events, commands and the web.
      */
     private volatile LavaField field;
     private HostWorld world;
-    private TyphonLava.Here here;
     private volatile LavaField.Stats stats;
 
     /** What the magma system supplies while it drives the eruption (m³/s, °C); negative while it does not. */
@@ -127,7 +120,6 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
 
     public VolcanoLavaFlow(VolcanoVent vent) {
         this.vent = vent;
-        this.registerEvent();
     }
 
     public Volcano getVolcano() {
@@ -200,10 +192,9 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
         return getVolcano().autoStart.settings();
     }
 
-    /** What the vents of this world share: its lava above all. */
-    private TyphonLava.Here here() {
-        if (here == null) here = TyphonLava.of(vent.location.getWorld());
-        return here;
+    /** The world's runtime in the core: its lava above all. Also the lock for it. */
+    private WorldRuntime runtime() {
+        return getVolcano().runtime();
     }
 
     private HostWorld world() {
@@ -211,12 +202,16 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
         return world;
     }
 
+    /** What the vent's field is called in its volcano: in volcano.json and in the region files. */
+    public String fieldId() {
+        return vent.isMainVent() ? "main" : vent.name;
+    }
+
     private LavaField field() {
         if (field == null) {
-            TyphonLava.Here here = here();
-            synchronized (here.lava()) {
-                field = here.lava().field(getVolcano().autoStart.uid(), vent.isMainVent() ? "main" : vent.name, config, scale(),
-                        settingsLayer(), vent.location.getBlockX(), vent.location.getBlockZ());
+            WorldRuntime runtime = runtime();
+            synchronized (runtime) {
+                field = getVolcano().core.lava(fieldId(), config, vent.location.getBlockX(), vent.location.getBlockZ());
             }
         }
         return field;
@@ -233,7 +228,7 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
         if (now.equals(supply)) return rate;
 
         LavaField field = field();
-        synchronized (here().lava()) {
+        synchronized (runtime()) {
             setSources(field, rate, magma, core);
         }
         supply = rate > 0 ? now : null;
@@ -303,21 +298,21 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
     }
 
     private void stepField(double seconds) {
-        synchronized (here().lava()) {
+        synchronized (runtime()) {
             field.step(world(), seconds);
         }
     }
 
     private LavaField.Stats stats() {
-        synchronized (here().lava()) {
+        synchronized (runtime()) {
             return field.stats();
         }
     }
 
     /** Lets go of a field that holds nothing any more; the next lava starts a new one. */
     private void dropField() {
-        synchronized (here().lava()) {
-            here().lava().remove(field);
+        synchronized (runtime()) {
+            getVolcano().core.dropLava(fieldId());
         }
         field = null;
         supply = null;
@@ -359,7 +354,7 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
 
         // sea entry: steam, and the hiss where someone can hear it
         List<BlockPos> steam;
-        synchronized (here().lava()) {
+        synchronized (runtime()) {
             steam = field.steam(4);
         }
         for (BlockPos at : steam) {
@@ -431,10 +426,10 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
 
     /** One block's volume of lava dropped on a column. False if the column is closed or a caldera is forming. */
     private boolean add(Block at) {
-        if (vent.caldera.isForming() || !world().open(at.getX(), at.getZ())) return false;
+        if (vent.caldera.isForming() || !world().open(at.getX(), at.getY(), at.getZ())) return false;
         this.registerTask();
         LavaField field = field();
-        synchronized (here().lava()) {
+        synchronized (runtime()) {
             field.add(at.getX(), at.getZ(), field.scale.blocksToCubicMetres(1), magma());
         }
         return true;
@@ -487,20 +482,8 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
     }
 
     private double thicknessM(int x, int z) {
-        synchronized (here().lava()) {
+        synchronized (runtime()) {
             return field.thicknessM(x, z);
-        }
-    }
-
-    /**
-     * Whether this block is lava a field of this world put there, molten or frozen and not yet written
-     * as rock. shortcut: every vent's listener asks the world's lava (one lookup each); step D registers
-     * one listener per server instead.
-     */
-    private boolean molten(Block block) {
-        if (field == null || !block.getWorld().equals(vent.location.getWorld())) return false;
-        synchronized (here().lava()) {
-            return here().lava().holds(block.getX(), block.getY(), block.getZ());
         }
     }
 
@@ -523,7 +506,7 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
     /** The raw field for clients that draw it themselves: the cells nearest the vent first, at most {@code max}. */
     public synchronized List<VentVisual.LavaCell> visual(BlockPos origin, int max) {
         if (field == null) return List.of();
-        synchronized (here().lava()) {
+        synchronized (runtime()) {
             return field.visual(origin, origin.x(), origin.z(), max);
         }
     }
@@ -554,7 +537,7 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
      */
     public synchronized void cooldownAll() {
         if (field == null) return;
-        synchronized (here().lava()) {
+        synchronized (runtime()) {
             field.freezeAll(world());
         }
         supply = null;
@@ -569,22 +552,6 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
     public long waitingBlocks() {
         LavaField.Stats s = stats;
         return s == null ? 0 : s.waitingCells();
-    }
-
-    public void registerEvent() {
-        if (!registeredEvent) {
-            Bukkit.getPluginManager().registerEvents(this, TyphonPlugin.plugin);
-            registeredEvent = true;
-        }
-    }
-
-    public void unregisterEvent() {
-        if (registeredEvent) {
-            BlockFromToEvent.getHandlerList().unregister(this);
-            BlockFormEvent.getHandlerList().unregister(this);
-            PlayerBucketFillEvent.getHandlerList().unregister(this);
-            registeredEvent = false;
-        }
     }
 
     public void registerTask() {
@@ -604,49 +571,30 @@ public class VolcanoLavaFlow implements Listener, TyphonHost.Writes {
 
     public void initialize() {
         this.vent.volcano.logger.log(VolcanoLogClass.LAVA_FLOW, "Intializing VolcanoLavaFlow for vent " + vent.getName());
-        this.registerEvent();
+        adopt();
         this.registerTask();
     }
 
-    public void shutdown() {
-        this.vent.volcano.logger.log(VolcanoLogClass.LAVA_FLOW, "Shutting down VolcanoLavaFlow for vent " + vent.getName());
-        // shortcut: lava is not saved until the world store is wired in (foundation step D), so what is molten
-        // becomes rock where it stands; left as lava blocks it would be vanilla lava after the restart
-        this.cooldownAll();
-        this.unregisterEvent();
-        this.unregisterTask();
-    }
-
-    // --- vanilla kept off the field's lava ---
-
-    /** The field's lava does not run as a vanilla fluid, and water does not run into its place. */
-    @EventHandler(ignoreCancelled = true)
-    public void onBlockFromTo(BlockFromToEvent event) {
-        Block block = event.getBlock();
-        if (block.getType() == Material.LAVA && molten(block) || molten(event.getToBlock())) event.setCancelled(true);
-    }
-
-    /** Nor does water turn it to cobblestone or obsidian: the field quenches it itself. */
-    @EventHandler(ignoreCancelled = true)
-    public void onBlockForm(BlockFormEvent event) {
-        Material formed = event.getNewState().getType();
-        if ((formed == Material.COBBLESTONE || formed == Material.STONE || formed == Material.OBSIDIAN)
-                && molten(event.getBlock())) {
-            event.setCancelled(true);
+    /**
+     * Takes up the field the world's store holds for this vent, with its lava as it stood when the
+     * world was saved. Its sources were the supply of the last session: they end here, and the next
+     * step points them at the vent again if it is still erupting.
+     */
+    private synchronized void adopt() {
+        if (field != null) return;
+        synchronized (runtime()) {
+            LavaField stored = getVolcano().core.lava(fieldId());
+            if (stored == null) return;
+            stored.endSupply();
+            field = stored;
+            stats = stored.stats();
         }
     }
 
-    @EventHandler(ignoreCancelled = true)
-    public void lavaFlowPickupEvent(PlayerBucketFillEvent event) {
-        Block targetBlock = event.getBlockClicked().getRelative(event.getBlockFace());
-        if (targetBlock.getType() != Material.LAVA || !molten(targetBlock)) return;
-        // shortcut: a bucket that is allowed takes the block but not the volume, which the field shows
-        // again when the column next changes; give LavaField a way to remove volume if that is abused.
-        if (settings.allowPickUp) return;
-
-        TyphonUtils.createRisingSteam(targetBlock.getLocation(), 1, 5);
-        event.getPlayer().sendMessage(ChatColor.RED + "Volcano is erupting and you can't stop lava! Run!");
-        event.setCancelled(true);
+    /** Stops stepping the lava. It stays as it is: the world's store keeps it, and the next start goes on with it. */
+    public void shutdown() {
+        this.vent.volcano.logger.log(VolcanoLogClass.LAVA_FLOW, "Shutting down VolcanoLavaFlow for vent " + vent.getName());
+        this.unregisterTask();
     }
 
     public void importConfig(JSONObject configData) {

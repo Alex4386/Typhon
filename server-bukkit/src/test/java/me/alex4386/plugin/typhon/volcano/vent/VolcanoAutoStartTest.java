@@ -13,17 +13,12 @@ import org.junit.jupiter.api.Test;
 
 class VolcanoAutoStartTest {
     @Test
-    void autostartFileFromBeforeTheMagmaSystemStillLoads() throws Exception {
+    void anAutostartSectionFromBeforeV1IsRefused() throws Exception {
         JSONObject old = (JSONObject) new JSONParser().parse("{\"canAutoStart\":true,\"pourLavaStart\":true,"
                 + "\"createSubVent\":true,\"eruptionTimer\":36000,\"statusCheckInterval\":72000,\"probability\":"
                 + "{\"dormant\":{\"increase\":0.05,\"decrease\":0.001}}}");
-        VolcanoAutoStart autoStart = new VolcanoAutoStart(null);
-        autoStart.importConfig(old);
-        assertTrue(autoStart.canAutoStart);
-        assertFalse(autoStart.exportConfig().containsKey("magma"), "magma is derived from the vent on first use");
-
-        autoStart.importConfig(new JSONObject());
-        assertFalse(autoStart.canAutoStart);
+        assertThrows(IllegalArgumentException.class, () -> new VolcanoAutoStart(null).importConfig(old));
+        assertThrows(IllegalArgumentException.class, () -> new VolcanoAutoStart(null).importConfig(new JSONObject()));
     }
 
     @Test
@@ -36,48 +31,22 @@ class VolcanoAutoStartTest {
     }
 
     @Test
-    void magmaSystemSurvivesSaveAndLoad() throws Exception {
+    void thePluginsOwnStateSurvivesSaveAndLoad() throws Exception {
         VolcanoAutoStart saved = new VolcanoAutoStart(null);
-        saved.canAutoStart = true;
         saved.reset(MagmaSystemConfig.forMagma(66, 4, 0.02));
-        saved.driver.config.chamberVolumeM3 = 5e9;
-        saved.driver.system.overpressurePa = 1.2e7;
-        saved.driver.system.erupting = true;
         saved.activeVent = "fiss_1";
 
         // through text, as on disk: numbers come back as Long or Double
         JSONObject json = (JSONObject) new JSONParser().parse(saved.exportConfig().toJSONString());
+        assertFalse(json.containsKey("magma") || json.containsKey("state") || json.containsKey("uid")
+                || json.containsKey("settings") || json.containsKey("pins") || json.containsKey("canAutoStart"),
+                "the magma system, the settings and the on/off switch are volcano.json's");
         VolcanoAutoStart loaded = new VolcanoAutoStart(null);
         loaded.importConfig(json);
-
-        assertTrue(loaded.canAutoStart);
-        assertEquals(saved.driver.config.supply, loaded.driver.config.supply);
-        assertEquals(0.02, loaded.driver.config.supplyRateM3PerS);
-        assertEquals(5e9, loaded.driver.config.chamberVolumeM3);
-        assertEquals(saved.driver.config.conduitRadiusM, loaded.driver.config.conduitRadiusM);
-        assertEquals(saved.driver.system.magma, loaded.driver.system.magma);
-        assertEquals(1.2e7, loaded.driver.system.overpressurePa);
-        assertEquals(saved.driver.system.wallStrengthPa, loaded.driver.system.wallStrengthPa);
-        assertTrue(loaded.driver.system.erupting);
         assertEquals("fiss_1", loaded.activeVent);
-        assertEquals(json, loaded.exportConfig());
-    }
-
-    @Test
-    void theVolcanoKeepsItsCoreIdentityAndSettings() throws Exception {
-        VolcanoAutoStart saved = new VolcanoAutoStart(null);
-        long uid = saved.uid();
-        assertNotEquals(0, uid);
-        assertEquals(uid, saved.uid(), "made once");
-        JSONObject json = (JSONObject) new JSONParser().parse(saved.exportConfig().toJSONString());
-        assertFalse(json.containsKey("pins"), "nothing is pinned before the volcano met its world");
-        // as a volcano that has run writes it
-        json.putAll((JSONObject) new JSONParser().parse(
-                "{\"settings\":{\"scale.time\":0.05},\"pins\":{\"scale.horizontal\":8.0,\"scale.volume\":1.0}}"));
-        VolcanoAutoStart loaded = new VolcanoAutoStart(null);
-        loaded.importConfig(json);
-        assertEquals(uid, loaded.uid());
-        assertEquals(json, new JSONParser().parse(loaded.exportConfig().toJSONString()), "kept until the layer exists");
+        assertEquals(json, new JSONParser().parse(loaded.exportConfig().toJSONString()));
+        assertEquals(true, json.get("seeded"), "the magma was set by hand: it is not derived from the vent again");
+        assertEquals(-1L, json.get("userBombCountMin"));
     }
 
     @Test
@@ -86,13 +55,18 @@ class VolcanoAutoStartTest {
         saved.reset(MagmaSystemConfig.forMagma(50, 2, 0.01));
         saved.driver.system.erupting = true; // the chamber still drains, but the bridge has let go of the vent
         JSONObject json = (JSONObject) new JSONParser().parse(saved.exportConfig().toJSONString());
-        assertEquals(false, ((JSONObject) json.get("state")).get("driving"));
+        assertEquals(false, json.get("driving"));
 
         // only an eruption the bridge was driving is picked up again, and stays so until the first step
-        ((JSONObject) json.get("state")).put("driving", true);
+        json.put("driving", true);
         VolcanoAutoStart loaded = new VolcanoAutoStart(null);
+        loaded.driver.system.erupting = true; // as volcano.json, read first, left it
         loaded.importConfig(json);
-        assertEquals(true, ((JSONObject) loaded.exportConfig().get("state")).get("driving"));
+        assertEquals(true, loaded.exportConfig().get("driving"));
+
+        VolcanoAutoStart quiet = new VolcanoAutoStart(null);
+        quiet.importConfig(json);
+        assertEquals(false, quiet.exportConfig().get("driving"), "no eruption in volcano.json: nothing to resume");
     }
 
     // lives here, not in core: core must not know the plugin's enums

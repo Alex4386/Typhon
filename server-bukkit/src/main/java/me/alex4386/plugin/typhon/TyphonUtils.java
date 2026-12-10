@@ -313,6 +313,16 @@ public class TyphonUtils {
         return object;
     }
 
+    /**
+     * The value of a key every file of this version has. Nothing of a file the plugin writes is
+     * optional: a file without the key is not one of this version, and its load fails.
+     */
+    public static Object need(JSONObject json, String key) {
+        Object value = json.get(key);
+        if (value == null) throw new IllegalArgumentException("\"" + key + "\" is missing");
+        return value;
+    }
+
     public static org.bukkit.Location deserializeLocationForJSON(JSONObject locationJSON) {
         String world = (String) locationJSON.get("world");
         double x = (double) locationJSON.get("x");

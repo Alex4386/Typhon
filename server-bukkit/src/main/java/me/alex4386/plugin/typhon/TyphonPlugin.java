@@ -27,7 +27,6 @@ import de.bluecolored.bluemap.api.BlueMapAPI;
 
 public final class TyphonPlugin extends JavaPlugin {
     public static File dataDir;
-    public static File volcanoDir = new File(TyphonPlugin.dataDir, "Volcanoes");
 
     public static Map<String, Volcano> listVolcanoes = new HashMap<String, Volcano>();
     public static List<VolcanoConstructionStatus> constructionStatuses = new ArrayList<>();
@@ -67,19 +66,12 @@ public final class TyphonPlugin extends JavaPlugin {
         }
 
         TyphonPlugin.dataDir = this.getDataFolder();
-        TyphonPlugin.volcanoDir = new File(TyphonPlugin.dataDir, "Volcanoes");
 
         logger.debug(VolcanoLogClass.INIT, "Data directory detected: " + this.dataDir);
 
         if (!dataDir.exists()) {
             logger.debug(VolcanoLogClass.INIT, "Data directory not found, creating one...");
             dataDir.mkdir();
-        }
-
-        logger.debug(VolcanoLogClass.INIT, "Volcano Data detected: " + this.volcanoDir);
-        if (!this.volcanoDir.exists()) {
-            logger.debug(VolcanoLogClass.INIT, "Volcano Data directory not found, creating one...");
-            this.volcanoDir.mkdir();
         }
 
         logger.debug(VolcanoLogClass.INIT, "Presetting default config if not exists...");
@@ -108,33 +100,9 @@ public final class TyphonPlugin extends JavaPlugin {
             logger.log(VolcanoLogClass.INIT, "Paper/Folia detected! Enabling MultiThreading Schedulers!");
         }
 
-        File[] volcanoDirs = this.volcanoDir.listFiles();
-        for (File volcanoDir : volcanoDirs) {
-            if (volcanoDir.isDirectory()) {
-                String volcanoName = volcanoDir.getName();
-                try {
-                    Volcano volcano = new Volcano(volcanoDir.toPath());
-                    listVolcanoes.put(volcano.name, volcano);
-                } catch (IOException e) {
-                    logger.error(
-                            VolcanoLogClass.INIT,
-                            "Loading volcano "
-                                    + volcanoName
-                                    + " at path "
-                                    + volcanoDir.getPath()
-                                    + " caused I/O Error!");
-                } catch (ParseException e) {
-                    logger.error(
-                            VolcanoLogClass.INIT,
-                            "Loading volcano "
-                                    + volcanoName
-                                    + " at path "
-                                    + volcanoDir.getPath()
-                                    + " caused Invalid JSON Error! Please turn on debug mode for"
-                                    + " verbose output!");
-                }
-            }
-        }
+        // Volcanoes live with their worlds: each loaded world's typhon folder is opened, and worlds
+        // loaded later bring theirs.
+        TyphonWorlds.initialize();
 
         logger.debug(VolcanoLogClass.CORE, "Loaded Volcanoes!");
 
@@ -189,46 +157,19 @@ public final class TyphonPlugin extends JavaPlugin {
         logger.log(VolcanoLogClass.INIT, "Initialization Complete!");
     }
 
+    /** Saves and closes everything, reads config.yml again, and opens the worlds and their volcanoes again. */
     public static void reload() {
         logger.log(VolcanoLogClass.CORE, "Reload Requested. Processing Reload...");
 
         logger.debug(VolcanoLogClass.CORE, "Shutting down all loaded volcanoes...");
-        for (Map.Entry<String, Volcano> entry : listVolcanoes.entrySet()) {
-            Volcano volcano = entry.getValue();
-            volcano.shutdown();
-
-            try {
-                volcano.load();
-            } catch (IOException e) {
-                volcano.logger.error(
-                        VolcanoLogClass.INIT,
-                        "Reloading volcano "
-                                + volcano.name
-                                + " at path "
-                                + volcanoDir.getPath()
-                                + " caused I/O Error!");
-            } catch (ParseException e) {
-                volcano.logger.error(
-                        VolcanoLogClass.INIT,
-                        "Reloading volcano "
-                                + volcano.name
-                                + " at path "
-                                + volcanoDir.getPath()
-                                + " caused Invalid JSON Error! Please turn on debug mode for"
-                                + " verbose output!");
-            }
-
-            volcano.initialize();
-        }
-
-        logger.debug(VolcanoLogClass.CORE, "Unloading Volcanoes...");
-        listVolcanoes.clear();
+        closeVolcanoes();
 
         logger.debug(VolcanoLogClass.CORE, "Reloading Config...");
         plugin.reloadConfig();
-
-        logger.debug(VolcanoLogClass.CORE, "Reloading Default Config...");
         loadConfig();
+
+        logger.debug(VolcanoLogClass.CORE, "Loading Volcanoes...");
+        TyphonWorlds.initialize();
 
         // Restart API server on reload
         if (apiServer != null) {
@@ -254,23 +195,24 @@ public final class TyphonPlugin extends JavaPlugin {
         logger.log(VolcanoLogClass.CORE, "Reload Complete!");
     }
 
+    /**
+     * Stops every volcano as it stands and closes the worlds' stores, which writes them. Lava is not
+     * frozen: it is in the store, and goes on where it was when the worlds are opened again.
+     */
+    private static void closeVolcanoes() {
+        for (Volcano volcano : listVolcanoes.values()) {
+            volcano.trySave(true);
+            volcano.shutdown(false);
+        }
+        TyphonWorlds.shutdown();
+        listVolcanoes.clear();
+    }
+
     public static void loadConfig() {
         enableBlueMap = plugin.getConfig().getBoolean("blueMap.enable", true);
         blueMapPublicUrl = plugin.getConfig().getString("blueMap.publicUrl", null);
         TyphonGaia.loadConfig(plugin.getConfig());
-        
-        // Add WorldGuard config defaults if they don't exist
         FileConfiguration config = plugin.getConfig();
-        if (!config.contains("worldGuard.enable")) {
-            config.set("worldGuard.enable", true);
-            plugin.saveConfig();
-        }
-
-        // Add CoreProtect config defaults if they don't exist
-        if (!config.contains("coreProtect.enable")) {
-            config.set("coreProtect.enable", true);
-            plugin.saveConfig();
-        }
 
         // Reload API server config
         if (apiServer != null) {
@@ -292,16 +234,7 @@ public final class TyphonPlugin extends JavaPlugin {
         TyphonGaia.shutdown();
 
         // Plugin shutdown logic
-        for (Volcano volcano : listVolcanoes.values()) {
-            try {
-                volcano.save(true);
-                volcano.shutdown();
-            } catch (IOException e) {
-                volcano.logger.error(VolcanoLogClass.CORE, "Saving Failed! I/O Error detected!");
-            }
-        }
-
-        TyphonLava.shutdown();
+        closeVolcanoes();
         vbl.shutdown();
         visualChannel.shutdown();
         events.shutdown();

@@ -464,7 +464,6 @@ public class VolcanoBomb {
         VolcanoLavaFlow lavaFlow = vent.lavaFlow;
 
         if (flowLava) {
-            lavaFlow.registerEvent();
             lavaFlow.registerTask();
         }
 

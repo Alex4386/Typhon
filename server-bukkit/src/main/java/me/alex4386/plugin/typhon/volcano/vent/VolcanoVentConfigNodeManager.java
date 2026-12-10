@@ -1,6 +1,7 @@
 package me.alex4386.plugin.typhon.volcano.vent;
 
 import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.settings.Resolved;
 import me.alex4386.typhon.core.settings.SetResult;
 import me.alex4386.typhon.core.settings.Setting;
 import me.alex4386.typhon.core.settings.Settings;
@@ -30,12 +31,15 @@ public class VolcanoVentConfigNodeManager {
         public final Double min;
         public final Double max;
         public final String[] options;
+        /** The setting of the core's registry this node shows on the volcano's layer, or null. */
+        public final Setting setting;
         private final Function<VolcanoVent, Object> getter;
         private final BiFunction<VolcanoVent, String, String> setter;
 
         private NodeInfo(String key, NodeType type, Double min, Double max, String[] options,
                          Function<VolcanoVent, Object> getter,
-                         BiFunction<VolcanoVent, String, String> setter) {
+                         BiFunction<VolcanoVent, String, String> setter, Setting setting) {
+            this.setting = setting;
             this.key = key;
             this.type = type;
             this.min = min;
@@ -54,12 +58,26 @@ public class VolcanoVentConfigNodeManager {
             return setter.apply(vent, value);
         }
 
+        /** For a setting: its value with its unit and where it comes from, as one line. Null for other nodes. */
+        public String describe(VolcanoVent vent) {
+            return setting == null ? null : vent.volcano.core.settings.resolve(setting).describe();
+        }
+
         @SuppressWarnings("unchecked")
         public JSONObject toJson(VolcanoVent vent) {
             JSONObject node = new JSONObject();
             node.put("key", key);
             node.put("type", type.name().toLowerCase());
             node.put("value", getter.apply(vent));
+            if (setting != null) {
+                // where the value comes from: this volcano, its world, the server, or the built-in default
+                Resolved resolved = vent.volcano.core.settings.resolve(setting);
+                node.put("source", resolved.source().name().toLowerCase(java.util.Locale.ROOT));
+                node.put("inherited", resolved.inherited());
+                node.put("pinned", resolved.pinned());
+                node.put("unit", setting.unit);
+                node.put("description", resolved.describe());
+            }
             if (min != null) node.put("min", min);
             if (max != null) node.put("max", max);
             if (options != null) {
@@ -81,6 +99,7 @@ public class VolcanoVentConfigNodeManager {
         private String[] options;
         private Function<VolcanoVent, Object> getter;
         private BiFunction<VolcanoVent, String, String> setter;
+        private Setting setting;
 
         Builder(String key, NodeType type) {
             this.key = key;
@@ -92,8 +111,10 @@ public class VolcanoVentConfigNodeManager {
         Builder get(Function<VolcanoVent, Object> getter) { this.getter = getter; return this; }
         Builder set(BiFunction<VolcanoVent, String, String> setter) { this.setter = setter; return this; }
 
+        Builder setting(Setting setting) { this.setting = setting; return this; }
+
         NodeInfo build() {
-            return new NodeInfo(key, type, min, max, options, getter, setter);
+            return new NodeInfo(key, type, min, max, options, getter, setter, setting);
         }
     }
 
@@ -119,25 +140,45 @@ public class VolcanoVentConfigNodeManager {
         return (v, s) -> { consumer.accept(v, Boolean.parseBoolean(s)); return null; };
     }
 
+    /** What the last successful change of a setting node on this thread warned of; taken by whoever shows it. */
+    private static final ThreadLocal<List<String>> WARNINGS = ThreadLocal.withInitial(List::of);
+
+    /** The warnings of the last setting change made on this thread (a re-scale froze the lava, ...), once. */
+    public static List<String> takeWarnings() {
+        List<String> warnings = WARNINGS.get();
+        WARNINGS.remove();
+        return warnings;
+    }
+
     /**
-     * A setting of the core's registry on the volcano's layer: shows the value in effect, takes a number
-     * or -1 (follow the world again; for a pinned scale: pin what the world says now).
-     * shortcut: the source of the value and the warnings of a change that was applied are not shown
-     * here; step D gives the settings their own surface.
+     * A setting of the core's registry on the volcano's layer: shows the value in effect and where it
+     * comes from ({@link NodeInfo#describe}), takes a number or -1 (follow the world again; for a pinned
+     * scale: pin what the world says now). A pinned scale is a re-scale: the volcano's lava is frozen first.
      */
     private static NodeInfo settingNode(Setting setting) {
         return node(setting.key, setting.type == Setting.Type.NUMBER ? NodeType.DOUBLE
                 : setting.type == Setting.Type.INTEGER ? NodeType.INT : NodeType.BOOLEAN)
+                .setting(setting)
                 .get(v -> {
-                    double value = v.volcano.autoStart.settings().getOrNaN(setting);
+                    double value = v.volcano.core.settings.getOrNaN(setting);
                     if (setting.type == Setting.Type.TOGGLE) return value != 0;
                     return Double.isNaN(value) ? null : setting.type == Setting.Type.INTEGER ? (Object) (long) value : (Object) value;
                 })
                 .set((v, s) -> {
                     double value = setting.type != Setting.Type.TOGGLE ? Double.parseDouble(s)
                             : s.equals("-1") ? Settings.INHERIT : Boolean.parseBoolean(s) ? 1 : 0;
-                    SetResult result = v.volcano.autoStart.settings().set(setting, value);
-                    return result.applied() ? null : String.join(" ", result.warnings());
+                    // a re-scale freezes the volcano's lava; here, so that it becomes the plugin's rock and is counted
+                    if (setting.apply == Setting.Apply.PINNED && value != v.volcano.core.settings.getOrNaN(setting)
+                            && (value == Settings.INHERIT || setting.check(value) == null)) {
+                        for (VolcanoVent vent : v.volcano.manager.getVents()) vent.lavaFlow.cooldownAll();
+                    }
+                    SetResult result;
+                    synchronized (v.volcano.runtime()) {
+                        result = v.volcano.core.set(setting, value);
+                    }
+                    if (!result.applied()) return String.join(" ", result.warnings());
+                    WARNINGS.set(result.warnings());
+                    return null;
                 }).build();
     }
 
@@ -275,7 +316,7 @@ public class VolcanoVentConfigNodeManager {
 
         // ── magma system and scale (one per volcano, reachable through any of its vents) ──
         m.put("autostart:enable", node("autostart:enable", NodeType.BOOLEAN)
-                .get(v -> v.volcano.autoStart.canAutoStart)
+                .get(v -> v.volcano.autoStart.canAutoStart())
                 .set(setBool((v, b) -> v.volcano.autoStart.setEnabled(b))).build());
 
         m.put("magma:supplySilicaWt", node("magma:supplySilicaWt", NodeType.DOUBLE).range(40, 78)

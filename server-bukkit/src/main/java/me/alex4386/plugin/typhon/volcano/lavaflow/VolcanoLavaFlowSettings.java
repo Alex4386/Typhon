@@ -1,5 +1,6 @@
 package me.alex4386.plugin.typhon.volcano.lavaflow;
 
+import me.alex4386.plugin.typhon.TyphonUtils;
 import org.json.simple.JSONObject;
 
 /** The manual inputs of a vent's lava. The physics reads them; nothing here is a timer. */
@@ -17,16 +18,16 @@ public class VolcanoLavaFlowSettings {
     public boolean allowPickUp = false;
     public boolean usePouredLava = true;
 
-    /** Reads old files too: their "flowed" and "delay" (lifetime of a lava block in ticks) are ignored. */
+    /** Every key is required: a section without one is not of this version. */
     public void importConfig(JSONObject configData) {
-        this.flowing = (boolean) configData.getOrDefault("flowing", false);
+        this.flowing = (boolean) TyphonUtils.need(configData, "flowing");
 
-        this.silicateLevel = ((Number) configData.getOrDefault("silicateLevel", 0.63)).doubleValue();
-        this.gasContent = ((Number) configData.getOrDefault("gasContent", 0.4)).doubleValue();
-        this.supplyM3PerS = ((Number) configData.getOrDefault("supplyM3PerS", -1.0)).doubleValue();
+        this.silicateLevel = ((Number) TyphonUtils.need(configData, "silicateLevel")).doubleValue();
+        this.gasContent = ((Number) TyphonUtils.need(configData, "gasContent")).doubleValue();
+        this.supplyM3PerS = ((Number) TyphonUtils.need(configData, "supplyM3PerS")).doubleValue();
 
-        this.allowPickUp = (boolean) configData.getOrDefault("allowPickUp", false);
-        this.usePouredLava = (boolean) configData.getOrDefault("usePouredLava", true);
+        this.allowPickUp = (boolean) TyphonUtils.need(configData, "allowPickUp");
+        this.usePouredLava = (boolean) TyphonUtils.need(configData, "usePouredLava");
     }
 
     @SuppressWarnings("unchecked")

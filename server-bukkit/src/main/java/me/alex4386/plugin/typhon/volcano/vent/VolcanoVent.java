@@ -243,6 +243,9 @@ public class VolcanoVent {
             } else {
                 volcano.subVents.remove(name);
                 volcano.dataLoader.deleteSubVentConfig(this.getName());
+                synchronized (volcano.runtime()) {
+                    volcano.core.removeLava(this.lavaFlow.fieldId()); // frozen above; the name is free for a new vent
+                }
 
                 // transfer eruption ejecta data to main vent
                 if (volcano.mainVent != null) {
@@ -854,20 +857,19 @@ public class VolcanoVent {
         this.lavaFlow.importConfig((JSONObject) configData.get("lavaFlow"));
         this.record.importConfig((JSONObject) configData.get("record"));
         this.erupt.importConfig((JSONObject) configData.get("erupt"));
-        // "lavaDome" of old files is not read: a dome is lava of the same field now
         this.longestFlowLength = (double) configData.get("longestFlowLength");
         this.longestNormalLavaFlowLength = (double) configData.get("longestNormalLavaFlowLength");
-        this.longestAshNormalFlowLength = (double) configData.getOrDefault("longestAshNormalFlowLength", 0.0);
+        this.longestAshNormalFlowLength = (double) TyphonUtils.need(configData, "longestAshNormalFlowLength");
         this.genesis = VolcanoVentGenesis.getGenesisType((String) configData.get("genesis"));
-        this.calderaRadius = (double) configData.getOrDefault("calderaRadius" , -1.0);
-        this.enableSuccession = (boolean) configData.getOrDefault("enableSuccession", true);
-        this.successionProbability = (double) configData.getOrDefault("successionProbability", 0.05);
-        this.successionTreeProbability = (double) configData.getOrDefault("successionTreeProbability", 0.05);
-        this.fullPyroclasticFlowProbability = (double) configData.getOrDefault("fullPyroclasticFlowProbability", 0.0001);
+        this.calderaRadius = (double) TyphonUtils.need(configData, "calderaRadius");
+        this.enableSuccession = (boolean) TyphonUtils.need(configData, "enableSuccession");
+        this.successionProbability = (double) TyphonUtils.need(configData, "successionProbability");
+        this.successionTreeProbability = (double) TyphonUtils.need(configData, "successionTreeProbability");
+        this.fullPyroclasticFlowProbability = (double) TyphonUtils.need(configData, "fullPyroclasticFlowProbability");
 
-        JSONObject killSwitchConfig = (JSONObject) configData.getOrDefault("killSwitch", new JSONObject());
-        this.enableKillSwitch = (boolean) killSwitchConfig.getOrDefault("enable", false);
-        this.killAt = (long) killSwitchConfig.getOrDefault("killAt", 0);
+        JSONObject killSwitchConfig = (JSONObject) TyphonUtils.need(configData, "killSwitch");
+        this.enableKillSwitch = (boolean) TyphonUtils.need(killSwitchConfig, "enable");
+        this.killAt = (long) TyphonUtils.need(killSwitchConfig, "killAt");
 
         this.postProcessImport();
     }

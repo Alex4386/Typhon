@@ -28,6 +28,11 @@ public final class Json {
         return (GSON.toJson(object) + "\n").getBytes(StandardCharsets.UTF_8);
     }
 
+    /** The text {@link #bytes} encodes. */
+    public static String bytesAsString(JsonObject object) {
+        return GSON.toJson(object) + "\n";
+    }
+
     public static JsonObject parse(byte[] bytes) throws IOException {
         try {
             JsonElement e = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8));

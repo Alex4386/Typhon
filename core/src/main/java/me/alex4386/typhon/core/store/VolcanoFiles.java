@@ -98,6 +98,12 @@ public final class VolcanoFiles {
         }
     }
 
+    /** The envelope could be read but what is in it could not: the file is set aside like any unreadable one. */
+    public void setAside(String name, String reason) {
+        dirty.remove(name);
+        io.setAside(directory(name).resolve(FILE), reason);
+    }
+
     /** The volcano changed: its file is written by the next save, from the record as it is then. */
     public void write(VolcanoRecord record) {
         dirty.put(checked(record.name), record);

@@ -5,6 +5,7 @@
   "mixins": [
     "FlowingFluidMixin",
     "LavaFluidMixin",
+    "LevelChunkMixin",
     "LiquidBlockMixin"
   ],
   "injectors": {

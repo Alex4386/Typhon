@@ -4,6 +4,10 @@ import me.alex4386.typhon.core.driver.EruptionDriver;
 import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.settings.Resolved;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.visual.VentVisual;
 import me.alex4386.typhon.core.visual.VisualProtocol;
 import me.alex4386.typhon.core.visual.VolcanoVisual;
@@ -20,6 +24,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /** Runs on a real headless server ({@code ./gradlew :fabric:runGameTest}): the mod loads and its server half works. */
 public class TyphonGameTest {
@@ -35,29 +41,49 @@ public class TyphonGameTest {
         FabricVolcano volcano = TyphonMod.volcanoes.get("gametest");
         helper.assertTrue(volcano != null, "the command creates the volcano");
         helper.assertTrue(volcano.dimension.equals(level.dimension().identifier().toString()), "in the source's dimension");
+        server.getCommands().performPrefixedCommand(source, "typhon create GameTest");
+        helper.assertTrue(!TyphonMod.volcanoes.containsKey("GameTest"),
+                "a name that differs only in case is the same folder on some systems: refused");
 
         // the world as the core sees it
         FabricWorld world = new FabricWorld(level);
         int x = volcano.x, y = volcano.y, z = volcano.z;
         helper.assertTrue(world.maxY() - world.minY() == level.getHeight(), "build limits");
+        helper.assertTrue(world.seaLevel() == level.getSeaLevel(), "sea level");
+        helper.assertTrue(world.loaded(x >> 4, y >> 4, z >> 4) && !world.loaded(x >> 4, (world.maxY() >> 4) + 1, z >> 4)
+                && !world.loaded((x >> 4) + 4000, y >> 4, z >> 4), "sections: loaded here, not above the world, not far away");
+        helper.assertTrue(Files.isDirectory(world.saveDirectory().resolve("region")),
+                "the save directory is the one holding the dimension's region folder: " + world.saveDirectory());
         BlockKind floor = world.kind(x, y, z);
         helper.assertTrue(floor != BlockKind.AIR && floor != BlockKind.WATER, "the vent floor is solid, it is " + floor);
-        me.alex4386.typhon.core.platform.BlockPos vent = new me.alex4386.typhon.core.platform.BlockPos(x, y, z);
-        helper.assertTrue(world.waterDepth(vent) == 0, "dry vent");
+        helper.assertTrue(HostWorld.waterOn(world, x, y, z) == 0, "dry vent");
         world.place(x, y + 1, z, BlockKind.WATER);
         world.place(x, y + 2, z, BlockKind.WATER);
         helper.assertTrue(world.kind(x, y + 2, z) == BlockKind.WATER, "placed water reads as water");
-        helper.assertTrue(world.surfaceY(x, z) == y + 2, "surface follows placed blocks");
-        helper.assertTrue(world.waterDepth(vent) == 2, "water depth over the vent");
+        int[] probedFloor = new int[2], probedWater = new int[2];
+        byte[] state = new byte[2];
+        world.probe(2, new int[] {x, x + 64000}, new int[] {z, z}, null, 0, probedFloor, probedWater, state);
+        helper.assertTrue(state[0] == HostWorld.STATE_OPEN && probedFloor[0] == y && probedWater[0] == 2,
+                "the probe finds the floor under the water, and the water on it");
+        helper.assertTrue(state[1] == HostWorld.STATE_CLOSED, "a column that is not loaded is closed, and is not loaded for the answer");
         helper.assertTrue(FabricWorld.floor(level, x, z).y() == y, "the floor is under the water");
+        // every block change reaches the cached reads, through the mixin
+        TyphonMod.Dimension in = TyphonMod.dimension(level);
+        helper.assertTrue(in.runtime().reads.water(x, z) == 2, "the reads see the water");
         world.place(x, y + 2, z, BlockKind.AIR);
+        helper.assertTrue(in.runtime().reads.water(x, z) == 1, "a block change is seen at once");
         world.place(x, y + 1, z, BlockKind.BASALT);
         helper.assertTrue(world.kind(x, y + 1, z) == BlockKind.BASALT, "placed basalt reads as basalt");
+        helper.assertTrue(in.runtime().reads.floorY(x, z, HostWorld.UNKNOWN) == y + 1, "and is the floor now");
+        // converting touches natural ground only
+        world.place(1, new int[] {x}, new int[] {y + 2}, new int[] {z}, new BlockKind[] {BlockKind.BASALT},
+                new byte[] {HostWorld.MODE_CONVERT});
+        helper.assertTrue(world.kind(x, y + 2, z) == BlockKind.AIR, "nothing to convert in the air");
         world.place(x, y + 1, z, BlockKind.AIR);
 
         // the wall fails: the driver erupts on a real level, and the state reaches the wire unchanged
         volcano.driver.system.overpressurePa = volcano.driver.system.wallStrengthPa;
-        EruptionDriver.Tick tick = volcano.step(level, TyphonMod.PERIOD_TICKS);
+        EruptionDriver.Tick tick = volcano.step(TyphonMod.PERIOD_TICKS);
         helper.assertTrue(tick.started(), "the eruption starts");
         VolcanoVisual visual = volcano.snapshot(server.getTickCount());
         VentVisual main = visual.vents().get(0);
@@ -66,35 +92,54 @@ public class TyphonGameTest {
         VisualPayload.CODEC.encode(buf, new VisualPayload(visual));
         helper.assertTrue(VisualProtocol.decode(VisualPayload.CODEC.decode(buf).data()).equals(visual), "payload round trip");
 
-        // the world save
-        TyphonMod.save(server);
-        FabricVolcano.Loaded loaded = FabricVolcano.load(TyphonMod.saveFile(server)).get("gametest");
-        helper.assertTrue(loaded != null && loaded.x() == x && loaded.y() == y && loaded.z() == z && loaded.uid() == volcano.uid,
-                "saved and loaded");
-        helper.assertTrue(loaded.pins().equals(volcano.settings.pins()) && !loaded.pins().isEmpty()
-                && loaded.settings().equals(volcano.settings.overrides()), "its pinned scale and its settings survive the save");
-        helper.assertTrue(loaded.driver().system.erupting
-                && loaded.driver().system.overpressurePa == volcano.driver.system.overpressurePa
-                && loaded.driver().system.magma.equals(volcano.driver.system.magma)
-                && loaded.driver().config.supply.equals(volcano.driver.config.supply)
-                && loaded.driver().config.chamberVolumeM3 == volcano.driver.config.chamberVolumeM3, "state survives the save");
-        // the time scale is the volcano's own setting, live
-        server.getCommands().performPrefixedCommand(source, "typhon timescale gametest 0.05");
+        // the settings command: the time scale is the volcano's own setting, live, and says where it comes from
+        helper.assertTrue(volcano.settings.resolve(Settings.SCALE_TIME).inherited(), "inherited until it is set");
+        server.getCommands().performPrefixedCommand(source, "typhon settings volcano gametest scale.time 0.05");
         helper.assertTrue(volcano.secondsPerTick() == 0.05, "the command sets scale.time on the volcano");
-        helper.assertTrue(FabricVolcano.load(TyphonMod.saveFile(server)).get("gametest").settings().get("scale.time") == 0.05,
-                "and it is saved as an override");
+        Resolved time = volcano.settings.resolve(Settings.SCALE_TIME);
+        helper.assertTrue(time.source() == SettingsLayer.Level.VOLCANO && !time.inherited()
+                && time.describe().contains("set on this volcano"), "and reports the source: " + time.describe());
+        server.getCommands().performPrefixedCommand(source, "typhon settings world speed.succession 20");
+        helper.assertTrue(volcano.settings.get(Settings.SPEED_SUCCESSION) == 20
+                && volcano.settings.resolve(Settings.SPEED_SUCCESSION).source() == SettingsLayer.Level.WORLD,
+                "a world setting reaches its volcanoes live");
+        server.getCommands().performPrefixedCommand(source, "typhon settings volcano gametest world.biomeChanges 1");
+        helper.assertTrue(!volcano.settings.enabled(Settings.WORLD_BIOME_CHANGES), "a world-scoped setting is refused on a volcano");
+
+        // The world save: written by the server's save hook, read back by a runtime that knows nothing
+        // but the folder, as the Paper plugin would after the world was copied to it.
+        long uid = volcano.core.uid();
+        double overpressure = volcano.driver.system.overpressurePa;
+        TyphonMod.save();
+        Path file = world.saveDirectory().resolve("typhon").resolve("volcanoes").resolve("gametest").resolve("volcano.json");
+        in.runtime().store.volcanoes().names(); // waits for the writer
+        helper.assertTrue(Files.isRegularFile(file), "volcano.json is in the dimension's typhon folder: " + file);
+        TyphonMod.reopen(level);
+        FabricVolcano loaded = TyphonMod.volcanoes.get("gametest");
+        helper.assertTrue(loaded != null && loaded != volcano && loaded.x == x && loaded.y == y && loaded.z == z
+                && loaded.core.uid() == uid, "saved and loaded");
+        helper.assertTrue(loaded.settings.pins().equals(volcano.settings.pins()) && !loaded.settings.pins().isEmpty()
+                && loaded.secondsPerTick() == 0.05, "its pinned scale and its settings survive the save");
+        helper.assertTrue(loaded.settings.get(Settings.SPEED_SUCCESSION) == 20, "and so do the world's");
+        helper.assertTrue(loaded.driver.system.erupting && loaded.driver.system.overpressurePa == overpressure
+                && loaded.driver.system.magma.equals(volcano.driver.system.magma)
+                && loaded.driver.config.supply.equals(volcano.driver.config.supply)
+                && loaded.driver.config.chamberVolumeM3 == volcano.driver.config.chamberVolumeM3, "state survives the save");
+        server.getCommands().performPrefixedCommand(source, "typhon settings world speed.succession -1");
+        helper.assertTrue(loaded.settings.get(Settings.SPEED_SUCCESSION) == 100, "-1 follows the parent again");
 
         server.getCommands().performPrefixedCommand(source, "typhon stop gametest");
-        helper.assertTrue(!volcano.enabled, "stop pauses");
+        helper.assertTrue(!loaded.enabled(), "stop pauses");
         server.getCommands().performPrefixedCommand(source, "typhon delete gametest");
+        TyphonMod.save();
         helper.assertTrue(!TyphonMod.volcanoes.containsKey("gametest")
-                && !FabricVolcano.load(TyphonMod.saveFile(server)).containsKey("gametest"), "deleted");
+                && !TyphonMod.dimension(level).runtime().store.volcanoes().names().contains("gametest"), "deleted, with its folder");
         helper.succeed();
     }
 
     /**
      * A splash of basalt on a real level: shown as lava, held still by the mixins, frozen to rock.
-     * The lava is not saved between foundation steps C and D; the saved-lava assertions return with the world store.
+     * It is kept in the world's store: it survives the dimension closing, and reconciles with the blocks.
      */
     @GameTest
     public void lavaIsPlacedHeldAndFreezes(GameTestHelper helper) throws IOException {
@@ -102,18 +147,21 @@ public class TyphonGameTest {
         MinecraftServer server = level.getServer();
         CommandSourceStack source = server.createCommandSourceStack().withLevel(level)
                 .withPosition(Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO))).withSuppressedOutput();
-        // left by a failed run; not the command, which keeps a volcano whose lava is in chunks that are not loaded
-        TyphonMod.volcanoes.remove("lavatest");
+        FabricVolcano left = TyphonMod.volcanoes.get("lavatest"); // by a failed run
+        if (left != null) {
+            left.lava().freezeAll(left.in.world());
+            TyphonMod.remove(left);
+        }
         server.getCommands().performPrefixedCommand(source, "typhon create lavatest");
         FabricVolcano volcano = TyphonMod.volcanoes.get("lavatest");
-        volcano.enabled = false; // only the lava is under test
+        volcano.enabled(false); // only the lava is under test
         FabricWorld world = new FabricWorld(level);
         int x = volcano.x, y = volcano.y, z = volcano.z;
         int rockBefore = count(world, x, y, z, BlockKind.BASALT);
 
         // three blocks' worth on the vent; one tick is enough for the column to be read and the lava to stand on it
-        volcano.lava.add(x, z, volcano.scale.blocksToCubicMetres(3), new Magma(50, 1150, 0, 0));
-        volcano.stepLava(level, 1);
+        volcano.lava().add(x, z, volcano.scale().blocksToCubicMetres(3), new Magma(50, 1150, 0, 0));
+        volcano.stepLava(1);
         BlockKind shown = world.kind(x, y + 1, z);
         helper.assertTrue(shown == BlockKind.LAVA || shown == BlockKind.MOLTEN_CRUST, "lava stands on the vent, it is " + shown);
         helper.assertTrue(TyphonMod.holdsLava(level, new BlockPos(x, y + 1, z)), "the field holds its lava");
@@ -158,8 +206,35 @@ public class TyphonGameTest {
             if (level.getFluidState(pos).is(net.minecraft.tags.FluidTags.WATER)) world.place(pos.getX(), pos.getY(), pos.getZ(), BlockKind.AIR);
         }
 
-        for (int i = 0; i < 5; i++) volcano.stepLava(level, TyphonMod.PERIOD_TICKS);
-        LavaField.Stats flowing = volcano.lava.stats();
+        // The lava is in the world save: after a restart (here: the dimension closed and opened again)
+        // the field holds the same lava, and a block that was removed meanwhile is not put back.
+        helper.assertTrue(TyphonMod.holdsLava(level, front), "the edge block is the field's");
+        LavaField.Stats saved = volcano.lava().stats();
+        TyphonMod.close(level);
+        helper.assertTrue(!TyphonMod.holdsLava(level, front), "closed: nothing is held");
+        helper.assertTrue(Files.isDirectory(world.saveDirectory().resolve("typhon").resolve("regions").resolve("lava.cells")),
+                "the cells are in region files");
+        level.setBlock(front, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS
+                | net.minecraft.world.level.block.Block.UPDATE_KNOWN_SHAPE); // an edit while the mod was away
+        TyphonMod.Dimension reopened = TyphonMod.dimension(level);
+        FabricVolcano restored = TyphonMod.volcanoes.get("lavatest");
+        helper.assertTrue(restored != null && restored != volcano && restored.core.uid() == volcano.core.uid(), "the volcano is back");
+        reopened.runtime().tick(1); // takes up the stored cells of loaded sections
+        restored.lava().step(reopened.world(), 0); // nothing simulated: the cells are only taken up
+        LavaField.Stats resumed = restored.lava().stats();
+        helper.assertTrue(reopened.runtime().lava.cellsDropped == 1 && reopened.runtime().lava.orphansDropped == 0,
+                "the block world wins: one cell dropped, " + reopened.runtime().lava.cellsDropped);
+        helper.assertTrue(!TyphonMod.holdsLava(level, front) && level.getBlockState(front).isAir(), "the removed block stays removed");
+        int heldAgain = 0;
+        for (BlockPos pos : held) if (TyphonMod.holdsLava(level, pos)) heldAgain++;
+        helper.assertTrue(heldAgain == held.size() - 1, "the rest is held again: " + heldAgain + " of " + held.size());
+        helper.assertTrue(resumed.cells() >= 1 && resumed.droppedM3() > 0
+                && Math.abs(resumed.eruptedM3() - saved.eruptedM3()) < 1e-6 * saved.eruptedM3(),
+                "the field goes on where it was: " + resumed + " after " + saved);
+        volcano = restored;
+
+        for (int i = 0; i < 5; i++) volcano.stepLava(TyphonMod.PERIOD_TICKS);
+        LavaField.Stats flowing = volcano.lava().stats();
         helper.assertTrue(flowing.cells() > 1, "the lava spreads, over " + flowing.cells() + " columns");
         helper.assertTrue(Math.abs(flowing.eruptedM3() - flowing.pendingM3() - flowing.fieldM3() - flowing.solidifiedM3()
                 - flowing.droppedM3()) < 1e-6 * flowing.eruptedM3(), "volume is conserved: " + flowing);
@@ -170,11 +245,12 @@ public class TyphonGameTest {
         helper.assertTrue(VisualProtocol.decode(VisualPayload.CODEC.decode(buf).data()).equals(visual), "payload round trip");
 
         // deleting the volcano freezes what is molten: rock by real volume, no lava left behind
+        LavaField field = volcano.lava();
         server.getCommands().performPrefixedCommand(source, "typhon delete lavatest");
-        LavaField.Stats frozen = volcano.lava.stats();
+        LavaField.Stats frozen = field.stats();
         helper.assertTrue(frozen.cells() == 0 && frozen.waitingCells() == 0, "nothing is molten or waiting: " + frozen);
         helper.assertTrue(Math.abs(frozen.eruptedM3() - frozen.solidifiedM3() - frozen.droppedM3()) < 1e-6 * frozen.eruptedM3()
-                && Math.abs(frozen.solidifiedM3() - volcano.scale.blocksToCubicMetres(frozen.placedBlocks()) - frozen.residualM3())
+                && Math.abs(frozen.solidifiedM3() - volcano.scale().blocksToCubicMetres(frozen.placedBlocks()) - frozen.residualM3())
                         < 1e-6 * frozen.eruptedM3(), "rock = blocks + what is thinner than a block: " + frozen);
         int rock = count(world, x, y, z, BlockKind.BASALT) - rockBefore;
         helper.assertTrue(rock >= Math.max(1, frozen.placedBlocks()),
@@ -191,8 +267,8 @@ public class TyphonGameTest {
         int count = 0;
         for (int dx = -48; dx <= 48; dx++) {
             for (int dz = -48; dz <= 48; dz++) {
-                if (!world.open(x + dx, z + dz)) continue;
-                int top = world.surfaceY(x + dx, z + dz);
+                if (!world.columnLoaded(x + dx, z + dz)) continue;
+                int top = world.level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, x + dx, z + dz) - 1;
                 for (int down = 0; down < 8 && top - down >= world.minY(); down++) {
                     if (world.kind(x + dx, top - down, z + dz) == kind) count++;
                 }

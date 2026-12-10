@@ -9,8 +9,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 public enum VolcanoCommandAction {
-    START("start", "", "deprecated. start the mainvent"),
-    STOP("stop", "", "deprecated. stop the all vents"),
     CREATE("create", "<type> <name>", "create vent, dike, magma chambers"),
     MAIN_VENT("mainvent", "", "get main vent"),
     SUB_VENT("subvent", "<name>", "get subsidiary vent"),

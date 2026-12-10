@@ -749,6 +749,11 @@ public class VolcanoVentCommand {
                     double angle = ((Number) val).doubleValue();
                     msg.info("vent:fissureAngle - " + angle
                             + " (" + Math.toDegrees(angle) + " deg)");
+                } else if (VolcanoVentConfigNodeManager.getInfo(nodeKey).setting != null) {
+                    // a setting of the volcano: the value, its unit, and where it comes from
+                    msg.info(VolcanoVentConfigNodeManager.getInfo(nodeKey).describe(vent));
+                    for (String warning : VolcanoVentConfigNodeManager.takeWarnings()) msg.warn(warning);
+                    if (newArgs.length < 3) msg.info("Set a number, or -1 to follow the world again.");
                 } else {
                     msg.info(nodeKey + " - " + val);
                 }

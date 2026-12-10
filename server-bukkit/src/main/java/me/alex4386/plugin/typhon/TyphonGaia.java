@@ -123,9 +123,8 @@ public class TyphonGaia {
     public static Volcano spawnVolcano(Location target) {
         Block baseBlock = TyphonUtils.getHighestRocklikes(target);
         String name = VolcanoNamer.generate();
-        File volcanoDir = new File(TyphonPlugin.volcanoDir, name);
         try {
-            Volcano volcano = new Volcano(volcanoDir.toPath(), baseBlock.getLocation());
+            Volcano volcano = Volcano.create(name, baseBlock.getLocation());
 
             Random random = new Random();
             MagmaSystemConfig magma = MagmaSystemConfig.forMagma(
@@ -135,7 +134,7 @@ public class TyphonGaia {
             volcano.autoStart.reset(magma);
             volcano.mainVent.lavaFlow.settings.silicateLevel = magma.supply.silicaWt() / 100;
 
-            // Manual defaults only, by the legacy rule of thumb; an automatic eruption is styled by what it does.
+            // Manual defaults only, by rule of thumb; an automatic eruption is styled by what it does.
             VolcanoEruptStyle style = magma.supply.silicaWt() >= 55 ? VolcanoEruptStyle.VULCANIAN
                     : random.nextDouble() < 0.2 ? VolcanoEruptStyle.STROMBOLIAN : VolcanoEruptStyle.HAWAIIAN;
             volcano.mainVent.erupt.setStyle(style);
@@ -143,11 +142,12 @@ public class TyphonGaia {
             volcano.mainVent.setStatus(VolcanoVentStatus.MAJOR_ACTIVITY);
 
             volcano.trySave(true);
-            TyphonPlugin.listVolcanoes.put(name, volcano);
             TyphonBlueMapUtils.addVolcanoOnMap(volcano);
 
             return volcano;
         } catch (Exception e) {
+            // a name that is taken, a world that needs an explicit scale first, a folder that cannot be written
+            TyphonPlugin.logger.warn(VolcanoLogClass.GAIA, "Gaia could not create a volcano: " + e.getMessage());
             return null;
         }
     }

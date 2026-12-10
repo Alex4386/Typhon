@@ -18,12 +18,10 @@ class MagmaSystemBenchmark {
     private static final double TICK_S = 3.6;
     private static final int STEPS = 200_000;
 
-    private static final class World implements HostWorld {
-        public int minY() { return -64; }
-        public int maxY() { return 320; }
-        public int surfaceY(int x, int z) { return 64; }
-        public BlockKind kind(int x, int y, int z) { return y <= 64 ? BlockKind.ROCK : BlockKind.AIR; }
-        public void place(int x, int y, int z, BlockKind kind) { }
+    private static final class World extends me.alex4386.typhon.core.testing.TerrainWorld {
+        World() {
+            super((x, z) -> 64);
+        }
     }
 
     @Test

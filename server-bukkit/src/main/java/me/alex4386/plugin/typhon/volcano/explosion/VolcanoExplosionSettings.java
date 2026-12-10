@@ -1,5 +1,6 @@
 package me.alex4386.plugin.typhon.volcano.explosion;
 
+import me.alex4386.plugin.typhon.TyphonUtils;
 import org.json.simple.JSONObject;
 
 public class VolcanoExplosionSettings {
@@ -19,8 +20,8 @@ public class VolcanoExplosionSettings {
         damagingExplosionSize = (int) (long) explosionSizeData.get("withDamage");
         minBombCount = (int) (long) bombCountData.get("min");
         maxBombCount = (int) (long) bombCountData.get("max");
-        delayTicks = (int) (long) configData.getOrDefault("delay", (long) VolcanoExplosionDefaultSettings.delayTicks);
-        queueSize = (int) (long) configData.getOrDefault("queueSize", (long) VolcanoExplosionDefaultSettings.queueSize);
+        delayTicks = (int) (long) TyphonUtils.need(configData, "delay");
+        queueSize = (int) (long) TyphonUtils.need(configData, "queueSize");
     }
 
     public JSONObject exportConfig() {

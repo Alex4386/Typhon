@@ -9,8 +9,12 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.storage.LevelResource;
 
+import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.Map;
 
@@ -49,14 +53,19 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         return level.getSeaLevel();
     }
 
+    /** The folder vanilla keeps this dimension's {@code region} folder in. */
     @Override
-    public int surfaceY(int x, int z) {
-        return level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1;
+    public Path saveDirectory() {
+        return DimensionType.getStorageFolder(level.dimension(), level.getServer().getWorldPath(LevelResource.ROOT));
     }
 
     @Override
     public BlockKind kind(int x, int y, int z) {
-        BlockState state = level.getBlockState(new BlockPos(x, y, z));
+        LevelChunk chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+        return chunk == null ? BlockKind.AIR : kind(chunk.getBlockState(new BlockPos(x, y, z)));
+    }
+
+    private static BlockKind kind(BlockState state) {
         if (state.isAir()) return BlockKind.AIR;
         if (state.getFluidState().is(FluidTags.WATER)) return BlockKind.WATER; // waterlogged blocks too
         for (Map.Entry<BlockKind, Block> entry : PLACED.entrySet()) {
@@ -66,29 +75,91 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         return state.isSolid() ? BlockKind.ROCK : BlockKind.OTHER;
     }
 
+    /**
+     * A section is loaded while its chunk is loaded in full; nothing is loaded to find out. Not hasChunk: that
+     * is true from the ticket on, and reading such a chunk waits on the server thread until it has loaded.
+     */
     @Override
-    public int waterDepth(me.alex4386.typhon.core.platform.BlockPos floor) {
-        // shortcut: a column whose chunk is not loaded counts as dry, because reading it would load the chunk
-        // on the server thread; keep the last depth seen once submarine vents matter while nobody is near.
-        return open(floor.x(), floor.z()) ? HostWorld.super.waterDepth(floor) : 0;
+    public boolean loaded(int sectionX, int sectionY, int sectionZ) {
+        int y = sectionY << 4;
+        return y + 15 >= minY() && y < maxY() && level.getChunkSource().getChunkNow(sectionX, sectionZ) != null;
+    }
+
+    /** shortcut: no protection mod is asked; every loaded block is open. */
+    @Override
+    public boolean open(int x, int y, int z) {
+        return loaded(x >> 4, y >> 4, z >> 4);
+    }
+
+    /** Whether the column's chunk is loaded. */
+    public boolean columnLoaded(int x, int z) {
+        return level.getChunkSource().getChunkNow(x >> 4, z >> 4) != null;
     }
 
     @Override
+    public void probe(int n, int[] xs, int[] zs, int[] hintY, int reach, int[] floorY, int[] water, byte[] state) {
+        int min = minY(), max = maxY();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int i = 0; i < n; i++) {
+            int x = xs[i], z = zs[i];
+            LevelChunk chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+            if (chunk == null) {
+                state[i] = STATE_CLOSED;
+                continue;
+            }
+            // the whole column is loaded, so what is over the floor is always known: from the heightmap
+            // (the highest block that is not air), or from the hint where an engine looks under a roof
+            int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15), bottom = min;
+            int hint = hintY == null ? UNKNOWN : hintY[i];
+            if (hint != UNKNOWN) {
+                top = Math.min(top, Math.min(max - 1, hint + reach));
+                bottom = Math.max(min, hint - reach);
+            }
+            int y = top;
+            while (y >= bottom && !HostWorld.ground(kind(chunk.getBlockState(pos.set(x, y, z))))) y--;
+            if (y < bottom) {
+                state[i] = STATE_UNKNOWN;
+                continue;
+            }
+            int depth = 0;
+            while (y + depth + 1 < max && chunk.getBlockState(pos.set(x, y + depth + 1, z)).getFluidState().is(FluidTags.WATER)) depth++;
+            floorY[i] = y;
+            water[i] = depth;
+            state[i] = STATE_OPEN;
+        }
+    }
+
+    @Override
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        // the core keeps its cached reads up to date for what it writes itself
+        TyphonMod.coreWrites = true;
+        try {
+            for (int i = 0; i < n; i++) {
+                pos.set(xs[i], ys[i], zs[i]);
+                if (modes[i] == MODE_CONVERT) {
+                    BlockState there = level.getBlockState(pos);
+                    // natural ground only: nothing a player would miss, nothing that cannot be broken
+                    if (!HostWorld.ground(kind(there)) || there.hasBlockEntity() || there.getDestroySpeed(level, pos) < 0) continue;
+                }
+                set(pos, kinds[i]);
+            }
+        } finally {
+            TyphonMod.coreWrites = false;
+        }
+    }
+
+    /** Sets one block; for the mod's own code and tests. */
     public void place(int x, int y, int z, BlockKind kind) {
+        set(new BlockPos(x, y, z), kind);
+    }
+
+    private void set(BlockPos pos, BlockKind kind) {
         Block block = PLACED.get(kind);
         if (block == null) throw new IllegalArgumentException(kind + " is read only");
         // No neighbour or shape updates and no onPlace: a lava block placed here gets no fluid tick, and
         // nothing around it is told to react. Clients are told, light and heightmaps follow as always.
-        level.setBlock(new BlockPos(x, y, z), block.defaultBlockState(),
+        level.setBlock(pos, block.defaultBlockState(),
                 Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SKIP_ON_PLACE);
-    }
-
-    /**
-     * A column is open while its chunk is loaded in full; nothing is loaded to find out. Not hasChunk: that
-     * is true from the ticket on, and reading such a chunk waits on the server thread until it has loaded.
-     */
-    @Override
-    public boolean open(int x, int z) {
-        return level.getChunkSource().getChunkNow(x >> 4, z >> 4) != null;
     }
 }

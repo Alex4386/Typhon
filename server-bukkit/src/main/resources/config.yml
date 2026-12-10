@@ -11,6 +11,16 @@ worldGuard:
   # Permission to bypass WorldGuard protection for volcano actions
   bypassPermission: "typhon.worldguard.bypass"
 
+coreProtect:
+  enable: true
+
+# Server-wide overrides of Typhon's settings (scales, speed multipliers). Only what is listed here
+# is overridden; a world or a volcano may override it again. Written by /typhon settings global.
+# Keys and defaults: see docs/settings.md. Example:
+# settings:
+#   scale.time: 0.05
+#   speed.succession: 20
+
 web:
   connect:
     listen:

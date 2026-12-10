@@ -13,18 +13,27 @@ import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentGenesis;
 import org.bukkit.*;
 import org.bukkit.event.Listener;
-import org.codehaus.plexus.util.FileUtils;
+import me.alex4386.plugin.typhon.TyphonWorlds;
+import me.alex4386.typhon.core.settings.UnresolvedSettingException;
+import me.alex4386.typhon.core.world.WorldRuntime;
+import me.alex4386.typhon.core.world.WorldVolcano;
 import org.json.simple.JSONObject;
 import org.json.simple.parser.ParseException;
 
-import java.io.File;
-import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.lang.reflect.InvocationTargetException;
 import java.nio.file.*;
 import java.util.*;
 
+/**
+ * One volcano on Paper: the core's {@link WorldVolcano} (identity, settings, magma system and lava,
+ * kept in {@code volcano.json} of the world's {@code typhon/volcanoes/<name>} folder, the same file
+ * the Fabric mod reads) with the plugin's own engines around it. What only the plugin understands
+ * is kept beside it, in the folder {@code paper}.
+ */
 public class Volcano implements Listener {
+    /** The volcano as the core knows it. */
+    public final WorldVolcano core;
+    /** {@code <world>/typhon/volcanoes/<name>/paper}. */
     public Path basePath;
     public String name;
 
@@ -33,38 +42,35 @@ public class Volcano implements Listener {
     // Core data
     public Location location;
 
-    // metadata
-    // public VolcanoStatus status = VolcanoStatus.DORMANT;
-
     // check if debug mode is enabled for this volcano.
     public boolean isDebug = false;
 
     // Volcano Data Loader
-    public VolcanoDataLoader dataLoader = new VolcanoDataLoader(this);
+    public VolcanoDataLoader dataLoader;
 
     // Volcano Logger
-    public VolcanoLogger logger = new VolcanoLogger(this);
+    public VolcanoLogger logger;
 
     // Volcano Manager
-    public VolcanoManager manager = new VolcanoManager(this);
+    public VolcanoManager manager;
 
     // Volcano AutoStart
-    public VolcanoAutoStart autoStart = new VolcanoAutoStart(this);
+    public VolcanoAutoStart autoStart;
 
     // Stone Metamorphism. that uses volcano's composition controller.
-    public VolcanoMetamorphism metamorphism = new VolcanoMetamorphism(this);
+    public VolcanoMetamorphism metamorphism;
 
     // geoThermal Activities: ?
-    public VolcanoGeoThermal geoThermal = new VolcanoGeoThermal(this);
+    public VolcanoGeoThermal geoThermal;
 
     // volcano successions
-    public VolcanoSuccession succession = new VolcanoSuccession(this);
+    public VolcanoSuccession succession;
 
     // chunk loader
-    public VolcanoChunkLoader chunkLoader = new VolcanoChunkLoader(this);
+    public VolcanoChunkLoader chunkLoader;
 
     // vents. that spew out lavas everywhere <3
-    public VolcanoVent mainVent = new VolcanoVent(this);
+    public VolcanoVent mainVent;
     public Map<String, VolcanoVent> subVents = new HashMap<>();
 
     // default silicate
@@ -79,78 +85,82 @@ public class Volcano implements Listener {
     // on volcanic field only
     public int fieldRange = 600;
 
-    public Volcano(Path basePath) throws IOException, ParseException {
-        this.name = basePath.getFileName().toString();
-        this.basePath = basePath;
+    /**
+     * The plugin's side of a volcano of {@code world}. With a {@code paper} folder, the engines are
+     * read from it and started. Without one the volcano is new to the plugin (just created, or made
+     * by the Fabric mod in a world that was copied here): its engines start from their defaults, with
+     * the main vent where the core has the vent.
+     *
+     * @throws IOException, ParseException, RuntimeException if the {@code paper} folder is not one of this version
+     */
+    public Volcano(WorldVolcano core, World world) throws IOException, ParseException {
+        this(core, new Location(world, core.record.ventX, core.record.ventY, core.record.ventZ));
+    }
 
-        if (basePath.toFile().exists()) {
-            try {
-                this.load();
-                this.startup();
-            } catch (ParseException parseException) {
-                logger.error(
-                        VolcanoLogClass.CORE,
-                        "Unable to parse Volcano Config Dir "
-                                + basePath.toString()
-                                + " for Volcano "
-                                + this.name
-                                + ". To inspect, please enable debug mode of plugin.");
-                throw parseException;
-            }
+    private Volcano(WorldVolcano core, Location location) throws IOException, ParseException {
+        this.core = core;
+        this.name = core.name();
+        this.basePath = basePath(core);
+        this.location = location;
+        this.dataLoader = new VolcanoDataLoader(this);
+        this.logger = new VolcanoLogger(this);
+        this.manager = new VolcanoManager(this);
+        this.autoStart = new VolcanoAutoStart(this);
+        this.metamorphism = new VolcanoMetamorphism(this);
+        this.geoThermal = new VolcanoGeoThermal(this);
+        this.succession = new VolcanoSuccession(this);
+        this.chunkLoader = new VolcanoChunkLoader(this);
+        this.mainVent = new VolcanoVent(this);
+
+        if (basePath != null && Files.isRegularFile(basePath.resolve(VolcanoDataLoader.coreFilename))) {
+            this.load();
+            this.startup();
         } else {
-            logger.error(
-                    VolcanoLogClass.CORE,
-                    "Unable to find Volcano Config Dir "
-                            + basePath.toString()
-                            + " for Volcano "
-                            + this.name
-                            + ".");
-            throw new FileNotFoundException(
-                    "Unable to find Volcano " + this.name + " on path: " + basePath.toString());
+            logger.log(VolcanoLogClass.CORE, "Typhon is setting up Volcano " + this.name + " for this server.");
+            this.save(true);
+            this.startup(); // as after a restart: a volcano is the same before and after one
         }
     }
 
-    public Volcano(Path basePath, Location loc) throws IOException, ParseException {
-        this.name = basePath.getFileName().toString();
-        this.basePath = basePath;
+    private static Path basePath(WorldVolcano core) {
+        return core.world.store == null ? null : core.world.store.volcanoes().hostDirectory(core.name(), TyphonWorlds.HOST);
+    }
 
-        if (basePath.toFile().exists()) {
-            try {
-                this.load();
-                this.startup();
-            } catch (ParseException parseException) {
-                logger.error(
-                        VolcanoLogClass.CORE,
-                        "Unable to parse Volcano Config Dir "
-                                + basePath.toString()
-                                + " for Volcano "
-                                + this.name
-                                + ". To inspect, please enable debug mode of plugin.");
-                throw parseException;
-            }
-        } else {
-            if (loc != null) {
-                this.location = loc;
-                this.mainVent.location = loc;
-                logger.log(
-                        VolcanoLogClass.CORE, "Typhon is creating new Volcano " + this.name + ".");
-                basePath.toFile().mkdirs();
-
-                dataLoader.setupDirectory();
-                this.save(true);
-                logger.log(VolcanoLogClass.CORE, "Typhon created new Volcano " + this.name + "!");
-            } else {
-                logger.error(
-                        VolcanoLogClass.CORE,
-                        "Unable to find Volcano Config Dir "
-                                + basePath.toString()
-                                + " for Volcano "
-                                + this.name
-                                + ".");
-                throw new FileNotFoundException(
-                        "Unable to find Volcano " + this.name + " on path: " + basePath.toString());
-            }
+    /**
+     * Creates a volcano with its vent at {@code location}, in that world's folder. Its magma system
+     * does not run until autostart is enabled.
+     *
+     * @throws IllegalArgumentException if the name is taken (on this server, whatever the case) or cannot be a volcano's
+     * @throws UnresolvedSettingException if the world needs an explicit scale first (a world without a finite height)
+     */
+    public static Volcano create(String name, Location location) throws IOException, ParseException {
+        Volcano other = TyphonWorlds.find(name);
+        if (other != null) throw new IllegalArgumentException("a volcano named \"" + other.name + "\" exists already");
+        WorldRuntime runtime = TyphonWorlds.of(location.getWorld());
+        WorldVolcano core;
+        synchronized (runtime) {
+            core = runtime.create(name, location.getBlockX(), location.getBlockY(), location.getBlockZ());
+            core.record.enabled = false;
         }
+        Volcano volcano;
+        try {
+            volcano = new Volcano(core, location);
+        } catch (IOException | ParseException | RuntimeException e) {
+            synchronized (runtime) {
+                runtime.delete(core);
+            }
+            throw e;
+        }
+        synchronized (runtime) {
+            runtime.save(); // a volcano exists from the moment it is created, not from the next world save
+        }
+        TyphonPlugin.listVolcanoes.put(name, volcano);
+        return volcano;
+    }
+
+    /** The world's runtime in the core; also the lock for everything of it. */
+    public WorldRuntime runtime() {
+        return core.world;
     }
 
     public double getTickFactor() {
@@ -228,25 +238,40 @@ public class Volcano implements Listener {
     }
 
     public void load() throws IOException, ParseException {
-        this.name = basePath.getFileName().toString();
+        World world = this.location.getWorld();
 
-        JSONObject autoStartConfig = this.dataLoader.getAutostartConfig();
-        this.autoStart.importConfig(autoStartConfig);
-
-        JSONObject coreConfig = this.dataLoader.getCoreConfig();
+        // The files name the world they were written in; the volcano is in the world whose folder
+        // they are in (a world that was renamed or copied keeps its volcanoes).
+        JSONObject coreConfig = inWorld(this.dataLoader.getCoreConfig(), world);
         this.importConfig(coreConfig);
 
-        JSONObject mainVentConfig = this.dataLoader.getMainVentConfig();
+        JSONObject mainVentConfig = inWorld(this.dataLoader.getMainVentConfig(), world);
         this.mainVent.importConfig(mainVentConfig);
 
+        this.subVents.clear();
         Map<String, JSONObject> subVentConfigs = this.dataLoader.getSubVentConfigs();
         for (Map.Entry<String, JSONObject> subVentConfigEntry : subVentConfigs.entrySet()) {
             String ventName = subVentConfigEntry.getKey();
-            JSONObject ventConfig = subVentConfigEntry.getValue();
+            JSONObject ventConfig = inWorld(subVentConfigEntry.getValue(), world);
 
             subVents.put(ventName, new VolcanoVent(this, ventConfig));
             subVents.get(ventName).name = ventName;
         }
+    }
+
+    /** Points every location in a config (an object with world, x, y, z) at {@code world}. */
+    @SuppressWarnings("unchecked")
+    private static JSONObject inWorld(JSONObject config, World world) {
+        if (config.containsKey("world") && config.containsKey("x") && config.containsKey("y") && config.containsKey("z")) {
+            config.put("world", world.getName());
+        }
+        for (Object value : config.values()) {
+            if (value instanceof JSONObject child) inWorld(child, world);
+            else if (value instanceof org.json.simple.JSONArray array) {
+                for (Object item : array) if (item instanceof JSONObject child) inWorld(child, world);
+            }
+        }
+        return config;
     }
 
     public void addVolcanoVent(VolcanoVent vent) {
@@ -274,15 +299,20 @@ public class Volcano implements Listener {
         this.save(false);
     }
 
+    /**
+     * Writes the plugin's own files of the volcano ({@code paper/}). What the core holds (settings,
+     * magma system, lava) is written with the world, by the world's runtime.
+     */
     public void save(boolean force) throws IOException {
+        if (basePath == null) return; // a world that keeps nothing
         if (!force) {
             int timeframe = 10;
             if (System.currentTimeMillis() - lastSave < timeframe * 1000) return;
         }
 
-        logger.log(VolcanoLogClass.CORE, "Saving...");
+        logger.debug(VolcanoLogClass.CORE, "Saving...");
+        this.dataLoader.setupDirectory();
         this.dataLoader.setCoreConfig(this.exportConfig());
-        this.dataLoader.setAutostartConfig(this.autoStart.exportConfig());
         this.dataLoader.setMainVentConfig(this.mainVent.exportConfig());
 
         for (Map.Entry<String, VolcanoVent> subVentEntry : this.subVents.entrySet()) {
@@ -291,60 +321,49 @@ public class Volcano implements Listener {
 
             this.dataLoader.setSubVentConfig(name, vent.exportConfig());
         }
-        logger.log(VolcanoLogClass.CORE, "Save Complete.");
+        logger.debug(VolcanoLogClass.CORE, "Save Complete.");
 
         lastSave = System.currentTimeMillis();
     }
 
+    /** Stops the volcano, freezes its lava and deletes it with its folder. */
     public void delete() throws IOException {
         logger.log(VolcanoLogClass.CORE, "Deleting...");
 
         this.shutdown();
-        this.deleteFileSystem();
         TyphonPlugin.listVolcanoes.remove(this.name);
         TyphonBlueMapUtils.removeVolcanoFromMap(this);
+        this.basePath = null; // nothing of it is written again
+        WorldRuntime runtime = runtime();
+        synchronized (runtime) {
+            runtime.delete(core);
+            runtime.save();
+        }
 
         logger.log(VolcanoLogClass.CORE, "Delete Complete!");
     }
 
-    private void deleteFileSystem() throws IOException {
-        deleteFileSystem(this.basePath);
-    }
-
-    private static void deleteFileSystem(Path basePath) throws IOException {
-        try {
-            Class<?> klass = Class.forName("org.apache.commons.io.FileUtils");
-            klass.getMethod("deleteDirectory", File.class).invoke(null, basePath.toFile());
-        } catch(InvocationTargetException e) {
-            if (e.getCause() instanceof IOException) {
-                throw (IOException) e.getCause();
-            }
-            FileUtils.deleteDirectory(basePath.toFile());
-        } catch (ClassNotFoundException | NoSuchMethodException | IllegalArgumentException |
-                 IllegalAccessException e) {
-
-            FileUtils.deleteDirectory(basePath.toFile());
-        }
-    }
-
+    /**
+     * Renames the volcano: its folder moves, its identity in the core (and so its lava) stays.
+     *
+     * @throws IllegalArgumentException if the name is taken (on this server, whatever the case) or cannot be a volcano's
+     */
     public void rename(String newName) throws IOException {
+        Volcano other = TyphonWorlds.find(newName);
+        if (other != null && other != this) throw new IllegalArgumentException("a volcano named \"" + other.name + "\" exists already");
         logger.log(VolcanoLogClass.CORE, "Renaming...");
 
-        Path basePath = this.basePath;
+        this.save(true);
+        WorldRuntime runtime = runtime();
+        synchronized (runtime) {
+            runtime.rename(core, newName);
+        }
         TyphonPlugin.listVolcanoes.remove(this.name);
-
-        File volcanoPath = TyphonPlugin.volcanoDir;
-
+        TyphonBlueMapUtils.removeVolcanoFromMap(this);
         this.name = newName;
-        File dir = new File(volcanoPath.getPath(), this.name);
-        dir.mkdir();
-
-        this.basePath = dir.toPath();
-
+        this.basePath = basePath(core);
         TyphonPlugin.listVolcanoes.put(newName, this);
-        this.trySave();
-
-        deleteFileSystem(basePath);
+        if (TyphonBlueMapUtils.getBlueMapAvailable()) TyphonBlueMapUtils.addVolcanoOnMap(this);
 
         logger.log(VolcanoLogClass.CORE, "Rename Complete!");
     }
@@ -359,7 +378,8 @@ public class Volcano implements Listener {
         this.maxEruptions = (int) (long) configData.get("maxEruptions");
         this.fieldRange = (int) (long) configData.get("fieldRange");
 
-        this.geoThermal.importConfig((JSONObject) configData.getOrDefault("geoThermal", new JSONObject()));
+        this.geoThermal.importConfig((JSONObject) TyphonUtils.need(configData, "geoThermal"));
+        this.autoStart.importConfig((JSONObject) TyphonUtils.need(configData, "autoStart"));
     }
 
     public JSONObject exportConfig() {
@@ -374,24 +394,9 @@ public class Volcano implements Listener {
         configData.put("fieldRange", this.fieldRange);
 
         configData.put("geoThermal", this.geoThermal.exportConfig());
+        configData.put("autoStart", this.autoStart.exportConfig());
 
         return configData;
-    }
-
-    @Deprecated
-    // Erupt to default vent.
-    public void start() {
-        initialize();
-        this.mainVent.start();
-    }
-
-    @Deprecated
-    // Stop the entire volcano.
-    public void stop() {
-        List<VolcanoVent> startedVents = manager.currentlyStartedVents();
-        for (VolcanoVent vent : startedVents) {
-            vent.stop();
-        }
     }
 
     public List<VolcanoVent> getEruptingVents() {

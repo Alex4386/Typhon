@@ -544,7 +544,7 @@ public class VolcanoBombs {
         minBombRadius = (int) ((long) bombRadius.get("min"));
         maxBombRadius = (int) ((long) bombRadius.get("max"));
         bombDelay = (int) ((long) configData.get("delay"));
-        maxDistance = (double) configData.getOrDefault("maxDistance", 0);
+        maxDistance = (double) TyphonUtils.need(configData, "maxDistance");
         baseY = (int) ((long) configData.get("baseY"));
         this.isBaseYConfigured = false;
     }

@@ -850,9 +850,9 @@ public class VolcanoGeoThermal implements Listener {
 
   public void importConfig(JSONObject configData) {
     // this.status = VolcanoStatus.getStatus((String) configData.get("status"));
-    this.doEvaporation = (boolean) configData.getOrDefault("doEvaporation", true);
-    this.doFireTicks = (boolean) configData.getOrDefault("doFireTicks", true);
-    this.deterMobSpawn = (boolean) configData.getOrDefault("deterMobSpawn", true);
+    this.doEvaporation = (boolean) TyphonUtils.need(configData, "doEvaporation");
+    this.doFireTicks = (boolean) TyphonUtils.need(configData, "doFireTicks");
+    this.deterMobSpawn = (boolean) TyphonUtils.need(configData, "deterMobSpawn");
   }
 
   public JSONObject exportConfig() {

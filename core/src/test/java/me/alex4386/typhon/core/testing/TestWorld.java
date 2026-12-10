@@ -72,9 +72,24 @@ public class TestWorld implements HostWorld {
         unloaded.remove(Keys.section(sx, sy, sz));
     }
 
+    /** Where the store goes; null keeps the world in memory. */
+    public java.nio.file.Path saveDirectory;
+
     @Override
+    public java.nio.file.Path saveDirectory() {
+        return saveDirectory;
+    }
+
     public void place(int x, int y, int z, BlockKind kind) {
         set(x, y, z, kind);
+    }
+
+    @Override
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
+        for (int i = 0; i < n; i++) {
+            if (modes[i] == MODE_CONVERT && !HostWorld.ground(kind(xs[i], ys[i], zs[i]))) continue;
+            set(xs[i], ys[i], zs[i], kinds[i]);
+        }
     }
 
     @Override
@@ -90,12 +105,6 @@ public class TestWorld implements HostWorld {
         return loaded(x >> 4, y >> 4, z >> 4) && !closed.contains(Keys.column(x, z));
     }
 
-    @Override
-    public boolean open(int x, int z) {
-        return !closed.contains(Keys.column(x, z));
-    }
-
-    @Override
     public int surfaceY(int x, int z) {
         for (int y = (maxY == UNKNOWN ? knownTop : maxY) - 1; y >= (minY == UNKNOWN ? -4096 : minY); y--)
             if (kind(x, y, z) != BlockKind.AIR) return y;
