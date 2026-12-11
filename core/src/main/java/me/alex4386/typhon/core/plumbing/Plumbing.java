@@ -98,8 +98,6 @@ public final class Plumbing {
     /** Magma that left a body into a cave or tunnel and has not frozen yet. */
     private final ArrayList<CavityFlow> flows = new ArrayList<>();
     private final ArrayList<Sill> sills = new ArrayList<>();
-    /** Floor masses of bodies that are gone, where they lie (FrozenFloor): the ledger until ore.cells books them. */
-    final ArrayList<FrozenFloor> floors = new ArrayList<>();
     private final ArrayList<ConduitState> conduits = new ArrayList<>();
     private final ArrayDeque<PlumbingEvent> events = new ArrayDeque<>();
     private final ArrayList<AgedEruption> aged = new ArrayList<>();
@@ -998,20 +996,24 @@ public final class Plumbing {
 
     private TectonicSetting metalsSetting;
     private double metalsSilica = Double.NaN, metalsWater = Double.NaN;
+    private boolean metalsFertile;
 
     /**
      * Gives the supply the metals its setting's mantle melt carries at the supply's silica
-     * ({@link MantleMelting#supply}). Recomputed only when the setting, the silica or the water changed; what is
+     * ({@link MantleMelting#supply}), fertile where {@code reward.ores} is on. Recomputed only when the setting,
+     * the option, the silica or the water changed; what is
      * already in the plumbing keeps what it has.
      */
     public void sourceMetals() {
         TectonicSetting setting = province();
         double silica = site.supply.silicaWt(), water = site.supply.waterWt();
-        if (setting == metalsSetting && silica == metalsSilica && water == metalsWater) return;
+        boolean fertile = settings.enabled(Settings.REWARD_ORES);
+        if (setting == metalsSetting && silica == metalsSilica && water == metalsWater && fertile == metalsFertile) return;
         metalsSetting = setting;
         metalsSilica = silica;
         metalsWater = water;
-        Magma.Metals was = site.supply.metals(), now = MantleMelting.supply(setting, silica, water);
+        metalsFertile = fertile;
+        Magma.Metals was = site.supply.metals(), now = MantleMelting.supply(setting, silica, water, fertile);
         site.supply = site.supply.withMetals(now);
         // the vent's own magma follows the supply's metals (the nodes set no metals)
         if (manualMagma != null && manualMagma.metals().equals(was)) manualMagma = manualMagma.withMetals(now);
@@ -2069,9 +2071,6 @@ public final class Plumbing {
         list = new JsonArray();
         for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid) list.add(r.toJson());
         o.add("reservoirs", list);
-        list = new JsonArray();
-        for (FrozenFloor f : floors) list.add(f.toJson());
-        o.add("floors", list);
         JsonObject holds = new JsonObject();
         holds.addProperty("dikes", holdDikes);
         o.add("holds", holds);
@@ -2105,7 +2104,7 @@ public final class Plumbing {
 
     /** Sets the plumbing to what {@link #toJson} wrote. Strict: a missing or unknown key fails the load. */
     public void load(JsonObject o) throws IOException {
-        Json.keys(o, "plumbing", "site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "floors", "holds", "budget", "sprint", "aged", "state");
+        Json.keys(o, "plumbing", "site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "holds", "budget", "sprint", "aged", "state");
         JsonObject s = Json.object(o, "site");
         Json.keys(s, "site", "x", "z", "supply", "stressAzimuth", "crust", "crustObserved", "tectonic");
         site.x = Json.int32(s, "x");
@@ -2143,8 +2142,6 @@ public final class Plumbing {
             r.budget = budget;
             world.finder.restore(r);
         }
-        floors.clear();
-        for (JsonElement e : Json.array(o, "floors")) floors.add(FrozenFloor.fromJson(object(e)));
         conduits.clear();
         for (JsonElement e : Json.array(o, "conduits")) {
             JsonObject c = object(e);

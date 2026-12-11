@@ -66,5 +66,19 @@ public enum BlockKind {
     /** Sandstone recrystallised in the inner aureole. */
     QUARTZITE,
     /** Wood charred where it stood, by a pyroclastic flow. Burns, as plants do. Reserved: the products stage places it. */
-    CHARRED_WOOD
+    CHARRED_WOOD,
+    // Magmatic ore (express.OreTable): what a body's segregated sulfide and oxide are written as, by mineral and
+    // host. The light host is the stone family, the dark one the deepslate family; MASSIVE_ORE has no host.
+    /** Rock with Ti-magnetite at an ore grade. */
+    MAGNETITE_ORE, DEEPSLATE_MAGNETITE_ORE,
+    /** Rock with Fe–Ni sulfide (pyrrhotite, pentlandite) at an ore grade. */
+    SULFIDE_ORE, DEEPSLATE_SULFIDE_ORE,
+    /** Rock with chromite. Booked; no chromite phase forms yet. */
+    CHROMITE_ORE, DEEPSLATE_CHROMITE_ORE,
+    /** Rock with Cu-rich sulfide (chalcopyrite); also the world's own copper ore. */
+    COPPER_ORE, DEEPSLATE_COPPER_ORE,
+    /** Rock with gold; also the world's own gold ore. */
+    GOLD_ORE, DEEPSLATE_GOLD_ORE,
+    /** A block that is wholly sulfide or magnetite: massive ore. Also the world's raw iron blocks. */
+    MASSIVE_ORE
 }

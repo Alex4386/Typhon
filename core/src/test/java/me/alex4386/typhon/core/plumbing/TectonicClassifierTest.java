@@ -1,5 +1,6 @@
 package me.alex4386.typhon.core.plumbing;
 
+import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.settings.WorldProfile;
@@ -9,6 +10,7 @@ import java.util.Arrays;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -141,5 +143,28 @@ class TectonicClassifierTest {
         assertEquals(MantleMelting.supply(TectonicSetting.HOTSPOT, silica, water), rig.plumbing.site().supply.metals());
         assertEquals(silica, rig.plumbing.site().supply.silicaWt(), "nothing but the metals changes");
         assertTrue(Arrays.asList(Settings.DEEP_PROVINCE.choices.toArray()).contains("ocean"));
+    }
+
+    /**
+     * reward.ores is a reward layer on the source, not a gate on ore: on, the supply is that of a
+     * fertile source, richer in Cu, Au and Pt + Pd than its setting gives; off again, it is its setting's.
+     */
+    @Test
+    void theRewardLayerMakesTheSupplyFertile() {
+        PlumbingRig rig = new PlumbingRig();
+        rig.plumbing.site().inferred = TectonicSetting.ARC;
+        rig.plumbing.sourceMetals();
+        double silica = rig.plumbing.site().supply.silicaWt(), water = rig.plumbing.site().supply.waterWt();
+        Magma.Metals plain = rig.plumbing.site().supply.metals();
+        assertFalse(rig.settings.enabled(Settings.REWARD_ORES), "off by default");
+        rig.settings.set(Settings.REWARD_ORES, 1);
+        rig.plumbing.sourceMetals();
+        Magma.Metals rich = rig.plumbing.site().supply.metals();
+        assertEquals(MantleMelting.supply(TectonicSetting.ARC, silica, water, true), rich);
+        assertTrue(rich.cuPpm() > plain.cuPpm() && rich.auPpb() > 2 * plain.auPpb() && rich.pgePpb() > 2 * plain.pgePpb(), "fertile: " + rich + " against " + plain);
+        assertTrue(rich.fo2Dfmq() >= MantleMelting.FERTILE_FO2_DFMQ);
+        rig.settings.set(Settings.REWARD_ORES, 0);
+        rig.plumbing.sourceMetals();
+        assertEquals(plain, rig.plumbing.site().supply.metals());
     }
 }

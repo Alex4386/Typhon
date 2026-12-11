@@ -304,10 +304,10 @@ As built (step 7):
 | Partition at settling, assimilation, mixing, fluid loss | always |
 | Saturation checks, segregated floor masses | always |
 | Booking to `ore.cells` | always |
-| Writing ore blocks | behind `reward.ores`, off by default, as `docs/ai/ore-genesis.md` says |
+| Writing ore blocks | always (owner decision 1) |
+| `reward.ores` | off by default; on, it makes every source fertile (below) |
 
-The owner's request "place it" may mean magmatic ore blocks are baseline physics, not reward. That disagrees with the ore note. It is open question 1.
-Either way, the tracers run, so a world that turns writing on later sees what already formed.
+`reward.ores` is a reward layer, not a gate. On, the source of every volcano in the world melts at least to sulfide exhaustion (F_exh, 0.25) and at least at FMQ +1.5, the fO2 of the oxidised arc magmas that make porphyry copper (Mungall 2002; Richards 2015, verify). So all of the source's Cu, Au and Pt + Pd enter the melt, and sulfate keeps the S from saturating in the hot zone. S is not biased on its own: at exhaustion the melt already takes all the source's S. As built: `MantleMelting.supply(..., fertile)`, read in `Plumbing.sourceMetals`.
 
 ### The tracer
 
@@ -358,8 +358,8 @@ Where it lives:
 | Crystallisation and settling | `Plumbing.kinetics` (`settledM3`), `PlumbingWorld.settle` (CUMULATE) | The cumulate is mush at the packing fraction: crystals at D_bulk × C_melt, melt between them. The pool is debited by mass balance. D_bulk from mineral D and modal proportions (as built: `plumbing/Partition`). |
 | Assimilation, wall-rock melting | `PlumbingWorld.evolve` | Adds the rock's metals, S and C. Defaults by family: upper crust FeO 5.0 wt%, Cu 28 ppm, Ni 47, Cr 92, Au 1.5 ppb; lower crust FeO 8.6, Cu 26, Ni 88, Cr 215 (Rudnick & Gao 2003, verify). S and C only from natural rock (farm risk, ore-genesis.md). |
 | Fluid exsolution | `Plumbing.kinetics`, roof outgassing | Cu and Au leave with the fluid by a Cl-dependent partition (Candela & Holland 1984; Zajacz et al. 2008). This feeds the porphyry and epithermal paths of ore-genesis.md. Degassing also shifts fO2. |
-| Freezing in place | freeze branch of `PlumbingWorld.evolve` | Bulk kept, nothing segregates. The floor masses are booked to `ore.cells`. |
-| Remelting generated ore | `PlumbingWorld.evolve` | Returns only ledger mass that is unwritten or still present (ore-genesis.md), with the ledger's SiO2, not the ROCK row. A remelted magnetite floor does not assimilate as felsic crust. |
+| Freezing in place | freeze branch of `PlumbingWorld.evolve` | Bulk kept, nothing segregates. The floor masses are booked to `ore.cells` (as built: `PlumbingWorld.book`, when the body ends). |
+| Remelting generated ore | `PlumbingWorld.remelt` | Returns only ledger mass that is unwritten (ore-genesis.md). Written ore melts as ORE, the crust's row: its metal does not come back (flagged: a remelted magnetite floor still assimilates as crust). |
 | Eruption | conduit to lava | Metals leave with the lava. Lava places no ore. |
 
 Partition values (verify, needs tables):
@@ -373,7 +373,7 @@ Partition values (verify, needs tables):
 |---|---|---|---|---|
 | Melt S above SCSS(T, P, FeO, SiO2, H2O) | sulfide liquid | reservoir and sill floors; conduit widenings and sill entries, where flow speed drops below the droplet settling speed | base (Fe–Ni MSS): iron; top, margins and footwall cells under the floor mass (Cu-rich liquid): copper; gold where the Au tenor carries a block | live in sills (hours to days to settle) |
 | Melt FeO at oxide saturation (T, fO2) | magnetite, ilmenite | floor layers of large, long-lived bodies | iron | centuries to 10⁵ yr: pre-aged sites |
-| Melt pushed into the chromite field by mixing or a siliceous contaminant | chromite | floor seams | open question 3 | needs the MgO axis; deferred |
+| Melt pushed into the chromite field by mixing or a siliceous contaminant | chromite | floor seams | `typhon:chromite_ore`; on vanilla the host's base block (decision 3) | needs the MgO axis; deferred |
 | Fluid exsolution | porphyry Cu, epithermal Au, cinnabar | as in ore-genesis.md | copper, gold, cinnabar | pre-aged |
 
 Details:
@@ -398,6 +398,7 @@ As built (steps 10 and 11) the functions differ; see "As built" below.
 - One underground block is 10 × 10 × 40 m, about 10–12 kt of rock.
 - A real segregation is thin: a 2 m magnetite layer is 1/20 of a block. So the floor mass is never diluted over the cell.
 - Block count = metal mass in the floor mass / `ores.<metal>.tonnesPerBlock`. That knob is a display and economy scale (ore-genesis.md).
+  - As built (step 12) there is no knob. One ore block is a block of rock at a typical mined grade: 30 % Fe for magnetite, 1 % Ni for Fe–Ni sulfide, 1 % Cu, 5 g/t Au (`OreTable`, all verify, flagged as the definition of a block). A block wholly of the phase is massive ore. Mass that makes less than a block stays in the body's cells as grains.
 - Gold blocks are sized from the Au tracer only. PGE stay in the ledger.
 - The ore exists only where a segregated phase exists. No grade cutoff is needed to keep plain basalt barren. The optional "real cutoff grade" of ore-genesis.md stays optional.
 - Blocks go to the floor cells of the body, lowest first. Sulfide zoning puts iron at the base, copper and gold at the top, the margins and the footwall cells under the floor mass (Sudbury footwall, Noril'sk). Ties inside a level break by the flagged coordinate hash, as `BlockExpression.grow` does.
@@ -434,8 +435,8 @@ Minerals to blocks:
 | Cu-rich sulfide (chalcopyrite) | `copper_ore` / `deepslate_copper_ore` | — |
 | Au | `gold_ore` / `deepslate_gold_ore`, from the Au tracer only | — |
 | PGE | ledger only | — |
-| massive magnetite or sulfide | `raw_iron_block` (question 4) | — |
-| chromite | question 3 | `typhon:chromite_ore` |
+| massive magnetite or sulfide | `raw_iron_block` (decision 4) | — |
+| chromite | `deepslate` or `stone`, the base block of its host (decision 3) | `typhon:chromite_ore`, `typhon:deepslate_chromite_ore` |
 
 Raw blocks follow the vanilla drop yield (ore-genesis.md): a raw iron block is 9 ores.
 
@@ -450,9 +451,9 @@ This note extends it and needs these changes there:
 - host groups gain tuff, the new intrusive kinds and hornfels, and are keyed on kinds;
 - ore inside core-written bodies is placed in the same `put`, not by alteration;
 - Keweenaw native copper joins the non-volcanic list;
-- the option gate is question 1.
+- the option gate is question 1 (answered by decision 1: no gate, a fertile source).
 
-When this note is accepted, ore-genesis.md should be updated to match.
+As of step 12, ore-genesis.md follows decision 1 and points here for what is built.
 
 ## Mod blocks
 
@@ -474,7 +475,8 @@ When this note is accepted, ore-genesis.md should be updated to match.
 | `typhon:pumice` | `white_concrete_powder` | light, loose |
 | `typhon:charred_log` | `coal_block` | reserved, products stage |
 | `typhon:scoria`, `typhon:red_scoria` | `blackstone` | |
-| `typhon:magnetite_ore`, `typhon:sulfide_ore`, `typhon:chromite_ore` | `iron_ore` / `deepslate_iron_ore` | two host textures each (question 5) |
+| `typhon:magnetite_ore`, `typhon:sulfide_ore` | `iron_ore` / `deepslate_iron_ore` | two host textures each (question 5); the dark one is `typhon:deepslate_X_ore` |
+| `typhon:chromite_ore` | `stone` / `deepslate` (decision 3) | two host textures |
 | reserved: `typhon:peridotite`, `typhon:skarn`, `typhon:sinter`, `typhon:argillic`, `typhon:residual_silica` | see the palette | with their stages |
 
 Each block needs:
@@ -641,11 +643,25 @@ Steps 10 and 11, 2026-12-11:
   - What floats dissolves again where the melt is undersaturated. The pool's mass is not reduced by the phases (flagged).
 - The magnetite crisis emerges: an andesite at FMQ + 1.5 grows magnetite near 1110 °C, falls to FMQ + 1.1 and saturates in sulfide near 1030 °C, which strips Cu.
 - Eruption: a reservoir books what leaves with the lava (`erupted`), the floating phases' share included. Sheets (`Dike`, `Sill`) have no floor masses yet.
-- A body that ends: a merged body's phases go to its heir. Otherwise what floats is spread into its cells (disseminated, not ore). Its floor masses stay at its floor cell as `FrozenFloor` in the volcano's `floors`.
+- A body that ends: a merged body's phases go to its heir. Otherwise what floats is spread into its cells (disseminated, not ore). Its floor masses stay at its floor cell as `FrozenFloor` in the volcano's `floors`. (Replaced by `ore.cells` in step 12.)
   - Until step 12 books `ore.cells`, that list is the ledger. A body that melts the floor cell again takes the masses back into its melt ("remelting of ledger ore").
 - The hot-zone closure now saturates sulfide and Ti-magnetite too. **Deviation:** its fO2 is held at the primary melt's (an open, long-lived system; flagged), since closed it fell below FMQ − 4.
   - FeO now falls after oxides saturate: about 6.7 wt% at 60 wt% SiO2 (step 9 had 12).
   - Sulfide saturates near 52 wt% SiO2 and strips the chalcophiles: at 60 wt% Cu is about 10 ppm, Au and Pt + Pd near 0. Real arc andesite has 30–60 ppm Cu and about 1 ppb Au. Arc sources have MORB's fO2 here and nothing in the crust oxidises them, so arc magma saturates early. Flagged.
+
+Step 12, 2026-12-11:
+- Kinds and palette entries for magmatic ore, by mineral and host: magnetite, Fe–Ni sulfide, chromite, copper and gold, each light and dark, and MASSIVE_ORE (`raw_iron_block`). All rock to the fields with the ORE row; massive ore has its own row (flagged).
+  - Natural `copper_ore`, `gold_ore`, their deepslate variants and `raw_iron_block` now read back as those kinds, not ORE. Vanilla iron ore stays ORE: it is no one mineral.
+- `express/OreTable`: the host family by kind, with ids read as their natural kind. Dark: deepslate, tuff, basalt, smooth basalt, blackstone, hornfels and the dark rock Typhon writes. Light: stone, granite, diorite, andesite and the light rock. Sandstone and quartzite take none. Also the block counts (see "How big").
+- `ore.cells` (`plumbing/OreCell`): per cell the sulfide and oxide its blocks stand for (kg of Fe, Ni, Cr, Cu, Au, Pt + Pd, S) and, per mineral, the blocks planned and written.
+  - **Deviation:** it is kept inside the `magma.cells` sections (layer version 5), not as its own region layer. The ore sits on the magma cell index, and block expression already has those sections open where it writes the pluton. A section with ore is never pruned.
+- Booking: when a body ends without an heir, `PlumbingWorld.book` lays its floor masses' blocks in its cells, lowest first and nearest the floor cell first, as many to a cell as the cell writes as rock. Order from the floor up: massive sulfide, Fe–Ni sulfide, copper, gold, massive oxide, magnetite (flagged: the sulfide liquid drains through the crystal pile).
+  - `FrozenFloor` and the `floors` list in volcano.json are gone.
+- Writing: block expression writes the booked ore once its cell is rock, in a pass of its own after the rock's receipts are in. The variant is that of the rock the cell froze to, so ore in a gabbro body is the deepslate variant where the wall was stone.
+  - **Deviation:** not in the same `put` as the rock. The section pass writes the rock first and the ore after it, both in the MAGMA class (natural ground only), so the ALTER budget problem above does not arise.
+- Remelting returns the unwritten share by block count (flagged: a massive block holds more than a block at a grade).
+- Chromite: entries exist, with `stone` and `deepslate` as stand-ins and mod blocks for the mod. No chromite phase forms yet, so no chromite block is planned; the oxide's Cr is booked.
+- Not built: ore in wall rock (`OreTable` by id is ready for it, with the PENDING state), fluid deposits, floor masses of sheets, the `ores.*` knobs.
 
 Each step is small and leaves the build green.
 
@@ -688,6 +704,7 @@ Steps 1–7 and 8–12 are independent tracks. Steps 13–14 depend on 1 and 3. 
 - Sulfide case: assimilating S-bearing rock in a sill makes a sulfide floor mass: iron at the base, copper at the top, margins and footwall.
 - Host variant: ore inside a gabbro body is `deepslate_X_ore` even where the wall was stone; ore in a stone wall is `X_ore`.
 - Gate: with writing off, `ore.cells` fills and no ore block appears; turning it on writes the booked ore.
+  - Replaced by decision 1: ore is written with `reward.ores` off, and on it makes the supply fertile (`BlockExpressionTest`, `TectonicClassifierTest.theRewardLayerMakesTheSupplyFertile`).
 - Fabric gametest: in the mode, the world holds no `typhon:` ids and the store lists the stand-ins; the conversion command leaves no `typhon:` ids.
 
 ## Owner decisions of 2026-12-11

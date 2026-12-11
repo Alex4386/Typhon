@@ -206,7 +206,6 @@ class SegregationTest {
         Segregation.Melt melt = Segregation.Melt.of(r.magma, r.lithostaticPa);
         assertTrue(melt.sulfurWt < melt.saturationSWt(), "undersaturated: " + melt.sulfurWt + " < " + melt.saturationSWt());
         assertTrue(r.sulfide.empty() && r.sulfideSuspended.empty() && r.oxide.empty() && r.oxideSuspended.empty(), "nothing separated");
-        assertTrue(rig.plumbing.floors.isEmpty());
     }
 
     @Test
@@ -260,7 +259,7 @@ class SegregationTest {
     }
 
     @Test
-    void phasesAndFrozenFloorsSurviveTheJson() throws IOException {
+    void phasesSurviveTheJson() throws IOException {
         Reservoir r = new Reservoir(5);
         r.sulfide.massKg = 1e6;
         r.sulfide.cuKg = 3e4;
@@ -273,14 +272,9 @@ class SegregationTest {
         assertEquals(r.sulfide.toJson(), back.sulfide.toJson());
         assertEquals(r.oxideSuspended.toJson(), back.oxideSuspended.toJson());
         assertEquals(-40, back.floorY);
-        FrozenFloor f = FrozenFloor.of(r);
-        assertTrue(r.sulfide.empty(), "the floor mass left the body");
-        FrozenFloor read = FrozenFloor.fromJson(f.toJson());
-        assertEquals(f.sulfide.toJson(), read.sulfide.toJson());
-        assertEquals(3, read.x);
     }
 
-    /** A frozen floor that a new body melts goes back into its melt: no metal is lost. */
+    /** Booked ore that a new body melts before it is written goes back into its melt: no metal is lost. */
     @Test
     void aRemeltedFloorReturnsItsMetals() {
         PlumbingRig rig = rig();

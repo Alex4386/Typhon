@@ -26,6 +26,7 @@ import me.alex4386.typhon.core.plumbing.CavityFlow;
 import me.alex4386.typhon.core.plumbing.ConduitState;
 import me.alex4386.typhon.core.plumbing.Dike;
 import me.alex4386.typhon.core.plumbing.MagmaCells;
+import me.alex4386.typhon.core.plumbing.OreCell;
 import me.alex4386.typhon.core.plumbing.Plumbing;
 import me.alex4386.typhon.core.plumbing.PlumbingWorld;
 import me.alex4386.typhon.core.plumbing.Reservoir;
@@ -77,11 +78,14 @@ public final class BlockExpression implements Engine {
     private static final int LAVA = BlockKind.LAVA.ordinal(), CRUST = BlockKind.MOLTEN_CRUST.ordinal(), AIR = BlockKind.AIR.ordinal(),
             WATER = BlockKind.WATER.ordinal(), OTHER = BlockKind.OTHER.ordinal();
     private static final boolean[] NATURAL = new boolean[KINDS.length];
+    /** Ore, magmatic or the world's own: not taken for booked ore. */
+    private static final boolean[] ORE_KIND = new boolean[KINDS.length];
     private static final int[] DX = {1, -1, 0, 0, 0, 0}, DY = {0, 0, 1, -1, 0, 0}, DZ = {0, 0, 0, 0, 1, -1};
 
     static {
         for (BlockKind kind : KINDS)
             NATURAL[kind.ordinal()] = HostWorld.ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW;
+        for (BlockKind kind : KINDS) ORE_KIND[kind.ordinal()] = kind == BlockKind.ORE || OreTable.ore(kind);
     }
 
     /** What expression keeps of one 16³ section while the world runs. Nothing of it is saved. */
@@ -798,6 +802,8 @@ public final class BlockExpression implements Engine {
         if (sec != null) complete = cells(o, sec);
         if (complete) complete = sheets(o, sec);
         if (complete && sec != null) complete = bake(o, sec);
+        // booked ore goes on rock that is the world's: after the rest of the section is written and its receipts are in
+        if (complete && sec != null && sec.ore != null && oreDue(sec)) complete = written == before && ore(o, sec);
         wroteLava = written != before;
         if (o.voids > 0 || neighbourVoids(o)) detect(o, sec);
         if (wroteLava && sec != null) cells.touch(sec); // the masks change with the receipts: saved, and looked at once more
@@ -859,6 +865,82 @@ public final class BlockExpression implements Engine {
             }
         }
         return true;
+    }
+
+    /** Whether a cell of the section that is rock now has booked ore still to be written. */
+    private static boolean oreDue(MagmaCells.Section sec) {
+        for (var e : sec.ore.int2ObjectEntrySet()) {
+            int i = e.getIntKey();
+            if (!(sec.m[i] > 0) && !(sec.pluton[i] > 0) && e.getValue().pending() > 0) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Writes the ore booked to cells that are rock now ({@link OreCell}): in place of natural ground of
+     * the cell, the body's own rock first, as the mineral's variant in the host the cell froze to
+     * ({@link OreTable#variant}) whatever the wall was. Blocks of the cell's level only, by the
+     * flagged hash.
+     */
+    private boolean ore(Open o, MagmaCells.Section sec) {
+        if (o.kinds == null) return true;
+        CellGrid grid = sec.domain.grid;
+        int size = 1 << grid.shift, side = grid.side, layer = grid.layer, bpc = size * size;
+        if (cand.length < bpc) {
+            cand = new int[bpc];
+            score = new double[bpc];
+        }
+        int x0 = o.sx << 4, y0 = o.sy << 4, z0 = o.sz << 4;
+        byte[] kinds = o.kinds;
+        for (var e : sec.ore.int2ObjectEntrySet()) {
+            int i = e.getIntKey();
+            OreCell cell = e.getValue();
+            if (sec.m[i] > 0 || sec.pluton[i] > 0 || cell.pending() == 0) continue;
+            int j = i / layer, c = i % layer, zc = c / side, xc = c % side, base = j << 8 | zc << grid.shift << 4 | xc << grid.shift;
+            double silica = sec.silica[i] > 0 ? sec.silica[i] : heat.silicaWt(heat.material(x0 + (xc << grid.shift), y0 + j, z0 + (zc << grid.shift)).ordinal());
+            BlockKind rock = IgneousRock.name(silica, MagmaCells.grain(sec, i, y0 + j));
+            int n = 0;
+            for (int dz = 0; dz < size; dz++) {
+                for (int dx = 0; dx < size; dx++) {
+                    int local = base + (dz << 4) + dx;
+                    int k = kinds[local];
+                    if (get(sec.shown, local) || !NATURAL[k] || ORE_KIND[k]) continue;
+                    cand[n] = local;
+                    score[n++] = (k == rock.ordinal() ? 1 : 0) + hash(x0 + Keys.localX(local), y0 + j, z0 + Keys.localZ(local));
+                }
+            }
+            for (OreTable.Mineral m : OreTable.Mineral.values()) {
+                BlockKind kind = OreTable.variant(m, rock);
+                if (kind == null) continue;
+                for (int left = cell.pending(m); left > 0 && n > 0; left--) {
+                    int best = 0;
+                    for (int k = 1; k < n; k++) if (score[k] > score[best]) best = k;
+                    int local = cand[best];
+                    cand[best] = cand[--n];
+                    score[best] = score[n];
+                    if (!put(o, local, kind, BlockWriter.MODE_NATURAL, false)) return false;
+                    cell.queued[m.ordinal()]++;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** The receipt of an ore block: booked as written, or planned again. */
+    private void oreReceipt(Open o, int x, int y, int z, BlockKind kind, boolean done) {
+        MagmaCells.Section sec = o.magma;
+        if (sec == null || sec.ore == null) return;
+        OreCell cell = sec.ore.get(sec.domain.grid.cell(x, y, z));
+        if (cell == null) return;
+        OreTable.Mineral m = OreTable.mineral(kind);
+        if (m == OreTable.Mineral.MASSIVE_SULFIDE && cell.queued[m.ordinal()] == 0) m = OreTable.Mineral.MASSIVE_OXIDE;
+        if (cell.queued[m.ordinal()] > 0) cell.queued[m.ordinal()]--;
+        if (done) cell.written[m.ordinal()] = Math.min(cell.planned[m.ordinal()], cell.written[m.ordinal()] + 1);
+        else {
+            if (o.kinds != null) o.kinds[Keys.local(x, y, z)] = (byte) OTHER; // not ground after all: left alone until it is read again
+            want(o);
+        }
+        cells.dirty(sec);
     }
 
     /** Draws {@code more} blocks of a cell: the best ranked of those that are natural ground and not drawn yet. */
@@ -1301,6 +1383,7 @@ public final class BlockExpression implements Engine {
             }
             if (o.magma != null) cells.dirty(o.magma);
         } else {
+            if (OreTable.ore(KINDS[kind])) oreReceipt(o, x, y, z, KINDS[kind], done);
             // rock: the block is the world's whether the write was made or the block was changed before it
             boolean had = o.magma != null && get(o.magma.shown, local) || get(sheetBits(o, false), local);
             if (o.magma != null) {

@@ -168,6 +168,95 @@ class BlockExpressionTest {
         }
     }
 
+    /** Every ore block in a box, by kind. */
+    private static int ores(ExpressRig rig, BlockKind kind) {
+        return rig.count(-20, 0, -20, 19, 40, 19, kind);
+    }
+
+    /**
+     * The floor masses of a body that froze are booked to ore.cells and written in its floor cells,
+     * always (reward.ores is off): massive ore where the phase fills whole blocks, the rest at a grade,
+     * each as the variant of the rock the body froze to. Gabbro is a dark host, so the ore is the
+     * deepslate variant although the wall was stone.
+     */
+    @Test
+    void theFloorMassesOfAFrozenBodyAreWrittenAsOreInItsFloor() throws IOException {
+        try (ExpressRig rig = new ExpressRig()) {
+            assertFalse(rig.volcano.plumbing.settings().enabled(Settings.REWARD_ORES));
+            body(rig);
+            rig.settle();
+            Reservoir r = rig.reservoir();
+            double v = rig.grid.blockVolumeM3(Y0);
+            r.sulfide.massKg = 2.5 * OreTable.SULFIDE_KG_PER_M3 * v;
+            r.sulfide.feKg = 0.6 * r.sulfide.massKg;
+            r.sulfide.sKg = 0.36 * r.sulfide.massKg;
+            r.sulfide.niKg = 0.05 * r.sulfide.massKg;
+            r.sulfide.cuKg = 0.03 * r.sulfide.massKg;
+            r.oxide.massKg = 0.9 * OreTable.MAGNETITE_KG_PER_M3 * v;
+            r.oxide.feKg = 0.7 * r.oxide.massKg;
+            r.oxide.crKg = 0.002 * r.oxide.massKg;
+            int[] want = OreTable.blocks(r.sulfide, r.oxide, v, me.alex4386.typhon.core.field.RockTable.density(BlockKind.GABBRO));
+            int total = 0;
+            for (int b : want) total += b;
+            assertTrue(want[OreTable.Mineral.SULFIDE.ordinal()] > 0 && want[OreTable.Mineral.COPPER.ordinal()] > 0
+                    && want[OreTable.Mineral.MAGNETITE.ordinal()] > 0, "a case with every kind: " + java.util.Arrays.toString(want));
+            double crKg = r.oxide.crKg;
+            rig.volcano.plumbing.freeze();
+            rig.settle();
+            assertEquals(want[OreTable.Mineral.MASSIVE_SULFIDE.ordinal()] + want[OreTable.Mineral.MASSIVE_OXIDE.ordinal()], ores(rig, BlockKind.MASSIVE_ORE));
+            assertEquals(want[OreTable.Mineral.SULFIDE.ordinal()], ores(rig, BlockKind.DEEPSLATE_SULFIDE_ORE));
+            assertEquals(want[OreTable.Mineral.COPPER.ordinal()], ores(rig, BlockKind.DEEPSLATE_COPPER_ORE));
+            assertEquals(want[OreTable.Mineral.MAGNETITE.ordinal()], ores(rig, BlockKind.DEEPSLATE_MAGNETITE_ORE));
+            for (BlockKind light : new BlockKind[] {BlockKind.SULFIDE_ORE, BlockKind.COPPER_ORE, BlockKind.MAGNETITE_ORE})
+                assertEquals(0, ores(rig, light), "no light variant in gabbro");
+            assertEquals(2048 - total, rig.count(X0, Y0, Z0, X1, Y1, Z1, BlockKind.GABBRO), "the ore stands in place of the pluton's rock");
+            // at the floor, iron at the base before copper
+            assertEquals(total, rig.count(X0, Y0, Z0, X1, Y0, Z1, BlockKind.MASSIVE_ORE) + rig.count(X0, Y0, Z0, X1, Y0, Z1, BlockKind.DEEPSLATE_SULFIDE_ORE)
+                    + rig.count(X0, Y0, Z0, X1, Y0, Z1, BlockKind.DEEPSLATE_COPPER_ORE) + rig.count(X0, Y0, Z0, X1, Y0, Z1, BlockKind.DEEPSLATE_MAGNETITE_ORE),
+                    "all of it on the floor level, which has room for it");
+            // the ledger: every planned block written, and the chromium booked with the oxide
+            int planned = 0, written = 0;
+            double booked = 0;
+            for (MagmaCells.Section sec : rig.cells().sections()) {
+                if (sec.ore == null) continue;
+                for (var cell : sec.ore.values()) {
+                    for (int m = 0; m < want.length; m++) {
+                        planned += cell.planned[m];
+                        written += cell.written[m];
+                    }
+                    booked += cell.oxide.crKg;
+                }
+            }
+            assertEquals(total, planned);
+            assertEquals(total, written);
+            assertEquals(crKg, booked, 1e-6 * crKg, "chromite's Cr is booked with the oxide");
+            // nothing more once written
+            long before = rig.runtime.writes.written(BlockWriter.MAGMA);
+            rig.tick(20);
+            assertEquals(before, rig.runtime.writes.written(BlockWriter.MAGMA));
+        }
+    }
+
+    /** A felsic body freezes to light rock: its ore is the stone variant. */
+    @Test
+    void oreInALightBodyIsTheStoneVariant() throws IOException {
+        try (ExpressRig rig = new ExpressRig()) {
+            rig.magma(X0, Y0, Z0, X1, Y1, Z1, 1, new Magma(70, 950, 3, 0));
+            rig.settle();
+            Reservoir r = rig.reservoir();
+            assertNotNull(r);
+            double v = rig.grid.blockVolumeM3(Y0);
+            r.sulfide.massKg = 0.5 * OreTable.SULFIDE_KG_PER_M3 * v;
+            r.sulfide.feKg = 0.6 * r.sulfide.massKg;
+            r.sulfide.cuKg = 0.05 * r.sulfide.massKg;
+            rig.volcano.plumbing.freeze();
+            rig.settle();
+            assertTrue(ores(rig, BlockKind.COPPER_ORE) > 0, "copper ore in the stone family");
+            assertEquals(0, ores(rig, BlockKind.DEEPSLATE_COPPER_ORE));
+            assertEquals(0, ores(rig, BlockKind.MASSIVE_ORE), "half a block of sulfide is not massive");
+        }
+    }
+
     @Test
     void theWriteBudgetIsSharedAndLavaAndMagmaEachGetTheirShare() throws IOException {
         try (ExpressRig rig = new ExpressRig()) {

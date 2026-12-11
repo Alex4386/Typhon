@@ -215,7 +215,29 @@ public final class MantleMelting {
      * fractionated to it in the hot zone with sulfide and magnetite saturating on the way.
      */
     public static Magma.Metals supply(TectonicSetting setting, double silicaWt, double waterWt) {
-        Melt melt = batch(setting.meltFraction, setting.fo2Dfmq, setting.clPpm, PRIMARY_SCSS_PPM);
+        return supply(setting, silicaWt, waterWt, false);
+    }
+
+    /**
+     * Source fO2 of a fertile source (log units relative to FMQ): that of the oxidised arc magmas
+     * that make porphyry copper, FMQ +1 to +2 (Mungall 2002, Geology 30:915; Richards 2015, verify).
+     * Used only by the reward layer.
+     */
+    public static final double FERTILE_FO2_DFMQ = 1.5;
+
+    /**
+     * As {@link #supply(TectonicSetting, double, double)}; with {@code fertile} (the reward layer
+     * {@code reward.ores}, not physics) the source melts at least to sulfide exhaustion, so all its
+     * Cu, Au and Pt + Pd enter the melt, and at least at {@link #FERTILE_FO2_DFMQ}, so sulfate keeps
+     * its S from saturating in the hot zone and the metals reach the crust.
+     */
+    public static Magma.Metals supply(TectonicSetting setting, double silicaWt, double waterWt, boolean fertile) {
+        double f = setting.meltFraction, fo2 = setting.fo2Dfmq;
+        if (fertile) {
+            f = Math.max(f, exhaustionF(SOURCE_S_PPM, PRIMARY_SCSS_PPM));
+            fo2 = Math.max(fo2, FERTILE_FO2_DFMQ);
+        }
+        Melt melt = batch(f, fo2, setting.clPpm, PRIMARY_SCSS_PPM);
         return fractionate(melt.metals(), melt.sulfurPpm() / 1e4, waterWt, silicaWt, HOT_ZONE_DEFICIT_WT);
     }
 }

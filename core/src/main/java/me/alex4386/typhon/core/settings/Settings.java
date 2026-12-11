@@ -106,6 +106,14 @@ public final class Settings {
             List.of("auto", "arc", "rift", "hotspot", "craton", "ocean"), "auto: inferred from the terrain at the site",
             "Tectonic setting the mantle source melts in: how much it melts and how oxidised it is"));
 
+    /**
+     * The reward layer of ore ({@code docs/ai/ore-genesis.md}). Not physics: ore blocks form either
+     * way. On, every source melts as a fertile one ({@code MantleMelting.fertile}), so rich magma is
+     * more common.
+     */
+    public static final Setting REWARD_ORES = register(Setting.toggle("reward.ores", Scope.WORLD, false,
+            "Reward layer: the deep magma of every volcano is fertile (rich in copper, gold and sulfur), so more ore forms"));
+
     // ---- budgets --------------------------------------------------------------------------------
 
     /** Wall time per server tick that the subsurface engines of all worlds may use together. */

@@ -4,6 +4,7 @@ import me.alex4386.typhon.core.engine.Engine;
 import me.alex4386.typhon.core.engine.EngineStats;
 import me.alex4386.typhon.core.engine.StepBudget;
 import me.alex4386.typhon.core.engine.WorldService;
+import me.alex4386.typhon.core.express.OreTable;
 import me.alex4386.typhon.core.field.CellGrid;
 import me.alex4386.typhon.core.field.Domains;
 import me.alex4386.typhon.core.field.PhaseModel;
@@ -491,12 +492,9 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         ArrayList<Reservoir> orphaned = new ArrayList<>();
         finder.relabel(orphaned);
         for (Reservoir old : finder.ended) {
-            // what still floated in it stays in its cells, spread through the rock; its floor masses stay where its floor was,
-            // with the volcano that kept the body
+            // what still floated in it stays in its cells, spread through the rock; its floor masses are booked as ore
             disseminate(old);
-            Plumbing keeper = owner(old.ownerUid);
-            if (keeper == null) keeper = nearest(old.floorX, old.floorZ);
-            if (keeper != null && old.floorY != Integer.MIN_VALUE && (!old.sulfide.empty() || !old.oxide.empty())) keeper.floors.add(FrozenFloor.of(old));
+            book(old);
         }
         finder.ended.clear();
         for (Reservoir old : orphaned) {
@@ -566,6 +564,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         MetalPhase spread = new MetalPhase();
         spread.add(old.sulfideSuspended.take(1));
         spread.add(old.oxideSuspended.take(1));
+        spread(old, spread);
+    }
+
+    /** Puts a phase into the composition of a gone body's cells, as {@link #disseminate} does. */
+    private void spread(Reservoir old, MetalPhase spread) {
         if (spread.empty()) return;
         // by the magma of each cell; where none is left (it froze), by the cells' volume: their arrays keep the metals either way
         double total = 0, volume = 0;
@@ -594,23 +597,99 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         }
     }
 
-    /** A body that melts a cell where a frozen floor lies takes its masses back into its melt (nothing of them is written yet). */
+    /**
+     * Books the floor masses of a body that is gone to {@code ore.cells} ({@link OreCell}): the blocks
+     * they make ({@link OreTable#blocks}) are laid in its cells from the floor up, the lowest first and
+     * those nearest the floor cell first, as many to a cell as the cell writes as rock. Mass that makes
+     * no block, or finds no cell, stays in the rock as grains ({@link #spread}). Block expression
+     * writes the blocks once their cell is rock.
+     */
+    void book(Reservoir old) {
+        if (old.cellCount == 0 || old.sulfide.empty() && old.oxide.empty()) {
+            old.sulfide.clear();
+            old.oxide.clear();
+            return;
+        }
+        MetalPhase sulfide = old.sulfide.take(1), oxide = old.oxide.take(1);
+        int n = old.cellCount;
+        int[][] at = new int[n][3];
+        Integer[] order = new Integer[n];
+        for (int c = 0; c < n; c++) {
+            ReservoirFinder.position(old, c, at[c]);
+            order[c] = c;
+        }
+        int fx = old.floorY != Integer.MIN_VALUE ? old.floorX : at[0][0], fz = old.floorY != Integer.MIN_VALUE ? old.floorZ : at[0][2];
+        java.util.Arrays.sort(order, (a, b) -> {
+            if (at[a][1] != at[b][1]) return Integer.compare(at[a][1], at[b][1]);
+            long da = sq(at[a][0] - fx) + sq(at[a][2] - fz), db = sq(at[b][0] - fx) + sq(at[b][2] - fz);
+            return da != db ? Long.compare(da, db) : Integer.compare(a, b);
+        });
+        int floor = order[0];
+        MagmaCells.Section floorSec = old.sections[floor];
+        CellGrid grid = floorSec.domain.grid;
+        double blockM3 = grid.blockVolumeM3(at[floor][1]);
+        int fi = old.cells[floor];
+        BlockKind rock = me.alex4386.typhon.core.field.IgneousRock.name(floorSec.silica[fi] > 0 ? floorSec.silica[fi] : old.magma.silicaWt(),
+                MagmaCells.grain(floorSec, fi, at[floor][1]));
+        double rockKgPerM3 = me.alex4386.typhon.core.field.RockTable.density(rock);
+        int[] blocks = OreTable.blocks(sulfide, oxide, blockM3, rockKgPerM3);
+        double[] shares = OreTable.shares(sulfide, oxide, blockM3, blocks);
+        double bookedS = 0, bookedO = 0;
+        int k = 0, room = -1;
+        for (OreTable.Mineral m : OreTable.Mineral.values()) {
+            for (int b = 0; b < blocks[m.ordinal()]; b++) {
+                while (room <= 0 && k < n) {
+                    int c = order[k];
+                    MagmaCells.Section sec = old.sections[c];
+                    int i = old.cells[c], bpc = sec.domain.grid.blocksPerCell();
+                    float f = sec.m[i] > 0 ? sec.m[i] : sec.pluton[i];
+                    room = f > 0 ? Math.max(1, Math.round(f * bpc)) : bpc;
+                    if (room <= 0) k++;
+                }
+                if (room <= 0) break; // no cell left: the rest stays in the rock
+                int c = order[k];
+                MagmaCells.Section sec = old.sections[c];
+                if (sec.ore == null) sec.ore = new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
+                OreCell cell = sec.ore.computeIfAbsent(old.cells[c], x -> new OreCell());
+                cell.planned[m.ordinal()]++;
+                if (m.sulfide()) {
+                    cell.sulfide.add(sulfide, shares[m.ordinal()]);
+                    bookedS += shares[m.ordinal()];
+                } else {
+                    cell.oxide.add(oxide, shares[m.ordinal()]);
+                    bookedO += shares[m.ordinal()];
+                }
+                cells.touch(sec);
+                if (--room == 0) k++;
+            }
+        }
+        // what no block holds: grains in the rock
+        MetalPhase rest = new MetalPhase();
+        rest.add(sulfide, Math.max(0, 1 - bookedS));
+        rest.add(oxide, Math.max(0, 1 - bookedO));
+        spread(old, rest);
+    }
+
+    private static long sq(long v) {
+        return v * v;
+    }
+
+    /**
+     * A body that melts a cell with booked ore takes back what no written block shows. Ore that was
+     * written melts like the world's own ore, as rock of the crust: its ledger entry is closed and
+     * its metal does not come back (docs/ai/ore-genesis.md).
+     */
     private void remelt(Reservoir r) {
         if (r.holdState) return;
-        int[] at = new int[3];
-        for (int k = 0; k < volcanoes.size(); k++) {
-            ArrayList<FrozenFloor> floors = volcanoes.get(k).floors;
-            for (int f = 0; f < floors.size(); f++) {
-                FrozenFloor floor = floors.get(f);
-                boolean inside = false;
-                for (int c = 0; c < r.cellCount && !inside; c++) {
-                    ReservoirFinder.position(r, c, at);
-                    inside = at[0] == floor.x && at[1] == floor.y && at[2] == floor.z;
-                }
-                if (!inside) continue;
-                Segregation.redissolve(r, r.lithostaticPa, floor.sulfide, floor.oxide);
-                floors.remove(f--);
-            }
+        for (int c = 0; c < r.cellCount; c++) {
+            MagmaCells.Section sec = r.sections[c];
+            if (sec.ore == null) continue;
+            OreCell cell = sec.ore.remove(r.cells[c]);
+            if (cell == null) continue;
+            if (sec.ore.isEmpty()) sec.ore = null;
+            MetalPhase sulfide = cell.sulfide.take(cell.unwrittenShare(true)), oxide = cell.oxide.take(cell.unwrittenShare(false));
+            Segregation.redissolve(r, r.lithostaticPa, sulfide, oxide);
+            cells.touch(sec);
         }
     }
 

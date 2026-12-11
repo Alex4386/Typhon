@@ -84,6 +84,8 @@ public final class MagmaCells {
          */
         public float[] sheetSilica;
         public byte[] sheetGrain;
+        /** {@code ore.cells}: the ore booked to cells of this section, by cell index ({@link OreCell}); null while there is none. */
+        public Int2ObjectOpenHashMap<OreCell> ore;
         /** The heat field's clock for this section when its cells were last looked at. */
         double seenStepS = Double.NaN;
         /** Cells with magma or a sheet, and cells that are reservoir members as of the last look. */
@@ -514,12 +516,12 @@ public final class MagmaCells {
         }
     }
 
-    /** Whether block expression still keeps something with the section: blocks it drew, rock to write, cells to bake. */
+    /** Whether block expression still keeps something with the section: blocks it drew, rock to write, cells to bake, booked ore. */
     private static boolean drawn(Section sec) {
         if (any(sec.shown) || any(sec.sheet)) return true;
         for (float f : sec.pluton) if (f > 0) return true;
         for (byte f : sec.flags) if ((f & (BAKE_DUE | BAKED)) != 0) return true;
-        return false;
+        return sec.ore != null && !sec.ore.isEmpty(); // the ledger is never pruned while it holds anything
     }
 
     private static boolean any(long[] bits) {

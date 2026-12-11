@@ -20,7 +20,8 @@ import java.io.IOException;
  *
  * With them what block expression keeps: the share of each cell that froze and is still to be
  * written as plutonic rock and its grain class, the silica and grain of each sheet block, and the masks of the blocks it drew ({@code shown}, {@code mush},
- * {@code sheet}, {@code sheetMush}; one bit per block, written only where a bit is set).
+ * {@code sheet}, {@code sheetMush}; one bit per block, written only where a bit is set). Last, the section's entries of
+ * {@code ore.cells} ({@link OreCell}).
  *
  * <p>Nothing is compared with blocks when a region is read, and nothing is read in the chunk-load
  * path: block expression asks for a bulk read of each section it has drawn in, and compares when
@@ -50,7 +51,7 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
 
     @Override
     public int version() {
-        return 4;
+        return 5;
     }
 
     @Override
@@ -102,6 +103,13 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
                 for (int b = 0; b < 4096; b++) {
                     out.writeFloat(sec.sheetSilica[b]);
                     out.writeByte(sec.sheetGrain[b]);
+                }
+            }
+            out.writeShort(sec.ore == null ? 0 : sec.ore.size());
+            if (sec.ore != null) {
+                for (Int2ObjectMap.Entry<OreCell> o : sec.ore.int2ObjectEntrySet()) {
+                    out.writeShort(o.getIntKey());
+                    o.getValue().write(out);
                 }
             }
         }
@@ -173,6 +181,14 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
                     if (!Float.isFinite(sec.sheetSilica[b]) || sec.sheetGrain[b] < 0 || sec.sheetGrain[b] > IgneousRock.Grain.values().length)
                         throw new IOException("a sheet block that cannot be");
                 }
+            }
+            int ores = in.readUnsignedShort();
+            if (ores > sec.m.length) throw new IOException(ores + " ore cells in a section");
+            for (int o = 0; o < ores; o++) {
+                int i = in.readUnsignedShort();
+                if (i >= sec.m.length) throw new IOException("an ore cell outside its section");
+                if (sec.ore == null) sec.ore = new Int2ObjectOpenHashMap<>();
+                if (sec.ore.put(i, OreCell.read(in)) != null) throw new IOException("an ore cell twice");
             }
             region.sections.put(index, sec);
         }

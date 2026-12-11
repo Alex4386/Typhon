@@ -105,6 +105,20 @@ public final class Palette {
         entry(BlockKind.POTENT_SULFUR, "potent_sulfur", null);
         entry(BlockKind.SULFUR_SPIKE, "sulfur_spike", null);
         entry(BlockKind.CINNABAR, "cinnabar", null);
+        // magmatic ore (OreTable): light host as vanilla's stone ores, dark host as its deepslate ores. Magnetite and
+        // Fe-Ni sulfide stand on iron ore; chromite on the base block of its host (owner decision 3); massive ore is a
+        // raw iron block (owner decision 4). Copper and gold ore are what they are.
+        entry(BlockKind.MAGNETITE_ORE, "iron_ore", "magnetite_ore");
+        entry(BlockKind.DEEPSLATE_MAGNETITE_ORE, "deepslate_iron_ore", "deepslate_magnetite_ore");
+        entry(BlockKind.SULFIDE_ORE, "iron_ore", "sulfide_ore");
+        entry(BlockKind.DEEPSLATE_SULFIDE_ORE, "deepslate_iron_ore", "deepslate_sulfide_ore");
+        entry(BlockKind.CHROMITE_ORE, "stone", "chromite_ore");
+        entry(BlockKind.DEEPSLATE_CHROMITE_ORE, "deepslate", "deepslate_chromite_ore");
+        entry(BlockKind.COPPER_ORE, "copper_ore", null);
+        entry(BlockKind.DEEPSLATE_COPPER_ORE, "deepslate_copper_ore", null);
+        entry(BlockKind.GOLD_ORE, "gold_ore", null);
+        entry(BlockKind.DEEPSLATE_GOLD_ORE, "deepslate_gold_ore", null);
+        entry(BlockKind.MASSIVE_ORE, "raw_iron_block", null);
 
         // One kind per id: what the block is where nobody placed it. An entry whose kind is not its id's is a stand-in.
         natural("air", BlockKind.AIR);
@@ -134,6 +148,15 @@ public final class Palette {
         natural("potent_sulfur", BlockKind.POTENT_SULFUR);
         natural("sulfur_spike", BlockKind.SULFUR_SPIKE);
         natural("cinnabar", BlockKind.CINNABAR);
+        // vanilla's iron ore is no one mineral: ore of the crust. Its copper and gold ore and the raw iron blocks of its
+        // ore veins are what Typhon places for those.
+        natural("iron_ore", BlockKind.ORE);
+        natural("deepslate_iron_ore", BlockKind.ORE);
+        natural("copper_ore", BlockKind.COPPER_ORE);
+        natural("deepslate_copper_ore", BlockKind.DEEPSLATE_COPPER_ORE);
+        natural("gold_ore", BlockKind.GOLD_ORE);
+        natural("deepslate_gold_ore", BlockKind.DEEPSLATE_GOLD_ORE);
+        natural("raw_iron_block", BlockKind.MASSIVE_ORE);
 
         for (Entry e : ENTRIES) PLACED.merge(e.kind(), e.vanillaId(), (a, b) -> a.equals(b) ? a : "");
         PLACED.values().removeIf(String::isEmpty);

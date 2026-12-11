@@ -51,7 +51,14 @@ public final class RockTable {
                 case RHYOLITE -> row(kind, 2450, 2.5, 850, -8, 0.05, 72, 0.5, 15);
                 case OBSIDIAN -> row(kind, 2400, 1.3, 840, -10, 0.01, 72, 0.3, 15);
                 // silica NaN: the world's rock.crustSilica and rock.deepCrustSilica
-                case ROCK, ORE -> row(kind, 2650, 2.5, 800, -8, 0.03, Double.NaN, 1.0, 15);
+                // ore at a mining grade is mostly the rock it sits in: the crust's row (flagged), as the world's own ore
+                case ROCK, ORE, MAGNETITE_ORE, DEEPSLATE_MAGNETITE_ORE, SULFIDE_ORE, DEEPSLATE_SULFIDE_ORE, CHROMITE_ORE,
+                        DEEPSLATE_CHROMITE_ORE, COPPER_ORE, DEEPSLATE_COPPER_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE ->
+                        row(kind, 2650, 2.5, 800, -8, 0.03, Double.NaN, 1.0, 15);
+                // massive ore: between massive pyrrhotite (about 4600 kg/m³) and magnetite (5150); conductivity and heat
+                // capacity between the two minerals' (verify). Silica NaN reads as the crust's: the phase laws do not reach
+                // a melt without silica (flagged; real massive ore has almost none).
+                case MASSIVE_ORE -> row(kind, 4900, 4.0, 630, -10, 0.01, Double.NaN, 0, 15);
                 case GRANITE -> row(kind, 2650, 3.0, 790, -10, 0.01, 72, 0.5, 15);
                 case DIORITE -> row(kind, 2800, 2.5, 820, -10, 0.01, 58, 0.5, 15);
                 case GABBRO -> row(kind, 3000, 2.2, 840, -10, 0.01, 50, 0.3, 15);

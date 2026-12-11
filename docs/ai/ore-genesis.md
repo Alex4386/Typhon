@@ -1,8 +1,13 @@
 > This note may be out of date. The source comes first: read the code in `core/` and the design notes in `docs/ai/` before acting on anything here.
 
-# Ore genesis (reward layer)
+# Ore genesis
 
-Status: design only, nothing built. Written 2026-12-11 from a research run (scouts, three designs, two critiques).
+Status: written 2026-12-11 from a research run (scouts, three designs, two critiques). Magmatic sulfide and oxide ore are built (palette note, steps 8–12); the rest is design.
+
+Owner decision of 2026-12-11 (block palette, decision 1), which wins over the text below:
+- Magmatic ore is normal physics. Sulfide and oxide segregations are always written as ore blocks. Ordinary basalt never becomes ore.
+- `reward.ores` does not gate physical ore. On, it adds a reward layer: it makes fertile ("rich") deep magma more likely.
+- What is built is described in `docs/v1/block-palette.md` ("Magmatic ore", and step 12 under "As built").
 Numbers marked "verify" come from memory or secondary sources. Check them against the primary paper before they become defaults.
 
 ## What v0.9.x did
@@ -33,12 +38,13 @@ None of this code carries over. What carries over:
 ## Framing
 
 - The owner's framing: the volcano is hard to survive, and in exchange it can leave valuable ore. The layer is the reward side of that harsh survival game, made as realistic as possible.
-- It sits on the option list in `docs/ai/v0-parity.md` ("Gamification") and is **off by default**.
+- It sat on the option list in `docs/ai/v0-parity.md` ("Gamification"), off by default. Since decision 1 only the reward layer (`reward.ores`, below) is optional; ore that physics makes is always written.
 - Every rule reads simulated state. There is no `Random`, and no per-block probability.
   - A deterministic coordinate hash may break ties between blocks inside one cell. That is texture only, and the code must flag it.
 - Supply is a mass budget: the metal the magma brings in, times how much of it is deposited.
   - Most volcanoes yield little. A barren pipe is a valid result.
 - The only non-physical numbers are display and economy knobs, one per commodity (tonnes or carats per ore block). They are documented like `scale.sulfurDisplayThickness`.
+  - As built for magmatic ore there is no knob yet: one ore block is a block of rock at a typical mined grade (`OreTable`, flagged).
 - Danger and reward come from the same steep gradients of temperature and pressure, so no danger has to be added:
   - gold sits at the boiling level, under acid ground with H2S and the risk of steam blasts;
   - copper sits over hot intrusive rock;
@@ -189,6 +195,7 @@ The world reaches only about 4.7 km down, so everything below it is a boundary c
   - `iron_ore` at the base, with Ni folded into iron (no nickel block);
   - `copper_ore` and `gold_ore` at the top and margins;
   - raw blocks only where massive (see raw blocks below).
+  - As built: the variant is the host's (stone or deepslate family), and a block wholly of sulfide is `raw_iron_block`.
 - **Prospecting cue:** coal seams that a sill cut through; later, gossans over the lens.
 
 Kambalda-type surface ore needs thermal erosion of the ground under lava in `LavaWorld`. That is deferred.
@@ -454,10 +461,12 @@ Practically absent. Lowest priority, or drop it.
 ### Ore ledger
 
 - A new sparse persisted layer, `ore.cells`, on the heat-cell index.
+  - As built it is kept inside the `magma.cells` sections (`plumbing/OreCell`), not as its own layer.
 - Per cell:
   - kg of Fe, Cu, Au, Hg and SiO2, and ct of diamond;
   - a zoning byte (base or top);
   - a state: PENDING or WRITTEN, plus a mark that Typhon wrote the ore.
+  - As built for magmatic ore: the sulfide and oxide masses (Fe, Ni, Cr, Cu, Au, Pt + Pd, S) and, per mineral, blocks planned and written. Zoning is by the cells' order, not a byte.
 - It is never pruned while it holds anything. It survives `MagmaCells.beforeSave` and block writing.
 - It is filled at events in this baseline. The baseline adds no work per Hydrothermal pass, following the perf rule.
   - Per-pass accumulators in `Hydrothermal` (boiled mass, condensed steam, integrated over the patch's real dt) come with S8.
@@ -478,6 +487,9 @@ Practically absent. Lowest priority, or drop it.
   - stone → `X_ore`;
   - deepslate, basalt or blackstone → `deepslate_X_ore`.
 - Write them with `MODE_ALTER` after a `convertible(x, y, z)` check.
+- As built: ore is a palette kind per mineral and host (`express/OreTable`), not an alteration op.
+  - Dark host: deepslate, tuff, basalt, smooth basalt, blackstone, hornfels and the dark rock Typhon writes. Light host: stone, granite, diorite, andesite and the light rock.
+  - Magmatic ore in a frozen body is written by block expression, in the host the body froze to. Wall-rock ore (fluid deposits) is not built.
 - Natural vanilla ore melts with its rock, like any other ground (owner, 2026-12-11).
   - Melted ore is not booked and does not come back out later. Ore is not conserved through magma: coal, for one, burns (owner correction, 2026-12-11).
 - Raw blocks follow the vanilla drop yield, not a flat 9:
@@ -489,19 +501,20 @@ Practically absent. Lowest priority, or drop it.
   - break ties with the flagged hash, as `BlockExpression.grow` does.
 - Refusals for budget or unloaded chunks stay PENDING and are retried. Only a receipt saying "not host rock" books the remainder as dispersed.
 - Remelting:
-  - generated ore is read back as ORE and melts like natural ore;
+  - generated ore is read back as ORE (as built: as its own ore kind, with ORE's rock row) and melts like natural ore;
   - when a cell remelts, the generated ore in it is lost like natural ore: its ledger entry is closed and nothing goes back to the magma;
   - only ledger mass that was never written as blocks stays with the body.
 - Ejecta provenance (live samples of ore at depth in the bomb field) waits until bomb ejection reads cells. It must debit the source ledger.
 
 ### Option and knobs
 
-- One WORLD option, `reward.ores` (name is the owner's call), default off.
-- It gates only:
-  - writing ore blocks;
-  - indicator loot;
-  - a prospecting tool.
-- Ledgers and tracers run regardless. They are event-time and cheap, and the S8 seal needs them. A world that turns the option on later sees what already formed.
+- One WORLD option, `reward.ores`, default off. Built (step 12).
+- It does **not** gate ore blocks (decision 1). It is a reward layer on the deep source:
+  - on, every source melts at least to sulfide exhaustion (F_exh, 0.25) and at least at FMQ +1.5 (`MantleMelting.supply(..., fertile)`);
+  - so all of the source's Cu, Au and Pt + Pd enter the melt, and sulfate keeps the S from saturating in the hot zone;
+  - the magma that reaches the crust is fertile, and more ore forms. Physics still decides where and how much.
+- Indicator loot and a prospecting tool, if they come, are reward too and may hang on the same option.
+- Ledgers, tracers and ore blocks run regardless.
 - Knobs:
   - `ores.<x>.tonnesPerBlock` and `ores.diamond.caratsPerBlock`, named as display and economy scales;
   - an optional real cutoff grade decides only whether a cell shows anything;

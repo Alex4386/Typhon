@@ -78,6 +78,39 @@ class MagmaMetalsTest {
         assertEquals(sec.metals(i, Magma.Metals.BASALT), read.metals(i, Magma.Metals.BASALT));
     }
 
+    /** ore.cells goes with its section: what is planned, written and booked comes back, and only the unwritten share would remelt. */
+    @Test
+    void theRegionLayerKeepsTheBookedOre() throws IOException {
+        PlumbingRig rig = new PlumbingRig().crust(-1500);
+        MagmaCells cells = rig.world.cells;
+        int y = -20;
+        cells.intrude(0, y, 0, 0.6 * rig.domain.grid.volumeM3(y), new Magma(50, 1200, 0.5, 0, 0, 0, RICH), y);
+        MagmaCells.Section sec = cells.sectionAt(0, y, 0);
+        int i = sec.domain.grid.cell(0, y, 0);
+        OreCell cell = new OreCell();
+        cell.planned[me.alex4386.typhon.core.express.OreTable.Mineral.SULFIDE.ordinal()] = 4;
+        cell.written[me.alex4386.typhon.core.express.OreTable.Mineral.SULFIDE.ordinal()] = 1;
+        cell.queued[me.alex4386.typhon.core.express.OreTable.Mineral.SULFIDE.ordinal()] = 2;
+        cell.sulfide.massKg = 3e7;
+        cell.sulfide.niKg = 1e6;
+        cell.oxide.crKg = 5e3;
+        sec.ore = new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
+        sec.ore.put(i, cell);
+        MagmaLayer layer = new MagmaLayer(rig.domains);
+        MagmaLayer.Region region = layer.empty(0);
+        region.sections.put(0, sec);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        layer.write(region, new DataOutputStream(bytes));
+        OreCell read = layer.read(0, new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))).sections.get(0).ore.get(i);
+        assertNotNull(read);
+        assertEquals(4, read.planned[me.alex4386.typhon.core.express.OreTable.Mineral.SULFIDE.ordinal()]);
+        assertEquals(3, read.pending(), "what was queued and not confirmed is planned again");
+        assertEquals(cell.sulfide.toJson(), read.sulfide.toJson());
+        assertEquals(5e3, read.oxide.crKg);
+        assertEquals(0.75, read.unwrittenShare(true), 1e-12);
+        assertEquals(1, read.unwrittenShare(false), "no oxide block: all of it is unwritten");
+    }
+
     /** A recharge of different magma: the pool mixes to the volume-weighted mean, its cells take it, and no metal is made or lost. */
     @Test
     void aRechargeMixesIntoThePoolAndItsCells() {

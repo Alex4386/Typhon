@@ -63,7 +63,7 @@ The volcano gradually cools down, with each stage taking time.
 - 🌋 **Volcanic cone growth** - The mountain has grown
 - 🏔️ **New slopes** - Lava flows created new terrain
 - 🕳️ **Impact craters** - From volcanic bombs
-- 💎 **Ore formations** - Check cooled lava for ores
+- 💎 **Ore formations** - Deep under the volcano, where a magma body froze
 
 **Emergency cleanup:**
 ```
@@ -75,18 +75,13 @@ The volcano gradually cools down, with each stage taking time.
 
 ### Ore Formation
 
-As lava cools, minerals crystallize and concentrate.
+Cooled lava and ordinary basalt hold no ore. Ore forms underground, where a magma body froze:
 
-![Ore deposits](placeholder-ore-deposits.png)
-
-**Where to find ores:**
-- In cooled lava flows
-- At lava flow edges
-- Where lava solidified quickly
-
-**Types depend on lava composition:**
-- Different volcanic compositions create different ore types
-- Check cooled lava fields for valuable minerals
+- Sulfide liquid and magnetite that separated from the magma sink to the floor of the body.
+- When the body freezes, they are written as ore in its lowest blocks: iron ore at the base, then copper and gold ore.
+- A block that is all sulfide or magnetite is a raw iron block.
+- Ore in dark rock (gabbro, basalt) is the deepslate variant; ore in light rock (granite, diorite) is the stone variant.
+- How much forms depends on the magma. With `reward.ores` on (see [settings](../settings.md)), the deep magma is richer, so more ore forms.
 
 ## Ecological Succession: Life Returns
 

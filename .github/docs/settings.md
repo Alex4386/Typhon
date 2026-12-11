@@ -47,6 +47,7 @@ Every setting is looked up through four layers:
 | `speed.weathering` | 1000 | × | live | volcano | Soil forms on basalt in 10³ to 10⁴ years; ×1000 gives days to weeks of uptime. |
 | `world.biomeChanges` | 0 (off) | toggle | live | world | Whether volcanoes may change biomes. Biome edits are not undone by anything, so each world has to opt in. |
 | `deep.province` | auto: inferred from the terrain at the site | choice | live | volcano | Where on a plate the volcano's mantle source melts: `arc`, `rift`, `hotspot`, `craton` or `ocean` (a mid-ocean ridge). It sets how much of the mantle melts and how oxidised it is, and so the iron, nickel, copper and gold the magma carries. `auto` reads the world generator's terrain around the volcano when it is made: a coast with mountains is an arc, open sea a ridge, a lone island a hotspot, a flat interior far from the sea a craton. Where the world tells nothing (a flat world), `ocean`, the commonest setting on Earth. |
+| `reward.ores` | 0 (off) | toggle | live | world | A reward layer, not physics. Ore forms with it off as well. On, the deep magma of every volcano is fertile: the mantle melts far enough to set all its copper, gold and platinum free, and the magma is oxidised enough to carry them up to the bodies where ore forms. So ore is more common. |
 | `budget.tickMillis` | 2 | ms | live | global | Wall time per server tick that the subsurface engines (caves, plumbing, heat, groundwater and gas) of all worlds may use together. Each world gets a share in proportion to the work it had due, never less than 5 %. Work that does not fit stays due and is reported as lag. |
 | `heat.geothermalGradient` | 30 | K/km | live | world | How fast rock gets warmer with depth where no volcano has heated it. 25 to 30 K/km is the continental average. |
 | `rock.crustSilica` | 66 | wt% | live | world | SiO2 of ordinary stone: upper continental crust. It sets where stone starts to melt. |
@@ -144,6 +145,7 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `speed.*` | 0 to 1000000000 |
 | `world.biomeChanges` | 0 or 1 |
 | `deep.province` | `auto`, `arc`, `rift`, `hotspot`, `craton`, `ocean` |
+| `reward.ores` | 0 or 1 |
 | `budget.tickMillis` | 0 to 1000 |
 | `heat.geothermalGradient` | 0 to 1000 |
 | `rock.crustSilica`, `rock.deepCrustSilica` | 40 to 80 |
