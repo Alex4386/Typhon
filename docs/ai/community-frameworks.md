@@ -162,6 +162,12 @@ Nothing at datapack level: hardening follows the `#minecraft:water` fluid tag, a
 
 ## Bombs and display-entity models
 
+Owner decision of 2026-12-11 on how a bomb looks:
+- Physics gives each bomb its size, shape (spindle, ribbon, bread-crust, cow-dung), spin, drag and in-flight cooling. What lands is written by physics (spatter, scoria, crater).
+- The displayed size uses the player scale, 1 m per block, like player buildings. Trajectories stay at world scale. A setting switches the displayed size to true world scale.
+- Vanilla: virtual block displays with continuous scale, interpolated spin, brightness from temperature, and `magma_block` turning to dark rock as it cools; squashed on landing. Blockbench models with the optional pack.
+- Mod: per-shape models with variation, glow by temperature, crust cracks opening in flight, trails, splat or shatter on impact.
+
 Owner decision of 2026-12-11: display entities are **virtual**.
 - Applies to volcanic bombs, ash plume fallbacks and impact markers.
 - The server keeps the record in its own state. The simulation already knows each bomb's trajectory.
