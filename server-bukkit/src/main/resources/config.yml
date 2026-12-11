@@ -21,12 +21,13 @@ coreProtect:
 #   scale.time: 0.05
 #   speed.succession: 20
 
-# /typhon web uses the hosted web app and its signalling mailbox. The hosted mailbox is not deployed
-# yet: until it is, run your own (see the web app docs) and name it here. Also for your own copy of
-# the web app, or a TURN server (when players' networks block direct connections):
+# The web app (/typhon web). Off by default; when on, the server downloads the WebRTC library
+# (libdatachannel, 1 to 4 MB, checked against a pinned SHA-256) from Maven Central into
+# plugins/Typhon/natives. udpPort puts every connection on one UDP port, to open or forward; 0 is any.
 # web:
+#   enabled: true
 #   app: https://typhon-web.alex4386.me/web/
-#   signal: https://typhon-web.alex4386.me/signal
+#   udpPort: 0
 #   iceServers:
 #     - stun:stun.l.google.com:19302
-#     - turn:user:password@turn.example.com:3478
+#     - stun:stun.cloudflare.com:3478

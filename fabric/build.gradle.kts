@@ -43,12 +43,12 @@ dependencies {
     include(project(":core"))
 
     // remote access for the web app (/typhon web), and the libraries it needs, also jar-in-jar;
-    // Minecraft provides Gson and SLF4J
+    // Minecraft provides Gson and SLF4J. The native WebRTC library is not shipped: as on Paper, it is
+    // fetched when web access is enabled (config/typhon-web.json).
     implementation(project(":remote"))
     include(project(":remote"))
-    include("org.eclipse.lsp4j:org.eclipse.lsp4j.jsonrpc:1.0.0") { isTransitive = false }
+    include("com.google.protobuf:protobuf-java:4.37.0") { isTransitive = false }
     include("tel.schich:libdatachannel-java:0.24.1.1") { isTransitive = false }
-    include("tel.schich:libdatachannel-java-arch-detect:0.24.1.1") { isTransitive = false }
 
     // optional at run time: only the config screen entrypoint touches it
     "clientCompileOnly"("com.terraformersmc:modmenu:21.0.2") { isTransitive = false }
@@ -60,7 +60,7 @@ tasks.processResources {
     filesMatching("fabric.mod.json") {
         expand("version" to version)
     }
-    // the licences of the bundled libraries (libdatachannel, LSP4J, ...)
+    // the licences of the bundled libraries (libdatachannel-java, protobuf, ...)
     from(rootProject.file("THIRD-PARTY-NOTICES.txt")) { into("META-INF") }
 }
 

@@ -240,7 +240,7 @@ public final class TyphonMod implements ModInitializer {
         });
         ServerTickEvents.END_SERVER_TICK.register(TyphonMod::tick);
         ServerLifecycleEvents.SERVER_STARTING.register(running -> server = running);
-        // remote access for the web app: idle until /typhon web hands out a link
+        // remote access for the web app: off unless enabled; idle until /typhon web answers an offer
         ServerLifecycleEvents.SERVER_STARTED.register(running -> FabricRemote.start());
         ServerLifecycleEvents.SERVER_STOPPING.register(running -> FabricRemote.stop());
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, selection) ->

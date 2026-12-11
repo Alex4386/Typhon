@@ -45,7 +45,7 @@ import java.util.Locale;
 /**
  * What the Paper plugin does for the core's commands: its worlds and global settings, its volcano
  * objects around the core's, the plugin's own engines (bombs, flows, caldera, landslide, builder,
- * recovery), Gaia, the links of /typhon web and the inspect line. The manual triggers of the engines
+ * recovery), Gaia, the answers of /typhon web and the inspect line. The manual triggers of the engines
  * ({@code erupt ...}) are the legacy ones, kept as they were until the products stage replaces them.
  */
 public final class PaperActions implements CommandHost {
@@ -515,11 +515,10 @@ public final class PaperActions implements CommandHost {
         return Reply.of().line("Recovery ran at %d %d %d.", p.x(), p.y(), p.z()).build();
     }
 
-    /** {@code /typhon web [list|revoke <id|all>]}: the remote module does it; this host says who asks. */
+    /** {@code /typhon web [<offer>|list|revoke <id|all>]}: the remote module does it; this host says who asks. */
     private Reply web(Sender sender, Args args) {
         return me.alex4386.typhon.remote.WebCommand.run(me.alex4386.plugin.typhon.PaperRemote.remote, sender,
-                me.alex4386.plugin.typhon.PaperRemote.invoker(sender), args.word("action"), args.word("id"),
-                me.alex4386.plugin.typhon.PaperRemote.console(sender));
+                me.alex4386.plugin.typhon.PaperRemote.invoker(sender), args.word("action"), args.word("offer"), args.word("id"));
     }
 
     private Reply map(Args args) throws CommandException {

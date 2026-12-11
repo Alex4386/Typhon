@@ -15,6 +15,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.BlockHitResult;
@@ -79,13 +80,20 @@ public final class FabricCommands {
         return reply.ok() ? 1 : 0;
     }
 
-    /** A reply in chat: a line that is a link (from /typhon web) clickable. */
+    /** A reply in chat: a line that is a link clickable, and the answer of /typhon web click-to-copy. */
     static void show(CommandSourceStack source, Reply reply) {
         for (String line : reply.lines()) {
             if (!reply.ok()) source.sendFailure(Component.literal(line));
+            else if (me.alex4386.typhon.remote.WebCommand.isAnswer(reply, line)) source.sendSuccess(() -> copy(line), false);
             else if (me.alex4386.typhon.remote.WebCommand.isLink(line)) source.sendSuccess(() -> link(line), false);
             else source.sendSuccess(() -> Component.literal(line), false);
         }
+    }
+
+    private static Component copy(String text) {
+        ClickEvent click = new ClickEvent.CopyToClipboard(text);
+        HoverEvent hover = new HoverEvent.ShowText(Component.literal("Click to copy"));
+        return Component.literal(text).withStyle(style -> style.withClickEvent(click).withHoverEvent(hover).withColor(ChatFormatting.AQUA));
     }
 
     private static Component link(String url) {

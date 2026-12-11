@@ -1,129 +1,136 @@
 package me.alex4386.typhon.remote;
 
-import com.google.gson.JsonParseException;
-import org.eclipse.lsp4j.jsonrpc.MessageIssueException;
-import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
-import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
-import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler;
-import org.eclipse.lsp4j.jsonrpc.messages.Message;
-import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
-import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
-import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
-import org.eclipse.lsp4j.jsonrpc.services.ServiceEndpoints;
+import me.alex4386.typhon.remote.connect.Call;
+import me.alex4386.typhon.remote.connect.Dispatcher;
+import me.alex4386.typhon.remote.connect.Wire;
 import tel.schich.libdatachannel.DataChannel;
 import tel.schich.libdatachannel.DataChannelCallback;
 
-import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.security.SecureRandom;
 import java.time.Instant;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.TimeUnit;
+import java.util.Base64;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 import static java.lang.System.Logger.Level.DEBUG;
-import static java.lang.System.Logger.Level.WARNING;
 
 /**
- * One open link: the peer connection, its {@code rpc} data channel (one JSON-RPC message per
- * data channel message, as LSP4J's WebSocket module does) and the methods. It ends when the browser
- * goes, when it is revoked, or at its cap.
+ * One answered offer: the peer connection, a Connect call per data channel the browser opens, and
+ * the session key every call must carry. It waits for the browser until it connects, and ends when
+ * the browser goes, when it is revoked, or at its cap.
  */
 final class RemoteSession {
-    /** The label of the data channel the web app opens for JSON-RPC. */
-    static final String RPC_CHANNEL = "rpc";
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     final String id;
     final Invoker invoker;
-    final Instant opened = Instant.now();
+    final Instant created = Instant.now();
     final Instant until;
+    private final byte[] key = new byte[Offer.KEY_BYTES];
     private final Remote remote;
-    private final String linkId, secret;
-    private final RpcMethods methods;
-    private final MessageJsonHandler json;
-    private final RemoteEndpoint endpoint;
     private final RemoteSender sender;
+    private final Dispatcher dispatcher;
     private RtcPeer peer;
-    private volatile DataChannel channel;
+    private volatile Instant connected;
     private volatile boolean closed;
 
-    RemoteSession(Remote remote, String id, Invoker invoker, String linkId, String secret, Instant until) {
+    RemoteSession(Remote remote, String id, Invoker invoker, Instant until) {
         this.remote = remote;
         this.id = id;
         this.invoker = invoker;
-        this.linkId = linkId;
-        this.secret = secret;
         this.until = until;
+        RANDOM.nextBytes(key);
         this.sender = new RemoteSender(invoker, remote.host);
-        methods = new RpcMethods(this);
-        json = new MessageJsonHandler(ServiceEndpoints.getSupportedMethods(RpcMethods.class));
-        endpoint = new RemoteEndpoint(this::send, ServiceEndpoints.toEndpoint(methods), this::error);
-        json.setMethodProvider(endpoint);
+        this.dispatcher = Services.of(this);
     }
 
-    /** Takes the browser's offer and returns the answer to post. */
-    String open(String offer) throws InterruptedException {
-        peer = new RtcPeer(offer, remote.config.iceServers(), this::attach, remote.timer, this::close);
-        // the browser has to say hello soon, or the connection goes
-        remote.timer.schedule(() -> {
-            if (!methods.helloDone()) close();
-        }, 60, TimeUnit.SECONDS);
-        return peer.answer(10);
+    /** Takes the browser's offer; completes with the answer to hand back. */
+    CompletableFuture<Offer> open(Offer offer) {
+        peer = new RtcPeer(offer.toSdp(), remote.config, this::attach, () -> connected = Instant.now(), remote.timer, this::close);
+        return peer.answer().thenApply(sdp -> Offer.fromSdp(sdp, key).forAnswer());
     }
 
+    /**
+     * A data channel the browser opened: one call, or the page's own channel that only keeps the
+     * connection. On libdatachannel's thread: the listeners copy each message and hand it to
+     * {@link RtcPeer#CALLBACKS}, where the call runs, in order.
+     */
     private void attach(DataChannel ch) {
-        if (!RPC_CHANNEL.equals(ch.label()) || channel != null) {
-            ch.close();
-            return;
-        }
-        channel = ch;
-        ch.onMessage.register(DataChannelCallback.Message.handleText((c, text) -> receive(text)));
-        ch.onClosed.register(c -> close());
+        String label = ch.label();
+        if (closed || label == null || !label.startsWith("/")) return;
+        String protocol = ch.protocol();
+        Wire wire = wire(ch);
+        Call[] call = new Call[1];
+        RtcPeer.CALLBACKS.execute(() -> call[0] = new Call(dispatcher, wire, label, protocol, remote.timer));
+        ch.onMessage.register(new DataChannelCallback.Message() {
+            @Override
+            public void onText(DataChannel c, String text) {
+                RtcPeer.CALLBACKS.execute(() -> call[0].receive(text));
+            }
+
+            @Override
+            public void onBinary(DataChannel c, ByteBuffer buffer) {
+                // the buffer is only valid until this returns
+                byte[] data = new byte[buffer.remaining()];
+                buffer.get(data);
+                RtcPeer.CALLBACKS.execute(() -> call[0].receive(data));
+            }
+        });
+        ch.onClosed.register(c -> RtcPeer.CALLBACKS.execute(() -> call[0].closed()));
     }
 
-    private void receive(String text) {
-        try {
-            endpoint.consume(json.parseMessage(text));
-        } catch (MessageIssueException e) {
-            endpoint.handle(e.getRpcMessage(), e.getIssues());
-        } catch (JsonParseException e) {
-            remote.host.log(DEBUG, "web session " + id + " sent something that is not JSON-RPC: " + e.getMessage(), null);
-        }
+    private Wire wire(DataChannel ch) {
+        return new Wire() {
+            @Override
+            public void text(String message) {
+                try {
+                    ch.sendMessage(message);
+                } catch (RuntimeException e) {
+                    remote.host.log(DEBUG, "web session " + id + ": could not send: " + e.getMessage(), null);
+                }
+            }
+
+            @Override
+            public void binary(byte[] message) {
+                try {
+                    ch.sendMessage(ByteBuffer.allocateDirect(message.length).put(message).flip());
+                } catch (RuntimeException e) {
+                    remote.host.log(DEBUG, "web session " + id + ": could not send: " + e.getMessage(), null);
+                }
+            }
+
+            @Override
+            public int maxMessageSize() {
+                try {
+                    return ch.maxMessageSize();
+                } catch (RuntimeException e) {
+                    return Call.MAX_MESSAGE + 1;
+                }
+            }
+
+            @Override
+            public void close() {
+                try {
+                    if (!ch.isClosed()) ch.close();
+                } catch (RuntimeException e) {
+                    // already gone with the peer
+                }
+            }
+        };
     }
 
-    private synchronized void send(Message message) {
-        DataChannel ch = channel;
-        if (closed || ch == null) return;
-        String text = json.serialize(message);
-        int max = ch.maxMessageSize();
-        if (max > 0 && text.getBytes(StandardCharsets.UTF_8).length > max && message instanceof ResponseMessage r) {
-            ResponseMessage tooBig = new ResponseMessage();
-            tooBig.setId(r.getId());
-            tooBig.setError(new ResponseError(ResponseErrorCode.InternalError, "the result is larger than a data channel message (" + max + " bytes)", null));
-            text = json.serialize(tooBig);
-        }
-        try {
-            ch.sendMessage(text);
-        } catch (RuntimeException e) {
-            remote.host.log(DEBUG, "web session " + id + ": could not send: " + e.getMessage(), null);
-        }
-    }
-
-    /** An exception of a method as a JSON-RPC error: ours as they are, anything else without its stack trace. */
-    private ResponseError error(Throwable t) {
-        Throwable cause = t instanceof CompletionException && t.getCause() != null ? t.getCause() : t;
-        if (cause instanceof ResponseErrorException e) return e.getResponseError();
-        remote.host.log(WARNING, "web session " + id + ": a method failed", cause);
-        return new ResponseError(ResponseErrorCode.InternalError, "internal error: " + cause, null);
-    }
-
-    boolean proofOk(String proof) {
-        return Secrets.verify(secret, "hello", linkId, "", proof);
+    /** The key as the browser sends it: base64url of the 16 bytes in the answer. */
+    String keyText() {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(key);
     }
 
     RemoteHost host() {
         return remote.host;
     }
 
-    /** Where results are sent from: not the simulation thread. */
-    java.util.concurrent.Executor io() {
+    /** Where results are completed: not the simulation thread. */
+    Executor io() {
         return remote.io;
     }
 
@@ -131,18 +138,9 @@ final class RemoteSession {
         return sender;
     }
 
-    RpcMethods.SessionInfo info() {
-        var tree = remote.host.commands().host();
-        return new RpcMethods.SessionInfo(id, invoker.name(), invoker.console(), tree.hostName(), tree.version(), until.toEpochMilli());
-    }
-
-    boolean open() {
-        return !closed;
-    }
-
-    /** Closes from another thread: a callback of the peer must not wait for the peer to close. */
-    void closeSoon() {
-        remote.timer.schedule(this::close, 200, TimeUnit.MILLISECONDS);
+    /** When the browser connected, or null while the session waits for it. */
+    Instant connected() {
+        return connected;
     }
 
     void close() {

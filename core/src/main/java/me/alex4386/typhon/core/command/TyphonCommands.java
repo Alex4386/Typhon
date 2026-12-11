@@ -132,8 +132,11 @@ public final class TyphonCommands {
                         .args(Arg.number("years", 0.001, 1e9), Arg.world("world").opt()).run(this::sprintWorld),
                 Node.literal("recover").help("the recovery tool").perm("typhon.recover").needs(Verb.RECOVER_TOOL)
                         .args(Arg.toggle("state").opt()).run(hostVerb(Verb.RECOVER_TOOL, "toggle")),
-                Node.literal("web").help("a link to the web app that works once; list or revoke links and sessions").perm("typhon.web").needs(Verb.WEB)
-                        .args(Arg.choice("action", "list", "revoke").opt(), Arg.word("id").opt()).run(hostVerb(Verb.WEB, "link")),
+                Node.literal("web").help("connect the web app: run the command its page shows").perm("typhon.web").needs(Verb.WEB)
+                        .args(Arg.word("offer").opt()).run(hostVerb(Verb.WEB, "offer")).then(
+                                Node.literal("list").help("your web sessions; every one from the console").needs(Verb.WEB).run(hostVerb(Verb.WEB, "list")),
+                                Node.literal("revoke").help("end a web session, or all of them").needs(Verb.WEB)
+                                        .args(Arg.word("id")).run(hostVerb(Verb.WEB, "revoke"))),
                 debug);
     }
 

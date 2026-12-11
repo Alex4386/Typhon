@@ -22,7 +22,7 @@ repositories {
 
 dependencies {
     implementation(project(":core"))
-    // remote access for the web app (/typhon web): WebRTC and JSON-RPC, shared with the other hosts
+    // remote access for the web app (/typhon web): WebRTC and Connect, shared with the other hosts
     implementation(project(":remote"))
     implementation("com.googlecode.json-simple:json-simple:1.1")
     implementation("org.jetbrains:annotations:21.0.1")
@@ -52,9 +52,11 @@ val webBuild by tasks.registering(Exec::class) {
     workingDir = file("web")
     commandLine(npm, "run", "build")
     inputs.dir("web/src")
-    inputs.dir("web/signal") // the mailbox Worker: type-checked by the build
+    inputs.dir("web/test")
+    inputs.dir(rootProject.file("proto")) // the API, generated into web/src/gen by the build
+    inputs.dir(rootProject.file("remote/src/test/resources/handshake")) // the fixtures the web test shares
     inputs.files("web/index.html", "web/package.json", "web/package-lock.json", "web/vite.config.ts",
-        "web/tsconfig.json", "web/components.json", rootProject.file("THIRD-PARTY-NOTICES.txt"))
+        "web/tsconfig.json", "web/components.json", "web/buf.gen.yaml", rootProject.file("THIRD-PARTY-NOTICES.txt"))
     outputs.dir("web/dist")
 }
 
@@ -81,7 +83,7 @@ tasks.processResources {
     filesMatching("plugin.yml") {
         filter { line -> if (line.trim() == "\${permissions}") permissions.readText().trimEnd() else line.replace("\${project.version}", version) }
     }
-    // the licences of the bundled libraries (libdatachannel, LSP4J, ...)
+    // the licences of the bundled libraries (libdatachannel-java, protobuf, ...)
     from(rootProject.file("THIRD-PARTY-NOTICES.txt")) { into("META-INF") }
 }
 
@@ -92,12 +94,14 @@ tasks.shadowJar {
     archiveClassifier = ""
     // Paper provides SLF4J (libdatachannel-java logs to it)
     dependencies { exclude(dependency("org.slf4j:.*")) }
-    // drop unused classes of the libraries, but keep the remote side whole: LSP4J finds its methods by
-    // reflection, and libdatachannel's native code calls back into its classes
+    // another plugin may carry another protobuf
+    relocate("com.google.protobuf", "me.alex4386.typhon.libs.protobuf")
+    // drop unused classes of the libraries, but keep the remote side whole: protobuf reaches its
+    // classes by reflection, and libdatachannel's native code calls back into its classes
     minimize {
         exclude(project(":core"))
         exclude(project(":remote"))
-        exclude(dependency("org.eclipse.lsp4j:.*"))
+        exclude(dependency("com.google.protobuf:.*"))
         exclude(dependency("tel.schich:.*"))
     }
 }

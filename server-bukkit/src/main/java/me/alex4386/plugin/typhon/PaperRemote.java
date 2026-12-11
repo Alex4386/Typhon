@@ -5,6 +5,7 @@ import me.alex4386.plugin.typhon.command.PaperSender;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import me.alex4386.typhon.core.command.CommandTree;
 import me.alex4386.typhon.core.command.Permission;
+import me.alex4386.typhon.core.command.Reply;
 import me.alex4386.typhon.core.command.Sender;
 import me.alex4386.typhon.remote.Invoker;
 import me.alex4386.typhon.remote.Remote;
@@ -17,12 +18,13 @@ import org.bukkit.command.RemoteConsoleCommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 
+import java.nio.file.Path;
 import java.util.concurrent.Executor;
 
 /**
  * The Paper plugin's part of remote access (the remote module): the main thread, Bukkit's
- * permissions, and the plugin's log. config.yml may name another web app,
- * mailbox or ICE servers under {@code web}.
+ * permissions, and the plugin's log. Off unless config.yml says {@code web.enabled: true}; then the
+ * WebRTC library is fetched into plugins/Typhon/natives at start.
  */
 public final class PaperRemote implements RemoteHost {
     public static Remote remote;
@@ -31,9 +33,16 @@ public final class PaperRemote implements RemoteHost {
 
     public static void start(FileConfiguration config) {
         stop();
-        RemoteConfig rc = new RemoteConfig(config.getString("web.app"), config.getString("web.signal"),
-                config.isList("web.iceServers") ? config.getStringList("web.iceServers") : null, null, null);
+        int port = config.getInt("web.udpPort", 0);
+        if (port < 0 || port > 65535) {
+            TyphonPlugin.logger.warn(VolcanoLogClass.WEB, "web.udpPort " + port + " is not a port; any port is used");
+            port = 0;
+        }
+        RemoteConfig rc = new RemoteConfig(config.getBoolean("web.enabled", false), config.getString("web.app"),
+                config.isList("web.iceServers") ? config.getStringList("web.iceServers") : null, port, null);
         remote = new Remote(new PaperRemote(), rc);
+        // off the server thread: the first /typhon web need not wait for the download
+        if (rc.enabled()) remote.prepare();
     }
 
     public static void stop() {
@@ -43,7 +52,7 @@ public final class PaperRemote implements RemoteHost {
 
     /**
      * The real source of {@code /typhon web} as an invoker: a player, or the console (also over RCON).
-     * Null for anything else, which gets no link: a command block, also one that runs the command
+     * Null for anything else, which gets no session: a command block, also one that runs the command
      * "as" a player ({@code execute as}), since the executor is not who asked.
      */
     public static Invoker invoker(Sender sender) {
@@ -54,12 +63,7 @@ public final class PaperRemote implements RemoteHost {
         return null;
     }
 
-    /** Whether the server console itself asks: its replies go to the server log. */
-    public static boolean console(Sender sender) {
-        return sender instanceof PaperSender ps && ps.sender() instanceof ConsoleCommandSender;
-    }
-
-    /** A player left: their links and sessions end. */
+    /** A player left: their sessions end. */
     public static void left(Player player) {
         if (remote != null) remote.left(player.getUniqueId());
     }
@@ -84,6 +88,18 @@ public final class PaperRemote implements RemoteHost {
     @Override
     public boolean online(Invoker invoker) {
         return invoker.console() || Bukkit.getPlayer(invoker.player()) != null;
+    }
+
+    @Override
+    public void tell(Invoker invoker, Reply reply) {
+        // the console's, also RCON's (whose reply has gone by now), go to the server console
+        CommandSender to = invoker.console() ? Bukkit.getConsoleSender() : Bukkit.getPlayer(invoker.player());
+        if (to != null) PaperCommands.show(to, reply);
+    }
+
+    @Override
+    public Path nativesDir() {
+        return TyphonPlugin.dataDir.toPath().resolve("natives");
     }
 
     @Override

@@ -15,7 +15,7 @@ function SessionIndicator() {
   return (
     <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
       <span>{session.host}</span>
-      <span>until {new Date(session.expiresAt).toLocaleTimeString()}</span>
+      <span>until {new Date(Number(session.expiresAtMs)).toLocaleTimeString()}</span>
     </div>
   );
 }

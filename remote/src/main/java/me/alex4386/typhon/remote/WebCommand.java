@@ -5,12 +5,11 @@ import com.google.gson.JsonObject;
 import me.alex4386.typhon.core.command.Reply;
 import me.alex4386.typhon.core.command.Sender;
 
-import java.time.Duration;
-import java.time.Instant;
-import java.util.function.Consumer;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
- * {@code /typhon web [list|revoke <id|all>]} on every host: the host only says who the invoker is.
+ * {@code /typhon web [<offer> | list | revoke <id|all>]} on every host: the host only says who the
+ * invoker is.
  */
 public final class WebCommand {
     private WebCommand() {}
@@ -18,63 +17,71 @@ public final class WebCommand {
     /**
      * Runs the command.
      *
-     * @param remote   the host's remote access, or null when it is off
-     * @param sender   who runs it; a remote session may list and revoke, but not hand out links
-     * @param invoker  the player or console that is the command's real source, or null for any other
-     *                 source (a command block, or a command run "as" a player by one), which gets no link
-     * @param action   "link", "list" or "revoke"
-     * @param id       what to revoke
-     * @param console  whether the server console asks: its replies go to the server log, so the link
-     *                 is printed on the terminal instead when there is one ({@link ConsoleOut})
+     * @param remote  the host's remote access, or null when it is not running
+     * @param sender  who runs it; a web session may list and revoke, but not answer offers
+     * @param invoker the player or console that is the command's real source, or null for any other
+     *                source (a command block, a function, or a command run "as" a player by one), which
+     *                gets no session
+     * @param action  "offer", "list" or "revoke"
+     * @param offer   the offer the page showed, for "offer"
+     * @param id      what to revoke
      */
-    public static Reply run(Remote remote, Sender sender, Invoker invoker, String action, String id, boolean console) {
-        Consumer<String> terminal = console && ConsoleOut.available() ? ConsoleOut::print : null;
-        return run(remote, sender, invoker, action, id, terminal, console && terminal == null);
-    }
-
-    /**
-     * @param terminal prints the link where the log does not record it, or null to put it in the reply
-     * @param logged   whether the reply ends up in the server log (the console without a terminal)
-     */
-    static Reply run(Remote remote, Sender sender, Invoker invoker, String action, String id, Consumer<String> terminal, boolean logged) {
+    public static Reply run(Remote remote, Sender sender, Invoker invoker, String action, String offer, String id) {
         if (remote == null) return Reply.error("remote access is not running on this server: see the server log");
         Invoker who = sender instanceof RemoteSender r ? r.invoker() : invoker;
-        if (who == null) return Reply.error("only a player or the console can use web links");
-        return switch (action == null ? "link" : action) {
+        if (who == null) return Reply.error("only a player or the console can use the web app");
+        return switch (action == null ? "offer" : action) {
             case "list" -> list(remote, who);
             case "revoke" -> {
                 if (id == null) yield Reply.error("give the id to revoke (from /typhon web list), or all");
                 int n = remote.revoke(who, id);
-                yield n == 0 ? Reply.error("nothing to revoke named " + id)
-                        : Reply.of().line("Revoked %d link(s) or session(s).", n).put("revoked", n).build();
+                yield n == 0 ? Reply.error("no session named " + id)
+                        : Reply.of().line("Ended %d session(s).", n).put("revoked", n).build();
             }
             default -> {
-                if (sender instanceof RemoteSender) yield Reply.error("a web session cannot hand out links: run /typhon web in the game or the console");
+                if (offer == null) {
+                    yield Reply.of().line("Open the web app, and run here the command it shows:")
+                            .line(remote.config().app()).put("url", remote.config().app()).build();
+                }
+                if (sender instanceof RemoteSender) yield Reply.error("a web session cannot open another: run the command in the game or the console");
                 try {
-                    Remote.Link link = remote.issue(who);
-                    long minutes = Math.max(1, Duration.between(Instant.now(), link.until()).toMinutes());
-                    String rights = who.console() ? "the console's permissions" : "your permissions while you are online";
-                    Reply.Builder b = Reply.of().line("Open this link within %d minutes. It works once, and the session it opens has %s:", minutes, rights);
-                    if (terminal != null) {
-                        // the secret stays out of the server log
-                        terminal.accept(link.url());
-                        b.line("(printed on the terminal only, not in the server log)");
-                    } else {
-                        b.line(link.url()).put("url", link.url());
-                        if (logged) b.line("This console has no terminal, so the link is in the server log too: revoke it if others read that log.");
-                    }
-                    yield b.line("Revoke it with /typhon web revoke %s.", link.id())
-                            .put("id", link.id()).put("expiresAt", link.until().toEpochMilli()).build();
-                } catch (IllegalStateException e) {
+                    remote.answer(who, offer, answer -> tell(remote, who, answered(who, answer)),
+                            why -> tell(remote, who, Reply.error("No answer: " + why.getMessage())));
+                    yield Reply.of().line("Answering; the reply follows in a few seconds.").build();
+                } catch (IllegalArgumentException | IllegalStateException e) {
                     yield Reply.error(e.getMessage());
                 }
             }
         };
     }
 
-    /** Whether a reply line is a bare link (from {@code /typhon web}), which a host shows clickable. */
+    static Reply answered(Invoker who, Remote.Answer answer) {
+        String as = who.console() ? "the console, with every permission" : "you, with your permissions while you are online";
+        return Reply.of()
+                .line("Paste this reply into the page that showed you the command, within 3 minutes (click it to copy):")
+                .line(answer.text())
+                .line("Paste it nowhere else: whoever has it and that page acts as %s.", as)
+                .line("End the session with /typhon web revoke %s.", answer.id())
+                .put("answer", answer.text()).put("id", answer.id()).put("expiresAt", answer.until().toEpochMilli()).build();
+    }
+
+    private static void tell(Remote remote, Invoker who, Reply reply) {
+        try {
+            remote.host.simThread().execute(() -> remote.host.tell(who, reply));
+        } catch (RejectedExecutionException e) {
+            // the server is stopping
+        }
+    }
+
+    /** Whether a reply line is a bare link (the web app's address), which a host shows clickable. */
     public static boolean isLink(String line) {
         return (line.startsWith("https://") || line.startsWith("http://")) && !line.contains(" ");
+    }
+
+    /** Whether a reply line is the answer of {@code /typhon web <offer>}, which a host shows click-to-copy. */
+    public static boolean isAnswer(Reply reply, String line) {
+        JsonObject data = reply.data();
+        return data != null && data.has("answer") && data.get("answer").getAsString().equals(line);
     }
 
     private static Reply list(Remote remote, Invoker who) {
@@ -89,7 +96,7 @@ public final class WebCommand {
             o.addProperty("until", e.until().toEpochMilli());
             data.add(o);
         }
-        if (data.isEmpty()) b.line("No web links or sessions.");
+        if (data.isEmpty()) b.line("No web sessions.");
         return b.put("sessions", data).build();
     }
 }

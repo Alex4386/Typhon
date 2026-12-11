@@ -1,0 +1,9 @@
+# The web app's code from the remote API (../../proto): `npm run generate`, also run by `npm run build`.
+version: v2
+inputs:
+  - directory: ../../proto
+plugins:
+  - local: protoc-gen-es
+    out: src/gen
+    opt: target=ts
+clean: true

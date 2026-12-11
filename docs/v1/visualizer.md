@@ -302,10 +302,10 @@ For VEI and statistics later. Design only.
 ## Implementation steps
 
 1. **Strip the old web UI to its scaffold.** Done on `v1-web-scaffold`.
-2. **The `remote` module and the connection.** Built with the mailbox and JSON-RPC; now:
-   - copy-paste handshake, natives on demand, Connect dispatcher, `.proto` files and generation;
-   - delete the mailbox Worker, LSP4J and `json-rpc-2.0`;
-   - the same on Fabric.
+2. **The `remote` module and the connection.** Done on `v1-web-scaffold` (2026-12-11): copy-paste
+   handshake, natives on demand, Connect dispatcher, `.proto` files and generation, on Paper and
+   Fabric. The mailbox Worker, LSP4J and `json-rpc-2.0` are gone. See
+   [web-scaffold.md](web-scaffold.md), "State of the build".
 3. **Scene data.** Web viewers in `VisualFeed`, the `scene` channel, `SceneService/View`, the
    TypeScript decoder with shared fixtures.
 4. **First scene.** Terrain from `TERRAIN`, plumbing from `PLUMBING`, heat slices, vents and lava from

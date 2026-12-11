@@ -1,0 +1,8 @@
+# The remote API, the one source of the Java (remote module) and TypeScript (web app) code.
+version: v2
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

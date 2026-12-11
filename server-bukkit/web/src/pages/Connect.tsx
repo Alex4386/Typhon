@@ -1,48 +1,92 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
-import { readLink } from '@/transport/link';
+import { useNavigate } from 'react-router-dom';
+import { Check, Copy, Loader2 } from 'lucide-react';
+import { prepare, selfCheck, type Pending } from '@/transport/rtc';
 import { useConnectionStatus } from '@/hooks/useConnectionStatus';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Textarea } from '@/components/ui/textarea';
 import { VolcanoIcon } from '@/components/icons/VolcanoIcon';
 
+/** A NAT may drop an idle mapping in a few minutes: a new offer, with fresh candidates, this often. */
+const RENEW_MS = 2 * 60_000;
+const DOCS = 'https://github.com/Alex4386/Typhon/blob/main/.github/docs/web.md';
+
 /**
- * Opens the session of a link from /typhon web. There is nothing to type: the link is the only way in,
- * and it works once.
+ * The handshake by hand: the page shows a command with its offer, the user runs it in the game or the
+ * console, and pastes the server's reply here.
  */
 export default function Connect() {
-  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { phase, error, connect } = useConnectionStatus();
-  const [logs, setLogs] = useState<string[]>([]);
-  const logRef = useRef<HTMLDivElement>(null);
-  const attempted = useRef(false);
-  const link = readLink(searchParams);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [problem, setProblem] = useState('');
+  const [reply, setReply] = useState('');
+  const [copied, setCopied] = useState(false);
+  const current = useRef<Pending | null>(null);
+  const using = useRef(false);
 
-  const log = useCallback((msg: string) => {
-    const ts = new Date().toLocaleTimeString();
-    setLogs((prev) => [...prev, `[${ts}] ${msg}`]);
+  const renew = useCallback(async () => {
+    if (using.current) return;
+    try {
+      const p = await prepare();
+      if (using.current) {
+        p.pc.close();
+        return;
+      }
+      current.current?.pc.close();
+      current.current = p;
+      setPending(p);
+      setCopied(false);
+      setProblem('');
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
   }, []);
 
   useEffect(() => {
-    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [logs]);
+    let stop = false;
+    selfCheck()
+      .then(() => {
+        if (!stop) void renew();
+      })
+      .catch((e) => setProblem(`This browser's WebRTC does not fit the handshake: ${(e as Error).message}`));
+    const timer = setInterval(() => void renew(), RENEW_MS);
+    return () => {
+      stop = true;
+      clearInterval(timer);
+      if (!using.current) current.current?.pc.close();
+    };
+  }, [renew]);
 
-  useEffect(() => {
-    if (!link || attempted.current) return;
-    attempted.current = true;
-    // the link is spent once used: keep its secret out of the history
-    window.history.replaceState(null, '', `${window.location.pathname}#/connect`);
-    connect(link, log)
-      .then(() => navigate('/', { replace: true }))
-      .catch((e) => log(`Failed: ${(e as Error).message}`));
-  }, [link, connect, log, navigate]);
+  const copy = async () => {
+    if (!pending) return;
+    await navigator.clipboard.writeText(pending.command);
+    setCopied(true);
+  };
 
-  const connecting = phase === 'connecting' || (link !== null && phase === 'idle');
+  const submit = async () => {
+    const p = current.current;
+    if (!p || !reply.trim()) return;
+    using.current = true;
+    try {
+      await connect(p, reply);
+      navigate('/', { replace: true });
+    } catch {
+      // the offer is spent: a new one for the next try
+      using.current = false;
+      current.current = null;
+      setPending(null);
+      setReply('');
+      void renew();
+    }
+  };
+
+  const connecting = phase === 'connecting';
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-muted p-6 md:p-10">
-      <div className="flex w-full max-w-sm flex-col gap-6">
+      <div className="flex w-full max-w-lg flex-col gap-6">
         <div className="flex items-center gap-2 self-center">
           <div className="flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
             <VolcanoIcon className="size-5" />
@@ -51,43 +95,53 @@ export default function Connect() {
         </div>
 
         <Card>
-          <CardHeader className="text-center">
+          <CardHeader>
             <CardTitle className="text-xl">Connect to a server</CardTitle>
             <CardDescription>
-              Run <code className="rounded bg-muted px-1 text-xs">/typhon web</code> in the game or the server
-              console and open the link it gives. Each link works once.
+              1. Run this command in the game chat or the server console. You need <code>typhon.web</code>.
             </CardDescription>
           </CardHeader>
-          <CardContent>
-            {connecting ? (
-              <div className="flex flex-col items-center gap-3 py-6">
-                <Loader2 className="size-6 animate-spin text-muted-foreground" />
-                <p className="text-sm text-muted-foreground">Connecting...</p>
+          <CardContent className="flex flex-col gap-4">
+            {problem ? (
+              <div className="rounded-lg border border-destructive bg-destructive/10 p-3 text-sm text-destructive">{problem}</div>
+            ) : pending ? (
+              <div className="flex items-start gap-2">
+                <code className="flex-1 break-all rounded bg-muted p-2 text-xs">{pending.command}</code>
+                <Button variant="outline" size="sm" onClick={copy} aria-label="Copy the command">
+                  {copied ? <Check /> : <Copy />}
+                </Button>
               </div>
-            ) : phase === 'error' ? (
-              <div className="rounded-lg border border-destructive bg-destructive/10 p-3 text-sm text-destructive">
-                {error} Run /typhon web again for a new link.
-              </div>
-            ) : phase === 'closed' ? (
-              <p className="text-center text-sm text-muted-foreground">
-                The session has ended. Run /typhon web again for a new link.
-              </p>
             ) : (
-              <p className="text-center text-sm text-muted-foreground">No link opened yet.</p>
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" /> Finding this browser's addresses...
+              </div>
             )}
+
+            <p className="text-sm text-muted-foreground">
+              2. The server replies with a line of text: click it to copy it, and paste it here. The command changes every
+              2 minutes; a reply only fits the command it answers.
+            </p>
+            <Textarea
+              value={reply}
+              onChange={(e) => setReply(e.target.value)}
+              placeholder="The server's reply"
+              className="font-mono text-xs"
+              rows={3}
+              disabled={connecting || !pending}
+            />
+            <Button onClick={submit} disabled={connecting || !pending || !reply.trim()}>
+              {connecting && <Loader2 className="animate-spin" />} Connect
+            </Button>
+
+            {phase === 'error' && (
+              <div className="rounded-lg border border-destructive bg-destructive/10 p-3 text-sm text-destructive">
+                {error} There is no relay: if the browser and the server cannot reach each other directly, the web app does
+                not work from here. See <a className="underline" href={DOCS}>the docs</a>.
+              </div>
+            )}
+            {phase === 'closed' && <p className="text-sm text-muted-foreground">The session has ended. Run the new command to connect again.</p>}
           </CardContent>
         </Card>
-
-        {logs.length > 0 && (
-          <div
-            ref={logRef}
-            className="max-h-32 overflow-y-auto break-all rounded-md border border-border bg-card p-3 font-mono text-xs text-muted-foreground"
-          >
-            {logs.map((line, i) => (
-              <div key={i}>{line}</div>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );

@@ -7,8 +7,8 @@
 
 ## Owner decisions of 2026-12-11 (second round)
 
-These replace the mailbox and JSON-RPC design of the first round. The code on the branch still has
-the first round (mailbox, LSP4J, `json-rpc-2.0`) until the next build step replaces it.
+These replace the mailbox and JSON-RPC design of the first round. They are built; what the build
+changed or found is under "State of the build" at the end.
 
 1. No relay and no mailbox. The handshake is copy-paste:
    - the page shows a command that carries the browser's offer;
@@ -99,7 +99,7 @@ Bytes, then base64url without padding. One format both ways; version 1.
 
 | Bytes | Content |
 |---|---|
-| 1 | high nibble: version (1); bit 0: answer is `setup:passive` (else `active`); bit 1: ufrag packed as hex; bit 2: pwd packed as hex |
+| 1 | high nibble: version (1); bit 0: answer is `setup:passive` (else `active`); bit 1: ufrag packed as hex; bit 2: pwd packed as hex; bit 3: an answer |
 | 1 + n | ufrag: length, then bytes (raw ASCII, or nibbles when the hex bit is set) |
 | 1 + n | pwd: the same |
 | 32 | sha-256 fingerprint |
@@ -159,8 +159,9 @@ a=end-of-candidates
 ```
 
 - The browser's answer is the same with the server's fields and `a=setup:active` or `passive`.
-- Priority comes from the RFC 8445 formula for the candidate's type. Remote priorities only order the
-  pairs, so the made-up values are fine.
+- Priority comes from the RFC 8445 formula with one type preference (126) for all and the list order
+  as the local preference, so the rebuilt SDP reads back in the same order. Remote priorities only
+  order the pairs, so the made-up values are fine.
 - The server sets `withMaxMessageSize(262144)`, so that both templates are true.
 - The page fills the template with its own offer's mid, and checks once at load that
   `setRemoteDescription` accepts a rebuilt answer (to fail early if a browser changes its SDP).
@@ -392,3 +393,64 @@ The fetched natives are not in our jars, but the notices keep them, since the pl
 1. `npm run dev -- --host 127.0.0.1` in `server-bukkit/web`.
 2. Turn on `web.enabled`, start the server, open the page.
 3. Copy the command into the game or the console, and the reply back into the page.
+
+## State of the build
+
+Built 2026-12-11 on `v1-web-scaffold`. Where the code differs from the plan above, or what the build
+found:
+
+### Handshake
+
+- The compact form has a fourth flag, bit 3: "an answer". The server refuses an answer pasted as an
+  offer, and the page an offer pasted as a reply.
+- Measured sizes match the table above (fixtures: 106, 131, 166, 120, 206 characters for the offer
+  cases; 175 for an answer with 1 srflx and 5 host candidates).
+- The fixtures (`remote/src/test/resources/handshake/fixtures.json`) are made by hand after the
+  formats of Chrome, Firefox, Safari and libdatachannel, with documentation addresses. They are not
+  captures of real browsers. `OfferTest` and `server-bukkit/web/test/offer.test.ts` check that both
+  codecs give the same blob and the same rebuilt SDP for each.
+- Gathering takes up to 5 s, so the server answers in the background. `RemoteHost.tell` shows the
+  answer to the invoker when it is ready. The console's, also RCON's, goes to the server console:
+  an RCON client has had its reply by then.
+- At most 8 sessions wait for their browser at a time. An offer is refused if the same one was
+  answered in the last 3 minutes (SHA-256 of its bytes).
+
+### libdatachannel-java
+
+- Its binary message callback hands over a `ByteBuffer` on libdatachannel's own memory, which is only
+  valid during the native call (`jni/src/native_channel.cpp`, `NewDirectByteBuffer`). With an
+  executor, the listener runs later and reads freed memory. The loopback test showed it: B messages
+  arrived as garbage.
+- So each peer runs its listeners inline (`RtcPeer.INLINE`). They copy what they need and hand the
+  work to `RtcPeer.CALLBACKS`. Nothing waits or closes on the native thread.
+- The data channel's listeners are registered inline in `onDataChannel`, before its first message.
+  The loopback test sends M, B and C as soon as the channel opens, and all arrive.
+- `Platform` is not public, so `Natives` detects the platform itself.
+
+### Natives
+
+- `pinNatives` (remote build) writes `natives.properties`; the sums match Maven Central's own.
+- A host fetches at start when web is enabled, on a thread of its own. A failed fetch is not kept:
+  the next `/typhon web` tries again.
+
+### Connect
+
+- `connect/Call`: also refuses a B over 256 KiB, a text B, M after the first message, and a second
+  B on a unary call. Errors from our handlers keep their message; any other exception becomes
+  `internal` with only its class name.
+- The server closes a call's channel 5 s after S if the client has not.
+- The protobuf Gradle plugin 0.10.1 works on Gradle 9.9.3. The web build runs `buf lint`,
+  `buf generate`, `tsc`, the codec test (`node --test`, Node 23 strips the types) and `vite build`.
+- `typhon.web.view` guards no command, so `PermissionsYaml.EXTRA` declares it for `plugin.yml`.
+
+### Sizes
+
+- Paper jar: about 3.8 MB, of which protobuf-java (relocated) about 1.8 MB. Before: about 14.5 MB,
+  of which the natives were 12.5 MB.
+
+### Not verified yet
+
+- A real browser against a real server: the rebuilt answer in Chrome, Firefox and Safari, and the
+  connect-es transport. The loopback test is two libdatachannel peers.
+- Whether browsers and libjuice keep the srflx mappings alive while the user copies.
+- libdatachannel's limit on open channels.

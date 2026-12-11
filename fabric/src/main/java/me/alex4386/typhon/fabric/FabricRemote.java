@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import me.alex4386.typhon.core.command.CommandTree;
 import me.alex4386.typhon.core.command.Permission;
+import me.alex4386.typhon.core.command.Reply;
 import me.alex4386.typhon.core.command.Sender;
 import me.alex4386.typhon.fabric.mixin.CommandSourceStackAccessor;
 import me.alex4386.typhon.remote.Invoker;
@@ -30,9 +31,9 @@ import java.util.concurrent.Executor;
 
 /**
  * The Fabric mod's part of remote access (the remote module): the server thread, operator levels
- * as permissions (as in {@link FabricCommands.FabricSender}), and the mod's log. Nothing to configure;
- * config/typhon-web.json may name another web app, mailbox or ICE servers, with the keys of the
- * {@code web} section of the Paper plugin's config.yml.
+ * as permissions (as in {@link FabricCommands.FabricSender}), and the mod's log. Off unless
+ * config/typhon-web.json says {@code "enabled": true}, with the keys of the {@code web} section of the
+ * Paper plugin's config.yml; then the WebRTC library is fetched into config/typhon/natives at start.
  */
 final class FabricRemote implements RemoteHost {
     static Remote remote;
@@ -46,6 +47,8 @@ final class FabricRemote implements RemoteHost {
     static void start() {
         stop();
         remote = new Remote(new FabricRemote(), config(configFile()));
+        // off the server thread: the first /typhon web need not wait for the download
+        if (remote.config().enabled()) remote.prepare();
     }
 
     static void stop() {
@@ -53,7 +56,10 @@ final class FabricRemote implements RemoteHost {
         remote = null;
     }
 
-    /** {@code {"app": "...", "signal": "...", "iceServers": ["stun:...", "turn:..."]}}; every key optional, no file for the defaults. */
+    /**
+     * {@code {"enabled": true, "app": "...", "udpPort": 0, "iceServers": ["stun:..."]}}; every key
+     * optional, no file for the defaults (off).
+     */
     static RemoteConfig config(Path file) {
         if (!Files.exists(file)) return RemoteConfig.defaults();
         try {
@@ -64,9 +70,11 @@ final class FabricRemote implements RemoteHost {
                 ice = new ArrayList<>();
                 for (JsonElement e : a) ice.add(e.getAsString());
             }
-            return new RemoteConfig(string(o, "app"), string(o, "signal"), ice, null, null);
+            boolean enabled = o.has("enabled") && o.get("enabled").getAsBoolean();
+            int port = o.has("udpPort") ? o.get("udpPort").getAsInt() : 0;
+            return new RemoteConfig(enabled, string(o, "app"), ice, port, null);
         } catch (IOException | RuntimeException e) {
-            TyphonMod.LOGGER.warn("{} cannot be read, the web links use the defaults: {}", file, e.toString());
+            TyphonMod.LOGGER.warn("{} cannot be read, web access stays off: {}", file, e.toString());
             return RemoteConfig.defaults();
         }
     }
@@ -77,7 +85,7 @@ final class FabricRemote implements RemoteHost {
 
     /**
      * The real source of {@code /typhon web} as an invoker: a player, or the console (and RCON). Null
-     * for anything else, which gets no link: a command block or a function, also one that runs the
+     * for anything else, which gets no session: a command block or a function, also one that runs the
      * command "as" a player ({@code execute as}), since the executor is not who asked.
      */
     static Invoker invoker(Sender sender) {
@@ -93,13 +101,7 @@ final class FabricRemote implements RemoteHost {
         return null;
     }
 
-    /** Whether the server console itself asks: its replies go to the server log. */
-    static boolean console(Sender sender) {
-        return sender instanceof FabricCommands.FabricSender fs
-                && ((CommandSourceStackAccessor) fs.source()).typhon$source() instanceof MinecraftServer;
-    }
-
-    /** A player left: their links and sessions end. */
+    /** A player left: their sessions end. */
     static void left(UUID player) {
         if (remote != null) remote.left(player);
     }
@@ -128,6 +130,20 @@ final class FabricRemote implements RemoteHost {
     @Override
     public boolean online(Invoker invoker) {
         return invoker.console() || player(invoker) != null;
+    }
+
+    @Override
+    public void tell(Invoker invoker, Reply reply) {
+        if (TyphonMod.server == null) return;
+        // the console's, also RCON's (whose reply has gone by now), go to the server console
+        ServerPlayer p = player(invoker);
+        if (invoker.console()) FabricCommands.show(TyphonMod.server.createCommandSourceStack(), reply);
+        else if (p != null) FabricCommands.show(p.createCommandSourceStack(), reply);
+    }
+
+    @Override
+    public Path nativesDir() {
+        return FabricLoader.getInstance().getConfigDir().resolve("typhon").resolve("natives");
     }
 
     @Override

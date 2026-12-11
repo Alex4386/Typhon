@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package typhon.remote.v1;
+
+option java_multiple_files = true;
+option java_outer_classname = "SessionProto";
+option java_package = "me.alex4386.typhon.remote.api.v1";
+
+// The session a pasted reply opened.
+service SessionService {
+  // Who the session acts for and on what server. Needs no permission.
+  rpc Info(InfoRequest) returns (InfoResponse);
+}
+
+message InfoRequest {}
+
+message InfoResponse {
+  // The session id, as in /typhon web list.
+  string session = 1;
+  // Who ran /typhon web: a player's name, or the console's.
+  string invoker = 2;
+  // Whether the invoker is the console (or RCON), which holds every permission.
+  bool console = 3;
+  // "paper", "fabric" or "standalone".
+  string host = 4;
+  // The Typhon version.
+  string version = 5;
+  // When the session ends at the latest, in ms since the epoch.
+  int64 expires_at_ms = 6;
+}

@@ -4,17 +4,20 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && tsc -p signal && vite build",
-    "build:cloudflare": "tsc && tsc -p signal && vite build --outDir dist/web && printf '/ /web/ 302\n/web/* /web/index.html 200' > dist/_redirects",
-    "preview": "vite preview",
-    "typecheck:signal": "tsc -p signal"
+    "dev": "buf generate && vite",
+    "generate": "buf generate",
+    "lint:proto": "buf lint ../../proto",
+    "test": "node --test test/offer.test.ts",
+    "build": "buf lint ../../proto && buf generate && tsc && node --test test/offer.test.ts && vite build",
+    "build:cloudflare": "buf generate && tsc && vite build --outDir dist/web && printf '/ /web/ 302\n/web/* /web/index.html 200' > dist/_redirects",
+    "preview": "vite preview"
   },
   "dependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
+    "@connectrpc/connect": "2.4.0",
     "@tailwindcss/vite": "^4.1.18",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "json-rpc-2.0": "^1.8.1",
     "lucide-react": "^0.563.0",
     "radix-ui": "^1.4.3",
     "react": "^19.0.0",
@@ -24,6 +27,8 @@
     "tailwindcss": "^4.1.18"
   },
   "devDependencies": {
+    "@bufbuild/buf": "^1.76.0",
+    "@bufbuild/protoc-gen-es": "^2.17.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.0",

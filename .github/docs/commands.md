@@ -57,7 +57,9 @@ keeps its state.
 | `/typhon gaia spacing [blocks]` | get or set the least distance between two volcanoes. Paper plugin only. | `typhon.gaia` |
 | `/typhon sprint <years> [world]` | run the history of every dynamics volcano of a world ahead. | `typhon.sprint` |
 | `/typhon recover [on\|off]` | the recovery tool. Paper plugin only. | `typhon.recover` |
-| `/typhon web [list\|revoke] [id]` | a link to the web app that works once; list or revoke links and sessions. | `typhon.web` |
+| `/typhon web [offer]` | connect the web app: run the command its page shows. | `typhon.web` |
+| `/typhon web list` | your web sessions; every one from the console. | `typhon.web` |
+| `/typhon web revoke <id>` | end a web session, or all of them. | `typhon.web` |
 | `/typhon debug engines [reset] [world]` | per-engine tick cost, active and quiet cells, lag, writes. | `typhon.debug` |
 | `/typhon debug budget <heat\|water\|gas\|magma> [volcano] [world]` | energy, water, gas or magma books and their imbalance. | `typhon.debug` |
 | `/typhon debug section <heat\|water\|gas\|magma> <x1> <z1> <x2> <z2> [world] [file]` | cross-section of a layer along a line, written to a file. | `typhon.debug` |
@@ -114,3 +116,6 @@ keeps its state.
 | `/volcano <volcano> rename <name>` | give the volcano another name. | `typhon.volcano.rename` |
 | `/volcano <volcano> delete` | freeze its magma and lava and delete it. | `typhon.volcano.delete` |
 <!-- end of commands -->
+
+`typhon.web.view` guards no command: it lets a web session see the scene (for now, the volcano list).
+Commands run from the web app keep their own permissions.

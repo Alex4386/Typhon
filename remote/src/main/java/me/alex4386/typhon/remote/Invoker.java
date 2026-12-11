@@ -3,8 +3,8 @@ package me.alex4386.typhon.remote;
 import java.util.UUID;
 
 /**
- * Who ran {@code /typhon web}: a player or the console (also over RCON). A session opened with the
- * link acts for this invoker. A player's session checks the player's permissions live and acts only
+ * Who ran {@code /typhon web <offer>}: a player or the console (also over RCON). The session it opens
+ * acts for this invoker. A player's session checks the player's permissions live and acts only
  * while they are online; it ends when they leave ({@link Remote#left}). Nothing is snapshotted.
  *
  * @param name   shown in {@code /typhon web list}
@@ -24,7 +24,7 @@ public record Invoker(String name, UUID player) {
         return player == null;
     }
 
-    /** Whether {@code other} may see and revoke this invoker's links and sessions: the same player, or the console. */
+    /** Whether {@code other} may see and revoke this invoker's sessions: the same player, or the console. */
     public boolean ownedBy(Invoker other) {
         return other.console() || (player != null && player.equals(other.player));
     }

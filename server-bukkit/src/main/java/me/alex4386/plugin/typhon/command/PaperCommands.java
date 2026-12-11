@@ -85,10 +85,16 @@ public final class PaperCommands {
         return reply.ok() ? 1 : 0;
     }
 
-    /** A reply in chat: lines of a refused command in red, a line that is a link (from /typhon web) clickable. */
+    /**
+     * A reply in chat: lines of a refused command in red, a line that is a link clickable, and the
+     * answer of /typhon web click-to-copy.
+     */
     public static void show(CommandSender sender, Reply reply) {
         for (String line : reply.lines()) {
             if (!reply.ok()) sender.sendMessage(Component.text(line, NamedTextColor.RED));
+            else if (me.alex4386.typhon.remote.WebCommand.isAnswer(reply, line))
+                sender.sendMessage(Component.text(line, NamedTextColor.AQUA).clickEvent(ClickEvent.copyToClipboard(line))
+                        .hoverEvent(net.kyori.adventure.text.event.HoverEvent.showText(Component.text("Click to copy"))));
             else if (me.alex4386.typhon.remote.WebCommand.isLink(line))
                 sender.sendMessage(Component.text(line, NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(line)));
             else sender.sendMessage(Component.text(line));

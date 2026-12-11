@@ -1,17 +1,31 @@
-// The browser's end of the WebRTC connection: it makes the offer, the server answers through the mailbox.
-import { awaitAnswer, putOffer, type Link } from './link';
+// The browser's end of the WebRTC connection. The page makes the offer and shows it as a command; the
+// user runs it in the game or the console and pastes the server's reply back here. There is no
+// relay: if the two cannot reach each other directly, there is no connection.
+import { COMMAND, decode, encode, fit, fromSdp, toBase64Url, toSdp, KEY_BYTES, type Half } from './offer';
 
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
-/** The label of the JSON-RPC data channel (RemoteSession.RPC_CHANNEL on the server). */
-export const RPC_CHANNEL = 'rpc';
+/** The page's own channel: it opens with the connection and keeps it, the calls have channels of their own. */
+export const PAGE_CHANNEL = 'typhon';
+/** How long the page gathers candidates at most. */
+const GATHER_MS = 5000;
+
+/** An offer shown as a command, waiting for its reply. */
+export interface Pending {
+  pc: RTCPeerConnection;
+  channel: RTCDataChannel;
+  /** `/typhon web <offer>`, at most MAX_COMMAND characters. */
+  command: string;
+}
 
 export interface Connection {
   pc: RTCPeerConnection;
-  rpc: RTCDataChannel;
+  channel: RTCDataChannel;
+  /** The session key, as every call sends it. */
+  key: string;
 }
 
 /** Resolves when ICE gathering is complete, or after `timeoutMs` with what has been gathered. */
@@ -30,41 +44,75 @@ function gathered(pc: RTCPeerConnection, timeoutMs: number): Promise<void> {
   });
 }
 
-function opened(channel: RTCDataChannel, timeoutMs: number): Promise<void> {
+/** Makes an offer with every candidate gathered, as the command to run. */
+export async function prepare(): Promise<Pending> {
+  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  try {
+    const channel = pc.createDataChannel(PAGE_CHANNEL);
+    await pc.setLocalDescription(await pc.createOffer());
+    await gathered(pc, GATHER_MS);
+    const offer = fit(fromSdp(pc.localDescription!.sdp, null));
+    if (offer.candidates.length === 0) {
+      throw new Error('This browser found no public address to be reached at (its STUN requests got no answer).');
+    }
+    return { pc, channel, command: COMMAND + encode(offer) };
+  } catch (e) {
+    pc.close();
+    throw e;
+  }
+}
+
+function opened(channel: RTCDataChannel, pc: RTCPeerConnection, timeoutMs: number): Promise<void> {
   if (channel.readyState === 'open') return Promise.resolve();
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('The connection did not open. Both networks may block it.')), timeoutMs);
+    const fail = (why: string) => {
+      clearTimeout(timer);
+      reject(new Error(why));
+    };
+    const timer = setTimeout(() => fail('The connection did not open: the networks of this browser and the server may block it.'), timeoutMs);
     channel.addEventListener('open', () => {
       clearTimeout(timer);
       resolve();
     });
-    channel.addEventListener('close', () => {
-      clearTimeout(timer);
-      reject(new Error('The server closed the connection.'));
+    channel.addEventListener('close', () => fail('The server closed the connection.'));
+    pc.addEventListener('connectionstatechange', () => {
+      if (pc.connectionState === 'failed') fail('The connection failed: the networks of this browser and the server may block it.');
     });
   });
 }
 
-/** Opens the connection the link stands for: offer, answer, and the open `rpc` channel. */
-export async function connect(link: Link, log: (line: string) => void): Promise<Connection> {
-  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+/** Takes the pasted reply and opens the connection. */
+export async function complete(p: Pending, reply: string): Promise<Connection> {
+  const answer = decode(reply.trim().replace(/^\/typhon web\s+/, ''));
+  if (!answer.answer) throw new Error('That is the command for the server, not its reply.');
+  await p.pc.setRemoteDescription({ type: 'answer', sdp: toSdp(answer) });
+  await opened(p.channel, p.pc, 20_000);
+  return { pc: p.pc, channel: p.channel, key: toBase64Url(answer.key!) };
+}
+
+/**
+ * Checks once that this browser makes the offer the template expects and takes a rebuilt answer, so
+ * that a browser that changed its SDP fails here, not after the user ran the command.
+ */
+export async function selfCheck(): Promise<void> {
+  const pc = new RTCPeerConnection();
   try {
-    const rpc = pc.createDataChannel(RPC_CHANNEL);
+    pc.createDataChannel(PAGE_CHANNEL);
     await pc.setLocalDescription(await pc.createOffer());
-    log('Gathering network candidates...');
-    await gathered(pc, 5000);
-
-    log('Sending the offer to the server...');
-    await putOffer(link, pc.localDescription!.sdp);
-    log('Waiting for the server to answer...');
-    const answer = await awaitAnswer(link, 60_000);
-    await pc.setRemoteDescription({ type: 'answer', sdp: answer });
-
-    log('Opening the connection...');
-    await opened(rpc, 20_000);
-    return { pc, rpc };
-  } catch (e) {
+    // no candidates yet: this reads only the fixed fields, and fails if mid is not 0
+    fromSdp(pc.localDescription!.sdp, null);
+    const random = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+    const test: Half = {
+      answer: true,
+      passive: false,
+      ufrag: 'abcd',
+      pwd: 'abcdefghijklmnopqrstuv',
+      fingerprint: random(32),
+      key: random(KEY_BYTES),
+      candidates: [{ address: Uint8Array.from([192, 0, 2, 1]), port: 9, srflx: false }],
+    };
+    await pc.setRemoteDescription({ type: 'answer', sdp: toSdp(test) });
+  } finally {
     pc.close();
-    throw e;
   }
 }

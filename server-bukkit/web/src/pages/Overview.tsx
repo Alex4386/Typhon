@@ -5,7 +5,9 @@ import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-/** The session and the server's volcanoes (volcano.list). */
+const metres = (m: number) => `${Math.round(m).toLocaleString()} m`;
+
+/** The session and the server's volcanoes (VolcanoService/List), in true metres. */
 export default function Overview() {
   const { session, volcanoes, error, refresh } = useConnectionStatus();
 
@@ -17,7 +19,7 @@ export default function Overview() {
             <CardTitle>Typhon {session.version}</CardTitle>
             <CardDescription>
               On {session.host}, as {session.invoker}. The session ends at the latest at{' '}
-              {new Date(session.expiresAt).toLocaleString()}.
+              {new Date(Number(session.expiresAtMs)).toLocaleString()}.
             </CardDescription>
           </CardHeader>
         </Card>
@@ -26,7 +28,7 @@ export default function Overview() {
       <Card>
         <CardHeader>
           <CardTitle>Volcanoes</CardTitle>
-          <CardDescription>Every volcano of the server's loaded worlds.</CardDescription>
+          <CardDescription>Every volcano of the server's loaded worlds. Positions in metres; blocks for commands.</CardDescription>
           <CardAction>
             <Button variant="outline" size="sm" onClick={() => refresh()}>
               <RefreshCw /> Refresh
@@ -45,7 +47,8 @@ export default function Overview() {
                   <TableHead>World</TableHead>
                   <TableHead>Mode</TableHead>
                   <TableHead>Alert</TableHead>
-                  <TableHead>Main vent</TableHead>
+                  <TableHead>Summit</TableHead>
+                  <TableHead>Main vent (block)</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -62,7 +65,10 @@ export default function Overview() {
                       {v.erupting && <Badge className="ml-2">erupting</Badge>}
                     </TableCell>
                     <TableCell className="tabular-nums">
-                      {v.mainVent} ({v.location.x}, {v.location.y}, {v.location.z})
+                      {v.summit && `${metres(v.summit.y)} high; ${metres(v.summit.x)} E, ${metres(v.summit.z)} S`}
+                    </TableCell>
+                    <TableCell className="tabular-nums">
+                      {v.mainVent} ({v.summitBlock?.x}, {v.summitBlock?.y}, {v.summitBlock?.z})
                     </TableCell>
                   </TableRow>
                 ))}

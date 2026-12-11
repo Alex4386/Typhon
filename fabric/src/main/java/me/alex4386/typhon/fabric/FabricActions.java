@@ -23,7 +23,7 @@ import java.util.Locale;
 /**
  * What the Fabric mod does for the core's commands: its worlds (one runtime per dimension), its
  * global settings file, its volcano objects, and the few host verbs it has (teleport, freezing
- * lava, the inspect line, web links). The Paper plugin's own engines (bombs, flows, caldera, landslide,
+ * lava, the inspect line, the web app's handshake). The Paper plugin's own engines (bombs, flows, caldera, landslide,
  * builder, recovery, Gaia) are not here: those commands say so. {@code /typhon web} is the remote module's.
  */
 final class FabricActions implements CommandHost {
@@ -127,8 +127,8 @@ final class FabricActions implements CommandHost {
             case COOL -> cool(args);
             case INSPECT -> inspect(sender, args);
             case QUAKE -> quake(args);
-            case WEB -> me.alex4386.typhon.remote.WebCommand.run(FabricRemote.remote, sender, FabricRemote.invoker(sender), args.word("action"), args.word("id"),
-                    FabricRemote.console(sender));
+            case WEB -> me.alex4386.typhon.remote.WebCommand.run(FabricRemote.remote, sender, FabricRemote.invoker(sender), args.word("action"),
+                    args.word("offer"), args.word("id"));
             default -> Reply.error("not simulated on this host");
         };
     }
