@@ -288,9 +288,11 @@ leaves. It no longer creates magma at the vent.
 
 S2 takes permeability from the surface block kind and a generic depth curve, so geothermal ground
 comes out as a round patch over the heat source. Real fields follow structure. The structure is
-already in the simulation; this makes the fluids see it. One 2D field per water cell,
-`perm.columns`: `damage` (dimensionless), `seal` (0..1), `alteration` (0..1), and the conductance
-used by groundwater, steam and gas becomes `K = K_rock × (1 + damage) × (1 − seal)`.
+already in the simulation; this makes the fluids see it. The water cells hold it (`water.columns`,
+`field.GroundStructure`): fractures, lava rock and breccia spans, `seal` (0..1), `alteration`
+(0..1) and frozen dikes across faces. The conductance used by groundwater, steam and gas becomes
+`K = (K_rock + K_fracture) × (1 − seal)`, that is `K_rock × (1 + damage) × (1 − seal)`. As built
+in `docs/v1/s8.md`, step 4.
 
 `K_rock` from what the ground is made of, not only its top block:
 
@@ -301,11 +303,12 @@ used by groundwater, steam and gas becomes `K = K_rock × (1 + damage) × (1 −
 
 `damage` is added where rock actually broke, at the position it broke:
 
-- each `SeismicEvent` adds damage in proportion to its moment around its hypocentre column, so the
-  trace of a dike that came up under a flank becomes a line of fumaroles (a rift);
-- surface extension from `Deformation`: where the horizontal strain over an inflating body is
-  tensile beyond the rock's limit, damage grows. Over a shallow chamber that is a ring near the
-  edge of the uplift and radial cracks, without anyone drawing a ring;
+- each failed cell of `stress.cells` adds one fracture by the cubic law along its plane, so the
+  trace of a dike that came up under a flank becomes a line of broken ground (a rift). A shear
+  crack keeps its slip times a dilation; an opening crack counts only while it gapes;
+- an inflating body breaks its own wall, so more broken rock stands under the rim of the body than
+  over its roof: a ring, without anyone drawing one. With the rock's lab tensile strength it stays
+  at depth;
 - conduits, including frozen ones: a brecciated pipe stays permeable, so an old crater keeps
   steaming long after its eruption;
 - breach and thin-wall failures, flank breakouts, and (products stage) collapse faults and
@@ -370,10 +373,10 @@ fault are what it leaves.
   come from the cascade. The Voight rate term and `unrest.hypocentresPerKm` are deleted; the quake
   count shown in `plumbing unrest` is the count of failures.
 - What a failure leaves, stored sparsely on the heat sections (layer `stress.cells`, only cells
-  that ever failed): damage (u8), the plane's strike and dip (2 bytes), accumulated slip (f32).
-  Connected failed cells with a common plane are a fault. `perm.columns` is the projection of this
-  to the surface, so fluid comes out along the trace of the fault, and `K` is larger along the
-  plane than across it.
+  that ever failed): damage (u8), the plane's strike and dip (2 bytes), accumulated slip (f32),
+  and whether the plane gapes. Connected failed cells with a common plane are a fault. The water
+  cells hold the projection of this (S8 step 4), so fluid comes out along the trace of the fault,
+  and `K` is larger along the plane than across it.
 - Slip is displacement. A fault's accumulated slip is added to the per-column deformation vector;
   when it crosses a whole block the terrain is offset there (a scarp), by the block-writing rule
   of the deformation decision.
@@ -875,7 +878,8 @@ Inputs in priority order (decision 6):
 Permeability comes from the heat lattice's material column where a section is allocated, else from
 `reads.surfaceKind` down to `water.weatheredDepth` and the generic crust below. Bottom-of-world lava
 is world-gen decoration: `LAVA` at or below the observed lava level is treated as impermeable crust
-unless the column belongs to a `MeltSource`.
+unless the column belongs to a `MeltSource`. Since S8 step 4 the column's structure (fractures, lava
+rock, breccia, seal, dams) changes that, with one transmissivity along x and one along z.
 
 Solver (as built in S2, see "S2 as built"): explicit flux-form steps with the transmissivity frozen
 over a look, on active patches only; patch step interval half of `S_y dx² / ΣT_face` of the
@@ -1622,6 +1626,15 @@ Everything not derived. Material properties and published law coefficients are n
 | point loads split 4 × 4 within 2 cells, depth floored at half the split spacing | `StressField` topography (S8) | numerical | a point load stands for a spread one; nearer than its spacing the spread matters |
 | no McTigue correction; magma pressure inside the sphere | `StressField` reservoirs (S8) | limit | the correction is closed-form only at the surface; error of order (a/d)³, about 13 % of the uplift at a/d = 0.5 (verify) |
 | pore pressure at the critical pressure above 374 °C; 0 above the water table | `PorePressure` (S8) | limit / closure | the boiling line ends at the critical point; steam above the table is taken as open to the air |
+| lava rubble the scoria row, the interior the dolerite row (1e-9 m/s), rubble a third of the thickness, every flow aa | `GroundStructure` (S8) | calibration | Freeze & Cherry (1979) table 2.2; Saar & Manga (1999); Macdonald (1953) for the clinker share (verify) |
+| a flow's edge: a neighbouring water cell without lava rock up to its base | `Groundwater.edges` (S8) | resolution | the edge at the size of a cell |
+| a flow the lava field forgot stays in its water cell while the ground is not below its top | `Groundwater.lava` (S8) | closure | `lava.ground` drops cold entries; the rock is still there |
+| conduit breccia 1e-4 m/s over the conduit's length, cells within its radius | `GroundStructure`, `Plumbing.breccia` (S8) | calibration | top of Freeze & Cherry's (1979) range for fractured igneous rock (verify) |
+| one fracture per failed cell, spaced by the cell's width along its normal | `Groundwater.project` (S8) | closure | the cubic law k = w³/12s as the tensor k(I − nnᵀ) (Snow 1969) |
+| aperture: slip × tan 5° for shear; the opening while in tension, nothing once closed | `GroundStructure.apertureM` (S8) | calibration / closure | Barton & Choubey (1977) dilation at JRC 10, JCS 100 MPa, σn′ 10 MPa (verify); a mated crack's tens of µm add less than stone's own K |
+| aperture at most 0.23 mm | `GroundStructure.LAMINAR_APERTURE_M` (S8) | limit | the cubic law is laminar up to Re ≈ 10 (Zimmerman et al. 2004, verify), here at a unit gradient; a Darcy model cannot carry turbulent flow |
+| a column's fractures spread over the span of its failed cells | `Groundwater.project` (S8) | closure | keeps the horizontal transmissivity; overstates the vertical path where failed cells lie apart |
+| frozen dike: thickness over the coarse row of its silica, in series below its tip at the K of the table or tip | `Plumbing.dam`, `Groundwater.faceT` (S8) | closure | a dike is unvesicular crystalline rock; one conductivity for the column below the tip |
 | inspect: look reach 100 blocks (`Inspector.REACH`), fluids included; probe at most 4096 blocks; update every `inspect.updateTicks` | `Inspector` (S7) | presentation | what a player can point at; replaces the S2 values (64 blocks, a session dropped after 4 silent updates: sessions now live from `on` to quit) |
 | pins: 8 a player, sampled every 20 ticks, rings of 120 samples, 16 of them on the wire | `Inspector`, `Pin` (S7) | presentation | two minutes of trend at one sample a second; small enough to send every update |
 | overlay: 33 × 33 blocks, every 2nd update, the cell's temperature (not interpolated) | `Inspector.cells` (S7) | presentation / cost | the design's square; the cell value costs half the interpolated one |

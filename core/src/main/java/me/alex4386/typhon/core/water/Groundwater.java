@@ -9,6 +9,7 @@ import me.alex4386.typhon.core.engine.EngineStats;
 import me.alex4386.typhon.core.engine.StepBudget;
 import me.alex4386.typhon.core.field.Domains;
 import me.alex4386.typhon.core.field.FieldView;
+import me.alex4386.typhon.core.field.GroundStructure;
 import me.alex4386.typhon.core.field.RockTable;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.field.SurfaceModel;
@@ -23,6 +24,7 @@ import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.store.LayerStore;
 import me.alex4386.typhon.core.store.WorldStore;
+import me.alex4386.typhon.core.stress.StressCells;
 
 import java.util.Arrays;
 import java.util.function.IntSupplier;
@@ -34,7 +36,11 @@ import java.util.function.IntSupplier;
  *
  * with the transmissivity T the hydraulic conductivity summed over the saturated depth: the kind of
  * the surface block down to {@code water.weatheredDepth}, the generic crust below it, falling off
- * with depth as the crust's permeability does.
+ * with depth as the crust's permeability does. Where the ground has a structure
+ * ({@link GroundStructure}) it changes that: lava rock and conduit breccia replace the rock's own
+ * conductivity over their depth, fractures projected from {@code stress.cells} add to it along their
+ * planes (so a face along a fault's strike carries more than one across it), minerals seal it, and a
+ * frozen dike across a face holds water back in series with the ground.
  *
  * <p>What holds a head, in this order: surface water that is a body (a cluster of at least
  * {@code water.minBodyCells} wet 4 × 4 block cells) holds it at its surface; a flooded cave with air
@@ -56,6 +62,16 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     /** What is over a column (°C): the air temperature the shallow balance uses. */
     public interface Air {
         double airC(int x, int z);
+    }
+
+    /** Lava rock in the world, as the lava field keeps it ({@code lava.ground}). */
+    @FunctionalInterface
+    public interface Deposits {
+        /**
+         * @param out filled with the Y of the top block of the lava rock of a column and of the floor block under it
+         * @return 1 where there is lava rock, 0 where there is none listed, −1 where it is not known yet
+         */
+        int lavaRock(int x, int z, int[] out);
     }
 
     public static final double WATER_DENSITY = Hydrothermal.WATER_DENSITY;
@@ -98,6 +114,10 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     private final LayerStore<WaterPatch> layer;
     private IntSupplier bottomY = () -> HostWorld.UNKNOWN;
     private Air air;
+    private Deposits deposits = (x, z, out) -> -1;
+    private StressCells stress;
+    /** Columns of cells (by the block of their origin) whose failed cells changed: their fractures are projected again, in this order. */
+    private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet broken = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
     private FieldView view;
 
     private final Long2ObjectOpenHashMap<WaterPatch> patches = new Long2ObjectOpenHashMap<>();
@@ -121,6 +141,9 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     // scratch
     private double[] before = new double[0], old = new double[0];
     private byte[] memo = new byte[0];
+    private final GroundStructure structure = new GroundStructure(), other = new GroundStructure();
+    private final double[] breaks = new double[6], fractured = new double[3];
+    private final int[] lavaRock = new int[2];
     private final LongArrayList bfs = new LongArrayList();
     private final LongOpenHashSet seen = new LongOpenHashSet();
     private WaterPatch stepping;
@@ -159,6 +182,20 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     /** The Y of the lowest layer of rock, where the aquifer ends; {@link HostWorld#UNKNOWN} if the world has none. */
     public void bottomY(IntSupplier bottomY) {
         this.bottomY = bottomY;
+    }
+
+    /** Where the lava rock of the world is read from. */
+    public void deposits(Deposits deposits) {
+        this.deposits = deposits;
+    }
+
+    /**
+     * The failed cells fractures are projected from: a column is projected again whenever a cell of
+     * it changes, at the next step.
+     */
+    public void stress(StressCells cells) {
+        this.stress = cells;
+        cells.listen((x, y, z) -> broken.add(Keys.column(x, z)));
     }
 
     public void air(Air air) {
@@ -334,6 +371,144 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         return crustTransmissivity(depthM, baseM);
     }
 
+    // ---- the column with a structure ----
+
+    /** Conductivity of the rock's own at a depth below the surface (m/s, unscaled): the kind down to the weathered depth, the crust's curve below. */
+    private double rockK(double kTop, double depthM) {
+        return depthM < weatheredM ? kTop : Math.min(CRUST_K, RockTable.conductivityAtDepth(depthM));
+    }
+
+    /** The rock's own conductivity summed over depths (m²/s): as {@link #transmissivity}, between any two depths. */
+    private double rockT(double kTop, double fromM, double toM, double baseM) {
+        double weathered = Math.min(weatheredM, baseM);
+        toM = Math.min(toM, baseM);
+        fromM = Math.max(0, fromM);
+        if (!(toM > fromM)) return 0;
+        double sum = 0;
+        if (fromM < weathered) sum += kTop * (Math.min(toM, weathered) - fromM);
+        if (toM > weathered) sum += crustTransmissivity(Math.max(fromM, weathered), toM);
+        return sum;
+    }
+
+    /** Resistance of the rock's own to flow straight up between two depths (s): ∫ dz / K. */
+    private double rockR(double kTop, double fromM, double toM) {
+        fromM = Math.max(0, fromM);
+        if (!(toM > fromM)) return 0;
+        double r = 0;
+        if (fromM < weatheredM) r += (Math.min(toM, weatheredM) - fromM) / kTop;
+        double lo = Math.max(fromM, weatheredM);
+        if (toM > lo) {
+            double to = Math.min(toM, CRUST_TURN_M);
+            if (to > lo) r += (to - lo) / CRUST_K;
+            double from = Math.max(lo, CRUST_TURN_M);
+            if (toM > from) r += 1000 / (CRUST_AT_1KM * 4.2) * (Math.pow(toM / 1000, 4.2) - Math.pow(from / 1000, 4.2));
+        }
+        return r;
+    }
+
+    /**
+     * Conductivity summed over depths (m²/s, unscaled) of a column with a structure, in a direction:
+     * piece by piece between the depths where the structure changes.
+     */
+    private double structuredT(GroundStructure s, double kTop, double fromM, double toM, double baseM, int dir) {
+        fromM = Math.max(0, fromM);
+        toM = Math.min(toM, baseM);
+        if (!(toM > fromM)) return 0;
+        double surface = s.surfaceM, sum = 0, a = fromM;
+        int n = s.breaks(surface - fromM, surface - toM, breaks);
+        for (int i = 0; i <= n; i++) {
+            double b = i < n ? surface - breaks[i] : toM, middle = surface - (b < Double.POSITIVE_INFINITY ? (a + b) / 2 : a + 1);
+            double r = s.replaced(middle, dir), f = s.fracture(middle, dir);
+            sum += (r == r ? r * (b - a) : rockT(kTop, a, b, baseM)) + (f > 0 ? f * (b - a) : 0);
+            a = b;
+        }
+        return sum * (1 - s.seal);
+    }
+
+    /** Samples of the midpoint rule over a piece of the crust's curve with fractures beside it. */
+    private static final int CURVE_SAMPLES = 16;
+
+    /** Resistance (s) of a column with a structure to flow straight up from a depth to its surface. */
+    private double structuredR(GroundStructure s, double kTop, double depthM) {
+        if (!(s.seal < 1)) return Double.POSITIVE_INFINITY;
+        double surface = s.surfaceM, sum = 0, a = 0;
+        int n = s.breaks(surface, surface - depthM, breaks);
+        for (int i = 0; i <= n; i++) {
+            double b = i < n ? surface - breaks[i] : depthM, middle = surface - (a + b) / 2;
+            double r = s.replaced(middle, GroundStructure.UP), f = s.fracture(middle, GroundStructure.UP);
+            if (r == r) sum += (b - a) / (r + f);
+            else if (!(f > 0)) sum += rockR(kTop, a, b);
+            else sum += fracturedR(kTop, f, a, b);
+            a = b;
+        }
+        return sum / (1 - s.seal);
+    }
+
+    /** ∫ dz / (K_rock + K_fracture) between two depths: closed form where the rock's is constant, the midpoint rule in log depth on the curve. */
+    private double fracturedR(double kTop, double f, double a, double b) {
+        double sum = 0;
+        double[] cuts = {a, Math.max(a, Math.min(b, weatheredM)), Math.max(a, Math.min(b, Math.max(weatheredM, CRUST_TURN_M))), b};
+        for (int i = 0; i < 3; i++) {
+            double u = cuts[i], v = cuts[i + 1];
+            if (!(v > u)) continue;
+            if (i < 2) {
+                sum += (v - u) / ((i == 0 ? kTop : CRUST_K) + f);
+                continue;
+            }
+            double lu = Math.log(u), step = (Math.log(v) - lu) / CURVE_SAMPLES;
+            for (int k = 0; k < CURVE_SAMPLES; k++) {
+                double lo = Math.exp(lu + k * step), hi = Math.exp(lu + (k + 1) * step);
+                sum += (hi - lo) / (RockTable.conductivityAtDepth(Math.sqrt(lo * hi)) + f);
+            }
+        }
+        return sum;
+    }
+
+    /** The structure of a cell into the scratch, or null if it has none that acts on its column. */
+    private GroundStructure structured(WaterPatch p, int c, GroundStructure into) {
+        return p.structured(c) ? p.structure(c, into) : null;
+    }
+
+    /** Transmissivity (m²/s, unscaled) of a cell's column from a depth down, in a direction. */
+    private double cellT(WaterPatch p, int c, double depthM, int dir) {
+        double base = baseDepth(p.domain.scale, p.surfM[c]);
+        GroundStructure s = structured(p, c, other);
+        return s == null ? transmissivity(p.kTop[c], p.tDeep[c], depthM, base) : structuredT(s, p.kTop[c], depthM, Double.POSITIVE_INFINITY, base, dir);
+    }
+
+    /** Conductivity (m/s, unscaled) of a cell's ground at an elevation, in a direction. */
+    private double cellK(WaterPatch p, int c, double elevationM, int dir) {
+        double depth = p.surfM[c] - elevationM, rock = rockK(p.kTop[c], depth);
+        GroundStructure s = structured(p, c, other);
+        return s == null ? rock : s.k(elevationM, dir, rock);
+    }
+
+    /**
+     * Transmissivity (m²/s) of the face between cell a of {@code pa} and cell b of {@code pb}, b on the
+     * positive side along {@code dir}, from the harmonic mean of their columns' (as the cells give it,
+     * any speed or scale on it). A frozen dike the face crosses (stored on a) holds back the part of the
+     * saturated column below its tip: in series with the ground, at the conductivity at the table or the
+     * tip (flagged: one conductivity for the column below the tip). What lies above its tip passes.
+     */
+    private double faceT(WaterPatch pa, int a, WaterPatch pb, int b, int dir, double harmonic, double dxM) {
+        float dam = dir == GroundStructure.X ? pa.damX[a] : pa.damZ[a];
+        if (!(dam > 0) || !(harmonic > 0)) return harmonic;
+        double top = dir == GroundStructure.X ? pa.damTopX[a] : pa.damTopZ[a];
+        if (top != top) top = Double.POSITIVE_INFINITY;
+        double ha = Math.min(pa.head[a], pa.surfM[a]), hb = Math.min(pb.head[b], pb.surfM[b]), table = Math.min(ha, hb);
+        double over = 0;
+        if (top < table) {
+            // what passes over the tip, in the same measure as the harmonic mean given
+            double ta = cellT(pa, a, pa.surfM[a] - ha, dir), tb = cellT(pb, b, pb.surfM[b] - hb, dir);
+            double ua = ta - cellT(pa, a, pa.surfM[a] - top, dir), ub = tb - cellT(pb, b, pb.surfM[b] - top, dir);
+            double full = ta > 0 && tb > 0 ? 2 * ta * tb / (ta + tb) : 0, up = ua > 0 && ub > 0 ? 2 * ua * ub / (ua + ub) : 0;
+            over = full > 0 ? harmonic * up / full : 0;
+        }
+        double at = Math.min(top, table) - 1e-3, ka = cellK(pa, a, at, dir), kb = cellK(pb, b, at, dir);
+        double k = ka > 0 && kb > 0 ? 2 * ka * kb / (ka + kb) : 0;
+        return over + (harmonic - over) * GroundStructure.damFactor(dam, k, dxM);
+    }
+
     /** Recharge (m/s, unscaled): the biome's precipitation, as much of it as the ground takes in. */
     private double recharge(int x, int z, double kTop) {
         double downfall = surface.downfall(x, z);
@@ -384,7 +559,8 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             p.surfM[c] = (float) surfaceM;
             p.kTop[c] = (float) kTop;
             p.tDeep[c] = (float) crustTransmissivity(weathered, base);
-            p.recharge[c] = (float) recharge(x, z, kTop);
+            lava(p, c, x, z, surfaceM, scale);
+            p.recharge[c] = (float) recharge(x, z, infiltrationK(p, c));
             boolean observed = surface.observed(x, z), assumed = (p.flags[c] & WaterPatch.ASSUMED) != 0;
             if (fresh) {
                 p.yield[c] = (float) yield;
@@ -409,6 +585,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
                 p.head[c] = initialHead(surfaceM, p.recharge[c], kTop * weathered + p.tDeep[c], patchM);
             }
         }
+        edges(p);
         Arrays.fill(p.transHead, Float.NaN);
         p.transDirty = true;
         classify(p);
@@ -421,6 +598,60 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         p.stableS = stability(p);
         p.stale = false;
         touch(p);
+    }
+
+    /**
+     * The lava rock of a cell from {@code lava.ground}. The lava field forgets a flow once it is cold;
+     * the cell keeps it while the ground is not below its top (digging takes off what is gone; ash on
+     * it buries it).
+     */
+    private void lava(WaterPatch p, int c, int x, int z, double surfaceM, GeoScale scale) {
+        int known = deposits.lavaRock(x, z, lavaRock);
+        if (known > 0 && lavaRock[0] > lavaRock[1]) {
+            p.lavaTop[c] = (float) scale.elevationM(lavaRock[0] + 1);
+            p.lavaBase[c] = (float) scale.elevationM(lavaRock[1] + 1);
+        } else if (p.lavaTop[c] > surfaceM) {
+            p.lavaTop[c] = (float) surfaceM;
+        }
+        if (!(p.lavaTop[c] > p.lavaBase[c])) p.lavaTop[c] = p.lavaBase[c] = Float.NaN;
+    }
+
+    /**
+     * Which cells hold the edge of their flow: a neighbour has no lava rock up to this one's base (none,
+     * or a lower flow). The front's rubble runs through such a cell (flagged: at the size of a cell).
+     */
+    private void edges(WaterPatch p) {
+        int n = p.n;
+        for (int c = 0; c < p.cells; c++) {
+            p.lavaEdge[c] = false;
+            float base = p.lavaBase[c];
+            if (base != base) continue;
+            int cx = c % n, cz = c / n;
+            for (int d = 0; d < 4 && !p.lavaEdge[c]; d++) {
+                int nx = cx + DX[d], nz = cz + DZ[d];
+                double top;
+                if (nx >= 0 && nx < n && nz >= 0 && nz < n) {
+                    top = p.lavaTop[nz * n + nx];
+                } else {
+                    int bx = p.x(c) + DX[d] * (1 << p.shift), bz = p.z(c) + DZ[d] * (1 << p.shift);
+                    WaterPatch nb = p.link[d];
+                    if (nb != null && nb.allocated()) {
+                        top = nb.lavaTop[nb.cell(bx, bz)];
+                    } else {
+                        int known = deposits.lavaRock(bx, bz, lavaRock);
+                        if (known < 0) continue;
+                        top = known > 0 ? p.domain.scale.elevationM(lavaRock[0] + 1) : Double.NaN;
+                    }
+                }
+                p.lavaEdge[c] = !(top > base);
+            }
+        }
+    }
+
+    /** What the ground takes in from the top (m/s, unscaled): the vertical conductivity just under its surface. */
+    private double infiltrationK(WaterPatch p, int c) {
+        GroundStructure s = structured(p, c, structure);
+        return s == null ? p.kTop[c] : s.k(p.surfM[c] - 1e-3, GroundStructure.UP, p.kTop[c]);
     }
 
     private static int edgeCell(WaterPatch p, int d, int i) {
@@ -766,8 +997,14 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         ScaleDomain domain = p != null ? p.domain : domainAt.at(x, z);
         if (domain == null) return 0;
         readSettings();
-        double top = p != null ? p.kTop[p.cell(x, z)] : CRUST_K;
-        return (depthM < weatheredM ? top : Math.min(CRUST_K, RockTable.conductivityAtDepth(depthM))) * domain.hydrothermalSpeed();
+        double top = p != null ? p.kTop[p.cell(x, z)] : CRUST_K, rock = rockK(top, depthM);
+        GroundStructure s = p != null ? structured(p, p.cell(x, z), structure) : null;
+        if (s != null) {
+            // what flows into a hole: the mean of the two horizontal directions
+            double elevation = s.surfaceM - depthM;
+            rock = (s.k(elevation, GroundStructure.X, rock) + s.k(elevation, GroundStructure.Z, rock)) / 2;
+        }
+        return rock * domain.hydrothermalSpeed();
     }
 
     /**
@@ -780,6 +1017,11 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         WaterPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
         double top = p != null ? p.kTop[p.cell(x, z)] : CRUST_K, weathered = Math.min(weatheredM, depthM);
         if (!(top > 0)) return 0;
+        GroundStructure s = p != null ? structured(p, p.cell(x, z), structure) : null;
+        if (s != null) {
+            double r = structuredR(s, top, depthM);
+            return r > 0 && r < Double.POSITIVE_INFINITY ? depthM / r : 0;
+        }
         double resistance = weathered / top, turn = RockTable.depthOfConductivity(CRUST_K);
         if (depthM > weathered) {
             double to = Math.min(depthM, turn);
@@ -813,9 +1055,11 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         if (d != 1 && d != p.n) return 0;
         refresh(p, a);
         refresh(p, b);
-        double ta = p.trans[a], tb = p.trans[b];
+        int dir = d == 1 ? GroundStructure.X : GroundStructure.Z, lo = Math.min(a, b), hi = Math.max(a, b);
+        double ta = dir == GroundStructure.X ? p.trans[a] : p.transZ[a], tb = dir == GroundStructure.X ? p.trans[b] : p.transZ[b];
         if (!(ta > 0 && tb > 0)) return 0;
-        return 2 * ta * tb / (ta + tb) * p.domain.hydrothermalSpeed() * (p.head[a] - p.head[b]) * p.domain.scale.volumeScale();
+        double face = faceT(p, lo, p, hi, dir, 2 * ta * tb / (ta + tb), p.dxM);
+        return face * p.domain.hydrothermalSpeed() * (p.head[a] - p.head[b]) * p.domain.scale.volumeScale();
     }
 
     /**
@@ -922,6 +1166,11 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             }
             wanted.clear();
         }
+        while (!broken.isEmpty() && stress != null && !stepBudget.spent()) {
+            long column = broken.removeFirstLong();
+            project(Keys.columnX(column), Keys.columnZ(column));
+            stepBudget.work(StepBudget.SAMPLE);
+        }
         if (anyStale) {
             // what was learned of the ground since the last step counts from now on, whenever the patch is due
             anyStale = false;
@@ -945,6 +1194,146 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             sift(p);
         }
         lagS = heapSize > 0 && heap[0].dueS < clockS ? clockS - heap[0].dueS : 0;
+    }
+
+    // ---- the structure of the ground ----
+
+    /**
+     * Projects the failed cells of a column ({@code stress.cells}) onto its water cell: each adds the
+     * conductivity of one fracture by the cubic law along its plane ({@link GroundStructure#fractureK}),
+     * its aperture its opening while it gapes, or its slip times the dilation ({@link GroundStructure#apertureM}). The sum over the failed cells is spread
+     * over the elevations from the lowest to the highest of them (flagged: the rock between failed
+     * cells of one column counts as broken, at their mean), so the transmissivity along the column is
+     * what the cells add. The stress cells are the heat grid's, the water cells too: one column each.
+     */
+    private void project(int x, int z) {
+        WaterPatch p = claim(x, z);
+        if (p == null) return;
+        int c = p.cell(x, z), size = 1 << p.shift;
+        GeoScale scale = p.domain.scale;
+        double dx = p.dxM;
+        double[] span = {Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        fractured[0] = fractured[1] = fractured[2] = 0;
+        stress.column(Math.floorDiv(x, size) * size, Math.floorDiv(z, size) * size, (bx, y, bz, cell) -> {
+            double bottom = scale.elevationM(y), top = scale.elevationM(y + 1), dy = top - bottom;
+            double aperture = GroundStructure.apertureM(cell.slipM, cell.rakeRad(), cell.open);
+            if (!(aperture > 0)) return;
+            GroundStructure.fractureK(aperture, cell.strikeRad(), cell.dipRad(), dx, dy, dy, fractured);
+            span[0] = Math.min(span[0], bottom);
+            span[1] = Math.max(span[1], top);
+        });
+        double height = span[1] - span[0];
+        if (height > 0) {
+            p.fracTop[c] = (float) span[1];
+            p.fracBottom[c] = (float) span[0];
+            p.fracX[c] = (float) (fractured[0] / height);
+            p.fracZ[c] = (float) (fractured[1] / height);
+            p.fracUp[c] = (float) (fractured[2] / height);
+        } else {
+            p.fracTop[c] = p.fracBottom[c] = Float.NaN;
+            p.fracX[c] = p.fracZ[c] = p.fracUp[c] = 0;
+        }
+        restructured(p, c);
+    }
+
+    /** The structure of a cell changed: its transmissivity, its faces and what it takes in are worked out again. */
+    private void restructured(WaterPatch p, int c) {
+        p.transHead[c] = Float.NaN;
+        p.transDirty = true;
+        p.stableS = 0; // looked at soon: its stable step is worked out again then
+        readSettings();
+        if (!p.stale) p.recharge[c] = (float) recharge(p.x(c), p.z(c), infiltrationK(p, c));
+        touch(p);
+        wake(p);
+    }
+
+    /**
+     * A volcanic conduit, frozen or not, is breccia from its top to its bottom (elevations, m): every
+     * water cell whose middle is within its radius of the vent, and the vent's own.
+     */
+    public void breccia(int x, int z, double radiusM, double topM, double bottomM) {
+        if (!(topM > bottomM)) return;
+        WaterPatch first = claim(x, z);
+        if (first == null) return;
+        int size = 1 << first.shift;
+        double r = Math.max(0, radiusM) / first.domain.scale.horizontalMetresPerBlock();
+        int lo = (int) Math.floor(r) + size;
+        for (int bz = Math.floorDiv(z - lo, size) * size; bz <= z + lo; bz += size) {
+            for (int bx = Math.floorDiv(x - lo, size) * size; bx <= x + lo; bx += size) {
+                boolean own = bx <= x && x < bx + size && bz <= z && z < bz + size;
+                if (!own && Math.hypot(bx + size / 2.0 - (x + 0.5), bz + size / 2.0 - (z + 0.5)) > r) continue;
+                WaterPatch p = claim(bx, bz);
+                if (p == null) continue;
+                int c = p.cell(bx, bz);
+                p.brecciaTop[c] = (float) (p.brecciaTop[c] == p.brecciaTop[c] ? Math.max(p.brecciaTop[c], topM) : topM);
+                p.brecciaBottom[c] = (float) (p.brecciaBottom[c] == p.brecciaBottom[c] ? Math.min(p.brecciaBottom[c], bottomM) : bottomM);
+                restructured(p, c);
+            }
+        }
+    }
+
+    /**
+     * A frozen dike: massive rock of {@code resistanceS} (its thickness over its conductivity, s) along
+     * its trace from (x0, z0) to (x1, z1) in blocks, up to its tip at {@code topM}. Every face between
+     * two water cells whose middles lie on either side of the trace holds water back.
+     */
+    public void dam(double x0, double z0, double x1, double z1, double resistanceS, double topM) {
+        if (!(resistanceS > 0)) return;
+        WaterPatch first = claim((int) Math.floor(x0), (int) Math.floor(z0));
+        if (first == null) return;
+        int size = 1 << first.shift;
+        int i0 = Math.floorDiv((int) Math.floor(Math.min(x0, x1)), size) - 1, i1 = Math.floorDiv((int) Math.floor(Math.max(x0, x1)), size) + 1;
+        int j0 = Math.floorDiv((int) Math.floor(Math.min(z0, z1)), size) - 1, j1 = Math.floorDiv((int) Math.floor(Math.max(z0, z1)), size) + 1;
+        for (int j = j0; j <= j1; j++) {
+            for (int i = i0; i <= i1; i++) {
+                double cx = i * size + size / 2.0, cz = j * size + size / 2.0;
+                if (crosses(cx, cz, cx + size, cz, x0, z0, x1, z1)) dam(i * size, j * size, GroundStructure.X, resistanceS, topM);
+                if (crosses(cx, cz, cx, cz + size, x0, z0, x1, z1)) dam(i * size, j * size, GroundStructure.Z, resistanceS, topM);
+            }
+        }
+    }
+
+    /** Whether segment a–b crosses segment c–d (touching at an end of c–d counts, at an end of a–b not). */
+    private static boolean crosses(double ax, double az, double bx, double bz, double cx, double cz, double dx, double dz) {
+        double d1 = side(cx, cz, dx, dz, ax, az), d2 = side(cx, cz, dx, dz, bx, bz);
+        double d3 = side(ax, az, bx, bz, cx, cz), d4 = side(ax, az, bx, bz, dx, dz);
+        return d1 * d2 < 0 && d3 * d4 <= 0;
+    }
+
+    private static double side(double ax, double az, double bx, double bz, double px, double pz) {
+        return (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+    }
+
+    private void dam(int x, int z, int dir, double resistanceS, double topM) {
+        WaterPatch p = claim(x, z);
+        if (p == null) return;
+        int c = p.cell(x, z);
+        if (dir == GroundStructure.X) {
+            p.damX[c] += (float) resistanceS;
+            p.damTopX[c] = (float) (p.damTopX[c] == p.damTopX[c] ? Math.max(p.damTopX[c], topM) : topM);
+        } else {
+            p.damZ[c] += (float) resistanceS;
+            p.damTopZ[c] = (float) (p.damTopZ[c] == p.damTopZ[c] ? Math.max(p.damTopZ[c], topM) : topM);
+        }
+        restructured(p, c);
+    }
+
+    /** The permeability structure of a column, for the hydrothermal operator; false where it has none. */
+    @Override
+    public boolean structure(int x, int z, GroundStructure out) {
+        WaterPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
+        if (p == null || !p.allocated()) return false;
+        int c = p.cell(x, z);
+        if (!p.structured(c) && !(p.damX[c] > 0) && !(p.damZ[c] > 0)) return false;
+        p.structure(c, out);
+        return true;
+    }
+
+    /** The structure of the column of cells at a block column, a copy; null where there is no patch. For inspection and tests. */
+    public GroundStructure structureAt(int x, int z) {
+        WaterPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
+        if (p == null || !p.allocated()) return null;
+        return p.structure(p.cell(x, z), new GroundStructure());
     }
 
     private static double nextDue(double afterS, int rate) {
@@ -983,14 +1372,22 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     private void refresh(WaterPatch p, int c) {
         double h = p.head[c];
         if (Math.abs(h - p.transHead[c]) <= TRANS_M) return; // false for NaN: computed
-        double surfaceM = p.surfM[c];
-        p.trans[c] = (float) transmissivity(p.kTop[c], p.tDeep[c], surfaceM - Math.min(h, surfaceM), baseDepth(p.domain.scale, surfaceM));
+        double surfaceM = p.surfM[c], depth = surfaceM - Math.min(h, surfaceM), base = baseDepth(p.domain.scale, surfaceM);
+        GroundStructure s = structured(p, c, structure);
+        if (s == null) {
+            p.trans[c] = p.transZ[c] = (float) transmissivity(p.kTop[c], p.tDeep[c], depth, base);
+        } else {
+            p.trans[c] = (float) structuredT(s, p.kTop[c], depth, Double.POSITIVE_INFINITY, base, GroundStructure.X);
+            p.transZ[c] = (float) structuredT(s, p.kTop[c], depth, Double.POSITIVE_INFINITY, base, GroundStructure.Z);
+        }
         p.transHead[c] = (float) h;
         p.transDirty = true;
     }
 
     private void step(WaterPatch p, double t1) {
         if (p.stale) derive(p, false);
+        // a structure that changed since the last look sets the base step this look is bounded by
+        p.stableS = stability(p);
         double sigma = p.domain.hydrothermalSpeed();
         // A patch that lengthened its step because nothing moved is advanced by at most four base steps
         // of each longer one: in a steady state the rest changes nothing, and nothing is booked for it.
@@ -1088,12 +1485,15 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         int cells = p.cells, n = p.n;
         for (int c = 0; c < cells; c++) refresh(p, c);
         if (!p.transDirty) return p.stableS;
-        float[] trans = p.trans, gx = p.gx, gz = p.gz;
+        float[] trans = p.trans, transZ = p.transZ, gx = p.gx, gz = p.gz;
         byte[] fix = p.fix;
         for (int c = 0; c < cells; c++) {
             double t = trans[c], other;
             gx[c] = c % n + 1 < n && (fix[c] == FREE || fix[c + 1] == FREE) && t > 0 && (other = trans[c + 1]) > 0 ? (float) (2 * t * other / (t + other)) : 0;
-            gz[c] = c + n < cells && (fix[c] == FREE || fix[c + n] == FREE) && t > 0 && (other = trans[c + n]) > 0 ? (float) (2 * t * other / (t + other)) : 0;
+            if (gx[c] != 0 && p.damX[c] > 0) gx[c] = (float) faceT(p, c, p, c + 1, GroundStructure.X, gx[c], p.dxM);
+            t = transZ[c];
+            gz[c] = c + n < cells && (fix[c] == FREE || fix[c + n] == FREE) && t > 0 && (other = transZ[c + n]) > 0 ? (float) (2 * t * other / (t + other)) : 0;
+            if (gz[c] != 0 && p.damZ[c] > 0) gz[c] = (float) faceT(p, c, p, c + n, GroundStructure.Z, gz[c], p.dxM);
         }
         double stable = Double.POSITIVE_INFINITY;
         for (int c = 0; c < cells; c++) {
@@ -1132,7 +1532,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         for (int i = 0; i < p.n; i++) {
             int c = edgeCell(p, d, i);
             if (p.fix[c] != FREE) continue;
-            double t = p.trans[c], difference = p.far[d * p.n + i] - p.head[c];
+            double t = d < 2 ? p.trans[c] : p.transZ[c], difference = p.far[d * p.n + i] - p.head[c];
             if (!(t > 0) || difference == 0) continue;
             double ca = p.yield[c] * cell, q = t * difference * time, most = 0.5 * Math.abs(difference) * ca;
             if (q > most) q = most;
@@ -1161,9 +1561,15 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             double difference = a.head[ia] - b.head[ib];
             if (difference == 0) continue;
             refresh(b, ib);
-            double ta = a.trans[ia] * sa, tb = b.trans[ib] * sb;
+            int dir = d < 2 ? GroundStructure.X : GroundStructure.Z;
+            double ta = (d < 2 ? a.trans[ia] : a.transZ[ia]) * sa, tb = (d < 2 ? b.trans[ib] : b.transZ[ib]) * sb;
             if (!(ta > 0 && tb > 0)) continue;
-            double q = 2 * ta * tb / (ta + tb) * difference / apart * width * span; // m³
+            double harmonic = 2 * ta * tb / (ta + tb);
+            // a frozen dike along the edge: on the cell on its negative side
+            if ((d & 1) == 1 ? (dir == GroundStructure.X ? a.damX[ia] : a.damZ[ia]) > 0 : (dir == GroundStructure.X ? b.damX[ib] : b.damZ[ib]) > 0) {
+                harmonic = (d & 1) == 1 ? faceT(a, ia, b, ib, dir, harmonic, apart) : faceT(b, ib, a, ia, dir, harmonic, apart);
+            }
+            double q = harmonic * difference / apart * width * span; // m³
             double ca = a.yield[ia] * a.areaM2, cb = b.yield[ib] * b.areaM2;
             double cap = 0.5 * Math.abs(difference) * (fa != FREE ? cb : fb != FREE ? ca : ca * cb / (ca + cb));
             if (q > cap) q = cap;

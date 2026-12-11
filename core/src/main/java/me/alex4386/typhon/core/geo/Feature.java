@@ -48,6 +48,8 @@ public final class Feature {
     long[] pending, refused;
     int pendingSulfur, waterPending, cinnabarPending, cinnabarRefused;
     boolean bedPending, underPending;
+    /** Y of an old bed this pool's water replaces when it is dug; {@code HostWorld.UNKNOWN}: none. */
+    int dugBedY = me.alex4386.typhon.core.platform.HostWorld.UNKNOWN;
     /** A block of the pool was changed by something else: its blocks are read again before anything more is written. */
     boolean check;
     int checkWait;

@@ -1,6 +1,7 @@
 package me.alex4386.typhon.core.heat;
 
 import me.alex4386.typhon.core.field.CellGrid;
+import me.alex4386.typhon.core.field.GroundStructure;
 import me.alex4386.typhon.core.field.RockTable;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.field.WaterSaturation;
@@ -32,13 +33,21 @@ import java.util.Arrays;
  *
  * Every exchange is between two cells and bounded, so the operator is stable at any step; the time it
  * returns is what following it accurately needs. Hydraulic conductivity and vapour mobility carry
- * {@code speed.hydrothermal} once, here where they are read. Used under the world lock.
+ * {@code speed.hydrothermal} once, here where they are read. A cell's conductivity is its kind's, capped
+ * by the crust's depth curve, unless the column has a structure ({@link GroundStructure}): lava rock
+ * and breccia replace it, fractures add to it past the cap and along their planes, minerals seal it,
+ * and a frozen dike across a face holds the flow back. Used under the world lock.
  */
 public final class Hydrothermal {
     /** The heads of the groundwater, as the operator reads them. */
     public interface Water {
         /** Head of the column of cells at a block column (m above the datum); NaN where the groundwater holds nothing. */
         double headM(int x, int z);
+
+        /** Fills the permeability structure of the column of cells at a block column; false where it has none. */
+        default boolean structure(int x, int z, GroundStructure out) {
+            return false;
+        }
     }
 
     /** Told what the operator found and did in each column of cells of a chunk it ran on. */
@@ -80,6 +89,12 @@ public final class Hydrothermal {
             north = new HeatSection[32];
     private double[] elev = new double[512], dyL = new double[512], capK = new double[512], sideA = new double[512], volL = new double[512];
     private double[] head = new double[18 * 18];
+    /** The structures of the chunk's columns and of the ring around them, where {@link #hasGround} says they have one. */
+    private GroundStructure[] ground = new GroundStructure[0];
+    private boolean[] hasGround = new boolean[0];
+    /** The ring index of the column being worked on, and the width of a cell (m). */
+    private int ringAt;
+    private double dxM;
     private double limit;
 
     /** Since construction: passes over a chunk that did something, steam that left the ground (kg), steam condensed on the way (kg). */
@@ -192,12 +207,21 @@ public final class Hydrothermal {
         int ring = side + 2;
         if (head.length < ring * ring) head = new double[ring * ring];
         int x0 = sx << 4, z0 = sz << 4;
+        if (ground.length < ring * ring) {
+            int old = ground.length;
+            ground = Arrays.copyOf(ground, ring * ring);
+            for (int i = old; i < ground.length; i++) ground[i] = new GroundStructure();
+            hasGround = new boolean[ring * ring];
+        }
+        dxM = dx;
         boolean anyWater = false;
         for (int zc = -1; zc <= side; zc++) {
             for (int xc = -1; xc <= side; xc++) {
-                double h = sigmaH > 0 ? water.headM(x0 + (xc << shift) + half, z0 + (zc << shift) + half) : Double.NaN;
-                head[(zc + 1) * ring + xc + 1] = h;
+                int bx = x0 + (xc << shift) + half, bz = z0 + (zc << shift) + half, r = (zc + 1) * ring + xc + 1;
+                double h = sigmaH > 0 ? water.headM(bx, bz) : Double.NaN;
+                head[r] = h;
                 anyWater |= h == h;
+                hasGround[r] = water.structure(bx, bz, ground[r]);
             }
         }
         limit = Double.POSITIVE_INFINITY;
@@ -230,9 +254,15 @@ public final class Hydrothermal {
         return false;
     }
 
-    /** Hydraulic conductivity of a cell (m/s): its kind near the surface, the crust's curve below, times the hydrothermal speed. */
+    /** Hydraulic conductivity of a cell of the column being worked on, straight up (m/s): see {@link #rawK}, times the hydrothermal speed. */
     private double conductivityOf(int kind, int level, double sigmaH) {
-        return Math.min(kTable[kind], capK[level]) * sigmaH;
+        return rawK(kind, level, ringAt, GroundStructure.UP) * sigmaH;
+    }
+
+    /** Hydraulic conductivity (m/s, unscaled) of a cell of the column at ring index r in a direction: its kind near the surface, the crust's curve below, and the column's structure. */
+    private double rawK(int kind, int level, int r, int dir) {
+        double rock = Math.min(kTable[kind], capK[level]);
+        return hasGround[r] ? ground[r].k(elev[level], dir, rock) : rock;
     }
 
     /** Whether a cell can carry flowing water: rock below its solidus. */
@@ -259,25 +289,26 @@ public final class Hydrothermal {
                         int i = (j * side + zc) * side + xc;
                         if (field.isVoid(sec.mat[i])) continue;
                         double hb = head[(zc + 1) * ring + xc + 2];
+                        int r = (zc + 1) * ring + xc + 1;
                         if (e < hb && ha != hb) {
-                            if (xc + 1 < side) face(sec, i, sec, i + 1, level, (ha - hb) * flowArea, dt);
-                            else if (east[n] != null) face(sec, i, east[n], (j * side + zc) * side, level, (ha - hb) * flowArea, dt);
+                            if (xc + 1 < side) face(sec, i, sec, i + 1, level, (ha - hb) * flowArea, dt, r, r + 1, GroundStructure.X);
+                            else if (east[n] != null) face(sec, i, east[n], (j * side + zc) * side, level, (ha - hb) * flowArea, dt, r, r + 1, GroundStructure.X);
                         }
                         hb = head[(zc + 2) * ring + xc + 1];
                         if (e < hb && ha != hb) {
-                            if (zc + 1 < side) face(sec, i, sec, i + side, level, (ha - hb) * flowArea, dt);
-                            else if (south[n] != null) face(sec, i, south[n], j * layer + xc, level, (ha - hb) * flowArea, dt);
+                            if (zc + 1 < side) face(sec, i, sec, i + side, level, (ha - hb) * flowArea, dt, r, r + ring, GroundStructure.Z);
+                            else if (south[n] != null) face(sec, i, south[n], j * layer + xc, level, (ha - hb) * flowArea, dt, r, r + ring, GroundStructure.Z);
                         }
                         // the faces towards a quiet neighbour to -x and -z, which makes no pass to run them
                         if (xc == 0 && west[n] != null) {
                             double hw = head[(zc + 1) * ring];
                             int iw = (j * side + zc) * side + side - 1;
-                            if (e < hw && ha != hw && !field.isVoid(west[n].mat[iw])) face(west[n], iw, sec, i, level, (hw - ha) * flowArea, dt);
+                            if (e < hw && ha != hw && !field.isVoid(west[n].mat[iw])) face(west[n], iw, sec, i, level, (hw - ha) * flowArea, dt, r - 1, r, GroundStructure.X);
                         }
                         if (zc == 0 && north[n] != null) {
                             double hn = head[xc + 1];
                             int in = (j * side + side - 1) * side + xc;
-                            if (e < hn && ha != hn && !field.isVoid(north[n].mat[in])) face(north[n], in, sec, i, level, (hn - ha) * flowArea, dt);
+                            if (e < hn && ha != hn && !field.isVoid(north[n].mat[in])) face(north[n], in, sec, i, level, (hn - ha) * flowArea, dt, r - ring, r, GroundStructure.Z);
                         }
                     }
                 }
@@ -285,17 +316,26 @@ public final class Hydrothermal {
         }
     }
 
-    /** Water flowing from cell a to cell b: {@code drive} is head difference × face area ÷ distance × time, which times a conductivity is m³. */
-    private void face(HeatSection a, int ia, HeatSection b, int ib, int level, double drive, double dt) {
+    /**
+     * Water flowing from cell a to cell b: {@code drive} is head difference × face area ÷ distance × time, which times a conductivity is m³.
+     * a is on the negative side along {@code dir}; ra and rb are the ring indices of their columns.
+     */
+    private void face(HeatSection a, int ia, HeatSection b, int ib, int level, double drive, double dt, int ra, int rb, int dir) {
         int ka = a.mat[ia], kb = b.mat[ib];
         if (field.isVoid(kb)) return;
         HeatSection up = drive > 0 ? a : b;
         int iu = drive > 0 ? ia : ib;
         double theta = field.thetaOf(up, iu);
         if (theta == 0) return;
-        double condA = Math.min(kTable[ka], capK[level]), condB = Math.min(kTable[kb], capK[level]);
+        double condA = rawK(ka, level, ra, dir), condB = rawK(kb, level, rb, dir);
         if (!(condA > 0 && condB > 0) || !flows(a, ia) || !flows(b, ib)) return;
-        double volume = Math.abs(drive) * 2 * condA * condB / (condA + condB); // m³ of water in this pass
+        double cond = 2 * condA * condB / (condA + condB);
+        // a frozen dike across the face, below its tip: in series with the ground
+        if (hasGround[ra]) {
+            GroundStructure g = ground[ra];
+            if (g.damS[dir] > 0 && !(elev[level] > g.damTopM[dir])) cond *= GroundStructure.damFactor(g.damS[dir], cond, dxM);
+        }
+        double volume = Math.abs(drive) * cond; // m³ of water in this pass
         double carried = WATER_DENSITY * WATER_SPECIFIC_HEAT * volume, vol = volL[level];
         double most = ADVECTION_SHARE * Math.min(field.rhoC(ka), field.rhoC(kb)) * vol;
         if (carried > most) {
@@ -312,6 +352,7 @@ public final class Hydrothermal {
         CellGrid grid = first.domain.grid;
         GeoScale scale = first.domain.scale;
         int side = grid.side, layer = grid.layer, c = zc * side + xc, loY = first.sy << 4;
+        ringAt = (zc + 1) * ring + xc + 1;
         int topLevel = Math.min(first.top[c] - loY, (count << 4) - 1);
         if (topLevel < 0) return;
         double headM = head[(zc + 1) * ring + xc + 1], surfaceM = scale.elevationM(first.top[c] + 1);
@@ -332,7 +373,9 @@ public final class Hydrothermal {
                     HeatSection sec = stack[level >> 4];
                     int i = (level & 15) * layer + c;
                     if (sec == null || field.isVoid(sec.mat[i])) continue;
-                    rising += conductivityOf(sec.mat[i], level, sigmaH) * sideA[level] / dx * pull * dt;
+                    // what the neighbours give flows in sideways: the mean of the two horizontal directions
+                    double sideways = (rawK(sec.mat[i], level, ringAt, GroundStructure.X) + rawK(sec.mat[i], level, ringAt, GroundStructure.Z)) / 2;
+                    rising += sideways * sigmaH * sideA[level] / dx * pull * dt;
                     HeatSection above = stack[(level + 1) >> 4];
                     int ia = ((level + 1) & 15) * layer + c;
                     if (rising == 0 || above == null || field.isVoid(above.mat[ia]) || !(elev[level + 1] < tableM)) continue;

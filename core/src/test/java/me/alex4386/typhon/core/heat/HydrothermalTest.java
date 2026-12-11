@@ -42,6 +42,10 @@ class HydrothermalTest {
         double clock;
 
         Rig(boolean wet, int lowestSection) {
+            this(wet, lowestSection, BlockKind.SCORIA);
+        }
+
+        Rig(boolean wet, int lowestSection, BlockKind ground) {
             field.maxLagS = Double.MAX_VALUE;
             field.halo = false;
             field.bottomY(() -> -64);
@@ -51,7 +55,7 @@ class HydrothermalTest {
                 water.bottomY(() -> -64);
                 water.claim(0, 0);
             }
-            byte scoria = (byte) BlockKind.SCORIA.ordinal();
+            byte scoria = (byte) ground.ordinal();
             for (int z = 2; z < 256; z += 4) {
                 for (int x = 2; x < 256; x += 4) {
                     surface.observe(x, z, FLOOR, false);
@@ -157,6 +161,26 @@ class HydrothermalTest {
         assertTrue(below.rate != above.rate, "40 m cells and 10 m cells step at different rates");
         assertTrue(wet.imbalance() < 1e-5, "energy: " + wet.imbalance());
         assertTrue(dry.imbalance() < 1e-5);
+    }
+
+    /**
+     * Steam from a source under tight rock (stone, 1e-8 m/s) hardly gets up; a pipe of conduit breccia
+     * over it carries it up as a heat pipe. The structure of the ground is what the operator's conductivity reads.
+     */
+    @Test
+    void aBrecciaPipeLetsTheSteamOutOfTightRock() {
+        Rig plain = new Rig(true, 3, BlockKind.ROCK), piped = new Rig(true, 3, BlockKind.ROCK);
+        piped.water.breccia(8, 8, 1, 1000, -1000);
+        for (Rig rig : new Rig[] {plain, piped}) {
+            rig.field.addSource(new Intrusion(8, 61, 8, 8e7));
+            rig.run(10 * DAY, 512);
+        }
+        Hydrothermal a = piped.water.hydrothermal, b = plain.water.hydrothermal;
+        double through = a.steamKg + a.condensedKg, tight = b.steamKg + b.condensedKg;
+        assertTrue(through > 1000 * tight, "steam rose " + through + " kg through the pipe, " + tight + " kg through the stone");
+        assertTrue(piped.field.temperatureC(8, 61, 8) < plain.field.temperatureC(8, 61, 8) - 200, "the pipe carries the source's heat away");
+        assertTrue(piped.theta(8, 62, 8) > 100 * Math.max(1e-3, plain.theta(8, 62, 8)), "and warms the rock above it");
+        assertTrue(piped.imbalance() < 1e-5);
     }
 
     @Test

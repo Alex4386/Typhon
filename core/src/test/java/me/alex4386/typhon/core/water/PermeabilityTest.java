@@ -1,0 +1,274 @@
+package me.alex4386.typhon.core.water;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.field.CrustColumn;
+import me.alex4386.typhon.core.field.GroundStructure;
+import me.alex4386.typhon.core.field.RockTable;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.settings.GeoScale;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.stress.Seismicity;
+import me.alex4386.typhon.core.stress.StressCells;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+/** The permeability structure of the ground: fractures from failed rock, lava rock, conduit breccia and frozen dikes. */
+class PermeabilityTest {
+    /** 10 m underground cells of 4 blocks, 2.5 m a block above the datum: fine enough for a dike's tip region. */
+    static final GeoScale FINE = new GeoScale(2.5, 10, 63, 1);
+    static final double MU = 3e9, NU = 0.25;
+
+    /** The groundwater of a flat square around the origin, its surface at the datum, and the stress cells it reads. */
+    private static final class Broken {
+        final GroundwaterTest.Rig rig;
+        final StressCells cells = new StressCells(null);
+        final Seismicity seismicity;
+
+        Broken(GeoScale scale, BlockKind rock) {
+            rig = new GroundwaterTest.Rig(scale);
+            rig.water.stress(cells);
+            for (int px = -1; px <= 0; px++) for (int pz = -1; pz <= 0; pz++) rig.water.claim(px << 8, pz << 8);
+            rig.floor(-256, -256, 256, 256, 62, 0);
+            CrustColumn crust = CrustColumn.uniform(0, rock);
+            seismicity = new Seismicity(cells, rig.domain.grid, crust, (x, z) -> 0, -64, 0, 0, MU, NU, 0.6, 0.5);
+            // hydrostatic pores under a table at the ground
+            seismicity.field.pore((x, e, z) -> e < 0 ? -e * 1000 * 9.81 : 0);
+        }
+
+        void update(List<Seismicity.Body> bodies) {
+            seismicity.update(bodies, StepBudget.unlimited(), r -> {});
+            rig.water.step(rig.water.nextDueS(), StepBudget.unlimited()); // projects what broke
+        }
+
+        WaterPatch patch(int x, int z) {
+            return rig.water.patch(x, z);
+        }
+
+        /** Horizontal transmissivity the fractures of the cell at block x, z add (m²/s). */
+        double fractureT(int x, int z) {
+            WaterPatch p = patch(x, z);
+            int c = p.cell(x, z);
+            float top = p.fracTop[c];
+            return top == top ? (p.fracX[c] + p.fracZ[c]) / 2 * (top - p.fracBottom[c]) : 0;
+        }
+    }
+
+    /** A dike from 1.5 km down, 300 m long along 0.4 rad from +x, centred on block 0, 0, its tip at {@code tipM}. */
+    private static Seismicity.Sheet dike(double tipM) {
+        return Seismicity.Sheet.dike(1, 0, 0, 0.4, 300, -1500, tipM, 0.5);
+    }
+
+    private static Broken risenDike() {
+        Broken b = new Broken(FINE, BlockKind.ROCK);
+        for (double tip = -900; tip <= -50; tip += 50) b.update(List.of(dike(tip)));
+        return b;
+    }
+
+    /** Distance (blocks) of block x, z from the dike's trace line, and its position along it. */
+    private static double[] traceFrame(double x, double z) {
+        double ex = Math.cos(0.4), ez = Math.sin(0.4);
+        return new double[] {Math.abs(-ez * x + ez * 0 + ex * z), ex * x + ez * z};
+    }
+
+    @Test
+    void aDikesTraceIsALineOfBrokenGroundAlongItsStrike() {
+        Broken b = risenDike();
+        int on = 0, off = 0;
+        double along = 0, across = 0, minAlong = Double.MAX_VALUE, maxAlong = -Double.MAX_VALUE, sumX = 0, sumZ = 0;
+        for (int z = -120; z < 120; z += 4) {
+            for (int x = -120; x < 120; x += 4) {
+                double t = b.fractureT(x, z);
+                if (!(t > 0)) continue;
+                double[] f = traceFrame(x + 2, z + 2);
+                if (f[0] <= 12) on++;
+                else off++;
+                minAlong = Math.min(minAlong, f[1]);
+                maxAlong = Math.max(maxAlong, f[1]);
+                WaterPatch p = b.patch(x, z);
+                sumX += p.fracX[p.cell(x, z)];
+                sumZ += p.fracZ[p.cell(x, z)];
+            }
+        }
+        assertTrue(on > 20, "broken columns along the trace: " + on);
+        assertTrue(off < on / 4, "few away from it: " + off + " against " + on);
+        // 300 m long at 2.5 m a block: 120 blocks
+        assertTrue(maxAlong - minAlong > 90, "as long as the dike: " + (maxAlong - minAlong) + " blocks");
+        // its cracks run along the strike, which is mostly along x: the x faces carry more
+        assertTrue(sumX > 2 * sumZ, "along x " + sumX + ", along z " + sumZ);
+        // and the paths up are open there, not beside it
+        double near = b.rig.water.pathConductivity(0, 0, 900), far = b.rig.water.pathConductivity(0, 80, 900);
+        assertTrue(near > 5 * far, "path up over the trace " + near + " m/s, beside it " + far);
+
+        // the dike freezes and goes: its opening cracks close, the cracks that slipped stay dilated along the trace
+        b.update(List.of());
+        int left = 0, leftOff = 0;
+        for (int z = -120; z < 120; z += 4) {
+            for (int x = -120; x < 120; x += 4) {
+                if (!(b.fractureT(x, z) > 0)) continue;
+                if (traceFrame(x + 2, z + 2)[0] <= 12) left++;
+                else leftOff++;
+            }
+        }
+        assertTrue(left >= 5 && leftOff <= left / 2, "a line of slipped cracks stays: " + left + " on, " + leftOff + " off");
+        assertTrue(left < on, "fewer than while it was open");
+    }
+
+    @Test
+    void anInflatingBodyBreaksARing() {
+        Broken b = new Broken(new GeoScale(10, 40, 63, 1), BlockKind.ROCK);
+        for (double p = 10e6; p <= 70e6; p += 10e6) b.update(List.of(new Seismicity.Sphere(7, 0, -600, 0, 200, p)));
+        double rim = 0, centre = 0, reach = 0;
+        int nRim = 0, nCentre = 0;
+        for (int z = -60; z < 60; z += 4) for (int x = -60; x < 60; x += 4) if (b.fractureT(x, z) > 0) reach = Math.max(reach, Math.hypot(x + 2, z + 2));
+        assertTrue(reach > 10, "the body broke the rock around it: " + reach + " blocks");
+        for (int z = -60; z < 60; z += 4) {
+            for (int x = -60; x < 60; x += 4) {
+                double t = b.fractureT(x, z), r = Math.hypot(x + 2, z + 2);
+                if (!(t > 0)) continue;
+                if (r < reach / 2) {
+                    centre += Math.log10(t);
+                    nCentre++;
+                } else {
+                    rim += Math.log10(t);
+                    nRim++;
+                }
+            }
+        }
+        assertTrue(nRim > 0 && nCentre > 0);
+        // the wall of the body stands under the rim: more broken rock per column there than over its roof
+        assertTrue(rim / nRim > centre / nCentre + 0.3, "rim " + rim / nRim + ", centre " + centre / nCentre + " (log10 m²/s)");
+    }
+
+    @Test
+    void identicalRunsGiveIdenticalFields() {
+        Broken a = risenDike(), b = risenDike();
+        for (int px = -1; px <= 0; px++) {
+            for (int pz = -1; pz <= 0; pz++) {
+                WaterPatch p = a.patch(px << 8, pz << 8), q = b.patch(px << 8, pz << 8);
+                assertArrayEquals(p.fracX, q.fracX);
+                assertArrayEquals(p.fracZ, q.fracZ);
+                assertArrayEquals(p.fracUp, q.fracUp);
+                assertArrayEquals(p.fracTop, q.fracTop);
+                assertArrayEquals(p.fracBottom, q.fracBottom);
+                assertArrayEquals(p.head, q.head);
+            }
+        }
+    }
+
+    /** A strip of basalt between two lakes along x (380 m and 370 m), no rain, the table in the weathered zone. */
+    private static GroundwaterTest.Rig basaltStrip() {
+        GroundwaterTest.Rig rig = new GroundwaterTest.Rig(GroundwaterTest.COARSE);
+        rig.water.farField = false;
+        rig.water.quietM = 0;
+        rig.settings.set(Settings.WATER_RAIN_MAX, 0);
+        rig.settings.set(Settings.WATER_WEATHERED_DEPTH, 100);
+        WaterPatch p = rig.water.claim(0, 0);
+        byte basalt = (byte) BlockKind.BASALT.ordinal();
+        for (int z = GroundwaterTest.HALF; z < 256; z += 4) {
+            for (int x = GroundwaterTest.HALF; x < 256; x += 4) {
+                int floor = x < 16 ? 99 : x >= 240 ? 98 : 103, water = x < 16 || x >= 240 ? 1 : 0;
+                rig.surface.observe(x, z, floor, water > 0);
+                rig.water.observed(x, z, floor, water, basalt);
+            }
+        }
+        rig.run(1e-3);
+        for (int i = 0; i < p.cells; i++) {
+            if (p.flags[i] != 0) continue;
+            p.budget.seatedKg += Groundwater.WATER_DENSITY * p.yield[i] * p.areaM2 * (375 - p.head[i]);
+            p.head[i] = 375;
+        }
+        return rig;
+    }
+
+    @Test
+    void aFrozenDikeHoldsTheTableHigherOnItsUphillSide() {
+        GroundwaterTest.Rig open = basaltStrip(), dammed = basaltStrip();
+        // a dike 1 m thick of gabbro's conductivity, along z through the middle of the strip, its tip above the ground
+        double k = RockTable.hydraulicConductivity(BlockKind.GABBRO);
+        dammed.water.dam(128, 0.5, 128, 255.5, 1 / k, 1000);
+        WaterPatch p = dammed.water.patch(0, 0);
+        assertTrue(p.damX[5 * 16 + 7] > 0 && p.damX[5 * 16 + 6] == 0 && p.damZ[5 * 16 + 7] == 0, "the faces across the trace, only");
+        // T of the saturated basalt: 1e-5 m/s over about 65 m; the relaxation time S L² / (π² T) about 3 years
+        double years = 40 * 365.25 * 86400;
+        open.run(years);
+        dammed.run(years);
+        WaterPatch a = open.water.patch(0, 0);
+        int row = 5 * 16;
+        double openStep = a.head[row + 7] - a.head[row + 8], dammedStep = p.head[row + 7] - p.head[row + 8];
+        assertTrue(openStep < 1.5, "without the dike the table falls evenly: " + openStep + " m across the middle");
+        assertTrue(dammedStep > 6, "the dike holds it: " + dammedStep + " m across it");
+        assertTrue(p.head[row + 7] > a.head[row + 7] + 2, "higher on the uphill side: " + p.head[row + 7] + " against " + a.head[row + 7]);
+        assertTrue(p.head[row + 8] < a.head[row + 8] - 2, "lower below it");
+        assertTrue(dammed.imbalance() < 1e-9, "water: " + dammed.imbalance());
+    }
+
+    @Test
+    void lavaRockIsTightInsideAndOpenAtItsEdgesAndRubble() {
+        GroundwaterTest.Rig rig = new GroundwaterTest.Rig(GroundwaterTest.FINE);
+        // a flow three blocks thick (30 m) over the square 64..192
+        rig.water.deposits((x, z, out) -> {
+            if (x < 64 || x >= 192 || z < 64 || z >= 192) return 0;
+            out[0] = 103;
+            out[1] = 100;
+            return 1;
+        });
+        rig.water.claim(0, 0);
+        rig.floor(0, 0, 256, 256, 103, 0);
+        rig.run(1e-3);
+        WaterPatch p = rig.water.patch(0, 0);
+        int inside = p.cell(128, 128), edge = p.cell(64, 128), outside = p.cell(32, 128);
+        assertFalse(p.lavaEdge[inside]);
+        assertTrue(p.lavaEdge[edge] && p.lavaEdge[p.cell(188, 130)]);
+        assertTrue(Float.isNaN(p.lavaTop[outside]));
+        assertEquals(GroundStructure.LAVA_H_K, rig.water.conductivity(128, 128, 10), 1e-12, "side by side: the rubble carries it");
+        assertEquals(GroundStructure.LAVA_RUBBLE_K, rig.water.conductivity(64, 128, 10), 1e-12, "the front is rubble through");
+        // straight up through the flow: rubble and interior in series, the interior decides
+        double up = rig.water.pathConductivity(128, 128, 30);
+        assertEquals(GroundStructure.LAVA_V_K, up, 1e-3 * up);
+        assertTrue(rig.water.pathConductivity(64, 128, 30) > 1e4 * up, "the edges are where water gets through");
+        // the lava field forgets a cold flow; the cell keeps it while its ground is there
+        rig.water.deposits((x, z, out) -> 0);
+        rig.water.surfaceChanged(128, 128, 103, 103);
+        rig.run(1);
+        assertEquals(GroundStructure.LAVA_H_K, rig.water.conductivity(128, 128, 10), 1e-12);
+    }
+
+    @Test
+    void aConduitLeavesAPipeOfBreccia() {
+        GroundwaterTest.Rig rig = new GroundwaterTest.Rig(GroundwaterTest.FINE);
+        rig.water.claim(0, 0);
+        rig.floor(0, 0, 256, 256, 103, 0);
+        rig.run(1e-3);
+        double before = rig.water.pathConductivity(130, 130, 200);
+        rig.water.breccia(130, 130, 15, 500, -2000);
+        double after = rig.water.pathConductivity(130, 130, 200);
+        assertEquals(GroundStructure.BRECCIA_K, after, 1e-9 * after, "breccia all the way up");
+        assertTrue(after > 1e3 * before);
+        assertEquals(before, rig.water.pathConductivity(150, 130, 200), 1e-12, "outside its radius the rock is as it was");
+    }
+
+    @Test
+    void theStructureIsSavedWithThePatch() throws Exception {
+        Broken b = risenDike();
+        b.rig.water.dam(-40, 9, 40, 9, 1e9, 0);
+        WaterPatch p = b.patch(0, 0);
+        WaterLayer layer = new WaterLayer(b.rig.water, b.rig.domains);
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        layer.write(p, new java.io.DataOutputStream(bytes));
+        WaterPatch q = layer.read(p.key, new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray())));
+        assertArrayEquals(p.fracX, q.fracX);
+        assertArrayEquals(p.fracUp, q.fracUp);
+        assertArrayEquals(p.fracTop, q.fracTop);
+        assertTrue(p.damZ[p.cell(8, 4)] > 0);
+        assertArrayEquals(p.damZ, q.damZ);
+        assertArrayEquals(p.damTopZ, q.damTopZ);
+        assertArrayEquals(p.lavaTop, q.lavaTop);
+        assertArrayEquals(p.seal, q.seal);
+    }
+}

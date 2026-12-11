@@ -22,6 +22,8 @@ import java.io.IOException;
  *   <li>its plane: strike and dip, one byte each, and the rake of its last slip (one byte; 255 for an
  *   opening crack);</li>
  *   <li>{@code slipM}: slip and opening it accumulated (m);</li>
+ *   <li>{@code open}: its plane was in tension when it was last tested, so it gapes by its opening; a
+ *   closed crack keeps only what slip dilated it by (the groundwater reads this);</li>
  *   <li>{@code offset}: the stress its own failures took off it and its neighbours' failures put on it
  *   (6 components, Pa, tension positive, as {@link StressTensor}). The stress field is a sum of closed
  *   forms of the bodies; this is what the cascade changed on top of it.</li>
@@ -33,6 +35,7 @@ public final class StressCells {
         public int damage;
         byte strike, dip, rake = (byte) TENSILE;
         public float slipM;
+        public boolean open;
         public final float[] offset = new float[6];
 
         public double strikeRad() {
@@ -75,7 +78,7 @@ public final class StressCells {
     }
 
     static final int TENSILE = 255;
-    /** Bytes per cell on disk: key, damage, strike, dip, rake, slip, six offsets. */
+    /** Bytes per cell on disk: key, damage, strike, dip, rake, open, slip, six offsets. */
     static final int RECORD = 4 + 4 + 4 + 6 * 4;
 
     static final class Region {
@@ -95,7 +98,7 @@ public final class StressCells {
 
         @Override
         public int version() {
-            return 1;
+            return 2;
         }
 
         @Override
@@ -125,7 +128,7 @@ public final class StressCells {
                 out.writeByte(c.strike);
                 out.writeByte(c.dip);
                 out.writeByte(c.rake);
-                out.writeByte(0);
+                out.writeByte(c.open ? 1 : 0);
                 out.writeFloat(c.slipM);
                 for (float f : c.offset) out.writeFloat(f);
             }
@@ -144,7 +147,7 @@ public final class StressCells {
                 c.strike = in.readByte();
                 c.dip = in.readByte();
                 c.rake = in.readByte();
-                in.readByte();
+                c.open = in.readByte() != 0;
                 c.slipM = in.readFloat();
                 if (c.damage < 0 || !Float.isFinite(c.slipM)) throw new IOException("a stress cell that is not a number");
                 for (int j = 0; j < 6; j++) {
@@ -166,10 +169,30 @@ public final class StressCells {
     /** Regions in use: the store keeps them ({@link Layer#keep}), this map finds them without a lookup in it. */
     private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Region> regions = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
 
+    /** Told when a cell's failure record changed (its damage, plane or slip): the block of its origin. */
+    @FunctionalInterface
+    public interface Listener {
+        void changed(int x, int y, int z);
+    }
+
+    private final java.util.ArrayList<Listener> listeners = new java.util.ArrayList<>();
+    /** The lowest and highest region y any cell was or is stored in: where {@link #column} looks. */
+    private int minRegionY = Integer.MAX_VALUE, maxRegionY = Integer.MIN_VALUE;
+
     /** @param store null keeps the cells in memory */
     public StressCells(WorldStore store) {
         Layer l = new Layer();
         layer = store == null ? LayerStore.inMemory(l) : store.layer(l);
+        for (long key : layer.stored()) spans(Keys.regionY(key));
+    }
+
+    private void spans(int regionY) {
+        minRegionY = Math.min(minRegionY, regionY);
+        maxRegionY = Math.max(maxRegionY, regionY);
+    }
+
+    public void listen(Listener listener) {
+        listeners.add(listener);
     }
 
     private static int local(int x, int y, int z) {
@@ -188,6 +211,7 @@ public final class StressCells {
     }
 
     Cell make(int x, int y, int z) {
+        spans(y >> Keys.REGION_SHIFT);
         Region r = region(Keys.regionOf(x, y, z));
         layer.markDirty(r.key);
         return r.cells.computeIfAbsent(local(x, y, z), k -> new Cell());
@@ -196,6 +220,35 @@ public final class StressCells {
     /** The cell changed: it is written by the next save. */
     void changed(int x, int y, int z) {
         layer.markDirty(Keys.regionOf(x, y, z));
+        for (int i = 0; i < listeners.size(); i++) listeners.get(i).changed(x, y, z);
+    }
+
+    /**
+     * Visits the failed cells (damage above 0) whose origin block is at column x, z, lowest first.
+     * Looks at every block layer of the regions any cell was stored in: a hash lookup each.
+     */
+    public void column(int x, int z, Visitor visitor) {
+        for (int ry = minRegionY; ry <= maxRegionY; ry++) {
+            Region r = regions.get(Keys.region(x >> Keys.REGION_SHIFT, ry, z >> Keys.REGION_SHIFT));
+            if (r == null) {
+                long key = Keys.region(x >> Keys.REGION_SHIFT, ry, z >> Keys.REGION_SHIFT);
+                if (layer.ifLoaded(key) == null && !storedKey(key)) continue;
+                r = region(key);
+            }
+            if (r.cells.isEmpty()) continue;
+            int y0 = ry << Keys.REGION_SHIFT;
+            for (int ly = 0; ly < 256; ly++) {
+                Cell c = r.cells.get(local(x, y0 + ly, z));
+                if (c != null && c.damage > 0) visitor.cell(x, y0 + ly, z, c);
+            }
+        }
+    }
+
+    private it.unimi.dsi.fastutil.longs.LongOpenHashSet storedKeys;
+
+    private boolean storedKey(long key) {
+        if (storedKeys == null) storedKeys = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(layer.stored());
+        return storedKeys.contains(key);
     }
 
     /** Visits every cell, stored or in memory, in the order of their keys: for tests and dumps. */

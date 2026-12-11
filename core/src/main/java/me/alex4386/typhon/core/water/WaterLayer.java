@@ -16,7 +16,9 @@ import java.io.IOException;
  * Per patch: the id of its domain, its clock and step class, its budget; per column of cells the head
  * (as a raw double, so that the water budget holds across a save), the flags, the kind of the surface
  * block, the specific yield the storage is counted with, the level of standing water, the flooded
- * cave level, the shallow temperature and the steam flux.
+ * cave level, the shallow temperature and the steam flux; and the permeability structure: the
+ * fractures projected from {@code stress.cells}, the lava rock and conduit breccia, seal, alteration
+ * and the frozen dikes across its faces.
  *
  * <p>Nothing is compared with blocks when a region is read: what holds a head at a level (surface
  * water, flooded caves) is derived again from the observations that follow.
@@ -37,7 +39,7 @@ final class WaterLayer implements RegionLayer<WaterPatch> {
 
     @Override
     public int version() {
-        return 1;
+        return 2;
     }
 
     @Override
@@ -61,6 +63,7 @@ final class WaterLayer implements RegionLayer<WaterPatch> {
         out.writeDouble(p.lastStepS);
         out.writeByte(p.rate);
         p.budget.write(out);
+        float[][] structure = structure(p);
         for (int c = 0; c < p.cells; c++) {
             out.writeDouble(p.head[c]);
             out.writeByte(p.flags[c]);
@@ -70,6 +73,7 @@ final class WaterLayer implements RegionLayer<WaterPatch> {
             out.writeInt(p.aquiferY[c]);
             out.writeFloat(p.shallowC[c]);
             out.writeFloat(p.steamFlux[c]);
+            for (float[] a : structure) out.writeFloat(a[c]);
         }
     }
 
@@ -85,6 +89,7 @@ final class WaterLayer implements RegionLayer<WaterPatch> {
         if (!Double.isFinite(p.lastStepS) || p.rate < Groundwater.MIN_RATE || p.rate > Groundwater.MAX_RATE) throw new IOException("a water patch that cannot be");
         p.budget.read(in);
         int kinds = BlockKind.values().length;
+        float[][] structure = structure(p);
         for (int c = 0; c < p.cells; c++) {
             p.head[c] = in.readDouble();
             p.flags[c] = in.readByte();
@@ -94,12 +99,22 @@ final class WaterLayer implements RegionLayer<WaterPatch> {
             p.aquiferY[c] = in.readInt();
             p.shallowC[c] = in.readFloat();
             p.steamFlux[c] = in.readFloat();
+            for (float[] a : structure) a[c] = in.readFloat();
+            if (!(p.fracX[c] >= 0 && p.fracZ[c] >= 0 && p.fracUp[c] >= 0 && p.seal[c] >= 0 && p.seal[c] <= 1 && p.alteration[c] >= 0
+                    && p.alteration[c] <= 1 && p.damX[c] >= 0 && p.damZ[c] >= 0))
+                throw new IOException("a column of ground structure that cannot be");
             p.fix[c] = Groundwater.fixOf(p.flags[c]);
             if (!Double.isFinite(p.head[c]) || p.topKind[c] < WaterPatch.UNKNOWN_KIND || p.topKind[c] >= kinds || !(p.yield[c] > 0)
                     || !(p.steamFlux[c] >= 0))
                 throw new IOException("a column of groundwater that cannot be");
         }
         return p;
+    }
+
+    /** The saved arrays of the permeability structure, in their order on disk. */
+    private static float[][] structure(WaterPatch p) {
+        return new float[][] {p.fracTop, p.fracBottom, p.fracX, p.fracZ, p.fracUp, p.lavaTop, p.lavaBase, p.brecciaTop, p.brecciaBottom, p.seal,
+                p.alteration, p.damX, p.damZ, p.damTopX, p.damTopZ};
     }
 
     /** Nothing to compare: the observations that follow a load derive the fixed heads again. */

@@ -408,6 +408,23 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
         return g == null || g == UNVERIFIED ? 0 : g.residualM;
     }
 
+    /**
+     * The lava rock of a column as {@code lava.ground} lists it: the Y of its top block and of the floor
+     * block under it in {@code out}. 1 where there is lava rock, 0 where none is listed, −1 where the
+     * column is not cached or its stored ground not verified yet. Never reads the world.
+     */
+    public int lavaRock(int x, int z, int[] out) {
+        if (!reads.cached(x, z)) return -1;
+        int floor = reads.floorY(x, z, HostWorld.UNKNOWN);
+        if (floor == HostWorld.UNKNOWN) return -1;
+        Ground g = groundAt(x, floor, z);
+        if (g == UNVERIFIED) return -1;
+        if (g == null) return 0;
+        out[0] = g.topY;
+        out[1] = g.baseY;
+        return 1;
+    }
+
     // ---- ground ----
 
     /** What can hold lava up: anything solid that is not itself shown lava. */

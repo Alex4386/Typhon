@@ -117,9 +117,9 @@ class GeothermalTest {
                 pools + " pools, " + potent + " potent, " + crust + " crust, " + spikes + " spikes, " + cinnabar + " cinnabar");
         assertEquals(crust, rig.count(BlockKind.SULFUR), "every block of the crust stands in the world, and no other");
         assertEquals(spikes, rig.count(BlockKind.SULFUR_SPIKE));
-        // a retired pool leaves its bed: every bed ever laid stands
-        assertTrue(potent <= geo.potentBlocks);
-        assertEquals(geo.potentBlocks, rig.count(BlockKind.POTENT_SULFUR));
+        // a retired pool leaves its bed: every bed ever laid stands, unless a new pool at its column dug through it
+        assertTrue(potent <= geo.potentBlocks - geo.bedsDug);
+        assertEquals(geo.potentBlocks - geo.bedsDug, rig.count(BlockKind.POTENT_SULFUR));
         assertTrue(cinnabar <= geo.cinnabarBlocks, "and its rim");
         assertEquals(geo.cinnabarBlocks, rig.count(BlockKind.CINNABAR));
         // a spike stands on sulfur or on a spike
@@ -150,13 +150,14 @@ class GeothermalTest {
         int crust = 0;
         for (Feature f : geo.all()) crust += f.crustBlocks() + f.spikeSegments();
         assertEquals(crust, geo.sulfurBlocks + geo.spikeBlocks);
-        long blocks = geo.sulfurBlocks + geo.spikeBlocks + geo.potentBlocks;
+        long blocks = geo.sulfurBlocks + geo.spikeBlocks + geo.potentBlocks - geo.bedsDug;
         assertEquals(blocks, rig.count(BlockKind.SULFUR) + rig.count(BlockKind.SULFUR_SPIKE) + rig.count(BlockKind.POTENT_SULFUR));
         // a block column is 10 m × 10 m here; a tenth of a millimetre of sulfur over it is 20.7 kg
         double blockKg = Geothermal.sulfurBlockKg(1e-4, rig.volcano.domain().grid.areaTopM2() / rig.volcano.domain().grid.blocksPerCell());
         assertEquals(20.7, blockKg, 1e-9);
         assertTrue(blocks >= 17);
-        assertEquals(blocks * blockKg, geo.sulfurTakenKg(), blocks * blockKg * 1e-5, "each block took its mass out of the ground");
+        // a bed a later pool dug through took its mass too
+        assertEquals((blocks + geo.bedsDug) * blockKg, geo.sulfurTakenKg(), blocks * blockKg * 1e-5, "each block took its mass out of the ground");
         // what the gas left is in the ground or in the blocks
         double deposited = rig.runtime.gas.totalBudget().depositedSulfurKg;
         assertEquals(deposited, rig.runtime.gas.sulfurKg() + geo.sulfurTakenKg(), deposited * 1e-4, "sulfur is neither made nor lost");
@@ -211,9 +212,10 @@ class GeothermalTest {
         // vegetation die-off: driver soil > 60 °C; snow: driver ground > 0 °C
         assertTrue(rig.world.altered(Alteration.SCORCH.ordinal()) > 0 && rig.world.altered(Alteration.KILL_TREE.ordinal()) > 0, "hot soil");
         assertTrue(rig.world.altered(Alteration.MELT_SNOW.ordinal()) > 0, "warm ground melts what lies on it");
-        // burnt trees: driver > 300 °C, reached only over the intrusion under the tight rock (x 44)
+        // burnt trees: driver > 300 °C, reached only over the intrusion under the tight rock (x 44), and in the
+        // cell past its edge since S8 step 4 (broken rock changes where the hot water goes)
         assertTrue(rig.world.altered(Alteration.BURN_TREE.ordinal()) > 0, "the hottest ground burns its trees");
-        for (int[] a : rig.world.alterations) if (a[3] == Alteration.BURN_TREE.ordinal()) assertTrue(a[0] >= 40 && a[0] < 60, "burnt at " + a[0]);
+        for (int[] a : rig.world.alterations) if (a[3] == Alteration.BURN_TREE.ordinal()) assertTrue(a[0] >= 40 && a[0] < 64, "burnt at " + a[0]);
         // sour air: driver SO2 at the level that irritates
         assertTrue(rig.world.altered(Alteration.KILL_PLANT.ordinal()) >= 0);
         for (int[] a : rig.world.alterations) {

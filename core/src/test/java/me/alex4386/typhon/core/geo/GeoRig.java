@@ -5,6 +5,7 @@ import me.alex4386.typhon.core.heat.HeatSink;
 import me.alex4386.typhon.core.heat.HeatSource;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.plumbing.Site;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.settings.WorldProfile;
@@ -69,6 +70,9 @@ final class GeoRig implements AutoCloseable {
         world.saveDirectory = saveDirectory;
         runtime = open();
         volcano = runtime.volcano("Etna") != null ? runtime.volcano("Etna") : runtime.create("Etna", 60, ground(60, 60) + 1, 60);
+        // the regional stress turns with the volcano's uid, which is random: two runs are only the same
+        // scenario with the same direction (any fixed one; a reopened save has it from its file anyway)
+        volcano.plumbing.site().stressAzimuthRad = Site.azimuth(1);
         runtime.settings.set(Settings.WATER_SCAN_SECTIONS_PER_TICK, 512);
         runtime.settings.set(Settings.WATER_INITIAL_DEPTH, 0);
     }

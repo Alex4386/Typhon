@@ -40,6 +40,17 @@ public final class WaterPatch {
     int[] aquiferY;
     /** Shallow temperature (°C, NaN where nothing warms the column) and steam leaving the ground (kg/m²/s). */
     float[] shallowC, steamFlux;
+    /**
+     * The permeability structure ({@link me.alex4386.typhon.core.field.GroundStructure}), NaN where a
+     * range is absent. Fractures: the elevations they span, and the conductivity they add along x, z
+     * and up (m/s), projected from {@code stress.cells}. Lava rock of the last flow, and conduit
+     * breccia: the elevations they span.
+     */
+    float[] fracTop, fracBottom, fracX, fracZ, fracUp, lavaTop, lavaBase, brecciaTop, brecciaBottom;
+    /** Share of the pore space minerals closed (0..1), and how far acid turned the rock to clay (0..1). */
+    float[] seal, alteration;
+    /** Frozen dikes across the faces towards +x and +z: summed thickness over conductivity (s), and the highest tip (m; NaN: none). */
+    float[] damX, damZ, damTopX, damTopZ;
     final WaterBudget budget = new WaterBudget();
     double lastStepS;
     byte rate;
@@ -47,8 +58,10 @@ public final class WaterPatch {
     // derived
     /** Elevation of the ground surface (m), conductivity of the weathered zone (m/s), transmissivity below it (m²/s), recharge (m/s): none scaled by a speed. */
     float[] surfM, kTop, tDeep, recharge;
-    /** Transmissivity of the saturated column (m²/s) and the head it was computed at. */
-    float[] trans, transHead;
+    /** Transmissivity of the saturated column along x and along z (m²/s), and the head they were computed at. */
+    float[] trans, transZ, transHead;
+    /** Whether the cell's lava rock is at the edge of its flow: its front's rubble runs through it. */
+    boolean[] lavaEdge;
     /** Transmissivity of the faces towards +x and +z (m²/s; 0 where nothing can cross), and 1 / (yield × cell area). */
     float[] gx, gz;
     double[] inv;
@@ -105,7 +118,24 @@ public final class WaterPatch {
         tDeep = new float[cells];
         recharge = new float[cells];
         trans = new float[cells];
+        transZ = new float[cells];
         transHead = new float[cells];
+        lavaEdge = new boolean[cells];
+        fracTop = nan(cells);
+        fracBottom = nan(cells);
+        fracX = new float[cells];
+        fracZ = new float[cells];
+        fracUp = new float[cells];
+        lavaTop = nan(cells);
+        lavaBase = nan(cells);
+        brecciaTop = nan(cells);
+        brecciaBottom = nan(cells);
+        seal = new float[cells];
+        alteration = new float[cells];
+        damX = new float[cells];
+        damZ = new float[cells];
+        damTopX = nan(cells);
+        damTopZ = nan(cells);
         Arrays.fill(transHead, Float.NaN);
         gx = new float[cells];
         gz = new float[cells];
@@ -114,6 +144,38 @@ public final class WaterPatch {
         boilingM = new float[cells];
         spring = new float[cells];
         far = new float[4 * n];
+    }
+
+    private static float[] nan(int n) {
+        float[] a = new float[n];
+        Arrays.fill(a, Float.NaN);
+        return a;
+    }
+
+    /** Whether anything changes the conductivity of the cell's own column (dams act on its faces). */
+    boolean structured(int c) {
+        return fracTop[c] == fracTop[c] || lavaTop[c] == lavaTop[c] || brecciaTop[c] == brecciaTop[c] || seal[c] > 0;
+    }
+
+    /** Fills a structure with the cell's, the surface at {@code surfaceM}. */
+    me.alex4386.typhon.core.field.GroundStructure structure(int c, me.alex4386.typhon.core.field.GroundStructure out) {
+        out.surfaceM = surfM[c];
+        out.lavaTopM = lavaTop[c];
+        out.lavaBaseM = lavaBase[c];
+        out.lavaEdge = lavaEdge[c];
+        out.brecciaTopM = brecciaTop[c];
+        out.brecciaBottomM = brecciaBottom[c];
+        out.fractureTopM = fracTop[c];
+        out.fractureBottomM = fracBottom[c];
+        out.fractureK[0] = fracX[c];
+        out.fractureK[1] = fracZ[c];
+        out.fractureK[2] = fracUp[c];
+        out.seal = seal[c];
+        out.damS[0] = damX[c];
+        out.damS[1] = damZ[c];
+        out.damTopM[0] = damTopX[c];
+        out.damTopM[1] = damTopZ[c];
+        return out;
     }
 
     public boolean allocated() {

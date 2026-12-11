@@ -134,6 +134,8 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
 
     /** Since the engine was made: blocks written by kind of thing, heat springs carried off (J), effects dropped because nobody took them. */
     public long sulfurBlocks, spikeBlocks, potentBlocks, waterBlocks, cinnabarBlocks, alterations, effectsDropped, evaluations;
+    /** Beds of retired pools that a new pool at the same column dug through: they no longer stand. */
+    public long bedsDug;
     public double dischargedJ;
     /** Water of draining pools that boiled off instead of seeping back (kg): it stays booked as taken by pools. */
     public double poolBoiledKg;
@@ -734,6 +736,8 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         f.az = bestZ;
         f.anchored = true;
         f.depth = (int) Math.clamp(Math.ceil(scale.yAtElevation(bestHead) - (bestY + 1)), 1, MAX_POOL_DEPTH);
+        // the floor is the bed of a pool that retired here: this pool's water goes where it lies
+        f.dugBedY = reads.surfaceKind(bestX, bestZ) == BlockKind.POTENT_SULFUR ? bestY : HostWorld.UNKNOWN;
         f.water = f.waterPending = 0;
         f.under = Feature.UNDER_NONE;
         f.potent = false;
@@ -932,6 +936,10 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
                         f.water |= bit;
                         f.storedWaterKg += blockKg(p, y);
                         waterBlocks++;
+                        if (y == f.dugBedY) {
+                            bedsDug++;
+                            f.dugBedY = HostWorld.UNKNOWN;
+                        }
                     } else {
                         // not dug: the ground keeps its water
                         water.returnKg(x, z, blockKg(p, y));

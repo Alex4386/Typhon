@@ -158,6 +158,9 @@ public final class WorldRuntime implements AutoCloseable {
         lava.view = view;
         writes.receipt(BlockWriter.LAVA, lava::receipt);
         heat.addSource(lava);
+        // the ground's structure: what broke, and the lava rock the flows left
+        water.stress(plumbing.stress);
+        water.deposits(lava::lavaRock);
         this.express = new BlockExpression(plumbing, surface, service, writes, view, settings);
         this.geo = new Geothermal(surface, domains, this::domainAt, settings, water, gas, heat, reads, service, writes, view, store);
         geo.air(this::airC);

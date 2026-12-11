@@ -298,6 +298,7 @@ public final class Seismicity {
         cell.damage = 1;
         cell.plane(strikeRad, dipRad, Double.NaN);
         cell.slipM += (float) slip;
+        cell.open = false; // the dike fills it: magma, then dike rock, not an open path
         cells.changed(cx, y, cz);
         failures++;
         return new Rupture((int) Math.floor(xc), y, (int) Math.floor(zc), elevation, Failure.Mode.TENSILE, strikeRad, dipRad, Double.NaN, drop, slip,
@@ -863,6 +864,11 @@ public final class Seismicity {
             double[] tn = new double[3];
             effective.traction(n, tn);
             t.open = tn[0] * n[0] + tn[1] * n[1] + tn[2] * n[2] > 0;
+            if (cell.open != t.open) {
+                // a crack that opened or closed: the fluids see it (the groundwater projects it again)
+                cell.open = t.open;
+                cells.changed(x, y, z);
+            }
             if (t.open) {
                 // an open crack: no strength left across or along it; more load opens and slides it quasi-statically
                 // (no new rupture, no seismic event). The pressure and opening changes of the bodies leave it alone;
@@ -950,6 +956,7 @@ public final class Seismicity {
         cell.damage = Math.min(255, cell.damage + 1);
         cell.plane(strike, dip, rake);
         cell.slipM += (float) slip;
+        cell.open = mode == Failure.Mode.TENSILE;
         cell.addOffset(drop, 1);
         cells.changed(x, y, z);
         shed(x, y, z, xc, zc, elevation, n, strike);

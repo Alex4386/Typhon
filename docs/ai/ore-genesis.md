@@ -476,7 +476,7 @@ Practically absent. Lowest priority, or drop it.
 - Metal released in `Plumbing.kinetics` at the roof travels a path that carries the fluid's enthalpy and deposits on its own temperature, with boiling and mixing.
 - Until S8 it walks straight up the column, so shells are columns, not focused veins.
 - When S8 lands:
-  - `perm.columns` seal is the deposited-mass ledger;
+  - the `seal` of the water cells (`water.columns`) is the deposited-mass ledger;
   - `stress.cells` failure planes give vein sites and orientation.
   - Build on S8. Do not build a parallel model.
 

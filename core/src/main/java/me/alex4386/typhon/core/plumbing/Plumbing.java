@@ -489,6 +489,7 @@ public final class Plumbing {
 
     private void drop(ConduitState c) {
         world.mark(c, domainOf.get(), false);
+        breccia(c);
         conduits.remove(c);
         if (c.pollEnded) {
             if (endedUnpolled.size() > 64) endedUnpolled.clear();
@@ -1595,6 +1596,7 @@ public final class Plumbing {
             }
             if (coldest == null) return;
             close(coldest);
+            dam(coldest, domain);
             handOver(coldest, domain, frozen(coldest));
             coldest.state = Dike.State.FROZEN;
             dikes.remove(coldest);
@@ -2036,10 +2038,38 @@ public final class Plumbing {
             d.state = Dike.State.FROZEN;
         } else if (cool(d, conductionS)) {
             close(d);
+            dam(d, domain);
             handOver(d, domain, frozen(d));
             d.state = Dike.State.FROZEN;
         }
         return delivered;
+    }
+
+    /**
+     * A dike that froze is massive rock across its plane: its blade dams the groundwater (its thickness
+     * over its conductivity on every water face its trace crosses). The conductivity is the coarse row
+     * of its silica: a dike is crystalline and unvesicular, as the plutonic rows are (flagged: its grain
+     * does not set it, the lack of vesicles and joints does; a thin dike's own block is the lava row).
+     */
+    private void dam(Dike d, ScaleDomain domain) {
+        if (world.water == null || domain == null) return;
+        double length = d.breadthM + d.lateralM, height = d.heightM();
+        if (!(length > 0 && height > 0 && d.volumeM3 > 0)) return;
+        double opening = d.volumeM3 / (length * height);
+        double k = RockTable.hydraulicConductivity(me.alex4386.typhon.core.field.IgneousRock.name(d.composition.silicaWt(),
+                me.alex4386.typhon.core.field.IgneousRock.Grain.COARSE));
+        if (!(k > 0)) return;
+        double half = length / 2 / domain.scale.horizontalMetresPerBlock(), cx = (d.baseX + d.tipX) / 2, cz = (d.baseZ + d.tipZ) / 2;
+        double ex = Math.cos(d.strikeRad) * half, ez = Math.sin(d.strikeRad) * half;
+        world.water.dam(cx - ex, cz - ez, cx + ex, cz + ez, opening / k, d.tipM);
+    }
+
+    /** A conduit that closes leaves a pipe of breccia from its vent down its length, frozen or not, in the groundwater's ground. */
+    private void breccia(ConduitState c) {
+        ScaleDomain domain = domainOf.get();
+        if (world.water == null || domain == null || !(c.lengthM > 0)) return;
+        double top = domain.scale.elevationM(c.ventY);
+        world.water.breccia(c.ventX, c.ventZ, c.radiusM, top, top - c.lengthM);
     }
 
     /** The conduit a dike opened goes with the dike. */
