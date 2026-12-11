@@ -197,6 +197,32 @@ public final class Deformation {
         }
     }
 
+    /**
+     * A small crack that opens (Okada 1985, point tensile source; {@code stress.Okada85}): what one
+     * opening failure of the crust moves at the surface. Its moment tensor is ΔV (λ I + 2μ n n), not a
+     * Mogi source's, so a vertical crack lets the ground over it sink. Reaches as far as {@link #mogi}.
+     *
+     * @param x block coordinates of the source; {@code depthM} below the surface
+     * @param strikeRad from +x towards +z, the plane dipping {@code dipRad} to its right
+     * @param potencyM3 opening times area
+     */
+    public void tensile(double x, double z, double depthM, double strikeRad, double dipRad, double potencyM3, double poisson,
+                        double metresPerBlock) {
+        if (potencyM3 == 0 || !(depthM > 0)) return;
+        sources++;
+        double cellM = (1 << CELL_SHIFT) * metresPerBlock, se = Math.cos(strikeRad), sn = -Math.sin(strikeRad);
+        int reach = (int) Math.min(MAX_REACH_CELLS, Math.ceil(REACH_DEPTHS * depthM / cellM));
+        int cx = (int) Math.floor(x) >> CELL_SHIFT, cz = (int) Math.floor(z) >> CELL_SHIFT;
+        double[] u = new double[3];
+        for (int dz = -reach; dz <= reach; dz++) {
+            for (int dx = -reach; dx <= reach; dx++) {
+                double e = ((cx + dx + 0.5) * (1 << CELL_SHIFT) - x) * metresPerBlock, n = -((cz + dz + 0.5) * (1 << CELL_SHIFT) - z) * metresPerBlock;
+                me.alex4386.typhon.core.stress.Okada85.pointTensile(e * se + n * sn, -e * sn + n * se, depthM, dipRad, potencyM3, poisson, u);
+                add(cx + dx, cz + dz, u[0] * se - u[1] * sn, u[0] * sn + u[1] * se, u[2]);
+            }
+        }
+    }
+
     /** The accumulated displacement of the column of a block into {@code out}: east, north, up (m). */
     public void vector(int x, int z, double[] out) {
         Patch p = patch(x >> CELL_SHIFT, z >> CELL_SHIFT, false);

@@ -15,15 +15,16 @@ import java.util.Set;
 /**
  * Earthquakes as players feel them on Fabric, the same rule as the plugin's tremor: each player
  * whose felt amplitude at their distance from the hypocentre reaches {@link EffectRules#FELT_AMPLITUDE}
- * is shaken, harder and longer the stronger it is there.
+ * is shaken, harder and longer the stronger it is there. A player shakes once at a time: a quake felt
+ * during a shake makes it stronger or longer, not a second one.
  */
 final class FabricTremor {
     private FabricTremor() {}
 
     private static final class Shake {
         final ServerPlayer player;
-        final int ticks;
-        final double power;
+        int ticks;
+        double power;
         int n;
 
         Shake(ServerPlayer player, int ticks, double power) {
@@ -42,7 +43,15 @@ final class FabricTremor {
             double dy = (player.getY() - event.y()) * scale.undergroundMetresPerBlock();
             double shake = EffectRules.shake(event.feltAt(Math.sqrt(dx * dx + dy * dy + dz * dz)));
             if (shake <= 0) continue;
-            shakes.add(new Shake(player, (int) Math.ceil(2 * shake) * 20, shake));
+            int ticks = (int) Math.ceil(2 * shake) * 20;
+            Shake under = null;
+            for (Shake s : shakes) if (s.player == player) under = s;
+            if (under == null) {
+                shakes.add(new Shake(player, ticks, shake));
+            } else {
+                under.power = Math.max(under.power, shake);
+                under.ticks = Math.max(under.ticks, under.n + ticks);
+            }
         }
     }
 

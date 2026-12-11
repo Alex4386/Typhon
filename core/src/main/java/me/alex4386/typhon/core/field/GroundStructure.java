@@ -22,28 +22,45 @@ public final class GroundStructure {
      */
     public static final double LAVA_RUBBLE_K = RockTable.hydraulicConductivity(BlockKind.SCORIA);
     /**
-     * The dense interior of a flow: holocrystalline like a medium-grained intrusion, so the dolerite
-     * row (the medium-grained rows are all 1e-9 m/s). Freeze &amp; Cherry (1979) table 2.2: unfractured
-     * igneous rock 1e-14 to 1e-10 m/s, fractured 1e-8 to 1e-4; Saar &amp; Manga (1999) measured the
-     * matrix of vesicular basalts at 1e-14 to 1e-11 m² (verify). Its cooling joints are not counted
-     * apart (flag).
+     * The dense rock of a flow's interior: holocrystalline like a medium-grained intrusion, so the
+     * dolerite row (the medium-grained rows are all 1e-9 m/s). Freeze &amp; Cherry (1979) table 2.2:
+     * unfractured igneous rock 1e-14 to 1e-10 m/s; Saar &amp; Manga (1999) measured the matrix of
+     * vesicular basalts at 1e-14 to 1e-11 m² (verify).
      */
     public static final double LAVA_MASSIVE_K = RockTable.hydraulicConductivity(BlockKind.DOLERITE);
     /**
-     * Share of a flow's thickness that is rubble, top and base together (calibration, flag): aa flows
-     * carry a clinker top and base of about a third of their thickness (Macdonald 1953, verify). Every
-     * flow is taken as aa; pahoehoe has little rubble.
+     * What the cooling joints of a flow's interior add: the bottom of Freeze &amp; Cherry's (1979, table
+     * 2.2) range for fractured igneous rock, 1e-8 m/s (calibration, flag): columnar joints are tight
+     * and often filled, so the low end.
+     */
+    public static final double LAVA_JOINT_K = 1e-8;
+    /** The interior of a flow: its rock and its cooling joints side by side. */
+    public static final double LAVA_INTERIOR_K = LAVA_MASSIVE_K + LAVA_JOINT_K;
+    /**
+     * Share of a flow's thickness that is rubble, top and base together, half each (calibration, flag):
+     * aa flows carry a clinker top and base of about a third of their thickness (Macdonald 1953, verify).
+     * Every flow is taken as aa; pahoehoe has little rubble.
      */
     public static final double LAVA_RUBBLE_SHARE = 1.0 / 3;
-    /** Horizontal and vertical conductivity of a flow away from its edges: rubble and interior side by side, and in series. */
-    public static final double LAVA_H_K = LAVA_RUBBLE_SHARE * LAVA_RUBBLE_K + (1 - LAVA_RUBBLE_SHARE) * LAVA_MASSIVE_K,
-            LAVA_V_K = 1 / (LAVA_RUBBLE_SHARE / LAVA_RUBBLE_K + (1 - LAVA_RUBBLE_SHARE) / LAVA_MASSIVE_K);
+    /**
+     * Horizontal and vertical conductivity of a whole flow away from its edges: its layers (top
+     * rubble, interior, base rubble) side by side, and in series. The column itself is read layer by
+     * layer ({@link #replaced}); these are what that sums to.
+     */
+    public static final double LAVA_H_K = LAVA_RUBBLE_SHARE * LAVA_RUBBLE_K + (1 - LAVA_RUBBLE_SHARE) * LAVA_INTERIOR_K,
+            LAVA_V_K = 1 / (LAVA_RUBBLE_SHARE / LAVA_RUBBLE_K + (1 - LAVA_RUBBLE_SHARE) / LAVA_INTERIOR_K);
     /**
      * Breccia of a volcanic conduit, frozen or not: rock broken to blocks by the eruption and its wall
      * collapse. The top of Freeze &amp; Cherry's (1979, table 2.2) range for fractured igneous rock,
      * 1e-4 m/s (verify).
      */
     public static final double BRECCIA_K = 1e-4;
+    /**
+     * Deepest a conduit's breccia reaches below its vent (m): the root zones of maar-diatremes, the
+     * deepest volcanic breccia pipes, end at about 2 km (Lorenz 1986; White &amp; Ross 2011, verify).
+     * Below it a closed conduit is a plug of its own rock, and the crust's curve holds (flag).
+     */
+    public static final double BRECCIA_DEPTH_M = 2000;
     /**
      * Dilation angle of a slipping rough fracture: Barton &amp; Choubey (1977), ½ JRC log10(JCS / σn′),
      * for JRC 10, JCS 100 MPa and σn′ 10 MPa: 5° (flag, verify). A slip opens the fracture by slip × tan.
@@ -102,11 +119,25 @@ public final class GroundStructure {
         return e <= top && e >= bottom; // false for NaN
     }
 
-    /** The conductivity of a deposit that replaces the rock's at an elevation, NaN where the rock's own holds. */
+    /**
+     * The conductivity of a deposit that replaces the rock's at an elevation, NaN where the rock's own
+     * holds. A flow is three layers: its top and base rubble (half of {@link #LAVA_RUBBLE_SHARE} of its
+     * thickness each) and its interior between; at its edge the rubble of its front runs through. So
+     * the ground over a flow takes in rain through its clinker.
+     */
     public double replaced(double elevationM, int dir) {
         if (in(elevationM, brecciaTopM, brecciaBottomM)) return BRECCIA_K;
-        if (in(elevationM, lavaTopM, lavaBaseM)) return lavaEdge ? LAVA_RUBBLE_K : dir == UP ? LAVA_V_K : LAVA_H_K;
+        if (in(elevationM, lavaTopM, lavaBaseM)) {
+            if (lavaEdge) return LAVA_RUBBLE_K;
+            double rubble = rubbleM();
+            return elevationM > lavaTopM - rubble || elevationM < lavaBaseM + rubble ? LAVA_RUBBLE_K : LAVA_INTERIOR_K;
+        }
         return Double.NaN;
+    }
+
+    /** Thickness of the top rubble of the flow, and of its base rubble (m). */
+    private double rubbleM() {
+        return LAVA_RUBBLE_SHARE / 2 * (lavaTopM - lavaBaseM);
     }
 
     /** What fractures add at an elevation (m/s). */
@@ -120,10 +151,11 @@ public final class GroundStructure {
         return ((r == r ? r : rockK) + fracture(elevationM, dir)) * (1 - seal);
     }
 
-    /** The elevations where the structure changes, highest first, that lie strictly between two elevations; at most six. */
+    /** The elevations where the structure changes, highest first, that lie strictly between two elevations; at most eight. */
     public int breaks(double topM, double bottomM, double[] out) {
         int n = 0;
-        double[] all = {lavaTopM, lavaBaseM, brecciaTopM, brecciaBottomM, fractureTopM, fractureBottomM};
+        double rubble = lavaEdge ? Double.NaN : rubbleM();
+        double[] all = {lavaTopM, lavaTopM - rubble, lavaBaseM + rubble, lavaBaseM, brecciaTopM, brecciaBottomM, fractureTopM, fractureBottomM};
         for (double e : all) if (e < topM && e > bottomM) out[n++] = e;
         java.util.Arrays.sort(out, 0, n);
         for (int i = 0, j = n - 1; i < j; i++, j--) {
@@ -161,14 +193,13 @@ public final class GroundStructure {
     }
 
     /**
-     * Aperture (m) a failed cell leaves. A shear crack (rake set): its slip times the dilation, which the
-     * mismatch of its walls props open (flagged: no closure under normal stress). An opening crack: its
-     * opening while it is held in tension; closed again it is mated, and the few tens of µm it keeps
+     * Aperture (m) a failed cell leaves: its shear slip times the dilation, which the mismatch of its
+     * walls props open (flagged: no closure under normal stress), and its tensile opening while the
+     * plane is held in tension. Closed again an opening crack is mated, and the few tens of µm it keeps
      * add less than the rock already carries (50 µm per 40 m cell: about 3e-9 m/s against 1e-8 of
-     * stone), so nothing.
+     * stone), so nothing of it. The two are kept apart, whatever the cell's last failure was.
      */
-    public static double apertureM(double slipM, double rakeRad, boolean open) {
-        if (rakeRad == rakeRad) return slipM * Math.tan(DILATION_RAD);
-        return open ? slipM : 0;
+    public static double apertureM(double shearSlipM, double openingM, boolean open) {
+        return Math.max(0, shearSlipM) * Math.tan(DILATION_RAD) + (open ? Math.max(0, openingM) : 0);
     }
 }

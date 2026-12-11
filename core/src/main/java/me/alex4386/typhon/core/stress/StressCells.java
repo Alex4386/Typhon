@@ -21,7 +21,8 @@ import java.io.IOException;
  *   strength and slips on its plane by friction alone ({@link Seismicity}).</li>
  *   <li>its plane: strike and dip, one byte each, and the rake of its last slip (one byte; 255 for an
  *   opening crack);</li>
- *   <li>{@code slipM}: slip and opening it accumulated (m);</li>
+ *   <li>{@code shearSlipM}: shear slip it accumulated, and {@code openingM}: the opening of its tensile
+ *   failures (m), kept apart: slip dilates a fracture for good, an elastic opening only while it gapes;</li>
  *   <li>{@code open}: its plane was in tension when it was last tested, so it gapes by its opening; a
  *   closed crack keeps only what slip dilated it by (the groundwater reads this);</li>
  *   <li>{@code offset}: the stress its own failures took off it and its neighbours' failures put on it
@@ -34,7 +35,7 @@ public final class StressCells {
     public static final class Cell {
         public int damage;
         byte strike, dip, rake = (byte) TENSILE;
-        public float slipM;
+        public float shearSlipM, openingM;
         public boolean open;
         public final float[] offset = new float[6];
 
@@ -78,8 +79,8 @@ public final class StressCells {
     }
 
     static final int TENSILE = 255;
-    /** Bytes per cell on disk: key, damage, strike, dip, rake, open, slip, six offsets. */
-    static final int RECORD = 4 + 4 + 4 + 6 * 4;
+    /** Bytes per cell on disk: key, damage, strike, dip, rake, open, slip, opening, six offsets. */
+    static final int RECORD = 4 + 4 + 4 + 4 + 4 + 6 * 4;
 
     static final class Region {
         final long key;
@@ -98,7 +99,7 @@ public final class StressCells {
 
         @Override
         public int version() {
-            return 2;
+            return 3;
         }
 
         @Override
@@ -129,7 +130,8 @@ public final class StressCells {
                 out.writeByte(c.dip);
                 out.writeByte(c.rake);
                 out.writeByte(c.open ? 1 : 0);
-                out.writeFloat(c.slipM);
+                out.writeFloat(c.shearSlipM);
+                out.writeFloat(c.openingM);
                 for (float f : c.offset) out.writeFloat(f);
             }
         }
@@ -148,8 +150,9 @@ public final class StressCells {
                 c.dip = in.readByte();
                 c.rake = in.readByte();
                 c.open = in.readByte() != 0;
-                c.slipM = in.readFloat();
-                if (c.damage < 0 || !Float.isFinite(c.slipM)) throw new IOException("a stress cell that is not a number");
+                c.shearSlipM = in.readFloat();
+                c.openingM = in.readFloat();
+                if (c.damage < 0 || !Float.isFinite(c.shearSlipM) || !Float.isFinite(c.openingM)) throw new IOException("a stress cell that is not a number");
                 for (int j = 0; j < 6; j++) {
                     c.offset[j] = in.readFloat();
                     if (!Float.isFinite(c.offset[j])) throw new IOException("a stress offset that is not a number");
@@ -242,6 +245,16 @@ public final class StressCells {
                 if (c != null && c.damage > 0) visitor.cell(x, y0 + ly, z, c);
             }
         }
+    }
+
+    /** Whether any cell is kept in the 256-block column of regions holding block column x, z (stored or in memory). */
+    public boolean anyIn(int x, int z) {
+        for (int ry = minRegionY; ry <= maxRegionY; ry++) {
+            long key = Keys.region(x >> Keys.REGION_SHIFT, ry, z >> Keys.REGION_SHIFT);
+            Region r = regions.get(key);
+            if (r != null ? !r.cells.isEmpty() : storedKey(key)) return true;
+        }
+        return false;
     }
 
     private it.unimi.dsi.fastutil.longs.LongOpenHashSet storedKeys;

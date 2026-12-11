@@ -142,7 +142,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     private double[] before = new double[0], old = new double[0];
     private byte[] memo = new byte[0];
     private final GroundStructure structure = new GroundStructure(), other = new GroundStructure();
-    private final double[] breaks = new double[6], fractured = new double[3];
+    private final double[] breaks = new double[8], fractured = new double[3];
     private final int[] lavaRock = new int[2];
     private final LongArrayList bfs = new LongArrayList();
     private final LongOpenHashSet seen = new LongOpenHashSet();
@@ -253,6 +253,17 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         for (int d = 0; d < 4; d++) if (p.link[d] != null) p.faceS[d] = p.link[d].faceS[d ^ 1];
         p.dueS = nextDue(p.lastStepS, p.rate);
         push(p);
+        fractures(p);
+    }
+
+    /**
+     * Queues every cell of a patch read or made while failed rock may lie under it for projection
+     * again: fractures that broke while it was not in memory, or that a save left unprojected (the
+     * queue of {@link #project} is not saved), reach its cells this way.
+     */
+    private void fractures(WaterPatch p) {
+        if (stress == null || !stress.anyIn(p.x(0), p.z(0))) return;
+        for (int c = 0; c < p.cells; c++) broken.add(Keys.column(p.x(c), p.z(c)));
     }
 
     /** Makes the patch over a block column exist. Null where the world has no geometry there. */
@@ -280,6 +291,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         p.dueS = nextDue(clockS, p.rate);
         push(p);
         touch(p);
+        fractures(p);
         return p;
     }
 
@@ -1201,7 +1213,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     /**
      * Projects the failed cells of a column ({@code stress.cells}) onto its water cell: each adds the
      * conductivity of one fracture by the cubic law along its plane ({@link GroundStructure#fractureK}),
-     * its aperture its opening while it gapes, or its slip times the dilation ({@link GroundStructure#apertureM}). The sum over the failed cells is spread
+     * its aperture its slip times the dilation and its opening while it gapes ({@link GroundStructure#apertureM}). The sum over the failed cells is spread
      * over the elevations from the lowest to the highest of them (flagged: the rock between failed
      * cells of one column counts as broken, at their mean), so the transmissivity along the column is
      * what the cells add. The stress cells are the heat grid's, the water cells too: one column each.
@@ -1216,13 +1228,14 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         fractured[0] = fractured[1] = fractured[2] = 0;
         stress.column(Math.floorDiv(x, size) * size, Math.floorDiv(z, size) * size, (bx, y, bz, cell) -> {
             double bottom = scale.elevationM(y), top = scale.elevationM(y + 1), dy = top - bottom;
-            double aperture = GroundStructure.apertureM(cell.slipM, cell.rakeRad(), cell.open);
+            double aperture = GroundStructure.apertureM(cell.shearSlipM, cell.openingM, cell.open);
             if (!(aperture > 0)) return;
             GroundStructure.fractureK(aperture, cell.strikeRad(), cell.dipRad(), dx, dy, dy, fractured);
             span[0] = Math.min(span[0], bottom);
             span[1] = Math.max(span[1], top);
         });
         double height = span[1] - span[0];
+        if (!(height > 0) && p.fracTop[c] != p.fracTop[c]) return; // nothing before, nothing now
         if (height > 0) {
             p.fracTop[c] = (float) span[1];
             p.fracBottom[c] = (float) span[0];

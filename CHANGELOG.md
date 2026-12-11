@@ -85,7 +85,7 @@ names; everything else is renamed below. Old names are not accepted. See [Comman
 - **Settings and nodes** share one key space under `set`: `/volcano <v> set [key] [value|inherit]`
   for a volcano's settings and nodes, `/volcano <v> vent <vent> set` for a vent's nodes. A list shows
   where each value comes from. The conduit coefficients are settings now (`conduit.*`, `clast.*`,
-  `unrest.backgroundQuakes`, `unrest.seismicEfficiency`).
+  `unrest.seismicEfficiency`).
 - **Debugging**: `/typhon debug engines|budget|section|dump|cell|map`, `/volcano <v> plumbing
   [chamber|dikes|conduit|gas|unrest|freeze]`, `/volcano <v> hold …`, `/volcano <v> intrude dike|sill`,
   `/volcano <v> sprint <years> [through]|status|cancel`, `/typhon sprint <years> [world]`.
@@ -170,7 +170,8 @@ Behaviour that changed with the names, so that nothing is lost silently:
 | `magma:ashMedianM`, `fluidClastMedianM`, `clastSigmaPhi`, `bombSizeM`, `pdcFinesSizeM`, `clastDensityKgPerM3`, `clastDragCoefficient`, `clastHeatCapacityJPerKgK`, `clastHeatTransferWPerM2K` | `clast.ashMedian`, `.fluidMedian`, `.sigmaPhi`, `.bombSize`, `.pdcFinesSize`, `.density`, `.drag`, `.heatCapacity`, `.heatTransfer` | settings |
 | `magma:atmosphericPressurePa`, `airDensityKgPerM3`, `waterDensityKgPerM3` | removed (constants) | |
 | `magma:waterAccessCoefficient`, `optimalWaterRatio`, `waterSuppressionDepthM` | `conduit.waterAccess`, `conduit.optimalWaterRatio`, `conduit.waterSuppressionDepth` | settings |
-| `magma:backgroundQuakesPerDay`, `seismicEfficiency` | `unrest.backgroundQuakes`, `unrest.seismicEfficiency` | settings |
+| `magma:backgroundQuakesPerDay` | removed: quakes are failures of the rock, and the background is the volcano's own one-year mean of them | |
+| `magma:seismicEfficiency` | `unrest.seismicEfficiency` | settings |
 | `lavaflow:usePouredLava`, `lavaflow:allowPickUp` | `lava.acceptPoured`, `lava.allowPickUp` | volcano nodes |
 | `bombs:explosionPower:min\|max`, `bombs:radius:min\|max`, `bombs:delay`, `bombs:baseY` (value or `reset`) | `bombs.power.min\|max`, `bombs.radius.min\|max`, `bombs.interval`, `bombs.baseY` (a Y or `auto`) | vent nodes (Paper) |
 | landslide `setAngle`, `config` | `slide.angle` (degrees or `auto`) | vent node (Paper) |

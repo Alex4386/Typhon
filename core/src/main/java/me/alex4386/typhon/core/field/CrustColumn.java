@@ -37,6 +37,17 @@ public final class CrustColumn {
         }
     }
 
+    /** The same layers of the same rock: a column read again from the same blocks equals the one before. */
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof CrustColumn c && java.util.Arrays.equals(topM, c.topM) && java.util.Arrays.equals(kind, c.kind);
+    }
+
+    @Override
+    public int hashCode() {
+        return 31 * java.util.Arrays.hashCode(topM) + java.util.Arrays.hashCode(kind);
+    }
+
     public static CrustColumn uniform(double surfaceElevationM, BlockKind kind) {
         return new CrustColumn(new double[] {surfaceElevationM}, new BlockKind[] {kind});
     }

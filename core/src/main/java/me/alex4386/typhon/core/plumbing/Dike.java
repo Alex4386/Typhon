@@ -64,6 +64,28 @@ public final class Dike extends Sheet {
         return Math.max(0, tipM - baseM);
     }
 
+    /**
+     * Where the blade runs along its strike (m) from the line of its base and tip: from −breadth/2 to
+     * breadth/2 + lateral, as lateral growth extends one side. Its cells, its dam, its stress and its
+     * ground all take this span.
+     */
+    public double alongMinM() {
+        return -breadthM / 2;
+    }
+
+    public double alongMaxM() {
+        return breadthM / 2 + lateralM;
+    }
+
+    /** Block x, z of the middle of the blade: halfway up, and halfway along {@link #alongMinM} to {@link #alongMaxM}. */
+    public double middleX(double metresPerBlock) {
+        return (baseX + tipX) / 2 + Math.cos(strikeRad) * (alongMinM() + alongMaxM()) / 2 / metresPerBlock;
+    }
+
+    public double middleZ(double metresPerBlock) {
+        return (baseZ + tipZ) / 2 + Math.sin(strikeRad) * (alongMinM() + alongMaxM()) / 2 / metresPerBlock;
+    }
+
     public boolean molten() {
         return state != State.FROZEN;
     }
@@ -81,7 +103,7 @@ public final class Dike extends Sheet {
         int along = Math.max(1, (int) Math.round(extent / grid.dxM()));
         double share = 1.0 / (along * (y1 - y0 + 1)), cos = Math.cos(strikeRad), sin = Math.sin(strikeRad);
         for (int a = 0; a < along; a++) {
-            double s = -breadthM / 2 + (a + 0.5) / along * extent;
+            double s = alongMinM() + (a + 0.5) / along * extent;
             for (int y = y0; y <= y1; y++) {
                 double f = y1 == y0 ? 0 : (double) (y - y0) / (y1 - y0);
                 double x = baseX + (tipX - baseX) * f + s * cos / block, z = baseZ + (tipZ - baseZ) * f + s * sin / block;

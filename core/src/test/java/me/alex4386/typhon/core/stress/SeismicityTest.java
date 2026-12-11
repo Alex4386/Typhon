@@ -152,7 +152,7 @@ class SeismicityTest {
         int size = 1 << FINE_GRID.shift;
         StressCells.Cell c = cells.get(Math.floorDiv(first.x(), size) * size, first.y(), Math.floorDiv(first.z(), size) * size);
         assertTrue(c != null && c.damage >= 1);
-        assertTrue(c.slipM > 0);
+        assertTrue((first.mode() == Failure.Mode.SHEAR ? c.shearSlipM : c.openingM) > 0);
         assertEquals(first.dipRad(), c.dipRad(), Math.PI / 2 / 255);
     }
 

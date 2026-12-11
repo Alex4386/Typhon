@@ -25,6 +25,16 @@ import me.alex4386.typhon.core.platform.BlockKind;
  * choose. Where no source gives a direction, the plane dipping more to the east, then to the north,
  * is taken (flagged).
  *
+ * <p>Two principal stresses closer than the 0.01 MPa trigger floor of {@link Seismicity} are tied (the
+ * floor {@link DikePlane} takes too): their axes are any pair in their plane, and the eigen solver
+ * would pick them by round-off (on flat ground away from bodies Heim's rule makes σ_h = σ_v exactly).
+ * The tie is broken by the vertical, the axis the free surface makes principal (Anderson 1951): of the
+ * tied pair the axis nearest the vertical is the more compressive one, the other horizontal. So with
+ * σ_2 = σ_3 under a horizontal σ_1 the crack is vertical and holds σ_1, the plane {@link DikePlane}
+ * takes for the same tie. Where the tied plane is horizontal (σ_1 or σ_3 vertical), the horizontal axis
+ * normal to the sample's tie direction is the least compressive (a radial crack around a source), and
+ * without a tie direction the one along x. A rule, flagged: the stress cannot choose.
+ *
  * <p>Angles: strike in radians from +x towards +z, like a dike's, with the plane dipping to the
  * right of it seen from above; dip from the horizontal; rake (Aki &amp; Richards) of the hanging wall's
  * slip from the strike, −90° normal, +90° reverse, NaN for an opening crack. A horizontal plane has
@@ -60,6 +70,7 @@ public final class Failure {
         StressTensor effective = new StressTensor().set(stress).addIsotropic(porePa);
         double[] values = new double[3], vectors = new double[9];
         effective.principal(values, vectors);
+        resolveTies(values, vectors, tieE, tieN);
         // compression positive for Mohr's circle
         double s1 = -values[0], s3 = -values[2], centre = (s1 + s3) / 2, radius = (s1 - s3) / 2;
         double shear = 2 * tensilePa + friction * centre - radius * Math.sqrt(1 + friction * friction);
@@ -83,6 +94,67 @@ public final class Failure {
         else if (a[0] != b[0]) takeA = a[0] > b[0];
         else takeA = a[1] >= b[1];
         return plane(takeA ? a : b, effective, Mode.SHEAR, shear, tieE, tieN);
+    }
+
+    /** Principal stresses closer than this are tied (Pa): {@link Seismicity#TRIGGER_FLOOR_PA}. */
+    static final double RESOLVED_PA = Seismicity.TRIGGER_FLOOR_PA;
+
+    /**
+     * Breaks ties between principal stresses (ascending {@code values}, unit {@code vectors} in rows: σ_1,
+     * σ_2, σ_3) by the rule of the class comment: rewrites the axes of a tied pair, keeps the values.
+     */
+    static void resolveTies(double[] values, double[] vectors, double tieE, double tieN) {
+        boolean tie23 = values[2] - values[1] < RESOLVED_PA, tie12 = values[1] - values[0] < RESOLVED_PA;
+        if (!tie23 && !tie12) return;
+        if (tie23 && tie12) {
+            // isotropic: the vertical is σ_1, the horizontal pair by the tie direction
+            vectors[0] = vectors[1] = 0;
+            vectors[2] = 1;
+            horizontal(vectors, 6, 3, tieE, tieN, false);
+            return;
+        }
+        // the axis that is not tied, and the pair to choose in the plane normal to it
+        int fixed = tie23 ? 0 : 6, more = tie23 ? 3 : 0, less = tie23 ? 6 : 3;
+        double fe = vectors[fixed], fn = vectors[fixed + 1], fu = vectors[fixed + 2];
+        // the vertical less its part along the fixed axis: the more compressive of the pair
+        double ve = -fu * fe, vn = -fu * fn, vu = 1 - fu * fu, size = Math.sqrt(ve * ve + vn * vn + vu * vu);
+        if (size < 1e-6) {
+            // the fixed axis is vertical: the pair is horizontal
+            if (tie23) horizontal(vectors, less, more, tieE, tieN, false);
+            else horizontal(vectors, more, less, tieE, tieN, true);
+            return;
+        }
+        vectors[more] = ve / size;
+        vectors[more + 1] = vn / size;
+        vectors[more + 2] = vu / size;
+        cross(vectors, fixed, more, less);
+    }
+
+    /**
+     * Sets a horizontal pair: the axis at {@code at} normal to the tie direction (along x without one),
+     * or along it when {@code along}; the axis at {@code other} horizontal and normal to it.
+     */
+    private static void horizontal(double[] v, int at, int other, double tieE, double tieN, boolean along) {
+        double h = Math.hypot(tieE, tieN), e, n;
+        if (h > 0) {
+            e = along ? tieE / h : -tieN / h;
+            n = along ? tieN / h : tieE / h;
+        } else {
+            e = 1;
+            n = 0;
+        }
+        v[at] = e;
+        v[at + 1] = n;
+        v[at + 2] = 0;
+        v[other] = -n;
+        v[other + 1] = e;
+        v[other + 2] = 0;
+    }
+
+    private static void cross(double[] v, int a, int b, int out) {
+        v[out] = v[a + 1] * v[b + 2] - v[a + 2] * v[b + 1];
+        v[out + 1] = v[a + 2] * v[b] - v[a] * v[b + 2];
+        v[out + 2] = v[a] * v[b + 1] - v[a + 1] * v[b];
     }
 
     /** Turns a normal to point up (into the hanging wall); a vertical one to point east, then north. */

@@ -119,6 +119,42 @@ class PermeabilityTest {
         assertTrue(left < on, "fewer than while it was open");
     }
 
+    /** Fractures that broke while no patch was there (or whose projection a restart lost) reach a patch made after them. */
+    @Test
+    void aPatchMadeLaterProjectsTheFracturesUnderIt() {
+        StressCells cells = new StressCells(null);
+        Seismicity s = new Seismicity(cells, new GroundwaterTest.Rig(FINE).domain.grid, CrustColumn.uniform(0, BlockKind.ROCK), (x, z) -> 0, -64, 0, 0,
+                MU, NU, 0.6, 0.5);
+        s.field.pore((x, e, z) -> e < 0 ? -e * 1000 * 9.81 : 0);
+        for (double tip = -900; tip <= -50; tip += 50) s.update(List.of(dike(tip)), StepBudget.unlimited(), r -> {});
+        // a groundwater that starts on these cells, as after a restart: nothing of them is queued
+        GroundwaterTest.Rig rig = new GroundwaterTest.Rig(FINE);
+        rig.water.stress(cells);
+        for (int px = -1; px <= 0; px++) for (int pz = -1; pz <= 0; pz++) rig.water.claim(px << 8, pz << 8);
+        rig.floor(-256, -256, 256, 256, 62, 0);
+        rig.water.step(rig.water.nextDueS(), StepBudget.unlimited());
+        int on = 0;
+        for (int z = -120; z < 120; z += 4) {
+            for (int x = -120; x < 120; x += 4) {
+                WaterPatch p = rig.water.patch(x, z);
+                int c = p.cell(x, z);
+                if (p.fracTop[c] == p.fracTop[c] && traceFrame(x + 2, z + 2)[0] <= 12) on++;
+            }
+        }
+        assertTrue(on > 20, "the trace is projected: " + on);
+    }
+
+    /** Slip dilates a fracture for good; an elastic opening counts only while it gapes, whatever failed last. */
+    @Test
+    void slipAndOpeningAreKeptApart() {
+        double tan = Math.tan(GroundStructure.DILATION_RAD);
+        // slipped, then opened in tension and closed again: the dilation stays
+        assertEquals(0.1 * tan, GroundStructure.apertureM(0.1, 0.02, false), 1e-15);
+        // opened, then slipped: the opening is not dilation
+        assertEquals(0.001 * tan + 0.02, GroundStructure.apertureM(0.001, 0.02, true), 1e-15);
+        assertEquals(0.001 * tan, GroundStructure.apertureM(0.001, 0.02, false), 1e-15);
+    }
+
     @Test
     void anInflatingBodyBreaksARing() {
         Broken b = new Broken(new GeoScale(10, 40, 63, 1), BlockKind.ROCK);
@@ -226,17 +262,25 @@ class PermeabilityTest {
         assertFalse(p.lavaEdge[inside]);
         assertTrue(p.lavaEdge[edge] && p.lavaEdge[p.cell(188, 130)]);
         assertTrue(Float.isNaN(p.lavaTop[outside]));
-        assertEquals(GroundStructure.LAVA_H_K, rig.water.conductivity(128, 128, 10), 1e-12, "side by side: the rubble carries it");
+        // three layers: 5 m of clinker on top, 20 m of jointed interior, 5 m of rubble at the base
+        assertEquals(GroundStructure.LAVA_RUBBLE_K, rig.water.conductivity(128, 128, 2), 1e-12, "the clinker top");
+        assertEquals(GroundStructure.LAVA_INTERIOR_K, rig.water.conductivity(128, 128, 10), 1e-15, "the interior");
+        assertEquals(GroundStructure.LAVA_RUBBLE_K, rig.water.conductivity(128, 128, 28), 1e-12, "the base");
         assertEquals(GroundStructure.LAVA_RUBBLE_K, rig.water.conductivity(64, 128, 10), 1e-12, "the front is rubble through");
         // straight up through the flow: rubble and interior in series, the interior decides
         double up = rig.water.pathConductivity(128, 128, 30);
         assertEquals(GroundStructure.LAVA_V_K, up, 1e-3 * up);
+        assertTrue(GroundStructure.LAVA_INTERIOR_K > GroundStructure.LAVA_MASSIVE_K, "the cooling joints count");
         assertTrue(rig.water.pathConductivity(64, 128, 30) > 1e4 * up, "the edges are where water gets through");
+        // rain goes in through the clinker: all of it, more than the bare rock beside the flow takes, more than the flow's bulk would let in
+        WaterPatch q = rig.water.patch(0, 0);
+        assertTrue(q.recharge[inside] >= q.recharge[outside], "a flow takes in the rain: " + q.recharge[inside] + " against " + q.recharge[outside]);
+        assertTrue(q.recharge[inside] > GroundStructure.LAVA_V_K, "not capped by the flow's bulk: " + q.recharge[inside]);
         // the lava field forgets a cold flow; the cell keeps it while its ground is there
         rig.water.deposits((x, z, out) -> 0);
         rig.water.surfaceChanged(128, 128, 103, 103);
         rig.run(1);
-        assertEquals(GroundStructure.LAVA_H_K, rig.water.conductivity(128, 128, 10), 1e-12);
+        assertEquals(GroundStructure.LAVA_INTERIOR_K, rig.water.conductivity(128, 128, 10), 1e-15);
     }
 
     @Test

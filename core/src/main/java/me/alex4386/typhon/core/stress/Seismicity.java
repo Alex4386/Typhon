@@ -57,9 +57,16 @@ import java.util.function.Consumer;
  * not followed (flagged: full Coulomb transfer by Okada shear dislocations is exact and too slow). A
  * cell that failed has lost cohesion and tensile strength: it slips again on its plane by friction alone.
  *
+ * <p>The first failure of intact rock also sheds its cohesion 2T, so with the laboratory tensile
+ * strengths of {@code RockTable} (15 MPa for crystalline rock) its drop is 30 MPa and more, not the
+ * 1–10 MPa of Kanamori &amp; Anderson (1975): first ruptures come out about ten times too large in slip
+ * and moment until the rock-mass strength is settled (flagged, an open question for the owner).
+ *
  * <p>Deterministic: the walks, the queue and the transfer have a fixed order; nothing is random. The
- * work per step is bounded by the engine's {@link StepBudget}; the rest goes on in the next step (so a
- * slow server tests some cells a step later than a fast one).
+ * tests, the lap that brings the tracked cells' shapes to new geometry and the pore-pressure charge are
+ * bounded by the engine's {@link StepBudget} and go on in the next step (so a slow server tests some
+ * cells a step later than a fast one). A walk counts its samples on the budget but runs to its end
+ * (flagged).
  */
 public final class Seismicity {
     /** Bound constants of the terms, checked by the tests over the half-space (eigenvalue bound over the stated form). */
@@ -166,11 +173,16 @@ public final class Seismicity {
     private final Long2ObjectOpenHashMap<Tracked> tracked = new Long2ObjectOpenHashMap<>();
     /** Tracked cells by the water patch (256 × 256 columns) they stand in. */
     private final Long2ObjectOpenHashMap<LongArrayList> byPatch = new Long2ObjectOpenHashMap<>();
+    /** Keys that stand in a list of {@link #byPatch}: a key removed from {@link #tracked} leaves its entry until a pass meets it. */
+    private final LongOpenHashSet listed = new LongOpenHashSet();
     private final LongArrayFIFOQueue queue = new LongArrayFIFOQueue();
     private final LongOpenHashSet queued = new LongOpenHashSet();
     private final Long2ObjectOpenHashMap<Snap> snaps = new Long2ObjectOpenHashMap<>();
     private final ArrayList<Body> bodies = new ArrayList<>();
-    private final LongOpenHashSet poreDirty = new LongOpenHashSet();
+    /** Water patches whose pore pressure changed, in the order they stepped; the one being charged and how far. */
+    private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet poreDirty = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
+    private long porePatch;
+    private int poreAt = -1;
     private final ArrayList<double[]> loads = new ArrayList<>();
     /** The linear changes of the bodies' strengths summed since this was made (Pa of bound). */
     private double charged;
@@ -179,6 +191,12 @@ public final class Seismicity {
     private long[] heapKey = new long[1024];
     private int heapSize;
     private boolean shapesStale;
+    /** The lap that brings every tracked cell's shape to the bodies: its keys and how far it got; another lap is due after it. */
+    private long[] shapeKeys;
+    private int shapeAt;
+    private boolean shapeAgain;
+    /** The budget of the update under way: walks count their samples on it. */
+    private StepBudget budget = StepBudget.unlimited();
 
     private final StressField.Sample sample = new StressField.Sample();
     private final StressTensor scratch = new StressTensor(), effective = new StressTensor(), drop = new StressTensor();
@@ -297,7 +315,7 @@ public final class Seismicity {
         if (cell == null) cell = cells.make(cx, y, cz);
         cell.damage = 1;
         cell.plane(strikeRad, dipRad, Double.NaN);
-        cell.slipM += (float) slip;
+        cell.openingM += (float) slip;
         cell.open = false; // the dike fills it: magma, then dike rock, not an open path
         cells.changed(cx, y, cz);
         failures++;
@@ -315,25 +333,44 @@ public final class Seismicity {
      * @param out told of each failure, in the order they happen
      */
     public void update(List<? extends Body> now, StepBudget budget, Consumer<Rupture> out) {
+        this.budget = budget;
+        sources(now);
+        double linear = diff();
+        for (double[] l : loads) walk(new LoadBound(l[0], l[1], l[2]));
+        loads.clear();
+        if (shapesStale) {
+            shapesStale = false;
+            if (shapeKeys == null) startShapes();
+            else shapeAgain = true;
+        }
+        charged += linear;
+        dueLinear();
+        // the pore pressures queue what they can break, then the queue is tested; the rest goes on next step
+        chargePore(budget);
+        while (!queue.isEmpty() && !budget.spent()) {
+            long k = queue.dequeueLong();
+            queued.remove(k);
+            test(Keys.sectionX(k) + originX, Keys.sectionY(k), Keys.sectionZ(k) + originZ, out);
+            budget.work(32);
+        }
+        // what is left of the budget brings the shapes to the new geometry: they set the levels of later charges only
+        shapes(budget);
+        this.budget = StepBudget.unlimited();
+    }
+
+    /**
+     * Puts the bodies in the field without walking or testing anything: what a new instance needs
+     * before the dikes ask it for a plane ({@link #stressWithout}). {@link #update} does it too.
+     *
+     * @param now every body of the volcano, in a fixed order
+     */
+    public void sources(List<? extends Body> now) {
         field.clearSources();
         bodies.clear();
         for (Body b : now) {
             bodies.add(b);
             if (b instanceof Sphere s) field.reservoir(s.x, s.elevationM, s.z, s.radiusM, s.overpressurePa);
             else if (b instanceof Sheet s) field.rectangle(s.x, s.z, s.strikeRad, s.dipRad, s.l1, s.l2, s.w1, s.w2, s.referenceM, s.openingM);
-        }
-        double linear = diff();
-        for (double[] l : loads) walk(new LoadBound(l[0], l[1], l[2]));
-        loads.clear();
-        if (shapesStale) recomputeShapes();
-        charged += linear;
-        dueLinear();
-        if (!poreDirty.isEmpty()) chargePore();
-        while (!queue.isEmpty() && !budget.spent()) {
-            long k = queue.dequeueLong();
-            queued.remove(k);
-            test(Keys.sectionX(k) + originX, Keys.sectionY(k), Keys.sectionZ(k) + originZ, out);
-            budget.work(32);
         }
     }
 
@@ -657,6 +694,7 @@ public final class Seismicity {
 
     private void sample(Bound b, int x, int y, int z) {
         if (y < bottomY) return;
+        budget.work(1); // counted: a long walk leaves less of the step to the tests (a walk itself runs to its end, flagged)
         double xc = x + size / 2.0, zc = z + size / 2.0, elevation = scale.elevationM(y + 0.5);
         double e = xc * metresPerBlock, n = -zc * metresPerBlock;
         if (elevation >= ground(xc, zc) || inBody(e, n, elevation)) return;
@@ -679,16 +717,47 @@ public final class Seismicity {
 
     // ---- charging tracked cells ----
 
-    private void recomputeShapes() {
-        shapesStale = false;
+    /** Starts a lap over the tracked cells, in key order, that brings their shapes to the bodies as they are. */
+    private void startShapes() {
+        shapeKeys = tracked.keySet().toLongArray();
+        java.util.Arrays.sort(shapeKeys);
+        shapeAt = 0;
+    }
+
+    /**
+     * Goes on with the lap of shapes while the budget lasts. A cell the lap has not reached keeps the
+     * shape it had (flagged: a body that grew may reach it a few steps late); a cell tracked after the
+     * lap started took its shape from the bodies then.
+     */
+    private void shapes(StepBudget budget) {
+        while (shapeKeys != null && !budget.spent()) {
+            if (shapeAt == shapeKeys.length) {
+                shapeKeys = null;
+                if (shapeAgain) {
+                    shapeAgain = false;
+                    startShapes();
+                }
+                continue;
+            }
+            long k = shapeKeys[shapeAt++];
+            Tracked t = tracked.get(k);
+            budget.work(1 + bodies.size());
+            // a queued cell is tested soon, and its margin may be unknown yet: the test notes it
+            if (t == null || queued.contains(k) || t.marginLeft != t.marginLeft) continue;
+            rebase(t);
+            t.shape = shapeAt(t);
+            note(t);
+        }
+    }
+
+    /** Builds the heap again from the levels of the tracked cells: the stale entries go. */
+    private void compact() {
         heapSize = 0;
         long[] keys = tracked.keySet().toLongArray();
         java.util.Arrays.sort(keys);
         for (long k : keys) {
             Tracked t = tracked.get(k);
-            rebase(t);
-            t.shape = shapeAt(t);
-            note(t);
+            if (t.level < Double.POSITIVE_INFINITY) push(t.level, k);
         }
     }
 
@@ -720,10 +789,13 @@ public final class Seismicity {
             return;
         }
         t.level = t.base + Math.max(0, t.marginLeft + TRIGGER_FLOOR_PA) / (consumption * t.shape);
-        if (heapSize > 4 * tracked.size() + 1024) {
-            recomputeShapes(); // compacts the stale entries away; this cell is in it again
+        if (!(t.level < Double.POSITIVE_INFINITY)) {
+            // an unknown margin (NaN) never enters the heap: it would sit at its root and stop every level behind it
+            t.level = Double.POSITIVE_INFINITY;
             return;
         }
+        // the stale entries go once they are three in four: a rebuild of n entries after at least 3n pushes
+        if (heapSize > 4 * tracked.size() + 1024) compact();
         push(t.level, key(t.x, t.y, t.z));
     }
 
@@ -783,27 +855,42 @@ public final class Seismicity {
         }
     }
 
-    /** Charges the cells of the water patches that stepped with the change of their pore pressure. */
-    private void chargePore() {
-        long[] patches = poreDirty.toLongArray();
-        java.util.Arrays.sort(patches);
-        poreDirty.clear();
+    /**
+     * Charges the cells of the water patches that stepped with the change of their pore pressure, one
+     * patch after the other in the order they stepped, while the budget lasts; the rest next step. A
+     * patch that steps again while it waits is charged once, with the change up to then.
+     */
+    private void chargePore(StepBudget budget) {
         double factor = Math.max(1, friction);
-        for (long patch : patches) {
-            LongArrayList list = byPatch.get(patch);
-            if (list == null) continue;
-            for (int i = 0; i < list.size(); i++) {
-                long k = list.getLong(i);
-                Tracked t = tracked.get(k);
-                if (t == null) continue;
-                double p = field.porePa(t.x + size / 2.0, scale.elevationM(t.y + 0.5), t.z + size / 2.0);
-                double change = Math.abs(p - t.pore);
-                t.pore = p;
-                if (change == 0 || queued.contains(k)) continue;
-                t.marginLeft -= factor * change;
-                if (marginNow(t) < -TRIGGER_FLOOR_PA) enqueue(k);
-                else note(t);
+        while (!budget.spent()) {
+            if (poreAt < 0) {
+                if (poreDirty.isEmpty()) return;
+                porePatch = poreDirty.removeFirstLong();
+                poreAt = 0;
             }
+            LongArrayList list = byPatch.get(porePatch);
+            if (list == null || poreAt >= list.size()) {
+                poreAt = -1;
+                continue;
+            }
+            long k = list.getLong(poreAt);
+            Tracked t = tracked.get(k);
+            budget.work(4);
+            if (t == null) {
+                // gone from the tracked cells: its entry goes (the last one takes its place)
+                list.set(poreAt, list.getLong(list.size() - 1));
+                list.removeLong(list.size() - 1);
+                listed.remove(k);
+                continue;
+            }
+            poreAt++;
+            double p = field.porePa(t.x + size / 2.0, scale.elevationM(t.y + 0.5), t.z + size / 2.0);
+            double change = Math.abs(p - t.pore);
+            t.pore = p;
+            if (change == 0 || queued.contains(k)) continue;
+            t.marginLeft -= factor * change;
+            if (marginNow(t) < -TRIGGER_FLOOR_PA) enqueue(k);
+            else note(t);
         }
     }
 
@@ -826,10 +913,12 @@ public final class Seismicity {
         if (t != null) return t;
         tracked.put(k, t = new Tracked(x, y, z));
         t.base = charged;
-        long patch = patchOf(x, z);
-        LongArrayList list = byPatch.get(patch);
-        if (list == null) byPatch.put(patch, list = new LongArrayList());
-        list.add(k);
+        if (listed.add(k)) {
+            long patch = patchOf(x, z);
+            LongArrayList list = byPatch.get(patch);
+            if (list == null) byPatch.put(patch, list = new LongArrayList());
+            list.add(k);
+        }
         t.shape = shapeAt(t);
         return t;
     }
@@ -844,6 +933,7 @@ public final class Seismicity {
             return;
         }
         Tracked t = track(x, y, z, k);
+        t.shape = shapeAt(t); // the lap of shapes skips queued cells
         field.at(xc, elevation, zc, sample);
         StressCells.Cell cell = cells.get(x, y, z);
         if (cell != null) {
@@ -955,7 +1045,8 @@ public final class Seismicity {
         if (cell == null) cell = cells.make(x, y, z);
         cell.damage = Math.min(255, cell.damage + 1);
         cell.plane(strike, dip, rake);
-        cell.slipM += (float) slip;
+        if (mode == Failure.Mode.SHEAR) cell.shearSlipM += (float) slip;
+        else cell.openingM += (float) slip;
         cell.open = mode == Failure.Mode.TENSILE;
         cell.addOffset(drop, 1);
         cells.changed(x, y, z);
@@ -1090,6 +1181,7 @@ public final class Seismicity {
         double se = t3[0] - sigma * n[0], sn = t3[1] - sigma * n[1], su = t3[2] - sigma * n[2];
         double shear = friction * -sigma - Math.sqrt(se * se + sn * sn + su * su);
         eff.principal(values, vectors);
+        Failure.resolveTies(values, vectors, sample.tieE, sample.tieN);
         double tensile = -values[2];
         return tensile < shear ? new double[] {tensile, 1} : new double[] {shear, 0};
     }

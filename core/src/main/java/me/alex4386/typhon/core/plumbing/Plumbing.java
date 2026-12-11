@@ -310,9 +310,27 @@ public final class Plumbing {
         for (PlumbingEvent e; (e = events.poll()) != null; ) to.accept(e);
     }
 
-    private void event(PlumbingEvent e) {
+    /**
+     * Queues an event for the host. When the queue is full the oldest quake goes, so a swarm of rock
+     * failures never pushes out a collapse, a breakout or the end of a sprint; only where no quake is
+     * queued does the oldest event go.
+     */
+    void event(PlumbingEvent e) {
         if (silent && e instanceof PlumbingEvent.Quake) return;
-        if (events.size() >= MAX_EVENTS) events.poll();
+        if (events.size() >= MAX_EVENTS) {
+            boolean dropped = false;
+            for (java.util.Iterator<PlumbingEvent> it = events.iterator(); it.hasNext(); ) {
+                if (it.next() instanceof PlumbingEvent.Quake) {
+                    it.remove();
+                    dropped = true;
+                    break;
+                }
+            }
+            if (!dropped) {
+                if (e instanceof PlumbingEvent.Quake) return; // a quake does not push out what matters more
+                events.poll();
+            }
+        }
         events.add(e);
     }
 
@@ -1304,11 +1322,12 @@ public final class Plumbing {
     /**
      * The quake rate: each failure adds one to an exponential average over a day of volcano time (a
      * count with the kernel e^(−t/day) per day), and that rate is averaged over a year, the volcano's
-     * own background for the alert.
+     * own background for the alert. A step's failures count as spread evenly over it, so a long step
+     * (a sprint's) gives the same rate as many short ones: n (1 − e^(−x)) / x with x = dt / day.
      */
     private void unrest(double dtS) {
         if (dtS > 0) {
-            quakesPerDay = quakesPerDay * Math.exp(-dtS / 86400) + stepFailures;
+            quakesPerDay = dayRate(quakesPerDay, stepFailures, dtS);
             meanQuakesPerDay += (quakesPerDay - meanQuakesPerDay) * -Math.expm1(-dtS / YEAR_S);
         } else {
             quakesPerDay += stepFailures;
@@ -1328,6 +1347,15 @@ public final class Plumbing {
         lastTick = new EruptionDriver.Tick(main, unrest, started, ended, alert(), false);
     }
 
+    /**
+     * The day-kernel rate after a step of {@code dtS} seconds with {@code count} failures in it, spread
+     * evenly over the step: steady failures give the same rate whatever the step's length.
+     */
+    static double dayRate(double before, double count, double dtS) {
+        double x = dtS / 86400, weight = x < 1e-9 ? 1 : -Math.expm1(-x) / x;
+        return before * Math.exp(-x) + count * weight;
+    }
+
     // ---- failure of the crust ----
 
     /** Ids of the bodies in the stress field: reservoirs by their own id, sheets above 2^32, the deep source −1. */
@@ -1338,6 +1366,12 @@ public final class Plumbing {
     /** The stress field of the bodies as they are now: re-tests what their changes can break, within the budget. */
     private void seismic(StepBudget work, ScaleDomain domain) {
         Seismicity s = seismicity(domain);
+        s.update(bodies(domain), work, r -> quake(r, true, domain));
+    }
+
+    /** The bodies of the stress field, in a fixed order: the deep source, the reservoirs, the dikes, the sills. */
+    private ArrayList<Seismicity.Body> bodies(ScaleDomain domain) {
+        double block = domain.scale.horizontalMetresPerBlock();
         ArrayList<Seismicity.Body> now = new ArrayList<>();
         if (source.storedM3 > 0)
             now.add(new Seismicity.Sphere(SOURCE_ID, site.x + 0.5, source.elevationM, site.z + 0.5, radiusM(source.volumeM3), source.overpressurePa()));
@@ -1348,21 +1382,20 @@ public final class Plumbing {
         for (Dike d : dikes) {
             double length = d.breadthM + d.lateralM, height = d.heightM();
             if (!(length > 0 && height > 0 && d.volumeM3 > 0)) continue;
-            now.add(Seismicity.Sheet.dike(SHEET_IDS + d.id, (d.baseX + d.tipX) / 2, (d.baseZ + d.tipZ) / 2, d.strikeRad, length, d.baseM, d.tipM,
+            now.add(Seismicity.Sheet.dike(SHEET_IDS + d.id, d.middleX(block), d.middleZ(block), d.strikeRad, length, d.baseM, d.tipM,
                     d.volumeM3 / (length * height)));
         }
         for (Sill sill : sills) {
             if (!(sill.volumeM3 > 0 && sill.areaM2 > 0)) continue;
             now.add(Seismicity.Sheet.sill(SHEET_IDS + sill.id, sill.x, sill.elevationM, sill.z, sill.radiusM, sill.volumeM3 / sill.areaM2));
         }
-        double block = domain.scale.horizontalMetresPerBlock();
-        s.update(now, work, r -> quake(r, true, domain));
+        return now;
     }
 
     /** A failure of the crust is a quake; unless a body's own opening already moved the ground for it, its slip or opening does. */
     private void quake(Seismicity.Rupture r, boolean moveGround, ScaleDomain domain) {
         stepFailures++;
-        failures++;
+        if (!silent) failures++; // a sprint is silent: the next poll feels nothing of it
         event(new PlumbingEvent.Quake(SeismicEvent.of(r.x(), r.y(), r.z(), r.momentNm(), r.strikeRad(), r.dipRad(), r.rakeRad())));
         if (!moveGround) return;
         double block = domain.scale.horizontalMetresPerBlock();
@@ -1370,7 +1403,7 @@ public final class Plumbing {
         if (r.mode() == me.alex4386.typhon.core.stress.Failure.Mode.SHEAR) {
             world.deformation.shear(r.x() + 0.5, r.z() + 0.5, depth, r.strikeRad(), r.dipRad(), r.rakeRad(), potency, nu, block);
         } else {
-            world.deformation.mogi(r.x() + 0.5, r.z() + 0.5, depth, potency, nu, block);
+            world.deformation.tensile(r.x() + 0.5, r.z() + 0.5, depth, r.strikeRad(), r.dipRad(), potency, nu, block);
         }
     }
 
@@ -1416,6 +1449,8 @@ public final class Plumbing {
         for (int j = 0; j < STRESS_PATCH_CELLS; j++)
             for (int i = 0; i < STRESS_PATCH_CELLS; i++) ground[j * STRESS_PATCH_CELLS + i] = world.surfaceM(domain, (cx0 + i) * c + c / 2, (cz0 + j) * c + c / 2);
         s.field.surface(cx0, cz0, STRESS_PATCH_CELLS, STRESS_PATCH_CELLS, ground);
+        // the bodies are in the field before a dike asks it for a plane in this step, not only after the step's update
+        s.sources(bodies(domain));
         if (world.water != null) {
             s.field.pore((x, elevation, z) -> {
                 int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
@@ -1708,7 +1743,7 @@ public final class Plumbing {
             world.deformation.mogi(sill.x, sill.z, Math.max(1, surfaceM(sill.x, sill.z, domain) - sill.elevationM), dv, nu, block);
         } else if (s instanceof Dike d) {
             double surface = surfaceM(d.tipX, d.tipZ, domain), height = Math.max(1, d.heightM()), length = d.breadthM + d.lateralM;
-            world.deformation.dike((d.baseX + d.tipX) / 2, (d.baseZ + d.tipZ) / 2, d.strikeRad, length, Math.max(0, surface - d.tipM),
+            world.deformation.dike(d.middleX(block), d.middleZ(block), d.strikeRad, length, Math.max(0, surface - d.tipM),
                     Math.max(1, surface - d.baseM), dv / (length * height), block);
         }
         s.deformedM3 = s.volumeM3;
@@ -2059,17 +2094,20 @@ public final class Plumbing {
         double k = RockTable.hydraulicConductivity(me.alex4386.typhon.core.field.IgneousRock.name(d.composition.silicaWt(),
                 me.alex4386.typhon.core.field.IgneousRock.Grain.COARSE));
         if (!(k > 0)) return;
-        double half = length / 2 / domain.scale.horizontalMetresPerBlock(), cx = (d.baseX + d.tipX) / 2, cz = (d.baseZ + d.tipZ) / 2;
+        double block = domain.scale.horizontalMetresPerBlock(), half = length / 2 / block, cx = d.middleX(block), cz = d.middleZ(block);
         double ex = Math.cos(d.strikeRad) * half, ez = Math.sin(d.strikeRad) * half;
         world.water.dam(cx - ex, cz - ez, cx + ex, cz + ez, opening / k, d.tipM);
     }
 
-    /** A conduit that closes leaves a pipe of breccia from its vent down its length, frozen or not, in the groundwater's ground. */
+    /**
+     * A conduit that closes leaves a pipe of breccia from its vent down its length, frozen or not, in
+     * the groundwater's ground; no deeper than {@link me.alex4386.typhon.core.field.GroundStructure#BRECCIA_DEPTH_M}.
+     */
     private void breccia(ConduitState c) {
         ScaleDomain domain = domainOf.get();
         if (world.water == null || domain == null || !(c.lengthM > 0)) return;
         double top = domain.scale.elevationM(c.ventY);
-        world.water.breccia(c.ventX, c.ventZ, c.radiusM, top, top - c.lengthM);
+        world.water.breccia(c.ventX, c.ventZ, c.radiusM, top, top - Math.min(c.lengthM, me.alex4386.typhon.core.field.GroundStructure.BRECCIA_DEPTH_M));
     }
 
     /** The conduit a dike opened goes with the dike. */
@@ -2100,8 +2138,8 @@ public final class Plumbing {
         double block = domain.scale.horizontalMetresPerBlock(), surface = surfaceM(d.tipX, d.tipZ, domain);
         int y = (int) Math.floor(domain.scale.yAtElevation(surface)) - 1;
         // distance of the main vent from the blade
-        double cos = Math.cos(d.strikeRad), sin = Math.sin(d.strikeRad), half = (d.breadthM + d.lateralM) / 2 / block;
-        double rx = ventX + 0.5 - d.tipX, rz = ventZ + 0.5 - d.tipZ, along = Math.clamp(rx * cos + rz * sin, -half, half);
+        double cos = Math.cos(d.strikeRad), sin = Math.sin(d.strikeRad);
+        double rx = ventX + 0.5 - d.tipX, rz = ventZ + 0.5 - d.tipZ, along = Math.clamp(rx * cos + rz * sin, d.alongMinM() / block, d.alongMaxM() / block);
         String vent = mainVent;
         if (Math.hypot(rx - along * cos, rz - along * sin) <= MAIN_VENT_BLOCKS) {
             x = ventX;
@@ -2160,7 +2198,8 @@ public final class Plumbing {
             tops[n] = domain.scale.elevationM((i == runs.size() - 1 ? surfaceY : runs.get(i + 1)[0] - 1) + 1);
             kinds[n] = all[runs.get(i)[1]];
         }
-        site.crust = new CrustColumn(tops, kinds);
+        CrustColumn crust = new CrustColumn(tops, kinds);
+        if (!crust.equals(site.crust)) site.crust = crust; // the same rock read again keeps the stress field and its margins
         site.crustObserved = true;
     }
 

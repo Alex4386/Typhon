@@ -136,7 +136,7 @@ Duplicates are merged. Each entry gives what the player saw in v0.9.x and a prop
 **Caldera eruption when the cone reaches the world height**
 - v0: a cone at the build limit had a 10 % roll to blow its top into a caldera instead of erupting.
 - Proposal: put to the owner as a drop candidate. The build limit is not physical, and v1 has the rule "no world height constant in code".
-- The behaviour at the build limit still has to be defined. Load deflection (2.6) already sends dikes to the flanks as an edifice grows. What is missing is what lava and deposits do when they cannot be written higher. Suggestion: the volume stays in the field and spreads sideways, booked as is.
+- The behaviour at the build limit still has to be defined. Under a cone, dikes now lean towards the summit along the σ3 planes of the stress field (S8 step 3; Pinel & Jaupart 2000), so a growing edifice focuses them rather than sending them to its flanks. What is missing is what lava and deposits do when they cannot be written higher. Suggestion: the volume stays in the field and spreads sideways, booked as is.
 - Stage: products, as a deposit-writing rule.
 
 **Temporary vents with a kill switch (parasitic vents)**

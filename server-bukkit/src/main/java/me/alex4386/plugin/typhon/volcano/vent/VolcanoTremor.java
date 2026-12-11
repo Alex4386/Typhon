@@ -12,12 +12,16 @@ import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Earthquakes as players feel them. Every quake of the plumbing ({@link SeismicEvent}) is shown:
  * each player whose felt amplitude at their distance from the hypocentre reaches
- * {@link EffectRules#FELT_AMPLITUDE} is shaken, harder and longer the stronger it is there.
+ * {@link EffectRules#FELT_AMPLITUDE} is shaken, harder and longer the stronger it is there. A player
+ * shakes once at a time: a quake felt during a shake makes it stronger or longer, not a second one
+ * (a swarm of rock failures would otherwise stack hundreds of shakes on one player).
  */
 public class VolcanoTremor {
     public VolcanoVent vent;
@@ -48,24 +52,59 @@ public class VolcanoTremor {
         }
     }
 
-    /** Shakes an entity standing on the ground for some seconds. Its own moves are left alone. */
+    /** A shake under way: the strongest power felt and the tick it runs to. */
+    private static final class Shake {
+        double power;
+        int ticks, n;
+        volatile int task = -1;
+    }
+
+    /** The shakes under way, one per entity. */
+    private static final Map<UUID, Shake> shakes = new ConcurrentHashMap<>();
+
+    /**
+     * Shakes an entity standing on the ground for some seconds. Its own moves are left alone. If it
+     * shakes already, that shake takes the larger power and runs at least as long.
+     */
     public void shake(Entity entity, int seconds, double power) {
-        AtomicInteger loop = new AtomicInteger();
         int ticks = seconds * 20;
-        AtomicInteger task = new AtomicInteger();
+        Shake fresh = new Shake();
+        Shake s = shakes.merge(entity.getUniqueId(), fresh, (old, f) -> {
+            synchronized (old) {
+                old.power = Math.max(old.power, power);
+                old.ticks = Math.max(old.ticks, old.n + ticks);
+            }
+            return old;
+        });
+        if (s != fresh) return;
+        synchronized (s) {
+            s.power = power;
+            s.ticks = ticks;
+        }
         Runnable step = () -> {
+            double p;
+            int n;
+            boolean done;
+            synchronized (s) {
+                p = s.power;
+                n = s.n++;
+                done = s.n > s.ticks;
+            }
             if (entity.isValid() && entity.isOnGround()) {
                 // a fixed pattern, not a roll: the shake alternates its direction every tick
-                int n = loop.get();
                 double sign = (n & 1) == 0 ? 1 : -1;
-                float delta = (float) (0.02 * power * sign);
+                float delta = (float) (0.02 * p * sign);
                 Location now = entity.getLocation();
                 Location to = new Location(entity.getWorld(), now.getX() + delta, now.getY(), now.getZ() - delta,
-                        now.getYaw() + (float) (0.2 * power * sign), now.getPitch() - (float) (0.2 * power * sign));
+                        now.getYaw() + (float) (0.2 * p * sign), now.getPitch() - (float) (0.2 * p * sign));
                 if (to.getBlock().getType().isAir()) entity.teleport(to);
             }
-            if (loop.incrementAndGet() > ticks) TyphonScheduler.unregisterTask(task.get());
+            if (done || !entity.isValid()) {
+                shakes.remove(entity.getUniqueId(), s);
+                TyphonScheduler.unregisterTask(s.task);
+            }
         };
-        task.set(TyphonScheduler.registerGlobalTask(step, 1L));
+        s.task = TyphonScheduler.registerEntityTask(entity, step, 1L);
+        if (s.task < 0) shakes.remove(entity.getUniqueId(), s);
     }
 }

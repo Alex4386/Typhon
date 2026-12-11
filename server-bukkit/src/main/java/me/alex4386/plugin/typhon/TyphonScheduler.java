@@ -70,6 +70,22 @@ public class TyphonScheduler {
         return taskId;
     }
 
+    /**
+     * A repeating task that runs where an entity is: on Folia by the entity's own scheduler (it follows
+     * the entity between regions), elsewhere on the main thread. Retired with the entity.
+     */
+    public static int registerEntityTask(org.bukkit.entity.Entity entity, Runnable task, long interval) {
+        if (interval < 1) interval = 1;
+        if (!TyphonMultithreading.isPaperMultithread) return registerGlobalTask(task, interval);
+        ScheduledTask scheduled = entity.getScheduler().runAtFixedRate(TyphonPlugin.plugin, _a -> task.run(), null, 1L, interval);
+        if (scheduled == null) return -1; // the entity is gone
+        synchronized (TyphonScheduler.class) {
+            int id = getNewTaskId();
+            tasks.put(id, scheduled);
+            return id;
+        }
+    }
+
     public static void unregisterTask(int taskId) {
         if (tasks.containsKey(taskId)) {
             if (tasks.get(taskId) instanceof ScheduledTask) {

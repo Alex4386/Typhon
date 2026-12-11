@@ -36,6 +36,36 @@ class Okada85Test {
         }
     }
 
+    /** The point crack is the limit of a small opening rectangle (Okada 1992 at the surface). */
+    @Test
+    void pointTensileIsASmallOpeningRectangle() {
+        double depth = 1000;
+        for (double dip : new double[] {Math.toRadians(90), Math.toRadians(60), Math.toRadians(30), 0}) {
+            double[] n = {0, -Math.sin(dip), Math.cos(dip)};
+            for (double[] at : new double[][] {{600, 300}, {-800, 1200}, {1500, -400}, {-300, -900}, {50, 2000}, {0, 0}}) {
+                double[] point = new double[3], rect = tensile(at[0], at[1], depth, n);
+                Okada85.pointTensile(at[0], at[1], depth, dip, 1, NU, point);
+                double scale = 1 / (2 * Math.PI * depth * depth);
+                for (int i = 0; i < 3; i++) assertEquals(rect[i], point[i], 1e-4 * scale, "dip " + Math.toDegrees(dip) + " component " + i);
+            }
+        }
+    }
+
+    /** Over a vertical crack the ground sinks; over a horizontal one it rises 3 ΔV / (2π d²), twice Mogi's at ν = 0.25. */
+    @Test
+    void aVerticalCrackLetsTheGroundOverItSink() {
+        double depth = 1000;
+        double[] u = new double[3];
+        Okada85.pointTensile(0, 0, depth, Math.PI / 2, 1, NU, u);
+        assertEquals(-(1 - 2 * NU) / (4 * Math.PI * depth * depth), u[2], 1e-12 / (depth * depth));
+        double[] flank = new double[3];
+        Okada85.pointTensile(0, 1500, depth, Math.PI / 2, 1, NU, flank);
+        org.junit.jupiter.api.Assertions.assertTrue(flank[2] > 0, "the flanks rise");
+        Okada85.pointTensile(0, 0, depth, 0, 1, NU, u);
+        assertEquals(3 / (2 * Math.PI * depth * depth), u[2], 1e-12 / (depth * depth));
+        assertEquals(2 * (1 - NU) / (Math.PI * depth * depth), u[2], 1e-12 / (depth * depth));
+    }
+
     /** Surface displacement of a 1 m² tensile rectangle opening 1 m with unit normal m, centred at a depth. */
     static double[] tensile(double x, double y, double depth, double[] m) {
         double mx = m[0], my = m[1], mz = m[2];

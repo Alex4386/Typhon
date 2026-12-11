@@ -31,6 +31,35 @@ class FailureTest {
         }
     }
 
+    /**
+     * Flat ground away from bodies: Heim's rule gives σ_h = σ_v exactly, and the regional differential
+     * makes σ_H more compressive. The tie of σ_2 and σ_3 is broken by the rule, not by round-off: the
+     * crack is vertical and holds σ_H, the shear plane is vertical (strike-slip), at every azimuth and
+     * pore pressure.
+     */
+    @Test
+    void aTieOfSigma2AndSigma3IsNotBrokenByRoundOff() {
+        double d = 1e6;
+        for (double az = 0.05; az < Math.PI; az += 0.37) {
+            double he = Math.cos(az), hn = Math.sin(az);
+            for (double p : new double[] {5e6, 1.23e7, 1.234e7, 3.3e7, 8.1e7}) {
+                StressTensor s = new StressTensor(-p - d * he * he, -p - d * hn * hn, -p, -d * he * hn, 0, 0);
+                // pore pressure past lithostatic + T: an opening crack
+                Failure.Result crack = Failure.test(s, p + 2 * T, T, MU, 0, 0);
+                assertEquals(Failure.Mode.TENSILE, crack.mode());
+                assertEquals(Math.PI / 2, crack.dipRad(), 1e-9, "az " + az + " p " + p);
+                double[] n = new double[3];
+                Seismicity.normal(crack.strikeRad(), crack.dipRad(), n);
+                assertEquals(0, n[0] * he + n[1] * hn, 1e-9, "the crack holds σ_H");
+                // no strength, pore pressure just under lithostatic: shear on a vertical plane
+                Failure.Result shear = Failure.test(s, p - 1e5, 0, MU, 0, 0);
+                assertEquals(Failure.Mode.SHEAR, shear.mode());
+                assertEquals(Math.PI / 2, shear.dipRad(), 1e-9, "az " + az + " p " + p);
+                assertEquals(0, Math.sin(shear.rakeRad()), 1e-9);
+            }
+        }
+    }
+
     /** Anderson (1951): σ_1 vertical gives normal faults dipping 45° + φ/2, σ_1 horizontal reverse faults dipping 45° − φ/2. */
     @Test
     void andersonsFaults() {

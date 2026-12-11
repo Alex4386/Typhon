@@ -23,8 +23,8 @@ Rules that apply everywhere (in addition to the foundation rules):
   something starts or stops. `java.util.Random`/`RandomGenerator` do not appear in the new core
   packages (a test greps for it). That test only proves that nothing is drawn per event: values
   derived once from a hash of the world seed and coordinates (Gaia site properties,
-  `plumbing.stressAzimuth`) are random boundary conditions and are listed as such in 2.12. Every
-  remaining threshold is in the table of section 2.12 with a reason.
+  the regional stress direction `site.stressAzimuthRad`) are random boundary conditions and are
+  listed as such in 2.12. Every remaining threshold is in the table of section 2.12 with a reason.
 - One physical clock (`WorldRuntime.clockS`). `speed.*` multipliers scale transport coefficients,
   never elapsed time. Each multiplier is applied to exactly one coefficient family (table in 2.11);
   nothing is multiplied twice.
@@ -355,7 +355,8 @@ fault are what it leaves.
   - each reservoir as a pressurised cavity (Mogi/McTigue stress, not only its surface uplift);
   - each dike and sill as an opening dislocation (Okada), which compresses its walls and pulls its
     tip region apart;
-  - the regional term (`plumbing.stressAzimuth` with a small differential stress, flagged);
+  - the regional term (`site.stressAzimuthRad`, from a hash of the site uid, with a small
+    differential stress, flagged);
   - pore pressure from the groundwater and steam fields, which lowers the effective normal stress.
 - Failure test per cell: Mohr–Coulomb on the effective stress, `τ ≥ c + μ (σ_n − p)`, and tensile
   opening where `σ_3 − p < −T`. Cohesion and tensile strength come from `RockTable`, reduced by
@@ -373,8 +374,9 @@ fault are what it leaves.
   come from the cascade. The Voight rate term and `unrest.hypocentresPerKm` are deleted; the quake
   count shown in `plumbing unrest` is the count of failures.
 - What a failure leaves, stored sparsely on the heat sections (layer `stress.cells`, only cells
-  that ever failed): damage (u8), the plane's strike and dip (2 bytes), accumulated slip (f32),
-  and whether the plane gapes. Connected failed cells with a common plane are a fault. The water
+  that ever failed or took load from one): damage, the plane's strike, dip and the rake of its last
+  slip (a byte each), accumulated shear slip and tensile opening apart (f32 each), whether the plane
+  gapes, and the stress the cascade left on the cell (six f32). Connected failed cells with a common plane are a fault. The water
   cells hold the projection of this (S8 step 4), so fluid comes out along the trace of the fault,
   and `K` is larger along the plane than across it.
 - Slip is displacement. A fault's accumulated slip is added to the per-column deformation vector;
@@ -1158,7 +1160,7 @@ Where a dike starts and which way it goes are computed, not fixed:
   al. 2011), and rises up the dip of that plane. A failed plane is taken instead where the magma
   pressure exceeds the normal stress on it (Delaney et al. 1986). Where σ3 is not resolved (σ2 and
   σ3 within the 0.01 MPa trigger floor) the dike keeps the nearest plane; a new one starts on
-  `plumbing.stressAzimuth`. On flat ground that is a vertical dike along the azimuth. Under an
+  `site.stressAzimuthRad`. On flat ground that is a vertical dike along the azimuth. Under an
   edifice the load's shear tilts σ3, so the dike leans towards the summit (Pinel & Jaupart 2000;
   Muller et al. 2001); over a pressurised chamber its hoop tension makes the strike radial
   (Nakamura 1977). A plane dipping less than 45° stops the dike (it settles; a sill may open).
@@ -1521,7 +1523,6 @@ All are registered in a class loaded together with `Settings`, and listed in
 | `plumbing.supply` | 0.05 m³/s | VOLCANO, LIVE | deep supply of the site (0 = none) |
 | `plumbing.sourceVolume` | 1e10 m³ | VOLCANO, LIVE | elastic volume of the deep source |
 | `plumbing.fractureToughness` | 1e7 Pa·m^0.5 | VOLCANO, LIVE | K_c |
-| `plumbing.stressAzimuth` | auto: from the site uid | VOLCANO, PINNED | regional stress direction |
 | `plumbing.maxMoltenDikes` | 8 | VOLCANO, LIVE | performance budget |
 | `plumbing.lockUp` | 0.5 | VOLCANO, LIVE | crystal fraction where a mush stops flowing |
 | `plumbing.crystalSize` | 0.002 m | VOLCANO, LIVE | settling |
@@ -1566,7 +1567,7 @@ Everything not derived. Material properties and published law coefficients are n
 | join at lock-up − 0.05, leave at lock-up | reservoir labelling | numerical hysteresis | keeps a mushy margin from relabelling every step |
 | mix to the mean when pooled | reservoir | closure | a convecting body is taken as well mixed; zoning inside it is lost |
 | sheet hand-over at `sheetM ≥ 0.5` | thin sheets | numerical | majority rule, the same as `m ≥ 0.5` |
-| dike plane from σ3 of the stress field, `stressAzimuth` where σ3 is not resolved; breadth = patch within 10 % of the maximum excess; excess to the path needing least overpressure | dike geometry | geometric closures | stand-ins for a stress solution that is out of scope; each has a physical reading (2.6) |
+| dike plane from σ3 of the stress field, `site.stressAzimuthRad` where σ3 is not resolved; breadth = patch within 10 % of the maximum excess; excess to the path needing least overpressure | dike geometry | geometric closures | σ3 comes from the S8 stress field (Anderson 1951); the site azimuth is only the fallback boundary condition; breadth and excess are closures with a physical reading (2.6) |
 | laccolith transition at R > depth | sills | physical criterion | roof bending overtakes elastic opening (Pollard & Johnson 1973, *(verify)*) |
 | `rock.roofStrength` 2e7 Pa | roof collapse | uncertain coefficient | rock-mass strength at km scale, order of magnitude; setting |
 | `plumbing.crystalSize` 2 mm | settling | uncertain coefficient | typical phenocryst; setting |
@@ -1588,7 +1589,7 @@ Everything not derived. Material properties and published law coefficients are n
 | legacy `recovery.soilChance`, `recovery.treeChance`, `bombs.interval`, `bombs.count.min|max`, `bombs.power.min|max`, `bombs.radius.min|max` | Paper engines not rebuilt in this stage | legacy rolls and timers | kept unchanged until the succession and products stages replace them; they are random draws and are listed here so nobody takes them for physics |
 | dike stops rising where its plane dips under 45° | dike path (S8) | representation limit | the sheet then runs further than it rises; the sill is the closer of the two forms the model has |
 | a dike tip's broken cell drops the rock's tensile strength, no offset kept | `Seismicity.opened` (S8) | closure | the rock failed at T; the dike's own Okada term carries the stress while it lives |
-| `plumbing.stressAzimuth` from a hash | dike strike on flat ground | boundary condition | regional tectonics is not modelled; fixed per site, not drawn per event |
+| `site.stressAzimuthRad` from a hash of the site uid (not a setting) | regional term, dike strike on flat ground | boundary condition | regional tectonics is not modelled; fixed per site, not drawn per event |
 | `plumbing.maxMoltenDikes` 8 | plumbing | performance | not physics; when hit the excess stays as overpressure and `dikeCapHits` is reported |
 | Gaia site choice, supply, composition, `gaia.siteAge` | Gaia | boundary conditions | world generation: one seeded draw per site, never per event |
 | sulfur partition D 30–300 | volatiles | uncertain coefficient | literature range, *(verify)* |
@@ -1610,7 +1611,10 @@ Everything not derived. Material properties and published law coefficients are n
 | `stress.regionalDifferential` 1 MPa, σ_H more compressive by it, σ_h lithostatic | `StressField` (S8) | boundary condition | regional tectonics are not modelled; the split keeps the regional term from pulling the surface into tension |
 | cohesion = 2 × tensile strength | `Failure` (S8) | physical relation | Griffith; Jaeger, Cook & Zimmerman 2007, ch. 10 |
 | conjugate tie: dip away from an inflating source, towards a deflating one; else the eastern, then northern plane | `Failure` (S8) | rule | Mohr–Coulomb gives both conjugates the same margin; the sense is the design's ring-fault sense (owner question in `docs/v1/s8.md`) |
-| `stress.residualFriction` 0.5 | `Seismicity` (S8) | calibration | gives the 1–10 MPa stress drops of Kanamori & Anderson (1975) at a few km; laboratory friction at seismic slip rates is lower (Di Toro et al. 2011; verify) |
+| `stress.residualFriction` 0.5 | `Seismicity` (S8) | calibration | sets the drop of a broken cell slipping again, (μ − μ_r) σ_n′: about 5 MPa at 50 MPa, inside the 1–10 MPa of Kanamori & Anderson (1975); laboratory friction at seismic slip rates is lower (Di Toro et al. 2011; verify). A first rupture of intact rock also sheds its cohesion 2T: with the lab T of `RockTable` (15 MPa) that is 30 MPa and more, so first-rupture slips, moments and ground moves are about ten times too large until the rock-mass strength question is settled (Gudmundsson's in-situ T of 0.5–6 MPa gives 1–12 MPa; owner question in `docs/v1/s8.md`) |
+| tied principal stresses (within 0.01 MPa): the axis nearest the vertical is the more compressive of the pair; a horizontal tied pair by the tie direction, else along x | `Failure.resolveTies` (S8) | rule | the stress cannot choose; the vertical is principal at a free surface (Anderson 1951); the same plane `DikePlane` takes for the same tie; without it the eigen solver chose by round-off on flat ground |
+| stress patch 32 × 32 load cells of 16 blocks (512 blocks a side) around the site (`STRESS_PATCH_CELLS`) | `Plumbing.seismicity` (S8) | limit (performance) | relief beyond 256 blocks of the site loads nothing; a Boussinesq load falls off as cos⁵ of its angle, so a body deeper than about a third of the half-width misses load from outside it, and on an edifice wider than the patch the reference surface (the patch mean) sits high. Owner question: size it from the deepest body (half-width about 3 × its depth) at coarser cells |
+| a shed share crosses at most 256 broken cells (`Seismicity.MAX_FRONT_STEPS`) | `Seismicity.shed` (S8) | numerical guard | past it the share is lost like one shed into the air (counted in `notPassed`); a broken patch that wide (10 km at 40 m) is not reached in the tests |
 | a change is followed to where its bound falls below 0.01 MPa | `Seismicity` (S8) | cited limit | static stress change below which triggering is not seen (King, Stein & Lin 1994) |
 | bound constants 4 (reservoir, (a/r)³ ΔP), 2 (sheet, μ w min(1/d, A/d³)), 1 (load, F/d²) | `Seismicity` (S8) | numerical | largest eigenvalue over the form, measured over the half-space by `SeismicityBoundsTest` (3.15, 1.31, 0.48) with room |
 | sample stride ≤ a quarter of the distance that sets the bound | `Seismicity` (S8) | numerical | the bound changes by less than a factor of two between samples |
@@ -1618,7 +1622,7 @@ Everything not derived. Material properties and published law coefficients are n
 | shed stress: Sneddon's penny-crack share at the receiving cell's distance (3.4 % next door), to the first unbroken cell along strike and dip both ways | `Seismicity` (S8) | closure | in the spirit of Olami, Feder & Christensen (1992); the shear case differs from the opening one by a Poisson factor of order one (verify); the rest is carried off by the medium and not followed |
 | a failed cell has no cohesion or tensile strength left, friction μ on its plane | `Seismicity` (S8) | closure | a fault slips by friction |
 | opening failure: mean opening 8(1 − ν)Δσ r/(3πμ), moment by the norm of its tensor | `Seismicity` (S8) | physical relations | Sneddon (1946); Silver & Jordan (1982) |
-| opening failures move the ground as a Mogi source of their volume | `Plumbing` (S8) | closure | a point crack's surface field is not isotropic; its volume is right |
+| opening failures move the ground as a point tensile crack of their plane | `Deformation.tensile` (S8) | physical relation | Okada (1985) eq. (25), tensile terms: the ground over a vertical crack sinks between raised flanks |
 | pore pressure counted from the ground under standing water | `PorePressure` (S8) | physical relation | the water above loads rock and pores alike |
 | alert: the day's quakes against the year's mean, at least one a day | `Unrest` (S8) | naming | the ratios 2, 5, 20 as before; one a day is the resolution of a one-day count |
 | sill as the square of its area | `StressField` (S8) | geometric closure | Okada's source is a rectangle; Sneddon's (1946) penny crack is the alternative |
@@ -1626,12 +1630,12 @@ Everything not derived. Material properties and published law coefficients are n
 | point loads split 4 × 4 within 2 cells, depth floored at half the split spacing | `StressField` topography (S8) | numerical | a point load stands for a spread one; nearer than its spacing the spread matters |
 | no McTigue correction; magma pressure inside the sphere | `StressField` reservoirs (S8) | limit | the correction is closed-form only at the surface; error of order (a/d)³, about 13 % of the uplift at a/d = 0.5 (verify) |
 | pore pressure at the critical pressure above 374 °C; 0 above the water table | `PorePressure` (S8) | limit / closure | the boiling line ends at the critical point; steam above the table is taken as open to the air |
-| lava rubble the scoria row, the interior the dolerite row (1e-9 m/s), rubble a third of the thickness, every flow aa | `GroundStructure` (S8) | calibration | Freeze & Cherry (1979) table 2.2; Saar & Manga (1999); Macdonald (1953) for the clinker share (verify) |
+| lava rubble the scoria row, the interior the dolerite row (1e-9 m/s) plus 1e-8 m/s of cooling joints, rubble a third of the thickness (half on top, half at the base), every flow aa | `GroundStructure` (S8) | calibration | Freeze & Cherry (1979) table 2.2 (joints: the low end of fractured igneous rock); Saar & Manga (1999); Macdonald (1953) for the clinker share (verify). The top clinker takes in the rain, as young flows do |
 | a flow's edge: a neighbouring water cell without lava rock up to its base | `Groundwater.edges` (S8) | resolution | the edge at the size of a cell |
 | a flow the lava field forgot stays in its water cell while the ground is not below its top | `Groundwater.lava` (S8) | closure | `lava.ground` drops cold entries; the rock is still there |
-| conduit breccia 1e-4 m/s over the conduit's length, cells within its radius | `GroundStructure`, `Plumbing.breccia` (S8) | calibration | top of Freeze & Cherry's (1979) range for fractured igneous rock (verify) |
+| conduit breccia 1e-4 m/s over the conduit's length, at most 2 km below the vent, cells within its radius | `GroundStructure`, `Plumbing.breccia` (S8) | calibration / limit | top of Freeze & Cherry's (1979) range for fractured igneous rock (verify); maar-diatreme roots end at about 2 km (Lorenz 1986; White & Ross 2011, verify); no decay with depth inside that span (flag) |
 | one fracture per failed cell, spaced by the cell's width along its normal | `Groundwater.project` (S8) | closure | the cubic law k = w³/12s as the tensor k(I − nnᵀ) (Snow 1969) |
-| aperture: slip × tan 5° for shear; the opening while in tension, nothing once closed | `GroundStructure.apertureM` (S8) | calibration / closure | Barton & Choubey (1977) dilation at JRC 10, JCS 100 MPa, σn′ 10 MPa (verify); a mated crack's tens of µm add less than stone's own K |
+| aperture: shear slip × tan 5°, plus the tensile opening while in tension (nothing of it once closed); slip and opening kept apart | `GroundStructure.apertureM` (S8) | calibration / closure | Barton & Choubey (1977) dilation at JRC 10, JCS 100 MPa, σn′ 10 MPa (verify); a mated crack's tens of µm add less than stone's own K |
 | aperture at most 0.23 mm | `GroundStructure.LAMINAR_APERTURE_M` (S8) | limit | the cubic law is laminar up to Re ≈ 10 (Zimmerman et al. 2004, verify), here at a unit gradient; a Darcy model cannot carry turbulent flow |
 | a column's fractures spread over the span of its failed cells | `Groundwater.project` (S8) | closure | keeps the horizontal transmissivity; overstates the vertical path where failed cells lie apart |
 | frozen dike: thickness over the coarse row of its silica, in series below its tip at the K of the table or tip | `Plumbing.dam`, `Groundwater.faceT` (S8) | closure | a dike is unvesicular crystalline rock; one conductivity for the column below the tip |
@@ -2346,7 +2350,8 @@ groups by the text before the first dot. One behaviour per node on every path (c
 | `magma:ashMedianM`, `fluidClastMedianM`, `clastSigmaPhi`, `bombSizeM`, `pdcFinesSizeM`, `clastDensityKgPerM3`, `clastDragCoefficient`, `clastHeatCapacityJPerKgK`, `clastHeatTransferWPerM2K` | `clast.ashMedian`, `clast.fluidMedian`, `clast.sigmaPhi`, `clast.bombSize`, `clast.pdcFinesSize`, `clast.density`, `clast.drag`, `clast.heatCapacity`, `clast.heatTransfer` | settings |
 | `magma:atmosphericPressurePa`, `airDensityKgPerM3`, `waterDensityKgPerM3` | removed (standard atmosphere from elevation; constants) | |
 | `magma:waterAccessCoefficient`, `optimalWaterRatio`, `waterSuppressionDepthM` | `conduit.waterAccess`, `conduit.optimalWaterRatio`, `conduit.waterSuppressionDepth` | settings |
-| `magma:backgroundQuakesPerDay`, `seismicEfficiency` | `unrest.backgroundQuakes`, `unrest.seismicEfficiency` | settings |
+| `magma:backgroundQuakesPerDay` | removed (S8: quakes are failures of the rock; the background is the volcano's one-year mean) | |
+| `magma:seismicEfficiency` | `unrest.seismicEfficiency` | settings |
 | `lavaflow:usePouredLava`, `lavaflow:allowPickUp` | `lava.acceptPoured`, `lava.allowPickUp` | volcano nodes |
 | `bombs:explosionPower:min|max`, `bombs:radius:min|max`, `bombs:delay`, `bombs:baseY` (value or `reset`) | `bombs.power.min|max`, `bombs.radius.min|max`, `bombs.interval`, `bombs.baseY` (a y or `auto`, the old `reset`) | vent nodes (Paper); legacy ranges and timer, flagged in 2.12 |
 | landslide `setAngle`, `config` (commands) | `slide.angle` (degrees or `auto`) | vent node (Paper) |
@@ -3169,7 +3174,7 @@ Delivered as one commit, not S6a/b/c.
   (booked as held) and adds a held recharge (`Reservoir.heldSupplyM3PerS`). Duration targets are
   listed with the holds and cleared by `hold clear`.
 - **Keys**: `MagmaSystemConfig` is gone. Its coefficients are the settings `conduit.*`, `clast.*`,
-  `unrest.backgroundQuakes`, `unrest.seismicEfficiency`; the plumbing copies them into
+  `unrest.seismicEfficiency` (`unrest.backgroundQuakes` was deleted in S8); the plumbing copies them into
   `ConduitConfig` (a plain snapshot for the solver's inner loop) at every step. The atmosphere and
   water densities are constants. `volcano.json` is format 4 (`vent.name`, `nodes`; the driver's
   `magma` section holds only its books).
