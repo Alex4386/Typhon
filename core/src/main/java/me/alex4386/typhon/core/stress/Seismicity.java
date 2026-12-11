@@ -256,6 +256,54 @@ public final class Seismicity {
         loads.add(new double[] {Math.floorDiv(x, c) * c + c / 2.0, Math.floorDiv(z, c) * c + c / 2.0, change});
     }
 
+    // ---- a dike's tip ----
+
+    /**
+     * The stress at block x, z and an elevation from everything but the body {@code withoutId}: what a
+     * dike tip opens against. Ahead of a tip the dike's own term does not set the direction of σ3 (it
+     * is the tip's singular field), so its path is taken from the field without it. What failures left
+     * on the cells ({@link StressCells} offsets) is not in it: that is the cascade's local bookkeeping
+     * (flagged, it does not conserve stress), and a failed cell acts on a dike through its plane.
+     */
+    public void stressWithout(long withoutId, double x, double elevationM, double z, StressField.Sample out) {
+        int skip = -1;
+        for (int i = 0; i < bodies.size(); i++) if (bodies.get(i).id() == withoutId) skip = i;
+        field.at(x, elevationM, z, out, skip);
+    }
+
+    /** The failed cell holding block x, block y, z, or null. */
+    public StressCells.Cell failedAt(int x, int y, int z) {
+        StressCells.Cell c = cells.get(cellX(x), y, cellX(z));
+        return c == null || c.damage == 0 ? null : c;
+    }
+
+    /**
+     * A dike tip opened the intact cell holding block x, y, z in the plane it rose in: the rock failed in
+     * tension there (its K_I reached K_c). The tension that drops is the rock's tensile strength, over a
+     * patch of the cell's half-size: Sneddon's opening and Silver &amp; Jordan's moment, as an opening
+     * failure of {@link #test}. The cell keeps the plane (so a later dike or fluid finds it); it gets no
+     * offset, as the dike's own term carries the stress the crack moved while the dike lives.
+     *
+     * @return the failure, or null where the cell had failed already (an open crack opens without an event)
+     */
+    public Rupture opened(int x, int y, int z, double strikeRad, double dipRad) {
+        int cx = cellX(x), cz = cellX(z);
+        StressCells.Cell cell = cells.get(cx, y, cz);
+        if (cell != null && cell.damage > 0) return null;
+        double xc = cx + size / 2.0, zc = cz + size / 2.0, elevation = scale.elevationM(y + 0.5);
+        double r = Math.min(dxM, scale.elevationM(y + 1) - scale.elevationM(y)) / 2, drop = crust.tensileStrengthPa(elevation);
+        double slip = 8 * (1 - poisson) * drop * r / (3 * Math.PI * shearModulus), l2 = lambda + 2 * shearModulus;
+        double moment = Math.PI * r * r * slip * Math.sqrt((l2 * l2 + 2 * lambda * lambda) / 2);
+        if (cell == null) cell = cells.make(cx, y, cz);
+        cell.damage = 1;
+        cell.plane(strikeRad, dipRad, Double.NaN);
+        cell.slipM += (float) slip;
+        cells.changed(cx, y, cz);
+        failures++;
+        return new Rupture((int) Math.floor(xc), y, (int) Math.floor(zc), elevation, Failure.Mode.TENSILE, strikeRad, dipRad, Double.NaN, drop, slip,
+                moment, r);
+    }
+
     // ---- the step ----
 
     /**

@@ -65,7 +65,6 @@ Every setting is looked up through four layers:
 | `plumbing.supply` | 0.05 | m³/s | live | volcano | Magma entering the deep source of a volcano in dynamics mode. A boundary condition of the site, like the composition of that magma: 0.01 to 0.3 m³/s covers most arc and hotspot volcanoes, and Gaia gives each site its own value. 0 = no source: nothing new forms and what is there freezes. A volcano in manual mode is never supplied. |
 | `plumbing.sourceVolume` | 10000000000 | m³ | live | volcano | Elastic volume of the deep source region. It cannot be observed; with the supply it sets how much magma one pulse carries (volume × compressibility × the pressure the source's wall breaks at) and how long the source takes to fill again. |
 | `plumbing.fractureToughness` | 10000000 | Pa·m^0.5 | live | volcano | What the tip of a dike or sill has to overcome to advance. Field-scale values are 10⁷ to 10⁹, far above laboratory ones. |
-| `plumbing.loadDeflection` | 3 | × | live | volcano | How strongly a rising dike leans away from the weight of high ground, which is what makes flank vents. The physics behind it is a closure, not a solved stress field; 0 turns it off. |
 | `plumbing.maxMoltenDikes` | 8 | dikes | live | volcano | The most dikes a volcano simulates at once. A performance cap, not physics: when it is reached the coldest waiting dike is turned into cells as it is. The number of times this happened is reported. |
 | `plumbing.lockUp` | 0.5 | fraction | live | volcano | The crystal fraction at which a magma mush stops flowing: above it magma is no longer part of an eruptible reservoir. |
 | `plumbing.crystalSize` | 0.002 | m | live | volcano | The size of the crystals that settle to the floor of a reservoir. Settling goes with its square. |
@@ -76,7 +75,7 @@ Every setting is looked up through four layers:
 | `rock.roofStrength` | 20000000 | Pa | live | volcano | The underpressure at which the roof of a drained reservoir founders (a caldera collapse). |
 | `stress.friction` | 0.6 | ratio | live | volcano | Friction coefficient of the crust in the test for where rock breaks (Byerlee 1978). Rock slips on a plane when the shear stress exceeds the cohesion plus this times the normal stress less the pore pressure. |
 | `stress.residualFriction` | 0.5 | ratio | live | volcano | Friction of a plane while it slips. An earthquake drops the shear stress on the plane to this times the normal stress less the pore pressure, so it sets the size of the quakes. |
-| `stress.regionalDifferential` | 1000000 | Pa | live | volcano | How much more compressive the horizontal stress along the site's stress azimuth is than the other directions. A boundary condition: regional tectonics are not modelled. |
+| `stress.regionalDifferential` | 1000000 | Pa | live | volcano | How much more compressive the horizontal stress along the site's stress azimuth is than the other directions. On flat ground dikes strike along that azimuth. A boundary condition: regional tectonics are not modelled. |
 | `unrest.seismicEfficiency` | 0.001 | fraction | live | volcano | The share of the conduit flow's mechanical power that is radiated as volcanic tremor. |
 | `conduit.friction` | 0.02 | ratio | live | volcano | Darcy friction factor of turbulent magma flow in the conduit (Wilson & Head 1981). |
 | `conduit.fragmentationPorosity` | 0.75 | fraction | live | volcano | Gas volume fraction at which rising magma foam breaks into fragments: where an eruption turns explosive. |
@@ -153,7 +152,6 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `plumbing.supply` | 0 to 1000000 |
 | `plumbing.sourceVolume` | 1000 to 1e15 |
 | `plumbing.fractureToughness` | 1 to 1e12 |
-| `plumbing.loadDeflection` | 0 to 1000 |
 | `plumbing.maxMoltenDikes` | 0 to 1024 |
 | `plumbing.lockUp` | 0.1 to 0.9 |
 | `plumbing.crystalSize` | 0.00001 to 1 |

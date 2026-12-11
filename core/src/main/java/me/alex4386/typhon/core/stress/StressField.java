@@ -199,6 +199,11 @@ public final class StressField {
 
     /** The stress, pore pressure and tie direction at block x, z and an elevation in m. */
     public void at(double x, double elevationM, double z, Sample out) {
+        at(x, elevationM, z, out, -1);
+    }
+
+    /** As {@link #at(double, double, double, Sample)}, without the body added as the {@code skip}-th (from 0; −1 for none). */
+    public void at(double x, double elevationM, double z, Sample out, int skip) {
         StressTensor s = out.stress.clear();
         double e = x * metresPerBlock, n = -z * metresPerBlock;
         if (elevationM < referenceM) {
@@ -219,7 +224,9 @@ public final class StressField {
         StressTensor term = new StressTensor();
         double largest = 0, tieE = 0, tieN = 0;
         double[] tie = new double[2];
-        for (Source source : sources) {
+        for (int i = 0; i < sources.size(); i++) {
+            if (i == skip) continue;
+            Source source = sources.get(i);
             term.clear();
             tie[0] = tie[1] = 0;
             if (!source.add(this, e, n, up, term, tie)) continue;
@@ -234,6 +241,17 @@ public final class StressField {
         out.tieE = tieE;
         out.tieN = tieN;
         out.porePa = pore.pressurePa(x, elevationM, z);
+    }
+
+    /**
+     * The isotropic part of {@link #at} at a point (Pa, compression positive): the weight of the crust
+     * from the reference surface down, or within the edifice the weight of the rock above the point. A
+     * fluid at this pressure plus its overpressure is what {@link Failure} and a dike's path compare.
+     */
+    public double lithostaticPa(double x, double elevationM, double z) {
+        if (elevationM < referenceM) return lithostaticPa(elevationM);
+        double local = surfaceAt(x, z);
+        return crust.densityAt(local) * GRAVITY * Math.max(0, local - elevationM);
     }
 
     /** Weight of the crust from the reference surface down to an elevation (Pa); the top layer's density above the column's top. */

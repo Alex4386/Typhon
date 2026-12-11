@@ -33,7 +33,8 @@ public final class Dike extends Sheet {
     }
 
     /** Why a tip stopped. */
-    public enum Arrest { NONE, TOUGHNESS, NEUTRAL, FROZE, SURFACE, MERGED }
+    /** Why it stopped rising; {@code TURNED}: the plane it opens in at its tip dips too gently to rise in. */
+    public enum Arrest { NONE, TOUGHNESS, NEUTRAL, FROZE, SURFACE, MERGED, TURNED }
 
     public State state = State.PROPAGATING;
     public Arrest arrest = Arrest.NONE;
@@ -42,6 +43,13 @@ public final class Dike extends Sheet {
     /** Base and tip: block x and z (fractional), elevation over the datum (m). */
     public double baseX, baseZ, baseM, tipX, tipZ, tipM;
     public double breadthM, openingM, strikeRad;
+    /**
+     * The plane its tip opens in: strike, and dip (rad, down to the right of the strike, π/2
+     * vertical). The tip rises up that dip. The blade is one vertical rectangle between its base and
+     * its tip, along {@link #strikeRad}, the strike it started with (flagged: turning the whole blade
+     * with its tip would move a body kilometres long at every layer).
+     */
+    public double tipStrikeRad, dipRad = Math.PI / 2;
     /** Length run along the strike (m), for a lateral dike. */
     public double lateralM;
     public double speedMPerS, stalledS;
@@ -103,6 +111,8 @@ public final class Dike extends Sheet {
         o.addProperty("breadthM", breadthM);
         o.addProperty("openingM", openingM);
         o.addProperty("strikeRad", strikeRad);
+        o.addProperty("tipStrikeRad", tipStrikeRad);
+        o.addProperty("dipRad", dipRad);
         o.addProperty("lateralM", lateralM);
         o.addProperty("stalledS", stalledS);
         o.addProperty("sill", sill);
@@ -112,7 +122,7 @@ public final class Dike extends Sheet {
 
     static Dike fromJson(JsonObject o) throws IOException {
         Json.keys(o, "dike", "id", "magma", "volumeM3", "areaM2", "enthalpyJ", "ageS", "deliveredToS", "deformedM3", "state", "arrest", "feed", "baseX",
-                "baseZ", "baseM", "tipX", "tipZ", "tipM", "breadthM", "openingM", "strikeRad", "lateralM", "stalledS", "sill", "target");
+                "baseZ", "baseM", "tipX", "tipZ", "tipM", "breadthM", "openingM", "strikeRad", "tipStrikeRad", "dipRad", "lateralM", "stalledS", "sill", "target");
         Dike d = new Dike(Json.int32(o, "id"), Plumbing.magma(Json.object(o, "magma")));
         d.read(o);
         try {
@@ -131,6 +141,8 @@ public final class Dike extends Sheet {
         d.breadthM = Json.number(o, "breadthM");
         d.openingM = Json.number(o, "openingM");
         d.strikeRad = Json.number(o, "strikeRad");
+        d.tipStrikeRad = Json.number(o, "tipStrikeRad");
+        d.dipRad = Json.number(o, "dipRad");
         d.lateralM = Json.number(o, "lateralM");
         d.stalledS = Json.number(o, "stalledS");
         d.sill = Json.int32(o, "sill");

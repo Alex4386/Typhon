@@ -26,8 +26,10 @@ import me.alex4386.typhon.core.settings.Durations;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.store.Json;
+import me.alex4386.typhon.core.stress.DikePlane;
 import me.alex4386.typhon.core.stress.PorePressure;
 import me.alex4386.typhon.core.stress.Seismicity;
+import me.alex4386.typhon.core.stress.StressField;
 import me.alex4386.typhon.core.water.WaterBudget;
 
 import java.io.IOException;
@@ -72,8 +74,12 @@ public final class Plumbing {
     static final double CRYSTAL_CONTRAST = 300, HINDERED_EXPONENT = 4.65;
     /** Creep of the wall rock: viscosity at 700 °C (Pa s) and activation energy (J/mol). */
     static final double WALL_VISCOSITY_PA_S = 1e19, WALL_ACTIVATION = 3e5, WALL_REFERENCE_K = 973.15;
-    /** Depth over which the weight of high ground bends a dike (m). */
-    static final double LOAD_DEPTH_M = 1500;
+    /**
+     * A dike whose plane dips less than this stops rising and settles (where a sill may open): the
+     * sheet then runs further than it rises, and the sill is the closer of the two forms this model has
+     * (flagged: a representation limit, not a physical threshold).
+     */
+    static final double DIKE_LEAST_DIP_RAD = Math.PI / 4;
     /** A sprint aims at this many steps per repose of the source, and at most this much volcano time per step (s). */
     static final double SPRINT_STEPS_PER_REPOSE = 50, SPRINT_MAX_STEP_S = 1e7;
     /** A sprint halves its pace while the heat field is further behind than this (s of the world's clock). */
@@ -822,7 +828,9 @@ public final class Plumbing {
             d.tipM = level;
             d.baseM = level - b;
             d.breadthM = b;
-            d.strikeRad = site.stressAzimuthRad;
+            d.strikeRad = d.tipStrikeRad = site.stressAzimuthRad;
+            d.dipRad = Math.PI / 2;
+            steer(d, d.tipX, level, d.tipZ, p, domain);
             d.add(volumeM3, magma, world.cells);
             d.areaM2 = b * b;
             d.openingM = d.thicknessM();
@@ -1347,18 +1355,44 @@ public final class Plumbing {
             now.add(Seismicity.Sheet.sill(SHEET_IDS + sill.id, sill.x, sill.elevationM, sill.z, sill.radiusM, sill.volumeM3 / sill.areaM2));
         }
         double block = domain.scale.horizontalMetresPerBlock();
-        s.update(now, work, r -> {
-            stepFailures++;
-            failures++;
-            event(new PlumbingEvent.Quake(SeismicEvent.of(r.x(), r.y(), r.z(), r.momentNm(), r.strikeRad(), r.dipRad(), r.rakeRad())));
-            // the slip, or the opening, moves the ground
-            double depth = surfaceM(r.x() + 0.5, r.z() + 0.5, domain) - r.elevationM(), potency = r.slipM() * Math.PI * r.radiusM() * r.radiusM();
-            if (r.mode() == me.alex4386.typhon.core.stress.Failure.Mode.SHEAR) {
-                world.deformation.shear(r.x() + 0.5, r.z() + 0.5, depth, r.strikeRad(), r.dipRad(), r.rakeRad(), potency, nu, block);
-            } else {
-                world.deformation.mogi(r.x() + 0.5, r.z() + 0.5, depth, potency, nu, block);
-            }
-        });
+        s.update(now, work, r -> quake(r, true, domain));
+    }
+
+    /** A failure of the crust is a quake; unless a body's own opening already moved the ground for it, its slip or opening does. */
+    private void quake(Seismicity.Rupture r, boolean moveGround, ScaleDomain domain) {
+        stepFailures++;
+        failures++;
+        event(new PlumbingEvent.Quake(SeismicEvent.of(r.x(), r.y(), r.z(), r.momentNm(), r.strikeRad(), r.dipRad(), r.rakeRad())));
+        if (!moveGround) return;
+        double block = domain.scale.horizontalMetresPerBlock();
+        double depth = surfaceM(r.x() + 0.5, r.z() + 0.5, domain) - r.elevationM(), potency = r.slipM() * Math.PI * r.radiusM() * r.radiusM();
+        if (r.mode() == me.alex4386.typhon.core.stress.Failure.Mode.SHEAR) {
+            world.deformation.shear(r.x() + 0.5, r.z() + 0.5, depth, r.strikeRad(), r.dipRad(), r.rakeRad(), potency, nu, block);
+        } else {
+            world.deformation.mogi(r.x() + 0.5, r.z() + 0.5, depth, potency, nu, block);
+        }
+    }
+
+    /**
+     * The plane a dike's tip opens in at block x, z and an elevation, with the magma
+     * {@code overpressurePa} over the confining pressure there ({@link DikePlane}): normal to σ3 of the
+     * field without the dike itself, or a failed plane the magma can open. Strike and dip; the caller
+     * gives them to the dike once its tip moves (a stalled dike does not turn, so its body stays put).
+     */
+    private double[] plane(Dike d, double x, double elevationM, double z, double overpressurePa, ScaleDomain domain) {
+        Seismicity s = seismicity(domain);
+        StressField.Sample sample = new StressField.Sample();
+        s.stressWithout(SHEET_IDS + d.id, x, elevationM, z, sample);
+        double magmaPa = s.field.lithostaticPa(x, elevationM, z) + overpressurePa;
+        int y = (int) Math.floor(domain.scale.yAtElevation(elevationM));
+        return DikePlane.choose(sample.stress, magmaPa, s.failedAt((int) Math.floor(x), y, (int) Math.floor(z)), d.tipStrikeRad, d.dipRad);
+    }
+
+    /** Gives a new dike the plane at its start: its blade takes that strike, and keeps it. */
+    private void steer(Dike d, double x, double elevationM, double z, double overpressurePa, ScaleDomain domain) {
+        double[] plane = plane(d, x, elevationM, z, overpressurePa, domain);
+        d.strikeRad = d.tipStrikeRad = plane[0];
+        d.dipRad = plane[1];
     }
 
     private static double radiusM(double volumeM3) {
@@ -1576,10 +1610,11 @@ public final class Plumbing {
         d.baseM = d.tipM = from.topM();
         // a blade is taken no broader than it can grow tall (flagged closure: breadth is not solved for)
         d.breadthM = Math.max(domain.grid.dxM(), Math.min(from.breadthM(), surfaceM(d.baseX, d.baseZ, domain) - d.baseM));
-        // on flat ground a dike strikes along the regional stress; under a load it runs down the slope (radial)
-        double[] slope = new double[2];
-        world.slope(domain, (int) Math.floor(d.baseX), (int) Math.floor(d.baseZ), slope);
-        d.strikeRad = Math.hypot(slope[0], slope[1]) > 0.02 ? Math.atan2(slope[1], slope[0]) : site.stressAzimuthRad;
+        // the plane normal to σ3 just above the body (or a failed plane there); where σ3 is not resolved, the regional strike
+        d.strikeRad = d.tipStrikeRad = site.stressAzimuthRad;
+        d.dipRad = Math.PI / 2;
+        double above = d.tipM + domain.grid.dyM((int) Math.floor(domain.scale.yAtElevation(d.tipM))) / 2;
+        steer(d, d.tipX, above, d.tipZ, Math.max(0, from.overpressurePa()), domain);
         dikes.add(d);
         everHeld = true;
     }
@@ -1845,7 +1880,7 @@ public final class Plumbing {
             else settle(d, body, domain);
         }
         double left = dtS;
-        double[] slope = new double[2];
+        double[] move = new double[2];
         for (int guard = 0; d.state == Dike.State.PROPAGATING && left > 0 && guard < 4096; guard++) {
             double surface = surfaceM(d.tipX, d.tipZ, domain);
             if (d.tipM >= surface - 1e-6) {
@@ -1876,6 +1911,14 @@ public final class Plumbing {
                 break;
             }
             double dh = Math.min(Math.min(v * left, domain.grid.dyM(tipY)), surface - d.tipM);
+            // the rock ahead decides the plane, once per cell the tip enters
+            double[] plane = (int) Math.floor(domain.scale.yAtElevation(d.tipM + dh)) != tipY ? plane(d, d.tipX, d.tipM + dh, d.tipZ, tip, domain)
+                    : new double[] {d.tipStrikeRad, d.dipRad};
+            if (plane[1] < DIKE_LEAST_DIP_RAD) {
+                d.arrest = Dike.Arrest.TURNED;
+                settle(d, body, domain);
+                break;
+            }
             double need = w * d.breadthM * dh;
             if (attached) {
                 // it grows by what the body it left can give
@@ -1897,12 +1940,17 @@ public final class Plumbing {
                 }
                 d.baseM = Math.min(d.tipM + dh - 1, d.baseM + dh);
             }
-            world.slope(domain, (int) Math.floor(d.tipX), (int) Math.floor(d.tipZ), slope);
-            double lean = -settings.get(Settings.PLUMBING_LOAD_DEFLECTION) * Math.exp(-(surface - d.tipM) / LOAD_DEPTH_M) * dh
-                    / domain.scale.horizontalMetresPerBlock();
-            d.tipX += lean * slope[0];
-            d.tipZ += lean * slope[1];
+            // it rises in the plane normal to σ3 at its tip: up the dip of that plane (Anderson 1951; Maccaferri et al. 2011)
+            d.tipStrikeRad = plane[0];
+            d.dipRad = plane[1];
+            DikePlane.upDip(d.tipStrikeRad, d.dipRad, dh, domain.scale.horizontalMetresPerBlock(), move);
+            d.tipX += move[0];
+            d.tipZ += move[1];
             d.tipM += dh;
+            // the rock it entered broke in that plane: a line of failed cells behind the tip (step 2's layer)
+            Seismicity.Rupture opened = !(d.tipM < surface) ? null : seismicity(domain).opened((int) Math.floor(d.tipX), (int) Math.floor(domain.scale.yAtElevation(d.tipM)),
+                    (int) Math.floor(d.tipZ), d.tipStrikeRad, d.dipRad);
+            if (opened != null) quake(opened, false, domain);
             d.openingM = w;
             d.speedMPerS = v;
             d.areaM2 = d.breadthM * Math.max(1, d.heightM());

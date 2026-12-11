@@ -378,8 +378,9 @@ fault are what it leaves.
   when it crosses a whole block the terrain is offset there (a scarp), by the block-writing rule
   of the deformation decision.
 - Consumers, each reading the same field:
-  - dikes: the path of least resistance already follows the least compressive stress; it now reads
-    this stress field and prefers failed planes (a dike re-uses a fault);
+  - dikes: a dike's tip opens normal to σ3 of this field (without the dike's own term) and rises
+    in that plane; it takes a failed plane instead where the magma pressure exceeds the normal
+    stress on it (a dike re-uses a fault). Each cell its tip enters fails in tension (S8 step 3);
   - geothermal ground: fumaroles, springs and sulfur line up on fault traces;
   - caldera: `RoofCollapse` drops the block bounded by the ring fault that actually formed;
   - flank collapse and lateral blast (products stage): the slide surface is the connected failed
@@ -1146,17 +1147,19 @@ Where a dike starts and which way it goes are computed, not fixed:
   neutral level) it is the floor or the side, and the dike leaves sideways.
 - Direction: up while the buoyancy drive is positive. At the neutral level with pressure to spare
   but not enough to lift the roof, the dike turns `LATERAL`: a blade propagating along strike at
-  that level, driven by the source pressure minus the viscous loss, tilted down the surface-load
-  gradient. It erupts where falling terrain meets it, which is how vents far down a flank arise.
-- Tilt of a rising dike: down the gradient of surface load (`ρ g h_surface` from `SurfaceModel`,
-  smoothed over a length equal to the tip depth) with `plumbing.loadDeflection` = 3 over a depth
-  scale of 1500 m (hephaestus values; parametrised, flagged). The hephaestus Ornstein–Uhlenbeck
-  noise is removed.
-- Strike: perpendicular to the least compressive stress. Around a pressurised body or under an
-  edifice load that stress is circumferential, so the strike is radial from the body centre or the
-  load maximum; on flat ground with neither it is `plumbing.stressAzimuth` (derived default: hash
-  of the site uid; PINNED; a stand-in for the regional stress the game does not model). Both are
-  flagged as geometric closures in 2.12.
+  that level, driven by the source pressure minus the viscous loss, along the strike its tip
+  last took. It erupts where falling terrain meets it, which is how vents far down a flank arise.
+- Plane and path (S8 step 3, `stress.DikePlane`): at the body and at each cell the tip enters, the
+  dike opens normal to σ3 of the stress field without its own term (Anderson 1951; Maccaferri et
+  al. 2011), and rises up the dip of that plane. A failed plane is taken instead where the magma
+  pressure exceeds the normal stress on it (Delaney et al. 1986). Where σ3 is not resolved (σ2 and
+  σ3 within the 0.01 MPa trigger floor) the dike keeps the nearest plane; a new one starts on
+  `plumbing.stressAzimuth`. On flat ground that is a vertical dike along the azimuth. Under an
+  edifice the load's shear tilts σ3, so the dike leans towards the summit (Pinel & Jaupart 2000;
+  Muller et al. 2001); over a pressurised chamber its hoop tension makes the strike radial
+  (Nakamura 1977). A plane dipping less than 45° stops the dike (it settles; a sill may open).
+  The blade keeps the strike it started with, one vertical rectangle between its base and its
+  tip; only the tip turns (flagged).
 - Starting breadth: the horizontal extent of the nucleating boundary patch whose excess is within
   10 % of the maximum, at least one cell (flagged closure).
 - Which path takes new excess: the one that needs the least overpressure. An open molten dike
@@ -1514,7 +1517,6 @@ All are registered in a class loaded together with `Settings`, and listed in
 | `plumbing.supply` | 0.05 m³/s | VOLCANO, LIVE | deep supply of the site (0 = none) |
 | `plumbing.sourceVolume` | 1e10 m³ | VOLCANO, LIVE | elastic volume of the deep source |
 | `plumbing.fractureToughness` | 1e7 Pa·m^0.5 | VOLCANO, LIVE | K_c |
-| `plumbing.loadDeflection` | 3 | VOLCANO, LIVE | dike tilt per unit load slope |
 | `plumbing.stressAzimuth` | auto: from the site uid | VOLCANO, PINNED | regional stress direction |
 | `plumbing.maxMoltenDikes` | 8 | VOLCANO, LIVE | performance budget |
 | `plumbing.lockUp` | 0.5 | VOLCANO, LIVE | crystal fraction where a mush stops flowing |
@@ -1560,7 +1562,7 @@ Everything not derived. Material properties and published law coefficients are n
 | join at lock-up − 0.05, leave at lock-up | reservoir labelling | numerical hysteresis | keeps a mushy margin from relabelling every step |
 | mix to the mean when pooled | reservoir | closure | a convecting body is taken as well mixed; zoning inside it is lost |
 | sheet hand-over at `sheetM ≥ 0.5` | thin sheets | numerical | majority rule, the same as `m ≥ 0.5` |
-| dike strike radial / `stressAzimuth`; breadth = patch within 10 % of the maximum excess; excess to the path needing least overpressure | dike geometry | geometric closures | stand-ins for a stress solution that is out of scope; each has a physical reading (2.6) |
+| dike plane from σ3 of the stress field, `stressAzimuth` where σ3 is not resolved; breadth = patch within 10 % of the maximum excess; excess to the path needing least overpressure | dike geometry | geometric closures | stand-ins for a stress solution that is out of scope; each has a physical reading (2.6) |
 | laccolith transition at R > depth | sills | physical criterion | roof bending overtakes elastic opening (Pollard & Johnson 1973, *(verify)*) |
 | `rock.roofStrength` 2e7 Pa | roof collapse | uncertain coefficient | rock-mass strength at km scale, order of magnitude; setting |
 | `plumbing.crystalSize` 2 mm | settling | uncertain coefficient | typical phenocryst; setting |
@@ -1580,7 +1582,8 @@ Everything not derived. Material properties and published law coefficients are n
 | `effects.copperDose`, `effects.cookDose` | effects | gameplay | no physical single value at block scale |
 | write shares 50 / 25 / 12.5 / 12.5 %, world slice floor 5 % | budgets | performance | keep every writer and every world moving |
 | legacy `recovery.soilChance`, `recovery.treeChance`, `bombs.interval`, `bombs.count.min|max`, `bombs.power.min|max`, `bombs.radius.min|max` | Paper engines not rebuilt in this stage | legacy rolls and timers | kept unchanged until the succession and products stages replace them; they are random draws and are listed here so nobody takes them for physics |
-| `plumbing.loadDeflection` 3, 1500 m | dike path | parametrised | hephaestus values; a full stress solution is out of scope |
+| dike stops rising where its plane dips under 45° | dike path (S8) | representation limit | the sheet then runs further than it rises; the sill is the closer of the two forms the model has |
+| a dike tip's broken cell drops the rock's tensile strength, no offset kept | `Seismicity.opened` (S8) | closure | the rock failed at T; the dike's own Okada term carries the stress while it lives |
 | `plumbing.stressAzimuth` from a hash | dike strike on flat ground | boundary condition | regional tectonics is not modelled; fixed per site, not drawn per event |
 | `plumbing.maxMoltenDikes` 8 | plumbing | performance | not physics; when hit the excess stays as overpressure and `dikeCapHits` is reported |
 | Gaia site choice, supply, composition, `gaia.siteAge` | Gaia | boundary conditions | world generation: one seeded draw per site, never per event |

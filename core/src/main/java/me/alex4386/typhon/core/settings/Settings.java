@@ -202,10 +202,6 @@ public final class Settings {
             Apply.LIVE, Scope.VOLCANO, 1, 1e12, 1e7, "Pa·m^0.5",
             "Fracture toughness of the crust: what a dike or sill tip has to overcome"));
 
-    public static final Setting PLUMBING_LOAD_DEFLECTION = register(Setting.number("plumbing.loadDeflection",
-            Apply.LIVE, Scope.VOLCANO, 0, 1000, 3, "×",
-            "How strongly a rising dike leans away from the weight of high ground"));
-
     /** Performance cap; when it is hit the coldest dike that waits is handed to the cells as it is, and the hits are reported. */
     public static final Setting PLUMBING_MAX_MOLTEN_DIKES = register(Setting.number("plumbing.maxMoltenDikes",
             Apply.LIVE, Scope.VOLCANO, 0, 1024, 8, "dikes",
