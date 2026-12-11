@@ -93,13 +93,13 @@ public interface HostWorld {
 
     /**
      * Whether block expression may replace this block: natural ground that nobody would miss. Not air,
-     * fluids, plants, block entities, unbreakable or protected blocks; ore only if {@code ores}
-     * ({@code express.replaceOres}). Only asked where {@link #open} is true. A host overrides it with
-     * what it knows of its blocks.
+     * fluids, plants, block entities, unbreakable or protected blocks. Natural ore is ground like the
+     * rock around it. Only asked where {@link #open} is true. A host overrides it with what it knows
+     * of its blocks.
      */
-    default boolean convertible(int x, int y, int z, boolean ores) {
+    default boolean convertible(int x, int y, int z) {
         BlockKind kind = kind(x, y, z);
-        return ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW && (ores || kind != BlockKind.ORE);
+        return ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW;
     }
 
     /**

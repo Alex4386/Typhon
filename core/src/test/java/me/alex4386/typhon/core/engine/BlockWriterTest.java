@@ -98,9 +98,9 @@ class BlockWriterTest {
         w.receipt(BlockWriter.MAGMA, (x, y, z, kind, mode, done) -> receipts.add(x + ":" + (done ? "written" : "refused")));
         w.newTick(800);
         w.place(BlockWriter.MAGMA, 0, 64, 0, BlockKind.LAVA, BlockWriter.MODE_NATURAL);      // rock
-        w.place(BlockWriter.MAGMA, 1, 64, 0, BlockKind.LAVA, BlockWriter.MODE_NATURAL);      // ore: refused
-        w.place(BlockWriter.MAGMA, 1, 63, 0, BlockKind.LAVA, BlockWriter.MODE_NATURAL_ORES); // rock, ores allowed
-        w.place(BlockWriter.MAGMA, 2, 64, 0, BlockKind.LAVA, BlockWriter.MODE_NATURAL_ORES); // a chest: refused
+        w.place(BlockWriter.MAGMA, 1, 64, 0, BlockKind.LAVA, BlockWriter.MODE_NATURAL);      // ore: ground like rock
+        w.place(BlockWriter.MAGMA, 1, 63, 0, BlockKind.LAVA, BlockWriter.MODE_NATURAL);      // rock
+        w.place(BlockWriter.MAGMA, 2, 64, 0, BlockKind.LAVA, BlockWriter.MODE_NATURAL);      // a chest: refused
         w.place(BlockWriter.MAGMA, 3, 64, 0, BlockKind.GABBRO, BlockWriter.MODE_OWN);        // still lava
         w.place(BlockWriter.MAGMA, 4, 64, 0, BlockKind.GABBRO, BlockWriter.MODE_OWN);        // not lava any more: refused
         w.place(BlockWriter.MAGMA, 5, 65, 0, BlockKind.AIR, BlockWriter.MODE_DRY);           // water
@@ -114,10 +114,10 @@ class BlockWriterTest {
 
         w.flush(0, 0, world);
         assertEquals(1, world.placeCalls, "one bulk call per chunk");
-        assertEquals(List.of("0:written", "1:refused", "1:written", "2:refused", "3:written", "4:refused", "5:written", "6:written", "6:refused",
+        assertEquals(List.of("0:written", "1:written", "1:written", "2:refused", "3:written", "4:refused", "5:written", "6:written", "6:refused",
                 "7:refused"), receipts);
         assertEquals(BlockKind.LAVA, world.kind(0, 64, 0));
-        assertEquals(BlockKind.ORE, world.kind(1, 64, 0));
+        assertEquals(BlockKind.LAVA, world.kind(1, 64, 0));
         assertEquals(BlockKind.LAVA, world.kind(1, 63, 0));
         assertEquals(BlockKind.OTHER, world.kind(2, 64, 0));
         assertEquals(BlockKind.GABBRO, world.kind(3, 64, 0));
@@ -127,8 +127,8 @@ class BlockWriterTest {
         assertEquals(BlockKind.ROCK, world.kind(6, 64, 0));
         assertEquals(BlockKind.ROCK, world.kind(7, 64, 0));
         assertEquals(1, world.altered(Alteration.BAKE.ordinal()));
-        assertEquals(5, w.written(BlockWriter.MAGMA));
-        assertEquals(5, w.refused(BlockWriter.MAGMA));
+        assertEquals(6, w.written(BlockWriter.MAGMA));
+        assertEquals(4, w.refused(BlockWriter.MAGMA));
         assertEquals(1, w.written(BlockWriter.ALTER));
 
         receipts.clear();

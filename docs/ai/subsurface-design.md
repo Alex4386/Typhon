@@ -1463,7 +1463,6 @@ All are registered in a class loaded together with `Settings`, and listed in
 | `rock.crustSilica`, `rock.deepCrustSilica` | 66, 58 wt% | WORLD, LIVE | SiO2 of the stone and deepslate families (what chambers assimilate) |
 | `scale.sulfurDisplayThickness` | 0.02 m | VOLCANO, LIVE | real sulfur crust shown as one `SULFUR` block |
 | `scale.sheetDisplayThickness` | 1 m | VOLCANO, LIVE | real thickness of a dike, sill or conduit from which it is drawn as a one-block sheet |
-| `express.replaceOres` | off | WORLD toggle | whether magma and baking may replace ore blocks |
 | `gas.layerHeight`, `gas.eddyDiffusivity`, `gas.entrainment`, `gas.scrubLength` | 10 m, 5 m²/s, 0.01 m/s, 100 m | WORLD, LIVE | surface gas layer and scrubbing |
 | `geo.reservoirDepth` | 10 m | WORLD, LIVE | shallow depth that features read |
 | `plumbing.supply` | 0.05 m³/s | VOLCANO, LIVE | deep supply of the site (0 = none) |
@@ -1771,7 +1770,7 @@ boolean climate(int x, int z, float[] out);
 void alter(int n, int[] xs, int[] ys, int[] zs, byte[] ops);
 default int aquiferLevel(int x, int y, int z) { return UNKNOWN; }       // generator aquifer, optional
 default void setBiome(int x, int y, int z, String biomeId) {}           // optional, only with world.biomeChanges
-/** Whether expression may replace this block: natural ground, and ores only with express.replaceOres. */
+/** Whether expression may replace this block: natural ground, ore included. */
 boolean convertible(int x, int y, int z);
 // Host
 Collection<Viewer> viewers(HostWorld world);        // snapshots: uuid, position, look target, held tool, mod version or 0
@@ -1798,10 +1797,9 @@ Which blocks of a cell are filled: the cell's blocks are ranked by the magma fra
 bilinearly from the neighbouring cells to each block centre (ties by local index), so bodies are
 smooth and the count stays volume-true; sheets rank along their plane. Only natural ground is
 replaced (`MODE_CONVERT`, `HostWorld.convertible`): air, fluids, block entities, protected blocks
-and player builds are left alone, and such a block is simply not `shown`. Ores are not natural
-ground unless `express.replaceOres` is on (default off): a chamber grows around ore blocks and does
-not destroy a world's resources; with the toggle on they are assimilated like stone. Air is filled
-only by `Breach`.
+and player builds are left alone, and such a block is simply not `shown`. Natural ore is ground
+like the rock around it and melts with it; it is not booked or returned later. Air is filled only by
+`Breach`.
 
 Display blocks of a thin sheet stand for more volume than the sheet has there. Removing one debits
 the sheet by one block's real volume, clamped to what the sheet holds; a sheet that reaches zero is
@@ -2473,7 +2471,7 @@ Core JUnit; benchmarks use `BenchmarkReport`, print numbers and never assert tim
 | Runtime, threads (S1, completed in S4) | a `TestWorld` that refuses every access outside `serve` of the owning chunk (the Folia contract): engines step, reads are requested and served, nothing touches the world from `tick`; `FieldView` equals `Fields` one tick later and is readable without the lock from another thread; world slices of `budget.tickMillis` sum to the total; a chunk load performs no bulk read |
 | Water, steam, gas (S2) | a bucket of water and a 3-block puddle are not fixed heads, a lake is; a fully flooded cave gives a one-sided constraint; a steam column crossing sections of different rate classes conserves energy; each `speed.*` multiplier changes the time to a steady state and not the state; steady head between two fixed heads (analytic parabola); mound relaxation; budget imbalance at rounding level; input priority (surface > aquifer > recharge); sleep and wake; cave observer finds a flooded cave and a lava pocket; boiling latent-heat balance; heat pipe moves energy upward; no boiling above the critical point; gas mass budget closes; CO2 pools in a bowl; scrubbing yields sulfur mass; `speed.hydrothermal` and `speed.gasDiffusion` scaling; minimal inspect line equals `Fields` |
 | Plumbing (S3) | dike arrests by toughness, by neutral buoyancy at the stone/deepslate step, by freezing; parameter sweep of crust densities and magma water (report + assert that all three outcomes occur in the sweep); a warmer path travels further; a dike from a body denser than its walls leaves sideways and a lateral dike erupts down-slope; sill volume law, rim freezing and laccolith thickening; a thin sheet keeps its own temperature, freezes after `t_s` and hands exactly its volume and enthalpy to the cells; repeated sills at high supply build a reservoir, at low supply only a pluton (both directions); the same run at `speed.plumbing` 1 and 1000 gives the same body at 1/1000 of the time (within tolerance) and the same eruption volume; pooled reservoir: cost per step independent of cell count, energy exchanged through pool faces conserved, un-pooling restores per-cell state; hysteresis prevents relabel thrash at a mushy margin; two volcanoes' bodies merge into one reservoir; dike cap hit keeps the overpressure; simulated incubation time within a factor of 3 of the closed form; assimilation raises silica, lowers T, conserves energy and SiO2/H2O/CO2/S mass to 1e-6; cooling: crystals rise, the reservoir leaves the list, cells end plutonic by silica; merge and split labelling; connection relaxation exact at any step; a dynamics eruption starts only through a surface-reaching dike and off-summit arrival raises `FlankBreakout`; groundwater inflow makes the classifier say PHREATOMAGMATIC; manual feed delivers the configured flux for effusive and explosive styles, is booked as `manualIn`, never ends by itself and feeds heat and gas; `start … reservoir` erupts and ends by physics; a pressurised body ruptures in manual mode too; mode switch keeps state and the stated conduit rules; ageing with hydrothermal held steady equals stepping the same time with hydrothermal off; an ageing job survives a save and reopen; aged eruptions are recorded and write no block; a site in a world with no lava level; volcano.json format 2 round trip; no `Random` in new packages (grep test) |
-| Expression (S4) | lava inside, magma-block margin, pluton after cooling, baked aureole; block count equals volume; `holds` true exactly for shown lava; write budget shared and respected, with every class getting its share during a large eruption; nothing is held for unloaded sections and they catch up when observed; a conduit and a 1 m dike are drawn as continuous blocks; ores are left alone unless `express.replaceOres`; removing display blocks never debits more than the sheet holds; reconcile: mined lava lowers `m` and `h`, changed pluton is released, water contact is consumed; breach fills a cavity and withdraws volume, a locked body does not flow; unverified sections stay closed |
+| Expression (S4) | lava inside, magma-block margin, pluton after cooling, baked aureole; block count equals volume; `holds` true exactly for shown lava; write budget shared and respected, with every class getting its share during a large eruption; nothing is held for unloaded sections and they catch up when observed; a conduit and a 1 m dike are drawn as continuous blocks; ore melts like the rock around it; removing display blocks never debits more than the sheet holds; reconcile: mined lava lowers `m` and `h`, changed pluton is released, water contact is consumed; breach fills a cavity and withdraws volume, a locked body does not flow; unverified sections stay closed |
 | Geothermal (S5) | each feature appears from fields only and retires; determinism (same inputs → same features); sulfur blocks equal deposited mass at the display thickness; features do not align to the cell grid on sloping ground; pool support blocks give the vanilla states (game test); `EffectRules` and `GasHazard` limits; sea water is never removed; `AlterationTable` covers the legacy table including stone and copper |
 | Commands (S6) | unique paths and permissions; every node has help; dispatch and completion goldens; chat reply and web `Reply.data` come from one executor; generated `plugin.yml` permissions equal the tree; `docs` command table generated from the tree and compared (like `SettingsDocTest`); old names are not accepted; every command runs from a console sender when given `at …`; settings and nodes never share a prefix |
 | Inspect, protocol (S7) | session lifecycle, pins and ring buffers; probe depth; sample equals `Fields`; v2 round trip of every message; `PART` reassembly of a 3 MiB state; hostile lengths and stream floods; feed range filter, versioning and byte budget; fallback selection by `modVersion` |
@@ -3327,7 +3325,7 @@ For the owner to decide:
 3. `ManualFeed` creates magma (booked as `manualIn`) rather than draining an existing reservoir;
    `start … reservoir` is the way to erupt real stored magma by hand. Confirm that this is what
    "manual keeps working" should mean.
-4. `express.replaceOres` defaults to off (chambers leave ores in place).
+4. Settled 2026-12-11: natural ore melts with its rock; there is no `express.replaceOres`.
 5. A body that ruptures in manual mode still sends dikes and can erupt; `plumbing freeze` and
    `pause` are the user's ways to prevent it. The alternative is a mode that suppresses physics,
    which the principles rule out.

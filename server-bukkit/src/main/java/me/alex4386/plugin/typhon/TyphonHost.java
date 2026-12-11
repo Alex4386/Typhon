@@ -304,13 +304,13 @@ public final class TyphonHost implements Host {
             }
         }
 
-        /** Natural ground nobody would miss: no container, nothing unbreakable; ore only where the world allows it. */
+        /** Natural ground nobody would miss, ore included: no container, nothing unbreakable. */
         @Override
-        public boolean convertible(int x, int y, int z, boolean ores) {
+        public boolean convertible(int x, int y, int z) {
             Block block = world.getBlockAt(x, y, z);
             Material there = block.getType();
             BlockKind kind = TyphonHost.kind(there);
-            return HostWorld.ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW && (ores || kind != BlockKind.ORE)
+            return HostWorld.ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW
                     && there.getHardness() >= 0 && !(block.getState(false) instanceof TileState);
         }
 

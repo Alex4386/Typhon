@@ -104,7 +104,6 @@ Every setting is looked up through four layers:
 | `gaia.siteAge` | 10000 | yr | live | world | The years of history a volcano that Gaia creates lives through before players meet it: a sprint in the background, through eruptions, which places no blocks. |
 | `world.blockWrites` | 800 | blocks/tick | live | world | The most blocks all of Typhon's engines together write to a world per tick. Lava flows get half, magma a quarter, and surface features and rock alteration an eighth each; a share nobody uses goes to the others. |
 | `scale.sheetDisplayThickness` | 1 | m | live | volcano | Real thickness from which a dike, a sill or a conduit is drawn as blocks, one block thick. Thinner sheets exist in the simulation only. |
-| `express.replaceOres` | 0 (off) | toggle | live | world | Whether magma, and the heat around it, may replace ore blocks. Off: ores stay where magma is drawn around them. |
 | `effects.breach` | 1 (on) | toggle | live | world | Whether magma under pressure flows into caves and tunnels that reach it, and breaks thin walls. Off: a body that is dug into stays where it is. |
 | `scale.sulfurDisplayThickness` | 0.02 | m | live | volcano | Real thickness of a sulfur crust that is shown as one block of sulfur. A real crust is centimetres thick, so a block stands for much less sulfur than it would hold. |
 | `effects.evaporation` | 1 (on) | toggle | live | world | Whether ground hotter than boiling boils away water standing on it and refuses water buckets. Seas and rivers are never boiled away. |

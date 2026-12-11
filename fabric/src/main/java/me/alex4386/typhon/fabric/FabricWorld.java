@@ -246,13 +246,13 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         }
     }
 
-    /** Natural ground nobody would miss: no block entity, nothing unbreakable; ore only where the world allows it. */
+    /** Natural ground nobody would miss, ore included: no block entity, nothing unbreakable. */
     @Override
-    public boolean convertible(int x, int y, int z, boolean ores) {
+    public boolean convertible(int x, int y, int z) {
         BlockPos pos = new BlockPos(x, y, z);
         BlockState there = level.getBlockState(pos);
         BlockKind kind = kind(there);
-        return HostWorld.ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW && (ores || kind != BlockKind.ORE)
+        return HostWorld.ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW
                 && !there.hasBlockEntity() && there.getDestroySpeed(level, pos) >= 0;
     }
 

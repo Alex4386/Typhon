@@ -144,18 +144,19 @@ class BlockExpressionTest {
     }
 
     @Test
-    void oresAreLeftAloneUnlessTheWorldSaysOtherwise() throws IOException {
-        for (int replace = 0; replace <= 1; replace++) {
-            try (ExpressRig rig = new ExpressRig()) {
-                if (replace == 1) assertTrue(rig.runtime.settings.set(Settings.EXPRESS_REPLACE_ORES, 1).applied());
-                for (int i = 0; i < 6; i++) rig.world.set(X0 + 2 * i, Y0 + i, Z0 + i, BlockKind.ORE);
-                rig.world.set(0, 20, 0, BlockKind.OTHER); // somebody's chest
-                body(rig);
-                rig.settle();
-                assertEquals(replace == 1 ? 0 : 6, rig.count(X0, Y0, Z0, X1, Y1, Z1, BlockKind.ORE));
-                assertEquals(BlockKind.OTHER, rig.world.kind(0, 20, 0), "what is not natural ground is never replaced");
-                assertEquals(2048 - 1 - (replace == 1 ? 0 : 6), rig.count(X0, Y0, Z0, X1, Y1, Z1, BlockKind.LAVA));
-            }
+    void oreMeltsLikeTheRockAroundItAndIsNotBroughtBackWhenTheBodyFreezes() throws IOException {
+        try (ExpressRig rig = new ExpressRig()) {
+            for (int i = 0; i < 6; i++) rig.world.set(X0 + 2 * i, Y0 + i, Z0 + i, BlockKind.ORE);
+            rig.world.set(0, 20, 0, BlockKind.OTHER); // somebody's chest
+            body(rig);
+            rig.settle();
+            assertEquals(0, rig.count(X0, Y0, Z0, X1, Y1, Z1, BlockKind.ORE));
+            assertEquals(BlockKind.OTHER, rig.world.kind(0, 20, 0), "what is not natural ground is never replaced");
+            assertEquals(2048 - 1, rig.count(X0, Y0, Z0, X1, Y1, Z1, BlockKind.LAVA));
+            rig.volcano.plumbing.freeze();
+            rig.settle();
+            assertEquals(0, rig.count(-20, 0, -20, 19, 40, 19, BlockKind.ORE), "the pluton does not give the ore back");
+            assertEquals(2048 - 1, rig.count(X0, Y0, Z0, X1, Y1, Z1, BlockKind.GABBRO));
         }
     }
 

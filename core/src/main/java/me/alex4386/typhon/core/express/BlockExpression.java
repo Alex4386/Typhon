@@ -74,7 +74,7 @@ public final class BlockExpression implements Engine {
     private static final double WATER_DENSITY = 1000, WATER_HEAT_CAPACITY = 4186, VAPORISATION_J_PER_KG = 2.26e6;
     private static final BlockKind[] KINDS = BlockKind.values();
     private static final int LAVA = BlockKind.LAVA.ordinal(), CRUST = BlockKind.MOLTEN_CRUST.ordinal(), AIR = BlockKind.AIR.ordinal(),
-            WATER = BlockKind.WATER.ordinal(), OTHER = BlockKind.OTHER.ordinal(), ORE = BlockKind.ORE.ordinal();
+            WATER = BlockKind.WATER.ordinal(), OTHER = BlockKind.OTHER.ordinal();
     private static final boolean[] NATURAL = new boolean[KINDS.length];
     private static final int[] DX = {1, -1, 0, 0, 0, 0}, DY = {0, 0, 1, -1, 0, 0}, DZ = {0, 0, 0, 0, 1, -1};
 
@@ -152,7 +152,7 @@ public final class BlockExpression implements Engine {
     public double removedJ, boiledJ;
 
     private double clockS = Double.NaN;
-    private boolean booted, replaceOres, breachOn = true, starved;
+    private boolean booted, breachOn = true, starved;
     private int written, awaiting, sortTick;
     private int viewers;
     private int[] viewerX = new int[0], viewerZ = new int[0];
@@ -369,7 +369,6 @@ public final class BlockExpression implements Engine {
         double dt = this.clockS == this.clockS ? Math.max(0, clockS - this.clockS) : 0;
         this.clockS = clockS;
         if (!booted) boot();
-        replaceOres = settings.get(Settings.EXPRESS_REPLACE_ORES) != 0;
         breachOn = settings.get(Settings.EFFECTS_BREACH) != 0;
         if (!cells.changed.isEmpty()) {
             for (int i = 0; i < cells.changed.size(); i++) {
@@ -737,10 +736,6 @@ public final class BlockExpression implements Engine {
         return best;
     }
 
-    private boolean natural(int kind) {
-        return NATURAL[kind] && (replaceOres || kind != ORE);
-    }
-
     /** Queues one block of the magma class. False when the tick's allowance is used up. */
     private boolean put(Open o, int local, BlockKind kind, byte mode, boolean sheetLayer) {
         if (writer.allowance(BlockWriter.MAGMA) <= 0) {
@@ -756,10 +751,6 @@ public final class BlockExpression implements Engine {
         // held from the tick it is queued in: the lava must not run in the tick it appears
         if (kind == BlockKind.LAVA && view != null) view.hold(FieldView.HOLD_EXPRESS, x, y, z, true);
         return true;
-    }
-
-    private byte naturalMode() {
-        return replaceOres ? BlockWriter.MODE_NATURAL_ORES : BlockWriter.MODE_NATURAL;
     }
 
     /** The fraction of a cell that is drawn: its magma, or what froze and is still to be written. */
@@ -872,7 +863,7 @@ public final class BlockExpression implements Engine {
         for (int dz = 0; dz < size; dz++) {
             for (int dx = 0; dx < size; dx++) {
                 int local = base + (dz << 4) + dx;
-                if (get(sec.shown, local) || !natural(kinds[local]) || !molten && kinds[local] == target) continue;
+                if (get(sec.shown, local) || !NATURAL[kinds[local]] || !molten && kinds[local] == target) continue;
                 cand[n] = local;
                 score[n++] = rank(x0 + Keys.localX(local), y, z0 + Keys.localZ(local), size, own);
             }
@@ -883,7 +874,7 @@ public final class BlockExpression implements Engine {
             int local = cand[best];
             cand[best] = cand[--n];
             score[best] = score[n];
-            if (!put(o, local, kind, naturalMode(), false)) return false;
+            if (!put(o, local, kind, BlockWriter.MODE_NATURAL, false)) return false;
             if (molten) contact(o, sec, local);
         }
         return true;
@@ -919,7 +910,7 @@ public final class BlockExpression implements Engine {
             int x = lx + DX[d], y = ly + DY[d], z = lz + DZ[d];
             if ((x | y | z) < 0 || x > 15 || y > 15 || z > 15) continue;
             int n = y << 8 | z << 4 | x;
-            if (get(contacted, n) || !natural(o.kinds[n]) || get(sec.shown, n) || get(wantSheet, n)) continue;
+            if (get(contacted, n) || !NATURAL[o.kinds[n]] || get(sec.shown, n) || get(wantSheet, n)) continue;
             // only wall rock: a block of a cell that holds magma is drawn over soon enough
             if (sec.m[grid.cell(x, y, z)] > 0) continue;
             if (writer.allowance(BlockWriter.ALTER) <= 0) {
@@ -943,7 +934,7 @@ public final class BlockExpression implements Engine {
                 all &= all - 1;
                 boolean wanted = (want >>> bit & 1) != 0, has = (have >>> bit & 1) != 0, mush = get(wantMush, local);
                 if (wanted && !has) {
-                    if (natural(kinds[local]) && !put(o, local, mush ? BlockKind.MOLTEN_CRUST : BlockKind.LAVA, naturalMode(), true)) return false;
+                    if (NATURAL[kinds[local]] && !put(o, local, mush ? BlockKind.MOLTEN_CRUST : BlockKind.LAVA, BlockWriter.MODE_NATURAL, true)) return false;
                 } else if (has && !wanted) {
                     if (!put(o, local, rockAt(o, sec, local), BlockWriter.MODE_OWN, true)) return false;
                 } else if (has && get(sheetMush, local) != mush) {
@@ -984,7 +975,6 @@ public final class BlockExpression implements Engine {
                     int kind = o.kinds[local];
                     // rock, and the plants on it; not what is drawn, air or fluid
                     if (kind == AIR || kind == WATER || kind == LAVA || kind == CRUST || get(sec.shown, local) || get(sec.sheet, local)) continue;
-                    if (kind == ORE && !replaceOres) continue;
                     writer.alter(BlockWriter.ALTER, (o.sx << 4) + Keys.localX(local), (o.sy << 4) + j, (o.sz << 4) + Keys.localZ(local), Alteration.BAKE.ordinal());
                 }
             }

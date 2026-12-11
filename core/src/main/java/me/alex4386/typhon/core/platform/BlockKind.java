@@ -31,7 +31,7 @@ public enum BlockKind {
     DIORITE,
     /** Coarse felsic rock. A host whose RHYOLITE is the same block reads it back as RHYOLITE. */
     GRANITE,
-    /** Any ore: solid ground that expression leaves alone unless {@code express.replaceOres} is on. Read only. */
+    /** Any ore: solid ground with the rock row of the crust; magma takes it like the rock around it. Read only. */
     ORE,
     // Added with the geothermal features: what hot water and volcanic gas leave at the surface.
     /** Native sulfur: the crust of a fumarole field. */

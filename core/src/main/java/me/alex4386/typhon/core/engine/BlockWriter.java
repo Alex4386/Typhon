@@ -33,8 +33,7 @@ public final class BlockWriter {
      * Modes beyond those of {@link HostWorld#place}; the host sees {@link HostWorld#MODE_PLACE} for
      * all of them once the writer has checked the block.
      * <ul>
-     * <li>{@link #MODE_NATURAL}: only {@link HostWorld#convertible} ground, ore excluded;
-     * <li>{@link #MODE_NATURAL_ORES}: the same, ore included;
+     * <li>{@link #MODE_NATURAL}: only {@link HostWorld#convertible} ground;
      * <li>{@link #MODE_OWN}: only a block that still is lava or molten crust (one the writer drew);
      * <li>{@link #MODE_FILL}: only air;
      * <li>{@link #MODE_DRY}: only water;
@@ -43,10 +42,10 @@ public final class BlockWriter {
      * {@link HostWorld#MODE_PLACE} is checked for a loaded section only (the lava fields look at
      * protection when they read a column); every other mode also needs {@link HostWorld#open}.
      */
-    public static final byte MODE_NATURAL = 16, MODE_NATURAL_ORES = 17, MODE_OWN = 18, MODE_FILL = 19, MODE_DRY = 20, MODE_ALTER = 21;
+    public static final byte MODE_NATURAL = 16, MODE_OWN = 18, MODE_FILL = 19, MODE_DRY = 20, MODE_ALTER = 21;
     /** Only air standing on sulfur or on a sulfur spike (a spike on its crust, a second segment on the first). */
     public static final byte MODE_SPIKE = 22;
-    /** Air or {@link HostWorld#convertible} ground, ore excluded: a block of a pool, dug the first time and refilled after that. */
+    /** Air or {@link HostWorld#convertible} ground: a block of a pool, dug the first time and refilled after that. */
     public static final byte MODE_POOL = 23;
 
     /** Told of every queued write once its chunk was flushed. Called on the flushing thread, under the world lock. */
@@ -245,8 +244,7 @@ public final class BlockWriter {
                 ok = world.open(x, y, z);
                 if (ok) {
                     switch (mode) {
-                        case MODE_NATURAL -> ok = world.convertible(x, y, z, false);
-                        case MODE_NATURAL_ORES -> ok = world.convertible(x, y, z, true);
+                        case MODE_NATURAL -> ok = world.convertible(x, y, z);
                         case MODE_OWN -> {
                             int there = world.kind(x, y, z).ordinal();
                             ok = there == LAVA_ORDINAL || there == CRUST_ORDINAL;
@@ -257,7 +255,7 @@ public final class BlockWriter {
                             ok = world.kind(x, y, z) == BlockKind.AIR && (under == BlockKind.SULFUR || under == BlockKind.SULFUR_SPIKE);
                         }
                         case MODE_DRY -> ok = world.kind(x, y, z) == BlockKind.WATER;
-                        case MODE_POOL -> ok = world.kind(x, y, z) == BlockKind.AIR || world.convertible(x, y, z, false);
+                        case MODE_POOL -> ok = world.kind(x, y, z) == BlockKind.AIR || world.convertible(x, y, z);
                         default -> {}
                     }
                 }

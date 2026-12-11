@@ -305,9 +305,6 @@ public final class Settings {
             Apply.LIVE, Scope.VOLCANO, 0.001, 10_000, 1, "m",
             "Real thickness from which a dike, sill or conduit is shown as blocks"));
 
-    public static final Setting EXPRESS_REPLACE_ORES = register(Setting.toggle("express.replaceOres",
-            Scope.WORLD, false, "Whether magma and its heat may replace ore blocks"));
-
     public static final Setting EFFECTS_BREACH = register(Setting.toggle("effects.breach",
             Scope.WORLD, true, "Whether magma under pressure flows into caves and tunnels that reach it"));
 

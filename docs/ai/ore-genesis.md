@@ -472,12 +472,13 @@ Practically absent. Lowest priority, or drop it.
 
 ### Writing ore blocks
 
-- `BlockKind.ORE` is read-only, and `MODE_NATURAL_ORES` is a convertibility check, not a way to place ore.
+- `BlockKind.ORE` is read-only: there is no way yet to place ore.
 - So add ore `Alteration` ops (ORE_CU, ORE_AU, ORE_FE, ORE_DIAMOND, ORE_HG) with host-matched ids in `AlterationTable`:
   - stone → `X_ore`;
   - deepslate, basalt or blackstone → `deepslate_X_ore`.
-- Write them with `MODE_ALTER` after a `convertible(x, y, z, replaceOres)` check.
-  - Natural vanilla ore is never overwritten unless `express.replaceOres` is on.
+- Write them with `MODE_ALTER` after a `convertible(x, y, z)` check.
+- Natural vanilla ore melts with its rock, like any other ground (owner, 2026-12-11).
+  - Melted ore is not booked and does not come back out later. Ore is not conserved through magma: coal, for one, burns (owner correction, 2026-12-11).
 - Raw blocks follow the vanilla drop yield, not a flat 9:
   - a raw iron or raw gold block = 9 ores;
   - a raw copper block ≈ 2.6 copper ores (2–5 drops each);
@@ -487,7 +488,7 @@ Practically absent. Lowest priority, or drop it.
   - break ties with the flagged hash, as `BlockExpression.grow` does.
 - Refusals for budget or unloaded chunks stay PENDING and are retried. Only a receipt saying "not host rock" books the remainder as dispersed.
 - Remelting:
-  - generated ore is read back as ORE and would become immune to magma and bake, so expression may overwrite blocks that Typhon marked as its own;
+  - generated ore is read back as ORE and melts like natural ore;
   - when a cell remelts, return only unwritten or still-present ledger mass to the magma, to avoid counting metal twice.
 - Ejecta provenance (live samples of ore at depth in the bomb field) waits until bomb ejection reads cells. It must debit the source ledger.
 
