@@ -8,6 +8,7 @@ import me.alex4386.typhon.core.visual.Hello;
 import me.alex4386.typhon.core.visual.InspectCells;
 import me.alex4386.typhon.core.visual.InspectState;
 import me.alex4386.typhon.core.visual.MagmaCellsState;
+import me.alex4386.typhon.core.visual.PaletteSection;
 import me.alex4386.typhon.core.visual.PlumbingState;
 import me.alex4386.typhon.core.visual.Reassembler;
 import me.alex4386.typhon.core.visual.VentVisual;
@@ -18,6 +19,7 @@ import me.alex4386.typhon.fabric.TyphonMod;
 import me.alex4386.typhon.fabric.VisualPayload;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -40,9 +42,9 @@ import java.util.Random;
  * from it. The server is the integrated one, a Fabric server with this mod, or a Paper server with
  * the Typhon plugin; all three speak {@link VisualProtocol}.
  *
- * Drawn so far: the ash plume and the lava fountain, as particles, and the inspect panel
- * ({@link InspectHud}). Not drawn: ash puffs, pyroclastic flows, bombs and lava cells, and the
- * subsurface streams (plumbing, magma cells, heat slices, gas), the features and the effects, although
+ * Drawn so far: the ash plume and the lava fountain, as particles, the inspect panel
+ * ({@link InspectHud}), and the mod's blocks in place of a server's stand-ins ({@link ClientPalette}).
+ * Not drawn: ash puffs, pyroclastic flows, bombs and lava cells, and the subsurface streams (plumbing, magma cells, heat slices, gas), the features and the effects, although
  * they are received and kept ({@link #subsurface}) for the screens and renderers of later stages.
  */
 public final class TyphonClient implements ClientModInitializer {
@@ -95,9 +97,11 @@ public final class TyphonClient implements ClientModInitializer {
             subsurface();
             parts.clear();
             InspectHud.clear();
+            ClientPalette.clear();
             serverSoftware = null;
             helloPending = false;
         });
+        ClientChunkEvents.CHUNK_LOAD.register(ClientPalette::chunkLoaded);
         ClientTickEvents.END_CLIENT_TICK.register(TyphonClient::tick);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(TyphonMod.MOD_ID, "debug"), TyphonClient::debugOverlay);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(TyphonMod.MOD_ID, "inspect"), InspectHud::draw);
@@ -124,6 +128,7 @@ public final class TyphonClient implements ClientModInitializer {
                 case GasState g -> gas.put(g.patchKey(), g);
                 case FeaturesState f -> features = f;
                 case EffectsState e -> effects = e;
+                case PaletteSection p -> ClientPalette.received(Minecraft.getInstance().level, p);
                 default -> {} // nothing else is sent to a client
             }
         } catch (IOException e) {
@@ -147,6 +152,7 @@ public final class TyphonClient implements ClientModInitializer {
         volcanoes.clear();
         subsurface();
         InspectHud.clear();
+        ClientPalette.clear(); // the new level's chunks arrive fresh, and the server sends its sections again
         parts.clear(); // a stream the old dimension's viewer did not finish never will
         stateLevel = level;
     }
@@ -204,7 +210,8 @@ public final class TyphonClient implements ClientModInitializer {
         if (!config.debugOverlay || client.player == null || client.getDebugOverlay().showDebugScreen()) return;
         int y = 4;
         graphics.text(client.font, "Typhon: server " + (serverSoftware == null ? "has not answered" : serverSoftware)
-                + ", " + volcanoes.size() + " volcano(es)", 4, y, 0xFFFFFFFF, true);
+                + ", " + volcanoes.size() + " volcano(es), " + ClientPalette.overlay.size() + " palette section(s), "
+                + ClientPalette.swaps + " block(s) swapped", 4, y, 0xFFFFFFFF, true);
         for (Received received : volcanoes.values()) {
             for (VentVisual vent : received.visual().vents()) {
                 y += 10;

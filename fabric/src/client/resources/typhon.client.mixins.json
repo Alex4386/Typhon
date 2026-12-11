@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "me.alex4386.typhon.fabric.client.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "ClientLevelMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

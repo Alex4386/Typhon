@@ -41,7 +41,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <ul>
  * <li>Every player whose client said hello gets the volcano states ({@code STATE}, with the lava
- *     cells nearest to them), the geothermal features and the effects made near them.
+ *     cells nearest to them), the stand-ins of {@code palette.cells} near them ({@code PALETTE}, so
+ *     the client shows the mod's blocks), the geothermal features and the effects made near them.
  * <li>Players who also subscribed (inspect on) get the subsurface streams: {@code PLUMBING},
  *     {@code MAGMA_CELLS}, {@code HEAT_SLICE} and {@code GAS}. Nobody else pays for them.
  * <li>Vanilla clients get none of this; what they see is the hosts' vanilla rendering and the
@@ -116,13 +117,19 @@ public final class VisualFeed {
     public static final int MARGIN_BLOCKS = 64;
     /** Ticks between two states of a volcano, two looks at the subsurface streams and two at the features of a player. */
     public static final int STATE_TICKS = 10, SUBSURFACE_TICKS = 20, FEATURE_TICKS = 40;
+    /**
+     * Ticks between two looks at the stand-ins near a player. Until a new stand-in's section is sent,
+     * the client shows the vanilla block: a period of 5 ticks keeps that under a quarter second, about
+     * the time a client takes to mesh a changed section anyway (flagged: a feel, not a measurement).
+     */
+    public static final int PALETTE_TICKS = 5;
     /** A viewer whose snapshot is older than this (ticks) is not planned for: its host stopped reporting it. */
     public static final int STALE_TICKS = 100;
     /** Effects one player is sent per tick at most. */
     public static final int MAX_EFFECTS = 256;
 
     // priority bands: the inspect display first, then states, effects, features and the subsurface streams
-    static final int INSPECT = 0, CELLS = 1, STATE = 2, EFFECTS = 3, FEATURES = 4, PLUMBING = 5, MAGMA = 6, HEAT = 7, GAS = 8;
+    static final int INSPECT = 0, CELLS = 1, STATE = 2, PALETTE = 3, EFFECTS = 4, FEATURES = 5, PLUMBING = 6, MAGMA = 7, HEAT = 8, GAS = 9;
 
     private final WorldRuntime runtime;
     private final Map<UUID, Viewer> viewers = new ConcurrentHashMap<>();
@@ -239,7 +246,7 @@ public final class VisualFeed {
 
     /** An encoded message of the subsurface streams, shared by every player who is planned for within one period. */
     private static final class Built {
-        long tick;
+        long tick, used;
         byte[] bytes;
         int hash;
     }
@@ -284,11 +291,15 @@ public final class VisualFeed {
                 int phase = (int) (tick + (v.id.hashCode() & 0x7fff));
                 double range = v.viewBlocks() + MARGIN_BLOCKS;
                 if (phase % STATE_TICKS == 0) states(v, range);
+                if (phase % PALETTE_TICKS == 0) palette(v, range);
                 if (effectCount > 0) effects(v, range);
                 if (phase % FEATURE_TICKS == 0) features(v, range);
                 if (v.subscribed && phase % SUBSURFACE_TICKS == 0) subsurface(v, range);
             }
-            if (tick % (10L * SUBSURFACE_TICKS) == 0) built.values().removeIf(b -> tick - b.tick > 10L * SUBSURFACE_TICKS);
+            if (tick % (10L * SUBSURFACE_TICKS) == 0) {
+                built.values().removeIf(b -> tick - b.tick > 10L * SUBSURFACE_TICKS);
+                paletteBuilt.values().removeIf(b -> tick - b.used > 10L * SUBSURFACE_TICKS);
+            }
         } finally {
             effectCount = 0;
             lastTickNanos = System.nanoTime() - start;
@@ -347,6 +358,36 @@ public final class VisualFeed {
                     plume, fountain, List.copyOf(extra.ash), List.copyOf(extra.pdcs), List.copyOf(extra.bombs), cells));
         }
         return new VolcanoVisual(volcano.name(), tick, vents);
+    }
+
+    /** The client message of a section of {@code palette.cells}, built once per change of the section ({@code tick} holds its stamp). */
+    private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Built> paletteBuilt = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+
+    /**
+     * The stand-ins of the sections near a player: each section whose content differs from what they
+     * were last sent. A section with no entries is sent only to a player who was sent entries there
+     * (to clear them). The client keeps what it got until it leaves the world, so a section is not
+     * sent again when the player comes back to it unchanged.
+     */
+    private void palette(Viewer v, double range) {
+        double r2 = range * range;
+        runtime.cells.sectionsNear(v.x(), v.z(), range, (sectionKey, stamp) -> {
+            double d2 = sectionDistance2(sectionKey, v);
+            if (d2 > r2) return;
+            long key = key(VisualProtocol.PALETTE, sectionKey);
+            Built b = paletteBuilt.get(key);
+            if (b == null) paletteBuilt.put(key, b = new Built());
+            if (b.bytes == null || b.tick != stamp) {
+                PaletteSection section = runtime.cells.clientSection(sectionKey);
+                b.bytes = VisualProtocol.encode(section);
+                b.hash = section.entries().isEmpty() ? 0 : Arrays.hashCode(b.bytes) | 1; // 0 is "none"
+                b.tick = stamp;
+                builds++;
+            }
+            b.used = tickCount;
+            if (b.hash == 0 && !v.sent.containsKey(key)) return; // nothing there, nothing to clear
+            queueChanged(v, PALETTE, key, (int) Math.sqrt(d2), b.bytes, b.hash);
+        });
     }
 
     private final List<EffectsState.Effect> effectList = new ArrayList<>();

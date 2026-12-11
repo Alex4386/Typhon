@@ -19,7 +19,7 @@ import java.util.List;
 
 /**
  * The bytes on the wire: a Bukkit plugin message on Paper, a custom payload on Fabric, same channel
- * and same content. Big-endian, as {@link java.io.DataOutput} writes. Version 2.
+ * and same content. Big-endian, as {@link java.io.DataOutput} writes. Version 3.
  *
  * <pre>
  * message          = u8 type, body
@@ -42,6 +42,8 @@ import java.util.List;
  * FEATURES(10)     = u16 n, feature* = u8 kind, u8 stage, i32 x y z
  * EFFECTS(11)      = u16 n, effect* = u8 kind, i32 x y z, f32 intensity
  * INSPECT_CELLS(12) = i32 x0 z0 y, u8 layer, u8 side, u8[side side]
+ * PALETTE(13)      = i64 section, u8 n, entry* = utf vanillaId, utf modId,
+ *                    i64[words] indices (PaletteSection: bits(n) a block, low first; none for n 0)   to the client
  * vent             = utf name, f64 x y z, f32 craterRadius, u8 flags, i8 style (-1 none),
  *                    u8 alertLevel, f32 quakesPerDay upliftM gasFluxKgPerS,
  *                    [plume: f32 height baseRadius massRate temperature]      if flags & 2
@@ -63,7 +65,7 @@ import java.util.List;
 public final class VisualProtocol {
     /** Plugin-message channel / custom-payload id. */
     public static final String CHANNEL = "typhon:visual";
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
     /** The longest piece sent in one plugin message or payload; anything longer is split into PARTs. */
     public static final int PART_BYTES = 32 * 1024;
     /** The longest message a {@link Reassembler} puts together. */
@@ -72,9 +74,9 @@ public final class VisualProtocol {
     public static final int MAX_LAVA_CELLS = 2048;
 
     public static final int HELLO = 1, STATE = 2, PART = 3, INSPECT = 4, INSPECT_CONTROL = 5, PLUMBING = 6, MAGMA_CELLS = 7,
-            HEAT_SLICE = 8, GAS = 9, FEATURES = 10, EFFECTS = 11, INSPECT_CELLS = 12;
+            HEAT_SLICE = 8, GAS = 9, FEATURES = 10, EFFECTS = 11, INSPECT_CELLS = 12, PALETTE = 13;
     /** Highest message type. */
-    public static final int TYPES = 12;
+    public static final int TYPES = 13;
     private static final int ERUPTING = 1, PLUME = 2, FOUNTAIN = 4;
     private static final int PUFF_BYTES = 20, PDC_BYTES = 20, BOMB_BYTES = 36, CELL_BYTES = 6 + 3;
     private static final EruptionClassifier.Style[] STYLES = EruptionClassifier.Style.values();
@@ -101,6 +103,7 @@ public final class VisualProtocol {
             case FeaturesState f -> FEATURES;
             case EffectsState e -> EFFECTS;
             case InspectCells c -> INSPECT_CELLS;
+            case PaletteSection p -> PALETTE;
         };
     }
 
@@ -299,6 +302,15 @@ public final class VisualProtocol {
                     exact(c.cells(), c.side() * c.side());
                     out.write(c.cells());
                 }
+                case PaletteSection p -> {
+                    out.writeLong(p.sectionKey());
+                    out.writeByte(p.entries().size());
+                    for (PaletteSection.Entry e : p.entries()) {
+                        out.writeUTF(e.vanillaId());
+                        out.writeUTF(e.modId());
+                    }
+                    for (long word : p.packed()) out.writeLong(word);
+                }
             }
         } catch (IOException e) {
             throw new IllegalArgumentException(e); // a name over 64 kB; the stream itself cannot fail
@@ -423,6 +435,17 @@ public final class VisualProtocol {
                 int x0 = in.readInt(), z0 = in.readInt(), y = in.readInt(), layer = in.readUnsignedByte(), side = in.readUnsignedByte();
                 if (side < 1) throw new IOException("empty overlay");
                 yield new InspectCells(x0, z0, y, layer, side, in.readNBytes(length(side * side, 1, buffer)));
+            }
+            case PALETTE -> {
+                long key = in.readLong();
+                int n = length(in.readUnsignedByte(), 4, buffer);
+                List<PaletteSection.Entry> entries = new ArrayList<>(n);
+                for (int i = 0; i < n; i++) entries.add(new PaletteSection.Entry(in.readUTF(), in.readUTF()));
+                long[] packed = new long[length(PaletteSection.words(n), 8, buffer)];
+                for (int i = 0; i < packed.length; i++) packed[i] = in.readLong();
+                PaletteSection section = new PaletteSection(key, entries, packed);
+                for (int i = 0; i < 4096 && n > 0; i++) if (section.index(i) > n) throw new IOException("index " + section.index(i) + " of " + n + " entries");
+                yield section;
             }
             default -> throw new IOException("unknown message type " + type);
         };

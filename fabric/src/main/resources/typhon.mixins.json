@@ -5,6 +5,8 @@
   "mixins": [
     "BiomeMixin",
     "BucketItemMixin",
+    "ConcretePowderBlockMixin",
+    "FallingBlockEntityMixin",
     "FlowingFluidMixin",
     "LavaFluidMixin",
     "LevelChunkMixin",

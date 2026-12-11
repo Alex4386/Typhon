@@ -92,6 +92,9 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
         }
     }
 
+    /** Stamps of section changes, unique within a run: what a client was sent is built again only after one. */
+    private static final java.util.concurrent.atomic.AtomicLong STAMPS = new java.util.concurrent.atomic.AtomicLong();
+
     /** The entries of one 256³ region. */
     public static final class Region {
         final long key;
@@ -100,6 +103,8 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
         /** Per section in the region (Keys.sectionInRegion): a table index per block (Keys.local), or null for none. */
         final byte[][] sections = new byte[Keys.REGION_SECTIONS][];
         final short[] counts = new short[Keys.REGION_SECTIONS];
+        /** Per section, a stamp of its last change ({@link #STAMPS}); 0 for a section that never had entries here. In memory only. */
+        final long[] stamps = new long[Keys.REGION_SECTIONS];
         int total;
 
         Region(long key) {
@@ -126,6 +131,7 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
             if (old == index) return false;
             if (blocks == null) sections[section] = blocks = new byte[4096];
             blocks[local] = (byte) index;
+            stamps[section] = STAMPS.incrementAndGet();
             int delta = (index != 0 ? 1 : 0) - (old != 0 ? 1 : 0);
             counts[section] += delta;
             total += delta;
@@ -143,6 +149,8 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
     private final LongOpenHashSet onDisk = new LongOpenHashSet();
     /** Loaded columns per region column ({@code Keys.column(rx, rz)}): a region with any is kept in memory. */
     private final Long2IntOpenHashMap columns = new Long2IntOpenHashMap();
+    /** Regions that may be in memory with stamped sections: what {@link #sectionsNear} walks. */
+    private final LongOpenHashSet live = new LongOpenHashSet();
     /** Sections whose view is to be published. */
     private final LongOpenHashSet pending = new LongOpenHashSet();
     /** The published view by region: per section in the region, the expected id number + 1 of each block (0: none). */
@@ -306,7 +314,10 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
                 any = true;
             }
         }
-        if (any) pending.add(sectionKey);
+        if (any) {
+            pending.add(sectionKey);
+            live.add(region.key);
+        }
         return any;
     }
 
@@ -317,6 +328,7 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
         Region region = store.ifLoaded(regionKey);
         if (region != null || !onDisk.contains(regionKey)) return region;
         region = store.region(regionKey);
+        live.add(regionKey);
         if (region.total == 0) {
             onDisk.remove(regionKey); // no file, or one set aside
         } else {
@@ -398,6 +410,7 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
     }
 
     private void changed(long regionKey, long sectionKey) {
+        live.add(regionKey);
         store.markDirty(regionKey);
         onDisk.add(regionKey);
         pending.add(sectionKey);
@@ -469,6 +482,69 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
             }
         }
         if (any) changed(region.key, sectionKey);
+    }
+
+    // ---- what clients with the mod are sent ----
+
+    /** A section that has, or had, entries: its key and the stamp of its last change. */
+    @FunctionalInterface
+    public interface StampedSection {
+        void accept(long sectionKey, long stamp);
+    }
+
+    /**
+     * Every section of the regions in memory that has or had entries, whose region column comes
+     * within {@code range} of x, z (blocks, horizontally). Under the world lock.
+     */
+    public void sectionsNear(double x, double z, double range, StampedSection each) {
+        for (LongIterator it = live.iterator(); it.hasNext(); ) {
+            long key = it.nextLong();
+            Region region = store.ifLoaded(key);
+            if (region == null) {
+                it.remove(); // read again, it comes back
+                continue;
+            }
+            int x0 = Keys.regionX(key) << Keys.REGION_SHIFT, z0 = Keys.regionZ(key) << Keys.REGION_SHIFT;
+            double dx = Math.clamp(x, x0, x0 + (1 << Keys.REGION_SHIFT)) - x, dz = Math.clamp(z, z0, z0 + (1 << Keys.REGION_SHIFT)) - z;
+            if (dx * dx + dz * dz > range * range) continue;
+            for (int s = 0; s < Keys.REGION_SECTIONS; s++) if (region.stamps[s] != 0) each.accept(sectionKey(key, s), region.stamps[s]);
+        }
+    }
+
+    /**
+     * The entries of a section as a client shows them: each stored entry that has a mod block, as its
+     * vanilla id and that block; entries without one are left out (the vanilla block is all there is).
+     * Entries are as stored, unchecked: the client checks the block id itself. Under the world lock.
+     */
+    public me.alex4386.typhon.core.visual.PaletteSection clientSection(long sectionKey) {
+        Region region = store.ifLoaded(Keys.regionOfSection(sectionKey));
+        byte[] blocks = region == null ? null : region.sections[Keys.sectionInRegion(sectionKey)];
+        java.util.List<me.alex4386.typhon.core.visual.PaletteSection.Entry> entries = new ArrayList<>();
+        if (blocks == null) return new me.alex4386.typhon.core.visual.PaletteSection(sectionKey, entries, new long[0]);
+        int[] map = new int[region.table.size()];
+        Arrays.fill(map, -1);
+        byte[] indices = new byte[4096];
+        for (int i = 0; i < 4096; i++) {
+            int t = blocks[i] & 0xFF;
+            if (t == 0) continue;
+            if (map[t] < 0) {
+                Cell cell = region.table.get(t);
+                Palette.Entry entry = Palette.entry(cell.kind, cell.silica);
+                String mod = entry == null ? null : entry.modId();
+                map[t] = 0;
+                if (mod != null) {
+                    var e = new me.alex4386.typhon.core.visual.PaletteSection.Entry(cell.vanillaId, mod);
+                    int at = entries.indexOf(e);
+                    if (at < 0) {
+                        entries.add(e);
+                        at = entries.size() - 1;
+                    }
+                    map[t] = at + 1;
+                }
+            }
+            indices[i] = (byte) map[t];
+        }
+        return me.alex4386.typhon.core.visual.PaletteSection.of(sectionKey, entries, indices);
     }
 
     // ---- the published view ----

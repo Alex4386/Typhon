@@ -94,6 +94,27 @@ public class TestWorld implements HostWorld {
         }
     }
 
+    /** Palette id numbers of single blocks, as a host that holds ids answers them; -1 (none) elsewhere. */
+    public final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap paletteIds = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+
+    {
+        paletteIds.defaultReturnValue(-1);
+    }
+
+    /** Says the block holds a palette id: a stand-in the store's checks keep. */
+    public void setPaletteId(int x, int y, int z, String id) {
+        paletteIds.put(blockKey(x, y, z), me.alex4386.typhon.core.platform.Palette.idNumber(id));
+    }
+
+    private static long blockKey(int x, int y, int z) {
+        return ((long) x & 0x3FFFFFF) << 38 | ((long) z & 0x3FFFFFF) << 12 | (y & 0xFFF);
+    }
+
+    @Override
+    public int paletteId(int x, int y, int z) {
+        return paletteIds.isEmpty() ? -1 : paletteIds.get(blockKey(x, y, z));
+    }
+
     /** Alterations applied, by block ({@code Keys.section}-style packing is not needed: x, y, z as given), newest last. */
     public final java.util.ArrayList<int[]> alterations = new java.util.ArrayList<>();
     public int placeCalls, placedBlocks;

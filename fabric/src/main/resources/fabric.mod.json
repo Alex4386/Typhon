@@ -16,7 +16,10 @@
     "modmenu": ["me.alex4386.typhon.fabric.client.TyphonModMenu"],
     "fabric-datagen": ["me.alex4386.typhon.fabric.client.TyphonDataGenerator"]
   },
-  "mixins": ["typhon.mixins.json"],
+  "mixins": [
+    "typhon.mixins.json",
+    {"config": "typhon.client.mixins.json", "environment": "client"}
+  ],
   "depends": {
     "fabricloader": ">=0.20.1",
     "minecraft": "~26.3",

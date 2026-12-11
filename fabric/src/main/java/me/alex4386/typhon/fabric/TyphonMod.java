@@ -209,6 +209,7 @@ public final class TyphonMod implements ModInitializer {
     public void onInitialize() {
         // before anything reads the palette's blocks: FabricWorld maps the mod's blocks once
         TyphonBlocks.register();
+        FabricAsh.register();
         PayloadTypeRegistry.serverboundPlay().register(VisualPayload.TYPE, VisualPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(VisualPayload.TYPE, VisualPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(VisualPayload.TYPE,

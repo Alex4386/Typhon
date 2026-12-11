@@ -66,7 +66,7 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         return TyphonBlocks.placeStandIns();
     }
 
-    private static int paletteId(BlockState state) {
+    static int paletteId(BlockState state) {
         Integer n = ID_NUMBERS.get(state.getBlock());
         return n == null ? -1 : n;
     }

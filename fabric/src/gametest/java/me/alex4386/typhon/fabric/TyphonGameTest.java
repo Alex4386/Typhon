@@ -1021,6 +1021,105 @@ public class TyphonGameTest {
         helper.succeed();
     }
 
+    /** Books a store entry at a block, as core does when it places a stand-in, and publishes it. */
+    private static void book(me.alex4386.typhon.core.world.WorldRuntime runtime, BlockPos pos, BlockKind kind,
+            me.alex4386.typhon.core.platform.Palette.SilicaClass silica, String vanillaId) {
+        synchronized (runtime) {
+            runtime.cells.book(pos.getX(), pos.getY(), pos.getZ(), kind, silica, vanillaId);
+            runtime.cells.publish();
+        }
+    }
+
+    /** A stand-in near a player whose client said hello goes to them on the channel, per section; a vanilla client gets nothing. */
+    @GameTest
+    public void standInsGoToAModClientOnTheChannel(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonMod.dimension(level).runtime();
+        BlockPos pos = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlock(pos, Blocks.GRANITE.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        book(runtime, pos, BlockKind.RHYOLITE, me.alex4386.typhon.core.platform.Palette.SilicaClass.NONE, "minecraft:granite");
+        net.minecraft.server.level.ServerPlayer mod = helper.makeMockServerPlayerInLevel(), plain = helper.makeMockServerPlayerInLevel();
+        try {
+            for (net.minecraft.server.level.ServerPlayer p : new net.minecraft.server.level.ServerPlayer[] {mod, plain})
+                p.teleportTo(level, pos.getX() + 0.5, pos.getY() + 3, pos.getZ() + 0.5, java.util.Set.of(), 0, 0, true);
+            FabricInspect.hello(mod, VisualProtocol.VERSION);
+            for (int t = 0; t < 2 * me.alex4386.typhon.core.visual.VisualFeed.PALETTE_TICKS; t++) {
+                FabricInspect.report(server);
+                runtime.tick(1);
+                runtime.serveAll();
+                FabricInspect.drain(server);
+            }
+            me.alex4386.typhon.core.visual.Viewer m = runtime.feed.find(mod.getUUID());
+            helper.assertTrue(m != null && m.bytes(VisualProtocol.PALETTE) > 0, "the mod client is sent the section");
+            me.alex4386.typhon.core.visual.PaletteSection section = runtime.cells.clientSection(
+                    me.alex4386.typhon.core.platform.Keys.sectionOf(pos.getX(), pos.getY(), pos.getZ()));
+            helper.assertTrue(new me.alex4386.typhon.core.visual.PaletteSection.Entry("minecraft:granite", "typhon:rhyolite")
+                    .equals(section.entry(me.alex4386.typhon.core.platform.Keys.local(pos.getX(), pos.getY(), pos.getZ()))), "as granite shown as rhyolite");
+            me.alex4386.typhon.core.visual.Viewer v = runtime.feed.find(plain.getUUID());
+            helper.assertTrue(v == null || v.bytes() == 0, "a vanilla client gets nothing");
+        } finally {
+            for (net.minecraft.server.level.ServerPlayer p : new net.minecraft.server.level.ServerPlayer[] {mod, plain}) {
+                FabricInspect.quit(p);
+                server.getPlayerList().remove(p);
+            }
+            synchronized (runtime) {
+                runtime.cells.drop(pos.getX(), pos.getY(), pos.getZ());
+                runtime.cells.publish();
+            }
+        }
+        helper.succeed();
+    }
+
+    /**
+     * Ash Typhon placed as concrete powder stays powder in water (owner decision 7): when water comes
+     * next to it, and when it falls into water, where it sinks to the bottom and keeps its entry.
+     * Powder that is not ours sets to concrete as always.
+     */
+    @GameTest(maxTicks = 200)
+    public void ourAshStaysPowderInWater(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonMod.dimension(level).runtime();
+        var powder = Blocks.CONCRETE_POWDER.gray().defaultBlockState();
+        // two shafts walled in glass: water at y 1 to 3 over stone, the powder dropped from y 5
+        int[] shafts = {1, 5};
+        for (int x : shafts) {
+            for (int y = 0; y <= 6; y++)
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dz = -1; dz <= 1; dz++) helper.setBlock(x + dx, y, 1 + dz, y == 0 ? Blocks.STONE : Blocks.GLASS);
+            for (int y = 1; y <= 5; y++) helper.setBlock(x, y, 1, y <= 3 ? Blocks.WATER : Blocks.AIR);
+        }
+        // and two blocks of powder on stone that water comes next to
+        for (int x : new int[] {1, 5}) {
+            helper.setBlock(x, 0, 5, Blocks.STONE);
+            helper.setBlock(x, 1, 5, powder);
+        }
+        BlockPos oursStill = helper.absolutePos(new BlockPos(1, 1, 5)), oursFalls = helper.absolutePos(new BlockPos(1, 5, 1));
+        book(runtime, oursStill, BlockKind.ASH, me.alex4386.typhon.core.platform.Palette.SilicaClass.INTERMEDIATE, "minecraft:gray_concrete_powder");
+        helper.setBlock(1, 2, 5, Blocks.WATER);
+        helper.setBlock(5, 2, 5, Blocks.WATER);
+        helper.assertBlockPresent(Blocks.CONCRETE_POWDER.gray(), new BlockPos(1, 1, 5));
+        helper.assertBlockPresent(Blocks.CONCRETE.gray(), new BlockPos(5, 1, 5));
+
+        book(runtime, oursFalls, BlockKind.ASH, me.alex4386.typhon.core.platform.Palette.SilicaClass.INTERMEDIATE, "minecraft:gray_concrete_powder");
+        helper.setBlock(1, 5, 1, powder);
+        helper.setBlock(5, 5, 1, powder);
+        BlockPos bottom = helper.absolutePos(new BlockPos(1, 1, 1));
+        helper.succeedWhen(() -> {
+            helper.assertBlockPresent(Blocks.CONCRETE.gray(), new BlockPos(5, 3, 1)); // stopped at the surface and set
+            helper.assertBlockPresent(Blocks.CONCRETE_POWDER.gray(), new BlockPos(1, 1, 1)); // sank and stayed powder
+            me.alex4386.typhon.core.palette.PaletteCells.Cell cell = runtime.cells.get(bottom.getX(), bottom.getY(), bottom.getZ());
+            helper.assertTrue(cell != null && cell.kind == BlockKind.ASH
+                    && cell.silica == me.alex4386.typhon.core.platform.Palette.SilicaClass.INTERMEDIATE, "the entry landed with it: " + cell);
+            helper.assertTrue(runtime.cells.get(oursFalls.getX(), oursFalls.getY(), oursFalls.getZ()) == null, "and left where it fell from");
+            synchronized (runtime) {
+                runtime.cells.drop(bottom.getX(), bottom.getY(), bottom.getZ());
+                runtime.cells.drop(oursStill.getX(), oursStill.getY(), oursStill.getZ());
+                runtime.cells.publish();
+            }
+        });
+    }
+
     /** The runtime of a test's level and its reads as the engines see them. */
     private record WorldRuntimeOf(me.alex4386.typhon.core.world.WorldRuntime runtime) {
         WorldRuntimeOf(GameTestHelper helper) {

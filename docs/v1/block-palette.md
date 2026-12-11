@@ -534,6 +534,7 @@ Keeping it in sync:
 - Each entry keeps the expected id. Reconcile on section load, and the check on read and on send, drop an entry whose block no longer has that id.
   - As built: hosts tell the id through `HostWorld.paletteId` and `readPaletteIds`, which answer the palette's id number. These numbers are for one run only and never saved.
 - On Fabric, `LevelChunkMixin` also sees core's writes. The `place` path sets `TyphonMod.coreWrites`; the `alter` path (`FabricWorld:270-303`) does not and must.
+  - As built (step 14): left as it is. Contact rock goes through `place` since step 6. What `FabricWorld.alter` still writes (plants, alterations by id) is reported as a block change on purpose, and books nothing in the store.
 
 Ash on Paper (owner decision 7, as built):
 - `BlockFormEvent` is cancelled where the store has an entry and the block still has its id.
@@ -541,13 +542,34 @@ Ash on Paper (owner decision 7, as built):
 - A fall that never lands takes the entry with it, so `EntityDropItemEvent` and `EntityRemoveEvent` need no handler.
 - The fall listener takes the world lock. Falls of stored blocks are rare, so this is not queued like block changes.
 
-Sending:
-- The store goes on the existing `typhon:visual` channel, per section, only to clients that sent the Hello. Paper has the same channel.
+Ash on Fabric (owner decision 7, as built in step 14):
+- Only matters in the mode: outside it the mod's `typhon:ash` never hardens and has no entry.
+- `ConcretePowderBlockMixin` wraps the water checks of `onLand` and `updateShape`: where the store has an entry with the block's id, the powder stays. The water check runs first, so dry powder costs nothing more.
+- `FallingBlockEntityMixin`:
+  - when a block starts to fall, its entry moves onto the falling entity, as a persistent Fabric data attachment (the Fabric twin of Paper's PDC);
+  - a falling block with an entry is not stopped by water as concrete powder is, so ash sinks like sand;
+  - on landing the entry is booked before the block is set; if the set fails, the booking is taken back.
+- Placing powder by hand is a new block without an entry and hardens as always.
 
-Showing the mod block on the client:
-- Proposed: the client replaces the block state locally with the registered mod block, and checks again on each chunk packet and block update. Collision is identical for full cubes. Mining and drops stay with the server.
-- Drawing a different model without changing the client level would need a mixin into section compilation. That clashes with Sodium and Embeddium, which replace the compiler, and data arriving after meshing causes flicker. It is not chosen.
-- Either way this is its own design step, with a compatibility check against Sodium.
+Sending (as built, step 14):
+- The store goes on the existing `typhon:visual` channel, per section, only to clients that sent the Hello. Paper has the same channel. Message `PALETTE` (13), protocol version 3:
+  - the section key, a list of entries (vanilla id, mod id), and per block an entry index packed as the store packs it (1 bit a block for one entry, 512 bytes a section);
+  - only entries with a mod block; entries go unchecked, the client checks the block id itself.
+- **Deviation:** not an initial send on `PlayerChunkLoadEvent` plus deltas on writes, as `docs/ai/community-frameworks.md` suggests. The core's visual feed plans it per player, like the other streams, so both hosts share it:
+  - every `VisualFeed.PALETTE_TICKS` (5) ticks, each section near the player whose content differs from what they were sent goes out;
+  - a section is built once per change (a stamp per section), and shared by all players;
+  - a section that lost all its entries goes only to players who had entries there, to clear them;
+  - the client keeps what it got until it leaves the world or dimension, so a section is not sent again when the player comes back to it unchanged.
+- **Flag:** 5 ticks is a feel, not a measurement. Until a new stand-in's section arrives, the client shows the vanilla block.
+
+Showing the mod block on the client (as built, step 14):
+- The client puts the mod block into its own level in place of the stand-in (`ClientPalette`), with the properties both share (a pillar's axis). Collision is identical for full cubes. Mining and drops stay with the server.
+- It swaps when a section's message arrives, when a chunk arrives (Fabric `ClientChunkEvents.CHUNK_LOAD`, before it is drawn), and for each block the server sends (`ClientLevelMixin` on `setServerVerifiedBlockState`, which block and section updates and the answers to the player's own breaking and placing pass through).
+- A block whose entry went, or changed to another vanilla block, goes back to the vanilla block the server holds.
+- An entry whose blocks the client does not have (an older mod) is ignored.
+- The section is redrawn through `ClientLevel.setSectionRangeDirty`, the hook vanilla and Sodium both follow. Nothing is mixed into meshing, so Sodium and Embeddium replacing the compiler does not matter.
+- Drawing a different model without changing the client level was not chosen: it needs a mixin into section compilation, which clashes with Sodium, and data arriving after meshing causes flicker.
+- Not tested: a live client, with or without Sodium. The client mixin only runs in a client; the game tests are server-only.
 
 ### Removing the mod
 
@@ -694,6 +716,15 @@ Step 13, 2026-12-11:
 - Not tested:
   - Removing the mod from a whole world, with Fabric's own registry handling. By hand: in single-player, `/setblock ~ ~ ~ typhon:dacite`, save and quit, remove the Typhon jar, open the world. Expect air there and "Recoverable errors when loading section" in the log. Again with `/typhon palette vanilla` run first: expect andesite.
   - A modded client (blocks registered) joining a server in the mode (D3 in `docs/ai/community-frameworks.md`).
+
+Step 14, 2026-12-11:
+- Core: `visual/PaletteSection` (the message), `PaletteCells.sectionsNear` and `clientSection`, the feed's `palette` pass, and `visual/PaletteOverlay`, the client's bookkeeping (what a block is shown as, and what to set when a section's entries change). Details under "Sending" and "Showing the mod block on the client".
+- Fabric client: `ClientPalette` and `ClientLevelMixin` (in `typhon.client.mixins.json`).
+- Fabric server: `FabricAsh`, `ConcretePowderBlockMixin`, `FallingBlockEntityMixin`. Details under "Ash on Fabric". Paper needed no change: the feed sends on its channel too.
+- Tests:
+  - core `PaletteSectionTest`: the wire at every index width and broken messages; what the store gives a client (two ash classes are two vanilla blocks with one mod block); the feed sends a section once per change, clears an emptied one, and sends vanilla clients nothing; the swap bookkeeping (show, swap in, revert, a block the client lacks).
+  - game tests (15 per run): a stand-in near a player who said hello goes out as `PALETTE`, a vanilla client gets nothing; our powder stays powder when water comes next to it, and sinks through water to the bottom with its entry, while powder that is not ours sets.
+- Not tested: a live client, Sodium, and D3 (as above).
 
 Each step is small and leaves the build green.
 

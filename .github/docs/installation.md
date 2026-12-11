@@ -47,4 +47,5 @@ The Fabric mod has its own blocks for rock and ore that vanilla has no block for
 
 - The mode is read when the server starts. Restart it after a change.
 - In the mode, Typhon still knows what each block is: it keeps that in the world's `typhon` folder.
+- Players who have the mod see the mod's blocks anyway, on a server in the mode and on a Paper server with the plugin. Only their own client shows them; the world keeps the vanilla blocks.
 - A world with the mod's blocks loses them when it is opened without the mod: the game loads a block it does not know as air. Run `/typhon palette vanilla` first (once per dimension). It writes every block of the mod as its vanilla block. Then remove the mod, or turn the mode on.
