@@ -5,7 +5,7 @@ import me.alex4386.typhon.core.physics.VentOutput;
 
 /**
  * What the conduit integrator ({@code MagmaSystem}) needs from whatever feeds a vent: a reservoir,
- * the deep melt source, or a flux a user imposes. A {@link ConduitState} is the feed the integrator
+ * the deep melt source, or a guided eruption's solved feed. A {@link ConduitState} is the feed the integrator
  * sees: it adds the conduit's own length, radius and openness to the body it draws on.
  */
 public interface MagmaFeed {
@@ -54,9 +54,9 @@ public interface MagmaFeed {
     }
 
     /**
-     * NaN for a feed whose pressure decides the flux. A number for an imposed-flux boundary (m³/s of
-     * dense rock): the conduit erupts exactly that for as long as it is open, and the physical end
-     * criteria are not applied.
+     * NaN for a feed whose pressure decides the flux. A number for a manual eruption's held flux (m³/s
+     * of dense rock): its body is held at the pressure that gives it and refilled from below, so the
+     * conduit erupts exactly that for as long as it is open, and the physical end criteria are not applied.
      */
     default double imposedFluxM3PerS() {
         return Double.NaN;

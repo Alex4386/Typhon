@@ -102,7 +102,7 @@ public final class Plumbing {
     private final ArrayDeque<PlumbingEvent> events = new ArrayDeque<>();
     private final ArrayList<AgedEruption> aged = new ArrayList<>();
     private final HashSet<String> endedUnpolled = new HashSet<>();
-    /** The magma and flux a conduit opened by hand erupts (the {@link ManualFeed} of the next {@code open}). */
+    /** The magma of the pulses a user intrudes, and the flux the next manual {@code open} holds (m³/s; 0: see {@link ManualHold}). */
     public Magma manualMagma;
     public double manualFluxM3PerS;
     /** Hold: no new dike leaves this volcano's bodies. */
@@ -160,7 +160,7 @@ public final class Plumbing {
 
     /**
      * Sets who supplies magma and who opens conduits. Field state is never reset; going to dynamics
-     * closes conduits fed by a user's flux or a guided eruption's solved feed, which have no physical source.
+     * closes manual eruptions and conduits on a guided eruption's solved feed, which physics does not run.
      *
      * @return the vents whose conduit was closed
      */
@@ -168,7 +168,7 @@ public final class Plumbing {
         ArrayList<String> closed = new ArrayList<>();
         if (to == ControlMode.DYNAMICS && mode != to) {
             for (ConduitState c : new ArrayList<>(conduits)) {
-                if (!(c.feed instanceof ManualFeed) && !(c.feed instanceof GuidedFeed)) continue;
+                if (c.manual == null && !(c.feed instanceof GuidedFeed)) continue;
                 closed.add(c.vent);
                 close(c.vent);
             }
@@ -331,39 +331,33 @@ public final class Plumbing {
     // ---- what a user does ----
 
     /**
-     * Opens a conduit at a vent by hand. With {@link FeedChoice#MANUAL} it erupts {@link #manualMagma}
-     * at {@link #manualFluxM3PerS} until it is closed; with {@link FeedChoice#RESERVOIR} it is opened on
-     * the shallowest reservoir under the vent's column and physics runs and ends the eruption.
+     * Opens a conduit at a vent by hand on the shallowest reservoir under the vent's column, else (for
+     * {@link FeedChoice#MANUAL} only) on the deep source. With {@link FeedChoice#MANUAL} the eruption
+     * is a held steady state ({@link ManualHold}): the body is held at the overpressure that gives
+     * {@link #manualFluxM3PerS}, as much comes in from below as erupts, and it runs until it is
+     * closed. With {@link FeedChoice#RESERVOIR} physics runs and ends the eruption.
      *
-     * @return the conduit, or null where there is no eruptible magma below (nothing opens)
+     * @return the conduit, or null where there is no reservoir below for {@link FeedChoice#RESERVOIR} (nothing opens)
      */
     public ConduitState open(String vent, int x, int y, int z, FeedChoice choice) {
         ScaleDomain domain = domainOf.get();
+        readSettings();
         ensureSource();
         double surfaceM = domain.scale.elevationM(y + 1);
-        ConduitState c;
-        if (choice == FeedChoice.MANUAL) {
-            close(vent);
-            double length = Math.max(1, surfaceM - source.elevationM);
-            ManualFeed feed = new ManualFeed(manualMagma, USER_CONDUIT_RADIUS_M, length, site.crust.meanDensity(source.elevationM, surfaceM), budget);
-            feed.fluxM3PerS = manualFluxM3PerS;
-            feed.open = true;
-            c = new ConduitState(vent, x, y, z, ConduitState.MANUAL, feed, config);
-            c.radiusM = feed.radiusM;
-            c.lengthM = length;
-        } else {
-            Reservoir under = reservoirUnder(x, z, surfaceM);
-            if (under == null) return null;
-            close(vent);
-            c = new ConduitState(vent, x, y, z, under.id, under, config);
-            c.radiusM = USER_CONDUIT_RADIUS_M;
-            c.lengthM = Math.max(1, surfaceM - under.topM);
-        }
+        Reservoir under = reservoirUnder(x, z, surfaceM);
+        if (under == null && choice == FeedChoice.RESERVOIR) return null;
+        close(vent);
+        Body body = under != null ? under : source;
+        ConduitState c = new ConduitState(vent, x, y, z, body.bodyId(), (MagmaFeed) body, config);
+        c.radiusM = USER_CONDUIT_RADIUS_M;
+        c.lengthM = Math.max(1, surfaceM - body.topM());
         c.crustDensityKgPerM3 = site.crust.meanDensity(surfaceM - c.lengthM, surfaceM);
         c.wallC = world.heat.backgroundC(x, (int) Math.floor(domain.scale.yAtElevation(surfaceM - c.lengthM / 2)), z);
-        if (c.feed instanceof ManualFeed feed) {
+        if (choice == FeedChoice.MANUAL) {
+            c.manual = new ManualHold();
+            c.manual.fluxM3PerS = manualFluxM3PerS;
             c.solvedFor = environment(c, domain);
-            feed.solve(config, c.solvedFor);
+            solveManual(c, c.solvedFor);
         }
         conduits.add(c);
         world.mark(c, domain, true);
@@ -371,7 +365,7 @@ public final class Plumbing {
         return c;
     }
 
-    /** Plugs the conduit of a vent: an eruption through it ends, whoever started it. */
+    /** Plugs the conduit of a vent: an eruption through it ends, whoever started it. A manual eruption lets its body go in that step. */
     public void close(String vent) {
         ConduitState c = conduit(vent);
         if (c == null) return;
@@ -380,6 +374,79 @@ public final class Plumbing {
         if (c.system.erupting) ended(c);
         c.system.erupting = false;
         drop(c);
+        if (c.manual != null && manualOn(c.feedId) == null) holdBody(c.feedId, Double.NaN);
+    }
+
+    /** The manual eruption that holds a body (0: the deep source, else a reservoir's id), or null. */
+    public ConduitState manualOn(int bodyId) {
+        for (ConduitState c : conduits) if (c.manual != null && c.feedId == bodyId) return c;
+        return null;
+    }
+
+    /**
+     * Holds a body at an overpressure, or lets it go (NaN) at the pressure it was held at, booking what
+     * that takes as held: the reservoir's hold, or the deep source's.
+     */
+    private void holdBody(int bodyId, double pa) {
+        if (bodyId != ConduitState.SOURCE) {
+            Reservoir r = world.finder.byId(bodyId);
+            if (r != null) holdReservoir(r, pa);
+            return;
+        }
+        ensureSource();
+        if (pa == pa) {
+            source.holdPressurePa = pa;
+            return;
+        }
+        if (!source.held()) return;
+        double held = source.holdPressurePa, stored = source.storedM3;
+        source.holdPressurePa = Double.NaN;
+        source.overpressurePa(held);
+        double moved = source.storedM3 - stored;
+        if (moved != 0) budget.add(moved > 0 ? MagmaBudget.HELD_IN : MagmaBudget.HELD_OUT, Math.abs(moved), site.supply);
+    }
+
+    /** Solves a manual eruption's pressure on its body's magma, and holds the body there. */
+    private void solveManual(ConduitState c, VentEnvironment env) {
+        c.manual.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), c.feed.magma(), env);
+        holdBody(c.feedId, c.manual.pressurePa);
+    }
+
+    /**
+     * A manual eruption's step before its conduit is stepped: solved again where the body's magma or
+     * the vent's surroundings changed (and, with keepStyle, solved again for the style asked for).
+     */
+    private void holdManual(ConduitState c, VentEnvironment env) {
+        ManualHold m = c.manual;
+        boolean moved = !env.equals(c.solvedFor);
+        if (!moved && c.feed.magma().equals(m.solvedFor)) return;
+        c.solvedFor = env;
+        if (moved && m.requested != null && m.keepStyle) {
+            VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), c.feed.magma(), m.pressurePa, env);
+            if (EruptionClassifier.style(now) != m.requested) {
+                boolean wet = env.waterDepthM() > 0 || env.aquiferInflowKgPerS() > 0;
+                StyleSolver.Result again = StyleSolver.solve(m.requested, wet ? EruptionClassifier.Cause.PHREATOMAGMATIC : EruptionClassifier.Cause.MAGMATIC,
+                        Double.NaN, env, new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config, ManualHold.MAX_OVERPRESSURE_PA, true), c.feed.magma());
+                if (again instanceof StyleSolver.StyleSolution s) {
+                    m.fluxM3PerS = s.fluxM3PerS();
+                    c.radiusM = s.radiusM();
+                }
+            }
+        }
+        solveManual(c, env);
+    }
+
+    /**
+     * A manual eruption's step after its conduit was stepped: what erupted was the body's own magma,
+     * and the same volume of the site's supply came in from below in its place (booked as manualIn).
+     */
+    private void influx(ConduitState c) {
+        double v = c.manual.pendingM3;
+        c.manual.pendingM3 = 0;
+        if (!(v > 0)) return;
+        budget.add(MagmaBudget.ERUPTED, v, c.feed.magma());
+        budget.add(MagmaBudget.MANUAL_IN, v, site.supply);
+        if (c.feed instanceof Reservoir r) world.finder.replace(r, v, site.supply);
     }
 
     private void drop(ConduitState c) {
@@ -393,44 +460,34 @@ public final class Plumbing {
     }
 
     /**
-     * Works backwards from a style to a magma, flux and conduit under which the conduit calculation
-     * gives it, and applies that to the vent's {@link ManualFeed} (and to what the next {@code open}
-     * uses). Nothing is forced: what erupts is what the conduit then does.
+     * Works backwards from a style to the flux and conduit radius under which the conduit calculation
+     * gives it on the body a manual eruption draws on, with the body's own magma, and holds that.
+     * Nothing is forced: what erupts is what the conduit then does.
      *
      * @param intensityKgPerS the mass flux asked for, or NaN for any
-     * @param keepMagma whether the solver has to leave the magma as it is
      */
-    public StyleSolver.Result requestStyle(String vent, EruptionClassifier.Style target, EruptionClassifier.Cause cause, double intensityKgPerS,
-                                           boolean keepMagma) {
-        ScaleDomain domain = domainOf.get();
-        ensureSource();
+    public StyleSolver.Result requestStyle(String vent, EruptionClassifier.Style target, EruptionClassifier.Cause cause, double intensityKgPerS) {
         ConduitState c = conduit(vent);
-        ManualFeed feed = c != null && c.feed instanceof ManualFeed m ? m : null;
-        double surfaceM = domain.scale.elevationM((c != null ? c.ventY : ventY) + 1);
-        double length = feed != null ? feed.lengthM : Math.max(1, surfaceM - source.elevationM);
-        VentEnvironment env = c != null ? environment(c, domain) : VentEnvironment.DRY;
+        if (c == null || c.manual == null) return new StyleSolver.Infeasible("no manual eruption runs at vent " + vent, "a manual start there");
+        readSettings();
+        VentEnvironment env = environment(c, domainOf.get());
         StyleSolver.Result result = StyleSolver.solve(target, cause, intensityKgPerS, env,
-                new StyleSolver.Conditions(length, site.crust.meanDensity(surfaceM - length, surfaceM), config, 3e8, keepMagma), manualMagma);
+                new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config, ManualHold.MAX_OVERPRESSURE_PA, true), c.feed.magma());
         if (result instanceof StyleSolver.StyleSolution s) {
-            manualMagma = s.magma();
-            manualFluxM3PerS = s.fluxM3PerS();
-            if (feed != null) {
-                feed.magma = s.magma();
-                feed.fluxM3PerS = s.fluxM3PerS();
-                feed.radiusM = c.radiusM = s.radiusM();
-                feed.requested = target;
-                feed.solve(config, env);
-                c.solvedFor = env;
-            }
+            c.manual.fluxM3PerS = s.fluxM3PerS();
+            c.manual.requested = target;
+            c.radiusM = s.radiusM();
+            c.solvedFor = env;
+            solveManual(c, env);
         }
         return result;
     }
 
-    /** Solves a user's feed again after its magma or flux changed. */
+    /** Solves a manual eruption again after its flux changed. */
     public void resolveManual(ConduitState c) {
-        if (!(c.feed instanceof ManualFeed manual)) return;
+        if (c.manual == null) return;
         readSettings();
-        manual.solve(config, c.solvedFor != null ? c.solvedFor : VentEnvironment.DRY);
+        solveManual(c, c.solvedFor != null ? c.solvedFor : VentEnvironment.DRY);
     }
 
     /**
@@ -460,7 +517,10 @@ public final class Plumbing {
         StyleSolver.Result result = StyleSolver.solve(style, null, intensityKgPerS, environment(probe, domain),
                 new StyleSolver.Conditions(length, crust, config, Math.max(1e5, under.ruptureLimitPa), true), under.magma);
         if (!apply || !(result instanceof StyleSolver.StyleSolution solution)) return new ReservoirStyle(under.id, result, false);
-        ConduitState c = conduit(vent);
+        ConduitState c = conduit(vent), manual = manualOn(under.id);
+        if (manual != null && manual == c) return new ReservoirStyle(under.id, requestStyle(vent, style, null, intensityKgPerS), true);
+        if (manual != null) return new ReservoirStyle(under.id, new StyleSolver.Infeasible("reservoir #" + under.id
+                + " is held by the manual eruption at vent " + manual.vent, "that eruption stopped"), false);
         if (c == null || c.feedId != under.id) c = open(vent, x, y, z, FeedChoice.RESERVOIR);
         if (c == null) return new ReservoirStyle(under.id, result, false);
         c.radiusM = solution.radiusM();
@@ -771,10 +831,18 @@ public final class Plumbing {
         return true;
     }
 
-    /** Hold: the reservoir's overpressure is kept at a value (NaN lets it go). False if this volcano steps no such reservoir. */
+    /**
+     * Hold: the reservoir's overpressure is kept at a value (NaN lets it go). False if this volcano
+     * steps no such reservoir, or a manual eruption holds it (stopping that eruption lets it go).
+     */
     public boolean holdPressure(int reservoir, double pa) {
         Reservoir r = world.finder.byId(reservoir);
-        if (r == null || r.ownerUid != uid) return false;
+        if (r == null || r.ownerUid != uid || manualOn(reservoir) != null) return false;
+        holdReservoir(r, pa);
+        return true;
+    }
+
+    private void holdReservoir(Reservoir r, double pa) {
         if (pa != pa && r.holdPressurePa == r.holdPressurePa) {
             // let go at the pressure it was held at: what that takes is the last thing the hold adds
             double held = r.holdPressurePa, excess = r.excessM3;
@@ -786,7 +854,6 @@ public final class Plumbing {
             r.holdPressurePa = pa;
         }
         r.changed();
-        return true;
     }
 
     /** Hold: the reservoir's temperature, crystals and composition stay as they are. */
@@ -804,6 +871,9 @@ public final class Plumbing {
         if (holdDikes) list.add("dikes");
         for (ConduitState c : conduits) {
             if (c.held) list.add("conduit " + c.vent);
+            if (c.manual != null)
+                list.add(String.format(java.util.Locale.ROOT, "manual %s on %s at %.3g MPa, %.3g m3/s in and out, until stop", c.vent,
+                        c.feedId == ConduitState.SOURCE ? "the deep source" : "reservoir #" + c.feedId, c.manual.pressurePa / 1e6, c.manual.fluxNowM3PerS()));
             if (c.guidedStyle == null) continue;
             String target = Double.isInfinite(c.guidedTargetS) ? (c.repeats() ? "repeating" : "indefinite")
                     : c.guidedTargetS == c.guidedTargetS ? "for " + Durations.text(c.guidedTargetS) : "no duration";
@@ -813,12 +883,13 @@ public final class Plumbing {
         }
         for (Reservoir r : world.finder.reservoirs) {
             if (r.ownerUid != uid) continue;
-            if (r.holdPressurePa == r.holdPressurePa) list.add("pressure " + r.id + " " + r.holdPressurePa / 1e6);
+            if (r.holdPressurePa == r.holdPressurePa && manualOn(r.id) == null) list.add("pressure " + r.id + " " + r.holdPressurePa / 1e6);
             if (r.holdState) list.add("state " + r.id);
         }
         return list;
     }
 
+    /** Lets every hold go; a manual eruption keeps its own until it is stopped. */
     public void clearHolds() {
         holdDikes = false;
         for (ConduitState c : conduits) {
@@ -832,7 +903,7 @@ public final class Plumbing {
         }
         for (Reservoir r : world.finder.reservoirs) {
             if (r.ownerUid != uid) continue;
-            if (r.holdPressurePa == r.holdPressurePa) holdPressure(r.id, Double.NaN);
+            if (r.holdPressurePa == r.holdPressurePa && manualOn(r.id) == null) holdReservoir(r, Double.NaN);
             if (r.holdState) holdState(r.id, false);
         }
     }
@@ -1103,7 +1174,8 @@ public final class Plumbing {
         // A source at its rupture limit that may not send a dike takes no more: the supply is driven by
         // the pressure difference below, and the back-pressure stops it (nothing is booked).
         sourceBlocked = dikesHeld() && source.overpressurePa() >= source.ruptureLimitPa;
-        if (sourceBlocked) source.supplyM3PerS = 0;
+        // a held source keeps its pressure: the supply does not enter it either
+        if (sourceBlocked || source.held()) source.supplyM3PerS = 0;
         for (Reservoir r : world.finder.reservoirs) {
             if (r.ownerUid != uid || r.cells() == 0 || !(r.heldSupplyM3PerS > 0) || r.holdPressurePa == r.holdPressurePa) continue;
             // a guided eruption's held recharge, on the eruption's clock
@@ -1194,13 +1266,14 @@ public final class Plumbing {
                 continue;
             }
             VentEnvironment env = c.system.erupting || c.open() ? environment(c, domain) : VentEnvironment.DRY;
-            if (c.feed instanceof ManualFeed manual) resolve(c, manual, env);
+            if (c.manual != null) holdManual(c, env);
             if (c.feed instanceof GuidedFeed solved) {
                 if (!c.system.erupting) solved.recharge(dtS);
                 resolve(c, solved, env, domain);
             }
             if (c.repeats()) c.quietS = 0; // the plug keeps the path; it is what closes the conduit between eruptions
             MagmaSystem.Step r = c.system.step(dtS, c, env);
+            if (c.manual != null) influx(c);
             c.lastOutput = r.vent();
             if (r.started()) {
                 c.pollStarted = true;
@@ -1211,7 +1284,8 @@ public final class Plumbing {
             if (erupting > 0) {
                 c.quietS = 0;
                 if (c.feedId == ConduitState.SOURCE) onSource += erupting;
-                if (!(c.feed instanceof ManualFeed)) c.balance(erupting * conductionS / dtS, r.vent().ascentSpeedMPerS);
+                // a manual eruption holds its conduit's radius with the rest of its state
+                if (c.manual == null) c.balance(erupting * conductionS / dtS, r.vent().ascentSpeedMPerS);
                 products(c, r.vent(), dtS, erupting, env, domain);
             }
             if (!c.system.erupting) c.quietS += conductionS * (1 - erupting / dtS);
@@ -1221,33 +1295,12 @@ public final class Plumbing {
                 c.pollS += dtS;
             }
             // a conduit physics opened that froze shut is gone; one a user opened stays until the user closes it
-            if (!(c.feed instanceof ManualFeed) && !c.repeats() && !c.system.erupting && !c.open()) {
+            if (c.manual == null && !c.repeats() && !c.system.erupting && !c.open()) {
                 drop(c);
                 i--;
             }
         }
         return onSource;
-    }
-
-    /** Solves a user's feed again when the vent's surroundings changed, and with them the style the user asked to keep. */
-    private void resolve(ConduitState c, ManualFeed manual, VentEnvironment env) {
-        manual.radiusM = c.radiusM;
-        if (env.equals(c.solvedFor)) return;
-        manual.solve(config, env);
-        c.solvedFor = env;
-        if (manual.requested == null || !manual.keepStyle) return;
-        VentOutput now = Conduit.solve(new ConduitInput(manual.lengthM, manual.radiusM, manual.crustDensityKgPerM3, config), manual.magma,
-                manual.overpressurePa(), env);
-        if (EruptionClassifier.style(now) == manual.requested) return;
-        boolean wet = env.waterDepthM() > 0 || env.aquiferInflowKgPerS() > 0;
-        StyleSolver.Result again = StyleSolver.solve(manual.requested, wet ? EruptionClassifier.Cause.PHREATOMAGMATIC : EruptionClassifier.Cause.MAGMATIC,
-                Double.NaN, env, new StyleSolver.Conditions(manual.lengthM, manual.crustDensityKgPerM3, config, 3e8, false), manual.magma);
-        if (again instanceof StyleSolver.StyleSolution s) {
-            manual.magma = s.magma();
-            manual.fluxM3PerS = s.fluxM3PerS();
-            manual.radiusM = c.radiusM = s.radiusM();
-            manual.solve(config, env);
-        }
     }
 
     private void ended(ConduitState c) {
@@ -1301,7 +1354,8 @@ public final class Plumbing {
         for (Dike d : dikes) {
             if (d.feed == from.bodyId() && attached(d, from) && d.state != Dike.State.STALLED_MOLTEN && d.state != Dike.State.FROZEN) return;
         }
-        if (dikesHeld()) return;
+        // a held body keeps its pressure in: a manual eruption is its only way out
+        if (dikesHeld() || manualOn(from.bodyId()) != null) return;
         if (dikes.size() >= (int) settings.get(Settings.PLUMBING_MAX_MOLTEN_DIKES)) {
             // the cap: the coldest dike that waits becomes cells as it is, and its place is free
             dikeCapHits++;
@@ -1804,7 +1858,7 @@ public final class Plumbing {
         }
         ConduitState old = conduit(vent);
         if (old != null) {
-            if (old.feed instanceof ManualFeed) return; // the user's conduit is there already
+            if (old.manual != null) return; // the user's conduit is there already
             drop(old);
         }
         ConduitState c = new ConduitState(vent, x, y, z, d.feed, feed, config);
@@ -1889,6 +1943,8 @@ public final class Plumbing {
         o.add("site", s);
         JsonObject src = new JsonObject();
         src.addProperty("storedM3", source.storedM3);
+        src.addProperty("pressureHeld", source.held());
+        src.addProperty("holdPressurePa", source.held() ? source.holdPressurePa : 0);
         o.add("source", src);
         JsonObject manual = new JsonObject();
         manual.add("magma", magma(manualMagma));
@@ -1953,8 +2009,9 @@ public final class Plumbing {
         site.crustObserved = Json.bool(s, "crustObserved");
         ensureSource();
         JsonObject src = Json.object(o, "source");
-        Json.keys(src, "source", "storedM3");
+        Json.keys(src, "source", "storedM3", "pressureHeld", "holdPressurePa");
         source.storedM3 = Json.number(src, "storedM3");
+        source.holdPressurePa = Json.bool(src, "pressureHeld") ? Json.number(src, "holdPressurePa") : Double.NaN;
         JsonObject manual = Json.object(o, "manual");
         Json.keys(manual, "manual", "magma", "fluxM3PerS");
         manualMagma = magma(Json.object(manual, "magma"));
@@ -1965,6 +2022,7 @@ public final class Plumbing {
         for (JsonElement e : Json.array(o, "sills")) sills.add(Sill.fromJson(object(e)));
         flows.clear();
         for (JsonElement e : Json.array(o, "flows")) flows.add(CavityFlow.fromJson(object(e)));
+        for (Reservoir r : new ArrayList<>(world.finder.reservoirs)) if (r.ownerUid == uid) world.finder.forget(r);
         for (JsonElement e : Json.array(o, "reservoirs")) {
             Reservoir r = Reservoir.fromJson(object(e));
             if (world.finder.byId(r.id) != null) throw new IOException("two volcanoes keep reservoir " + r.id);
@@ -1978,24 +2036,6 @@ public final class Plumbing {
             Json.keys(c, "conduit", ConduitState.KEYS);
             int feedId = Json.int32(c, "feed");
             MagmaFeed feed = feedId == ConduitState.SOURCE ? source : feedId > 0 ? world.finder.byId(feedId) : null;
-            JsonObject m = Json.object(c, "manual");
-            ManualFeed imposed = null;
-            if (feedId == ConduitState.MANUAL) {
-                Json.keys(m, "manual feed", "magma", "fluxM3PerS", "requested", "keepStyle");
-                imposed = new ManualFeed(magma(Json.object(m, "magma")), 1, 1, 2700, budget);
-                imposed.fluxM3PerS = Json.number(m, "fluxM3PerS");
-                String requested = Json.string(m, "requested");
-                try {
-                    imposed.requested = requested.isEmpty() ? null : EruptionClassifier.Style.valueOf(requested);
-                } catch (IllegalArgumentException x) {
-                    throw new IOException("a style this version does not know: " + requested);
-                }
-                imposed.keepStyle = Json.bool(m, "keepStyle");
-                imposed.open = true;
-                feed = imposed;
-            } else {
-                Json.keys(m, "manual feed");
-            }
             GuidedFeed solved = null;
             if (feedId == ConduitState.GUIDED) {
                 JsonObject g = Json.object(c, "guided");
@@ -2009,11 +2049,6 @@ public final class Plumbing {
                 solved.radiusM = state.radiusM;
                 solved.lengthM = state.lengthM;
                 solved.crustDensityKgPerM3 = state.crustDensityKgPerM3;
-            }
-            if (imposed != null) {
-                imposed.radiusM = state.radiusM;
-                imposed.lengthM = state.lengthM;
-                imposed.crustDensityKgPerM3 = state.crustDensityKgPerM3;
             }
             conduits.add(state);
         }

@@ -20,6 +20,8 @@ changes it; field state (heat, magma, reservoirs) is never reset by a change.
 - A volcano you create with `/typhon create` is `guided`; one Gaia creates is `dynamics`.
 - In `guided` and `manual` no body erupts by itself: dikes do not leave the bodies, and the deep
   source stops taking supply once it is full. Bodies still cool, crystallise and pressurise.
+- A `manual` start holds the reservoir under the vent (or the deep source) at the pressure that
+  gives the vent's `lava.supply`, and refills it from below by what erupts, until `stop`.
 - `stop` plugs a conduit in every mode. `pause` and `resume` halt and continue all of a volcano's
   physics.
 

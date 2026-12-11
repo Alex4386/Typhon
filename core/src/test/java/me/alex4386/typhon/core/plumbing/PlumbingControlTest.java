@@ -3,6 +3,7 @@ package me.alex4386.typhon.core.plumbing;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import me.alex4386.typhon.core.physics.EruptionClassifier;
+import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.StyleSolver;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.settings.Settings;
@@ -29,8 +30,9 @@ class PlumbingControlTest {
         return p.budget().get(MagmaBudget.ERUPTED, MagmaBudget.VOLUME);
     }
 
+    /** With no reservoir under the vent a manual start draws on the deep source: held there, refilled from below, until stop. */
     @Test
-    void aManualConduitEruptsWhileItIsOpenAndItsBooksClose() {
+    void aManualStartWithoutAReservoirHoldsTheDeepSource() {
         PlumbingRig rig = rig();
         Plumbing p = rig.plumbing;
         assertEquals(ControlMode.MANUAL, p.mode(), "a created volcano is driven by hand");
@@ -40,7 +42,11 @@ class PlumbingControlTest {
 
         ConduitState c = p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
         assertNotNull(c);
-        assertInstanceOf(ManualFeed.class, c.feed);
+        assertNotNull(c.manual);
+        assertEquals(ConduitState.SOURCE, c.feedId);
+        assertEquals(p.source().elevationM, PlumbingRig.SCALE.elevationM(PlumbingRig.VENT_Y + 1) - c.lengthM, 1e-6, "the conduit reaches down to the source");
+        double held = c.manual.overpressurePa(), stored = p.source().storedM3;
+        assertEquals(held, p.source().overpressurePa(), "the source is held at the pressure that gives the flux");
         rig.run(100, 1);
         assertTrue(c.system.erupting);
         Plumbing.Poll poll = p.poll("main");
@@ -48,51 +54,180 @@ class PlumbingControlTest {
         assertTrue(poll.seconds() > 90, "the poll covers the time since the last one: " + poll.seconds());
         VentOutput out = poll.tick().vent();
         assertTrue(out.massRateKgPerS > 0 && out.lavaKgPerS + out.ashKgPerS + out.bombKgPerS + out.domeKgPerS > 0);
+        assertEquals(c.manual.fluxNowM3PerS(), out.drainM3PerS, 1e-9 * out.drainM3PerS);
         assertTrue(poll.tick().unrest().gasFluxKgPerS() > 0);
         List<PlumbingEvent> events = new ArrayList<>();
         p.drainEvents(events::add);
         assertTrue(events.stream().anyMatch(e -> e instanceof PlumbingEvent.EruptionStarted s && s.vent().equals("main")));
-        // a second poll sees no new start
         rig.run(10, 1);
-        assertFalse(p.poll("main").tick().started());
+        assertFalse(p.poll("main").tick().started(), "a second poll sees no new start");
 
-        // what erupted is what the user's feed put in, to the m³
+        // what erupted came in from below, to the m³, and the source is where it was put
         assertTrue(erupted(p) > 0);
-        assertEquals(erupted(p), p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME), 1e-6 * erupted(p));
+        assertEquals(erupted(p), p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME), 1e-9 * erupted(p));
         assertEquals(0, rig.volumeGap(), 1e-6 * erupted(p));
-        assertEquals(0, p.source().storedM3, "the deep source is not part of a manual eruption");
+        assertEquals(held, p.source().overpressurePa());
+        assertEquals(stored, p.source().storedM3);
+        assertTrue(p.dikes().isEmpty());
 
+        // stop: the eruption ends in that step; the source is let go at the pressure it was held at
         p.close("main");
+        assertFalse(c.system.erupting);
+        assertNull(p.conduit("main"));
+        assertFalse(p.source().held());
+        assertEquals(held, p.source().overpressurePa(), 1e-9 * Math.abs(held), "the source keeps its state");
+        assertEquals(0, rig.volumeGap(), 1e-6 * erupted(p));
         double total = erupted(p);
         rig.run(20, 1);
-        assertNull(p.conduit("main"));
         assertEquals(total, erupted(p));
         assertTrue(p.poll("main").tick().ended(), "the host is told once that it ended");
         assertFalse(p.poll("main").tick().ended());
     }
 
-    /** A style is asked of the solver, and what then erupts is what the conduit calculation gives for the solver's answer. */
+    /** A sill a user intruded, grown into a reservoir of cells: of a wetter magma than the site's supply. */
+    private static Reservoir reservoir(PlumbingRig rig, Magma magma) {
+        Plumbing p = rig.plumbing;
+        p.manualMagma = magma;
+        p.intrude(Plumbing.Intrusion.SILL, 1.5e7, 300);
+        for (int i = 0; i < 400 && p.reservoirs().isEmpty(); i++) rig.tick(60);
+        assertEquals(1, p.reservoirs().size(), "the sill became a body of cells");
+        return p.reservoirs().get(0);
+    }
+
+    private static final Magma WET = new Magma(52, me.alex4386.typhon.core.field.PhaseModel.liquidusC(52, 2), 2, 0.1, 0.1, 0);
+
+    /** A manual start on a reservoir erupts the reservoir's own magma at the asked flux, and holds its pressure and volume. */
+    @Test
+    void aManualStartHoldsTheReservoirUnderTheVentUntilStop() {
+        PlumbingRig rig = rig();
+        Plumbing p = rig.plumbing;
+        Reservoir r = reservoir(rig, WET);
+        MagmaBudget books = p.budget();
+        double manualBefore = books.get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME), eruptedBefore = erupted(p);
+        double[] waterBefore = {books.get(MagmaBudget.ERUPTED, MagmaBudget.H2O), books.get(MagmaBudget.ERUPTED, MagmaBudget.MASS),
+                books.get(MagmaBudget.MANUAL_IN, MagmaBudget.H2O), books.get(MagmaBudget.MANUAL_IN, MagmaBudget.MASS)};
+        p.manualFluxM3PerS = 5;
+        ConduitState c = p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+        assertEquals(r.id, c.feedId, "it draws on the reservoir under the vent");
+        assertTrue(c.manual.matched());
+        double held = c.manual.overpressurePa(), excess = r.excessM3;
+        assertEquals(held, r.overpressurePa());
+        assertTrue(p.holds().stream().anyMatch(h -> h.startsWith("manual main on reservoir #" + r.id)), p.holds().toString());
+        for (int i = 0; i < 200; i++) {
+            rig.tick(60);
+            assertTrue(c.system.erupting, "it cannot stop by itself");
+            assertEquals(5, c.lastOutput.drainM3PerS, 1e-6, "the asked flux");
+        }
+        assertEquals(r, p.reservoirs().get(0));
+        assertEquals(excess, r.excessM3, "the volume the cavity stores is where it was put");
+        assertEquals(c.manual.overpressurePa(), r.overpressurePa(), "the pressure is held");
+        assertEquals(held, r.overpressurePa(), 0.05 * Math.abs(held), "and stays near where it was put while the magma evolves");
+        assertTrue(p.dikes().isEmpty() && p.sills().isEmpty());
+
+        double out = erupted(p) - eruptedBefore, in = p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME) - manualBefore;
+        assertEquals(5 * 200 * 60, out, 1e-6 * out);
+        assertEquals(out, in, 1e-9 * out, "as much came in from below as erupted");
+        assertEquals(0, rig.volumeGap(), 1e-5 * 1.5e7);
+        // what erupted is the reservoir's wet magma; what came in is the site's drier supply
+        double eruptedWater = (books.get(MagmaBudget.ERUPTED, MagmaBudget.H2O) - waterBefore[0]) / (books.get(MagmaBudget.ERUPTED, MagmaBudget.MASS) - waterBefore[1]);
+        double inWater = (books.get(MagmaBudget.MANUAL_IN, MagmaBudget.H2O) - waterBefore[2]) / (books.get(MagmaBudget.MANUAL_IN, MagmaBudget.MASS) - waterBefore[3]);
+        assertTrue(eruptedWater > inWater + 0.005, eruptedWater + " erupted against " + inWater + " supplied (mass fractions)");
+
+        // stop ends it in that step; the reservoir stays, let go at the held pressure
+        p.close("main");
+        assertFalse(c.system.erupting);
+        assertNull(p.conduit("main"));
+        assertTrue(Double.isNaN(r.holdPressurePa));
+        assertEquals(held, r.overpressurePa(), 0.05 * Math.abs(held));
+        double total = erupted(p);
+        rig.tick(60);
+        assertEquals(total, erupted(p), "nothing erupts after stop");
+        assertEquals(r.id, p.reservoirs().get(0).id, "the reservoir stays");
+        assertTrue(p.poll("main").tick().ended());
+    }
+
+    /** A held pressure past the reservoir's rupture limit sends no dike, even in dynamics mode. */
+    @Test
+    void aManualHoldPastTheRuptureLimitLeaksNoDike() {
+        PlumbingRig rig = rig().dynamics(0, 1e10);
+        Plumbing p = rig.plumbing;
+        Reservoir r = reservoir(rig, WET);
+        ConduitState c = null;
+        for (double flux = 10; flux < 1e9 && (c == null || c.manual.overpressurePa() <= r.ruptureLimitPa); flux *= 4) {
+            p.manualFluxM3PerS = flux;
+            c = p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+        }
+        assertTrue(c.manual.overpressurePa() > r.ruptureLimitPa, c.manual.overpressurePa() + " Pa held, limit " + r.ruptureLimitPa);
+        java.util.Set<Integer> before = new java.util.HashSet<>();
+        p.dikes().forEach(d -> before.add(d.id));
+        p.sills().forEach(sill -> before.add(sill.id));
+        for (int i = 0; i < 200; i++) {
+            rig.tick(60);
+            assertTrue(c.system.erupting);
+        }
+        assertTrue(p.dikes().stream().allMatch(d -> before.contains(d.id)) && p.sills().stream().allMatch(sill -> before.contains(sill.id)),
+                "the eruption is the held body's only way out");
+    }
+
+    /** A manual eruption saved part way goes on after loading where it was. */
+    @Test
+    void aManualHoldSurvivesSavingAndLoading() throws IOException {
+        PlumbingRig rig = rig();
+        Plumbing p = rig.plumbing;
+        Reservoir r = reservoir(rig, WET);
+        p.manualFluxM3PerS = 5;
+        ConduitState c = p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+        rig.run(20, 60);
+        double held = r.overpressurePa();
+        String saved = p.toJson().toString();
+        p.load(JsonParser.parseString(saved).getAsJsonObject());
+        assertEquals(saved, p.toJson().toString(), "loading what was saved changes nothing");
+        ConduitState loaded = p.conduit("main");
+        assertNotNull(loaded.manual);
+        assertEquals(r.id, loaded.feedId);
+        assertEquals(5, loaded.manual.fluxM3PerS);
+        assertEquals(held, rig.world.reservoir(r.id).overpressurePa(), "the reservoir is still held");
+        double before = erupted(p);
+        rig.run(20, 60);
+        assertTrue(loaded.system.erupting);
+        assertEquals(5 * 20 * 60, erupted(p) - before, 1e-6 * erupted(p));
+        assertEquals(erupted(p), p.budget().get(MagmaBudget.MANUAL_IN, MagmaBudget.VOLUME) - 1.5e7, 1e-6 * erupted(p));
+
+        // on the source as well
+        PlumbingRig deep = rig();
+        deep.plumbing.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+        deep.run(10, 1);
+        double pa = deep.plumbing.source().overpressurePa();
+        String json = deep.plumbing.toJson().toString();
+        deep.plumbing.load(JsonParser.parseString(json).getAsJsonObject());
+        assertEquals(json, deep.plumbing.toJson().toString());
+        assertTrue(deep.plumbing.source().held());
+        assertEquals(pa, deep.plumbing.source().overpressurePa());
+        deep.run(10, 1);
+        assertTrue(deep.plumbing.conduit("main").system.erupting);
+    }
+
+    /** A style is asked of the solver on the body's own magma, and what then erupts is what the conduit calculation gives. */
     @Test
     void aRequestedStyleIsSolvedForNotForced() {
-        for (EruptionClassifier.Style target : new EruptionClassifier.Style[] {EruptionClassifier.Style.HAWAIIAN, EruptionClassifier.Style.PLINIAN}) {
-            PlumbingRig rig = rig();
-            Plumbing p = rig.plumbing;
-            ConduitState c = p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
-            StyleSolver.Result result = p.requestStyle("main", target, null, Double.NaN, false);
-            StyleSolver.StyleSolution s = assertInstanceOf(StyleSolver.StyleSolution.class, result);
-            assertEquals(s.magma().silicaWt(), c.feed.magma().silicaWt(), "the feed erupts the magma the solver found");
-            rig.run(300, 1);
-            assertTrue(c.system.erupting, target + " erupts");
-            VentOutput out = p.poll("main").tick().vent();
-            assertEquals(target, EruptionClassifier.style(out), "what the conduit does");
-        }
-        // a style that cannot exist at this vent is refused, and nothing changes
         PlumbingRig rig = rig();
-        ConduitState c = rig.plumbing.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
-        double silica = c.feed.magma().silicaWt();
+        Plumbing p = rig.plumbing;
+        ConduitState c = p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+        Magma magma = c.feed.magma();
+        StyleSolver.Result result = p.requestStyle("main", EruptionClassifier.Style.HAWAIIAN, null, Double.NaN);
+        StyleSolver.StyleSolution s = assertInstanceOf(StyleSolver.StyleSolution.class, result);
+        assertEquals(magma, c.feed.magma(), "the body's magma is not rewritten");
+        assertEquals(s.fluxM3PerS(), c.manual.fluxNowM3PerS(), 1e-9 * s.fluxM3PerS());
+        assertEquals(c.manual.overpressurePa(), p.source().overpressurePa());
+        rig.run(300, 1);
+        assertTrue(c.system.erupting);
+        assertEquals(EruptionClassifier.Style.HAWAIIAN, EruptionClassifier.style(p.poll("main").tick().vent()), "what the conduit does");
+        // a style that cannot exist at this vent is refused, and nothing changes
+        double flux = c.manual.fluxM3PerS;
         assertInstanceOf(StyleSolver.Infeasible.class,
-                rig.plumbing.requestStyle("main", EruptionClassifier.Style.VULCANIAN, EruptionClassifier.Cause.PHREATOMAGMATIC, Double.NaN, false));
-        assertEquals(silica, c.feed.magma().silicaWt());
+                p.requestStyle("main", EruptionClassifier.Style.VULCANIAN, EruptionClassifier.Cause.PHREATOMAGMATIC, Double.NaN));
+        assertEquals(flux, c.manual.fluxM3PerS);
+        assertInstanceOf(StyleSolver.Infeasible.class, p.requestStyle("side", EruptionClassifier.Style.HAWAIIAN, null, Double.NaN), "no manual eruption there");
     }
 
     @Test
@@ -106,14 +241,17 @@ class PlumbingControlTest {
         assertEquals(3 * p.ageS, stored, 1e-6);
         assertEquals(99 * 1000, p.ageS, 1e-6, "the first tick only sets the clock");
         // back to manual: the supply stops, and the conduits dynamics opened are closed and named
-        p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+        double held = p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL).manual.overpressurePa();
         List<String> closed = p.mode(ControlMode.MANUAL);
         assertEquals(ControlMode.MANUAL, p.mode());
         assertTrue(closed.isEmpty(), "a user's conduit is the user's: " + closed);
         rig.run(100, 1);
-        assertEquals(stored, p.source().storedM3, 1e-6);
+        assertEquals(stored, p.source().storedM3, 1e-6, "a held source takes nothing in and loses nothing");
+        // back to dynamics: physics runs every eruption, so the manual one ends; the source keeps the pressure it was held at
+        assertEquals(List.of("main"), p.mode(ControlMode.DYNAMICS));
+        assertEquals(held, p.source().overpressurePa(), 1e-9 * Math.abs(held));
+        stored = p.source().storedM3;
         // a disabled volcano does not step at all
-        p.mode(ControlMode.DYNAMICS);
         p.enabled = false;
         double age = p.ageS;
         rig.run(100, 1);
@@ -225,7 +363,10 @@ class PlumbingControlTest {
         ConduitState c = manual.plumbing.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
         assertTrue(manual.plumbing.holdConduit("main", true));
         assertTrue(c.heldOpen());
-        assertEquals(List.of("conduit main"), manual.plumbing.holds());
+        assertEquals(List.of("conduit main", String.format(java.util.Locale.ROOT, "manual main on the deep source at %.3g MPa, %.3g m3/s in and out, until stop",
+                c.manual.overpressurePa() / 1e6, c.manual.fluxNowM3PerS())), manual.plumbing.holds());
+        manual.plumbing.clearHolds();
+        assertTrue(manual.plumbing.source().held(), "a manual eruption keeps its hold until stop");
         assertFalse(manual.plumbing.holdPressure(1, 1e6), "no such reservoir");
         assertFalse(manual.plumbing.holdState(1, true));
     }

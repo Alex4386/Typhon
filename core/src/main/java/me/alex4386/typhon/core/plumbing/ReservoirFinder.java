@@ -52,6 +52,33 @@ final class ReservoirFinder {
         to.stale = true;
     }
 
+    /**
+     * Magma arriving in place of the same volume that just left (a manual eruption's influx): its
+     * composition and heat mix into the pool as recharge does, and the volume stays.
+     */
+    void replace(Reservoir to, double m3, Magma in) {
+        if (!(m3 > 0) || to.holdState) return;
+        // what came in replaces pool magma: at most the whole pool is flushed
+        double pool = to.volumeM3 + Math.max(0, to.excessM3), v = Math.min(m3, pool);
+        if (to.volumeM3 > 0) {
+            // the heat of the cells and what waits for them, less the share that left, plus what came in
+            double share = Math.min(1, m3 / to.volumeM3);
+            BlockKind law = MagmaCells.law(in.silicaWt());
+            to.pendingJ = to.pendingJ * (1 - share)
+                    + share * to.volumeM3 * (heat.enthalpyJPerM3(law, in.temperatureC()) - heat.enthalpyJPerM3(law, to.magma.temperatureC()));
+        }
+        to.magma = Reservoir.blend(to.magma, pool - v, in, v);
+        to.changed();
+        to.stale = true;
+    }
+
+    /** Drops a reservoir whose state a volcano's file is about to replace. */
+    void forget(Reservoir r) {
+        byId.remove(r.id);
+        reservoirs.remove(r);
+        cells.membershipChanged = true;
+    }
+
     /** A reservoir read from a volcano's file: it takes up its cells at the first labelling. */
     void restore(Reservoir r) {
         byId.put(r.id, r);

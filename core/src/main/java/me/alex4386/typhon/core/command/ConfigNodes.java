@@ -79,20 +79,20 @@ public final class ConfigNodes {
     public static final ConfigNode RECOVERY_TREE_CHANCE = number("recovery.treeChance", Kind.VOLCANO, Owner.HOST, 0, 1, "fraction", null,
             "0.1", "Chance per recovery pass that a tree grows on soil (a legacy roll, until the succession stage)");
 
-    // ---- a vent's manual feed -------------------------------------------------------------------------
+    // ---- a vent's own magma and its manual flux ------------------------------------------------------
 
     public static final ConfigNode MAGMA_SILICA = number("magma.silica", Kind.VENT, Owner.CORE, 40, 80, "wt%", "source.silica",
-            "inherit", "SiO2 of the magma this vent's manual feed erupts");
+            "inherit", "SiO2 of this vent's own magma (intrusions, a guided start without a reservoir)");
     public static final ConfigNode MAGMA_TEMPERATURE = number("magma.temperature", Kind.VENT, Owner.CORE, 600, 1500, "°C", "source.temperature",
-            "inherit", "Temperature of the magma this vent's manual feed erupts");
+            "inherit", "Temperature of this vent's own magma");
     public static final ConfigNode MAGMA_WATER = number("magma.water", Kind.VENT, Owner.CORE, 0, 10, "wt%", "source.water",
-            "inherit", "Dissolved water of the manual feed's magma (basalt 0.5–1, andesite 2–4, rhyolite 4–6 wt%)");
+            "inherit", "Dissolved water of this vent's own magma (basalt 0.5–1, andesite 2–4, rhyolite 4–6 wt%)");
     public static final ConfigNode MAGMA_CO2 = number("magma.co2", Kind.VENT, Owner.CORE, 0, 5, "wt%", "source.co2",
-            "inherit", "Dissolved CO2 of the manual feed's magma");
+            "inherit", "Dissolved CO2 of this vent's own magma");
     public static final ConfigNode MAGMA_SULFUR = number("magma.sulfur", Kind.VENT, Owner.CORE, 0, 2, "wt%", "source.sulfur",
-            "inherit", "Dissolved sulfur of the manual feed's magma");
+            "inherit", "Dissolved sulfur of this vent's own magma");
     public static final ConfigNode LAVA_SUPPLY = number("lava.supply", Kind.VENT, Owner.CORE, 0, 1e7, "m³/s", null,
-            "0", "Dense-rock flux this vent's manual feed erupts; 0 = what the conduit carries at a typical overpressure");
+            "0", "Dense-rock flux a manual start at this vent holds; 0 = what the conduit carries at a typical overpressure");
     public static final ConfigNode ERUPTION_STYLE = add(new ConfigNode("eruption.style", Type.CHOICE, 0, 0, "",
             "Style a guided start without a style asks for; the solver finds the conditions, nothing is forced", Kind.VENT, Owner.CORE,
             withNone(STYLES), null, "none"));

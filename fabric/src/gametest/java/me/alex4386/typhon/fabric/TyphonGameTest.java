@@ -89,15 +89,16 @@ public class TyphonGameTest {
         in.runtime().tick(TyphonMod.PERIOD_TICKS);
         helper.assertTrue(volcano.core.mode() == me.alex4386.typhon.core.plumbing.ControlMode.MANUAL && !volcano.erupting()
                 && volcano.core.plumbing.reservoirs().isEmpty() && !volcano.step(TyphonMod.PERIOD_TICKS).started(), "quiet until opened");
-        // start opens a conduit on a user's flux: the plumbing engine erupts it on a real level, and the state reaches the wire unchanged
+        // start holds the deep source (no reservoir yet) erupting: the plumbing engine erupts it on a real level, and the state reaches the wire unchanged
         server.getCommands().performPrefixedCommand(source, "volcano gametest start");
         helper.assertTrue(volcano.conduit() != null, "start opens a conduit");
         in.runtime().tick(TyphonMod.PERIOD_TICKS);
         EruptionDriver.Tick tick = volcano.step(TyphonMod.PERIOD_TICKS);
         helper.assertTrue(tick.started() && volcano.erupting() && tick.vent().massRateKgPerS > 0, "the eruption starts");
         me.alex4386.typhon.core.plumbing.MagmaBudget books = volcano.core.plumbing.budget();
-        helper.assertTrue(books.get(me.alex4386.typhon.core.plumbing.MagmaBudget.MANUAL_IN, me.alex4386.typhon.core.plumbing.MagmaBudget.VOLUME) > 0
-                && Math.abs(books.expected(me.alex4386.typhon.core.plumbing.MagmaBudget.VOLUME)) < 1e-6, "what a user's flux erupts is booked as created");
+        double manualIn = books.get(me.alex4386.typhon.core.plumbing.MagmaBudget.MANUAL_IN, me.alex4386.typhon.core.plumbing.MagmaBudget.VOLUME);
+        helper.assertTrue(manualIn > 0 && Math.abs(manualIn - books.get(me.alex4386.typhon.core.plumbing.MagmaBudget.ERUPTED, me.alex4386.typhon.core.plumbing.MagmaBudget.VOLUME)) < 1e-6 * manualIn,
+                "as much comes in from below as a manual eruption erupts");
         VolcanoVisual visual = in.runtime().feed.state(volcano.core, x, z, server.getTickCount());
         VentVisual main = visual.vents().get(0);
         helper.assertTrue(main.erupting() && (main.plume() != null || main.fountain() != null), "erupting with a plume or a fountain");

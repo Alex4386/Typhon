@@ -15,7 +15,10 @@ public enum ControlMode {
      * finds the configuration, the conduit calculation runs it, and physics (or {@code stop}) ends it.
      */
     GUIDED,
-    /** No supply; the user opens and closes conduits and feeds them an imposed flux of the magma the user gives. */
+    /**
+     * No supply; the user starts and stops eruptions. A start holds the body under the vent at the
+     * pressure that gives the asked flux and refills it from below by what erupts, until stop.
+     */
     MANUAL;
 
     /** The name in files and commands: {@code dynamics}, {@code guided}, {@code manual}. */

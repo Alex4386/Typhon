@@ -109,7 +109,7 @@ imposed. Nothing is held unless a user asked for it.
 - A sustained eruption is therefore one of: a high enough `plumbing.supply` (the physical way: an
   open conduit stays open while the flux through it beats its wall heat loss, 2.6 "Conduit"),
   `hold pressure` with `hold conduit` on a real reservoir, or a manual-mode `start`
-  (`ManualFeed`). `/volcano <v> plumbing conduit` prints the flux the conduit needs to stay open
+  (`ManualHold`, see "Manual start" below). `/volcano <v> plumbing conduit` prints the flux the conduit needs to stay open
   beside the flux it has, so a user can see how far a volcano is from being persistent.
 - `plumbing.maxMoltenDikes` stays as the performance cap; `hold dikes` is the same mechanism with
   the cap at zero for new fractures.
@@ -145,7 +145,9 @@ forced style decides how the host engines turn the flux into products.
     that style; margins are positive; an impossible request (Plinian from a conduit too short to
     fragment, phreatomagmatic on dry ground) is `Infeasible` with a reason; the solve is
     reproducible. `StyleSolverBenchmark` reports the cost of one solve.
-- Manual mode: `/volcano <v> vent <vent> set eruption.style <style>` runs the solver and writes the
+- Manual mode (superseded: `eruption.style` is not a node in manual mode, and a manual start no
+  longer has a magma of its own, see "Manual start" below):
+  `/volcano <v> vent <vent> set eruption.style <style>` runs the solver and writes the
   solution into the vent's `ManualFeed` (magma, flux, radius). The reply lists the chosen values
   and the margin. `magma.*` and `lava.supply` set afterwards by hand are respected: the next solve
   starts from them, and the status line shows the requested style beside the observed one.
@@ -174,23 +176,49 @@ forced style decides how the host engines turn the flux into products.
 | Who starts and stops an eruption | physics | the user | the user |
 | Site supply | applied | applied | not applied |
 | New dikes and conduits opened by physics | yes | no | no |
-| What the user gives | nothing | a style, optionally an intensity | the magma and the flux directly (`magma.*`, `lava.supply`) |
-| How the eruption runs | conduit calculation on the real reservoir | `StyleSolver` finds the configuration, then the conduit calculation runs on it | imposed flux (`ManualFeed`); nothing is solved |
+| What the user gives | nothing | a style, optionally an intensity | the flux (`lava.supply`) |
+| How the eruption runs | conduit calculation on the real reservoir | `StyleSolver` finds the configuration, then the conduit calculation runs on it | a held steady state on the real body under the vent (`ManualHold`, "Manual start" below) |
 | How it ends | physics | physics, or `stop` | only `stop` |
 
 - In `guided` and `manual` a body never erupts by itself: no dike nucleates and no conduit opens
   unless the user asked. The bodies still exist, cool, crystallise and pressurise; excess pressure
   stays in the body and in wall creep. This is `hold dikes` implied by the mode, shown as such in
   the status line. The S3 behaviour "a reservoir in a manual-mode volcano still ruptures and
-  erupts by itself" is a defect against this rule.
+  erupts by itself" was a defect against this rule; S6 fixed it (`dikesHeld()`), and a body a
+  manual eruption holds sends no dike in any mode.
 - `guided`: `start [vent] <style> [intensity]` solves on the real reservoir if one is connected
   (pressure and radius, as `vent <vent> style … apply`), else on a solved feed. `eruption.keepStyle`
-  belongs to this mode. `manual`: `start` uses the vent's nodes as they are; `eruption.style` is not
-  a node in manual mode.
+  belongs to this mode. `manual`: `start` holds `lava.supply` on the body under the vent;
+  `eruption.style` is not a node in manual mode.
 - `/volcano <v> mode [dynamics|guided|manual]`; `/typhon create <name> [dynamics|guided|manual]`.
   Default for a volcano a user creates: `guided`. Gaia creates `dynamics`.
 - S6 implements the third mode in core (`ControlMode.GUIDED`, the no-self-eruption rule for
   `guided` and `manual`, tests) together with the commands.
+
+**Manual start (owner, 2026-12-11).** A manual start keeps the "happy values": between `start`
+and `stop` the eruption conditions are met, and for that as much has to come in from below as
+leaves. It no longer creates magma at the vent.
+
+- The conduit opens on the real body under the vent: the shallowest reservoir under the column,
+  else the deep source. Its length runs from the body's top to the vent.
+- The body is held at the overpressure at which the conduit carries `lava.supply` with the body's
+  own magma (bisection, as `ManualFeed` did; 0 = the flux at 10 MPa). It is solved again when the
+  body's magma or the vent's surroundings change. The radius is held too.
+- Every step the same volume of the site's supply magma comes in as the conduit erupted. It is
+  booked as `manualIn`; the erupted volume is booked as `erupted` with the body's magma. In a
+  reservoir the influx mixes in like recharge, so the erupted magma is the body's own (with what
+  it assimilated) and drifts towards the supply over a long eruption.
+- Why the supply and not the vent's `magma.*`: the deep source holds the supply magma, so the
+  influx into it can only be that; the same rule for a reservoir keeps one meaning. `magma.*` stays
+  the magma of intrusions and of a guided start without a reservoir.
+- The eruption cannot end by itself (no decline, no freezing shut). The "not self-sustaining" note
+  stays as a warning.
+- A held body sends no dike or sill, also above its rupture limit and in dynamics mode.
+- `stop` closes the conduit and lets the body go in the same step, at the pressure it was held at
+  (the difference to its stored volume is booked as held). The body keeps its state.
+- `start … reservoir` and guided mode are unchanged. Going to dynamics closes a manual eruption.
+- Saved as the conduit's `manual` object (flux, held pressure, style, keepStyle) and the body's
+  hold (`pressureHeld` on the reservoir or the source).
 
 **Duration of a guided eruption, and forecasts (owner, 2026-12-11).**
 
@@ -1270,7 +1298,8 @@ public interface MagmaFeed {                        // what MagmaSystem/Conduit 
 ```
 
 Implemented by `Reservoir`, by `MeltSource` (deep-fed vents with no reservoir on the way) and by
-`ManualFeed` (an imposed-flux boundary, 2.8). `MagmaSystem` shrinks to the per-conduit integrator:
+`ManualFeed` (an imposed-flux boundary, 2.8; replaced by the manual start of 2026-12-11, which
+holds a real body). `MagmaSystem` shrinks to the per-conduit integrator:
 `Step step(double dtS, MagmaFeed feed, VentEnvironment env)`. It keeps the adaptive sub-stepping
 (`MAX_CHANGE_PER_SUBSTEP`, numerical), the exact relaxation of the driving pressure, the classifier
 and the Voight term. What changes:
@@ -1306,11 +1335,12 @@ engine; hosts read `Plumbing.lastTick()` (`EruptionDriver.Tick`) and `PlumbingEv
 
 Superseded in part by the owner decision "Three control modes" at the top (S6 built it:
 `ControlMode { DYNAMICS, GUIDED, MANUAL }`, `volcano.json` format 4). What follows is the
-two-mode text of S3, still right for `dynamics` and `manual`.
+two-mode text of S3. Its `ManualFeed` part is replaced by "Manual start (owner, 2026-12-11)" at
+the top: a manual start now holds the real body under the vent.
 
 `ControlMode { MANUAL, DYNAMICS }` in `VolcanoRecord` (format 2). Both modes feed the same engines
 and **neither switches physics off**: a body that exists keeps cooling, crystallising, pressurising
-and, if it ruptures, sending dikes, in either mode. The only thing the mode changes is who supplies
+and, if it ruptures, sending dikes, in either mode (no longer so: see "Three control modes"). The only thing the mode changes is who supplies
 magma and who opens conduits.
 
 | | DYNAMICS | MANUAL |
@@ -1737,7 +1767,7 @@ Site ─ supply ─▶ MeltSource ─ rupture ─▶ Dike ─┬─ volume, comp
 HeatField ◀─▶ MagmaCells     conduction melts walls (assimilation) or freezes margins (mush, pluton);
                              wall temperature feeds back into dike freezing
 MagmaCells ─▶ ReservoirFinder ─▶ Reservoir (pressure, volatiles) ─▶ rupture ─▶ Dike
-Reservoir | MeltSource | ManualFeed = MagmaFeed ─▶ MagmaSystem.step ─▶ Conduit.solve ─▶ VentOutput
+Reservoir | MeltSource | GuidedFeed = MagmaFeed ─▶ MagmaSystem.step ─▶ Conduit.solve ─▶ VentOutput
 VentOutput ─▶ EruptionDriver.feed ─▶ lava (LavaField.source), bombs, ash, flows (host engines, later stages)
            ─▶ GasField.injectSurface (species)        ─▶ HeatField (conduit wall loss, HeatSource)
 LavaWorld (HeatSource: the lava's ground loss, in joules) ─▶ HeatField top cells ─▶ boiling of shallow groundwater
@@ -1752,7 +1782,8 @@ Plumbing + Reservoir + ConduitState ─▶ Seismicity, Deformation ─▶ Unrest
 ```
 
 How the lumped model is replaced is the table of 2.7. In manual mode the same chain starts at
-`ManualFeed` instead of a reservoir; everything to the right of `MagmaFeed` is identical. On Paper
+the held reservoir or deep source (`ManualHold` on the conduit, since 2026-12-11; before, a
+`ManualFeed`); everything to the right of `MagmaFeed` is identical. On Paper
 the manual vent engines (bombs, ash, flows, caldera, styles) are still triggered by the manual
 commands as today; the difference is that their conduit now exists in core and feeds heat, gas and
 groundwater. On Fabric, core `vents[]` and `ManualFeed` give lava-only manual eruptions; products
@@ -2470,7 +2501,7 @@ Core JUnit; benchmarks use `BenchmarkReport`, print numbers and never assert tim
 | Heat (S1) | 1-D conduction against the erf solution on anisotropic cells; energy conserved (relative 1e-5 on the float field against double budget counters) across multi-rate faces, the datum, a domain seam and a save and reload; allocation halo and freeing; closed-form catch-up within tolerance of stepped decay; `speed.heatConduction` scales the result as time does for a pure conduction case; the joules a lava column loses to the ground equal what the heat field gains, and no column is read during a heat step; hot bottom boundary inside a source footprint and background outside; a wrongly assumed surface is corrected with the energy booked; step-size independence (1-tick vs 100-tick calls); layer round trip, another version set aside; runs with every section unloaded |
 | Runtime, threads (S1, completed in S4) | a `TestWorld` that refuses every access outside `serve` of the owning chunk (the Folia contract): engines step, reads are requested and served, nothing touches the world from `tick`; `FieldView` equals `Fields` one tick later and is readable without the lock from another thread; world slices of `budget.tickMillis` sum to the total; a chunk load performs no bulk read |
 | Water, steam, gas (S2) | a bucket of water and a 3-block puddle are not fixed heads, a lake is; a fully flooded cave gives a one-sided constraint; a steam column crossing sections of different rate classes conserves energy; each `speed.*` multiplier changes the time to a steady state and not the state; steady head between two fixed heads (analytic parabola); mound relaxation; budget imbalance at rounding level; input priority (surface > aquifer > recharge); sleep and wake; cave observer finds a flooded cave and a lava pocket; boiling latent-heat balance; heat pipe moves energy upward; no boiling above the critical point; gas mass budget closes; CO2 pools in a bowl; scrubbing yields sulfur mass; `speed.hydrothermal` and `speed.gasDiffusion` scaling; minimal inspect line equals `Fields` |
-| Plumbing (S3) | dike arrests by toughness, by neutral buoyancy at the stone/deepslate step, by freezing; parameter sweep of crust densities and magma water (report + assert that all three outcomes occur in the sweep); a warmer path travels further; a dike from a body denser than its walls leaves sideways and a lateral dike erupts down-slope; sill volume law, rim freezing and laccolith thickening; a thin sheet keeps its own temperature, freezes after `t_s` and hands exactly its volume and enthalpy to the cells; repeated sills at high supply build a reservoir, at low supply only a pluton (both directions); the same run at `speed.plumbing` 1 and 1000 gives the same body at 1/1000 of the time (within tolerance) and the same eruption volume; pooled reservoir: cost per step independent of cell count, energy exchanged through pool faces conserved, un-pooling restores per-cell state; hysteresis prevents relabel thrash at a mushy margin; two volcanoes' bodies merge into one reservoir; dike cap hit keeps the overpressure; simulated incubation time within a factor of 3 of the closed form; assimilation raises silica, lowers T, conserves energy and SiO2/H2O/CO2/S mass to 1e-6; cooling: crystals rise, the reservoir leaves the list, cells end plutonic by silica; merge and split labelling; connection relaxation exact at any step; a dynamics eruption starts only through a surface-reaching dike and off-summit arrival raises `FlankBreakout`; groundwater inflow makes the classifier say PHREATOMAGMATIC; manual feed delivers the configured flux for effusive and explosive styles, is booked as `manualIn`, never ends by itself and feeds heat and gas; `start … reservoir` erupts and ends by physics; a pressurised body ruptures in manual mode too; mode switch keeps state and the stated conduit rules; ageing with hydrothermal held steady equals stepping the same time with hydrothermal off; an ageing job survives a save and reopen; aged eruptions are recorded and write no block; a site in a world with no lava level; volcano.json format 2 round trip; no `Random` in new packages (grep test) |
+| Plumbing (S3) | dike arrests by toughness, by neutral buoyancy at the stone/deepslate step, by freezing; parameter sweep of crust densities and magma water (report + assert that all three outcomes occur in the sweep); a warmer path travels further; a dike from a body denser than its walls leaves sideways and a lateral dike erupts down-slope; sill volume law, rim freezing and laccolith thickening; a thin sheet keeps its own temperature, freezes after `t_s` and hands exactly its volume and enthalpy to the cells; repeated sills at high supply build a reservoir, at low supply only a pluton (both directions); the same run at `speed.plumbing` 1 and 1000 gives the same body at 1/1000 of the time (within tolerance) and the same eruption volume; pooled reservoir: cost per step independent of cell count, energy exchanged through pool faces conserved, un-pooling restores per-cell state; hysteresis prevents relabel thrash at a mushy margin; two volcanoes' bodies merge into one reservoir; dike cap hit keeps the overpressure; simulated incubation time within a factor of 3 of the closed form; assimilation raises silica, lowers T, conserves energy and SiO2/H2O/CO2/S mass to 1e-6; cooling: crystals rise, the reservoir leaves the list, cells end plutonic by silica; merge and split labelling; connection relaxation exact at any step; a dynamics eruption starts only through a surface-reaching dike and off-summit arrival raises `FlankBreakout`; groundwater inflow makes the classifier say PHREATOMAGMATIC; manual feed delivers the configured flux for effusive and explosive styles, is booked as `manualIn`, never ends by itself and feeds heat and gas; `start … reservoir` erupts and ends by physics; a pressurised body ruptures in manual mode too (no longer: S6 holds the dikes in manual mode; the manual-start tests of 2026-12-11 replace the manual-feed ones); mode switch keeps state and the stated conduit rules; ageing with hydrothermal held steady equals stepping the same time with hydrothermal off; an ageing job survives a save and reopen; aged eruptions are recorded and write no block; a site in a world with no lava level; volcano.json format 2 round trip; no `Random` in new packages (grep test) |
 | Expression (S4) | lava inside, magma-block margin, pluton after cooling, baked aureole; block count equals volume; `holds` true exactly for shown lava; write budget shared and respected, with every class getting its share during a large eruption; nothing is held for unloaded sections and they catch up when observed; a conduit and a 1 m dike are drawn as continuous blocks; ore melts like the rock around it; removing display blocks never debits more than the sheet holds; reconcile: mined lava lowers `m` and `h`, changed pluton is released, water contact is consumed; breach fills a cavity and withdraws volume, a locked body does not flow; unverified sections stay closed |
 | Geothermal (S5) | each feature appears from fields only and retires; determinism (same inputs → same features); sulfur blocks equal deposited mass at the display thickness; features do not align to the cell grid on sloping ground; pool support blocks give the vanilla states (game test); `EffectRules` and `GasHazard` limits; sea water is never removed; `AlterationTable` covers the legacy table including stone and copper |
 | Commands (S6) | unique paths and permissions; every node has help; dispatch and completion goldens; chat reply and web `Reply.data` come from one executor; generated `plugin.yml` permissions equal the tree; `docs` command table generated from the tree and compared (like `SettingsDocTest`); old names are not accepted; every command runs from a console sender when given `at …`; settings and nodes never share a prefix |
@@ -2802,8 +2833,7 @@ source alone costs under 1 µs per tick; the volume books close to 2e-8 of the s
 `gaia.siteAge` and `speed.plumbing` are kept as decided.
 
 Known limits: the breadth of a dike and the radius of a sill are closures, not solved; one crust
-column (the site's) stands for the whole domain; a reservoir of a manual-mode volcano still
-ruptures and erupts by itself; `StyleSolver` without an intensity returns the configuration deepest
+column (the site's) stands for the whole domain; `StyleSolver` without an intensity returns the configuration deepest
 inside a style, which for Hawaiian is a flood (1e10 kg/s): callers should pass an intensity; with a
 strong supply and buoyant crust the conduit stays open and eruptions follow each other without a
 chamber, which is what the physics says but makes for a busy volcano; sprint cost goes with the
@@ -3114,7 +3144,7 @@ Deviations, with reasons:
   makes no eruption in any mode; the reply says what was placed.
 - **Fabric** runs `goto`, `cool` and `inspect`; the other host verbs, Gaia but `candidates`, and the
   Paper-only nodes are not shown there. Lava on Fabric comes out of every erupting vent (`FabricVolcano`), spread along a fissure.
-- **Paper's manual eruptions** now go through the core (`ManualFeed`): the bridge follows any
+- **Paper's manual eruptions** now go through the core (`ManualFeed` then, `ManualHold` since 2026-12-11): the bridge follows any
   erupting conduit in any mode and renders it; the legacy `erupt dome start` still starts the dome
   engine by hand, as the decision on legacy engines allows until the products stage.
 - **Docs**: `docs/ai` notes were not rewritten; they are history.
@@ -3322,10 +3352,8 @@ For the owner to decide:
    static between ageing and the first eruption a player sees).
 2. Whether eruptions during ageing should build an edifice now or stay a record until the products
    stage.
-3. `ManualFeed` creates magma (booked as `manualIn`) rather than draining an existing reservoir;
-   `start … reservoir` is the way to erupt real stored magma by hand. Confirm that this is what
-   "manual keeps working" should mean.
+3. Settled 2026-12-11: a manual start no longer creates magma. It holds the body under the vent
+   and refills it from below by what erupts ("Manual start" at the top).
 4. Settled 2026-12-11: natural ore melts with its rock; there is no `express.replaceOres`.
-5. A body that ruptures in manual mode still sends dikes and can erupt; `plumbing freeze` and
-   `pause` are the user's ways to prevent it. The alternative is a mode that suppresses physics,
-   which the principles rule out.
+5. Settled: in `guided` and `manual` no body sends a dike by itself (S6, "Three control modes"),
+   and a body a manual eruption holds sends none in any mode.

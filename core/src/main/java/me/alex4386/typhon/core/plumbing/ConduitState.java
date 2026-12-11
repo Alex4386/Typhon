@@ -20,7 +20,7 @@ import java.io.IOException;
  * balance; a quiet conduit freezes shut from its walls.
  */
 public final class ConduitState implements MagmaFeed {
-    /** Feed ids: a user's imposed flux, a guided eruption's solved feed, the deep source; a positive id is a reservoir. */
+    /** Feed ids: a sheet a user intruded (no body), a guided eruption's solved feed, the deep source; a positive id is a reservoir. */
     public static final int MANUAL = -1, GUIDED = -2, SOURCE = 0;
     /** The style follows what the eruption did over this much physical time, so it names the current phase (s). */
     public static final double STYLE_WINDOW_S = 6 * 3600;
@@ -40,6 +40,8 @@ public final class ConduitState implements MagmaFeed {
     public boolean closed;
     /** A user holds it open: its radius does not shrink and it does not freeze shut. */
     public boolean held;
+    /** A manual eruption's steady state on the body it draws on, or null. */
+    public ManualHold manual;
     /** The integrator: whether it erupts, for how long, and what style that is. */
     public final MagmaSystem system;
     MagmaFeed feed;
@@ -90,7 +92,7 @@ public final class ConduitState implements MagmaFeed {
     /** 1 while magma flows, falling to 0 as the quiet conduit freezes: 1 − √(quiet / freeze). */
     public double openness() {
         if (closed || !(radiusM > 0)) return 0;
-        if (held) return 1;
+        if (held || manual != null) return 1;
         return Math.max(0, 1 - Math.sqrt(quietS / freezeS()));
     }
 
@@ -139,12 +141,12 @@ public final class ConduitState implements MagmaFeed {
 
     @Override
     public double overpressurePa() {
-        return feed.overpressurePa();
+        return manual != null ? manual.pressurePa : feed.overpressurePa();
     }
 
     @Override
     public void overpressurePa(double pa) {
-        feed.overpressurePa(pa);
+        if (manual == null) feed.overpressurePa(pa); // a manual eruption holds the pressure
     }
 
     @Override
@@ -180,7 +182,8 @@ public final class ConduitState implements MagmaFeed {
     @Override
     public void withdraw(double m3, VentOutput out) {
         eruptedM3 += m3;
-        feed.withdraw(m3, out);
+        if (manual != null) manual.pendingM3 += m3; // replaced from below and booked by the plumbing
+        else feed.withdraw(m3, out);
     }
 
     @Override
@@ -188,14 +191,14 @@ public final class ConduitState implements MagmaFeed {
         return feed.ruptureLimitPa();
     }
 
-    /** What the conduit draws on: a reservoir, the deep source, or a user's feed. */
+    /** What the conduit draws on: a reservoir, the deep source, or a guided eruption's solved feed. */
     public MagmaFeed feed() {
         return feed;
     }
 
     @Override
     public boolean heldOpen() {
-        return held;
+        return held || manual != null;
     }
 
     @Override
@@ -210,7 +213,7 @@ public final class ConduitState implements MagmaFeed {
 
     @Override
     public double imposedFluxM3PerS() {
-        return feed.imposedFluxM3PerS();
+        return manual != null ? manual.effectiveFluxM3PerS : Double.NaN;
     }
 
     JsonObject toJson() {
@@ -233,13 +236,13 @@ public final class ConduitState implements MagmaFeed {
         o.addProperty("eruptionM3", system.eruptedM3);
         o.addProperty("eruptedM3", eruptedM3);
         JsonObject f = new JsonObject();
-        if (feed instanceof ManualFeed manual) {
-            f.add("magma", Plumbing.magma(manual.magma));
+        if (manual != null) {
             f.addProperty("fluxM3PerS", manual.fluxM3PerS);
+            f.addProperty("overpressurePa", manual.pressurePa);
             f.addProperty("requested", manual.requested == null ? "" : manual.requested.name());
             f.addProperty("keepStyle", manual.keepStyle);
         }
-        o.add("manual", f); // empty unless a user's flux feeds it
+        o.add("manual", f); // empty unless a manual eruption holds it
         JsonObject g = new JsonObject();
         if (guidedStyle != null) {
             g.addProperty("style", guidedStyle.name());
@@ -268,6 +271,20 @@ public final class ConduitState implements MagmaFeed {
         system.eruptionElapsedS = Json.number(o, "eruptionElapsedS");
         system.eruptedM3 = Json.number(o, "eruptionM3");
         eruptedM3 = Json.number(o, "eruptedM3");
+        JsonObject m = Json.object(o, "manual");
+        if (m.size() > 0) {
+            Json.keys(m, "manual", "fluxM3PerS", "overpressurePa", "requested", "keepStyle");
+            manual = new ManualHold();
+            manual.fluxM3PerS = Json.number(m, "fluxM3PerS");
+            manual.pressurePa = Json.number(m, "overpressurePa");
+            String requested = Json.string(m, "requested");
+            try {
+                manual.requested = requested.isEmpty() ? null : EruptionClassifier.Style.valueOf(requested);
+            } catch (IllegalArgumentException x) {
+                throw new IOException("a style this version does not know: " + requested);
+            }
+            manual.keepStyle = Json.bool(m, "keepStyle");
+        }
         JsonObject g = Json.object(o, "guided");
         if (g.size() == 0) return;
         Json.keys(g, "guided", "style", "intensityKgPerS", "targetS", "plugPa", "feed");

@@ -15,6 +15,8 @@ public final class MeltSource extends ElasticFeed implements Body {
     public double elevationM;
     /** Volume stored elastically (m³): what came in less what dikes and conduits took. */
     public double storedM3;
+    /** NaN, or the overpressure a manual eruption holds the source at (Pa). */
+    public double holdPressurePa = Double.NaN;
     private final MagmaBudget budget;
 
     public MeltSource(Site site, double volumeM3, double compressibilityPerPa, double elevationM, MagmaBudget budget) {
@@ -48,12 +50,16 @@ public final class MeltSource extends ElasticFeed implements Body {
 
     @Override
     public double overpressurePa() {
-        return storedM3 / capacityM3PerPa();
+        return held() ? holdPressurePa : storedM3 / capacityM3PerPa();
     }
 
     @Override
     public void overpressurePa(double pa) {
-        storedM3 = pa * capacityM3PerPa();
+        if (!held()) storedM3 = pa * capacityM3PerPa();
+    }
+
+    public boolean held() {
+        return holdPressurePa == holdPressurePa;
     }
 
     @Override
@@ -64,7 +70,9 @@ public final class MeltSource extends ElasticFeed implements Body {
     @Override
     public void withdraw(double m3, VentOutput out) {
         withdrawnM3 += m3;
-        // what the conduit integrator erupted beyond the pressure it took was the supply of that time
+        // what the conduit integrator erupted beyond the pressure it took was the supply of that time;
+        // at a held pressure what erupts is replaced at the boundary, and booked as held
+        if (held()) budget.add(MagmaBudget.HELD_IN, m3, site.supply);
         budget.add(MagmaBudget.ERUPTED, m3, site.supply);
     }
 
@@ -75,12 +83,14 @@ public final class MeltSource extends ElasticFeed implements Body {
 
     @Override
     public void take(double m3) {
-        storedM3 -= m3;
+        if (held()) budget.add(MagmaBudget.HELD_IN, m3, site.supply);
+        else storedM3 -= m3;
     }
 
     @Override
     public void give(double m3, Magma magma) {
-        storedM3 += m3;
+        if (held()) budget.add(MagmaBudget.HELD_OUT, m3, magma);
+        else storedM3 += m3;
     }
 
     @Override

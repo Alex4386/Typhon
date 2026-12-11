@@ -10,7 +10,6 @@ import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.plumbing.ConduitState;
 import me.alex4386.typhon.core.plumbing.ControlMode;
-import me.alex4386.typhon.core.plumbing.ManualFeed;
 import me.alex4386.typhon.core.plumbing.Plumbing;
 import me.alex4386.typhon.core.plumbing.PlumbingEvent;
 import me.alex4386.typhon.core.settings.GeoScale;
@@ -231,13 +230,13 @@ public final class WorldVolcano {
         applyNodes();
     }
 
-    /** The magma a vent's manual feed erupts: its {@code magma.*} nodes, each following {@code source.*} unless set. */
+    /** A vent's own magma: its {@code magma.*} nodes, each following {@code source.*} unless set. Intrusions and a guided start without a reservoir use it. */
     public Magma ventMagma(String vent) {
         return new Magma(num(vent, "magma.silica"), num(vent, "magma.temperature"), num(vent, "magma.water"), num(vent, "magma.co2"),
                 num(vent, "magma.sulfur"), 0);
     }
 
-    /** The flux a vent's manual feed erupts (m³/s); 0 = what its conduit carries at a typical overpressure. */
+    /** The flux a manual start at a vent holds (m³/s); 0 = what its conduit carries at a typical overpressure. */
     public double ventFlux(String vent) {
         return num(vent, "lava.supply");
     }
@@ -260,16 +259,18 @@ public final class WorldVolcano {
         return me.alex4386.typhon.core.command.ConfigNode.fmt(Math.round(d * 1e6) / 1e6);
     }
 
-    /** What the nodes say, given to the plumbing: the main vent's feed for intrusions, and open manual and guided feeds. */
+    /** What the nodes say, given to the plumbing: the main vent's magma for intrusions, and running manual and guided eruptions. */
     void applyNodes() {
         plumbing.manualMagma = ventMagma(record.ventName);
         plumbing.manualFluxM3PerS = ventFlux(record.ventName);
         for (ConduitState c : plumbing.conduits()) {
-            if (c.feed() instanceof ManualFeed manual) {
-                manual.magma = ventMagma(c.vent);
-                manual.fluxM3PerS = ventFlux(c.vent);
-                manual.keepStyle = ventKeepStyle(c.vent);
-                plumbing.resolveManual(c);
+            if (c.manual != null) {
+                double flux = ventFlux(c.vent);
+                c.manual.keepStyle = ventKeepStyle(c.vent);
+                if (flux != c.manual.fluxM3PerS && c.manual.requested == null) {
+                    c.manual.fluxM3PerS = flux;
+                    plumbing.resolveManual(c);
+                }
             } else if (c.feed() instanceof me.alex4386.typhon.core.plumbing.GuidedFeed guided) {
                 guided.keepStyle = ventKeepStyle(c.vent);
             }
@@ -279,20 +280,17 @@ public final class WorldVolcano {
     // ---- starting and stopping ----
 
     /**
-     * Opens a conduit at a vent on a user's flux: the vent's {@code magma.*} and {@code lava.supply}
-     * as they are, until {@code stop}.
+     * Starts a manual eruption at a vent: the body under it is held at the overpressure that gives
+     * the vent's {@code lava.supply}, as much comes in from below as erupts, until {@code stop}.
      */
     public ConduitState openManual(String vent) {
         Vent v = vent(vent);
         if (v == null) return null;
-        Magma before = plumbing.manualMagma;
         double flux = plumbing.manualFluxM3PerS;
-        plumbing.manualMagma = ventMagma(vent);
         plumbing.manualFluxM3PerS = ventFlux(vent);
         ConduitState c = plumbing.open(vent, v.x(), ventFloor(v), v.z(), Plumbing.FeedChoice.MANUAL);
-        plumbing.manualMagma = before;
         plumbing.manualFluxM3PerS = flux;
-        if (c != null && c.feed() instanceof ManualFeed manual) manual.keepStyle = ventKeepStyle(vent);
+        if (c != null && c.manual != null) c.manual.keepStyle = ventKeepStyle(vent);
         return c;
     }
 
@@ -315,7 +313,7 @@ public final class WorldVolcano {
     /**
      * Sets who supplies magma and opens conduits. Nothing of the fields is reset.
      *
-     * @return the vents whose conduit closed (going to dynamics closes those a user's flux feeds)
+     * @return the vents whose conduit closed (going to dynamics closes manual eruptions and solved feeds)
      */
     public List<String> mode(ControlMode mode) {
         return plumbing.mode(mode);

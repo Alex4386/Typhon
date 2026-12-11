@@ -18,11 +18,16 @@ and the Fabric mod, and from the console and the web API.
 |---|---|---|---|
 | `dynamics` | applied | physics | physics |
 | `guided` | applied | you, by naming a style: `start [vent] <style> [kg/s] [for <duration>\|indefinite]` | physics, or `stop` |
-| `manual` | none | you: `start [vent]` erupts the vent's `magma.*` at `lava.supply` | only `stop` |
+| `manual` | none | you: `start [vent]` holds the body under the vent so that it erupts `lava.supply` | only `stop` |
 
 A volcano you create is `guided`; one that Gaia creates is `dynamics`. In `guided` and `manual`
 mode no body erupts by itself: dikes do not leave the bodies, and the deep source stops taking
 supply when it is full.
+
+A manual start draws on the reservoir under the vent, or on the deep source where there is none.
+That body is held at the pressure that gives `lava.supply`, and as much of the site's magma comes
+in from below as erupts. What erupts is the body's own magma. `stop` ends it at once; the body
+keeps its state.
 
 ## All commands
 <!-- commands: generated from the command tree, do not edit by hand -->
@@ -62,7 +67,7 @@ supply when it is full.
 | `/volcano` | volcanoes; same as /typhon list. | `typhon.list` (everyone) |
 | `/volcano <volcano>` | a volcano: mode, alert, vents, reservoirs, holds, sprint. | `typhon.volcano.info` (everyone) |
 | `/volcano <volcano> help` | what can be done with this volcano. | `typhon.volcano.info` (everyone) |
-| `/volcano <volcano> start [vent] [manual\|reservoir\|<style>] [kg/s] [for <duration>\|indefinite]` | open a conduit: your feed (manual), the reservoir, or a style (guided). | `typhon.volcano.start` |
+| `/volcano <volcano> start [vent] [manual\|reservoir\|<style>] [kg/s] [for <duration>\|indefinite]` | open a conduit: held until stop (manual), the reservoir, or a style (guided). | `typhon.volcano.start` |
 | `/volcano <volcano> stop [vent]` | plug the conduit (every vent's without one given). | `typhon.volcano.stop` |
 | `/volcano <volcano> pause` | halt this volcano's physics. | `typhon.volcano.pause` |
 | `/volcano <volcano> resume` | continue this volcano's physics. | `typhon.volcano.pause` |

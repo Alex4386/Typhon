@@ -103,8 +103,13 @@ public final class Reservoir implements MagmaFeed, Body {
     @Override
     public void overpressurePa(double pa) {
         if (holdPressurePa == holdPressurePa) return;
-        excessM3 += capacityM3PerPa() * (pa - overpressurePa());
-        changed();
+        // Newton steps on V β P = excess + V φ_gas: the gas makes the capacity change with the pressure
+        for (int i = 0; i < 20; i++) {
+            double now = overpressurePa();
+            if (Math.abs(pa - now) <= 1e-9 * Math.max(1e5, Math.abs(pa))) break;
+            excessM3 += capacityM3PerPa() * (pa - now);
+            changed();
+        }
     }
 
     @Override
@@ -231,7 +236,8 @@ public final class Reservoir implements MagmaFeed, Body {
         o.addProperty("excessM3", excessM3);
         o.addProperty("settledM3", settledM3);
         o.addProperty("withdrawnM3", withdrawnM3);
-        o.addProperty("holdPressurePa", holdPressurePa == holdPressurePa ? holdPressurePa : -1);
+        o.addProperty("pressureHeld", holdPressurePa == holdPressurePa);
+        o.addProperty("holdPressurePa", holdPressurePa == holdPressurePa ? holdPressurePa : 0);
         o.addProperty("holdState", holdState);
         o.addProperty("heldC", heldC == heldC ? heldC : -1e9);
         o.addProperty("heldSupplyM3PerS", heldSupplyM3PerS);
@@ -240,14 +246,13 @@ public final class Reservoir implements MagmaFeed, Body {
     }
 
     static Reservoir fromJson(JsonObject o) throws IOException {
-        Json.keys(o, "reservoir", "id", "magma", "excessM3", "settledM3", "withdrawnM3", "holdPressurePa", "holdState", "heldC", "heldSupplyM3PerS", "pendingJ");
+        Json.keys(o, "reservoir", "id", "magma", "excessM3", "settledM3", "withdrawnM3", "pressureHeld", "holdPressurePa", "holdState", "heldC", "heldSupplyM3PerS", "pendingJ");
         Reservoir r = new Reservoir(Json.int32(o, "id"));
         r.magma = Plumbing.magma(Json.object(o, "magma"));
         r.excessM3 = Json.number(o, "excessM3");
         r.settledM3 = Json.number(o, "settledM3");
         r.withdrawnM3 = Json.number(o, "withdrawnM3");
-        double hold = Json.number(o, "holdPressurePa");
-        r.holdPressurePa = hold < 0 ? Double.NaN : hold;
+        r.holdPressurePa = Json.bool(o, "pressureHeld") ? Json.number(o, "holdPressurePa") : Double.NaN;
         r.holdState = Json.bool(o, "holdState");
         double held = Json.number(o, "heldC");
         r.heldC = held <= -1e9 ? Double.NaN : held;

@@ -182,21 +182,32 @@ class MagmaSystemTest {
 
     @Test
     void anImposedFluxEruptsExactlyThatAndNeverEndsByItself() {
-        me.alex4386.typhon.core.plumbing.MagmaBudget budget = new me.alex4386.typhon.core.plumbing.MagmaBudget();
-        me.alex4386.typhon.core.plumbing.ManualFeed manual = new me.alex4386.typhon.core.plumbing.ManualFeed(BASALT, 5, 5000, 2700, budget);
-        manual.fluxM3PerS = 3;
-        manual.open = true;
-        manual.solve(new ConduitConfig(), VentEnvironment.DRY);
-        assertTrue(manual.matched());
+        // a manual eruption's held flux: the integrator erupts it and applies no end criterion
+        boolean[] valve = {true};
+        me.alex4386.typhon.core.plumbing.ElasticFeed held = new me.alex4386.typhon.core.plumbing.ElasticFeed(BASALT, 1e9, 1e-10, 1e8) {
+            @Override
+            public double imposedFluxM3PerS() {
+                return 3;
+            }
+
+            @Override
+            public boolean open() {
+                return valve[0];
+            }
+        };
+        held.conduitLengthM = 5000;
+        held.conduitRadiusM = 5;
+        held.crustDensityKgPerM3 = 2700;
+        held.overpressurePa = 1e7;
         MagmaSystem s = new MagmaSystem(new ConduitConfig());
         for (int i = 0; i < 1000; i++) {
-            MagmaSystem.Step r = s.step(3600, manual, VentEnvironment.DRY);
+            MagmaSystem.Step r = s.step(3600, held, VentEnvironment.DRY);
             assertFalse(r.ended());
             assertEquals(3, r.vent().drainM3PerS, 1e-6);
         }
-        assertEquals(3 * 3600 * 1000.0, budget.get(me.alex4386.typhon.core.plumbing.MagmaBudget.MANUAL_IN, me.alex4386.typhon.core.plumbing.MagmaBudget.VOLUME), 1);
-        assertEquals(0, budget.expected(me.alex4386.typhon.core.plumbing.MagmaBudget.VOLUME), 1e-3, "what a user creates erupts: nothing is held");
-        manual.open = false;
-        assertTrue(s.step(3600, manual, VentEnvironment.DRY).ended(), "it ends when the user closes it");
+        assertEquals(3 * 3600 * 1000.0, held.withdrawnM3, 1);
+        assertEquals(1e7, held.overpressurePa, "the pressure is not the integrator's to change");
+        valve[0] = false;
+        assertTrue(s.step(3600, held, VentEnvironment.DRY).ended(), "it ends when the user closes it");
     }
 }

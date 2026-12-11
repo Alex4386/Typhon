@@ -12,7 +12,6 @@ import me.alex4386.typhon.core.plumbing.ConduitState;
 import me.alex4386.typhon.core.plumbing.Dike;
 import me.alex4386.typhon.core.plumbing.GuidedFeed;
 import me.alex4386.typhon.core.plumbing.MagmaBudget;
-import me.alex4386.typhon.core.plumbing.ManualFeed;
 import me.alex4386.typhon.core.plumbing.Plumbing;
 import me.alex4386.typhon.core.plumbing.Reservoir;
 import me.alex4386.typhon.core.plumbing.Sill;
@@ -138,8 +137,9 @@ public final class Reports {
     }
 
     static String conduitLine(WorldVolcano v, ConduitState c) {
-        String feed = c.feed() instanceof ManualFeed ? "your flux" : c.feed() instanceof GuidedFeed ? "a solved feed"
-                : c.feedId == ConduitState.SOURCE ? "the deep source" : "reservoir #" + c.feedId;
+        String feed = c.feed() instanceof GuidedFeed ? "a solved feed" : c.feedId == ConduitState.SOURCE ? "the deep source" : "reservoir #" + c.feedId;
+        if (c.manual != null) feed += f(" (manual: held at %.1f MPa, %.3g m3/s in from below and out, until stop)", c.manual.overpressurePa() / 1e6,
+                c.manual.fluxNowM3PerS());
         EruptionClassifier.Style seen = c.system.erupting ? c.system.classifier.style() : null;
         String style = c.guidedStyle != null ? "asked " + low(c.guidedStyle) + ", observed " + low(seen) : "observed " + low(seen);
         String target = c.guidedStyle == null || c.guidedTargetS != c.guidedTargetS ? ""
@@ -174,8 +174,8 @@ public final class Reports {
             }
             b.line("Summit: %d %d %d%s", summit[0], summit[1], summit[2], from);
         }
-        b.line("Manual feed: %s at %s", magmaText(v.ventMagma(vent.name())), v.ventFlux(vent.name()) > 0
-                ? f("%.3g m3/s", v.ventFlux(vent.name())) : "the conduit's own flux");
+        b.line("Manual start holds %s; own magma (intrusions, guided without a reservoir): %s", v.ventFlux(vent.name()) > 0
+                ? f("%.3g m3/s", v.ventFlux(vent.name())) : "the conduit's own flux", magmaText(v.ventMagma(vent.name())));
         if (v.ventStyle(vent.name()) != null) b.line("Guided style asked for by default: " + low(v.ventStyle(vent.name())));
         b.put("vent", ventJson(v, vent));
         return b.build();

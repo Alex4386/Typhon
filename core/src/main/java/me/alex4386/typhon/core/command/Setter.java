@@ -201,7 +201,7 @@ public final class Setter {
                 throw new CommandException(n.key() + " has nothing to inherit from; give a value");
             String normal = inherit ? null : n.normalise(value);
             if (n == ConfigNodes.ERUPTION_STYLE && v.mode() == ControlMode.MANUAL)
-                throw new CommandException("eruption.style belongs to guided mode; in manual mode the vent erupts its magma.* and lava.supply as they are");
+                throw new CommandException("eruption.style belongs to guided mode; in manual mode a start holds lava.supply on the body under the vent");
             if (n.owner() == ConfigNode.Owner.CORE) {
                 synchronized (v.world) {
                     v.node(vent, n, normal);

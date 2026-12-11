@@ -1060,7 +1060,7 @@ public final class BlockExpression implements Engine {
             }
             case CONDUIT -> {
                 ConduitState c = (ConduitState) item.ref;
-                if (c.feedId <= 0) return false; // the deep source or a user's flux: the conduit is the way out
+                if (c.feedId <= 0) return false; // the deep source or a solved feed: the conduit is the way out
                 sourceKind = CavityFlow.RESERVOIR;
                 sourceId = c.feedId;
             }

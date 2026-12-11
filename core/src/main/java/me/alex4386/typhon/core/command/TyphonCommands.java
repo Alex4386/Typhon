@@ -326,7 +326,7 @@ public final class TyphonCommands {
             b.line(switch (mode) {
                 case DYNAMICS -> "Physics decides when it erupts. No reservoir yet. Use \"/volcano " + name + " sprint <years>\" to run its history ahead, or wait.";
                 case GUIDED -> "Start an eruption with \"/volcano " + name + " start <style>\"; the solver finds how, physics runs it.";
-                case MANUAL -> "Start it with \"/volcano " + name + " start\": it erupts its vent's magma.* at lava.supply until you stop it.";
+                case MANUAL -> "Start it with \"/volcano " + name + " start\": the body under the vent is held so that it erupts lava.supply until you stop it.";
             });
             b.put("volcano", Reports.volcanoJson(v));
         }
@@ -641,7 +641,7 @@ public final class TyphonCommands {
                         .run(this::intrudeSill));
         Node one = Node.param(Arg.volcano("volcano")).help("a volcano: mode, alert, vents, reservoirs, holds, sprint").perm(Permission.everyone("typhon.volcano.info")).run(lockedV(this::volcanoInfo)).then(
                 Node.literal("help").help("what can be done with this volcano").run((s, a) -> Reply.of().lines(helpOf(s, "volcano", a)).build()),
-                Node.literal("start").help("open a conduit: your feed (manual), the reservoir, or a style (guided)").perm("typhon.volcano.start")
+                Node.literal("start").help("open a conduit: held until stop (manual), the reservoir, or a style (guided)").perm("typhon.volcano.start")
                         .args(Arg.vent("vent").opt(), Arg.choice("how", TyphonCommands::startChoices).as("manual|reservoir|<style>").opt(),
                                 Arg.number("intensity", 1e-3, 1e12).as("kg/s").opt(),
                                 Arg.target("target").opt()).run(this::start),
@@ -743,15 +743,17 @@ public final class TyphonCommands {
             if (how.equals("manual")) {
                 ConduitState c = v.openManual(vent);
                 if (c == null) throw new CommandException("no conduit opened at " + vent);
-                var feed = (me.alex4386.typhon.core.plumbing.ManualFeed) c.feed();
-                b = Reply.of().line("Opened vent %s on your feed: %s at %s, until you stop it.", vent, Reports.magmaText(feed.magma),
-                        feed.inflowM3PerS() > 0 ? f("%.3g m3/s", feed.inflowM3PerS()) : "no flux");
-                if (!feed.matched()) b.line("Warning: no pressure makes this conduit carry the flux; it erupts what it can carry.");
-                else if (!feed.selfSustaining()) b.line("Note: at this flux the conduit would freeze by itself; it is held open while you feed it.");
+                var hold = c.manual;
+                String body = c.feedId == ConduitState.SOURCE ? "the deep source (no reservoir under the vent)" : "reservoir #" + c.feedId;
+                b = Reply.of().line("Opened vent %s on %s, held at %.1f MPa: it erupts the body's own magma (%s) at %s until you stop it.", vent, body,
+                        hold.overpressurePa() / 1e6, Reports.magmaText(c.feed().magma()), hold.fluxNowM3PerS() > 0 ? f("%.3g m3/s", hold.fluxNowM3PerS()) : "no flux");
+                b.line("As much of the site's supply comes in from below as erupts (booked as manual); stop ends it and the body keeps its state.");
+                if (!hold.matched()) b.line("Warning: no pressure makes this conduit carry lava.supply; it erupts what it can carry.");
+                else if (!hold.selfSustaining()) b.line("Note: at this flux a natural conduit would freeze; it is held open until you stop it.");
             } else {
                 ConduitState c = v.openReservoir(vent);
                 if (c == null) throw new CommandException("no eruptible magma lies under vent " + vent + ": no reservoir. "
-                        + (mode == ControlMode.MANUAL ? "Start it on your feed: /volcano " + v.name() + " start " + vent + " manual"
+                        + (mode == ControlMode.MANUAL ? "A manual start draws on the deep source: /volcano " + v.name() + " start " + vent + " manual"
                         : "Let it grow one (/volcano " + v.name() + " sprint <years>) or intrude sills."));
                 b = Reply.of().line("Opened vent %s on reservoir #%d at %.1f MPa. Physics decides how it erupts and when it ends; "
                         + "\"/volcano %s stop\" plugs it.", vent, c.feedId, c.feed().overpressurePa() / 1e6, v.name());
@@ -848,7 +850,7 @@ public final class TyphonCommands {
             return Reply.of().line("%s is in %s mode: %s", v.name(), low(m), switch (m) {
                 case DYNAMICS -> "physics supplies it and decides its eruptions.";
                 case GUIDED -> "it is supplied, but erupts only when you start it with a style; physics runs and ends it.";
-                case MANUAL -> "nothing supplies it; you open conduits on your own feed and stop them.";
+                case MANUAL -> "nothing supplies it; a start holds the body under the vent erupting until you stop it.";
             }).put("mode", low(m)).build();
         }
         ControlMode to = ControlMode.of(a.word("mode"));
@@ -858,7 +860,7 @@ public final class TyphonCommands {
         }
         host.changed(v);
         Reply.Builder b = Reply.of().line("%s is now in %s mode.", v.name(), low(to)).put("mode", low(to));
-        if (!closed.isEmpty()) b.line("Closed %s: a user's feed has no physical source in dynamics mode.", String.join(", ", closed));
+        if (!closed.isEmpty()) b.line("Closed %s: in dynamics mode physics runs every eruption.", String.join(", ", closed));
         return b.build();
     }
 
@@ -1066,6 +1068,9 @@ public final class TyphonCommands {
             }
         }
         synchronized (v.world) {
+            ConduitState manual = v.plumbing.manualOn(id);
+            if (manual != null) throw new CommandException("reservoir #" + id + " is held by the manual eruption at vent " + manual.vent
+                    + "; /volcano " + v.name() + " stop " + manual.vent + " lets it go");
             if (!v.plumbing.holdPressure(id, pa)) throw new CommandException(v.name() + " has no reservoir #" + id);
         }
         host.changed(v);
@@ -1090,7 +1095,8 @@ public final class TyphonCommands {
             v.plumbing.clearHolds();
         }
         host.changed(v);
-        return Reply.of().line("Every hold on %s is cleared.", v.name()).build();
+        boolean manual = v.plumbing.conduits().stream().anyMatch(c -> c.manual != null);
+        return Reply.of().line("Every hold on %s is cleared%s.", v.name(), manual ? "; a manual eruption keeps its own until you stop it" : "").build();
     }
 
     private static final double DEFAULT_PULSE_M3 = 1e7;

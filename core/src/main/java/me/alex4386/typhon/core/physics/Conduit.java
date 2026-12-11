@@ -1,7 +1,7 @@
 package me.alex4386.typhon.core.physics;
 
 /**
- * Steady flow from the feed (a reservoir, the deep source, an imposed flux) to the vent, and what it turns into at the surface. Lumped: one
+ * Steady flow from the feed (a reservoir, the deep source, a solved feed) to the vent, and what it turns into at the surface. Lumped: one
  * pressure balance over the conduit instead of a profile. Nothing here knows about eruption styles.
  */
 public final class Conduit {

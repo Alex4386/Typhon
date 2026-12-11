@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import me.alex4386.typhon.core.plumbing.ConduitState;
 import me.alex4386.typhon.core.plumbing.ControlMode;
 import me.alex4386.typhon.core.plumbing.GuidedFeed;
-import me.alex4386.typhon.core.plumbing.ManualFeed;
 import me.alex4386.typhon.core.settings.SetResult;
 import me.alex4386.typhon.core.settings.Setting;
 import me.alex4386.typhon.core.settings.Settings;
@@ -285,7 +284,7 @@ class CommandTreeTest {
         assertFalse(run(console, "volcano Etna start hawaiian").ok(), "a style is for guided mode");
         Reply manual = run(console, "volcano Etna start");
         assertTrue(manual.ok(), manual.lines().toString());
-        assertInstanceOf(ManualFeed.class, v.plumbing.conduit("main").feed());
+        assertNotNull(v.plumbing.conduit("main").manual, "a manual eruption on the deep source");
         assertFalse(run(console, "volcano Etna vent main extend 1d").ok(), "a manual eruption runs until stop");
         assertTrue(run(console, "volcano Etna stop").ok());
         assertNull(v.plumbing.conduit("main"));
