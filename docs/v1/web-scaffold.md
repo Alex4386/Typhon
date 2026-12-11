@@ -448,9 +448,15 @@ found:
 - Paper jar: about 3.8 MB, of which protobuf-java (relocated) about 1.8 MB. Before: about 14.5 MB,
   of which the natives were 12.5 MB.
 
+### Checked by hand
+
+- Headless Chrome 158 (Playwright) against the remote module on the same machine (a throwaway test
+  harness in place of a game server): the page's self-check took the rebuilt answer, its offer held
+  one srflx candidate, the pasted reply connected, and `SessionService/Info` and
+  `VolcanoService/List` answered through the connect-es transport.
+
 ### Not verified yet
 
-- A real browser against a real server: the rebuilt answer in Chrome, Firefox and Safari, and the
-  connect-es transport. The loopback test is two libdatachannel peers.
+- Firefox and Safari, and a browser and a server on different networks.
 - Whether browsers and libjuice keep the srflx mappings alive while the user copies.
 - libdatachannel's limit on open channels.
