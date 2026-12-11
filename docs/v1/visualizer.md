@@ -2,7 +2,7 @@
 
 # 3D visualiser and standalone runner
 
-Status: design, written 2026-12-11 for owner review. Nothing here is built yet.
+Status: design, written 2026-12-11; owner answers of the same day are folded in. Nothing here is built yet.
 The work starts on branch `v1-web-scaffold`; the scaffold it builds on is in [web-scaffold.md](web-scaffold.md).
 
 Goal (owner, 2026-12-11): a three.js view of a volcano in the hosted SPA (`typhon-web.alex4386.me`).
@@ -19,61 +19,78 @@ Paths below are short forms:
 
 Line numbers and sizes are from 2026-12-11. Items marked "verify" were not checked in the source or the library.
 
+## Owner decisions of 2026-12-11 (second round)
+
+The owner answered the open questions of the first version of this note. The answers replace the
+earlier design; the details of the connection and the RPC are in [web-scaffold.md](web-scaffold.md).
+
+1. No relay or mailbox. The handshake is copy-paste: the page shows `/typhon web <offer>`, the user
+   runs it, and pastes the server's reply back into the page.
+2. The WebRTC natives are fetched (checksum-pinned, cached) only when `web.enabled` is on. Paper and
+   Fabric alike.
+3. Viewing the scene needs `typhon.web.view`. Commands keep their own permissions.
+4. RPC is Connect, from shared `.proto` files: Connect's WebSocket message mapping over one data
+   channel per call. LSP4J and `json-rpc-2.0` go.
+5. Event history: NDJSON, append-only, one file per volcano, saved with the world.
+6. Runner terrain: real elevation data and random terrain. The runner can sprint and run faster than
+   real time.
+7. No fallback when WebRTC cannot connect.
+8. The web UI works in true metres.
+9. Priority: realism of the simulation first; the web is an afterthought and stays lean.
+
+Not answered, and kept as proposed: reuse and extend `VisualProtocol` for the web; sessions capped at
+12 h.
+
 ## Parts and where they live
 
 | Part | Module | Depends on |
 |---|---|---|
 | Simulation, command tree, visual wire format | `core` (as now) | nothing of web, HTTP, WebRTC or RPC |
-| Link, signalling, WebRTC peer, RPC server, scene feed | `remote` (new) | `core` |
+| Handshake codec, WebRTC peer, Connect dispatcher, scene feed | `remote` | `core`, `protobuf-java` |
 | Paper adapter | `server-bukkit` | `core`, `remote` |
 | Fabric adapter | `fabric` | `core`, `remote` |
 | Runner | `runner` (new) | `core`, `remote` |
-| SPA and signalling mailbox | `server-bukkit/web/` | nothing on the Java side |
+| SPA | `server-bukkit/web/` | nothing on the Java side |
+| The API | `proto/typhon/remote/v1/` | nothing |
 
 Core keeps its rule: no web code. Its `visual` package is a byte format and a per-viewer planner. It does no I/O, so the web view can reuse it (see "Scene data").
 
 ## Connection
 
-One step, not a login plus a connection. The link that `/typhon web` hands out is the connection bootstrap, and the same exchange authenticates it.
+See [web-scaffold.md](web-scaffold.md) for the details. In short:
 
-1. A player or the console runs `/typhon web`. The `remote` module makes a pending link:
-   - a random mailbox id and a 256-bit secret `k`;
-   - who ran it (console, or a player uuid);
-   - 5 minutes to use it, and it works once.
-2. The reply is a clickable link: `https://typhon-web.alex4386.me/web/#/connect?s=<id>&k=<k>`.
-   The secret is in the fragment, so the static host and the mailbox never see it.
-3. The browser makes a WebRTC offer and puts it in the mailbox with `HMAC(k, offer)`.
-4. The server polls the mailbox over outbound HTTPS, checks the MAC, answers with `HMAC(k, answer)`, and deletes the entry.
-5. The data channels open. The first call is `session.hello` with a proof made from `k`.
+1. The page makes a WebRTC offer, gathers its candidates and shows `/typhon web <offer>` (at most
+   240 characters; usually about 130).
+2. A player or the console runs it. The server answers, gathers, and replies with a blob to copy.
+   Whoever ran the command is the session's invoker.
+3. The user pastes the reply into the page. ICE, DTLS and SCTP come up.
+4. Every call carries the session key from the reply. Permissions are the invoker's, checked live.
 
-The session then carries the permissions of whoever ran the command, checked on every call. A console link has full rights.
-Sessions end when the channel closes, at a hard cap (12 h by default), or with `/typhon web revoke`.
-A basic setup needs no configuration. Optional settings: `web.iceServers` (TURN) and `web.signal.url` (own mailbox).
+Sessions end when the browser goes, at the cap (12 h), with `/typhon web revoke`, when the player
+leaves, or when the host stops. There is no fallback when both networks block WebRTC.
 
-The mailbox is a Cloudflare Pages Function with a Durable Object, about 50 lines, kept next to the SPA.
-It only stores two SDPs for at most 5 minutes.
+Libraries (all MIT-compatible):
 
-Libraries (all MIT-compatible, all bundled):
-
-- Java peer: `tel.schich:libdatachannel-java` (MPL-2.0, data channels only).
-- Java RPC: `org.eclipse.lsp4j:org.eclipse.lsp4j.jsonrpc` (used under BSD-3), on the Gson that Paper and Fabric already ship.
-- Browser RPC: `json-rpc-2.0` (MIT).
+- Java peer: `tel.schich:libdatachannel-java` (MPL-2.0); natives fetched when web is enabled.
+- Java RPC: `protobuf-java` (BSD-3) and our Connect dispatcher.
+- Browser RPC: `@connectrpc/connect` and `@bufbuild/protobuf` (Apache-2.0).
 - Browser 3D: `three` (MIT), with its add-ons.
 
-Javalin, Jetty, the REST router, `RawHTTPCodec`, the peerfetch code and every `web.connect.*` and `web.api.*` key go.
+Javalin, Jetty, the REST router, `RawHTTPCodec`, the peerfetch code, the mailbox and every
+`web.connect.*`, `web.api.*` and `web.signal` key go.
 
 ## The `remote` module
 
 What it holds:
 
-- **Links and sessions.** The pending-link store, expiry, revocation, `/typhon web list|revoke`. Replaces the temp tokens of `TyphonAPIAuth`.
-- **Signalling.** The mailbox client (Java `HttpClient`), the MAC checks.
-- **Peer.** One libdatachannel peer per session, with two pre-negotiated channels:
-  - `rpc` (id 0, text): JSON-RPC 2.0;
-  - `scene` (id 1, binary): scene data.
-- **RPC server.** LSP4J `RemoteEndpoint` fed one message per data-channel frame. No `Launcher` (it wants stream framing).
+- **Sessions.** Pending peers, expiry, revocation, `/typhon web list|revoke`. Replaces the temp tokens of `TyphonAPIAuth`.
+- **Handshake.** The compact offer and answer codec, and the SDP templates.
+- **Peer.** One libdatachannel peer per session:
+  - one data channel per Connect call, opened by the browser;
+  - `scene` (pre-negotiated, binary): scene data.
+- **RPC server.** The Connect dispatcher on generated `protobuf-java` messages.
 - **Scene feed.** A web viewer per session in core's `VisualFeed`, drained onto the `scene` channel.
-- **Event history.** A ring buffer per volcano of plumbing events, quakes and unrest samples (core drains these events and keeps no history).
+- **Event history** is not here: core writes it (see "Event history").
 
 How a host plugs in:
 
@@ -89,47 +106,50 @@ interface RemoteHost {
 
 | Host | World thread | Permissions |
 |---|---|---|
-| Paper | `TyphonScheduler` (main or region thread); the wait-on-main pattern of today's `ApiController.run` moves here | `Player#hasPermission` while online; else the `typhon.*` set taken when the link was made |
-| Fabric | `server.execute` | fabric-permissions-api (MIT), op level as fallback |
+| Paper | `TyphonScheduler` (main or region thread); the wait-on-main pattern of today's `ApiController.run` moves here | `Player#hasPermission`, only while online |
+| Fabric | `server.execute` | the operator level |
 | Runner | its own tick thread | console only: everything |
 
 Handlers read state on the world thread, copy it, and encode it off that thread.
-`command.run` calls the same dispatch a chat command uses, so all changes go through the command tree and its permission nodes.
+`CommandService/Run` calls the same dispatch a chat command uses, so all changes go through the command tree and its permission nodes.
 
 ## RPC surface
 
-JSON-RPC 2.0 on the `rpc` channel. Java records in `remote` are the one source of the schema; `rpc.discover` serves it as an OpenRPC document.
+Connect services in `proto/typhon/remote/v1/`, package `typhon.remote.v1`. The `.proto` files are the
+one source of the schema for Java and TypeScript.
 
 ### Methods
 
-| Method | Result |
-|---|---|
-| `session.hello {proof}` | ok, or the channel is closed |
-| `session.info` | invoker, permissions, host kind, versions, protocol version |
-| `session.close` | ends the session |
-| `command.run {line}` | core `Reply`: `ok`, `lines`, `data` |
-| `command.complete {line}` | completions |
-| `command.describe` | the command tree as a schema |
-| `scene.worlds` | each world: name, `minY`, `maxY`, sea level, scales, clock |
-| `scene.volcanoes {world}` | name, uid, summit, vents, alert level, mode |
-| `scene.view {world, x, y, z, radius, layers}` | sets what the scene channel carries (below) |
-| `scene.resync` | sends everything in view again |
-| `field.volume {world, kind, box, lod}` | one coarse volume, sent on the scene channel; returns its key |
-| `field.slice {world, kind, axis, pos, box}` | one plane of a field, same way |
-| `events.history {volcano, from, to}` | quakes, dike and sill events, eruptions, from the ring buffer |
-| `unrest.series {volcano, from, to}` | quake rate, tremor, uplift, gas flux over time |
-| `sub.subscribe {topic, filter}` / `sub.unsubscribe {id}` | live topics, sent as `sub.event {id, seq, data}` |
+Built now: `SessionService/Info`, `VolcanoService/List`, `CommandService/Run`. Later, as the scene
+needs them:
 
-Topics of `sub.*`: `events`, `unrest`, `session` (revoked, host stopping), `log`.
-They are small and stay JSON. The scene does not use `sub.*`: it has its own channel.
+| Service / method | Kind | Result |
+|---|---|---|
+| `SessionService/Info` | unary | invoker, permissions, host kind, versions, protocol version |
+| `SessionService/Close` | unary | ends the session |
+| `CommandService/Run {line}` | unary | core `Reply`: `ok`, `lines`, `data` |
+| `CommandService/Complete {line}` | unary | completions |
+| `SceneService/Worlds` | unary | each world: name, `minY`, `maxY`, sea level, scales, clock |
+| `SceneService/Volcanoes {world}` | unary | name, uid, summit, vents, alert level, mode |
+| `SceneService/View {world, x, y, z, radius, layers}` | unary | sets what the scene channel carries (below) |
+| `SceneService/Resync` | unary | sends everything in view again |
+| `FieldService/Volume {world, kind, box, lod}` | unary | one coarse volume, sent on the scene channel; returns its key |
+| `FieldService/Slice {world, kind, axis, pos, box}` | unary | one plane of a field, same way |
+| `HistoryService/Events {volcano, from, to}` | server streaming | quakes, dike and sill events, eruptions, from the NDJSON file |
+| `HistoryService/Unrest {volcano, from, to}` | server streaming | quake rate, tremor, uplift, gas flux over time |
+| `LiveService/Watch {topics, filter}` | server streaming | live events, unrest samples, session notices, log lines |
+
+Everything but `SessionService/Info` needs `typhon.web.view`; `CommandService` checks the command's
+own nodes. Live topics are server-streaming calls; cancelling the call ends the subscription. The
+scene does not use them: it has its own channel.
 
 ### Snapshot and live updates of the scene
 
 A web session is a viewer like a player, with a virtual position.
 
-- `scene.view` sets the viewer's focus (camera target), radius and layers. The core's `VisualFeed` then plans for it as it does for a player: nearest first, within a byte budget per tick.
+- `SceneService/View` sets the viewer's focus (camera target), radius and layers. The core's `VisualFeed` then plans for it as it does for a player: nearest first, within a byte budget per tick.
 - The first plan after a change is the snapshot. After that only what changed is sent: `Viewer` already keeps a content hash per key and skips what is unchanged.
-- `scene.resync` (or a gap the client finds) clears those hashes, which sends everything again.
+- `SceneService/Resync` (or a gap the client finds) clears those hashes, which sends everything again.
 - Every message is keyed (section key, volcano uid, patch key). The client keeps a store by key and replaces entries. It needs no request ids for scene data.
 
 Points to check in `VisualFeed` (verify):
@@ -172,7 +192,7 @@ Values stay `u8` with a fixed mapping, as `VisualProtocol.temperatureByte` and `
 A full box of 512 × 512 × 384 blocks at shift 2 is 24,576 sections, about 8 MB of heat alone. So:
 
 - Sections are only sent where the core holds them (fields keep sections only where something is going on; verify for each field).
-- Far away, the client asks `field.volume` at a coarser LOD instead of sections. Each LOD level halves the resolution on each axis.
+- Far away, the client asks `FieldService/Volume` at a coarser LOD instead of sections. Each LOD level halves the resolution on each axis.
 - Terrain patches use LOD levels the same way: far patches come at 8 or 16 blocks per cell.
 - The budget per tick follows the channel: the sender stops when `bufferedAmount` is high and goes on when it falls (libdatachannel reports it; verify the Java API).
 
@@ -180,8 +200,13 @@ A full box of 512 × 512 × 384 blocks at shift 2 is 24,576 sections, about 8 MB
 
 The SPA is React. The scene uses `@react-three/fiber` and `@react-three/drei` (both MIT) around plain three.js objects and add-ons.
 
-Space: one unit is one block, Y up, the same coordinates as the game.
-Underground, one block can stand for more metres than above ground (`CellGrid.dyM`). A toggle draws either block space (as in the game) or true metres (as the physics sees it).
+Space: true metres, as the physics sees it. One unit is one metre, Y up.
+
+- x and z: block coordinates times the world's horizontal scale, from the volcano's world origin.
+- y: metres above sea level. Underground one block can stand for more metres than above ground
+  (`CellGrid.dyM`), so y goes through the core's own block-to-metre mapping, not a single factor.
+- The server sends what core gives in metres (or the scales with the data), and the client does no
+  block arithmetic of its own. Block coordinates show only in tooltips, for use in commands.
 
 What is drawn and how:
 
@@ -201,7 +226,7 @@ What is drawn and how:
 | Quakes | spheres at the hypocentre, size by magnitude, fading with age | `InstancedMesh` |
 | Unrest over time | 2D charts beside the scene | `recharts` (MIT; the shadcn chart component uses it) |
 
-Camera: `MapControls` or `OrbitControls`. The camera target is sent as the `scene.view` focus, so the server sends what is near where the user looks.
+Camera: `MapControls` or `OrbitControls`. The camera target is sent as the `SceneService/View` focus, so the server sends what is near where the user looks.
 
 ## Standalone runner
 
@@ -219,16 +244,34 @@ What it implements from core:
   - `alter` and `setBiome` can stay empty at first.
 - **`CommandHost`**: `hostName()` = `"standalone"`, `runtimes()`, `globalSettings()`, `setGlobal()`. Host verbs: only `WEB`.
 
-Terrain at first:
+Terrain, both kinds:
 
-- A height field from noise (a single-file MIT noise such as FastNoiseLite), or a flat plain with a cone.
+- Random: a height field from noise (FastNoiseLite, single file, MIT), or a plain with a cone.
+- Imported: real elevation data.
+  - SRTM and NASADEM `.hgt` tiles (public domain): raw big-endian 16-bit heights, 3601 × 3601 per
+    1° tile. Our own reader, about 50 lines, no library.
+  - GeoTIFF (Copernicus GLO-30, national LiDAR models): TwelveMonkeys `imageio-tiff` (BSD-3) reads
+    the float samples; the few GeoTIFF tags (tie point, pixel scale, EPSG code) we read ourselves.
+    Apache SIS (Apache-2.0) is the fallback if projected rasters need real reprojection.
+  - Not GeoTools (LGPL) and not GDAL (native).
+  - Lat/lon to local metres: equirectangular around the centre of the area, good to well under a
+    metre over tens of kilometres. Then metres to blocks with the world's scales.
+  - Copernicus data needs its attribution in the user doc when a user imports it.
 - Each column filled with layers the core reads as crust: soil or sediment on top, rock, dense rock below. Then core's crust column and densities come out as in a game world.
 - Sea level as a setting; water placed below it.
 
 Stepping:
 
 - A loop on one thread: `runtime.tick(1, budget)` then `runtime.serveAll()`, as `RuntimeRig` does in the tests.
-- 20 ticks a second by default. The world's `scale.time` already sets how much simulated time a tick is. A faster-than-real-time mode just runs the loop without sleeping.
+- 20 ticks a second by default. The world's `scale.time` sets how much simulated time a tick is;
+  that stays the one physical clock.
+- Commands, as vanilla's `/tick`:
+  - `tick rate <n>`: ticks per second (faster than real time at a fixed pace);
+  - `tick sprint <duration>`: run as fast as the machine can until that much simulated time has
+    passed, then back to the rate; reports ticks per second reached;
+  - `tick freeze`, `tick step <n>`.
+- Faster than real time changes only the wall-clock pace. Physics per tick is the same, so results
+  match a run at normal pace.
 
 Saving:
 
@@ -239,35 +282,36 @@ Console: stdin lines go to the command tree as the console. `typhon web` prints 
 
 What it does not have: the Paper-only engines (bombs, ash, flows, builder, caldera, landslide). Their parts of the scene stay empty.
 
+## Event history
+
+For VEI and statistics later. Design only.
+
+- Core writes it, as part of the world's save: `volcanoes/<name>/events.ndjson`, next to
+  `volcano.json`. It moves and dies with the volcano.
+- Append-only, one JSON object per line, written by the store's writer thread (never the tick
+  thread), flushed at each save.
+- Each line: `t` (simulated seconds on the physical clock), `type`, and SI values:
+  - `quake`: hypocentre (block and metres), moment magnitude, seismic moment;
+  - `dike`, `sill`: start, stop, arrest, volume, overpressure;
+  - `eruption.start`, `eruption.end`: vent, erupted volume and mass, column height;
+  - `unrest`: periodic samples (quake rate, uplift, gas flux).
+- A version field on the first line. Readers skip types they do not know.
+- When the file passes 64 MiB, it is renamed `events-<n>.ndjson` and a new one starts.
+- The web reads it through `HistoryService` (server streaming), off the simulation thread.
+
 ## Implementation steps
 
-The first two steps are the scaffold and RPC stage on `v1-web-scaffold`. The next stage builds on them.
-
-1. **Strip the old web UI to its scaffold.**
-   - SPA: keep the app shell, layout, sidebar, `components/ui`, the connect page and the Vite build; remove the 0.9.x pages, tabs, cross-section, login form and HTTP transport.
-   - Server: remove Javalin, `TyphonAPI*`, `RawHTTPCodec`, the controllers, long-lived tokens and Basic auth, and their config keys.
-   - Fix the link host to `typhon-web.alex4386.me`.
-2. **The `remote` module and the connection.**
-   - Links, mailbox client, libdatachannel peer, LSP4J endpoint, `session.*` and `command.*`.
-   - `RemoteHost` for Paper; `/typhon web`, `web list`, `web revoke`.
-   - The mailbox function next to the SPA; `rtc.ts`, `rpc.ts`; the connect page connecting from `s` and `k`; the status hook driven by `session.info`.
-   - A console page that runs commands with `command.run` and `command.complete`, as the first end-to-end check.
-   - `RemoteHost` for Fabric.
-3. **Scene data.** Web viewers in `VisualFeed`, the `scene` channel, `scene.view`, the TypeScript decoder with shared fixtures.
-4. **First scene.** Terrain from `TERRAIN`, plumbing from `PLUMBING`, heat slices, vents and lava from the vent state.
-5. **More data.** `FIELD`, `VOLUME`, `LAVA_TILE`; the event ring buffer, `events.history`, `unrest.series`, quakes and charts.
-6. **Runner.** Promote the test worlds, noise terrain, stepping loop, block saving, stdin console.
+1. **Strip the old web UI to its scaffold.** Done on `v1-web-scaffold`.
+2. **The `remote` module and the connection.** Built with the mailbox and JSON-RPC; now:
+   - copy-paste handshake, natives on demand, Connect dispatcher, `.proto` files and generation;
+   - delete the mailbox Worker, LSP4J and `json-rpc-2.0`;
+   - the same on Fabric.
+3. **Scene data.** Web viewers in `VisualFeed`, the `scene` channel, `SceneService/View`, the
+   TypeScript decoder with shared fixtures.
+4. **First scene.** Terrain from `TERRAIN`, plumbing from `PLUMBING`, heat slices, vents and lava from
+   the vent state. In metres.
+5. **More data.** `FIELD`, `VOLUME`, `LAVA_TILE`; the event history, `HistoryService`, quakes and
+   charts.
+6. **Runner.** Promote the test worlds, noise and imported terrain, stepping with `tick`, block
+   saving, stdin console.
 7. **Isosurfaces and volume rendering** of chambers and fields.
-
-## Open questions for the owner
-
-1. **Mailbox hosting.** May the mailbox run as a Cloudflare Pages Function with a Durable Object on the account that hosts `typhon-web.alex4386.me`?
-2. **Native libraries on Paper.** Download libdatachannel's natives from Maven Central at start (Paper's library loader), or ship them in the jar (about 9 MB more)?
-3. **Viewing permission.** Which node lets a session see the scene: a new `typhon.web.view`, or the existing inspect permission? One node for all layers, or one per layer?
-4. **Scene format.** Is it fine to reuse and extend `VisualProtocol` for the web, so that adding a message raises the version for the mod too?
-5. **Time limits.** Link valid 5 minutes and single-use, session cap 12 h: are these right?
-6. **Event history.** Keep it in memory only (lost on restart), or save it with the world?
-7. **Runner terrain.** Noise and simple shapes only, or also import real elevation data (a DEM)? An import needs a reader library, and its licence must be checked.
-8. **Runner speed.** Should the runner offer faster than real time, given that `scale.time` already exists?
-9. **When WebRTC cannot connect** (both sides behind strict NAT, UDP blocked): leave it out of v1, or relay through the mailbox's WebSocket later?
-10. **Metres or blocks.** Should the scene open in block space (as in the game) or in true metres?

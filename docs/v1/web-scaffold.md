@@ -1,162 +1,394 @@
-# Web scaffold: link, WebRTC and JSON-RPC
+# Web scaffold: copy-paste handshake, WebRTC and Connect RPC
 
 > This note may be out of date. The source comes first: read it before acting on anything here.
 > Written 2026-12-11 on branch `v1-web-scaffold`. The stage is in progress, so the note stays in
 > `docs/v1/`. The next stage, the 3D view and the standalone runner, is in
 > [visualizer.md](visualizer.md).
 
-## Where things are
+## Owner decisions of 2026-12-11 (second round)
 
-- `remote/`: the shared Gradle module (depends on `core` only). Paper, Fabric and a future
-  standalone runner all use it.
-  - `Remote`: links and sessions of one host.
-  - `RemoteHost`: what a host plugs in (command tree, simulation thread, permission check, log).
-  - `Invoker`: who ran `/typhon web` (a player's uuid, or the console). No permission snapshot.
-  - `Mailbox`: the signalling client. `Secrets`: random ids and HMACs.
-  - `ConsoleOut`: prints the console's link past the logger, so the secret is not in latest.log.
-  - `RtcPeer`: the libdatachannel peer. `RemoteSession`: one session (peer, data channel, RPC).
-  - `RpcMethods`: the JSON-RPC methods. `RemoteSender`: a session as a core `Sender`.
-  - `WebCommand`: `/typhon web [list|revoke <id|all>]`, the same on every host.
-- Hosts:
-  - Paper: `server-bukkit/.../PaperRemote.java`, called from `PaperActions.web()`, `TyphonPlugin`
-    and the quit handler in `TyphonToolEvents`.
-  - Fabric: `fabric/.../FabricRemote.java`, called from `FabricActions` and `TyphonMod`.
-    `mixin/CommandSourceStackAccessor` reads who really started a command.
-- Web app: `server-bukkit/web/`.
-  - `src/transport/link.ts` (link, HMAC, mailbox), `rtc.ts` (peer), `rpc.ts` (client),
-    `rpc-types.ts` (method types).
-  - `src/hooks/useConnectionStatus.tsx`: the session for the whole app.
-  - `src/pages/Connect.tsx` (no form) and `src/pages/Overview.tsx` (volcano list).
-- Mailbox: `server-bukkit/web/signal/`.
-  - `mailbox.ts`: the protocol and an in-memory store.
-  - `worker.ts` + `wrangler.toml`: a Cloudflare Worker with one Durable Object per slot.
-  - `tsconfig.json`: the Worker's own; `npm run build` type-checks it.
-  - `vite.config.ts` serves the same mailbox in memory on `/signal` for `npm run dev`.
-- Licences: `THIRD-PARTY-NOTICES.txt` at the root. Both jars carry it as
-  `META-INF/THIRD-PARTY-NOTICES.txt` (`checkNotices` in `check`), and the web build copies it to `dist/`.
+These replace the mailbox and JSON-RPC design of the first round. The code on the branch still has
+the first round (mailbox, LSP4J, `json-rpc-2.0`) until the next build step replaces it.
 
-The core has no web, HTTP, WebRTC or RPC code. Its command tree only declares the `web` node
-(`HostActions.Verb.WEB`).
+1. No relay and no mailbox. The handshake is copy-paste:
+   - the page shows a command that carries the browser's offer;
+   - the user runs it in game or in the console: `/typhon web <offer>`;
+   - the server prints its answer as a reply (click to copy in chat);
+   - the user pastes the reply into the page.
 
-## The link is the bootstrap
+   Whoever ran the command is the session's invoker, as before. The mailbox Worker, its config keys
+   and its docs are deleted.
+2. The WebRTC natives are not in the Paper jar. Only when `web.enabled` is on (default off) they are
+   fetched from Maven Central, checked against pinned SHA-256 sums and cached in the plugin folder.
+3. Viewing the scene needs `typhon.web.view`. Commands keep their own permissions.
+4. RPC is Connect, from `.proto` files in one place. LSP4J and `json-rpc-2.0` go.
+5. Event history: NDJSON, append-only, one file per volcano, saved with the world. Design only
+   (see [visualizer.md](visualizer.md)).
+6. Standalone runner: imported and random terrain, sprint and faster than real time. Design only.
+7. No fallback when WebRTC cannot connect. The user doc says so.
+8. The web UI works in true metres.
 
-One step authenticates and opens the connection. There is no login.
+Priority: the realism of the simulation comes first. The remote stays lean: no fallbacks, no
+infrastructure of our own.
 
-1. `/typhon web` makes a pending link: a short id, a 128-bit slot and a 256-bit secret.
-   It prints `<app>#/connect?s=<slot>&k=<secret>[&r=<mailbox>]`. The secret is in the fragment,
-   so the static host and the mailbox never see it. `r=` is added whenever the mailbox is not
-   `<origin of the app>/signal`, which is where the app looks by default.
-2. While the link waits (5 min), the server long-polls `GET <mailbox>/<slot>/offer?wait=25`.
-   Only outbound HTTPS; nothing listens on the server.
-   - Errors back off: 1 s, doubling, at most 30 s. An empty answer that comes back at once waits 1 s.
-   - Three 404s in a row: there is no mailbox; the link is given up with a warning in the log.
-3. The browser makes the offer (one `rpc` data channel), gathers candidates (no trickle) and PUTs
-   `{sdp, mac}`. MAC = `base64url(HMAC-SHA256(secret, kind + "\n" + slot + "\n" + body))`.
-4. The server checks the MAC, removes the link (single use), answers with libdatachannel and PUTs
-   the MACed answer. The browser checks that MAC too. So the mailbox cannot swap in its own SDP.
-   - An offer with a wrong MAC is dropped (`DELETE <mailbox>/<slot>/offer`) so that the slot takes
-     the next one. The browser retries a 409 a few times for this. After three bad offers the
-     link is given up.
-5. The browser's first call is `session.hello {proof: mac("hello", slot, "")}`. Other methods fail
-   with `-32001` until then. A session without hello closes after 60 s.
+## Where things go
 
-A session ends when the browser goes, on `/typhon web revoke`, at the 12 h cap, when its player
-leaves, or when the host stops. A peer that is "disconnected" (not failed) gets 30 s to recover
-(`RtcPeer.Watch`).
+- `proto/typhon/remote/v1/*.proto`: the API, the one source for Java and TypeScript.
+- `remote/`: the shared Gradle module (depends on `core` only). Paper, Fabric and the runner use it.
+  - `Remote`, `RemoteHost`, `Invoker`, `RemoteSender`, `WebCommand`: as now.
+  - `Offer`: the compact offer and answer codec, and the SDP templates.
+  - `Natives`: fetch, check and load libdatachannel.
+  - `RtcPeer`: the libdatachannel peer.
+  - `connect/`: the Connect dispatcher (about 300 lines, see below).
+  - Services: `SessionService`, `VolcanoService`, `CommandService` (generated bases, our code).
+  - Goes: `Mailbox`, `Secrets` (HMAC part), `RpcMethods`, `ConsoleOut`.
+- Web app `server-bukkit/web/`:
+  - `src/gen/`: generated by `buf generate` (not committed).
+  - `src/transport/offer.ts`: the same codec as `Offer`.
+  - `src/transport/rtc.ts`: the peer. `src/transport/connect.ts`: the Connect transport.
+  - Goes: `signal/` (the Worker), `link.ts`, `rpc.ts`, `rpc-types.ts`, the `/signal` dev mailbox in
+    `vite.config.ts`.
 
-## Permissions
+The core keeps no web, HTTP, WebRTC or RPC code. Its command tree only declares the `web` node.
 
-- A session acts with the permissions of its invoker, checked live at each call on the simulation
-  thread (Bukkit permissions; on Fabric the operator level).
-- Console (and RCON) links hold everything.
-- A player's session acts only while the player is online. When they leave, the host calls
-  `Remote.left`, which ends their sessions and revokes their pending links. `Remote` also checks
-  that the player is online when the browser connects.
-- Only the real source of the command gets a link: a player, the console or RCON. Not a command
-  block, not a function, and not a command block that runs `execute as <player>`.
-  - Paper: `CommandSourceStack.getSender()`, not the executor.
-  - Fabric: the stack's `CommandSource` (via the accessor), not its entity. A player's is
-    `ServerPlayer.commandSource()`, not the player. The console needs the owners' level, so
-    functions (which run as the server at level 2) get none. `TyphonGameTest` checks this.
-- A player sees and revokes only their own links and sessions; the console sees and revokes all.
-- A session cannot hand out new links.
+## Handshake
 
-## The console's link
+```
+page                               server
+ |  offer, gather all candidates      |
+ |  show "/typhon web <offer>"        |
+ |  user runs it  ------------------> |  rebuild SDP, answer, gather all candidates
+ |                                    |  reply "<answer>" (click to copy), to the invoker only
+ |  user pastes the reply             |
+ |  rebuild SDP, setRemoteDescription |
+ |  <======= ICE, DTLS, SCTP =======> |
+ |  calls carry typhon-key            |
+```
 
-The server console's replies go to the logger, so a link printed there would be in latest.log.
-When the process runs in a terminal, `ConsoleOut` prints the link straight to standard output
-and the reply only says so. Without a terminal (panels, service managers) the link is in the
-reply, with a note that it is in the log too.
+- No trickle ICE. Both sides gather before they show anything: the page for at most 5 s, the server
+  for at most 5 s. What has been gathered by then goes in.
+- The server's pending peer waits 3 minutes for the browser. Then it is closed.
+- The page shows the command again with a fresh offer after 2 minutes, so the NAT mappings in it
+  are fresh (see "What breaks").
+- The same offer pasted twice within its 3 minutes is refused (the server keeps a hash of each).
 
-## Threads
+### What the offer must carry
 
-- The native library loads on its own thread on the first `/typhon web`, never on the server
-  thread. The link's waiter waits for it before it answers.
-- `RpcMethods.guarded` runs only the work on the simulation thread. The result is completed,
-  encoded and sent on `Remote.io` (virtual threads).
+A browser offer for one data channel is about 600 bytes of SDP. Almost all of it is fixed. Only
+these lines differ between offers:
 
-## Libraries
+| Field | Chrome, Safari | Firefox | Needed |
+|---|---|---|---|
+| `ice-ufrag` | 4 chars | 8 hex | yes |
+| `ice-pwd` | 24 chars | 32 hex | yes |
+| `fingerprint` | sha-256, 32 bytes | sha-256, 32 bytes | yes |
+| `setup` | `actpass` | `actpass` | no: an offer is always `actpass` |
+| `mid` | `0` | `0` | no: the page refuses to show an offer whose mid is not `0` |
+| `sctp-port` | 5000 | 5000 | no: fixed |
+| `max-message-size` | 262144 | 1073741823 | no: both templates say 262144 |
+| candidates | host as `<uuid>.local`, srflx | same | srflx only |
+
+Browser host candidates are mDNS names of about 40 characters, and the server may not resolve them
+(verify). They are dropped. On a
+shared LAN the server's own host candidate does the work instead (the browser checks it, and the
+server learns the browser as a peer-reflexive candidate).
+
+### Compact form
+
+Bytes, then base64url without padding. One format both ways; version 1.
+
+| Bytes | Content |
+|---|---|
+| 1 | high nibble: version (1); bit 0: answer is `setup:passive` (else `active`); bit 1: ufrag packed as hex; bit 2: pwd packed as hex |
+| 1 + n | ufrag: length, then bytes (raw ASCII, or nibbles when the hex bit is set) |
+| 1 + n | pwd: the same |
+| 32 | sha-256 fingerprint |
+| 16 | answer only: the session key (see "Who may connect") |
+| 7 or 19 each, to the end | candidate: 1 byte (bit 0: IPv6; bits 1–2: host, srflx), address (4 or 16), port (2) |
+
+Rules:
+
+- The fingerprint must be sha-256. Another algorithm is refused with a message.
+- Only UDP candidates. TCP and relay candidates are dropped.
+- The page drops the lowest-priority candidates until the whole command is at most 240 characters
+  (16 to spare under the chat's 256).
+- The server lists at most 8 candidates in its answer: srflx first, then public host, then private
+  host. Loopback and link-local addresses are dropped. The answer has no length limit (it goes into
+  a text box), but it stays short anyway.
+
+Sizes (base64url characters; the command adds 12 for `/typhon web `):
+
+| Case | Bytes | Characters | Command |
+|---|---|---|---|
+| Chrome, one IPv4 srflx | 70 | 94 | 106 |
+| Chrome, IPv4 and IPv6 srflx (common) | 89 | 119 | 131 |
+| Firefox, IPv4 and IPv6 srflx | 81 | 108 | 120 |
+| Chrome, 2 IPv4 + 2 IPv6 | 115 | 154 | 166 |
+| Firefox, 2 IPv4 + 4 IPv6 | 145 | 194 | 206 |
+| Server answer, 5 host + 1 srflx | 141 | 188 | (pasted in the page) |
+
+Tests:
+
+- Java and TypeScript decode the same fixture files: real offers captured from Chrome, Firefox and
+  Safari, and answers from libdatachannel. Both round-trip them and agree byte for byte.
+- A test asserts that every fixture command is at most 240 characters, and that a made-up offer with
+  10 IPv6 candidates is cut down to fit.
+
+### Rebuilding the SDP
+
+Both sides fill one fixed template. The server's offer for libdatachannel:
+
+```
+v=0
+o=- 0 0 IN IP4 0.0.0.0
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=msid-semantic: WMS
+m=application 9 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 0.0.0.0
+a=mid:0
+a=ice-ufrag:<ufrag>
+a=ice-pwd:<pwd>
+a=fingerprint:sha-256 <AA:BB:...>
+a=setup:actpass
+a=sctp-port:5000
+a=max-message-size:262144
+a=candidate:<n> 1 udp <priority> <address> <port> typ <host|srflx> [raddr 0.0.0.0 rport 0]
+a=end-of-candidates
+```
+
+- The browser's answer is the same with the server's fields and `a=setup:active` or `passive`.
+- Priority comes from the RFC 8445 formula for the candidate's type. Remote priorities only order the
+  pairs, so the made-up values are fine.
+- The server sets `withMaxMessageSize(262144)`, so that both templates are true.
+- The page fills the template with its own offer's mid, and checks once at load that
+  `setRemoteDescription` accepts a rebuilt answer (to fail early if a browser changes its SDP).
+
+### Candidates for typical servers
+
+| Server | What connects | Needs |
+|---|---|---|
+| Public IP (VPS, dedicated) | the browser checks the server's host candidate | inbound UDP to the ICE port |
+| Hosting panel, container | srflx from STUN, if the container's NAT keeps the port | the port allocated in the panel |
+| At home behind a router | srflx on both sides, hole punching | both NATs endpoint-independent; or a forwarded UDP port |
+| Same LAN as the browser | the server's LAN host candidate | nothing |
+
+To make the first three predictable, `web.udpPort` (default 0: any port) puts all peers on one UDP
+port (libjuice's UDP mux: `withEnableIceUdpMux(true)` and a one-port range). The user doc says: open
+or forward that one UDP port. The server uses the public STUN servers already in `web.iceServers`
+for its srflx candidate.
+
+### What breaks
+
+- Both sides behind symmetric NAT (many mobile carriers' CGNAT, some offices), or UDP blocked: no
+  connection. There is no TURN and no relay, by decision. The page says "could not connect" and
+  links the user doc.
+- A container whose NAT changes the source port, and no allocated port: the srflx candidate is wrong.
+  Fix: `web.udpPort` and allocate it.
+- Stale NAT mappings: a router may drop an idle UDP mapping after 30 s to a few minutes. The page
+  renews its offer every 2 minutes. Whether Chrome and Firefox keep srflx mappings alive while no
+  answer is set is to be checked; the server's mapping stays alive because libjuice starts checks
+  towards the browser's candidates as soon as it has the offer (also verify).
+- Browsers that one day stop putting `mid:0` first, or change the template's other fixed values:
+  the check at page load catches it.
+- A typed command is cut at 256 characters by the chat screen. The 240-character cap keeps a margin.
+  The console has no limit.
+
+## Who may connect
+
+- The offer holds the browser's DTLS fingerprint. Only the tab that made it can finish the DTLS
+  handshake, whoever runs the command.
+- The answer holds the server's ICE password and fingerprint and a 128-bit session key. It is shown
+  only to the invoker. The browser sends the key as `typhon-key` metadata on every call; the server
+  compares it in constant time. A call without it fails with `unauthenticated`. This does not depend
+  on how libjuice handles ICE nomination.
+- Neither half alone is a secret worth stealing. The offer is in the server log (Paper logs player
+  commands) and the answer may be in the log for the console; without the tab's DTLS key neither
+  opens anything. `ConsoleOut` is no longer needed.
+- The one attack left is social: someone hands an operator an offer to run and asks for the reply
+  back. The reply says: "Paste this only into the page that showed you the command. Whoever has it
+  acts as you."
+- Permissions, invoker rules, session caps and revocation stay as in the first round:
+  - live permissions of the invoker, checked at each call on the simulation thread;
+  - console and RCON hold everything; a player only while online;
+  - not command blocks, functions or `execute as` (Paper: the sender, not the executor; Fabric: the
+    stack's source);
+  - `/typhon web list|revoke`; a player sees only their own sessions.
+
+## Connect over the data channel
+
+### What exists
+
+- connect-es 2.4.0 (2026-12-10) added Connect over WebSocket: one socket per call, a one-byte marker
+  per message. The Connect protocol spec has the matching section, "WebSocket Streaming RPCs". A data
+  channel is message-based like a WebSocket, so this mapping fits it with no change to the messages.
+- Java Connect servers today (checked 2026-12-11):
+  - `igor-vovk/connect-rpc-java` 0.2.1 (Apache-2.0). Evaluated below; not used.
+  - `suboptimal-solutions/connect-java` 0.1.1 (Apache-2.0). Netty pipeline handlers for HTTP/1.1
+    and HTTP/2; the codec module needs `netty-buffer`. Its transport-free part is only the API
+    types. Not used.
+  - The official Connect project has no Java server (only connect-kotlin, a client).
+
+### connect-rpc-java
+
+Its `core` is meant to be transport-free, but it does not fit:
+
+- It only handles unary calls (`ConnectHandler` throws `UNIMPLEMENTED` for other method types). The
+  scene needs server streaming.
+- It is shaped by HTTP: media types, paths, `HeaderMapping`, HTTP status codes. Its useful parts for
+  us are the error mapping and `ClientCalls.unaryCall`, about 150 lines.
+- It drives services through an in-process gRPC channel. That needs `grpc-api`, `grpc-core`,
+  `grpc-inprocess`, `grpc-protobuf`, `grpc-stub`, `proto-google-common-protos` (2.8 MB, for
+  `HttpRule`) and `protobuf-java-util`, on top of `protobuf-java`: about 6 MB more than
+  `protobuf-java` alone, and Guava (provided by both hosts, but at their version).
+
+So the remote has its own small dispatcher on `protobuf-java` alone.
+
+### Calls
+
+One data channel per call, as the WebSocket mapping uses one socket per call.
+
+- The browser opens the channel. Its label is the method path, with an optional timeout:
+  `/typhon.remote.v1.VolcanoService/List?connect-timeout-ms=5000`.
+- Its protocol is the subprotocol: `connectrpc.1+proto`. Only the binary codec is served; anything
+  else gets an error.
+- Messages, each one data-channel message:
+  - `M` + JSON array of `[key, value...]`: leading metadata (text);
+  - `B` + one protobuf message (binary);
+  - `C`: the client's end (text, empty);
+  - `S` + end-stream JSON: `{}` or `{"error": {...}, "metadata": {...}}` (text).
+- Client: `M`, `B`, `C`. Server: `M`, `B` zero or more times, then exactly one `S`.
+  - Unary: one `B` before a successful `S`.
+  - Server streaming: any number of `B`.
+- Every outcome is in the `S` message, because a data channel has no close code. A channel that
+  closes without `S` is `unavailable` to the client.
+- The client cancels by closing the channel. The server stops the call when its channel closes.
+- Errors use Connect's JSON: `code` (`permission_denied`, `unauthenticated`, `invalid_argument`,
+  `not_found`, `unimplemented`, `resource_exhausted`, `internal`, `unavailable`, ...), `message`, and
+  no details for now.
+- Metadata keys are lowercase; the reserved ones of the spec (`connect-*`, `content-type`, ...)
+  are refused.
+- One `B` is at most the channel's max message size (256 KiB). A larger result fails with
+  `resource_exhausted`; bulk scene data goes on its own binary channel (see the visualiser note).
+
+Where this differs from the spec: the spec says clients must not use WebSocket for unary and
+server-streaming calls (they use HTTP). A data channel has no HTTP, so all calls use this mapping.
+The HTTP envelope (1 flag byte with `0x01` compressed and `0x02` end of stream, then a 4-byte
+big-endian length) is not used: one data-channel message is one Connect message, so the length is
+redundant, and the marker byte says what the envelope flags would.
+
+One channel per call costs a DCEP open and ack, which is small. It gives cancellation and
+backpressure (`bufferedAmount` per channel) for free, with no multiplexing header of our own.
+The number of channels open at a time is limited by the SCTP stream count (verify libdatachannel's
+default); ids are reused after a channel closes.
+
+### Java side
+
+- Generated messages from `protobuf-java` 4.37.0 (BSD-3, about 1.9 MB), no gRPC.
+- `connect/Dispatcher`: method path → handler. Built from the generated `ServiceDescriptor`s, so
+  every `rpc` in the `.proto` must have a handler. It fails at start if one is missing, and a test
+  checks it.
+- `connect/Call`: one per channel. Parses markers, keeps the order (`M` → `B` → `C`), runs the
+  handler, writes `M`, `B`, `S`.
+- `connect/ConnectException(code, message)`: what handlers throw. Anything else becomes `internal`.
+- JSON for `M` and `S` through Gson, which the hosts provide.
+- Handlers stay as now: `guarded(permission, work)` runs the work on the simulation thread, and the
+  result is encoded and sent on `Remote.io`.
+- libdatachannel's callbacks run on `RtcPeer.CALLBACKS`. To check: that a message the browser sends
+  right after opening the channel is not lost before `onMessage` is registered.
+- Paper shades `protobuf-java` relocated (other plugins may carry another version) and keeps it out
+  of `minimize` (descriptors are reached by reflection). Fabric includes it jar-in-jar.
+
+### Browser side
+
+- `@bufbuild/protobuf` 2.17 and `@connectrpc/connect` 2.4.0 (both Apache-2.0). Not `connect-web`.
+- `connect.ts`: a `Transport` with `unary` and `stream`, about 150 lines.
+  - Uses `runUnaryCall` and `runStreamingCall` from `@connectrpc/connect/protocol` (public), so
+    interceptors, timeouts and `AbortSignal` work as usual.
+  - Uses `serializeMessage`, `deserializeMessage` and `validateMetadata` from
+    `@connectrpc/connect/protocol-connect-websocket`. These are marked private, so the version is
+    pinned exactly (`"2.4.0"`, no caret).
+  - Follows `connect-web/src/connect-websocket.ts` (Apache-2.0); keep its notice if code is copied.
+  - Adds `typhon-key` to every call's metadata.
+- Clients come from `createClient(Service, transport)` as usual.
+
+### Code generation
+
+- `proto/` at the root, with `buf.yaml`. Package `typhon.remote.v1`.
+- Java: `com.google.protobuf` Gradle plugin 0.10.1, `protoc` 4.37.0 from Maven Central, in `remote`
+  with `proto.srcDir(rootProject.file("proto"))`. Check that the plugin works on Gradle 9.9; if not,
+  an `Exec` task running the same `protoc` is the plan B.
+- Web: `@bufbuild/buf` 1.76 and `@bufbuild/protoc-gen-es` 2.17 as dev dependencies (Apache-2.0).
+  `buf.gen.yaml` in `server-bukkit/web`: input `../../proto`, local plugin `protoc-gen-es`,
+  `target=ts`, out `src/gen`. `npm run build` runs `buf generate` first. No Buf Schema Registry.
+- `buf lint` runs in the web build too.
+
+### Methods
+
+As now, no more:
+
+| Service / method | Request | Response | Permission |
+|---|---|---|---|
+| `SessionService/Info` | empty | invoker, console, host, version, expires at | none |
+| `VolcanoService/List` | empty | volcanoes (name, world, summit, status) | `typhon.web.view` |
+| `CommandService/Run` | `line` | `ok`, `lines`, `data` (`google.protobuf.Struct`) | the command's own |
+
+`session.hello` goes: the `typhon-key` on each call replaces it.
+
+## Natives
+
+- The remote depends on `tel.schich:libdatachannel-java` (the Java part, about 80 KB) only.
+  `-arch-detect` (12 MB of natives) goes from both jars.
+- At build time, Gradle resolves the five classifier jars and writes their SHA-256 sums into a
+  resource, `natives.properties`.
+
+| Platform | Classifier | Size |
+|---|---|---|
+| Linux x86_64 | `x86_64` | 1.0 MB |
+| Linux aarch64 | `aarch64` | 0.9 MB |
+| Windows x86_64 | `windows-x86_64` | 4.2 MB |
+| macOS x86_64 | `macos-x86_64` | 3.0 MB |
+| macOS arm64 | `macos-arm64` | 3.3 MB |
+
+- When `web.enabled` is on, the first `/typhon web` (or the start, off the server thread) fetches
+  `https://repo1.maven.org/maven2/tel/schich/libdatachannel-java/<v>/libdatachannel-java-<v>-<classifier>.jar`,
+  checks the pinned sum (never Central's own `.sha256`), and keeps it under
+  `plugins/Typhon/natives/<v>/`.
+- The native library is extracted from it, and loaded by setting
+  `libdatachannel.native.datachannel-java.path` before `LibDataChannel.initialize()`.
+- A wrong sum deletes the file and says so. With `web.enabled` off, nothing is fetched and
+  `/typhon web` says how to turn it on.
+- Fabric does the same, into `config/typhon/natives/`. Why: one code path, a 12 MB smaller mod, and
+  most Fabric players never use the web. Modrinth's rules (read 2026-12-11) do not forbid it; the
+  mod page says that enabling web fetches the library.
+
+## Libraries after the change
 
 | Library | Where | Licence |
 |---|---|---|
-| `tel.schich:libdatachannel-java` 0.24.1.1 (+ `-arch-detect`) | remote | binding: POM says MIT, repository LICENSE is MPL-2.0 (followed as MPL-2.0); native libdatachannel and libjuice MPL-2.0 |
-| `org.eclipse.lsp4j:org.eclipse.lsp4j.jsonrpc` 1.0.0 | remote | EPL-2.0 OR BSD-3-Clause (used under BSD-3) |
-| `json-rpc-2.0` 1.8 | web app | MIT |
+| `tel.schich:libdatachannel-java` 0.24.1.1 (natives fetched) | remote | as before: followed as MPL-2.0; natives MPL-2.0 with BSD-3, MIT, Apache-2.0 parts |
+| `com.google.protobuf:protobuf-java` 4.37.0 | remote | BSD-3-Clause |
+| `@bufbuild/protobuf` 2.17, `@connectrpc/connect` 2.4.0 | web app | Apache-2.0 (protobuf also BSD-3 parts) |
+| `@bufbuild/buf`, `@bufbuild/protoc-gen-es` | web build only | Apache-2.0 |
 
-The natives also hold usrsctp (BSD-3), plog (MIT), and on Windows and macOS OpenSSL 3.6
-(Apache-2.0) and zlib. They are built without media, so there is no libsrtp. All are in
-`THIRD-PARTY-NOTICES.txt`; update it with the libraries.
+`THIRD-PARTY-NOTICES.txt` changes with them: LSP4J and `json-rpc-2.0` out, protobuf and Connect in.
+The fetched natives are not in our jars, but the notices keep them, since the plugin loads them.
 
-- The `-arch-detect` jar holds the natives for Linux x86_64 and aarch64, Windows x86_64 and macOS
-  x86_64 and arm64 (about 12 MB compressed). Other platforms get an error from `/typhon web`.
-  Dropping platforms would mean repackaging that jar.
-- Gson and SLF4J come from the host and are not bundled.
-- Paper shades the remote module; minimize keeps it, LSP4J and libdatachannel whole.
-- Fabric ships them jar-in-jar.
+## Config
 
-## JSON-RPC
-
-One JSON-RPC 2.0 message per data channel message (as LSP4J's WebSocket module). LSP4J's
-`RemoteEndpoint` and `MessageJsonHandler` on the server; `JSONRPCClient` of json-rpc-2.0 in the app.
-
-| Method | Params | Result |
+| Key | Default | Meaning |
 |---|---|---|
-| `session.hello` | `{proof}` | `SessionInfo` |
-| `session.info` | none | `SessionInfo {session, invoker, console, host, version, expiresAt}` |
-| `volcano.list` | none | `{volcanoes: [Reports.volcanoJson]}`, needs `typhon.list` |
-| `command.run` | `{line}` | `{ok, lines, data}`: the core's `Reply` |
+| `web.enabled` | false | fetch the natives and allow `/typhon web` |
+| `web.app` | `https://typhon-web.alex4386.me/web/` | where the reply tells the user to go |
+| `web.iceServers` | Google and Cloudflare STUN | STUN (or TURN) URIs for the server's candidates |
+| `web.udpPort` | 0 | one UDP port for all peers; 0 is any port |
+| `web.sessionCap` | 12 h | as now |
 
-All changes to the simulation go through `command.run`, so the command tree keeps the permissions.
-
-## Adding a method
-
-1. Add a `@JsonRequest("area.name")` method to `RpcMethods`. Return a `CompletableFuture` from
-   `guarded(permission, work)`: it waits for hello, runs `work` on the simulation thread and checks
-   the permission there. Copy state on that thread; do not hand out live core objects.
-2. Use records for params and results (Gson serialises them).
-3. Add the method to `Methods` in `web/src/transport/rpc-types.ts`.
-4. Extend `RemoteTest` if the method has rules of its own.
-
-Keep a result under the data channel's message size (`RemoteSession.send` replaces a larger one
-with an error). Bulk data for the 3D view (heightmaps, field volumes) should go on a second,
-binary channel; that is not built yet.
-
-## Not done yet
-
-- The mailbox Worker is not deployed. Deploy `server-bukkit/web/signal` with `npx wrangler deploy`
-  (route `typhon-web.alex4386.me/signal/*`). Until then links only work with a self-hosted mailbox
-  (`web.signal` in config.yml, or `npm run dev`).
-- Subscriptions (`sub.subscribe`/`sub.event`), the binary `bulk` channel, scene methods and
-  `rpc.discover` are not built.
-- No standalone runner yet; it would implement `RemoteHost` around its tick thread.
-- No fallback when ICE fails on both sides (no TURN by default).
+`web.signal` and the link TTL go.
 
 ## Local test
 
-1. `npm run dev -- --host 127.0.0.1` in `server-bukkit/web` (serves the app and a mailbox on `/signal`).
-2. Point a server at it: `web.app: http://127.0.0.1:5173/web/` and
-   `web.signal: http://127.0.0.1:5173/signal` in the Paper config, or `app` and `signal` in
-   `config/typhon-web.json` on Fabric. The link is clickable over http too.
-3. Run `/typhon web` and open the link.
-
-The mailbox client uses HTTP/1.1: Java's default h2c upgrade over plain http hangs against Node.
+1. `npm run dev -- --host 127.0.0.1` in `server-bukkit/web`.
+2. Turn on `web.enabled`, start the server, open the page.
+3. Copy the command into the game or the console, and the reply back into the page.
