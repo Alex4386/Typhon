@@ -450,6 +450,8 @@ The owner decided this on 2026-12-11:
 
 The mode is a mod config read at init (`config/typhon.json` or a system property), not a world setting. Block registration happens at mod init, before any world or settings layer loads, and one JVM registers once for all worlds. So it is per installation. Singleplayer is always native.
 
+A third setup, a Fabric server with real `typhon:` blocks that still lets vanilla clients in (through Polymer), was proposed and skipped by the owner on 2026-12-11.
+
 Registry sync: a Fabric server that registers `typhon:` blocks rejects clients without the mod. So in the mode, no blocks are registered on the server. How a modded client with registered blocks joins such a server must be checked (verify Fabric registry sync with client-only extras).
 
 ### The `palette.cells` store
@@ -461,13 +463,17 @@ Where it runs:
 Layout:
 - In the mode and on Paper, most of what a volcano writes is a stand-in. So the store is dense where it exists, not sparse.
 - Per section: a presence bit, and for sections with entries a byte per block (palette entry) plus the expected vanilla id of each entry.
-- `readSection` (Fabric section palette; Paper `ChunkSnapshot`) does one presence check per section, then reads the byte array. The per-state fast path stays.
-- On Paper the store is safe to read from Folia region threads.
-- Saved with the region data.
+- Saved with the region data: a core `RegionLayer` named `palette.cells`, on both hosts. Not the Paper chunk PDC or a Fabric chunk attachment (owner, 2026-12-11; reasons in `docs/ai/community-frameworks.md`, "Store for `palette.cells`").
+- Each region file has a table of entry names, each with its expected vanilla id. No ordinals, so palette changes between versions are safe.
+- Per section: a small palette with packed indices, index 0 meaning "no entry", as vanilla does. Most sections need 1 to 2 bits per block.
+- `readSection` (Fabric section palette; Paper `ChunkSnapshot`) does one presence check per section, then reads the indices. The per-state fast path stays.
+- Listeners (the `BlockFormEvent` ash check) read it through the published view, with no lock. The view is at most one tick old.
+- The region is loaded when one of its columns loads, and kept while any column is loaded. Until it is loaded, blocks fall back by id.
+- Dirty regions of this layer are saved when a column unloads, so a crash does not lose entries for chunks already on disk.
 
 Keeping it in sync:
 - Core writes the entry from the `BlockWriter` receipt, not from host events. Host events miss WorldEdit, other plugins' `setType`, pistons, API explosions and fluid replacement.
-- Each entry keeps the expected id. On read and on send, an entry whose block no longer has that id is dropped.
+- Each entry keeps the expected id. Reconcile on section load, and the check on read and on send, drop an entry whose block no longer has that id.
 - On Fabric, `LevelChunkMixin` also sees core's writes. The `place` path sets `TyphonMod.coreWrites`; the `alter` path (`FabricWorld:270-303`) does not and must.
 
 Sending:
@@ -480,7 +486,7 @@ Showing the mod block on the client:
 
 ### Removing the mod
 
-- Without the mode, the save holds `typhon:` blocks. When a chunk loads without the mod, unknown block states are dropped and become air (verify on 26.x).
+- Without the mode, the save holds `typhon:` blocks. When a chunk loads without the mod, unknown block states are dropped and become air (not known on 26.x; test before building the command).
   - Rock turns into holes, ore disappears, flows get air pockets.
   - This hits singleplayer worlds and Fabric servers that drop the mod.
 - With the mode, nothing is at risk: the world is vanilla.

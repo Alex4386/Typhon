@@ -9,6 +9,74 @@ Read with:
 - `docs/v1/block-palette.md`, mainly "Owner decisions of 2026-12-11";
 - `docs/ai/mod-experience-ideas.md`.
 
+## Owner decisions of 2026-12-11
+
+Answers to this survey's questions. Where a section below differs, this block wins.
+
+- **Polymer for native `typhon:` blocks with vanilla clients (D1):** skipped.
+- **Where `palette.cells` lives (D5):** our own core region layer on both hosts. See "Store for `palette.cells`".
+- **Optional server resource pack:** offer it.
+  - Default host: a release asset of this repository on GitHub.
+  - A config option lets an admin host it elsewhere and give that URL.
+- **Datapack from the plugin jar:** one small pack is worth it. See "Datapack". Dropping Spigot is fine: 0.9.x already needed Paper.
+- **Display entities:** virtual, sent as packets only to players near them. See "Bombs and display-entity models".
+- **Do mod blocks become air when the mod is removed on 26.x:** the owner does not know. Test it.
+- Still open: the Stardust licence of Terralith and Continents, and biome painting for ash fog.
+
+### Store for `palette.cells`
+
+A new layer `palette.cells` in core's own region store, the same on Paper and Fabric.
+
+Why:
+- One implementation. Core already writes entries from the `BlockWriter` receipt.
+- Reconcile on section load already does the expected-id check: the block world wins.
+- The `BlockFormEvent` check must read from memory without a lock anyway. A chunk store would need an in-memory copy as well.
+- Nothing goes into chunk NBT. After removal only an inert `typhon/` folder is left.
+
+Rejected:
+- **Paper chunk PDC:** Paper only, and no hook to write back before a Folia autosave. Its one strength, saving together with the chunk, stays a fallback: a Paper-only mirror, if live tests show wrong read-backs after crashes.
+- **Fabric chunk data attachment:** Fabric only. Every change resends the whole chunk value to every watcher, too much during an eruption.
+
+Format:
+- Per region file, a table of entry names with their expected vanilla id. No ordinals.
+- Per section, a small palette with packed indices; index 0 means "no entry".
+- Sent over `typhon:visual` from the published view, to clients that sent the Hello.
+
+The current `LayerStore` needs four changes for this layer:
+- **(a)** On column load, load the region if its file exists. Keep an index of existing files, so there is no disk access otherwise. Load off-thread, reconcile on the chunk's thread. Until then, blocks fall back by id.
+- **(b)** `keep()` holds a region while any of its columns is loaded. Otherwise idle unload drops cells under a player.
+- **(c)** Publish cells per region bucket, not in the `FieldView` map that is copied whole on each publish.
+- **(d)** On column unload, save the layer's dirty regions. Otherwise a crash loses up to one autosave interval of entries, and that ash reads by id and can harden.
+
+### Datapack
+
+Ship one small built-in pack, `typhon_datapack/`, with only what the Paper API cannot do:
+- a `typhon:haze` world clock;
+- a `typhon:sulfate_veil` timeline with sky, fog and cloud colour tracks; keyframe 0 is neutral;
+- that timeline added to `#minecraft:in_overworld` (`replace: false`).
+
+Physics sets and pauses the clock from the aerosol load. Vanilla clients see the veil with no mod and no resource pack.
+
+Why only this:
+- Paper's `TimelineRegistryEntry.Builder` has no attribute tracks, and there is no biome builder (checked in paper-api 26.3).
+- Damage types, dialogs, clocks and game events are in the Paper API. Item models, sounds and translations are resource-pack assets.
+- Damage types stay out of the pack, so disabling it cannot remove them: the Paper builder in the bootstrapper and the Fabric mod's own `data/`, both from one core table. Code falls back to vanilla damage sources.
+
+Delivery:
+- Paper: `paper-plugin.yml` with a `PluginBootstrap`; `DATAPACK_DISCOVERY` with `autoEnableOnServerStart(true)` and position top.
+  - A config switch, read from the data folder in the bootstrapper, skips it.
+  - The migration moves the permissions block and turns `softdepend` into `dependencies.server` entries.
+- Fabric: `ResourceLoader.registerBuiltinPack(...)` (resource-loader v1) with `DEFAULT_ENABLED`. v0's `ResourceManagerHelper` is deprecated.
+- Registry contents load at server start only.
+
+Ash-fog biomes are not in this pack. If biome painting is ever wanted, make the biomes virtual: register them so clients know them, and send them only in packets near the plume, through the same packet layer as the virtual displays. Nothing goes into chunks.
+
+To test live:
+- clock scope (per world or server-wide) and what a joining player gets;
+- an unknown clock in level data after removal;
+- the order of the timeline against biome and weather;
+- whether `autoEnableOnServerStart` re-enables a pack an admin disabled.
+
 ## Licence note
 
 - The brief judged "GPL fit" against GPL-3.0.
@@ -32,7 +100,7 @@ Use:
   - Polymer, CraftEngine, Nexo/Oraxen/ItemsAdder all do the reverse: their ids are in the save, and they map them *down* for vanilla clients.
 - **Own** conversion command `/typhon palette vanilla`. No library gives removal safety for `typhon:` ids.
 
-Optional:
+Skipped by the owner (D1):
 - **Polymer Core** (LGPL-3.0, Fabric, 0.18.8+26.3) for a Fabric server that stores *real* `typhon:` blocks and still lets vanilla clients in:
   - `PolymerBlock.getPolymerBlockState(state, PacketContext)` picks the stand-in per player;
   - `PolymerClientDecoded` plus a handshake check gives the real block to clients that have the mod;
@@ -44,7 +112,7 @@ Do not use:
 - **polymer-blocks**, CraftEngine, Nexo, Oraxen, ItemsAdder: they texture note-block or tripwire states through a forced pack. That breaks "vanilla clients see real vanilla blocks".
 
 Proposed design changes for the owner (`docs/v1/block-palette.md`):
-- **D1.** Add a third Fabric server setup, "native with vanilla clients", built on Polymer. Today the doc has only "mode" (no `typhon:` blocks on the server) and "native" (rejects vanilla clients). Decision 12 names Polymer; this is the one place it fits.
+- **D1.** Add a third Fabric server setup, "native with vanilla clients", built on Polymer. Skipped by the owner on 2026-12-11.
 - **D2.** Keep vanilla-compat mode on our own store and channel. Polymer does not replace them, because the mode keeps vanilla blocks in the save.
 - **D3.** The registry-sync question for the mode (modded client with `typhon:` blocks joining a server without them) is *not* answered by `polymer-reg-sync-manipulator`. It only changes what the server sends. Test it with a Fabric client gametest.
 - **D4.** Replace the "Each block needs" hand list with datagen providers.
@@ -53,27 +121,23 @@ Proposed design changes for the owner (`docs/v1/block-palette.md`):
 
 Use:
 - **Own** `typhon:visual` channel over Bukkit plugin messaging. No Paper API or plugin tells modded clients what a vanilla block really is.
-- **Paper chunk PersistentDataContainer** as a possible store for `palette.cells` on Paper:
-  - saved in the chunk NBT, ignored when the plugin is gone;
-  - a natural send point on `PlayerChunkLoadEvent`.
-  - It is an alternative to "saved with the region data"; check size for dense ash fields and batch writes.
+  - Initial send on `PlayerChunkLoadEvent`, deltas on writes. Under Folia it runs on the player's region thread, so it reads the published view and takes no lock.
 - **Fabric API networking** (`CustomPacketPayload`, `PayloadTypeRegistry.clientboundPlay()`) for the Fabric side. Already in use.
   - Fabric API has no client block-update event; the swap after single block updates needs a mixin on `ClientLevel` or `ClientPacketListener`.
-- **Fabric Data Attachment API** (Apache-2.0, Fabric API) as a possible store and transport for `palette.cells` on Fabric:
-  - a chunk attachment with `.persistent(Codec)` and `.syncWith(...)`;
-  - Fabric orders it with the chunk, so our own "buffer cells until CHUNK_LOAD" goes away.
-  - Not checked: ordering against the chunk packet, removal of the mod, vanilla clients on a Fabric server, and whole-attachment resync cost.
 
-Pack hosting:
-- Not needed: vanilla clients need no pack.
-- If an optional pack is ever offered: Paper `Player#sendResourcePacks(ResourcePackRequest)` plus our own HTTP host or an external URL. Paper does not host packs.
-- On Fabric servers, `polymer-resource-pack` and `polymer-autohost` (LGPL-3.0) would build and serve it. Only worth it with D1.
+Store: our own core region layer (D5, settled). See "Store for `palette.cells`".
+- **Paper chunk PDC:** rejected as the store. Paper only; no write-back hook before a Folia autosave. Kept as a possible Paper-only mirror if crashes give wrong read-backs.
+- **Fabric Data Attachment API:** rejected as store and transport.
+  - Checked in the bytecode of fabric-data-attachment-api-v1 2.2.38: `.persistent` goes into chunk NBT; `.syncWith` skips clients without the type and sends right after the chunk packet.
+  - But every change resends the whole chunk value to every watcher, and it is Fabric only.
+
+Pack hosting (owner, 2026-12-11: offer an optional pack):
+- Default: a release asset of this repository on GitHub. A config option takes another URL.
+- Paper: `Player#sendResourcePacks(ResourcePackRequest)` with that URL and its hash. Paper does not host packs.
+- Fabric servers send the same URL. `polymer-resource-pack` and `polymer-autohost` were only worth it with D1, which is skipped.
 
 Do not use:
-- **PacketEvents**, **ProtocolLib**: no per-player packet rewriting is needed. `Player#sendBlockChange` covers small temporary overrides.
-
-Proposed design changes:
-- **D5.** Decide the store per host: chunk PDC on Paper, chunk data attachment on Fabric, or our region data on both. The doc says "saved with the region data" today.
+- **ProtocolLib**: not needed. Packet work for virtual displays is in "Bombs and display-entity models". `Player#sendBlockChange` covers small temporary block overrides.
 
 ## Ash hardening in water
 
@@ -98,26 +162,114 @@ Nothing at datapack level: hardening follows the `#minecraft:water` fluid tag, a
 
 ## Bombs and display-entity models
 
-Use:
-- **Vanilla display entities from the plugin** (Paper API, already in use for ash and PDC clouds):
-  - one `item_display` per bomb with `ITEM_MODEL` if a pack is present;
-  - otherwise 1 to 4 `block_display` of vanilla blocks;
-  - `setPersistent(false)`, explicit view range and width/height;
-  - brightness 15 for hot bombs;
-  - `setVisibleByDefault(false)` plus `showEntity` so modded clients do not see the rig.
-  - Limits: teleport duration 0 to 59 ticks and non-linear when long; use short durations. Rotation steps under 180 degrees per update; restart the tween each update.
-- **Mod side:** a plain renderer.
+Owner decision of 2026-12-11: display entities are **virtual**.
+- Applies to volcanic bombs, ash plume fallbacks and impact markers.
+- The server keeps the record in its own state. The simulation already knows each bomb's trajectory.
+- Players only get packets: add entity, entity data, move or teleport, remove.
+- No real entity in the world: nothing saved, nothing ticked, no entity cap, no chunk binding.
+- Vanilla clients see them without any mod. Modded clients get our own data instead, and no entity packets.
+
+Checked on 2026-12-11 (GitHub, raw source, Maven metadata, Spigot Jira, `javap` on paper-api 26.3.build.273).
+
+### Display content (both hosts)
+
+- one `item_display` per bomb with `item_model` if a pack is present;
+- otherwise 1 to 4 `block_display` of vanilla blocks;
+- explicit view range and width/height;
+- brightness 15 for hot bombs, kept fixed.
+
+### Paper: vendored FancySitula
+
+Use **FancySitula** (FancyInnovations/FancyPlugins, `libraries/packets`, MIT):
+- Packet wrapper behind FancyHolograms and FancyNpcs.
+- Has block, item and text displays with every display data field (interpolation, transform, brightness, view range).
+- Finds the `Display.DATA_*` accessors by field name, so no hard-coded indices.
+- One NMS impl module per Minecraft version (paperweight-userdev). 26_3 is release-grade; 26_4 is on 26.4 pre-release 1 only.
+
+Why vendor:
+- The published Maven artifact is still 0.0.13 (2024-12). No 26.x build is published.
+- Take `packets-api` and the 26_3 impl only. Keep the MIT notice.
+
+Vendoring work:
+- Replace the FancyAnalytics logger (`IFancySitula.LOGGER`) with our own. Its licence is not confirmed.
+- Cut the per-version factories (`PacketFactory`, `EntityFactory`, ...) down to the modules we keep.
+- Adds paperweight-userdev and a Java 25 toolchain to the `server-bukkit` build.
+
+Fixes we must make:
+- **Entity ids.** `FS_Entity` uses a static counter starting at `Integer.MAX_VALUE / 2`. Every copy starts at the same value, so ids collide with FancyHolograms or FancyNpcs on the same server. The counter is also not atomic.
+  - Always set the id from `Bukkit.getUnsafe().nextEntityId(world)` (in the 26.3 jar), or from the NMS counter in our impl.
+  - Only after that is creating entities off the main thread safe (Folia).
+- **Moves.** FancySitula only has the full teleport packet (about 65 bytes). No `MoveEntity.Pos` or `EntityPositionSync`.
+  - Either add one small impl class per version for relative moves (read Polymer's move logic for ideas, do not copy it),
+  - or start teleport-only and measure the bandwidth.
+
+Our own code on Paper:
+- a small `VirtualDisplay` interface (spawn, update data, move, remove) over FancySitula;
+- view tracking: send on entering range and on `PlayerChunkLoadEvent`; remove on leaving, world change and quit;
+- skip modded clients: check `Player#getListeningPluginChannels` for our channel;
+- defer spawns for a joining player until `PlayerRegisterChannelEvent` or a short grace period. A Fabric client registers its channels after the join.
+
+Maintenance: one impl module per Minecraft release. Upstream has kept pace so far (1_21_6 to 26_4) because FancyHolograms needs it. We pull each update by hand.
+
+Fallbacks:
+- If FancySitula is abandoned: our own paperweight-userdev module, started from its MIT 26_3 classes.
+- **PacketEvents** (GPL-3.0, 26.4 in v2.15.0): optional second backend only, as a separately installed plugin. Never shaded.
+- A real hidden entity (`setPersistent(false)`, `setVisibleByDefault(false)`, `showEntity`): last resort only, on a version where the packet backend is off, and only if the owner accepts it. It still ticks, sits in a chunk, counts toward caps, is seen by limiters and `/kill @e`, and is bound to a region thread on Folia.
+
+Paper has no packet-only entity API. SPIGOT-7662 asks for one and is still open; the maintainers point to the hidden-entity workaround above.
+
+### Fabric: polymer-virtual-entity
+
+Use **polymer-virtual-entity** (LGPL-3.0, 0.18.8+26.3; 0.19.0+26.4-rc-1 out):
+- Bundle it unmodified with Jar-in-Jar, together with `polymer-common` (LGPL). Keep the licence text. Do not copy its sources.
+- Polymer's environment is `*`, so the nested jars also load on modded clients. Harmless.
+- Patbox ports within days. Per-version cost for us is low.
+
+How we use it:
+- One `ElementHolder` per bomb (or per burst) with `BlockDisplayElement` / `ItemDisplayElement`.
+- Attach it with `ManualAttachment`, position from the simulation. Not `ChunkAttachment`: that is fixed to one chunk, and bombs landing chunks away would be missed.
+- `ManualAttachment` tracks nothing. Our tick:
+  - computes viewers with `PlayerLookup.around`;
+  - calls `startWatching` / `stopWatching`, also on dimension change;
+  - calls `holder.tick()` on keyframe ticks.
+- Override `startWatching(ServerGamePacketListenerImpl)` to return false when `ServerPlayNetworking.canSend` our payload. Those players get our payload. Defer briefly after join as on Paper.
+- `destroy()` when the bomb lands.
+- Polymer allocates ids from the vanilla counter, bundles spawn packets, and picks `MoveEntity.Pos` (step under about 8 blocks) or `EntityPositionSync` on its own.
+
+Do not use on Fabric: our own Mojang-mapped packets (private accessors, access wideners, re-implements Polymer; fallback only), real hidden displays, PacketEvents or EntityLib.
+
+### Flight animation (both hosts)
+
+A display cannot draw a parabola from one packet: its position and transform interpolation are linear. Stepped paths only curve living entities.
+
+Chord keyframes:
+- Set teleport duration to T in the spawn data, T about 4 to 5 ticks near players, up to 10 far away.
+- Every T ticks send the position the simulation predicts for t+T. The client then arrives with the server instead of one segment late.
+- Sag error is g·T²/8: about 5 cm at T=4, 8 cm at T=5, 20 cm at T=8.
+- Tumble: rotation with interpolation duration T, restarted each keyframe, steps under 180 degrees.
+- Despawn many bombs with one remove packet.
+
+Rough load per viewer, 300 bombs at T=5: about 15 KB/s with relative moves, about 80 KB/s teleport-only.
+
+To measure on the live test server:
+- whether displays interpolate relative moves over the teleport duration like teleports;
+- whether the 0 to 59 tick cap on teleport duration applies to synced data (the 26.3 bytecode clamps only when loading NBT);
+- packet and bandwidth load, and holder count on Fabric.
+
+### Mod side
+
+- A plain renderer.
   - Baked JSON models from Blockbench, registered with `ExtraModelKey`.
   - Submitted in `LevelRenderEvents.COLLECT_SUBMITS` from the bomb records, not one entity each.
   - Standard render types, so Iris and Sodium stay safe.
 - **Blockbench** for the per-shape models. Animated Java or BDEngine only if an artist wants them as editors; convert the output once into our own small format.
-- **polymer-virtual-entity** (LGPL-3.0), optional, for vanilla clients on a Fabric server. Packet-only display elements; override `startWatching` to skip modded clients.
 
 Do not use:
-- BetterModel, ModelEngine, GeckoLib, AzureLib, EntityLib, Flywheel, BIL. None drives motion from external physics, and most need a pack or a newer port.
-- Revisit PacketEvents entity packets only if profiling shows display entities are the bottleneck.
+- BetterModel, ModelEngine, GeckoLib, AzureLib, Flywheel, BIL. None drives motion from external physics, and most need a pack or a newer port.
+- EntityLib: GPL-3.0 and meant to be shaded, no standalone plugin, no stable 26.x release.
+- ProtocolLib: GPL-2.0, untyped packets, dev builds only on 26.x.
 
-Saves: no model engine to write. Our own code stays the ballistics and a spawner.
+Saves: no model engine and no packet layer to write. Our own code stays the ballistics, the view tracking and the keyframe scheduler.
 
 ## Mod rendering
 
@@ -143,10 +295,12 @@ Optional:
 - **Distant Horizons API** (LGPL-3.0, 7.x): tint DH fog with haze. A coarse opaque box-group silhouette for far plumes.
 - **LambDynamicLights**: lights from moving glow (bombs, fountain columns, PDC fronts) through `DynamicLightBehavior`. Custom licence, compileOnly only, never bundled.
 - **Camera Overhaul**: if present, push our quake into its `ScreenShakes` slots by reflection. Otherwise our own small camera mixin. Do not copy its GPL code into MIT files.
-- **Vanilla environment attributes, timelines and world clocks** (our own datapack):
+- **Vanilla environment attributes, timelines and world clocks** (our built-in datapack, see "Datapack"):
   - sulfate veil on vanilla clients, scrubbed by setting a custom clock;
-  - ash-fog biomes painted under the plume (must be restored: removal risk).
-  - Biomes and dimension types do not reload with `/reload`.
+  - Paper: discovered from the jar; Fabric: `ResourceLoader.registerBuiltinPack` (resource-loader v1);
+  - damage types are not in the pack;
+  - registries load at server start only;
+  - ash-fog biomes, if ever wanted: virtual, sent by packet only, never painted into chunks.
 - **Model `light_emission`** for hot faces on vanilla render types. Check that it works on blocks in 26.3 (MC-280080).
 
 Reference only:
@@ -165,8 +319,8 @@ Do not use:
 - Photon and LumenFX: CC BY-NC-SA.
 - Simple Clouds.
 
-Vanilla fallbacks (Paper API):
-- `TextDisplay` coloured quads for a coarse plume;
+Vanilla fallbacks:
+- `text_display` coloured quads for a coarse plume, virtual like the bombs (see "Bombs and display-entity models");
 - `Player#sendPotionEffectChange` (fake, client only) for ash fog;
 - `strikeLightningEffect`, rate-limited.
 - The world-border vignette is red, not ash grey. Off by default.
@@ -292,29 +446,31 @@ Fit is 1 (no fit) to 5 (exact fit). Licence fit is judged for an MIT project tha
 
 | Project | Platform | 26.x (verified) | Licence | Fit for us | Maintained | Fit | Recommendation |
 |---|---|---|---|---|---|---|---|
-| Polymer Core (+ client decode) | Fabric | 26.3, 26.4 | LGPL-3.0 | yes | active | 4 | optional (D1) |
+| Polymer Core (+ client decode) | Fabric | 26.3, 26.4 | LGPL-3.0 | yes | active | 4 | skipped (D1) |
 | polymer-reg-sync-manipulator | Fabric | 26.3, 26.4 | LGPL-3.0 / MIT | yes | active | 2 | only as part of Polymer |
-| polymer-virtual-entity | Fabric | 26.3, 26.4 | LGPL-3.0 | yes | active | 4 | optional, Fabric server |
-| polymer-resource-pack + autohost | Fabric | 26.3, 26.4 | LGPL-3.0 | yes | active | 2 | optional, with D1 |
+| polymer-virtual-entity | Fabric | 26.3, 26.4 rc | LGPL-3.0 | yes, jar-in-jar | active | 5 | use (virtual displays, Fabric server) |
+| polymer-resource-pack + autohost | Fabric | 26.3, 26.4 | LGPL-3.0 | yes | active | 2 | skip (D1 skipped) |
 | polymer-blocks | Fabric | 26.3, 26.4 | LGPL-3.0 | yes | active | 1 | reject |
 | Server Translations API | Fabric | 26.3 only | MIT | yes | lags 26.4 | 2 | watch |
 | Fabric API datagen | Fabric build | 26.3, 26.4 | Apache-2.0 | yes | active | 5 | use |
 | Fabric API networking | Fabric | 26.3, 26.4 | Apache-2.0 | yes | active | 5 | use (already) |
-| Fabric Data Attachment API | Fabric | expected 26.3 | Apache-2.0 | yes | active | – | evaluate (D5) |
+| Fabric Data Attachment API | Fabric | 26.3 (bytecode) | Apache-2.0 | yes | active | 2 | rejected for `palette.cells` |
 | Fabric client gametest API | Fabric | documented to 26.2 | Apache-2.0 | yes | active | – | use for compat tests |
 | Paper BlockFormEvent | Paper | 26.3 | host API | yes | active | 5 | use |
 | Paper EntityChangeBlockEvent | Paper | 26.3 | host API | yes | active | 4 | use |
-| Paper sendBlockChange, displays, ITEM_MODEL, packs | Paper | 26.3 | host API | yes | active | 4 | use |
-| Paper chunk PDC | Paper | 26.x | host API | yes | active | – | evaluate (D5) |
-| Paper datapack discovery | Paper | to 26.2 docs | host API | yes | active | – | optional, needs paper-plugin.yml |
-| PacketEvents | Paper, Fabric | 26.1–26.4 | GPL-3.0+ | soft dep only | active | 2 | watch |
-| EntityLib | Paper | unclear | GPL-3.0 | soft dep only | snapshots | 2 | watch |
+| Paper sendBlockChange, ITEM_MODEL, packs | Paper | 26.3 | host API | yes | active | 4 | use |
+| Paper real hidden display entities | Paper | 26.3 | host API | yes | active | 1 | reject (last-resort fallback) |
+| FancySitula (FancyPlugins) | Paper | 26.3, 26.4 pre | MIT | yes, vendored | active | 4 | use (virtual displays, vendored) |
+| Paper chunk PDC | Paper | 26.x | host API | yes | active | 2 | rejected for `palette.cells` (fallback mirror) |
+| Paper datapack discovery | Paper | 26.3 (jar) | host API | yes | active | 4 | use (paper-plugin.yml + bootstrapper) |
+| PacketEvents | Paper, Fabric | 26.1–26.4 | GPL-3.0+ | soft dep only | active | 3 | optional second backend (Paper) |
+| EntityLib | Paper | unclear | GPL-3.0 | shade only, so no | snapshots | 1 | reject |
 | ProtocolLib | Paper | dev builds | GPL-2.0+ | soft dep only | active | 1 | reject |
 | CraftEngine | Paper | to 26.3 | GPL-3.0 | – | active | 1 | reject |
 | Nexo / ItemsAdder / Oraxen | Paper | partly | paid, closed | no | active | 1 | reject |
 | Animated Java | tool | 26.3 | AGPL-3.0 (tool) | output ours | active | 2–3 | optional editor |
 | BDEngine | tool | to 26.4 | closed EULA | output ours | active | 2 | optional editor |
-| Vanilla display entities | both | 26.3 | vanilla | yes | – | 5 | use |
+| Vanilla display entities (virtual, packets only) | both | 26.3 | vanilla | yes | – | 5 | use |
 | BetterModel | Paper, Fabric server | to 26.3 | MIT | yes | active | 2 | watch |
 | Blockbench | tool | 26.3 format | GPL-3.0 (tool) | output ours | active | 4 | use |
 | BIL (Blockbench Import Library) | Fabric | 26.3 | LGPL-3.0 | yes | single dev | 3 (with Polymer) | skip for now |
@@ -340,7 +496,7 @@ Fit is 1 (no fit) to 5 (exact fit). Licence fit is judged for an MIT project tha
 | Polytone | Fabric | to 26.3 | GPL-3.0+ | read only | active | – | reference |
 | Voxy | Fabric | 26.1.x seen | not checked | – | beta | – | compat target |
 | Bobby | Fabric | to 26.3 | LGPL-3.0 | – | active | 2 | compat target |
-| Env. attributes, timelines, clocks | datapack | 26.x | vanilla | yes | – | 3 | use (fallback) |
+| Env. attributes, timelines, clocks | datapack | 26.x | vanilla | yes | – | 4 | use (built-in pack) |
 | Paper visual fallbacks (dialogs, maps, effects) | Paper | 26.3 | host API | yes | – | 4 | use |
 | Model light_emission | client assets | not checked | vanilla | yes | – | – | check on 26.3 |
 | Sound Physics Remastered | Fabric | 26.3, 26.4 | GPL-3.0 | compat only | active | 3 | compat target |
@@ -405,6 +561,8 @@ Fit is 1 (no fit) to 5 (exact fit). Licence fit is judged for an MIT project tha
 - polymer-blocks, CraftEngine, Nexo, Oraxen, ItemsAdder: custom blocks through spare vanilla states and a forced pack.
 - ModelEngine 4: paid and closed.
 - ProtocolLib: not needed; dev builds only for 26.x.
+- EntityLib: GPL-3.0, shade-only, no stable 26.x release.
+- Real display entities for bombs, plume fallbacks and markers: against the virtual-entity decision.
 - GeckoLib, AzureLib: built for animated mobs, too heavy for rigid bombs.
 - Flywheel, Veil, Lodestone, owo-lib, FTB Chunks, Surveyor: no 26.3 build.
 - Photon, LumenFX: CC BY-NC-SA.
@@ -419,11 +577,13 @@ Fit is 1 (no fit) to 5 (exact fit). Licence fit is judged for an MIT project tha
 ## Open questions for the owner
 
 1. **Licence.** Settled 2026-12-11: MIT. No copying from GPL projects (SPR, Camera Overhaul, FT's Geology); GPL libraries stay separately installed soft dependencies.
-2. **D1.** Do we want a third Fabric server setup, "native `typhon:` blocks with vanilla clients", built on Polymer? It adds a dependency and a second client decode path next to our channel.
-3. **D5.** Where does `palette.cells` live: chunk PDC (Paper), chunk data attachment (Fabric), or our own region data on both?
-4. **Optional server pack.** Ever offer one, for example `item_model` bomb shapes and eruption sounds? If yes, who hosts it on Paper?
-5. **Datapack delivery on Paper.** Shipping our veil, fog and tag datapack from the jar needs `paper-plugin.yml` with a bootstrapper. That drops Spigot support. Accept?
-6. **Stardust licence.** Terralith and Continents forbid using their works to "test, debug or augment" AI systems. Should agent sessions stay away from them, with compat testing done by a human?
-7. **Display entity limits.** No published benchmarks exist. Agree to measure count, update rate and viewers on the live test server before fixing caps?
-8. **Unknown block states on 26.x.** Do they really become air when the mod is removed? Test before building the conversion command.
-9. **Biome painting for ash fog** leaves custom biome ids in saves if not restored. Allow it, or use the dimension timeline only?
+2. **D1.** Settled 2026-12-11: skipped.
+3. **D5.** Settled 2026-12-11: our own region data on both hosts (see "Store for `palette.cells`").
+4. **Optional server pack.** Settled 2026-12-11: offer it, as a GitHub release asset by default, with a config URL for other hosts.
+5. **Datapack delivery on Paper.** Settled 2026-12-11: ship the small haze pack (see "Datapack"). Dropping Spigot is fine.
+6. **Stardust licence.** Skipped for now (owner, 2026-12-11): no compatibility testing with Terralith or Continents in this phase. Their licence forbids using them to "test, debug or augment" AI systems, so agents stay away from them; revisit with a human tester later.
+7. **Display entity limits.** Settled 2026-12-11: display entities are virtual (see "Bombs and display-entity models"). Still to measure on the live test server: bombs and viewers per second, relative-move interpolation, and bandwidth.
+10. **Paper build.** Vendoring FancySitula adds paperweight-userdev and a Java 25 toolchain to `server-bukkit`, and one NMS module per Minecraft release. Accept, or prefer requiring a separately installed PacketEvents?
+11. **Relative moves on Paper.** Write one small move-packet class per version next to FancySitula, or start teleport-only (about 5 times the bandwidth) and measure first?
+8. **Unknown block states on 26.x.** The owner does not know. Test whether they become air when the mod is removed, before building the conversion command.
+9. **Biome painting for ash fog.** Accepted (owner, 2026-12-11). Under the fallout, vanilla clients see a grey-fog biome that also carries ambient falling-ash particles (as basalt deltas carry `white_ash`). Do it virtually: send the biome by packet (chunk biome update) to players near the plume and never write it into chunks, so nothing is left in saves; restore by resending the real biome when the ash clears. The ash-fog biome itself lives in the built-in datapack. Ash cloud plan: mod renders the plume from server data; vanilla gets a few large virtual display entities for column and umbrella (near players, coarser with distance, soft cloud model with the optional pack), this biome under the fallout, and server-sent particles near the column.
