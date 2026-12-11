@@ -273,7 +273,7 @@ public final class LavaField {
     private Cell lookBelow;
     private int[] wx = new int[256], wy = new int[256], wz = new int[256];
     private BlockKind[] wk = new BlockKind[256];
-    private byte[] wm = new byte[256];
+    private byte[] wm = new byte[256], wa = new byte[256];
 
     LavaField(LavaWorld lava, long volcano, String id, LavaConfig config, GeoScale scale, SettingsLayer settings,
             int originX, int originZ) {
@@ -1024,14 +1024,14 @@ public final class LavaField {
             }
             cell.queued = false;
             BlockKind top = floor;
-            if (convert) put(cell, 0, floor, HostWorld.MODE_CONVERT);
+            if (convert) put(cell, 0, floor, HostWorld.MODE_CONVERT, HostWorld.AXIS_Y);
             for (int i = 1; i <= Math.max(blocks, cell.shown); i++) {
                 if (i > blocks) {
-                    put(cell, i, i <= cell.water ? BlockKind.WATER : BlockKind.AIR, HostWorld.MODE_PLACE);
+                    put(cell, i, i <= cell.water ? BlockKind.WATER : BlockKind.AIR, HostWorld.MODE_PLACE, HostWorld.AXIS_Y);
                 } else if (solid) {
-                    put(cell, i, top = rock(cell, i), HostWorld.MODE_PLACE);
+                    put(cell, i, top = rock(cell, i), HostWorld.MODE_PLACE, axis(cell, i));
                 } else if (i > cell.shown || kind != cell.shownKind) {
-                    put(cell, i, kind, HostWorld.MODE_PLACE);
+                    put(cell, i, kind, HostWorld.MODE_PLACE, HostWorld.AXIS_Y);
                     if (writer != null && i > cell.shown) contact(writer, cell, cell.base + i, i == 1);
                 }
             }
@@ -1048,9 +1048,9 @@ public final class LavaField {
         }
         if (written == 0) return;
         if (world != null) {
-            world.place(written, wx, wy, wz, wk, wm);
+            world.place(written, wx, wy, wz, wk, wm, wa);
         } else {
-            for (int i = 0; i < written; i++) writer.place(BlockWriter.LAVA, wx[i], wy[i], wz[i], wk[i], wm[i]);
+            for (int i = 0; i < written; i++) writer.place(BlockWriter.LAVA, wx[i], wy[i], wz[i], wk[i], wm[i], wa[i]);
         }
     }
 
@@ -1136,7 +1136,7 @@ public final class LavaField {
         }
     }
 
-    private void put(Cell cell, int above, BlockKind kind, byte mode) {
+    private void put(Cell cell, int above, BlockKind kind, byte mode, byte axis) {
         if (written == wx.length) {
             int size = written * 2;
             wx = Arrays.copyOf(wx, size);
@@ -1144,12 +1144,69 @@ public final class LavaField {
             wz = Arrays.copyOf(wz, size);
             wk = Arrays.copyOf(wk, size);
             wm = Arrays.copyOf(wm, size);
+            wa = Arrays.copyOf(wa, size);
         }
         wx[written] = cell.x;
         wy[written] = cell.base + above;
         wz[written] = cell.z;
         wk[written] = kind;
-        wm[written++] = mode;
+        wm[written] = mode;
+        wa[written++] = axis;
+    }
+
+    /** Answers of {@link #side}. */
+    private static final int BODY = 0, FACE = 1, UNTOLD = 2;
+
+    /**
+     * The axis of block {@code above} of a frozen cell: the normal of its nearest cooling surface.
+     * Columnar joints grow inward from the surfaces a body cools through, at right angles to them
+     * (Spry 1962, J. Geol. Soc. Aust. 8:191; DeGraff and Aydin 1987, GSA Bull. 99:600, verify).
+     *
+     * <p>The surfaces are those the glass rule cools a block from: the top and the base of the lava
+     * ({@link #rock}), and its sides, the first column along x or z that holds none of the lava at the
+     * block's height: air or water there, or a wall of ground. Lava of a field, rock that waits to be
+     * written, and lava rock the ground table still lists (warm, {@link LavaGround}) are the body. As in
+     * the glass rule, the nearest face rules: the isotherms run parallel to it. A side only counts where
+     * it is nearer than the top and the base, and where the columns between are known (cached); a
+     * side that is not known leaves the block upright. A tie goes to Y, then to X before Z (flag: in a
+     * corner the columns fan out, which a block cannot show).
+     */
+    private byte axis(Cell cell, int above) {
+        if (above <= 0) return HostWorld.AXIS_Y;
+        double centre = (above - 0.5) * block;
+        double nearest = Math.min(cell.above() - centre, centre - cell.veneer);
+        byte axis = HostWorld.AXIS_Y;
+        int y = cell.base + above;
+        for (int d = 0; d < 4; d++) {
+            for (int k = 1; (k - 0.5) * block < nearest; k++) {
+                int side = side(cell.x + k * DX[d], y, cell.z + k * DZ[d]);
+                if (side == BODY) continue;
+                if (side == FACE) {
+                    nearest = (k - 0.5) * block;
+                    axis = DX[d] != 0 ? HostWorld.AXIS_X : HostWorld.AXIS_Z;
+                }
+                break;
+            }
+        }
+        return axis;
+    }
+
+    /** Whether the block at x, y, z is of the lava's body, a cooling face, or not known without asking the host. */
+    private int side(int x, int y, int z) {
+        Cell top = lava.columns.get(Keys.column(x, z));
+        for (Cell c = top; c != null; c = c.below) {
+            if (y <= c.base) continue;
+            boolean covers = c.rock >= 0 ? y <= c.base + c.rock : c.above() > (y - c.base - 0.5) * (c.field != null ? c.field.block : block);
+            if (covers) return BODY;
+        }
+        // open over the lava of that column
+        if (top != null && y > top.base) return FACE;
+        if (!lava.reads.cached(x, z) || lava.reads.state(x, z) != HostWorld.STATE_OPEN) return UNTOLD;
+        int floor = lava.reads.floorY(x, z, HostWorld.UNKNOWN);
+        if (floor < y) return FACE; // air or water
+        Ground g = lava.groundAt(x, floor, z);
+        if (g == LavaWorld.UNVERIFIED) return UNTOLD;
+        return g != null && y > g.baseY ? BODY : FACE; // lava rock, or a wall of ground
     }
 
     /**

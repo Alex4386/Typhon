@@ -482,11 +482,15 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
         int topY = cell.base + cell.rock;
         long oldKey = Keys.regionOf(cell.x, cell.base, cell.z), newKey = Keys.regionOf(cell.x, topY, cell.z);
         int local = LavaGround.local(cell.x, cell.z);
+        Ground under = ground.region(oldKey).columns.get(local);
+        // lava rock that is still listed goes on down under this flow's
+        int baseY = under != null && under.topY == cell.base ? under.baseY : cell.base;
         if (oldKey != newKey && ground.region(oldKey).columns.remove(local) != null) ground.markDirty(oldKey);
         LavaGround.Region region = ground.region(newKey);
         Ground g = region.columns.get(local);
         if (g == null) region.columns.put(local, g = new Ground());
         g.topY = topY;
+        g.baseY = baseY;
         g.residualM = (float) cell.residual;
         g.blockM = (float) cell.field.scale.metresPerBlock();
         g.frozenC = (float) cell.frozenC;

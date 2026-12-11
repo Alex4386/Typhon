@@ -38,7 +38,7 @@ class PaletteCellsTest {
         }
 
         @Override
-        public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
+        public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
             for (int i = 0; i < n; i++) setId(xs[i], ys[i], zs[i], Palette.placed(kinds[i]));
         }
 

@@ -84,14 +84,29 @@ public class TestWorld implements HostWorld {
         set(x, y, z, kind);
     }
 
+    /** The axis each block was last placed with, where it was not {@link #AXIS_Y}. */
+    public final java.util.Map<me.alex4386.typhon.core.platform.BlockPos, Byte> axes = new java.util.HashMap<>();
+
     @Override
-    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
         placeCalls++;
         placedBlocks += n;
         for (int i = 0; i < n; i++) {
             if (modes[i] == MODE_CONVERT && !HostWorld.ground(kind(xs[i], ys[i], zs[i]))) continue;
             set(xs[i], ys[i], zs[i], kinds[i]);
+            axis(xs[i], ys[i], zs[i], axes == null ? AXIS_Y : axes[i]);
         }
+    }
+
+    protected void axis(int x, int y, int z, byte axis) {
+        var at = new me.alex4386.typhon.core.platform.BlockPos(x, y, z);
+        if (axis == AXIS_Y) axes.remove(at);
+        else axes.put(at, axis);
+    }
+
+    /** The axis a block was placed with. */
+    public byte axis(int x, int y, int z) {
+        return axes.getOrDefault(new me.alex4386.typhon.core.platform.BlockPos(x, y, z), AXIS_Y);
     }
 
     /** Palette id numbers of single blocks, as a host that holds ids answers them; -1 (none) elsewhere. */

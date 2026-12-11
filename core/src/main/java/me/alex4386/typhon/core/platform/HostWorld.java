@@ -12,7 +12,7 @@ public interface HostWorld {
 
     /** Answers of {@link #probe} for one column. */
     byte STATE_OPEN = 0, STATE_CLOSED = 1, STATE_UNKNOWN = 2;
-    /** Modes of the bulk {@link #place(int, int[], int[], int[], BlockKind[], byte[])}. */
+    /** Modes of the bulk {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[])}. */
     byte MODE_PLACE = 0, MODE_CONVERT = 1;
     /**
      * As {@link #MODE_PLACE}, and the game is told as it is of a block a player placed: the block and
@@ -20,6 +20,12 @@ public interface HostWorld {
      * geyser, a sulfur spike joins the one under it). For the blocks of geothermal features.
      */
     byte MODE_UPDATE = 2;
+    /**
+     * Axes of the bulk {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[])}: the
+     * direction a block with an axis (basalt, logs) points. Y, the default, is 0, so an array of
+     * zeros, or none, stands every block upright.
+     */
+    byte AXIS_Y = 0, AXIS_X = 1, AXIS_Z = 2;
 
     /** Vertical range: blocks exist in [minY, maxY). {@link #UNKNOWN} for a side that has no limit (cubic chunks). */
     int minY();
@@ -79,8 +85,18 @@ public interface HostWorld {
      * ground into the kind where the host allows it, and silently leaves everything else (nothing solid
      * there, block entities, unbreakable or protected blocks). Only the kinds not documented as read
      * only have to be supported.
+     *
+     * <p>{@code axes[i]} ({@link #AXIS_Y}, {@link #AXIS_X} or {@link #AXIS_Z}) is the axis of a block
+     * that has one; the host sets it where the block has the property and ignores it elsewhere.
+     * Null: every block {@link #AXIS_Y}. Frozen lava passes the normal of its nearest cooling surface,
+     * along which its columns grow.
      */
-    void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes);
+    void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes);
+
+    /** {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[])} with every block {@link #AXIS_Y}. */
+    default void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
+        place(n, xs, ys, zs, kinds, modes, null);
+    }
 
     /** What lava cannot push aside: the floor a {@link #probe} looks for, and what {@link #MODE_CONVERT} converts. */
     static boolean ground(BlockKind kind) {

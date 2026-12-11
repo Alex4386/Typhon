@@ -35,7 +35,7 @@ Line numbers are from 2026-12-11 and will shift.
 | Baked soil, gravel, cobble | `stone` | `AlterationTable:82,88` | No geological basis. |
 | Geyser plug without heat | BASALT | `Geothermal:624` | Ignores local silica. |
 | Frozen sheet of unknown silica | DIORITE (58 wt%) | `BlockExpression:956` | Magic default. |
-| Every flow block | `basalt`, axis Y | `HostWorld.place` | Columns only form in thick, ponded flows. |
+| Every flow block | `basalt`, axis Y | `HostWorld.place` | Columns only form in thick, ponded flows. Step 15 gives the axis. |
 
 The v0 palette on Paper is worse (`volcano/VolcanoComposition.java`):
 - `getExtrusiveRock` gives deepslate and blackstone below 41 % SiO2, stone, cobblestone, crying obsidian and quartz block for dacite, amethyst and quartz above 77 %.
@@ -96,7 +96,7 @@ Each host builds its read map from its placement map, first entry wins (`FabricW
 
 | Kind | Product | Vanilla | Mod | Notes |
 |---|---|---|---|---|
-| BASALT | basalt, < 52 wt% SiO2 | `basalt` | — | Axis Y only for the cores of thick, ponded flows (needs an axis argument, step 10). |
+| BASALT | basalt, < 52 wt% SiO2 | `basalt` | — | The axis is the normal of the block's nearest cooling surface (step 15). |
 | PILLOW (new) | coherent lava quenched under water | `basalt` | `typhon:pillow_basalt` | BASALT row. The code already keeps it (`LavaRheology` javadoc); the palette now lists it. |
 | ANDESITE | andesite, 52–63 | `andesite` | — | Basaltic andesite (52–57) is folded in. |
 | DACITE (new) | dacite, 63 to the TAS line | `andesite`, stand-in | `typhon:dacite` | Fallback reads as ANDESITE. |
@@ -206,6 +206,22 @@ Grain size gives three classes. Each silica range has a kind in each class.
     - As built: intermediate lava takes the rate test as silicic lava does.
   - Today `LavaRheology.rock` returns OBSIDIAN for silica ≥ 63 before the fragmentation check. That goes.
 - Thin flows and flow tops get SCORIA-like clinker once vesicularity or thickness exists. Axis-Y columns only in thick flow cores.
+  - As built (step 15): every frozen lava block gets the axis of its nearest cooling surface, see "Column axis". Thin flows come out upright anyway, since their top and base are always nearest. Whether a thin flow should show a columnar block at all is left to the clinker rule above.
+
+#### Column axis (`LavaField.axis`, step 15)
+
+- Columnar joints grow inward from the surfaces a body cools through, at right angles to them (Spry 1962; DeGraff and Aydin 1987, verify). `HostWorld.place` takes an axis per block (`AXIS_Y`, `AXIS_X`, `AXIS_Z`; null is all Y). Hosts set it where the block has one (basalt, logs) and ignore it elsewhere.
+- Frozen lava passes the normal of its nearest cooling surface. The surfaces are the ones the glass rule uses, top and base, plus the sides:
+  - a side is the first column along x or z that holds none of the lava at the block's height: air or water, or a wall of ground;
+  - lava of a field, frozen rock that waits to be written, and lava rock that `lava.ground` still lists are the body, not a side;
+  - a side only counts where it is nearer than the top and the base, and where the columns between are cached. A side that is not known leaves the block upright.
+- So the middle of a thick pond stands upright, and its blocks beside the walls lie flat, across the wall.
+- `lava.ground` entries now keep `baseY`, the floor the listed lava rock stands on (version 3), so a wall with a thin coat of lava on it is still a wall.
+- Flags:
+  - ties go to Y, then to X before Z. In a corner the columns fan out, which a block cannot show;
+  - warm lava rock of an older flow beside the block counts as the body. It drops out of `lava.ground` once it is cold (`coldRockK`), and is a wall from then on;
+  - pillow basalt takes the axis too: radial pillow joints are also normal to the cooling surface, but at a scale below a block.
+- Not done: intrusions. Their blocks (`smooth_basalt` and the mod's dolerite and gabbro) have no axis, so a dike's flat-lying columns would not show.
 
 #### Intrusions and sheets (`field/PhaseModel`, `express/BlockExpression`)
 
@@ -726,6 +742,11 @@ Step 14, 2026-12-11:
   - game tests (15 per run): a stand-in near a player who said hello goes out as `PALETTE`, a vanilla client gets nothing; our powder stays powder when water comes next to it, and sinks through water to the bottom with its entry, while powder that is not ours sets.
 - Not tested: a live client, Sodium, and D3 (as above).
 
+Step 15, 2026-12-11:
+- Core: the axis argument on `HostWorld.place` and `BlockWriter.place`, `LavaField.axis` and `side`, `baseY` in `lava.ground`. Details under "Column axis".
+- Paper: `TyphonHost` sets an `Orientable` block's axis through `TyphonBlocks.setBlockDataFromCore`. Fabric: `FabricWorld.oriented`.
+- Tests: `LavaFieldTest.columnsStandAtRightAnglesToTheNearestCoolingSurface` (a pond in a walled pit: upright in the middle, flat beside each wall, upright at the top and base), `aThinFlowStandsUpright`, `BlockWriterTest.aBlocksAxisReachesTheHostWithIt`, and a game test step: basalt placed along x lies along x, water ignores the axis.
+
 Each step is small and leaves the build green.
 
 1. Core `Palette` table for today's kinds. Both hosts build their maps from it. No change in placed blocks. Test: every non-void kind has density > 0.
@@ -742,7 +763,7 @@ Each step is small and leaves the build green.
 12. `ore.cells` additions and booking at freeze; ore entries placed in the pluton `put`; `OreTable` for wall rock; the write behind the gate decided in question 1.
 13. Fabric blocks and assets; the mode as an install config; the conversion command over section palettes.
 14. Fabric side of the store, side channel, and client-side block replacement (after 13, with its own compatibility check).
-15. An axis argument on `HostWorld.place`, so basalt columns stand at right angles to the cooling surface. Without it they stay axis Y.
+15. An axis argument on `HostWorld.place`, so basalt columns stand at right angles to the cooling surface. Without it they stay axis Y. Done for lava; see "Column axis".
 16. Reserved kinds (pumice, scoria and clinker, ash fall, ash welding, sinter, argillic, residual silica, skarn, peridotite) come with the stages that produce them.
 
 Steps 1–7 and 8–12 are independent tracks. Steps 13–14 depend on 1 and 3. Step 14 depends on 13.

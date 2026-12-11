@@ -9,6 +9,7 @@ import me.alex4386.typhon.core.platform.Palette;
 import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.tags.BlockTags;
@@ -19,6 +20,7 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -393,7 +395,7 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     }
 
     @Override
-    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         // the core keeps its cached reads up to date for what it writes itself
         TyphonMod.coreWrites = true;
@@ -405,8 +407,9 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
                     // natural ground only: nothing a player would miss, nothing that cannot be broken
                     if (!HostWorld.ground(kind(there)) || there.hasBlockEntity() || there.getDestroySpeed(level, pos) < 0) continue;
                 }
-                if (modes[i] == MODE_UPDATE) settle(pos, kinds[i]);
-                else set(pos, kinds[i]);
+                byte axis = axes == null ? AXIS_Y : axes[i];
+                if (modes[i] == MODE_UPDATE) settle(pos, kinds[i], axis);
+                else set(pos, kinds[i], axis);
             }
         } finally {
             TyphonMod.coreWrites = false;
@@ -417,10 +420,10 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
      * Places a block as a player would: the game works out its state from its neighbours (a potent sulfur
      * block under water over magma is a geyser) and its neighbours are told.
      */
-    private void settle(BlockPos pos, BlockKind kind) {
+    private void settle(BlockPos pos, BlockKind kind, byte axis) {
         Block block = placed(kind);
         if (block == null) throw new IllegalArgumentException(kind + " is not placed by kind alone");
-        level.setBlock(pos, Block.updateFromNeighbourShapes(block.defaultBlockState(), level, pos), Block.UPDATE_ALL);
+        level.setBlock(pos, Block.updateFromNeighbourShapes(oriented(block.defaultBlockState(), axis), level, pos), Block.UPDATE_ALL);
     }
 
     /** The biome of the 4 x 4 x 4 cell around a block; clients see it when the chunk is sent again. */
@@ -462,15 +465,21 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
 
     /** Sets one block; for the mod's own code and tests. */
     public void place(int x, int y, int z, BlockKind kind) {
-        set(new BlockPos(x, y, z), kind);
+        set(new BlockPos(x, y, z), kind, AXIS_Y);
     }
 
-    private void set(BlockPos pos, BlockKind kind) {
+    /** A block with an axis (basalt, a log) pointing along {@code axis}; any other block as it is. */
+    static BlockState oriented(BlockState state, byte axis) {
+        if (axis == AXIS_Y || !state.hasProperty(BlockStateProperties.AXIS)) return state;
+        return state.setValue(BlockStateProperties.AXIS, axis == AXIS_X ? Direction.Axis.X : Direction.Axis.Z);
+    }
+
+    private void set(BlockPos pos, BlockKind kind, byte axis) {
         Block block = placed(kind);
         if (block == null) throw new IllegalArgumentException(kind + " is not placed by kind alone");
         // No neighbour or shape updates and no onPlace: a lava block placed here gets no fluid tick, and
         // nothing around it is told to react. Clients are told, light and heightmaps follow as always.
-        level.setBlock(pos, block.defaultBlockState(),
+        level.setBlock(pos, oriented(block.defaultBlockState(), axis),
                 Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SKIP_ON_PLACE);
     }
 }

@@ -9,6 +9,7 @@ import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.platform.Palette;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.BlockPos;
+import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
@@ -597,6 +598,48 @@ class LavaFieldTest {
         LavaField.Stats stats = leaking.stats();
         assertTrue(stats.cells() + stats.waitingCells() + stats.placedBlocks() > 26 || stats.lengthM() > 4 * SCALE.metresPerBlock(),
                 "lava left the yard: " + stats);
+    }
+
+    @Test
+    void columnsStandAtRightAnglesToTheNearestCoolingSurface() {
+        // a pit 11 x 11 blocks and 10 deep, filled about 6 blocks deep with basalt, frozen in place
+        TerrainWorld world = new TerrainWorld((x, z) -> Math.abs(x) <= 5 && Math.abs(z) <= 5 ? 90 : 100);
+        LavaField field = field(world, unbounded());
+        field.source(0, 0, 50, BASALT);
+        run(field, world, 1800);
+        field.source(0, 0, 0, BASALT);
+        field.freezeAll(world);
+        int top = world.surfaceY(0, 0);
+        assertTrue(top >= 94 && top < 100, "a pond several blocks deep that stays in its pit: top at " + top);
+        for (int y = 91; y <= top; y++) {
+            assertEquals(BlockKind.BASALT, world.kind(0, y, 0));
+            assertEquals(HostWorld.AXIS_Y, world.axis(0, y, 0), "the middle of the pond cools through its top and base, at " + y);
+        }
+        int middle = (91 + top) / 2;
+        // half a block from a wall the wall is nearer than the top or the base: the columns lie flat, across it
+        assertEquals(HostWorld.AXIS_X, world.axis(5, middle, 0), "beside the wall at +x");
+        assertEquals(HostWorld.AXIS_X, world.axis(-5, middle, 0), "beside the wall at -x");
+        assertEquals(HostWorld.AXIS_Z, world.axis(0, middle, 5), "beside the wall at +z");
+        assertEquals(HostWorld.AXIS_Z, world.axis(0, middle, -5), "beside the wall at -z");
+        // the lowest and the highest block are half a block from the base and the top: upright beside the wall too
+        assertEquals(HostWorld.AXIS_Y, world.axis(5, 91, 0));
+        assertEquals(HostWorld.AXIS_Y, world.axis(5, top, 0));
+        // a column in from the wall, the frozen pond beside it is the body, not a face
+        assertEquals(HostWorld.AXIS_Y, world.axis(3, middle, 0), "1.5 blocks from the wall, " + (middle - 90) + " above the base");
+    }
+
+    @Test
+    void aThinFlowStandsUpright() {
+        // a block or two thick, the top and the base are always the nearest faces, walls or not
+        TerrainWorld world = new TerrainWorld((x, z) -> Math.abs(x) <= 5 && Math.abs(z) <= 5 ? 97 : 100);
+        LavaField field = field(world, unbounded());
+        field.source(0, 0, 20, BASALT);
+        run(field, world, 1100);
+        field.source(0, 0, 0, BASALT);
+        field.freezeAll(world);
+        assertTrue(world.rockPlaced > 100, world.rockPlaced + " blocks of rock");
+        assertTrue(world.surfaceY(0, 0) <= 99, "at most two blocks thick: top at " + world.surfaceY(0, 0));
+        assertTrue(world.axes.isEmpty(), "every block upright: " + world.axes);
     }
 
     // ---- display and deposit ----

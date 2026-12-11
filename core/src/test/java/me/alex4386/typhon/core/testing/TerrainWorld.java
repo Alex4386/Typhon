@@ -27,6 +27,12 @@ public class TerrainWorld implements HostWorld {
     private final Long2IntOpenHashMap top = new Long2IntOpenHashMap();
     /** Blocks written; of those, into closed columns; probe calls; rock placed as new blocks; floors turned to rock. */
     public int placeCalls, closedWrites, probeCalls, rockPlaced, converted;
+    /** The axis each block was last placed with by the bulk place, where it was not {@link #AXIS_Y}. */
+    public final java.util.Map<me.alex4386.typhon.core.platform.BlockPos, Byte> axes = new java.util.HashMap<>();
+
+    public byte axis(int x, int y, int z) {
+        return axes.getOrDefault(new me.alex4386.typhon.core.platform.BlockPos(x, y, z), AXIS_Y);
+    }
     /** {@link #open} calls. */
     public int openCalls;
 
@@ -86,7 +92,7 @@ public class TerrainWorld implements HostWorld {
     }
 
     @Override
-    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
         for (int i = 0; i < n; i++) {
             if (modes[i] == MODE_CONVERT) {
                 if (!solid(kind(xs[i], ys[i], zs[i]))) {
@@ -98,6 +104,10 @@ public class TerrainWorld implements HostWorld {
                 rockPlaced++;
             }
             place(xs[i], ys[i], zs[i], kinds[i]);
+            var at = new me.alex4386.typhon.core.platform.BlockPos(xs[i], ys[i], zs[i]);
+            byte axis = axes == null ? AXIS_Y : axes[i];
+            if (axis == AXIS_Y) this.axes.remove(at);
+            else this.axes.put(at, axis);
         }
     }
 

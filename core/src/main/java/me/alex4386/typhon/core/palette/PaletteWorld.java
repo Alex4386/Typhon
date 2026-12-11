@@ -42,8 +42,8 @@ public final class PaletteWorld implements HostWorld {
 
     /** Places through the host, then books each block: what is placed is a receipt of what the writer wrote. */
     @Override
-    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
-        host.place(n, xs, ys, zs, kinds, modes);
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
+        host.place(n, xs, ys, zs, kinds, modes, axes);
         cells.placed(n, xs, ys, zs, kinds, host.placesStandIns());
     }
 

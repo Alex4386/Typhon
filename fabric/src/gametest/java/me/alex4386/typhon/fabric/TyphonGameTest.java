@@ -79,6 +79,14 @@ public class TyphonGameTest {
         world.place(x, y + 1, z, BlockKind.BASALT);
         helper.assertTrue(world.kind(x, y + 1, z) == BlockKind.BASALT, "placed basalt reads as basalt");
         helper.assertTrue(in.runtime().reads.floorY(x, z, HostWorld.UNKNOWN) == y + 1, "and is the floor now");
+        // a block with an axis takes the one it is placed with; one without ignores it
+        world.place(2, new int[] {x, x}, new int[] {y + 1, y + 2}, new int[] {z, z}, new BlockKind[] {BlockKind.BASALT, BlockKind.WATER},
+                new byte[] {HostWorld.MODE_PLACE, HostWorld.MODE_PLACE}, new byte[] {HostWorld.AXIS_X, HostWorld.AXIS_Z});
+        var lying = level.getBlockState(new BlockPos(x, y + 1, z));
+        helper.assertTrue(lying.is(Blocks.BASALT) && lying.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS)
+                == net.minecraft.core.Direction.Axis.X, "basalt placed along x lies along x: " + lying);
+        helper.assertTrue(world.kind(x, y + 1, z) == BlockKind.BASALT && world.kind(x, y + 2, z) == BlockKind.WATER, "and both read back by kind");
+        world.place(x, y + 2, z, BlockKind.AIR);
         // converting touches natural ground only
         world.place(1, new int[] {x}, new int[] {y + 2}, new int[] {z}, new BlockKind[] {BlockKind.BASALT},
                 new byte[] {HostWorld.MODE_CONVERT});

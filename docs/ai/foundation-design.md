@@ -643,9 +643,10 @@ receives lava, a neighbour's surface drops, or the terrain beside it changes. So
   cells start awake and go back to sleep in one update. Region = that of `(x, base, z)`. All cell
   regions are read when the world's lava opens (lava in flight is little, and has to be found without
   knowing where it is); a region with cells in memory is never unloaded (`RegionLayer.keep`).
-- `lava.ground` (changes only on freezing): per region, the `Ground` entries, 38 bytes a column
+- `lava.ground` (changes only on freezing): per region, the `Ground` entries, 42 bytes a column
   (version 2: with the block length of the field that left the residual, since the layer is shared
-  by every field of the world; a field of another scale reads the residual as that share of a block).
+  by every field of the world; a field of another scale reads the residual as that share of a block.
+  Version 3: with `baseY`, where the listed lava rock starts, for the column axis).
   Loaded on demand when lava comes near, unloaded when idle and clean.
 - Field scalars (clock, debt, totals, sources) are in `volcano.json`.
 - Reconcile, per loaded section: a live or waiting cell is kept only if its floor is still the

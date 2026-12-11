@@ -138,4 +138,18 @@ class BlockWriterTest {
         assertEquals(0, w.pending());
         assertFalse(w.pending(Keys.column(1, 0)));
     }
+
+    @Test
+    void aBlocksAxisReachesTheHostWithIt() {
+        TestWorld world = new TestWorld();
+        BlockWriter w = new BlockWriter();
+        w.newTick(100);
+        w.place(BlockWriter.LAVA, 0, 64, 0, BlockKind.BASALT, HostWorld.MODE_PLACE, HostWorld.AXIS_X);
+        w.place(BlockWriter.LAVA, 0, 65, 0, BlockKind.BASALT, HostWorld.MODE_PLACE);
+        w.place(BlockWriter.LAVA, 1, 64, 0, BlockKind.BASALT, HostWorld.MODE_PLACE, HostWorld.AXIS_Z);
+        w.flushAll(world);
+        assertEquals(HostWorld.AXIS_X, world.axis(0, 64, 0));
+        assertEquals(HostWorld.AXIS_Y, world.axis(0, 65, 0), "upright unless told");
+        assertEquals(HostWorld.AXIS_Z, world.axis(1, 64, 0));
+    }
 }

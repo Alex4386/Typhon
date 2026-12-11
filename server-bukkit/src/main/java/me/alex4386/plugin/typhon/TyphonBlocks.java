@@ -62,10 +62,19 @@ public class TyphonBlocks {
      * ({@code HostWorld.place}): the core keeps its cached reads up to date for those itself.
      */
     static boolean setBlockTypeFromCore(Block block, Material material, boolean applyPhysics) {
-        return set(block, material, null, applyPhysics);
+        return set(block, material, null, null, applyPhysics);
+    }
+
+    /** {@link #setBlockTypeFromCore} with a block state (a pillar's axis): {@code data} is of {@code material}. */
+    static boolean setBlockDataFromCore(Block block, Material material, org.bukkit.block.data.BlockData data, boolean applyPhysics) {
+        return set(block, material, data, null, applyPhysics);
     }
 
     private static boolean set(Block block, Material material, Player player, boolean applyPhysics) {
+        return set(block, material, null, player, applyPhysics);
+    }
+
+    private static boolean set(Block block, Material material, org.bukkit.block.data.BlockData data, Player player, boolean applyPhysics) {
         if (TyphonPlugin.worldGuard != null) {
             if (player == null) {
                 if (!TyphonPlugin.worldGuard.isAllowedAt(block.getLocation())) {
@@ -77,7 +86,8 @@ public class TyphonBlocks {
                 }
             }
         }
-        block.setType(material, applyPhysics);
+        if (data != null) block.setBlockData(data, applyPhysics);
+        else block.setType(material, applyPhysics);
         if (TyphonPlugin.coreProtect != null) {
             TyphonCoreProtectUtils coreProtect = TyphonPlugin.coreProtect;
             if (coreProtect.isCoreProtectEnabled()) {

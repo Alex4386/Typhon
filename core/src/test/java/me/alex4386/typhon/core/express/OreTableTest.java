@@ -66,7 +66,7 @@ class OreTableTest {
 
         TestWorld host = new TestWorld() {
             @Override
-            public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
+            public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
                 for (int i = 0; i < n; i++) set(xs[i], ys[i], zs[i], Palette.natural(Palette.placed(kinds[i])));
             }
 

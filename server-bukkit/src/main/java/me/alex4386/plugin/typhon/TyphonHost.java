@@ -402,7 +402,7 @@ public final class TyphonHost implements Host {
         }
 
         @Override
-        public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
+        public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
             for (int i = 0; i < n; i++) {
                 BlockKind kind = kinds[i];
                 Material material = PLACED[kind.ordinal()];
@@ -421,10 +421,33 @@ public final class TyphonHost implements Host {
                 // CoreProtect told inside setBlockType.
                 // a feature's block is placed as a player's would be: its neighbours are told
                 boolean update = modes[i] == MODE_UPDATE;
-                if (!TyphonBlocks.setBlockTypeFromCore(block, chosen, update)) continue;
+                org.bukkit.block.data.BlockData data = oriented(chosen, axes == null ? AXIS_Y : axes[i]);
+                if (!(data == null ? TyphonBlocks.setBlockTypeFromCore(block, chosen, update)
+                        : TyphonBlocks.setBlockDataFromCore(block, chosen, data, update))) continue;
                 if (update && chosen == Material.POTENT_SULFUR) settlePotentSulfur(block);
                 if (writes != null) writes.written(block, kind);
             }
+        }
+
+        /** Block data of each material with an axis, by X and Z; Y is the material's default. */
+        private static final Map<Material, org.bukkit.block.data.BlockData[]> ORIENTED = new java.util.concurrent.ConcurrentHashMap<>();
+
+        /** The material's block data pointing along {@code axis}, or null where that is its default or it has no axis. */
+        static org.bukkit.block.data.BlockData oriented(Material material, byte axis) {
+            if (axis == AXIS_Y) return null;
+            org.bukkit.block.data.BlockData[] both = ORIENTED.computeIfAbsent(material, m -> {
+                if (!(m.createBlockData() instanceof org.bukkit.block.data.Orientable probe)) return new org.bukkit.block.data.BlockData[2];
+                org.bukkit.block.data.BlockData[] out = new org.bukkit.block.data.BlockData[2];
+                org.bukkit.Axis[] axes = {org.bukkit.Axis.X, org.bukkit.Axis.Z};
+                for (int i = 0; i < 2; i++) {
+                    if (!probe.getAxes().contains(axes[i])) continue;
+                    org.bukkit.block.data.Orientable data = (org.bukkit.block.data.Orientable) m.createBlockData();
+                    data.setAxis(axes[i]);
+                    out[i] = data;
+                }
+                return out;
+            });
+            return both[axis == AXIS_X ? 0 : 1];
         }
 
         /**
