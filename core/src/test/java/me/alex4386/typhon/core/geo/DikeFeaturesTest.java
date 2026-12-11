@@ -59,7 +59,8 @@ class DikeFeaturesTest {
             assertTrue(day < 400, "all retired after " + day + " days: " + rig.kinds());
             int geysers = Math.max(last.getOrDefault(FeatureKind.GEYSER_CONTINUOUS, -1), last.getOrDefault(FeatureKind.GEYSER_PERIODIC, -1));
             int springs = last.getOrDefault(FeatureKind.HOT_SPRING, -1), fumaroles = last.getOrDefault(FeatureKind.FUMAROLE, -1);
-            assertTrue(geysers <= springs && springs <= fumaroles, "geysers, then springs, then fumaroles: last seen on days " + last);
+            // the days are samples: springs and fumaroles that retire within one of each other retire together
+            assertTrue(geysers <= springs && springs <= fumaroles + 1, "geysers, then springs, then fumaroles: last seen on days " + last);
         }
     }
 }

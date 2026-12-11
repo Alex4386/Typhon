@@ -60,8 +60,15 @@ public final class Plumbing {
     /** What a vent did since it was last asked about: the mean output over {@code seconds} of the world's clock. */
     public record Poll(EruptionDriver.Tick tick, double seconds) {}
 
-    /** A sprint under way. */
-    public record SprintStatus(double targetYears, double doneYears, boolean through, double pace) {}
+    /** A sprint under way: exact (the live model at a pace), or coarse (the reduced model, {@link CoarseSprint}). */
+    public record SprintStatus(double targetYears, double doneYears, boolean through, boolean exact, double pace) {}
+
+    /**
+     * What the coarse sprint is held to against the exact model (its acceptance test, {@code CoarseSprintTest}):
+     * reservoir volume and depth within this factor, mean temperature within this (K), eruption count
+     * within one or this share. The reply of a coarse sprint states them.
+     */
+    public static final double COARSE_VOLUME_FACTOR = 2, COARSE_TEMPERATURE_K = 100, COARSE_ERUPTION_SHARE = 0.3;
 
     public static final double YEAR_S = ConduitConfig.YEAR_S;
     /** Radius of the conduit a user opens (m): a boundary condition the style solver or the user replaces. */
@@ -132,7 +139,12 @@ public final class Plumbing {
     private final java.util.HashMap<String, Long> polledFailures = new java.util.HashMap<>();
     private boolean everHeld, sourceBlocked;
     // sprint
-    private boolean sprinting, sprintThrough;
+    private boolean sprinting, sprintThrough, sprintExact;
+    /** The reduced model while a coarse sprint runs; made on the step after the sprint is asked for (again after a load). */
+    CoarseSprint coarse;
+    /** Elastic excess a coarse sprint left (m³), and its magma: it joins the reservoir its write-back made, once the cells are labelled. */
+    double coarseExcessM3, coarseExcessTopM;
+    Magma coarseExcessMagma;
     private double sprintTargetS, sprintDoneS, sprintPace = 1, sprintThrottle = 1;
     private int sprintChecked;
     // this step
@@ -162,6 +174,8 @@ public final class Plumbing {
         this.site = new Site(uid, ventX, ventZ, supply);
         this.manualMagma = supply;
         site.crust = CrustColumn.uniform(domain.get().scale.elevationM(ventY + 1), BlockKind.ROCK);
+        // one enthalpy law for the books and the heat field, so that the energy closes between them
+        if (world.cells != null) budget.law = world.cells::enthalpyJPerM3;
         world.add(this);
     }
 
@@ -303,7 +317,7 @@ public final class Plumbing {
         for (Sill s : sills) sum += s.volumeM3;
         for (CavityFlow f : flows) sum += f.volumeM3;
         for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid) sum += r.excessM3;
-        return sum;
+        return sum + coarseExcessM3;
     }
 
     public void drainEvents(Consumer<PlumbingEvent> to) {
@@ -977,22 +991,28 @@ public final class Plumbing {
     // ---- sprint ----
 
     /**
-     * Runs the volcano's slow system ahead by a number of years, in place and at the pace the heat
-     * field keeps up with. It stops when a dike reaches the surface unless {@code through}; then
+     * Runs the volcano's slow system ahead by a number of years. {@code exact}: this model, in place
+     * and at the pace the heat field keeps up with; else the reduced model ({@link CoarseSprint}),
+     * written back at its end. It stops when a dike reaches the surface unless {@code through}; then
      * eruptions run inside the sprint, place nothing, and are recorded ({@link #agedEruptions}).
      */
-    public void sprint(double years, boolean through) {
+    public void sprint(double years, boolean through, boolean exact) {
         if (!(years > 0)) return;
+        if (sprinting) cancelSprint();
         sprinting = true;
         sprintThrough = through;
+        sprintExact = exact;
         sprintTargetS = years * YEAR_S;
         sprintDoneS = 0;
         sprintThrottle = 1;
+        coarse = null;
     }
 
     /** The sprint under way, or null. */
     public SprintStatus sprintStatus() {
-        return sprinting ? new SprintStatus(sprintTargetS / YEAR_S, sprintDoneS / YEAR_S, sprintThrough, sprintPace) : null;
+        if (!sprinting) return null;
+        double done = sprintDoneS + (coarse != null ? coarse.doneS : 0);
+        return new SprintStatus(sprintTargetS / YEAR_S, done / YEAR_S, sprintThrough, sprintExact, sprintExact ? sprintPace : Double.NaN);
     }
 
     public void cancelSprint() {
@@ -1001,7 +1021,37 @@ public final class Plumbing {
 
     private void endSprint(boolean atEruption) {
         sprinting = false;
+        if (coarse != null) {
+            // a coarse sprint stopped before its write-back leaves the world as it was; one that is writing finishes its write-back
+            if (coarse.finished) {
+                coarse.writeBack(StepBudget.unlimited());
+                finishCoarse();
+            } else {
+                coarse.restore();
+            }
+            coarse = null;
+        }
         setPace(1);
+        event(new PlumbingEvent.SprintEnded(sprintDoneS / YEAR_S, atEruption));
+    }
+
+    /**
+     * Before the world is saved: a coarse sprint that is writing its column back finishes the write-back
+     * now, so that no save holds half a column. A coarse sprint still running keeps nothing (its column
+     * is not saved; {@link #toJson} gives the bodies back the excess it took) and starts again after a load.
+     */
+    void beforeSave() {
+        if (!sprinting || coarse == null || !coarse.finished) return;
+        coarse.writeBack(StepBudget.unlimited());
+        completeCoarse();
+    }
+
+    /** A coarse sprint whose write-back is done ends: the volcano takes what it made. */
+    private void completeCoarse() {
+        boolean atEruption = coarse.atEruption;
+        finishCoarse();
+        coarse = null;
+        sprinting = false;
         event(new PlumbingEvent.SprintEnded(sprintDoneS / YEAR_S, atEruption));
     }
 
@@ -1024,6 +1074,72 @@ public final class Plumbing {
         pace = Math.scalb(1.0, Math.getExponent(pace));
         if (pace != sprintPace) setPace(pace);
         return pace;
+    }
+
+    /**
+     * Takes what a coarse sprint's write-back made into the volcano: the source's store, the books
+     * (with the heat booked as the plumbing's and the column's losses as the field's), the eruptions
+     * it recorded, the time it lived, and the dikes' traces as failed cells of the stress field.
+     */
+    private void finishCoarse() {
+        CoarseSprint c = coarse;
+        ScaleDomain domain = c.domain;
+        sprintDoneS += c.doneS;
+        source.storedM3 = c.sourceStoredM3;
+        budget.add(c.budget);
+        // the field took what the write-back put in; the books say what the plumbing gave the column and what the column lost
+        me.alex4386.typhon.core.heat.HeatBudget hb = world.heat.budget;
+        double plumbingNet = c.deliveredJ - c.takenJ, written = c.writtenJ - c.writeTakenJ;
+        hb.sourceJ += c.deliveredJ - c.writtenJ;
+        hb.takenJ += c.takenJ - c.writeTakenJ;
+        hb.sourceConductedJ += c.bottomInJ;
+        hb.deepJ += plumbingNet + c.bottomInJ - written;
+        coarseExcessM3 += c.bodyExcessM3;
+        if (c.bodyExcessM3 != 0) {
+            coarseExcessMagma = c.body.magma;
+            coarseExcessTopM = c.body.topM;
+        }
+        for (AgedEruption e : c.eruptions) {
+            if (aged.size() >= MAX_AGED) aged.remove(0);
+            aged.add(e);
+        }
+        ageS += c.doneS;
+        if (c.doneS > 0) deliveredMeanM3PerS = c.deliveredM3 / c.doneS;
+        sillsOpened += c.sills;
+        if (c.lastSillM == c.lastSillM) lastSillM = c.lastSillM;
+        if (c.pulses > 0 || budget.get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME) > 0) everHeld = true;
+        // the dikes broke the rock they rose through: their traces are failed cells, in their plane
+        if (c.traceBaseM == c.traceBaseM) {
+            Seismicity s = seismicity(domain);
+            int y0 = (int) Math.floor(domain.scale.yAtElevation(c.traceBaseM)), y1 = (int) Math.floor(domain.scale.yAtElevation(c.traceTipM - 1e-6));
+            for (int y = Math.max(world.bottomY(), y0); y <= y1; y++) s.opened(site.x, y, site.z, site.stressAzimuthRad, Math.PI / 2);
+        }
+    }
+
+    /**
+     * The excess a coarse sprint left joins the reservoir of this volcano its write-back made, once the
+     * cells are labelled; where the cells are labelled and no body formed, it is magma at the site's
+     * column at the body's roof, as a frozen body's excess is.
+     */
+    private void placeCoarseExcess(ScaleDomain domain) {
+        Reservoir best = null;
+        for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid && r.cells() > 0 && (best == null || r.volumeM3 > best.volumeM3)) best = r;
+        if (best != null) {
+            best.excessM3 += coarseExcessM3;
+            best.changed();
+            coarseExcessM3 = 0;
+            return;
+        }
+        if (!world.cells.due.isEmpty()) return; // not labelled yet
+        if (coarseExcessM3 > 0) {
+            int y = Math.max(world.bottomY(), (int) Math.floor(domain.scale.yAtElevation(coarseExcessTopM)));
+            double left = world.cells.intrude(site.x, y, site.z, coarseExcessM3, coarseExcessMagma, world.topY(domain, site.x, site.z));
+            budget.energy(MagmaBudget.DISPLACED, world.cells.lastDisplacedJ);
+            if (left > 0) budget.add(MagmaBudget.BREACHED, left, coarseExcessMagma);
+        } else {
+            budget.add(MagmaBudget.BREACHED, coarseExcessM3, coarseExcessMagma);
+        }
+        coarseExcessM3 = 0;
     }
 
     // ---- stepping ----
@@ -1182,9 +1298,10 @@ public final class Plumbing {
         return v;
     }
 
-    /** Magma a player took out of resolved cells: booked as removed. */
-    public void removed(double m3, Magma magma) {
+    /** Magma a player took out of resolved cells: booked as removed, with the rock that closed in after it (J, {@link MagmaCells#lastRefilledJ}). */
+    public void removed(double m3, Magma magma, double refilledJ) {
         budget.add(MagmaBudget.REMOVED, m3, magma);
+        budget.energy(MagmaBudget.REFILLED, refilledJ);
     }
 
     /**
@@ -1256,6 +1373,14 @@ public final class Plumbing {
         ScaleDomain domain = domainOf.get();
         readSettings();
         ensureSource();
+        if (coarseExcessM3 != 0) placeCoarseExcess(domain);
+        if (sprinting && !sprintExact) {
+            // the reduced model runs; the live model waits until its write-back is done
+            if (coarse == null) coarse = new CoarseSprint(this, domain, (sprintTargetS - sprintDoneS) / YEAR_S, sprintThrough);
+            if (!coarse.finished && !coarse.run(work)) return;
+            if (coarse.writeBack(work)) completeCoarse();
+            return;
+        }
         double base = dtWorldS * settings.get(Settings.SPEED_PLUMBING);
         double slow = base * pace(base);
         if (sprinting) slow = Math.min(slow, sprintTargetS - sprintDoneS);
@@ -1604,11 +1729,17 @@ public final class Plumbing {
             Magma flowing = c.feed.magma();
             BlockKind law = MagmaCells.law(flowing.silicaWt());
             double hotJ = world.heat.enthalpyJPerM3(law, flowing.temperatureC());
+            double given = 0;
             for (int y = y0; y <= y1; y++) {
                 // a wall is not heated past the magma that heats it
                 double room = (hotJ - world.heat.enthalpyJPerM3(law, world.heat.temperatureC(c.ventX, y, c.ventZ))) * domain.grid.volumeM3(y);
-                if (room > 0) world.heat.addJ(c.ventX, y, c.ventZ, Math.min(each, room));
+                if (room > 0) {
+                    world.heat.addJ(c.ventX, y, c.ventZ, Math.min(each, room));
+                    given += Math.min(each, room);
+                }
             }
+            // the erupted magma left that heat in the walls
+            budget.add(MagmaBudget.ERUPTED, 0, 0, -given, 0, 0, 0);
         }
     }
 
@@ -1714,6 +1845,7 @@ public final class Plumbing {
                 double viscosity = WALL_VISCOSITY_PA_S * Math.exp(WALL_ACTIVATION / Magma.GAS_CONSTANT * (1 / wallK - 1 / WALL_REFERENCE_K));
                 double moved = r.excessM3 * -Math.expm1(-dtS * p / viscosity);
                 double left = world.cells.intrude(r.roofX, r.roofY, r.roofZ, moved, m, world.topY(domain, r.roofX, r.roofZ));
+                budget.energy(MagmaBudget.DISPLACED, world.cells.lastDisplacedJ);
                 r.excessM3 -= moved - left;
                 r.changed();
             } else if (r.excessM3 < 0 && !erupting) {
@@ -1722,7 +1854,11 @@ public final class Plumbing {
                     r.collapsed = true;
                     event(new PlumbingEvent.RoofCollapse(r.id, r.withdrawnM3));
                 }
-                r.excessM3 += world.cells.remove(r.roofX, r.roofY, r.roofZ, -r.excessM3);
+                double take = world.cells.remove(r.roofX, r.roofY, r.roofZ, -r.excessM3);
+                r.excessM3 += take;
+                budget.energy(MagmaBudget.REFILLED, world.cells.lastRefilledJ);
+                // the roof's magma fills the deficit, which is held at the pool's enthalpy: the pool's cells take the difference
+                r.pendingJ += world.cells.lastTakenJ + world.cells.lastRefilledJ - take * world.cells.enthalpyJPerM3(r.magma);
                 r.changed();
             }
         }
@@ -1767,8 +1903,12 @@ public final class Plumbing {
         // heat goes only into the cells that are colder than the sheet, each by how much colder it is
         double hot = s.temperatureC(world.cells);
         double[] wall = new double[2];
+        // each visit's weight is taken before any heat is given, so that the weights sum to one
+        coolWeights.clear();
         s.forEachCell(world.cells, (x, y, z, share) -> {
-            wall[0] += share * Math.max(0, hot - world.heat.temperatureC(x, y, z));
+            double w = share * Math.max(0, hot - world.heat.temperatureC(x, y, z));
+            coolWeights.add(w);
+            wall[0] += w;
             wall[1] += share;
         });
         if (wall[1] == 0) return true; // nowhere the field can hold it
@@ -1778,8 +1918,9 @@ public final class Plumbing {
                 / Math.sqrt(Math.PI * ConduitState.KAPPA);
         double joules = Math.max(0, Math.min(q, s.enthalpyJ - s.volumeM3 * world.heat.enthalpyJPerM3(law, hot - colder)));
         if (joules > 0 && wall[0] > 0) {
+            int[] visit = {0};
             s.forEachCell(world.cells, (x, y, z, share) -> {
-                double k = share * Math.max(0, hot - world.heat.temperatureC(x, y, z)) / wall[0];
+                double k = coolWeights.getDouble(visit[0]++) / wall[0];
                 if (k > 0) world.heat.addJ(x, y, z, joules * k);
             });
             s.enthalpyJ -= joules;
@@ -1788,6 +1929,8 @@ public final class Plumbing {
         world.mark(s, true);
         return frozen(s) || s.cellFraction(world.cells) >= MagmaCells.MAJORITY;
     }
+
+    private final it.unimi.dsi.fastutil.doubles.DoubleArrayList coolWeights = new it.unimi.dsi.fastutil.doubles.DoubleArrayList();
 
     private boolean frozen(Sheet s) {
         return s.temperatureC(world.cells) < PhaseModel.solidusC(s.composition.silicaWt(), s.composition.waterWt());
@@ -1799,13 +1942,18 @@ public final class Plumbing {
         if (!(s.volumeM3 > 0)) return;
         deform(s, domain);
         Magma m = s.magma(world.cells);
-        double[] lost = new double[1];
+        double[] lost = new double[2];
         double volume = s.volumeM3;
         world.bookDisplaced = false; // its volume is in the deformation books already
-        s.forEachCell(world.cells, (x, y, z, share) -> lost[0] += world.cells.intrude(x, y, z, volume * share, m, world.topY(domain, x, z)));
+        s.forEachCell(world.cells, (x, y, z, share) -> {
+            lost[0] += world.cells.intrude(x, y, z, volume * share, m, world.topY(domain, x, z));
+            lost[1] += world.cells.lastDisplacedJ;
+        });
         world.bookDisplaced = true;
+        budget.energy(MagmaBudget.DISPLACED, lost[1]);
         if (lost[0] > 0) budget.add(MagmaBudget.BREACHED, lost[0], m); // found no room below the surface
         s.volumeM3 = 0;
+        s.enthalpyJ = 0;
     }
 
     private Sill sill(int id) {
@@ -1879,13 +2027,19 @@ public final class Plumbing {
         return body != null && d.baseM <= body.topM() + 1;
     }
 
+    /** The magma the last {@link #transfer} delivered at the dike's tip. */
+    private Magma arriving;
+
     /**
      * Takes the magma a dike passes on to the body at its tip out of the dike's feed, or, once the
-     * dike has left its feed, out of the dike itself.
+     * dike has left its feed, out of the dike itself. Magma that flows through flushes the dike: what
+     * arrives is first the dike's own (cooler) magma, then the feed's, and the dike holds the feed's
+     * magma in its place ({@link #arriving}; the energy is moved, not made).
      *
      * @return the volume that moved (m³)
      */
     private double transfer(Dike d, Body body, double pressurePa, double capacityTo, double dtS, Magma magma) {
+        arriving = magma;
         if (!(pressurePa > 0)) return 0;
         boolean attached = attached(d, body);
         double conductance = MagmaTransfer.slotConductance(Math.max(d.openingM, d.thicknessM()), d.breadthM, magma.viscosity(magma.waterWt()), d.heightM());
@@ -1896,8 +2050,18 @@ public final class Plumbing {
             if (!(v > 0)) return 0;
             Magma in = body.magma();
             body.take(v);
-            // what flows through flushes the dike with the feed's magma
-            if (d.volumeM3 > 0) d.enthalpyJ += Math.min(v, d.volumeM3) * (world.cells.enthalpyJPerM3(in) - d.enthalpyJ / d.volumeM3);
+            // what flows through flushes the dike with the feed's magma, and pushes the dike's own ahead of it
+            double hIn = world.cells.enthalpyJPerM3(in), flushed = 0;
+            if (d.volumeM3 > 0) {
+                flushed = Math.min(v, d.volumeM3) * (hIn - d.enthalpyJ / d.volumeM3);
+                d.enthalpyJ += flushed;
+            }
+            arriving = in;
+            if (flushed != 0) {
+                BlockKind law = MagmaCells.law(in.silicaWt());
+                double t = world.heat.temperatureOf(law, hIn - flushed / v);
+                arriving = in.withTemperature(t, 1 - PhaseModel.meltFraction(t, in.silicaWt(), in.waterWt()));
+            }
         } else {
             v = Math.min(v, d.volumeM3);
             if (!(v > 0)) return 0;
@@ -1913,6 +2077,7 @@ public final class Plumbing {
         CrustColumn crust = site.crust;
         double delivered = 0;
         Magma magma = d.magma(world.cells);
+        boolean wasErupting = d.state == Dike.State.ERUPTING;
         if (d.state == Dike.State.ARRIVING) arrive(d, body, domain);
         if (d.state == Dike.State.STALLED_MOLTEN && d.arrest != Dike.Arrest.SURFACE && d.volumeM3 > 0) {
             // tried again with what the feed holds now
@@ -2032,10 +2197,9 @@ public final class Plumbing {
                 } else {
                     double feed = attached(d, body) ? Math.max(0, body.overpressurePa()) : 0;
                     double p = feed + DikeMechanics.buoyancyPa(crust, magma, d.baseM, Math.min(d.tipM, s.elevationM)) - s.overpressurePa(mu, nu);
-                    Magma in = attached(d, body) ? body.magma() : magma;
                     double v = transfer(d, body, p, s.compliance(mu, nu), dtS, magma);
                     if (v > 0) {
-                        s.add(v, in, world.cells);
+                        s.add(v, arriving, world.cells);
                         delivered += v;
                     }
                 }
@@ -2049,10 +2213,9 @@ public final class Plumbing {
                 } else {
                     double feed = attached(d, body) ? Math.max(0, body.overpressurePa()) : 0;
                     double p = feed + DikeMechanics.buoyancyPa(crust, magma, d.baseM, d.tipM) - to.overpressurePa();
-                    Magma in = attached(d, body) ? body.magma() : magma;
                     double v = transfer(d, body, p, to.capacityM3PerPa(), dtS, magma);
                     if (v > 0) {
-                        world.finder.recharge(to, v, in);
+                        world.finder.recharge(to, v, arriving);
                         delivered += v;
                     }
                 }
@@ -2063,15 +2226,19 @@ public final class Plumbing {
                 if (c == null) {
                     d.state = Dike.State.STALLED_MOLTEN;
                 } else if (c.system.erupting && d.volumeM3 > 0) {
-                    // the flow keeps the dike at the feed's temperature
-                    d.enthalpyJ = d.volumeM3 * world.cells.enthalpyJPerM3(body == null ? magma : body.magma());
+                    // the flow keeps the dike at the feed's temperature: the heat is the erupting magma's
+                    double hot = d.volumeM3 * world.cells.enthalpyJPerM3(body == null ? magma : body.magma());
+                    budget.add(MagmaBudget.ERUPTED, 0, 0, d.enthalpyJ - hot, 0, 0, 0);
+                    d.enthalpyJ = hot;
                     d.ageS = d.deliveredToS = 0;
                 }
             }
             default -> {}
         }
         deform(d, domain);
-        if (d.state == Dike.State.PROPAGATING) return delivered;
+        // a dike that reached the surface in this step has not yet had its conduit stepped: it cools from the next step on,
+        // so that a long step (a sprint's) does not freeze it before the conduit could flow
+        if (d.state == Dike.State.PROPAGATING || d.state == Dike.State.ERUPTING && !wasErupting) return delivered;
         if (!(d.volumeM3 > 0)) {
             // it gave everything it held to the body at its tip, or never took anything
             world.mark(d, false);
@@ -2284,7 +2451,13 @@ public final class Plumbing {
         for (ConduitState c : conduits) list.add(c.toJson());
         o.add("conduits", list);
         list = new JsonArray();
-        for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid) list.add(r.toJson());
+        for (Reservoir r : world.finder.reservoirs) {
+            if (r.ownerUid != uid) continue;
+            JsonObject saved = r.toJson();
+            // a coarse sprint under way holds the excess it took from the body; the save has it where it was
+            if (coarse != null && !coarse.finished) saved.addProperty("excessM3", r.excessM3 + coarse.taken(r));
+            list.add(saved);
+        }
         o.add("reservoirs", list);
         JsonObject holds = new JsonObject();
         holds.addProperty("dikes", holdDikes);
@@ -2295,6 +2468,8 @@ public final class Plumbing {
         sprint.addProperty("targetS", sprintTargetS);
         sprint.addProperty("doneS", sprintDoneS);
         sprint.addProperty("through", sprintThrough);
+        // a coarse sprint keeps nothing of its column: after a load it starts again from the world as it is
+        sprint.addProperty("exact", sprintExact);
         o.add("sprint", sprint);
         list = new JsonArray();
         for (AgedEruption e : aged) {
@@ -2315,6 +2490,9 @@ public final class Plumbing {
         state.addProperty("quakesPerDay", quakesPerDay);
         state.addProperty("meanQuakesPerDay", meanQuakesPerDay);
         state.addProperty("failures", failures);
+        state.addProperty("coarseExcessM3", coarseExcessM3);
+        state.addProperty("coarseExcessTopM", coarseExcessTopM);
+        state.add("coarseExcessMagma", magma(coarseExcessMagma != null ? coarseExcessMagma : site.supply));
         o.add("state", state);
         return o;
     }
@@ -2386,11 +2564,13 @@ public final class Plumbing {
         holdDikes = Json.bool(holds, "dikes");
         budget.load(Json.object(o, "budget"));
         JsonObject sprint = Json.object(o, "sprint");
-        Json.keys(sprint, "sprint", "active", "targetS", "doneS", "through");
+        Json.keys(sprint, "sprint", "active", "targetS", "doneS", "through", "exact");
         sprinting = Json.bool(sprint, "active");
         sprintTargetS = Json.number(sprint, "targetS");
         sprintDoneS = Json.number(sprint, "doneS");
         sprintThrough = Json.bool(sprint, "through");
+        sprintExact = Json.bool(sprint, "exact");
+        coarse = null;
         aged.clear();
         for (JsonElement e : Json.array(o, "aged")) {
             JsonObject a = object(e);
@@ -2403,7 +2583,7 @@ public final class Plumbing {
         }
         JsonObject state = Json.object(o, "state");
         Json.keys(state, "plumbing state", "ageS", "nextSheet", "flankCount", "dikeCapHits", "deliveredMeanM3PerS", "everHeld", "quakesPerDay",
-                "meanQuakesPerDay", "failures");
+                "meanQuakesPerDay", "failures", "coarseExcessM3", "coarseExcessTopM", "coarseExcessMagma");
         ageS = Json.number(state, "ageS");
         nextSheet = Json.int32(state, "nextSheet");
         flankCount = Json.int32(state, "flankCount");
@@ -2413,6 +2593,9 @@ public final class Plumbing {
         quakesPerDay = Json.number(state, "quakesPerDay");
         meanQuakesPerDay = Json.number(state, "meanQuakesPerDay");
         failures = Json.integer(state, "failures");
+        coarseExcessM3 = Json.number(state, "coarseExcessM3");
+        coarseExcessTopM = Json.number(state, "coarseExcessTopM");
+        coarseExcessMagma = magma(Json.object(state, "coarseExcessMagma"));
     }
 
     private static JsonObject object(JsonElement e) throws IOException {

@@ -28,7 +28,8 @@ class ReservoirHeatTest {
         assertTrue(pending > 0, "the recharge is hotter than the pool");
         quiet.tick(60);
         fed.tick(60);
-        assertEquals(0, r.pendingJ, "the refresh put it into the cells");
+        // the refresh put it into the cells; what waits now is the heat the excess (at the pool's enthalpy) took up as the pool warmed
+        assertTrue(r.pendingJ <= 0 && -r.pendingJ < pending, "the refresh put it into the cells: " + r.pendingJ);
         assertTrue(fed.heat.budget.sourceJ - source >= pending * 0.999, "the heat field received it");
         double warmer = fed.plumbing.reservoirs().get(0).magma.temperatureC(), cooler = quiet.plumbing.reservoirs().get(0).magma.temperatureC();
         assertTrue(warmer > cooler + 1, "recharge rejuvenates: " + warmer + " against " + cooler);

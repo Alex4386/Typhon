@@ -170,6 +170,12 @@ public final class MagmaCells {
     Displaced displaced = (x, y, z, v) -> {};
     /** Heat the last {@link #remove} took out of the ground with the magma (J). */
     public double lastTakenJ;
+    /**
+     * Enthalpy (J, from 0 °C) of the rock that the last {@link #intrude} pushed aside, at the
+     * temperature of the cells it entered, and of the rock at its background that closes in where the
+     * last {@link #remove} took magma out: with these the plumbing's energy books close against the field.
+     */
+    public double lastDisplacedJ, lastRefilledJ;
     private long lastKey;
     private Section last;
 
@@ -362,6 +368,7 @@ public final class MagmaCells {
      */
     public double intrude(int x, int y, int z, double volumeM3, Magma magma, int topY) {
         double left = volumeM3;
+        lastDisplacedJ = 0;
         for (; left > 0 && y <= topY; y++) {
             Section sec = ensure(x, y, z);
             if (sec == null) break;
@@ -385,6 +392,7 @@ public final class MagmaCells {
             // the cell takes the magma's law (at the temperature it has) before the magma's heat is added by that law
             if (!wasMajority && sec.m[i] >= MAJORITY) heat.material(x, y, z, law(sec.silica[i]));
             heat.addJ(x, y, z, put * (heat.enthalpyJPerM3(law, magma.temperatureC()) - heat.enthalpyJPerM3(law, cellC)));
+            lastDisplacedJ += put * heat.enthalpyJPerM3(law, cellC);
             due(sec); // looked at with the next step
             displaced.at(x, y, z, put);
             touch(sec);
@@ -402,6 +410,7 @@ public final class MagmaCells {
      * @return the volume removed (m³)
      */
     public double remove(int x, int y, int z, double volumeM3) {
+        lastTakenJ = lastRefilledJ = 0;
         Section sec = sectionAt(x, y, z);
         if (sec == null) return 0;
         CellGrid grid = sec.domain.grid;
@@ -414,12 +423,13 @@ public final class MagmaCells {
             double joules = take * (heat.enthalpyJPerM3(law, temperature) - heat.enthalpyJPerM3(law, background));
             heat.takeJ(x, y, z, joules);
             lastTakenJ = joules;
+            lastRefilledJ = take * heat.enthalpyJPerM3(law, background);
             double left = heat.temperatureC(x, y, z);
             int k = law.ordinal();
             double melt = left > heat.rockSolidusC(k) ? PhaseModel.meltFraction(left, heat.silicaWt(k), heat.waterWt(k)) : 0;
             sec.melted[i] = (float) Math.max(sec.melted[i], melt);
         } else {
-            lastTakenJ = 0;
+            lastTakenJ = lastRefilledJ = 0;
         }
         boolean wasMember = sec.member(i);
         sec.m[i] = (float) Math.max(0, sec.m[i] - take / cell);

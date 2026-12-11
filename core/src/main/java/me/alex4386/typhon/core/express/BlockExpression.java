@@ -1465,7 +1465,7 @@ public final class BlockExpression implements Engine {
         double taken = cells.remove(x, y, z, sec.domain.grid.blockVolumeM3(y));
         if (!(taken > 0)) return;
         removedJ += cells.lastTakenJ;
-        if (p != null) p.removed(taken, new Magma(silica, temperature, water, co2, sulfur, 1 - PhaseModel.meltFraction(temperature, silica, water), metals));
+        if (p != null) p.removed(taken, new Magma(silica, temperature, water, co2, sulfur, 1 - PhaseModel.meltFraction(temperature, silica, water), metals), cells.lastRefilledJ);
     }
 
     @Override

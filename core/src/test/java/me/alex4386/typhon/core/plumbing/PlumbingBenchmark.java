@@ -25,7 +25,7 @@ class PlumbingBenchmark {
         PlumbingRig rig = new PlumbingRig().step(-2500).observe(40).dynamics(3, 1e9);
         Plumbing p = rig.plumbing;
         double supplySilica = p.site().supply.silicaWt();
-        p.sprint(rig.settings.get(Settings.GAIA_SITE_AGE), true);
+        p.sprint(rig.settings.get(Settings.GAIA_SITE_AGE), true, true);
         long t0 = System.nanoTime();
         double firstBodyY = Double.NaN, firstBodyWallS = Double.NaN, paceSum = 0, slowestTickMs = 0;
         int ticks = 0;

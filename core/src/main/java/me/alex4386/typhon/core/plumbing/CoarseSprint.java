@@ -1,0 +1,994 @@
+package me.alex4386.typhon.core.plumbing;
+
+import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.field.CellGrid;
+import me.alex4386.typhon.core.field.CrustColumn;
+import me.alex4386.typhon.core.field.CylinderConduction;
+import me.alex4386.typhon.core.field.PhaseModel;
+import me.alex4386.typhon.core.field.RockTable;
+import me.alex4386.typhon.core.field.ScaleDomain;
+import me.alex4386.typhon.core.heat.HeatField;
+import me.alex4386.typhon.core.physics.Conduit;
+import me.alex4386.typhon.core.physics.ConduitInput;
+import me.alex4386.typhon.core.physics.EruptionClassifier;
+import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.physics.VentEnvironment;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.settings.Settings;
+
+import java.util.ArrayList;
+
+/**
+ * The reduced model a sprint runs by default: the volcano's slow system stepped by events, not by
+ * time. Between two ruptures of the deep source nothing fast happens, so the clock jumps by the
+ * repose {@code V_s β_s ΔP_c / Q}. Each pulse is a dike walked up the site's crust column in closed
+ * form, with {@link DikeMechanics} as {@code Plumbing.stepDike} uses it (toughness, neutral buoyancy,
+ * freezing length), to where it stops: it freezes, opens a sill, joins the molten body, or reaches
+ * the surface and erupts.
+ *
+ * <p>Heat is carried on a coarse axisymmetric column around the site: rings of the world's own cell
+ * columns, and the world's own cell layers, with the heat field's laws. Its base is held at the
+ * supply's temperature over the source; the loss past its outer ring is analytic
+ * ({@link CylinderConduction}). The magma in it stacks, melts rock and freezes by the rules of the
+ * cells (sill stacking as in Annen et al. 2006). The molten cells are the lumped body: its volume,
+ * enthalpy, composition and crystals are theirs, its pressure is a {@link Reservoir}'s state
+ * equation over the elastic excess the pulses bring, and its eruptions are the closed-form
+ * {@link Decline}.
+ *
+ * <p>Nothing of the world changes while it runs. At the end the column is written back once, cell by
+ * cell, within the step budget ({@link #writeBack}).
+ */
+final class CoarseSprint {
+    /** The share of the explicit stability limit a column step uses: the heat field's own. */
+    private static final double STABILITY = 0.4;
+    /** Rings at most: a resolution choice; a ring is never narrower than a cell. */
+    static final int MAX_RINGS = 24;
+    /**
+     * How far past the source's footprint the column reaches: this many diffusion lengths √(κ t) of the
+     * sprint, so that the heat that leaves the footprint stays inside the column.
+     */
+    static final double DIFFUSION_LENGTHS = 3;
+    /** Above every layer this close (K) to its background and holding no magma, the column is not stepped: the heat field's relaxed limit. */
+    static final double RELAXED_K = 0.25;
+    /** Conductivity over volumetric heat capacity of the crust, for the column's reach only (m²/s): 1e-6, the usual rock value. */
+    static final double REACH_DIFFUSIVITY = 1e-6;
+
+    final Plumbing p;
+    final ScaleDomain domain;
+    final CellGrid grid;
+    final HeatField heat;
+    final CrustColumn crust;
+    double targetS;
+    final boolean through;
+    final double ageAtStartS;
+    double doneS;
+    /** Why it stopped: it ran its years, or (not through) a dike would reach the surface. */
+    boolean finished, atEruption;
+
+    // the column: layers are the world's block layers from the bottom up, rings are sets of cell columns
+    final int bottomY, layers, rings;
+    final double width;
+    final double[] dy, centreM, bg, perArea;
+    final double[] ringAreaM2, ringOuterM, ringCentreM;
+    final int x0, z0;
+    /** The world cell columns (block x, z of a cell) of each ring. */
+    final int[][] ringX, ringZ;
+    /** Per cell (layer × rings + ring): temperature, magma fraction, its rock's melted fraction, frozen magma fraction, composition. */
+    final double[] t, m, melted, pluton, silica, water, co2, sulfur;
+    final BlockKind[] law, rock;
+    /** Magma volume each cell held at the start (m³): the write-back adds the difference. */
+    final double[] startM3;
+    /** Cells of the molten body. */
+    final boolean[] member;
+    final double sourceRadiusM, supplyC, supplyM3PerS;
+    boolean sourceHot, blocked;
+    /**
+     * A dike from the source joined the body and stays open: the supply goes on into the body through
+     * it while the rock at its root is above the magma's solidus ({@code Plumbing} keeps such a dike
+     * CONNECTED until it freezes).
+     */
+    boolean connected;
+    // the deep source and the body
+    double sourceStoredM3;
+    final double sourceCapacity, sourceLimitPa;
+    /** The pressure model of the lumped body (a reservoir with no cells), and the elastic excess it holds (m³). */
+    final Reservoir body = new Reservoir(0);
+    double bodyExcessM3, bodyBreadthM;
+    private Magma lastBodyMagma;
+    private int lastBodyTop = -1;
+    // books
+    final MagmaBudget budget = new MagmaBudget();
+    /** Heat the plumbing gave the column (the magma's enthalpy above the cells it entered) and took out of it (J). */
+    double deliveredJ, takenJ;
+    /** Heat the source's hot base gave the column, and what the column lost past its sides, its relaxed top and its base elsewhere (J). */
+    double bottomInJ, lostJ;
+    final ArrayList<Plumbing.AgedEruption> eruptions = new ArrayList<>();
+    /** The lowest base and the highest tip (m) of the dikes that rose on the site's axis. */
+    double traceBaseM = Double.NaN, traceTipM = Double.NaN;
+    long pulses, sills;
+    /** Volume the pulses delivered to sills and the body (m³). */
+    double deliveredM3;
+    double lastSillM = Double.NaN;
+    // constants
+    final double mu, nu, toughness, lockUp;
+    // progress
+    private double stretchLeftS = Double.NaN;
+    private int activeTop;
+    int writeLayer, writeRing, writtenTop = -1;
+    /** What the write-back put into the field and took out of it (J). */
+    double writtenJ, writeTakenJ;
+
+    CoarseSprint(Plumbing p, ScaleDomain domain, double years, boolean through) {
+        this.p = p;
+        this.domain = domain;
+        this.grid = domain.grid;
+        this.heat = p.world.heat;
+        this.crust = p.site.crust;
+        this.targetS = years * Plumbing.YEAR_S;
+        this.through = through;
+        this.ageAtStartS = p.ageS;
+        budget.law = p.budget.law;
+        mu = p.settings.get(Settings.ROCK_SHEAR_MODULUS);
+        nu = p.settings.get(Settings.ROCK_POISSON_RATIO);
+        toughness = p.settings.get(Settings.PLUMBING_FRACTURE_TOUGHNESS);
+        lockUp = p.settings.get(Settings.PLUMBING_LOCK_UP);
+        supplyM3PerS = p.siteSupplyM3PerS();
+        MeltSource source = p.source();
+        sourceStoredM3 = source.storedM3;
+        sourceCapacity = source.capacityM3PerPa();
+        sourceLimitPa = source.ruptureLimitPa;
+        sourceRadiusM = source.footprintRadiusM();
+        supplyC = p.site.supply.temperatureC();
+        sourceHot = supplyM3PerS > 0 && !source.held();
+        // the column: from the domain's bottom to the ground at the site
+        bottomY = p.world.bottomY();
+        int top = (int) Math.floor(domain.scale.yAtElevation(crust.surfaceM())) - 1;
+        layers = Math.max(1, top - bottomY + 1);
+        dy = new double[layers];
+        centreM = new double[layers];
+        bg = new double[layers];
+        perArea = new double[layers];
+        rock = new BlockKind[layers];
+        for (int i = 0; i < layers; i++) {
+            int y = bottomY + i;
+            dy[i] = grid.dyM(y);
+            centreM[i] = domain.scale.elevationM(y) + dy[i] / 2;
+            bg[i] = heat.backgroundC(p.site.x, y, p.site.z);
+            rock[i] = crust.kindAt(centreM[i]);
+            perArea[i] = grid.volumeM3(y) / grid.areaTopM2();
+        }
+        // rings of the world's cell columns, out to the footprint plus the heat's reach over the sprint
+        double reach = sourceRadiusM + DIFFUSION_LENGTHS * Math.sqrt(REACH_DIFFUSIVITY * targetS);
+        double block = domain.scale.horizontalMetresPerBlock();
+        width = Math.max(grid.dxM(), reach / MAX_RINGS);
+        rings = Math.max(1, (int) Math.ceil(reach / width));
+        ringAreaM2 = new double[rings];
+        ringOuterM = new double[rings];
+        ringCentreM = new double[rings];
+        int size = 1 << grid.shift, span = ((int) Math.ceil(reach / block) / size + 1) * size;
+        x0 = Math.floorDiv(p.site.x, size) * size;
+        z0 = Math.floorDiv(p.site.z, size) * size;
+        int[] count = new int[rings];
+        for (int dz = -span; dz <= span; dz += size) {
+            for (int dx = -span; dx <= span; dx += size) {
+                int j = ringOf(x0 + dx, z0 + dz);
+                if (j >= 0) count[j]++;
+            }
+        }
+        ringX = new int[rings][];
+        ringZ = new int[rings][];
+        for (int j = 0; j < rings; j++) {
+            ringX[j] = new int[count[j]];
+            ringZ[j] = new int[count[j]];
+            ringAreaM2[j] = count[j] * grid.areaTopM2();
+            ringOuterM[j] = (j + 1) * width;
+            ringCentreM[j] = (j + 0.5) * width;
+        }
+        int[] fill = new int[rings];
+        for (int dz = -span; dz <= span; dz += size) {
+            for (int dx = -span; dx <= span; dx += size) {
+                int j = ringOf(x0 + dx, z0 + dz);
+                if (j < 0) continue;
+                ringX[j][fill[j]] = x0 + dx;
+                ringZ[j][fill[j]++] = z0 + dz;
+            }
+        }
+        int n = layers * rings;
+        t = new double[n];
+        m = new double[n];
+        melted = new double[n];
+        pluton = new double[n];
+        silica = new double[n];
+        water = new double[n];
+        co2 = new double[n];
+        sulfur = new double[n];
+        law = new BlockKind[n];
+        startM3 = new double[n];
+        member = new boolean[n];
+        read();
+        body.compressibilityPerPa = p.compressibility();
+        for (Reservoir r : p.world.finder.reservoirs) {
+            if (r.ownerUid != p.uid || r.cells() == 0 || r.excessM3 == 0) continue;
+            // what the bodies stored elastically moves into the lumped body
+            excessFrom.add(r);
+            excessTaken.add(r.excessM3);
+            bodyExcessM3 += r.excessM3;
+            r.excessM3 = 0;
+            r.changed();
+        }
+        membership();
+    }
+
+    private final ArrayList<Reservoir> excessFrom = new ArrayList<>();
+    private final it.unimi.dsi.fastutil.doubles.DoubleArrayList excessTaken = new it.unimi.dsi.fastutil.doubles.DoubleArrayList();
+
+    /** The excess this sprint took from a body at its start (m³). */
+    double taken(Reservoir r) {
+        double sum = 0;
+        for (int i = 0; i < excessFrom.size(); i++) if (excessFrom.get(i) == r) sum += excessTaken.getDouble(i);
+        return sum;
+    }
+
+    /** A sprint stopped before its write-back: the bodies get back the excess the column took from them; nothing else was changed. */
+    void restore() {
+        for (int i = 0; i < excessFrom.size(); i++) {
+            Reservoir r = excessFrom.get(i);
+            r.excessM3 += excessTaken.getDouble(i);
+            r.changed();
+        }
+    }
+
+    /** The ring of a cell column (its corner block), or -1 outside the column. */
+    private int ringOf(int x, int z) {
+        double r = Math.hypot(x - x0, z - z0) * domain.scale.horizontalMetresPerBlock();
+        int j = (int) Math.floor(r / width);
+        return j < rings ? j : -1;
+    }
+
+    private int at(int layer, int ring) {
+        return layer * rings + ring;
+    }
+
+    private double cellM3(int i, int j) {
+        return perArea[i] * ringAreaM2[j];
+    }
+
+    /**
+     * The world's state of the column: the mean temperature of each ring's cells (the background
+     * where the field holds no section), their material by majority, and the magma they hold. Only the
+     * sections the field and the cells have are visited.
+     */
+    private void read() {
+        int n = layers * rings;
+        double[] sumT = new double[n], sumM = new double[n], sumSilica = new double[n], sumWater = new double[n], sumCo2 = new double[n],
+                sumS = new double[n], sumMelted = new double[n];
+        int[] seenT = new int[n], magmaLaw = new int[n];
+        int[] kindVotes = new int[n];
+        BlockKind[] voted = new BlockKind[n];
+        double reach = rings * width / domain.scale.horizontalMetresPerBlock() + 16;
+        double[] temps = new double[grid.cellsPerSection()];
+        heat.sectionsNear(x0, z0, reach, sec -> {
+            if (sec.domain != domain) return;
+            int sx = Keys.sectionX(sec.key) << 4, sy = Keys.sectionY(sec.key) << 4, sz = Keys.sectionZ(sec.key) << 4;
+            if (sy + 15 < bottomY || sy > bottomY + layers - 1) return;
+            heat.temperatures(sec, temps);
+            byte[] mats = heat.materials(sec);
+            int side = grid.side, size = 1 << grid.shift;
+            for (int c = 0; c < grid.layer; c++) {
+                int x = sx + (c % side) * size, z = sz + (c / side) * size, j = ringOf(x, z);
+                if (j < 0) continue;
+                for (int yy = 0; yy < 16; yy++) {
+                    int i = sy + yy - bottomY;
+                    if (i < 0 || i >= layers) continue;
+                    int cell = yy * grid.layer + c, k = at(i, j);
+                    sumT[k] += temps[cell];
+                    seenT[k]++;
+                    BlockKind kind = BlockKind.values()[mats[cell]];
+                    if (RockTable.isVoid(kind)) continue;
+                    if (voted[k] == kind) kindVotes[k]++;
+                    else if (--kindVotes[k] < 0) {
+                        voted[k] = kind;
+                        kindVotes[k] = 1;
+                    }
+                }
+            }
+        });
+        for (MagmaCells.Section sec : p.world.cells.sections()) {
+            if (sec.domain != domain) continue;
+            int sx = Keys.sectionX(sec.key) << 4, sy = Keys.sectionY(sec.key) << 4, sz = Keys.sectionZ(sec.key) << 4;
+            if (sy + 15 < bottomY || sy > bottomY + layers - 1) continue;
+            int side = grid.side, size = 1 << grid.shift;
+            for (int cell = 0; cell < sec.m.length; cell++) {
+                double mm = sec.m[cell];
+                if (!(mm > 0)) continue;
+                int c = cell % grid.layer, i = sy + cell / grid.layer - bottomY;
+                if (i < 0 || i >= layers) continue;
+                int j = ringOf(sx + (c % side) * size, sz + (c / side) * size);
+                if (j < 0) continue;
+                int k = at(i, j);
+                sumM[k] += mm;
+                sumSilica[k] += mm * sec.silica[cell];
+                sumWater[k] += mm * sec.h2o[cell];
+                sumCo2[k] += mm * sec.co2[cell];
+                sumS[k] += mm * sec.sulfur[cell];
+                sumMelted[k] += sec.melted[cell];
+                if (mm >= MagmaCells.MAJORITY) magmaLaw[k]++;
+            }
+        }
+        for (int i = 0; i < layers; i++) {
+            for (int j = 0; j < rings; j++) {
+                int k = at(i, j), cols = ringX[j].length;
+                t[k] = cols > 0 ? (sumT[k] + (cols - seenT[k]) * bg[i]) / cols : bg[i];
+                m[k] = cols > 0 ? sumM[k] / cols : 0;
+                startM3[k] = sumM[k] * grid.volumeM3(bottomY + i);
+                silica[k] = sumM[k] > 0 ? sumSilica[k] / sumM[k] : p.site.supply.silicaWt();
+                water[k] = sumM[k] > 0 ? sumWater[k] / sumM[k] : p.site.supply.waterWt();
+                co2[k] = sumM[k] > 0 ? sumCo2[k] / sumM[k] : 0;
+                sulfur[k] = sumM[k] > 0 ? sumS[k] / sumM[k] : 0;
+                melted[k] = cols > 0 ? sumMelted[k] / cols : 0;
+                law[k] = magmaLaw[k] * 2 > cols ? MagmaCells.law(silica[k]) : voted[k] != null && seenT[k] * 2 > cols ? voted[k] : rock[i];
+            }
+        }
+    }
+
+    // ---- running ----
+
+    /**
+     * Runs events and column steps until the sprint is done or the budget is spent.
+     *
+     * @return whether the model has finished (the write-back is next)
+     */
+    boolean run(StepBudget work) {
+        while (!finished && !work.spent()) {
+            double left = targetS - doneS;
+            if (!(left > targetS * 1e-12)) {
+                finished = true;
+                break;
+            }
+            // the clock jumps to the next rupture of the source, or to the end
+            boolean supplied = sourceHot && !blocked && !connected;
+            double toRupture = supplied ? Math.max(0, (sourceCapacity * sourceLimitPa - sourceStoredM3) / supplyM3PerS) : Double.POSITIVE_INFINITY;
+            if (!advance(Math.min(left, toRupture), work)) break; // the budget ran out inside the stretch; the rest comes next step
+            if (supplied && !finished && sourceStoredM3 >= sourceCapacity * sourceLimitPa * (1 - 1e-9)) pulse(true);
+        }
+        return finished;
+    }
+
+    /**
+     * Steps the column through a stretch without a rupture of the source: conduction, the phases of
+     * the magma, the supply, the body's creep and its own ruptures.
+     *
+     * @return whether the whole stretch was done
+     */
+    private boolean advance(double dtS, StepBudget work) {
+        if (stretchLeftS != stretchLeftS) stretchLeftS = dtS;
+        while (stretchLeftS > 0 && !finished) {
+            if (work.spent()) return false;
+            double step = Math.min(stretchLeftS, stableS());
+            conduct(step);
+            phases();
+            membership();
+            creep(step);
+            if (sourceHot && !blocked) {
+                budget.add(MagmaBudget.SUPPLIED, supplyM3PerS * step, p.site.supply);
+                if (connected && body.volumeM3 > 0 && t[at(0, 0)] > PhaseModel.solidusC(p.site.supply.silicaWt(), p.site.supply.waterWt())) {
+                    bodyIn(supplyM3PerS * step, p.site.supply);
+                    deliveredM3 += supplyM3PerS * step;
+                } else {
+                    sourceStoredM3 += supplyM3PerS * step;
+                    if (connected) {
+                        // the connection froze: the source fills again, and its next rupture is due
+                        connected = false;
+                        stretchLeftS -= step;
+                        doneS += step;
+                        stretchLeftS = Double.NaN;
+                        return true;
+                    }
+                }
+            }
+            stretchLeftS -= step;
+            doneS += step;
+            work.work(Math.max(1, (activeTop + 1) * rings / 8));
+            // a body at its limit sends a dike now
+            if (body.volumeM3 > 0 && bodyPressurePa() >= body.ruptureLimitPa) pulse(false);
+        }
+        stretchLeftS = Double.NaN;
+        return true;
+    }
+
+    // ---- heat ----
+
+    /** The highest layer stepped: two above the highest that departs from its background or holds magma. */
+    private void findActive() {
+        int top = 0;
+        for (int i = layers - 1; i >= 0 && top == 0; i--) {
+            for (int j = 0; j < rings; j++) {
+                int k = at(i, j);
+                if (Math.abs(t[k] - bg[i]) > RELAXED_K || m[k] > 0 || pluton[k] > 0) {
+                    top = i;
+                    break;
+                }
+            }
+        }
+        activeTop = Math.min(layers - 1, top + 2);
+    }
+
+    private double heatCapacity(BlockKind kind) {
+        return heat.enthalpyJPerM3(kind, 1) - heat.enthalpyJPerM3(kind, 0);
+    }
+
+    /** The explicit stability limit of the stepped layers (s). */
+    private double stableS() {
+        findActive();
+        double limit = Double.POSITIVE_INFINITY;
+        for (int i = 0; i <= activeTop; i++) {
+            for (int j = 0; j < rings; j++) {
+                BlockKind kind = law[at(i, j)];
+                double kappa = RockTable.conductivity(kind) / heatCapacity(kind);
+                limit = Math.min(limit, STABILITY / (2 * kappa * (1 / (width * width) + 1 / (dy[i] * dy[i]))));
+            }
+        }
+        return limit;
+    }
+
+    /** Explicit conduction over the stepped layers: vertical and radial faces, the source's hot base, the analytic side loss. */
+    private void conduct(double dtS) {
+        int top = activeTop + 1;
+        double[] q = new double[top * rings];
+        for (int i = 0; i < top; i++) {
+            for (int j = 0; j < rings; j++) {
+                int k = at(i, j);
+                double kc = RockTable.conductivity(law[k]), theta = t[k] - bg[i];
+                if (i + 1 < layers) {
+                    int u = at(i + 1, j);
+                    double g = ringAreaM2[j] / (dy[i] / (2 * kc) + dy[i + 1] / (2 * RockTable.conductivity(law[u])));
+                    double f = g * (theta - (t[u] - bg[i + 1])) * dtS;
+                    q[k] -= f;
+                    if (i + 1 < top) q[u] += f;
+                    else lostJ += f; // into a relaxed layer, which stays at its background: the heat goes on into the far field
+                }
+                double face = 2 * Math.PI * ringOuterM[j] * dy[i];
+                if (j + 1 < rings) {
+                    int o = at(i, j + 1);
+                    double g = face / (width / (2 * kc) + width / (2 * RockTable.conductivity(law[o])));
+                    double f = g * (theta - (t[o] - bg[i])) * dtS;
+                    q[k] -= f;
+                    q[o] += f;
+                } else {
+                    // past the outer ring: a cylinder of the column's radius in an infinite medium (Carslaw & Jaeger 1959, §13.5)
+                    double a = ringOuterM[j], tau = RockTable.conductivity(law[k]) / heatCapacity(law[k]) * (doneS + dtS) / (a * a);
+                    double f = face * kc * theta / a * CylinderConduction.flux(tau) * dtS;
+                    q[k] -= f;
+                    lostJ += f;
+                }
+                if (i == 0) {
+                    // the base: held at the supply's temperature over the source (the heat field's bottom), at the background elsewhere
+                    boolean over = sourceHot && ringCentreM[j] <= sourceRadiusM;
+                    double f = ringAreaM2[j] * 2 * kc / dy[0] * ((over ? supplyC : bg[0]) - t[k]) * dtS;
+                    q[k] += f;
+                    if (over) bottomInJ += f;
+                    else lostJ -= f;
+                }
+            }
+        }
+        for (int i = 0; i < top; i++) {
+            for (int j = 0; j < rings; j++) {
+                int k = at(i, j);
+                if (q[k] != 0) t[k] = heat.temperatureOf(law[k], heat.enthalpyJPerM3(law[k], t[k]) + q[k] / cellM3(i, j));
+            }
+        }
+    }
+
+    /**
+     * Rock melts into the magma and magma freezes, by the rules of the cells ({@code PlumbingWorld.evolve}).
+     * Frozen magma that melts again is the magma it was: only the country rock's share is assimilated.
+     */
+    private void phases() {
+        for (int i = 0; i <= activeTop; i++) {
+            for (int j = 0; j < rings; j++) {
+                int k = at(i, j);
+                if (m[k] < MagmaCells.MAJORITY && t[k] > heat.rockSolidusC(law[k].ordinal())) {
+                    int kind = law[k].ordinal();
+                    double rockSilica = heat.silicaWt(kind), rockWater = heat.waterWt(kind);
+                    double melt = PhaseModel.meltFraction(t[k], rockSilica, rockWater);
+                    if (melt > melted[k]) {
+                        double add = PlumbingWorld.assimilated(m[k], melted[k], melt), now = m[k] + add;
+                        double fromPluton = m[k] < 1 ? Math.min(pluton[k], add * pluton[k] / (1 - m[k])) : 0, country = add - fromPluton;
+                        double rockS = Segregation.crustSulfurWt(rockSilica);
+                        // the frozen magma keeps the composition it froze with
+                        silica[k] = (silica[k] * (m[k] + fromPluton) + rockSilica * country) / now;
+                        water[k] = (water[k] * (m[k] + fromPluton) + rockWater * country) / now;
+                        co2[k] = co2[k] * (m[k] + fromPluton) / now;
+                        sulfur[k] = (sulfur[k] * (m[k] + fromPluton) + rockS * country) / now;
+                        pluton[k] -= fromPluton;
+                        melted[k] = melt;
+                        if (country > 0) budget.add(MagmaBudget.ASSIMILATED, country * cellM3(i, j), new Magma(rockSilica, t[k], rockWater, 0, rockS, 0));
+                        m[k] = Math.min(1, now);
+                        if (m[k] >= MagmaCells.MAJORITY) law[k] = MagmaCells.law(silica[k]);
+                    }
+                }
+                if (m[k] > 0 && t[k] < PhaseModel.solidusC(silica[k], water[k])) {
+                    // frozen through: rock of its kind, written back as magma under its solidus, which the cells freeze
+                    pluton[k] = Math.min(1, pluton[k] + m[k]);
+                    m[k] = 0;
+                    melted[k] = 0;
+                }
+            }
+        }
+    }
+
+    /** Which cells are the body: magma of the majority under lock-up, with the cells' hysteresis. Sets the lumped body from them. */
+    private void membership() {
+        // the excess is held at the body's enthalpy: when the body changes, the excess gives the difference to its cells (or takes it)
+        double excessJ = bodyExcessM3 != 0 && body.volumeM3 > 0 ? bodyExcessM3 * budget.law.applyAsDouble(body.magma) : Double.NaN;
+        double v = 0, h = 0, s = 0, w = 0, c = 0, su = 0, topArea = 0;
+        int topLayer = -1;
+        for (int i = 0; i <= Math.max(activeTop, 0) && i < layers; i++) {
+            for (int j = 0; j < rings; j++) {
+                int k = at(i, j);
+                double crystals = 1 - PhaseModel.meltFraction(t[k], silica[k], water[k]);
+                member[k] = m[k] >= MagmaCells.MAJORITY && (member[k] ? crystals < lockUp : crystals <= lockUp - MagmaCells.HYSTERESIS);
+                if (!member[k]) continue;
+                double vol = m[k] * cellM3(i, j);
+                v += vol;
+                h += vol * t[k];
+                s += vol * silica[k];
+                w += vol * water[k];
+                c += vol * co2[k];
+                su += vol * sulfur[k];
+                if (i > topLayer) {
+                    topLayer = i;
+                    topArea = 0;
+                }
+                if (i == topLayer) topArea += ringAreaM2[j];
+            }
+        }
+        body.volumeM3 = v;
+        if (v > 0) {
+            double tc = h / v, sil = s / v, wat = w / v;
+            body.magma = new Magma(sil, tc, wat, c / v, su / v, 1 - PhaseModel.meltFraction(tc, sil, wat), p.site.supply.metals());
+            body.topM = centreM[topLayer] + dy[topLayer] / 2;
+            body.centreM = body.topM - v / Math.max(1, topArea) / 2;
+            body.lithostaticPa = crust.pressurePa(body.centreM);
+            body.ruptureLimitPa = 2 * crust.tensileStrengthPa(body.topM);
+            body.crustDensityKgPerM3 = crust.meanDensity(body.topM, crust.surfaceM());
+            bodyBreadthM = 2 * Math.sqrt(topArea / Math.PI);
+            lastBodyMagma = body.magma;
+            lastBodyTop = topLayer;
+            if (excessJ == excessJ) heatBody(excessJ - bodyExcessM3 * budget.law.applyAsDouble(body.magma));
+        } else if (bodyExcessM3 != 0 && lastBodyTop >= 0) {
+            // the body froze: what it stored elastically stays where its roof was ({@code PlumbingWorld} does so for an orphaned excess)
+            double excess = bodyExcessM3;
+            bodyExcessM3 = 0;
+            if (excess > 0) deposit(excess, lastBodyMagma, lastBodyTop, lastBodyTop, bodyBreadthM / 2, false);
+            else budget.add(MagmaBudget.BREACHED, excess, lastBodyMagma);
+        }
+        body.excessM3 = bodyExcessM3;
+        body.changed();
+    }
+
+    private double bodyPressurePa() {
+        body.excessM3 = bodyExcessM3;
+        body.changed();
+        return body.overpressurePa();
+    }
+
+    /** The wall creeps: what the body stores elastically makes room for itself in its roof ({@code Plumbing.kinetics}). */
+    private void creep(double dtS) {
+        if (!(body.volumeM3 > 0 && bodyExcessM3 > 0)) return;
+        double pa = bodyPressurePa();
+        if (!(pa > 0)) return;
+        int roof = Math.min(layers - 1, lastBodyTop + 1);
+        double wallK = t[at(roof, 0)] + 273.15;
+        double viscosity = Plumbing.WALL_VISCOSITY_PA_S * Math.exp(Plumbing.WALL_ACTIVATION / Magma.GAS_CONSTANT * (1 / wallK - 1 / Plumbing.WALL_REFERENCE_K));
+        double moved = bodyExcessM3 * -Math.expm1(-dtS * pa / viscosity);
+        if (!(moved > 0)) return;
+        bodyExcessM3 -= moved;
+        deposit(moved, body.magma, roof, roof, bodyBreadthM / 2, false);
+    }
+
+    private int layerAt(double elevationM) {
+        return (int) Math.clamp(Math.floor(domain.scale.yAtElevation(elevationM)) - bottomY, 0, layers - 1);
+    }
+
+    /**
+     * Puts magma into the column over the layers from {@code fromLayer} to {@code toLayer} and the rings
+     * inside {@code radiusM}: by the rings' area for a sill or a roof, by the length of the blade in
+     * each ring for a dike through the axis. What does not fit in a cell goes into the cells above.
+     */
+    void deposit(double volumeM3, Magma magma, int fromLayer, int toLayer, double radiusM, boolean blade) {
+        if (!(volumeM3 > 0)) return;
+        int last = 0;
+        while (last + 1 < rings && ringOuterM[last] < radiusM) last++;
+        double[] weight = new double[last + 1];
+        double sum = 0;
+        for (int j = 0; j <= last; j++) {
+            double inner = j * width, outer = ringOuterM[j];
+            weight[j] = blade ? Math.min(outer, radiusM) - Math.min(inner, radiusM) : ringAreaM2[j];
+            if (!(weight[j] > 0)) weight[j] = j == 0 ? 1e-9 : 0;
+            sum += weight[j];
+        }
+        double heights = 0;
+        for (int i = fromLayer; i <= toLayer; i++) heights += dy[i];
+        double left = 0;
+        for (int i = fromLayer; i <= toLayer; i++) {
+            for (int j = 0; j <= last; j++) left += put(i, j, volumeM3 * dy[i] / heights * weight[j] / sum, magma);
+        }
+        // what found no room rises through the cells above, layer by layer
+        for (int i = toLayer + 1; left > 0 && i < layers; i++) {
+            double room = 0;
+            for (int j = 0; j <= last; j++) room += Math.max(0, 1 - m[at(i, j)] - pluton[at(i, j)]) * cellM3(i, j);
+            if (!(room > 0)) continue;
+            double moved = Math.min(left, room), rest = 0;
+            for (int j = 0; j <= last; j++) rest += put(i, j, moved * Math.max(0, 1 - m[at(i, j)] - pluton[at(i, j)]) * cellM3(i, j) / room, magma);
+            left -= moved - rest;
+        }
+        if (left > 0) budget.add(MagmaBudget.BREACHED, left, magma);
+        findActive();
+    }
+
+    /**
+     * Magma into one cell: it fills what the cell has free, mixes by volume, and the cell receives the
+     * magma's enthalpy above what the cell holds at its temperature, by the magma's law; the rock it
+     * pushed aside is booked as displaced (as {@code MagmaCells.intrude} does).
+     *
+     * @return the volume that found no room
+     */
+    private double put(int i, int j, double v, Magma magma) {
+        if (!(v > 0)) return 0;
+        int k = at(i, j);
+        double cell = cellM3(i, j), in = Math.min(v, Math.max(0, 1 - m[k] - pluton[k]) * cell);
+        if (!(in > 0)) return v;
+        double was = m[k] * cell, now = was + in;
+        silica[k] = (silica[k] * was + magma.silicaWt() * in) / now;
+        water[k] = (water[k] * was + magma.waterWt() * in) / now;
+        co2[k] = (co2[k] * was + magma.co2Wt() * in) / now;
+        sulfur[k] = (sulfur[k] * was + magma.sulfurWt() * in) / now;
+        BlockKind magmaLaw = MagmaCells.law(magma.silicaWt());
+        double hCell = heat.enthalpyJPerM3(magmaLaw, t[k]), joules = in * (heat.enthalpyJPerM3(magmaLaw, magma.temperatureC()) - hCell);
+        m[k] = Math.min(1, now / cell);
+        if (m[k] >= MagmaCells.MAJORITY) law[k] = MagmaCells.law(silica[k]);
+        t[k] = heat.temperatureOf(law[k], heat.enthalpyJPerM3(law[k], t[k]) + joules / cell);
+        deliveredJ += joules;
+        budget.energy(MagmaBudget.DISPLACED, in * hCell);
+        return v - in;
+    }
+
+    // ---- pulses ----
+
+    /**
+     * A body at its rupture limit sends a dike, walked up the column a cell layer at a time as
+     * {@code Plumbing.stepDike} runs one with its feed attached: it stops by toughness, at its level of
+     * neutral buoyancy or by freezing, joins the molten body, or reaches the surface. A vertical blade
+     * in the regional strike (flagged: the coarse model does not ask the stress field for a plane).
+     */
+    private void pulse(boolean source) {
+        pulses++;
+        Magma magma = source ? p.site.supply : body.magma;
+        double baseM = source ? domain.scale.elevationM(bottomY) : body.topM, surface = crust.surfaceM();
+        double breadth = Math.max(grid.dxM(), Math.min(source ? 2 * sourceRadiusM : Math.max(bodyBreadthM, grid.dxM()), surface - baseM));
+        double feedPa = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa();
+        double capacity = source ? sourceCapacity : body.capacityM3PerPa();
+        double tipM = baseM, volume = 0, opening = 0;
+        Dike.Arrest arrest;
+        double eta = magma.viscosity(magma.waterWt()), rho = magma.density(), solidus = PhaseModel.solidusC(magma.silicaWt(), magma.waterWt());
+        while (true) {
+            if (tipM >= surface - 1e-6) {
+                arrest = Dike.Arrest.SURFACE;
+                break;
+            }
+            double height = tipM - baseM, feed = Math.max(0, feedPa - volume / capacity);
+            double tip = height > 0 ? DikeMechanics.tipOverpressurePa(crust, magma, baseM, tipM, breadth, feed, true, toughness) : feed;
+            double head = height > 0 ? DikeMechanics.headLengthM(crust, magma, tipM, height, breadth, toughness) : 1;
+            if (DikeMechanics.stressIntensity(tip, breadth) < toughness) {
+                arrest = height > 0 && DikeMechanics.buoyancyPa(crust, magma, tipM - head, tipM) <= 0 ? Dike.Arrest.NEUTRAL : Dike.Arrest.TOUGHNESS;
+                break;
+            }
+            double w = DikeMechanics.openingM(tip, Math.min(breadth, Math.max(height, DikeMechanics.MIN_HEAD_M)), mu, nu);
+            double v = DikeMechanics.speedMPerS(w, tip / Math.max(height, DikeMechanics.MIN_HEAD_M), eta, rho);
+            int layer = layerAt(tipM);
+            double freezeS = DikeMechanics.solidificationS(w, ConduitState.KAPPA, MagmaBudget.MAGMA_SPECIFIC_HEAT, solidus, t[at(layer, 0)]);
+            if (!(v > 0) || v * freezeS < Math.max(head, DikeMechanics.MIN_HEAD_M)) {
+                arrest = Dike.Arrest.FROZE;
+                break;
+            }
+            double dh = Math.min(domain.scale.elevationM(bottomY + layer + 1), surface) - tipM;
+            if (!(dh > 0)) dh = Math.min(dy[layer], surface - tipM);
+            double need = w * breadth * dh, got = Math.min(need, feed * capacity);
+            if (!(got > need * 1e-6)) {
+                arrest = Dike.Arrest.TOUGHNESS;
+                break;
+            }
+            volume += got;
+            tipM += dh * got / need;
+            opening = w;
+            // a tip that enters a cell of the molten body joins it (the cell the tip is in, as Plumbing.stepDike asks)
+            if (source && member[at(layerAt(tipM), 0)]) {
+                arrest = Dike.Arrest.MERGED;
+                break;
+            }
+        }
+        take(source, volume);
+        if (!(volume > 0) && arrest != Dike.Arrest.SURFACE) {
+            // nothing could leave: the feed stays at its limit, and the supply cannot enter a source that cannot drain
+            if (source) blocked = true;
+            return;
+        }
+        int base = layerAt(baseM + 1e-6), tipLayer = Math.max(base, layerAt(tipM - 1e-6));
+        switch (arrest) {
+            case SURFACE -> erupt(source, magma, volume, opening, breadth, baseM, base, tipLayer);
+            case MERGED -> {
+                // the dike stays open to its feed: magma flows until the body's pressure stands against the feed's and the dike's buoyancy
+                double more = balance(DikeMechanics.buoyancyPa(crust, magma, baseM, tipM), volume);
+                take(true, more);
+                bodyIn(volume + more, magma);
+                deliveredM3 += volume + more;
+                connected = true;
+            }
+            default -> settle(source, magma, volume, baseM, tipM, breadth, base, tipLayer);
+        }
+        if (arrest != Dike.Arrest.SURFACE || through) trace(baseM, tipM);
+    }
+
+    private void trace(double baseM, double tipM) {
+        if (!(baseM >= traceBaseM)) traceBaseM = baseM;
+        if (!(tipM <= traceTipM)) traceTipM = tipM;
+    }
+
+    /** Takes a volume out of a dike's feed (a negative volume gives it back). */
+    private void take(boolean source, double v) {
+        if (v == 0) return;
+        if (source) sourceStoredM3 -= v;
+        else bodyExcessM3 -= v;
+    }
+
+    /** The volume that flows from the source into the body until the source's pressure and the dike's buoyancy stand against the body's. */
+    private double balance(double buoyancyPa, double alreadyM3) {
+        double lo = 0, hi = Math.max(0, sourceStoredM3);
+        for (int it = 0; it < 60; it++) {
+            double mid = 0.5 * (lo + hi);
+            body.excessM3 = bodyExcessM3 + alreadyM3 + mid;
+            body.changed();
+            if ((sourceStoredM3 - mid) / sourceCapacity + buoyancyPa - body.overpressurePa() > 0) lo = mid;
+            else hi = mid;
+        }
+        body.excessM3 = bodyExcessM3;
+        body.changed();
+        return 0.5 * (lo + hi);
+    }
+
+    /**
+     * Magma that joins the body: its volume is stored elastically (at the body's temperature), the
+     * heat it holds above that goes into the body's cells, and its composition mixes into them ({@code ReservoirFinder.recharge}).
+     */
+    private void bodyIn(double v, Magma in) {
+        if (!(v > 0)) return;
+        bodyExcessM3 += v;
+        double total = body.volumeM3;
+        // the excess is held at the body's enthalpy by the body's law: the cells get the rest
+        heatBody(v * (budget.law.applyAsDouble(in) - budget.law.applyAsDouble(body.magma)));
+        for (int i = 0; i <= activeTop; i++) {
+            for (int j = 0; j < rings; j++) {
+                int k = at(i, j);
+                if (!member[k]) continue;
+                double cell = cellM3(i, j), share = m[k] * cell / total, was = m[k] * cell, add = v * share, now = was + add;
+                silica[k] = (silica[k] * was + in.silicaWt() * add) / now;
+                water[k] = (water[k] * was + in.waterWt() * add) / now;
+                co2[k] = (co2[k] * was + in.co2Wt() * add) / now;
+                sulfur[k] = (sulfur[k] * was + in.sulfurWt() * add) / now;
+            }
+        }
+    }
+
+    /** Heat given to the body's cells by their magma volume (J; negative takes it): the plumbing's, as the field's books have it. */
+    private void heatBody(double joules) {
+        if (joules == 0 || !(body.volumeM3 > 0)) return;
+        for (int i = 0; i <= activeTop; i++) {
+            for (int j = 0; j < rings; j++) {
+                int k = at(i, j);
+                if (!member[k]) continue;
+                double cell = cellM3(i, j), share = m[k] * cell / body.volumeM3;
+                t[k] = heat.temperatureOf(law[k], heat.enthalpyJPerM3(law[k], t[k]) + joules * share / cell);
+            }
+        }
+        deliveredJ += joules;
+    }
+
+    /**
+     * What stopped a dike decides what it does next ({@code Plumbing.settle}): a sill where the magma's
+     * overpressure exceeds the rock's strength by most, fed by its feed until the sill stands against
+     * it; else it freezes where it is. A dike that would run sideways at its level of neutral buoyancy
+     * freezes where it stands (flagged: the coarse model has no lateral dikes).
+     */
+    private void settle(boolean source, Magma magma, double volume, double baseM, double tipM, double breadth, int base, int tipLayer) {
+        double feed = Math.max(0, source ? sourceStoredM3 / sourceCapacity : bodyPressurePa());
+        double level = tipM, most = feed + DikeMechanics.buoyancyPa(crust, magma, baseM, tipM) - crust.tensileStrengthPa(tipM);
+        for (int layer = 1; layer < crust.layers(); layer++) {
+            double z = crust.layerTopM(layer);
+            if (!(z > baseM && z < tipM)) continue;
+            double over = feed + DikeMechanics.buoyancyPa(crust, magma, baseM, z) - crust.tensileStrengthPa(z + 1e-3);
+            if (over > most) {
+                most = over;
+                level = z;
+            }
+        }
+        if (!(most >= 0)) {
+            deposit(volume, magma, base, tipLayer, breadth / 2, true);
+            return;
+        }
+        double depth = Math.max(1, crust.surfaceM() - level), buoyancy = DikeMechanics.buoyancyPa(crust, magma, baseM, level);
+        double capacity = source ? sourceCapacity : Math.max(1e-6, body.capacityM3PerPa());
+        double lo = 0, hi = Math.max(0, source ? sourceStoredM3 : bodyExcessM3);
+        for (int it = 0; it < 60; it++) {
+            double mid = 0.5 * (lo + hi);
+            if (feed - mid / capacity + buoyancy - sillPressurePa(volume + mid, depth) > 0) lo = mid;
+            else hi = mid;
+        }
+        double more = 0.5 * (lo + hi);
+        take(source, more);
+        double v = volume + more, radius = Math.max(grid.dxM() / 2, Math.min(closedRadius(v), depth));
+        int at = layerAt(level);
+        deposit(v, magma, at, at, radius, false);
+        deliveredM3 += v;
+        sills++;
+        lastSillM = level;
+    }
+
+    /** Overpressure of a penny sill holding a volume (Pa): its compliance, with the roof's bending once it is as wide as it is deep. */
+    private double sillPressurePa(double volumeM3, double depthM) {
+        double r = Math.max(grid.dxM() / 2, Math.min(closedRadius(volumeM3), depthM));
+        double c = DikeMechanics.sillCompliance(r, mu, nu) + (r >= depthM ? DikeMechanics.roofCompliance(r, depthM, mu, nu) : 0);
+        return volumeM3 / c;
+    }
+
+    private double closedRadius(double volumeM3) {
+        return Math.pow(3 * mu * volumeM3 / (4 * (1 - nu) * toughness * Math.sqrt(Math.PI)), 0.4);
+    }
+
+    /**
+     * A dike reached the surface. Not through: the sprint ends before the pulse, its feed left at the
+     * rupture limit, so the live model sends that dike. Through: the feed's pressure declines through
+     * the conduit the dike opened, of the cross-section {@code Plumbing.arrive} gives it, down to where
+     * the conduit can no longer stay open ({@link Decline}); what left is recorded, and the dike freezes
+     * in place.
+     */
+    private void erupt(boolean source, Magma magma, double volume, double opening, double breadth, double baseM, int base, int tipLayer) {
+        if (!through) {
+            take(source, -volume);
+            finished = true;
+            atEruption = true;
+            return;
+        }
+        double surface = crust.surfaceM(), length = Math.max(1, surface - baseM);
+        double radius = Math.sqrt(Math.max(opening, 1e-3) * Math.min(breadth, DikeMechanics.MIN_HEAD_M) / Math.PI);
+        ConduitInput in = new ConduitInput(length, radius, crust.meanDensity(baseM, surface), p.config);
+        double start = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa();
+        Decline decline = new Decline(in, magma, VentEnvironment.DRY, start);
+        double end = Math.min(start, decline.endPa()), erupted;
+        if (source) {
+            erupted = Math.max(0, sourceStoredM3 - end * sourceCapacity);
+            sourceStoredM3 -= erupted;
+        } else {
+            double before = bodyExcessM3;
+            body.excessM3 = bodyExcessM3;
+            body.changed();
+            body.settleAt(end);
+            bodyExcessM3 = Math.min(before, body.excessM3);
+            erupted = before - bodyExcessM3;
+        }
+        budget.add(MagmaBudget.ERUPTED, erupted, magma);
+        if (!source && bodyExcessM3 < 0) {
+            // what came out of the body's cells left with the enthalpy those cells held, not the body's mean
+            double out = -bodyExcessM3, joules = withdraw(out);
+            budget.energy(MagmaBudget.ERUPTED, joules - (out - Math.max(0, -bodyExcessM3)) * budget.law.applyAsDouble(magma));
+        }
+        eruptions.add(new Plumbing.AgedEruption(ageAtStartS + doneS, erupted, EruptionClassifier.style(Conduit.solve(in, magma, start, VentEnvironment.DRY))));
+        deposit(volume, magma, base, tipLayer, breadth / 2, true);
+    }
+
+    /**
+     * What an eruption took beyond the elastic store comes out of the top of the body; rock at the background closes in ({@code MagmaCells.remove}).
+     *
+     * @return the enthalpy the magma that came out held (J)
+     */
+    private double withdraw(double v) {
+        double left = v, joules = 0;
+        for (int i = activeTop; i >= 0 && left > 0; i--) {
+            for (int j = 0; j < rings && left > 0; j++) {
+                int k = at(i, j);
+                if (!member[k]) continue;
+                double cell = cellM3(i, j), out = Math.min(left, m[k] * cell);
+                double hT = heat.enthalpyJPerM3(law[k], t[k]), hBg = heat.enthalpyJPerM3(law[k], bg[i]);
+                m[k] -= out / cell;
+                t[k] = heat.temperatureOf(law[k], hT - out * (hT - hBg) / cell);
+                takenJ += out * (hT - hBg);
+                budget.energy(MagmaBudget.REFILLED, out * hBg);
+                joules += out * hT;
+                left -= out;
+            }
+        }
+        bodyExcessM3 += v - left;
+        if (left > 0) budget.add(MagmaBudget.BREACHED, -left, body.magma);
+        return joules;
+    }
+
+    // ---- write-back ----
+
+    /** The magma of a cell of the column, at its temperature. */
+    private Magma magmaAt(int k) {
+        return new Magma(silica[k], t[k], water[k], co2[k], sulfur[k], 1 - PhaseModel.meltFraction(t[k], silica[k], water[k]), p.site.supply.metals());
+    }
+
+    /**
+     * Writes the column into the world, one ring of one layer at a time within the budget: each cell
+     * takes the magma its ring holds now (molten, and frozen, which the cells then freeze), added to or
+     * taken from what it held in proportion to its room or its magma, and its ring's material and
+     * temperature. Layers above the stepped ones are left as they are.
+     *
+     * @return whether everything is written
+     */
+    boolean writeBack(StepBudget work) {
+        MagmaCells cells = p.world.cells;
+        if (writtenTop < 0) {
+            findActive();
+            writtenTop = activeTop;
+        }
+        p.world.bookDisplaced = false; // the column's volume is the sprint's
+        try {
+            while (writeLayer <= writtenTop) {
+                if (work.spent()) return false;
+                int i = writeLayer, j = writeRing, y = bottomY + i, k = at(i, j), n = ringX[j].length;
+                double cellV = grid.volumeM3(y), target = (m[k] + pluton[k]) * cellM3(i, j), change = target - startM3[k];
+                if (Math.abs(change) > 1e-9 * Math.max(1, target)) {
+                    Magma magma = magmaAt(k);
+                    double room = 0;
+                    for (int c = 0; c < n; c++) room += change > 0 ? 1 - fraction(cells, ringX[j][c], y, ringZ[j][c]) : fraction(cells, ringX[j][c], y, ringZ[j][c]);
+                    double left = Math.abs(change);
+                    for (int c = 0; c < n && room > 0; c++) {
+                        int x = ringX[j][c], z = ringZ[j][c];
+                        double mm = fraction(cells, x, y, z), share = (change > 0 ? 1 - mm : mm) / room * Math.abs(change);
+                        if (!(share > 0)) continue;
+                        if (change > 0) {
+                            double lost = cells.intrude(x, y, z, share, magma, y);
+                            writtenJ += (share - lost) * cells.enthalpyJPerM3(magma) - cells.lastDisplacedJ;
+                            left -= share - lost;
+                        } else {
+                            left -= cells.remove(x, y, z, share);
+                            writeTakenJ += cells.lastTakenJ;
+                        }
+                    }
+                    if (left > 1e-9 * Math.max(1, target)) budget.add(MagmaBudget.BREACHED, change > 0 ? left : -left, magma);
+                }
+                for (int c = 0; c < n; c++) {
+                    int x = ringX[j][c], z = ringZ[j][c];
+                    BlockKind kind = heat.material(x, y, z);
+                    if (kind == null || RockTable.isVoid(kind)) continue;
+                    if (kind != law[k] && fraction(cells, x, y, z) < MagmaCells.MAJORITY) {
+                        // the ring's material (the rock a frozen sheet left), at the temperature the cell has
+                        heat.material(x, y, z, law[k]);
+                        kind = law[k];
+                    }
+                    double now = heat.temperatureC(x, y, z);
+                    if (Math.abs(now - t[k]) < 1e-6) continue;
+                    double joules = (heat.enthalpyJPerM3(kind, t[k]) - heat.enthalpyJPerM3(kind, now)) * cellV;
+                    heat.addJ(x, y, z, joules);
+                    writtenJ += joules;
+                }
+                work.work(n);
+                if (++writeRing >= rings) {
+                    writeRing = 0;
+                    writeLayer++;
+                }
+            }
+        } finally {
+            p.world.bookDisplaced = true;
+        }
+        return true;
+    }
+
+    private static double fraction(MagmaCells cells, int x, int y, int z) {
+        MagmaCells.Section sec = cells.sectionAt(x, y, z);
+        return sec == null ? 0 : sec.m[sec.domain.grid.cell(x, y, z)];
+    }
+}

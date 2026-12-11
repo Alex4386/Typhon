@@ -330,6 +330,8 @@ final class ReservoirFinder {
         byte grain = MagmaCells.grainCode(MagmaCells.grain(r));
         for (int c = 0; c < r.cellCount; c++) r.sections[c].grain[r.cells[c]] = grain;
         double meanC = meanC(enthalpy, minC, maxC);
+        // the elastic excess is magma of the pool, held at the pool's enthalpy: what it gains or loses as the pool changes, its cells give or take
+        double excessJ = r.excessM3 != 0 ? r.excessM3 * cells.enthalpyJPerM3(r.magma) : 0;
         if (r.holdState) {
             if (r.heldC != r.heldC) r.heldC = meanC;
             meanC = r.heldC;
@@ -341,11 +343,27 @@ final class ReservoirFinder {
                     r.magma.metals().withCellMetals(feo / volume, ni / volume, cr / volume, cu / volume, au / volume));
         }
         r.magma = r.magma.withTemperature(meanC, 1 - PhaseModel.meltFraction(meanC, r.magma.silicaWt(), r.magma.waterWt()));
+        if (r.excessM3 != 0) r.pendingJ += excessJ - r.excessM3 * cells.enthalpyJPerM3(r.magma);
         // Ra = g α ΔT L³ / (κ ν) above 1e3: the interior convects and is one pool
         double height = Math.max(1, top - bottom), nu = r.magma.viscosity(r.magma.waterWt()) / r.magma.density();
         double rayleigh = 9.81 * 5e-5 * Math.max(maxC - minC, 1) * height * height * height / (1e-6 * nu);
         r.convecting = rayleigh > 1e3 && r.magma.crystalFraction() < lockUp;
         if (r.convecting || r.holdState) {
+            // a cell within MIX_SKIP_K of the mean is not written (a write keeps its section awake); the heat it would
+            // have given or taken goes to the cells that are written, by volume, so that mixing makes none
+            double skippedJ = 0, mixedM3 = 0;
+            int[] at = new int[3];
+            if (!r.holdState) {
+                for (int c = 0; c < r.cellCount; c++) {
+                    position(r, c, at);
+                    double t = heat.temperatureC(at[0], at[1], at[2]);
+                    BlockKind kind = heat.material(at[0], at[1], at[2]);
+                    if (kind == null) continue;
+                    double v = r.sections[c].domain.grid.volumeM3(at[1]);
+                    if (Math.abs(t - meanC) > MIX_SKIP_K) mixedM3 += v;
+                    else skippedJ += v * (heat.enthalpyJPerM3(kind, meanC) - heat.enthalpyJPerM3(kind, t));
+                }
+            }
             for (int c = 0; c < r.cellCount; c++) {
                 MagmaCells.Section sec = r.sections[c];
                 int i = r.cells[c];
@@ -354,8 +372,9 @@ final class ReservoirFinder {
                 int x = (Keys.sectionX(sec.key) << 4) + (i % n) * size, y = (Keys.sectionY(sec.key) << 4) + i / grid.layer, z = (Keys.sectionZ(sec.key) << 4) + (i % grid.layer / n) * size;
                 double t = heat.temperatureC(x, y, z);
                 BlockKind kind = heat.material(x, y, z);
-                if (Math.abs(t - meanC) > 0.05 && kind != null) {
+                if (Math.abs(t - meanC) > MIX_SKIP_K && kind != null) {
                     double joules = grid.volumeM3(y) * (heat.enthalpyJPerM3(kind, meanC) - heat.enthalpyJPerM3(kind, t));
+                    if (mixedM3 > 0) joules += skippedJ * grid.volumeM3(y) / mixedM3;
                     heat.addJ(x, y, z, joules);
                     if (r.holdState && r.budget != null) r.budget.add(joules > 0 ? MagmaBudget.HELD_IN : MagmaBudget.HELD_OUT, 0, 0, Math.abs(joules), 0, 0, 0);
                 }
@@ -373,6 +392,9 @@ final class ReservoirFinder {
         }
         r.changed();
     }
+
+    /** A cell this close (K) to its pool's mean is not written when the pool mixes. */
+    static final double MIX_SKIP_K = 0.05;
 
     /** Volume of the cells of a reservoir by the {@link BlockKind} the field steps them with (scratch of the refresh). */
     private final double[] kindVolume = new double[BlockKind.values().length];

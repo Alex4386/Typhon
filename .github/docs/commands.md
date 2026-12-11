@@ -55,7 +55,7 @@ keeps its state.
 | `/typhon gaia spawn [here\|<world>] [at <x> <y> <z> [world]]` | here: a site at the position; else survey a world and pick. Paper plugin only. | `typhon.gaia.spawn` |
 | `/typhon gaia candidates [world]` | lava pockets seen in loaded chunks, with their scores. | `typhon.gaia` |
 | `/typhon gaia spacing [blocks]` | get or set the least distance between two volcanoes. Paper plugin only. | `typhon.gaia` |
-| `/typhon sprint <years> [world]` | run the history of every dynamics volcano of a world ahead. | `typhon.sprint` |
+| `/typhon sprint <years> [world]` | run the history of every dynamics volcano of a world ahead (coarse). | `typhon.sprint` |
 | `/typhon recover [on\|off]` | the recovery tool. Paper plugin only. | `typhon.recover` |
 | `/typhon web [offer]` | connect the web app: run the command its page shows. | `typhon.web` |
 | `/typhon web list` | your web sessions; every one from the console. | `typhon.web` |
@@ -100,7 +100,7 @@ keeps its state.
 | `/volcano <volcano> plumbing gas` | what the volcano's gas did. | `typhon.volcano.plumbing` |
 | `/volcano <volcano> plumbing unrest` | quakes, tremor, uplift, gas flux, alert. | `typhon.volcano.plumbing` |
 | `/volcano <volcano> plumbing freeze` | turn all magma of this volcano to rock. | `typhon.volcano.plumbing.freeze` |
-| `/volcano <volcano> sprint <years> [through]` | run the slow system ahead; stops at the first eruption unless through. | `typhon.volcano.sprint` |
+| `/volcano <volcano> sprint <years> [through] [exact]` | run the slow system ahead (coarse unless exact); stops at the first eruption unless through. | `typhon.volcano.sprint` |
 | `/volcano <volcano> sprint status` | how far the sprint is. | `typhon.volcano.sprint` |
 | `/volcano <volcano> sprint cancel` | stop the sprint. | `typhon.volcano.sprint` |
 | `/volcano <volcano> hold` | constraints you impose on the plumbing; alone: the list. | `typhon.volcano.hold` |

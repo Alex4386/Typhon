@@ -14,19 +14,28 @@ import java.io.IOException;
  * {@code supplied + manualIn + heldIn + assimilated = held + erupted + breached + removed + heldOut + frozen}:
  * magma that froze through is rock again and no longer held; the gas that left bodies
  * ({@code outgassed}) goes on in the world's {@code GasBudget}.
+ *
+ * <p>Enthalpy is booked by the law the heat field steps magma with ({@link #law}), so that it closes
+ * against the heat the plumbing gives the field. Two rows hold only enthalpy: {@code displaced}, the
+ * rock (from 0 °C, at its temperature) that magma entering a cell pushed aside, and {@code refilled},
+ * the rock at its background that closes in where magma left a cell. With them the energy of the
+ * plumbing closes: what came in equals what its sheets and source hold, what left, and what the heat
+ * field gained from it ({@code PlumbingEnergyTest}).
  */
 public final class MagmaBudget {
     public static final int SUPPLIED = 0, MANUAL_IN = 1, HELD_IN = 2, HELD_OUT = 3, ERUPTED = 4, FROZEN = 5, ASSIMILATED = 6,
-            BREACHED = 7, REMOVED = 8, OUTGASSED = 9, ENTRIES = 10;
+            BREACHED = 7, REMOVED = 8, OUTGASSED = 9, DISPLACED = 10, REFILLED = 11, ENTRIES = 12;
     public static final String[] NAMES = {"supplied", "manualIn", "heldIn", "heldOut", "erupted", "frozen", "assimilated",
-            "breached", "removed", "outgassed"};
+            "breached", "removed", "outgassed", "displaced", "refilled"};
     public static final int VOLUME = 0, MASS = 1, ENTHALPY = 2, H2O = 3, CO2 = 4, SULFUR = 5, FIELDS = 6;
     /** Specific heat of magma for the enthalpy books (J/kg/K). */
     public static final double MAGMA_SPECIFIC_HEAT = 1200;
 
     private final double[] v = new double[ENTRIES * FIELDS];
+    /** Enthalpy of a magma per m³ (J/m³, from 0 °C): the heat field's law where there is one, else {@link #enthalpyJPerM3}. */
+    public java.util.function.ToDoubleFunction<Magma> law = MagmaBudget::enthalpyJPerM3;
 
-    /** Enthalpy of a magma per m³ (J/m³, from 0 °C): sensible heat plus the latent heat of what is molten. */
+    /** Enthalpy of a magma per m³ (J/m³, from 0 °C) without a heat field: sensible heat plus the latent heat of what is molten. */
     public static double enthalpyJPerM3(Magma m) {
         double rho = m.density();
         return rho * MAGMA_SPECIFIC_HEAT * m.temperatureC() + rho * PhaseModel.LATENT_HEAT_J_PER_KG * (1 - Math.clamp(m.crystalFraction(), 0, 1));
@@ -35,7 +44,7 @@ public final class MagmaBudget {
     public void add(int entry, double volumeM3, Magma m) {
         if (volumeM3 == 0 || m == null) return;
         double mass = volumeM3 * m.density();
-        add(entry, volumeM3, mass, volumeM3 * enthalpyJPerM3(m), mass * m.waterWt() / 100, mass * m.co2Wt() / 100, mass * m.sulfurWt() / 100);
+        add(entry, volumeM3, mass, volumeM3 * law.applyAsDouble(m), mass * m.waterWt() / 100, mass * m.co2Wt() / 100, mass * m.sulfurWt() / 100);
     }
 
     public void add(int entry, double volumeM3, double massKg, double enthalpyJ, double h2oKg, double co2Kg, double sulfurKg) {
@@ -50,6 +59,16 @@ public final class MagmaBudget {
 
     public double get(int entry, int field) {
         return v[entry * FIELDS + field];
+    }
+
+    /** Adds every row of another budget to this one (a coarse sprint's books at its write-back). */
+    public void add(MagmaBudget other) {
+        for (int i = 0; i < v.length; i++) v[i] += other.v[i];
+    }
+
+    /** Only enthalpy: the rock that intruded magma pushed aside, or that closed in where magma left (J). */
+    public void energy(int entry, double joules) {
+        if (joules != 0) v[entry * FIELDS + ENTHALPY] += joules;
     }
 
     /**

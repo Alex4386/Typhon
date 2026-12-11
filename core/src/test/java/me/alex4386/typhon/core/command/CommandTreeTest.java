@@ -344,9 +344,16 @@ class CommandTreeTest {
         assertFalse(v.plumbing.holdDikes);
         assertTrue(run(console, "volcano Etna intrude sill 800 2e7").ok());
         assertEquals(1, v.plumbing.sills().size());
-        assertTrue(run(console, "volcano Etna sprint 10").ok());
-        assertNotNull(v.plumbing.sprintStatus());
+        assertTrue(run(console, "volcano Etna sprint 10").lines().get(0).contains("coarse"));
+        assertFalse(v.plumbing.sprintStatus().exact(), "coarse is the default");
+        assertFalse(v.plumbing.sprintStatus().through());
         assertTrue(run(console, "volcano Etna sprint status").lines().get(0).contains("of 10.0 years"));
+        assertTrue(run(console, "volcano Etna sprint 10 through exact").ok());
+        assertTrue(v.plumbing.sprintStatus().exact());
+        assertTrue(v.plumbing.sprintStatus().through());
+        assertTrue(run(console, "volcano Etna sprint 10 exact").ok());
+        assertTrue(v.plumbing.sprintStatus().exact());
+        assertFalse(v.plumbing.sprintStatus().through());
         assertTrue(run(console, "volcano Etna sprint cancel").ok());
         assertNull(v.plumbing.sprintStatus());
         for (String report : new String[] {"chamber", "dikes", "conduit", "gas", "unrest"})

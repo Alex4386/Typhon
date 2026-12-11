@@ -128,7 +128,7 @@ public final class TyphonCommands {
                 inspect,
                 settings,
                 gaia,
-                Node.literal("sprint").help("run the history of every dynamics volcano of a world ahead").perm("typhon.sprint")
+                Node.literal("sprint").help("run the history of every dynamics volcano of a world ahead (coarse)").perm("typhon.sprint")
                         .args(Arg.number("years", 0.001, 1e9), Arg.world("world").opt()).run(this::sprintWorld),
                 Node.literal("recover").help("the recovery tool").perm("typhon.recover").needs(Verb.RECOVER_TOOL)
                         .args(Arg.toggle("state").opt()).run(hostVerb(Verb.RECOVER_TOOL, "toggle")),
@@ -460,13 +460,13 @@ public final class TyphonCommands {
         synchronized (r) {
             for (WorldVolcano v : r.volcanoes()) {
                 if (v.mode() != ControlMode.DYNAMICS || !v.record.enabled) continue;
-                v.plumbing.sprint(years, false);
+                v.plumbing.sprint(years, false, false);
                 names.add(v.name());
             }
         }
         if (names.isEmpty()) throw new CommandException("no running dynamics volcano in " + r.name());
-        return Reply.of().line("Sprinting %s by %s years; each stops at its own first eruption.", String.join(", ", names), ConfigNode.fmt(years))
-                .put("volcanoes", String.join(",", names)).build();
+        return Reply.of().line("Sprinting %s by %s years (coarse); each stops at its own first eruption.", String.join(", ", names), ConfigNode.fmt(years))
+                .line(COARSE_NOTE).put("volcanoes", String.join(",", names)).put("coarse", true).build();
     }
 
     // ---- debug ----
@@ -637,8 +637,8 @@ public final class TyphonCommands {
                 Node.literal("state").help("a reservoir's temperature, crystals and composition stay as they are")
                         .args(Arg.integer("reservoir", 1, Integer.MAX_VALUE), Arg.toggle("state").opt()).run(this::holdState),
                 Node.literal("clear").help("remove every hold").run(this::holdClear));
-        Node sprint = Node.literal("sprint").help("run the slow system ahead; stops at the first eruption unless through").perm("typhon.volcano.sprint")
-                .args(Arg.number("years", 0.001, 1e9), Arg.choice("through", "through").opt()).run(this::sprint).then(
+        Node sprint = Node.literal("sprint").help("run the slow system ahead (coarse unless exact); stops at the first eruption unless through").perm("typhon.volcano.sprint")
+                .args(Arg.number("years", 0.001, 1e9), Arg.choice("through", "through").opt(), Arg.choice("exact", "exact").opt()).run(this::sprint).then(
                         Node.literal("status").help("how far the sprint is").run(this::sprintStatus),
                         Node.literal("cancel").help("stop the sprint").run(this::sprintCancel));
         Node intrude = Node.literal("intrude").help("place one magma pulse by hand").perm("typhon.volcano.intrude").then(
@@ -995,6 +995,12 @@ public final class TyphonCommands {
 
     // ---- plumbing, sprint, holds, intrude ----
 
+    /** What a coarse sprint is held to against the exact model (its acceptance test). */
+    static final String COARSE_NOTE = String.format(java.util.Locale.ROOT,
+            "Coarse: the reduced model. Against the exact model it keeps reservoir volume and depth within a factor of %.0f, "
+                    + "mean temperature within %.0f K, and the number of eruptions within one or %.0f %%. Add \"exact\" for the full model.",
+            Plumbing.COARSE_VOLUME_FACTOR, Plumbing.COARSE_TEMPERATURE_K, Plumbing.COARSE_ERUPTION_SHARE * 100);
+
     private Reply freeze(Sender s, Args a) {
         WorldVolcano v = a.get("volcano");
         synchronized (v.world) {
@@ -1007,14 +1013,15 @@ public final class TyphonCommands {
     private Reply sprint(Sender s, Args a) throws CommandException {
         WorldVolcano v = a.get("volcano");
         double years = a.number("years", 0);
-        boolean through = a.has("through");
+        boolean through = a.has("through"), exact = a.has("exact");
         synchronized (v.world) {
             if (!v.record.enabled) throw new CommandException(v.name() + " is paused: /volcano " + v.name() + " resume");
-            v.plumbing.sprint(years, through);
+            v.plumbing.sprint(years, through, exact);
         }
-        return Reply.of().line("Sprinting %s by %s years%s.", v.name(), ConfigNode.fmt(years), through
-                ? ", through eruptions (they are recorded; no blocks are placed)" : "; it stops when a dike reaches the surface, and that eruption runs live")
-                .build();
+        Reply.Builder b = Reply.of().line("Sprinting %s by %s years (%s)%s.", v.name(), ConfigNode.fmt(years), exact ? "exact" : "coarse", through
+                ? ", through eruptions (they are recorded; no blocks are placed)" : "; it stops when a dike reaches the surface, and that eruption runs live");
+        if (!exact) b.line(COARSE_NOTE);
+        return b.put("coarse", !exact).build();
     }
 
     private Reply sprintStatus(Sender s, Args a) {
@@ -1024,9 +1031,9 @@ public final class TyphonCommands {
             st = v.plumbing.sprintStatus();
         }
         if (st == null) return Reply.of().line("%s is not sprinting.", v.name()).put("sprinting", false).build();
-        return Reply.of().line("%s: %.1f of %.1f years done, at x%.0f%s.", v.name(), st.doneYears(), st.targetYears(), st.pace(),
-                st.through() ? ", through eruptions" : "").put("sprinting", true).put("doneYears", st.doneYears())
-                .put("targetYears", st.targetYears()).build();
+        return Reply.of().line("%s: %.1f of %.1f years done, %s%s.", v.name(), st.doneYears(), st.targetYears(),
+                st.exact() ? String.format(java.util.Locale.ROOT, "exact at x%.0f", st.pace()) : "coarse", st.through() ? ", through eruptions" : "")
+                .put("sprinting", true).put("doneYears", st.doneYears()).put("targetYears", st.targetYears()).put("coarse", !st.exact()).build();
     }
 
     private Reply sprintCancel(Sender s, Args a) {

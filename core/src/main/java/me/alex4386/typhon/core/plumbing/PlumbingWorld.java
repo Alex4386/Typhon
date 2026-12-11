@@ -534,11 +534,15 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             if (old.excessM3 < 0) {
                 // it was drawn below what its cells held: the deficit comes out of the cell its roof was, and
                 // what that cell cannot give closes with the cavity (booked against what breached)
-                double deficit = -old.excessM3 - cells.remove(old.roofX, old.roofY, old.roofZ, -old.excessM3);
+                double take = cells.remove(old.roofX, old.roofY, old.roofZ, -old.excessM3), deficit = -old.excessM3 - take;
+                if (old.budget != null) old.budget.energy(MagmaBudget.REFILLED, cells.lastRefilledJ);
+                // the deficit was held at the pool's enthalpy, the roof's magma left with its own: the roof keeps the difference
+                if (take > 0) heat.addJ(old.roofX, old.roofY, old.roofZ, cells.lastTakenJ + cells.lastRefilledJ - take * cells.enthalpyJPerM3(old.magma));
                 if (deficit > 0 && old.budget != null) old.budget.add(MagmaBudget.BREACHED, -deficit, old.magma);
                 continue;
             }
             double left = cells.intrude(old.roofX, old.roofY, old.roofZ, old.excessM3, old.magma, topY(domain, old.roofX, old.roofZ));
+            if (old.budget != null) old.budget.energy(MagmaBudget.DISPLACED, cells.lastDisplacedJ);
             if (left > 0 && old.budget != null) old.budget.add(MagmaBudget.BREACHED, left, old.magma);
         }
         for (Reservoir r : finder.reservoirs) r.stale = true;
@@ -818,6 +822,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
 
     @Override
     public void beforeSave() {
+        // a coarse sprint writing its column back finishes first: half a column on disk would be read as the world
+        for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).beforeSave();
         cells.beforeSave();
         deformation.beforeSave();
     }

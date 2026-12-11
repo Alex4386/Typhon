@@ -89,9 +89,18 @@ final class PlumbingRig {
         return this;
     }
 
-    /** Sprints (through eruptions) until the years are done. */
+    /** Sprints the exact model (through eruptions) until the years are done. */
     void sprint(double years) {
-        plumbing.sprint(years, true);
+        plumbing.sprint(years, true, true);
+        for (int i = 0; plumbing.sprintStatus() != null; i++) {
+            if (i > 2_000_000) throw new IllegalStateException("the sprint does not end: " + plumbing.sprintStatus());
+            tick(1);
+        }
+    }
+
+    /** Sprints the coarse model (through eruptions) until the years are done and written back. */
+    void coarse(double years) {
+        plumbing.sprint(years, true, false);
         for (int i = 0; plumbing.sprintStatus() != null; i++) {
             if (i > 2_000_000) throw new IllegalStateException("the sprint does not end: " + plumbing.sprintStatus());
             tick(1);

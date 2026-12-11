@@ -43,7 +43,9 @@ changes it; field state (heat, magma, reservoirs) is never reset by a change.
 Time at real pace is slow: a new site may take years of simulated time before its first eruption.
 `/volcano <v> sprint <years>` runs a volcano's history ahead and stops when a dike reaches the
 surface, so that eruption happens live; `sprint <years> through` runs through eruptions and records
-them.
+them. A sprint uses a coarse model by default: 10 000 years take seconds. Against the full model it
+keeps reservoir volume and depth within a factor of 2, temperature within 100 K, and the number of
+eruptions within one or 30 %. Add `exact` to run the full model, which is much slower.
 
 ## Tuning
 The site's magma is the volcano's [`source.*` nodes](./volcano/config_nodes.md); how much it

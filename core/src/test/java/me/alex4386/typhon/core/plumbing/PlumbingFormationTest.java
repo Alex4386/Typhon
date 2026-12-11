@@ -153,7 +153,7 @@ class PlumbingFormationTest {
 
         // no step, no trap: in rock the magma is buoyant in all the way it erupts without a sill at depth
         PlumbingRig dense = new PlumbingRig().uniform(BlockKind.DENSE_ROCK).observe(40).dynamics(3, 1e10);
-        dense.plumbing.sprint(30, false);
+        dense.plumbing.sprint(30, false, true);
         for (int i = 0; i < 20_000 && dense.plumbing.sprintStatus() != null; i++) {
             dense.tick(1);
             assertTrue(dense.plumbing.sills().isEmpty());

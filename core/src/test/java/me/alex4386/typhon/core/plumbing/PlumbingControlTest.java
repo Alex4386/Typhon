@@ -367,7 +367,7 @@ class PlumbingControlTest {
         PlumbingRig rig = rig().dynamics(0.01, 1e9);
         Plumbing p = rig.plumbing;
         double conduction = rig.domain.conductionSpeed();
-        p.sprint(200, false);
+        p.sprint(200, false, true);
         Plumbing.SprintStatus status = p.sprintStatus();
         assertEquals(200, status.targetYears());
         int ticks = 0;
@@ -388,7 +388,7 @@ class PlumbingControlTest {
         assertTrue(events.stream().noneMatch(e -> e instanceof PlumbingEvent.Quake), "a sprint is silent");
 
         // cancelled part way, it keeps what it did
-        p.sprint(1000, true);
+        p.sprint(1000, true, true);
         rig.run(50, 1);
         double done = p.sprintStatus().doneYears();
         assertTrue(done > 0 && done < 1000);
@@ -403,7 +403,7 @@ class PlumbingControlTest {
     void aSprintStopsAtAnEruptionUnlessToldToRunThrough() {
         PlumbingRig rig = new PlumbingRig().uniform(me.alex4386.typhon.core.platform.BlockKind.DENSE_ROCK).observe(40).dynamics(3, 1e10);
         Plumbing p = rig.plumbing;
-        p.sprint(50, false);
+        p.sprint(50, false, true);
         for (int i = 0; i < 50_000 && p.sprintStatus() != null; i++) rig.tick(1);
         assertNull(p.sprintStatus());
         assertTrue(p.ageS / Plumbing.YEAR_S < 49, "it stopped early, at " + p.ageS / Plumbing.YEAR_S + " y");
@@ -503,7 +503,7 @@ class PlumbingControlTest {
         rig.sprint(1.5);
         p.holdDikes = true;
         p.open("side", 30, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
-        p.sprint(40, true);
+        p.sprint(40, true, true);
         rig.run(20, 1);
         String saved = p.toJson().toString();
         assertTrue(saved.contains("\"sprint\"") && saved.contains("\"budget\"") && saved.contains("\"holds\""));

@@ -140,7 +140,7 @@ public class TyphonGaia {
         if (volcano == null) return null;
         volcano.autoStart.setEnabled(true);
         synchronized (volcano.runtime()) {
-            volcano.autoStart.plumbing().sprint(volcano.autoStart.settings().get(Settings.GAIA_SITE_AGE), true);
+            volcano.autoStart.plumbing().sprint(volcano.autoStart.settings().get(Settings.GAIA_SITE_AGE), true, false);
         }
         volcano.trySave(true);
         TyphonPlugin.logger.log(VolcanoLogClass.GAIA, "Gaia has created a new volcano: " + volcano.name);
