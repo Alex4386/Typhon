@@ -2070,7 +2070,7 @@ Adapters (thin; no command logic):
 - **Fabric**: `FabricCommands` builds the same Brigadier tree in `CommandRegistrationCallback`
   (adds `/volcano` and `/vol`, which Fabric did not have). OPERATOR maps to
   `Commands.LEVEL_GAMEMASTERS`, EVERYONE to level 0.
-- **Web** (Paper Javalin, `/v1`; replaced 2026-12-11 by the `remote` module, see `docs/ai/web-scaffold.md`): `GET /v1/commands` returns `CommandTree.schema()`;
+- **Web** (Paper Javalin, `/v1`; replaced 2026-12-11 by the `remote` module, see `docs/v1/web-scaffold.md`): `GET /v1/commands` returns `CommandTree.schema()`;
   `POST /v1/commands/run {root, args[]}` dispatches with a `WebSender` and returns `Reply.data` and
   lines. A token carries a permission set (default `typhon.*`; configurable per token in the web
   config). The typed routes stay as thin wrappers over the same executors:

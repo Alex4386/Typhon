@@ -4,13 +4,18 @@
 ### Web app: one-time links, no login
 See [Web app](/.github/docs/web.md).
 
-- `/typhon web` prints a link that works once, within 5 minutes. The browser gets the permissions of whoever
-  ran it. `/typhon web list` and `/typhon web revoke <id|all>` show and end links and sessions.
+- `/typhon web` prints a link that works once, within 5 minutes. The browser acts for whoever ran it: a
+  player's session has their permissions while they are online and ends when they leave; a console link can
+  do everything. Command blocks get no link. `/typhon web list` and `/typhon web revoke <id|all>` show and
+  end links and sessions.
 - The browser and the server connect directly (WebRTC); nothing listens on the server and no port is opened.
-  It works on the Paper plugin and the Fabric mod.
+  It works on the Paper plugin and the Fabric mod (Fabric reads `config/typhon-web.json`).
+- The hosted signalling mailbox is not deployed yet: until it is, links need a mailbox you run yourself
+  (see the page above).
 - The old web dashboard's pages are gone; the app lists the volcanoes for now.
 - Removed: the HTTP API (`/v1/...`), its login (tokens, username and password), `/typhon web token`, and
-  the `web.connect`, `web.ui` and `web.api` keys of `config.yml`. A basic setup needs no `web` section.
+  the `web.connect`, `web.ui` and `web.api` keys of `config.yml`. Once the hosted mailbox is up, a basic
+  setup needs no `web` section.
 
 ### Lava flows rebuilt on physics
 Lava is now simulated by Typhon's physics core (thickness, temperature and crust per column) instead of vanilla lava blocks with a countdown. See [Lava](/.github/docs/volcano/lava.md).

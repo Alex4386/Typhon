@@ -3,7 +3,7 @@
 # 3D visualiser and standalone runner
 
 Status: design, written 2026-12-11 for owner review. Nothing here is built yet.
-The work starts on branch `v1-web-scaffold`.
+The work starts on branch `v1-web-scaffold`; the scaffold it builds on is in [web-scaffold.md](web-scaffold.md).
 
 Goal (owner, 2026-12-11): a three.js view of a volcano in the hosted SPA (`typhon-web.alex4386.me`).
 It must work in two cases:
