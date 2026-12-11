@@ -100,6 +100,8 @@ public final class Palette {
         // contact rock (AlterationTable): hornfels on deepslate (owner decision 9), quartzite on the sandstone it was
         entry(BlockKind.HORNFELS, "deepslate", "hornfels");
         entry(BlockKind.QUARTZITE, "sandstone", "quartzite");
+        // rock acid gas turned to clay: the bleached ground of a fumarole field, white terracotta (kaolinite is white)
+        entry(BlockKind.ARGILLIC, "white_terracotta", "argillic");
         // wood charred by a pyroclastic flow: coal stands in for charcoal (owner decision 10). Reserved for the products stage.
         entry(BlockKind.CHARRED_WOOD, "coal_block", "charred_log");
         // what hot water and volcanic gas leave at the surface; the game works out the states of the last two
@@ -140,6 +142,8 @@ public final class Palette {
         natural("stone", BlockKind.ROCK);
         natural("deepslate", BlockKind.DENSE_ROCK);
         natural("sandstone", BlockKind.SEDIMENT);
+        // the argillic stand-in: terracotta is sediment to the hosts, as the rest of the family
+        natural("white_terracotta", BlockKind.SEDIMENT);
         // a coal block burns, as the plants it is made of: charred wood placed as coal is a stand-in
         natural("coal_block", BlockKind.VEGETATION);
         // no world generates concrete powder: a loose powder of these colours is ash

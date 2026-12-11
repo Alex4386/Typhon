@@ -169,7 +169,7 @@ Grain size gives three classes. Each silica range has a kind in each class.
 | SKARN (reserved) | garnet–pyroxene rock at a carbonate contact | `green_terracotta`, stand-in | `typhon:skarn` | Fallback reads as SEDIMENT (flag). |
 | SINTER (reserved) | opal silica at boiling chloride springs | `smooth_quartz`, stand-in | `typhon:sinter` | Not calcite: calcite is carbonate (ore-genesis.md). |
 | TRAVERTINE (reserved) | CaCO3 at CO2-rich springs | `dripstone_block` | — | |
-| ARGILLIC (reserved) | kaolinite and alunite clay from acid gas | `clay` where unstained; white, yellow, orange, red `terracotta` where iron-stained or hardened | `typhon:argillic` | One kind. The block follows the iron stain, not appearance. |
+| ARGILLIC | kaolinite and alunite clay from acid gas | `clay` where unstained; white, yellow, orange, red `terracotta` where iron-stained or hardened | `typhon:argillic` | One kind. The block follows the iron stain, not appearance. As built (S8 step 5): one stand-in, `white_terracotta`; the stained and `clay` variants wait for an iron-stain input. |
 | RESIDUAL_SILICA (reserved) | vuggy silica, core of a high-sulfidation lithocap | stand-in chosen with the acid-gas stage; not `smooth_quartz`, `quartz_block` or `calcite` | `typhon:residual_silica` | Next to ARGILLIC. |
 | — | mud pot | `mud` | — | |
 | SULFUR, POTENT_SULFUR, SULFUR_SPIKE, CINNABAR | as now | 26.x blocks | — | Unchanged. |
@@ -494,7 +494,8 @@ As of step 12, ore-genesis.md follows decision 1 and points here for what is bui
 | `typhon:scoria`, `typhon:red_scoria` | `blackstone` | |
 | `typhon:magnetite_ore`, `typhon:sulfide_ore` | `iron_ore` / `deepslate_iron_ore` | two host textures each (question 5); the dark one is `typhon:deepslate_X_ore` |
 | `typhon:chromite_ore` | `stone` / `deepslate` (decision 3) | two host textures |
-| reserved: `typhon:peridotite`, `typhon:skarn`, `typhon:sinter`, `typhon:argillic`, `typhon:residual_silica` | see the palette | with their stages |
+| `typhon:argillic` | `white_terracotta` | S8 step 5 |
+| reserved: `typhon:peridotite`, `typhon:skarn`, `typhon:sinter`, `typhon:residual_silica` | see the palette | with their stages |
 
 Each block needs:
 - registration with a `ResourceKey` on its properties (26.x), and a BlockItem;

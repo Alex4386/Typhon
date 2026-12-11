@@ -49,6 +49,15 @@ public final class WaterPatch {
     float[] fracTop, fracBottom, fracX, fracZ, fracUp, lavaTop, lavaBase, brecciaTop, brecciaBottom;
     /** Share of the pore space minerals closed (0..1), and how far acid turned the rock to clay (0..1). */
     float[] seal, alteration;
+    /**
+     * The minerals' ledger: silica the water dropped in the ground of the column (kg), the mean elevation
+     * it was dropped at (m; NaN: none) and the variance of that elevation (m²), and the pore volume of
+     * its span ({@link #sealTop} to {@link #sealBottom}; m³, NaN until the hydrothermal operator measured
+     * it). Sulfur is the gas field's; the seal counts both.
+     */
+    float[] silicaKg, sealMean, sealVar, poreM3;
+    /** Pore volume of the fractures (m³, over their span), and the elevation acid reached down to (NaN: none). */
+    float[] fracPore, alterBottom;
     /** Frozen dikes across the faces towards +x and +z: summed thickness over conductivity (s), and the highest tip (m; NaN: none). */
     float[] damX, damZ, damTopX, damTopZ;
     final WaterBudget budget = new WaterBudget();
@@ -132,6 +141,12 @@ public final class WaterPatch {
         brecciaBottom = nan(cells);
         seal = new float[cells];
         alteration = new float[cells];
+        silicaKg = new float[cells];
+        sealMean = nan(cells);
+        sealVar = new float[cells];
+        poreM3 = nan(cells);
+        fracPore = new float[cells];
+        alterBottom = nan(cells);
         damX = new float[cells];
         damZ = new float[cells];
         damTopX = nan(cells);
@@ -154,7 +169,8 @@ public final class WaterPatch {
 
     /** Whether anything changes the conductivity of the cell's own column (dams act on its faces). */
     boolean structured(int c) {
-        return fracTop[c] == fracTop[c] || lavaTop[c] == lavaTop[c] || brecciaTop[c] == brecciaTop[c] || seal[c] > 0;
+        return fracTop[c] == fracTop[c] || lavaTop[c] == lavaTop[c] || brecciaTop[c] == brecciaTop[c] || seal[c] > 0 || alteration[c] > 0
+                || sealMean[c] == sealMean[c];
     }
 
     /** Fills a structure with the cell's, the surface at {@code surfaceM}. */
@@ -171,11 +187,29 @@ public final class WaterPatch {
         out.fractureK[1] = fracZ[c];
         out.fractureK[2] = fracUp[c];
         out.seal = seal[c];
+        out.sealTopM = sealTop(c);
+        out.sealBottomM = sealBottom(c);
+        out.fracturePoreM3 = fracPore[c];
+        out.alteration = alteration[c];
+        out.alterBottomM = alterBottom[c];
         out.damS[0] = damX[c];
         out.damS[1] = damZ[c];
         out.damTopM[0] = damTopX[c];
         out.damTopM[1] = damTopZ[c];
         return out;
+    }
+
+    /**
+     * The span the minerals lie in: the layer of even thickness with the same mean and variance of
+     * elevation as the dropped mass, mean ± √3 σ (flag: one layer, however the drops spread). So a little
+     * silica dropped far off moves it little. NaN where nothing was dropped.
+     */
+    double sealTop(int c) {
+        return sealMean[c] + Math.sqrt(3 * Math.max(0, sealVar[c]));
+    }
+
+    double sealBottom(int c) {
+        return sealMean[c] - Math.sqrt(3 * Math.max(0, sealVar[c]));
     }
 
     public boolean allocated() {

@@ -1452,6 +1452,7 @@ public final class Plumbing {
         // the bodies are in the field before a dike asks it for a plane in this step, not only after the step's update
         s.sources(bodies(domain));
         if (world.water != null) {
+            s.weakness(world.water::alteration);
             s.field.pore((x, elevation, z) -> {
                 int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
                 double table = world.water.headM(bx, bz);
@@ -1466,6 +1467,11 @@ public final class Plumbing {
     /** A water patch stepped: the pore pressure of the cells in it may have changed. */
     void poreChanged(long patchKey) {
         if (seismicity != null) seismicity.poreChanged(patchKey);
+    }
+
+    /** Acid altered the rock of a column: its cells are tested again with the weaker rock. */
+    void weakened(int x, int z) {
+        if (seismicity != null) seismicity.weakened(x, z);
     }
 
     /** The observed ground at a column changed: the load on the crust follows where it is the centre of a load cell. */

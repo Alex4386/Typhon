@@ -16,6 +16,7 @@ import me.alex4386.typhon.core.field.SurfaceModel;
 import me.alex4386.typhon.core.field.WaterSaturation;
 import me.alex4386.typhon.core.heat.HeatField;
 import me.alex4386.typhon.core.heat.Hydrothermal;
+import me.alex4386.typhon.core.heat.QuartzSolubility;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
@@ -74,8 +75,50 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         int lavaRock(int x, int z, int[] out);
     }
 
+    /** What the gas left in the ground of a column: scrubbed sulfur (kg of S per m²) and the acid dose of its air (ppm·s). */
+    public interface Gas {
+        double sulfurKgPerM2(int x, int z);
+
+        double acidDosePpmS(int x, int z);
+    }
+
+    /**
+     * A sealed cap that boiling water under it threw out (Browne &amp; Lawless 2001).
+     *
+     * @param x,z the column of its focus; {@code y} the block of the ground there
+     * @param focusDepthM depth of the top of the cell whose pressure lifted the cap, below the ground (m)
+     * @param craterRadiusM radius of the crater at the ground (m)
+     * @param rimM thickness of the debris apron from one to two crater radii (m)
+     * @param overpressurePa the fluid's pressure over hydrostatic at the focus
+     */
+    public record Explosion(int x, int y, int z, double focusDepthM, double craterRadiusM, double rimM, double overpressurePa) {}
+
     public static final double WATER_DENSITY = Hydrothermal.WATER_DENSITY;
     static final double YEAR_S = 365.25 * 86400;
+    /**
+     * Dose of acid gas (ppm·s) that turns 1 − 1/e of the rock's feldspar to clay: {@code alteration =
+     * 1 − exp(−dose / D)}. A calibration (flag): albite in acid (Palandri &amp; Kharaka 2004, acid
+     * mechanism: log k = −10.16 mol/m²/s at 25 °C, E = 65.0 kJ/mol, n(H+) = 0.457; verify) at 100 °C,
+     * the ground of a steaming field, and pH 2, the condensate of acid-sulfate ground, dissolves at
+     * 1.6e-9 mol/m²/s; grains of 1 mm hold 1.7 mol of albite per m² of their surface (100 cm³/mol), so
+     * they go in about 1e9 s (30 years). The dose that stands for those years is taken at 10 ppm of
+     * acid gas in the air over the ground, the order of steaming ground: 1e10 ppm·s.
+     */
+    public static final double ALTERATION_DOSE_PPM_S = 1e10;
+    /** Density of native sulfur (kg/m³): what scrubbed sulfur fills of the pores. */
+    static final double SULFUR_DENSITY = 2070;
+    /**
+     * A column's conductivity is worked out again when the open share of its pores (1 − seal), or the
+     * share of its rock not turned to clay, moved by this much of itself since: 1 %, far inside what a
+     * conductivity is known to (a limit, flagged). A seal that closes or opens whole always counts.
+     */
+    static final double RESTRUCTURE_SHARE = 0.01;
+    /**
+     * Slope of the walls of a hydrothermal explosion crater: the angle of repose of the loose debris
+     * that falls back, 35° (flag). So the crater's radius is its focus depth / tan 35°, 1.4 times it:
+     * Browne &amp; Lawless (2001) give craters 5 m to 2 km across from foci down to about 450 m (verify).
+     */
+    public static final double CRATER_WALL_RAD = Math.toRadians(35);
     /** Specific yield where the surface material is not known. */
     public static final double UNKNOWN_YIELD = 0.1;
     /** Biome downfall where the climate of a column was never read. */
@@ -115,6 +158,11 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     private IntSupplier bottomY = () -> HostWorld.UNKNOWN;
     private Air air;
     private Deposits deposits = (x, z, out) -> -1;
+    private Gas gas;
+    private java.util.function.Consumer<Explosion> explosions = e -> {};
+    /** Since construction: hydrothermal explosions, and silica dropped in the ground (kg). */
+    public long explosionCount;
+    public double silicaDroppedKg;
     private StressCells stress;
     /** Columns of cells (by the block of their origin) whose failed cells changed: their fractures are projected again, in this order. */
     private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet broken = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
@@ -142,7 +190,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     private double[] before = new double[0], old = new double[0];
     private byte[] memo = new byte[0];
     private final GroundStructure structure = new GroundStructure(), other = new GroundStructure();
-    private final double[] breaks = new double[8], fractured = new double[3];
+    private final double[] breaks = new double[GroundStructure.MAX_BREAKS], fractured = new double[3];
     private final int[] lavaRock = new int[2];
     private final LongArrayList bfs = new LongArrayList();
     private final LongOpenHashSet seen = new LongOpenHashSet();
@@ -200,6 +248,16 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
 
     public void air(Air air) {
         this.air = air;
+    }
+
+    /** What the gas left in the ground: its sulfur seals pores, its acid alters the rock ({@link #gasChanged}). */
+    public void gas(Gas gas) {
+        this.gas = gas;
+    }
+
+    /** Told of every hydrothermal explosion, as it happens: the crater's blocks and the event are the listener's. */
+    public void explosions(java.util.function.Consumer<Explosion> explosions) {
+        this.explosions = explosions;
     }
 
     /** The lock-free view the shallow temperatures are written to; null: none. */
@@ -430,11 +488,14 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         int n = s.breaks(surface - fromM, surface - toM, breaks);
         for (int i = 0; i <= n; i++) {
             double b = i < n ? surface - breaks[i] : toM, middle = surface - (b < Double.POSITIVE_INFINITY ? (a + b) / 2 : a + 1);
-            double r = s.replaced(middle, dir), f = s.fracture(middle, dir);
-            sum += (r == r ? r * (b - a) : rockT(kTop, a, b, baseM)) + (f > 0 ? f * (b - a) : 0);
+            double r = s.replaced(middle, dir), f = s.fracture(middle, dir), alt = s.alteredAt(middle);
+            double piece = (r == r ? r * (b - a) : rockT(kTop, a, b, baseM)) + (f > 0 ? f * (b - a) : 0);
+            // clay beside the rock along the layer, and the pores the minerals filled
+            if (alt > 0 && b < Double.POSITIVE_INFINITY) piece = (1 - alt) * piece + alt * GroundStructure.CLAY_K * (b - a);
+            sum += piece * (1 - s.sealAt(middle));
             a = b;
         }
-        return sum * (1 - s.seal);
+        return sum;
     }
 
     /** Samples of the midpoint rule over a piece of the crust's curve with fractures beside it. */
@@ -442,18 +503,22 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
 
     /** Resistance (s) of a column with a structure to flow straight up from a depth to its surface. */
     private double structuredR(GroundStructure s, double kTop, double depthM) {
-        if (!(s.seal < 1)) return Double.POSITIVE_INFINITY;
         double surface = s.surfaceM, sum = 0, a = 0;
         int n = s.breaks(surface, surface - depthM, breaks);
         for (int i = 0; i <= n; i++) {
             double b = i < n ? surface - breaks[i] : depthM, middle = surface - (a + b) / 2;
-            double r = s.replaced(middle, GroundStructure.UP), f = s.fracture(middle, GroundStructure.UP);
-            if (r == r) sum += (b - a) / (r + f);
-            else if (!(f > 0)) sum += rockR(kTop, a, b);
-            else sum += fracturedR(kTop, f, a, b);
+            double r = s.replaced(middle, GroundStructure.UP), f = s.fracture(middle, GroundStructure.UP), piece;
+            if (r == r) piece = (b - a) / (r + f);
+            else if (!(f > 0)) piece = rockR(kTop, a, b);
+            else piece = fracturedR(kTop, f, a, b);
+            // clay in series with the rock, and the pores the minerals filled
+            double alt = s.alteredAt(middle), open = 1 - s.sealAt(middle);
+            if (alt > 0) piece = (1 - alt) * piece + alt * (b - a) / GroundStructure.CLAY_K;
+            if (!(open > 0)) return Double.POSITIVE_INFINITY;
+            sum += piece / open;
             a = b;
         }
-        return sum / (1 - s.seal);
+        return sum;
     }
 
     /** ∫ dz / (K_rock + K_fracture) between two depths: closed form where the rock's is constant, the midpoint rule in log depth on the curve. */
@@ -1224,18 +1289,27 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         int c = p.cell(x, z), size = 1 << p.shift;
         GeoScale scale = p.domain.scale;
         double dx = p.dxM;
-        double[] span = {Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        double[] span = {Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 0};
         fractured[0] = fractured[1] = fractured[2] = 0;
         stress.column(Math.floorDiv(x, size) * size, Math.floorDiv(z, size) * size, (bx, y, bz, cell) -> {
             double bottom = scale.elevationM(y), top = scale.elevationM(y + 1), dy = top - bottom;
             double aperture = GroundStructure.apertureM(cell.shearSlipM, cell.openingM, cell.open);
             if (!(aperture > 0)) return;
             GroundStructure.fractureK(aperture, cell.strikeRad(), cell.dipRad(), dx, dy, dy, fractured);
+            span[2] += GroundStructure.fracturePoreM3(aperture, cell.strikeRad(), cell.dipRad(), dx, dy);
             span[0] = Math.min(span[0], bottom);
             span[1] = Math.max(span[1], top);
         });
         double height = span[1] - span[0];
         if (!(height > 0) && p.fracTop[c] != p.fracTop[c]) return; // nothing before, nothing now
+        // new damage reopens sealed ground: the pores the fractures added in the seal's span are open
+        double grown = (height > 0 ? span[2] : 0) - p.fracPore[c];
+        if (grown != 0 && p.poreM3[c] == p.poreM3[c] && height > 0) {
+            double overlap = Math.min(span[1], p.sealTop(c)) - Math.max(span[0], p.sealBottom(c));
+            if (overlap > 0) p.poreM3[c] = (float) Math.max(0, p.poreM3[c] + grown * Math.min(1, overlap / height));
+        }
+        p.fracPore[c] = (float) (height > 0 ? span[2] : 0);
+        if (grown != 0) reseal(p, c);
         if (height > 0) {
             p.fracTop[c] = (float) span[1];
             p.fracBottom[c] = (float) span[0];
@@ -1660,24 +1734,26 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
 
     /** What the hydrothermal operator found in one column of cells. */
     @Override
-    public void column(int x, int z, double steamKg, double condensedTopKg, double boilingM, double topC, double topWPerM2K, double areaM2) {
+    public void column(Hydrothermal.Report r) {
+        int x = r.x, z = r.z;
         WaterPatch p = stepping;
         if (p == null || p.key != key(x, z)) return;
         int c = p.cell(x, z);
-        double perM2S = 1 / (areaM2 * steppingDt);
+        double steamKg = r.steamKg, perM2S = 1 / (r.areaM2 * steppingDt);
         p.steamFlux[c] = (float) (steamKg * perM2S);
-        p.boilingM[c] = (float) boilingM;
+        p.boilingM[c] = (float) r.boilingM;
         if (steamKg > 0) {
             take(p, c, steamKg, WaterBudget.Use.BOILING);
             steamed = true;
         }
         float shallow = Float.NaN;
+        double topC = r.topC;
         if (topC == topC && heat.covered(x, z)) {
             shallow = (float) topC; // under lava the ground gives nothing to the air
         } else if (topC == topC) {
             double transfer = surface.wet(x, z) ? HeatField.WATER_W_PER_M2K : HeatField.AIR_W_PER_M2K;
             double boil = WaterSaturation.saturationTemperatureC(WaterSaturation.atmosphericPressurePa(p.surfM[c]));
-            shallow = (float) Shallow.temperatureC(topC, topWPerM2K, transfer, air.airC(x, z), (condensedTopKg + steamKg) * perM2S, boil);
+            shallow = (float) Shallow.temperatureC(topC, r.topWPerM2K, transfer, air.airC(x, z), (r.condensedTopKg + steamKg) * perM2S, boil);
         }
         boolean changed = Float.compare(shallow, p.shallowC[c]) != 0;
         if (changed) {
@@ -1685,6 +1761,166 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             publish(p, c, shallow);
         }
         if (shallowListener != null && (changed || steamKg > 0)) shallowListener.shallowChanged(x, z);
+        // the minerals the fluid dropped, and the pores they fill
+        if (r.silicaKg > 0) deposit(p, c, r.silicaKg, r.silicaMeanM, r.silicaVarM2);
+        if (r.poreM3 == r.poreM3 && Float.compare((float) r.poreM3, p.poreM3[c]) != 0) {
+            p.poreM3[c] = (float) r.poreM3;
+            reseal(p, c);
+        }
+        if (r.blastMarginPa >= 0 && p.seal[c] >= 1) explode(p, c, r.blastFocusM, r.blastOverPa);
+    }
+
+    // ---- what the fluids leave: seal and alteration ----
+
+    /**
+     * Silica dropped in the ground of a column (kg), evenly between two elevations: booked on its
+     * ledger, and the seal follows. For tests and hosts; the hydrothermal operator's drops come with
+     * their own spread.
+     */
+    public void deposit(int x, int z, double silicaKg, double topM, double bottomM) {
+        WaterPatch p = claim(x, z);
+        if (p == null || !(topM >= bottomM)) return;
+        double half = (topM - bottomM) / 2;
+        deposit(p, p.cell(x, z), silicaKg, (topM + bottomM) / 2, half * half / 3);
+    }
+
+    /** Books dropped silica of a mean elevation and a variance of it (m²) on a column's ledger, and works out its seal. */
+    private void deposit(WaterPatch p, int c, double kg, double meanM, double varM2) {
+        if (!(kg > 0) || !(meanM == meanM)) return;
+        double held = p.silicaKg[c], total = held + kg, top = p.sealTop(c), bottom = p.sealBottom(c);
+        double before = p.sealMean[c], mean;
+        if (held > 0 && before == before) {
+            mean = (held * before + kg * meanM) / total;
+            double d0 = before - mean, d1 = meanM - mean;
+            p.sealVar[c] = (float) ((held * (p.sealVar[c] + d0 * d0) + kg * (varM2 + d1 * d1)) / total);
+        } else {
+            mean = meanM;
+            p.sealVar[c] = (float) varM2;
+        }
+        p.sealMean[c] = (float) mean;
+        p.silicaKg[c] = (float) total;
+        silicaDroppedKg += kg;
+        p.dirty = true;
+        // a span that moved by a share of its height changes the column's conductivity where it lies
+        double height = Math.max(p.sealTop(c) - p.sealBottom(c), 1e-3);
+        boolean moved = !(Math.abs(p.sealTop(c) - top) <= RESTRUCTURE_SHARE * height && Math.abs(p.sealBottom(c) - bottom) <= RESTRUCTURE_SHARE * height);
+        reseal(p, c, moved);
+    }
+
+    /**
+     * The seal of a column from its ledger: the volume of its silica and of the gas's sulfur over the
+     * pore volume of the span they lie in, at most 1. Nothing seals until the pores are measured.
+     */
+    private void reseal(WaterPatch p, int c) {
+        reseal(p, c, false);
+    }
+
+    private void reseal(WaterPatch p, int c, boolean force) {
+        double pores = p.poreM3[c], seal = p.seal[c];
+        if (pores == pores) {
+            double sulfur = gas == null ? 0 : gas.sulfurKgPerM2(p.x(c), p.z(c)) * p.areaM2 / SULFUR_DENSITY;
+            double filled = p.silicaKg[c] / QuartzSolubility.QUARTZ_DENSITY + sulfur;
+            seal = pores > 0 ? Math.min(1, filled / pores) : filled > 0 ? 1 : 0;
+        }
+        if (!force && !moved(p.seal[c], seal)) return;
+        p.seal[c] = (float) seal;
+        p.dirty = true;
+        restructured(p, c);
+    }
+
+    /** Whether a share moved enough to work a column's conductivity out again ({@link #RESTRUCTURE_SHARE}). */
+    private static boolean moved(double before, double now) {
+        if (before == now) return false;
+        if (now >= 1 || before >= 1 || before == 0 || now == 0) return true;
+        return Math.abs(now - before) > RESTRUCTURE_SHARE * (1 - Math.max(before, now));
+    }
+
+    /**
+     * The gas over a column changed: its sulfur fills pores, and its acid turns the rock to clay,
+     * {@code alteration = 1 − exp(−dose / D)} ({@link #ALTERATION_DOSE_PPM_S}), from the surface down to
+     * the water table, the vadose ground the acid condensate soaks (the deepest table it was seen at; flag).
+     */
+    public void gasChanged(int x, int z) {
+        if (gas == null) return;
+        WaterPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
+        if (p == null || !p.allocated() || p.stale) return;
+        int c = p.cell(x, z);
+        if (p.sealMean[c] == p.sealMean[c] || gas.sulfurKgPerM2(x, z) > 0) reseal(p, c);
+        double a = -Math.expm1(-gas.acidDosePpmS(x, z) / ALTERATION_DOSE_PPM_S);
+        double table = Math.min(p.head[c], p.surfM[c]);
+        boolean deeper = table == table && !(p.alterBottom[c] <= table);
+        if (!(a > 0) || !(deeper || moved(p.alteration[c], a))) return;
+        p.alteration[c] = (float) Math.min(1, a);
+        if (deeper) p.alterBottom[c] = (float) table;
+        p.dirty = true;
+        restructured(p, c);
+        if (alteredListener != null) alteredListener.accept(Keys.column(p.x(c), p.z(c)));
+    }
+
+    private java.util.function.LongConsumer alteredListener;
+
+    /** Told of a column whose alteration changed (by a block column in its middle): what the stress test's strength reads. */
+    public void onAltered(java.util.function.LongConsumer listener) {
+        this.alteredListener = listener;
+    }
+
+    /** How far acid turned the rock of a column to clay at an elevation (0..1): the per-column weakness. */
+    public double alteration(int x, int z, double elevationM) {
+        WaterPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
+        if (p == null || !p.allocated()) return 0;
+        int c = p.cell(x, z);
+        return p.alteration[c] > 0 && elevationM >= p.alterBottom[c] ? p.alteration[c] : 0;
+    }
+
+    /** How far acid turned the ground of a column to clay (0..1), whatever the depth: what its surface blocks show. */
+    public double alteration(int x, int z) {
+        WaterPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
+        return p == null || !p.allocated() ? 0 : p.alteration[p.cell(x, z)];
+    }
+
+    /** Share of the pores of a column the minerals filled (0..1). */
+    public double seal(int x, int z) {
+        WaterPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
+        return p == null || !p.allocated() ? 0 : p.seal[p.cell(x, z)];
+    }
+
+    /** Silica the water dropped in the ground of a column (kg): the ledger behind its seal. */
+    public double silicaKg(int x, int z) {
+        WaterPatch p = patches.isEmpty() && known.isEmpty() ? null : patch(key(x, z));
+        return p == null || !p.allocated() ? 0 : p.silicaKg[p.cell(x, z)];
+    }
+
+    /**
+     * The cap goes: a crater whose walls stand at the angle of repose from the focus up
+     * ({@link #CRATER_WALL_RAD}), its debris thrown out as an apron one radius wide around it, of the
+     * crater's volume (a cone: π R² d / 3, over the ring from R to 2R: d / 9 thick; no bulking, flag).
+     * The ground under the crater down to the focus is breccia, and what sealed it is gone with the cap.
+     */
+    private void explode(WaterPatch p, int c, double focusM, double overPa) {
+        double surfaceM = p.surfM[c], depth = surfaceM - focusM;
+        if (!(depth > 0)) return;
+        double radius = depth / Math.tan(CRATER_WALL_RAD), rim = depth / 9;
+        int x = p.x(c), z = p.z(c);
+        GeoScale scale = p.domain.scale;
+        double radiusBlocks = radius / scale.horizontalMetresPerBlock();
+        int size = 1 << p.shift, reach = (int) Math.ceil(radiusBlocks) + size;
+        for (int bz = Math.floorDiv(z - reach, size) * size; bz <= z + reach; bz += size) {
+            for (int bx = Math.floorDiv(x - reach, size) * size; bx <= x + reach; bx += size) {
+                boolean own = bx <= x && x < bx + size && bz <= z && z < bz + size;
+                if (!own && Math.hypot(bx + size / 2.0 - (x + 0.5), bz + size / 2.0 - (z + 0.5)) > radiusBlocks) continue;
+                WaterPatch q = claim(bx, bz);
+                if (q == null) continue;
+                int k = q.cell(bx, bz);
+                q.silicaKg[k] = 0;
+                q.sealMean[k] = q.poreM3[k] = Float.NaN;
+                q.sealVar[k] = 0;
+                q.seal[k] = 0;
+                q.dirty = true;
+            }
+        }
+        breccia(x, z, radius, surfaceM, focusM);
+        explosionCount++;
+        explosions.accept(new Explosion(x, (int) Math.floor(scale.yAtElevation(surfaceM)) - 1, z, depth, radius, rim, overPa));
     }
 
     private void publish(WaterPatch p, int c, float shallowC) {

@@ -146,6 +146,19 @@ public final class WorldRuntime implements AutoCloseable {
         caves.range(world::minY, world::maxY, () -> profile().lavaLevelObserved() ? profile().lavaLevelY() : HostWorld.UNKNOWN);
         this.gas = new GasField(surface, domains, this::domainAt, settings, water, heat, store);
         gas.view(view);
+        // what the gas leaves in the ground: sulfur that seals its pores, acid that turns it to clay
+        water.gas(new Groundwater.Gas() {
+            @Override
+            public double sulfurKgPerM2(int x, int z) {
+                return gas.sulfurKgPerM2(x, z);
+            }
+
+            @Override
+            public double acidDosePpmS(int x, int z) {
+                return gas.acidDosePpmS(x, z);
+            }
+        });
+        gas.listen(water::gasChanged);
         // the observer first: what it learns of a flooded cave holds the heads the same tick
         this.plumbing = new PlumbingWorld(heat, this::domainAt, domains, surface, water, gas, service, store);
         plumbing.bottomY(this::sourceY);
@@ -164,6 +177,11 @@ public final class WorldRuntime implements AutoCloseable {
         this.express = new BlockExpression(plumbing, surface, service, writes, view, settings);
         this.geo = new Geothermal(surface, domains, this::domainAt, settings, water, gas, heat, reads, service, writes, view, store);
         geo.air(this::airC);
+        // a hydrothermal explosion: its crater is written, and the volcano whose ground it is tells the host
+        water.explosions(e -> {
+            geo.crater(e);
+            plumbing.explosion(e);
+        });
         writes.receipt(BlockWriter.FEATURE, geo);
         engines.add(caves, 0.05);
         // before the heat field: what the magma gives the ground this tick is conducted this tick

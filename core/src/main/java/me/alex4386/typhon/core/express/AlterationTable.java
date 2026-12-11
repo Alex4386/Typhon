@@ -37,7 +37,7 @@ public final class AlterationTable {
         return switch (op) {
             case BAKE, KILL_TREE -> Plants.KILL;
             case CONTACT, CONTACT_AUREOLE, CONTACT_INNER, BURN_TREE -> Plants.REMOVE;
-            case OXIDIZE, SCORCH, KILL_PLANT, MELT_SNOW, EVAPORATE -> Plants.KEEP;
+            case OXIDIZE, SCORCH, KILL_PLANT, MELT_SNOW, EVAPORATE, ARGILLIZE -> Plants.KEEP;
         };
     }
 
@@ -49,7 +49,7 @@ public final class AlterationTable {
     public static boolean herbs(Alteration op) {
         return switch (op) {
             case BAKE, CONTACT, CONTACT_AUREOLE, CONTACT_INNER, KILL_PLANT, KILL_TREE, BURN_TREE -> true;
-            case OXIDIZE, SCORCH, MELT_SNOW, EVAPORATE -> false;
+            case OXIDIZE, SCORCH, MELT_SNOW, EVAPORATE, ARGILLIZE -> false;
         };
     }
 
@@ -108,12 +108,30 @@ public final class AlterationTable {
      * @param vanillaId the block's id, or null where the palette does not name it
      */
     public static BlockKind product(Alteration op, BlockKind kind, String vanillaId) {
+        if (op == Alteration.ARGILLIZE) return argillic(kind, vanillaId);
         if (op != Alteration.CONTACT_AUREOLE && op != Alteration.CONTACT_INNER) return null;
         return switch (kind) {
             case BASALT, PILLOW, ANDESITE, DACITE, RHYOLITE, SCORIA, TUFF, HYALOCLASTITE -> BlockKind.HORNFELS;
             case ROCK -> (NS + "stone").equals(vanillaId) ? BlockKind.HORNFELS : null;
             case DENSE_ROCK -> (NS + "deepslate").equals(vanillaId) ? BlockKind.HORNFELS : null;
             case SEDIMENT -> op == Alteration.CONTACT_INNER && (NS + "sandstone").equals(vanillaId) ? BlockKind.QUARTZITE : null;
+            default -> null;
+        };
+    }
+
+    /**
+     * What acid gas turns to argillic rock: rock with feldspar or volcanic glass to leach, of every grain
+     * class, and the world's own stone, deepslate and tuff by id ({@code ROCK} and {@code DENSE_ROCK}
+     * also hold cobble, bricks and the like, which are left). Not loose soil, sand or gravel (no rule;
+     * flag), not obsidian (glass leaches, but the block is kept for what it is), not ore, sulfur or
+     * clay, and not argillic rock again.
+     */
+    private static BlockKind argillic(BlockKind kind, String vanillaId) {
+        return switch (kind) {
+            case BASALT, PILLOW, ANDESITE, DACITE, RHYOLITE, SCORIA, TUFF, HYALOCLASTITE, ASH, DOLERITE, GABBRO, MICRODIORITE, DIORITE,
+                    GRANODIORITE, MICROGRANITE, GRANITE, HORNFELS -> BlockKind.ARGILLIC;
+            case ROCK -> (NS + "stone").equals(vanillaId) ? BlockKind.ARGILLIC : null;
+            case DENSE_ROCK -> (NS + "deepslate").equals(vanillaId) ? BlockKind.ARGILLIC : null;
             default -> null;
         };
     }
@@ -134,7 +152,7 @@ public final class AlterationTable {
             case SCORCH -> scorch(name);
             case MELT_SNOW -> melt(name);
             case EVAPORATE -> name.equals("water") ? "air" : null;
-            case KILL_PLANT, KILL_TREE, BURN_TREE -> null;
+            case KILL_PLANT, KILL_TREE, BURN_TREE, ARGILLIZE -> null;
         };
         return to == null ? null : NS + to;
     }

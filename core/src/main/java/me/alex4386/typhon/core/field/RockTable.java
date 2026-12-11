@@ -83,6 +83,10 @@ public final class RockTable {
                 // is 90–98 wt%; flag).
                 case HORNFELS -> row(kind, 2750, 2.8, 800, -10, 0.01, Double.NaN, 0.5, 15);
                 case QUARTZITE -> row(kind, 2650, 5.5, 750, -10, 0.01, 80, 0.2, 15);
+                // Argillic rock: the clay row (Freeze & Cherry 1979: clay 1e-12 to 1e-9 m/s), as the ground acid turned to
+                // kaolinite and alunite. Density, porosity and strength of clay; bound water of kaolinite, 14 wt%; silica
+                // NaN, as it keeps the composition of the rock it was (the leached silica stays near as residual silica; flag).
+                case ARGILLIC -> row(kind, 1800, 1.2, 1100, -9, 0.40, Double.NaN, 14.0, 0);
                 case GRAVEL -> row(kind, 2000, 1.5, 900, -3.5, 0.30, 66, 1.0, 0);
                 case SAND -> row(kind, 1800, 1.2, 900, -4, 0.35, 80, 0.5, 0);
                 case SOIL -> row(kind, 1500, 0.8, 1200, -5, 0.45, 66, 5.0, 0);

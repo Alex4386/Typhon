@@ -117,7 +117,7 @@ class GroundwaterBenchmark {
             }
             long passes = water.hydrothermal.passes;
             long pass = BenchmarkReport.best(10, () -> {
-                for (int i = 0; i < 50; i++) water.hydrothermal.chunk(0, 0, 64, water, (x, z, steam, condensed, boiling, topC, topG, area) -> {});
+                for (int i = 0; i < 50; i++) water.hydrothermal.chunk(0, 0, 64, water, r -> {});
             });
             int columns = (16 >> rig.domain.shift) * (16 >> rig.domain.shift);
             report.row("hydrothermal pass over one chunk, %d columns of 96 cells: %.0f ns per pass, %.1f ns per cell (%d passes in the warm-up)", columns,

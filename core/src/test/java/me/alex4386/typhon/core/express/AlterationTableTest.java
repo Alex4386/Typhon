@@ -100,4 +100,20 @@ class AlterationTableTest {
         assertEquals("minecraft:grass_block", AlterationTable.id("GRASS_BLOCK"));
         assertSame(Alteration.CONTACT, Alteration.of(Alteration.CONTACT.ordinal()));
     }
+
+    @Test
+    void acidTurnsRockToArgillicRockAndLeavesTheRest() {
+        for (BlockKind rock : new BlockKind[] {BlockKind.BASALT, BlockKind.ANDESITE, BlockKind.RHYOLITE, BlockKind.TUFF, BlockKind.SCORIA, BlockKind.ASH,
+                BlockKind.GRANITE, BlockKind.HORNFELS}) {
+            assertSame(BlockKind.ARGILLIC, AlterationTable.product(Alteration.ARGILLIZE, rock, null), rock.name());
+        }
+        assertSame(BlockKind.ARGILLIC, AlterationTable.product(Alteration.ARGILLIZE, BlockKind.ROCK, "minecraft:stone"));
+        assertSame(BlockKind.ARGILLIC, AlterationTable.product(Alteration.ARGILLIZE, BlockKind.DENSE_ROCK, "minecraft:deepslate"));
+        assertNull(AlterationTable.product(Alteration.ARGILLIZE, BlockKind.ROCK, "minecraft:cobblestone"), "what people built stays");
+        for (BlockKind kept : new BlockKind[] {BlockKind.SOIL, BlockKind.SAND, BlockKind.CLAY, BlockKind.ARGILLIC, BlockKind.SULFUR, BlockKind.OBSIDIAN, BlockKind.ORE}) {
+            assertNull(AlterationTable.product(Alteration.ARGILLIZE, kept, null), kept.name());
+        }
+        assertNull(AlterationTable.target(Alteration.ARGILLIZE, "minecraft:stone"), "no id rule: the kind rule places it");
+        assertSame(AlterationTable.Plants.KEEP, AlterationTable.plants(Alteration.ARGILLIZE));
+    }
 }

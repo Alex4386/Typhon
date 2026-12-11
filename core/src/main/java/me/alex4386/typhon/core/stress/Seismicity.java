@@ -133,6 +133,18 @@ public final class Seismicity {
         double elevationM(int x, int z);
     }
 
+    /**
+     * How far acid turned the rock at a point to clay (0..1): altered ground is weak. The tensile
+     * strength, and with it the cohesion 2T, falls with the share of clay, which has none (the CLAY
+     * row; flag: clay's own few kPa of cohesion are left out).
+     */
+    @FunctionalInterface
+    public interface Weakness {
+        Weakness NONE = (x, z, elevationM) -> 0;
+
+        double alteration(int x, int z, double elevationM);
+    }
+
     // ---- state ----
 
     private static final class Tracked {
@@ -169,6 +181,9 @@ public final class Seismicity {
     private final int size, bottomY, originX, originZ;
     private final double shearModulus, poisson, lambda, friction, residual, consumption, metresPerBlock, dxM;
     private final Surface surface;
+    private Weakness weakness = Weakness.NONE;
+    /** Columns of cells (by their origin block) whose rock was weakened: their tracked cells are tested again. */
+    private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet weakened = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
 
     private final Long2ObjectOpenHashMap<Tracked> tracked = new Long2ObjectOpenHashMap<>();
     /** Tracked cells by the water patch (256 × 256 columns) they stand in. */
@@ -235,6 +250,37 @@ public final class Seismicity {
         this.metresPerBlock = scale.horizontalMetresPerBlock();
         this.dxM = grid.dxM();
         this.field = new StressField(crust, shearModulusPa, poisson, metresPerBlock);
+    }
+
+    /** Where the alteration of the rock is read from. */
+    public void weakness(Weakness weakness) {
+        this.weakness = weakness;
+    }
+
+    /** The rock of the column holding block x, z was weakened (or healed): its tracked cells are tested again, within the budget. */
+    public void weakened(int x, int z) {
+        weakened.add(Keys.column(cellX(x), cellX(z)));
+    }
+
+    /** Tensile strength of the intact rock at a cell's middle (Pa): the crust's, less what acid turned to clay. */
+    private double tensilePa(double xc, double zc, double elevationM) {
+        double a = weakness.alteration((int) Math.floor(xc), (int) Math.floor(zc), elevationM);
+        return crust.tensileStrengthPa(elevationM) * (1 - Math.clamp(a, 0, 1));
+    }
+
+    /** Queues the tracked cells of the weakened columns for a test, while the budget lasts. */
+    private void weak(StepBudget budget) {
+        while (!weakened.isEmpty() && !budget.spent()) {
+            long column = weakened.removeFirstLong();
+            int x = Keys.columnX(column), z = Keys.columnZ(column);
+            LongArrayList list = byPatch.get(patchOf(x, z));
+            if (list == null) continue;
+            for (int i = 0; i < list.size(); i++) {
+                Tracked t = tracked.get(list.getLong(i));
+                if (t != null && t.x == x && t.z == z) enqueue(list.getLong(i));
+            }
+            budget.work(1 + (list.size() >> 4));
+        }
     }
 
     /** Cells whose margin is known. */
@@ -309,7 +355,7 @@ public final class Seismicity {
         StressCells.Cell cell = cells.get(cx, y, cz);
         if (cell != null && cell.damage > 0) return null;
         double xc = cx + size / 2.0, zc = cz + size / 2.0, elevation = scale.elevationM(y + 0.5);
-        double r = Math.min(dxM, scale.elevationM(y + 1) - scale.elevationM(y)) / 2, drop = crust.tensileStrengthPa(elevation);
+        double r = Math.min(dxM, scale.elevationM(y + 1) - scale.elevationM(y)) / 2, drop = tensilePa(xc, zc, elevation);
         double slip = 8 * (1 - poisson) * drop * r / (3 * Math.PI * shearModulus), l2 = lambda + 2 * shearModulus;
         double moment = Math.PI * r * r * slip * Math.sqrt((l2 * l2 + 2 * lambda * lambda) / 2);
         if (cell == null) cell = cells.make(cx, y, cz);
@@ -347,6 +393,7 @@ public final class Seismicity {
         dueLinear();
         // the pore pressures queue what they can break, then the queue is tested; the rest goes on next step
         chargePore(budget);
+        weak(budget);
         while (!queue.isEmpty() && !budget.spent()) {
             long k = queue.dequeueLong();
             queued.remove(k);
@@ -978,7 +1025,7 @@ public final class Seismicity {
                 dip = sd[1];
             }
         } else {
-            Failure.Result result = Failure.test(sample.stress, pore, crust.tensileStrengthPa(elevation), friction, sample.tieE, sample.tieN);
+            Failure.Result result = Failure.test(sample.stress, pore, tensilePa(xc, zc, elevation), friction, sample.tieE, sample.tieN);
             margin = result.marginPa();
             mode = result.mode();
             strike = result.strikeRad();

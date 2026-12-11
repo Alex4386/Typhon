@@ -49,6 +49,10 @@
       "required": false
     },
     {
+      "id": "typhon:argillic",
+      "required": false
+    },
+    {
       "id": "typhon:magnetite_ore",
       "required": false
     },

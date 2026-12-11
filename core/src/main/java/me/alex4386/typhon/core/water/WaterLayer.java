@@ -17,8 +17,9 @@ import java.io.IOException;
  * (as a raw double, so that the water budget holds across a save), the flags, the kind of the surface
  * block, the specific yield the storage is counted with, the level of standing water, the flooded
  * cave level, the shallow temperature and the steam flux; and the permeability structure: the
- * fractures projected from {@code stress.cells}, the lava rock and conduit breccia, seal, alteration
- * and the frozen dikes across its faces.
+ * fractures projected from {@code stress.cells} and their pore volume, the lava rock and conduit
+ * breccia, the silica ledger with its span and pores, seal, alteration and its depth, and the frozen
+ * dikes across its faces.
  *
  * <p>Nothing is compared with blocks when a region is read: what holds a head at a level (surface
  * water, flooded caves) is derived again from the observations that follow.
@@ -39,7 +40,7 @@ final class WaterLayer implements RegionLayer<WaterPatch> {
 
     @Override
     public int version() {
-        return 2;
+        return 3;
     }
 
     @Override
@@ -101,7 +102,7 @@ final class WaterLayer implements RegionLayer<WaterPatch> {
             p.steamFlux[c] = in.readFloat();
             for (float[] a : structure) a[c] = in.readFloat();
             if (!(p.fracX[c] >= 0 && p.fracZ[c] >= 0 && p.fracUp[c] >= 0 && p.seal[c] >= 0 && p.seal[c] <= 1 && p.alteration[c] >= 0
-                    && p.alteration[c] <= 1 && p.damX[c] >= 0 && p.damZ[c] >= 0))
+                    && p.alteration[c] <= 1 && p.damX[c] >= 0 && p.damZ[c] >= 0 && p.silicaKg[c] >= 0 && p.sealVar[c] >= 0 && p.fracPore[c] >= 0 && !(p.poreM3[c] < 0)))
                 throw new IOException("a column of ground structure that cannot be");
             p.fix[c] = Groundwater.fixOf(p.flags[c]);
             if (!Double.isFinite(p.head[c]) || p.topKind[c] < WaterPatch.UNKNOWN_KIND || p.topKind[c] >= kinds || !(p.yield[c] > 0)
@@ -114,7 +115,7 @@ final class WaterLayer implements RegionLayer<WaterPatch> {
     /** The saved arrays of the permeability structure, in their order on disk. */
     private static float[][] structure(WaterPatch p) {
         return new float[][] {p.fracTop, p.fracBottom, p.fracX, p.fracZ, p.fracUp, p.lavaTop, p.lavaBase, p.brecciaTop, p.brecciaBottom, p.seal,
-                p.alteration, p.damX, p.damZ, p.damTopX, p.damTopZ};
+                p.alteration, p.damX, p.damZ, p.damTopX, p.damTopZ, p.silicaKg, p.sealMean, p.sealVar, p.poreM3, p.fracPore, p.alterBottom};
     }
 
     /** Nothing to compare: the observations that follow a load derive the fixed heads again. */

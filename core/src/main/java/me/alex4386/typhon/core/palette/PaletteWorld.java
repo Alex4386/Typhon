@@ -119,7 +119,7 @@ public final class PaletteWorld implements HostWorld {
         for (int i = 0; i < n; i++) {
             Alteration op = Alteration.of(ops[i]);
             BlockKind to = null;
-            if (op == Alteration.CONTACT_AUREOLE || op == Alteration.CONTACT_INNER) {
+            if (op == Alteration.CONTACT_AUREOLE || op == Alteration.CONTACT_INNER || op == Alteration.ARGILLIZE) {
                 int id = host.paletteId(xs[i], ys[i], zs[i]);
                 to = AlterationTable.product(op, kind(xs[i], ys[i], zs[i]), id < 0 ? null : Palette.ids().get(id));
             }

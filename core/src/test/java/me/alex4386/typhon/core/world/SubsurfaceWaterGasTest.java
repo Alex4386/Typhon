@@ -173,6 +173,12 @@ class SubsurfaceWaterGasTest {
             assertEquals(runtime.fields.groundC(8, 8), runtime.view().groundC(8, 8), 0.05, "the view shows the shallow temperature (to its 0.05 K quantum)");
             assertEquals(runtime.water.shallowC(8, 8), runtime.view().groundC(8, 8), 0.05);
 
+            // the column boils all the way up: gas let out under it meets no water. Read before the gas:
+            // its acid turns the ground to clay, which wakes the water for passes of a few seconds, and
+            // how far a column boils in such a short pass is not the steady state (S8 step 5)
+            assertEquals(0, runtime.water.scrubLengthM(8, 8, 100));
+            assertTrue(runtime.water.scrubLengthM(70, 70, 100) > 0);
+
             // gas let out under the steaming column comes out with the steam; elsewhere it waits in the ground
             runtime.gas.injectSubsurface(8, 61, 8, GasSpecies.CO2, 5e4, uid);
             runtime.gas.injectSubsurface(8, 61, 8, GasSpecies.SO2, 500, uid);
@@ -183,8 +189,6 @@ class SubsurfaceWaterGasTest {
             GasBudget gas = runtime.gas.budget(uid);
             assertEquals(5e4, gas.releasedKg[GasSpecies.CO2.ordinal()], 1, "all of it, and a first trace of the other");
             assertEquals(0, gas.scrubbedKg[GasSpecies.SO2.ordinal()], "water that boils all the way up scrubs nothing: a dry fumarole");
-            assertEquals(0, runtime.water.scrubLengthM(8, 8, 100));
-            assertTrue(runtime.water.scrubLengthM(70, 70, 100) > 0);
             assertTrue(runtime.fields.ppm(GasSpecies.SO2, 8, FLOOR + 1, 8) + runtime.fields.ppm(GasSpecies.H2S, 8, FLOOR + 1, 8) > 0);
             for (GasSpecies species : new GasSpecies[] {GasSpecies.CO2, GasSpecies.SO2, GasSpecies.H2S})
                 assertEquals(runtime.gas.totalBudget().expectedHeldKg(species), runtime.gas.heldKg(species), 1e-6, species + " is booked");
@@ -193,7 +197,7 @@ class SubsurfaceWaterGasTest {
             FieldSample sample = new FieldSample();
             runtime.fields.sample(8, FLOOR, 8, sample);
             assertEquals(runtime.water.tableDepthM(8, 8), sample.tableDepthM, 1e-9);
-            assertEquals(steam, sample.steamFluxKgPerM2S, 1e-12);
+            assertEquals(runtime.fields.steamFluxKgPerM2S(8, 8), sample.steamFluxKgPerM2S, 1e-12);
             assertEquals(runtime.fields.ppm(GasSpecies.CO2, 8, FLOOR, 8), sample.co2Ppm, 1e-9);
             me.alex4386.typhon.core.inspect.InspectSample inspected = runtime.inspect.sample(8, FLOOR, 8);
             for (InspectLayer layer : InspectLayer.values()) assertEquals(Inspector.line(layer, inspected), runtime.inspect.line(layer, 8, FLOOR, 8));

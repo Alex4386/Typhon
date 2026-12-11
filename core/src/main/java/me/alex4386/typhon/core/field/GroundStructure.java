@@ -5,9 +5,11 @@ import me.alex4386.typhon.core.platform.BlockKind;
 /**
  * The permeability structure of one column of ground, as the groundwater, the hydrothermal operator
  * and the gas read it: what replaces the rock's own conductivity over a depth range, what fractures add
- * to it, and what seals it. {@code K = (K_rock + K_fracture) × (1 − seal)} at each elevation, with
- * {@code K_rock} the kind of rock and the crust's depth curve unless a deposit replaces it there. This
- * is {@code K_rock × (1 + damage) × (1 − seal)} with {@code damage = K_fracture / K_rock}.
+ * to it, what acid turned to clay, and what minerals seal. {@code K = (K_rock + K_fracture) × (1 − seal)}
+ * at each elevation, with {@code K_rock} the kind of rock and the crust's depth curve unless a deposit
+ * replaces it there. This is {@code K_rock × (1 + damage) × (1 − seal)} with
+ * {@code damage = K_fracture / K_rock}. The seal acts over the span its minerals were dropped in, the
+ * alteration from the surface down to where the acid reached ({@link #k}).
  *
  * <p>Directions: 0 along x, 1 along z, 2 vertical. Elevations in m above the datum; NaN where a range
  * is absent. Conductivities in m/s of cold water, not scaled by any speed.
@@ -92,7 +94,12 @@ public final class GroundStructure {
     /** Fractures between these elevations, and the conductivity they add along x, z and up. */
     public double fractureTopM = Double.NaN, fractureBottomM = Double.NaN;
     public final double[] fractureK = new double[3];
-    public double seal;
+    /** Share of the pores the minerals filled (0..1), over the elevations they were dropped in. */
+    public double seal, sealTopM = Double.NaN, sealBottomM = Double.NaN;
+    /** Pore volume of the fractures over their span (m³): what a deposit fills before the rock's own pores. */
+    public double fracturePoreM3;
+    /** How far acid turned the rock to clay (0..1), from the surface down to this elevation. */
+    public double alteration, alterBottomM = Double.NaN;
     /**
      * Frozen dikes crossing the faces towards +x and +z: their summed thickness over their
      * conductivity (s), up to the highest tip among them (m). The face carries water across them in
@@ -104,7 +111,8 @@ public final class GroundStructure {
         lavaTopM = lavaBaseM = brecciaTopM = brecciaBottomM = fractureTopM = fractureBottomM = Double.NaN;
         lavaEdge = false;
         fractureK[0] = fractureK[1] = fractureK[2] = 0;
-        seal = 0;
+        seal = alteration = fracturePoreM3 = 0;
+        sealTopM = sealBottomM = alterBottomM = Double.NaN;
         damS[0] = damS[1] = 0;
         damTopM[0] = damTopM[1] = Double.NaN;
         return this;
@@ -112,7 +120,37 @@ public final class GroundStructure {
 
     /** Whether anything here changes the conductivity of the column itself (dams act on faces only). */
     public boolean any() {
-        return lavaTopM == lavaTopM || brecciaTopM == brecciaTopM || fractureTopM == fractureTopM || seal > 0;
+        return lavaTopM == lavaTopM || brecciaTopM == brecciaTopM || fractureTopM == fractureTopM || seal > 0 || alteration > 0;
+    }
+
+    /**
+     * Conductivity of argillic rock (m/s): the clay row, 1e-9 (Freeze &amp; Cherry 1979, table 2.2: clay
+     * 1e-12 to 1e-9 m/s; the top, as altered rock keeps some of its joints; flag).
+     */
+    public static final double CLAY_K = RockTable.hydraulicConductivity(BlockKind.CLAY);
+
+    /** The share of the ground turned to clay at an elevation: the alteration from the surface down to its bottom. */
+    public double alteredAt(double elevationM) {
+        return alteration > 0 && elevationM >= alterBottomM ? alteration : 0;
+    }
+
+    /** The share of the pores sealed at an elevation. */
+    public double sealAt(double elevationM) {
+        return seal > 0 && in(elevationM, sealTopM, sealBottomM) ? seal : 0;
+    }
+
+    /**
+     * What alteration makes of a conductivity: the clay as a share {@code a} of the ground, mixed with
+     * the rock by the geometric mean, {@code k^(1−a) · K_clay^a}, the same in every direction. Clay
+     * that alteration spreads through the rock is not a layer: the geometric mean is the effective
+     * conductivity of ground whose conductivity varies at random from place to place (Matheron 1967;
+     * Gelhar 1993), between the bounds of side by side (arithmetic) and in series (harmonic). The
+     * harmonic bound would make 1 % of clay a cap (flag: a closure).
+     */
+    public static double altered(double k, double a, int dir) {
+        if (!(a > 0)) return k;
+        if (!(k > 0)) return 0;
+        return a >= 1 ? CLAY_K : Math.exp((1 - a) * Math.log(k) + a * Math.log(CLAY_K));
     }
 
     private static boolean in(double e, double top, double bottom) {
@@ -148,14 +186,19 @@ public final class GroundStructure {
     /** Conductivity at an elevation in a direction, given the rock's own there (m/s). */
     public double k(double elevationM, int dir, double rockK) {
         double r = replaced(elevationM, dir);
-        return ((r == r ? r : rockK) + fracture(elevationM, dir)) * (1 - seal);
+        double k = altered((r == r ? r : rockK) + fracture(elevationM, dir), alteredAt(elevationM), dir);
+        return k * (1 - sealAt(elevationM));
     }
 
-    /** The elevations where the structure changes, highest first, that lie strictly between two elevations; at most eight. */
+    /** The most elevations {@link #breaks} gives. */
+    public static final int MAX_BREAKS = 11;
+
+    /** The elevations where the structure changes, highest first, that lie strictly between two elevations; at most {@link #MAX_BREAKS}. */
     public int breaks(double topM, double bottomM, double[] out) {
         int n = 0;
         double rubble = lavaEdge ? Double.NaN : rubbleM();
-        double[] all = {lavaTopM, lavaTopM - rubble, lavaBaseM + rubble, lavaBaseM, brecciaTopM, brecciaBottomM, fractureTopM, fractureBottomM};
+        double[] all = {lavaTopM, lavaTopM - rubble, lavaBaseM + rubble, lavaBaseM, brecciaTopM, brecciaBottomM, fractureTopM, fractureBottomM,
+                sealTopM, sealBottomM, alteration > 0 ? alterBottomM : Double.NaN};
         for (double e : all) if (e < topM && e > bottomM) out[n++] = e;
         java.util.Arrays.sort(out, 0, n);
         for (int i = 0, j = n - 1; i < j; i++, j--) {
@@ -190,6 +233,18 @@ public final class GroundStructure {
         out[X] += k * (1 - nx * nx);
         out[Z] += k * (1 - nz * nz);
         out[UP] += k * (1 - nu * nu);
+    }
+
+    /**
+     * Pore volume (m³) one fracture per cell opens in a cell of {@code dxM} × {@code dxM} × {@code dyM}:
+     * its aperture over its spacing (as {@link #fractureK} takes it) times the cell's volume. The whole
+     * aperture: the laminar limit bounds the flow, not the space.
+     */
+    public static double fracturePoreM3(double apertureM, double strikeRad, double dipRad, double dxM, double dyM) {
+        if (!(apertureM > 0)) return 0;
+        double sd = Math.sin(dipRad), nx = sd * Math.sin(strikeRad), nz = sd * Math.cos(strikeRad), nu = Math.cos(dipRad);
+        double spacing = (Math.abs(nx) + Math.abs(nz)) * dxM + Math.abs(nu) * dyM;
+        return apertureM / spacing * dxM * dxM * dyM;
     }
 
     /**

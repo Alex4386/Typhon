@@ -80,7 +80,13 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
     /** Steps a pool waits before its changed blocks are read, a refused feature before it tries again, and between two cues to a player. */
     static final int CHECK_STEPS = 100, RETRY_STEPS = 100, CUE_STEPS = 40;
     private static final int MAX_EFFECTS = 4096, SULFUR_PER_PASS = 4, SWEEP_COLUMNS = 8, WORK_UNITS = 4;
-    private static final int MELT = 1, HOT = 2, BURN = 4, SOUR = 8;
+    private static final int MELT = 1, HOT = 2, BURN = 4, SOUR = 8, CLAY = 16;
+    /**
+     * A block of the ground is written as argillic rock where acid turned at least half of the column's
+     * rock to clay: the block shows what most of it is (as a block is glass only where it all cooled
+     * fast enough, a rule of the palette).
+     */
+    public static final double ARGILLIC_SHARE = 0.5;
     private static final int[] DX = {-1, 1, 0, 0}, DZ = {0, 0, -1, 1};
     private static final double WATER_DENSITY = Groundwater.WATER_DENSITY;
 
@@ -428,7 +434,109 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         }
         for (int i = working.size() - 1; i >= kept; i--) working.remove(i);
         if (viewers > 0) show(budget);
+        if (!craters.isEmpty()) craters(budget);
         effectsS = clockS;
+    }
+
+    // ---- steam-blast craters ----
+
+    /** A crater being written: its focus column, its radius (blocks), its depth and apron (m), the columns of its square done, and where to look next. */
+    private static final class Crater {
+        final int x, z, reach, side;
+        final double radiusBlocks, depthM, rimM;
+        final java.util.BitSet done = new java.util.BitSet();
+        int cursor, left;
+
+        Crater(int x, int z, double radiusBlocks, double depthM, double rimM) {
+            this.x = x;
+            this.z = z;
+            this.radiusBlocks = radiusBlocks;
+            this.depthM = depthM;
+            this.rimM = rimM;
+            this.reach = (int) Math.ceil(2 * radiusBlocks);
+            this.side = 2 * reach + 1;
+            for (int i = 0; i < side * side; i++) {
+                if (Math.hypot(i % side - reach, i / side - reach) <= 2 * radiusBlocks) left++;
+                else done.set(i);
+            }
+        }
+    }
+
+    private final ArrayList<Crater> craters = new ArrayList<>();
+    /** Since the engine was made: blocks a crater dug out and blocks of its apron, queued. */
+    public long craterDug, apronBlocks;
+
+    /**
+     * A hydrothermal explosion threw out its cap: the crater and its apron are written directly, until
+     * the products stage throws ejecta. The crater is a cone from the ground down to the focus depth
+     * at its middle; the apron, the debris, stands {@code rimM} thick from one to two radii (the
+     * groundwater's {@link Groundwater#CRATER_WALL_RAD}). Its blocks are argillic rock: the deposits of
+     * hydrothermal eruptions are clay-rich breccia of the altered cap (Browne &amp; Lawless 2001). A
+     * column not read yet is asked for, and the crater waits for it. Within the feature class's share,
+     * over steps.
+     */
+    public void crater(Groundwater.Explosion e) {
+        ScaleDomain domain = domainAt.at(e.x(), e.z());
+        if (domain == null) return;
+        craters.add(new Crater(e.x(), e.z(), e.craterRadiusM() / domain.scale.horizontalMetresPerBlock(), e.focusDepthM(), e.rimM()));
+    }
+
+    /** Craters waiting for blocks. */
+    public int cratersPending() {
+        return craters.size();
+    }
+
+    private void craters(StepBudget budget) {
+        for (int k = 0; k < craters.size() && !budget.spent(); ) {
+            Crater c = craters.get(k);
+            int n = c.side * c.side;
+            // once round the square: columns not read yet are asked for and looked at again on a later round
+            for (int seen = 0; seen < n && c.left > 0 && !budget.spent(); seen++) {
+                int i = c.cursor;
+                c.cursor = (c.cursor + 1) % n;
+                if (c.done.get(i)) continue;
+                budget.work(1);
+                int x = c.x - c.reach + i % c.side, z = c.z - c.reach + i / c.side;
+                double r = Math.hypot(x - c.x, z - c.z);
+                ScaleDomain domain = domainAt.at(x, z);
+                if (domain == null) {
+                    c.done.set(i);
+                    c.left--;
+                    continue;
+                }
+                GeoScale scale = domain.scale;
+                int top = reads.floorY(x, z, surface.topY(x, z, scale.datumY()));
+                if (top == HostWorld.UNKNOWN) continue; // asked for
+                double ground = scale.elevationM(top + 1);
+                int lo, hi;
+                if (r <= c.radiusBlocks) {
+                    double floorM = ground - c.depthM * (1 - r / c.radiusBlocks);
+                    lo = (int) Math.ceil(scale.yAtElevation(floorM) - 0.5);
+                    hi = top;
+                } else {
+                    lo = top + 1;
+                    hi = (int) Math.ceil(scale.yAtElevation(ground + c.rimM) - 0.5) - 1;
+                }
+                int blocks = Math.max(0, hi - lo + 1);
+                if (blocks > 0 && writes.allowance(BlockWriter.FEATURE) < blocks) {
+                    writes.unmet(BlockWriter.FEATURE, blocks);
+                    return;
+                }
+                for (int y = lo; y <= hi; y++) {
+                    if (r <= c.radiusBlocks) {
+                        writes.place(BlockWriter.FEATURE, x, y, z, BlockKind.AIR, BlockWriter.MODE_NATURAL);
+                        craterDug++;
+                    } else {
+                        writes.place(BlockWriter.FEATURE, x, y, z, BlockKind.ARGILLIC, BlockWriter.MODE_FILL);
+                        apronBlocks++;
+                    }
+                }
+                c.done.set(i);
+                c.left--;
+            }
+            if (c.left == 0) craters.remove(k);
+            else k++;
+        }
     }
 
     /** Whether nothing is left to keep a feature for. */
@@ -489,7 +597,8 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         f.seenS = clockS;
         // the ground is gone over again only when what it is owed has changed
         f.alterWant = (EffectRules.melts(t) ? MELT : 0) | (EffectRules.woodBurns(t) ? BURN : t > EffectRules.PLANT_C ? HOT : 0)
-                | (EffectRules.plantsTolerate(t, gas.ppm(GasSpecies.SO2, x, top + 1, z)) ? 0 : SOUR);
+                | (EffectRules.plantsTolerate(t, gas.ppm(GasSpecies.SO2, x, top + 1, z)) ? 0 : SOUR)
+                | (water.alteration(x, z) >= ARGILLIC_SHARE ? CLAY : 0);
         boolean fresh = (f.alterWant & ~f.alterDone) != 0;
         f.alterDone &= f.alterWant;
         if (fresh && f.altered) {
@@ -881,6 +990,7 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         if (mode == BlockWriter.MODE_ALTER) return;
         BlockKind kind = BlockKind.values()[kindOrdinal];
         if (done) reads.invalidate(x, z);
+        if (kind == BlockKind.ARGILLIC) return; // a crater's apron: nothing of a feature
         switch (kind) {
             case SULFUR, SULFUR_SPIKE -> {
                 Feature f = featureAt(x, z);
@@ -1113,10 +1223,11 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         int x0 = p.x0(f.cell), z0 = p.z0(f.cell);
         int want = f.alterWant;
         boolean melts = (want & MELT) != 0, burns = (want & BURN) != 0, hot = (want & HOT) != 0, sour = !burns && !hot && (want & SOUR) != 0;
+        boolean clay = (want & CLAY) != 0;
         if (f.sweep == 0 && !f.altered) f.alterDone = want;
         for (int n = SWEEP_COLUMNS; n > 0 && f.sweep < p.columns; n--, f.sweep++) {
-            if (writes.allowance(BlockWriter.ALTER) < 4) {
-                writes.unmet(BlockWriter.ALTER, 4);
+            if (writes.allowance(BlockWriter.ALTER) < 5) {
+                writes.unmet(BlockWriter.ALTER, 5);
                 return false;
             }
             int x = x0 + f.sweep % p.side, z = z0 + f.sweep / p.side, y = floor(p, x, z);
@@ -1135,6 +1246,8 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
                 } else if (sour) {
                     alter(x, y + 1, z, Alteration.KILL_PLANT);
                 }
+                // the bleached ground: the block a player stands on, where most of the rock is clay
+                if (clay) alter(x, y, z, Alteration.ARGILLIZE);
             }
             int standing = reads.water(x, z);
             if (standing > 0 && boiling && evaporation && !(f.depth > 0 && x == f.ax && z == f.az)) {

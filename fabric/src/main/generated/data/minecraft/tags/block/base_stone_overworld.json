@@ -47,6 +47,10 @@
     {
       "id": "typhon:quartzite",
       "required": false
+    },
+    {
+      "id": "typhon:argillic",
+      "required": false
     }
   ]
 }

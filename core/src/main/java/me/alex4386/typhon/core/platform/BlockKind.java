@@ -80,5 +80,8 @@ public enum BlockKind {
     /** Rock with gold; also the world's own gold ore. */
     GOLD_ORE, DEEPSLATE_GOLD_ORE,
     /** A block that is wholly sulfide or magnetite: massive ore. Also the world's raw iron blocks. */
-    MASSIVE_ORE
+    MASSIVE_ORE,
+    // Hydrothermal rock (S8): what acid gas leaves of the ground.
+    /** Rock that acid gas turned to clay (kaolinite, alunite): bleached, soft, tight. Of the crust's composition. */
+    ARGILLIC
 }

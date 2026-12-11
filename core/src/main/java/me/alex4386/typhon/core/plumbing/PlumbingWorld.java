@@ -92,6 +92,10 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         if (water != null) water.onPatchStepped(key -> {
             for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).poreChanged(key);
         });
+        if (water != null) water.onAltered(column -> {
+            int x = me.alex4386.typhon.core.platform.Keys.columnX(column), z = me.alex4386.typhon.core.platform.Keys.columnZ(column);
+            for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).weakened(x, z);
+        });
         // what the ground gives way to is booked where it happens, as a point source at its depth
         cells.displaced = (x, y, z, v) -> {
             if (!bookDisplaced) return;
@@ -269,6 +273,12 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     }
 
     // ---- stepping ----
+
+    /** A hydrothermal explosion: the volcano whose ground it is tells the host ({@link PlumbingEvent.HydrothermalExplosion}). */
+    public void explosion(Groundwater.Explosion e) {
+        Plumbing owner = volcanoAt(e.x(), e.z());
+        if (owner != null) owner.event(new PlumbingEvent.HydrothermalExplosion(e.x(), e.y(), e.z(), e.focusDepthM(), e.craterRadiusM(), e.overpressurePa()));
+    }
 
     /** The volcano a column's magma is booked with: the owner of its domain, else the nearest site; null in a world without volcanoes. */
     public Plumbing volcanoAt(int x, int z) {

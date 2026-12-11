@@ -212,6 +212,8 @@ public class VolcanoAutoStart {
             plumbing.drainEvents(event -> {
                 if (event instanceof PlumbingEvent.RoofCollapse roof) collapsedM3 = Math.max(collapsedM3, roof.volumeM3());
                 else if (event instanceof PlumbingEvent.Quake quake) quakes.add(quake.event());
+                else if (event instanceof PlumbingEvent.HydrothermalExplosion blast) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
+                        "Hydrothermal explosion at %d %d %d: a crater %.0f m across", blast.x(), blast.y(), blast.z(), 2 * blast.craterRadiusM()));
                 else if (event instanceof PlumbingEvent.SprintEnded sprint) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
                         "Sprint ended after %.0f years%s", sprint.yearsDone(), sprint.atEruption() ? ": a dike reached the surface" : ""));
             });

@@ -52,17 +52,51 @@ public final class Hydrothermal {
 
     /** Told what the operator found and did in each column of cells of a chunk it ran on. */
     public interface Columns {
+        /** One column of cells; the report is reused for the next column, so nothing of it is to be kept. */
+        void column(Report r);
+    }
+
+    /** What the operator found and did in one column of cells in one pass. */
+    public static final class Report {
+        /** A block column in the middle of the column of cells. */
+        public int x, z;
+        /** Steam that left through the surface in this pass (kg): to be taken from the groundwater. */
+        public double steamKg;
+        /** Steam that condensed in the top cell in this pass (kg). */
+        public double condensedTopKg;
+        /** Steam made in the column, and steam condensed anywhere in it, in this pass (kg): the ledgers of the boiling and cooling fluid. */
+        public double boiledKg, condensedKg;
+        /** Height of saturated rock at or above its boiling point (m). */
+        public double boilingM;
+        /** Temperature of the top rock cell (°C); NaN if the field holds no section there. */
+        public double topC;
+        /** Conductance from the middle of that cell to its top (W/m²/K), with the domain's conduction speed. */
+        public double topWPerM2K;
+        /** Plan area of the column of cells (m²). */
+        public double areaM2;
         /**
-         * @param x,z a block column in the middle of the column of cells
-         * @param steamKg steam that left through the surface in this pass (kg): to be taken from the groundwater
-         * @param condensedTopKg steam that condensed in the top cell in this pass (kg)
-         * @param boilingM height of saturated rock at or above its boiling point (m)
-         * @param topC temperature of the top rock cell (°C); NaN if the field holds no section there
-         * @param topWPerM2K conductance from the middle of that cell to its top (W/m²/K), with the domain's conduction speed
-         * @param areaM2 plan area of the column of cells (m²)
+         * Silica the water dropped in the column in this pass (kg), the mean elevation it dropped at (m; NaN:
+         * none) and the variance of that elevation (m², each drop spread evenly over its cell).
          */
-        void column(int x, int z, double steamKg, double condensedTopKg, double boilingM, double topC, double topWPerM2K,
-                    double areaM2);
+        public double silicaKg, silicaMeanM, silicaVarM2;
+        /**
+         * Pore volume (m³) of the span the column's minerals lie in, as its structure gives it (else the
+         * span of this pass's drops): the rock's pores and its fractures'. NaN where neither exists.
+         */
+        public double poreM3;
+        /**
+         * A sealed cap over boiling water ({@link #blast}): the largest margin by which the fluid pressure
+         * under it exceeds the cap's load and strength (Pa; NaN where no cap is sealed), the elevation of
+         * the top of that cell (the focus, m), and the fluid's pressure over hydrostatic there (Pa).
+         */
+        public double blastMarginPa, blastFocusM, blastOverPa;
+
+        void clear(int x, int z) {
+            this.x = x;
+            this.z = z;
+            steamKg = condensedTopKg = boiledKg = condensedKg = boilingM = topWPerM2K = areaM2 = silicaKg = silicaVarM2 = 0;
+            topC = silicaMeanM = poreM3 = blastMarginPa = blastFocusM = blastOverPa = Double.NaN;
+        }
     }
 
     public static final double WATER_DENSITY = 1000, WATER_SPECIFIC_HEAT = 4186, GRAVITY = 9.81;
@@ -82,6 +116,7 @@ public final class Hydrothermal {
     private final HeatField field;
     private final SettingsLayer settings;
     private static final int KINDS = BlockKind.values().length;
+    private static final BlockKind[] KIND = BlockKind.values();
     private final double[] kTable = new double[KINDS], porosity = new double[KINDS], conductivity = new double[KINDS];
 
     // scratch
@@ -89,17 +124,20 @@ public final class Hydrothermal {
             north = new HeatSection[32];
     private double[] elev = new double[512], dyL = new double[512], capK = new double[512], sideA = new double[512], volL = new double[512];
     private double[] head = new double[18 * 18];
+    /** Silica dropped by the lateral flow of this pass into each column of the ring (kg), and its first and second moments of elevation (kg·m, kg·m²). */
+    private double[] lateralKg = new double[18 * 18], lateralE1 = new double[18 * 18], lateralE2 = new double[18 * 18];
+    private final Report report = new Report();
     /** The structures of the chunk's columns and of the ring around them, where {@link #hasGround} says they have one. */
     private GroundStructure[] ground = new GroundStructure[0];
     private boolean[] hasGround = new boolean[0];
     /** The ring index of the column being worked on, and the width of a cell (m). */
-    private int ringAt;
+    private int ringAt, ring;
     private double dxM;
     private double limit;
 
-    /** Since construction: passes over a chunk that did something, steam that left the ground (kg), steam condensed on the way (kg). */
+    /** Since construction: passes over a chunk that did something, steam that left the ground (kg), steam condensed on the way (kg), silica dropped (kg). */
     public long passes;
-    public double steamKg, condensedKg;
+    public double steamKg, condensedKg, silicaKg;
     /** Heat cells looked at by those passes. */
     public long cells;
     /** The lowest boiling point anywhere in the chunk being worked on (°C): at the air pressure of its highest ground. */
@@ -205,7 +243,15 @@ public final class Hydrothermal {
         }
         // heads of the chunk's columns and of the ring around them
         int ring = side + 2;
-        if (head.length < ring * ring) head = new double[ring * ring];
+        if (head.length < ring * ring) {
+            head = new double[ring * ring];
+            lateralKg = new double[ring * ring];
+            lateralE1 = new double[ring * ring];
+            lateralE2 = new double[ring * ring];
+        }
+        Arrays.fill(lateralKg, 0, ring * ring, 0);
+        Arrays.fill(lateralE1, 0, ring * ring, 0);
+        Arrays.fill(lateralE2, 0, ring * ring, 0);
         int x0 = sx << 4, z0 = sz << 4;
         if (ground.length < ring * ring) {
             int old = ground.length;
@@ -227,6 +273,7 @@ public final class Hydrothermal {
         limit = Double.POSITIVE_INFINITY;
         minBoilC = WaterSaturation.saturationTemperatureC(WaterSaturation.atmosphericPressurePa(scale.elevationM(topMax + 1)));
         cells += (long) levels * layer;
+        this.ring = ring;
         if (anyWater) lateral(count, grid, dtS, sigmaH, ring);
         for (int zc = 0; zc < side; zc++)
             for (int xc = 0; xc < side; xc++)
@@ -343,8 +390,27 @@ public final class Hydrothermal {
             carried = most;
         }
         double joules = carried * theta;
+        // the water that crossed, cooled to the cell it entered, drops what it holds over that cell's solubility
+        HeatSection down = up == a ? b : a;
+        int id = up == a ? ib : ia, rd = up == a ? rb : ra, ru = up == a ? ra : rb;
+        double fromC = up.bg[iu] + theta, toC = down.bg[id] + field.thetaOf(down, id);
+        double silica = carried / WATER_SPECIFIC_HEAT * QuartzSolubility.dropped(fromC, toC);
         field.move(up, iu, -joules);
-        field.move(up == a ? b : a, up == a ? ib : ia, joules);
+        field.move(down, id, joules);
+        if (silica > 0) {
+            // a face to the next chunk books on this chunk's side (flag)
+            int at = inside(rd) ? rd : ru;
+            double e = elev[level], half = dyL[level] / 2;
+            lateralKg[at] += silica;
+            lateralE1[at] += silica * e;
+            lateralE2[at] += silica * (e * e + half * half / 3);
+        }
+    }
+
+    /** Whether a ring index is a column of the chunk itself. */
+    private boolean inside(int r) {
+        int xc = r % ring - 1, zc = r / ring - 1, side = ring - 2;
+        return xc >= 0 && xc < side && zc >= 0 && zc < side;
     }
 
     private void column(HeatSection first, int count, int xc, int zc, int x, int z, double dt, double sigmaK, double sigmaH, int ring,
@@ -358,6 +424,13 @@ public final class Hydrothermal {
         double headM = head[(zc + 1) * ring + xc + 1], surfaceM = scale.elevationM(first.top[c] + 1);
         boolean wet = headM == headM;
         double tableM = wet ? Math.min(headM, surfaceM) : Double.NEGATIVE_INFINITY;
+        Report rep = report;
+        rep.clear(x, z);
+        silicaAt = lateralKg[ringAt];
+        silicaE1 = lateralE1[ringAt];
+        silicaE2 = lateralE2[ringAt];
+        // a sealed cap over boiling water, as the pass finds the column
+        if (wet && hasGround[ringAt]) blast(ground[ringAt], count, c, layer, topLevel, tableM, surfaceM, rep);
 
         // water gained from the neighbours rises through the saturated part, water lost to them sinks
         if (wet) {
@@ -390,7 +463,11 @@ public final class Hydrothermal {
                         carried = most;
                     }
                     field.move(up, iu, -carried * theta);
-                    field.move(up == sec ? above : sec, up == sec ? ia : i, carried * theta);
+                    HeatSection to = up == sec ? above : sec;
+                    int it = up == sec ? ia : i, lt = up == sec ? level + 1 : level;
+                    field.move(to, it, carried * theta);
+                    // the water cooled to the cell it rose or sank into drops what it holds over that cell's solubility
+                    drop(carried / WATER_SPECIFIC_HEAT * QuartzSolubility.dropped(up.bg[iu] + theta, to.bg[it] + field.thetaOf(to, it)), lt);
                 }
             }
             convect(count, c, layer, topLevel, tableM, dt, sigmaK, sigmaH, areaTop);
@@ -432,11 +509,22 @@ public final class Hydrothermal {
             double tC = sec.bg[i] + field.thetaOf(sec, i);
             if (steam > 0) {
                 if (steam > through) {
-                    // what cannot get through gives its heat back to where it came from
-                    double blocked = steam - through;
-                    if (below != null) field.move(below, iBelow, blocked * LATENT_J_PER_KG);
-                    else field.move(sec, i, blocked * LATENT_J_PER_KG);
+                    // what cannot get through gives its heat back to where it came from; what the minerals
+                    // that sealed this cell hold back (the cell lets through 1 − seal of what it would open)
+                    // goes sideways under the seal to the neighbour that lets it up best
+                    double blocked = steam - through, sealed = 0;
+                    double seal = hasGround[ringAt] ? ground[ringAt].sealAt(elev[level]) : 0;
+                    if (seal > 0) {
+                        int aside = aside(sec, c, xc, zc, side, layer, level, rawK(kind, level, ringAt, GroundStructure.UP));
+                        if (aside >= 0) {
+                            sealed = seal >= 1 ? blocked : Math.min(blocked, through * seal / (1 - seal));
+                            field.move(sec, aside, sealed * LATENT_J_PER_KG);
+                        }
+                    }
+                    if (below != null) field.move(below, iBelow, (blocked - sealed) * LATENT_J_PER_KG);
+                    else field.move(sec, i, (blocked - sealed) * LATENT_J_PER_KG);
                     condensedKg += blocked;
+                    rep.condensedKg += blocked;
                     steam = through;
                 }
                 if (tC < boilC && steam > 0) {
@@ -445,6 +533,7 @@ public final class Hydrothermal {
                     field.move(sec, i, condensed * LATENT_J_PER_KG);
                     steam -= condensed;
                     condensedKg += condensed;
+                    rep.condensedKg += condensed;
                     if (level == topLevel) condensedTop += condensed;
                     tC = sec.bg[i] + field.thetaOf(sec, i);
                 }
@@ -457,6 +546,9 @@ public final class Hydrothermal {
                 if (made > 0) {
                     field.move(sec, i, -made * LATENT_J_PER_KG);
                     steam += made;
+                    rep.boiledKg += made;
+                    // the steam carries no silica: what the water that boiled away held stays in the cell
+                    drop(made * QuartzSolubility.kgPerKg(tC), level);
                     // the time in which the resupply refills the pores: what a step should resolve
                     limit = Math.min(limit, porosity[kind] * dyL[level] / cond);
                 }
@@ -475,7 +567,143 @@ public final class Hydrothermal {
             topC = top.bg[it] + field.thetaOf(top, it);
             topG = sigmaK * conductivity[top.mat[it]] / (dyL[topLevel] / 2);
         }
-        out.column(x, z, steam, condensedTop, boilingM, topC, topG, areaTop);
+        rep.steamKg = steam;
+        rep.condensedTopKg = condensedTop;
+        rep.boilingM = boilingM;
+        rep.topC = topC;
+        rep.topWPerM2K = topG;
+        rep.areaM2 = areaTop;
+        rep.silicaKg = silicaAt;
+        if (silicaAt > 0) {
+            rep.silicaMeanM = silicaE1 / silicaAt;
+            rep.silicaVarM2 = Math.max(0, silicaE2 / silicaAt - rep.silicaMeanM * rep.silicaMeanM);
+        }
+        silicaKg += silicaAt;
+        rep.poreM3 = pores(count, c, layer, topLevel);
+        out.column(rep);
+    }
+
+    /**
+     * The cell beside a sealed one, at its level in the same chunk, that lets steam up best, if better
+     * than the sealed cell: where steam held under a seal goes (it condenses there, and that cell boils).
+     * The four sides in the order −x, +x, −z, +z; the first of equals. A side in the next chunk is not
+     * looked at (flag). −1 where no side is more open.
+     */
+    private int aside(HeatSection sec, int c, int xc, int zc, int side, int layer, int level, double ownK) {
+        int best = -1;
+        double most = ownK;
+        for (int d = 0; d < 4; d++) {
+            int nx = xc + (d == 0 ? -1 : d == 1 ? 1 : 0), nz = zc + (d == 2 ? -1 : d == 3 ? 1 : 0);
+            if (nx < 0 || nz < 0 || nx >= side || nz >= side) continue;
+            int i = (level & 15) * layer + nz * side + nx, kind = sec.mat[i];
+            if (field.isVoid(kind) || !flows(sec, i)) continue;
+            double k = rawK(kind, level, (nz + 1) * ring + nx + 1, GroundStructure.UP);
+            if (k > most) {
+                most = k;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    // ---- what the fluid leaves and what it lifts ----
+
+    /** Silica dropped in the column being worked on in this pass (kg), and its first and second moments of elevation. */
+    private double silicaAt, silicaE1, silicaE2;
+
+    /** Books silica dropped in a cell of the column being worked on, spread evenly over the cell's height. */
+    private void drop(double kg, int level) {
+        if (!(kg > 0)) return;
+        double e = elev[level], half = dyL[level] / 2;
+        silicaAt += kg;
+        silicaE1 += kg * e;
+        silicaE2 += kg * (e * e + half * half / 3);
+    }
+
+    /**
+     * Pore volume (m³) of the span the column's minerals lie in, as its structure gives it, else that of
+     * this pass's drops (mean ± √3 σ): each rock cell adds its kind's porosity over the part of its
+     * height inside the span, and the fractures their pore volume spread over their span. NaN where
+     * there is no span.
+     */
+    private double pores(int count, int c, int layer, int topLevel) {
+        GroundStructure g = hasGround[ringAt] ? ground[ringAt] : null;
+        double top, bottom;
+        if (g != null && g.sealTopM == g.sealTopM) {
+            top = g.sealTopM;
+            bottom = g.sealBottomM;
+        } else if (silicaAt > 0) {
+            double mean = silicaE1 / silicaAt, spread = Math.sqrt(3 * Math.max(0, silicaE2 / silicaAt - mean * mean));
+            top = mean + spread;
+            bottom = mean - spread;
+        } else {
+            return Double.NaN;
+        }
+        if (!(top >= bottom)) return Double.NaN;
+        double fracture = g != null && g.fracturePoreM3 > 0 && g.fractureTopM > g.fractureBottomM ? g.fracturePoreM3 / (g.fractureTopM - g.fractureBottomM) : 0;
+        double sum = 0;
+        for (int level = 0; level <= topLevel; level++) {
+            double lo = elev[level] - dyL[level] / 2, hi = elev[level] + dyL[level] / 2;
+            if (lo >= top) break;
+            double overlap = Math.min(hi, top) - Math.max(lo, bottom);
+            if (!(overlap > 0)) continue;
+            HeatSection sec = stack[level >> 4];
+            if (sec == null) continue;
+            int kind = sec.mat[(level & 15) * layer + c];
+            if (field.isVoid(kind)) continue;
+            sum += porosity[kind] * volL[level] / dyL[level] * overlap;
+            if (fracture > 0) sum += fracture * Math.max(0, Math.min(Math.min(hi, top), g.fractureTopM) - Math.max(Math.max(lo, bottom), g.fractureBottomM));
+        }
+        return sum;
+    }
+
+    /**
+     * A sealed cap over boiling water: a hydrothermal explosion's test (Browne &amp; Lawless 2001). Where
+     * minerals filled every pore of a span ({@code seal} 1), the steam of the water under it cannot
+     * leave, and the fluid there stands at the saturation pressure of its temperature, not at
+     * hydrostatic. The cap holds while that pressure is below its load, the weight of the rock and
+     * pore water over the cell's top and the air on it, plus its tensile strength: the strength of
+     * the rock at the base of the cap, less what acid turned to clay (clay has none). Over that the cap
+     * goes. So {@code P_sat(T) − P_h} against {@code (σ_v − P_h) + T_s}: the fluid's pressure over
+     * hydrostatic against the cap's weight less the water's and its strength.
+     *
+     * <p>Only a cap the minerals closed whole holds pressure here: a partly sealed one leaks, and its
+     * pressure between the two is not followed (flag). Temperatures are as the pass finds them.
+     */
+    private void blast(GroundStructure g, int count, int c, int layer, int topLevel, double tableM, double surfaceM, Report rep) {
+        if (!(g.seal >= 1) || !(g.sealBottomM == g.sealBottomM)) return;
+        double air = WaterSaturation.atmosphericPressurePa(surfaceM), load = air, best = Double.NEGATIVE_INFINITY;
+        int capKind = -1;
+        for (int level = topLevel; level >= 0; level--) {
+            HeatSection sec = stack[level >> 4];
+            if (sec == null) {
+                level &= ~15; // nothing held: no rock to weigh or to break
+                continue;
+            }
+            int i = (level & 15) * layer + c, kind = sec.mat[i];
+            double e = elev[level], topE = e + dyL[level] / 2;
+            if (field.isVoid(kind)) continue;
+            // a cell whose middle lies under the sealed span: its fluid pushes on the cap over it
+            if (e < g.sealBottomM && capKind >= 0 && e < tableM) {
+                double tC = sec.bg[i] + field.thetaOf(sec, i);
+                if (tC < field.solidusC(kind)) {
+                    double hydro = WaterSaturation.atmosphericPressurePa(tableM) + WATER_DENSITY * GRAVITY * (tableM - topE);
+                    double fluid = Math.max(hydro, WaterSaturation.saturationPressurePa(Math.min(tC, WaterSaturation.CRITICAL_TEMPERATURE_C)));
+                    double strength = RockTable.tensileStrengthPa(KIND[capKind]) * (1 - g.alteredAt(topE + 1e-3));
+                    double margin = fluid - load - strength;
+                    if (margin > best) {
+                        best = margin;
+                        rep.blastMarginPa = margin;
+                        rep.blastFocusM = topE;
+                        rep.blastOverPa = fluid - hydro;
+                    }
+                }
+            }
+            // this cell is part of the load on every cell under it
+            double wetShare = e < tableM ? porosity[kind] * WATER_DENSITY : 0;
+            load += (RockTable.density(KIND[kind]) + wetShare) * GRAVITY * dyL[level];
+            capKind = kind;
+        }
     }
 
     /** Hydrothermal convection: the Nusselt factor of each contiguous saturated span, applied to its vertical conduction. */

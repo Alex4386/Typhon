@@ -374,8 +374,13 @@ public final class GasField implements Engine, SurfaceModel.Listener {
 
     private Listener listener;
 
-    public void listen(Listener listener) {
-        this.listener = listener;
+    /** Adds a listener; each is told in the order it was added. */
+    public void listen(Listener next) {
+        Listener before = this.listener;
+        this.listener = before == null ? next : (x, z) -> {
+            before.gasChanged(x, z);
+            next.gasChanged(x, z);
+        };
     }
 
     /** Acid gas (SO2 and H2S) the ground of a column has taken: concentration × time (ppm·s). */

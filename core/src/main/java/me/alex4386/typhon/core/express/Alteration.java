@@ -29,7 +29,9 @@ public enum Alteration {
     /** As {@link #CONTACT}, and the heat gets through the whole block to the aureole grade: fine-grained rock becomes hornfels. */
     CONTACT_AUREOLE,
     /** As {@link #CONTACT_AUREOLE}, hot enough through the block to recrystallise quartz: sandstone becomes quartzite. */
-    CONTACT_INNER;
+    CONTACT_INNER,
+    /** Acid gas turned most of the rock to clay: rock becomes argillic rock (AlterationTable#product). */
+    ARGILLIZE;
 
     private static final Alteration[] VALUES = values();
 

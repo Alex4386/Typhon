@@ -160,6 +160,8 @@ def main():
     # contact rock
     rock("hornfels", (60, 60, 64), 4, bands=([(64, 64, 68), (54, 54, 58)], 4.0, 0.2))  # flinty, faint relict bedding
     rock("quartzite", (226, 220, 208), 7, grains=[([(240, 236, 228), (206, 198, 186)], 24, 1)])  # sugary
+    # hydrothermal rock: bleached clay with iron-stained relict grains
+    rock("argillic", (222, 216, 204), 6, grains=[([(206, 176, 128), (232, 230, 224)], 10, 3)])
     # tephra
     rock("ash", (118, 118, 116), 10)
     # ore: magnetite black and metallic, sulfide bronze and brass, chromite black-brown

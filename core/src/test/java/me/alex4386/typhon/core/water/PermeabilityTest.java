@@ -314,5 +314,80 @@ class PermeabilityTest {
         assertArrayEquals(p.damTopZ, q.damTopZ);
         assertArrayEquals(p.lavaTop, q.lavaTop);
         assertArrayEquals(p.seal, q.seal);
+        assertArrayEquals(p.fracPore, q.fracPore);
+        assertTrue(p.fracPore[p.cell(0, 0)] > 0, "the fractures' pores");
+        // the minerals' ledger and the alteration
+        b.rig.water.gas(gas(0, 2e10));
+        b.rig.water.deposit(0, 0, 5e5, 0, -100);
+        b.rig.water.gasChanged(0, 0);
+        bytes.reset();
+        layer.write(p, new java.io.DataOutputStream(bytes));
+        q = layer.read(p.key, new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray())));
+        assertArrayEquals(p.silicaKg, q.silicaKg);
+        assertArrayEquals(p.sealMean, q.sealMean);
+        assertArrayEquals(p.sealVar, q.sealVar);
+        assertArrayEquals(p.poreM3, q.poreM3);
+        assertArrayEquals(p.alteration, q.alteration);
+        assertArrayEquals(p.alterBottom, q.alterBottom);
+        assertTrue(p.alteration[p.cell(0, 0)] > 0);
+    }
+
+    /** Gas that left the same sulfur (kg/m²) and acid dose (ppm·s) everywhere. */
+    private static Groundwater.Gas gas(double sulfurKgPerM2, double dosePpmS) {
+        return new Groundwater.Gas() {
+            @Override
+            public double sulfurKgPerM2(int x, int z) {
+                return sulfurKgPerM2;
+            }
+
+            @Override
+            public double acidDosePpmS(int x, int z) {
+                return dosePpmS;
+            }
+        };
+    }
+
+    /**
+     * Acid gas turns the ground over the water table to clay: {@code 1 − exp(−dose / D)}. The clay is
+     * tight, so the ground takes in less rain and a fluid's path up is longer; and it is weak.
+     */
+    @Test
+    void acidTurnsTheGroundOverTheTableToTightWeakClay() {
+        GroundwaterTest.Rig rig = new GroundwaterTest.Rig(GroundwaterTest.FINE);
+        rig.water.claim(0, 0);
+        rig.floor(0, 0, 256, 256, 103, 0);
+        rig.settings.set(Settings.WATER_INITIAL_DEPTH, 30);
+        rig.run(1e-3);
+        double table = rig.water.headM(130, 130), ground = rig.water.structureAt(130, 130).surfaceM;
+        assertTrue(ground - table > 5, "a vadose zone: the table " + (ground - table) + " m down");
+        double k = rig.water.conductivity(130, 130, 1), path = rig.water.pathConductivity(130, 130, 200);
+        rig.water.gas(gas(0, Groundwater.ALTERATION_DOSE_PPM_S));
+        rig.water.gasChanged(130, 130);
+        double a = rig.water.alteration(130, 130);
+        assertEquals(1 - Math.exp(-1), a, 1e-6, "one e-folding dose");
+        assertEquals(a, rig.water.alteration(130, 130, ground - 1), 1e-9, "near the ground");
+        assertEquals(0, rig.water.alteration(130, 130, table - 1), "not under the table");
+        double clay = GroundStructure.CLAY_K;
+        assertEquals(Math.pow(k, 1 - a) * Math.pow(clay, a), rig.water.conductivity(130, 130, 1), 1e-6 * k, "clay through the rock: the geometric mean");
+        assertTrue(rig.water.pathConductivity(130, 130, 200) < path / 2, "the path up crosses the clay");
+        assertEquals(k, rig.water.conductivity(150, 130, 1), 1e-15, "the next column had no acid");
+
+        // weak: the tensile strength (and the cohesion 2T) of the intact rock falls with the share of clay
+        StressCells cells = new StressCells(null);
+        CrustColumn crust = CrustColumn.uniform(0, BlockKind.ROCK);
+        Seismicity strong = new Seismicity(cells, rig.domain.grid, crust, (x, z) -> 0, -64, 0, 0, MU, NU, 0.6, 0.5);
+        Seismicity weak = new Seismicity(new StressCells(null), rig.domain.grid, crust, (x, z) -> 0, -64, 0, 0, MU, NU, 0.6, 0.5);
+        weak.weakness((x, z, e) -> a);
+        List<Seismicity.Body> body = List.of(new Seismicity.Sphere(1, 0.5, -1500, 0.5, 300, 5e6));
+        strong.update(body, StepBudget.unlimited(), r -> {});
+        weak.update(body, StepBudget.unlimited(), r -> {});
+        int compared = 0;
+        for (int y = -64; y < 63; y++) {
+            double m0 = strong.marginPa(0, y, 0), m1 = weak.marginPa(0, y, 0);
+            if (!(m0 == m0) || !(m1 == m1) || !(m0 > 0)) continue;
+            assertTrue(m1 < m0, "weaker rock is nearer failure at y " + y + ": " + m1 + " against " + m0);
+            compared++;
+        }
+        assertTrue(compared > 0, "cells over the body were tested");
     }
 }
