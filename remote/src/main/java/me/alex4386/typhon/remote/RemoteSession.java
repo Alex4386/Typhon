@@ -31,7 +31,7 @@ final class RemoteSession {
     private final Remote remote;
     private final RemoteSender sender;
     private final Dispatcher dispatcher;
-    private RtcPeer peer;
+    private volatile RtcPeer peer;
     private volatile Instant connected;
     private volatile boolean closed;
 
@@ -47,8 +47,21 @@ final class RemoteSession {
 
     /** Takes the browser's offer; completes with the answer to hand back. */
     CompletableFuture<Offer> open(Offer offer) {
-        peer = new RtcPeer(offer.toSdp(), remote.config, this::attach, () -> connected = Instant.now(), remote.timer, this::close);
-        return peer.answer().thenApply(sdp -> Offer.fromSdp(sdp, key).forAnswer());
+        RtcPeer p = new RtcPeer(offer.toSdp(), remote.config, this::attach, () -> connected = Instant.now(), remote.timer, this::close);
+        synchronized (this) {
+            // closed while the peer was made (the player left, a revoke): close() did not see it
+            if (!closed) peer = p;
+        }
+        if (peer != p) {
+            shut(p);
+            return CompletableFuture.failedFuture(new IllegalStateException("the session ended before it was answered"));
+        }
+        return p.answer().thenApply(sdp -> Offer.fromSdp(sdp, key).forAnswer());
+    }
+
+    /** Whether the session has a peer connection now (tests). */
+    boolean hasPeer() {
+        return peer != null;
     }
 
     /**
@@ -144,13 +157,17 @@ final class RemoteSession {
     }
 
     void close() {
+        RtcPeer p;
         synchronized (this) {
             if (closed) return;
             closed = true;
+            p = peer;
         }
         remote.ended(this);
-        RtcPeer p = peer;
-        if (p == null) return;
+        if (p != null) shut(p);
+    }
+
+    private void shut(RtcPeer p) {
         Runnable shut = () -> {
             try {
                 p.close();

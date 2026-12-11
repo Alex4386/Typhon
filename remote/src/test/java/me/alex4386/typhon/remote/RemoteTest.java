@@ -283,8 +283,9 @@ class RemoteTest {
             assertEquals(0, remote.list(Invoker.player("other", UUID.randomUUID())).size());
             assertEquals(0, remote.revoke(Invoker.player("other", UUID.randomUUID()), "all"));
 
-            // the player leaves: the session ends with them
+            // the player leaves: nothing answers for them, also before the host ends the session
             host.online.remove(alex);
+            assertEquals("permission_denied", code(call(browser, "/typhon.remote.v1.SessionService/Info", key, InfoRequest.getDefaultInstance())));
             assertEquals(1, remote.left(alex));
             assertTrue(remote.list(Invoker.console("console")).isEmpty());
         } finally {
@@ -340,6 +341,125 @@ class RemoteTest {
     static String code(List<Object> messages) {
         String s = (String) messages.getLast();
         return JsonParser.parseString(s.substring(1)).getAsJsonObject().getAsJsonObject("error").get("code").getAsString();
+    }
+
+    /** A well-formed offer that no browser made, with one candidate per address given. */
+    static String madeUp(int n, String... addresses) {
+        byte[] fingerprint = new byte[32];
+        fingerprint[0] = (byte) n;
+        List<Offer.Candidate> candidates = new ArrayList<>();
+        for (String a : addresses) candidates.add(new Offer.Candidate(java.net.InetAddress.ofLiteral(a), 9, true));
+        return new Offer(false, false, "user" + n, "abcdefghijklmnopqrstuvwx", fingerprint, null, candidates).encode();
+    }
+
+    static RemoteConfig enabled() {
+        return new RemoteConfig(true, "https://app.test/web/", List.of(), 0, null);
+    }
+
+    @Test
+    void oneInvokerCannotFillTheWaitingRoom() throws Exception {
+        // the library takes its time: every answered offer waits for it
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        try (Remote remote = new Remote(new TestHost(), enabled(), () -> {
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return "released";
+        })) {
+            java.util.function.Consumer<Object> nothing = x -> {};
+            Invoker alex = Invoker.player("alex", UUID.randomUUID());
+            remote.answer(alex, madeUp(1, "192.0.2.1"), nothing::accept, nothing::accept);
+            remote.answer(alex, madeUp(2, "192.0.2.1"), nothing::accept, nothing::accept);
+            var mine = assertThrows(IllegalStateException.class, () -> remote.answer(alex, madeUp(3, "192.0.2.1"), nothing::accept, nothing::accept));
+            assertTrue(mine.getMessage().contains("revoke"), mine.getMessage());
+
+            // three more players take the other places
+            for (int p = 0; p < 3; p++) {
+                Invoker other = Invoker.player("p" + p, UUID.randomUUID());
+                remote.answer(other, madeUp(10 + 2 * p, "192.0.2.1"), nothing::accept, nothing::accept);
+                remote.answer(other, madeUp(11 + 2 * p, "192.0.2.1"), nothing::accept, nothing::accept);
+            }
+            assertEquals(Remote.MAX_WAITING, remote.list(Invoker.console("console")).size());
+            var full = assertThrows(IllegalStateException.class,
+                    () -> remote.answer(Invoker.player("late", UUID.randomUUID()), madeUp(20, "192.0.2.1"), nothing::accept, nothing::accept));
+            assertTrue(full.getMessage().contains("too many"), full.getMessage());
+            // but players do not keep the console out
+            remote.answer(Invoker.console("console"), madeUp(21, "192.0.2.1"), nothing::accept, nothing::accept);
+            assertEquals(Remote.MAX_WAITING + 1, remote.list(Invoker.console("console")).size());
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    void anOfferIsNotSpentWhenTheLibraryFails() throws Exception {
+        try (Remote remote = new Remote(new TestHost(), enabled(), () -> "offline")) {
+            String offer = madeUp(1, "192.0.2.1");
+            for (int i = 0; i < 2; i++) {
+                CompletableFuture<String> outcome = new CompletableFuture<>();
+                try {
+                    remote.answer(Invoker.console("console"), offer, a -> outcome.complete("answered"), e -> outcome.complete(e.getMessage()));
+                } catch (RuntimeException e) {
+                    outcome.complete(e.getMessage());
+                }
+                assertEquals("offline", outcome.get(10, TimeUnit.SECONDS), "try " + i);
+            }
+        }
+    }
+
+    @Test
+    void anOfferWithoutCandidatesIsAnsweredAndBadAddressesAreDropped() throws Exception {
+        Offer odd = Offer.decode(madeUp(1, "127.0.0.1", "169.254.169.254", "0.0.0.0", "255.255.255.255", "224.0.0.1", "::1", "fe80::1",
+                "10.0.0.7", "198.51.100.7", "2001:db8::7"));
+        assertEquals(List.of("10.0.0.7", "198.51.100.7", "2001:db8:0:0:0:0:0:7"),
+                odd.reachable().candidates().stream().map(c -> c.address().getHostAddress()).toList(), "a LAN address stays");
+        // no STUN answered the browser: on the same network the server still finds it
+        try (Remote remote = new Remote(new TestHost(), enabled(), () -> "offline")) {
+            CompletableFuture<String> outcome = new CompletableFuture<>();
+            try {
+                remote.answer(Invoker.console("console"), madeUp(2), a -> outcome.complete("answered"), e -> outcome.complete(e.getMessage()));
+            } catch (RuntimeException e) {
+                outcome.complete(e.getMessage());
+            }
+            assertEquals("offline", outcome.get(10, TimeUnit.SECONDS), "it gets as far as the library");
+        }
+    }
+
+    @Test
+    void aSessionClosedWhileItIsAnsweredLeavesNoPeer() throws Exception {
+        try (Remote remote = remote(new TestHost(), true)) {
+            String why = remote.prepare().get(60, TimeUnit.SECONDS);
+            Assumptions.assumeTrue(why == null, "libdatachannel does not load here: " + why);
+            RemoteSession s = new RemoteSession(remote, "t", Invoker.console("console"), java.time.Instant.now().plusSeconds(60));
+            // the player left between the check in Remote.answer and the peer
+            s.close();
+            CompletableFuture<Offer> answer = s.open(Offer.decode(madeUp(1, "192.0.2.1")));
+            assertThrows(java.util.concurrent.ExecutionException.class, () -> answer.get(10, TimeUnit.SECONDS));
+            assertFalse(s.hasPeer(), "the peer was closed, not kept");
+        }
+    }
+
+    @Test
+    void aLibraryThatDoesNotLinkIsNotTriedAgain() throws Exception {
+        Assumptions.assumeTrue(Natives.classifier(System.getProperty("os.name"), System.getProperty("os.arch")) != null);
+        java.util.concurrent.atomic.AtomicInteger tries = new java.util.concurrent.atomic.AtomicInteger();
+        Natives natives = new Natives(Files.createTempDirectory("typhon-natives"), Natives.pinned(), local(), () -> {
+            tries.incrementAndGet();
+            throw new UnsatisfiedLinkError("libssl.so.3: cannot open shared object file");
+        });
+        String first = natives.load();
+        assertTrue(first != null && first.contains("libssl.so.3"), first);
+        assertEquals(first, natives.load(), "the first reason is kept");
+        assertEquals(1, tries.get());
+    }
+
+    @Test
+    void theViewPermissionIsDeclaredForPluginYml() {
+        assertTrue(me.alex4386.typhon.core.command.PermissionsYaml.EXTRA.containsKey(Services.VIEW.node()),
+                "plugin.yml declares " + Services.VIEW.node());
+        assertEquals(Permission.op(Services.VIEW.node()), Services.VIEW, "op by default, as declared");
     }
 
     @Test

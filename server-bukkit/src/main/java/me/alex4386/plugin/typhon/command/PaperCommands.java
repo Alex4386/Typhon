@@ -48,7 +48,7 @@ public final class PaperCommands {
     }
 
     private static <T extends ArgumentBuilder<CommandSourceStack, T>> T build(T builder, Node node) {
-        builder.requires(source -> tree.visible(node) && tree.mayUse(new PaperSender(source.getSender(), source.getLocation(), source.getExecutor()), node));
+        builder.requires(source -> tree.visible(node) && tree.mayUse(new PaperSender(source), node));
         if (node.executable()) {
             builder.executes(PaperCommands::run);
             if (!node.args().isEmpty())
@@ -69,7 +69,7 @@ public final class PaperCommands {
         if (tokens.length < 2) return builder.buildFuture();
         SuggestionsBuilder at = builder.createOffset(full.lastIndexOf(' ') + 1);
         CommandSourceStack source = context.getSource();
-        for (String s : tree.complete(new PaperSender(source.getSender(), source.getLocation(), source.getExecutor()), tokens[0],
+        for (String s : tree.complete(new PaperSender(source), tokens[0],
                 Arrays.copyOfRange(tokens, 1, tokens.length))) at.suggest(s);
         return at.buildFuture();
     };
@@ -79,7 +79,7 @@ public final class PaperCommands {
         String[] tokens = tree.commandTokens(context.getInput(), false);
         if (tokens.length == 0) return 0;
         CommandSourceStack source = context.getSource();
-        Reply reply = tree.dispatch(new PaperSender(source.getSender(), source.getLocation(), source.getExecutor()), tokens[0],
+        Reply reply = tree.dispatch(new PaperSender(source), tokens[0],
                 Arrays.copyOfRange(tokens, 1, tokens.length));
         show(source.getSender(), reply);
         return reply.ok() ? 1 : 0;

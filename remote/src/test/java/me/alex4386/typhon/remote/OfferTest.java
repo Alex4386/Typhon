@@ -106,6 +106,21 @@ class OfferTest {
     }
 
     @Test
+    void cuttingKeepsAnIpv4CandidateBehindManyIpv6Ones() {
+        // a dual-stack browser: six IPv6 srflx ranked above its one IPv4 srflx; 258 characters uncut
+        List<Offer.Candidate> list = new java.util.ArrayList<>();
+        for (int i = 1; i <= 6; i++) list.add(new Offer.Candidate(InetAddress.ofLiteral("2001:db8::" + i), 50000 + i, true));
+        list.add(new Offer.Candidate(InetAddress.ofLiteral("198.51.100.7"), 40000, true));
+        Offer all = new Offer(false, false, "abcd", "abcdefghijklmnopqrstuvwx", new byte[32], null, list);
+        assertTrue(Offer.COMMAND.length() + all.encode().length() > Offer.MAX_COMMAND);
+        Offer fit = all.fit();
+        assertTrue(Offer.COMMAND.length() + fit.encode().length() <= Offer.MAX_COMMAND);
+        assertEquals(list.getLast(), fit.candidates().getLast(), "the IPv4 one stays");
+        assertEquals(list.subList(0, fit.candidates().size() - 1), fit.candidates().subList(0, fit.candidates().size() - 1),
+                "the least preferred IPv6 ones went");
+    }
+
+    @Test
     void theAnswerListsReachableAddressesSrflxFirst() throws Exception {
         for (JsonElement e : fixtures()) {
             JsonObject f = e.getAsJsonObject();

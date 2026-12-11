@@ -23,19 +23,20 @@ On Fabric, in `config/typhon-web.json`:
 Then restart the server. At start it downloads the WebRTC library (libdatachannel, 1 to 4 MB) from
 Maven Central, checks it against a checksum built into Typhon, and keeps it in `plugins/Typhon/natives`
 (Paper) or `config/typhon/natives` (Fabric). It runs on Linux (x86_64, aarch64), Windows (x86_64) and
-macOS.
+macOS. On Linux it needs OpenSSL 3 (`libssl.so.3`) on the system; slim containers and older
+distributions may lack it.
 
 ## Connecting
 1. Open the web app. It shows a command: `/typhon web <code>`.
 2. Run that command in the game chat or the server console. You need `typhon.web`.
 3. A few seconds later the server replies with a line of text. In the game, click it to copy it.
-4. Paste it into the web app, within 3 minutes.
+4. Paste it into the web app, within 3 minutes. The command in the page stays the same once you copy it.
 
 - The browser acts for whoever ran the command:
   - A player's session has the player's permissions, checked at each action. It works only while
     the player is online, and ends when they leave.
   - The console (or RCON) can do everything. Over RCON the reply appears in the server console.
-  - Command blocks cannot open a session, also not with `execute as <player>`.
+  - Command blocks and datapack functions cannot open a session, also not with `execute as <player>`.
 - Seeing the volcanoes needs `typhon.web.view`. Commands run from the web app need their own permissions.
 - Paste the reply only into the page that showed you the command. Whoever has the reply and that page
   acts as you.
@@ -57,7 +58,7 @@ fallback.
   ```
 
   On Fabric: `{ "enabled": true, "udpPort": 50000 }`.
-- On the same local network it works without anything.
+- On the same local network it works without anything, also when the browser cannot reach a STUN server.
 - If both sides are behind strict NAT (some mobile networks and offices) or UDP is blocked, it does not
   work from there.
 

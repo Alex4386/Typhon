@@ -19,6 +19,8 @@ export interface Pending {
   channel: RTCDataChannel;
   /** `/typhon web <offer>`, at most MAX_COMMAND characters. */
   command: string;
+  /** Set when the offer holds no address: it can then only reach a server on the same network. */
+  warning: string;
 }
 
 export interface Connection {
@@ -52,10 +54,13 @@ export async function prepare(): Promise<Pending> {
     await pc.setLocalDescription(await pc.createOffer());
     await gathered(pc, GATHER_MS);
     const offer = fit(fromSdp(pc.localDescription!.sdp, null));
-    if (offer.candidates.length === 0) {
-      throw new Error('This browser found no public address to be reached at (its STUN requests got no answer).');
-    }
-    return { pc, channel, command: COMMAND + encode(offer) };
+    // browsers hide their LAN addresses (mDNS names), so without STUN the offer holds none; a server on
+    // the same network still answers with its own, and learns the browser's from its checks
+    const warning =
+      offer.candidates.length === 0
+        ? 'This browser found no public address (no STUN server answered). It can only reach a server on the same network.'
+        : '';
+    return { pc, channel, command: COMMAND + encode(offer), warning };
   } catch (e) {
     pc.close();
     throw e;

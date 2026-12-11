@@ -68,8 +68,9 @@ page                               server
 - No trickle ICE. Both sides gather before they show anything: the page for at most 5 s, the server
   for at most 5 s. What has been gathered by then goes in.
 - The server's pending peer waits 3 minutes for the browser. Then it is closed.
-- The page shows the command again with a fresh offer after 2 minutes, so the NAT mappings in it
-  are fresh (see "What breaks").
+- The page shows the command again with a fresh offer every 2 minutes, so the NAT mappings in it
+  are fresh (see "What breaks"). It stops once the user copies the command or starts pasting a reply:
+  the reply fits only that offer. "Show a new command" renews it by hand.
 - The same offer pasted twice within its 3 minutes is refused (the server keeps a hash of each).
 
 ### What the offer must carry
@@ -91,7 +92,9 @@ these lines differ between offers:
 Browser host candidates are mDNS names of about 40 characters, and the server may not resolve them
 (verify). They are dropped. On a
 shared LAN the server's own host candidate does the work instead (the browser checks it, and the
-server learns the browser as a peer-reflexive candidate).
+server learns the browser as a peer-reflexive candidate). So an offer with no candidate at all (no
+STUN server answered the browser) is still answered; the page warns that it then only reaches a
+server on the same network.
 
 ### Compact form
 
@@ -111,7 +114,12 @@ Rules:
 - The fingerprint must be sha-256. Another algorithm is refused with a message.
 - Only UDP candidates. TCP and relay candidates are dropped.
 - The page drops the lowest-priority candidates until the whole command is at most 240 characters
-  (16 to spare under the chat's 256).
+  (16 to spare under the chat's 256). The last candidate of an address family goes only when the
+  other family is down to one too: browsers rank IPv6 above IPv4, and an IPv4-only server needs the
+  IPv4 one.
+- The server sends ICE checks only to addresses a browser can have. It drops loopback, link-local
+  (also the cloud metadata address 169.254.169.254), unspecified, multicast and broadcast addresses
+  from an offer. Private LAN addresses stay.
 - The server lists at most 8 candidates in its answer: srflx first, then public host, then private
   host. Loopback and link-local addresses are dropped. The answer has no length limit (it goes into
   a text box), but it stays short anyway.
@@ -129,10 +137,12 @@ Sizes (base64url characters; the command adds 12 for `/typhon web `):
 
 Tests:
 
-- Java and TypeScript decode the same fixture files: real offers captured from Chrome, Firefox and
-  Safari, and answers from libdatachannel. Both round-trip them and agree byte for byte.
-- A test asserts that every fixture command is at most 240 characters, and that a made-up offer with
-  10 IPv6 candidates is cut down to fit.
+- Java and TypeScript decode the same fixture files, made by hand after the formats of Chrome,
+  Firefox, Safari and libdatachannel (not captures; see "State of the build"). Both round-trip them
+  and agree byte for byte.
+- A test asserts that every fixture command is at most 240 characters, that a made-up offer with
+  10 IPv6 candidates is cut down to fit, and that cutting keeps an IPv4 candidate behind six IPv6
+  ones.
 
 ### Rebuilding the SDP
 
@@ -213,8 +223,10 @@ for its srflx candidate.
 - Permissions, invoker rules, session caps and revocation stay as in the first round:
   - live permissions of the invoker, checked at each call on the simulation thread;
   - console and RCON hold everything; a player only while online;
-  - not command blocks, functions or `execute as` (Paper: the sender, not the executor; Fabric: the
-    stack's source);
+  - not command blocks, functions or `execute as` (Paper: the sender, not the executor, and the
+    console only at the owners' level, since Paper gives functions the console as sender; Fabric:
+    the stack's source);
+  - every call checks first that a player invoker is online (`RemoteHost.online`);
   - `/typhon web list|revoke`; a player sees only their own sessions.
 
 ## Connect over the data channel
@@ -382,11 +394,10 @@ The fetched natives are not in our jars, but the notices keep them, since the pl
 |---|---|---|
 | `web.enabled` | false | fetch the natives and allow `/typhon web` |
 | `web.app` | `https://typhon-web.alex4386.me/web/` | where the reply tells the user to go |
-| `web.iceServers` | Google and Cloudflare STUN | STUN (or TURN) URIs for the server's candidates |
+| `web.iceServers` | Google and Cloudflare STUN | STUN URIs for the server's candidates (no TURN: relay candidates are dropped) |
 | `web.udpPort` | 0 | one UDP port for all peers; 0 is any port |
-| `web.sessionCap` | 12 h | as now |
 
-`web.signal` and the link TTL go.
+A session lasts 12 hours at most; that is fixed, not a key. `web.signal` and the link TTL go.
 
 ## Local test
 
@@ -412,8 +423,9 @@ found:
 - Gathering takes up to 5 s, so the server answers in the background. `RemoteHost.tell` shows the
   answer to the invoker when it is ready. The console's, also RCON's, goes to the server console:
   an RCON client has had its reply by then.
-- At most 8 sessions wait for their browser at a time. An offer is refused if the same one was
-  answered in the last 3 minutes (SHA-256 of its bytes).
+- At most 2 sessions of one invoker, and 8 of all players, wait for their browser at a time. The
+  console's do not count towards the 8. An offer is refused if the same one was answered in the
+  last 3 minutes (SHA-256 of its bytes); one that got no answer (the library failed) may be run again.
 
 ### libdatachannel-java
 
@@ -431,7 +443,10 @@ found:
 
 - `pinNatives` (remote build) writes `natives.properties`; the sums match Maven Central's own.
 - A host fetches at start when web is enabled, on a thread of its own. A failed fetch is not kept:
-  the next `/typhon web` tries again.
+  the next `/typhon web` tries again. A library that fails to link is kept as failed, with its
+  first message: the JVM does not initialise a class twice, so only a restart helps.
+- The Linux natives use the system's OpenSSL 3 (`libssl.so.3`); the Windows and macOS ones bundle
+  it. The user doc says so.
 
 ### Connect
 
@@ -440,7 +455,8 @@ found:
   `internal` with only its class name.
 - The server closes a call's channel 5 s after S if the client has not.
 - The protobuf Gradle plugin 0.10.1 works on Gradle 9.9.3. The web build runs `buf lint`,
-  `buf generate`, `tsc`, the codec test (`node --test`, Node 23 strips the types) and `vite build`.
+  `buf generate`, `tsc`, the codec test (`node --test` on the `.ts` file, which needs Node 22.18 or
+  later; `package.json` says so in `engines`) and `vite build`. CI uses the latest Node 22.
 - `typhon.web.view` guards no command, so `PermissionsYaml.EXTRA` declares it for `plugin.yml`.
 
 ### Sizes

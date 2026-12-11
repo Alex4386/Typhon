@@ -8,7 +8,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Textarea } from '@/components/ui/textarea';
 import { VolcanoIcon } from '@/components/icons/VolcanoIcon';
 
-/** A NAT may drop an idle mapping in a few minutes: a new offer, with fresh candidates, this often. */
+/**
+ * A NAT may drop an idle mapping in a few minutes: a new offer, with fresh candidates, this often, until
+ * the user takes the command. After that it stays: the server's reply fits only that offer, and the
+ * server waits 3 minutes for it.
+ */
 const RENEW_MS = 2 * 60_000;
 const DOCS = 'https://github.com/Alex4386/Typhon/blob/main/.github/docs/web.md';
 
@@ -25,19 +29,23 @@ export default function Connect() {
   const [copied, setCopied] = useState(false);
   const current = useRef<Pending | null>(null);
   const using = useRef(false);
+  /** The user copied the command or started pasting a reply: the offer is theirs, no renewing. */
+  const held = useRef(false);
 
-  const renew = useCallback(async () => {
-    if (using.current) return;
+  const renew = useCallback(async (asked = false) => {
+    if (using.current || (held.current && !asked)) return;
     try {
       const p = await prepare();
-      if (using.current) {
+      if (using.current || (held.current && !asked)) {
         p.pc.close();
         return;
       }
       current.current?.pc.close();
       current.current = p;
+      held.current = false;
       setPending(p);
       setCopied(false);
+      setReply('');
       setProblem('');
     } catch (e) {
       setProblem((e as Error).message);
@@ -61,8 +69,14 @@ export default function Connect() {
 
   const copy = async () => {
     if (!pending) return;
+    held.current = true;
     await navigator.clipboard.writeText(pending.command);
     setCopied(true);
+  };
+
+  const typed = (value: string) => {
+    if (value.trim()) held.current = true;
+    setReply(value);
   };
 
   const submit = async () => {
@@ -78,7 +92,7 @@ export default function Connect() {
       current.current = null;
       setPending(null);
       setReply('');
-      void renew();
+      void renew(true);
     }
   };
 
@@ -105,10 +119,19 @@ export default function Connect() {
             {problem ? (
               <div className="rounded-lg border border-destructive bg-destructive/10 p-3 text-sm text-destructive">{problem}</div>
             ) : pending ? (
-              <div className="flex items-start gap-2">
-                <code className="flex-1 break-all rounded bg-muted p-2 text-xs">{pending.command}</code>
-                <Button variant="outline" size="sm" onClick={copy} aria-label="Copy the command">
-                  {copied ? <Check /> : <Copy />}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-start gap-2">
+                  {/* a copy by hand holds the command too */}
+                  <code className="flex-1 break-all rounded bg-muted p-2 text-xs" onCopy={() => (held.current = true)}>
+                    {pending.command}
+                  </code>
+                  <Button variant="outline" size="sm" onClick={copy} aria-label="Copy the command">
+                    {copied ? <Check /> : <Copy />}
+                  </Button>
+                </div>
+                {pending.warning && <p className="text-xs text-muted-foreground">{pending.warning}</p>}
+                <Button variant="link" size="sm" className="self-start px-0" onClick={() => void renew(true)} disabled={connecting}>
+                  Show a new command
                 </Button>
               </div>
             ) : (
@@ -118,12 +141,12 @@ export default function Connect() {
             )}
 
             <p className="text-sm text-muted-foreground">
-              2. The server replies with a line of text: click it to copy it, and paste it here. The command changes every
-              2 minutes; a reply only fits the command it answers.
+              2. The server replies with a line of text: click it to copy it, and paste it here within 3 minutes. A reply
+              only fits the command it answers; the command stays the same once you copy it.
             </p>
             <Textarea
               value={reply}
-              onChange={(e) => setReply(e.target.value)}
+              onChange={(e) => typed(e.target.value)}
               placeholder="The server's reply"
               className="font-mono text-xs"
               rows={3}

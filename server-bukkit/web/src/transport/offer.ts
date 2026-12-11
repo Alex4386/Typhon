@@ -322,11 +322,24 @@ export function toSdp(h: Half): string {
   return lines.join('\r\n') + '\r\n';
 }
 
-/** An offer whose command fits in MAX_COMMAND: the last (least preferred) candidates go until it does. */
+/**
+ * An offer whose command fits in MAX_COMMAND: the least preferred candidates go until it does, but the
+ * last one of an address family goes only when the other family is down to one too. Browsers rank IPv6
+ * above IPv4, and an IPv4-only server needs the IPv4 one. The same as Offer.fit.
+ */
 export function fit(h: Half): Half {
   let o = h;
   while (COMMAND.length + encode(o).length > MAX_COMMAND && o.candidates.length > 0) {
-    o = { ...o, candidates: o.candidates.slice(0, -1) };
+    const list = o.candidates;
+    const v6 = (c: Candidate) => c.address.length === 16;
+    let drop = list.length - 1;
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list.filter((c) => v6(c) === v6(list[i])).length > 1) {
+        drop = i;
+        break;
+      }
+    }
+    o = { ...o, candidates: list.filter((_, i) => i !== drop) };
   }
   return o;
 }

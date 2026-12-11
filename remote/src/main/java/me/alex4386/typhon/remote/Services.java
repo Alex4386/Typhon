@@ -61,7 +61,7 @@ final class Services {
                 })
                 .unary(SessionProto.getDescriptor().findServiceByName("SessionService").findMethodByName("Info"),
                         InfoRequest.getDefaultInstance(), (InfoRequest req, me.alex4386.typhon.remote.connect.Metadata md) ->
-                                CompletableFuture.completedFuture(info(session)))
+                                guarded(session, null, () -> info(session)))
                 .unary(VolcanoProto.getDescriptor().findServiceByName("VolcanoService").findMethodByName("List"),
                         ListRequest.getDefaultInstance(), (ListRequest req, me.alex4386.typhon.remote.connect.Metadata md) ->
                                 guarded(session, VIEW, () -> volcanoes(session.host())))
@@ -116,8 +116,9 @@ final class Services {
     }
 
     /**
-     * Runs {@code work} on the simulation thread once the invoker holds {@code permission} (checked
-     * there, live). Only {@code work} runs there: the result is completed on another thread.
+     * Runs {@code work} on the simulation thread once the invoker is online and holds
+     * {@code permission} (both checked there, live). Every method goes through here. Only {@code work}
+     * runs there: the result is completed on another thread.
      */
     static <T> CompletableFuture<T> guarded(RemoteSession s, Permission permission, Supplier<T> work) {
         CompletableFuture<T> future = new CompletableFuture<>();
@@ -125,7 +126,10 @@ final class Services {
         s.host().simThread().execute(() -> {
             Runnable complete;
             try {
-                if (permission != null && !s.sender().has(permission)) {
+                if (!s.host().online(s.invoker)) {
+                    ConnectException gone = new ConnectException(Code.PERMISSION_DENIED, "the player who opened this session is not online");
+                    complete = () -> future.completeExceptionally(gone);
+                } else if (permission != null && !s.sender().has(permission)) {
                     ConnectException refused = new ConnectException(Code.PERMISSION_DENIED, "you may not (" + permission.node() + ")");
                     complete = () -> future.completeExceptionally(refused);
                 } else {

@@ -38,7 +38,7 @@ dependencies {
 configurations.testImplementation { extendsFrom(configurations.compileOnly.get()) }
 
 // The web app (Vite + React, in web/): hosted on its own, not in the jar; the build checks that it
-// builds. Needs node and npm on the PATH.
+// builds. Needs node (22.18 or later: the codec test runs a .ts file as it is) and npm on the PATH.
 // Windows has npm.cmd only, and a process is not started by a name without its extension there
 val npm = if (System.getProperty("os.name").startsWith("Windows")) "npm.cmd" else "npm"
 val npmInstall by tasks.registering(Exec::class) {
@@ -51,7 +51,8 @@ val webBuild by tasks.registering(Exec::class) {
     dependsOn(npmInstall)
     workingDir = file("web")
     commandLine(npm, "run", "build")
-    inputs.dir("web/src")
+    // not src/gen: the build writes it (from the protos, which are an input below)
+    inputs.files(fileTree("web/src") { exclude("gen/**") })
     inputs.dir("web/test")
     inputs.dir(rootProject.file("proto")) // the API, generated into web/src/gen by the build
     inputs.dir(rootProject.file("remote/src/test/resources/handshake")) // the fixtures the web test shares

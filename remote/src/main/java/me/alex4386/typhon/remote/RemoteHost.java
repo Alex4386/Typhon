@@ -26,7 +26,10 @@ public interface RemoteHost {
      */
     boolean has(Invoker invoker, Permission permission);
 
-    /** Whether a player invoker is online; the console always is. Called on the simulation thread. */
+    /**
+     * Whether a player invoker is online; the console always is. Every call of a session checks it
+     * first. Called on the simulation thread.
+     */
     boolean online(Invoker invoker);
 
     /**

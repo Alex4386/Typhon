@@ -20,6 +20,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import static java.lang.System.Logger.Level.INFO;
 import static java.lang.System.Logger.Level.WARNING;
@@ -34,8 +35,10 @@ import static java.lang.System.Logger.Level.WARNING;
 public final class Remote implements AutoCloseable {
     /** How long an answered offer waits for its browser. */
     static final Duration WAIT = Duration.ofMinutes(3);
-    /** Sessions waiting for their browser at a time, over all invokers. */
+    /** Sessions of players waiting for their browser at a time, over all players. The console's do not count. */
     static final int MAX_WAITING = 8;
+    /** Sessions of one invoker (a player, or the console) waiting for their browser at a time. */
+    static final int MAX_WAITING_EACH = 2;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     final RemoteHost host;
@@ -47,7 +50,8 @@ public final class Remote implements AutoCloseable {
     });
     /** Where results are completed and sent: never the simulation thread. */
     final ExecutorService io = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("typhon-remote-io-", 0).factory());
-    private final Natives natives;
+    /** Fetches and loads the WebRTC library: null when it is loaded, else why not. */
+    private final Supplier<String> loader;
     private final Map<String, RemoteSession> sessions = new ConcurrentHashMap<>();
     /** Hashes of the offers answered in the last {@link #WAIT}: the same offer is not answered twice. */
     private final Map<String, Instant> used = new ConcurrentHashMap<>();
@@ -65,9 +69,13 @@ public final class Remote implements AutoCloseable {
     }
 
     Remote(RemoteHost host, RemoteConfig config, Natives natives) {
+        this(host, config, natives::load);
+    }
+
+    Remote(RemoteHost host, RemoteConfig config, Supplier<String> loader) {
         this.host = host;
         this.config = config;
-        this.natives = natives;
+        this.loader = loader;
     }
 
     public RemoteConfig config() {
@@ -82,7 +90,7 @@ public final class Remote implements AutoCloseable {
     public synchronized CompletableFuture<String> prepare() {
         if (!config.enabled()) return CompletableFuture.completedFuture("web access is off");
         if (nativeLib == null || (nativeLib.isDone() && nativeLib.join() != null)) {
-            nativeLib = CompletableFuture.supplyAsync(natives::load, r -> {
+            nativeLib = CompletableFuture.supplyAsync(loader, r -> {
                 Thread t = new Thread(r, "typhon-remote-load");
                 t.setDaemon(true);
                 t.start();
@@ -106,20 +114,33 @@ public final class Remote implements AutoCloseable {
         if (closed) throw new IllegalStateException("remote access is shut down");
         if (!config.enabled()) throw new IllegalStateException("web access is off on this server: set web.enabled to true in its config (it then"
                 + " downloads the WebRTC library, 1 to 4 MB) and restart");
-        Offer offer = Offer.decode(offerText);
-        if (offer.answer()) throw new IllegalArgumentException("that is an answer; run the command the page shows, which holds its offer");
-        if (offer.candidates().isEmpty()) throw new IllegalArgumentException("the offer holds no address to reach the browser at: reload the page");
-        long waiting = sessions.values().stream().filter(s -> s.connected() == null).count();
-        if (waiting >= MAX_WAITING) throw new IllegalStateException("too many sessions are waiting for their browser; try again in a few minutes");
-        Instant now = Instant.now();
-        used.values().removeIf(t -> t.isBefore(now));
-        if (used.putIfAbsent(hash(offer.bytes()), now.plus(WAIT)) != null)
-            throw new IllegalArgumentException("this offer was answered already: reload the page for a new one");
+        Offer given = Offer.decode(offerText);
+        if (given.answer()) throw new IllegalArgumentException("that is an answer; run the command the page shows, which holds its offer");
+        // the server sends ICE checks only to addresses a browser can have; an offer may hold none
+        // (no STUN answered the browser), and on a shared network the server still learns its address
+        Offer offer = given.reachable();
         CompletableFuture<String> lib = prepare();
         if (lib.isDone() && lib.join() != null) throw new IllegalStateException(lib.join());
-
-        RemoteSession s = new RemoteSession(this, newId(), invoker, now.plus(config.sessionCap()));
-        sessions.put(s.id, s);
+        Instant now = Instant.now();
+        String hash = hash(given.bytes());
+        RemoteSession s;
+        synchronized (this) {
+            long waiting = 0, mine = 0;
+            for (RemoteSession x : sessions.values()) {
+                if (x.connected() != null) continue;
+                if (!x.invoker.console()) waiting++;
+                if (same(x.invoker, invoker)) mine++;
+            }
+            if (mine >= MAX_WAITING_EACH) throw new IllegalStateException("you have " + mine + " web sessions waiting for their browser already:"
+                    + " paste a reply, or end them with /typhon web revoke all");
+            if (!invoker.console() && waiting >= MAX_WAITING)
+                throw new IllegalStateException("too many sessions are waiting for their browser; try again in a few minutes");
+            used.values().removeIf(t -> t.isBefore(now));
+            if (used.putIfAbsent(hash, now.plus(WAIT)) != null)
+                throw new IllegalArgumentException("this offer was answered already: reload the page for a new one");
+            s = new RemoteSession(this, newId(), invoker, now.plus(config.sessionCap()));
+            sessions.put(s.id, s);
+        }
         lib.thenCompose(why -> {
             if (why != null) throw new IllegalStateException(why);
             if (closed || !sessions.containsKey(s.id)) throw new IllegalStateException("the session ended before it was answered");
@@ -129,6 +150,8 @@ public final class Remote implements AutoCloseable {
                 Throwable cause = e instanceof java.util.concurrent.CompletionException && e.getCause() != null ? e.getCause() : e;
                 host.log(WARNING, "web session " + s.id + ": no answer: " + cause.getMessage(), null);
                 s.close();
+                // nothing was answered: the same offer may be run again
+                used.remove(hash);
                 failed.accept(cause);
                 return;
             }
@@ -139,6 +162,11 @@ public final class Remote implements AutoCloseable {
             timer.schedule(s::close, config.sessionCap().toMillis(), TimeUnit.MILLISECONDS);
             done.accept(new Answer(s.id, answer.encode(), now.plus(WAIT)));
         });
+    }
+
+    /** The same player, or both the console. */
+    private static boolean same(Invoker a, Invoker b) {
+        return a.ownedBy(b) && b.ownedBy(a);
     }
 
     private static String newId() {

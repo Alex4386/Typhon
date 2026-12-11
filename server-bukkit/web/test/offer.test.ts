@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { COMMAND, MAX_COMMAND, decode, encode, fit, fromBase64Url, fromSdp, parseAddress, formatAddress, toSdp } from '../src/transport/offer.ts';
+import { COMMAND, MAX_COMMAND, type Half, decode, encode, fit, fromBase64Url, fromSdp, parseAddress, formatAddress, toSdp } from '../src/transport/offer.ts';
 
 interface Fixture {
   name: string;
@@ -51,4 +51,16 @@ test('bad replies are refused with a reason', () => {
   assert.throws(() => decode('not base64 !'), /base64url/);
   assert.throws(() => decode('EQ'), /cut short/);
   assert.throws(() => decode('IA' + 'A'.repeat(100)), /version/);
+});
+
+test('cutting keeps an IPv4 candidate behind many IPv6 ones', () => {
+  // a dual-stack browser: six IPv6 srflx ranked above its one IPv4 srflx (as Java's OfferTest)
+  const candidates = [1, 2, 3, 4, 5, 6].map((i) => ({ address: parseAddress(`2001:db8::${i}`)!, port: 50000 + i, srflx: true }));
+  candidates.push({ address: parseAddress('198.51.100.7')!, port: 40000, srflx: true });
+  const all: Half = { answer: false, passive: false, ufrag: 'abcd', pwd: 'abcdefghijklmnopqrstuvwx', fingerprint: new Uint8Array(32), key: null, candidates };
+  assert.ok(COMMAND.length + encode(all).length > MAX_COMMAND);
+  const cut = fit(all);
+  assert.ok(COMMAND.length + encode(cut).length <= MAX_COMMAND);
+  assert.equal(formatAddress(cut.candidates.at(-1)!.address), '198.51.100.7');
+  assert.deepEqual(cut.candidates.slice(0, -1), candidates.slice(0, cut.candidates.length - 1));
 });

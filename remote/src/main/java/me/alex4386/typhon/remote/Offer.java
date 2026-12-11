@@ -346,30 +346,58 @@ public record Offer(boolean answer, boolean passive, String ufrag, String pwd, b
     }
 
     /**
-     * An offer whose command fits in {@link #MAX_COMMAND}: the last (least preferred) candidates go
-     * until it does. The page does the same before it shows the command.
+     * An offer whose command fits in {@link #MAX_COMMAND}: the least preferred candidates go until it
+     * does, but the last one of an address family (IPv4, IPv6) goes only when the other family is down
+     * to one too. Browsers rank IPv6 above IPv4, and an IPv4-only server needs the IPv4 one. The page
+     * does the same before it shows the command.
      */
     public Offer fit() {
         List<Candidate> list = new ArrayList<>(candidates);
         Offer o = this;
         while (COMMAND.length() + o.encode().length() > MAX_COMMAND && !list.isEmpty()) {
-            list.removeLast();
+            list.remove(dropped(list));
             o = with(list);
         }
         return o;
     }
 
+    /** The index {@link #fit} drops next: the last candidate whose family has another one, else the last. */
+    private static int dropped(List<Candidate> list) {
+        for (int i = list.size() - 1; i >= 0; i--) {
+            boolean v6 = list.get(i).address instanceof Inet6Address;
+            long same = list.stream().filter(c -> (c.address instanceof Inet6Address) == v6).count();
+            if (same > 1) return i;
+        }
+        return list.size() - 1;
+    }
+
     /**
-     * The candidates of the server's answer: no loopback or link-local addresses, srflx first, then
+     * The same half with only the candidates the server may send checks to: no loopback, link-local
+     * (also 169.254.169.254, the cloud metadata service), unspecified, multicast or broadcast address.
+     * A browser has none of these; private LAN addresses stay, for a browser on the same network.
+     */
+    public Offer reachable() {
+        return with(candidates.stream().filter(c -> reachable(c.address)).toList());
+    }
+
+    static boolean reachable(InetAddress a) {
+        if (a.isLoopbackAddress() || a.isLinkLocalAddress() || a.isAnyLocalAddress() || a.isMulticastAddress()) return false;
+        if (a instanceof Inet4Address) {
+            byte[] b = a.getAddress();
+            // 0/8 is "this network"; 255.255.255.255 the broadcast address
+            if (b[0] == 0) return false;
+            if ((b[0] & b[1] & b[2] & b[3]) == (byte) 0xff) return false;
+        }
+        return true;
+    }
+
+    /**
+     * The candidates of the server's answer: only {@link #reachable} addresses, srflx first, then
      * public host addresses, then private ones; at most {@link #MAX_ANSWER_CANDIDATES}.
      */
     public Offer forAnswer() {
         List<Candidate> list = new ArrayList<>();
-        for (Candidate c : candidates) {
-            InetAddress a = c.address;
-            if (a.isLoopbackAddress() || a.isLinkLocalAddress() || a.isAnyLocalAddress() || a.isMulticastAddress()) continue;
-            list.add(c);
-        }
+        for (Candidate c : candidates) if (reachable(c.address)) list.add(c);
         list.sort(Comparator.comparingInt(Offer::rank));
         if (list.size() > MAX_ANSWER_CANDIDATES) list = list.subList(0, MAX_ANSWER_CANDIDATES);
         return with(list);

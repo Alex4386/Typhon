@@ -36,12 +36,17 @@ final class Natives {
     static final long MAX_BYTES = 64L << 20;
     static final String PATH_PROPERTY = "libdatachannel.native.datachannel-java.path";
 
+    /** The real library is loaded: once per process. */
     private static volatile boolean loaded;
+    private static final Runnable INIT = LibDataChannel::initialize;
 
     private final Path dir;
     private final Source source;
     final String version;
     private final Properties sums;
+    /** Loads the extracted library: {@link LibDataChannel#initialize}, or a stand-in in tests. */
+    private final Runnable init;
+    /** Why the library cannot load, once that is final: a failed link is not tried again. */
     private String error;
 
     /** From Maven Central into {@code dir}. */
@@ -52,6 +57,11 @@ final class Natives {
     }
 
     Natives(Path dir, Properties sums, Source source) {
+        this(dir, sums, source, INIT);
+    }
+
+    Natives(Path dir, Properties sums, Source source, Runnable init) {
+        this.init = init;
         this.dir = dir;
         this.sums = sums;
         this.version = sums.getProperty("version");
@@ -87,25 +97,33 @@ final class Natives {
      * @return null when it is loaded, else why not
      */
     synchronized String load() {
-        if (loaded) return null;
+        if (init == INIT && loaded) return null;
         if (error != null) return error;
+        Path lib;
         try {
             String classifier = classifier(System.getProperty("os.name"), System.getProperty("os.arch"));
             String sum = classifier == null ? null : sums.getProperty(classifier);
             if (sum == null) return error = "there is no WebRTC library (libdatachannel) for " + System.getProperty("os.name") + " " + System.getProperty("os.arch");
-            Path jar = jar(classifier, sum);
-            Path lib = extract(jar, classifier);
-            System.setProperty(PATH_PROPERTY, lib.toAbsolutePath().toString());
-            LibDataChannel.initialize();
-            loaded = true;
-            return null;
-        } catch (IOException | RuntimeException | LinkageError e) {
+            lib = extract(jar(classifier, sum), classifier);
+        } catch (IOException | RuntimeException e) {
             // not kept: the next try fetches again (the network may be back)
             return "the WebRTC library could not be set up: " + e.getMessage();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return "interrupted";
         }
+        System.setProperty(PATH_PROPERTY, lib.toAbsolutePath().toString());
+        try {
+            init.run();
+        } catch (LinkageError e) {
+            // kept: a class whose initialisation failed stays failed until the JVM restarts (on Linux,
+            // often a missing libssl.so.3 / libcrypto.so.3: the Linux build uses the system's OpenSSL 3)
+            return error = "the WebRTC library does not load here: " + e + " (fix it and restart the server)";
+        } catch (RuntimeException e) {
+            return "the WebRTC library could not be set up: " + e.getMessage();
+        }
+        if (init == INIT) loaded = true;
+        return null;
     }
 
     /**

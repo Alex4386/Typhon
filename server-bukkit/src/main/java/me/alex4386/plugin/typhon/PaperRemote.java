@@ -18,8 +18,11 @@ import org.bukkit.command.RemoteConsoleCommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.file.Path;
 import java.util.concurrent.Executor;
+import java.util.function.Predicate;
 
 /**
  * The Paper plugin's part of remote access (the remote module): the main thread, Bukkit's
@@ -53,14 +56,42 @@ public final class PaperRemote implements RemoteHost {
     /**
      * The real source of {@code /typhon web} as an invoker: a player, or the console (also over RCON).
      * Null for anything else, which gets no session: a command block, also one that runs the command
-     * "as" a player ({@code execute as}), since the executor is not who asked.
+     * "as" a player ({@code execute as}), since the executor is not who asked; and a datapack function,
+     * which Paper also gives the console as its sender, but below the owners' level (as on Fabric).
      */
     public static Invoker invoker(Sender sender) {
         if (!(sender instanceof PaperSender ps)) return null;
         CommandSender source = ps.sender();
-        if (source instanceof ConsoleCommandSender || source instanceof RemoteConsoleCommandSender) return Invoker.console(source.getName());
+        if (source instanceof ConsoleCommandSender || source instanceof RemoteConsoleCommandSender)
+            return ps.stack() != null && ownersLevel(ps.stack()) ? Invoker.console(source.getName()) : null;
         if (source instanceof Player p) return Invoker.player(p.getName(), p.getUniqueId());
         return null;
+    }
+
+    /**
+     * Whether a command source holds the owners' level (4), as the console and RCON do and functions
+     * (function-permission-level, 2 by default) do not. Paper's API has no such check, so this asks
+     * Minecraft's own {@code Commands.hasPermission(Commands.LEVEL_OWNERS)} by reflection; the server
+     * runs unobfuscated, so the names hold. False when that cannot be asked: no session then.
+     */
+    static boolean ownersLevel(Object stack) {
+        try {
+            Class<?> commands = Class.forName("net.minecraft.commands.Commands", false, stack.getClass().getClassLoader());
+            Object level = commands.getField("LEVEL_OWNERS").get(null);
+            for (Method m : commands.getMethods()) {
+                if (!m.getName().equals("hasPermission") || !Modifier.isStatic(m.getModifiers()) || m.getParameterCount() != 1
+                        || !m.getParameterTypes()[0].isInstance(level)) continue;
+                if (m.invoke(null, level) instanceof Predicate<?> check) {
+                    @SuppressWarnings("unchecked")
+                    Predicate<Object> test = (Predicate<Object>) check;
+                    return test.test(stack);
+                }
+            }
+            TyphonPlugin.logger.warn(VolcanoLogClass.WEB, "this server has no Commands.hasPermission(LEVEL_OWNERS): /typhon web refuses the console");
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            TyphonPlugin.logger.warn(VolcanoLogClass.WEB, "the console's permission level cannot be read (" + e + "): /typhon web refuses the console");
+        }
+        return false;
     }
 
     /** A player left: their sessions end. */
