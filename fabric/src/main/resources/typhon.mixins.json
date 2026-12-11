@@ -5,6 +5,7 @@
   "mixins": [
     "BiomeMixin",
     "BucketItemMixin",
+    "CommandSourceStackAccessor",
     "FlowingFluidMixin",
     "LavaFluidMixin",
     "LevelChunkMixin",

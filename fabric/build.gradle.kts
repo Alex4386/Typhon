@@ -1,3 +1,5 @@
+import java.util.zip.ZipFile
+
 // The Fabric mod: hosts the core on the integrated or dedicated server and draws its state on the client.
 // Minecraft 26.x ships unobfuscated, so this is the non-remapping Loom plugin without mappings,
 // as in FabricMC/fabric-example-mod (branch 26.3).
@@ -58,4 +60,18 @@ tasks.processResources {
     filesMatching("fabric.mod.json") {
         expand("version" to version)
     }
+    // the licences of the bundled libraries (libdatachannel, LSP4J, ...)
+    from(rootProject.file("THIRD-PARTY-NOTICES.txt")) { into("META-INF") }
 }
+
+// the mod jar carries the third-party notices
+val checkNotices by tasks.registering {
+    val jar = tasks.jar.flatMap { it.archiveFile }
+    inputs.file(jar)
+    doLast {
+        val file = jar.get().asFile
+        val present = ZipFile(file).use { zip -> zip.getEntry("META-INF/THIRD-PARTY-NOTICES.txt") != null }
+        if (!present) throw GradleException("META-INF/THIRD-PARTY-NOTICES.txt is missing from " + file.name)
+    }
+}
+tasks.check { dependsOn(checkNotices) }

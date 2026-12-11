@@ -6,6 +6,7 @@ import { CORS, MemorySlots, TTL_MS, isMessage, route, waitSeconds } from './mail
 interface DurableObjectStorage {
   get<T>(key: string): Promise<T | undefined>;
   put(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<boolean>;
   deleteAll(): Promise<void>;
   getAlarm(): Promise<number | null>;
   setAlarm(time: number): Promise<void>;
@@ -55,6 +56,13 @@ export class Mailbox {
       await storage.put(r.kind, body);
       if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now() + TTL_MS);
       this.memory.put(r.kind, body);
+      return reply(204);
+    }
+    if (request.method === 'DELETE') {
+      // only an offer: the server drops one whose MAC is wrong (an answer is the server's own)
+      if (r.kind !== 'offer') return reply(405);
+      await storage.delete(r.kind);
+      this.memory.delete(r.kind);
       return reply(204);
     }
     if (request.method === 'GET') {

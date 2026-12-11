@@ -1,11 +1,12 @@
 package me.alex4386.typhon.remote;
 
+import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 
 /**
  * Where the web app and the signalling mailbox are, and how long links and sessions live. The
- * defaults need no setup: the hosted app, its mailbox, and public STUN servers.
+ * defaults are the hosted app, its mailbox, and public STUN servers.
  *
  * @param app        the web app; the link is {@code <app>#/connect?s=<id>&k=<secret>}
  * @param signal     the signalling mailbox, without a trailing slash
@@ -32,8 +33,26 @@ public record RemoteConfig(String app, String signal, List<String> iceServers, D
         return new RemoteConfig(null, null, null, null, null);
     }
 
-    /** Whether the link has to name the mailbox: the web app looks for it at {@code /signal} of its own origin. */
+    /**
+     * Whether the link has to name the mailbox: without {@code r=} the web app looks for it at
+     * {@code /signal} of its own origin (src/transport/link.ts).
+     */
     boolean customSignal() {
-        return !signal.equals(DEFAULT_SIGNAL);
+        String origin = origin(app);
+        return origin == null || !signal.equals(origin + "/signal");
+    }
+
+    /** {@code scheme://host[:port]} of a URL, as a browser's {@code location.origin}; null when it is not one. */
+    static String origin(String url) {
+        try {
+            URI u = URI.create(url);
+            if (u.getScheme() == null || u.getRawAuthority() == null) return null;
+            String scheme = u.getScheme().toLowerCase(java.util.Locale.ROOT);
+            int port = u.getPort();
+            boolean defaultPort = port == -1 || (scheme.equals("https") && port == 443) || (scheme.equals("http") && port == 80);
+            return scheme + "://" + u.getHost().toLowerCase(java.util.Locale.ROOT) + (defaultPort ? "" : ":" + port);
+        } catch (IllegalArgumentException | NullPointerException e) {
+            return null;
+        }
     }
 }

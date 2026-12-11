@@ -43,16 +43,24 @@ interface Message {
   mac: string;
 }
 
-/** Leaves the offer in the link's slot. */
+/**
+ * Leaves the offer in the link's slot. A taken slot may hold a stranger's offer with a wrong MAC,
+ * which the server drops within seconds, so a 409 is tried again a few times.
+ */
 export async function putOffer(link: Link, sdp: string): Promise<void> {
   const body: Message = { sdp, mac: await mac(link, 'offer', sdp) };
-  const res = await fetch(`${link.signal}/${encodeURIComponent(link.slot)}/offer`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (res.status === 409) throw new Error('This link has been used already.');
-  if (!res.ok) throw new Error(`The mailbox answered ${res.status}.`);
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(`${link.signal}/${encodeURIComponent(link.slot)}/offer`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) return;
+    if (res.status === 404) throw new Error('There is no signalling mailbox at the address of this link.');
+    if (res.status !== 409) throw new Error(`The mailbox answered ${res.status}.`);
+    if (attempt >= 5) throw new Error('This link has been used already.');
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
 }
 
 /** Waits for the server's answer and checks its MAC; gives up after `timeoutMs`. */

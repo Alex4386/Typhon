@@ -21,8 +21,9 @@ coreProtect:
 #   scale.time: 0.05
 #   speed.succession: 20
 
-# /typhon web needs no setup. Only to use your own copy of the web app, your own signalling
-# mailbox, or a TURN server (when players' networks block direct connections):
+# /typhon web uses the hosted web app and its signalling mailbox. The hosted mailbox is not deployed
+# yet: until it is, run your own (see the web app docs) and name it here. Also for your own copy of
+# the web app, or a TURN server (when players' networks block direct connections):
 # web:
 #   app: https://typhon-web.alex4386.me/web/
 #   signal: https://typhon-web.alex4386.me/signal

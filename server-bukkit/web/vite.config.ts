@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import fs from 'fs';
 import path from 'path';
 import { CORS, MemorySlots, isMessage, route, waitSeconds } from './signal/mailbox';
 
@@ -30,6 +31,11 @@ function devMailbox(): Plugin {
           if (!isMessage(body)) return send(400);
           return send(slots.put(key, body) ? 204 : 409);
         }
+        if (req.method === 'DELETE') {
+          if (r.kind !== 'offer') return send(405);
+          slots.delete(key);
+          return send(204);
+        }
         if (req.method === 'GET') {
           const body = await slots.get(key, waitSeconds(url.searchParams.get('wait')) * 1000);
           return body ? send(200, body) : send(204);
@@ -40,8 +46,23 @@ function devMailbox(): Plugin {
   };
 }
 
+/** The licences of the libraries in the build (json-rpc-2.0, ...), next to the app. */
+function notices(): Plugin {
+  return {
+    name: 'typhon-notices',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'THIRD-PARTY-NOTICES.txt',
+        source: fs.readFileSync(path.resolve(__dirname, '../../THIRD-PARTY-NOTICES.txt'), 'utf-8'),
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), devMailbox()],
+  plugins: [react(), tailwindcss(), devMailbox(), notices()],
   base: '/web/',
   build: {
     outDir: 'dist',

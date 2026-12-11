@@ -60,7 +60,7 @@ final class RemoteSession {
 
     /** Takes the browser's offer and returns the answer to post. */
     String open(String offer) throws InterruptedException {
-        peer = new RtcPeer(offer, remote.config.iceServers(), this::attach, this::close);
+        peer = new RtcPeer(offer, remote.config.iceServers(), this::attach, remote.timer, this::close);
         // the browser has to say hello soon, or the connection goes
         remote.timer.schedule(() -> {
             if (!methods.helloDone()) close();
@@ -120,6 +120,11 @@ final class RemoteSession {
 
     RemoteHost host() {
         return remote.host;
+    }
+
+    /** Where results are sent from: not the simulation thread. */
+    java.util.concurrent.Executor io() {
+        return remote.io;
     }
 
     RemoteSender sender() {

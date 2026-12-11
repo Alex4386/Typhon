@@ -14,6 +14,8 @@ import org.eclipse.lsp4j.jsonrpc.services.JsonRequest;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -95,17 +97,31 @@ public final class RpcMethods {
         });
     }
 
-    /** Runs {@code work} on the simulation thread once the session said hello and holds {@code permission}. */
+    /**
+     * Runs {@code work} on the simulation thread once the session said hello and holds {@code permission}.
+     * Only {@code work} runs there: the result is completed, encoded and sent on another thread.
+     */
     private <T> CompletableFuture<T> guarded(Permission permission, Supplier<T> work) {
         if (!hello) return CompletableFuture.failedFuture(error(NOT_HELLO, "call session.hello first"));
         CompletableFuture<T> future = new CompletableFuture<>();
+        Executor io = session.io();
         session.host().simThread().execute(() -> {
+            Runnable complete;
             try {
-                if (permission != null && !session.sender().has(permission))
-                    future.completeExceptionally(error(FORBIDDEN, "you may not (" + permission.node() + ")"));
-                else future.complete(work.get());
+                if (permission != null && !session.sender().has(permission)) {
+                    ResponseErrorException refused = error(FORBIDDEN, "you may not (" + permission.node() + ")");
+                    complete = () -> future.completeExceptionally(refused);
+                } else {
+                    T result = work.get();
+                    complete = () -> future.complete(result);
+                }
             } catch (Throwable e) {
-                future.completeExceptionally(e);
+                complete = () -> future.completeExceptionally(e);
+            }
+            try {
+                io.execute(complete);
+            } catch (RejectedExecutionException e) {
+                // remote access is shutting down; the session goes with it
             }
         });
         return future.orTimeout(10, TimeUnit.SECONDS).exceptionallyCompose(e -> {

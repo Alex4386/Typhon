@@ -518,7 +518,8 @@ public final class PaperActions implements CommandHost {
     /** {@code /typhon web [list|revoke <id|all>]}: the remote module does it; this host says who asks. */
     private Reply web(Sender sender, Args args) {
         return me.alex4386.typhon.remote.WebCommand.run(me.alex4386.plugin.typhon.PaperRemote.remote, sender,
-                me.alex4386.plugin.typhon.PaperRemote.invoker(sender), args.word("action"), args.word("id"));
+                me.alex4386.plugin.typhon.PaperRemote.invoker(sender), args.word("action"), args.word("id"),
+                me.alex4386.plugin.typhon.PaperRemote.console(sender));
     }
 
     private Reply map(Args args) throws CommandException {

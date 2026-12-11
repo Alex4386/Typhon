@@ -7,7 +7,7 @@ import java.util.UUID;
 
 /**
  * A remote session as the core's {@link Sender}: the permissions of whoever ran {@code /typhon web},
- * checked by the host at each command, and no position (commands that act at a position take
+ * checked live by the host at each command (a player's only while they are online), and no position (commands that act at a position take
  * {@code at <x> <y> <z> <world>}).
  */
 public record RemoteSender(Invoker invoker, RemoteHost host) implements Sender {

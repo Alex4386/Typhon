@@ -13,11 +13,14 @@ import me.alex4386.typhon.core.command.Reply;
 import me.alex4386.typhon.core.command.Sender;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 
+import java.net.URI;
 import java.util.Map;
 import java.util.UUID;
 
@@ -76,10 +79,21 @@ public final class FabricCommands {
         return reply.ok() ? 1 : 0;
     }
 
+    /** A reply in chat: a line that is a link (from /typhon web) clickable. */
     static void show(CommandSourceStack source, Reply reply) {
         for (String line : reply.lines()) {
-            if (reply.ok()) source.sendSuccess(() -> Component.literal(line), false);
-            else source.sendFailure(Component.literal(line));
+            if (!reply.ok()) source.sendFailure(Component.literal(line));
+            else if (me.alex4386.typhon.remote.WebCommand.isLink(line)) source.sendSuccess(() -> link(line), false);
+            else source.sendSuccess(() -> Component.literal(line), false);
+        }
+    }
+
+    private static Component link(String url) {
+        try {
+            ClickEvent click = new ClickEvent.OpenUrl(URI.create(url));
+            return Component.literal(url).withStyle(style -> style.withClickEvent(click).withColor(ChatFormatting.AQUA).withUnderlined(true));
+        } catch (IllegalArgumentException e) {
+            return Component.literal(url);
         }
     }
 

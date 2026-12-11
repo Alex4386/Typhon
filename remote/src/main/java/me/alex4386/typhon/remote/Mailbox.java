@@ -18,9 +18,12 @@ import java.time.Duration;
  * sees, so the mailbox can neither read the secret nor swap in an answer of its own.
  *
  * <pre>
- * PUT {signal}/{id}/{offer|answer}          {"sdp": "...", "mac": "..."}  -> 204, 409 when taken
- * GET {signal}/{id}/{offer|answer}?wait=25  -> 200 {"sdp", "mac"}, or 204 when nothing came in time
+ * PUT    {signal}/{id}/{offer|answer}          {"sdp": "...", "mac": "..."}  -> 204, 409 when taken
+ * GET    {signal}/{id}/{offer|answer}?wait=25  -> 200 {"sdp", "mac"}, or 204 when nothing came in time
+ * DELETE {signal}/{id}/offer                   -> 204: drops an offer whose MAC is wrong
  * </pre>
+ *
+ * A 404 means there is no mailbox at that address.
  */
 final class Mailbox {
     /** How long one GET waits at the mailbox. */
@@ -29,11 +32,18 @@ final class Mailbox {
     /** One message in a slot. */
     record Message(String sdp, String mac) {}
 
+    /** The mailbox answered 404: nothing is there. */
+    static final class MissingException extends IOException {
+        MissingException(String message) {
+            super(message);
+        }
+    }
+
     private static final Gson GSON = new Gson();
     // HTTP/1.1: over plain http the client's default (an h2c upgrade) hangs on some servers (Node's)
     private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(10)).build();
-    private final String base;
+    final String base;
 
     Mailbox(String base) {
         this.base = base;
@@ -48,8 +58,8 @@ final class Mailbox {
         HttpRequest request = HttpRequest.newBuilder(uri(id, kind, "?wait=" + WAIT_S))
                 .timeout(Duration.ofSeconds(WAIT_S + 15)).GET().build();
         HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() == 204 || response.statusCode() == 404) return null;
-        if (response.statusCode() != 200) throw new IOException("the mailbox answered " + response.statusCode());
+        if (response.statusCode() == 204) return null;
+        check(response);
         try {
             Message m = GSON.fromJson(response.body(), Message.class);
             return m == null || m.sdp() == null ? null : m;
@@ -63,7 +73,18 @@ final class Mailbox {
                 .timeout(Duration.ofSeconds(15))
                 .header("Content-Type", "application/json")
                 .PUT(HttpRequest.BodyPublishers.ofString(GSON.toJson(message))).build();
-        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() / 100 != 2) throw new IOException("the mailbox answered " + response.statusCode());
+        check(http.send(request, HttpResponse.BodyHandlers.ofString()));
+    }
+
+    /** Drops the message of a slot, so that the slot takes the next one. */
+    void delete(String id, String kind) throws IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder(uri(id, kind, "")).timeout(Duration.ofSeconds(15)).DELETE().build();
+        check(http.send(request, HttpResponse.BodyHandlers.ofString()));
+    }
+
+    private void check(HttpResponse<String> response) throws IOException {
+        int status = response.statusCode();
+        if (status == 404) throw new MissingException("no mailbox at " + base + " (404)");
+        if (status / 100 != 2) throw new IOException("the mailbox answered " + status);
     }
 }

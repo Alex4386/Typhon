@@ -127,7 +127,8 @@ final class FabricActions implements CommandHost {
             case COOL -> cool(args);
             case INSPECT -> inspect(sender, args);
             case QUAKE -> quake(args);
-            case WEB -> me.alex4386.typhon.remote.WebCommand.run(FabricRemote.remote, sender, FabricRemote.invoker(sender), args.word("action"), args.word("id"));
+            case WEB -> me.alex4386.typhon.remote.WebCommand.run(FabricRemote.remote, sender, FabricRemote.invoker(sender), args.word("action"), args.word("id"),
+                    FabricRemote.console(sender));
             default -> Reply.error("not simulated on this host");
         };
     }

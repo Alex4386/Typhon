@@ -2,8 +2,10 @@
 // the server its answer. It only stores and hands out; both messages are MACed with the link's secret,
 // which never reaches the mailbox. Used by the Cloudflare Worker (worker.ts) and by `npm run dev`.
 //
-//   PUT /signal/<slot>/<offer|answer>          {"sdp": "...", "mac": "..."}  -> 204, 409 when taken
-//   GET /signal/<slot>/<offer|answer>?wait=25  -> 200 {"sdp", "mac"}, or 204 when nothing came in time
+//   PUT    /signal/<slot>/<offer|answer>          {"sdp": "...", "mac": "..."}  -> 204, 409 when taken
+//   GET    /signal/<slot>/<offer|answer>?wait=25  -> 200 {"sdp", "mac"}, or 204 when nothing came in time
+//   DELETE /signal/<slot>/offer                   -> 204: the server drops an offer whose MAC is wrong,
+//                                                    so that the slot takes the real browser's offer
 
 export const TTL_MS = 5 * 60 * 1000;
 export const MAX_BODY = 64 * 1024;
@@ -39,7 +41,7 @@ export function waitSeconds(param: string | null): number {
 
 export const CORS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, PUT, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
   'Cache-Control': 'no-store',
 };
@@ -57,6 +59,11 @@ export class MemorySlots {
     for (const wake of this.waiters.get(key) ?? []) wake(body);
     this.waiters.delete(key);
     return true;
+  }
+
+  /** Empties a slot. */
+  delete(key: string): void {
+    this.slots.delete(key);
   }
 
   /** The message of a slot, waiting up to `waitMs` for it; null when none came. */

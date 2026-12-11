@@ -11,6 +11,7 @@ import me.alex4386.typhon.remote.Remote;
 import me.alex4386.typhon.remote.RemoteConfig;
 import me.alex4386.typhon.remote.RemoteHost;
 import org.bukkit.Bukkit;
+import org.bukkit.command.CommandSender;
 import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.command.RemoteConsoleCommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -20,7 +21,7 @@ import java.util.concurrent.Executor;
 
 /**
  * The Paper plugin's part of remote access (the remote module): the main thread, Bukkit's
- * permissions, and the plugin's log. Nothing to configure; config.yml may name another web app,
+ * permissions, and the plugin's log. config.yml may name another web app,
  * mailbox or ICE servers under {@code web}.
  */
 public final class PaperRemote implements RemoteHost {
@@ -41,13 +42,26 @@ public final class PaperRemote implements RemoteHost {
     }
 
     /**
-     * The sender of {@code /typhon web} as an invoker: a player with the nodes they hold now, or the
-     * console (also over RCON); null for anything else (a command block), which gets no link.
+     * The real source of {@code /typhon web} as an invoker: a player, or the console (also over RCON).
+     * Null for anything else, which gets no link: a command block, also one that runs the command
+     * "as" a player ({@code execute as}), since the executor is not who asked.
      */
     public static Invoker invoker(Sender sender) {
-        if (sender instanceof PaperSender ps && (ps.sender() instanceof ConsoleCommandSender || ps.sender() instanceof RemoteConsoleCommandSender))
-            return Invoker.console(sender.name());
-        return sender.player() == null ? null : Invoker.player(sender, PaperCommands.tree);
+        if (!(sender instanceof PaperSender ps)) return null;
+        CommandSender source = ps.sender();
+        if (source instanceof ConsoleCommandSender || source instanceof RemoteConsoleCommandSender) return Invoker.console(source.getName());
+        if (source instanceof Player p) return Invoker.player(p.getName(), p.getUniqueId());
+        return null;
+    }
+
+    /** Whether the server console itself asks: its replies go to the server log. */
+    public static boolean console(Sender sender) {
+        return sender instanceof PaperSender ps && ps.sender() instanceof ConsoleCommandSender;
+    }
+
+    /** A player left: their links and sessions end. */
+    public static void left(Player player) {
+        if (remote != null) remote.left(player.getUniqueId());
     }
 
     @Override
@@ -64,7 +78,12 @@ public final class PaperRemote implements RemoteHost {
     public boolean has(Invoker invoker, Permission permission) {
         if (invoker.console()) return true;
         Player p = Bukkit.getPlayer(invoker.player());
-        return p != null ? p.hasPermission(permission.node()) : invoker.snapshotHas(permission);
+        return p != null && p.hasPermission(permission.node());
+    }
+
+    @Override
+    public boolean online(Invoker invoker) {
+        return invoker.console() || Bukkit.getPlayer(invoker.player()) != null;
     }
 
     @Override

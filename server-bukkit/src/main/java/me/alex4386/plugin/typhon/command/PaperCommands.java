@@ -89,7 +89,7 @@ public final class PaperCommands {
     public static void show(CommandSender sender, Reply reply) {
         for (String line : reply.lines()) {
             if (!reply.ok()) sender.sendMessage(Component.text(line, NamedTextColor.RED));
-            else if (line.startsWith("https://") && !line.contains(" "))
+            else if (me.alex4386.typhon.remote.WebCommand.isLink(line))
                 sender.sendMessage(Component.text(line, NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(line)));
             else sender.sendMessage(Component.text(line));
         }
