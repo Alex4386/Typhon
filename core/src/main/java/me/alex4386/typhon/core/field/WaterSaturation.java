@@ -46,6 +46,22 @@ public final class WaterSaturation {
         return (s - Math.sqrt(s * s - 4 * (N9 + N10 * d))) / 2 - 273.15;
     }
 
+    /**
+     * Saturation (vapour) pressure (Pa) at {@code temperatureC}: IAPWS-IF97 region 4, Eq. 30, the inverse
+     * of {@link #saturationTemperatureC}. The critical pressure at and above the critical temperature,
+     * the triple-point pressure at and below 0.01 °C.
+     */
+    public static double saturationPressurePa(double temperatureC) {
+        if (temperatureC >= CRITICAL_TEMPERATURE_C) return CRITICAL_PRESSURE_PA;
+        if (!(temperatureC > 0.01)) return TRIPLE_PRESSURE_PA;
+        double t = temperatureC + 273.15, theta = t + N9 / (t - N10);
+        double a = theta * theta + N1 * theta + N2;
+        double b = N3 * theta * theta + N4 * theta + N5;
+        double c = N6 * theta * theta + N7 * theta + N8;
+        double x = 2 * c / (-b + Math.sqrt(b * b - 4 * a * c));
+        return x * x * x * x * 1e6;
+    }
+
     /** Standard-atmosphere pressure (Pa) at {@code elevationM} above sea level (sea-level value below 0). */
     public static double atmosphericPressurePa(double elevationM) {
         double h = Math.min(11_000, Math.max(-500, elevationM));

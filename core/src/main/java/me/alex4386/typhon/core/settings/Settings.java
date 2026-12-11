@@ -239,6 +239,16 @@ public final class Settings {
             Apply.LIVE, Scope.VOLCANO, 1e3, 1e10, 2e7, "Pa",
             "Underpressure at which the roof of a drained reservoir founders"));
 
+    /** Friction coefficient of the Mohr–Coulomb test (Byerlee 1978: 0.6 for most rocks above 200 MPa normal stress). */
+    public static final Setting STRESS_FRICTION = register(Setting.number("stress.friction",
+            Apply.LIVE, Scope.VOLCANO, 0, 2, 0.6, "ratio",
+            "Friction coefficient of the crust: how much the normal stress on a plane holds it against slipping"));
+
+    /** A boundary condition: regional tectonics are not modelled. */
+    public static final Setting STRESS_REGIONAL_DIFFERENTIAL = register(Setting.number("stress.regionalDifferential",
+            Apply.LIVE, Scope.VOLCANO, 0, 1e9, 1e6, "Pa",
+            "How much more compressive the regional horizontal stress is along the site's stress azimuth"));
+
     public static final Setting UNREST_HYPOCENTRES_PER_KM = register(Setting.number("unrest.hypocentresPerKm",
             Apply.LIVE, Scope.VOLCANO, 0, 10_000, 25, "1/km",
             "Earthquakes per kilometre a dike tip advances"));

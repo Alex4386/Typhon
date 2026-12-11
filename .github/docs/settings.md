@@ -74,6 +74,8 @@ Every setting is looked up through four layers:
 | `rock.shearModulus` | 3000000000 | Pa | live | volcano | Shear modulus of the crust. With the Poisson ratio it sets how wide a dike opens and how much the ground moves for a given intrusion. |
 | `rock.poissonRatio` | 0.25 | ratio | live | volcano | Poisson ratio of the crust. |
 | `rock.roofStrength` | 20000000 | Pa | live | volcano | The underpressure at which the roof of a drained reservoir founders (a caldera collapse). |
+| `stress.friction` | 0.6 | ratio | live | volcano | Friction coefficient of the crust in the test for where rock breaks (Byerlee 1978). Rock slips on a plane when the shear stress exceeds the cohesion plus this times the normal stress less the pore pressure. |
+| `stress.regionalDifferential` | 1000000 | Pa | live | volcano | How much more compressive the horizontal stress along the site's stress azimuth is than the other directions. A boundary condition: regional tectonics are not modelled. |
 | `unrest.hypocentresPerKm` | 25 | 1/km | live | volcano | Earthquakes reported per kilometre a dike tip advances. It only sets how many events a host is told of, not their total moment. 0 = none. |
 | `unrest.backgroundQuakes` | 1 | 1/day | live | volcano | Volcano-tectonic earthquakes per day of a volcano with no overpressure. The alert levels count multiples of it. |
 | `unrest.seismicEfficiency` | 0.001 | fraction | live | volcano | The share of the conduit flow's mechanical power that is radiated as volcanic tremor. |
@@ -161,6 +163,8 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `rock.shearModulus` | 1000000 to 1e12 |
 | `rock.poissonRatio` | 0 to 0.49 |
 | `rock.roofStrength` | 1000 to 1e10 |
+| `stress.friction` | 0 to 2 |
+| `stress.regionalDifferential` | 0 to 1e9 |
 | `unrest.hypocentresPerKm` | 0 to 10000 |
 | `unrest.backgroundQuakes` | 0 to 1000000 |
 | `unrest.seismicEfficiency` | 0 to 1 |

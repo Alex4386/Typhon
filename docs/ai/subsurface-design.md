@@ -357,9 +357,11 @@ fault are what it leaves.
 - Failure test per cell: Mohr–Coulomb on the effective stress, `τ ≥ c + μ (σ_n − p)`, and tensile
   opening where `σ_3 − p < −T`. Cohesion and tensile strength come from `RockTable`, reduced by
   `alteration` and by existing damage. The criterion also gives the plane: strike and dip of the
-  failure plane, normal, reverse or strike-slip sense. So ring faults dip the way the pressure
-  change dictates (outward over inflation, inward over withdrawal), and cracks over a dike run
-  along its strike, without a rule for either.
+  failure plane, normal, reverse or strike-slip sense. Cracks ahead of a dike follow from the
+  stress. A shear plane has a conjugate at the same margin, so Mohr–Coulomb cannot choose between
+  them: a flagged tie rule takes the one dipping away from an inflating source and towards a
+  deflating one (outward over inflation, inward over withdrawal). Where σ_1 is inclined both
+  conjugates can dip the same way; the rule then takes the nearer one (S8 step 1 in `docs/v1/s8.md`).
 - A failing cell drops its shear stress to the residual. That is one `SeismicEvent` at the cell,
   with moment `μ × area × slip` from the stress drop and the cell size, and the mechanism
   (strike, dip, rake) attached. The drop is passed to the neighbouring cells along the plane, so
@@ -1594,6 +1596,15 @@ Everything not derived. Material properties and published law coefficients are n
 | gas: layer exchange at most 0.25 (diffusion) and 0.2 (drift) of a cell per step | gas layer (S2) | numerical | explicit stability with margin |
 | gas: a full-drift slope of 0.05 (`FULL_DRIFT_SLOPE`), patch freed under 1 ppm (`CLEAR_PPM`); what it held is booked as ventilated | gas layer (S2) | closure / tolerance | as the rows above; nothing is dropped unbooked |
 | transit density 2 kg/m³, viscosity 1.8e-5 Pa·s for every species | gas subsurface path (S2) | simplification | one buoyant Darcy speed per column; the species differ by a few 10 % |
+| lithostatic horizontal = vertical (Heim's rule) | `StressField` (S8) | closure | Pinel & Jaupart 2003 use it; the uniaxial-strain value ν/(1 − ν) σ_v would put the crust past Byerlee friction a few km down |
+| `stress.regionalDifferential` 1 MPa, σ_H more compressive by it, σ_h lithostatic | `StressField` (S8) | boundary condition | regional tectonics are not modelled; the split keeps the regional term from pulling the surface into tension |
+| cohesion = 2 × tensile strength | `Failure` (S8) | physical relation | Griffith; Jaeger, Cook & Zimmerman 2007, ch. 10 |
+| conjugate tie: dip away from an inflating source, towards a deflating one; else the eastern, then northern plane | `Failure` (S8) | rule | Mohr–Coulomb gives both conjugates the same margin; the sense is the design's ring-fault sense (owner question in `docs/v1/s8.md`) |
+| sill as the square of its area | `StressField` (S8) | geometric closure | Okada's source is a rectangle; Sneddon's (1946) penny crack is the alternative |
+| edifice above the reference surface: its own weight, isotropic; bodies seen from the reference surface | `StressField` (S8) | closure | the half-space has a flat surface at the mean of the patch |
+| point loads split 4 × 4 within 2 cells, depth floored at half the split spacing | `StressField` topography (S8) | numerical | a point load stands for a spread one; nearer than its spacing the spread matters |
+| no McTigue correction; magma pressure inside the sphere | `StressField` reservoirs (S8) | limit | the correction is closed-form only at the surface; error of order (a/d)³, about 13 % of the uplift at a/d = 0.5 (verify) |
+| pore pressure at the critical pressure above 374 °C; 0 above the water table | `PorePressure` (S8) | limit / closure | the boiling line ends at the critical point; steam above the table is taken as open to the air |
 | inspect: look reach 100 blocks (`Inspector.REACH`), fluids included; probe at most 4096 blocks; update every `inspect.updateTicks` | `Inspector` (S7) | presentation | what a player can point at; replaces the S2 values (64 blocks, a session dropped after 4 silent updates: sessions now live from `on` to quit) |
 | pins: 8 a player, sampled every 20 ticks, rings of 120 samples, 16 of them on the wire | `Inspector`, `Pin` (S7) | presentation | two minutes of trend at one sample a second; small enough to send every update |
 | overlay: 33 × 33 blocks, every 2nd update, the cell's temperature (not interpolated) | `Inspector.cells` (S7) | presentation / cost | the design's square; the cell value costs half the interpolated one |
