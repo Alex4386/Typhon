@@ -18,7 +18,7 @@ When the eruption stops, you're left with a dramatically changed landscape:
 - 🗿 **Tuff layers** - Ash deposits covering surfaces
 - 🕳️ **Bomb craters** - Impact sites from volcanic bombs
 - 🏔️ **New terrain** - The volcano has grown or changed shape
-- 💎 **Ore deposits** - Minerals formed in cooling lava
+- 💎 **Ore deposits** - Under the volcano, where a magma body froze (not in cooled lava)
 
 **Destruction:**
 - 🔥 **Burned areas** - Where heat and fire passed
@@ -357,7 +357,6 @@ If you triggered special events, the aftermath is more dramatic:
 **Recovery decisions:**
 - [ ] Enable/disable succession based on goals
 - [ ] Use manual succession tool for targeted recovery
-- [ ] Mine any ore deposits you want before succession removes them
 - [ ] Plan building locations if desired
 
 **Maintenance:**

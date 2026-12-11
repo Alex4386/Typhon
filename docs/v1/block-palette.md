@@ -416,6 +416,7 @@ As built (steps 10 and 11) the functions differ; see "As built" below.
 - Block count = metal mass in the floor mass / `ores.<metal>.tonnesPerBlock`. That knob is a display and economy scale (ore-genesis.md).
   - As built (step 12) there is no knob. One ore block is a block of rock at a typical mined grade: 30 % Fe for magnetite, 1 % Ni for Fe–Ni sulfide, 1 % Cu, 5 g/t Au (`OreTable`, all verify, flagged as the definition of a block). A block wholly of the phase is massive ore. Mass that makes less than a block stays in the body's cells as grains.
 - Gold blocks are sized from the Au tracer only. PGE stay in the ledger.
+  - As built: Ni, Cu and Au of the disseminated sulfide are in the same rock, so its blocks are counted once, by the metal that fills the most rock at its grade. That count is shared among Fe–Ni sulfide, copper and gold by the blocks each metal alone would fill. Each block then holds its metal at the grade it shows.
 - The ore exists only where a segregated phase exists. No grade cutoff is needed to keep plain basalt barren. The optional "real cutoff grade" of ore-genesis.md stays optional.
 - Blocks go to the floor cells of the body, lowest first. Sulfide zoning puts iron at the base, copper and gold at the top, the margins and the footwall cells under the floor mass (Sudbury footwall, Noril'sk). Ties inside a level break by the flagged coordinate hash, as `BlockExpression.grow` does.
 - Worked example: a 2 m magnetite layer under 100 m² (one block footprint) is 200 m³ × 5150 kg/m³ ≈ 1030 t magnetite ≈ 745 t Fe.
@@ -452,7 +453,7 @@ Minerals to blocks:
 | Au | `gold_ore` / `deepslate_gold_ore`, from the Au tracer only | — |
 | PGE | ledger only | — |
 | massive magnetite or sulfide | `raw_iron_block` (decision 4) | — |
-| chromite | `deepslate` or `stone`, the base block of its host (decision 3) | `typhon:chromite_ore`, `typhon:deepslate_chromite_ore` |
+| chromite | `deepslate` or `stone` by host family (decision 3 asks for the base block of the body's rock; see step 12) | `typhon:chromite_ore`, `typhon:deepslate_chromite_ore` |
 
 Raw blocks follow the vanilla drop yield (ore-genesis.md): a raw iron block is 9 ores.
 
@@ -547,6 +548,11 @@ Keeping it in sync:
 - Core writes the entry from the `BlockWriter` receipt, not from host events. Host events miss WorldEdit, other plugins' `setType`, pistons, API explosions and fluid replacement.
   - As built: the entry is written in `palette/PaletteWorld.place`, the world the runtime's engines and writer use. It sees the same blocks as the receipts that report them done, and every place call besides. This keeps the read and the write of the store in one class, with no second receipt slot in `BlockWriter`.
   - The expected id is the palette id of the kind. Paper's `Router` still places other blocks for frozen lava (step 7); their entries do not match and are dropped on the first read.
+  - Only blocks the host wrote are booked. `HostWorld.place` has a form with a `refused` array: the host marks each block it left (a protected block, a convert it skipped). Such a block keeps the entry it had, because it is still the block that was there.
+- Host events do not write entries, but they drop them. A block changed by anything but core (`WorldRuntime.blockChanged`) loses its entry, even where the new block has the same id: a player who digs out Typhon's granite and puts granite back has ordinary granite.
+  - Paper notes a change as the event fires. A change that waits in the Folia queue drops the entry only if its section's entries did not change since (`PaletteCells.stamp`), so it does not take a booking core made in between.
+  - A block that falls keeps its entry: the fall handlers move it (below).
+  - WorldEdit on Paper fires no event. Its changes are found only by the id check.
 - Each entry keeps the expected id. Reconcile on section load, and the check on read and on send, drop an entry whose block no longer has that id.
   - As built: hosts tell the id through `HostWorld.paletteId` and `readPaletteIds`, which answer the palette's id number. These numbers are for one run only and never saved.
 - On Fabric, `LevelChunkMixin` also sees core's writes. The `place` path sets `TyphonMod.coreWrites`; the `alter` path (`FabricWorld:270-303`) does not and must.
@@ -564,7 +570,8 @@ Ash on Fabric (owner decision 7, as built in step 14):
 - `FallingBlockEntityMixin`:
   - when a block starts to fall, its entry moves onto the falling entity, as a persistent Fabric data attachment (the Fabric twin of Paper's PDC);
   - a falling block with an entry is not stopped by water as concrete powder is, so ash sinks like sand;
-  - on landing the entry is booked before the block is set; if the set fails, the booking is taken back.
+  - the entry is taken off at the head of `fall`, before the block leaves, since the block change of the fall drops it otherwise;
+  - on landing the entry is booked before the block is set, and again after it, because the set drops it; if the set fails, the booking is taken back.
 - Placing powder by hand is a new block without an entry and hardens as always.
 
 Sending (as built, step 14):
@@ -677,6 +684,8 @@ Steps 10 and 11, 2026-12-11:
 - Redox is one budget per 100 g of melt, n(Fe3+) + 8 n(S6+). **Deviation:** the note says Fe3+ mass balance. Sulfate reduced to sulfide takes its electrons from Fe2+, and leaving that out overstated the fall in fO2. Left out: SO2 degassing and H2 loss.
 - **Deviation: the oxide is Ti-magnetite,** not pure magnetite. Its ulvöspinel share comes from the melt's Fe3+/Fe2+, calibrated so it is half ulvöspinel at FMQ (flagged). Pure magnetite took Fe3+ two to one and drove a cooling basalt to FMQ − 4. Ti is not tracked.
 - Magnetite saturates at FeO · Fe2O3 = K(T), calibrated on two anchors near 1100 °C (flagged; see `magnetiteProduct`).
+  - Fixed 2026-12-11: K is compared with the bulk product as it is. It had been multiplied by (1 − u) as well, but the anchors are melts saturated in natural Ti-magnetite, so the ulvöspinel is already in K. With the extra factor a plain MORB grew oxide 60 °C below its liquidus. Now the ferrobasalt anchor saturates near 1120 °C at FMQ, and MORB only after it is enriched in Fe (`SegregationTest`).
+  - The oxide books keep u: it is read back from the phase's mass and Fe (`Segregation.oxideFormula`). Oxide that dissolves again, floating or remelted from a floor, gives back the Fe3+ it took, 2 (1 − u) per formula.
 - **Deviation: SCSS is Li & Ripley 2005,** not Smythe et al. 2017 or Fortin et al. 2015. Those need a full analysis; TiO2, Al2O3 and CaO are estimated from silica. About 1350 ppm for MORB at 1200 °C, 400 ppm for a wet andesite.
   - No `scas` (no anhydrite phase), no chromite (deferred, as before).
   - The primary melt's SCSS stays 1000 ppm: the fit is for low pressure.
@@ -702,11 +711,13 @@ Step 12, 2026-12-11:
   - **Deviation:** not in the same `put` as the rock. The section pass writes the rock first and the ore after it, both in the MAGMA class (natural ground only), so the ALTER budget problem above does not arise.
 - Remelting returns the unwritten share by block count (flagged: a massive block holds more than a block at a grade).
 - Chromite: entries exist, with `stone` and `deepslate` as stand-ins and mod blocks for the mod. No chromite phase forms yet, so no chromite block is planned; the oxide's Cr is booked.
+  - **Deviation from decision 3:** the stand-in is always `stone` or `deepslate`, not the base block of the body's rock. A palette entry has one vanilla id, so chromite in granite shows as stone. One chromite kind per host block would do it. Open for the owner; it shows only once a chromite phase exists.
 - Not built: ore in wall rock (`OreTable` by id is ready for it, with the PENDING state), fluid deposits, floor masses of sheets, the `ores.*` knobs.
 
 Step 13, 2026-12-11:
 - `fabric/.../TyphonBlocks`: one block and BlockItem per mod id of the palette (20), registered with their `ResourceKey`, in the creative tab of natural blocks.
   - Properties are those of the vanilla stand-in, so mining costs the same in both setups. Exceptions: charred wood is an oak log (axe, burns), chromite ore is iron ore of its host.
+  - These three do not mine as their stand-ins (`coal_block`, `stone`, `deepslate`), so a client could not predict the server's mining. A modded client of a server in the mode, or of Paper, shows them as the stand-in (`TyphonBlocks.minesAsStandIn`).
   - `typhon:ash` is a falling full block that does not harden in water. Not layered yet (the ash-fall stage).
   - **Deviation:** the reserved blocks (pumice, red scoria, peridotite, skarn, sinter, argillic, residual silica) are not registered. They have no kind or palette entry yet, and their look depends on their stage.
 - Assets and data come from Fabric API datagen (`TyphonDataGenerator` in the client source set, `./gradlew :fabric:runDatagen`). The output in `fabric/src/main/generated` is committed. The hand-written `en_us.json` went into the generator.
@@ -746,6 +757,13 @@ Step 15, 2026-12-11:
 - Core: the axis argument on `HostWorld.place` and `BlockWriter.place`, `LavaField.axis` and `side`, `baseY` in `lava.ground`. Details under "Column axis".
 - Paper: `TyphonHost` sets an `Orientable` block's axis through `TyphonBlocks.setBlockDataFromCore`. Fabric: `FabricWorld.oriented`.
 - Tests: `LavaFieldTest.columnsStandAtRightAnglesToTheNearestCoolingSurface` (a pond in a walled pit: upright in the middle, flat beside each wall, upright at the top and base), `aThinFlowStandsUpright`, `BlockWriterTest.aBlocksAxisReachesTheHostWithIt`, and a game test step: basalt placed along x lies along x, water ignores the axis.
+
+Review fixes, 2026-12-11:
+- Ti-magnetite saturation without the second (1 − u), and Fe3+ booked by u when oxide dissolves (see steps 10 and 11).
+- Disseminated sulfide counted once (see "How big").
+- `palette.cells`: refused blocks are not booked, and a block changed by anything but core loses its entry (see "Keeping it in sync").
+- Fabric client: `ClientPalette` keeps the level its overlay is for, and clears it when a chunk or block of another level arrives, before the client's next tick.
+- Tests: `SegregationTest.magnetiteSaturatesAtItsAnchorsAndNotNearTheLiquidusOfPlainBasalt`, `tiMagnetiteDissolvesAsItGrew`; `OreTableTest.disseminatedSulfideIsCountedOnce`; `PaletteCellsTest.aBlockTheHostRefusedKeepsWhatItWas`, `aBlockChangedByAPlayerLosesItsEntryEvenWithTheSameId`, `aLateChangeLeavesANewerBooking`; game test `powderPlacedWhereOurAshWasHardens`.
 
 Each step is small and leaves the build green.
 

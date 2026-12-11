@@ -396,6 +396,11 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
 
     @Override
     public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
+        place(n, xs, ys, zs, kinds, modes, axes, null);
+    }
+
+    @Override
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, boolean[] refused) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         // the core keeps its cached reads up to date for what it writes itself
         TyphonMod.coreWrites = true;
@@ -405,7 +410,10 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
                 if (modes[i] == MODE_CONVERT) {
                     BlockState there = level.getBlockState(pos);
                     // natural ground only: nothing a player would miss, nothing that cannot be broken
-                    if (!HostWorld.ground(kind(there)) || there.hasBlockEntity() || there.getDestroySpeed(level, pos) < 0) continue;
+                    if (!HostWorld.ground(kind(there)) || there.hasBlockEntity() || there.getDestroySpeed(level, pos) < 0) {
+                        if (refused != null) refused[i] = true;
+                        continue;
+                    }
                 }
                 byte axis = axes == null ? AXIS_Y : axes[i];
                 if (modes[i] == MODE_UPDATE) settle(pos, kinds[i], axis);

@@ -26,9 +26,11 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * (a stand-in, granite for rhyolite), the palette entry it really is, with the id it was placed as.
  * Also entries whose silica class the block loses (ash). See {@code docs/v1/block-palette.md}.
  *
- * <p>Kept in sync from what core places ({@link PaletteWorld#place}), never from host events. Each
- * entry keeps its expected vanilla id and is checked when it is read: an entry whose block no longer
- * has that id was changed by something else and is dropped. The block world always wins.
+ * <p>Entries are written only from what core places ({@link PaletteWorld#place}), never from host
+ * events. Host events only drop them: a block changed by anything else loses its entry
+ * ({@code WorldRuntime.blockChanged}), even where the new block has the same id. Each entry also
+ * keeps its expected vanilla id and is checked when it is read, for changes no event reports: an
+ * entry whose block no longer has that id is dropped. The block world always wins.
  *
  * <p>One region of this layer is read from disk when a column of it loads or a block of it is read,
  * and kept while any of its columns is loaded. Until it is read, blocks read by their id.
@@ -402,6 +404,25 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
         if (region.set(Keys.sectionInRegion(sectionKey), Keys.local(x, y, z), 0)) changed(regionKey, sectionKey);
     }
 
+    /** The stamp of the latest change of any entry so far, for {@link #dropUnchangedSince}. Any thread. */
+    public static long stamp() {
+        return STAMPS.get();
+    }
+
+    /**
+     * Clears the entry at a block if no entry of its section changed after {@code since} ({@link #stamp}):
+     * a host change noted before core booked the block again leaves the new entry. {@link Long#MAX_VALUE}: always.
+     */
+    public void dropUnchangedSince(int x, int y, int z, long since) {
+        long regionKey = Keys.regionOf(x, y, z);
+        Region region = region(regionKey);
+        if (region == null) return;
+        long sectionKey = Keys.sectionOf(x, y, z);
+        int s = Keys.sectionInRegion(sectionKey);
+        if (region.stamps[s] > since) return;
+        if (region.set(s, Keys.local(x, y, z), 0)) changed(regionKey, sectionKey);
+    }
+
     /** Clears the entry at a block and answers it: a block that leaves (falls) takes its entry along. */
     public Cell take(int x, int y, int z) {
         Cell cell = get(x, y, z);
@@ -430,10 +451,12 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
     /**
      * What core placed: one entry per block, from the kind's vanilla id (the kind alone decides the
      * block, no silica class yet). A host that placed the mod's own blocks ({@code standIns} false)
-     * leaves no entry: its blocks read back as their kind.
+     * leaves no entry: its blocks read back as their kind. A block the host {@code refused} is left as
+     * it is, entry and all.
      */
-    void placed(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, boolean standIns) {
+    void placed(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, boolean[] refused, boolean standIns) {
         for (int i = 0; i < n; i++) {
+            if (refused[i]) continue;
             Cell cell = standIns ? PLACED[kinds[i].ordinal()] : null;
             if (cell == null) drop(xs[i], ys[i], zs[i]);
             else put(xs[i], ys[i], zs[i], cell);

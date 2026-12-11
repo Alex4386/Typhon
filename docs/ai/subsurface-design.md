@@ -10,7 +10,8 @@ made; where it says "open", the implementing step must verify and may adjust, sa
 commit and in an "as built" note appended to the section.
 
 Scope: heat field, groundwater, steam, gas, magma plumbing with chamber formation, block
-expression, geothermal features and effects, the command system, the inspect tool, protocol v2.
+expression, geothermal features and effects, the command system, the inspect tool, protocol v2
+(now v3, see section 9).
 Out of scope (hooks only): ash/bomb/pyroclastic-flow rebuild, vegetation succession redesign, mod
 rendering of lava and plumes, in-mod cross-section screens, resource pack work.
 
@@ -2421,6 +2422,11 @@ boss bar and particles through the same `InspectView`.
 
 As built in S7: the byte layout is in the javadoc of `VisualProtocol`, which is the reference; the
 differences from the table below are listed under "S7 as built".
+
+As built later (block palette, step 14): the protocol is now `VERSION = 3`. It added `PALETTE(13)`,
+the `palette.cells` entries of one section for clients with the mod. Its wire format is in
+`VisualProtocol` and in `docs/v1/block-palette.md` ("Sending"). The rest of this section still
+describes v2.
 
 Channel `typhon:visual`, `VERSION = 2`, big-endian, `u8 type` + body. `HELLO(1)` is unchanged
 (fixed across versions); `STATE(2)` keeps its body but its lava cells are now chosen per viewer.

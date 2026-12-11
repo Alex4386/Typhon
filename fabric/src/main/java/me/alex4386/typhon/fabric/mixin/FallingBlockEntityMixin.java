@@ -24,9 +24,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(FallingBlockEntity.class)
 abstract class FallingBlockEntityMixin {
+    @Inject(method = "fall", at = @At("HEAD"))
+    private static void typhon$falls(Level level, BlockPos pos, BlockState state, CallbackInfoReturnable<FallingBlockEntity> cir) {
+        if (level instanceof ServerLevel server) FabricAsh.falls(server, pos, state);
+    }
+
     @Inject(method = "fall", at = @At("RETURN"))
     private static void typhon$fell(Level level, BlockPos pos, BlockState state, CallbackInfoReturnable<FallingBlockEntity> cir) {
-        if (level instanceof ServerLevel server) FabricAsh.fell(server, pos, state, cir.getReturnValue());
+        if (level instanceof ServerLevel) FabricAsh.fell(cir.getReturnValue());
     }
 
     @WrapOperation(method = "tick", constant = @Constant(classValue = ConcretePowderBlock.class))

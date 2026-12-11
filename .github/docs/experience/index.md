@@ -79,7 +79,7 @@ Follow these guides in order to understand the full lifecycle of a volcano:
 
 **Learn:**
 - What the landscape looks like after eruption
-- Ore deposits in cooled lava
+- Ore where a magma body froze underground
 - Ecological succession (how life returns)
   - Weathering and erosion
   - Primary succession

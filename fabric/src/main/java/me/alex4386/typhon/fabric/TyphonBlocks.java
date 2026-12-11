@@ -122,6 +122,17 @@ public final class TyphonBlocks {
         };
     }
 
+    /**
+     * Whether a mod block mines as its vanilla stand-in does (hardness, tool), so a client may show
+     * it where the server holds the stand-in and still predict the server's mining. Not so for the
+     * blocks of their own material: charred wood (a log, on {@code coal_block}) and chromite ore (iron
+     * ore, on stone or deepslate). Those are shown as their stand-ins by a client of such a server.
+     */
+    public static boolean minesAsStandIn(String modId) {
+        String path = modId.substring(modId.indexOf(':') + 1);
+        return !path.equals("charred_log") && !path.equals("chromite_ore") && !path.equals("deepslate_chromite_ore");
+    }
+
     /** The vanilla block a mod block is written as in the mode. */
     private static Block standIn(String modId) {
         return BuiltInRegistries.BLOCK.getOptional(Identifier.parse(Palette.vanillaOf(modId).vanillaId())).orElseThrow();

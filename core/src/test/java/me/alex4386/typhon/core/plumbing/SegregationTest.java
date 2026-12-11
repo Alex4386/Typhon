@@ -42,6 +42,62 @@ class SegregationTest {
         assertTrue(Segregation.ulvospinel(2.5) < 0.1, "near-pure magnetite in an oxidised melt");
     }
 
+    private static Segregation.Melt basalt(double feoWt, double dfmq) {
+        Segregation.Melt m = new Segregation.Melt();
+        m.silicaWt = 50.5;
+        m.waterWt = 0.2;
+        m.feoWt = feoWt;
+        m.mgoWt = 7.6;
+        m.sulfurWt = 0.1;
+        m.crPpm = 250;
+        m.pressurePa = 1e8;
+        m.fo2Dfmq = dfmq;
+        return m;
+    }
+
+    /** The highest temperature (1 °C steps) at which a fresh melt of this FeO and fO2 grows Ti-magnetite. */
+    private static double magnetiteSaturationC(double feoWt, double dfmq) {
+        for (double t = 1300; t >= 900; t -= 1) {
+            Segregation.Melt m = basalt(feoWt, dfmq);
+            m.temperatureC = t;
+            if (Segregation.magnetite(m, 0, false).massKg > 0) return t;
+        }
+        return Double.NaN;
+    }
+
+    /**
+     * The anchors of {@link PhaseModel#magnetiteProduct} hold as the melt sees them: the ferrobasalt of
+     * Toplis &amp; Carroll (12.8 wt% FeOt at FMQ) saturates near 1100 °C, and plain MORB (Magma.Metals.BASALT,
+     * FMQ + 0.1) not within 100 °C of its liquidus: it needs strong Fe enrichment first.
+     */
+    @Test
+    void magnetiteSaturatesAtItsAnchorsAndNotNearTheLiquidusOfPlainBasalt() {
+        double ferrobasalt = magnetiteSaturationC(12.8, 0);
+        assertEquals(1100, ferrobasalt, 30, "ferrobasalt at FMQ");
+        double morb = magnetiteSaturationC(Magma.Metals.BASALT.feoWt(), 0.1), liquidus = PhaseModel.liquidusC(50.5, 0.2);
+        assertTrue(morb < liquidus - 100, "MORB saturates at " + morb + " °C, liquidus " + liquidus + " °C");
+    }
+
+    /** Ti-magnetite grown at any u and dissolved again gives back the Fe3+ it took: the fO2 comes back. */
+    @Test
+    void tiMagnetiteDissolvesAsItGrew() {
+        for (double dfmq : new double[] {-1, 0, 1.5}) {
+            Segregation.Melt m = basalt(14, dfmq);
+            m.temperatureC = 1000;
+            double feo = m.feoWt;
+            MetalPhase ox = Segregation.magnetite(m, 0, false);
+            assertTrue(ox.massKg > 0, "oxide grows at FMQ " + dfmq);
+            double[] f = Segregation.oxideFormula(ox);
+            assertEquals(Segregation.ulvospinel(dfmq), f[1], 1e-6, "u read back from mass and Fe");
+            // heated past saturation, all of it dissolves again
+            m.temperatureC = 1300;
+            MetalPhase back = Segregation.magnetite(m, -f[0] * 100, f[1], false);
+            assertEquals(-ox.massKg, back.massKg, 1e-9 * ox.massKg);
+            assertEquals(feo, m.feoWt, 1e-9, "Fe back");
+            assertEquals(dfmq, m.fo2Dfmq, 1e-6, "Fe3+ back at FMQ " + dfmq);
+        }
+    }
+
     private static Segregation.Melt arcAndesite() {
         Segregation.Melt m = new Segregation.Melt();
         m.silicaWt = 60;
@@ -185,7 +241,8 @@ class SegregationTest {
         assertTrue(r.oxide.massKg > 0, "magnetite settled");
         assertTrue(r.sulfide.massKg > 0, "sulfide settled");
         assertTrue(r.fluid.cuKg > 0, "the fluid took Cu");
-        assertTrue(r.sulfide.cuKg / r.sulfide.massKg > 1e3 * r.magma.metals().cuPpm() * 1e-6, "the sulfide is rich in Cu");
+        // C_sul / C_melt = D R / (R + D), at least D / 2 where R ≥ D, as for this batch
+        assertTrue(r.sulfide.cuKg / r.sulfide.massKg > 0.5 * Partition.SULFIDE_CU * r.magma.metals().cuPpm() * 1e-6, "the sulfide is rich in Cu");
         double[] mid = held(r);
         for (int k = 0; k < 7; k++) assertEquals(before[k], mid[k], 1e-9 * Math.abs(before[k]), "element " + k + " through saturation");
         double out = 0.2 * r.volumeM3;
@@ -286,13 +343,18 @@ class SegregationTest {
         sulfide.feKg = 5.4e5;
         sulfide.cuKg = 1e5;
         sulfide.niKg = 0;
+        // Ti-magnetite of u = 0.5: 2e6 kg is 2e6 / 227.56 formula units of 2.5 Fe and 1 Fe3+ each
+        double units = 2e6 / (0.5 * Partition.MAGNETITE + 0.5 * Partition.ULVOSPINEL);
         oxide.massKg = 2e6;
-        oxide.feKg = 1.4e6;
+        oxide.feKg = 2.5 * units * Partition.FE;
         double[] before = held(r), phases = kg(sulfide, oxide);
         double fo2 = r.magma.metals().fo2Dfmq();
         Segregation.redissolve(r, r.lithostaticPa, sulfide, oxide);
         double[] after = held(r);
         for (int k = 0; k < 7; k++) assertEquals(before[k] + phases[k], after[k], 1e-6 * Math.max(1, before[k] + phases[k]), "element " + k);
         assertTrue(r.magma.metals().fo2Dfmq() > fo2, "magnetite brings Fe3+");
+        double[] f = Segregation.oxideFormula(oxide);
+        assertEquals(units, f[0], 1e-6 * units);
+        assertEquals(0.5, f[1], 1e-9, "the oxide brings back one Fe3+ per formula, not two");
     }
 }

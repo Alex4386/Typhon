@@ -40,11 +40,19 @@ public final class PaletteWorld implements HostWorld {
         return true;
     }
 
-    /** Places through the host, then books each block: what is placed is a receipt of what the writer wrote. */
+    /**
+     * Places through the host, then books each block the host wrote. A block it left (protected, or a
+     * convert it skipped) keeps whatever entry it had: the block there is still the one that was.
+     */
     @Override
     public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
-        host.place(n, xs, ys, zs, kinds, modes, axes);
-        cells.placed(n, xs, ys, zs, kinds, host.placesStandIns());
+        place(n, xs, ys, zs, kinds, modes, axes, new boolean[n]);
+    }
+
+    @Override
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, boolean[] refused) {
+        host.place(n, xs, ys, zs, kinds, modes, axes, refused);
+        cells.placed(n, xs, ys, zs, kinds, refused, host.placesStandIns());
     }
 
     @Override

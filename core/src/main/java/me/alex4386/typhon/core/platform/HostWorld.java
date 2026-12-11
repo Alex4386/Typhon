@@ -93,6 +93,16 @@ public interface HostWorld {
      */
     void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes);
 
+    /**
+     * {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[])}, and tells which blocks it
+     * left: {@code refused[i]} is set true for each block the host did not write (a convert it skipped,
+     * a protected block) and left as it was for the others. The caller clears it first. A host that
+     * may leave blocks overrides this; the default writes every block.
+     */
+    default void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, boolean[] refused) {
+        place(n, xs, ys, zs, kinds, modes, axes);
+    }
+
     /** {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[])} with every block {@link #AXIS_Y}. */
     default void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
         place(n, xs, ys, zs, kinds, modes, null);

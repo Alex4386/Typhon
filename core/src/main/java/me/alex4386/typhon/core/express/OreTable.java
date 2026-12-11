@@ -124,7 +124,10 @@ public final class OreTable {
      *
      * <p>Massive blocks first: as many as the phase fills whole blocks. What is left of the phase is
      * rock with the phase in it; it makes as many blocks as its metal fills at the grade of
-     * {@link #FE_GRADE} and the rest. Chromite makes none until a chromite phase exists.
+     * {@link #FE_GRADE} and the rest. Ni, Cu and Au of the sulfide are in the same rock, so its blocks
+     * are counted once, by the metal that fills the most rock at its grade, and shared out among
+     * Fe–Ni sulfide, copper and gold by each metal's blocks. Chromite makes none until a chromite
+     * phase exists.
      *
      * @param blockM3 volume of one block (m³)
      * @param rockKgPerM3 density of the rock the ore is in
@@ -134,9 +137,8 @@ public final class OreTable {
         double rockKg = blockM3 * rockKgPerM3;
         n[Mineral.MASSIVE_SULFIDE.ordinal()] = whole(sulfide.massKg, SULFIDE_KG_PER_M3 * blockM3);
         double restS = rest(sulfide.massKg, n[Mineral.MASSIVE_SULFIDE.ordinal()] * SULFIDE_KG_PER_M3 * blockM3);
-        n[Mineral.SULFIDE.ordinal()] = whole(sulfide.niKg * restS, rockKg * NI_GRADE);
-        n[Mineral.COPPER.ordinal()] = whole(sulfide.cuKg * restS, rockKg * CU_GRADE);
-        n[Mineral.GOLD.ordinal()] = whole(sulfide.auKg * restS, rockKg * AU_GRADE);
+        disseminated(n, sulfide.niKg * restS / (rockKg * NI_GRADE), sulfide.cuKg * restS / (rockKg * CU_GRADE),
+                sulfide.auKg * restS / (rockKg * AU_GRADE));
         n[Mineral.MASSIVE_OXIDE.ordinal()] = whole(oxide.massKg, MAGNETITE_KG_PER_M3 * blockM3);
         double restO = rest(oxide.massKg, n[Mineral.MASSIVE_OXIDE.ordinal()] * MAGNETITE_KG_PER_M3 * blockM3);
         n[Mineral.MAGNETITE.ordinal()] = whole(oxide.feKg * restO, rockKg * FE_GRADE);
@@ -163,6 +165,39 @@ public final class OreTable {
         for (int m = first.ordinal(); m <= last.ordinal(); m++) others += n[m];
         if (others == 0) return;
         for (int m = first.ordinal(); m <= last.ordinal(); m++) if (n[m] > 0) s[m] = (1 - inMassive) / others;
+    }
+
+    /**
+     * The blocks of disseminated sulfide, from the blocks each metal alone would fill at its grade:
+     * the most of them, split by those numbers (largest remainder; ties to the lower mineral).
+     */
+    private static void disseminated(int[] n, double ni, double cu, double au) {
+        double[] by = {ok(ni), ok(cu), ok(au)};
+        double sum = by[0] + by[1] + by[2];
+        int total = whole(Math.max(by[0], Math.max(by[1], by[2])), 1);
+        if (total == 0) return;
+        int[] count = new int[3];
+        double[] left = new double[3];
+        int given = 0;
+        for (int i = 0; i < 3; i++) {
+            double share = total * by[i] / sum;
+            count[i] = (int) Math.floor(share);
+            left[i] = share - count[i];
+            given += count[i];
+        }
+        for (; given < total; given++) {
+            int best = 0;
+            for (int i = 1; i < 3; i++) if (left[i] > left[best]) best = i;
+            count[best]++;
+            left[best] = -1;
+        }
+        n[Mineral.SULFIDE.ordinal()] = count[0];
+        n[Mineral.COPPER.ordinal()] = count[1];
+        n[Mineral.GOLD.ordinal()] = count[2];
+    }
+
+    private static double ok(double blocks) {
+        return blocks > 0 ? blocks : 0;
     }
 
     private static int whole(double kg, double perBlockKg) {

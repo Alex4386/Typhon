@@ -161,7 +161,9 @@ public final class PhaseModel {
      * memory (verify): a ferrobasalt of 12.8 wt% FeOt saturates at about 1100 °C at FMQ (Toplis &amp;
      * Carroll 1995, J. Petrol. 36:1137), as does an arc basaltic andesite of about 9 wt% at FMQ + 1.7;
      * both give a product near 20. The temperature term is the rise of about 35 °C per log unit of fO2
-     * that Toplis &amp; Carroll found for the saturation temperature.
+     * that Toplis &amp; Carroll found for the saturation temperature. The anchors are melts saturated in
+     * natural Ti-magnetite, so K is the bulk product at which that oxide appears, ulvöspinel included;
+     * {@code Segregation.magnetite} compares the bulk product with it as it is.
      */
     public static double magnetiteProduct(double tC) {
         return 20 * Math.exp(15600 * (1 / 1373.0 - 1 / (tC + 273.15)));

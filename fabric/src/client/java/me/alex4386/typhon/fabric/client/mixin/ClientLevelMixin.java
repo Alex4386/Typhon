@@ -19,6 +19,6 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 abstract class ClientLevelMixin {
     @ModifyVariable(method = "setServerVerifiedBlockState", at = @At("HEAD"), argsOnly = true)
     private BlockState typhon$showModBlock(BlockState state, BlockPos pos, BlockState sent, int flags) {
-        return ClientPalette.shown(pos, state);
+        return ClientPalette.shown((ClientLevel) (Object) this, pos, state);
     }
 }

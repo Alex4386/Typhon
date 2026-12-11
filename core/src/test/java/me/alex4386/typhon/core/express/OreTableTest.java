@@ -90,6 +90,28 @@ class OreTableTest {
     }
 
     /**
+     * Ni, Cu and Au of disseminated sulfide are in the same rock: 4000 kg of sulfide with 3 % Ni, 3 % Cu
+     * and 10 ppm Au in blocks of 2700 kg rock is about 4 blocks (Ni and Cu each fill 4.4 at 1 %), not
+     * 4 + 4 + 2, and each block holds its metal at the grade it shows.
+     */
+    @Test
+    void disseminatedSulfideIsCountedOnce() {
+        double v = 1, rock = 2700;
+        MetalPhase sulfide = new MetalPhase();
+        sulfide.massKg = 4000;
+        sulfide.niKg = 120;
+        sulfide.cuKg = 120;
+        sulfide.auKg = 0.04;
+        int[] n = OreTable.blocks(sulfide, new MetalPhase(), v, rock);
+        assertEquals(0, n[Mineral.MASSIVE_SULFIDE.ordinal()], "less than a block of sulfide");
+        int blocks = n[Mineral.SULFIDE.ordinal()] + n[Mineral.COPPER.ordinal()] + n[Mineral.GOLD.ordinal()];
+        assertEquals(4, blocks);
+        assertTrue(n[Mineral.SULFIDE.ordinal()] > 0 && n[Mineral.COPPER.ordinal()] > 0 && n[Mineral.GOLD.ordinal()] > 0);
+        double[] s = OreTable.shares(sulfide, new MetalPhase(), v, n);
+        assertTrue(s[Mineral.SULFIDE.ordinal()] * sulfide.niKg >= rock * v * OreTable.NI_GRADE, "a block is at its grade");
+    }
+
+    /**
      * Massive ore (owner decision 4): a block wholly of the phase is a raw iron block; the rest of the
      * phase makes blocks at a grade, and the shares of all blocks of a phase add up to what they hold.
      */
@@ -107,8 +129,11 @@ class OreTableTest {
         assertEquals(2, n[Mineral.MASSIVE_SULFIDE.ordinal()]);
         assertEquals(0, n[Mineral.MASSIVE_OXIDE.ordinal()], "half a block of magnetite is not massive");
         // the fifth of the sulfide that is left: Ni 0.04 × 0.2 × 2.5 × 4600 × 4000 kg at 1 % of 12 000 t a block
-        assertEquals((int) Math.floor(0.04 * 0.2 * sulfide.massKg / (rock * v * OreTable.NI_GRADE)), n[Mineral.SULFIDE.ordinal()]);
-        assertEquals((int) Math.floor(0.02 * 0.2 * sulfide.massKg / (rock * v * OreTable.CU_GRADE)), n[Mineral.COPPER.ordinal()]);
+        // fills 3.07 blocks, its Cu 1.53: three blocks of rock, shared two to one
+        assertEquals((int) Math.floor(0.04 * 0.2 * sulfide.massKg / (rock * v * OreTable.NI_GRADE)),
+                n[Mineral.SULFIDE.ordinal()] + n[Mineral.COPPER.ordinal()]);
+        assertEquals(2, n[Mineral.SULFIDE.ordinal()]);
+        assertEquals(1, n[Mineral.COPPER.ordinal()]);
         assertEquals((int) Math.floor(oxide.feKg / (rock * v * OreTable.FE_GRADE)), n[Mineral.MAGNETITE.ordinal()]);
         assertTrue(n[Mineral.SULFIDE.ordinal()] > 0 && n[Mineral.COPPER.ordinal()] > 0 && n[Mineral.MAGNETITE.ordinal()] > 0);
         assertEquals(0, n[Mineral.CHROMITE.ordinal()], "no chromite phase yet");

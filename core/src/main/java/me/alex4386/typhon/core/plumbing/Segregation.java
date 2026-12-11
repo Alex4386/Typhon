@@ -118,21 +118,32 @@ public final class Segregation {
     }
 
     /**
-     * Ti-magnetite crystallises until FeO · Fe2O3 is at the solubility product of its magnetite
-     * component, K (1 − u), or dissolves, no more than {@code leastMol} (mol per 100 g, ≤ 0), until it is.
-     * A mole of it takes 2 (1 − u) Fe3+ and 1 + u Fe2+. Updates the melt's FeO and fO2; Cr goes into it
-     * with {@link Partition#MAGNETITE_CR}, and only when it grows. Ti is not tracked (flagged).
+     * Ti-magnetite crystallises until FeO · Fe2O3 is at {@link PhaseModel#magnetiteProduct}, or
+     * dissolves, no more than {@code leastMol} (mol per 100 g, ≤ 0), until it is. The product is
+     * calibrated on melts that saturate in natural Ti-magnetite, so the ulvöspinel the oxide holds is
+     * in it already: it is not diluted by (1 − u) again. A mole of oxide takes 2 (1 − u) Fe3+ and
+     * 1 + u Fe2+. Updates the melt's FeO and fO2; Cr goes into it with {@link Partition#MAGNETITE_CR},
+     * and only when it grows. Ti is not tracked (flagged).
      *
      * @param buffered whether the fO2 is held (an open system) rather than set by the melt's redox budget
      * @return what left per kg of melt (negative where oxide dissolved; its Cr is then the caller's)
      */
     public static MetalPhase magnetite(Melt m, double leastMol, boolean buffered) {
+        return magnetite(m, leastMol, Double.NaN, buffered);
+    }
+
+    /**
+     * {@link #magnetite(Melt, double, boolean)}, where the oxide that may dissolve has the ulvöspinel
+     * fraction {@code leastU} (the u it grew with; NaN: the u the melt would grow now).
+     */
+    public static MetalPhase magnetite(Melt m, double leastMol, double leastU, boolean buffered) {
         MetalPhase out = new MetalPhase();
-        double u = ulvospinel(m.fo2Dfmq), k = PhaseModel.magnetiteProduct(m.temperatureC) * (1 - u);
+        double k = PhaseModel.magnetiteProduct(m.temperatureC);
         double nFe = m.feoWt / Partition.FEO, nS = m.sulfurWt / Partition.S;
         double cap = capacity(nFe, nS, m.fo2Dfmq);
         double now = m.magnetiteProduct();
         if (now <= k && !(leastMol < 0)) return out;
+        double u = now <= k && leastU == leastU ? Math.clamp(leastU, 0, 1) : ulvospinel(m.fo2Dfmq);
         double lo, hi;
         if (now > k) {
             lo = 0;
@@ -279,8 +290,9 @@ public final class Segregation {
         r.fluid.add(fl);
         lost.add(fl);
         // magnetite grows, or what floats of it dissolves
-        double least = -(r.oxideSuspended.massKg / meltKg) * 100 / Partition.MAGNETITE; // moles, near enough for Ti-magnetite
-        MetalPhase ox = magnetite(melt, least, false);
+        // what floats dissolves as the oxide it grew as: its moles and its ulvöspinel
+        double[] susp = oxideFormula(r.oxideSuspended);
+        MetalPhase ox = magnetite(melt, -susp[0] * 100 / meltKg, susp[1], false);
         if (ox.massKg > 0) {
             ox = scaled(ox, meltKg);
             r.oxideSuspended.add(ox);
@@ -317,7 +329,8 @@ public final class Segregation {
 
     /**
      * Sulfide and magnetite that a pool melts again (a frozen floor in its cells) go back into its melt:
-     * sulfide S and Fe2+ leave the oxidising capacity as it is, magnetite brings two Fe3+ per formula.
+     * sulfide S and Fe2+ leave the oxidising capacity as it is; the oxide brings back the Fe3+ it took,
+     * 2 (1 − u) per formula, at the u it grew with ({@link #oxideFormula}).
      */
     static void redissolve(Reservoir r, double pressurePa, MetalPhase sulfide, MetalPhase oxide) {
         Magma m = r.magma;
@@ -326,14 +339,30 @@ public final class Segregation {
         Melt melt = Melt.of(m, pressurePa);
         double nFe = melt.feoWt / Partition.FEO, nS = melt.sulfurWt / Partition.S, cap = capacity(nFe, nS, melt.fo2Dfmq);
         double per = 100 / meltKg;
+        double[] ox = oxideFormula(oxide);
         double dfmq = solveDfmq(nFe + (sulfide.feKg + oxide.feKg) * per / Partition.FE, nS + sulfide.sKg * per / Partition.S,
-                cap + 2 * oxide.massKg * per / Partition.MAGNETITE);
+                cap + 2 * (1 - ox[1]) * ox[0] * per);
         MetalPhase back = new MetalPhase();
         back.add(sulfide);
         back.add(oxide);
         Magma after = without(m, poolKg, back, -1);
         r.magma = after.withMetals(after.metals().withFo2(dfmq));
         r.changed();
+    }
+
+    /**
+     * The formula units and the ulvöspinel fraction of a Ti-magnetite phase, from its mass and its Fe:
+     * a formula of (1 − u) Fe3O4 + u Fe2TiO4 weighs M_mt − u (M_mt − M_usp) and holds 3 − u Fe, both
+     * linear in u, so a mix of oxides grown at different u closes too. Answers {formula units
+     * (kg / (g/mol), as {@code massKg / M}), u}; {0, 0} for none.
+     */
+    static double[] oxideFormula(MetalPhase oxide) {
+        if (!(oxide.massKg > 0)) return new double[] {0, 0};
+        double fe = oxide.feKg / Partition.FE;
+        double units = (oxide.massKg - (Partition.MAGNETITE - Partition.ULVOSPINEL) * fe)
+                / (3 * Partition.ULVOSPINEL - 2 * Partition.MAGNETITE);
+        if (!(units > 0)) return new double[] {oxide.massKg / Partition.MAGNETITE, 0};
+        return new double[] {units, Math.clamp(3 - fe / units, 0, 1)};
     }
 
     private static MetalPhase scaled(MetalPhase perKg, double kg) {

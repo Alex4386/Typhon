@@ -403,6 +403,11 @@ public final class TyphonHost implements Host {
 
         @Override
         public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
+            place(n, xs, ys, zs, kinds, modes, axes, null);
+        }
+
+        @Override
+        public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, boolean[] refused) {
             for (int i = 0; i < n; i++) {
                 BlockKind kind = kinds[i];
                 Material material = PLACED[kind.ordinal()];
@@ -412,8 +417,15 @@ public final class TyphonHost implements Host {
                 if (modes[i] == MODE_CONVERT) {
                     // natural ground only: nothing a player would miss (containers, signs), nothing unbreakable
                     Material there = block.getType();
-                    if (there == chosen || !HostWorld.ground(TyphonHost.kind(there)) || there.getHardness() < 0
-                            || block.getState(false) instanceof TileState) continue;
+                    if (!HostWorld.ground(TyphonHost.kind(there)) || there.getHardness() < 0 || block.getState(false) instanceof TileState) {
+                        if (refused != null) refused[i] = true;
+                        continue;
+                    }
+                    // already the block: nothing to set, but it is what core placed where it may place
+                    if (there == chosen) {
+                        if (refused != null && !TyphonBlocks.canModifyBlock(block.getLocation())) refused[i] = true;
+                        continue;
+                    }
                 }
                 // Set on the calling thread, which open() has made sure owns the chunk, and not through the block
                 // queue: the engines read the world back and must find what they wrote. Without block physics, so
@@ -423,7 +435,10 @@ public final class TyphonHost implements Host {
                 boolean update = modes[i] == MODE_UPDATE;
                 org.bukkit.block.data.BlockData data = oriented(chosen, axes == null ? AXIS_Y : axes[i]);
                 if (!(data == null ? TyphonBlocks.setBlockTypeFromCore(block, chosen, update)
-                        : TyphonBlocks.setBlockDataFromCore(block, chosen, data, update))) continue;
+                        : TyphonBlocks.setBlockDataFromCore(block, chosen, data, update))) {
+                    if (refused != null) refused[i] = true;
+                    continue;
+                }
                 if (update && chosen == Material.POTENT_SULFUR) settlePotentSulfur(block);
                 if (writes != null) writes.written(block, kind);
             }

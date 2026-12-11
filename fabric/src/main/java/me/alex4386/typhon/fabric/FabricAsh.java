@@ -55,21 +55,36 @@ public final class FabricAsh {
         return falling.hasAttached(ENTRY);
     }
 
-    /** A block began to fall from {@code pos} ({@code state}: what it was): its entry goes onto the falling block. */
-    public static void fell(ServerLevel level, BlockPos pos, BlockState state, FallingBlockEntity falling) {
+    /** The entry taken off a block that is about to fall, until the falling block exists. Server thread only. */
+    private static PaletteCells.Cell taken;
+
+    /**
+     * A block is about to fall from {@code pos} ({@code state}: what it is): its entry is taken off
+     * before the block leaves, as a change of the block that core did not make drops its entry.
+     */
+    public static void falls(ServerLevel level, BlockPos pos, BlockState state) {
+        taken = null;
         WorldRuntime runtime = runtime(level);
-        if (runtime == null || falling == null || runtime.cells.expectedId(pos.getX(), pos.getY(), pos.getZ()) < 0) return;
+        if (runtime == null || runtime.cells.expectedId(pos.getX(), pos.getY(), pos.getZ()) < 0) return;
         synchronized (runtime) {
             PaletteCells.Cell cell = runtime.cells.take(pos.getX(), pos.getY(), pos.getZ());
             runtime.cells.publish();
-            if (cell != null && cell.idNumber == FabricWorld.paletteId(state)) falling.setAttached(ENTRY, cell.name());
+            if (cell != null && cell.idNumber == FabricWorld.paletteId(state)) taken = cell;
         }
+    }
+
+    /** The block of {@link #falls} fell as {@code entity}: the entry goes onto it. A fall that made no entity takes the entry with it. */
+    public static void fell(FallingBlockEntity entity) {
+        PaletteCells.Cell cell = taken;
+        taken = null;
+        if (cell != null && entity != null) entity.setAttached(ENTRY, cell.name());
     }
 
     /**
      * A falling block with an entry lands at {@code pos} as {@code state}: the entry is booked there
-     * first, so the hardening check of the landing finds it. Answers what the set answered; a set that
-     * failed (the block drops as an item) takes the booking back.
+     * first, so the hardening check of the landing finds it, and again after the set, which as a change
+     * core did not make drops it. Answers what the set answered; a set that failed (the block drops as
+     * an item) takes the booking back.
      */
     public static boolean land(ServerLevel level, BlockPos pos, BlockState state, FallingBlockEntity falling, java.util.function.BooleanSupplier set) {
         String name = falling.getAttached(ENTRY);
@@ -83,11 +98,11 @@ public final class FabricAsh {
         }
         boolean placed = set.getAsBoolean();
         falling.removeAttached(ENTRY);
-        if (!placed) {
-            synchronized (runtime) {
-                runtime.cells.drop(pos.getX(), pos.getY(), pos.getZ());
-                runtime.cells.publish();
-            }
+        synchronized (runtime) {
+            // the set is a change core did not make, which dropped the entry (unpublished): booked again
+            if (placed) runtime.cells.book(pos.getX(), pos.getY(), pos.getZ(), cell.kind, cell.silica, cell.vanillaId);
+            else runtime.cells.drop(pos.getX(), pos.getY(), pos.getZ());
+            runtime.cells.publish();
         }
         return placed;
     }

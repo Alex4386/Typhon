@@ -1109,9 +1109,10 @@ public class TyphonGameTest {
         helper.assertBlockPresent(Blocks.CONCRETE_POWDER.gray(), new BlockPos(1, 1, 5));
         helper.assertBlockPresent(Blocks.CONCRETE.gray(), new BlockPos(5, 1, 5));
 
-        book(runtime, oursFalls, BlockKind.ASH, me.alex4386.typhon.core.platform.Palette.SilicaClass.INTERMEDIATE, "minecraft:gray_concrete_powder");
+        // booked after the block is set, as core does: a set that is not core's drops the entry there
         helper.setBlock(1, 5, 1, powder);
         helper.setBlock(5, 5, 1, powder);
+        book(runtime, oursFalls, BlockKind.ASH, me.alex4386.typhon.core.platform.Palette.SilicaClass.INTERMEDIATE, "minecraft:gray_concrete_powder");
         BlockPos bottom = helper.absolutePos(new BlockPos(1, 1, 1));
         helper.succeedWhen(() -> {
             helper.assertBlockPresent(Blocks.CONCRETE.gray(), new BlockPos(5, 3, 1)); // stopped at the surface and set
@@ -1126,6 +1127,27 @@ public class TyphonGameTest {
                 runtime.cells.publish();
             }
         });
+    }
+
+    /** Our ash dug out and powder placed by hand in its place: a new block without an entry, which hardens as always. */
+    @GameTest
+    public void powderPlacedWhereOurAshWasHardens(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonMod.dimension(level).runtime();
+        var powder = Blocks.CONCRETE_POWDER.gray().defaultBlockState();
+        helper.setBlock(1, 0, 1, Blocks.STONE);
+        helper.setBlock(1, 1, 1, powder);
+        BlockPos at = helper.absolutePos(new BlockPos(1, 1, 1));
+        book(runtime, at, BlockKind.ASH, me.alex4386.typhon.core.platform.Palette.SilicaClass.INTERMEDIATE, "minecraft:gray_concrete_powder");
+        helper.setBlock(1, 1, 1, Blocks.AIR);
+        helper.setBlock(1, 1, 1, powder);
+        synchronized (runtime) {
+            runtime.cells.publish();
+        }
+        helper.assertTrue(runtime.cells.get(at.getX(), at.getY(), at.getZ()) == null, "the break and the place dropped the entry");
+        helper.setBlock(1, 2, 1, Blocks.WATER);
+        helper.assertBlockPresent(Blocks.CONCRETE.gray(), new BlockPos(1, 1, 1));
+        helper.succeed();
     }
 
     /** The runtime of a test's level and its reads as the engines see them. */

@@ -3,6 +3,8 @@ package me.alex4386.typhon.fabric.client;
 import me.alex4386.typhon.core.platform.Keys;
 import me.alex4386.typhon.core.visual.PaletteOverlay;
 import me.alex4386.typhon.core.visual.PaletteSection;
+import me.alex4386.typhon.fabric.TyphonBlocks;
+import me.alex4386.typhon.fabric.TyphonMod;
 
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -21,22 +23,39 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  * renderer, whichever it is (vanilla or Sodium), just draws what the level holds. Nothing is
  * mixed into meshing. Swapped when a section's {@code PALETTE} arrives, when a chunk arrives, and
  * on each block the server sends ({@code ClientLevelMixin}). Mining, drops and collision stay with
- * the server; each mod block has the properties of its stand-in, so the client predicts the same.
- * Client thread only.
+ * the server; each mod block that is swapped in has the properties of its stand-in, so the client
+ * predicts the same. Client thread only.
  */
 public final class ClientPalette {
     private ClientPalette() {}
 
-    /** What the server sent, by section; ids resolve to this client's blocks (none for a block it lacks). */
-    static final PaletteOverlay<Block> overlay = new PaletteOverlay<>(
-            id -> BuiltInRegistries.BLOCK.getOptional(Identifier.parse(id)).orElse(null));
+    /**
+     * What the server sent, by section; ids resolve to this client's blocks (none for a block it
+     * lacks, or a mod block that does not mine as its stand-in: {@link TyphonBlocks#minesAsStandIn}).
+     */
+    static final PaletteOverlay<Block> overlay = new PaletteOverlay<>(id -> id.startsWith(TyphonMod.MOD_ID + ":") && !TyphonBlocks.minesAsStandIn(id)
+            ? null : BuiltInRegistries.BLOCK.getOptional(Identifier.parse(id)).orElse(null));
     /** Blocks set by a swap since the client started, for the debug overlay. */
     static long swaps;
+    /**
+     * The level the overlay is for. Sections are at that level's coordinates: a new level (another
+     * dimension, a respawn) clears it before its first chunk is swapped, even where that chunk is
+     * handled before the client's next tick.
+     */
+    private static ClientLevel overlayLevel;
+
+    /** Clears the overlay where it was for another level than {@code level}. */
+    private static void keepFor(ClientLevel level) {
+        if (level == overlayLevel) return;
+        overlay.clear();
+        overlayLevel = level;
+    }
 
     /** A section's stand-ins arrived: its loaded blocks are swapped now, the rest when their chunk arrives. */
     static void received(ClientLevel level, PaletteSection section) {
+        if (level == null) return; // between levels: the server sends the sections again for the new one
+        keepFor(level);
         PaletteSection before = overlay.put(section);
-        if (level == null) return;
         int sx = Keys.sectionX(section.sectionKey()), sy = Keys.sectionY(section.sectionKey()), sz = Keys.sectionZ(section.sectionKey());
         if (!(level.getChunkSource().getChunk(sx, sz, ChunkStatus.FULL, false) instanceof LevelChunk chunk)) return;
         apply(level, chunk, sy, before, section.entries().isEmpty() ? null : section);
@@ -44,6 +63,7 @@ public final class ClientPalette {
 
     /** A chunk arrived from the server (first time, or sent again): its stand-ins are swapped before it is drawn. */
     static void chunkLoaded(ClientLevel level, LevelChunk chunk) {
+        keepFor(level);
         if (overlay.size() == 0) return;
         int cx = chunk.getPos().x(), cz = chunk.getPos().z();
         for (int i = 0; i < chunk.getSectionsCount(); i++) {
@@ -56,10 +76,12 @@ public final class ClientPalette {
     /** Forgets every section: the client left the server or the dimension. */
     static void clear() {
         overlay.clear();
+        overlayLevel = null;
     }
 
-    /** What the client shows for a block the server sent: the mod block where an entry says so. */
-    public static BlockState shown(BlockPos pos, BlockState state) {
+    /** What the client shows for a block the server sent to {@code level}: the mod block where an entry says so. */
+    public static BlockState shown(ClientLevel level, BlockPos pos, BlockState state) {
+        keepFor(level);
         if (overlay.size() == 0) return state;
         Block shown = overlay.shown(pos.getX(), pos.getY(), pos.getZ(), state.getBlock());
         return shown == state.getBlock() ? state : convert(state, shown);

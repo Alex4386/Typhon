@@ -82,8 +82,8 @@ public final class TyphonWorlds implements Listener {
     public static final String HOST = "paper";
 
     private static final Map<UUID, WorldRuntime> worlds = new ConcurrentHashMap<>();
-    /** Folia: block changes (x, y, z) not yet told to the world's cached reads. */
-    private static final Map<UUID, java.util.concurrent.ConcurrentLinkedQueue<int[]>> changes = new ConcurrentHashMap<>();
+    /** Folia: block changes (x, y, z, palette.cells stamp when noted) not yet told to the world's cached reads. */
+    private static final Map<UUID, java.util.concurrent.ConcurrentLinkedQueue<long[]>> changes = new ConcurrentHashMap<>();
     private static StoreIo io;
     private static TyphonWorlds listener;
     private static int taskId = -1;
@@ -397,9 +397,9 @@ public final class TyphonWorlds implements Listener {
     }
 
     private static void applyChanges(UUID world, WorldRuntime runtime) {
-        java.util.concurrent.ConcurrentLinkedQueue<int[]> queue = changes.get(world);
+        java.util.concurrent.ConcurrentLinkedQueue<long[]> queue = changes.get(world);
         if (queue == null) return;
-        for (int[] at = queue.poll(); at != null; at = queue.poll()) runtime.blockChanged(at[0], at[1], at[2]);
+        for (long[] at = queue.poll(); at != null; at = queue.poll()) runtime.blockChanged((int) at[0], (int) at[1], (int) at[2], at[3]);
     }
 
     // ---- global settings: config.yml, section "settings" ----
@@ -517,17 +517,27 @@ public final class TyphonWorlds implements Listener {
      * where no event is fired.
      */
     public static void changed(Block block) {
+        changed(block, true);
+    }
+
+    /**
+     * {@link #changed(Block)}; {@code dropEntry} false keeps the block's {@code palette.cells} entry,
+     * for a block that falls, whose entry {@link #onBlockFalls} moves itself.
+     */
+    private static void changed(Block block, boolean dropEntry) {
         UUID id = block.getWorld().getUID();
         WorldRuntime runtime = worlds.get(id);
         if (runtime == null) return;
+        // a change noted now drops only an entry booked before it, not one core books before the queue is told
+        long since = dropEntry ? me.alex4386.typhon.core.palette.PaletteCells.stamp() : Long.MIN_VALUE;
         if (TyphonMultithreading.isPaperMultithread && !Thread.holdsLock(runtime)) {
             // another region may be stepping its lava under the lock: noted, and told before the next step
             changes.computeIfAbsent(id, k -> new java.util.concurrent.ConcurrentLinkedQueue<>())
-                    .add(new int[] {block.getX(), block.getY(), block.getZ()});
+                    .add(new long[] {block.getX(), block.getY(), block.getZ(), since});
             return;
         }
         synchronized (runtime) {
-            runtime.blockChanged(block.getX(), block.getY(), block.getZ());
+            runtime.blockChanged(block.getX(), block.getY(), block.getZ(), since);
         }
     }
 
@@ -607,7 +617,7 @@ public final class TyphonWorlds implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEntityChangeBlock(EntityChangeBlockEvent event) {
-        changed(event.getBlock());
+        changed(event.getBlock(), !(event.getEntity() instanceof org.bukkit.entity.FallingBlock));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

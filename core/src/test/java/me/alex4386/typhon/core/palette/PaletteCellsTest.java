@@ -163,6 +163,69 @@ class PaletteCellsTest {
         assertEquals(3, cells.dropped);
     }
 
+    /** A block the host leaves (protected, a convert it skipped) is not booked, and keeps the entry it had. */
+    @Test
+    void aBlockTheHostRefusedKeepsWhatItWas() {
+        java.util.Set<Long> protectedAt = new java.util.HashSet<>();
+        VanillaWorld host = new VanillaWorld() {
+            @Override
+            public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, boolean[] refused) {
+                for (int i = 0; i < n; i++) {
+                    if (protectedAt.contains(pos(xs[i], ys[i], zs[i]))) refused[i] = true;
+                    else setId(xs[i], ys[i], zs[i], Palette.placed(kinds[i]));
+                }
+            }
+        };
+        PaletteCells cells = new PaletteCells(null);
+        PaletteWorld world = new PaletteWorld(host, cells);
+        // a player's andesite wall, protected: dacite's stand-in is andesite too
+        host.setId(0, 70, 0, "minecraft:andesite");
+        protectedAt.add(VanillaWorld.pos(0, 70, 0));
+        place(world, 0, 70, 0, BlockKind.DACITE);
+        assertNull(cells.get(0, 70, 0), "nothing booked where nothing was written");
+        assertEquals(BlockKind.ANDESITE, world.kind(0, 70, 0));
+        // rhyolite Typhon placed, protected afterwards: lava over it is refused, and it stays rhyolite
+        place(world, 1, 70, 0, BlockKind.RHYOLITE);
+        protectedAt.add(VanillaWorld.pos(1, 70, 0));
+        place(world, 1, 70, 0, BlockKind.LAVA);
+        assertEquals(BlockKind.RHYOLITE, world.kind(1, 70, 0));
+    }
+
+    /** A block changed by anything but core loses its entry, even where the new block has the same id. */
+    @Test
+    void aBlockChangedByAPlayerLosesItsEntryEvenWithTheSameId() throws IOException {
+        VanillaWorld host = new VanillaWorld();
+        host.ground(-8, -8, 8, 8, 0, 100);
+        try (var runtime = me.alex4386.typhon.core.world.WorldRuntime.open(host, "w",
+                new me.alex4386.typhon.core.settings.SettingsLayer(me.alex4386.typhon.core.settings.SettingsLayer.Level.GLOBAL, "global", null,
+                        me.alex4386.typhon.core.settings.WorldProfile.NONE), StoreIo.inline((level, message) -> {}))) {
+            runtime.world.place(1, new int[] {0}, new int[] {70}, new int[] {0}, new BlockKind[] {BlockKind.RHYOLITE}, new byte[] {HostWorld.MODE_PLACE});
+            assertEquals(BlockKind.RHYOLITE, runtime.world.kind(0, 70, 0));
+            // a player mines it and puts ordinary granite back: same id, not Typhon's
+            host.setId(0, 70, 0, "minecraft:air");
+            runtime.blockChanged(0, 70, 0);
+            host.setId(0, 70, 0, "minecraft:granite");
+            runtime.blockChanged(0, 70, 0);
+            assertEquals(BlockKind.GRANITE, runtime.world.kind(0, 70, 0));
+            assertNull(runtime.cells.get(0, 70, 0));
+        }
+    }
+
+    /** A change the host noted before core booked the block again does not take the new booking. */
+    @Test
+    void aLateChangeLeavesANewerBooking() {
+        VanillaWorld host = new VanillaWorld();
+        PaletteCells cells = new PaletteCells(null);
+        PaletteWorld world = new PaletteWorld(host, cells);
+        place(world, 0, 70, 0, BlockKind.RHYOLITE);
+        long noted = PaletteCells.stamp();
+        place(world, 0, 70, 0, BlockKind.DACITE);
+        cells.dropUnchangedSince(0, 70, 0, noted);
+        assertEquals(BlockKind.DACITE, world.kind(0, 70, 0), "booked after the change was noted");
+        cells.dropUnchangedSince(0, 70, 0, PaletteCells.stamp());
+        assertNull(cells.get(0, 70, 0));
+    }
+
     @Test
     void aCoreWriteOfAnHonestBlockClearsTheEntry() {
         VanillaWorld host = new VanillaWorld();

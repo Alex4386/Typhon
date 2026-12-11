@@ -543,8 +543,22 @@ public final class WorldRuntime implements AutoCloseable {
         cells.publish();
     }
 
-    /** A block changed by anything but the core's own writes. */
+    /**
+     * A block changed by anything but the core's own writes. Its {@code palette.cells} entry is
+     * dropped: what is there now was not placed by Typhon, even where it has the same id.
+     */
     public void blockChanged(int x, int y, int z) {
+        blockChanged(x, y, z, Long.MAX_VALUE);
+    }
+
+    /**
+     * {@link #blockChanged(int, int, int)} for a change the host noted earlier: the entry is dropped
+     * only if no entry of its section changed after {@code entriesSince} ({@link PaletteCells#stamp}
+     * when the change was noted), so a block core booked again since keeps its new entry.
+     * {@link Long#MIN_VALUE} keeps the entry: for a block that falls, whose entry its host moves itself.
+     */
+    public void blockChanged(int x, int y, int z, long entriesSince) {
+        if (entriesSince != Long.MIN_VALUE) cells.dropUnchangedSince(x, y, z, entriesSince);
         reads.blockChanged(x, y, z);
         engines.blockChanged(x, y, z);
     }

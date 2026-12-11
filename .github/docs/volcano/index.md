@@ -26,7 +26,7 @@ Typhon simulates volcanic activity based on real geological processes, trying to
 * **[Lava Composition](lava.md)**: Configurable lava properties
   - **[Silica Content](lava.md#silica-content)**: Controls lava viscosity and flow distance
   - **[Gas Content](lava.md#gas-content)**: Controls eruption explosivity
-  - **[Ore Formations](lava.md#ore-formations)**: Mineral deposits from cooling lava
+  - **[Ore Formation](../experience/04-post-eruption.md#ore-formation)**: Ore where a magma body froze underground
 
 ### Volcanic Environment
 * **[Geothermal Activities](geothermal.md)**: Heat and gas effects
