@@ -1,0 +1,166 @@
+package me.alex4386.typhon.core.stress;
+
+import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.field.CellGrid;
+import me.alex4386.typhon.core.field.CrustColumn;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.settings.GeoScale;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class SeismicityTest {
+    static final GeoScale SCALE = new GeoScale(10, 40, 63, 1);
+    static final CellGrid GRID = new CellGrid(SCALE, CellGrid.shiftFor(SCALE));
+    static final double MU = 3e9, NU = 0.25, FRICTION = 0.6, RESIDUAL = 0.5;
+
+    /** Cells of 10 m: fine enough to resolve the tensile zone ahead of a dike's tip, which is below 40 m cells. */
+    static final GeoScale FINE = new GeoScale(2.5, 10, 63, 1);
+    static final CellGrid FINE_GRID = new CellGrid(FINE, CellGrid.shiftFor(FINE));
+
+    static Seismicity seismicity(StressCells cells) {
+        return seismicity(cells, GRID);
+    }
+
+    static Seismicity seismicity(StressCells cells, CellGrid grid) {
+        return seismicity(cells, grid, CrustColumn.uniform(0, BlockKind.ROCK));
+    }
+
+    static Seismicity seismicity(StressCells cells, CellGrid grid, CrustColumn crust) {
+        return new Seismicity(cells, grid, crust, (x, z) -> 0, -64, 0, 0, MU, NU, FRICTION, RESIDUAL);
+    }
+
+    static List<Seismicity.Rupture> update(Seismicity s, List<Seismicity.Body> bodies) {
+        ArrayList<Seismicity.Rupture> out = new ArrayList<>();
+        assertTimeoutPreemptively(Duration.ofSeconds(60), () -> s.update(bodies, StepBudget.unlimited(), out::add));
+        return out;
+    }
+
+    /** A dike from 1.5 km down, 300 m long, whose tip is at {@code tipM}. */
+    static Seismicity.Sheet dike(double tipM) {
+        return Seismicity.Sheet.dike(1, 0, 0, 0.4, 300, -1500, tipM, 0.5);
+    }
+
+    @Test
+    void aDikesQuakesComeFromFailureAheadOfItsTip() {
+        Seismicity s = seismicity(new StressCells(null), FINE_GRID);
+        update(s, List.of(dike(-900)));
+        List<Seismicity.Rupture> after = update(s, List.of(dike(-800)));
+        assertTrue(after.size() > 0, "the tip moved: the rock ahead of it breaks");
+        int ahead = 0;
+        for (Seismicity.Rupture r : after) {
+            assertTrue(r.elevationM() > -1500, "nothing breaks below the dike: " + r);
+            if (r.elevationM() > -800 && r.elevationM() < -800 + 60 && r.mode() == Failure.Mode.TENSILE) ahead++;
+        }
+        assertTrue(ahead > 0, "tensile failures just above the new tip");
+    }
+
+    /**
+     * A pressurised body under a caldera fill of tuff (tensile strength 3 MPa); within 400 m of its
+     * axis the pore pressure is a share of the lithostatic load (a sealed hydrothermal zone), outside
+     * it 0.4 of it, about hydrostatic.
+     */
+    static Seismicity pressurisedZone(StressCells cells, double[] share) {
+        CrustColumn crust = CrustColumn.uniform(0, BlockKind.TUFF);
+        Seismicity s = seismicity(cells, GRID, crust);
+        s.field.pore((x, elevation, z) -> (Math.hypot(x, z) * 10 < 400 ? share[0] : 0.4) * crust.pressurePa(elevation));
+        return s;
+    }
+
+    static final List<Seismicity.Body> SMALL_BODY = List.of(new Seismicity.Sphere(7, 0, -1200, 0, 300, 12e6));
+
+    @Test
+    void aPorePressureRiseAloneMakesASwarm() {
+        double[] share = {0.4};
+        Seismicity s = pressurisedZone(new StressCells(null), share);
+        update(s, SMALL_BODY);
+        assertTrue(s.trackedCells() > 100, "the body's neighbourhood is looked at: " + s.trackedCells());
+        assertEquals(List.of(), update(s, SMALL_BODY), "nothing changed, nothing breaks");
+        share[0] = 0.95; // the water in the pores nearly carries the rock
+        for (int px = -1; px <= 0; px++)
+            for (int pz = -1; pz <= 0; pz++) s.poreChanged(Seismicity.patchOf(px << 8, pz << 8));
+        List<Seismicity.Rupture> swarm = update(s, SMALL_BODY);
+        assertTrue(swarm.size() >= 10, "a swarm without any magma moving: " + swarm.size());
+    }
+
+    @Test
+    void theCascadeAccountsForItsStressAndMoment() {
+        StressCells cells = new StressCells(null);
+        Seismicity s = seismicity(cells, FINE_GRID);
+        List<Seismicity.Rupture> all = new ArrayList<>(update(s, List.of(dike(-900))));
+        all.addAll(update(s, List.of(dike(-800))));
+        assertTrue(all.size() > 0);
+        double dropped = 0;
+        for (Seismicity.Rupture r : all) {
+            double r3 = r.radiusM() * r.radiusM() * r.radiusM();
+            if (r.mode() == Failure.Mode.SHEAR) {
+                // M0 = (16/7) Δτ r³ = μ A D
+                assertEquals(16.0 / 7 * r.dropPa() * r3, r.momentNm(), 1e-9 * r.momentNm());
+                assertEquals(MU * Math.PI * r.radiusM() * r.radiusM() * r.slipM(), r.momentNm(), 1e-9 * r.momentNm());
+            } else {
+                assertEquals(8 * (1 - NU) * r.dropPa() * r.radiusM() / (3 * Math.PI * MU), r.slipM(), 1e-9 * r.slipM());
+            }
+            dropped += r.dropPa();
+        }
+        // what a failure takes off its cell its neighbours get, or the medium carries off
+        double[] sum = new double[6];
+        double[] size = {0};
+        cells.forEach((x, y, z, c) -> {
+            for (int i = 0; i < 6; i++) {
+                sum[i] += c.offset[i];
+                size[0] += Math.abs(c.offset[i]);
+            }
+        });
+        // what the neighbours did not take is carried off by the medium; the rest is in the cells
+        double[] lost = {s.notPassed.ee, s.notPassed.nn, s.notPassed.uu, s.notPassed.en, s.notPassed.eu, s.notPassed.nu};
+        for (int i = 0; i < 6; i++) assertEquals(lost[i], sum[i], 1e-5 * size[0], "component " + i);
+        assertTrue(dropped > 0);
+    }
+
+    @Test
+    void identicalRunsGiveIdenticalCatalogues() {
+        List<Seismicity.Rupture> a = run(), b = run();
+        assertTrue(a.size() > 0);
+        assertEquals(a, b);
+    }
+
+    private static List<Seismicity.Rupture> run() {
+        double[] share = {0.4};
+        Seismicity s = pressurisedZone(new StressCells(null), share);
+        List<Seismicity.Rupture> all = new ArrayList<>(update(s, SMALL_BODY));
+        share[0] = 0.9;
+        for (int px = -1; px <= 0; px++)
+            for (int pz = -1; pz <= 0; pz++) s.poreChanged(Seismicity.patchOf(px << 8, pz << 8));
+        all.addAll(update(s, SMALL_BODY));
+        all.addAll(update(s, List.of(new Seismicity.Sphere(7, 0, -1200, 0, 300, 14e6))));
+        return all;
+    }
+
+    @Test
+    void aFailedCellKeepsItsPlaneAndSlip() {
+        StressCells cells = new StressCells(null);
+        Seismicity s = seismicity(cells, FINE_GRID);
+        update(s, List.of(dike(-900)));
+        List<Seismicity.Rupture> r = update(s, List.of(dike(-800)));
+        Seismicity.Rupture first = r.get(0);
+        int size = 1 << FINE_GRID.shift;
+        StressCells.Cell c = cells.get(Math.floorDiv(first.x(), size) * size, first.y(), Math.floorDiv(first.z(), size) * size);
+        assertTrue(c != null && c.damage >= 1);
+        assertTrue(c.slipM > 0);
+        assertEquals(first.dipRad(), c.dipRad(), Math.PI / 2 / 255);
+    }
+
+    @Test
+    void theNextCellTakesSneddonsShareOfTheDrop() {
+        // (2/π)[q/√(1 − q²) − arcsin q] at q = 1/2
+        assertEquals(2 / Math.PI * (1 / Math.sqrt(3) - Math.PI / 6), Seismicity.transfer(0.5), 1e-12);
+        assertEquals(0.034, Seismicity.transfer(0.5), 5e-4);
+        assertTrue(Seismicity.transfer(0.25) < Seismicity.transfer(0.5), "less farther away");
+    }
+}

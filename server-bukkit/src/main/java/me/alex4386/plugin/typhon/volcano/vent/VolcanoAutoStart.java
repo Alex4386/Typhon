@@ -46,7 +46,7 @@ public class VolcanoAutoStart {
     public final EruptionDriver driver;
     /** What the first driven conduit did over the last step, and the volcano's unrest. */
     public VentOutput lastOutput = new VentOutput();
-    public Unrest lastUnrest = new Unrest(0, 0, 0, 0);
+    public Unrest lastUnrest = Unrest.QUIET;
     /** A roof that foundered since the last step: the volume it fell into (m³), or 0. */
     private double collapsedM3 = 0;
 

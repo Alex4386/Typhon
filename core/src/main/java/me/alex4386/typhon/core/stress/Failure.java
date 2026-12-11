@@ -91,6 +91,16 @@ public final class Failure {
         if (flip) for (int i = 0; i < 3; i++) n[i] = -n[i];
     }
 
+    /** Strike and dip (rad) of the plane with normal {@code n} (turned to point up in place). */
+    static double[] strikeDip(double[] n) {
+        up(n);
+        double horizontal = Math.hypot(n[0], n[1]);
+        double se = horizontal < 1e-12 ? 1 : -n[1] / horizontal, sn = horizontal < 1e-12 ? 0 : n[0] / horizontal;
+        double strike = Math.atan2(-sn, se);
+        if (strike < 0) strike += 2 * Math.PI;
+        return new double[] {strike, Math.atan2(horizontal, n[2])};
+    }
+
     private static Result plane(double[] n, StressTensor effective, Mode mode, double margin, double tieE, double tieN) {
         up(n);
         double horizontal = Math.hypot(n[0], n[1]);

@@ -365,7 +365,8 @@ fault are what it leaves.
 - A failing cell drops its shear stress to the residual. That is one `SeismicEvent` at the cell,
   with moment `μ × area × slip` from the stress drop and the cell size, and the mechanism
   (strike, dip, rake) attached. The drop is passed to the neighbouring cells along the plane, so
-  one failure can trigger the next: swarms, mainshocks with aftershocks and the size distribution
+  one failure can trigger the next (S8 step 2: each takes Sneddon's penny-crack share at its
+  distance, not all of it; an equal split of all of it runs away in a shallow crust): swarms, mainshocks with aftershocks and the size distribution
   come from the cascade. The Voight rate term and `unrest.hypocentresPerKm` are deleted; the quake
   count shown in `plumbing unrest` is the count of failures.
 - What a failure leaves, stored sparsely on the heat sections (layer `stress.cells`, only cells
@@ -396,11 +397,14 @@ fault are what it leaves.
   on its uphill side and cold springs can remain along it. A new intrusion re-uses the damaged
   plane and the field wakes there first. Test: one dike pulse under a wet slope gives features
   along its trace that all retire after the sheet freezes, in that order.
-- When it is evaluated: not every tick. A body re-evaluates the cells in its neighbourhood (a few
-  body radii, on the heat grid's coarse levels) when its pressure, volume or a dike tip changed
-  by a quantum, and a cell is re-tested when its pore pressure or the load above it changed
-  (lava added, flank removed). The cascade is bounded per step by the engine budget and continues
-  in the next. `StressBenchmark` reports the cost of one re-evaluation of the default site.
+- When it is evaluated: not every tick. Each tested cell keeps its margin. A body that appears,
+  goes or changes its geometry by a cell (a dike tip moved a cell) walks the cells around the
+  change; a pressure or opening change in place re-tests only the cells whose margin the summed
+  change can cross (a heap by that level); a failed cell fails again only past 0.01 MPa, and one
+  whose plane is open (in tension) slides and opens without new events; a water patch that stepped charges its cells with their new pore
+  pressure; a surface change charges the cells around its load. The heat grid has no coarse
+  levels: cells are sampled at a stride that doubles with distance. Work is bounded per step by
+  the engine budget and continues in the next. Details in `docs/v1/s8.md`, step 2.
 - Limits, flagged: elastic half-space solutions superposed, so no stress shadowing between bodies
   beyond superposition and no plastic flow; the edifice enters as a load, not as geometry; one
   plane per cell.
@@ -1263,9 +1267,8 @@ conduit is also in the cells: the cells along its path carry its cross-section a
 flag `CONDUIT`, so it is drawn as blocks, can be dug into and breaches into caves it crosses
 (section 5).
 
-**Unrest** (per volcano, from real sources, deterministic accumulators): quakes = dike tip advance
-(`unrest.hypocentresPerKm` 25, each a `SeismicEvent(x, y, z, magnitude)` with moment `μ w ΔA`) + the
-Voight (1988) term `background / (1 − P/P_fail)` per reservoir; uplift = Mogi per reservoir
+**Unrest** (per volcano, from real sources, deterministic accumulators): quakes = failures of the
+crust (S8: `stress.Seismicity`; this replaced the dike-tip count and the Voight term); uplift = Mogi per reservoir
 (`dV = V β_c ΔP` + inelastic growth) + `DikeDislocation` per molten dike + intrusion volume (readout
 only, never written to blocks); tremor = `seismicEfficiency × drain × drivingPressure`; gas flux
 from `GasBudget`. Felt amplitude at a player `10^M (100 m / r)^1.5` (hephaestus presentation
@@ -1315,7 +1318,7 @@ Implemented by `Reservoir`, by `MeltSource` (deep-fed vents with no reservoir on
 holds a real body). `MagmaSystem` shrinks to the per-conduit integrator:
 `Step step(double dtS, MagmaFeed feed, VentEnvironment env)`. It keeps the adaptive sub-stepping
 (`MAX_CHANGE_PER_SUBSTEP`, numerical), the exact relaxation of the driving pressure, the classifier
-and the Voight term. What changes:
+and the Voight term (the Voight term went in S8: quakes are failures). What changes:
 
 | Lumped part today | Replaced by |
 |---|---|
@@ -1519,8 +1522,8 @@ All are registered in a class loaded together with `Settings`, and listed in
 | `plumbing.meltCompressibility`, `plumbing.crystalSilicaDeficit` | 1e-10 /Pa, 6 wt% | VOLCANO, LIVE | melt compressibility; silica of crystals below the melt (were `MagmaSystemConfig` fields) |
 | `conduit.friction`, `.fragmentationPorosity`, `.permeability`, `.gasViscosity`, `.bubbleDiameter`, `.coalescenceViscosity`, `.slugLength`, `.slugEjectaRatio`, `.thermalDiffusivity`, `.criticalGraetz`, `.brittleStress`, `.domeViscosity`, `.collapseRichardson`, `.fountainOpacityRate`, `.waterAccess`, `.optimalWaterRatio`, `.waterSuppressionDepth` (17) | the present default of the `MagmaSystemConfig` field each replaces (7.3) | VOLCANO, LIVE | conduit model coefficients; registered in S6 when the reflected nodes go |
 | `clast.ashMedian`, `.fluidMedian`, `.sigmaPhi`, `.bombSize`, `.pdcFinesSize`, `.density`, `.drag`, `.heatCapacity`, `.heatTransfer` (9) | as above | VOLCANO, LIVE | fragment sizes and properties; registered in S6 |
-| `unrest.backgroundQuakes`, `unrest.seismicEfficiency` | as above | VOLCANO, LIVE | registered in S6 |
-| `unrest.hypocentresPerKm` | 25 | VOLCANO, LIVE | quakes per km of dike tip advance (hephaestus); registered in S3 |
+| `unrest.seismicEfficiency` | as above | VOLCANO, LIVE | registered in S6 (`unrest.backgroundQuakes` and `unrest.hypocentresPerKm` were deleted in S8) |
+| `stress.friction`, `stress.residualFriction`, `stress.regionalDifferential` | 0.6, 0.5, 1e6 Pa | VOLCANO, LIVE | failure of the crust (S8) |
 | `rock.shearModulus`, `rock.poissonRatio`, `rock.roofStrength` | 3e9 Pa, 0.25, 2e7 Pa | VOLCANO, LIVE | elastic crust (tensile strength comes from `RockTable`) |
 | `gaia.siteAge` | 10000 yr | WORLD, LIVE | history simulated for a Gaia site |
 | `effects.evaporation`, `effects.burn`, `effects.gasDamage`, `effects.spawnSuppression`, `effects.breach` | on | WORLD toggles | server-admin switches for what touches players' worlds; they gate the host effect, never the physics |
@@ -1600,6 +1603,17 @@ Everything not derived. Material properties and published law coefficients are n
 | `stress.regionalDifferential` 1 MPa, σ_H more compressive by it, σ_h lithostatic | `StressField` (S8) | boundary condition | regional tectonics are not modelled; the split keeps the regional term from pulling the surface into tension |
 | cohesion = 2 × tensile strength | `Failure` (S8) | physical relation | Griffith; Jaeger, Cook & Zimmerman 2007, ch. 10 |
 | conjugate tie: dip away from an inflating source, towards a deflating one; else the eastern, then northern plane | `Failure` (S8) | rule | Mohr–Coulomb gives both conjugates the same margin; the sense is the design's ring-fault sense (owner question in `docs/v1/s8.md`) |
+| `stress.residualFriction` 0.5 | `Seismicity` (S8) | calibration | gives the 1–10 MPa stress drops of Kanamori & Anderson (1975) at a few km; laboratory friction at seismic slip rates is lower (Di Toro et al. 2011; verify) |
+| a change is followed to where its bound falls below 0.01 MPa | `Seismicity` (S8) | cited limit | static stress change below which triggering is not seen (King, Stein & Lin 1994) |
+| bound constants 4 (reservoir, (a/r)³ ΔP), 2 (sheet, μ w min(1/d, A/d³)), 1 (load, F/d²) | `Seismicity` (S8) | numerical | largest eigenvalue over the form, measured over the half-space by `SeismicityBoundsTest` (3.15, 1.31, 0.48) with room |
+| sample stride ≤ a quarter of the distance that sets the bound | `Seismicity` (S8) | numerical | the bound changes by less than a factor of two between samples |
+| a failure's patch is a circle of the cell's half-size (the smaller of width and height) | `Seismicity` (S8) | closure | one plane per cell |
+| shed stress: Sneddon's penny-crack share at the receiving cell's distance (3.4 % next door), to the first unbroken cell along strike and dip both ways | `Seismicity` (S8) | closure | in the spirit of Olami, Feder & Christensen (1992); the shear case differs from the opening one by a Poisson factor of order one (verify); the rest is carried off by the medium and not followed |
+| a failed cell has no cohesion or tensile strength left, friction μ on its plane | `Seismicity` (S8) | closure | a fault slips by friction |
+| opening failure: mean opening 8(1 − ν)Δσ r/(3πμ), moment by the norm of its tensor | `Seismicity` (S8) | physical relations | Sneddon (1946); Silver & Jordan (1982) |
+| opening failures move the ground as a Mogi source of their volume | `Plumbing` (S8) | closure | a point crack's surface field is not isotropic; its volume is right |
+| pore pressure counted from the ground under standing water | `PorePressure` (S8) | physical relation | the water above loads rock and pores alike |
+| alert: the day's quakes against the year's mean, at least one a day | `Unrest` (S8) | naming | the ratios 2, 5, 20 as before; one a day is the resolution of a one-day count |
 | sill as the square of its area | `StressField` (S8) | geometric closure | Okada's source is a rectangle; Sneddon's (1946) penny crack is the alternative |
 | edifice above the reference surface: its own weight, isotropic; bodies seen from the reference surface | `StressField` (S8) | closure | the half-space has a flat surface at the mean of the patch |
 | point loads split 4 × 4 within 2 cells, depth floored at half the split spacing | `StressField` topography (S8) | numerical | a point load stands for a spread one; nearer than its spacing the spread matters |

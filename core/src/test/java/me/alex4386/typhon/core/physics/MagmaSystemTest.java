@@ -158,20 +158,6 @@ class MagmaSystemTest {
     }
 
     @Test
-    void unrestGrowsTowardsFailure() {
-        MagmaSystem s = new MagmaSystem(new ConduitConfig());
-        ElasticFeed f = feed(BASALT, 2, 0);
-        f.open = false;
-        double last = 0;
-        for (double p : new double[] {0, 1e7, 2e7, 2.9e7}) {
-            f.overpressurePa = p;
-            double quakes = s.step(60, f, VentEnvironment.DRY).unrest().quakesPerDay();
-            assertTrue(quakes > last, "more quakes nearer the rupture limit");
-            last = quakes;
-        }
-    }
-
-    @Test
     void theStepSizeDoesNotChangeTheEruption() {
         MagmaSystem coarse = erupt(feed(RHYOLITE, 25, 2e7), VentEnvironment.DRY, 86400, 50 * YEAR);
         MagmaSystem fine = erupt(feed(RHYOLITE, 25, 2e7), VentEnvironment.DRY, 60, 50 * YEAR);

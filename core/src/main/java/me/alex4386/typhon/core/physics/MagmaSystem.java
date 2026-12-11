@@ -109,11 +109,8 @@ public final class MagmaSystem {
             vent.add(now, dt / dtS);
         }
 
-        // Voight (1988): the quake rate grows as 1/(distance to failure).
-        double stress = Math.clamp(feed.overpressurePa() / feed.ruptureLimitPa(), 0, 0.99);
-        double quakes = c.backgroundQuakesPerDay / (1 - stress);
         double tremor = c.seismicEfficiency * vent.drainM3PerS * vent.drivingPressurePa;
-        // uplift and the gas that leaks between eruptions are the plumbing's (Deformation, outgassing)
-        return new Step(vent, new Unrest(quakes, tremor, 0, vent.gasKgPerS), started, ended, eruptingS);
+        // quakes (stress.Seismicity), uplift and the gas that leaks between eruptions are the plumbing's (Deformation, outgassing)
+        return new Step(vent, new Unrest(0, 0, tremor, 0, vent.gasKgPerS), started, ended, eruptingS);
     }
 }

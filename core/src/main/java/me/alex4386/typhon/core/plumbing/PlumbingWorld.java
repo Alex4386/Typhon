@@ -39,6 +39,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     public final HeatField heat;
     public final MagmaCells cells;
     public final Deformation deformation;
+    /** What failure left in the rock ({@code stress.cells}): one layer for every volcano of the world. */
+    public final me.alex4386.typhon.core.stress.StressCells stress;
     final ReservoirFinder finder;
     final SurfaceModel surface;
     final Groundwater water;
@@ -74,6 +76,22 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         });
         this.finder = new ReservoirFinder(cells);
         this.deformation = new Deformation(store);
+        this.stress = new me.alex4386.typhon.core.stress.StressCells(store);
+        // the stress field follows the load on the ground and the water in the pores, when they change
+        if (surface != null) {
+            surface.listen(new SurfaceModel.Listener() {
+                @Override
+                public void surfaceChanged(int x, int z, int oldTopY, int topY) {
+                    for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).surfaceChanged(x, z);
+                }
+
+                @Override
+                public void climateChanged(int chunkX, int chunkZ) {}
+            });
+        }
+        if (water != null) water.onPatchStepped(key -> {
+            for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).poreChanged(key);
+        });
         // what the ground gives way to is booked where it happens, as a point source at its depth
         cells.displaced = (x, y, z, v) -> {
             if (!bookDisplaced) return;
@@ -302,7 +320,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).followHeirs(finder.heirs);
             finder.heirs.clear();
         }
-        for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).step(dt);
+        for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).step(dt, budget);
         lagS = 0;
     }
 

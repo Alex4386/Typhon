@@ -741,6 +741,13 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         this.shallowListener = listener;
     }
 
+    private java.util.function.LongConsumer patchListener = key -> {};
+
+    /** Told of the key of each patch after it stepped: its heads changed. Called while the engine steps. */
+    public void onPatchStepped(java.util.function.LongConsumer listener) {
+        this.patchListener = listener;
+    }
+
     /** {@code geo.reservoirDepth}: the depth of the shallow ground (m). */
     public double reservoirDepthM() {
         readSettings();
@@ -933,6 +940,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             WaterPatch p = heap[0];
             double dt = p.stepS();
             step(p, Math.max(p.dueS, Math.floor(clockS / dt) * dt));
+            patchListener.accept(p.key);
             stepBudget.work(1 + (p.cells >> 6) + hydroWork);
             sift(p);
         }

@@ -35,4 +35,17 @@ public final class PorePressure {
         if (!(temperatureC >= WaterSaturation.boilingPointC(tableM - elevationM, tableM))) return hydrostatic;
         return Math.max(hydrostatic, WaterSaturation.saturationPressurePa(temperatureC) - WaterSaturation.atmosphericPressurePa(tableM));
     }
+
+    /**
+     * The same, under water standing over the ground (a lake, the sea): the water's weight loads the
+     * rock as much as it loads the pores, and the stress field counts the rock from its own surface.
+     * So the pore pressure is counted from the ground: what the water above it adds is taken off.
+     *
+     * @param groundM elevation of the ground at the column (m)
+     */
+    public static double pressurePa(double elevationM, double tableM, double groundM, double temperatureC) {
+        double p = pressurePa(elevationM, tableM, temperatureC);
+        if (tableM > groundM) p -= WATER_DENSITY * GRAVITY * (tableM - groundM);
+        return Math.max(0, p);
+    }
 }

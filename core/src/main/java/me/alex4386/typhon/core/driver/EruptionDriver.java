@@ -31,8 +31,8 @@ public final class EruptionDriver {
     };
 
     /** What an unrest amounts to, by how many alert thresholds its quake rate has passed. */
-    public static Alert alert(Unrest unrest, double backgroundQuakesPerDay) {
-        return BY_LEVEL[unrest.alertLevel(backgroundQuakesPerDay)];
+    public static Alert alert(Unrest unrest) {
+        return BY_LEVEL[unrest.alertLevel()];
     }
 
     /**

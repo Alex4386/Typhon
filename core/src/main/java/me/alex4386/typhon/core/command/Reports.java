@@ -129,6 +129,7 @@ public final class Reports {
         Unrest u = p.unrest();
         JsonObject o = new JsonObject();
         o.addProperty("quakesPerDay", u.quakesPerDay());
+        o.addProperty("meanQuakesPerDay", u.meanQuakesPerDay());
         o.addProperty("tremorW", u.tremorPowerW());
         o.addProperty("upliftM", u.upliftM());
         o.addProperty("gasKgPerS", u.gasFluxKgPerS());
@@ -437,8 +438,8 @@ public final class Reports {
     static Reply unrest(WorldVolcano v) {
         Plumbing p = v.plumbing;
         Unrest u = p.unrest();
-        return Reply.of().line("%s: %.1f quakes/day, tremor %.3g W, uplift %.3g m, gas %.3g kg/s; alert %s", v.name(), u.quakesPerDay(),
-                u.tremorPowerW(), u.upliftM(), u.gasFluxKgPerS(), low(p.alert())).put("unrest", unrestJson(p)).build();
+        return Reply.of().line("%s: %.1f quakes/day (year mean %.2f), tremor %.3g W, uplift %.3g m, gas %.3g kg/s; alert %s", v.name(),
+                u.quakesPerDay(), u.meanQuakesPerDay(), u.tremorPowerW(), u.upliftM(), u.gasFluxKgPerS(), low(p.alert())).put("unrest", unrestJson(p)).build();
     }
 
     /** The magma books of a volcano. */

@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import me.alex4386.typhon.core.driver.EruptionDriver;
+import me.alex4386.typhon.core.engine.StepBudget;
 import me.alex4386.typhon.core.field.CrustColumn;
 import me.alex4386.typhon.core.field.PhaseModel;
 import me.alex4386.typhon.core.field.RockTable;
@@ -25,6 +26,8 @@ import me.alex4386.typhon.core.settings.Durations;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.store.Json;
+import me.alex4386.typhon.core.stress.PorePressure;
+import me.alex4386.typhon.core.stress.Seismicity;
 import me.alex4386.typhon.core.water.WaterBudget;
 
 import java.io.IOException;
@@ -115,7 +118,12 @@ public final class Plumbing {
     public double lastSillM = Double.NaN;
     /** Volcano time lived (s): the world's clock times {@code speed.plumbing}, plus sprints. */
     public double ageS;
-    private double deliveredMeanM3PerS, quakeDebt;
+    private double deliveredMeanM3PerS;
+    /** Failures as an exponential average over a day of volcano time, and that over a year (1/day); all failures so far. */
+    private double quakesPerDay, meanQuakesPerDay;
+    private long failures;
+    /** The failure count each vent saw at its last poll. */
+    private final java.util.HashMap<String, Long> polledFailures = new java.util.HashMap<>();
     private boolean everHeld, sourceBlocked;
     // sprint
     private boolean sprinting, sprintThrough;
@@ -123,9 +131,13 @@ public final class Plumbing {
     private int sprintChecked;
     // this step
     private double mu, nu, toughness, lockUp;
-    private double stepOutgassedKgPerS, stepQuakes, stepTremorW;
+    private double stepOutgassedKgPerS, stepTremorW;
+    private int stepFailures;
+    /** Where the rock around this volcano breaks; made again when what it was made from changes. */
+    private Seismicity seismicity;
+    private Object[] seismicityMadeOf;
     private boolean silent;
-    private Unrest unrest = new Unrest(0, 0, 0, 0);
+    private Unrest unrest = Unrest.QUIET;
     private EruptionDriver.Tick lastTick = new EruptionDriver.Tick(new VentOutput(), unrest, false, false, EruptionDriver.Alert.DORMANT, false);
     /** Crust kinds seen in the site's column, by section y. */
     private final Int2ObjectOpenHashMap<byte[]> column = new Int2ObjectOpenHashMap<>();
@@ -316,9 +328,9 @@ public final class Plumbing {
             c.pollS = 0;
             c.pollStarted = c.pollEnded = false;
         }
-        quakeDebt += unrest.quakesPerDay() * seconds / 86400;
-        boolean quake = quakeDebt >= 1;
-        if (quake) quakeDebt -= Math.floor(quakeDebt);
+        // a failure of the rock happened in the stretch
+        Long seen = polledFailures.put(vent, failures);
+        boolean quake = seen != null && failures > seen;
         return new Poll(new EruptionDriver.Tick(out, unrest, started, ended, alert(), quake), seconds);
     }
 
@@ -326,7 +338,7 @@ public final class Plumbing {
     public EruptionDriver.Alert alert() {
         if (everHeld && siteSupplyM3PerS() <= 0 && dikes.isEmpty() && sills.isEmpty() && conduits.isEmpty() && reservoirs().isEmpty()
                 && !(source != null && source.storedM3 > 0)) return EruptionDriver.Alert.EXTINCT;
-        return EruptionDriver.alert(unrest, config.backgroundQuakesPerDay);
+        return EruptionDriver.alert(unrest);
     }
 
     // ---- what a user does ----
@@ -1211,8 +1223,8 @@ public final class Plumbing {
         return seen == seen ? seen : site.crust.surfaceM();
     }
 
-    /** One step of the world's clock ({@code dtWorldS} seconds of it). */
-    void step(double dtWorldS) {
+    /** One step of the world's clock ({@code dtWorldS} seconds of it); the failure cascade works within {@code work}. */
+    void step(double dtWorldS, StepBudget work) {
         if (!enabled || !(dtWorldS > 0)) return;
         ScaleDomain domain = domainOf.get();
         readSettings();
@@ -1224,7 +1236,8 @@ public final class Plumbing {
         // the conduits run on the world's clock; inside a sprint they run with everything else
         double fast = sprinting ? slow : dtWorldS, conduction = dtWorldS * domain.conductionSpeed();
         ageS += slow;
-        stepOutgassedKgPerS = stepQuakes = stepTremorW = 0;
+        stepOutgassedKgPerS = stepTremorW = 0;
+        stepFailures = 0;
         double delivered = 0;
 
         source.supplyM3PerS = siteSupplyM3PerS() * slow / fast;
@@ -1270,7 +1283,8 @@ public final class Plumbing {
             double window = Math.max(slow, Math.min(10 * reposeEstimateS(), 1e12));
             deliveredMeanM3PerS += (delivered / slow - deliveredMeanM3PerS) * Math.min(1, slow / window);
         }
-        unrest(fast);
+        seismic(work, domain);
+        unrest(slow);
         if (sprinting) {
             sprintDoneS += slow;
             if (sprintDoneS >= sprintTargetS * (1 - 1e-12)) endSprint(false);
@@ -1278,11 +1292,18 @@ public final class Plumbing {
         silent = false;
     }
 
-    private void unrest(double fastS) {
-        double stress = Math.max(0, source.overpressurePa() / source.ruptureLimitPa);
-        for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid && r.cells() > 0) stress = Math.max(stress, r.overpressurePa() / r.ruptureLimitPa);
-        // Voight (1988): the quake rate grows as 1/(distance to failure); dike tips add their own
-        double quakes = config.backgroundQuakesPerDay / (1 - Math.min(0.99, stress)) + stepQuakes / Math.max(1, fastS) * 86400;
+    /**
+     * The quake rate: each failure adds one to an exponential average over a day of volcano time (a
+     * count with the kernel e^(−t/day) per day), and that rate is averaged over a year, the volcano's
+     * own background for the alert.
+     */
+    private void unrest(double dtS) {
+        if (dtS > 0) {
+            quakesPerDay = quakesPerDay * Math.exp(-dtS / 86400) + stepFailures;
+            meanQuakesPerDay += (quakesPerDay - meanQuakesPerDay) * -Math.expm1(-dtS / YEAR_S);
+        } else {
+            quakesPerDay += stepFailures;
+        }
         double gas = stepOutgassedKgPerS;
         VentOutput main = new VentOutput();
         boolean started = false, ended = false;
@@ -1294,8 +1315,96 @@ public final class Plumbing {
                 ended = c.pollEnded;
             }
         }
-        unrest = new Unrest(quakes, stepTremorW, world.deformation.upM(ventX, ventZ), gas);
+        unrest = new Unrest(quakesPerDay, meanQuakesPerDay, stepTremorW, world.deformation.upM(ventX, ventZ), gas);
         lastTick = new EruptionDriver.Tick(main, unrest, started, ended, alert(), false);
+    }
+
+    // ---- failure of the crust ----
+
+    /** Ids of the bodies in the stress field: reservoirs by their own id, sheets above 2^32, the deep source −1. */
+    private static final long SHEET_IDS = 1L << 32, SOURCE_ID = -1;
+    /** The surface patch the stress field loads: this many 16-block cells a side, centred on the site. */
+    static final int STRESS_PATCH_CELLS = 32;
+
+    /** The stress field of the bodies as they are now: re-tests what their changes can break, within the budget. */
+    private void seismic(StepBudget work, ScaleDomain domain) {
+        Seismicity s = seismicity(domain);
+        ArrayList<Seismicity.Body> now = new ArrayList<>();
+        if (source.storedM3 > 0)
+            now.add(new Seismicity.Sphere(SOURCE_ID, site.x + 0.5, source.elevationM, site.z + 0.5, radiusM(source.volumeM3), source.overpressurePa()));
+        for (Reservoir r : world.finder.reservoirs) {
+            if (r.ownerUid != uid || r.cells() == 0 || !(r.volumeM3 > 0)) continue;
+            now.add(new Seismicity.Sphere(r.id, r.centreX, r.centreM, r.centreZ, radiusM(r.volumeM3), r.overpressurePa()));
+        }
+        for (Dike d : dikes) {
+            double length = d.breadthM + d.lateralM, height = d.heightM();
+            if (!(length > 0 && height > 0 && d.volumeM3 > 0)) continue;
+            now.add(Seismicity.Sheet.dike(SHEET_IDS + d.id, (d.baseX + d.tipX) / 2, (d.baseZ + d.tipZ) / 2, d.strikeRad, length, d.baseM, d.tipM,
+                    d.volumeM3 / (length * height)));
+        }
+        for (Sill sill : sills) {
+            if (!(sill.volumeM3 > 0 && sill.areaM2 > 0)) continue;
+            now.add(Seismicity.Sheet.sill(SHEET_IDS + sill.id, sill.x, sill.elevationM, sill.z, sill.radiusM, sill.volumeM3 / sill.areaM2));
+        }
+        double block = domain.scale.horizontalMetresPerBlock();
+        s.update(now, work, r -> {
+            stepFailures++;
+            failures++;
+            event(new PlumbingEvent.Quake(SeismicEvent.of(r.x(), r.y(), r.z(), r.momentNm(), r.strikeRad(), r.dipRad(), r.rakeRad())));
+            // the slip, or the opening, moves the ground
+            double depth = surfaceM(r.x() + 0.5, r.z() + 0.5, domain) - r.elevationM(), potency = r.slipM() * Math.PI * r.radiusM() * r.radiusM();
+            if (r.mode() == me.alex4386.typhon.core.stress.Failure.Mode.SHEAR) {
+                world.deformation.shear(r.x() + 0.5, r.z() + 0.5, depth, r.strikeRad(), r.dipRad(), r.rakeRad(), potency, nu, block);
+            } else {
+                world.deformation.mogi(r.x() + 0.5, r.z() + 0.5, depth, potency, nu, block);
+            }
+        });
+    }
+
+    private static double radiusM(double volumeM3) {
+        return Math.cbrt(3 * volumeM3 / (4 * Math.PI));
+    }
+
+    /** The volcano's {@link Seismicity}: made again (all margins unknown) when the crust, the grid or a constant of it changed. */
+    private Seismicity seismicity(ScaleDomain domain) {
+        double friction = settings.get(Settings.STRESS_FRICTION), residual = settings.get(Settings.STRESS_RESIDUAL_FRICTION);
+        double differential = settings.get(Settings.STRESS_REGIONAL_DIFFERENTIAL);
+        Object[] of = {site.crust, domain.grid, world.bottomY(), mu, nu, friction, residual, differential, site.stressAzimuthRad};
+        if (seismicity != null && java.util.Arrays.equals(of, seismicityMadeOf)) return seismicity;
+        seismicityMadeOf = of;
+        Seismicity s = new Seismicity(world.stress, domain.grid, site.crust, (x, z) -> world.surfaceM(domain, x, z), world.bottomY(), site.x, site.z,
+                mu, nu, friction, residual);
+        s.field.regional(site.stressAzimuthRad, differential);
+        int c = 1 << Deformation.CELL_SHIFT, half = STRESS_PATCH_CELLS / 2, cx0 = (site.x >> Deformation.CELL_SHIFT) - half,
+                cz0 = (site.z >> Deformation.CELL_SHIFT) - half;
+        double[] ground = new double[STRESS_PATCH_CELLS * STRESS_PATCH_CELLS];
+        for (int j = 0; j < STRESS_PATCH_CELLS; j++)
+            for (int i = 0; i < STRESS_PATCH_CELLS; i++) ground[j * STRESS_PATCH_CELLS + i] = world.surfaceM(domain, (cx0 + i) * c + c / 2, (cz0 + j) * c + c / 2);
+        s.field.surface(cx0, cz0, STRESS_PATCH_CELLS, STRESS_PATCH_CELLS, ground);
+        if (world.water != null) {
+            s.field.pore((x, elevation, z) -> {
+                int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
+                double table = world.water.headM(bx, bz);
+                if (!(elevation < table)) return 0;
+                int y = (int) Math.floor(domain.scale.yAtElevation(elevation));
+                return PorePressure.pressurePa(elevation, table, surfaceM(bx, bz, domain), world.heat.temperatureC(bx, y, bz));
+            });
+        }
+        return seismicity = s;
+    }
+
+    /** A water patch stepped: the pore pressure of the cells in it may have changed. */
+    void poreChanged(long patchKey) {
+        if (seismicity != null) seismicity.poreChanged(patchKey);
+    }
+
+    /** The observed ground at a column changed: the load on the crust follows where it is the centre of a load cell. */
+    void surfaceChanged(int x, int z) {
+        if (seismicity == null) return;
+        int c = 1 << Deformation.CELL_SHIFT, cx = Math.floorDiv(x, c) * c + c / 2, cz = Math.floorDiv(z, c) * c + c / 2;
+        int cell = me.alex4386.typhon.core.field.SurfaceModel.CELL;
+        if (Math.floorDiv(cx, cell) != Math.floorDiv(x, cell) || Math.floorDiv(cz, cell) != Math.floorDiv(z, cell)) return;
+        seismicity.surfaceChanged(x, z, world.surfaceM(domainOf.get(), cx, cz));
     }
 
     // ---- conduits ----
@@ -1692,21 +1801,6 @@ public final class Plumbing {
         return body != null && d.baseM <= body.topM() + 1;
     }
 
-    private void quakes(Dike d, double advanceM, double openingM) {
-        double perKm = settings.get(Settings.UNREST_HYPOCENTRES_PER_KM);
-        if (!(perKm > 0)) return;
-        d.quakeDebtM += advanceM;
-        double spacing = 1000 / perKm;
-        ScaleDomain domain = domainOf.get();
-        while (d.quakeDebtM >= spacing) {
-            d.quakeDebtM -= spacing;
-            stepQuakes++;
-            // M0 = μ w ΔA, the area the tip opened since the last one
-            event(new PlumbingEvent.Quake(new SeismicEvent((int) Math.floor(d.tipX), (int) Math.floor(domain.scale.yAtElevation(d.tipM)),
-                    (int) Math.floor(d.tipZ), SeismicEvent.magnitude(mu * openingM * d.breadthM * spacing))));
-        }
-    }
-
     /**
      * Takes the magma a dike passes on to the body at its tip out of the dike's feed, or, once the
      * dike has left its feed, out of the dike itself.
@@ -1813,7 +1907,6 @@ public final class Plumbing {
             d.speedMPerS = v;
             d.areaM2 = d.breadthM * Math.max(1, d.heightM());
             left -= dh / v;
-            quakes(d, dh, w);
             int at = world.cells.body((int) Math.floor(d.tipX), (int) Math.floor(domain.scale.yAtElevation(d.tipM)), (int) Math.floor(d.tipZ));
             if (at != 0 && at != d.feed) {
                 d.state = Dike.State.CONNECTED;
@@ -1834,7 +1927,6 @@ public final class Plumbing {
                     d.add(got, body.magma(), world.cells);
                     d.lateralM += run * got / need;
                     d.areaM2 = (d.breadthM + d.lateralM) * height;
-                    quakes(d, run * got / need, w);
                 }
                 if (!(got > 0) || got < need) {
                     d.state = Dike.State.STALLED_MOLTEN;
@@ -2097,7 +2189,9 @@ public final class Plumbing {
         state.addProperty("dikeCapHits", dikeCapHits);
         state.addProperty("deliveredMeanM3PerS", deliveredMeanM3PerS);
         state.addProperty("everHeld", everHeld);
-        state.addProperty("quakeDebt", quakeDebt);
+        state.addProperty("quakesPerDay", quakesPerDay);
+        state.addProperty("meanQuakesPerDay", meanQuakesPerDay);
+        state.addProperty("failures", failures);
         o.add("state", state);
         return o;
     }
@@ -2185,14 +2279,17 @@ public final class Plumbing {
             }
         }
         JsonObject state = Json.object(o, "state");
-        Json.keys(state, "plumbing state", "ageS", "nextSheet", "flankCount", "dikeCapHits", "deliveredMeanM3PerS", "everHeld", "quakeDebt");
+        Json.keys(state, "plumbing state", "ageS", "nextSheet", "flankCount", "dikeCapHits", "deliveredMeanM3PerS", "everHeld", "quakesPerDay",
+                "meanQuakesPerDay", "failures");
         ageS = Json.number(state, "ageS");
         nextSheet = Json.int32(state, "nextSheet");
         flankCount = Json.int32(state, "flankCount");
         dikeCapHits = Json.integer(state, "dikeCapHits");
         deliveredMeanM3PerS = Json.number(state, "deliveredMeanM3PerS");
         everHeld = Json.bool(state, "everHeld");
-        quakeDebt = Json.number(state, "quakeDebt");
+        quakesPerDay = Json.number(state, "quakesPerDay");
+        meanQuakesPerDay = Json.number(state, "meanQuakesPerDay");
+        failures = Json.integer(state, "failures");
     }
 
     private static JsonObject object(JsonElement e) throws IOException {

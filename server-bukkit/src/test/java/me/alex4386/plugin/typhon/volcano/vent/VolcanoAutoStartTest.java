@@ -23,7 +23,7 @@ class VolcanoAutoStartTest {
     @Test
     void theOldTunablesAreSettingsAndNodesNow() {
         // what were reflected "magma:" fields and plugin nodes are core settings and nodes, under their new names
-        for (String key : new String[] {"conduit.friction", "conduit.fragmentationPorosity", "clast.density", "unrest.backgroundQuakes",
+        for (String key : new String[] {"conduit.friction", "conduit.fragmentationPorosity", "clast.density", "unrest.seismicEfficiency",
                 "scale.horizontal", "scale.time", "scale.volume", "scale.lavaDisplayThickness"}) {
             assertNotNull(me.alex4386.typhon.core.settings.Settings.byKey(key), key);
         }

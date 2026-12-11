@@ -1,0 +1,1041 @@
+package me.alex4386.typhon.core.stress;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.field.CellGrid;
+import me.alex4386.typhon.core.field.CrustColumn;
+import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.settings.GeoScale;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+/**
+ * Where the rock around one volcano breaks, and the quakes that is (design, "Fracture comes from
+ * stress"). The stress is {@link StressField}'s sum of the volcano's bodies, plus what earlier
+ * failures left in {@link StressCells}. Each cell of the heat grid that is looked at keeps its margin
+ * to failure; nothing is looked at every step.
+ *
+ * <h2>When a cell is tested</h2>
+ *
+ * <ul>
+ *   <li>A body appears, goes, or its geometry changes by a cell (a dike tip moved a cell): the cells
+ *   around the change are walked. A cell not looked at before is tested; one that was has its
+ *   margin lowered by a bound of the change there and is tested again only where that crosses it.</li>
+ *   <li>A body's pressure or opening changes in place: the change is linear, so a cell can only be
+ *   crossed once the summed change since it was tested exceeds its margin over its bound's shape. The
+ *   cells wait in a heap by that level; only those it reaches are tested again.</li>
+ *   <li>The pore pressure of a column changes (its water patch stepped), or the load on the ground
+ *   (the surface moved): the cells of that column, or around that load, are charged.</li>
+ * </ul>
+ *
+ * <p>Bounds: a tensor change whose largest eigenvalue is b changes each principal stress by at most b
+ * (Weyl), so a Mohr–Coulomb margin by at most b (μ + √(1 + μ²)). The eigenvalue bound of each term
+ * falls with distance: (a/r)³ ΔP for a reservoir, μ w min(1/d, A/d³) for a sheet, F/d² for a load,
+ * each times a constant the tests check over the half-space ({@link #K_SPHERE}, {@link #K_SHEET},
+ * {@link #K_LOAD}). A change is followed out to where its bound falls below 0.01 MPa, the static stress
+ * change below which triggering is not seen (King, Stein &amp; Lin 1994; flagged). The heat grid has
+ * no coarse levels: cells are sampled at a stride that doubles with distance, at most a quarter of
+ * the distance that sets the bound, so the bound changes by less than a factor of two between samples.
+ *
+ * <h2>A failure is the quake</h2>
+ *
+ * <p>A shear failure drops the shear stress on its plane to the residual, Δτ = τ − μ_r σ_n'
+ * ({@code stress.residualFriction}, flagged). Over a circular patch of the cell's half-size r the slip is
+ * D = 16 Δτ r / (7 π μ) and the moment M0 = (16/7) Δτ r³ (Eshelby 1957; Kanamori &amp; Anderson 1975). An
+ * opening failure drops the tension across its crack to zero: mean opening 8 (1 − ν) Δσ r / (3 π μ)
+ * (Sneddon 1946), scalar moment of its tensor A D (λ I + 2μ n n) by Silver &amp; Jordan (1982). The stress
+ * the cell sheds goes to the unbroken cells next to the broken patch along its plane (along strike and
+ * dip, both ways), as in Olami, Feder &amp; Christensen (1992), but each takes the share the slipped patch
+ * puts on it at its distance, Sneddon's penny-crack stress outside the crack (3.4 % at the next cell),
+ * not an equal split of all of it: an equal split runs away wherever the stress exceeds the residual
+ * friction, which a shallow crust does everywhere. The rest is carried off by the elastic medium and
+ * not followed (flagged: full Coulomb transfer by Okada shear dislocations is exact and too slow). A
+ * cell that failed has lost cohesion and tensile strength: it slips again on its plane by friction alone.
+ *
+ * <p>Deterministic: the walks, the queue and the transfer have a fixed order; nothing is random. The
+ * work per step is bounded by the engine's {@link StepBudget}; the rest goes on in the next step (so a
+ * slow server tests some cells a step later than a fast one).
+ */
+public final class Seismicity {
+    /** Bound constants of the terms, checked by the tests over the half-space (eigenvalue bound over the stated form). */
+    static final double K_SPHERE = 4, K_SHEET = 2, K_LOAD = 1;
+    /** Static stress change below which triggering is not seen (Pa): King, Stein &amp; Lin (1994), 0.1 bar. */
+    static final double TRIGGER_FLOOR_PA = 1e4;
+
+    // ---- bodies ----
+
+    /** A body the stress comes from, with an id that stays the same while it lives. */
+    public sealed interface Body permits Sphere, Sheet {
+        long id();
+
+        /** Its pressure (a sphere's overpressure, Pa) or opening (a sheet's, m): what changes in place. */
+        double strength();
+    }
+
+    /** A reservoir: centre at block x, z and an elevation (m). */
+    public record Sphere(long id, double x, double elevationM, double z, double radiusM, double overpressurePa) implements Body {
+        @Override
+        public double strength() {
+            return overpressurePa;
+        }
+    }
+
+    /** A rectangular sheet in Okada's frame, as {@link StressField#rectangle}. */
+    public record Sheet(long id, double x, double z, double strikeRad, double dipRad, double l1, double l2, double w1, double w2,
+                        double referenceM, double openingM) implements Body {
+        /** A vertical dike centred on block (x, z) along its strike, from {@code bottomM} to {@code topM}. */
+        public static Sheet dike(long id, double x, double z, double strikeRad, double lengthM, double bottomM, double topM, double openingM) {
+            return new Sheet(id, x, z, strikeRad, Math.PI / 2, -lengthM / 2, lengthM / 2, 0, Math.max(0, topM - bottomM), bottomM, openingM);
+        }
+
+        /** A horizontal sill: the square of its area (as {@link StressField#sill}). */
+        public static Sheet sill(long id, double x, double elevationM, double z, double radiusM, double thicknessM) {
+            double side = radiusM * Math.sqrt(Math.PI);
+            return new Sheet(id, x, z, 0, 0, -side / 2, side / 2, -side / 2, side / 2, elevationM, thicknessM);
+        }
+
+        @Override
+        public double strength() {
+            return openingM;
+        }
+
+        double area() {
+            return (l2 - l1) * (w2 - w1);
+        }
+    }
+
+    /**
+     * One failure.
+     *
+     * @param x block of the cell's centre; {@code elevationM} of it
+     * @param dropPa the stress it shed: Δτ for shear, the tension for an opening crack
+     * @param slipM mean slip or opening over its patch
+     * @param radiusM radius of the patch
+     */
+    public record Rupture(int x, int y, int z, double elevationM, Failure.Mode mode, double strikeRad, double dipRad, double rakeRad,
+                          double dropPa, double slipM, double momentNm, double radiusM) {}
+
+    /** Elevation of the ground at a block column (m); NaN where nobody knows. */
+    @FunctionalInterface
+    public interface Surface {
+        double elevationM(int x, int z);
+    }
+
+    // ---- state ----
+
+    private static final class Tracked {
+        final int x, y, z;
+        /** Margin at the last test, less the charges since other than the linear ones (Pa). */
+        double marginLeft = Double.NaN, pore, shape;
+        /** The summed linear change when it was tested, and the one at which it may fail. */
+        double base, level = Double.POSITIVE_INFINITY;
+        /** A failed cell whose plane was in tension when last tested: an open crack (see {@link #test}). */
+        boolean open;
+
+        Tracked(int x, int y, int z) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+        }
+    }
+
+    /** A body as of the last walk: its geometry, and the strength every tracked cell was charged up to. */
+    private static final class Snap {
+        Body geometry;
+        double strength;
+
+        Snap(Body b) {
+            geometry = b;
+            strength = b.strength();
+        }
+    }
+
+    public final StressField field;
+    private final StressCells cells;
+    private final CrustColumn crust;
+    private final GeoScale scale;
+    private final int size, bottomY, originX, originZ;
+    private final double shearModulus, poisson, lambda, friction, residual, consumption, metresPerBlock, dxM;
+    private final Surface surface;
+
+    private final Long2ObjectOpenHashMap<Tracked> tracked = new Long2ObjectOpenHashMap<>();
+    /** Tracked cells by the water patch (256 × 256 columns) they stand in. */
+    private final Long2ObjectOpenHashMap<LongArrayList> byPatch = new Long2ObjectOpenHashMap<>();
+    private final LongArrayFIFOQueue queue = new LongArrayFIFOQueue();
+    private final LongOpenHashSet queued = new LongOpenHashSet();
+    private final Long2ObjectOpenHashMap<Snap> snaps = new Long2ObjectOpenHashMap<>();
+    private final ArrayList<Body> bodies = new ArrayList<>();
+    private final LongOpenHashSet poreDirty = new LongOpenHashSet();
+    private final ArrayList<double[]> loads = new ArrayList<>();
+    /** The linear changes of the bodies' strengths summed since this was made (Pa of bound). */
+    private double charged;
+    /** Tracked cells by the summed linear change that can cross their margin: a min-heap, stale entries skipped. */
+    private double[] heapLevel = new double[1024];
+    private long[] heapKey = new long[1024];
+    private int heapSize;
+    private boolean shapesStale;
+
+    private final StressField.Sample sample = new StressField.Sample();
+    private final StressTensor scratch = new StressTensor(), effective = new StressTensor(), drop = new StressTensor();
+    private final double[] values = new double[3], vectors = new double[9];
+
+    /** Cells tested, failures, and walks, since this was made. */
+    public long tests, failures, walks;
+    /**
+     * Stress a failure took off its cell and no tracked cell received (Pa, summed over failures): what the
+     * elastic medium carries away beyond the neighbours, and what reached the air, the bottom of the
+     * world or magma. The offsets of all cells sum to this.
+     */
+    public final StressTensor notPassed = new StressTensor();
+
+    /**
+     * @param grid the heat grid of the volcano's domain: its cells are the ones tested
+     * @param crust the crust column; its tensile strength is the rock's
+     * @param originX a block near the volcano: cells within ±2²¹ blocks of it can be tracked
+     */
+    public Seismicity(StressCells cells, CellGrid grid, CrustColumn crust, Surface surface, int bottomY, int originX, int originZ,
+                      double shearModulusPa, double poisson, double friction, double residualFriction) {
+        this.cells = cells;
+        this.crust = crust;
+        this.scale = grid.scale;
+        this.size = 1 << grid.shift;
+        this.bottomY = bottomY;
+        this.originX = originX;
+        this.originZ = originZ;
+        this.surface = surface;
+        this.shearModulus = shearModulusPa;
+        this.poisson = poisson;
+        this.lambda = 2 * shearModulusPa * poisson / (1 - 2 * poisson);
+        this.friction = friction;
+        this.residual = Math.min(friction, residualFriction);
+        this.consumption = friction + Math.sqrt(1 + friction * friction);
+        this.metresPerBlock = scale.horizontalMetresPerBlock();
+        this.dxM = grid.dxM();
+        this.field = new StressField(crust, shearModulusPa, poisson, metresPerBlock);
+    }
+
+    /** Cells whose margin is known. */
+    public int trackedCells() {
+        return tracked.size();
+    }
+
+    /** Cells waiting to be tested. */
+    public int queuedCells() {
+        return queue.size();
+    }
+
+    /** The margin a tracked cell was left with (Pa), NaN where it is not tracked. For tests and inspection. */
+    public double marginPa(int x, int y, int z) {
+        Tracked t = tracked.get(key(cellX(x), y, cellX(z)));
+        return t == null ? Double.NaN : marginNow(t);
+    }
+
+    /** The water patch of a column stepped: the pore pressure of its cells may have changed. */
+    public void poreChanged(long patchKey) {
+        if (byPatch.containsKey(patchKey)) poreDirty.add(patchKey);
+    }
+
+    /** The water patch key of a block column, as {@link #poreChanged} takes it. */
+    public static long patchOf(int x, int z) {
+        return Keys.region(x >> Keys.REGION_SHIFT, 0, z >> Keys.REGION_SHIFT);
+    }
+
+    /**
+     * The ground of the 16-block load cell holding block column x, z is now at {@code surfaceM}: the
+     * load on the half-space changed there (lava frozen on it, ground removed).
+     */
+    public void surfaceChanged(int x, int z, double surfaceM) {
+        double change = field.surfaceCell(x, z, surfaceM);
+        if (change == 0) return;
+        int c = 1 << me.alex4386.typhon.core.plumbing.Deformation.CELL_SHIFT;
+        loads.add(new double[] {Math.floorDiv(x, c) * c + c / 2.0, Math.floorDiv(z, c) * c + c / 2.0, change});
+    }
+
+    // ---- the step ----
+
+    /**
+     * Brings the field to the bodies as they are now, charges and queues the cells the changes can
+     * break, and tests queued cells while the budget lasts.
+     *
+     * @param now every body of the volcano, in a fixed order
+     * @param out told of each failure, in the order they happen
+     */
+    public void update(List<? extends Body> now, StepBudget budget, Consumer<Rupture> out) {
+        field.clearSources();
+        bodies.clear();
+        for (Body b : now) {
+            bodies.add(b);
+            if (b instanceof Sphere s) field.reservoir(s.x, s.elevationM, s.z, s.radiusM, s.overpressurePa);
+            else if (b instanceof Sheet s) field.rectangle(s.x, s.z, s.strikeRad, s.dipRad, s.l1, s.l2, s.w1, s.w2, s.referenceM, s.openingM);
+        }
+        double linear = diff();
+        for (double[] l : loads) walk(new LoadBound(l[0], l[1], l[2]));
+        loads.clear();
+        if (shapesStale) recomputeShapes();
+        charged += linear;
+        dueLinear();
+        if (!poreDirty.isEmpty()) chargePore();
+        while (!queue.isEmpty() && !budget.spent()) {
+            long k = queue.dequeueLong();
+            queued.remove(k);
+            test(Keys.sectionX(k) + originX, Keys.sectionY(k), Keys.sectionZ(k) + originZ, out);
+            budget.work(32);
+        }
+    }
+
+    /** Walks what changed in geometry; returns the summed linear change of the rest (Pa of bound). */
+    private double diff() {
+        double linear = 0, cell = Math.min(dxM, scale.undergroundMetresPerBlock());
+        LongOpenHashSet seen = new LongOpenHashSet();
+        for (Body b : bodies) {
+            seen.add(b.id());
+            Snap snap = snaps.get(b.id());
+            if (snap == null) {
+                snaps.put(b.id(), new Snap(b));
+                walk(bound(b, Math.abs(b.strength())));
+                shapesStale = true;
+                continue;
+            }
+            Body old = snap.geometry;
+            if (b instanceof Sphere s && old instanceof Sphere o) {
+                double moved = Math.hypot(Math.hypot((s.x - o.x) * metresPerBlock, (s.z - o.z) * metresPerBlock), s.elevationM - o.elevationM);
+                if (moved >= cell || Math.abs(s.radiusM - o.radiusM) >= cell) {
+                    walk(bound(o, Math.abs(snap.strength)));
+                    walk(bound(s, Math.abs(s.overpressurePa)));
+                    snap.geometry = s;
+                    snap.strength = s.overpressurePa;
+                    shapesStale = true;
+                }
+            } else if (b instanceof Sheet s && old instanceof Sheet o) {
+                if (strips(o, s, snap.strength, cell)) {
+                    snap.geometry = s;
+                    shapesStale = true;
+                }
+            } else {
+                walk(bound(old, Math.abs(snap.strength)));
+                walk(bound(b, Math.abs(b.strength())));
+                snaps.put(b.id(), new Snap(b));
+                shapesStale = true;
+                continue;
+            }
+            Snap current = snaps.get(b.id());
+            linear += linearScale(current.geometry) * Math.abs(b.strength() - current.strength);
+            current.strength = b.strength();
+        }
+        if (snaps.size() > seen.size()) {
+            long[] ids = snaps.keySet().toLongArray();
+            java.util.Arrays.sort(ids);
+            for (long id : ids) {
+                if (seen.contains(id)) continue;
+                Snap snap = snaps.remove(id);
+                walk(bound(snap.geometry, Math.abs(snap.strength)));
+                shapesStale = true;
+            }
+        }
+        return linear;
+    }
+
+    /**
+     * A sheet that moved in its own plane: the strips its edges swept, once an edge moved a cell. One
+     * that turned or moved across its plane: all of it, before and after.
+     *
+     * @return whether the geometry was walked (the snapshot takes the new one)
+     */
+    private boolean strips(Sheet o, Sheet s, double walkedOpening, double cell) {
+        double se = Math.cos(s.strikeRad), sn = -Math.sin(s.strikeRad), cd = Math.cos(s.dipRad), sd = Math.sin(s.dipRad);
+        // the old reference point in the new frame: along strike, up dip, across
+        double de = (o.x - s.x) * metresPerBlock, dn = -(o.z - s.z) * metresPerBlock, du = o.referenceM - s.referenceM;
+        double along = de * se + dn * sn, y = -de * sn + dn * se;
+        double updip = y * cd + du * sd, across = -y * sd + du * cd;
+        boolean turned = Math.abs(o.strikeRad - s.strikeRad) > 1e-9 || Math.abs(o.dipRad - s.dipRad) > 1e-9;
+        if (turned || Math.abs(across) >= cell) {
+            walk(bound(o, Math.abs(walkedOpening)));
+            walk(bound(s, Math.abs(s.openingM)));
+            return true;
+        }
+        double ol1 = o.l1 + along, ol2 = o.l2 + along, ow1 = o.w1 + updip, ow2 = o.w2 + updip;
+        double moved = Math.max(Math.max(Math.abs(ol1 - s.l1), Math.abs(ol2 - s.l2)), Math.max(Math.abs(ow1 - s.w1), Math.abs(ow2 - s.w2)));
+        if (moved < cell) return false;
+        double w = Math.max(Math.abs(walkedOpening), Math.abs(s.openingM));
+        double lo = Math.min(ol1, s.l1), hi = Math.max(ol2, s.l2), bottom = Math.min(ow1, s.w1), top = Math.max(ow2, s.w2);
+        if (ol1 != s.l1) strip(s, Math.min(ol1, s.l1), Math.max(ol1, s.l1), bottom, top, w);
+        if (ol2 != s.l2) strip(s, Math.min(ol2, s.l2), Math.max(ol2, s.l2), bottom, top, w);
+        if (ow1 != s.w1) strip(s, lo, hi, Math.min(ow1, s.w1), Math.max(ow1, s.w1), w);
+        if (ow2 != s.w2) strip(s, lo, hi, Math.min(ow2, s.w2), Math.max(ow2, s.w2), w);
+        return true;
+    }
+
+    private void strip(Sheet frame, double l1, double l2, double w1, double w2, double opening) {
+        walk(new SheetBound(new Sheet(frame.id(), frame.x, frame.z, frame.strikeRad, frame.dipRad, l1, l2, w1, w2, frame.referenceM, opening),
+                opening));
+    }
+
+    /** Pa of bound per unit of a body's strength, at the body itself: what {@link #shape} is relative to. */
+    private double linearScale(Body b) {
+        return b instanceof Sphere ? K_SPHERE : K_SHEET * shearModulus / halfCell();
+    }
+
+    private double halfCell() {
+        return Math.min(dxM, scale.undergroundMetresPerBlock()) / 2;
+    }
+
+    private Bound bound(Body b, double strength) {
+        return b instanceof Sphere s ? new SphereBound(s, strength) : new SheetBound((Sheet) b, strength);
+    }
+
+    /** The bound of a body's term at a point, as a share (≤ 1) of its value at the body: (a/r)³, or h min(1/d, A/d³). */
+    private double shape(Body b, double e, double n, double elevationM) {
+        if (b instanceof Sphere s) {
+            double r = Math.hypot(Math.hypot(e - s.x * metresPerBlock, n + s.z * metresPerBlock), elevationM - s.elevationM);
+            double q = s.radiusM / Math.max(r, s.radiusM);
+            return q * q * q;
+        }
+        Sheet s = (Sheet) b;
+        double h = halfCell(), d = Math.max(h, distance(s, e, n, elevationM));
+        return h * Math.min(1 / d, s.area() / (d * d * d));
+    }
+
+    // ---- bounds and walks ----
+
+    /** A change: its eigenvalue bound at a point, the distance that sets it, and how far it is followed. */
+    private abstract class Bound {
+        /** Distance that sets the bound (m): the stride is a quarter of it. */
+        abstract double rho(double e, double n, double elevationM);
+
+        abstract double at(double rho);
+
+        abstract double reachM();
+
+        /** Bounding box (e, n, elevation; m) of the source. */
+        abstract double[] box();
+
+        /** Smallest ρ the stride rule uses. */
+        abstract double rhoFloor();
+
+        /** Whether a cell centre lies inside the body (magma: not tested). */
+        boolean inside(double e, double n, double elevationM) {
+            return false;
+        }
+    }
+
+    private final class SphereBound extends Bound {
+        final Sphere s;
+        final double pa;
+
+        SphereBound(Sphere s, double pa) {
+            this.s = s;
+            this.pa = pa;
+        }
+
+        @Override
+        double rho(double e, double n, double elevationM) {
+            return Math.hypot(Math.hypot(e - s.x * metresPerBlock, n + s.z * metresPerBlock), elevationM - s.elevationM);
+        }
+
+        @Override
+        double at(double rho) {
+            double q = s.radiusM / Math.max(rho, s.radiusM);
+            return K_SPHERE * pa * q * q * q;
+        }
+
+        @Override
+        double reachM() {
+            return s.radiusM * Math.max(1, Math.cbrt(K_SPHERE * pa / TRIGGER_FLOOR_PA));
+        }
+
+        @Override
+        double[] box() {
+            double e = s.x * metresPerBlock, n = -s.z * metresPerBlock;
+            return new double[] {e, n, s.elevationM, e, n, s.elevationM};
+        }
+
+        @Override
+        double rhoFloor() {
+            return s.radiusM;
+        }
+
+        @Override
+        boolean inside(double e, double n, double elevationM) {
+            return rho(e, n, elevationM) < s.radiusM;
+        }
+    }
+
+    private final class SheetBound extends Bound {
+        final Sheet s;
+        final double opening;
+
+        SheetBound(Sheet s, double opening) {
+            this.s = s;
+            this.opening = opening;
+        }
+
+        @Override
+        double rho(double e, double n, double elevationM) {
+            return distance(s, e, n, elevationM);
+        }
+
+        @Override
+        double at(double rho) {
+            double d = Math.max(halfCell(), rho);
+            return K_SHEET * shearModulus * opening * Math.min(1 / d, s.area() / (d * d * d));
+        }
+
+        @Override
+        double reachM() {
+            double k = K_SHEET * shearModulus * opening / TRIGGER_FLOOR_PA, a = s.area();
+            // μ w / d beyond the floor while d < √A, μ w A / d³ beyond it
+            return k < Math.sqrt(a) ? k : Math.cbrt(k * a);
+        }
+
+        @Override
+        double[] box() {
+            double[] b = {Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE};
+            double se = Math.cos(s.strikeRad), sn = -Math.sin(s.strikeRad), cd = Math.cos(s.dipRad), sd = Math.sin(s.dipRad);
+            for (double l : new double[] {s.l1, s.l2}) {
+                for (double w : new double[] {s.w1, s.w2}) {
+                    double e = s.x * metresPerBlock + l * se - w * cd * sn, n = -s.z * metresPerBlock + l * sn + w * cd * se, u = s.referenceM + w * sd;
+                    b[0] = Math.min(b[0], e);
+                    b[1] = Math.min(b[1], n);
+                    b[2] = Math.min(b[2], u);
+                    b[3] = Math.max(b[3], e);
+                    b[4] = Math.max(b[4], n);
+                    b[5] = Math.max(b[5], u);
+                }
+            }
+            return b;
+        }
+
+        @Override
+        double rhoFloor() {
+            return halfCell();
+        }
+    }
+
+    private final class LoadBound extends Bound {
+        final double e, n, newtons;
+
+        LoadBound(double x, double z, double newtons) {
+            this.e = x * metresPerBlock;
+            this.n = -z * metresPerBlock;
+            this.newtons = Math.abs(newtons);
+        }
+
+        @Override
+        double rho(double pe, double pn, double elevationM) {
+            return Math.hypot(Math.hypot(pe - e, pn - n), Math.max(0, field.referenceSurfaceM() - elevationM));
+        }
+
+        @Override
+        double at(double rho) {
+            double d = Math.max(halfCell(), rho);
+            return K_LOAD * newtons / (d * d);
+        }
+
+        @Override
+        double reachM() {
+            return Math.max(halfCell(), Math.sqrt(K_LOAD * newtons / TRIGGER_FLOOR_PA));
+        }
+
+        @Override
+        double[] box() {
+            double top = field.referenceSurfaceM();
+            return new double[] {e, n, top, e, n, top};
+        }
+
+        @Override
+        double rhoFloor() {
+            return halfCell();
+        }
+    }
+
+    /** Distance (m) from a point to a sheet. */
+    private double distance(Sheet s, double e, double n, double elevationM) {
+        double se = Math.cos(s.strikeRad), sn = -Math.sin(s.strikeRad), cd = Math.cos(s.dipRad), sd = Math.sin(s.dipRad);
+        double de = e - s.x * metresPerBlock, dn = n + s.z * metresPerBlock, du = elevationM - s.referenceM;
+        double x = de * se + dn * sn, y = -de * sn + dn * se;
+        double eta = y * cd + du * sd, zeta = -y * sd + du * cd;
+        double a = x - Math.max(s.l1, Math.min(s.l2, x)), b = eta - Math.max(s.w1, Math.min(s.w2, eta));
+        return Math.sqrt(a * a + b * b + zeta * zeta);
+    }
+
+    /**
+     * Visits the cells a change reaches, at a stride that doubles with distance: cubes of 2^k cells,
+     * split while their nearest point is nearer than four strides; each kept cube is one sample, its
+     * lowest corner cell, so that the walks of different changes meet on the same cells.
+     */
+    private void walk(Bound b) {
+        double reach = b.reachM();
+        if (!(reach > 0)) return;
+        walks++;
+        double[] box = b.box();
+        double cellM = size * metresPerBlock;
+        int i0 = (int) Math.floor((box[0] - reach) / cellM), i1 = (int) Math.floor((box[3] + reach) / cellM);
+        // north is −z
+        int k0 = (int) Math.floor((-box[4] - reach) / cellM), k1 = (int) Math.floor((-box[1] + reach) / cellM);
+        int j0 = Math.max(bottomY, (int) Math.floor(scale.yAtElevation(box[2] - reach)));
+        int j1 = (int) Math.floor(scale.yAtElevation(box[5] + reach));
+        if (j1 < j0) return;
+        int span = Math.max(Math.max(i1 - i0, k1 - k0), j1 - j0) + 1, s = Integer.highestOneBit(span);
+        if (s < span) s <<= 1;
+        for (int j = Math.floorDiv(j0, s) * s; j <= j1; j += s)
+            for (int k = Math.floorDiv(k0, s) * s; k <= k1; k += s)
+                for (int i = Math.floorDiv(i0, s) * s; i <= i1; i += s) descend(b, reach, i, j, k, s);
+    }
+
+    private void descend(Bound b, double reach, int i, int j, int k, int s) {
+        if (j + s <= bottomY) return;
+        double cellM = size * metresPerBlock;
+        double e = (i + s / 2.0) * cellM, n = -(k + s / 2.0) * cellM, u = scale.elevationM(j + s / 2.0);
+        double hx = s * cellM / 2, hy = (scale.elevationM(j + s) - scale.elevationM(j)) / 2;
+        double near = Math.max(0, b.rho(e, n, u) - Math.sqrt(2 * hx * hx + hy * hy));
+        if (near > reach) return;
+        double unit = Math.min(dxM, scale.undergroundMetresPerBlock());
+        double want = Math.max(1, Math.max(near, b.rhoFloor()) / (4 * unit));
+        if (s == 1 || s <= want) {
+            sample(b, i * size, j, k * size);
+            return;
+        }
+        int h = s >> 1;
+        for (int dj = 0; dj < 2; dj++)
+            for (int dk = 0; dk < 2; dk++)
+                for (int di = 0; di < 2; di++) descend(b, reach, i + di * h, j + dj * h, k + dk * h, h);
+    }
+
+    private void sample(Bound b, int x, int y, int z) {
+        if (y < bottomY) return;
+        double xc = x + size / 2.0, zc = z + size / 2.0, elevation = scale.elevationM(y + 0.5);
+        double e = xc * metresPerBlock, n = -zc * metresPerBlock;
+        if (elevation >= ground(xc, zc) || inBody(e, n, elevation)) return;
+        long k = key(x, y, z);
+        Tracked t = tracked.get(k);
+        if (t == null) {
+            enqueue(k);
+            return;
+        }
+        if (queued.contains(k)) return;
+        t.marginLeft -= consumption * b.at(b.rho(e, n, elevation));
+        if (marginNow(t) < -TRIGGER_FLOOR_PA) enqueue(k);
+        else note(t);
+    }
+
+    private double ground(double xc, double zc) {
+        double g = surface.elevationM((int) Math.floor(xc), (int) Math.floor(zc));
+        return g == g ? g : field.referenceSurfaceM();
+    }
+
+    // ---- charging tracked cells ----
+
+    private void recomputeShapes() {
+        shapesStale = false;
+        heapSize = 0;
+        long[] keys = tracked.keySet().toLongArray();
+        java.util.Arrays.sort(keys);
+        for (long k : keys) {
+            Tracked t = tracked.get(k);
+            rebase(t);
+            t.shape = shapeAt(t);
+            note(t);
+        }
+    }
+
+    private double shapeAt(Tracked t) {
+        double xc = t.x + size / 2.0, zc = t.z + size / 2.0, e = xc * metresPerBlock, n = -zc * metresPerBlock, u = scale.elevationM(t.y + 0.5);
+        double most = 0;
+        for (Body b : bodies) most = Math.max(most, shape(b, e, n, u));
+        return most;
+    }
+
+    /**
+     * A tracked cell's margin now, less a bound of the linear change since it was tested: each body's
+     * change times its shape there is at most the summed change times the largest shape.
+     */
+    private double marginNow(Tracked t) {
+        return t.marginLeft - consumption * t.shape * (charged - t.base);
+    }
+
+    /** Folds the linear charge so far into a cell's margin. */
+    private void rebase(Tracked t) {
+        t.marginLeft = marginNow(t);
+        t.base = charged;
+    }
+
+    /** Puts a tracked cell in the heap at the summed linear change that can make it fail. */
+    private void note(Tracked t) {
+        if (!(t.shape > 0) || t.open) {
+            t.level = Double.POSITIVE_INFINITY;
+            return;
+        }
+        t.level = t.base + Math.max(0, t.marginLeft + TRIGGER_FLOOR_PA) / (consumption * t.shape);
+        if (heapSize > 4 * tracked.size() + 1024) {
+            recomputeShapes(); // compacts the stale entries away; this cell is in it again
+            return;
+        }
+        push(t.level, key(t.x, t.y, t.z));
+    }
+
+    /** Queues the cells the summed linear change has reached. */
+    private void dueLinear() {
+        while (heapSize > 0 && heapLevel[0] <= charged) {
+            double level = heapLevel[0];
+            long k = heapKey[0];
+            pop();
+            Tracked t = tracked.get(k);
+            if (t != null && t.level == level && !queued.contains(k)) {
+                t.level = Double.POSITIVE_INFINITY;
+                enqueue(k);
+            }
+        }
+    }
+
+    private boolean before(int i, int j) {
+        return heapLevel[i] < heapLevel[j] || heapLevel[i] == heapLevel[j] && heapKey[i] < heapKey[j];
+    }
+
+    private void swap(int i, int j) {
+        double l = heapLevel[i];
+        heapLevel[i] = heapLevel[j];
+        heapLevel[j] = l;
+        long k = heapKey[i];
+        heapKey[i] = heapKey[j];
+        heapKey[j] = k;
+    }
+
+    private void push(double level, long k) {
+        if (heapSize == heapLevel.length) {
+            heapLevel = java.util.Arrays.copyOf(heapLevel, heapSize * 2);
+            heapKey = java.util.Arrays.copyOf(heapKey, heapSize * 2);
+        }
+        int i = heapSize++;
+        heapLevel[i] = level;
+        heapKey[i] = k;
+        while (i > 0 && before(i, (i - 1) / 2)) {
+            swap(i, (i - 1) / 2);
+            i = (i - 1) / 2;
+        }
+    }
+
+    private void pop() {
+        heapSize--;
+        heapLevel[0] = heapLevel[heapSize];
+        heapKey[0] = heapKey[heapSize];
+        int i = 0;
+        while (true) {
+            int l = 2 * i + 1, r = l + 1, m = i;
+            if (l < heapSize && before(l, m)) m = l;
+            if (r < heapSize && before(r, m)) m = r;
+            if (m == i) return;
+            swap(i, m);
+            i = m;
+        }
+    }
+
+    /** Charges the cells of the water patches that stepped with the change of their pore pressure. */
+    private void chargePore() {
+        long[] patches = poreDirty.toLongArray();
+        java.util.Arrays.sort(patches);
+        poreDirty.clear();
+        double factor = Math.max(1, friction);
+        for (long patch : patches) {
+            LongArrayList list = byPatch.get(patch);
+            if (list == null) continue;
+            for (int i = 0; i < list.size(); i++) {
+                long k = list.getLong(i);
+                Tracked t = tracked.get(k);
+                if (t == null) continue;
+                double p = field.porePa(t.x + size / 2.0, scale.elevationM(t.y + 0.5), t.z + size / 2.0);
+                double change = Math.abs(p - t.pore);
+                t.pore = p;
+                if (change == 0 || queued.contains(k)) continue;
+                t.marginLeft -= factor * change;
+                if (marginNow(t) < -TRIGGER_FLOOR_PA) enqueue(k);
+                else note(t);
+            }
+        }
+    }
+
+    private void enqueue(long k) {
+        if (queued.add(k)) queue.enqueue(k);
+    }
+
+    // ---- the test and the failure ----
+
+    private long key(int x, int y, int z) {
+        return Keys.section(x - originX, y, z - originZ);
+    }
+
+    private int cellX(int x) {
+        return Math.floorDiv(x, size) * size;
+    }
+
+    private Tracked track(int x, int y, int z, long k) {
+        Tracked t = tracked.get(k);
+        if (t != null) return t;
+        tracked.put(k, t = new Tracked(x, y, z));
+        t.base = charged;
+        long patch = patchOf(x, z);
+        LongArrayList list = byPatch.get(patch);
+        if (list == null) byPatch.put(patch, list = new LongArrayList());
+        list.add(k);
+        t.shape = shapeAt(t);
+        return t;
+    }
+
+    /** Tests the cell whose origin block is x, y, z; breaks it if it fails, and queues its neighbours. */
+    void test(int x, int y, int z, Consumer<Rupture> out) {
+        tests++;
+        long k = key(x, y, z);
+        double xc = x + size / 2.0, zc = z + size / 2.0, elevation = scale.elevationM(y + 0.5);
+        if (inBody(xc * metresPerBlock, -zc * metresPerBlock, elevation) || elevation >= ground(xc, zc)) {
+            tracked.remove(k); // magma or air: nothing to break; looked at again when a walk finds it rock
+            return;
+        }
+        Tracked t = track(x, y, z, k);
+        field.at(xc, elevation, zc, sample);
+        StressCells.Cell cell = cells.get(x, y, z);
+        if (cell != null) {
+            cell.offset(scratch);
+            sample.stress.add(scratch);
+        }
+        double pore = sample.porePa;
+        t.pore = pore;
+        effective.set(sample.stress).addIsotropic(pore);
+        boolean broken = cell != null && cell.damage > 0;
+        double[] n = new double[3];
+        Failure.Mode mode;
+        double margin, strike, dip;
+        if (broken) {
+            strike = cell.strikeRad();
+            dip = cell.dipRad();
+            normal(strike, dip, n);
+            double[] tn = new double[3];
+            effective.traction(n, tn);
+            t.open = tn[0] * n[0] + tn[1] * n[1] + tn[2] * n[2] > 0;
+            if (t.open) {
+                // an open crack: no strength left across or along it; more load opens and slides it quasi-statically
+                // (no new rupture, no seismic event). The pressure and opening changes of the bodies leave it alone;
+                // a moved geometry, a load or the pore pressure test it again, and once it is closed it is a fault again
+                t.marginLeft = 0;
+                t.base = charged;
+                note(t);
+                return;
+            }
+            double[] m = brokenMargin(effective, n);
+            margin = m[0];
+            mode = m[1] > 0 ? Failure.Mode.TENSILE : Failure.Mode.SHEAR;
+            if (mode == Failure.Mode.TENSILE) {
+                for (int i = 0; i < 3; i++) n[i] = vectors[6 + i];
+                double[] sd = Failure.strikeDip(n);
+                strike = sd[0];
+                dip = sd[1];
+            }
+        } else {
+            Failure.Result result = Failure.test(sample.stress, pore, crust.tensileStrengthPa(elevation), friction, sample.tieE, sample.tieN);
+            margin = result.marginPa();
+            mode = result.mode();
+            strike = result.strikeRad();
+            dip = result.dipRad();
+            normal(strike, dip, n);
+        }
+        // a failed cell slips again once its load passes its friction by the least change that triggers (a stick-slip
+        // floor: without it a plane held at its residual by a rising load fails on every change, however small)
+        if (!(margin < (broken ? -TRIGGER_FLOOR_PA : 0))) {
+            t.marginLeft = margin;
+            t.base = charged;
+            note(t);
+            return;
+        }
+        double r = Math.min(dxM, scale.elevationM(y + 1) - scale.elevationM(y)) / 2;
+        double stressDrop, slip, moment, rake;
+        double[] t3 = new double[3];
+        effective.traction(n, t3);
+        double sigma = t3[0] * n[0] + t3[1] * n[1] + t3[2] * n[2];
+        if (mode == Failure.Mode.SHEAR) {
+            double se = t3[0] - sigma * n[0], sn = t3[1] - sigma * n[1], su = t3[2] - sigma * n[2], tau = Math.sqrt(se * se + sn * sn + su * su);
+            stressDrop = tau - residual * Math.max(0, -sigma);
+            if (!(stressDrop > 0) || tau == 0) {
+                t.marginLeft = 0;
+                t.base = charged;
+                note(t);
+                return;
+            }
+            se /= tau;
+            sn /= tau;
+            su /= tau;
+            drop.ee = -2 * stressDrop * n[0] * se;
+            drop.nn = -2 * stressDrop * n[1] * sn;
+            drop.uu = -2 * stressDrop * n[2] * su;
+            drop.en = -stressDrop * (n[0] * sn + n[1] * se);
+            drop.eu = -stressDrop * (n[0] * su + n[2] * se);
+            drop.nu = -stressDrop * (n[1] * su + n[2] * sn);
+            slip = 16 * stressDrop * r / (7 * Math.PI * shearModulus);
+            moment = 16.0 / 7 * stressDrop * r * r * r;
+            double ste = Math.cos(strike), stn = -Math.sin(strike);
+            // up dip = n × strike
+            double ue = -n[2] * stn, un = n[2] * ste, uu = n[0] * stn - n[1] * ste;
+            rake = Math.atan2(se * ue + sn * un + su * uu, se * ste + sn * stn);
+        } else {
+            stressDrop = sigma;
+            if (!(stressDrop > 0)) {
+                t.marginLeft = 0;
+                t.base = charged;
+                note(t);
+                return;
+            }
+            drop.ee = -stressDrop * n[0] * n[0];
+            drop.nn = -stressDrop * n[1] * n[1];
+            drop.uu = -stressDrop * n[2] * n[2];
+            drop.en = -stressDrop * n[0] * n[1];
+            drop.eu = -stressDrop * n[0] * n[2];
+            drop.nu = -stressDrop * n[1] * n[2];
+            slip = 8 * (1 - poisson) * stressDrop * r / (3 * Math.PI * shearModulus);
+            double l2 = lambda + 2 * shearModulus;
+            moment = Math.PI * r * r * slip * Math.sqrt((l2 * l2 + 2 * lambda * lambda) / 2);
+            rake = Double.NaN;
+        }
+        failures++;
+        if (cell == null) cell = cells.make(x, y, z);
+        cell.damage = Math.min(255, cell.damage + 1);
+        cell.plane(strike, dip, rake);
+        cell.slipM += (float) slip;
+        cell.addOffset(drop, 1);
+        cells.changed(x, y, z);
+        shed(x, y, z, xc, zc, elevation, n, strike);
+        out.accept(new Rupture((int) Math.floor(xc), y, (int) Math.floor(zc), elevation, mode, strike, dip, rake, stressDrop, slip, moment, r));
+        // what is left on its own plane, by friction alone
+        effective.add(drop);
+        // the next change re-tests it if this is still below zero (another plane, say): one failure per test
+        t.marginLeft = brokenMargin(effective, n)[0];
+        t.base = charged;
+        note(t);
+    }
+
+    /** Most cells a shed load crosses to reach unbroken rock (a guard; reached, the share is lost like one shed into the air). */
+    static final int MAX_FRONT_STEPS = 256;
+
+    /**
+     * Gives the stress a failed cell shed ({@link #drop}, negated) along its plane, along strike and
+     * along dip both ways, to the first unbroken cell that way: the edge of the broken patch, where a
+     * rupture front concentrates its load. Each gets the share the slipped patch puts on it at its
+     * distance ({@link #transfer}). A cell that already failed takes none. A way that reaches the air,
+     * the bottom of the world or a body's magma (which carries no shear) gives nothing.
+     */
+    private void shed(int x, int y, int z, double xc, double zc, double elevation, double[] n, double strike) {
+        double ste = Math.cos(strike), stn = -Math.sin(strike);
+        double de = n[2] * stn, dn = -n[2] * ste, du = -(n[0] * stn - n[1] * ste); // down dip = −(n × strike)
+        double[][] dirs = {{ste, stn, 0}, {-ste, -stn, 0}, {de, dn, du}, {-de, -dn, -du}};
+        int[] found = new int[12];
+        int count = 0;
+        for (double[] d : dirs) {
+            double norm = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            double a = d[0] / norm, b = d[1] / norm, c = d[2] / norm;
+            int cx = x, cy = y, cz = z;
+            double px = xc, pz = zc, pe = elevation;
+            boolean hit = false;
+            for (int step = 0; step < MAX_FRONT_STEPS; step++) {
+                double hx = size * metresPerBlock / 2, hy = (scale.elevationM(cy + 1) - scale.elevationM(cy)) / 2, run = Double.MAX_VALUE;
+                if (Math.abs(a) > 1e-9) run = Math.min(run, hx / Math.abs(a));
+                if (Math.abs(b) > 1e-9) run = Math.min(run, hx / Math.abs(b));
+                if (Math.abs(c) > 1e-9) run = Math.min(run, hy / Math.abs(c));
+                run *= 1.000001;
+                double bx = px + a * run / metresPerBlock, bz = pz - b * run / metresPerBlock, be = pe + c * run;
+                int nx = cellX((int) Math.floor(bx)), nz = cellX((int) Math.floor(bz)), ny = (int) Math.floor(scale.yAtElevation(be));
+                if (ny < bottomY) break;
+                double ncx = nx + size / 2.0, ncz = nz + size / 2.0, nce = scale.elevationM(ny + 0.5);
+                if (nce >= ground(ncx, ncz) || inBody(ncx * metresPerBlock, -ncz * metresPerBlock, nce)) break;
+                StressCells.Cell c0 = cells.get(nx, ny, nz);
+                if (c0 == null || c0.damage == 0) {
+                    cx = nx;
+                    cy = ny;
+                    cz = nz;
+                    hit = true;
+                    break;
+                }
+                cx = nx;
+                cy = ny;
+                cz = nz;
+                px = ncx;
+                pz = ncz;
+                pe = nce;
+            }
+            if (!hit) continue;
+            found[3 * count] = cx;
+            found[3 * count + 1] = cy;
+            found[3 * count + 2] = cz;
+            count++;
+        }
+        // each way gets what the slipped patch puts on that cell; two ways that end on the same cell give it both
+        double r = Math.min(dxM, scale.elevationM(y + 1) - scale.elevationM(y)) / 2, given = 0;
+        for (int i = 0; i < count; i++) {
+            int nx = found[3 * i], ny = found[3 * i + 1], nz = found[3 * i + 2];
+            double rho = Math.hypot(Math.hypot((nx + size / 2.0 - xc) * metresPerBlock, (nz + size / 2.0 - zc) * metresPerBlock),
+                    scale.elevationM(ny + 0.5) - elevation);
+            double share = transfer(r / Math.max(rho, 2 * r));
+            given += share;
+            StressCells.Cell c = cells.make(nx, ny, nz);
+            c.addOffset(drop, -share);
+            long k = key(nx, ny, nz);
+            track(nx, ny, nz, k);
+            enqueue(k);
+        }
+        double kept = 1 - given;
+        notPassed.ee += drop.ee * kept;
+        notPassed.nn += drop.nn * kept;
+        notPassed.uu += drop.uu * kept;
+        notPassed.en += drop.en * kept;
+        notPassed.eu += drop.eu * kept;
+        notPassed.nu += drop.nu * kept;
+    }
+
+    /**
+     * Share of a patch's stress drop it puts on the plane outside it at distance ρ from its centre, for
+     * q = r/ρ &lt; 1: (2/π)[q/√(1 − q²) − arcsin q], Sneddon's (1946) penny-shaped crack (exact for an
+     * opening crack; for a shear crack the Poisson factor differs, of order one: flagged). 3.4 % at the
+     * next cell (ρ = 2r).
+     */
+    static double transfer(double q) {
+        return 2 / Math.PI * (q / Math.sqrt(1 - q * q) - Math.asin(q));
+    }
+
+    /** Whether a point (e, n in m; elevation) is in a body's magma: inside a reservoir, or in the cells a sheet passes through. */
+    private boolean inBody(double e, double n, double elevationM) {
+        double h = halfCell();
+        for (Body b : bodies) {
+            if (b instanceof Sphere s) {
+                double r = Math.hypot(Math.hypot(e - s.x * metresPerBlock, n + s.z * metresPerBlock), elevationM - s.elevationM);
+                if (r < s.radiusM) return true;
+            } else if (distance((Sheet) b, e, n, elevationM) < h) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Upward unit normal of a plane (east, north, up) from its strike and dip, as {@link Failure} gives them. */
+    static void normal(double strikeRad, double dipRad, double[] n) {
+        double se = Math.cos(strikeRad), sn = -Math.sin(strikeRad), s = Math.sin(dipRad);
+        // the plane dips to the right of its strike: (sn, −se)
+        n[0] = s * sn;
+        n[1] = -s * se;
+        n[2] = Math.cos(dipRad);
+    }
+
+    /**
+     * Margin of a failed cell (Pa): friction alone on its plane, μ σ_n' − τ, or the tension across the
+     * plane of σ_3 (no tensile strength left). [margin, 1 when the tension is the nearer, else 0].
+     */
+    private double[] brokenMargin(StressTensor eff, double[] n) {
+        double[] t3 = new double[3];
+        eff.traction(n, t3);
+        double sigma = t3[0] * n[0] + t3[1] * n[1] + t3[2] * n[2];
+        double se = t3[0] - sigma * n[0], sn = t3[1] - sigma * n[1], su = t3[2] - sigma * n[2];
+        double shear = friction * -sigma - Math.sqrt(se * se + sn * sn + su * su);
+        eff.principal(values, vectors);
+        double tensile = -values[2];
+        return tensile < shear ? new double[] {tensile, 1} : new double[] {shear, 0};
+    }
+}

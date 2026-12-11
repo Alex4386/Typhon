@@ -249,13 +249,15 @@ public final class Settings {
             Apply.LIVE, Scope.VOLCANO, 0, 1e9, 1e6, "Pa",
             "How much more compressive the regional horizontal stress is along the site's stress azimuth"));
 
-    public static final Setting UNREST_HYPOCENTRES_PER_KM = register(Setting.number("unrest.hypocentresPerKm",
-            Apply.LIVE, Scope.VOLCANO, 0, 10_000, 25, "1/km",
-            "Earthquakes per kilometre a dike tip advances"));
-
-    public static final Setting UNREST_BACKGROUND_QUAKES = register(Setting.number("unrest.backgroundQuakes",
-            Apply.LIVE, Scope.VOLCANO, 0, 1e6, 1, "1/day",
-            "Volcano-tectonic earthquakes per day with no overpressure"));
+    /**
+     * Friction left on a plane while it slips: a failure drops the shear stress to this times the
+     * effective normal stress. A calibration, flagged: with 0.6 static it gives the 1–10 MPa stress
+     * drops Kanamori &amp; Anderson (1975) report at a few km; laboratory friction at seismic slip rates
+     * is lower still (Di Toro et al. 2011; verify).
+     */
+    public static final Setting STRESS_RESIDUAL_FRICTION = register(Setting.number("stress.residualFriction",
+            Apply.LIVE, Scope.VOLCANO, 0, 2, 0.5, "ratio",
+            "Friction of a plane while it slips: a quake drops the shear stress on it to this times the normal stress"));
 
     public static final Setting UNREST_SEISMIC_EFFICIENCY = register(Setting.number("unrest.seismicEfficiency",
             Apply.LIVE, Scope.VOLCANO, 0, 1, 1e-3, "fraction",

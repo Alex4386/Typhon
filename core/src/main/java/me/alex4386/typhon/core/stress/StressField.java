@@ -120,6 +120,11 @@ public final class StressField {
         this.pore = pore == null ? PorePressure.Source.DRY : pore;
     }
 
+    /** The pore pressure at block x, z and an elevation (Pa). */
+    public double porePa(double x, double elevationM, double z) {
+        return pore.pressurePa(x, elevationM, z);
+    }
+
     public void clearSources() {
         sources.clear();
     }
@@ -157,6 +162,33 @@ public final class StressField {
     public void sheet(double x, double z, double strikeRad, double dipRad, double lengthM, double bottomM, double widthM, double openingM) {
         sources.add(new Rectangle(x * metresPerBlock, -z * metresPerBlock, strikeRad, dipRad, -lengthM / 2, lengthM / 2, 0, widthM,
                 bottomM, openingM));
+    }
+
+    /**
+     * A rectangular sheet in Okada's frame: reference point at block (x, z) and {@code referenceM}
+     * (elevation), x along {@code strikeRad}, from {@code l1} to {@code l2} along strike and from
+     * {@code w1} to {@code w2} up dip (towards the left of the strike), open by {@code openingM}.
+     */
+    public void rectangle(double x, double z, double strikeRad, double dipRad, double l1, double l2, double w1, double w2, double referenceM,
+                          double openingM) {
+        sources.add(new Rectangle(x * metresPerBlock, -z * metresPerBlock, strikeRad, dipRad, l1, l2, w1, w2, referenceM, openingM));
+    }
+
+    /**
+     * The ground of the 16-block cell holding block (x, z) is now at {@code elevationM} (lava frozen on
+     * it, ground removed): its load follows. The reference surface stays where it is.
+     *
+     * @return the change of the cell's load (N); 0 outside the surface patch or where nothing changed
+     */
+    public double surfaceCell(double x, double z, double elevationM) {
+        int i = (int) Math.floor(x / CELL_BLOCKS) - cellX0, j = (int) Math.floor(z / CELL_BLOCKS) - cellZ0;
+        if (i < 0 || j < 0 || i >= width || j >= length || !Double.isFinite(elevationM)) return 0;
+        int c = j * width + i;
+        double area = Math.pow(CELL_BLOCKS * metresPerBlock, 2);
+        double load = crust.densityAt(elevationM) * GRAVITY * (elevationM - referenceM) * area, change = load - loadN[c];
+        surfaceM[c] = elevationM;
+        loadN[c] = load;
+        return change;
     }
 
     public StressTensor at(double x, double elevationM, double z) {

@@ -47,8 +47,6 @@ public final class Dike extends Sheet {
     public double speedMPerS, stalledS;
     /** The sill it feeds, the reservoir it entered, or 0. */
     public int sill, target;
-    /** Tip advance not yet turned into earthquakes (m). */
-    double quakeDebtM;
 
     Dike(int id, Magma composition) {
         super(id, composition);
@@ -109,13 +107,12 @@ public final class Dike extends Sheet {
         o.addProperty("stalledS", stalledS);
         o.addProperty("sill", sill);
         o.addProperty("target", target);
-        o.addProperty("quakeDebtM", quakeDebtM);
         return o;
     }
 
     static Dike fromJson(JsonObject o) throws IOException {
         Json.keys(o, "dike", "id", "magma", "volumeM3", "areaM2", "enthalpyJ", "ageS", "deliveredToS", "deformedM3", "state", "arrest", "feed", "baseX",
-                "baseZ", "baseM", "tipX", "tipZ", "tipM", "breadthM", "openingM", "strikeRad", "lateralM", "stalledS", "sill", "target", "quakeDebtM");
+                "baseZ", "baseM", "tipX", "tipZ", "tipM", "breadthM", "openingM", "strikeRad", "lateralM", "stalledS", "sill", "target");
         Dike d = new Dike(Json.int32(o, "id"), Plumbing.magma(Json.object(o, "magma")));
         d.read(o);
         try {
@@ -138,7 +135,6 @@ public final class Dike extends Sheet {
         d.stalledS = Json.number(o, "stalledS");
         d.sill = Json.int32(o, "sill");
         d.target = Json.int32(o, "target");
-        d.quakeDebtM = Json.number(o, "quakeDebtM");
         return d;
     }
 }

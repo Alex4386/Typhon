@@ -62,8 +62,6 @@ public final class ConduitConfig {
     public double waterSuppressionDepthM = 60;
 
     // --- unrest ---
-    /** Volcano-tectonic quakes per day with no overpressure. */
-    public double backgroundQuakesPerDay = 1;
     /** Share of the conduit flow's mechanical power radiated as tremor. */
     public double seismicEfficiency = 1e-3;
 
@@ -97,7 +95,6 @@ public final class ConduitConfig {
         clastDragCoefficient = layer.get(Settings.CLAST_DRAG);
         clastHeatCapacityJPerKgK = layer.get(Settings.CLAST_HEAT_CAPACITY);
         clastHeatTransferWPerM2K = layer.get(Settings.CLAST_HEAT_TRANSFER);
-        backgroundQuakesPerDay = layer.get(Settings.UNREST_BACKGROUND_QUAKES);
         seismicEfficiency = layer.get(Settings.UNREST_SEISMIC_EFFICIENCY);
         return this;
     }

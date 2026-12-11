@@ -95,12 +95,15 @@ class EruptionDriverTest {
     }
 
     @Test
-    void alertFollowsTheQuakeRate() {
-        double background = new EruptionDriver().config.backgroundQuakesPerDay;
-        assertEquals(Alert.DORMANT, EruptionDriver.alert(new Unrest(background, 0, 0, 0), background));
-        assertEquals(Alert.MINOR_ACTIVITY, EruptionDriver.alert(new Unrest(3 * background, 0, 0, 0), background));
-        assertEquals(Alert.MAJOR_ACTIVITY, EruptionDriver.alert(new Unrest(6 * background, 0, 0, 0), background));
-        assertEquals(Alert.ERUPTION_IMMINENT, EruptionDriver.alert(new Unrest(50 * background, 0, 0, 0), background));
+    void alertComparesTheDaysQuakesWithTheVolcanosOwnYear() {
+        double mean = 4;
+        assertEquals(Alert.DORMANT, EruptionDriver.alert(new Unrest(mean, mean, 0, 0, 0)));
+        assertEquals(Alert.MINOR_ACTIVITY, EruptionDriver.alert(new Unrest(3 * mean, mean, 0, 0, 0)));
+        assertEquals(Alert.MAJOR_ACTIVITY, EruptionDriver.alert(new Unrest(6 * mean, mean, 0, 0, 0)));
+        assertEquals(Alert.ERUPTION_IMMINENT, EruptionDriver.alert(new Unrest(50 * mean, mean, 0, 0, 0)));
+        // a volcano silent for a year: one quake is not an alert, a swarm is
+        assertEquals(Alert.DORMANT, EruptionDriver.alert(new Unrest(1, 0, 0, 0, 0)));
+        assertEquals(Alert.ERUPTION_IMMINENT, EruptionDriver.alert(new Unrest(30, 0, 0, 0, 0)));
     }
 
     @Test
@@ -140,10 +143,8 @@ class EruptionDriverTest {
         assertEquals(builtIn, config.permeabilityM2, "the built-in default of the setting is the field's");
         layer.set(me.alex4386.typhon.core.settings.Settings.CONDUIT_PERMEABILITY, 3e-12);
         layer.set(me.alex4386.typhon.core.settings.Settings.CLAST_DENSITY, 1800);
-        layer.set(me.alex4386.typhon.core.settings.Settings.UNREST_BACKGROUND_QUAKES, 4);
         config.read(layer);
         assertEquals(3e-12, config.permeabilityM2);
         assertEquals(1800, config.clastDensityKgPerM3);
-        assertEquals(4, config.backgroundQuakesPerDay);
     }
 }
