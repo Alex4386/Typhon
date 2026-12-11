@@ -100,11 +100,25 @@ public final class Reservoir implements MagmaFeed, Body {
         return cachedPa = 0.5 * (lo + hi);
     }
 
+    /**
+     * One step along the capacity, so that what the conduit integrator books as erupted
+     * (capacity × change) is exactly what the cavity lost. The pressure it lands on is off from
+     * {@code pa} only to second order in the change.
+     */
     @Override
     public void overpressurePa(double pa) {
         if (holdPressurePa == holdPressurePa) return;
-        // Newton steps on V β P = excess + V φ_gas: the gas makes the capacity change with the pressure
-        for (int i = 0; i < 20; i++) {
+        excessM3 += capacityM3PerPa() * (pa - overpressurePa());
+        changed();
+    }
+
+    /**
+     * Sets the pressure exactly (Newton steps on the state equation), for callers that book the
+     * volume this moves themselves: a hold let go, a guided start.
+     */
+    void settleAt(double pa) {
+        if (holdPressurePa == holdPressurePa) return;
+        for (int i = 0; i < 30; i++) {
             double now = overpressurePa();
             if (Math.abs(pa - now) <= 1e-9 * Math.max(1e5, Math.abs(pa))) break;
             excessM3 += capacityM3PerPa() * (pa - now);
@@ -112,10 +126,12 @@ public final class Reservoir implements MagmaFeed, Body {
         }
     }
 
+    /** d(excess)/dP of V β P = excess + V φ_gas(P_lith + P): β, and the gas that compresses and dissolves. */
     @Override
     public double capacityM3PerPa() {
-        double pressure = Math.max(1e5, lithostaticPa + overpressurePa());
-        return Math.max(1e-6, volumeM3 * (compressibilityPerPa + gasFraction(pressure) / pressure));
+        double pressure = lithostaticPa + overpressurePa(), h = Math.max(1e3, 1e-4 * Math.abs(pressure));
+        double dGas = (gasFraction(pressure + h) - gasFraction(pressure - h)) / (2 * h);
+        return Math.max(1e-6, volumeM3 * (compressibilityPerPa - dGas));
     }
 
     @Override

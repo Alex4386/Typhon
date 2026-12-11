@@ -489,7 +489,8 @@ Practically absent. Lowest priority, or drop it.
 - Refusals for budget or unloaded chunks stay PENDING and are retried. Only a receipt saying "not host rock" books the remainder as dispersed.
 - Remelting:
   - generated ore is read back as ORE and melts like natural ore;
-  - when a cell remelts, return only unwritten or still-present ledger mass to the magma, to avoid counting metal twice.
+  - when a cell remelts, the generated ore in it is lost like natural ore: its ledger entry is closed and nothing goes back to the magma;
+  - only ledger mass that was never written as blocks stays with the body.
 - Ejecta provenance (live samples of ore at depth in the bomb field) waits until bomb ejection reads cells. It must debit the source ledger.
 
 ### Option and knobs

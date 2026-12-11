@@ -741,8 +741,14 @@ public final class TyphonCommands {
                 return guided(v, vent, style, a);
             }
             if (how.equals("manual")) {
+                if (mode != ControlMode.MANUAL)
+                    throw new CommandException("a manual start belongs to manual mode (/volcano " + v.name() + " mode manual); in " + low(mode) + " mode "
+                            + (mode == ControlMode.GUIDED ? "start with a style" : "start on the reservoir, or let physics start it"));
                 ConduitState c = v.openManual(vent);
-                if (c == null) throw new CommandException("no conduit opened at " + vent);
+                if (c == null) {
+                    String why = v.whyNotOpen(vent, Plumbing.FeedChoice.MANUAL);
+                    throw new CommandException("no conduit opened at " + vent + (why != null ? ": " + why : ""));
+                }
                 var hold = c.manual;
                 String body = c.feedId == ConduitState.SOURCE ? "the deep source (no reservoir under the vent)" : "reservoir #" + c.feedId;
                 b = Reply.of().line("Opened vent %s on %s, held at %.1f MPa: it erupts the body's own magma (%s) at %s until you stop it.", vent, body,
@@ -752,6 +758,8 @@ public final class TyphonCommands {
                 else if (!hold.selfSustaining()) b.line("Note: at this flux a natural conduit would freeze; it is held open until you stop it.");
             } else {
                 ConduitState c = v.openReservoir(vent);
+                String why = c == null ? v.whyNotOpen(vent, Plumbing.FeedChoice.RESERVOIR) : null;
+                if (why != null && !why.startsWith("no reservoir")) throw new CommandException("no conduit opened at " + vent + ": " + why); // held
                 if (c == null) throw new CommandException("no eruptible magma lies under vent " + vent + ": no reservoir. "
                         + (mode == ControlMode.MANUAL ? "A manual start draws on the deep source: /volcano " + v.name() + " start " + vent + " manual"
                         : "Let it grow one (/volcano " + v.name() + " sprint <years>) or intrude sills."));
@@ -860,7 +868,8 @@ public final class TyphonCommands {
         }
         host.changed(v);
         Reply.Builder b = Reply.of().line("%s is now in %s mode.", v.name(), low(to)).put("mode", low(to));
-        if (!closed.isEmpty()) b.line("Closed %s: in dynamics mode physics runs every eruption.", String.join(", ", closed));
+        if (!closed.isEmpty()) b.line(to == ControlMode.DYNAMICS ? "Closed %s: in dynamics mode physics runs every eruption."
+                : "Closed %s: a manual eruption runs only in manual mode.", String.join(", ", closed));
         return b.build();
     }
 
@@ -958,9 +967,11 @@ public final class TyphonCommands {
         EruptionClassifier.Style style = a.get("style");
         boolean apply = a.has("apply");
         Plumbing.ReservoirStyle r;
+        boolean manual;
         synchronized (v.world) {
             WorldVolcano.Vent w = v.vent(vent);
             r = v.plumbing.styleOnReservoir(vent, w.x(), v.ventFloor(w), w.z(), style, Double.NaN, apply);
+            manual = v.plumbing.conduit(vent) != null && v.plumbing.conduit(vent).manual != null;
         }
         if (r.result() instanceof StyleSolver.Infeasible no)
             return Reply.refused().line("%s cannot come out of vent %s: %s.", low(style), vent, no.reason()).line("It would take " + no.needed() + ".")
@@ -968,7 +979,9 @@ public final class TyphonCommands {
         StyleSolver.StyleSolution sol = (StyleSolver.StyleSolution) r.result();
         Reply.Builder b = Reply.of().line("Reservoir #%d gives %s at %.1f MPa over lithostatic and a conduit radius of %.1f m (margin %.2f).",
                 r.reservoirId(), low(style), sol.overpressurePa() / 1e6, sol.radiusM(), sol.margin());
-        b.line(r.applied() ? "Applied: the reservoir is held at that pressure and the conduit held open (\"/volcano " + v.name() + " hold clear\" lets go)."
+        b.line(r.applied() && manual ? "Applied: the manual eruption at " + vent + " now holds the reservoir and its conduit there until \"/volcano "
+                + v.name() + " stop " + vent + "\"."
+                : r.applied() ? "Applied: the reservoir is held at that pressure and the conduit held open (\"/volcano " + v.name() + " hold clear\" lets go)."
                 : "Nothing changed; add \"apply\" to hold the reservoir at that pressure and the conduit open.");
         if (r.applied()) host.changed(v);
         return b.put("overpressurePa", sol.overpressurePa()).put("radiusM", sol.radiusM()).put("applied", r.applied()).build();

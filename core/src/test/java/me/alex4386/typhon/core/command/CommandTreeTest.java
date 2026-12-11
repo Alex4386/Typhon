@@ -289,7 +289,14 @@ class CommandTreeTest {
         assertTrue(run(console, "volcano Etna stop").ok());
         assertNull(v.plumbing.conduit("main"));
 
-        assertTrue(run(console, "volcano Etna mode guided").ok());
+        assertTrue(run(console, "volcano Etna start").ok());
+        Reply left = run(console, "volcano Etna mode guided");
+        assertTrue(left.ok());
+        assertNull(v.plumbing.conduit("main"), "a manual eruption runs only in manual mode");
+        assertTrue(String.join("\n", left.lines()).contains("Closed main"), left.lines().toString());
+        Reply manualInGuided = run(console, "volcano Etna start manual");
+        assertFalse(manualInGuided.ok());
+        assertTrue(manualInGuided.lines().get(0).contains("manual mode"), manualInGuided.lines().toString());
         Reply noStyle = run(console, "volcano Etna start");
         assertFalse(noStyle.ok());
         assertTrue(noStyle.lines().get(0).contains("name a style"), noStyle.lines().toString());

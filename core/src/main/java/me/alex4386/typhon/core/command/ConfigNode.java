@@ -4,8 +4,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * A per-volcano or per-vent value that is not a setting: what the site supplies, what a vent's
- * manual feed erupts, and the switches of the host engines. Settings and nodes share one key space
+ * A per-volcano or per-vent value that is not a setting: what the site supplies, a vent's own
+ * magma and manual flux, and the switches of the host engines. Settings and nodes share one key space
  * under {@code set}: a group prefix (the text before the first dot) belongs to exactly one kind.
  *
  * @param kind whether a volcano or each vent has it

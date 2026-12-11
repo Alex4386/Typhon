@@ -166,9 +166,10 @@ public final class Plumbing {
      */
     public List<String> mode(ControlMode to) {
         ArrayList<String> closed = new ArrayList<>();
-        if (to == ControlMode.DYNAMICS && mode != to) {
+        if (mode != to) {
+            // a manual eruption runs only in manual mode; in dynamics mode physics runs every eruption
             for (ConduitState c : new ArrayList<>(conduits)) {
-                if (c.manual == null && !(c.feed instanceof GuidedFeed)) continue;
+                if (!(c.manual != null && to != ControlMode.MANUAL || to == ControlMode.DYNAMICS && c.feed instanceof GuidedFeed)) continue;
                 closed.add(c.vent);
                 close(c.vent);
             }
@@ -337,15 +338,15 @@ public final class Plumbing {
      * {@link #manualFluxM3PerS}, as much comes in from below as erupts, and it runs until it is
      * closed. With {@link FeedChoice#RESERVOIR} physics runs and ends the eruption.
      *
-     * @return the conduit, or null where there is no reservoir below for {@link FeedChoice#RESERVOIR} (nothing opens)
+     * @return the conduit, or null where {@link #whyNotOpen} says why nothing opens
      */
     public ConduitState open(String vent, int x, int y, int z, FeedChoice choice) {
         ScaleDomain domain = domainOf.get();
         readSettings();
         ensureSource();
+        if (whyNotOpen(vent, x, y, z, choice) != null) return null;
         double surfaceM = domain.scale.elevationM(y + 1);
         Reservoir under = reservoirUnder(x, z, surfaceM);
-        if (under == null && choice == FeedChoice.RESERVOIR) return null;
         close(vent);
         Body body = under != null ? under : source;
         ConduitState c = new ConduitState(vent, x, y, z, body.bodyId(), (MagmaFeed) body, config);
@@ -363,6 +364,24 @@ public final class Plumbing {
         world.mark(c, domain, true);
         everHeld = true;
         return c;
+    }
+
+    /**
+     * Why {@link #open} would open nothing at a vent, or null: no reservoir of this volcano under it
+     * (for {@link FeedChoice#RESERVOIR}), the body under it held by the manual eruption at another
+     * vent, or, for a manual start, a reservoir a pressure hold already holds.
+     */
+    public String whyNotOpen(String vent, int x, int y, int z, FeedChoice choice) {
+        ensureSource();
+        Reservoir under = reservoirUnder(x, z, domainOf.get().scale.elevationM(y + 1));
+        if (under == null && choice == FeedChoice.RESERVOIR) return "no reservoir of this volcano lies under vent " + vent;
+        int body = under != null ? under.id : ConduitState.SOURCE;
+        String name = under != null ? "reservoir #" + under.id : "the deep source";
+        ConduitState holder = manualOn(body);
+        if (holder != null && !holder.vent.equals(vent)) return name + " is held by the manual eruption at vent " + holder.vent + " until that is stopped";
+        if (choice == FeedChoice.MANUAL && holder == null && under != null && under.holdPressurePa == under.holdPressurePa)
+            return String.format(java.util.Locale.ROOT, "%s is held at %.1f MPa (\"hold pressure %d off\" lets it go)", name, under.holdPressurePa / 1e6, under.id);
+        return null;
     }
 
     /** Plugs the conduit of a vent: an eruption through it ends, whoever started it. A manual eruption lets its body go in that step. */
@@ -563,6 +582,10 @@ public final class Plumbing {
         ensureSource();
         double surfaceM = domain.scale.elevationM(y + 1);
         Reservoir under = reservoirUnder(x, z, surfaceM);
+        ConduitState holder = under != null ? manualOn(under.id) : null;
+        if (holder != null && !holder.vent.equals(vent))
+            return new GuidedStart(null, new StyleSolver.Infeasible("reservoir #" + under.id + " is held by the manual eruption at vent " + holder.vent,
+                    "that eruption stopped"), 0, 0, false, 0, 0, null);
         double target = durationS == durationS ? durationS : StyleSolver.typicalDurationS(style);
         boolean indefinite = Double.isInfinite(target), repeats = indefinite && StyleSolver.transientStyle(style);
         double length = under != null ? Math.max(1, surfaceM - under.topM) : Math.max(1, surfaceM - source.elevationM);
@@ -585,7 +608,7 @@ public final class Plumbing {
         if (under != null) {
             // the reservoir's pressure is set to the solution once; the difference is imposed, and booked as such
             double before = under.excessM3;
-            under.overpressurePa(solution.overpressurePa());
+            under.settleAt(solution.overpressurePa());
             double moved = under.excessM3 - before;
             if (moved != 0) budget.add(moved > 0 ? MagmaBudget.HELD_IN : MagmaBudget.HELD_OUT, Math.abs(moved), under.magma);
             double capacity = under.capacityM3PerPa();
@@ -738,11 +761,14 @@ public final class Plumbing {
         }
     }
 
-    /** The shallowest reservoir under a column whose top lies below the surface there, or null. */
+    /**
+     * The shallowest reservoir of this volcano under a column whose top lies below the surface there,
+     * or null. Another volcano's body is not this one's to hold or draw on.
+     */
     private Reservoir reservoirUnder(int x, int z, double surfaceM) {
         Reservoir under = null;
         for (Reservoir r : world.finder.reservoirs) {
-            if (r.cells() == 0 || !world.under(r, x, z) || !(r.topM < surfaceM)) continue;
+            if (r.ownerUid != uid || r.cells() == 0 || !world.under(r, x, z) || !(r.topM < surfaceM)) continue;
             if (under == null || r.topM > under.topM) under = r;
         }
         return under;
@@ -848,7 +874,7 @@ public final class Plumbing {
             double held = r.holdPressurePa, excess = r.excessM3;
             r.holdPressurePa = Double.NaN;
             r.changed();
-            r.overpressurePa(held);
+            r.settleAt(held);
             budget.add(r.excessM3 > excess ? MagmaBudget.HELD_IN : MagmaBudget.HELD_OUT, Math.abs(r.excessM3 - excess), r.magma);
         } else {
             r.holdPressurePa = pa;
@@ -1250,6 +1276,35 @@ public final class Plumbing {
             aquifer = Math.max(0, world.water.conduitInflowKgPerS(c.ventX, c.ventZ, top, top - c.lengthM, c.radiusM));
         }
         return water > 0 || aquifer > 0 ? new VentEnvironment(water, aquifer) : VentEnvironment.DRY;
+    }
+
+    /**
+     * After a relabel: a manual eruption whose reservoir merged into another follows it, with its hold
+     * (the merged body has the excess of both). Where the heir is another volcano's body, or a pressure
+     * hold already holds it, the eruption is not moved: it ends in the next step like any conduit whose
+     * body is gone.
+     *
+     * @param heirs id of each reservoir that is gone, to the id of the one most of its cells joined
+     */
+    void followHeirs(it.unimi.dsi.fastutil.ints.Int2IntMap heirs) {
+        ScaleDomain domain = domainOf.get();
+        for (ConduitState c : conduits) {
+            if (c.manual == null || c.feedId <= 0 || world.finder.byId(c.feedId) != null || !(c.feed instanceof Reservoir old)) continue;
+            Reservoir heir = world.finder.byId(heirs.getOrDefault(c.feedId, 0));
+            if (heir == null || heir.ownerUid != uid || heir.holdPressurePa == heir.holdPressurePa && manualOn(heir.id) == null) continue;
+            world.mark(c, domain, false);
+            c.feedId = heir.id;
+            c.feed = heir;
+            if (domain != null) {
+                double surfaceM = domain.scale.elevationM(c.ventY + 1);
+                c.lengthM = Math.max(1, surfaceM - heir.topM);
+                c.crustDensityKgPerM3 = site.crust.meanDensity(surfaceM - c.lengthM, surfaceM);
+            }
+            world.mark(c, domain, true);
+            heir.holdPressurePa = old.holdPressurePa; // solved again below on the merged magma
+            heir.changed();
+            c.manual.solvedFor = null;
+        }
     }
 
     /** @return the time conduits on the deep source erupted (s) */

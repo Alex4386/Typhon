@@ -108,9 +108,9 @@ Gas content determines eruption explosivity. Gas-rich magma creates violent erup
 
 ### Setting Silica
 
-What a vent erupts in manual mode is its magma: `/volcano <v> vent <vent> set magma.silica <wt%>`.
-What the deep source is supplied with is the volcano's: `/volcano <v> set source.silica <wt%>`, which
-the vents follow until set.
+A vent erupts the magma of the body under it. What the deep source is supplied with is the
+volcano's: `/volcano <v> set source.silica <wt%>`. A vent's own magma, which intrusions place, is
+`/volcano <v> vent <vent> set magma.silica <wt%>`; it follows the source until set.
 - 45–52 wt%: basalt, fluid lava
 - 52–63 wt%: andesite, moderate flows
 - 63 wt% and more: dacite and rhyolite, thick, barely flowing lava

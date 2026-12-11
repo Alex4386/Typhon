@@ -216,7 +216,17 @@ leaves. It no longer creates magma at the vent.
 - A held body sends no dike or sill, also above its rupture limit and in dynamics mode.
 - `stop` closes the conduit and lets the body go in the same step, at the pressure it was held at
   (the difference to its stored volume is booked as held). The body keeps its state.
-- `start … reservoir` and guided mode are unchanged. Going to dynamics closes a manual eruption.
+- `start … reservoir` and guided mode are unchanged.
+- A manual start works only in manual mode (command check). Leaving manual mode, to guided or
+  dynamics, closes a manual eruption: held, the deep source takes no supply and sends no dike.
+- Only this volcano's own bodies (`ownerUid`): another volcano's reservoir under the vent is not
+  held or drawn on by any user start (`reservoirUnder`).
+- A body a manual eruption holds is that eruption's: a reservoir, guided or second manual start
+  on it from another vent is refused (`Plumbing.whyNotOpen`). A manual start on a reservoir under
+  `hold pressure` is refused too, so stop never deletes a user's hold.
+- If the held reservoir merges into a larger one and loses its id, the eruption follows the heir
+  with its hold and is solved again (`ReservoirFinder.heirs`, `Plumbing.followHeirs`). It ends only
+  where the heir is another volcano's or under a user hold.
 - Saved as the conduit's `manual` object (flux, held pressure, style, keepStyle) and the body's
   hold (`pressureHeld` on the reservoir or the source).
 

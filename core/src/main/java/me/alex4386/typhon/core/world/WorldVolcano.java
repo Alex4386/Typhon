@@ -294,6 +294,12 @@ public final class WorldVolcano {
         return c;
     }
 
+    /** Why {@link #openManual} or {@link #openReservoir} would open nothing at a vent, or null. */
+    public String whyNotOpen(String vent, Plumbing.FeedChoice choice) {
+        Vent v = vent(vent);
+        return v == null ? "there is no vent " + vent : plumbing.whyNotOpen(vent, v.x(), ventFloor(v), v.z(), choice);
+    }
+
     /** Opens a conduit at a vent on the shallowest reservoir under it; null where there is none. */
     public ConduitState openReservoir(String vent) {
         Vent v = vent(vent);

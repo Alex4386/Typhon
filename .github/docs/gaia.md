@@ -21,7 +21,9 @@ changes it; field state (heat, magma, reservoirs) is never reset by a change.
 - In `guided` and `manual` no body erupts by itself: dikes do not leave the bodies, and the deep
   source stops taking supply once it is full. Bodies still cool, crystallise and pressurise.
 - A `manual` start holds the reservoir under the vent (or the deep source) at the pressure that
-  gives the vent's `lava.supply`, and refills it from below by what erupts, until `stop`.
+  gives the vent's `lava.supply`, and refills it from below by what erupts, until `stop`. It works
+  only in manual mode, and leaving manual mode stops it. A body one manual eruption holds is not
+  open to another start, and a reservoir under `hold pressure` is not taken by a manual start.
 - `stop` plugs a conduit in every mode. `pause` and `resume` halt and continue all of a volcano's
   physics.
 

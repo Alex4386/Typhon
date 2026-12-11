@@ -19,8 +19,9 @@ Who starts an eruption depends on the volcano's mode (`/volcano <v> mode [dynami
   about six hours; `indefinite` keeps it going until you stop it (Vulcanian and Plinian eruptions
   repeat instead, since they have no steady state). Physics still ends it, not a timer.
   `/volcano <v> vent <vent> extend <duration|indefinite>` changes that, counted from now.
-- **manual**: `/volcano <v> start [vent]` erupts the vent's [`magma.*` and `lava.supply`](./config_nodes.md)
-  as they are, until you stop it.
+- **manual**: `/volcano <v> start [vent]` holds the reservoir under the vent (or the deep source)
+  at the pressure that gives the vent's [`lava.supply`](./config_nodes.md), and erupts its magma
+  until you stop it. A manual start works only in manual mode; leaving manual mode stops it.
 
 `/volcano <v> stop [vent]` plugs the conduit in every mode. `pause` and `resume` halt and continue
 all of the volcano's physics.

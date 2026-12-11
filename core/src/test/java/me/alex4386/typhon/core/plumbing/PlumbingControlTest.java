@@ -146,6 +146,89 @@ class PlumbingControlTest {
         assertTrue(p.poll("main").tick().ended());
     }
 
+    /**
+     * The body a manual start holds is that start's: no other start draws on it. A manual start does
+     * not take over a pressure hold, and another volcano's body is not this volcano's to hold.
+     */
+    @Test
+    void aHeldBodyIsNotSharedWithOtherStarts() {
+        PlumbingRig rig = rig();
+        Plumbing p = rig.plumbing;
+        Reservoir r = reservoir(rig, WET);
+        p.manualFluxM3PerS = 5;
+        ConduitState c = p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+        assertEquals(r.id, c.feedId);
+        double held = r.holdPressurePa;
+        assertNull(p.open("side", 1, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.RESERVOIR), "a reservoir start on the held body");
+        assertNull(p.open("side", 1, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL), "a second manual start on it");
+        assertTrue(p.whyNotOpen("side", 1, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.RESERVOIR).contains("manual eruption at vent main"));
+        Plumbing.GuidedStart guided = p.startGuided("side", 1, PlumbingRig.VENT_Y, 0, EruptionClassifier.Style.HAWAIIAN, null, Double.NaN, 3600,
+                Plumbing.defaultSupply());
+        assertNull(guided.conduit(), "a guided start on it");
+        assertInstanceOf(StyleSolver.Infeasible.class, guided.solution());
+        assertNull(p.conduit("side"));
+        assertEquals(held, r.holdPressurePa, "the manual eruption's hold is untouched");
+        assertTrue(c.system.erupting || p.conduits().contains(c));
+
+        // stopped, the body is free; a pressure hold on it is not taken over by a manual start
+        p.close("main");
+        assertTrue(p.holdPressure(r.id, 4e6));
+        assertNull(p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL));
+        assertTrue(p.whyNotOpen("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL).contains("hold pressure " + r.id + " off"));
+        assertEquals(4e6, r.holdPressurePa);
+        assertEquals(List.of("pressure " + r.id + " 4.0"), p.holds());
+
+        // another volcano with a vent over the same body does not hold it: its manual start draws on its own source
+        Plumbing other = new Plumbing(rig.world, PlumbingRig.UID + 1, rig.settings, () -> rig.domain, rig.config, 0, PlumbingRig.VENT_Y, 0,
+                Plumbing.defaultSupply());
+        assertNull(other.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.RESERVOIR), "no reservoir of its own");
+        ConduitState foreign = other.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+        assertEquals(ConduitState.SOURCE, foreign.feedId);
+        assertEquals(4e6, r.holdPressurePa);
+    }
+
+    /** A manual eruption whose reservoir merges into a larger one follows the merged body, with its hold. */
+    @Test
+    void aManualEruptionFollowsItsReservoirIntoAMerger() {
+        PlumbingRig rig = rig();
+        Plumbing p = rig.plumbing;
+        Reservoir r = reservoir(rig, WET);
+        p.manualFluxM3PerS = 5;
+        ConduitState c = p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+        assertEquals(r.id, c.feedId);
+        // a larger body beside it, out of the vent's column, then the cell between them
+        int[] at = new int[3];
+        int size = 1 << rig.domain.grid.shift, maxX = Integer.MIN_VALUE, y = 0, z = 0;
+        for (int i = 0; i < r.cells(); i++) {
+            ReservoirFinder.position(r, i, at);
+            if (at[0] > maxX) {
+                maxX = at[0];
+                y = at[1];
+                z = at[2];
+            }
+        }
+        Magma hot = new Magma(52, me.alex4386.typhon.core.field.PhaseModel.liquidusC(52, 2), 2, 0.1, 0.1, 0);
+        int far = maxX + 2 * size, n = (int) Math.ceil(Math.sqrt(r.cells() + 10));
+        for (int dx = 0; dx < n; dx++)
+            for (int dz = -n / 2; dz < n - n / 2; dz++) rig.world.cells.intrude(far + dx * size, y, z + dz * size, rig.domain.grid.volumeM3(y), hot, y);
+        for (int i = 0; i < 20 && p.reservoirs().size() < 2; i++) rig.tick(60);
+        assertEquals(2, p.reservoirs().size(), "two bodies");
+        assertEquals(r.id, c.feedId);
+        rig.world.cells.intrude(maxX + size, y, z, rig.domain.grid.volumeM3(y), hot, y);
+        for (int i = 0; i < 20 && p.reservoirs().size() > 1; i++) rig.tick(60);
+        assertEquals(1, p.reservoirs().size(), "they joined");
+        Reservoir merged = p.reservoirs().get(0);
+        assertTrue(merged.id != r.id, "the merged body kept the larger one's id");
+        assertEquals(c, p.conduit("main"), "the eruption goes on");
+        assertEquals(merged.id, c.feedId);
+        assertEquals(c.manual.overpressurePa(), merged.overpressurePa(), "the merged body is held");
+        rig.run(20, 60);
+        assertTrue(c.system.erupting);
+        assertEquals(5, c.lastOutput.drainM3PerS, 1e-6);
+        p.close("main");
+        assertTrue(Double.isNaN(merged.holdPressurePa), "stop lets it go");
+    }
+
     /** A held pressure past the reservoir's rupture limit sends no dike, even in dynamics mode. */
     @Test
     void aManualHoldPastTheRuptureLimitLeaksNoDike() {
@@ -257,6 +340,12 @@ class PlumbingControlTest {
         rig.run(100, 1);
         assertEquals(age, p.ageS);
         assertEquals(stored, p.source().storedM3, 1e-6);
+        // a manual eruption runs only in manual mode: going to guided ends it too
+        p.enabled = true;
+        p.mode(ControlMode.MANUAL);
+        p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+        assertEquals(List.of("main"), p.mode(ControlMode.GUIDED));
+        assertFalse(p.source().held());
     }
 
     /** {@code speed.plumbing} multiplies the slow system's clock and nothing else. */

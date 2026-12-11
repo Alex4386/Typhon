@@ -503,14 +503,14 @@ public class TyphonGameTest {
             for (int z = bz; z < bz + 8; z += size)
                 for (int x = bx; x < bx + 8; x += size) runtime.plumbing.cells.intrude(x, y, z, grid.volumeM3(y), basalt, y);
         int lava = 0;
-        for (int i = 0; i < 400 && lava < 255; i++) {
+        for (int i = 0; i < 400 && lava < 256; i++) {
             pump(in, 1);
             lava = 0;
             for (BlockPos pos : BlockPos.betweenClosed(bx, by, bz, bx + 7, by + 3, bz + 7)) if (level.getBlockState(pos).is(Blocks.LAVA)) lava++;
         }
         pump(in, 2);
-        helper.assertTrue(lava == 255, "the body is drawn as lava, all but the ore in it: " + lava + " of 256 blocks");
-        helper.assertTrue(level.getBlockState(new BlockPos(bx + 1, by + 1, bz + 1)).is(Blocks.IRON_ORE), "ore is left alone");
+        helper.assertTrue(lava == 256, "the body is drawn as lava, the ore in it too: " + lava + " of 256 blocks");
+        helper.assertTrue(level.getBlockState(new BlockPos(bx + 1, by + 1, bz + 1)).is(Blocks.LAVA), "ore melts with its rock");
         helper.assertTrue(!volcano.core.plumbing.reservoirs().isEmpty(), "the cells are a reservoir");
         int outside = 0, held = 0;
         for (BlockPos pos : BlockPos.betweenClosed(x0 - 1, y0 - 1, z0 - 1, x0 + 24, y0 + 12, z0 + 24)) {
@@ -522,7 +522,7 @@ public class TyphonGameTest {
                 helper.assertTrue(isLava, "only lava is held: " + pos + " is " + level.getBlockState(pos));
             }
         }
-        helper.assertTrue(outside == 0 && held == 255, "exactly the body is lava, and all of it is held: " + outside + " outside, " + held + " held");
+        helper.assertTrue(outside == 0 && held == 256, "exactly the body is lava, and all of it is held: " + outside + " outside, " + held + " held");
 
         // A hole beside the body, with wood in it. Vanilla's fluid tick is run on every block of the body,
         // and its random tick (the fire) many times: nothing flows and nothing burns.

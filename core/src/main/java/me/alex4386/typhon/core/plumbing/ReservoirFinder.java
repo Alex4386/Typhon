@@ -26,6 +26,8 @@ final class ReservoirFinder {
     final ArrayList<Reservoir> reservoirs = new ArrayList<>();
     private int nextId = 1;
     long relabels, cellsLabelled;
+    /** Id of each reservoir the last relabels removed, to the id of the one most of its cells joined; read and cleared by the world's step. */
+    final Int2IntOpenHashMap heirs = new Int2IntOpenHashMap();
 
     ReservoirFinder(MagmaCells cells) {
         this.cells = cells;
@@ -188,6 +190,7 @@ final class ReservoirFinder {
                 }
             }
             if (heir != 0) {
+                heirs.put(old.id, heir);
                 now.get(heir).pendingJ += old.pendingJ;
                 old.pendingJ = 0;
             }

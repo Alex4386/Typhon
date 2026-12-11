@@ -27,15 +27,17 @@ What the deep source of the volcano is supplied with. The vents' `magma.*` follo
 
 How much the site supplies is the setting `plumbing.supply` (m³/s).
 
-## A vent's manual feed (vent nodes)
-What `start` erupts in `manual` mode, and what a guided start begins its search from.
+## A vent's magma and manual flux (vent nodes)
+`magma.*` is the vent's own magma: what intrusions place, and what a guided start begins its search
+from where no reservoir lies under the vent. A manual start erupts the body under the vent, held at
+`lava.supply`.
 
 | Key | Unit | Meaning |
 |---|---|---|
 | `magma.silica`, `magma.temperature`, `magma.water`, `magma.co2`, `magma.sulfur` | wt%, °C | The magma; each follows `source.*` until set. |
-| `lava.supply` | m³/s | Dense-rock flux of a manual eruption. `0`: what the conduit carries at a typical overpressure. |
+| `lava.supply` | m³/s | Dense-rock flux a manual start at this vent holds. `0`: what the conduit carries at a typical overpressure. |
 | `eruption.style` | | Guided mode only: the style `start` asks for when none is named (`hawaiian`, `strombolian`, `vulcanian`, `pelean`, `plinian`, `lava_dome`, or `none`). The solver finds the conditions for it; nothing is forced. |
-| `eruption.keepStyle` | on/off | Whether a guided eruption is solved again when its surroundings change the observed style (the sea reaches the vent). |
+| `eruption.keepStyle` | on/off | Whether a guided eruption, or a manual one started on a style, is solved again when its surroundings change the observed style (the sea reaches the vent). |
 
 ## Engines of the Paper plugin
 These nodes belong to engines only the Paper plugin has. The Fabric mod does not list them.

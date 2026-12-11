@@ -296,6 +296,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             Reservoir r = finder.reservoirs.get(i);
             if (r.stale) refresh(r);
         }
+        if (!finder.heirs.isEmpty()) {
+            // after the refresh, so that a merged body's top is known
+            for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).followHeirs(finder.heirs);
+            finder.heirs.clear();
+        }
         for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).step(dt);
         lagS = 0;
     }
