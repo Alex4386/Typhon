@@ -18,6 +18,8 @@ import me.alex4386.typhon.core.inspect.Inspector;
 import me.alex4386.typhon.core.lava.LavaEngine;
 import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.lava.LavaWorld;
+import me.alex4386.typhon.core.palette.PaletteCells;
+import me.alex4386.typhon.core.palette.PaletteWorld;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.plumbing.PlumbingWorld;
 import me.alex4386.typhon.core.platform.Keys;
@@ -65,7 +67,10 @@ public final class WorldRuntime implements AutoCloseable {
     /** Regions nobody asked for in this long are dropped from memory by a save. */
     private static final long IDLE_NANOS = 5 * 60 * 1_000_000_000L;
 
+    /** The host's world as the engines see it: read back exact where Typhon placed a stand-in ({@link #cells}). */
     public final HostWorld world;
+    /** Where Typhon placed a vanilla block that does not say what it is: the store {@code palette.cells}. */
+    public final PaletteCells cells;
     /** The world layer. */
     public final SettingsLayer settings;
     public final WorldReads reads;
@@ -114,8 +119,9 @@ public final class WorldRuntime implements AutoCloseable {
     private final it.unimi.dsi.fastutil.longs.LongOpenHashSet noLavaLevel = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
     private boolean closed;
 
-    private WorldRuntime(HostWorld world, SettingsLayer settings, WorldStore store, StoreIo io) {
-        this.world = world;
+    private WorldRuntime(HostWorld host, SettingsLayer settings, WorldStore store, StoreIo io) {
+        this.cells = new PaletteCells(store);
+        this.world = new PaletteWorld(host, cells);
         this.settings = settings;
         this.store = store;
         this.io = io;
@@ -456,6 +462,7 @@ public final class WorldRuntime implements AutoCloseable {
         }
         heat.publish();
         view.publish();
+        cells.publish();
         inspect.tick(tickCount);
         feed.tick(tickCount);
     }
@@ -510,6 +517,7 @@ public final class WorldRuntime implements AutoCloseable {
         view.publishHeld();
         service.serve(chunkX, chunkZ, world, serveBudget());
         geo.serve(world, chunkX, chunkZ);
+        cells.publish();
     }
 
     /** Chunks with work for {@link #serve}: a host with region threads schedules one call for each after {@link #tick}. */
@@ -532,6 +540,7 @@ public final class WorldRuntime implements AutoCloseable {
         lava.refreshTerrain();
         service.serveAll(world, serveBudget());
         geo.serveAll(world);
+        cells.publish();
     }
 
     /** A block changed by anything but the core's own writes. */
@@ -545,8 +554,11 @@ public final class WorldRuntime implements AutoCloseable {
         reads.chunkLoaded(cx, cz);
         int min = world.minY(), max = world.maxY();
         // a host without a vertical range reports sections: sectionLoaded
-        if (store != null && min != HostWorld.UNKNOWN && max != HostWorld.UNKNOWN)
-            store.columnLoaded(cx, cz, min >> Keys.SECTION_SHIFT, (max - 1) >> Keys.SECTION_SHIFT, world);
+        if (min != HostWorld.UNKNOWN && max != HostWorld.UNKNOWN) {
+            // the stored stand-ins of the column are read first, so the store checks them with the rest
+            cells.columnLoaded(cx, cz, min >> Keys.SECTION_SHIFT, (max - 1) >> Keys.SECTION_SHIFT);
+            if (store != null) store.columnLoaded(cx, cz, min >> Keys.SECTION_SHIFT, (max - 1) >> Keys.SECTION_SHIFT, world);
+        }
         lava.columnLoaded(cx, cz);
         service.chunkLoaded(cx, cz); // only a flag: nothing is read in the load path
     }
@@ -557,6 +569,7 @@ public final class WorldRuntime implements AutoCloseable {
      */
     public void sectionLoaded(int sx, int sy, int sz) {
         reads.sectionLoaded(sx, sy, sz);
+        cells.sectionLoaded(sx, sy, sz);
         if (store != null) store.sectionLoaded(Keys.section(sx, sy, sz), world);
         lava.columnLoaded(sx, sz);
         service.chunkLoaded(sx, sz);
@@ -564,6 +577,7 @@ public final class WorldRuntime implements AutoCloseable {
 
     public void chunkUnloaded(int cx, int cz) {
         reads.chunkUnloaded(cx, cz);
+        cells.columnUnloaded(cx, cz);
         int min = world.minY(), max = world.maxY();
         if (min != HostWorld.UNKNOWN && max != HostWorld.UNKNOWN)
             for (int sy = min >> Keys.SECTION_SHIFT; sy <= (max - 1) >> Keys.SECTION_SHIFT; sy++) engines.sectionUnloaded(Keys.section(cx, sy, cz));

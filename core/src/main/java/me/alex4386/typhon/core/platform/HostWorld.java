@@ -127,7 +127,25 @@ public interface HostWorld {
     boolean readSection(int sectionX, int sectionY, int sectionZ, byte[] kinds);
 
     /**
-     * Biome climate of a column: {@code out[0]} the air temperature in °C at the datum (see
+     * The {@link Palette#idNumber} of the block's id, or -1 for an id the palette does not name. Only
+     * asked in loaded sections, like {@link #kind}. With it the store of placed stand-ins checks
+     * that a block still is what Typhon placed. A host that answers -1 everywhere reads every block
+     * by its id alone.
+     */
+    default int paletteId(int x, int y, int z) {
+        return -1;
+    }
+
+    /**
+     * {@link #paletteId} of the 4096 blocks of one section, at index {@link Keys#local}. Loads
+     * nothing: false, and {@code ids} untouched, if the section is not loaded or the host cannot tell.
+     */
+    default boolean readPaletteIds(int sectionX, int sectionY, int sectionZ, byte[] ids) {
+        return false;
+    }
+
+    /**
+     * Biome climate of a column:{@code out[0]} the air temperature in °C at the datum (see
      * {@link #celsius}), {@code out[1]} the downfall 0..1. False, and {@code out} untouched, if it is
      * not known without loading or generating anything.
      */

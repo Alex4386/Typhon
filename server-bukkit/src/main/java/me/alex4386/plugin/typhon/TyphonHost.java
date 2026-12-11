@@ -32,8 +32,12 @@ public final class TyphonHost implements Host {
     private static final Material[] PLACED = new Material[BlockKind.values().length];
     /** The kind each block the palette names is read back as. */
     private static final Map<Material, BlockKind> READ = new EnumMap<>(Material.class);
+    /** The {@link Palette#idNumber} of each material, by ordinal; -1 for a material the palette does not name. */
+    private static final byte[] ID_NUMBERS = new byte[Material.values().length];
 
     static {
+        java.util.Arrays.fill(ID_NUMBERS, (byte) -1);
+        for (String id : Palette.ids()) ID_NUMBERS[material(id).ordinal()] = (byte) Palette.idNumber(id);
         for (BlockKind kind : BlockKind.values()) {
             String id = Palette.placed(kind);
             if (id != null) PLACED[kind.ordinal()] = material(id);
@@ -121,6 +125,11 @@ public final class TyphonHost implements Host {
             default -> Level.FINE;
         };
         TyphonPlugin.plugin.getLogger().log(julLevel, message);
+    }
+
+    /** The {@link Palette#idNumber} of a material, or -1 for one the palette does not name. */
+    public static int paletteId(Material material) {
+        return ID_NUMBERS[material.ordinal()];
     }
 
     /** The kind of every material asked so far: one array read per block. Filled lazily, as tags need a running server. */
@@ -235,21 +244,44 @@ public final class TyphonHost implements Host {
         @Override
         public boolean readSection(int sectionX, int sectionY, int sectionZ, byte[] kinds) {
             if (!loaded(sectionX, sectionY, sectionZ)) return false;
-            Snapshot cache = SNAPSHOT.get();
-            int tick = Bukkit.getCurrentTick();
-            if (cache.blocks == null || cache.tick != tick || cache.chunkX != sectionX || cache.chunkZ != sectionZ
-                    || !world.getUID().equals(cache.world)) {
-                cache.blocks = world.getChunkAt(sectionX, sectionZ).getChunkSnapshot(false, false, false);
-                cache.world = world.getUID();
-                cache.chunkX = sectionX;
-                cache.chunkZ = sectionZ;
-                cache.tick = tick;
-            }
-            ChunkSnapshot blocks = cache.blocks;
+            ChunkSnapshot blocks = snapshot(sectionX, sectionZ);
             int y0 = sectionY << 4, i = 0;
             for (int y = 0; y < 16; y++)
                 for (int z = 0; z < 16; z++)
                     for (int x = 0; x < 16; x++) kinds[i++] = bulkKind(blocks.getBlockType(x, y0 + y, z));
+            return true;
+        }
+
+        /** The snapshot of a loaded chunk this thread took this tick, or a new one. */
+        private ChunkSnapshot snapshot(int chunkX, int chunkZ) {
+            Snapshot cache = SNAPSHOT.get();
+            int tick = Bukkit.getCurrentTick();
+            if (cache.blocks == null || cache.tick != tick || cache.chunkX != chunkX || cache.chunkZ != chunkZ
+                    || !world.getUID().equals(cache.world)) {
+                cache.blocks = world.getChunkAt(chunkX, chunkZ).getChunkSnapshot(false, false, false);
+                cache.world = world.getUID();
+                cache.chunkX = chunkX;
+                cache.chunkZ = chunkZ;
+                cache.tick = tick;
+            }
+            return cache.blocks;
+        }
+
+        @Override
+        public int paletteId(int x, int y, int z) {
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) return -1; // asking would load it
+            return TyphonHost.paletteId(world.getBlockAt(x, y, z).getType());
+        }
+
+        /** The ids of a section from the same snapshot as {@link #readSection}. */
+        @Override
+        public boolean readPaletteIds(int sectionX, int sectionY, int sectionZ, byte[] ids) {
+            if (!loaded(sectionX, sectionY, sectionZ)) return false;
+            ChunkSnapshot blocks = snapshot(sectionX, sectionZ);
+            int y0 = sectionY << 4, i = 0;
+            for (int y = 0; y < 16; y++)
+                for (int z = 0; z < 16; z++)
+                    for (int x = 0; x < 16; x++) ids[i++] = ID_NUMBERS[blocks.getBlockType(x, y0 + y, z).ordinal()];
             return true;
         }
 

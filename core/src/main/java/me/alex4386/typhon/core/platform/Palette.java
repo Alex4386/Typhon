@@ -46,6 +46,9 @@ public final class Palette {
     private static final List<Entry> ENTRIES = new ArrayList<>();
     private static final Map<BlockKind, String> PLACED = new EnumMap<>(BlockKind.class);
     private static final Map<String, BlockKind> NATURAL = new HashMap<>();
+    /** Every id the palette names, placed or read; an id's number is its index here. */
+    private static final List<String> IDS = new ArrayList<>();
+    private static final Map<String, Integer> ID_NUMBERS = new HashMap<>();
 
     private static void entry(BlockKind kind, SilicaClass silica, String vanillaId, String modId) {
         ENTRIES.add(new Entry(kind, silica, "minecraft:" + vanillaId, modId == null ? null : "typhon:" + modId));
@@ -117,6 +120,12 @@ public final class Palette {
 
         for (Entry e : ENTRIES) PLACED.merge(e.kind(), e.vanillaId(), (a, b) -> a.equals(b) ? a : "");
         PLACED.values().removeIf(String::isEmpty);
+        for (Entry e : ENTRIES) number(e.vanillaId());
+        for (String id : NATURAL.keySet().stream().sorted().toList()) number(id);
+    }
+
+    private static void number(String id) {
+        if (ID_NUMBERS.putIfAbsent(id, IDS.size()) == null) IDS.add(id);
     }
 
     /** The entry of a kind for a silica class; a kind without classes answers its one entry for any class. Null for a read-only kind. */
@@ -146,6 +155,21 @@ public final class Palette {
     /** The kind a block id reads back as, or null for an id the palette does not name (the host classifies it). */
     public static BlockKind natural(String vanillaId) {
         return NATURAL.get(vanillaId);
+    }
+
+    /**
+     * Every id the palette names, placed or read back. An id's {@link #idNumber} is its index. The
+     * numbers hold for one run only and are never saved: hosts use them to tell the store which id a
+     * block has without a string per block. Fewer than 128, so a byte holds one.
+     */
+    public static List<String> ids() {
+        return Collections.unmodifiableList(IDS);
+    }
+
+    /** The number of an id the palette names, or -1. */
+    public static int idNumber(String vanillaId) {
+        Integer n = ID_NUMBERS.get(vanillaId);
+        return n == null ? -1 : n;
     }
 
     /** Every id the palette reads back, with its kind. */

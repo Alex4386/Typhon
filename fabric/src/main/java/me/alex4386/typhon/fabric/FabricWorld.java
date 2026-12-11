@@ -34,6 +34,8 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     private static final Block[] PLACED = new Block[BlockKind.values().length];
     /** The kind each block the palette names is read back as: one identity lookup per block read. */
     private static final Map<Block, BlockKind> READ = new IdentityHashMap<>();
+    /** The {@link Palette#idNumber} of each block the palette names. */
+    private static final Map<Block, Integer> ID_NUMBERS = new IdentityHashMap<>();
 
     static {
         for (BlockKind kind : BlockKind.values()) {
@@ -41,6 +43,44 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
             if (id != null) PLACED[kind.ordinal()] = block(id);
         }
         for (Map.Entry<String, BlockKind> entry : Palette.naturalIds().entrySet()) READ.put(block(entry.getKey()), entry.getValue());
+        for (String id : Palette.ids()) ID_NUMBERS.put(block(id), Palette.idNumber(id));
+    }
+
+    private static int paletteId(BlockState state) {
+        Integer n = ID_NUMBERS.get(state.getBlock());
+        return n == null ? -1 : n;
+    }
+
+    @Override
+    public int paletteId(int x, int y, int z) {
+        LevelChunk chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+        return chunk == null ? -1 : paletteId(chunk.getBlockState(READ_POS.set(x, y, z)));
+    }
+
+    /** As {@link #readSection}, from the section's own palette. */
+    @Override
+    public boolean readPaletteIds(int sectionX, int sectionY, int sectionZ, byte[] ids) {
+        int y = sectionY << 4;
+        if (y + 15 < minY() || y >= maxY()) return false;
+        LevelChunk chunk = level.getChunkSource().getChunkNow(sectionX, sectionZ);
+        if (chunk == null) return false;
+        LevelChunkSection section = chunk.getSection(chunk.getSectionIndexFromSectionY(sectionY));
+        int i = 0;
+        BlockState last = null;
+        byte lastId = -1;
+        for (int by = 0; by < 16; by++) {
+            for (int bz = 0; bz < 16; bz++) {
+                for (int bx = 0; bx < 16; bx++) {
+                    BlockState state = section.getBlockState(bx, by, bz);
+                    if (state != last) {
+                        last = state;
+                        lastId = (byte) paletteId(state);
+                    }
+                    ids[i++] = lastId;
+                }
+            }
+        }
+        return true;
     }
 
     /** The block of a palette id; fails for an id the game does not know. */

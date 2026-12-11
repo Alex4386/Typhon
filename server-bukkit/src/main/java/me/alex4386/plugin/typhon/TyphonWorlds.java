@@ -655,7 +655,67 @@ public final class TyphonWorlds implements Listener {
      */
     @EventHandler(ignoreCancelled = true)
     public void onBlockForm(BlockFormEvent event) {
-        if (holds(event.getBlock())) event.setCancelled(true);
+        if (holds(event.getBlock()) || placedHere(event.getBlock())) event.setCancelled(true);
+    }
+
+    // ---- palette.cells: what Typhon placed keeps what it is ----
+
+    /**
+     * Whether the block is one Typhon placed and the store {@code palette.cells} still has: the same
+     * place and the same id. Its ash then stays powder in water instead of setting to concrete (owner
+     * decision 7). The published view: no lock, at most a tick old, O(1) for the form events that
+     * fire on every neighbour update next to water.
+     */
+    public static boolean placedHere(Block block) {
+        WorldRuntime runtime = worlds.get(block.getWorld().getUID());
+        if (runtime == null) return false;
+        int expected = runtime.cells.expectedId(block.getX(), block.getY(), block.getZ());
+        return expected >= 0 && expected == TyphonHost.paletteId(block.getType());
+    }
+
+    /** Where a falling block keeps the store entry of the block it was. */
+    private static org.bukkit.NamespacedKey fallingEntry;
+
+    private static org.bukkit.NamespacedKey fallingEntry() {
+        if (fallingEntry == null) fallingEntry = new org.bukkit.NamespacedKey(TyphonPlugin.plugin, "palette_entry");
+        return fallingEntry;
+    }
+
+    /**
+     * A block of the store falls (ash): its entry goes with the falling block, and is booked where it
+     * lands, before the block is set there, so the form check on landing finds it. A fall that never
+     * lands (it breaks into an item, or the entity is removed) takes the entry with it. The landing is
+     * not cancelled: the block would be lost.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockFalls(EntityChangeBlockEvent event) {
+        if (!(event.getEntity() instanceof org.bukkit.entity.FallingBlock falling)) return;
+        WorldRuntime runtime = worlds.get(event.getBlock().getWorld().getUID());
+        if (runtime == null) return;
+        Block block = event.getBlock();
+        int x = block.getX(), y = block.getY(), z = block.getZ();
+        org.bukkit.persistence.PersistentDataContainer data = falling.getPersistentDataContainer();
+        Material falls = falling.getBlockData().getMaterial();
+        if (event.getTo() != falls) {
+            // it starts to fall: the block becomes air or the fluid it held
+            if (runtime.cells.expectedId(x, y, z) < 0) return;
+            synchronized (runtime) {
+                me.alex4386.typhon.core.palette.PaletteCells.Cell cell = runtime.cells.take(x, y, z);
+                runtime.cells.publish();
+                if (cell != null && cell.idNumber == TyphonHost.paletteId(block.getType()))
+                    data.set(fallingEntry(), org.bukkit.persistence.PersistentDataType.STRING, cell.name());
+            }
+            return;
+        }
+        String name = data.get(fallingEntry(), org.bukkit.persistence.PersistentDataType.STRING);
+        if (name == null) return;
+        me.alex4386.typhon.core.palette.PaletteCells.Cell cell =
+                me.alex4386.typhon.core.palette.PaletteCells.Cell.named(name, event.getBlockData().getMaterial().getKey().toString());
+        if (cell == null) return;
+        synchronized (runtime) {
+            runtime.cells.book(x, y, z, cell.kind, cell.silica, cell.vanillaId);
+            runtime.cells.publish();
+        }
     }
 
     /** Held lava sets nothing on fire: what a flow burns it burns by contact, and a chamber does not light a cave. */

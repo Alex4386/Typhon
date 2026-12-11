@@ -459,22 +459,41 @@ Registry sync: a Fabric server that registers `typhon:` blocks rejects clients w
 Where it runs:
 - Paper: always.
 - Fabric: whenever a stand-in is placed, which is only in the mode.
+- As built (step 3): the store is part of core's `WorldRuntime`, so it runs on both hosts. Fabric places stand-ins until step 13, so it needs the store too.
+
+What it holds (as built):
+- Stand-ins, and entries with a silica class (ash). The block loses both: a stand-in reads as another kind, and concrete powder does not tell the class.
+- Other entries are not stored. A core write of one clears the entry at that block.
 
 Layout:
 - In the mode and on Paper, most of what a volcano writes is a stand-in. So the store is dense where it exists, not sparse.
 - Per section: a presence bit, and for sections with entries a byte per block (palette entry) plus the expected vanilla id of each entry.
+  - As built: in memory, a region keeps one table of entries and a byte per block only for sections with entries.
 - Saved with the region data: a core `RegionLayer` named `palette.cells`, on both hosts. Not the Paper chunk PDC or a Fabric chunk attachment (owner, 2026-12-11; reasons in `docs/ai/community-frameworks.md`, "Store for `palette.cells`").
 - Each region file has a table of entry names, each with its expected vanilla id. No ordinals, so palette changes between versions are safe.
 - Per section: a small palette with packed indices, index 0 meaning "no entry", as vanilla does. Most sections need 1 to 2 bits per block.
 - `readSection` (Fabric section palette; Paper `ChunkSnapshot`) does one presence check per section, then reads the indices. The per-state fast path stays.
 - Listeners (the `BlockFormEvent` ash check) read it through the published view, with no lock. The view is at most one tick old.
+  - As built: the view is published per region and section. Each block holds the expected id, so the check matches both place and id.
 - The region is loaded when one of its columns loads, and kept while any column is loaded. Until it is loaded, blocks fall back by id.
+  - As built: a region that may have a file is also read when one of its blocks is read. Chunks that loaded before the world was opened need this.
+  - Not built yet: the read happens on the chunk-load thread, not off-thread.
 - Dirty regions of this layer are saved when a column unloads, so a crash does not lose entries for chunks already on disk.
+  - Not built yet: the layer is saved with the world's save, like the others.
 
 Keeping it in sync:
 - Core writes the entry from the `BlockWriter` receipt, not from host events. Host events miss WorldEdit, other plugins' `setType`, pistons, API explosions and fluid replacement.
+  - As built: the entry is written in `palette/PaletteWorld.place`, the world the runtime's engines and writer use. It sees the same blocks as the receipts that report them done, and every place call besides. This keeps the read and the write of the store in one class, with no second receipt slot in `BlockWriter`.
+  - The expected id is the palette id of the kind. Paper's `Router` still places other blocks for frozen lava (step 7); their entries do not match and are dropped on the first read.
 - Each entry keeps the expected id. Reconcile on section load, and the check on read and on send, drop an entry whose block no longer has that id.
+  - As built: hosts tell the id through `HostWorld.paletteId` and `readPaletteIds`, which answer the palette's id number. These numbers are for one run only and never saved.
 - On Fabric, `LevelChunkMixin` also sees core's writes. The `place` path sets `TyphonMod.coreWrites`; the `alter` path (`FabricWorld:270-303`) does not and must.
+
+Ash on Paper (owner decision 7, as built):
+- `BlockFormEvent` is cancelled where the store has an entry and the block still has its id.
+- `EntityChangeBlockEvent` with a `FallingBlock`: when the block starts to fall, its entry moves into the falling block's PDC. On landing, the entry is booked at the new place before the block is set, so the landing form check finds it.
+- A fall that never lands takes the entry with it, so `EntityDropItemEvent` and `EntityRemoveEvent` need no handler.
+- The fall listener takes the world lock. Falls of stored blocks are rare, so this is not queued like block changes.
 
 Sending:
 - The store goes on the existing `typhon:visual` channel, per section, only to clients that sent the Hello. Paper has the same channel.
@@ -506,6 +525,12 @@ Steps 1 and 2, 2026-12-11:
 - Hosts still place by kind only: `HostWorld.place` carries no silica class yet. TUFF, HYALOCLASTITE and OBSIDIAN have the same block in every class, so nothing is lost. ASH is not placeable by kind until the place call carries the class (step 3, or the ash-fall stage). Nothing in core places ASH now.
 - `RockTable` rows for TUFF (silica NaN: the crust's) and HYALOCLASTITE (basaltic glass). Numbers flagged "verify" in the source.
 - Water quench: fragmentation first, at every silica, gives HYALOCLASTITE. The coherent rest stays OBSIDIAN if silicic, until the rate test of step 4.
+
+Step 3, 2026-12-11:
+- `core/.../palette/PaletteCells` (the layer, the store and its published view) and `PaletteWorld` (the runtime's world: exact reads, booking on place). Details in "The `palette.cells` store" above.
+- `HostWorld.paletteId` and `readPaletteIds`, built on Paper and Fabric.
+- Paper: the ash form check and the falling-block move.
+- The silica class still does not pass through `HostWorld.place`, so core books no class yet. Ash booked by a host (a landing) keeps its class.
 
 
 Each step is small and leaves the build green.
