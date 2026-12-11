@@ -7,6 +7,7 @@ import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.BlockPos;
 import me.alex4386.typhon.core.platform.Host;
 import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.platform.Palette;
 
 import org.bukkit.Bukkit;
 import org.bukkit.ChunkSnapshot;
@@ -27,29 +28,24 @@ import java.util.logging.Level;
 public final class TyphonHost implements Host {
     public static final TyphonHost INSTANCE = new TyphonHost();
 
-    /** The block each kind is placed as, and read back as. */
-    private static final Map<BlockKind, Material> PLACED = new EnumMap<>(BlockKind.class);
+    /** The block each kind is placed as, by ordinal: the core's palette. Null for a kind the palette does not place by kind alone. */
+    private static final Material[] PLACED = new Material[BlockKind.values().length];
+    /** The kind each block the palette names is read back as. */
+    private static final Map<Material, BlockKind> READ = new EnumMap<>(Material.class);
 
     static {
-        PLACED.put(BlockKind.AIR, Material.AIR);
-        PLACED.put(BlockKind.WATER, Material.WATER);
-        PLACED.put(BlockKind.LAVA, Material.LAVA);
-        PLACED.put(BlockKind.MOLTEN_CRUST, Material.MAGMA_BLOCK);
-        PLACED.put(BlockKind.BASALT, Material.BASALT);
-        PLACED.put(BlockKind.ANDESITE, Material.ANDESITE);
-        PLACED.put(BlockKind.RHYOLITE, Material.GRANITE);
-        PLACED.put(BlockKind.SCORIA, Material.BLACKSTONE);
-        PLACED.put(BlockKind.ASH, Material.TUFF);
-        PLACED.put(BlockKind.OBSIDIAN, Material.OBSIDIAN);
-        // magma that froze at depth: the coarse rock of its composition. Granite reads back as RHYOLITE, which is the same block
-        PLACED.put(BlockKind.GABBRO, Material.SMOOTH_BASALT);
-        PLACED.put(BlockKind.DIORITE, Material.DIORITE);
-        PLACED.put(BlockKind.GRANITE, Material.GRANITE);
-        // what hot water and volcanic gas leave at the surface; the game works out the states of the last two
-        PLACED.put(BlockKind.SULFUR, Material.SULFUR);
-        PLACED.put(BlockKind.POTENT_SULFUR, Material.POTENT_SULFUR);
-        PLACED.put(BlockKind.SULFUR_SPIKE, Material.SULFUR_SPIKE);
-        PLACED.put(BlockKind.CINNABAR, Material.CINNABAR);
+        for (BlockKind kind : BlockKind.values()) {
+            String id = Palette.placed(kind);
+            if (id != null) PLACED[kind.ordinal()] = material(id);
+        }
+        for (Map.Entry<String, BlockKind> entry : Palette.naturalIds().entrySet()) READ.put(material(entry.getKey()), entry.getValue());
+    }
+
+    /** The material of a palette id; fails for an id this server does not know. */
+    static Material material(String id) {
+        Material material = Material.matchMaterial(id);
+        if (material == null) throw new IllegalStateException("the palette's " + id + " is no block of this server");
+        return material;
     }
 
     private TyphonHost() {}
@@ -138,9 +134,8 @@ public final class TyphonHost implements Host {
 
     private static BlockKind classify(Material material) {
         if (material.isAir()) return BlockKind.AIR;
-        for (Map.Entry<BlockKind, Material> entry : PLACED.entrySet()) {
-            if (entry.getValue() == material) return entry.getKey();
-        }
+        BlockKind named = READ.get(material);
+        if (named != null) return named;
         if (Tag.LEAVES.isTagged(material) || Tag.LOGS.isTagged(material) || material.isBurnable()) return BlockKind.VEGETATION;
         if (!material.isSolid()) return BlockKind.OTHER; // the thin snow layer and powder snow too
         // what the subsurface fields tell apart among solid ground (RockTable); everything else is the generic crust
@@ -377,8 +372,8 @@ public final class TyphonHost implements Host {
         public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
             for (int i = 0; i < n; i++) {
                 BlockKind kind = kinds[i];
-                Material material = PLACED.get(kind);
-                if (material == null) throw new IllegalArgumentException(kind + " is read only");
+                Material material = PLACED[kind.ordinal()];
+                if (material == null) throw new IllegalArgumentException(kind + " is not placed by kind alone");
                 Block block = world.getBlockAt(xs[i], ys[i], zs[i]);
                 Material chosen = writes == null ? null : writes.material(block, kind);
                 if (chosen == null) chosen = material;

@@ -4,6 +4,7 @@ import me.alex4386.typhon.core.express.Alteration;
 import me.alex4386.typhon.core.express.AlterationTable;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.platform.Palette;
 
 import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
@@ -24,35 +25,28 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
 
 import java.nio.file.Path;
-import java.util.EnumMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
 /** A dimension of a Fabric server (integrated or dedicated) as the simulation core sees it. */
 public record FabricWorld(ServerLevel level) implements HostWorld {
-    /** The block each kind is placed as, and read back as. The same choices as the plugin's TyphonHost. */
-    private static final Map<BlockKind, Block> PLACED = new EnumMap<>(BlockKind.class);
+    /** The block each kind is placed as, by ordinal: the core's palette. Null for a kind the palette does not place by kind alone. */
+    private static final Block[] PLACED = new Block[BlockKind.values().length];
+    /** The kind each block the palette names is read back as: one identity lookup per block read. */
+    private static final Map<Block, BlockKind> READ = new IdentityHashMap<>();
 
     static {
-        PLACED.put(BlockKind.AIR, Blocks.AIR);
-        PLACED.put(BlockKind.WATER, Blocks.WATER);
-        PLACED.put(BlockKind.LAVA, Blocks.LAVA);
-        PLACED.put(BlockKind.MOLTEN_CRUST, Blocks.MAGMA_BLOCK);
-        PLACED.put(BlockKind.BASALT, Blocks.BASALT);
-        PLACED.put(BlockKind.ANDESITE, Blocks.ANDESITE);
-        PLACED.put(BlockKind.RHYOLITE, Blocks.GRANITE);
-        PLACED.put(BlockKind.SCORIA, Blocks.BLACKSTONE);
-        PLACED.put(BlockKind.ASH, Blocks.TUFF);
-        PLACED.put(BlockKind.OBSIDIAN, Blocks.OBSIDIAN);
-        // magma that froze at depth: the coarse rock of its composition. Granite reads back as RHYOLITE, which is the same block
-        PLACED.put(BlockKind.GABBRO, Blocks.SMOOTH_BASALT);
-        PLACED.put(BlockKind.DIORITE, Blocks.DIORITE);
-        PLACED.put(BlockKind.GRANITE, Blocks.GRANITE);
-        // what hot water and volcanic gas leave at the surface; the game works out the states of the last two
-        PLACED.put(BlockKind.SULFUR, Blocks.SULFUR);
-        PLACED.put(BlockKind.POTENT_SULFUR, Blocks.POTENT_SULFUR);
-        PLACED.put(BlockKind.SULFUR_SPIKE, Blocks.SULFUR_SPIKE);
-        PLACED.put(BlockKind.CINNABAR, Blocks.CINNABAR);
+        for (BlockKind kind : BlockKind.values()) {
+            String id = Palette.placed(kind);
+            if (id != null) PLACED[kind.ordinal()] = block(id);
+        }
+        for (Map.Entry<String, BlockKind> entry : Palette.naturalIds().entrySet()) READ.put(block(entry.getKey()), entry.getValue());
+    }
+
+    /** The block of a palette id; fails for an id the game does not know. */
+    static Block block(String id) {
+        return BuiltInRegistries.BLOCK.getOptional(net.minecraft.resources.Identifier.parse(id))
+                .orElseThrow(() -> new IllegalStateException("the palette's " + id + " is no block of this game"));
     }
 
     /** The solid floor of a column: the highest block that is neither air nor fluid. */
@@ -79,14 +73,6 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     @Override
     public Path saveDirectory() {
         return DimensionType.getStorageFolder(level.dimension(), level.getServer().getWorldPath(LevelResource.ROOT));
-    }
-
-    /** The kind each placed block is read back as: one identity lookup per block read. */
-    private static final Map<Block, BlockKind> READ = new IdentityHashMap<>();
-
-    static {
-        // the first kind of a block wins: granite is RHYOLITE
-        for (Map.Entry<BlockKind, Block> entry : PLACED.entrySet()) READ.putIfAbsent(entry.getValue(), entry.getKey());
     }
 
     /** The position of the block being read. Server thread only, as everything of a HostWorld. */
@@ -351,8 +337,8 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
      * block under water over magma is a geyser) and its neighbours are told.
      */
     private void settle(BlockPos pos, BlockKind kind) {
-        Block block = PLACED.get(kind);
-        if (block == null) throw new IllegalArgumentException(kind + " is read only");
+        Block block = PLACED[kind.ordinal()];
+        if (block == null) throw new IllegalArgumentException(kind + " is not placed by kind alone");
         level.setBlock(pos, Block.updateFromNeighbourShapes(block.defaultBlockState(), level, pos), Block.UPDATE_ALL);
     }
 
@@ -399,8 +385,8 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     }
 
     private void set(BlockPos pos, BlockKind kind) {
-        Block block = PLACED.get(kind);
-        if (block == null) throw new IllegalArgumentException(kind + " is read only");
+        Block block = PLACED[kind.ordinal()];
+        if (block == null) throw new IllegalArgumentException(kind + " is not placed by kind alone");
         // No neighbour or shape updates and no onPlace: a lava block placed here gets no fluid tick, and
         // nothing around it is told to react. Clients are told, light and heightmaps follow as always.
         level.setBlock(pos, block.defaultBlockState(),

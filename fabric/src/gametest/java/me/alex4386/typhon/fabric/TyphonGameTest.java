@@ -821,6 +821,29 @@ public class TyphonGameTest {
      * The commands are the core's tree, whole: every node the mod runs is in the dispatcher under
      * /typhon, /volcano and /vol, with nothing else; and a guided start through it is the core's.
      */
+    /** Every block id of the core's palette is a block of this game, and each placed entry reads back as the palette says. */
+    @GameTest
+    public void thePalettesBlocksExist(GameTestHelper helper) {
+        for (me.alex4386.typhon.core.platform.Palette.Entry e : me.alex4386.typhon.core.platform.Palette.entries()) {
+            helper.assertTrue(net.minecraft.core.registries.BuiltInRegistries.BLOCK.containsKey(net.minecraft.resources.Identifier.parse(e.vanillaId())),
+                    e + " is a block");
+        }
+        for (String id : me.alex4386.typhon.core.platform.Palette.naturalIds().keySet()) {
+            helper.assertTrue(net.minecraft.core.registries.BuiltInRegistries.BLOCK.containsKey(net.minecraft.resources.Identifier.parse(id)), id + " is a block");
+        }
+        FabricWorld world = new FabricWorld(helper.getLevel());
+        BlockPos at = helper.absolutePos(new BlockPos(1, 1, 1));
+        for (BlockKind kind : BlockKind.values()) {
+            if (me.alex4386.typhon.core.platform.Palette.placed(kind) == null || !HostWorld.ground(kind)) continue;
+            world.place(at.getX(), at.getY(), at.getZ(), kind);
+            BlockKind back = world.kind(at.getX(), at.getY(), at.getZ());
+            helper.assertTrue(back == me.alex4386.typhon.core.platform.Palette.natural(me.alex4386.typhon.core.platform.Palette.placed(kind)),
+                    kind + " reads back as its block's kind, not " + back);
+        }
+        world.place(at.getX(), at.getY(), at.getZ(), BlockKind.AIR);
+        helper.succeed();
+    }
+
     @GameTest
     public void theCommandTreeIsRegisteredWhole(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
