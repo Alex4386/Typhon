@@ -418,7 +418,7 @@ Fit is 1 (no fit) to 5 (exact fit). Licence fit is judged for an MIT project tha
 
 ## Open questions for the owner
 
-1. **Licence.** The repo is MIT now, but the brief said GPL-3.0. Which applies? Under MIT: no copying from GPL projects (SPR, Camera Overhaul, FT's Geology), and GPL libraries stay separately installed soft dependencies.
+1. **Licence.** Settled 2026-12-11: MIT. No copying from GPL projects (SPR, Camera Overhaul, FT's Geology); GPL libraries stay separately installed soft dependencies.
 2. **D1.** Do we want a third Fabric server setup, "native `typhon:` blocks with vanilla clients", built on Polymer? It adds a dependency and a second client decode path next to our channel.
 3. **D5.** Where does `palette.cells` live: chunk PDC (Paper), chunk data attachment (Fabric), or our own region data on both?
 4. **Optional server pack.** Ever offer one, for example `item_model` bomb shapes and eruption sounds? If yes, who hosts it on Paper?
