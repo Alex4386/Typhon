@@ -1,10 +1,5 @@
 import { NavLink, useLocation } from 'react-router-dom';
-import {
-  LayoutDashboard,
-  Settings,
-  Wifi,
-  WifiOff,
-} from 'lucide-react';
+import { LayoutDashboard, Wifi, WifiOff } from 'lucide-react';
 import { VolcanoIcon } from '@/components/icons/VolcanoIcon';
 import { useConnectionStatus } from '@/hooks/useConnectionStatus';
 import { Badge } from '@/components/ui/badge';
@@ -21,11 +16,7 @@ import {
   SidebarRail,
 } from '@/components/ui/sidebar';
 
-const NAV_ITEMS = [
-  { to: '/', icon: LayoutDashboard, label: 'Overview' },
-  { to: '/volcanoes', icon: VolcanoIcon, label: 'Volcanoes' },
-  { to: '/settings', icon: Settings, label: 'Settings' },
-];
+const NAV_ITEMS = [{ to: '/', icon: LayoutDashboard, label: 'Overview' }];
 
 export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
   const { online } = useConnectionStatus();
@@ -68,11 +59,11 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
         <div className="px-2 py-1">
           {online ? (
             <Badge variant="secondary" className="w-full justify-center gap-1.5 py-1">
-              <Wifi className="size-3" /> Server Online
+              <Wifi className="size-3" /> Connected
             </Badge>
           ) : (
             <Badge variant="outline" className="w-full justify-center gap-1.5 py-1">
-              <WifiOff className="size-3" /> Offline
+              <WifiOff className="size-3" /> Not connected
             </Badge>
           )}
         </div>
