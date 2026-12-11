@@ -355,7 +355,7 @@ Where it lives:
 | Process | Code hook | Effect on metals |
 |---|---|---|
 | Mixing and recharge | `MagmaCells.intrude`, `Reservoir.blend`, dike delivery | Mass-weighted, like silica. A primitive recharge can push a pool into the chromite field (Irvine 1977). |
-| Crystallisation and settling | `Plumbing.kinetics` (`settledM3`), `PlumbingWorld.settle` (CUMULATE) | Cumulate gets D_bulk × C_pool; the pool is debited by mass balance. D_bulk from mineral D and modal proportions. |
+| Crystallisation and settling | `Plumbing.kinetics` (`settledM3`), `PlumbingWorld.settle` (CUMULATE) | The cumulate is mush at the packing fraction: crystals at D_bulk × C_melt, melt between them. The pool is debited by mass balance. D_bulk from mineral D and modal proportions (as built: `plumbing/Partition`). |
 | Assimilation, wall-rock melting | `PlumbingWorld.evolve` | Adds the rock's metals, S and C. Defaults by family: upper crust FeO 5.0 wt%, Cu 28 ppm, Ni 47, Cr 92, Au 1.5 ppb; lower crust FeO 8.6, Cu 26, Ni 88, Cr 215 (Rudnick & Gao 2003, verify). S and C only from natural rock (farm risk, ore-genesis.md). |
 | Fluid exsolution | `Plumbing.kinetics`, roof outgassing | Cu and Au leave with the fluid by a Cl-dependent partition (Candela & Holland 1984; Zajacz et al. 2008). This feeds the porphyry and epithermal paths of ore-genesis.md. Degassing also shifts fO2. |
 | Freezing in place | freeze branch of `PlumbingWorld.evolve` | Bulk kept, nothing segregates. The floor masses are booked to `ore.cells`. |
@@ -378,7 +378,7 @@ Partition values (verify, needs tables):
 
 Details:
 - SCSS from Smythe, Wood & Kiseeva 2017 (Am. Mineral. 102:795) or Fortin et al. 2015 (GCA). Above about FMQ+1 add the sulfate capacity.
-- Sulfide takes metals by C_sul = C_melt · D(R + 1)/(R + D) (Campbell & Naldrett 1979). D about 1000 for Cu, 10⁴ and more for Au (Mungall & Brenan 2014, verify). The melt is debited.
+- Sulfide takes metals by C_sul = D C₀ R/(R + D), the mass-balance form of Campbell & Naldrett 1979 for a sulfide that starts with no metal (the (R + 1) form is for one that does). D about 1000 for Cu, 10⁴ and more for Au (Mungall & Brenan 2014, verify). The melt is debited.
 - The magnetite crisis (Jenner et al. 2010, J. Petrol. 51:2445):
   - Magnetite takes Fe3+. By Fe3+ mass balance this lowers `fo2Dfmq` of an oxidised melt.
   - The S6+/S2− ratio is recomputed from fO2 (Jugo 2009). Sulfate turns to sulfide, and the melt reaches sulfide saturation.
@@ -391,6 +391,7 @@ Details:
 - Magnetite lava flows (El Laco) need an Fe-oxide melt in `LavaRheology` and `PhaseModel`. Out of scope.
 
 `PhaseModel` gains `scss(...)`, `scas(fO2)`, `oxideSaturationFeO(T, fO2)`, `chromiteCrSolubility(T, fO2)`, the S6+/S2− ratio and a mineral-D table.
+As built (steps 10 and 11) the functions differ; see "As built" below.
 
 ### How big, and where in the body
 
@@ -594,23 +595,20 @@ Step 8, 2026-12-11:
 - The default is the all-MORB mean (Gale et al. 2013, verify): FeO 10.4, MgO 7.6 wt%, Ni 100, Cr 250, Cu 80 ppm, Au and Pt + Pd 1 ppb, Cl 0.01 wt%, FMQ +0.1.
 - `MagmaCells.Section` keeps `feo`, `ni`, `cr`, `cu`, `au` per cell (`magma.cells` version 4). Mixed by volume wherever silica is: intrusion, recharge, sheets, the pool refresh.
 - A new body takes MgO, Cl, Pt + Pd and fO2 from its site's supply; cells outside a body read them from the supply too.
-- Not yet physics (steps 10 and 11):
-  - Assimilated rock brings no metals: the cell's metals are diluted, as its CO2 and S are.
-  - Settling has no partition: the cumulate takes the pool's metals and the pool keeps them.
-  - fO2 mixes linearly in log units.
+- fO2 mixes linearly in log units. (Assimilation and settling became physics in steps 10 and 11.)
 
 Step 9, 2026-12-11:
 - `plumbing/MantleMelting`: batch melting of the primitive mantle (McDonough & Sun 1995) with residual sulfide, and the hot-zone closure. Numbers, each with its source, are in the class.
   - Sulfide in the residue: (S_source − F · SCSS) / ((1 − F) · S of FeS). D of Cu, Au and Pt + Pd is the mass-weighted mean of sulfide and silicate D.
-  - The SCSS of a primary melt is a constant 1000 ppm (verify) until step 11 brings the SCSS function. That puts F_exh at 0.25.
+  - The SCSS of a primary melt is a constant 1000 ppm (verify). That puts F_exh at 0.25. Step 11 kept it (the SCSS function is a low-pressure fit).
   - Ni: olivine D by Hart and Davis at the melt's MgO, times the olivine share of the residue (0.6). The pyroxenes' Ni is left out.
   - FeO and MgO have flagged calibrated D (0.8 and 3.4), set so a 10 % melt is a primary MORB.
   - Cl is incompatible; arc sources carry slab Cl (200 ppm, so 0.1 wt% at F 0.2; Wallace 2005).
   - The S the melting gives is not yet applied: the supply keeps the S that `SiteSurvey` draws.
 - The closure: one Rayleigh step from 48 wt% to the supply's silica, f = exp(−ΔSiO2 / 15).
   - **Deviation:** not `plumbing.crystalSilicaDeficit` (6). With 6, andesite would be 13 % melt left, which strips Ni and Cr to nothing. Experiments reach andesite at about half crystallised (Sisson et al. 2005, verify), which is 15.
-  - No sulfide saturates in the hot zone and no oxide crystallises, so a 60 wt% supply has about 12 wt% FeO and 125–190 ppm Cu. Both are high for a calc-alkaline andesite. Step 11 corrects them.
-  - fO2 is carried unchanged.
+  - No sulfide saturated in the hot zone and no oxide crystallised, so a 60 wt% supply had about 12 wt% FeO and 125–190 ppm Cu. Step 11 changed that (below).
+  - fO2 is carried unchanged (held, as of step 11).
 - `plumbing/TectonicSetting`: ARC, RIFT, HOTSPOT, CRATON, OCEAN, each with F, source fO2 and source Cl. Arc source fO2 is MORB's, as Lee et al. 2012 argue; no high fixed arc value.
 - The setting is the setting `deep.province` (a new CHOICE type of setting: auto, arc, rift, hotspot, craton, ocean). It is live and may be set globally, per world and per volcano.
 - Precedence: the volcano's value, its world's, the global one, then what was inferred at the site, then OCEAN (most of the Earth's magma, Crisp 1984).
@@ -621,6 +619,33 @@ Step 9, 2026-12-11:
   - Host interface: `HostWorld.terrain(x, z)`. Fabric reads the world's noise router through `RandomState.sampleBlockValueUncached`; Paper does the same through a small reflective adapter (`TyphonTerrain`).
   - Without a noise generator both use the biome source's biome tags, mapped to the middle of the bands. A world that only says "land" (superflat) infers nothing.
   - Not yet tested against the terrain mods (Tectonic, Terralith, Lithostitched) or on a live server.
+
+Steps 10 and 11, 2026-12-11:
+- `plumbing/Partition`: the D table (silicate cumulate, sulfide, magnetite, fluid). `MantleMelting` takes its values from it.
+- `plumbing/Segregation`: the melt of a pool, and per kg of melt the fluid, Ti-magnetite and sulfide that leave it. `plumbing/MetalPhase` holds what left, in kg.
+- `PhaseModel`: `scssWt`, `sulfateFraction`, `ferricRatio`, `magnetiteProduct`.
+- Settling (`PlumbingWorld.settle`): partition as in the table above.
+  - Olivine's share of the cumulate falls from 0.2 at 52 wt% SiO2 to 0 at 57 (the TAS basalt and basaltic andesite limits; flagged).
+  - Pt + Pd and Cl stay in the pool: the cells do not keep them. MgO leaves the pool by its D but no cell keeps it.
+- Assimilation (`PlumbingWorld.assimilate`): the rock brings the metals and S of the crust of its silica, linear between the lower and upper crust of Rudnick & Gao 2003, held at the ends.
+  - Every rock does, frozen magma too (flagged). Vanilla ore melts the same way. CO2 is still only diluted.
+  - The rock's Pt + Pd, Cl and MgO are not kept (the cells do not store them).
+- Fluid loss: water that leaves a pool at its roof takes Cl (D 10) and Cu and Au (D = 9.1 × the fluid's Cl in mol/kg, Candela & Holland 1984). Booked as the pool's `fluid`.
+- Redox is one budget per 100 g of melt, n(Fe3+) + 8 n(S6+). **Deviation:** the note says Fe3+ mass balance. Sulfate reduced to sulfide takes its electrons from Fe2+, and leaving that out overstated the fall in fO2. Left out: SO2 degassing and H2 loss.
+- **Deviation: the oxide is Ti-magnetite,** not pure magnetite. Its ulvöspinel share comes from the melt's Fe3+/Fe2+, calibrated so it is half ulvöspinel at FMQ (flagged). Pure magnetite took Fe3+ two to one and drove a cooling basalt to FMQ − 4. Ti is not tracked.
+- Magnetite saturates at FeO · Fe2O3 = K(T), calibrated on two anchors near 1100 °C (flagged; see `magnetiteProduct`).
+- **Deviation: SCSS is Li & Ripley 2005,** not Smythe et al. 2017 or Fortin et al. 2015. Those need a full analysis; TiO2, Al2O3 and CaO are estimated from silica. About 1350 ppm for MORB at 1200 °C, 400 ppm for a wet andesite.
+  - No `scas` (no anhydrite phase), no chromite (deferred, as before).
+  - The primary melt's SCSS stays 1000 ppm: the fit is for low pressure.
+- The pool step (`Plumbing.kinetics` → `Segregation.step`): fluid, then Ti-magnetite, then sulfide. What separated floats, settles by hindered Stokes (`plumbing.crystalSize` for droplets too, flagged) and becomes the floor masses `sulfide` and `oxide` of the `Reservoir`.
+  - What floats dissolves again where the melt is undersaturated. The pool's mass is not reduced by the phases (flagged).
+- The magnetite crisis emerges: an andesite at FMQ + 1.5 grows magnetite near 1110 °C, falls to FMQ + 1.1 and saturates in sulfide near 1030 °C, which strips Cu.
+- Eruption: a reservoir books what leaves with the lava (`erupted`), the floating phases' share included. Sheets (`Dike`, `Sill`) have no floor masses yet.
+- A body that ends: a merged body's phases go to its heir. Otherwise what floats is spread into its cells (disseminated, not ore). Its floor masses stay at its floor cell as `FrozenFloor` in the volcano's `floors`.
+  - Until step 12 books `ore.cells`, that list is the ledger. A body that melts the floor cell again takes the masses back into its melt ("remelting of ledger ore").
+- The hot-zone closure now saturates sulfide and Ti-magnetite too. **Deviation:** its fO2 is held at the primary melt's (an open, long-lived system; flagged), since closed it fell below FMQ − 4.
+  - FeO now falls after oxides saturate: about 6.7 wt% at 60 wt% SiO2 (step 9 had 12).
+  - Sulfide saturates near 52 wt% SiO2 and strips the chalcophiles: at 60 wt% Cu is about 10 ppm, Au and Pt + Pd near 0. Real arc andesite has 30–60 ppm Cu and about 1 ppb Au. Arc sources have MORB's fO2 here and nothing in the crust oxidises them, so arc magma saturates early. Flagged.
 
 Each step is small and leaves the build green.
 
@@ -700,6 +725,7 @@ These answer the open questions. Where the text above differs, this section wins
 - Sillitoe 2010, Econ. Geol. 105:3 (porphyry).
 - Annen et al. 2006, J. Petrol. (hot zone).
 - Source melting as built (step 9; all verify): Gale et al. 2013, G-cubed 14:489 (MORB mean); Klein & Langmuir 1987, JGR 92:8089; Kelley et al. 2010, J. Petrol. 51:1711; Herzberg & Gazel 2009, Nature 458:619; Frost & McCammon 2008, Annu. Rev. Earth Planet. Sci. 36:389; Cottrell & Kelley 2011, EPSL 305:270; Wallace 2005, JVGR 140:217; Crisp 1984, JVGR 20:177; Mavrogenes & O'Neill 1999, GCA 63:1173; Kiseeva & Wood 2013, EPSL 383:68; Sisson et al. 2005, Contrib. Mineral. Petrol. 148:635; Hirose & Kushiro 1993, EPSL 114:477.
+- Steps 10 and 11 (verify): Li & Ripley 2005, Mineral. Deposita 40:218 (SCSS); Jugo et al. 2010, GCA 74:5926 (S6+/ΣS); Kress & Carmichael 1991, Contrib. Mineral. Petrol. 108:82 (Fe3+/Fe2+); Toplis & Carroll 1995, J. Petrol. 36:1137 (magnetite saturation); Buddington & Lindsley 1964, J. Petrol. 5:310 (Ti-magnetite); Naldrett 2004 (sulfide S); Webster 1992, Shinohara 1989 (Cl fluid/melt).
 - Cashman & Marsh 1988, Contrib. Mineral. Petrol. 99:292; Cashman 1993, Contrib. Mineral. Petrol. 113:126 (crystal growth, verify).
 - Vetere et al. 2015, Earth-Sci. Rev. 150:25–44 (glass-forming ability, critical cooling rate).
 - Fink & Manley 1987, GSA Spec. Pap. 212 (rhyolite flow structure).

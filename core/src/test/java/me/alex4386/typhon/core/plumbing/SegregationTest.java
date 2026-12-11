@@ -1,0 +1,304 @@
+package me.alex4386.typhon.core.plumbing;
+
+import com.google.gson.JsonObject;
+import me.alex4386.typhon.core.field.PhaseModel;
+import me.alex4386.typhon.core.physics.Magma;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Metals through settling, saturation, fluid loss and eruption (steps 10 and 11 of the palette note). */
+class SegregationTest {
+    // ---- the saturation functions ----
+
+    @Test
+    void scssIsThatOfBasaltAndFallsInAWetAndesite() {
+        double morb = PhaseModel.scssWt(1200, 1e8, 50.5, 10.4 * 0.84, 7.6, 0.2);
+        assertTrue(morb > 0.10 && morb < 0.20, "MORB at 1200 °C holds 1000–2000 ppm S as sulfide: " + morb);
+        double andesite = PhaseModel.scssWt(1000, 2e8, 60, 5.5, 3.5, 3);
+        assertTrue(andesite < 0.06, "a wet andesite holds a few hundred ppm: " + andesite);
+        assertTrue(PhaseModel.scssWt(1100, 1e8, 50.5, 8, 7, 0.2) < PhaseModel.scssWt(1200, 1e8, 50.5, 8, 7, 0.2), "colder holds less");
+        assertTrue(PhaseModel.scssWt(1200, 1e8, 50.5, 6, 7, 0.2) < PhaseModel.scssWt(1200, 1e8, 50.5, 10, 7, 0.2), "less FeO holds less");
+    }
+
+    @Test
+    void sulfateAndFerricIronFollowTheOxygenFugacity() {
+        assertEquals(0.5, PhaseModel.sulfateFraction(1.05), 1e-12, "half sulfate at FMQ + 1.05 (Jugo et al. 2010)");
+        assertTrue(PhaseModel.sulfateFraction(0) < 0.02 && PhaseModel.sulfateFraction(2) > 0.98);
+        assertEquals(0.16, Segregation.ferricShare(0.1), 1e-12, "MORB's Fe3+/ΣFe");
+        assertEquals(1.3, PhaseModel.dfmqOfFerricRatio(PhaseModel.ferricRatio(1.3)), 1e-9);
+        double nFe = 0.13, nS = 0.003, cap = Segregation.capacity(nFe, nS, 0.7);
+        assertEquals(0.7, Segregation.solveDfmq(nFe, nS, cap), 1e-9, "the redox budget gives back its fO2");
+    }
+
+    @Test
+    void tiMagnetiteIsRicherInUlvospinelWhereTheMeltIsReduced() {
+        assertEquals(0.5, Segregation.ulvospinel(0), 0.05, "about half ulvöspinel at FMQ");
+        assertTrue(Segregation.ulvospinel(-1) > Segregation.ulvospinel(0));
+        assertTrue(Segregation.ulvospinel(2.5) < 0.1, "near-pure magnetite in an oxidised melt");
+    }
+
+    private static Segregation.Melt arcAndesite() {
+        Segregation.Melt m = new Segregation.Melt();
+        m.silicaWt = 60;
+        m.waterWt = 3;
+        m.feoWt = 9;
+        m.mgoWt = 3;
+        m.sulfurWt = 0.1;
+        m.clWt = 0.1;
+        m.niPpm = 30;
+        m.crPpm = 50;
+        m.cuPpm = 100;
+        m.auPpb = 2;
+        m.pgePpb = 1;
+        m.pressurePa = 2e8;
+        m.fo2Dfmq = 1.5;
+        return m;
+    }
+
+    /**
+     * The magnetite crisis (Jenner et al. 2010): an oxidised melt cooling in a closed body grows
+     * magnetite, which takes Fe3+; its fO2 falls, sulfate turns to sulfide, and sulfide saturates and
+     * strips Cu. Held at its fO2, the same melt reaches sulfide saturation later, or not at all.
+     */
+    @Test
+    void magnetiteMakesAnOxidisedMeltSaturateInSulfide() {
+        Segregation.Melt closed = arcAndesite(), held = arcAndesite();
+        double firstOxide = Double.NaN, firstSulfide = Double.NaN, heldSulfide = Double.NaN, fo2AtSulfide = Double.NaN, sulfateBefore = Double.NaN;
+        for (double t = 1150; t >= 950; t -= 5) {
+            closed.temperatureC = held.temperatureC = t;
+            boolean oxide = Segregation.magnetite(closed, 0, false).massKg > 0;
+            if (oxide && firstOxide != firstOxide) {
+                firstOxide = t;
+                sulfateBefore = PhaseModel.sulfateFraction(1.5);
+            }
+            if (firstOxide != firstOxide)
+                assertTrue(closed.sulfurWt < closed.saturationSWt(), "no sulfide before the oxide: the sulfate keeps S in the melt");
+            if (Segregation.sulfide(closed, false).massKg > 0 && firstSulfide != firstSulfide) {
+                firstSulfide = t;
+                fo2AtSulfide = closed.fo2Dfmq;
+            }
+            Segregation.magnetite(held, 0, true);
+            if (Segregation.sulfide(held, true).massKg > 0 && heldSulfide != heldSulfide) heldSulfide = t;
+        }
+        assertTrue(firstOxide > firstSulfide, "magnetite first (" + firstOxide + " °C), sulfide after (" + firstSulfide + " °C)");
+        assertTrue(fo2AtSulfide < 1.5 - 0.3, "the fO2 fell: FMQ " + fo2AtSulfide);
+        assertTrue(PhaseModel.sulfateFraction(fo2AtSulfide) < sulfateBefore, "sulfate turned to sulfide");
+        assertTrue(!(heldSulfide >= firstSulfide), "held at its fO2 it saturates later: " + heldSulfide + " against " + firstSulfide);
+        assertTrue(closed.cuPpm < 0.8 * 100, "the sulfide took Cu: " + closed.cuPpm);
+    }
+
+    @Test
+    void theFluidTakesMoreCopperWhenItCarriesMoreChlorine() {
+        Segregation.Melt poor = arcAndesite(), rich = arcAndesite();
+        poor.clWt = 0.02;
+        rich.clWt = 0.3;
+        MetalPhase a = Segregation.fluid(poor, 0.02), b = Segregation.fluid(rich, 0.02);
+        assertTrue(b.cuKg > 3 * a.cuKg, "Cu " + a.cuKg + " against " + b.cuKg);
+        assertEquals(100 - b.cuKg * 1e6, rich.cuPpm, 1e-9, "the melt lost what the fluid took");
+        assertEquals(0.3 - b.clKg * 100, rich.clWt, 1e-12);
+    }
+
+    // ---- a body ----
+
+    private static PlumbingRig rig() {
+        return new PlumbingRig().crust(-1500).observe(40).dynamics(0, 1e10);
+    }
+
+    private static Reservoir body(PlumbingRig rig) {
+        rig.plumbing.intrude(Plumbing.Intrusion.SILL, 1.5e7, 300);
+        for (int i = 0; i < 400 && rig.plumbing.reservoirs().isEmpty(); i++) rig.tick(60);
+        assertFalse(rig.plumbing.reservoirs().isEmpty(), "a body formed");
+        rig.run(3, 60);
+        return rig.plumbing.reservoirs().get(0);
+    }
+
+    /** FeO, Ni, Cr, Cu, Au (as kept per cell) times volume, and Pt + Pd and Cl. */
+    private static double[] perVolume(Magma.Metals m, double v) {
+        return new double[] {m.feoWt() * v, m.niPpm() * v, m.crPpm() * v, m.cuPpm() * v, m.auPpb() * v, m.pgePpb() * v, m.clWt() * v};
+    }
+
+    @Test
+    void settlingPartitionsTheMetalsAndLosesNone() {
+        PlumbingRig rig = rig();
+        Reservoir r = body(rig);
+        r.magma = r.magma.withTemperature(r.magma.temperatureC(), 0.2);
+        double[] before = perVolume(r.magma.metals(), r.volumeM3);
+        double volume = r.volumeM3;
+        r.settledM3 = 0.4 * 0.25 * volume;
+        rig.world.settle(r, 6);
+        assertTrue(r.volumeM3 < volume, "cells became cumulate");
+        double[] after = perVolume(r.magma.metals(), r.volumeM3);
+        int[] at = new int[3];
+        double cumulateNi = 0, cumulateCu = 0, cumulateV = 0;
+        for (int c = 0; c < r.cells(); c++) {
+            MagmaCells.Section sec = r.sections[c];
+            int i = r.cells[c];
+            if ((sec.flags[i] & MagmaCells.CUMULATE) == 0) continue;
+            ReservoirFinder.position(r, c, at);
+            double v = sec.m[i] * sec.domain.grid.volumeM3(at[1]);
+            double[] cell = perVolume(sec.metals(i, Magma.Metals.BASALT), v);
+            for (int k = 0; k < 5; k++) after[k] += cell[k];
+            cumulateNi += cell[1];
+            cumulateCu += cell[3];
+            cumulateV += v;
+        }
+        for (int k = 0; k < 7; k++) assertEquals(before[k], after[k], 1e-6 * Math.abs(before[k]), "metal " + k + " is kept");
+        assertTrue(cumulateNi / cumulateV > r.magma.metals().niPpm(), "olivine takes Ni into the cumulate");
+        assertTrue(cumulateCu / cumulateV < r.magma.metals().cuPpm(), "Cu stays in the melt");
+        assertEquals(before[5], r.magma.metals().pgePpb() * r.volumeM3, 1e-6 * before[5], "Pt + Pd go to a cumulate only through sulfide: the pool keeps them");
+    }
+
+    private static double[] kg(MetalPhase... phases) {
+        double[] sum = new double[7];
+        for (MetalPhase p : phases) {
+            sum[0] += p.feKg;
+            sum[1] += p.niKg;
+            sum[2] += p.crKg;
+            sum[3] += p.cuKg;
+            sum[4] += p.auKg;
+            sum[5] += p.pgeKg;
+            sum[6] += p.sKg;
+        }
+        return sum;
+    }
+
+    private static double[] held(Reservoir r) {
+        return kg(Segregation.contents(r.magma, (r.volumeM3 + r.excessM3) * r.magma.density()), r.sulfideSuspended, r.oxideSuspended, r.sulfide,
+                r.oxide, r.fluid, r.erupted);
+    }
+
+    /** An oxidised andesite in a body: magnetite, then sulfide, separate and settle; part of it erupts. No metal is made or lost. */
+    @Test
+    void saturationSettlingAndEruptionKeepTheMetals() {
+        PlumbingRig rig = rig();
+        Reservoir r = body(rig);
+        r.excessM3 = 0;
+        Magma.Metals arc = new Magma.Metals(9, 3, 30, 50, 100, 2, 1, 0.1, 1.5);
+        r.magma = new Magma(60, 1000, 3, 0, 0.1, 0.2, arc);
+        double[] before = held(r);
+        for (int i = 0; i < 30; i++) Segregation.step(r, r.lithostaticPa, 86400, 1e6, 0.002);
+        assertTrue(r.oxide.massKg > 0, "magnetite settled");
+        assertTrue(r.sulfide.massKg > 0, "sulfide settled");
+        assertTrue(r.fluid.cuKg > 0, "the fluid took Cu");
+        assertTrue(r.sulfide.cuKg / r.sulfide.massKg > 1e3 * r.magma.metals().cuPpm() * 1e-6, "the sulfide is rich in Cu");
+        double[] mid = held(r);
+        for (int k = 0; k < 7; k++) assertEquals(before[k], mid[k], 1e-9 * Math.abs(before[k]), "element " + k + " through saturation");
+        double out = 0.2 * r.volumeM3;
+        r.excessM3 -= out;
+        r.withdraw(out, null);
+        assertTrue(r.erupted.cuKg > 0);
+        double[] after = held(r);
+        for (int k = 0; k < 7; k++) assertEquals(before[k], after[k], 1e-9 * Math.abs(before[k]), "element " + k + " through eruption");
+    }
+
+    /** Basalt below its SCSS and its magnetite product separates nothing, so nothing segregates and no floor is left. */
+    @Test
+    void barrenBasaltSegregatesNothing() {
+        PlumbingRig rig = rig();
+        Reservoir r = body(rig);
+        rig.run(40, 600);
+        r = rig.plumbing.reservoirs().get(0);
+        Segregation.Melt melt = Segregation.Melt.of(r.magma, r.lithostaticPa);
+        assertTrue(melt.sulfurWt < melt.saturationSWt(), "undersaturated: " + melt.sulfurWt + " < " + melt.saturationSWt());
+        assertTrue(r.sulfide.empty() && r.sulfideSuspended.empty() && r.oxide.empty() && r.oxideSuspended.empty(), "nothing separated");
+        assertTrue(rig.plumbing.floors.isEmpty());
+    }
+
+    @Test
+    void meltedWallRockBringsTheMetalsAndSulfurOfTheCrust() {
+        PlumbingRig rig = rig();
+        Reservoir r = body(rig);
+        MagmaCells.Section sec = r.sections[0];
+        int i = r.cells[0];
+        double m = sec.m[i], cu = sec.cu[i], s = sec.sulfur[i], add = 0.25;
+        double rockS = PlumbingWorld.assimilate(sec, i, m, add, Segregation.UPPER_CRUST_SILICA);
+        assertEquals(0.0621, rockS, 1e-9, "upper crust S (Rudnick & Gao 2003)");
+        assertEquals((cu * m + 28 * add) / (m + add), sec.cu[i], 1e-3, "upper crust Cu");
+        assertEquals((s * m + rockS * add) / (m + add), sec.sulfur[i], 1e-6);
+        assertEquals(8.57, Segregation.crust(45, 0).feoWt(), 1e-9, "rock of basalt's silica: the lower crust's, held at the end");
+    }
+
+    /**
+     * Sill basalt that melts and takes up S-bearing felsic crust: the silica it gains and the FeO it
+     * loses lower its SCSS, the S of the crust is added, and the heat that melting the rock took cools
+     * it (to 1100 °C here, less than the full cost of heating and melting that much rock from cold).
+     * Sulfide separates and settles to the floor. The same body without the crust does not saturate.
+     */
+    @Test
+    void assimilatingSulfurBearingCrustMakesASulfideFloor() {
+        PlumbingRig rig = rig(), control = rig();
+        Reservoir r = body(rig), plain = body(control);
+        double share = 0.6;
+        for (int c = 0; c < r.cells(); c++) {
+            MagmaCells.Section sec = r.sections[c];
+            int i = r.cells[c];
+            double m = sec.m[i], add = share * m;
+            PlumbingWorld.assimilate(sec, i, m, add, Segregation.UPPER_CRUST_SILICA);
+            sec.silica[i] = (float) ((sec.silica[i] * m + Segregation.UPPER_CRUST_SILICA * add) / (m + add));
+            sec.flags[i] &= ~MagmaCells.POOLED;
+            int[] at = new int[3];
+            ReservoirFinder.position(r, c, at);
+            var kind = rig.heat.material(at[0], at[1], at[2]);
+            double t = rig.heat.temperatureC(at[0], at[1], at[2]);
+            rig.heat.addJ(at[0], at[1], at[2], sec.domain.grid.volumeM3(at[1]) * (rig.heat.enthalpyJPerM3(kind, 1100) - rig.heat.enthalpyJPerM3(kind, t)));
+        }
+        r.stale = true;
+        for (int k = 0; k < 40; k++) {
+            rig.tick(3600);
+            control.tick(3600);
+        }
+        r = rig.plumbing.reservoirs().get(0);
+        plain = control.plumbing.reservoirs().get(0);
+        assertTrue(r.sulfide.massKg > 0, "a sulfide floor: " + r.sulfide.massKg + " kg; pool " + r.magma);
+        assertTrue(r.sulfide.cuKg > 0 && r.sulfide.niKg > 0 && r.sulfide.feKg > 0);
+        assertTrue(plain.sulfide.empty() && plain.sulfideSuspended.empty(), "plain basalt stays undersaturated");
+    }
+
+    @Test
+    void phasesAndFrozenFloorsSurviveTheJson() throws IOException {
+        Reservoir r = new Reservoir(5);
+        r.sulfide.massKg = 1e6;
+        r.sulfide.cuKg = 3e4;
+        r.oxideSuspended.feKg = 2e5;
+        r.floorX = 3;
+        r.floorY = -40;
+        r.floorZ = -7;
+        JsonObject o = r.toJson();
+        Reservoir back = Reservoir.fromJson(o);
+        assertEquals(r.sulfide.toJson(), back.sulfide.toJson());
+        assertEquals(r.oxideSuspended.toJson(), back.oxideSuspended.toJson());
+        assertEquals(-40, back.floorY);
+        FrozenFloor f = FrozenFloor.of(r);
+        assertTrue(r.sulfide.empty(), "the floor mass left the body");
+        FrozenFloor read = FrozenFloor.fromJson(f.toJson());
+        assertEquals(f.sulfide.toJson(), read.sulfide.toJson());
+        assertEquals(3, read.x);
+    }
+
+    /** A frozen floor that a new body melts goes back into its melt: no metal is lost. */
+    @Test
+    void aRemeltedFloorReturnsItsMetals() {
+        PlumbingRig rig = rig();
+        Reservoir r = body(rig);
+        r.excessM3 = 0;
+        MetalPhase sulfide = new MetalPhase(), oxide = new MetalPhase();
+        sulfide.massKg = 1e6;
+        sulfide.sKg = 3.6e5;
+        sulfide.feKg = 5.4e5;
+        sulfide.cuKg = 1e5;
+        sulfide.niKg = 0;
+        oxide.massKg = 2e6;
+        oxide.feKg = 1.4e6;
+        double[] before = held(r), phases = kg(sulfide, oxide);
+        double fo2 = r.magma.metals().fo2Dfmq();
+        Segregation.redissolve(r, r.lithostaticPa, sulfide, oxide);
+        double[] after = held(r);
+        for (int k = 0; k < 7; k++) assertEquals(before[k] + phases[k], after[k], 1e-6 * Math.max(1, before[k] + phases[k]), "element " + k);
+        assertTrue(r.magma.metals().fo2Dfmq() > fo2, "magnetite brings Fe3+");
+    }
+}

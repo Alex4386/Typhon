@@ -57,8 +57,8 @@ class MantleMeltingTest {
         assertTrue(melt(F_EXH + 0.05).cuPpm() < at.cuPpm());
         assertTrue(melt(F_EXH + 0.05).auPpb() < at.auPpb());
         // a small-degree melt is poor in gold, a plume melt fertile
-        Magma.Metals rift = MantleMelting.supply(TectonicSetting.RIFT, MantleMelting.PRIMARY_SILICA_WT);
-        Magma.Metals plume = MantleMelting.supply(TectonicSetting.HOTSPOT, MantleMelting.PRIMARY_SILICA_WT);
+        Magma.Metals rift = MantleMelting.supply(TectonicSetting.RIFT, MantleMelting.PRIMARY_SILICA_WT, 0.5);
+        Magma.Metals plume = MantleMelting.supply(TectonicSetting.HOTSPOT, MantleMelting.PRIMARY_SILICA_WT, 0.5);
         assertTrue(plume.auPpb() > 10 * rift.auPpb(), "plume " + plume.auPpb() + " ppb Au, rift " + rift.auPpb());
     }
 
@@ -80,6 +80,6 @@ class MantleMeltingTest {
     @Test
     void eachSettingsSupplyIsFinite() {
         for (TectonicSetting s : TectonicSetting.values())
-            for (double silica = 44; silica <= 80; silica += 4) assertTrue(MantleMelting.supply(s, silica).finite(), s + " at " + silica);
+            for (double silica = 44; silica <= 80; silica += 4) assertTrue(MantleMelting.supply(s, silica, 2).finite(), s + " at " + silica);
     }
 }

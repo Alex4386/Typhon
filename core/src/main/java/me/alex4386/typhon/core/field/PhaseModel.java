@@ -91,6 +91,82 @@ public final class PhaseModel {
         return solidus + span * Math.pow(u, p);
     }
 
+    // ---- sulfur, iron redox and the saturation of sulfide and magnetite (palette note, step 11) ----
+
+    /**
+     * S6+/ΣS of a melt at an oxygen fugacity, log units relative to FMQ: 1 / (1 + 10^(2.1 − 2 ΔFMQ))
+     * (Jugo et al. 2010, GCA 74:5926; verify). Half sulfate at FMQ + 1.05.
+     */
+    public static double sulfateFraction(double dfmq) {
+        return 1 / (1 + Math.pow(10, 2.1 - 2 * dfmq));
+    }
+
+    /**
+     * Fe3+/Fe2+ of a melt at an oxygen fugacity relative to FMQ. The slope is Kress &amp; Carmichael's
+     * (1991, Contrib. Mineral. Petrol. 108:82): d log(Fe2O3/FeO) / d log fO2 = 0.196. Their temperature
+     * term nearly cancels the slope of the FMQ buffer, so at a fixed ΔFMQ the ratio barely moves with
+     * temperature and is taken as constant. Their composition terms are left out: the ratio is anchored
+     * at MORB, Fe3+/ΣFe 0.16 at FMQ + 0.1 (Cottrell &amp; Kelley 2011, EPSL 305:270; verify).
+     */
+    public static double ferricRatio(double dfmq) {
+        return FERRIC_RATIO_MORB * Math.pow(10, KRESS_CARMICHAEL_SLOPE * (dfmq - MORB_DFMQ));
+    }
+
+    /** The oxygen fugacity (relative to FMQ) at which a melt has a Fe3+/Fe2+ ratio: the inverse of {@link #ferricRatio}. */
+    public static double dfmqOfFerricRatio(double ratio) {
+        return MORB_DFMQ + Math.log10(Math.max(1e-12, ratio) / FERRIC_RATIO_MORB) / KRESS_CARMICHAEL_SLOPE;
+    }
+
+    private static final double KRESS_CARMICHAEL_SLOPE = 0.196, MORB_DFMQ = 0.1, FERRIC_RATIO_MORB = 0.16 / 0.84;
+
+    /**
+     * Sulfur at sulfide saturation (wt%, as sulfide S2−): Li &amp; Ripley 2005 (Mineral. Deposita 40:218; verify),
+     * ln X_S = −1.76 − 0.474 · 10⁴/T − 0.021 P + 5.559 X_FeO + 2.565 X_TiO2 + 2.709 X_CaO − 3.192 X_SiO2 − 3.049 X_H2O,
+     * T in K, P in kbar, X mole fractions. About 1500 ppm for MORB at 1200 °C, a few hundred for a wet andesite.
+     *
+     * <p>The palette note named Smythe et al. 2017 or Fortin et al. 2015. Both need a full major-element
+     * analysis; core carries SiO2, FeO, MgO and H2O, so the simpler fit is used. TiO2, CaO and Al2O3 are
+     * estimated from silica ({@link #majorOxides}); FeO is the ferrous iron, since sulfide capacity goes with Fe2+.
+     *
+     * @param ferrousFeoWt FeO of the melt as Fe2+ only (wt%)
+     */
+    public static double scssWt(double tC, double pressurePa, double silicaWt, double ferrousFeoWt, double mgoWt, double waterWt) {
+        double[] m = majorOxides(silicaWt);
+        double nSi = silicaWt / 60.08, nTi = m[0] / 79.87, nAl = m[1] / 101.96, nCa = m[2] / 56.08, nFe = Math.max(0, ferrousFeoWt) / 71.844,
+                nMg = Math.max(0, mgoWt) / 40.30, nAlk = m[3], nH2o = Math.max(0, waterWt) / 18.015;
+        double total = nSi + nTi + nAl + nCa + nFe + nMg + nAlk + nH2o;
+        double kbar = Math.max(0, pressurePa) / 1e8, tK = tC + 273.15;
+        double lnX = -1.76 - 0.474e4 / tK - 0.021 * kbar + 5.559 * nFe / total + 2.565 * nTi / total + 2.709 * nCa / total
+                - 3.192 * nSi / total - 3.049 * nH2o / total;
+        // a mole fraction of S in a melt whose mean formula weight is 100 g over the moles of oxide
+        return Math.exp(lnX) * 32.06 * total;
+    }
+
+    /**
+     * TiO2, Al2O3, CaO (wt%) and the moles per 100 g of Na2O + K2O that core does not track, from silica:
+     * linear between the MORB mean (Gale et al. 2013: SiO2 50.5, TiO2 1.68, Al2O3 14.7, CaO 11.4) and
+     * the upper crust (Rudnick &amp; Gao 2003: SiO2 66.6, TiO2 0.64, Al2O3 15.4, CaO 3.59), held at the
+     * ends (verify). Alkalis are {@link IgneousRock#alkaliWt}, two parts Na2O to one of K2O by mass (flagged).
+     */
+    static double[] majorOxides(double silicaWt) {
+        double u = Math.clamp((silicaWt - 50.5) / (66.6 - 50.5), 0, 1);
+        double alk = IgneousRock.alkaliWt(silicaWt);
+        return new double[] {1.68 + u * (0.64 - 1.68), 14.7 + u * (15.4 - 14.7), 11.4 + u * (3.59 - 11.4),
+                alk * (2.0 / 3 / 61.98 + 1.0 / 3 / 94.20)};
+    }
+
+    /**
+     * The solubility product of magnetite in a melt, FeO · Fe2O3 in wt% each, at which magnetite
+     * saturates: ln K = ln 20 + 15600 (1/1373 − 1/T). A flagged calibration on two anchors cited from
+     * memory (verify): a ferrobasalt of 12.8 wt% FeOt saturates at about 1100 °C at FMQ (Toplis &amp;
+     * Carroll 1995, J. Petrol. 36:1137), as does an arc basaltic andesite of about 9 wt% at FMQ + 1.7;
+     * both give a product near 20. The temperature term is the rise of about 35 °C per log unit of fO2
+     * that Toplis &amp; Carroll found for the saturation temperature.
+     */
+    public static double magnetiteProduct(double tC) {
+        return 20 * Math.exp(15600 * (1 / 1373.0 - 1 / (tC + 273.15)));
+    }
+
     /**
      * The silica class of a magma, by the limits of 52 and 63 wt% that {@code LavaRheology.rock} uses for
      * lava. Its {@link PlutonicRock#volcanic} kind is the heat field's law. The block a frozen body is

@@ -28,6 +28,8 @@ final class ReservoirFinder {
     long relabels, cellsLabelled;
     /** Id of each reservoir the last relabels removed, to the id of the one most of its cells joined; read and cleared by the world's step. */
     final Int2IntOpenHashMap heirs = new Int2IntOpenHashMap();
+    /** Reservoirs the last relabels removed that merged into none and left floor masses; read and cleared by the world's step. */
+    final ArrayList<Reservoir> ended = new ArrayList<>();
 
     ReservoirFinder(MagmaCells cells) {
         this.cells = cells;
@@ -193,6 +195,9 @@ final class ReservoirFinder {
                 heirs.put(old.id, heir);
                 now.get(heir).pendingJ += old.pendingJ;
                 old.pendingJ = 0;
+                now.get(heir).inherit(old);
+            } else if (!old.sulfide.empty() || !old.oxide.empty() || !old.sulfideSuspended.empty() || !old.oxideSuspended.empty()) {
+                ended.add(old);
             }
             if (heir != 0 && old.excessM3 > 0) {
                 recharge(now.get(heir), old.excessM3, old.magma);
@@ -235,6 +240,7 @@ final class ReservoirFinder {
         double feo = 0, ni = 0, cr = 0, cu = 0, au = 0;
         double silica = 0, h2o = 0, co2 = 0, sulfur = 0, enthalpy = 0, weight = 0, minC = Double.POSITIVE_INFINITY, maxC = Double.NEGATIVE_INFINITY;
         int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE, roofY = Integer.MIN_VALUE;
+        int floorY = Integer.MAX_VALUE, floorX = 0, floorZ = 0;
         if (r.pendingJ != 0 && r.cellCount > 0) {
             // the heat recharge brought goes into the cells by their volume
             double total = 0;
@@ -293,6 +299,11 @@ final class ReservoirFinder {
             maxX = Math.max(maxX, x + size);
             minZ = Math.min(minZ, z);
             maxZ = Math.max(maxZ, z + size);
+            if (y < floorY || y == floorY && Math.abs(x - r.centreX) + Math.abs(z - r.centreZ) < Math.abs(floorX - r.centreX) + Math.abs(floorZ - r.centreZ)) {
+                floorY = y;
+                floorX = x;
+                floorZ = z;
+            }
             if (y > roofY || y == roofY && Math.abs(x - r.centreX) + Math.abs(z - r.centreZ) < Math.abs(r.roofX - r.centreX) + Math.abs(r.roofZ - r.centreZ)) {
                 roofY = y;
                 r.roofX = x;
@@ -304,6 +315,9 @@ final class ReservoirFinder {
             return;
         }
         r.roofY = roofY;
+        r.floorX = floorX;
+        r.floorY = floorY;
+        r.floorZ = floorZ;
         r.volumeM3 = volume;
         r.centreX = sx / volume;
         r.centreZ = sz / volume;

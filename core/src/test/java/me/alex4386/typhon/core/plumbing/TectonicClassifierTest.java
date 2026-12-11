@@ -133,12 +133,12 @@ class TectonicClassifierTest {
         PlumbingRig rig = new PlumbingRig();
         rig.plumbing.site().inferred = TectonicSetting.ARC;
         rig.plumbing.sourceMetals();
-        double silica = rig.plumbing.site().supply.silicaWt();
-        assertEquals(MantleMelting.supply(TectonicSetting.ARC, silica), rig.plumbing.site().supply.metals());
+        double silica = rig.plumbing.site().supply.silicaWt(), water = rig.plumbing.site().supply.waterWt();
+        assertEquals(MantleMelting.supply(TectonicSetting.ARC, silica, water), rig.plumbing.site().supply.metals());
         assertEquals(rig.plumbing.site().supply.metals(), rig.plumbing.manualMagma.metals(), "the vent's magma follows");
         rig.settings.set(Settings.DEEP_PROVINCE, Settings.DEEP_PROVINCE.choiceIndex("hotspot"));
         rig.plumbing.sourceMetals();
-        assertEquals(MantleMelting.supply(TectonicSetting.HOTSPOT, silica), rig.plumbing.site().supply.metals());
+        assertEquals(MantleMelting.supply(TectonicSetting.HOTSPOT, silica, water), rig.plumbing.site().supply.metals());
         assertEquals(silica, rig.plumbing.site().supply.silicaWt(), "nothing but the metals changes");
         assertTrue(Arrays.asList(Settings.DEEP_PROVINCE.choices.toArray()).contains("ocean"));
     }

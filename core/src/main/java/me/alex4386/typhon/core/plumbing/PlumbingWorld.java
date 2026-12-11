@@ -372,6 +372,21 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         return (melt - melted) * (1 - m) / (1 - melted);
     }
 
+    /**
+     * The composition of a cell whose magma ({@code m}) took up {@code add} of molten wall rock:
+     * CO2 is diluted (the rock's carbon is left out), the rock brings the S and metals of the crust of
+     * its silica (Segregation.crust). Silica and water are the caller's.
+     *
+     * @return the rock's S (wt%)
+     */
+    static double assimilate(MagmaCells.Section sec, int i, double m, double add, double rockSilica) {
+        double now = m + add, rockS = Segregation.crustSulfurWt(rockSilica);
+        sec.co2[i] = (float) (sec.co2[i] * m / now);
+        sec.sulfur[i] = (float) ((sec.sulfur[i] * m + rockS * add) / now);
+        sec.mixMetals(i, m, Segregation.crust(rockSilica, 0), add, now);
+        return rockS;
+    }
+
     private void evolve(MagmaCells.Section sec, HeatSection hs, boolean heatStepped) {
         CellGrid grid = sec.domain.grid;
         int cellCount = sec.m.length, n = grid.side, size = 1 << grid.shift;
@@ -382,7 +397,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         Plumbing owner = owner(sec.domain.ownerUid());
         double lockUp = owner == null ? 0.5 : owner.lockUp();
         int sx = Keys.sectionX(sec.key) << 4, sy = Keys.sectionY(sec.key) << 4, sz = Keys.sectionZ(sec.key) << 4;
-        double assimilated = 0, silica = 0, h2o = 0, hot = 0, frozenM3 = 0, frozenSilica = 0;
+        double assimilated = 0, silica = 0, h2o = 0, sulfur = 0, hot = 0, frozenM3 = 0, frozenSilica = 0;
         int molten = 0;
         boolean touched = false;
         for (int i = 0; i < cellCount; i++) {
@@ -397,10 +412,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
                     double add = assimilated(m, sec.melted[i], melt), now = m + add;
                     sec.silica[i] = (float) ((sec.silica[i] * m + rockSilica * add) / now);
                     sec.h2o[i] = (float) ((sec.h2o[i] * m + rockWater * add) / now);
-                    sec.co2[i] = (float) (sec.co2[i] * m / now);
-                    sec.sulfur[i] = (float) (sec.sulfur[i] * m / now);
-                    // the rock brings no metals yet: they are diluted, as CO2 and S are (its own metals: a later step)
-                    sec.mixMetals(i, m, Magma.Metals.BASALT, 0, now);
+                    double rockS = assimilate(sec, i, m, add, rockSilica);
                     if (m == 0 && sec.sheetM[i] == 0) sec.used++;
                     sec.melted[i] = (float) melt;
                     sec.m[i] = m = (float) Math.min(1, now);
@@ -408,6 +420,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
                     assimilated += v;
                     silica += v * rockSilica;
                     h2o += v * rockWater;
+                    sulfur += v * rockS;
                     hot += v * temperature;
                     touched = true;
                     if (m >= MagmaCells.MAJORITY)
@@ -470,13 +483,22 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         if (owner == null) owner = nearest(sx + 8, sz + 8);
         if (owner == null) return;
         if (assimilated > 0)
-            owner.budget.add(MagmaBudget.ASSIMILATED, assimilated, new Magma(silica / assimilated, hot / assimilated, h2o / assimilated, 0, 0, 0));
+            owner.budget.add(MagmaBudget.ASSIMILATED, assimilated, new Magma(silica / assimilated, hot / assimilated, h2o / assimilated, 0, sulfur / assimilated, 0));
         if (frozenM3 > 0) owner.budget.add(MagmaBudget.FROZEN, frozenM3, new Magma(frozenSilica / frozenM3, 700, 0, 0, 0, 1));
     }
 
     private void relabel() {
         ArrayList<Reservoir> orphaned = new ArrayList<>();
         finder.relabel(orphaned);
+        for (Reservoir old : finder.ended) {
+            // what still floated in it stays in its cells, spread through the rock; its floor masses stay where its floor was,
+            // with the volcano that kept the body
+            disseminate(old);
+            Plumbing keeper = owner(old.ownerUid);
+            if (keeper == null) keeper = nearest(old.floorX, old.floorZ);
+            if (keeper != null && old.floorY != Integer.MIN_VALUE && (!old.sulfide.empty() || !old.oxide.empty())) keeper.floors.add(FrozenFloor.of(old));
+        }
+        finder.ended.clear();
         for (Reservoir old : orphaned) {
             // what it stored elastically stays where its roof was
             ScaleDomain domain = cells.domainAt(old.roofX, old.roofZ);
@@ -520,6 +542,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         r.crustDensityKgPerM3 = owner.site.crust.meanDensity(r.topM, owner.site.crust.surfaceM());
         r.ruptureLimitPa = 2 * owner.site.crust.tensileStrengthPa(r.topM);
         r.changed();
+        remelt(r);
         if (r.holdState && r.heldC == r.heldC) {
             // hold: every cell of the body is put back at the temperature it is held at (the heat is the hold's)
             BlockKind law = MagmaCells.law(r.magma.silicaWt());
@@ -535,11 +558,68 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     }
 
     /**
+     * Puts the sulfide and oxide that still floated in a body that is gone back into the composition
+     * of its cells, by their volume: grains and droplets frozen in place are part of the rock,
+     * not a segregation. Pt + Pd and Cl, which the cells do not keep, are left out (flagged).
+     */
+    void disseminate(Reservoir old) {
+        MetalPhase spread = new MetalPhase();
+        spread.add(old.sulfideSuspended.take(1));
+        spread.add(old.oxideSuspended.take(1));
+        if (spread.empty()) return;
+        // by the magma of each cell; where none is left (it froze), by the cells' volume: their arrays keep the metals either way
+        double total = 0, volume = 0;
+        int[] at = new int[3];
+        for (int c = 0; c < old.cellCount; c++) {
+            ReservoirFinder.position(old, c, at);
+            MagmaCells.Section sec = old.sections[c];
+            double cell = sec.domain.grid.volumeM3(at[1]);
+            total += sec.m[old.cells[c]] * cell;
+            volume += cell;
+        }
+        boolean byMagma = total > 0;
+        double kg = (byMagma ? total : volume) * old.magma.density();
+        if (!(kg > 0)) return;
+        for (int c = 0; c < old.cellCount; c++) {
+            MagmaCells.Section sec = old.sections[c];
+            int i = old.cells[c];
+            if (byMagma && !(sec.m[i] > 0)) continue;
+            sec.feo[i] += (float) (Partition.feoOfFe(spread.feKg) / kg * 100);
+            sec.ni[i] += (float) (spread.niKg / kg * 1e6);
+            sec.cr[i] += (float) (spread.crKg / kg * 1e6);
+            sec.cu[i] += (float) (spread.cuKg / kg * 1e6);
+            sec.au[i] += (float) (spread.auKg / kg * 1e9);
+            sec.sulfur[i] += (float) (spread.sKg / kg * 100);
+            cells.touch(sec);
+        }
+    }
+
+    /** A body that melts a cell where a frozen floor lies takes its masses back into its melt (nothing of them is written yet). */
+    private void remelt(Reservoir r) {
+        if (r.holdState) return;
+        int[] at = new int[3];
+        for (int k = 0; k < volcanoes.size(); k++) {
+            ArrayList<FrozenFloor> floors = volcanoes.get(k).floors;
+            for (int f = 0; f < floors.size(); f++) {
+                FrozenFloor floor = floors.get(f);
+                boolean inside = false;
+                for (int c = 0; c < r.cellCount && !inside; c++) {
+                    ReservoirFinder.position(r, c, at);
+                    inside = at[0] == floor.x && at[1] == floor.y && at[2] == floor.z;
+                }
+                if (!inside) continue;
+                Segregation.redissolve(r, r.lithostaticPa, floor.sulfide, floor.oxide);
+                floors.remove(f--);
+            }
+        }
+    }
+
+    /**
      * Turns settled crystals into cumulate: the lowest pool cells become mush at the packing
      * fraction, poorer in silica than the pool by what their extra crystals lack, and the pool
      * keeps the rest. Volume, silica and volatiles are conserved between the two.
      */
-    private void settle(Reservoir r, double deficitWt) {
+    void settle(Reservoir r, double deficitWt) {
         double phi = Math.clamp(r.magma.crystalFraction(), 0, Magma.MAX_PACKING), extra = Magma.MAX_PACKING - phi;
         if (!(extra > 0.01)) return;
         int[] at = new int[3];
@@ -570,13 +650,13 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             sec.h2o[i] = (float) (pool.waterWt() * keep);
             sec.co2[i] = (float) (pool.co2Wt() * keep);
             sec.sulfur[i] = (float) (pool.sulfurWt() * keep);
-            // no partition yet: the cumulate takes the pool's metals, and the pool keeps them
-            sec.setMetals(i, pool.metals());
-            sec.flags[i] = (byte) ((sec.flags[i] | MagmaCells.CUMULATE) & ~MagmaCells.POOLED);
             double rest = r.volumeM3 - v;
+            Magma.Metals[] split = cumulate(pool, r.volumeM3, v);
+            sec.setMetals(i, split[0]);
+            sec.flags[i] = (byte) ((sec.flags[i] | MagmaCells.CUMULATE) & ~MagmaCells.POOLED);
             r.magma = new Magma((pool.silicaWt() * r.volumeM3 - cellSilica * v) / rest, pool.temperatureC(),
                     (pool.waterWt() * r.volumeM3 - sec.h2o[i] * v) / rest, (pool.co2Wt() * r.volumeM3 - sec.co2[i] * v) / rest,
-                    (pool.sulfurWt() * r.volumeM3 - sec.sulfur[i] * v) / rest, pool.crystalFraction(), pool.metals());
+                    (pool.sulfurWt() * r.volumeM3 - sec.sulfur[i] * v) / rest, pool.crystalFraction(), split[1]);
             r.volumeM3 = rest;
             cells.touch(sec);
             any = true;
@@ -585,6 +665,30 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             cells.membershipChanged = true;
             r.changed();
         }
+    }
+
+    /**
+     * The metals of a cumulate cell of {@code v} m³ settled from a pool of {@code poolM3}, and of the
+     * pool that is left: [cell, pool]. The cell is mush at the packing fraction: crystals at D times
+     * the melt, and melt between them (Partition). The pool is debited by mass balance. Pt + Pd and
+     * Cl, which the cells do not keep, stay in the pool: Pt + Pd go to a cumulate only through
+     * sulfide, and the Cl of the melt between the crystals is left out (flagged). MgO leaves the pool
+     * by its D but is not kept by the cell.
+     */
+    static Magma.Metals[] cumulate(Magma pool, double poolM3, double v) {
+        Magma.Metals x = pool.metals();
+        double[] d = Partition.cumulate(pool);
+        double phi = pool.crystalFraction(), rest = poolM3 - v;
+        double[] bulk = {x.feoWt(), x.niPpm(), x.crPpm(), x.cuPpm(), x.auPpb(), x.mgoWt()}, cell = new double[6], left = new double[6];
+        for (int k = 0; k < 6; k++) {
+            double c = Partition.melt(bulk[k], phi, d[k]) * (Magma.MAX_PACKING * d[k] + 1 - Magma.MAX_PACKING);
+            cell[k] = Math.min(c, bulk[k] * poolM3 / v);
+            left[k] = Math.max(0, (bulk[k] * poolM3 - cell[k] * v) / rest);
+        }
+        Magma.Metals inCell = new Magma.Metals(cell[0], cell[5], cell[1], cell[2], cell[3], cell[4], 0, 0, x.fo2Dfmq());
+        Magma.Metals inPool = new Magma.Metals(left[0], left[5], left[1], left[2], left[3], left[4], x.pgePpb() * poolM3 / rest,
+                x.clWt() * poolM3 / rest, x.fo2Dfmq());
+        return new Magma.Metals[] {inCell, inPool};
     }
 
     @Override

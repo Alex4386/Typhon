@@ -37,8 +37,8 @@ public final class MantleMelting {
     /** S in the residual sulfide (mass fraction): stoichiometric FeS, 32.06 / 87.91. */
     static final double SULFIDE_S = 32.06 / 87.91;
 
-    /** Sulfide/silicate-melt partition: Cu about 800 (Kiseeva &amp; Wood 2013), Ni about 500, Au about 1e4, Pt + Pd about 1e5 (Mungall &amp; Brenan 2014). Verify. */
-    static final double D_SUL_CU = 800, D_SUL_NI = 500, D_SUL_AU = 1e4, D_SUL_PGE = 1e5;
+    /** Sulfide/silicate-melt partition ({@link Partition}). */
+    static final double D_SUL_CU = Partition.SULFIDE_CU, D_SUL_NI = Partition.SULFIDE_NI, D_SUL_AU = Partition.SULFIDE_AU, D_SUL_PGE = Partition.SULFIDE_PGE;
     /** Silicate residue/melt partition without sulfide (verify): Cu 0.05, Au 0.01, Pt + Pd 0.1, Cr 5 (spinel and pyroxene). */
     static final double D_SIL_CU = 0.05, D_SIL_AU = 0.01, D_SIL_PGE = 0.1, D_CR = 5;
     /**
@@ -49,9 +49,9 @@ public final class MantleMelting {
     /** Olivine in a spinel-lherzolite residue (mass fraction, about 0.6; verify); the other phases' Ni is left out, so melt Ni errs high. */
     static final double RESIDUE_OLIVINE = 0.6;
 
-    /** Ni olivine/melt partition with the melt's MgO in wt% (Hart &amp; Davis 1978, EPSL 40:203). */
+    /** Ni olivine/melt partition with the melt's MgO in wt% ({@link Partition#olivineNiD}). */
     public static double olivineNiD(double meltMgoWt) {
-        return 124 / Math.max(1, meltMgoWt) - 0.9;
+        return Partition.olivineNiD(meltMgoWt);
     }
 
     /** The degree of melting at which the residual sulfide is used up: S_source / SCSS. */
@@ -96,13 +96,15 @@ public final class MantleMelting {
 
     /** SiO2 of a primary mantle melt near 1–2 GPa (wt%): about 48 (Hirose &amp; Kushiro 1993, EPSL 114:477; verify). */
     public static final double PRIMARY_SILICA_WT = 48;
-    /** Olivine in the hot-zone cumulate (mass fraction; olivine gabbro, verify). */
-    static final double CUMULATE_OLIVINE = 0.2;
+    /** Olivine in the hot-zone cumulate (mass fraction; {@link Partition#CUMULATE_OLIVINE}). */
+    static final double CUMULATE_OLIVINE = Partition.CUMULATE_OLIVINE;
     /**
-     * Bulk cumulate/melt partition in the hot zone (verify): FeO 0.7 until oxides saturate, MgO 2,
-     * Cr 5, Cu and Au 0.15, Pt + Pd 0.15 (no sulfide in this step); the pyroxenes' Ni is left out.
+     * Bulk silicate cumulate/melt partition in the hot zone ({@link Partition}): FeO 0.7 (oxides are a
+     * phase of their own), MgO 2, Cr 5, Cu and Au 0.15, Pt + Pd 0 (they go to a cumulate only through
+     * sulfide); the pyroxenes' Ni is left out.
      */
-    static final double DC_FEO = 0.7, DC_MGO = 2, DC_CR = 5, DC_CU = 0.15, DC_AU = 0.15, DC_PGE = 0.15;
+    static final double DC_FEO = Partition.CUMULATE_FEO, DC_MGO = Partition.CUMULATE_MGO, DC_CR = Partition.CUMULATE_CR,
+            DC_CU = Partition.CUMULATE_CU, DC_AU = Partition.CUMULATE_AU, DC_PGE = Partition.CUMULATE_PGE;
 
     /**
      * How much poorer in silica the hot-zone crystals are than the melt, in effect (wt%): about 15.
@@ -125,7 +127,8 @@ public final class MantleMelting {
 
     /**
      * Rayleigh fractionation of a primary melt to {@code silicaWt}: C = C0 f^(D − 1), stepped in f so
-     * Ni's olivine D follows the melt's falling MgO.
+     * Ni's olivine D follows the melt's falling MgO. Silicate crystals only: the supply's closure is
+     * {@link #fractionate(Magma.Metals, double, double, double, double)}.
      */
     public static Magma.Metals fractionate(Magma.Metals primary, double silicaWt, double deficitWt) {
         double fEnd = remainingMelt(PRIMARY_SILICA_WT, silicaWt, deficitWt);
@@ -150,9 +153,69 @@ public final class MantleMelting {
         return new Magma.Metals(feo, mgo, ni, cr, cu, au, pge, cl, primary.fo2Dfmq());
     }
 
-    /** What the supply of a site in {@code setting} carries at its silica: the primary melt, fractionated to it in the hot zone. */
-    public static Magma.Metals supply(TectonicSetting setting, double silicaWt) {
+    /**
+     * Pressure of the hot zone (Pa): about 25 km down, 0.7 GPa, inside the 20–30 km of the emplacement
+     * depths Annen et al. 2006 model (flagged). Only the SCSS reads it.
+     */
+    public static final double HOT_ZONE_PA = 7e8;
+
+    /**
+     * Rayleigh fractionation of a primary melt to {@code silicaWt} with sulfide and magnetite
+     * saturating on the way ({@link Segregation}); what separates stays in the hot-zone cumulate. S
+     * and H2O are incompatible; the melt is at its liquidus (water lowers it). The fO2 is held at the
+     * primary melt's: the hot zone is open for the 10⁵–10⁶ years it lives, fed from the mantle and
+     * degassing (flagged). Closed, its fall of about 350 °C along the liquidus would drive the redox
+     * budget of {@link Segregation} to FMQ − 4 and below, since the silicate D of FeO stays at 0.7 here
+     * where amphibole and pyroxene would take more.
+     *
+     * @param sulfurWt S of the primary melt (wt%)
+     * @param waterWt H2O of the melt at {@code silicaWt} (wt%); the primary melt had the share that is left of it
+     */
+    public static Magma.Metals fractionate(Magma.Metals primary, double sulfurWt, double waterWt, double silicaWt, double deficitWt) {
+        double fEnd = remainingMelt(PRIMARY_SILICA_WT, silicaWt, deficitWt);
+        if (fEnd >= 1) return primary;
+        int steps = 200;
+        Segregation.Melt m = new Segregation.Melt();
+        m.feoWt = primary.feoWt();
+        m.mgoWt = primary.mgoWt();
+        m.niPpm = primary.niPpm();
+        m.crPpm = primary.crPpm();
+        m.cuPpm = primary.cuPpm();
+        m.auPpb = primary.auPpb();
+        m.pgePpb = primary.pgePpb();
+        m.clWt = primary.clWt();
+        m.sulfurWt = sulfurWt;
+        m.fo2Dfmq = primary.fo2Dfmq();
+        m.pressurePa = HOT_ZONE_PA;
+        double f = 1;
+        for (int i = 1; i <= steps; i++) {
+            double next = Math.pow(fEnd, (double) i / steps), r = next / f;
+            double dNi = CUMULATE_OLIVINE * olivineNiD(m.mgoWt);
+            m.feoWt *= Math.pow(r, DC_FEO - 1);
+            m.niPpm *= Math.pow(r, dNi - 1);
+            m.mgoWt *= Math.pow(r, DC_MGO - 1);
+            m.crPpm *= Math.pow(r, DC_CR - 1);
+            m.cuPpm *= Math.pow(r, DC_CU - 1);
+            m.auPpb *= Math.pow(r, DC_AU - 1);
+            m.pgePpb *= Math.pow(r, DC_PGE - 1);
+            m.clWt /= r;
+            m.sulfurWt /= r;
+            f = next;
+            m.silicaWt = PRIMARY_SILICA_WT - deficitWt * Math.log(f);
+            m.waterWt = waterWt * fEnd / f;
+            m.temperatureC = me.alex4386.typhon.core.field.PhaseModel.liquidusC(m.silicaWt, m.waterWt);
+            Segregation.magnetite(m, 0, true);
+            Segregation.sulfide(m, true);
+        }
+        return new Magma.Metals(m.feoWt, m.mgoWt, m.niPpm, m.crPpm, m.cuPpm, m.auPpb, m.pgePpb, m.clWt, m.fo2Dfmq);
+    }
+
+    /**
+     * What the supply of a site in {@code setting} carries at its silica and water: the primary melt,
+     * fractionated to it in the hot zone with sulfide and magnetite saturating on the way.
+     */
+    public static Magma.Metals supply(TectonicSetting setting, double silicaWt, double waterWt) {
         Melt melt = batch(setting.meltFraction, setting.fo2Dfmq, setting.clPpm, PRIMARY_SCSS_PPM);
-        return fractionate(melt.metals(), silicaWt, HOT_ZONE_DEFICIT_WT);
+        return fractionate(melt.metals(), melt.sulfurPpm() / 1e4, waterWt, silicaWt, HOT_ZONE_DEFICIT_WT);
     }
 }

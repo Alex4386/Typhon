@@ -98,6 +98,8 @@ public final class Plumbing {
     /** Magma that left a body into a cave or tunnel and has not frozen yet. */
     private final ArrayList<CavityFlow> flows = new ArrayList<>();
     private final ArrayList<Sill> sills = new ArrayList<>();
+    /** Floor masses of bodies that are gone, where they lie (FrozenFloor): the ledger until ore.cells books them. */
+    final ArrayList<FrozenFloor> floors = new ArrayList<>();
     private final ArrayList<ConduitState> conduits = new ArrayList<>();
     private final ArrayDeque<PlumbingEvent> events = new ArrayDeque<>();
     private final ArrayList<AgedEruption> aged = new ArrayList<>();
@@ -995,20 +997,21 @@ public final class Plumbing {
     }
 
     private TectonicSetting metalsSetting;
-    private double metalsSilica = Double.NaN;
+    private double metalsSilica = Double.NaN, metalsWater = Double.NaN;
 
     /**
      * Gives the supply the metals its setting's mantle melt carries at the supply's silica
-     * ({@link MantleMelting#supply}). Recomputed only when the setting or the silica changed; what is
+     * ({@link MantleMelting#supply}). Recomputed only when the setting, the silica or the water changed; what is
      * already in the plumbing keeps what it has.
      */
     public void sourceMetals() {
         TectonicSetting setting = province();
-        double silica = site.supply.silicaWt();
-        if (setting == metalsSetting && silica == metalsSilica) return;
+        double silica = site.supply.silicaWt(), water = site.supply.waterWt();
+        if (setting == metalsSetting && silica == metalsSilica && water == metalsWater) return;
         metalsSetting = setting;
         metalsSilica = silica;
-        Magma.Metals was = site.supply.metals(), now = MantleMelting.supply(setting, silica);
+        metalsWater = water;
+        Magma.Metals was = site.supply.metals(), now = MantleMelting.supply(setting, silica, water);
         site.supply = site.supply.withMetals(now);
         // the vent's own magma follows the supply's metals (the nodes set no metals)
         if (manualMagma != null && manualMagma.metals().equals(was)) manualMagma = manualMagma.withMetals(now);
@@ -1510,6 +1513,8 @@ public final class Plumbing {
                 }
                 p = r.overpressurePa();
             }
+            // the fluid takes Cl, Cu and Au; magnetite and sulfide separate and settle (palette note, steps 10 and 11)
+            Segregation.step(r, r.lithostaticPa + p, dtS, gas[0], size);
         }
         boolean erupting = false;
         for (ConduitState c : conduits) if (c.feedId == r.id && c.system.erupting) erupting = true;
@@ -2064,6 +2069,9 @@ public final class Plumbing {
         list = new JsonArray();
         for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid) list.add(r.toJson());
         o.add("reservoirs", list);
+        list = new JsonArray();
+        for (FrozenFloor f : floors) list.add(f.toJson());
+        o.add("floors", list);
         JsonObject holds = new JsonObject();
         holds.addProperty("dikes", holdDikes);
         o.add("holds", holds);
@@ -2097,7 +2105,7 @@ public final class Plumbing {
 
     /** Sets the plumbing to what {@link #toJson} wrote. Strict: a missing or unknown key fails the load. */
     public void load(JsonObject o) throws IOException {
-        Json.keys(o, "plumbing", "site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "holds", "budget", "sprint", "aged", "state");
+        Json.keys(o, "plumbing", "site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "floors", "holds", "budget", "sprint", "aged", "state");
         JsonObject s = Json.object(o, "site");
         Json.keys(s, "site", "x", "z", "supply", "stressAzimuth", "crust", "crustObserved", "tectonic");
         site.x = Json.int32(s, "x");
@@ -2135,6 +2143,8 @@ public final class Plumbing {
             r.budget = budget;
             world.finder.restore(r);
         }
+        floors.clear();
+        for (JsonElement e : Json.array(o, "floors")) floors.add(FrozenFloor.fromJson(object(e)));
         conduits.clear();
         for (JsonElement e : Json.array(o, "conduits")) {
             JsonObject c = object(e);

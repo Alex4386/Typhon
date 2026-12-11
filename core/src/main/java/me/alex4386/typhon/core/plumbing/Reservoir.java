@@ -60,6 +60,16 @@ public final class Reservoir implements MagmaFeed, Body {
      */
     double pendingJ;
 
+    // ---- metals that left the pool (palette note, steps 10 and 11) ----
+    /** Sulfide liquid and magnetite that separated from the pool and still float in it. */
+    public final MetalPhase sulfideSuspended = new MetalPhase(), oxideSuspended = new MetalPhase();
+    /** The segregated floor masses: what settled of them. Kept out of the pool's mixing. */
+    public final MetalPhase sulfide = new MetalPhase(), oxide = new MetalPhase();
+    /** What left with the fluid at the roof, and what erupted (bulk and the share of the suspended phases). */
+    public final MetalPhase fluid = new MetalPhase(), erupted = new MetalPhase();
+    /** The floor cell, where the floor masses lie: the lowest cell of the body, nearest its centre. */
+    public int floorX, floorY = Integer.MIN_VALUE, floorZ;
+
     double compressibilityPerPa = 3.5e-10;
     private double cachedPa = Double.NaN;
     MagmaBudget budget;
@@ -169,6 +179,13 @@ public final class Reservoir implements MagmaFeed, Body {
     @Override
     public void withdraw(double m3, VentOutput out) {
         withdrawnM3 += m3;
+        if (m3 > 0 && volumeM3 > 0) {
+            // the metals leave with the lava: the bulk, and the share of what floats in the pool
+            erupted.add(Segregation.contents(magma, m3 * magma.density()));
+            double share = Math.min(1, m3 / volumeM3);
+            erupted.add(sulfideSuspended.take(share));
+            erupted.add(oxideSuspended.take(share));
+        }
         if (holdPressurePa == holdPressurePa) {
             // an imposed pressure: what erupts is replaced at the boundary (the pressure, and so what the
             // cavity stores, does not fall), and booked as held
@@ -223,6 +240,22 @@ public final class Reservoir implements MagmaFeed, Body {
                 1 - PhaseModel.meltFraction(temperature, silica, water), Magma.Metals.mix(a.metals(), fa, b.metals(), fb));
     }
 
+    /** Takes over the phases of a body that merged into this one: its floor masses lie on this one's floor now. */
+    void inherit(Reservoir old) {
+        sulfideSuspended.add(old.sulfideSuspended);
+        oxideSuspended.add(old.oxideSuspended);
+        sulfide.add(old.sulfide);
+        oxide.add(old.oxide);
+        fluid.add(old.fluid);
+        erupted.add(old.erupted);
+        old.sulfideSuspended.clear();
+        old.oxideSuspended.clear();
+        old.sulfide.clear();
+        old.oxide.clear();
+        old.fluid.clear();
+        old.erupted.clear();
+    }
+
     @Override
     public double topM() {
         return topM;
@@ -260,11 +293,22 @@ public final class Reservoir implements MagmaFeed, Body {
         o.addProperty("heldC", heldC == heldC ? heldC : -1e9);
         o.addProperty("heldSupplyM3PerS", heldSupplyM3PerS);
         o.addProperty("pendingJ", pendingJ);
+        JsonObject metals = new JsonObject();
+        metals.add("sulfideSuspended", sulfideSuspended.toJson());
+        metals.add("oxideSuspended", oxideSuspended.toJson());
+        metals.add("sulfide", sulfide.toJson());
+        metals.add("oxide", oxide.toJson());
+        metals.add("fluid", fluid.toJson());
+        metals.add("erupted", erupted.toJson());
+        metals.addProperty("floorX", floorX);
+        metals.addProperty("floorY", floorY);
+        metals.addProperty("floorZ", floorZ);
+        o.add("phases", metals);
         return o;
     }
 
     static Reservoir fromJson(JsonObject o) throws IOException {
-        Json.keys(o, "reservoir", "id", "magma", "excessM3", "settledM3", "withdrawnM3", "pressureHeld", "holdPressurePa", "holdState", "heldC", "heldSupplyM3PerS", "pendingJ");
+        Json.keys(o, "reservoir", "id", "magma", "excessM3", "settledM3", "withdrawnM3", "pressureHeld", "holdPressurePa", "holdState", "heldC", "heldSupplyM3PerS", "pendingJ", "phases");
         Reservoir r = new Reservoir(Json.int32(o, "id"));
         r.magma = Plumbing.magma(Json.object(o, "magma"));
         r.composed = true;
@@ -277,6 +321,17 @@ public final class Reservoir implements MagmaFeed, Body {
         r.heldC = held <= -1e9 ? Double.NaN : held;
         r.heldSupplyM3PerS = Json.number(o, "heldSupplyM3PerS");
         r.pendingJ = Json.number(o, "pendingJ");
+        JsonObject metals = Json.object(o, "phases");
+        Json.keys(metals, "phases", "sulfideSuspended", "oxideSuspended", "sulfide", "oxide", "fluid", "erupted", "floorX", "floorY", "floorZ");
+        r.sulfideSuspended.add(MetalPhase.fromJson(Json.object(metals, "sulfideSuspended")));
+        r.oxideSuspended.add(MetalPhase.fromJson(Json.object(metals, "oxideSuspended")));
+        r.sulfide.add(MetalPhase.fromJson(Json.object(metals, "sulfide")));
+        r.oxide.add(MetalPhase.fromJson(Json.object(metals, "oxide")));
+        r.fluid.add(MetalPhase.fromJson(Json.object(metals, "fluid")));
+        r.erupted.add(MetalPhase.fromJson(Json.object(metals, "erupted")));
+        r.floorX = Json.int32(metals, "floorX");
+        r.floorY = Json.int32(metals, "floorY");
+        r.floorZ = Json.int32(metals, "floorZ");
         return r;
     }
 }

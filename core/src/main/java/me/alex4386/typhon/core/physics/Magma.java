@@ -66,6 +66,10 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
             return new Metals(feoWt, mgoWt, niPpm, crPpm, cuPpm, auPpb, pgePpb, clWt, fo2Dfmq);
         }
 
+        public Metals withFo2(double fo2Dfmq) {
+            return new Metals(feoWt, mgoWt, niPpm, crPpm, cuPpm, auPpb, pgePpb, clWt, fo2Dfmq);
+        }
+
         public boolean finite() {
             return Double.isFinite(feoWt) && Double.isFinite(mgoWt) && Double.isFinite(niPpm) && Double.isFinite(crPpm) && Double.isFinite(cuPpm)
                     && Double.isFinite(auPpb) && Double.isFinite(pgePpb) && Double.isFinite(clWt) && Double.isFinite(fo2Dfmq);
