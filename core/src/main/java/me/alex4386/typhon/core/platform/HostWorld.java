@@ -150,6 +150,15 @@ public interface HostWorld {
     }
 
     /**
+     * Whether {@link #place} writes a kind as its palette entry's vanilla id. False for a host that
+     * writes the mod's own blocks (the Fabric mod outside vanilla-compatibility mode): those read back
+     * as their kind, so nothing it places needs the store of stand-ins.
+     */
+    default boolean placesStandIns() {
+        return true;
+    }
+
+    /**
      * Biome climate of a column:{@code out[0]} the air temperature in °C at the datum (see
      * {@link #celsius}), {@code out[1]} the downfall 0..1. False, and {@code out} untouched, if it is
      * not known without loading or generating anything.

@@ -58,6 +58,7 @@ keeps its state.
 | `/typhon sprint <years> [world]` | run the history of every dynamics volcano of a world ahead. | `typhon.sprint` |
 | `/typhon recover [on\|off]` | the recovery tool. Paper plugin only. | `typhon.recover` |
 | `/typhon web [token] [duration]` | dashboard link, or a temporary token. Paper plugin only. | `typhon.web` |
+| `/typhon palette vanilla [world]` | write the mod's own blocks of a world as their vanilla stand-ins, before the mod is removed. Fabric mod only. | `typhon.palette` |
 | `/typhon debug engines [reset] [world]` | per-engine tick cost, active and quiet cells, lag, writes. | `typhon.debug` |
 | `/typhon debug budget <heat\|water\|gas\|magma> [volcano] [world]` | energy, water, gas or magma books and their imbalance. | `typhon.debug` |
 | `/typhon debug section <heat\|water\|gas\|magma> <x1> <z1> <x2> <z2> [world] [file]` | cross-section of a layer along a line, written to a file. | `typhon.debug` |

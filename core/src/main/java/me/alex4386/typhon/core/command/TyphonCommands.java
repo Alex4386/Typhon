@@ -134,6 +134,9 @@ public final class TyphonCommands {
                         .args(Arg.toggle("state").opt()).run(hostVerb(Verb.RECOVER_TOOL, "toggle")),
                 Node.literal("web").help("dashboard link, or a temporary token").perm("typhon.web").needs(Verb.WEB)
                         .args(Arg.choice("token", "token").opt(), Arg.word("duration").opt()).run(hostVerb(Verb.WEB, "link")),
+                Node.literal("palette").help("the blocks Typhon writes").perm("typhon.palette").needs(Verb.PALETTE).then(
+                        Node.literal("vanilla").help("write the mod's own blocks of a world as their vanilla stand-ins, before the mod is removed")
+                                .needs(Verb.PALETTE).args(Arg.world("world").opt()).run(hostVerb(Verb.PALETTE, "vanilla"))),
                 debug);
     }
 

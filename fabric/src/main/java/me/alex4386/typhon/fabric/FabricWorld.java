@@ -36,6 +36,8 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     private static final Map<Block, BlockKind> READ = new IdentityHashMap<>();
     /** The {@link Palette#idNumber} of each block the palette names. */
     private static final Map<Block, Integer> ID_NUMBERS = new IdentityHashMap<>();
+    /** The mod's own block each kind is placed as, by ordinal, where it has one; all null in vanilla-compatibility mode. */
+    private static final Block[] NATIVE = new Block[BlockKind.values().length];
 
     static {
         for (BlockKind kind : BlockKind.values()) {
@@ -44,6 +46,24 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         }
         for (Map.Entry<String, BlockKind> entry : Palette.naturalIds().entrySet()) READ.put(block(entry.getKey()), entry.getValue());
         for (String id : Palette.ids()) ID_NUMBERS.put(block(id), Palette.idNumber(id));
+        // the mod's blocks exist unless the installation is in the mode; each reads back as its kind
+        for (Map.Entry<String, Block> entry : TyphonBlocks.blocks().entrySet())
+            READ.put(entry.getValue(), Palette.modBlocks().get(entry.getKey()).getFirst().kind());
+        for (BlockKind kind : BlockKind.values()) {
+            String id = Palette.modPlaced(kind);
+            if (id != null) NATIVE[kind.ordinal()] = TyphonBlocks.blocks().get(id);
+        }
+    }
+
+    /** The block a kind is written as now: its mod block outside the mode, else its vanilla stand-in. Null where the kind alone does not decide it. */
+    static Block placed(BlockKind kind) {
+        Block own = TyphonBlocks.placeStandIns() ? null : NATIVE[kind.ordinal()];
+        return own != null ? own : PLACED[kind.ordinal()];
+    }
+
+    @Override
+    public boolean placesStandIns() {
+        return TyphonBlocks.placeStandIns();
     }
 
     private static int paletteId(BlockState state) {
@@ -398,7 +418,7 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
      * block under water over magma is a geyser) and its neighbours are told.
      */
     private void settle(BlockPos pos, BlockKind kind) {
-        Block block = PLACED[kind.ordinal()];
+        Block block = placed(kind);
         if (block == null) throw new IllegalArgumentException(kind + " is not placed by kind alone");
         level.setBlock(pos, Block.updateFromNeighbourShapes(block.defaultBlockState(), level, pos), Block.UPDATE_ALL);
     }
@@ -446,7 +466,7 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     }
 
     private void set(BlockPos pos, BlockKind kind) {
-        Block block = PLACED[kind.ordinal()];
+        Block block = placed(kind);
         if (block == null) throw new IllegalArgumentException(kind + " is not placed by kind alone");
         // No neighbour or shape updates and no onPlace: a lava block placed here gets no fluid tick, and
         // nothing around it is told to react. Clients are told, light and heightmaps follow as always.

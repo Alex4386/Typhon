@@ -1,0 +1,20 @@
+{
+  "values": [
+    {
+      "id": "typhon:magnetite_ore",
+      "required": false
+    },
+    {
+      "id": "typhon:deepslate_magnetite_ore",
+      "required": false
+    },
+    {
+      "id": "typhon:sulfide_ore",
+      "required": false
+    },
+    {
+      "id": "typhon:deepslate_sulfide_ore",
+      "required": false
+    }
+  ]
+}

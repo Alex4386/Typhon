@@ -2,7 +2,7 @@
 
 # Block palette and magmatic ore
 
-Status: steps 1 to 9 are built (see "As built"); the rest is design. Written 2026-12-11 for owner review, revised the same day after a geology and a feasibility review.
+Status: steps 1 to 13 are built (see "As built"); the rest is design. Written 2026-12-11 for owner review, revised the same day after a geology and a feasibility review.
 Numbers marked "verify" come from memory or secondary sources. Check them against the primary paper before they become defaults.
 
 Two owner requests of 2026-12-11 are covered here:
@@ -485,6 +485,8 @@ Each block needs:
 - a loot table;
 - tags: `mineable/pickaxe`, `needs_*_tool`, `base_stone_overworld` for rock, `iron_ores` and similar for ore.
 
+As built (step 13), all but the texture come from Fabric API datagen; see "As built" below.
+
 ### Vanilla-compatibility mode
 
 The owner decided this on 2026-12-11:
@@ -549,7 +551,8 @@ Showing the mod block on the client:
 
 ### Removing the mod
 
-- Without the mode, the save holds `typhon:` blocks. When a chunk loads without the mod, unknown block states are dropped and become air (not known on 26.x; test before building the command).
+- Without the mode, the save holds `typhon:` blocks. When a chunk loads without the mod, unknown block states are dropped and become air.
+  - Checked on 26.3 (step 13, game test `aBlockOfAnAbsentModLoadsAsAir`): the chunk codec logs "Recoverable errors when loading section" and loads the unknown palette entry as air, so every block of that state in the section.
   - Rock turns into holes, ore disappears, flows get air pockets.
   - This hits singleplayer worlds and Fabric servers that drop the mod.
 - With the mode, nothing is at risk: the world is vanilla.
@@ -662,6 +665,35 @@ Step 12, 2026-12-11:
 - Remelting returns the unwritten share by block count (flagged: a massive block holds more than a block at a grade).
 - Chromite: entries exist, with `stone` and `deepslate` as stand-ins and mod blocks for the mod. No chromite phase forms yet, so no chromite block is planned; the oxide's Cr is booked.
 - Not built: ore in wall rock (`OreTable` by id is ready for it, with the PENDING state), fluid deposits, floor masses of sheets, the `ores.*` knobs.
+
+Step 13, 2026-12-11:
+- `fabric/.../TyphonBlocks`: one block and BlockItem per mod id of the palette (20), registered with their `ResourceKey`, in the creative tab of natural blocks.
+  - Properties are those of the vanilla stand-in, so mining costs the same in both setups. Exceptions: charred wood is an oak log (axe, burns), chromite ore is iron ore of its host.
+  - `typhon:ash` is a falling full block that does not harden in water. Not layered yet (the ash-fall stage).
+  - **Deviation:** the reserved blocks (pumice, red scoria, peridotite, skarn, sinter, argillic, residual silica) are not registered. They have no kind or palette entry yet, and their look depends on their stage.
+- Assets and data come from Fabric API datagen (`TyphonDataGenerator` in the client source set, `./gradlew :fabric:runDatagen`). The output in `fabric/src/main/generated` is committed. The hand-written `en_us.json` went into the generator.
+  - Models are plain cubes; the charred log is a log (side and end texture). Ore has one full texture per host, not an overlay `ModelTemplate`.
+  - Loot: each block drops itself, magnetite and sulfide ore drop raw iron as vanilla iron ore does.
+  - Tags: a tool tag each, `needs_stone_tool` for ore, `base_stone_overworld` for rock, `iron_ores` for magnetite and sulfide ore, and the `c:` ore tags.
+  - **Needed for the mode:** tag entries are optional and each loot table has a `fabric:registry_contains` load condition. The data files load in the mode while the blocks do not exist; a required entry would void the whole tag, and a loot table naming an unknown item fails the load.
+- Textures: `tools/textures/placeholders.py` draws 16 × 16 placeholders from a short description of each rock (colour, grain, banding, vesicles, minerals). Each PNG carries a "PLACEHOLDER" text chunk. To be replaced by drawn art.
+- The mode is `"vanillaCompatibility"` in `config/typhon.json`, or the system property `typhon.vanillaCompatibility`. The client (single-player) is always native; a dedicated server is in the mode unless the file says false.
+  - In the mode no `typhon:` block is registered. Core writes the stand-ins and books them in `palette.cells`.
+  - Outside it `FabricWorld` writes the mod block of a kind (`Palette.modPlaced`), which reads back as its kind. `HostWorld.placesStandIns` tells `PaletteWorld` to book nothing then.
+- `/typhon palette vanilla [world]` (`FabricPaletteConversion`, Fabric only):
+  - loaded chunks at once: sections whose palette lacks every mod block are skipped (`maybeHas`);
+  - saved chunks in the background, within the tick budget: the region headers list them, the saved section palettes are read off-thread, and only full chunks that name a `typhon:` id are loaded and written;
+  - each block becomes `Palette.vanillaOf` its mod id and is booked in the store, so it still reads back as its kind;
+  - **Flag:** the mod's ash keeps no silica class, so it goes back as the intermediate (grey) entry.
+  - It does not stop later writes of mod blocks: remove the mod or turn the mode on after it. The reply says so.
+  - The Paper plugin does not offer it: it never places mod blocks.
+- Game tests (13 per run, two runs):
+  - `runGameTest` registers the blocks (`-Dtyphon.vanillaCompatibility=false`) and checks blocks, items, loot and tool tags; what the mode writes, by switching core's writes to the stand-ins (no `typhon:` id in the area, each block reads back exactly, contact hornfels is deepslate); and that the conversion leaves no `typhon:` id.
+  - `runGameTestVanillaCompat` runs the same tests in the mode: no `typhon:` block is registered and the server starts with the generated data.
+  - Owner question 7: a saved chunk whose palette names an unknown id loads that entry as air.
+- Not tested:
+  - Removing the mod from a whole world, with Fabric's own registry handling. By hand: in single-player, `/setblock ~ ~ ~ typhon:dacite`, save and quit, remove the Typhon jar, open the world. Expect air there and "Recoverable errors when loading section" in the log. Again with `/typhon palette vanilla` run first: expect andesite.
+  - A modded client (blocks registered) joining a server in the mode (D3 in `docs/ai/community-frameworks.md`).
 
 Each step is small and leaves the build green.
 

@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "axis=x": {
+      "model": "typhon:block/charred_log",
+      "x": 90,
+      "y": 90
+    },
+    "axis=y": {
+      "model": "typhon:block/charred_log"
+    },
+    "axis=z": {
+      "model": "typhon:block/charred_log",
+      "x": 90
+    }
+  }
+}

@@ -17,3 +17,6 @@ server-bukkit/web/dist/
 
 .env
 .deploy/typhon.jar
+
+# datagen bookkeeping: which outputs are up to date
+fabric/src/main/generated/.cache/

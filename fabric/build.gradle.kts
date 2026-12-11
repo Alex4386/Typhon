@@ -23,12 +23,31 @@ loom {
 }
 
 // Game tests in src/gametest run on a headless server; `check` (and so `build`) runs them as runGameTest.
+// Assets and data of the mod's blocks are generated (runDatagen, on the client: models need it) into
+// src/main/generated, which is committed and part of the resources.
 fabricApi {
     configureTests {
         createSourceSet = true
         modId = "typhon-test"
         enableClientGameTests = false
     }
+    configureDataGeneration {
+        client = true
+    }
+}
+
+// A dedicated server is in vanilla-compatibility mode by default. runGameTest runs with the mod's
+// blocks registered (and tests what the mode writes by switching core's writes to the stand-ins);
+// runGameTestVanillaCompat runs the same tests in the mode, where no typhon: block exists.
+afterEvaluate {
+    val gameTest = loom.runs.getByName("gameTest")
+    loom.runs.create("gameTestVanillaCompat") {
+        inherit(gameTest)
+        vmArg("-Dtyphon.vanillaCompatibility=true")
+    }
+    gameTest.vmArg("-Dtyphon.vanillaCompatibility=false")
+    tasks.named("runGameTestVanillaCompat") { mustRunAfter("runGameTest") }
+    tasks.named("check") { dependsOn("runGameTestVanillaCompat") }
 }
 
 dependencies {

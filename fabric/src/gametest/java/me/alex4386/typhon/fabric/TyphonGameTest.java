@@ -838,11 +838,198 @@ public class TyphonGameTest {
             if (me.alex4386.typhon.core.platform.Palette.placed(kind) == null || !HostWorld.ground(kind)) continue;
             world.place(at.getX(), at.getY(), at.getZ(), kind);
             BlockKind back = world.kind(at.getX(), at.getY(), at.getZ());
-            helper.assertTrue(back == me.alex4386.typhon.core.platform.Palette.natural(me.alex4386.typhon.core.platform.Palette.placed(kind)),
-                    kind + " reads back as its block's kind, not " + back);
+            // the mod's own block reads back as its kind; a vanilla block as its id's natural kind
+            BlockKind expected = !TyphonBlocks.placeStandIns() && me.alex4386.typhon.core.platform.Palette.modPlaced(kind) != null ? kind
+                    : me.alex4386.typhon.core.platform.Palette.natural(me.alex4386.typhon.core.platform.Palette.placed(kind));
+            helper.assertTrue(back == expected, kind + " reads back as " + expected + ", not " + back);
         }
         world.place(at.getX(), at.getY(), at.getZ(), BlockKind.AIR);
         helper.succeed();
+    }
+
+    /**
+     * The kinds the mod has a block of, placed by kind alone; with {@code standIns} only those whose
+     * stand-in the kind alone decides too (not ash, whose stand-in follows its silica class).
+     */
+    private static java.util.List<BlockKind> modKinds(boolean standIns) {
+        java.util.List<BlockKind> kinds = new java.util.ArrayList<>();
+        for (BlockKind kind : BlockKind.values())
+            if (me.alex4386.typhon.core.platform.Palette.modPlaced(kind) != null && (!standIns || me.alex4386.typhon.core.platform.Palette.placed(kind) != null))
+                kinds.add(kind);
+        return kinds;
+    }
+
+    /** Places each kind of the mod at its own block of the test area through the world the engines use, one row of five per z. */
+    private static java.util.List<BlockPos> placeModKinds(GameTestHelper helper, java.util.List<BlockKind> kinds) {
+        HostWorld world = TyphonMod.dimension(helper.getLevel()).runtime().world;
+        java.util.List<BlockPos> at = new java.util.ArrayList<>();
+        for (int i = 0; i < kinds.size(); i++) {
+            BlockPos pos = helper.absolutePos(new BlockPos(1 + i % 5, 1, 1 + i / 5));
+            at.add(pos);
+            world.place(1, new int[] {pos.getX()}, new int[] {pos.getY()}, new int[] {pos.getZ()}, new BlockKind[] {kinds.get(i)},
+                    new byte[] {HostWorld.MODE_PLACE});
+        }
+        return at;
+    }
+
+    /** Blocks of the test area whose id is in the mod's namespace. */
+    private static java.util.List<String> modIds(GameTestHelper helper) {
+        java.util.List<String> found = new java.util.ArrayList<>();
+        for (BlockPos pos : BlockPos.betweenClosed(helper.absolutePos(BlockPos.ZERO), helper.absolutePos(new BlockPos(7, 7, 7)))) {
+            net.minecraft.resources.Identifier id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(helper.getLevel().getBlockState(pos).getBlock());
+            if (id.getNamespace().equals(TyphonMod.MOD_ID)) found.add(id + " at " + pos.toShortString());
+        }
+        return found;
+    }
+
+    /**
+     * Every mod block of the palette is registered with its item, its loot table and a tool tag,
+     * unless the installation is in vanilla-compatibility mode, where none is.
+     */
+    @GameTest
+    public void theModsBlocksAreRegisteredOutsideTheMode(GameTestHelper helper) {
+        java.util.List<String> registered = new java.util.ArrayList<>();
+        for (net.minecraft.resources.Identifier id : net.minecraft.core.registries.BuiltInRegistries.BLOCK.keySet())
+            if (id.getNamespace().equals(TyphonMod.MOD_ID)) registered.add(id.toString());
+        if (TyphonBlocks.VANILLA_COMPATIBILITY) {
+            helper.assertTrue(registered.isEmpty() && !TyphonBlocks.registered(), "in the mode no typhon: block exists: " + registered);
+            helper.succeed();
+            return;
+        }
+        helper.assertTrue(registered.size() == me.alex4386.typhon.core.platform.Palette.modBlocks().size()
+                && registered.containsAll(me.alex4386.typhon.core.platform.Palette.modBlocks().keySet()), "one block per mod id: " + registered);
+        var loot = helper.getLevel().getServer().reloadableRegistries();
+        for (net.minecraft.world.level.block.Block block : TyphonBlocks.blocks().values()) {
+            helper.assertTrue(net.minecraft.world.item.Item.byBlock(block) != net.minecraft.world.item.Items.AIR, block + " has an item");
+            var table = block.getLootTable().orElseThrow();
+            helper.assertTrue(loot.getLootTable(table) != net.minecraft.world.level.storage.loot.LootTable.EMPTY, block + " has a loot table");
+            var state = block.defaultBlockState();
+            helper.assertTrue(state.is(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE) || state.is(net.minecraft.tags.BlockTags.MINEABLE_WITH_SHOVEL)
+                    || state.is(net.minecraft.tags.BlockTags.MINEABLE_WITH_AXE), block + " has a tool");
+        }
+        helper.succeed();
+    }
+
+    /**
+     * Outside the mode core writes the mod's blocks, which read back as their kind with no entry in
+     * the store. In the mode (here: what it writes) the world holds only vanilla blocks, and the store
+     * tells each one's kind.
+     */
+    @GameTest
+    public void theModeWritesNoModBlock(GameTestHelper helper) {
+        WorldRuntimeOf in = new WorldRuntimeOf(helper);
+        java.util.List<BlockKind> kinds = modKinds(true);
+        boolean before = TyphonBlocks.placeStandIns();
+        try {
+            if (TyphonBlocks.registered()) {
+                TyphonBlocks.placeStandIns(false);
+                java.util.List<BlockPos> at = placeModKinds(helper, kinds);
+                for (int i = 0; i < at.size(); i++) {
+                    BlockPos pos = at.get(i);
+                    String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(helper.getLevel().getBlockState(pos).getBlock()).toString();
+                    helper.assertTrue(id.equals(me.alex4386.typhon.core.platform.Palette.modPlaced(kinds.get(i))), kinds.get(i) + " is its mod block, not " + id);
+                    helper.assertTrue(in.kind(pos) == kinds.get(i), kinds.get(i) + " reads back as itself");
+                    helper.assertTrue(in.runtime.cells.get(pos.getX(), pos.getY(), pos.getZ()) == null, kinds.get(i) + " needs no entry in the store");
+                }
+            }
+            TyphonBlocks.placeStandIns(true);
+            java.util.List<BlockPos> at = placeModKinds(helper, kinds);
+            helper.assertTrue(modIds(helper).isEmpty(), "in the mode no typhon: block is written: " + modIds(helper));
+            for (int i = 0; i < at.size(); i++)
+                helper.assertTrue(in.kind(at.get(i)) == kinds.get(i), kinds.get(i) + " reads back exactly through the store, not as " + in.kind(at.get(i)));
+            // what the mode writes through a contact (an alteration) is vanilla too
+            BlockPos stone = helper.absolutePos(new BlockPos(6, 1, 6));
+            helper.getLevel().setBlock(stone, Blocks.STONE.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+            in.runtime.world.alter(1, new int[] {stone.getX()}, new int[] {stone.getY()}, new int[] {stone.getZ()},
+                    new byte[] {(byte) me.alex4386.typhon.core.express.Alteration.CONTACT_AUREOLE.ordinal()});
+            helper.assertTrue(helper.getLevel().getBlockState(stone).is(Blocks.DEEPSLATE) && in.kind(stone) == BlockKind.HORNFELS,
+                    "hornfels by contact is deepslate in the mode, read as hornfels: " + helper.getLevel().getBlockState(stone));
+            for (BlockPos pos : at) helper.getLevel().setBlock(pos, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+            helper.getLevel().setBlock(stone, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        } finally {
+            TyphonBlocks.placeStandIns(before);
+        }
+        helper.succeed();
+    }
+
+    /** {@code /typhon palette vanilla} leaves no mod block in the world, and each block still reads back as what it was. */
+    @GameTest
+    public void theConversionLeavesNoModBlock(GameTestHelper helper) {
+        if (!TyphonBlocks.registered()) {
+            helper.succeed(); // in the mode there is nothing to convert
+            return;
+        }
+        WorldRuntimeOf in = new WorldRuntimeOf(helper);
+        java.util.List<BlockKind> kinds = modKinds(false);
+        boolean before = TyphonBlocks.placeStandIns();
+        try {
+            TyphonBlocks.placeStandIns(false);
+            java.util.List<BlockPos> at = placeModKinds(helper, kinds);
+            helper.assertTrue(modIds(helper).size() == kinds.size(), "the mod's blocks stand there: " + modIds(helper));
+            ServerLevel level = helper.getLevel();
+            CommandSourceStack source = level.getServer().createCommandSourceStack().withLevel(level)
+                    .withPosition(Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO))).withSuppressedOutput();
+            level.getServer().getCommands().performPrefixedCommand(source, "typhon palette vanilla");
+            helper.assertTrue(modIds(helper).isEmpty(), "no typhon: block is left: " + modIds(helper));
+            for (int i = 0; i < at.size(); i++) {
+                BlockPos pos = at.get(i);
+                String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()).toString();
+                String standIn = me.alex4386.typhon.core.platform.Palette.vanillaOf(me.alex4386.typhon.core.platform.Palette.modPlaced(kinds.get(i))).vanillaId();
+                helper.assertTrue(id.equals(standIn), kinds.get(i) + " is its stand-in " + standIn + ", not " + id);
+                helper.assertTrue(in.kind(pos) == kinds.get(i), kinds.get(i) + " still reads back as itself, not " + in.kind(pos));
+            }
+            for (BlockPos pos : at) level.setBlock(pos, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        } finally {
+            TyphonBlocks.placeStandIns(before);
+        }
+        helper.succeed();
+    }
+
+    /**
+     * What a world holds where the mod is gone (owner question 7): a chunk saved with a block whose
+     * id the game does not know is read back. The id is renamed in the saved chunk, which is what
+     * the game meets when the mod that registered it is not installed.
+     */
+    @GameTest
+    public void aBlockOfAnAbsentModLoadsAsAir(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos pos = helper.absolutePos(new BlockPos(3, 2, 3));
+        level.setBlock(pos, Blocks.ANDESITE.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunkAt(pos);
+        net.minecraft.nbt.CompoundTag saved = net.minecraft.world.level.chunk.storage.SerializableChunkData.copyOf(level, chunk).write();
+        int renamed = 0;
+        net.minecraft.nbt.ListTag sections = saved.getListOrEmpty("sections");
+        for (int i = 0; i < sections.size(); i++) {
+            net.minecraft.nbt.ListTag palette = sections.getCompoundOrEmpty(i).getCompoundOrEmpty("block_states").getListOrEmpty("palette");
+            for (int j = 0; j < palette.size(); j++) {
+                // a state without properties is saved as its id alone, one with them as a compound with its Name
+                if (FabricPaletteConversion.blockId(palette, j).equals("minecraft:andesite")) {
+                    palette.set(j, net.minecraft.nbt.StringTag.valueOf("typhon:not_installed"));
+                    renamed++;
+                }
+            }
+        }
+        helper.assertTrue(renamed > 0, "the saved chunk names the block");
+        helper.assertTrue(FabricPaletteConversion.namesModBlock(saved), "the conversion finds a typhon: id in a saved chunk's palettes");
+        net.minecraft.world.level.chunk.ProtoChunk read = net.minecraft.world.level.chunk.storage.SerializableChunkData
+                .parse(level, level.palettedContainerFactory(), saved)
+                .read(level, level.getPoiManager(), level.getChunkSource().chunkMap.storageInfo(), chunk.getPos());
+        var state = read.getBlockState(pos);
+        TyphonMod.LOGGER.info("A block of an absent mod loads as {}", state);
+        helper.assertTrue(state.isAir(), "a block whose id is unknown loads as air, not " + state);
+        level.setBlock(pos, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+        helper.succeed();
+    }
+
+    /** The runtime of a test's level and its reads as the engines see them. */
+    private record WorldRuntimeOf(me.alex4386.typhon.core.world.WorldRuntime runtime) {
+        WorldRuntimeOf(GameTestHelper helper) {
+            this(TyphonMod.dimension(helper.getLevel()).runtime());
+        }
+
+        BlockKind kind(BlockPos pos) {
+            return runtime.world.kind(pos.getX(), pos.getY(), pos.getZ());
+        }
     }
 
     @GameTest

@@ -23,7 +23,7 @@ class PaletteCellsTest {
     Path dir;
 
     /** A world that holds block ids, as a vanilla host does: a kind is placed as its palette id and read back by that id. */
-    static final class VanillaWorld extends TestWorld {
+    static class VanillaWorld extends TestWorld {
         final Long2ObjectOpenHashMap<String> ids = new Long2ObjectOpenHashMap<>();
 
         static long pos(int x, int y, int z) {
@@ -64,6 +64,28 @@ class PaletteCellsTest {
         byte[] kinds = new byte[4096];
         assertTrue(world.readSection(x >> 4, y >> 4, z >> 4, kinds));
         return BlockKind.values()[kinds[Keys.local(x, y, z)]];
+    }
+
+    /** A host that writes the mod's own blocks books nothing, and clears what a stand-in left at the block. */
+    @Test
+    void aHostWithTheModsBlocksBooksNothing() {
+        boolean[] standIns = {true};
+        VanillaWorld host = new VanillaWorld() {
+            @Override
+            public boolean placesStandIns() {
+                return standIns[0];
+            }
+        };
+        PaletteCells cells = new PaletteCells(null);
+        PaletteWorld world = new PaletteWorld(host, cells);
+        place(world, 0, 70, 0, BlockKind.DACITE);
+        assertNotNull(cells.get(0, 70, 0), "a stand-in is booked");
+        standIns[0] = false;
+        assertFalse(world.placesStandIns());
+        place(world, 0, 70, 0, BlockKind.DACITE);
+        place(world, 1, 70, 0, BlockKind.GABBRO);
+        assertNull(cells.get(0, 70, 0), "the mod's block replaced the stand-in: its entry is gone");
+        assertNull(cells.get(1, 70, 0), "the mod's block needs no entry");
     }
 
     @Test

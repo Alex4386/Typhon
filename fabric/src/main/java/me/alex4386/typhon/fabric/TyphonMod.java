@@ -207,6 +207,8 @@ public final class TyphonMod implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        // before anything reads the palette's blocks: FabricWorld maps the mod's blocks once
+        TyphonBlocks.register();
         PayloadTypeRegistry.serverboundPlay().register(VisualPayload.TYPE, VisualPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(VisualPayload.TYPE, VisualPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(VisualPayload.TYPE,
@@ -217,7 +219,10 @@ public final class TyphonMod implements ModInitializer {
         // A dimension's runtime lives as long as its level: opened when it loads, saved whenever the
         // server saves (never on a timer of our own), closed when it unloads.
         ServerLevelEvents.LOAD.register((server, level) -> dimension(level));
-        ServerLevelEvents.UNLOAD.register((server, level) -> close(level));
+        ServerLevelEvents.UNLOAD.register((server, level) -> {
+            FabricPaletteConversion.levelClosed(level);
+            close(level);
+        });
         ServerLifecycleEvents.BEFORE_SAVE.register((server, flush, force) -> save());
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             for (ServerLevel level : new ArrayList<>(dimensions.keySet())) close(level);
@@ -228,10 +233,12 @@ public final class TyphonMod implements ModInitializer {
             io = null;
         });
         ServerChunkEvents.CHUNK_LOAD.register((level, chunk, generated) -> {
+            FabricPaletteConversion.loaded(level, chunk.getPos());
             Dimension in = dimensions.get(level);
             if (in != null) in.runtime().chunkLoaded(chunk.getPos().x(), chunk.getPos().z());
         });
         ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
+            FabricPaletteConversion.unloaded(level, chunk.getPos());
             Dimension in = dimensions.get(level);
             if (in != null) in.runtime().chunkUnloaded(chunk.getPos().x(), chunk.getPos().z());
         });
@@ -270,6 +277,7 @@ public final class TyphonMod implements ModInitializer {
                 in.world().resendBiomes();
             }
             if (server.getTickCount() % 20 == 0) FabricEffects.second(server);
+            FabricPaletteConversion.tick(server);
             FabricTremor.tick();
             FabricInspect.drain(server);
         }

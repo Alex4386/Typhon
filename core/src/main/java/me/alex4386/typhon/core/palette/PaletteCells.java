@@ -414,10 +414,14 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
         }
     }
 
-    /** What core placed: one entry per block, from the kind's vanilla id (the kind alone decides the block, no silica class yet). */
-    void placed(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds) {
+    /**
+     * What core placed: one entry per block, from the kind's vanilla id (the kind alone decides the
+     * block, no silica class yet). A host that placed the mod's own blocks ({@code standIns} false)
+     * leaves no entry: its blocks read back as their kind.
+     */
+    void placed(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, boolean standIns) {
         for (int i = 0; i < n; i++) {
-            Cell cell = PLACED[kinds[i].ordinal()];
+            Cell cell = standIns ? PLACED[kinds[i].ordinal()] : null;
             if (cell == null) drop(xs[i], ys[i], zs[i]);
             else put(xs[i], ys[i], zs[i], cell);
         }

@@ -75,4 +75,23 @@ class PaletteTest {
         assertEquals("minecraft:tuff", Palette.placed(BlockKind.HYALOCLASTITE));
         assertEquals(Palette.entry(BlockKind.BASALT, Palette.SilicaClass.NONE), Palette.entry(BlockKind.BASALT, Palette.SilicaClass.FELSIC));
     }
+
+    /**
+     * Each mod block shows one kind, and is written back as one vanilla block. Ash, whose mod block
+     * keeps no class, goes back as the intermediate class.
+     */
+    @Test
+    void eachModBlockHasOneKindAndOneWayBack() {
+        for (var e : Palette.modBlocks().entrySet()) {
+            assertEquals(1, e.getValue().stream().map(Palette.Entry::kind).distinct().count(), e.getKey() + " shows one kind");
+            assertEquals(e.getKey(), Palette.vanillaOf(e.getKey()).modId());
+            assertTrue(e.getKey().startsWith("typhon:"), e.getKey());
+        }
+        assertEquals("typhon:dacite", Palette.modPlaced(BlockKind.DACITE));
+        assertEquals("typhon:hyaloclastite", Palette.modPlaced(BlockKind.HYALOCLASTITE), "one block for every class");
+        assertNull(Palette.modPlaced(BlockKind.BASALT), "vanilla's basalt is honest: no mod block");
+        assertEquals("minecraft:gray_concrete_powder", Palette.vanillaOf("typhon:ash").vanillaId());
+        assertEquals("minecraft:tuff", Palette.vanillaOf("typhon:hyaloclastite").vanillaId());
+        assertNull(Palette.vanillaOf("typhon:no_such_block"));
+    }
 }

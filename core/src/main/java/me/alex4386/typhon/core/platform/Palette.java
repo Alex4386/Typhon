@@ -46,6 +46,8 @@ public final class Palette {
     private static final List<Entry> ENTRIES = new ArrayList<>();
     private static final Map<BlockKind, String> PLACED = new EnumMap<>(BlockKind.class);
     private static final Map<String, BlockKind> NATURAL = new HashMap<>();
+    private static final Map<BlockKind, String> MOD_PLACED = new EnumMap<>(BlockKind.class);
+    private static final Map<String, List<Entry>> BY_MOD_ID = new java.util.LinkedHashMap<>();
     /** Every id the palette names, placed or read; an id's number is its index here. */
     private static final List<String> IDS = new ArrayList<>();
     private static final Map<String, Integer> ID_NUMBERS = new HashMap<>();
@@ -160,6 +162,9 @@ public final class Palette {
 
         for (Entry e : ENTRIES) PLACED.merge(e.kind(), e.vanillaId(), (a, b) -> a.equals(b) ? a : "");
         PLACED.values().removeIf(String::isEmpty);
+        for (Entry e : ENTRIES) if (e.modId() != null) MOD_PLACED.merge(e.kind(), e.modId(), (a, b) -> a.equals(b) ? a : "");
+        MOD_PLACED.values().removeIf(String::isEmpty);
+        for (Entry e : ENTRIES) if (e.modId() != null) BY_MOD_ID.computeIfAbsent(e.modId(), k -> new ArrayList<>()).add(e);
         for (Entry e : ENTRIES) number(e.vanillaId());
         for (String id : NATURAL.keySet().stream().sorted().toList()) number(id);
     }
@@ -190,6 +195,35 @@ public final class Palette {
      */
     public static String placed(BlockKind kind) {
         return PLACED.get(kind);
+    }
+
+    /**
+     * The mod's block a kind is placed as where the kind alone decides it, or null: for a kind with
+     * no mod block (the vanilla one is honest) and one whose block depends on more than the kind.
+     */
+    public static String modPlaced(BlockKind kind) {
+        return MOD_PLACED.get(kind);
+    }
+
+    /** Every mod block the palette names, each with the entries it shows (several where only the silica class differs). */
+    public static Map<String, List<Entry>> modBlocks() {
+        return Collections.unmodifiableMap(BY_MOD_ID);
+    }
+
+    /**
+     * The entry a mod block is written back as in vanilla blocks ({@code /typhon palette vanilla}).
+     * The mod block of a classed kind does not keep the class. Where the classes differ in their
+     * vanilla block (ash only), the intermediate one is taken: the middle of the range, so the error
+     * is at most one class (flagged; the ash-fall stage is to give the mod block its class).
+     * Null for an id that is no mod block of the palette.
+     */
+    public static Entry vanillaOf(String modId) {
+        List<Entry> entries = BY_MOD_ID.get(modId);
+        if (entries == null) return null;
+        for (Entry e : entries) if (!e.vanillaId().equals(entries.get(0).vanillaId())) {
+            for (Entry m : entries) if (m.silica() == SilicaClass.INTERMEDIATE) return m;
+        }
+        return entries.get(0);
     }
 
     /** The kind a block id reads back as, or null for an id the palette does not name (the host classifies it). */

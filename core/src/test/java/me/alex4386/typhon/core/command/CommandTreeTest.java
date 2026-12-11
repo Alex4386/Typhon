@@ -151,7 +151,7 @@ class CommandTreeTest {
                 "/typhon inspect watch",
                 "/typhon settings", "/typhon settings global", "/typhon settings world", "/typhon settings volcano",
                 "/typhon settings volcano <volcano>", "/typhon gaia", "/typhon gaia enable", "/typhon gaia disable", "/typhon gaia spawn",
-                "/typhon gaia candidates", "/typhon gaia spacing", "/typhon sprint", "/typhon recover", "/typhon web", "/typhon debug",
+                "/typhon gaia candidates", "/typhon gaia spacing", "/typhon sprint", "/typhon recover", "/typhon web", "/typhon palette", "/typhon palette vanilla", "/typhon debug",
                 "/typhon debug engines", "/typhon debug budget", "/typhon debug section", "/typhon debug dump", "/typhon debug cell",
                 "/typhon debug map",
                 "/volcano", "/volcano <volcano>", "/volcano <volcano> help", "/volcano <volcano> start", "/volcano <volcano> stop",

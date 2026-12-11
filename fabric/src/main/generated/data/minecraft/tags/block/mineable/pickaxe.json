@@ -1,0 +1,76 @@
+{
+  "values": [
+    {
+      "id": "typhon:pillow_basalt",
+      "required": false
+    },
+    {
+      "id": "typhon:dacite",
+      "required": false
+    },
+    {
+      "id": "typhon:rhyolite",
+      "required": false
+    },
+    {
+      "id": "typhon:scoria",
+      "required": false
+    },
+    {
+      "id": "typhon:hyaloclastite",
+      "required": false
+    },
+    {
+      "id": "typhon:dolerite",
+      "required": false
+    },
+    {
+      "id": "typhon:gabbro",
+      "required": false
+    },
+    {
+      "id": "typhon:microdiorite",
+      "required": false
+    },
+    {
+      "id": "typhon:granodiorite",
+      "required": false
+    },
+    {
+      "id": "typhon:microgranite",
+      "required": false
+    },
+    {
+      "id": "typhon:hornfels",
+      "required": false
+    },
+    {
+      "id": "typhon:quartzite",
+      "required": false
+    },
+    {
+      "id": "typhon:magnetite_ore",
+      "required": false
+    },
+    {
+      "id": "typhon:deepslate_magnetite_ore",
+      "required": false
+    },
+    {
+      "id": "typhon:sulfide_ore",
+      "required": false
+    },
+    {
+      "id": "typhon:deepslate_sulfide_ore",
+      "required": false
+    },
+    {
+      "id": "typhon:chromite_ore",
+      "required": false
+    },
+    {
+      "id": "typhon:deepslate_chromite_ore",
+      "required": false
+    }
+  ]
+}

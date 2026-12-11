@@ -1,0 +1,16 @@
+{
+  "values": [
+    {
+      "id": "typhon:magnetite_ore",
+      "required": false
+    },
+    {
+      "id": "typhon:sulfide_ore",
+      "required": false
+    },
+    {
+      "id": "typhon:chromite_ore",
+      "required": false
+    }
+  ]
+}

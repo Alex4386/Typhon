@@ -13,7 +13,8 @@
   "entrypoints": {
     "main": ["me.alex4386.typhon.fabric.TyphonMod"],
     "client": ["me.alex4386.typhon.fabric.client.TyphonClient"],
-    "modmenu": ["me.alex4386.typhon.fabric.client.TyphonModMenu"]
+    "modmenu": ["me.alex4386.typhon.fabric.client.TyphonModMenu"],
+    "fabric-datagen": ["me.alex4386.typhon.fabric.client.TyphonDataGenerator"]
   },
   "mixins": ["typhon.mixins.json"],
   "depends": {

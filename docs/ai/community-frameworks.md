@@ -21,6 +21,7 @@ Answers to this survey's questions. Where a section below differs, this block wi
 - **Datapack from the plugin jar:** one small pack is worth it. See "Datapack". Dropping Spigot is fine: 0.9.x already needed Paper.
 - **Display entities:** virtual, sent as packets only to players near them. See "Bombs and display-entity models".
 - **Do mod blocks become air when the mod is removed on 26.x:** the owner does not know. Test it.
+  - Tested in step 13 (game test `aBlockOfAnAbsentModLoadsAsAir`): yes, a saved chunk's unknown palette entry loads as air. See `docs/v1/block-palette.md`.
 - Still open: the Stardust licence of Terralith and Continents, and biome painting for ash fog.
 
 ### Store for `palette.cells`
@@ -591,5 +592,5 @@ Fit is 1 (no fit) to 5 (exact fit). Licence fit is judged for an MIT project tha
 7. **Display entity limits.** Settled 2026-12-11: display entities are virtual (see "Bombs and display-entity models"). Still to measure on the live test server: bombs and viewers per second, relative-move interpolation, and bandwidth.
 10. **Paper build.** Accepted (owner, 2026-12-11): vendor FancySitula (26.3 is not published upstream anyway). Keep it in its own clearly named module/package (vendored code apart from ours, MIT notice kept, our `VirtualDisplay` interface in front) so it is easy to reuse and to update per Minecraft release.
 11. **Relative moves on Paper.** Accepted (owner, 2026-12-11): start teleport-only and measure on the live test server first; add the per-version move packet only if the numbers ask for it.
-8. **Unknown block states on 26.x.** The owner does not know. Test whether they become air when the mod is removed, before building the conversion command.
+8. **Unknown block states on 26.x.** The owner does not know. Test whether they become air when the mod is removed, before building the conversion command. Tested in step 13: they become air.
 9. **Biome painting for ash fog.** Accepted (owner, 2026-12-11). Under the fallout, vanilla clients see a grey-fog biome that also carries ambient falling-ash particles (as basalt deltas carry `white_ash`). Do it virtually: send the biome by packet (chunk biome update) to players near the plume and never write it into chunks, so nothing is left in saves; restore by resending the real biome when the ash clears. The ash-fog biome itself lives in the built-in datapack. Ash cloud plan: mod renders the plume from server data; vanilla gets a few large virtual display entities for column and umbrella (near players, coarser with distance, soft cloud model with the optional pack), this biome under the fallout, and server-sent particles near the column.

@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "typhon:block/charred_log_top",
+    "side": "typhon:block/charred_log"
+  }
+}

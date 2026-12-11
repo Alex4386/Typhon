@@ -44,7 +44,12 @@ public final class PaletteWorld implements HostWorld {
     @Override
     public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
         host.place(n, xs, ys, zs, kinds, modes);
-        cells.placed(n, xs, ys, zs, kinds);
+        cells.placed(n, xs, ys, zs, kinds, host.placesStandIns());
+    }
+
+    @Override
+    public boolean placesStandIns() {
+        return host.placesStandIns();
     }
 
     // ---- the host's ----

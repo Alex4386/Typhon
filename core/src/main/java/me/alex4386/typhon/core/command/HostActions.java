@@ -35,6 +35,8 @@ public interface HostActions {
         RECOVER,
         /** {@code /typhon web}: dashboard link or token. */
         WEB,
+        /** {@code /typhon palette vanilla}: write the mod's own blocks of a world back as their vanilla stand-ins. */
+        PALETTE,
         /** {@code /typhon debug map}: re-render a volcano on the web map. */
         MAP,
         /** {@code /typhon gaia ...}: the volcano placer. */

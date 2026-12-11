@@ -117,7 +117,7 @@ final class FabricActions implements CommandHost {
 
     @Override
     public boolean supports(Verb verb) {
-        return verb == Verb.TELEPORT || verb == Verb.COOL || verb == Verb.INSPECT || verb == Verb.QUAKE;
+        return verb == Verb.TELEPORT || verb == Verb.COOL || verb == Verb.INSPECT || verb == Verb.QUAKE || verb == Verb.PALETTE;
     }
 
     @Override
@@ -127,8 +127,32 @@ final class FabricActions implements CommandHost {
             case COOL -> cool(args);
             case INSPECT -> inspect(sender, args);
             case QUAKE -> quake(args);
+            case PALETTE -> palette(sender, args);
             default -> Reply.error("not simulated on this host");
         };
+    }
+
+    /** {@code /typhon palette vanilla}: the mod's blocks of a world written as their stand-ins. */
+    private Reply palette(Sender sender, Args args) throws CommandException {
+        WorldRuntime r = args.get("world");
+        if (r == null && sender.world() != null) r = runtime(sender.world());
+        if (r == null) throw new CommandException("give the world: from the console there is no world you are in");
+        ServerLevel level = level(r);
+        String line;
+        try {
+            java.util.UUID who = sender.player();
+            line = FabricPaletteConversion.start(level, message -> {
+                TyphonMod.LOGGER.info(message);
+                ServerPlayer player = who == null ? null : server().getPlayerList().getPlayer(who);
+                if (player != null) player.sendSystemMessage(net.minecraft.network.chat.Component.literal("[Typhon] " + message));
+            });
+        } catch (java.io.IOException e) {
+            throw new CommandException("cannot read the region files of " + r.name() + ": " + e.getMessage());
+        }
+        Reply.Builder b = Reply.of().line(line);
+        if (TyphonBlocks.registered() && !TyphonBlocks.placeStandIns())
+            b.line("Typhon still writes its own blocks from now on. Remove the mod, or turn on vanilla-compatibility mode, before more is written.");
+        return b.build();
     }
 
     /** A felt earthquake under a vent, at its floor. */

@@ -305,7 +305,8 @@ public final class PaperActions implements CommandHost {
 
     @Override
     public boolean supports(Verb verb) {
-        return true;
+        // the plugin never places the mod's blocks: there is nothing for /typhon palette vanilla to convert
+        return verb != Verb.PALETTE;
     }
 
     @Override
@@ -327,6 +328,7 @@ public final class PaperActions implements CommandHost {
             case GAIA -> GaiaCommands.run(action, sender, args);
             case INSPECT -> inspect(sender, args);
             case NEAR -> near(sender, args);
+            case PALETTE -> Reply.error("not simulated on this host");
         };
     }
 

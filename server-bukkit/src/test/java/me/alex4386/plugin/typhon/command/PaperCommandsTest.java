@@ -22,9 +22,11 @@ class PaperCommandsTest {
     @Test
     void thePluginRunsEveryVerbOfTheTree() {
         PaperActions actions = new PaperActions();
-        for (HostActions.Verb verb : HostActions.Verb.values()) assertTrue(actions.supports(verb), verb + " is the plugin's");
+        // all but the conversion of the mod's blocks: the plugin never places them
+        for (HostActions.Verb verb : HostActions.Verb.values())
+            assertEquals(verb != HostActions.Verb.PALETTE, actions.supports(verb), verb + (verb == HostActions.Verb.PALETTE ? " is the mod's" : " is the plugin's"));
         CommandTree tree = TyphonCommands.build(actions);
-        for (Node n : tree.all()) assertTrue(tree.visible(n), n.path() + " is shown on Paper");
+        for (Node n : tree.all()) assertEquals(!n.path().startsWith("/typhon palette"), tree.visible(n), n.path() + " is shown on Paper unless it is the mod's");
         // the tree Paper walks is the one the core defines
         Set<String> paper = new TreeSet<>(), core = new TreeSet<>();
         for (Node n : tree.all()) paper.add(n.path());

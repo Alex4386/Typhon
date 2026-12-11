@@ -35,3 +35,16 @@ Volcanoes are part of the world they are in. Everything Typhon knows about a wor
 
 > [!WARNING]
 > v1 does not read the data of earlier versions (`plugins/Typhon/Volcanoes`). There is no migration; volcanoes of earlier versions have to be created again.
+
+## Blocks of the Fabric mod
+The Fabric mod has its own blocks for rock and ore that vanilla has no block for (dacite, gabbro, hornfels, magnetite ore, ...). Vanilla clients cannot join a server that has them. So there are two setups:
+
+| Setup | Blocks Typhon writes | Who can join |
+|---|---|---|
+| Single-player | the mod's own blocks | – |
+| Dedicated server, default (vanilla-compatibility mode) | vanilla blocks only (dacite as andesite, gabbro as smooth basalt, ...) | anyone |
+| Dedicated server with `"vanillaCompatibility": false` in `config/typhon.json` | the mod's own blocks | players with the mod |
+
+- The mode is read when the server starts. Restart it after a change.
+- In the mode, Typhon still knows what each block is: it keeps that in the world's `typhon` folder.
+- A world with the mod's blocks loses them when it is opened without the mod: the game loads a block it does not know as air. Run `/typhon palette vanilla` first (once per dimension). It writes every block of the mod as its vanilla block. Then remove the mod, or turn the mode on.
