@@ -203,6 +203,27 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     }
 
     /**
+     * The generator's climate noise at a column, from the noise router the world really uses (vanilla's,
+     * or a terrain mod's), sampled from the seed: nothing is loaded or generated. A world without a
+     * noise generator gives what its biome source's biome tags say.
+     */
+    @Override
+    public me.alex4386.typhon.core.plumbing.TectonicClassifier.Sample terrain(int x, int z) {
+        net.minecraft.server.level.ServerChunkCache source = level.getChunkSource();
+        net.minecraft.world.level.levelgen.RandomState random = source.randomState();
+        int y = level.getSeaLevel();
+        if (source.getGenerator() instanceof net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator noise) {
+            net.minecraft.world.level.levelgen.NoiseRouter router = noise.generatorSettings().value().noiseRouter();
+            return new me.alex4386.typhon.core.plumbing.TectonicClassifier.Sample(random.sampleBlockValueUncached(router.continents(), x, y, z),
+                    random.sampleBlockValueUncached(router.erosion(), x, y, z), random.sampleBlockValueUncached(router.ridges(), x, y, z));
+        }
+        net.minecraft.core.Holder<Biome> biome = source.getGenerator().getBiomeSource().createUncachedResolver(random).getNoiseBiome(x >> 2, y >> 2, z >> 2);
+        java.util.Set<String> tags = new java.util.HashSet<>();
+        biome.tags().forEach(t -> tags.add(t.location().toString()));
+        return me.alex4386.typhon.core.plumbing.TectonicClassifier.Sample.ofBiomeTags(tags);
+    }
+
+    /**
      * Vanilla keeps a biome's downfall private; it is read from the biome's own network encoding.
      * Where that cannot be had, a biome with precipitation counts as 0.5 and one without as 0.
      */

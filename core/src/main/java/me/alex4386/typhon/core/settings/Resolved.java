@@ -24,8 +24,8 @@ public record Resolved(Setting setting, double value, SettingsLayer.Level source
 
     /** One line for a listing, e.g. {@code scale.time = 3.6 s/tick (inherited from global "global")}. */
     public String describe() {
-        String head = setting.key + " = " + Setting.format(value)
-                + (unresolved() || setting.type == Setting.Type.TOGGLE ? "" : " " + setting.unit);
+        String head = setting.key + " = " + setting.text(value)
+                + (unresolved() || setting.type == Setting.Type.TOGGLE || setting.type == Setting.Type.CHOICE ? "" : " " + setting.unit);
         String where = source.name().toLowerCase(java.util.Locale.ROOT).replace('_', '-');
         String tail;
         if (unresolved()) tail = "needs an explicit value";
@@ -34,7 +34,7 @@ public record Resolved(Setting setting, double value, SettingsLayer.Level source
         else if (inherited) tail = "inherited from " + where + " \"" + sourceName + "\"";
         else tail = "set on this " + where;
         if (!inherited && !unresolved() && differsFromParent())
-            tail += "; parent says " + Setting.format(parentValue);
+            tail += "; parent says " + setting.text(parentValue);
         return head + " (" + tail + ")";
     }
 }

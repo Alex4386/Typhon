@@ -62,6 +62,8 @@ public final class WorldVolcano {
         domain = world.domains.create(record.uid, scale);
         domain.follow(settings);
         plumbing = plumbing();
+        // the tectonic setting the terrain says the site is in: world generation, read once
+        plumbing.site().inferred = me.alex4386.typhon.core.plumbing.TectonicClassifier.infer(world.world, record.ventX, record.ventZ);
         applyNodes();
     }
 
@@ -211,11 +213,11 @@ public final class WorldVolcano {
             Magma m = plumbing.site().supply;
             double d = Double.parseDouble(value);
             plumbing.site().supply = switch (node.key()) {
-                case "source.silica" -> new Magma(d, m.temperatureC(), m.waterWt(), m.co2Wt(), m.sulfurWt(), 0);
-                case "source.temperature" -> new Magma(m.silicaWt(), d, m.waterWt(), m.co2Wt(), m.sulfurWt(), 0);
-                case "source.water" -> new Magma(m.silicaWt(), m.temperatureC(), d, m.co2Wt(), m.sulfurWt(), 0);
-                case "source.co2" -> new Magma(m.silicaWt(), m.temperatureC(), m.waterWt(), d, m.sulfurWt(), 0);
-                case "source.sulfur" -> new Magma(m.silicaWt(), m.temperatureC(), m.waterWt(), m.co2Wt(), d, 0);
+                case "source.silica" -> new Magma(d, m.temperatureC(), m.waterWt(), m.co2Wt(), m.sulfurWt(), 0, m.metals());
+                case "source.temperature" -> new Magma(m.silicaWt(), d, m.waterWt(), m.co2Wt(), m.sulfurWt(), 0, m.metals());
+                case "source.water" -> new Magma(m.silicaWt(), m.temperatureC(), d, m.co2Wt(), m.sulfurWt(), 0, m.metals());
+                case "source.co2" -> new Magma(m.silicaWt(), m.temperatureC(), m.waterWt(), d, m.sulfurWt(), 0, m.metals());
+                case "source.sulfur" -> new Magma(m.silicaWt(), m.temperatureC(), m.waterWt(), m.co2Wt(), d, 0, m.metals());
                 default -> throw new IllegalArgumentException("not a node of the core: " + node.key());
             };
         } else if (value == null) {
@@ -233,7 +235,7 @@ public final class WorldVolcano {
     /** A vent's own magma: its {@code magma.*} nodes, each following {@code source.*} unless set. Intrusions and a guided start without a reservoir use it. */
     public Magma ventMagma(String vent) {
         return new Magma(num(vent, "magma.silica"), num(vent, "magma.temperature"), num(vent, "magma.water"), num(vent, "magma.co2"),
-                num(vent, "magma.sulfur"), 0);
+                num(vent, "magma.sulfur"), 0, plumbing.site().supply.metals());
     }
 
     /** The flux a manual start at a vent holds (m³/s); 0 = what its conduit carries at a typical overpressure. */
@@ -261,6 +263,7 @@ public final class WorldVolcano {
 
     /** What the nodes say, given to the plumbing: the main vent's magma for intrusions, and running manual and guided eruptions. */
     void applyNodes() {
+        plumbing.sourceMetals();
         plumbing.manualMagma = ventMagma(record.ventName);
         plumbing.manualFluxM3PerS = ventFlux(record.ventName);
         for (ConduitState c : plumbing.conduits()) {

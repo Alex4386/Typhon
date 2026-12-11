@@ -292,6 +292,11 @@ public final class TyphonHost implements Host {
         }
 
         @Override
+        public me.alex4386.typhon.core.plumbing.TectonicClassifier.Sample terrain(int x, int z) {
+            return TyphonTerrain.sample(world, x, z);
+        }
+
+        @Override
         public void probe(int n, int[] xs, int[] zs, int[] hintY, int reach, int[] floorY, int[] water, byte[] state) {
             int min = world.getMinHeight(), max = world.getMaxHeight();
             for (int i = 0; i < n; i++) {

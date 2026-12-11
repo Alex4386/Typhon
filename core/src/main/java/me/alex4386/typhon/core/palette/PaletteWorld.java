@@ -164,4 +164,9 @@ public final class PaletteWorld implements HostWorld {
     public boolean climate(int x, int z, float[] out) {
         return host.climate(x, z, out);
     }
+
+    @Override
+    public me.alex4386.typhon.core.plumbing.TectonicClassifier.Sample terrain(int x, int z) {
+        return host.terrain(x, z);
+    }
 }

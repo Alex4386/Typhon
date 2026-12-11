@@ -65,7 +65,7 @@ public abstract class Sheet {
         double total = volumeM3 + m3, a = volumeM3 / total, b = m3 / total;
         composition = new Magma(composition.silicaWt() * a + magma.silicaWt() * b, composition.temperatureC() * a + magma.temperatureC() * b,
                 composition.waterWt() * a + magma.waterWt() * b, composition.co2Wt() * a + magma.co2Wt() * b,
-                composition.sulfurWt() * a + magma.sulfurWt() * b, 0);
+                composition.sulfurWt() * a + magma.sulfurWt() * b, 0, Magma.Metals.mix(composition.metals(), a, magma.metals(), b));
         enthalpyJ += m3 * cells.enthalpyJPerM3(magma);
         volumeM3 = total;
     }

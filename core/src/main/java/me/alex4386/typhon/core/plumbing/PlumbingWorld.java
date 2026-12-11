@@ -399,6 +399,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
                     sec.h2o[i] = (float) ((sec.h2o[i] * m + rockWater * add) / now);
                     sec.co2[i] = (float) (sec.co2[i] * m / now);
                     sec.sulfur[i] = (float) (sec.sulfur[i] * m / now);
+                    // the rock brings no metals yet: they are diluted, as CO2 and S are (its own metals: a later step)
+                    sec.mixMetals(i, m, Magma.Metals.BASALT, 0, now);
                     if (m == 0 && sec.sheetM[i] == 0) sec.used++;
                     sec.melted[i] = (float) melt;
                     sec.m[i] = m = (float) Math.min(1, now);
@@ -506,7 +508,10 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             ReservoirFinder.position(r, 0, at);
             owner = nearest(at[0], at[2]);
         }
+        // a new body takes what its cells do not keep (MgO, Cl, Pt + Pd, fO2) from the supply of its site
+        if (!r.composed && owner != null) r.magma = r.magma.withMetals(owner.site.supply.metals());
         finder.refresh(r, owner == null ? 0.5 : owner.lockUp());
+        if (r.volumeM3 > 0) r.composed = true;
         if (owner == null || !(r.volumeM3 > 0)) return;
         r.ownerUid = owner.uid;
         r.budget = owner.budget;
@@ -565,11 +570,13 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             sec.h2o[i] = (float) (pool.waterWt() * keep);
             sec.co2[i] = (float) (pool.co2Wt() * keep);
             sec.sulfur[i] = (float) (pool.sulfurWt() * keep);
+            // no partition yet: the cumulate takes the pool's metals, and the pool keeps them
+            sec.setMetals(i, pool.metals());
             sec.flags[i] = (byte) ((sec.flags[i] | MagmaCells.CUMULATE) & ~MagmaCells.POOLED);
             double rest = r.volumeM3 - v;
             r.magma = new Magma((pool.silicaWt() * r.volumeM3 - cellSilica * v) / rest, pool.temperatureC(),
                     (pool.waterWt() * r.volumeM3 - sec.h2o[i] * v) / rest, (pool.co2Wt() * r.volumeM3 - sec.co2[i] * v) / rest,
-                    (pool.sulfurWt() * r.volumeM3 - sec.sulfur[i] * v) / rest, pool.crystalFraction());
+                    (pool.sulfurWt() * r.volumeM3 - sec.sulfur[i] * v) / rest, pool.crystalFraction(), pool.metals());
             r.volumeM3 = rest;
             cells.touch(sec);
             any = true;

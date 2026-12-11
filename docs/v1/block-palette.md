@@ -2,7 +2,7 @@
 
 # Block palette and magmatic ore
 
-Status: steps 1 to 7 are built (see "As built"); the rest is design. Written 2026-12-11 for owner review, revised the same day after a geology and a feasibility review.
+Status: steps 1 to 9 are built (see "As built"); the rest is design. Written 2026-12-11 for owner review, revised the same day after a geology and a feasibility review.
 Numbers marked "verify" come from memory or secondary sources. Check them against the primary paper before they become defaults.
 
 Two owner requests of 2026-12-11 are covered here:
@@ -337,7 +337,7 @@ Where it lives:
 ### The source: partial melting
 
 - The deep supply stays a labelled boundary condition (`MeltSource`, `SiteSurvey.supplyMagma`).
-- Two new inputs per site: the degree of melting F and the source fO2. Open question 2 asks where they come from.
+- Two new inputs per site: the degree of melting F and the source fO2. They come from the tectonic setting (decision 2; as built under step 9).
 - Batch melting: C_melt = C_source / (D + F(1 − D)).
   - Mantle: Ni about 1960 ppm, Cr about 2625, Cu about 30, S about 250 ppm, Au about 1 ppb (McDonough & Sun 1995, verify).
   - Ni (olivine) and Cr (spinel, cpx) stay with the residue.
@@ -348,7 +348,7 @@ Where it lives:
   - Oxidised melts hold S as sulfate, delay sulfide saturation and keep Cu and Au for porphyry ore (Mungall 2002, Geology 30:915; Jugo 2009).
   - But Lee et al. 2012 use V/Sc to show arc mantle sources are about as oxidised as MORB sources. On that view arc magmas become oxidised later, in the crust.
   - So no high fixed arc source value. Crustal processes change fO2: degassing, magnetite crystallisation (below), assimilation.
-- One closed Rayleigh step takes the primary melt to the supply's silica (48–60 wt%), the lower-crust "hot zone" (Annen et al. 2006, J. Petrol.). It runs once per site, not per event. Flagged closure.
+- One closed Rayleigh step takes the primary melt to the supply's silica (48–60 wt%), the lower-crust "hot zone" (Annen et al. 2006, J. Petrol.). It runs once per site, not per event. Flagged closure. As built it uses its own silica deficit of 15 wt%, not the plumbing's 6 (step 9).
 
 ### Processes along the plumbing
 
@@ -589,6 +589,39 @@ Steps 6 and 7, 2026-12-11:
 - Paper legacy: details under "Paper's legacy palette".
 - Behaviour change: frozen basalt beside a live body can now be hornfels. A core test counts both.
 
+Step 8, 2026-12-11:
+- `Magma.Metals` with the nine fields of "The tracer", in volcano.json as a `metals` object. `pgePpb` is Pt + Pd.
+- The default is the all-MORB mean (Gale et al. 2013, verify): FeO 10.4, MgO 7.6 wt%, Ni 100, Cr 250, Cu 80 ppm, Au and Pt + Pd 1 ppb, Cl 0.01 wt%, FMQ +0.1.
+- `MagmaCells.Section` keeps `feo`, `ni`, `cr`, `cu`, `au` per cell (`magma.cells` version 4). Mixed by volume wherever silica is: intrusion, recharge, sheets, the pool refresh.
+- A new body takes MgO, Cl, Pt + Pd and fO2 from its site's supply; cells outside a body read them from the supply too.
+- Not yet physics (steps 10 and 11):
+  - Assimilated rock brings no metals: the cell's metals are diluted, as its CO2 and S are.
+  - Settling has no partition: the cumulate takes the pool's metals and the pool keeps them.
+  - fO2 mixes linearly in log units.
+
+Step 9, 2026-12-11:
+- `plumbing/MantleMelting`: batch melting of the primitive mantle (McDonough & Sun 1995) with residual sulfide, and the hot-zone closure. Numbers, each with its source, are in the class.
+  - Sulfide in the residue: (S_source − F · SCSS) / ((1 − F) · S of FeS). D of Cu, Au and Pt + Pd is the mass-weighted mean of sulfide and silicate D.
+  - The SCSS of a primary melt is a constant 1000 ppm (verify) until step 11 brings the SCSS function. That puts F_exh at 0.25.
+  - Ni: olivine D by Hart and Davis at the melt's MgO, times the olivine share of the residue (0.6). The pyroxenes' Ni is left out.
+  - FeO and MgO have flagged calibrated D (0.8 and 3.4), set so a 10 % melt is a primary MORB.
+  - Cl is incompatible; arc sources carry slab Cl (200 ppm, so 0.1 wt% at F 0.2; Wallace 2005).
+  - The S the melting gives is not yet applied: the supply keeps the S that `SiteSurvey` draws.
+- The closure: one Rayleigh step from 48 wt% to the supply's silica, f = exp(−ΔSiO2 / 15).
+  - **Deviation:** not `plumbing.crystalSilicaDeficit` (6). With 6, andesite would be 13 % melt left, which strips Ni and Cr to nothing. Experiments reach andesite at about half crystallised (Sisson et al. 2005, verify), which is 15.
+  - No sulfide saturates in the hot zone and no oxide crystallises, so a 60 wt% supply has about 12 wt% FeO and 125–190 ppm Cu. Both are high for a calc-alkaline andesite. Step 11 corrects them.
+  - fO2 is carried unchanged.
+- `plumbing/TectonicSetting`: ARC, RIFT, HOTSPOT, CRATON, OCEAN, each with F, source fO2 and source Cl. Arc source fO2 is MORB's, as Lee et al. 2012 argue; no high fixed arc value.
+- The setting is the setting `deep.province` (a new CHOICE type of setting: auto, arc, rift, hotspot, craton, ocean). It is live and may be set globally, per world and per volcano.
+- Precedence: the volcano's value, its world's, the global one, then what was inferred at the site, then OCEAN (most of the Earth's magma, Crisp 1984).
+- The supply's metals are derived again when the setting or `source.silica` changes. Magma already in the plumbing keeps what it has.
+- `plumbing/TectonicClassifier` infers the setting once, when a volcano is made, and volcano.json keeps it (`site.tectonic`).
+  - Input: continentalness, erosion and weirdness at the vent and at 8 points 512 blocks out. 512 is a quarter of the wavelength of vanilla's continentalness noise (flagged calibration).
+  - Bands are vanilla's own (OverworldBiomeBuilder). The rule is in the class's comment: a mountainous coast is an arc, a low coast a rift, a lone island a hotspot, open sea a ridge; inland, a valley between mountains is a rift, a flat far interior a craton, mountains a hotspot, anything else a rift.
+  - Host interface: `HostWorld.terrain(x, z)`. Fabric reads the world's noise router through `RandomState.sampleBlockValueUncached`; Paper does the same through a small reflective adapter (`TyphonTerrain`).
+  - Without a noise generator both use the biome source's biome tags, mapped to the middle of the bands. A world that only says "land" (superflat) infers nothing.
+  - Not yet tested against the terrain mods (Tectonic, Terralith, Lithostitched) or on a live server.
+
 Each step is small and leaves the build green.
 
 1. Core `Palette` table for today's kinds. Both hosts build their maps from it. No change in placed blocks. Test: every non-void kind has density > 0.
@@ -666,6 +699,7 @@ These answer the open questions. Where the text above differs, this section wins
 - Candela & Holland 1984; Zajacz et al. 2008 (fluid partition).
 - Sillitoe 2010, Econ. Geol. 105:3 (porphyry).
 - Annen et al. 2006, J. Petrol. (hot zone).
+- Source melting as built (step 9; all verify): Gale et al. 2013, G-cubed 14:489 (MORB mean); Klein & Langmuir 1987, JGR 92:8089; Kelley et al. 2010, J. Petrol. 51:1711; Herzberg & Gazel 2009, Nature 458:619; Frost & McCammon 2008, Annu. Rev. Earth Planet. Sci. 36:389; Cottrell & Kelley 2011, EPSL 305:270; Wallace 2005, JVGR 140:217; Crisp 1984, JVGR 20:177; Mavrogenes & O'Neill 1999, GCA 63:1173; Kiseeva & Wood 2013, EPSL 383:68; Sisson et al. 2005, Contrib. Mineral. Petrol. 148:635; Hirose & Kushiro 1993, EPSL 114:477.
 - Cashman & Marsh 1988, Contrib. Mineral. Petrol. 99:292; Cashman 1993, Contrib. Mineral. Petrol. 113:126 (crystal growth, verify).
 - Vetere et al. 2015, Earth-Sci. Rev. 150:25–44 (glass-forming ability, critical cooling rate).
 - Fink & Manley 1987, GSA Spec. Pap. 212 (rhyolite flow structure).

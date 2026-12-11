@@ -24,6 +24,8 @@ public final class Site {
     public CrustColumn crust;
     /** Whether {@link #crust} came from blocks. */
     public boolean crustObserved;
+    /** The tectonic setting the world's terrain says the site is in, read once when the volcano was made; null if it told nothing. */
+    public TectonicSetting inferred;
 
     public Site(long uid, int x, int z, Magma supply) {
         this.uid = uid;

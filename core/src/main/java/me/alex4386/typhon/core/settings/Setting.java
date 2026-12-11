@@ -5,8 +5,8 @@ package me.alex4386.typhon.core.settings;
  * A setting has no value of its own: values live in {@link SettingsLayer}s.
  */
 public final class Setting {
-    /** A toggle is 0 or 1; an integer has no fraction (a block Y). */
-    public enum Type { NUMBER, INTEGER, TOGGLE }
+    /** A toggle is 0 or 1; an integer has no fraction (a block Y); a choice is the index of one of {@link #choices}. */
+    public enum Type { NUMBER, INTEGER, TOGGLE, CHOICE }
 
     /**
      * LIVE: read at the start of every step, a change is felt on the next one. PINNED: defines the
@@ -39,12 +39,19 @@ public final class Setting {
     public final boolean derived;
     /** The built-in default as text, for listings and the docs ("10", "auto: sea level"). */
     public final String defaultText;
+    /** The names of a CHOICE's values, by index; empty for other types. */
+    public final java.util.List<String> choices;
 
     /** Index into every layer's value array; set by {@link Settings#register}. */
     int ordinal = -1;
 
     private Setting(String key, Type type, Apply apply, Scope scope, double min, double max, String unit,
                     String description, Derivation builtIn, boolean derived, String defaultText) {
+        this(key, type, apply, scope, min, max, unit, description, builtIn, derived, defaultText, java.util.List.of());
+    }
+
+    private Setting(String key, Type type, Apply apply, Scope scope, double min, double max, String unit,
+                    String description, Derivation builtIn, boolean derived, String defaultText, java.util.List<String> choices) {
         if (key == null || !key.matches("[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9]*)+"))
             throw new IllegalArgumentException("setting key must look like group.name: " + key);
         if (!(min <= max)) throw new IllegalArgumentException(key + ": empty range");
@@ -59,6 +66,7 @@ public final class Setting {
         this.builtIn = builtIn;
         this.derived = derived;
         this.defaultText = defaultText;
+        this.choices = java.util.List.copyOf(choices);
     }
 
     /** A number with a constant default. */
@@ -85,10 +93,33 @@ public final class Setting {
                 (world, at) -> value, false, builtIn ? "1 (on)" : "0 (off)");
     }
 
+    /**
+     * One of a list of named values, stored as its index. Its default is the first; {@code defaultText}
+     * says what that first value means.
+     */
+    public static Setting choice(String key, Apply apply, Scope scope, java.util.List<String> choices, String defaultText, String description) {
+        if (choices.isEmpty()) throw new IllegalArgumentException(key + ": a choice needs values");
+        return new Setting(key, Type.CHOICE, apply, scope, 0, choices.size() - 1, "choice", description, (world, at) -> 0, false,
+                defaultText, choices);
+    }
+
+    /** The index of a CHOICE's value of that name (any case), or -1. */
+    public int choiceIndex(String name) {
+        for (int i = 0; i < choices.size(); i++) if (choices.get(i).equalsIgnoreCase(name.trim())) return i;
+        return -1;
+    }
+
+    /** A value as shown: a choice's name, otherwise {@link #format}. */
+    public String text(double value) {
+        if (type == Type.CHOICE && value == Math.rint(value) && value >= 0 && value < choices.size()) return choices.get((int) value);
+        return format(value);
+    }
+
     /** Why {@code value} is not acceptable as an explicit value, or null when it is. */
     public String check(double value) {
         if (Double.isNaN(value) || Double.isInfinite(value)) return "must be a finite number";
         if (type == Type.TOGGLE && value != 0 && value != 1) return "must be 0 or 1";
+        if (type == Type.CHOICE && (value != Math.rint(value) || value < 0 || value >= choices.size())) return "must be one of " + String.join(", ", choices);
         if (type == Type.INTEGER && value != Math.rint(value)) return "must be a whole number";
         if (value < min || value > max) return "must be between " + format(min) + " and " + format(max);
         return null;

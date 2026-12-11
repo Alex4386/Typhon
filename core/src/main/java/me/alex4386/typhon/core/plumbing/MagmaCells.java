@@ -50,6 +50,12 @@ public final class MagmaCells {
         public final float[] m;
         /** Bulk composition of that magma (wt%). */
         public final float[] silica, h2o, co2, sulfur;
+        /**
+         * The metals of that magma that are kept per cell: FeO (wt%), Ni, Cr, Cu (ppm), Au (ppb). MgO,
+         * Cl, Pt + Pd and fO2 are the body's ({@link Reservoir#magma}), or the site supply's where the
+         * cell belongs to no body.
+         */
+        public final float[] feo, ni, cr, cu, au;
         /** Volume fraction held by thin sheets crossing the cell (display and booking only). */
         public final float[] sheetM;
         /** Highest melt fraction the rock part of the cell reached: what of it has joined the magma. */
@@ -95,6 +101,11 @@ public final class MagmaCells {
             h2o = new float[n];
             co2 = new float[n];
             sulfur = new float[n];
+            feo = new float[n];
+            ni = new float[n];
+            cr = new float[n];
+            cu = new float[n];
+            au = new float[n];
             sheetM = new float[n];
             melted = new float[n];
             pluton = new float[n];
@@ -105,6 +116,29 @@ public final class MagmaCells {
 
         public boolean member(int i) {
             return m[i] >= MAJORITY && (flags[i] & (MOLTEN | FROZEN | CUMULATE)) == MOLTEN;
+        }
+
+        /** The cell's metals: its own five, the rest from {@code body} (the body's or the site supply's). */
+        public Magma.Metals metals(int i, Magma.Metals body) {
+            return body.withCellMetals(feo[i], ni[i], cr[i], cu[i], au[i]);
+        }
+
+        /** Sets the cell's five metals. */
+        public void setMetals(int i, Magma.Metals m) {
+            feo[i] = (float) m.feoWt();
+            ni[i] = (float) m.niPpm();
+            cr[i] = (float) m.crPpm();
+            cu[i] = (float) m.cuPpm();
+            au[i] = (float) m.auPpb();
+        }
+
+        /** Mixes {@code put} of magma carrying {@code m} into {@code was} of the cell's own (any units; {@code now} = was + put). */
+        void mixMetals(int i, double was, Magma.Metals m, double put, double now) {
+            feo[i] = (float) ((feo[i] * was + m.feoWt() * put) / now);
+            ni[i] = (float) ((ni[i] * was + m.niPpm() * put) / now);
+            cr[i] = (float) ((cr[i] * was + m.crPpm() * put) / now);
+            cu[i] = (float) ((cu[i] * was + m.cuPpm() * put) / now);
+            au[i] = (float) ((au[i] * was + m.auPpb() * put) / now);
         }
     }
 
@@ -341,6 +375,7 @@ public final class MagmaCells {
             sec.h2o[i] = (float) ((sec.h2o[i] * was + magma.waterWt() * put) / now);
             sec.co2[i] = (float) ((sec.co2[i] * was + magma.co2Wt() * put) / now);
             sec.sulfur[i] = (float) ((sec.sulfur[i] * was + magma.sulfurWt() * put) / now);
+            sec.mixMetals(i, was, magma.metals(), put, now);
             if (sec.m[i] == 0 && sec.sheetM[i] == 0) sec.used++;
             boolean wasMajority = sec.m[i] >= MAJORITY;
             sec.pluton[i] = 0; // molten again: what waited to be written as rock is magma

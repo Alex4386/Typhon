@@ -10,12 +10,66 @@ package me.alex4386.typhon.core.physics;
  * @param co2Wt CO2, dissolved plus bubbles (wt%)
  * @param sulfurWt sulfur, in the melt plus in the gas (wt% S)
  * @param crystalFraction suspended crystals (volume fraction, 0..1)
+ * @param metals the metals and redox state it carries: a tracer, no property above depends on it
  */
 public record Magma(double silicaWt, double temperatureC, double waterWt, double co2Wt, double sulfurWt,
-                    double crystalFraction) {
+                    double crystalFraction, Metals metals) {
+    public Magma {
+        if (metals == null) metals = Metals.BASALT;
+    }
+
+    /** A magma with the metals of {@link Metals#BASALT}. */
+    public Magma(double silicaWt, double temperatureC, double waterWt, double co2Wt, double sulfurWt, double crystalFraction) {
+        this(silicaWt, temperatureC, waterWt, co2Wt, sulfurWt, crystalFraction, Metals.BASALT);
+    }
+
     /** A magma without CO2 or sulfur: degassed lava, and tests of the water-driven conduit. */
     public Magma(double silicaWt, double temperatureC, double waterWt, double crystalFraction) {
         this(silicaWt, temperatureC, waterWt, 0, 0, crystalFraction);
+    }
+
+    /**
+     * What a magma carries of the metals that make magmatic ore, and its redox state. Concentrations
+     * are of the bulk magma (melt and crystals together). Mixing is by volume, as for silica: the
+     * densities of mixing magmas are close.
+     *
+     * @param feoWt total iron as FeO (wt%)
+     * @param mgoWt MgO (wt%)
+     * @param niPpm Ni (ppm)
+     * @param crPpm Cr (ppm)
+     * @param cuPpm Cu (ppm)
+     * @param auPpb Au (ppb)
+     * @param pgePpb Pt + Pd (ppb)
+     * @param clWt Cl (wt%)
+     * @param fo2Dfmq oxygen fugacity, log units relative to the FMQ buffer
+     */
+    public record Metals(double feoWt, double mgoWt, double niPpm, double crPpm, double cuPpm, double auPpb, double pgePpb,
+                         double clWt, double fo2Dfmq) {
+        /**
+         * Mean mid-ocean ridge basalt, what a magma carries where nothing else is known. FeO, MgO,
+         * Ni, Cr and Cu: Gale et al. 2013 (G-cubed 14:489, all-MORB mean); Au, Pt + Pd: about 1 ppb
+         * each (Jenner et al. 2010 range); Cl: 0.01 wt% (uncontaminated MORB glass); fO2: FMQ + 0.1
+         * (Cottrell & Kelley 2011, EPSL 305:270). Cited from memory: verify.
+         */
+        public static final Metals BASALT = new Metals(10.4, 7.6, 100, 250, 80, 1, 1, 0.01, 0.1);
+
+        /** {@code a} and {@code b} mixed in the proportions {@code fa} and {@code fb} (summing to 1). fO2 mixes linearly in log units: an approximation. */
+        public static Metals mix(Metals a, double fa, Metals b, double fb) {
+            if (a.equals(b)) return a;
+            return new Metals(a.feoWt * fa + b.feoWt * fb, a.mgoWt * fa + b.mgoWt * fb, a.niPpm * fa + b.niPpm * fb,
+                    a.crPpm * fa + b.crPpm * fb, a.cuPpm * fa + b.cuPpm * fb, a.auPpb * fa + b.auPpb * fb,
+                    a.pgePpb * fa + b.pgePpb * fb, a.clWt * fa + b.clWt * fb, a.fo2Dfmq * fa + b.fo2Dfmq * fb);
+        }
+
+        /** With the five metals the cells keep per cell ({@code MagmaCells.Section}) replaced. */
+        public Metals withCellMetals(double feoWt, double niPpm, double crPpm, double cuPpm, double auPpb) {
+            return new Metals(feoWt, mgoWt, niPpm, crPpm, cuPpm, auPpb, pgePpb, clWt, fo2Dfmq);
+        }
+
+        public boolean finite() {
+            return Double.isFinite(feoWt) && Double.isFinite(mgoWt) && Double.isFinite(niPpm) && Double.isFinite(crPpm) && Double.isFinite(cuPpm)
+                    && Double.isFinite(auPpb) && Double.isFinite(pgePpb) && Double.isFinite(clWt) && Double.isFinite(fo2Dfmq);
+        }
     }
 
     public static final double GAS_CONSTANT = 8.314; // J/mol/K
@@ -127,7 +181,11 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
     }
 
     public Magma withTemperature(double temperatureC, double crystalFraction) {
-        return new Magma(silicaWt, temperatureC, waterWt, co2Wt, sulfurWt, crystalFraction);
+        return new Magma(silicaWt, temperatureC, waterWt, co2Wt, sulfurWt, crystalFraction, metals);
+    }
+
+    public Magma withMetals(Metals metals) {
+        return new Magma(silicaWt, temperatureC, waterWt, co2Wt, sulfurWt, crystalFraction, metals);
     }
 
     public double temperatureK() {

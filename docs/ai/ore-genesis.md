@@ -448,6 +448,7 @@ Practically absent. Lowest priority, or drop it.
 
 - Lithosphere thickness, surface heat flow, mantle diamond grade, source depth and source CO2/H2O.
 - These are a WORLD setting (for example `deep.province` = modern / craton / archean, with sourced defaults) plus a per-site override.
+- As built (2026-12-11): `deep.province` exists as a tectonic setting (arc, rift, hotspot, craton, ocean), inferred from the world's terrain by default and overridable per world and per volcano. It sets the melting degree, source fO2 and Cl. See `docs/v1/block-palette.md`, step 9. Lithosphere thickness and diamond grade are not in it yet.
 - A seed noise field would be a world-generation draw, not physics. If used, label it like `SiteSurvey.supplyMagma`.
 
 ### Ore ledger

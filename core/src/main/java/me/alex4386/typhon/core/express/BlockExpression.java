@@ -1376,12 +1376,13 @@ public final class BlockExpression implements Engine {
         int cell = sec.domain.grid.cell(x, y, z);
         double silica = sec.silica[cell], water = sec.h2o[cell], co2 = sec.co2[cell], sulfur = sec.sulfur[cell];
         double temperature = heat.temperatureC(x, y, z);
+        Plumbing p = plumbing.volcanoAt(x, z);
+        Magma.Metals metals = sec.metals(cell, p != null ? p.site().supply.metals() : Magma.Metals.BASALT);
         // the cells take the magma's heat out of the ground with it
         double taken = cells.remove(x, y, z, sec.domain.grid.blockVolumeM3(y));
         if (!(taken > 0)) return;
         removedJ += cells.lastTakenJ;
-        Plumbing p = plumbing.volcanoAt(x, z);
-        if (p != null) p.removed(taken, new Magma(silica, temperature, water, co2, sulfur, 1 - PhaseModel.meltFraction(temperature, silica, water)));
+        if (p != null) p.removed(taken, new Magma(silica, temperature, water, co2, sulfur, 1 - PhaseModel.meltFraction(temperature, silica, water), metals));
     }
 
     @Override

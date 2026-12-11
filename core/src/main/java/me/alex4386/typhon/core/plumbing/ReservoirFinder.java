@@ -232,6 +232,7 @@ final class ReservoirFinder {
     void refresh(Reservoir r, double lockUp) {
         r.stale = false;
         double volume = 0, sx = 0, sz = 0, sm = 0, top = Double.NEGATIVE_INFINITY, bottom = Double.POSITIVE_INFINITY;
+        double feo = 0, ni = 0, cr = 0, cu = 0, au = 0;
         double silica = 0, h2o = 0, co2 = 0, sulfur = 0, enthalpy = 0, weight = 0, minC = Double.POSITIVE_INFINITY, maxC = Double.NEGATIVE_INFINITY;
         int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE, roofY = Integer.MIN_VALUE;
         if (r.pendingJ != 0 && r.cellCount > 0) {
@@ -274,6 +275,12 @@ final class ReservoirFinder {
             h2o += v * (pooled ? r.magma.waterWt() : sec.h2o[i]);
             co2 += v * (pooled ? r.magma.co2Wt() : sec.co2[i]);
             sulfur += v * (pooled ? r.magma.sulfurWt() : sec.sulfur[i]);
+            Magma.Metals mt = pooled ? r.magma.metals() : sec.metals(i, r.magma.metals());
+            feo += v * mt.feoWt();
+            ni += v * mt.niPpm();
+            cr += v * mt.crPpm();
+            cu += v * mt.cuPpm();
+            au += v * mt.auPpb();
             // each cell by the law the field steps it with, so mixing to the mean moves heat and makes none
             BlockKind kind = heat.material(x, y, z);
             if (kind == null) kind = MagmaCells.law(sec.silica[i]);
@@ -316,7 +323,8 @@ final class ReservoirFinder {
             r.heldC = Double.NaN;
             silica /= volume;
             h2o /= volume;
-            r.magma = new Magma(silica, meanC, h2o, co2 / volume, sulfur / volume, 1 - PhaseModel.meltFraction(meanC, silica, h2o));
+            r.magma = new Magma(silica, meanC, h2o, co2 / volume, sulfur / volume, 1 - PhaseModel.meltFraction(meanC, silica, h2o),
+                    r.magma.metals().withCellMetals(feo / volume, ni / volume, cr / volume, cu / volume, au / volume));
         }
         r.magma = r.magma.withTemperature(meanC, 1 - PhaseModel.meltFraction(meanC, r.magma.silicaWt(), r.magma.waterWt()));
         // Ra = g α ΔT L³ / (κ ν) above 1e3: the interior convects and is one pool
@@ -344,6 +352,7 @@ final class ReservoirFinder {
                 sec.h2o[i] = (float) r.magma.waterWt();
                 sec.co2[i] = (float) r.magma.co2Wt();
                 sec.sulfur[i] = (float) r.magma.sulfurWt();
+                sec.setMetals(i, r.magma.metals());
                 sec.flags[i] |= MagmaCells.POOLED;
                 cells.due(sec);
             }

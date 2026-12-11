@@ -155,6 +155,17 @@ public interface HostWorld {
     boolean climate(int x, int z, float[] out);
 
     /**
+     * What the world generator's climate noise is at a column: continentalness, erosion and
+     * weirdness, from the noise router the world really uses, else approximated from biome tags
+     * ({@code TectonicClassifier.Sample.ofBiomeTags}). Computed from the seed: loads and generates
+     * nothing. Null where the host can tell nothing (a world without such a generator). Only for
+     * inferring a site's tectonic setting, once per site.
+     */
+    default me.alex4386.typhon.core.plumbing.TectonicClassifier.Sample terrain(int x, int z) {
+        return null;
+    }
+
+    /**
      * Air temperature (°C) that a vanilla biome temperature stands for: 0.15, where vanilla starts to
      * snow, is 0 °C, and one unit is 22 K, which puts plains (0.8) at 14 °C and a desert (2.0) at 41 °C.
      * A presentation choice shared by the hosts, not physics.

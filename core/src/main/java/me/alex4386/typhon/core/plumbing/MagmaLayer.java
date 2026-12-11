@@ -15,7 +15,7 @@ import java.io.IOException;
 
 /**
  * The region layer {@code magma.cells}: the sections of {@link MagmaCells}. Per section the id of
- * its domain and, per cell, the magma fraction, its composition, the sheet share, the melted share
+ * its domain and, per cell, the magma fraction, its composition (with FeO, Ni, Cr, Cu and Au), the sheet share, the melted share
  * of the rock, the reservoir id and the flags.
  *
  * With them what block expression keeps: the share of each cell that froze and is still to be
@@ -50,7 +50,7 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
 
     @Override
     public int version() {
-        return 3;
+        return 4;
     }
 
     @Override
@@ -81,6 +81,11 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
                 out.writeFloat(sec.h2o[i]);
                 out.writeFloat(sec.co2[i]);
                 out.writeFloat(sec.sulfur[i]);
+                out.writeFloat(sec.feo[i]);
+                out.writeFloat(sec.ni[i]);
+                out.writeFloat(sec.cr[i]);
+                out.writeFloat(sec.cu[i]);
+                out.writeFloat(sec.au[i]);
                 out.writeFloat(sec.sheetM[i]);
                 out.writeFloat(sec.melted[i]);
                 out.writeShort(sec.body[i]);
@@ -136,6 +141,12 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
                 sec.h2o[i] = in.readFloat();
                 sec.co2[i] = in.readFloat();
                 sec.sulfur[i] = in.readFloat();
+                sec.feo[i] = in.readFloat();
+                sec.ni[i] = in.readFloat();
+                sec.cr[i] = in.readFloat();
+                sec.cu[i] = in.readFloat();
+                sec.au[i] = in.readFloat();
+                if (!(sec.feo[i] >= 0 && sec.ni[i] >= 0 && sec.cr[i] >= 0 && sec.cu[i] >= 0 && sec.au[i] >= 0)) throw new IOException("metals that cannot be");
                 sec.sheetM[i] = in.readFloat();
                 sec.melted[i] = in.readFloat();
                 sec.body[i] = in.readShort();

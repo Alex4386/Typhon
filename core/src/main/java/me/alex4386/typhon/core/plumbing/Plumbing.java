@@ -343,6 +343,7 @@ public final class Plumbing {
     public ConduitState open(String vent, int x, int y, int z, FeedChoice choice) {
         ScaleDomain domain = domainOf.get();
         readSettings();
+        sourceMetals();
         ensureSource();
         if (whyNotOpen(vent, x, y, z, choice) != null) return null;
         double surfaceM = domain.scale.elevationM(y + 1);
@@ -988,6 +989,31 @@ public final class Plumbing {
 
     // ---- stepping ----
 
+    /** The tectonic setting the site's source melts in: {@code deep.province}, else what was inferred, else the fallback. */
+    public TectonicSetting province() {
+        return TectonicClassifier.resolve(settings.get(Settings.DEEP_PROVINCE), site.inferred);
+    }
+
+    private TectonicSetting metalsSetting;
+    private double metalsSilica = Double.NaN;
+
+    /**
+     * Gives the supply the metals its setting's mantle melt carries at the supply's silica
+     * ({@link MantleMelting#supply}). Recomputed only when the setting or the silica changed; what is
+     * already in the plumbing keeps what it has.
+     */
+    public void sourceMetals() {
+        TectonicSetting setting = province();
+        double silica = site.supply.silicaWt();
+        if (setting == metalsSetting && silica == metalsSilica) return;
+        metalsSetting = setting;
+        metalsSilica = silica;
+        Magma.Metals was = site.supply.metals(), now = MantleMelting.supply(setting, silica);
+        site.supply = site.supply.withMetals(now);
+        // the vent's own magma follows the supply's metals (the nodes set no metals)
+        if (manualMagma != null && manualMagma.metals().equals(was)) manualMagma = manualMagma.withMetals(now);
+    }
+
     private void readSettings() {
         mu = settings.get(Settings.ROCK_SHEAR_MODULUS);
         nu = settings.get(Settings.ROCK_POISSON_RATIO);
@@ -1454,7 +1480,7 @@ public final class Plumbing {
         // exsolved() gives wt%: a mass is wt% / 100 of the magma
         for (int i = 0; i < 3; i++) outKg[i] = massKg * wt[i] / 100 * share;
         return new Magma(m.silicaWt(), m.temperatureC(), Math.max(0, m.waterWt() - wt[0] * share), Math.max(0, m.co2Wt() - wt[1] * share),
-                Math.max(0, m.sulfurWt() - wt[2] * share), m.crystalFraction());
+                Math.max(0, m.sulfurWt() - wt[2] * share), m.crystalFraction(), m.metals());
     }
 
     /** Settling, outgassing, wall creep, rupture and the roof of one reservoir over {@code dtS} of volcano time. */
@@ -1971,13 +1997,30 @@ public final class Plumbing {
         o.addProperty("co2Wt", m.co2Wt());
         o.addProperty("sulfurWt", m.sulfurWt());
         o.addProperty("crystalFraction", m.crystalFraction());
+        Magma.Metals t = m.metals();
+        JsonObject metals = new JsonObject();
+        metals.addProperty("feoWt", t.feoWt());
+        metals.addProperty("mgoWt", t.mgoWt());
+        metals.addProperty("niPpm", t.niPpm());
+        metals.addProperty("crPpm", t.crPpm());
+        metals.addProperty("cuPpm", t.cuPpm());
+        metals.addProperty("auPpb", t.auPpb());
+        metals.addProperty("pgePpb", t.pgePpb());
+        metals.addProperty("clWt", t.clWt());
+        metals.addProperty("fo2Dfmq", t.fo2Dfmq());
+        o.add("metals", metals);
         return o;
     }
 
     public static Magma magma(JsonObject o) throws IOException {
-        Json.keys(o, "magma", "silicaWt", "temperatureC", "waterWt", "co2Wt", "sulfurWt", "crystalFraction");
+        Json.keys(o, "magma", "silicaWt", "temperatureC", "waterWt", "co2Wt", "sulfurWt", "crystalFraction", "metals");
+        JsonObject t = Json.object(o, "metals");
+        Json.keys(t, "metals", "feoWt", "mgoWt", "niPpm", "crPpm", "cuPpm", "auPpb", "pgePpb", "clWt", "fo2Dfmq");
+        Magma.Metals metals = new Magma.Metals(Json.number(t, "feoWt"), Json.number(t, "mgoWt"), Json.number(t, "niPpm"), Json.number(t, "crPpm"),
+                Json.number(t, "cuPpm"), Json.number(t, "auPpb"), Json.number(t, "pgePpb"), Json.number(t, "clWt"), Json.number(t, "fo2Dfmq"));
+        if (!metals.finite()) throw new IOException("metals that are not numbers");
         return new Magma(Json.number(o, "silicaWt"), Json.number(o, "temperatureC"), Json.number(o, "waterWt"), Json.number(o, "co2Wt"),
-                Json.number(o, "sulfurWt"), Json.number(o, "crystalFraction"));
+                Json.number(o, "sulfurWt"), Json.number(o, "crystalFraction"), metals);
     }
 
     static ScaleDomain domainOf(MagmaCells cells, double x, double z) {
@@ -1995,6 +2038,7 @@ public final class Plumbing {
         s.addProperty("stressAzimuth", site.stressAzimuthRad);
         s.add("crust", site.crust.toJson());
         s.addProperty("crustObserved", site.crustObserved);
+        s.addProperty("tectonic", site.inferred == null ? "none" : site.inferred.key());
         o.add("site", s);
         JsonObject src = new JsonObject();
         src.addProperty("storedM3", source.storedM3);
@@ -2055,13 +2099,19 @@ public final class Plumbing {
     public void load(JsonObject o) throws IOException {
         Json.keys(o, "plumbing", "site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "holds", "budget", "sprint", "aged", "state");
         JsonObject s = Json.object(o, "site");
-        Json.keys(s, "site", "x", "z", "supply", "stressAzimuth", "crust", "crustObserved");
+        Json.keys(s, "site", "x", "z", "supply", "stressAzimuth", "crust", "crustObserved", "tectonic");
         site.x = Json.int32(s, "x");
         site.z = Json.int32(s, "z");
         site.supply = magma(Json.object(s, "supply"));
         site.stressAzimuthRad = Json.number(s, "stressAzimuth");
         site.crust = CrustColumn.fromJson(Json.object(s, "crust"));
         site.crustObserved = Json.bool(s, "crustObserved");
+        String tectonic = Json.string(s, "tectonic");
+        site.inferred = null;
+        if (!tectonic.equals("none")) {
+            for (TectonicSetting t : TectonicSetting.values()) if (t.key().equals(tectonic)) site.inferred = t;
+            if (site.inferred == null) throw new IOException("an unknown tectonic setting: " + tectonic);
+        }
         ensureSource();
         JsonObject src = Json.object(o, "source");
         Json.keys(src, "source", "storedM3", "pressureHeld", "holdPressurePa");

@@ -177,7 +177,7 @@ public final class StyleSolver {
             double liquidus = PhaseModel.liquidusC(p.silica, water), solidus = PhaseModel.solidusC(p.silica, water);
             double b = 1 - 0.5 * Magma.felsic(p.silica);
             double t = solidus + (liquidus - solidus) * Math.pow(p.melt, 1 / b);
-            m = new Magma(p.silica, t, water, co2, start.sulfurWt(), 1 - p.melt);
+            m = new Magma(p.silica, t, water, co2, start.sulfurWt(), 1 - p.melt, start.metals());
         }
         ConduitInput in = new ConduitInput(at.lengthM(), p.radius, at.crustDensityKgPerM3(), at.config());
         VentOutput o = Conduit.solve(in, m, p.pressure, env);

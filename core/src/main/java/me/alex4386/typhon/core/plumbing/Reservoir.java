@@ -39,6 +39,8 @@ public final class Reservoir implements MagmaFeed, Body {
     // ---- pool state ----
     /** The pool's composition; temperature and crystals as of the last refresh. */
     public Magma magma = new Magma(50, 1100, 0, 0);
+    /** Whether {@link #magma} was made from its cells once: until then what the cells do not keep comes from the site's supply. */
+    boolean composed;
     /** Magma stored elastically (m³): what entered beyond the room in the cells. Negative while an eruption has drawn the body down. */
     public double excessM3;
     /** Crystals that settled out of the pool and are not yet in floor cells (m³). */
@@ -218,7 +220,7 @@ public final class Reservoir implements MagmaFeed, Body {
         double silica = a.silicaWt() * fa + b.silicaWt() * fb, water = a.waterWt() * fa + b.waterWt() * fb;
         double temperature = a.temperatureC();
         return new Magma(silica, temperature, water, a.co2Wt() * fa + b.co2Wt() * fb, a.sulfurWt() * fa + b.sulfurWt() * fb,
-                1 - PhaseModel.meltFraction(temperature, silica, water));
+                1 - PhaseModel.meltFraction(temperature, silica, water), Magma.Metals.mix(a.metals(), fa, b.metals(), fb));
     }
 
     @Override
@@ -265,6 +267,7 @@ public final class Reservoir implements MagmaFeed, Body {
         Json.keys(o, "reservoir", "id", "magma", "excessM3", "settledM3", "withdrawnM3", "pressureHeld", "holdPressurePa", "holdState", "heldC", "heldSupplyM3PerS", "pendingJ");
         Reservoir r = new Reservoir(Json.int32(o, "id"));
         r.magma = Plumbing.magma(Json.object(o, "magma"));
+        r.composed = true;
         r.excessM3 = Json.number(o, "excessM3");
         r.settledM3 = Json.number(o, "settledM3");
         r.withdrawnM3 = Json.number(o, "withdrawnM3");

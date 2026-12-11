@@ -95,6 +95,17 @@ public final class Settings {
     public static final Setting WORLD_BIOME_CHANGES = register(Setting.toggle("world.biomeChanges",
             Scope.WORLD, false, "Whether volcanoes may change biomes in this world"));
 
+    // ---- the deep source ----------------------------------------------------------------------
+
+    /**
+     * The tectonic setting the volcanoes' mantle source melts in, which sets the metals of their
+     * supply. auto: inferred from the world's terrain at each site ({@code TectonicClassifier}); the
+     * order of the names is {@code TectonicSetting}'s.
+     */
+    public static final Setting DEEP_PROVINCE = register(Setting.choice("deep.province", Apply.LIVE, Scope.VOLCANO,
+            List.of("auto", "arc", "rift", "hotspot", "craton", "ocean"), "auto: inferred from the terrain at the site",
+            "Tectonic setting the mantle source melts in: how much it melts and how oxidised it is"));
+
     // ---- budgets --------------------------------------------------------------------------------
 
     /** Wall time per server tick that the subsurface engines of all worlds may use together. */

@@ -12,7 +12,7 @@ Typhon simulates in real units (metres, seconds, m³) and converts to blocks and
 | world | `/typhon settings world [world] [key] [value\|inherit]` (without a world: the one you are in) | `typhon/world.json` in the world's save folder |
 | volcano | `/typhon settings volcano <v> [key] [value\|inherit]`, or `/volcano <v> set [key] [value\|inherit]` | `volcano.json` of the volcano |
 
-Without a key the command lists every setting of that layer with where its value comes from; with a key it shows that one; with a value it sets it. `inherit` (or `-1`) follows the layer above again. The commands need the permission `typhon.settings` (`typhon.volcano.set` for `/volcano <v> set`). A file with a setting Typhon does not know is not loaded: it is set aside under another name and reported in the log.
+Without a key the command lists every setting of that layer with where its value comes from; with a key it shows that one; with a value it sets it. A setting with named values (`deep.province`) takes the name, also in `config.yml`. `inherit` (or `-1`) follows the layer above again. The commands need the permission `typhon.settings` (`typhon.volcano.set` for `/volcano <v> set`). A file with a setting Typhon does not know is not loaded: it is set aside under another name and reported in the log.
 
 ## Layers
 Every setting is looked up through four layers:
@@ -46,6 +46,7 @@ Every setting is looked up through four layers:
 | `speed.succession` | 100 | × | live | volcano | Forest returns to new lava in 100 to 300 years. On the 72× clock that is 1.5 to 4 years of server uptime; ×100 brings it down to one to two weeks. Nothing else in the simulation depends on it, so it is sped up. |
 | `speed.weathering` | 1000 | × | live | volcano | Soil forms on basalt in 10³ to 10⁴ years; ×1000 gives days to weeks of uptime. |
 | `world.biomeChanges` | 0 (off) | toggle | live | world | Whether volcanoes may change biomes. Biome edits are not undone by anything, so each world has to opt in. |
+| `deep.province` | auto: inferred from the terrain at the site | choice | live | volcano | Where on a plate the volcano's mantle source melts: `arc`, `rift`, `hotspot`, `craton` or `ocean` (a mid-ocean ridge). It sets how much of the mantle melts and how oxidised it is, and so the iron, nickel, copper and gold the magma carries. `auto` reads the world generator's terrain around the volcano when it is made: a coast with mountains is an arc, open sea a ridge, a lone island a hotspot, a flat interior far from the sea a craton. Where the world tells nothing (a flat world), `ocean`, the commonest setting on Earth. |
 | `budget.tickMillis` | 2 | ms | live | global | Wall time per server tick that the subsurface engines (caves, plumbing, heat, groundwater and gas) of all worlds may use together. Each world gets a share in proportion to the work it had due, never less than 5 %. Work that does not fit stays due and is reported as lag. |
 | `heat.geothermalGradient` | 30 | K/km | live | world | How fast rock gets warmer with depth where no volcano has heated it. 25 to 30 K/km is the continental average. |
 | `rock.crustSilica` | 66 | wt% | live | world | SiO2 of ordinary stone: upper continental crust. It sets where stone starts to melt. |
@@ -142,6 +143,7 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `scale.volume` | 0.000001 to 1000000 |
 | `speed.*` | 0 to 1000000000 |
 | `world.biomeChanges` | 0 or 1 |
+| `deep.province` | `auto`, `arc`, `rift`, `hotspot`, `craton`, `ocean` |
 | `budget.tickMillis` | 0 to 1000 |
 | `heat.geothermalGradient` | 0 to 1000 |
 | `rock.crustSilica`, `rock.deepCrustSilica` | 40 to 80 |

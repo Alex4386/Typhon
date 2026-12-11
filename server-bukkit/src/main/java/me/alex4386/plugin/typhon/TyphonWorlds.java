@@ -414,6 +414,9 @@ public final class TyphonWorlds implements Listener {
             if (value instanceof ConfigurationSection) continue;
             if (value instanceof Number number) overrides.put(entry.getKey(), number.doubleValue());
             else if (value instanceof Boolean on) overrides.put(entry.getKey(), on ? 1.0 : 0.0);
+            else if (value instanceof String name && Settings.byKey(entry.getKey()) instanceof Setting choice
+                    && choice.type == Setting.Type.CHOICE && choice.choiceIndex(name) >= 0)
+                overrides.put(entry.getKey(), (double) choice.choiceIndex(name));
             else {
                 TyphonHost.INSTANCE.log(System.Logger.Level.ERROR, "config.yml: settings." + entry.getKey()
                         + " is not a number; no global setting is applied");
@@ -433,8 +436,12 @@ public final class TyphonWorlds implements Listener {
         SetResult result = SETTINGS.set(setting, value);
         if (result.applied()) {
             TyphonPlugin.plugin.getConfig().set("settings", null);
-            for (Map.Entry<String, Double> entry : SETTINGS.overrides().entrySet())
-                TyphonPlugin.plugin.getConfig().set("settings." + entry.getKey(), entry.getValue());
+            for (Map.Entry<String, Double> entry : SETTINGS.overrides().entrySet()) {
+                Setting s = Settings.byKey(entry.getKey());
+                // a choice by its name, as an admin writes it
+                Object written = s != null && s.type == Setting.Type.CHOICE ? s.text(entry.getValue()) : entry.getValue();
+                TyphonPlugin.plugin.getConfig().set("settings." + entry.getKey(), written);
+            }
             TyphonPlugin.plugin.saveConfig();
         }
         return result;

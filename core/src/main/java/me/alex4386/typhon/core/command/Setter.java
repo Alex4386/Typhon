@@ -32,6 +32,11 @@ public final class Setter {
             if (t.equals("on") || t.equals("true")) return 1;
             if (t.equals("off") || t.equals("false")) return 0;
         }
+        if (s.type == Setting.Type.CHOICE) {
+            int i = s.choiceIndex(t);
+            if (i >= 0) return i;
+            throw new CommandException(s.key + " is one of " + String.join(", ", s.choices) + ", or inherit; not " + text);
+        }
         try {
             return Double.parseDouble(t);
         } catch (NumberFormatException e) {
@@ -47,12 +52,15 @@ public final class Setter {
         o.addProperty("kind", "setting");
         o.addProperty("type", s.type.name().toLowerCase(Locale.ROOT));
         if (r.unresolved()) o.add("value", null);
+        else if (s.type == Setting.Type.CHOICE) o.addProperty("value", s.text(r.value())); // by name, as the web's choices list them
         else o.addProperty("value", r.value());
         o.addProperty("min", s.min);
         o.addProperty("max", s.max);
         o.addProperty("unit", s.unit);
         o.addProperty("description", s.description);
-        o.add("choices", new JsonArray());
+        JsonArray choices = new JsonArray();
+        for (String c : s.choices) choices.add(c);
+        o.add("choices", choices);
         o.addProperty("source", r.source().name().toLowerCase(Locale.ROOT));
         o.addProperty("inherited", r.inherited());
         o.addProperty("pinned", r.pinned());
