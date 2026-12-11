@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import me.alex4386.typhon.core.express.Alteration;
 import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.heat.HeatBudget;
+import me.alex4386.typhon.core.lava.LavaRheology;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.testing.TestWorld;
@@ -301,7 +302,9 @@ class GeothermalTest {
             // a hot spring stands on rock
             geo.assume(x, z, FeatureKind.HOT_SPRING);
             rig.ticks(200);
-            assertEquals(BlockKind.BASALT, world.kind(ax, ay - depth - 1, az), "the lava under it became rock");
+            // of the local silica: here the crust's, there being no magma under it
+            assertEquals(LavaRheology.rock(rig.runtime.heat.silicaWt(BlockKind.ROCK.ordinal()), false, 0, 0), world.kind(ax, ay - depth - 1, az),
+                    "the lava under it became rock");
             assertFalse(rig.runtime.view().holds(ax, ay - depth - 1, az));
             assertEquals(BlockKind.POTENT_SULFUR, world.kind(ax, ay - depth, az), "the bed stays (vanilla: a bubbling pool)");
 

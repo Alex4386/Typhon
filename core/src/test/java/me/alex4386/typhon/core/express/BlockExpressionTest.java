@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import me.alex4386.typhon.core.engine.BlockWriter;
+import me.alex4386.typhon.core.field.IgneousRock;
 import me.alex4386.typhon.core.heat.HeatField;
 import me.alex4386.typhon.core.lava.LavaConfig;
 import me.alex4386.typhon.core.lava.LavaField;
@@ -75,8 +76,9 @@ class BlockExpressionTest {
             }
             assertEquals(16 * 8 * 16, lava, "the full cells: the reservoir");
             assertEquals(12 * 32, rig.count(-12, Y0, Z0, -9, Y1, Z1, BlockKind.MOLTEN_CRUST), "three quarters of each cell of the west wall");
-            // a quarter of magma in cold rock froze where it was put: written once as the rock it is, and let go
-            assertEquals(4 * 32, rig.count(8, Y0, Z0, 11, Y1, Z1, BlockKind.GABBRO));
+            // a quarter of magma in cold rock froze where it was put: written once as the rock it is, and let go.
+            // It never belonged to a body: as small as its cell, it chilled fine-grained
+            assertEquals(4 * 32, rig.count(8, Y0, Z0, 11, Y1, Z1, BlockKind.BASALT));
             assertFalse(rig.express().shown(9, 20, 0));
             assertEquals(lava + crust, rig.count(-40, -64, -40, 39, 100, 39, BlockKind.LAVA) + rig.count(-40, -64, -40, 39, 100, 39, BlockKind.MOLTEN_CRUST),
                     "nothing is drawn outside the cells");
@@ -463,6 +465,26 @@ class BlockExpressionTest {
             }
             double removed = p.budget().get(MagmaBudget.REMOVED, MagmaBudget.VOLUME);
             assertTrue(removed > 0 && removed <= had * (1 + 1e-9), removed + " m³ removed of " + had);
+        }
+    }
+
+    @Test
+    void aFrozenDikeIsTheRockOfItsOwnSilicaAndThickness() throws IOException {
+        try (ExpressRig rig = new ExpressRig()) {
+            rig.runtime.settings.set(Settings.EFFECTS_BREACH, 0);
+            Plumbing p = rig.volcano.plumbing;
+            p.intrude(Plumbing.Intrusion.DIKE, 4e5, 1500);
+            Dike dike = p.dikes().get(0);
+            assertTrue(rig.volcano.set(Settings.SCALE_SHEET_DISPLAY_THICKNESS, Math.min(1, Math.max(dike.openingM, dike.thicknessM()) / 2)).applied());
+            rig.settle();
+            Set<Long> blocks = drawn(rig, -40, -64, -40, 39, 100, 39);
+            assertFalse(blocks.isEmpty());
+            // a dike about a metre thick chills fine-grained: the lava of its silica, not a fixed diorite
+            BlockKind expected = IgneousRock.name(dike.composition.silicaWt(), IgneousRock.grain(dike.thicknessM() / 2));
+            assertEquals(IgneousRock.Grain.FINE, IgneousRock.grain(dike.thicknessM() / 2));
+            p.freeze();
+            rig.settle();
+            for (long b : blocks) assertEquals(expected, rig.world.kind(CavityFlow.x(b), CavityFlow.y(b), CavityFlow.z(b)));
         }
     }
 

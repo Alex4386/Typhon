@@ -2,7 +2,7 @@
 
 # Block palette and magmatic ore
 
-Status: steps 1 and 2 are built (see "As built"); the rest is design. Written 2026-12-11 for owner review, revised the same day after a geology and a feasibility review.
+Status: steps 1 to 5 are built (see "As built"); the rest is design. Written 2026-12-11 for owner review, revised the same day after a geology and a feasibility review.
 Numbers marked "verify" come from memory or secondary sources. Check them against the primary paper before they become defaults.
 
 Two owner requests of 2026-12-11 are covered here:
@@ -109,6 +109,7 @@ Each host builds its read map from its placement map, first entry wins (`FabricW
 TAS limits follow Le Bas et al. 1986 (J. Petrol. 27:745):
 - The dacite–rhyolite line runs from (77, 0) to (69, 8) in SiO2 against Na2O + K2O.
 - Core does not track alkalis. Estimate them from silica with a sourced calc-alkaline trend (source to find), or take a site input. Typical dacite has 6–7 wt% alkalis, which puts the line near 70–71 wt% (verify).
+  - As built: alkalis follow the basalt–rhyolite glass series of Vetere et al. 2015 (compositions in Iezzi et al. 2018, arXiv:1802.10520, Table 1), interpolated. The line falls at 69.4 wt%, between the series' dacite (67.9) and rhyolite (74.0).
 - The check is on a volatile-free basis.
 - The same line names the coarse rocks (GRANODIORITE against GRANITE), after Middlemost 1994 (verify).
 
@@ -182,16 +183,26 @@ Grain size gives three classes. Each silica range has a kind in each class.
 - Glass:
   - Glass forms where the cooling rate through the glass transition is above the critical cooling rate Rc of the melt, and the melt is degassed.
   - Rc falls steeply with silica and rises with water. Take Rc(SiO2, H2O) from Vetere et al. 2015, Earth-Science Reviews 150:25–44.
+  - As built: Rc is their 9000, 8020, 3020, 620 and 7 °C/h at 48.0, 53.0, 58.0, 62.7 and 67.9 wt%, interpolated in log Rc. Their rhyolite (74.0) gave only a bound, below 1 °C/h; above 67.9 the last slope goes on, 0.04 °C/h at 74 (flag). The glasses held under 0.04 wt% water; the water term is not in yet (no source to hand).
   - The rate is per block, across its whole thickness. Compute it from the block's depth to the nearest cooling surface (conductive t ≈ d²/κ), or store it when the cell crosses Tg.
   - Today `LavaField.cool` zeroes `cell.cooling` each step and returns once a cell is frozen through (`LavaField:666-672`). At the freeze the rate is 0 or stale, and there is one rate per column. So this needs new state.
+  - As built: no new state. The rate comes from the depth, in closed form (`LavaRheology.blockCoolingRateKPerS`):
+    - each face of the flow cools it as a half-space. A point at distance d passes Tg at t = d²/(4κη²), erf η = (Tg − Ts)/(T0 − Ts);
+    - the rate compared with Rc is the mean from the liquidus to Tg, (T0 − Tg)/t, as Rc was measured at one constant rate from above the liquidus;
+    - T0 is the liquidus. The top face is at the air or water temperature, the base at the mean of the lava's and the ground's (contact of two half-spaces, equal properties taken, flag);
+    - a block must pass at its slowest point. A floor block, mostly the ground under a thin flow, is never glass;
+    - Tg is where the core's melt viscosity reaches 1e12 Pa·s: about 670 °C for basalt, 735 °C for degassed rhyolite.
+  - Result: dry rhyolite is glass within about 4.5 m of a face. At the default 10 m a block no rhyolite block passes, so obsidian on dry land shows only at finer scales. Basalt glass stays under a centimetre, so no basalt block is glass at any scale the settings allow above 1 cm a block.
   - Basalt glass rinds are millimetres to centimetres thick. Basalt glass never fills a block on dry land.
 - A rhyolite flow, from the top down (Fink and Manley 1987, Big Obsidian Flow):
   - a finely vesicular pumice carapace, once vesicularity exists (products stage). Until then the carapace is RHYOLITE;
+    - As built: there is no carapace rule. Its thickness comes from vesiculation, which does not exist yet, and pumice is glass too. Until then the top is glass where the rate test passes.
   - obsidian below it, where the rate test passes;
   - a crystalline core, RHYOLITE.
 - Under water:
   - Fragmentation (`quenchFragmentationDepthM`) applies at every silica. The shattered share gives HYALOCLASTITE of the lava's silica class.
   - The coherent part: mafic gives PILLOW; silicic gives OBSIDIAN where the rate test passes, otherwise the lava kind.
+    - As built: intermediate lava takes the rate test as silicic lava does.
   - Today `LavaRheology.rock` returns OBSIDIAN for silica ≥ 63 before the fragmentation check. That goes.
 - Thin flows and flow tops get SCORIA-like clinker once vesicularity or thickness exists. Axis-Y columns only in thick flow cores.
 
@@ -200,18 +211,24 @@ Grain size gives three classes. Each silica range has a kind in each class.
 - The grain class decides fine, medium or coarse, not a fixed body type.
 - The class comes from the cooling time of the body, estimated from its half-thickness L as L²/κ (`Reservoir` or `Sheet` geometry). Pre-aged and instantly frozen bodies need this, as they have no history.
 - The class limits on cooling time are calibrated on known bodies: the Makaopuhi lava lake (Cashman and Marsh 1988), the Palisades sill, and a gabbro of about 100 m (all verify).
+  - As built (`field/IgneousRock`): the class is G·L²/κ against the IUGS names, with G = 1e-12 m/s (the Makaopuhi value, the upper end) and κ = 1e-6 m²/s. Fine below a half-thickness of about 32 m, coarse from about 71 m.
+  - These bodies do not agree on one pair of limits: Makaopuhi (83 m) is fine-grained, and the Palisades sill (300 m) is named dolerite but is coarse in its interior. With this G, a 100 m body is medium (2.5 mm), not coarse; Palisades is coarse. Flag: a calibration for the owner.
+  - A reservoir's L is half its height or breadth, whichever is less. Its cells keep the class each time the reservoir is refreshed, and freeze with it. A cell that never belonged to a body takes the class of a body as small as the cell.
+  - Sheets: half the thickness of a dike, sill or cavity flow; the radius of a conduit.
 - Physical basis: crystal growth rates of 1e-12 to 1e-13 m/s (that is, 1e-10 to 1e-11 cm/s; Cashman and Marsh 1988, Cashman 1993). The rate falls as cooling slows (Cashman 1993), so one fixed G × t does not work.
 - G × t is only a class decision. For bodies much larger than a cell it gives absurd crystal sizes.
 - The IUGS sizes (fine < 1 mm, medium 1–5 mm, coarse > 5 mm) are only names.
 - Sheet silica:
   - A sheet block freezes in `sheets()` on `has && !wanted`, after the sheet has stopped rastering there. `owner[local]` no longer points at a live `Sheet`, so `rockAt` has no composition (`BlockExpression:929-957`).
   - Fix: write the sheet's silica per block when it is drawn (a small array next to the sheet bits). Then the default of 58 goes.
+  - As built: each block keeps the silica and grain class of the sheet that wants it, refreshed on every pass, and saved with the magma cells. A block without a record (impossible after this step) takes its cell's silica, else the rock's around it, else the crust's, as fine rock.
 - CUMULATE cells keep their lowered silica. Olivine cumulates become PERIDOTITE once the MgO axis exists.
 
 #### Geothermal (`geo/Geothermal`)
 
 - If the plug under a hot pool was never drawn, nothing is written.
 - If it replaces the feature's own LAVA or MOLTEN_CRUST (`MODE_OWN`), it becomes rock of the local silica through `LavaRheology.rock`: the heating magma's silica, or `heat.silicaWt` of the neighbours.
+  - As built: the silica of the heat field's cell at the plug (a magma's law, or the rock), else of the cell under it, else the crust's.
 - With heat it stays LAVA or MOLTEN_CRUST as now.
 
 #### Alterations (`express/AlterationTable`)
@@ -532,6 +549,14 @@ Step 3, 2026-12-11:
 - Paper: the ash form check and the falling-block move.
 - The silica class still does not pass through `HostWorld.place`, so core books no class yet. Ash booked by a host (a landing) keeps its class.
 
+Steps 4 and 5, 2026-12-11:
+- New kinds DACITE, PILLOW, DOLERITE, MICRODIORITE, GRANODIORITE, MICROGRANITE, with palette entries and `RockTable` rows (between their neighbours, flagged "verify"; PILLOW has the BASALT row).
+- `field/IgneousRock`: the TAS line from estimated alkalis, the naming function of silica and grain, the grain class, and Rc.
+- `LavaRheology.rock` takes the block's cooling rate. Under water: shatter, then PILLOW if mafic, then the glass test.
+- `PhaseModel.PlutonicRock` keeps only the heat law; the block a frozen cell is written as comes from `IgneousRock.name`.
+- Magma cells keep a grain class per cell and the silica and grain of each sheet block (`magma.cells` version 3; older region files are set aside, as for any layer change).
+- Geyser plugs freeze to rock of the local silica.
+- Behaviour changes: a pocket of magma that never belonged to a body now freezes fine (basalt, not gabbro). So does a body less than about 63 m thick: the Fabric game test's 50 m body is now basalt.
 
 Each step is small and leaves the build green.
 
@@ -564,6 +589,7 @@ Steps 1–7 and 8–12 are independent tracks. Steps 13–14 depend on 1 and 3. 
 - Glass: the interior of a degassed rhyolite flow below the carapace is OBSIDIAN where the rate passes; a basalt block on dry land is never OBSIDIAN.
 - Under water: silicic lava with high fragmentation gives felsic HYALOCLASTITE; coherent basalt gives PILLOW.
 - Grain: a 10 m sill freezes fine or medium, a 100 m body coarse, with the calibration bodies in their known classes.
+  - As built: a 100 m body is medium (see the grain rules); the 300 m Palisades sill is coarse.
 - CONTACT: stone becomes hornfels, sandstone in the inner aureole quartzite, granite and gabbro stay.
 - Batch melting reproduces the source numbers: Ni stays, Cu and Au jump at F_exh.
 - Mass balance: metals summed over pool, cumulate, floor masses, fluid and lava stay constant through `settle`, saturation and eruption.

@@ -1,5 +1,6 @@
 package me.alex4386.typhon.core.lava;
 
+import me.alex4386.typhon.core.field.IgneousRock;
 import me.alex4386.typhon.core.field.PhaseModel;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.platform.BlockKind;
@@ -49,16 +50,73 @@ public final class LavaRheology {
     }
 
     /**
-     * The rock a frozen block is, by the TAS silica boundaries (52 and 63 wt%). Quenched under water,
-     * lava of any silica shatters to hyaloclastite where {@code fragmentation} is the larger share. The
-     * coherent rest is glass if silicic, and the lava's rock if not (pillow lava, still placed as basalt).
-     * The block's silica class is that of {@code silicaWt} ({@code Palette.SilicaClass.of}).
+     * The rock a frozen block is. Quenched under water, lava of any silica shatters to hyaloclastite
+     * where {@code fragmentation} is the larger share; the coherent rest is pillow lava if mafic. A block
+     * that cooled through its crystallisation range faster than the melt's critical rate is glass
+     * (obsidian); otherwise it is the fine-grained rock of its silica ({@link IgneousRock#name}). The
+     * block's silica class is that of {@code silicaWt} ({@code Palette.SilicaClass.of}).
      *
      * @param fragmentation share of the quenched lava that shatters, 0..1; 0 on dry land
+     * @param coolingRateKPerS the slowest mean cooling rate from the liquidus to the glass transition
+     *     anywhere in the block ({@link #blockCoolingRateKPerS}); 0 where it is not known
      */
-    public static BlockKind rock(double silicaWt, boolean underWater, double fragmentation) {
+    public static BlockKind rock(double silicaWt, boolean underWater, double fragmentation, double coolingRateKPerS) {
         if (underWater && fragmentation >= 0.5) return BlockKind.HYALOCLASTITE;
-        if (underWater && silicaWt >= 63) return BlockKind.OBSIDIAN;
-        return silicaWt < 52 ? BlockKind.BASALT : silicaWt < 63 ? BlockKind.ANDESITE : BlockKind.RHYOLITE;
+        if (underWater && silicaWt < IgneousRock.BASALT_MAX_WT) return BlockKind.PILLOW;
+        if (coolingRateKPerS >= IgneousRock.criticalCoolingRateKPerS(silicaWt)) return BlockKind.OBSIDIAN;
+        return IgneousRock.name(silicaWt, IgneousRock.Grain.FINE);
+    }
+
+    /** Glass transition of degassed surface lava (°C). */
+    public static double glassTransitionC(double silicaWt) {
+        return Magma.glassTransitionC(silicaWt, SURFACE_WATER_WT);
+    }
+
+    /**
+     * Conductive cooling of a half-space from {@code startC} with its face held at {@code surfaceC}
+     * (Carslaw and Jaeger): the point at a distance d passes {@code glassC} at t = d²/(4κη²), where
+     * erf η = (T_g − T_s)/(T_0 − T_s). Returns the coefficient A of the mean rate from T_0 to T_g there,
+     * A/d² = (T_0 − T_g)/t, so A = 4κη²(T_0 − T_g) (K·m²/s). 0 where the face never takes it below T_g.
+     */
+    static double glassRateCoefficient(double startC, double surfaceC, double glassC, double diffusivity) {
+        if (!(startC > glassC) || !(glassC > surfaceC)) return 0;
+        double target = (glassC - surfaceC) / (startC - surfaceC), lo = 0, hi = 6;
+        for (int i = 0; i < 60; i++) {
+            double mid = 0.5 * (lo + hi);
+            if (LavaWorld.erf(mid) < target) lo = mid;
+            else hi = mid;
+        }
+        double eta = 0.5 * (lo + hi);
+        return 4 * diffusivity * eta * eta * (startC - glassC);
+    }
+
+    /**
+     * The slowest mean cooling rate (K/s) from the liquidus to the glass transition anywhere in a block
+     * of a frozen deposit: the rate the whole block has to pass for it to be glass. The deposit lies from
+     * {@code baseM} to {@code topM} (heights, m) and cools at both faces, each as a half-space (the slab's
+     * two-sided cooling is faster, so this is on the safe side); the block spans {@code loM} to {@code hiM}.
+     * The lava starts at its liquidus; the top face is at {@code topC} (air or water), the base at the
+     * contact temperature of two half-spaces, the mean of the lava's and the ground's {@code groundC}
+     * (equal properties taken, flagged). 0 where the block holds none of the deposit.
+     */
+    public static double blockCoolingRateKPerS(double silicaWt, double baseM, double topM, double loM, double hiM,
+                                               double topC, double groundC, double diffusivity) {
+        double lo = Math.max(loM, baseM), hi = Math.min(hiM, topM);
+        if (!(hi > lo)) return 0;
+        double start = liquidusC(silicaWt), glass = glassTransitionC(silicaWt);
+        double aTop = glassRateCoefficient(start, topC, glass, diffusivity);
+        double aBase = glassRateCoefficient(start, 0.5 * (start + groundC), glass, diffusivity);
+        if (aTop == 0 && aBase == 0) return 0;
+        // A point is cooled by the nearer face, the faster; the slowest point is where the two rates meet,
+        // (z − base)/(top − z) = √(A_base/A_top), or the end of the block nearest to it.
+        double z;
+        if (aTop == 0) z = hi;
+        else if (aBase == 0) z = lo;
+        else {
+            double r = Math.sqrt(aBase / aTop);
+            z = Math.clamp((baseM + r * topM) / (1 + r), lo, hi);
+        }
+        double fromTop = topM - z, fromBase = z - baseM;
+        return Math.max(aTop > 0 ? aTop / (fromTop * fromTop) : 0, aBase > 0 ? aBase / (fromBase * fromBase) : 0);
     }
 }

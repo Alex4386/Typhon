@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import me.alex4386.typhon.core.field.IgneousRock;
 import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.platform.Palette;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.BlockPos;
 import me.alex4386.typhon.core.settings.GeoScale;
@@ -89,14 +91,75 @@ class LavaFieldTest {
         assertTrue(LavaRheology.viscosityPaS(850, 74) > 1e8);
         assertTrue(LavaRheology.yieldStrengthPa(1000, 50) > 100 * LavaRheology.yieldStrengthPa(1150, 50));
         assertTrue(LavaRheology.viscosityPaS(1020, 50) > 100 * LavaRheology.viscosityPaS(1150, 50));
-        assertEquals(BlockKind.BASALT, LavaRheology.rock(50, false, 0));
-        assertEquals(BlockKind.RHYOLITE, LavaRheology.rock(74, false, 0));
-        assertEquals(BlockKind.HYALOCLASTITE, LavaRheology.rock(50, true, 0.9));
-        assertEquals(BlockKind.BASALT, LavaRheology.rock(50, true, 0.1));
-        assertEquals(BlockKind.OBSIDIAN, LavaRheology.rock(74, true, 0.1));
+        assertEquals(BlockKind.BASALT, LavaRheology.rock(50, false, 0, 0));
+        assertEquals(BlockKind.RHYOLITE, LavaRheology.rock(74, false, 0, 0));
+        assertEquals(BlockKind.HYALOCLASTITE, LavaRheology.rock(50, true, 0.9, 0));
         // the water quench shatters lava of every silica
-        assertEquals(BlockKind.HYALOCLASTITE, LavaRheology.rock(58, true, 0.9));
-        assertEquals(BlockKind.HYALOCLASTITE, LavaRheology.rock(74, true, 0.9));
+        assertEquals(BlockKind.HYALOCLASTITE, LavaRheology.rock(58, true, 0.9, 0));
+        assertEquals(BlockKind.HYALOCLASTITE, LavaRheology.rock(74, true, 0.9, 0));
+    }
+
+    @Test
+    void frozenLavaIsNamedByTheTasLimits() {
+        assertEquals(BlockKind.BASALT, LavaRheology.rock(51, false, 0, 0));
+        assertEquals(BlockKind.ANDESITE, LavaRheology.rock(53, false, 0, 0));
+        assertEquals(BlockKind.DACITE, LavaRheology.rock(64, false, 0, 0));
+        assertEquals(BlockKind.RHYOLITE, LavaRheology.rock(73, false, 0, 0));
+        // the estimated alkalis cross the dacite-rhyolite line between the series' dacite and its rhyolite
+        assertTrue(IgneousRock.DACITE_RHYOLITE_WT > 67.91 && IgneousRock.DACITE_RHYOLITE_WT < 73.97, "" + IgneousRock.DACITE_RHYOLITE_WT);
+        assertEquals(77 - IgneousRock.DACITE_RHYOLITE_WT, IgneousRock.alkaliWt(IgneousRock.DACITE_RHYOLITE_WT), 1e-6);
+    }
+
+    @Test
+    void coherentLavaUnderWaterIsPillowIfMaficAndGlassWhereItCooledFastEnough() {
+        assertEquals(BlockKind.PILLOW, LavaRheology.rock(50, true, 0.1, 0));
+        assertEquals(BlockKind.PILLOW, LavaRheology.rock(50, true, 0.1, 1e3), "pillows have glass rims, not glass through");
+        assertEquals(BlockKind.HYALOCLASTITE, LavaRheology.rock(74, true, 0.6, 0), "silicic lava with high fragmentation shatters");
+        assertEquals(Palette.SilicaClass.FELSIC, Palette.SilicaClass.of(74));
+        assertEquals(BlockKind.OBSIDIAN, LavaRheology.rock(74, true, 0.1, IgneousRock.criticalCoolingRateKPerS(74)));
+        assertEquals(BlockKind.RHYOLITE, LavaRheology.rock(74, true, 0.1, 0.5 * IgneousRock.criticalCoolingRateKPerS(74)));
+        assertEquals(BlockKind.ANDESITE, LavaRheology.rock(58, true, 0.1, 0.5 * IgneousRock.criticalCoolingRateKPerS(58)));
+    }
+
+    /** The rock of each block of a deposit {@code thickM} thick on ground at 15 °C under air at 15 °C, top block first. */
+    private static BlockKind[] column(double silica, double thickM, double blockM) {
+        int n = (int) Math.floor(thickM / blockM + 1e-9);
+        BlockKind[] kinds = new BlockKind[n];
+        LavaConfig config = new LavaConfig();
+        double kappa = config.crustConductivityWPerMK / (config.densityKgPerM3 * config.specificHeatJPerKgK);
+        for (int i = 1; i <= n; i++) {
+            double rate = LavaRheology.blockCoolingRateKPerS(silica, 0, thickM, (i - 1) * blockM, i * blockM, 15, 15, kappa);
+            kinds[n - i] = LavaRheology.rock(silica, false, 0, rate);
+        }
+        return kinds;
+    }
+
+    @Test
+    void aRhyoliteFlowIsGlassNearItsFacesAndCrystallineInItsCore() {
+        // degassed rhyolite, 30 m thick, at a metre per block: glass where the rate passes, rhyolite in the core
+        BlockKind[] flow = column(74, 30, 1);
+        assertEquals(BlockKind.OBSIDIAN, flow[0], "the top cools fastest");
+        assertEquals(BlockKind.OBSIDIAN, flow[flow.length - 1], "and so does the base");
+        assertEquals(BlockKind.RHYOLITE, flow[flow.length / 2], "the core crystallises");
+        int glass = 0;
+        for (BlockKind k : flow) if (k == BlockKind.OBSIDIAN) glass++;
+        assertTrue(glass > 2 && glass < flow.length - 2, glass + " of " + flow.length + " blocks glass");
+        // the rate falls with depth: glass only in an unbroken band under the top
+        boolean crystalline = false;
+        for (int i = 0; i < flow.length / 2; i++) {
+            if (flow[i] != BlockKind.OBSIDIAN) crystalline = true;
+            else assertFalse(crystalline, "glass under crystalline rock at block " + i);
+        }
+    }
+
+    @Test
+    void aBasaltBlockOnDryLandIsNeverGlass() {
+        // basalt glass rinds are millimetres to centimetres: no block of a flow is glass through, at any thickness
+        for (double blockM : new double[] {0.1, 1, 10})
+            for (double thick = blockM; thick <= 40 * blockM; thick += blockM)
+                for (BlockKind k : column(50, thick, blockM)) assertEquals(BlockKind.BASALT, k, thick + " m at " + blockM + " m per block");
+        // andesite neither, at the default scale
+        for (BlockKind k : column(58, 20, 10)) assertEquals(BlockKind.ANDESITE, k);
     }
 
     @Test

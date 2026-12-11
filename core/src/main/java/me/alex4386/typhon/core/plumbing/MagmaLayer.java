@@ -3,6 +3,7 @@ package me.alex4386.typhon.core.plumbing;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import me.alex4386.typhon.core.field.Domains;
+import me.alex4386.typhon.core.field.IgneousRock;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
@@ -18,7 +19,7 @@ import java.io.IOException;
  * of the rock, the reservoir id and the flags.
  *
  * With them what block expression keeps: the share of each cell that froze and is still to be
- * written as plutonic rock, and the masks of the blocks it drew ({@code shown}, {@code mush},
+ * written as plutonic rock and its grain class, the silica and grain of each sheet block, and the masks of the blocks it drew ({@code shown}, {@code mush},
  * {@code sheet}, {@code sheetMush}; one bit per block, written only where a bit is set).
  *
  * <p>Nothing is compared with blocks when a region is read, and nothing is read in the chunk-load
@@ -49,7 +50,7 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
 
     @Override
     public int version() {
-        return 2;
+        return 3;
     }
 
     @Override
@@ -85,11 +86,19 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
                 out.writeShort(sec.body[i]);
                 out.writeByte(sec.flags[i]);
                 out.writeFloat(sec.pluton[i]);
+                out.writeByte(sec.grain[i]);
             }
             mask(out, sec.shown);
             mask(out, sec.mush);
             mask(out, sec.sheet);
             mask(out, sec.sheetMush);
+            out.writeBoolean(sec.sheetSilica != null);
+            if (sec.sheetSilica != null) {
+                for (int b = 0; b < 4096; b++) {
+                    out.writeFloat(sec.sheetSilica[b]);
+                    out.writeByte(sec.sheetGrain[b]);
+                }
+            }
         }
     }
 
@@ -133,6 +142,8 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
                 sec.flags[i] = in.readByte();
                 sec.pluton[i] = in.readFloat();
                 if (!(sec.pluton[i] >= 0 && sec.pluton[i] <= 1)) throw new IOException("a magma cell that cannot be");
+                sec.grain[i] = in.readByte();
+                if (sec.grain[i] < 0 || sec.grain[i] > IgneousRock.Grain.values().length) throw new IOException("a grain class that cannot be");
                 if (!(sec.m[i] >= 0 && sec.m[i] <= 1) || !(sec.sheetM[i] >= 0) || !(sec.melted[i] >= 0 && sec.melted[i] <= 1)
                         || !Float.isFinite(sec.silica[i]) || !Float.isFinite(sec.h2o[i]) || !Float.isFinite(sec.co2[i]) || !Float.isFinite(sec.sulfur[i]))
                     throw new IOException("a magma cell that cannot be");
@@ -142,6 +153,16 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
             sec.mush = mask(in);
             sec.sheet = mask(in);
             sec.sheetMush = mask(in);
+            if (in.readBoolean()) {
+                sec.sheetSilica = new float[4096];
+                sec.sheetGrain = new byte[4096];
+                for (int b = 0; b < 4096; b++) {
+                    sec.sheetSilica[b] = in.readFloat();
+                    sec.sheetGrain[b] = in.readByte();
+                    if (!Float.isFinite(sec.sheetSilica[b]) || sec.sheetGrain[b] < 0 || sec.sheetGrain[b] > IgneousRock.Grain.values().length)
+                        throw new IOException("a sheet block that cannot be");
+                }
+            }
             region.sections.put(index, sec);
         }
         return region;

@@ -305,6 +305,9 @@ final class ReservoirFinder {
         r.bottomM = bottom;
         double block = r.sections[0].domain.scale.horizontalMetresPerBlock();
         r.breadthM = Math.max(maxX - minX, maxZ - minZ) * block;
+        // the grain its cells freeze with, should they freeze as members of it
+        byte grain = MagmaCells.grainCode(MagmaCells.grain(r));
+        for (int c = 0; c < r.cellCount; c++) r.sections[c].grain[r.cells[c]] = grain;
         double meanC = meanC(enthalpy, minC, maxC);
         if (r.holdState) {
             if (r.heldC != r.heldC) r.heldC = meanC;

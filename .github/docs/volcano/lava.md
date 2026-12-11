@@ -23,7 +23,7 @@ A column of the field is shown as whole blocks standing on the ground:
 |---|---|
 | Molten, surface still glowing | `LAVA` source blocks. Lava thinner than a block is drawn thicker than it is: `scale.lavaDisplayThickness` (2.5 m) of real lava shows as one full block. From one block of real thickness on, one block per block of thickness. |
 | Molten under a crust, or under water | `MAGMA_BLOCK` |
-| Frozen | Rock of the vent's composition (see the table below); under water, lava of any composition shatters to `TUFF` (hyaloclastite) in shallow water; deeper, silicic lava quenches to `OBSIDIAN` and mafic lava stays basalt |
+| Frozen | Rock of the lava's silica: `BASALT` below 52 wt% SiO2, `ANDESITE` to 63, dacite (shown as `ANDESITE`) to about 69, rhyolite (shown as `GRANITE`) above. A block that cooled too fast to crystallise is `OBSIDIAN`: only silicic lava, near the top and base of a flow, and only where a block is a few metres or less. Under water, lava of any composition shatters to `TUFF` (hyaloclastite) in shallow water; deeper, mafic lava forms pillow lava (shown as `BASALT`) |
 
 - Vanilla lava levels are not used: a column is full blocks or nothing. Frozen lava is placed by its real volume: lava thinner than a block turns the surface block it froze on into lava rock and raises nothing, and the column remembers the thickness, so later flows add up (ten flows of 2 m raise a 10 m block by two blocks). The rock stays warm for a long time, and lava that runs over warm rock loses less heat to it.
 - The lava blocks are placed without block updates and vanilla flow out of them is cancelled, so lava moves only where the simulation moves it. It still burns and hurts as vanilla lava does.

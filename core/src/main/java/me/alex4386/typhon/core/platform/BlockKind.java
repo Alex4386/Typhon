@@ -32,7 +32,7 @@ public enum BlockKind {
     /** Coarse mafic rock: what basaltic magma freezes to at depth. */
     GABBRO,
     DIORITE,
-    /** Coarse felsic rock. A host whose RHYOLITE is the same block reads it back as RHYOLITE. */
+    /** Coarse felsic rock. */
     GRANITE,
     /** Any ore: solid ground with the rock row of the crust; magma takes it like the rock around it. Read only. */
     ORE,
@@ -49,5 +49,15 @@ public enum BlockKind {
     /** Welded or lithified ash: ignimbrite, and the tuff of the world. */
     TUFF,
     /** Lava shattered by quenching in water, of any silica: glass shards, later palagonite. */
-    HYALOCLASTITE
+    HYALOCLASTITE,
+    /** Lava of 63 wt% SiO2 up to the TAS dacite–rhyolite line (IgneousRock). */
+    DACITE,
+    /** Mafic lava that stayed coherent when it was quenched under water. */
+    PILLOW,
+    // Medium-grained intrusive rock, and the coarse rock between diorite and granite (IgneousRock.name).
+    DOLERITE,
+    /** Medium-grained, 52 wt% SiO2 up to the dacite–rhyolite line: microgranodiorite is folded in. */
+    MICRODIORITE,
+    GRANODIORITE,
+    MICROGRANITE
 }

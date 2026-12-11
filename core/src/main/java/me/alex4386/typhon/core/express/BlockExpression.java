@@ -11,6 +11,7 @@ import me.alex4386.typhon.core.engine.StepBudget;
 import me.alex4386.typhon.core.engine.WorldService;
 import me.alex4386.typhon.core.field.CellGrid;
 import me.alex4386.typhon.core.field.FieldView;
+import me.alex4386.typhon.core.field.IgneousRock;
 import me.alex4386.typhon.core.field.PhaseModel;
 import me.alex4386.typhon.core.field.RockTable;
 import me.alex4386.typhon.core.field.ScaleDomain;
@@ -89,8 +90,10 @@ public final class BlockExpression implements Engine {
         final int sx, sy, sz;
         /** The magma cells of the section, where the masks are kept; null where it has none. */
         MagmaCells.Section magma;
-        /** Masks of a section without magma cells (a cavity flow in open air). */
+        /** Masks of a section without magma cells (a cavity flow in open air), and what its sheet blocks freeze to (as {@link MagmaCells.Section#sheetSilica}). */
         long[] sheet, sheetMush;
+        float[] sheetSilica;
+        byte[] sheetGrain;
         /** Observed since it loaded: {@link #kinds} is what its blocks are. */
         boolean open, requested, wanted, queued, nearBody;
         /** Counted in {@link #drawnChunks}: something is drawn in it, or is being. */
@@ -819,7 +822,8 @@ public final class BlockExpression implements Engine {
                     for (int dx = 0; dx < size; dx++) if (get(sec.shown, base + (dz << 4) + dx)) shownN++;
             }
             if (!(m > 0) && !(frozen > 0) && shownN == 0) continue;
-            BlockKind rock = PhaseModel.plutonic(sec.silica[i] > 0 ? sec.silica[i] : heat.silicaWt(heat.material(x0 + (xc << grid.shift), y0 + j, z0 + (zc << grid.shift)).ordinal())).kind;
+            double silica = sec.silica[i] > 0 ? sec.silica[i] : heat.silicaWt(heat.material(x0 + (xc << grid.shift), y0 + j, z0 + (zc << grid.shift)).ordinal());
+            BlockKind rock = IgneousRock.name(silica, MagmaCells.grain(sec, i, y0 + j));
             if (m > 0) {
                 boolean lava = sec.member(i);
                 BlockKind kind = lava ? BlockKind.LAVA : BlockKind.MOLTEN_CRUST;
@@ -850,7 +854,8 @@ public final class BlockExpression implements Engine {
                 }
                 int more = Math.round(frozen * bpc) - shownN;
                 if (more > 0 && !grow(o, sec, base, size, x0, y0 + j, z0, frozen, more, rock, kinds)) return false;
-                if (frozen > 0) sec.pluton[i] = 0; // the rock is the world's from here on
+                // the rock is the world's from here on; the grain stays, for the drawn blocks whose receipts are still to come
+                if (frozen > 0) sec.pluton[i] = 0;
             }
         }
         return true;
@@ -933,6 +938,7 @@ public final class BlockExpression implements Engine {
                 int bit = Long.numberOfTrailingZeros(all), local = w << 6 | bit;
                 all &= all - 1;
                 boolean wanted = (want >>> bit & 1) != 0, has = (have >>> bit & 1) != 0, mush = get(wantMush, local);
+                if (wanted) keepSheetRock(o, sec, local);
                 if (wanted && !has) {
                     if (NATURAL[kinds[local]] && !put(o, local, mush ? BlockKind.MOLTEN_CRUST : BlockKind.LAVA, BlockWriter.MODE_NATURAL, true)) return false;
                 } else if (has && !wanted) {
@@ -945,15 +951,63 @@ public final class BlockExpression implements Engine {
         return true;
     }
 
-    /** The plutonic rock a block of a frozen sheet becomes: by the silica its cell last held, else by the rock around it. */
+    /** Keeps what a wanted sheet block freezes to: the silica of the sheet that wants it, and the grain class of its half-thickness. */
+    private void keepSheetRock(Open o, MagmaCells.Section sec, int local) {
+        int id = owner[local];
+        if (id <= 0 || id > owners.size()) return;
+        Object ref = owners.get(id - 1).ref;
+        double silica, half;
+        if (ref instanceof Sheet sheet) {
+            silica = sheet.composition.silicaWt();
+            half = sheet.thicknessM() / 2;
+        } else if (ref instanceof ConduitState c && c.magma() != null) {
+            silica = c.magma().silicaWt();
+            half = c.radiusM;
+        } else {
+            return;
+        }
+        float[] silicas;
+        byte[] grains;
+        if (sec != null) {
+            if (sec.sheetSilica == null) {
+                sec.sheetSilica = new float[4096];
+                sec.sheetGrain = new byte[4096];
+            }
+            silicas = sec.sheetSilica;
+            grains = sec.sheetGrain;
+        } else {
+            if (o.sheetSilica == null) {
+                o.sheetSilica = new float[4096];
+                o.sheetGrain = new byte[4096];
+            }
+            silicas = o.sheetSilica;
+            grains = o.sheetGrain;
+        }
+        byte grain = MagmaCells.grainCode(IgneousRock.grain(half));
+        if (silicas[local] == (float) silica && grains[local] == grain) return;
+        silicas[local] = (float) silica;
+        grains[local] = grain;
+        if (sec != null) cells.dirty(sec);
+    }
+
+    /**
+     * The rock a block of a frozen sheet becomes: by the silica and grain kept while the sheet wanted it.
+     * Without that record (a sheet drawn before the record was kept): the silica its cell last held, else
+     * the rock's around it, else the crust's; and the finest grain, as a sheet is thin.
+     */
     private BlockKind rockAt(Open o, MagmaCells.Section sec, int local) {
+        // kept with the cells, or with the section while it had none (cells may have come since)
+        if (sec != null && sec.sheetGrain != null && sec.sheetGrain[local] > 0)
+            return IgneousRock.name(sec.sheetSilica[local], IgneousRock.Grain.values()[sec.sheetGrain[local] - 1]);
+        if (o.sheetGrain != null && o.sheetGrain[local] > 0)
+            return IgneousRock.name(o.sheetSilica[local], IgneousRock.Grain.values()[o.sheetGrain[local] - 1]);
         int x = (o.sx << 4) + Keys.localX(local), y = (o.sy << 4) + Keys.localY(local), z = (o.sz << 4) + Keys.localZ(local);
         double silica = sec == null ? 0 : sec.silica[sec.domain.grid.cell(x, y, z)];
         if (!(silica > 0)) {
             BlockKind around = heat.material(x, y, z);
-            if (around != null) silica = heat.silicaWt(around.ordinal());
+            silica = heat.silicaWt((around != null ? around : BlockKind.ROCK).ordinal());
         }
-        return PhaseModel.plutonic(silica == silica && silica > 0 ? silica : 58).kind;
+        return IgneousRock.name(silica, IgneousRock.Grain.FINE);
     }
 
     /** Bakes the blocks of the cells that passed the aureole grade: once per cell. */

@@ -91,27 +91,24 @@ public final class PhaseModel {
         return solidus + span * Math.pow(u, p);
     }
 
-    /** The rock a body freezes to at depth, by the TAS silica limits that {@code LavaRheology.rock} uses for lava. */
+    /**
+     * The silica class of a magma, by the limits of 52 and 63 wt% that {@code LavaRheology.rock} uses for
+     * lava. Its {@link PlutonicRock#volcanic} kind is the heat field's law. The block a frozen body is
+     * written as is named apart, by silica and grain ({@link IgneousRock#name}).
+     */
     public static PlutonicRock plutonic(double silicaWt) {
         return silicaWt < 52 ? PlutonicRock.GABBRO : silicaWt < 63 ? PlutonicRock.DIORITE : PlutonicRock.GRANITE;
     }
 
-    /**
-     * The plutonic rock classes: {@link #kind} is the block a frozen intrusion is written as, and
-     * {@link #volcanic} the extrusive rock of the same silica range, whose law the heat field steps
-     * a magma of that composition with.
-     */
+    /** The plutonic rock classes, with {@link #volcanic} the extrusive rock of the same silica range: the law the heat field steps a magma of that composition with. */
     public enum PlutonicRock {
-        GABBRO(BlockKind.BASALT, BlockKind.GABBRO), DIORITE(BlockKind.ANDESITE, BlockKind.DIORITE), GRANITE(BlockKind.RHYOLITE, BlockKind.GRANITE);
+        GABBRO(BlockKind.BASALT), DIORITE(BlockKind.ANDESITE), GRANITE(BlockKind.RHYOLITE);
 
         /** The extrusive rock of the same silica range. */
         public final BlockKind volcanic;
-        /** The block kind expression writes. */
-        public final BlockKind kind;
 
-        PlutonicRock(BlockKind volcanic, BlockKind kind) {
+        PlutonicRock(BlockKind volcanic) {
             this.volcanic = volcanic;
-            this.kind = kind;
         }
     }
 }

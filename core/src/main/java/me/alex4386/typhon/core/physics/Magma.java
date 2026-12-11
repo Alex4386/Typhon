@@ -44,13 +44,26 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
      * B and C are interpolated between basalt and rhyolite and lowered by water (simplified fit).
      */
     public double meltViscosity(double dissolvedWaterWt) {
-        double s = felsic(silicaWt);
-        double lnWater = Math.log1p(Math.max(0, dissolvedWaterWt));
-        double b = (5718 + (12020 - 5718) * s) * (1 - 0.12 * lnWater);
-        double c = (600 + (300 - 600) * s) - 42 * lnWater;
+        double b = vftB(silicaWt, dissolvedWaterWt), c = vftC(silicaWt, dissolvedWaterWt);
         double denominator = temperatureC + 273.15 - c;
         double log10 = denominator <= 1 ? 14 : Math.clamp(-4.55 + b / denominator, -1, 14);
         return Math.pow(10, log10);
+    }
+
+    private static double vftB(double silicaWt, double waterWt) {
+        return (5718 + (12020 - 5718) * felsic(silicaWt)) * (1 - 0.12 * Math.log1p(Math.max(0, waterWt)));
+    }
+
+    private static double vftC(double silicaWt, double waterWt) {
+        return (600 + (300 - 600) * felsic(silicaWt)) - 42 * Math.log1p(Math.max(0, waterWt));
+    }
+
+    /**
+     * Glass transition (°C): where the melt viscosity of {@link #meltViscosity} reaches 1e12 Pa·s, the
+     * usual definition of Tg (Giordano et al. 2008). About 670 °C for dry basalt, 750 °C for dry rhyolite.
+     */
+    public static double glassTransitionC(double silicaWt, double waterWt) {
+        return vftC(silicaWt, waterWt) + vftB(silicaWt, waterWt) / (12 + 4.55) - 273.15;
     }
 
     /** Bulk viscosity (Pa·s) with crystals: η_melt (1 − φ/φm)^−2.5 (Einstein–Roscoe). */

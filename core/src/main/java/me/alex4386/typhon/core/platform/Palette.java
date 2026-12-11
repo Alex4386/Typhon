@@ -75,7 +75,9 @@ public final class Palette {
         entry(BlockKind.LAVA, "lava", null);
         entry(BlockKind.MOLTEN_CRUST, "magma_block", null);
         entry(BlockKind.BASALT, "basalt", null);
+        entry(BlockKind.PILLOW, "basalt", "pillow_basalt");
         entry(BlockKind.ANDESITE, "andesite", null);
+        entry(BlockKind.DACITE, "andesite", "dacite");
         entry(BlockKind.RHYOLITE, "granite", "rhyolite");
         entry(BlockKind.SCORIA, "blackstone", "scoria");
         classed(BlockKind.OBSIDIAN, "obsidian", null);
@@ -85,9 +87,13 @@ public final class Palette {
         entry(BlockKind.ASH, SilicaClass.FELSIC, "light_gray_concrete_powder", "ash");
         classed(BlockKind.TUFF, "tuff", null);
         classed(BlockKind.HYALOCLASTITE, "tuff", "hyaloclastite");
-        // magma that froze at depth: the coarse rock of its composition
+        // magma that froze at depth: the medium and coarse rock of its composition (IgneousRock.name)
+        entry(BlockKind.DOLERITE, "smooth_basalt", "dolerite");
         entry(BlockKind.GABBRO, "smooth_basalt", "gabbro");
+        entry(BlockKind.MICRODIORITE, "andesite", "microdiorite");
         entry(BlockKind.DIORITE, "diorite", null);
+        entry(BlockKind.GRANODIORITE, "diorite", "granodiorite");
+        entry(BlockKind.MICROGRANITE, "granite", "microgranite");
         entry(BlockKind.GRANITE, "granite", null);
         // what hot water and volcanic gas leave at the surface; the game works out the states of the last two
         entry(BlockKind.SULFUR, "sulfur", null);

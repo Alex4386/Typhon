@@ -642,7 +642,8 @@ public class TyphonGameTest {
             helper.assertTrue(!TyphonMod.holdsLava(level, pos), "nothing is held after the volcano is deleted: " + pos);
         }
         helper.assertTrue(molten == 0, "a deleted volcano leaves rock, not lava: " + molten + " molten blocks");
-        helper.assertTrue(level.getBlockState(face).is(Blocks.SMOOTH_BASALT), "basalt that froze at depth is " + level.getBlockState(face));
+        // the body is 80 m broad and 50 m high (above the datum, at 10 m a block): it froze fine-grained, as basalt
+        helper.assertTrue(level.getBlockState(face).is(Blocks.BASALT), "a 50 m body of basalt magma froze to " + level.getBlockState(face));
         for (BlockPos pos : BlockPos.betweenClosed(x0, y0, z0, x0 + 23, y0 + 11, z0 + 23))
             level.setBlock(pos, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
         pump(reopened, 4);

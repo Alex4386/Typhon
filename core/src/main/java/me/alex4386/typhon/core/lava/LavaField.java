@@ -1090,11 +1090,24 @@ public final class LavaField {
         parkedColumns.add(Keys.column(cell.x, cell.z));
     }
 
-    /** The rock of the block {@code above} the cell's floor (0: the floor itself), by composition and water depth. */
+    /**
+     * The rock of the block {@code above} the cell's floor (0: the floor itself), by composition, water
+     * depth and how fast the block cooled. This lava lies from the veneer up; block i spans
+     * ((i − 1) block, i block) over the floor. A floor block is mostly the ground under the lava, so it is
+     * never glass through.
+     */
     private BlockKind rock(Cell cell, int above) {
         double depth = (cell.water - above + 0.5) * block;
+        double rate = 0;
+        if (above > 0) {
+            if (cell.airC != cell.airC) cell.airC = lava.ambientC(cell.x, cell.z);
+            double topC = underWater(cell) ? config.waterC : cell.airC;
+            double diffusivity = config.crustConductivityWPerMK / (config.densityKgPerM3 * config.specificHeatJPerKgK);
+            rate = LavaRheology.blockCoolingRateKPerS(cell.silica, cell.veneer, cell.above(), (above - 1) * block, above * block,
+                    topC, cell.groundC, diffusivity);
+        }
         return LavaRheology.rock(cell.silica, above <= cell.water && cell.water > 0,
-                Math.exp(-depth / config.quenchFragmentationDepthM));
+                Math.exp(-depth / config.quenchFragmentationDepthM), rate);
     }
 
     /** The chunk loaded: the cells that waited for it are next in the queue, in their order. */

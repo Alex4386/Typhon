@@ -20,6 +20,7 @@ import me.alex4386.typhon.core.gas.GasField;
 import me.alex4386.typhon.core.gas.GasSpecies;
 import me.alex4386.typhon.core.heat.HeatField;
 import me.alex4386.typhon.core.heat.Hydrothermal;
+import me.alex4386.typhon.core.lava.LavaRheology;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
@@ -617,15 +618,27 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         return false;
     }
 
-    /** Queues the block under the bed. False when the tick's allowance is used up. */
+    /**
+     * Queues the block under the bed. False when the tick's allowance is used up. Only the feature's own
+     * lava or crust is ever replaced by rock (a plug nobody drew is not written): it freezes to the rock
+     * of the local silica, that of the heat field's cell there (a magma's law, or the rock), else of the
+     * cell under it, else the crust's.
+     */
     private boolean under(Feature f, int desired) {
         if (!allow()) return false;
         int y = f.underY();
-        BlockKind kind = desired == Feature.UNDER_LAVA ? BlockKind.LAVA : desired == Feature.UNDER_CRUST ? BlockKind.MOLTEN_CRUST : BlockKind.BASALT;
+        BlockKind kind = desired == Feature.UNDER_LAVA ? BlockKind.LAVA : desired == Feature.UNDER_CRUST ? BlockKind.MOLTEN_CRUST : plugRock(f.ax, y, f.az);
         writes.place(BlockWriter.FEATURE, f.ax, y, f.az, kind, f.under == Feature.UNDER_NONE ? BlockWriter.MODE_NATURAL : BlockWriter.MODE_OWN);
         if (desired == Feature.UNDER_LAVA && view != null) view.hold(FieldView.HOLD_FEATURE, f.ax, y, f.az, true);
         f.underPending = true;
         return true;
+    }
+
+    private BlockKind plugRock(int x, int y, int z) {
+        BlockKind there = heat.material(x, y, z);
+        if (there == null || RockTable.isVoid(there)) there = heat.material(x, y - 1, z);
+        if (there == null || RockTable.isVoid(there)) there = BlockKind.ROCK;
+        return LavaRheology.rock(heat.silicaWt(there.ordinal()), false, 0, 0);
     }
 
     /**

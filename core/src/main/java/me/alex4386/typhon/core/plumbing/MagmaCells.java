@@ -3,6 +3,7 @@ package me.alex4386.typhon.core.plumbing;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import me.alex4386.typhon.core.field.CellGrid;
+import me.alex4386.typhon.core.field.IgneousRock;
 import me.alex4386.typhon.core.field.PhaseModel;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.heat.HeatField;
@@ -66,6 +67,17 @@ public final class MagmaCells {
         /** Id of the reservoir the cell belongs to, or 0. */
         public final short[] body;
         public final byte[] flags;
+        /**
+         * Grain class of the body the cell's magma last belonged to, as 1 + {@link IgneousRock.Grain#ordinal};
+         * 0 where it never belonged to one ({@link #grain}).
+         */
+        public final byte[] grain;
+        /**
+         * Per block, for the display blocks of sheets ({@code sheet}): the SiO2 (wt%) and grain class
+         * (as {@link #grain}) of the sheet that last wanted the block, what it freezes to. Null until used.
+         */
+        public float[] sheetSilica;
+        public byte[] sheetGrain;
         /** The heat field's clock for this section when its cells were last looked at. */
         double seenStepS = Double.NaN;
         /** Cells with magma or a sheet, and cells that are reservoir members as of the last look. */
@@ -88,6 +100,7 @@ public final class MagmaCells {
             pluton = new float[n];
             body = new short[n];
             flags = new byte[n];
+            grain = new byte[n];
         }
 
         public boolean member(int i) {
@@ -149,6 +162,27 @@ public final class MagmaCells {
             sections.put(sec.key, sec);
             due.add(sec.key);
         }
+    }
+
+    /** The code a grain class is kept as in {@link Section#grain} and {@link Section#sheetGrain}. */
+    public static byte grainCode(IgneousRock.Grain grain) {
+        return (byte) (1 + grain.ordinal());
+    }
+
+    /**
+     * The grain class a frozen cell is written with: that of the body its magma last belonged to, or,
+     * where it belonged to none, that of a body no larger than the cell (half its shortest edge).
+     */
+    public static IgneousRock.Grain grain(Section sec, int i, int y) {
+        int code = sec.grain[i];
+        if (code > 0) return IgneousRock.Grain.values()[code - 1];
+        CellGrid grid = sec.domain.grid;
+        return IgneousRock.grain(0.5 * Math.min(grid.dxM(), grid.dyM(y)));
+    }
+
+    /** The grain class of a reservoir: by its half-thickness, half its height or breadth, whichever is less. */
+    static IgneousRock.Grain grain(Reservoir r) {
+        return IgneousRock.grain(0.5 * Math.min(r.heightM(), r.breadthM()));
     }
 
     /** The law the field steps a magma of this silica with: the volcanic kind of the same range. */

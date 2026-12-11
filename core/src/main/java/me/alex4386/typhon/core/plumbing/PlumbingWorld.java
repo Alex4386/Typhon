@@ -417,7 +417,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             boolean member = sec.member(i);
             double crystals = 1 - PhaseModel.meltFraction(temperature, sec.silica[i], sec.h2o[i]);
             if (temperature < PhaseModel.solidusC(sec.silica[i], sec.h2o[i])) {
-                // frozen through: it is rock of its kind from here on, and melts again as rock does
+                // frozen through: it is rock of its kind from here on, and melts again as rock does; the grain
+                // is that of the body it froze in, where that is still known
+                int body = sec.body[i] & 0xffff;
+                Reservoir r = body == 0 ? null : finder.byId(body);
+                if (r != null) sec.grain[i] = MagmaCells.grainCode(MagmaCells.grain(r));
                 frozenM3 += m * grid.volumeM3(y);
                 frozenSilica += m * grid.volumeM3(y) * sec.silica[i];
                 sec.pluton[i] = Math.min(1, sec.pluton[i] + m); // block expression writes it as plutonic rock of its silica
