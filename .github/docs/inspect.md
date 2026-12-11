@@ -51,6 +51,3 @@ values instead.
 - A player with the mod near a volcano who has inspect on is also sent the volcano's plumbing,
   magma, heat and gas, for screens that come later. Players without inspect on are not.
   `visual.bytesPerTick` limits what each player is sent.
-
-## Web API
-`GET /v1/inspect?world=&x=&y=&z=` returns the same values for one block.

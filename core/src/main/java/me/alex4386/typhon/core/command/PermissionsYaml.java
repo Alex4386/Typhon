@@ -24,6 +24,9 @@ import java.util.TreeMap;
 public final class PermissionsYaml {
     private PermissionsYaml() {}
 
+    /** Permissions that guard no command, with their descriptions: what a remote session may see. */
+    public static final Map<String, String> EXTRA = Map.of("typhon.web.view", "view the scene in the web app (its own commands keep their permissions)");
+
     /** A host with no world: enough to build the tree and read its permissions. */
     public static CommandHost nowhere() {
         return new CommandHost() {
@@ -64,6 +67,7 @@ public final class PermissionsYaml {
             all.putIfAbsent(p.node(), p);
             help.putIfAbsent(p.node(), n.help());
         }
+        for (String node : EXTRA.keySet()) all.putIfAbsent(node, Permission.op(node));
         for (String node : new ArrayList<>(all.keySet())) {
             for (int dot = node.lastIndexOf('.'); dot > 0; dot = node.lastIndexOf('.', dot - 1)) all.putIfAbsent(node.substring(0, dot), Permission.op(node.substring(0, dot)));
         }
@@ -75,6 +79,7 @@ public final class PermissionsYaml {
         Map<String, Permission> nodes = nodes(tree);
         Map<String, String> help = new TreeMap<>();
         for (Node n : tree.all()) if (n.ownPermission()) help.putIfAbsent(n.permission().node(), n.path() + ": " + n.help());
+        help.putAll(EXTRA);
         StringBuilder b = new StringBuilder("permissions:\n");
         b.append("  typhon.*:\n    description: \"Every Typhon command\"\n    default: op\n    children:\n");
         for (String node : nodes.keySet()) if (!node.contains(".")) b.append("      ").append(node).append(": true\n");

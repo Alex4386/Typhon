@@ -10,7 +10,6 @@ import me.alex4386.plugin.typhon.volcano.bomb.VolcanoBombs;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogger;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
-import me.alex4386.plugin.typhon.web.server.TyphonAPIServer;
 
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
@@ -37,11 +36,8 @@ public final class TyphonPlugin extends JavaPlugin {
 
     public static BlueMapAPI blueMap = null;
     public static boolean enableBlueMap = true;
-    public static String blueMapPublicUrl = null;
     public static TyphonWorldGuardUtils worldGuard = null;
     public static TyphonCoreProtectUtils coreProtect = null;
-
-    public static TyphonAPIServer apiServer = null;
 
     public static boolean isShuttingdown = false;
 
@@ -137,23 +133,8 @@ public final class TyphonPlugin extends JavaPlugin {
         visualChannel = new TyphonVisualChannel();
         visualChannel.initialize();
 
-        // Start Web API server if any web feature is configured
-        if (plugin.getConfig().isConfigurationSection("web")) {
-            logger.log(VolcanoLogClass.WEB, "Initializing Web API server...");
-            try {
-                apiServer = new TyphonAPIServer();
-                apiServer.loadConfig(plugin.getConfig());
-                if (apiServer.isEnabled()) {
-                    apiServer.start();
-                }
-            } catch (NoClassDefFoundError e) {
-                logger.warn(VolcanoLogClass.WEB, "Javalin not found. Web API disabled.");
-                apiServer = null;
-            } catch (Exception e) {
-                logger.error(VolcanoLogClass.WEB, "Failed to start Web API: " + e.getMessage());
-                apiServer = null;
-            }
-        }
+        // remote access for the web app: off unless web.enabled; idle until /typhon web answers an offer
+        PaperRemote.start(plugin.getConfig());
 
         logger.log(VolcanoLogClass.INIT, "Initialization Complete!");
     }
@@ -171,27 +152,6 @@ public final class TyphonPlugin extends JavaPlugin {
 
         logger.debug(VolcanoLogClass.CORE, "Loading Volcanoes...");
         TyphonWorlds.initialize();
-
-        // Restart API server on reload
-        if (apiServer != null) {
-            apiServer.stop();
-        }
-        if (plugin.getConfig().isConfigurationSection("web")) {
-            try {
-                if (apiServer == null) {
-                    apiServer = new TyphonAPIServer();
-                }
-                apiServer.loadConfig(plugin.getConfig());
-                if (apiServer.isEnabled()) {
-                    apiServer.start();
-                }
-            } catch (NoClassDefFoundError | Exception e) {
-                logger.warn(VolcanoLogClass.WEB, "Failed to restart Web API on reload: " + e.getMessage());
-                apiServer = null;
-            }
-        } else if (apiServer != null) {
-            apiServer = null;
-        }
 
         logger.log(VolcanoLogClass.CORE, "Reload Complete!");
     }
@@ -220,14 +180,7 @@ public final class TyphonPlugin extends JavaPlugin {
 
     public static void loadConfig() {
         enableBlueMap = plugin.getConfig().getBoolean("blueMap.enable", true);
-        blueMapPublicUrl = plugin.getConfig().getString("blueMap.publicUrl", null);
         TyphonGaia.loadConfig(plugin.getConfig());
-        FileConfiguration config = plugin.getConfig();
-
-        // Reload API server config
-        if (apiServer != null) {
-            apiServer.loadConfig(config);
-        }
     }
 
     @Override
@@ -235,11 +188,8 @@ public final class TyphonPlugin extends JavaPlugin {
         logger.debug(VolcanoLogClass.CORE, "Disabling Plugin...");
         isShuttingdown = true;
 
-        // Stop Web API server
-        if (apiServer != null) {
-            apiServer.stop();
-            apiServer = null;
-        }
+        // close the web sessions
+        PaperRemote.stop();
 
         TyphonGaia.shutdown();
 

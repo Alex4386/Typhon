@@ -34,7 +34,7 @@ public final class InspectSample {
             CRYSTALS = 16, SILICA = 17, OVERPRESSURE = 18, FAILURE = 19, CHAMBER_C = 20, CHAMBER_CRYSTALS = 21, LOCK_UP = 22,
             ALERT = 23, FEATURE = 24, EAST = 25, NORTH = 26, UP = 27, PROBE_M = 28, MAGMA_FLAGS = 29, SLOTS = 30;
 
-    /** Names of the slots, by id: the keys of the web API's inspect object. */
+    /** Names of the slots, by id: the keys of the inspect object in a reply's data. */
     public static final String[] SLOT_NAMES = {"temperatureC", "peakC", "climateC", "backgroundC", "co2Ppm", "so2Ppm", "h2sPpm", "sulfurKgPerM2",
             "tableDepthM", "saturation", "steamKgPerM2S", "boilingC", "lavaThicknessM", "lavaTemperatureC", "lavaCrustM", "magmaFraction",
             "crystalFraction", "silicaWt", "chamberOverpressurePa", "chamberFailurePa", "chamberC", "chamberCrystals", "lockUp", "alert",

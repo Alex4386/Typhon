@@ -1,5 +1,6 @@
 package me.alex4386.plugin.typhon.command;
 
+import io.papermc.paper.command.brigadier.CommandSourceStack;
 import me.alex4386.typhon.core.command.Permission;
 import me.alex4386.typhon.core.command.Sender;
 import org.bukkit.FluidCollisionMode;
@@ -17,10 +18,15 @@ import java.util.UUID;
  *
  * @param location where the command runs (a player's position, a command block's), or null for the console
  * @param executor the entity the command runs as, or null
+ * @param stack    Brigadier's source of the command, or null when it did not come through Brigadier
  */
-public record PaperSender(CommandSender sender, Location location, Entity executor) implements Sender {
+public record PaperSender(CommandSender sender, Location location, Entity executor, CommandSourceStack stack) implements Sender {
     public PaperSender(CommandSender sender) {
-        this(sender, sender instanceof Entity e ? e.getLocation() : null, sender instanceof Entity e ? e : null);
+        this(sender, sender instanceof Entity e ? e.getLocation() : null, sender instanceof Entity e ? e : null, null);
+    }
+
+    public PaperSender(CommandSourceStack stack) {
+        this(stack.getSender(), stack.getLocation(), stack.getExecutor(), stack);
     }
 
     @Override

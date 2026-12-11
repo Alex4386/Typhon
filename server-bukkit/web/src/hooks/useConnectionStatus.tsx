@@ -1,120 +1,133 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
-import type { VersionData, VolcanoSummary, HealthData, TpsData, AuthData } from '@/transport/types';
-import { toVolcano, type VolcanoObject } from '@/transport/wire';
-import { getApi } from '@/transport/api';
+import { createContext, useCallback, useContext, useRef, useState } from 'react';
+import { createClient, type Client } from '@connectrpc/connect';
+import { complete, type Pending } from '@/transport/rtc';
+import { createDataChannelTransport } from '@/transport/connect';
+import { SessionService, type InfoResponse } from '@/gen/typhon/remote/v1/session_pb';
+import { VolcanoService, type Volcano } from '@/gen/typhon/remote/v1/volcano_pb';
+import { CommandService } from '@/gen/typhon/remote/v1/command_pb';
+
+export type ConnectionPhase = 'idle' | 'connecting' | 'open' | 'closed' | 'error';
+
+/** The clients of the server's services (proto/typhon/remote/v1). */
+export interface Clients {
+  session: Client<typeof SessionService>;
+  volcanoes: Client<typeof VolcanoService>;
+  commands: Client<typeof CommandService>;
+}
+
+interface Session {
+  clients: Clients;
+  info: InfoResponse;
+  close: () => void;
+}
 
 interface ConnectionState {
+  phase: ConnectionPhase;
   online: boolean;
-  version: VersionData | null;
-  volcanoes: VolcanoSummary[];
-  tps: TpsData | null;
+  session: InfoResponse | null;
+  clients: Clients | null;
+  volcanoes: Volcano[];
   error: string;
+  /** Opens the session with the reply the server gave for the pending offer. */
+  connect: (pending: Pending, reply: string) => Promise<void>;
   refresh: () => Promise<void>;
+  disconnect: () => void;
 }
 
 const ConnectionContext = createContext<ConnectionState>({
+  phase: 'idle',
   online: false,
-  version: null,
+  session: null,
+  clients: null,
   volcanoes: [],
-  tps: null,
   error: '',
+  connect: async () => {},
   refresh: async () => {},
+  disconnect: () => {},
 });
 
 export function ConnectionProvider({ children }: { children: React.ReactNode }) {
-  const navigate = useNavigate();
-  const [online, setOnline] = useState(false);
-  const [version, setVersion] = useState<VersionData | null>(null);
-  const [volcanoes, setVolcanoes] = useState<VolcanoSummary[]>([]);
-  const [tps, setTps] = useState<TpsData | null>(null);
+  const [phase, setPhase] = useState<ConnectionPhase>('idle');
+  const [session, setSession] = useState<Session | null>(null);
+  const [volcanoes, setVolcanoes] = useState<Volcano[]>([]);
   const [error, setError] = useState('');
-  const [ready, setReady] = useState(false);
+  const current = useRef<Session | null>(null);
 
-  const refreshTps = useCallback(async () => {
-    const api = getApi();
+  const refresh = useCallback(async () => {
+    const s = current.current;
+    if (!s) return;
     try {
-      const tpsRes = await api.get<TpsData>('/tps');
-      if (tpsRes.status === 200 && tpsRes.data) {
-        setTps(tpsRes.data);
-      }
-    } catch {
-      // TPS fetch failures are non-critical; silently ignore
+      const list = await s.clients.volcanoes.list({});
+      setVolcanoes(list.volcanoes);
+      setError('');
+    } catch (e) {
+      setError((e as Error).message);
     }
   }, []);
 
-  const refresh = useCallback(async () => {
-    const api = getApi();
+  const connect = useCallback(async (pending: Pending, reply: string) => {
+    current.current?.close();
+    setPhase('connecting');
+    setError('');
     try {
-      const [verRes, volRes, tpsRes] = await Promise.all([
-        api.get<VersionData>('/version'),
-        api.get<VolcanoObject[]>('/volcanoes'),
-        api.get<TpsData>('/tps'),
-      ]);
-
-      if (verRes.status === 200 && verRes.data) {
-        setVersion(verRes.data);
-        setOnline(true);
-      }
-      if (volRes.status === 200 && Array.isArray(volRes.data)) {
-        setVolcanoes(volRes.data.map(toVolcano));
-      }
-      if (tpsRes.status === 200 && tpsRes.data) {
-        setTps(tpsRes.data);
-      }
-      setError('');
-    } catch (e) {
-      setOnline(false);
-      const msg = (e as Error).message;
-      if (msg.includes('401') || msg.includes('Unauthorized')) {
-        navigate('/connect', { replace: true });
-      } else {
-        setError('Failed to fetch: ' + msg);
-      }
-    }
-  }, [navigate]);
-
-  // One-time health check to verify we're on the unified server.
-  useEffect(() => {
-    let cancelled = false;
-    const api = getApi();
-    api
-      .get<HealthData>('/health')
-      .then(async (res) => {
-        if (cancelled) return;
-        if (res.status === 200 && res.data && typeof res.data === 'object' && 'status' in res.data) {
-          const authRes = await api.get<AuthData>('/auth');
-          if (cancelled) return;
-          if (authRes.status === 200 && authRes.data?.authConfigured && !authRes.data?.authenticated) {
-            navigate('/connect', { replace: true });
-            return;
+      const conn = await complete(pending, reply);
+      const transport = createDataChannelTransport(conn.pc, conn.key);
+      const clients: Clients = {
+        session: createClient(SessionService, transport),
+        volcanoes: createClient(VolcanoService, transport),
+        commands: createClient(CommandService, transport),
+      };
+      const info = await clients.session.info({});
+      let closed = false;
+      const s: Session = {
+        clients,
+        info,
+        close: () => {
+          if (closed) return;
+          closed = true;
+          conn.channel.close();
+          conn.pc.close();
+          if (current.current === s) {
+            current.current = null;
+            setSession(null);
+            setPhase('closed');
           }
-          setReady(true);
-        } else {
-          navigate('/connect', { replace: true });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) navigate('/connect', { replace: true });
+        },
+      };
+      conn.channel.addEventListener('close', s.close);
+      conn.pc.addEventListener('connectionstatechange', () => {
+        if (conn.pc.connectionState === 'failed' || conn.pc.connectionState === 'closed') s.close();
       });
+      current.current = s;
+      setSession(s);
+      setPhase('open');
+      await refresh();
+    } catch (e) {
+      pending.pc.close();
+      setPhase('error');
+      setError((e as Error).message);
+      throw e;
+    }
+  }, [refresh]);
 
-    return () => { cancelled = true; };
-  }, [navigate]);
-
-  // Periodic data refresh — only starts after health check succeeds.
-  useEffect(() => {
-    if (!ready) return;
-    refresh();
-    const interval = setInterval(refresh, 30000);
-    const tpsInterval = setInterval(refreshTps, 5000);
-    return () => {
-      clearInterval(interval);
-      clearInterval(tpsInterval);
-    };
-  }, [ready, refresh, refreshTps]);
+  const disconnect = useCallback(() => {
+    current.current?.close();
+  }, []);
 
   return (
-    <ConnectionContext.Provider value={{ online, version, volcanoes, tps, error, refresh }}>
+    <ConnectionContext.Provider
+      value={{
+        phase,
+        online: phase === 'open',
+        session: session?.info ?? null,
+        clients: session?.clients ?? null,
+        volcanoes,
+        error,
+        connect,
+        refresh,
+        disconnect,
+      }}
+    >
       {children}
     </ConnectionContext.Provider>
   );

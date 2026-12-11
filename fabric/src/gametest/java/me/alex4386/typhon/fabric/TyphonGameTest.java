@@ -1162,6 +1162,25 @@ public class TyphonGameTest {
     }
 
     @GameTest
+    public void onlyTheRealSourceOfACommandOpensAWebSession(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        CommandSourceStack console = server.createCommandSourceStack();
+        me.alex4386.typhon.remote.Invoker byConsole = FabricRemote.invoker(FabricCommands.sender(console));
+        helper.assertTrue(byConsole != null && byConsole.console(), "the console may open a session");
+
+        net.minecraft.server.level.ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        me.alex4386.typhon.remote.Invoker byPlayer = FabricRemote.invoker(FabricCommands.sender(player.createCommandSourceStack()));
+        helper.assertTrue(byPlayer != null && player.getUUID().equals(byPlayer.player()), "a player opens a session of their own");
+
+        // a command block (here the null source) that runs "execute as" the player is still a command block
+        CommandSourceStack block = console.withSource(net.minecraft.commands.CommandSource.NULL);
+        helper.assertTrue(FabricRemote.invoker(FabricCommands.sender(block)) == null, "a command block opens no session");
+        helper.assertTrue(FabricRemote.invoker(FabricCommands.sender(block.withEntity(player))) == null,
+                "nor one that runs the command as a player");
+        helper.succeed();
+    }
+
+    @GameTest
     public void theCommandTreeIsRegisteredWhole(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         MinecraftServer server = level.getServer();

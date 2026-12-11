@@ -1,3 +1,5 @@
+import java.util.zip.ZipFile
+
 // The Paper plugin.
 plugins {
     java
@@ -20,9 +22,10 @@ repositories {
 
 dependencies {
     implementation(project(":core"))
+    // remote access for the web app (/typhon web): WebRTC and Connect, shared with the other hosts
+    implementation(project(":remote"))
     implementation("com.googlecode.json-simple:json-simple:1.1")
     implementation("org.jetbrains:annotations:21.0.1")
-    implementation("io.javalin:javalin:6.6.0")
 
     // provided by the server or by optional plugins (softdepend)
     compileOnly("io.papermc.paper:paper-api:26.3.build.273-stable")
@@ -34,7 +37,8 @@ dependencies {
 // tests see the provided APIs, as with Maven's provided scope
 configurations.testImplementation { extendsFrom(configurations.compileOnly.get()) }
 
-// Web UI (Vite + React), bundled into the jar under /web. Needs node and npm on the PATH.
+// The web app (Vite + React, in web/): hosted on its own, not in the jar; the build checks that it
+// builds. Needs node (22.18 or later: the codec test runs a .ts file as it is) and npm on the PATH.
 // Windows has npm.cmd only, and a process is not started by a name without its extension there
 val npm = if (System.getProperty("os.name").startsWith("Windows")) "npm.cmd" else "npm"
 val npmInstall by tasks.registering(Exec::class) {
@@ -47,9 +51,13 @@ val webBuild by tasks.registering(Exec::class) {
     dependsOn(npmInstall)
     workingDir = file("web")
     commandLine(npm, "run", "build")
-    inputs.dir("web/src")
+    // not src/gen: the build writes it (from the protos, which are an input below)
+    inputs.files(fileTree("web/src") { exclude("gen/**") })
+    inputs.dir("web/test")
+    inputs.dir(rootProject.file("proto")) // the API, generated into web/src/gen by the build
+    inputs.dir(rootProject.file("remote/src/test/resources/handshake")) // the fixtures the web test shares
     inputs.files("web/index.html", "web/package.json", "web/package-lock.json", "web/vite.config.ts",
-        "web/tsconfig.json", "web/components.json")
+        "web/tsconfig.json", "web/components.json", "web/buf.gen.yaml", rootProject.file("THIRD-PARTY-NOTICES.txt"))
     outputs.dir("web/dist")
 }
 
@@ -76,7 +84,8 @@ tasks.processResources {
     filesMatching("plugin.yml") {
         filter { line -> if (line.trim() == "\${permissions}") permissions.readText().trimEnd() else line.replace("\${project.version}", version) }
     }
-    from(webBuild) { into("web") }
+    // the licences of the bundled libraries (libdatachannel-java, protobuf, ...)
+    from(rootProject.file("THIRD-PARTY-NOTICES.txt")) { into("META-INF") }
 }
 
 tasks.jar { enabled = false }
@@ -84,13 +93,31 @@ tasks.jar { enabled = false }
 tasks.shadowJar {
     archiveBaseName = "typhon"
     archiveClassifier = ""
-    // drop unused classes of the libraries, but keep Javalin and Jetty whole (they load classes reflectively)
+    // Paper provides SLF4J (libdatachannel-java logs to it)
+    dependencies { exclude(dependency("org.slf4j:.*")) }
+    // another plugin may carry another protobuf
+    relocate("com.google.protobuf", "me.alex4386.typhon.libs.protobuf")
+    // drop unused classes of the libraries, but keep the remote side whole: protobuf reaches its
+    // classes by reflection, and libdatachannel's native code calls back into its classes
     minimize {
         exclude(project(":core"))
-        exclude(dependency("io.javalin:.*"))
-        exclude(dependency("org.eclipse.jetty:.*"))
-        exclude(dependency("org.eclipse.jetty.ee10:.*"))
+        exclude(project(":remote"))
+        exclude(dependency("com.google.protobuf:.*"))
+        exclude(dependency("tel.schich:.*"))
     }
 }
 
 tasks.assemble { dependsOn(tasks.shadowJar) }
+
+// the jar carries the third-party notices
+val checkNotices by tasks.registering {
+    val jar = tasks.shadowJar.flatMap { it.archiveFile }
+    inputs.file(jar)
+    doLast {
+        val file = jar.get().asFile
+        val present = ZipFile(file).use { zip -> zip.getEntry("META-INF/THIRD-PARTY-NOTICES.txt") != null }
+        if (!present) throw GradleException("META-INF/THIRD-PARTY-NOTICES.txt is missing from " + file.name)
+    }
+}
+tasks.check { dependsOn(checkNotices) }
+tasks.build { dependsOn(webBuild) }

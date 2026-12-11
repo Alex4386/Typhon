@@ -214,7 +214,10 @@ public final class TyphonMod implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(VisualPayload.TYPE, VisualPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(VisualPayload.TYPE,
                 (payload, context) -> FabricInspect.onMessage(context.player(), payload));
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> FabricInspect.quit(handler.player));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            FabricInspect.quit(handler.player);
+            FabricRemote.left(handler.player.getUUID());
+        });
         FabricInspect.register();
 
         // A dimension's runtime lives as long as its level: opened when it loads, saved whenever the
@@ -245,6 +248,9 @@ public final class TyphonMod implements ModInitializer {
         });
         ServerTickEvents.END_SERVER_TICK.register(TyphonMod::tick);
         ServerLifecycleEvents.SERVER_STARTING.register(running -> server = running);
+        // remote access for the web app: off unless enabled; idle until /typhon web answers an offer
+        ServerLifecycleEvents.SERVER_STARTED.register(running -> FabricRemote.start());
+        ServerLifecycleEvents.SERVER_STOPPING.register(running -> FabricRemote.stop());
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, selection) ->
                 FabricCommands.register(dispatcher, me.alex4386.typhon.core.command.TyphonCommands.build(new FabricActions())));
     }

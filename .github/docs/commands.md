@@ -4,7 +4,7 @@
 <p align="right">Last Updated: <b>v1</b></p>
 
 `/typhon` is the server's, `/volcano` (or `/vol`) a volcano's. Both work the same on the Paper plugin
-and the Fabric mod, and from the console and the web API.
+and the Fabric mod, from the console, and from the [web app](/.github/docs/web.md).
 
 - `<v>` is a volcano's name, `<vent>` a vent's (a volcano's first vent is `main`).
 - `[at …]` is `at <x> <y> <z> [world]`. A player may leave it out; the console and the web must give it.
@@ -57,7 +57,9 @@ keeps its state.
 | `/typhon gaia spacing [blocks]` | get or set the least distance between two volcanoes. Paper plugin only. | `typhon.gaia` |
 | `/typhon sprint <years> [world]` | run the history of every dynamics volcano of a world ahead. | `typhon.sprint` |
 | `/typhon recover [on\|off]` | the recovery tool. Paper plugin only. | `typhon.recover` |
-| `/typhon web [token] [duration]` | dashboard link, or a temporary token. Paper plugin only. | `typhon.web` |
+| `/typhon web [offer]` | connect the web app: run the command its page shows. | `typhon.web` |
+| `/typhon web list` | your web sessions; every one from the console. | `typhon.web` |
+| `/typhon web revoke <id>` | end a web session, or all of them. | `typhon.web` |
 | `/typhon palette vanilla [world]` | write the mod's own blocks of a world as their vanilla stand-ins, before the mod is removed. Fabric mod only. | `typhon.palette` |
 | `/typhon debug engines [reset] [world]` | per-engine tick cost, active and quiet cells, lag, writes. | `typhon.debug` |
 | `/typhon debug budget <heat\|water\|gas\|magma> [volcano] [world]` | energy, water, gas or magma books and their imbalance. | `typhon.debug` |
@@ -115,3 +117,6 @@ keeps its state.
 | `/volcano <volcano> rename <name>` | give the volcano another name. | `typhon.volcano.rename` |
 | `/volcano <volcano> delete` | freeze its magma and lava and delete it. | `typhon.volcano.delete` |
 <!-- end of commands -->
+
+`typhon.web.view` guards no command: it lets a web session see the scene (for now, the volcano list).
+Commands run from the web app keep their own permissions.

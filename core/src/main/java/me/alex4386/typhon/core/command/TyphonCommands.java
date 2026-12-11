@@ -39,8 +39,8 @@ import static me.alex4386.typhon.core.command.Reports.low;
 
 /**
  * The one definition of Typhon's commands: {@code /typhon}, {@code /volcano} and its alias
- * {@code /vol}. Paper and Fabric register this tree with their own command systems, and the web API
- * runs the same executors; nothing about a command is defined anywhere else.
+ * {@code /vol}. Paper and Fabric register this tree with their own command systems, and remote clients
+ * run the same executors; nothing about a command is defined anywhere else.
  */
 public final class TyphonCommands {
     private final CommandHost host;
@@ -132,8 +132,11 @@ public final class TyphonCommands {
                         .args(Arg.number("years", 0.001, 1e9), Arg.world("world").opt()).run(this::sprintWorld),
                 Node.literal("recover").help("the recovery tool").perm("typhon.recover").needs(Verb.RECOVER_TOOL)
                         .args(Arg.toggle("state").opt()).run(hostVerb(Verb.RECOVER_TOOL, "toggle")),
-                Node.literal("web").help("dashboard link, or a temporary token").perm("typhon.web").needs(Verb.WEB)
-                        .args(Arg.choice("token", "token").opt(), Arg.word("duration").opt()).run(hostVerb(Verb.WEB, "link")),
+                Node.literal("web").help("connect the web app: run the command its page shows").perm("typhon.web").needs(Verb.WEB)
+                        .args(Arg.word("offer").opt()).run(hostVerb(Verb.WEB, "offer")).then(
+                                Node.literal("list").help("your web sessions; every one from the console").needs(Verb.WEB).run(hostVerb(Verb.WEB, "list")),
+                                Node.literal("revoke").help("end a web session, or all of them").needs(Verb.WEB)
+                                        .args(Arg.word("id")).run(hostVerb(Verb.WEB, "revoke"))),
                 Node.literal("palette").help("the blocks Typhon writes").perm("typhon.palette").needs(Verb.PALETTE).then(
                         Node.literal("vanilla").help("write the mod's own blocks of a world as their vanilla stand-ins, before the mod is removed")
                                 .needs(Verb.PALETTE).args(Arg.world("world").opt()).run(hostVerb(Verb.PALETTE, "vanilla"))),

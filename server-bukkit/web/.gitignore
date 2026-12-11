@@ -142,3 +142,6 @@ vite.config.ts.timestamp-*
 
 # temporary node deployed by maven
 node/
+
+# generated from ../../proto by buf generate
+src/gen/

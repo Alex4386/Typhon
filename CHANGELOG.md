@@ -1,6 +1,24 @@
 ``![image](https://github.com/user-attachments/assets/8d9acc34-f98f-4dea-8667-4ccd25bd901e)
 
 ## What's new?
+### Web app: connect by copy and paste
+See [Web app](/.github/docs/web.md).
+
+- Off by default: turn it on with `web.enabled: true` (Fabric: `"enabled": true` in `config/typhon-web.json`).
+  Only then the server downloads the WebRTC library (1 to 4 MB, checksum-verified); the jars no longer
+  carry it.
+- The web app shows a command, `/typhon web <code>`. Run it in the game or the console and paste the
+  server's reply (click to copy) back into the page. The browser acts for whoever ran the command: a
+  player's session has their permissions while they are online and ends when they leave; the console can
+  do everything. Command blocks cannot open a session. `/typhon web list` and `/typhon web revoke <id|all>`
+  show and end sessions.
+- Seeing the volcanoes needs the new permission `typhon.web.view`.
+- The browser and the server connect directly (WebRTC). There is no relay and no fallback: if UDP cannot
+  get through, it does not work. `web.udpPort` puts all connections on one UDP port to open or forward.
+- The old web dashboard's pages are gone; the app lists the volcanoes, in metres, for now.
+- Removed: the HTTP API (`/v1/...`), its login (tokens, username and password), `/typhon web token`, and
+  the `web.connect`, `web.ui` and `web.api` keys of `config.yml`.
+
 ### Lava flows rebuilt on physics
 Lava is now simulated by Typhon's physics core (thickness, temperature and crust per column) instead of vanilla lava blocks with a countdown. See [Lava](/.github/docs/volcano/lava.md).
 
@@ -71,7 +89,7 @@ names; everything else is renamed below. Old names are not accepted. See [Comman
 - **Debugging**: `/typhon debug engines|budget|section|dump|cell|map`, `/volcano <v> plumbing
   [chamber|dikes|conduit|gas|unrest|freeze]`, `/volcano <v> hold …`, `/volcano <v> intrude dike|sill`,
   `/volcano <v> sprint <years> [through]|status|cancel`, `/typhon sprint <years> [world]`.
-- **Web API**: `GET /v1/commands` (the tree), `POST /v1/commands/run {root, args[]}`, `POST /v1/volcanoes`
+- **Web API** (since replaced by the [web app](/.github/docs/web.md)): `GET /v1/commands` (the tree), `POST /v1/commands/run {root, args[]}`, `POST /v1/volcanoes`
   (create), `GET|PATCH /v1/volcanoes/{v}/config` and `…/vents/{vent}/config`, `POST /v1/volcanoes/{v}/start|stop|mode`,
   `GET /v1/volcanoes/{v}/plumbing`, `GET /v1/inspect`, `GET|PATCH /v1/settings/{global|world/{w}|volcano/{v}}`,
   `GET /v1/debug/engines`. A token in the web config can carry a `permissions` list. The per-vent

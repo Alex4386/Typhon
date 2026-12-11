@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package typhon.remote.v1;
+
+import "google/protobuf/struct.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "CommandProto";
+option java_package = "me.alex4386.typhon.remote.api.v1";
+
+// Commands, as typed in the game or the console.
+service CommandService {
+  // Runs one command line with the invoker's permissions. A refused command is a reply with
+  // ok false, not an error.
+  rpc Run(RunRequest) returns (RunResponse);
+}
+
+message RunRequest {
+  // The line as typed, with or without the slash.
+  string line = 1;
+}
+
+message RunResponse {
+  bool ok = 1;
+  repeated string lines = 2;
+  // The reply's data, as the command puts it.
+  google.protobuf.Struct data = 3;
+}

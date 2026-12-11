@@ -151,7 +151,8 @@ class CommandTreeTest {
                 "/typhon inspect watch",
                 "/typhon settings", "/typhon settings global", "/typhon settings world", "/typhon settings volcano",
                 "/typhon settings volcano <volcano>", "/typhon gaia", "/typhon gaia enable", "/typhon gaia disable", "/typhon gaia spawn",
-                "/typhon gaia candidates", "/typhon gaia spacing", "/typhon sprint", "/typhon recover", "/typhon web", "/typhon palette", "/typhon palette vanilla", "/typhon debug",
+                "/typhon gaia candidates", "/typhon gaia spacing", "/typhon sprint", "/typhon recover", "/typhon web", "/typhon web list",
+                "/typhon web revoke", "/typhon palette", "/typhon palette vanilla", "/typhon debug",
                 "/typhon debug engines", "/typhon debug budget", "/typhon debug section", "/typhon debug dump", "/typhon debug cell",
                 "/typhon debug map",
                 "/volcano", "/volcano <volcano>", "/volcano <volcano> help", "/volcano <volcano> start", "/volcano <volcano> stop",
@@ -397,7 +398,7 @@ class CommandTreeTest {
         assertFalse(run(TestSender.player(false), "typhon inspect on").ok(), "needs typhon.inspect");
         Reply cell = run(console, "typhon debug cell at 0 50 0 w");
         assertTrue(cell.ok() && cell.data().has("temperatureC") && cell.data().has("magmaFraction") && cell.data().get("volcano") != null,
-                "the web's inspect route gets the whole sample: " + cell.data());
+                "the reply's data has the whole sample: " + cell.data());
     }
 
     @Test

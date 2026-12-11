@@ -1,3 +1,5 @@
+import java.util.zip.ZipFile
+
 // The Fabric mod: hosts the core on the integrated or dedicated server and draws its state on the client.
 // Minecraft 26.x ships unobfuscated, so this is the non-remapping Loom plugin without mappings,
 // as in FabricMC/fabric-example-mod (branch 26.3).
@@ -59,6 +61,14 @@ dependencies {
     implementation(project(":core"))
     include(project(":core"))
 
+    // remote access for the web app (/typhon web), and the libraries it needs, also jar-in-jar;
+    // Minecraft provides Gson and SLF4J. The native WebRTC library is not shipped: as on Paper, it is
+    // fetched when web access is enabled (config/typhon-web.json).
+    implementation(project(":remote"))
+    include(project(":remote"))
+    include("com.google.protobuf:protobuf-java:4.37.0") { isTransitive = false }
+    include("tel.schich:libdatachannel-java:0.24.1.1") { isTransitive = false }
+
     // optional at run time: only the config screen entrypoint touches it
     "clientCompileOnly"("com.terraformersmc:modmenu:21.0.2") { isTransitive = false }
 }
@@ -69,4 +79,18 @@ tasks.processResources {
     filesMatching("fabric.mod.json") {
         expand("version" to version)
     }
+    // the licences of the bundled libraries (libdatachannel-java, protobuf, ...)
+    from(rootProject.file("THIRD-PARTY-NOTICES.txt")) { into("META-INF") }
 }
+
+// the mod jar carries the third-party notices
+val checkNotices by tasks.registering {
+    val jar = tasks.jar.flatMap { it.archiveFile }
+    inputs.file(jar)
+    doLast {
+        val file = jar.get().asFile
+        val present = ZipFile(file).use { zip -> zip.getEntry("META-INF/THIRD-PARTY-NOTICES.txt") != null }
+        if (!present) throw GradleException("META-INF/THIRD-PARTY-NOTICES.txt is missing from " + file.name)
+    }
+}
+tasks.check { dependsOn(checkNotices) }

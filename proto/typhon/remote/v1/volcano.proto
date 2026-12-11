@@ -1,0 +1,51 @@
+syntax = "proto3";
+
+package typhon.remote.v1;
+
+option java_multiple_files = true;
+option java_outer_classname = "VolcanoProto";
+option java_package = "me.alex4386.typhon.remote.api.v1";
+
+// The server's volcanoes.
+service VolcanoService {
+  // Every volcano of the loaded worlds. Needs typhon.web.view.
+  rpc List(ListRequest) returns (ListResponse);
+}
+
+message ListRequest {}
+
+message ListResponse {
+  repeated Volcano volcanoes = 1;
+}
+
+// A point in real metres: x and z east and south of the world origin, y the elevation over the
+// volcano's datum (sea level by default). The core's own block-to-metre mapping makes it.
+message Metres {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+}
+
+// A block position, for commands.
+message Block {
+  int32 x = 1;
+  int32 y = 2;
+  int32 z = 3;
+}
+
+message Volcano {
+  string name = 1;
+  string world = 2;
+  // The core's mode, lower case.
+  string mode = 3;
+  bool paused = 4;
+  // The alert level: DORMANT, MINOR_ACTIVITY, MAJOR_ACTIVITY, ERUPTION_IMMINENT or EXTINCT.
+  string alert = 5;
+  bool erupting = 6;
+  string main_vent = 7;
+  // The main vent.
+  Metres summit = 8;
+  Block summit_block = 9;
+  // Real metres one block edge stands for at and above the datum.
+  double metres_per_block = 10;
+}

@@ -22,10 +22,11 @@ public final class CommandsDoc {
             if (!n.executable()) continue;
             Permission p = n.permission();
             String who = p.grant() == Permission.Grant.EVERYONE ? " (everyone)" : "";
-            // the verbs of the Paper plugin's own engines; the Fabric mod runs goto, cool and inspect as well, and palette alone
+            // the verbs of the Paper plugin's own engines; the Fabric mod runs goto, cool, inspect and web as well, and palette alone
             HostActions.Verb v = n.verb();
             String host = v == HostActions.Verb.PALETTE ? " Fabric mod only."
                     : v != null && v != HostActions.Verb.TELEPORT && v != HostActions.Verb.COOL && v != HostActions.Verb.INSPECT
+                    && v != HostActions.Verb.WEB
                     ? " Paper plugin only." : "";
             rows.add("| `" + n.usage().replace("|", "\\|") + "` | " + n.help().replace("|", "\\|") + "." + host + " | `" + p.node() + "`" + who + " |");
         }

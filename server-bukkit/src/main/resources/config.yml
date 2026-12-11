@@ -21,22 +21,13 @@ coreProtect:
 #   scale.time: 0.05
 #   speed.succession: 20
 
-web:
-  connect:
-    listen:
-      enable: false
-      host: 0.0.0.0   # defaults to 0.0.0.0
-      port: 18080     #
-      #publicUrl: https://typhon-api.my-server.com   # <- use this if your public point is different (i.e. CF ArgoTunnel)
-
-  ui:
-    serveBundled: false                        # whether bundled ui should be served from api server from path /web
-
-  api: # Authentication - else the people with permission should
-    auth:
-      allowAnonymous: false     # if false, authentication is always required (temp tokens from /typhon web still work)
-      #tokens:
-      #   - AuthorizedToken
-      #   - username: username
-      #     password: password
-      issueTempToken: true      # when person runs /typhon web allow providing temporary token for that session
+# The web app (/typhon web). Off by default; when on, the server downloads the WebRTC library
+# (libdatachannel, 1 to 4 MB, checked against a pinned SHA-256) from Maven Central into
+# plugins/Typhon/natives. udpPort puts every connection on one UDP port, to open or forward; 0 is any.
+# web:
+#   enabled: true
+#   app: https://typhon-web.alex4386.me/web/
+#   udpPort: 0
+#   iceServers:
+#     - stun:stun.l.google.com:19302
+#     - stun:stun.cloudflare.com:3478

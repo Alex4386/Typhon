@@ -154,6 +154,7 @@ public class TyphonToolEvents implements Listener {
     public void onQuit(PlayerQuitEvent event) {
         recovery.remove(event.getPlayer().getUniqueId());
         TyphonInspect.stop(event.getPlayer());
+        PaperRemote.left(event.getPlayer());
     }
 
     public void initialize() {
