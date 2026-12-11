@@ -1,6 +1,17 @@
 ``![image](https://github.com/user-attachments/assets/8d9acc34-f98f-4dea-8667-4ccd25bd901e)
 
 ## What's new?
+### Web app: one-time links, no login
+See [Web app](/.github/docs/web.md).
+
+- `/typhon web` prints a link that works once, within 5 minutes. The browser gets the permissions of whoever
+  ran it. `/typhon web list` and `/typhon web revoke <id|all>` show and end links and sessions.
+- The browser and the server connect directly (WebRTC); nothing listens on the server and no port is opened.
+  It works on the Paper plugin and the Fabric mod.
+- The old web dashboard's pages are gone; the app lists the volcanoes for now.
+- Removed: the HTTP API (`/v1/...`), its login (tokens, username and password), `/typhon web token`, and
+  the `web.connect`, `web.ui` and `web.api` keys of `config.yml`. A basic setup needs no `web` section.
+
 ### Lava flows rebuilt on physics
 Lava is now simulated by Typhon's physics core (thickness, temperature and crust per column) instead of vanilla lava blocks with a countdown. See [Lava](/.github/docs/volcano/lava.md).
 
@@ -71,7 +82,7 @@ names; everything else is renamed below. Old names are not accepted. See [Comman
 - **Debugging**: `/typhon debug engines|budget|section|dump|cell|map`, `/volcano <v> plumbing
   [chamber|dikes|conduit|gas|unrest|freeze]`, `/volcano <v> hold …`, `/volcano <v> intrude dike|sill`,
   `/volcano <v> sprint <years> [through]|status|cancel`, `/typhon sprint <years> [world]`.
-- **Web API**: `GET /v1/commands` (the tree), `POST /v1/commands/run {root, args[]}`, `POST /v1/volcanoes`
+- **Web API** (since replaced by the [web app](/.github/docs/web.md)): `GET /v1/commands` (the tree), `POST /v1/commands/run {root, args[]}`, `POST /v1/volcanoes`
   (create), `GET|PATCH /v1/volcanoes/{v}/config` and `…/vents/{vent}/config`, `POST /v1/volcanoes/{v}/start|stop|mode`,
   `GET /v1/volcanoes/{v}/plumbing`, `GET /v1/inspect`, `GET|PATCH /v1/settings/{global|world/{w}|volcano/{v}}`,
   `GET /v1/debug/engines`. A token in the web config can carry a `permissions` list. The per-vent

@@ -2070,7 +2070,7 @@ Adapters (thin; no command logic):
 - **Fabric**: `FabricCommands` builds the same Brigadier tree in `CommandRegistrationCallback`
   (adds `/volcano` and `/vol`, which Fabric did not have). OPERATOR maps to
   `Commands.LEVEL_GAMEMASTERS`, EVERYONE to level 0.
-- **Web** (Paper Javalin, `/v1`): `GET /v1/commands` returns `CommandTree.schema()`;
+- **Web** (Paper Javalin, `/v1`; replaced 2026-12-11 by the `remote` module, see `docs/ai/web-scaffold.md`): `GET /v1/commands` returns `CommandTree.schema()`;
   `POST /v1/commands/run {root, args[]}` dispatches with a `WebSender` and returns `Reply.data` and
   lines. A token carries a permission set (default `typhon.*`; configurable per token in the web
   config). The typed routes stay as thin wrappers over the same executors:
@@ -2126,7 +2126,7 @@ are in the right column; a line without one uses its parent's.
 /typhon gaia spacing [blocks]                      get/set the minimum distance between sites (was bubble)
 /typhon sprint <years> [world]                     sprint every dynamics volcano of a world              typhon.sprint
 /typhon recover [on|off]                           recovery tool (was successor)                      typhon.recover
-/typhon web [token [duration]]                     dashboard link / temporary token                   typhon.web
+/typhon web [list|revoke <id|all>]                 one-time web link; list/revoke (was token)         typhon.web
 /typhon debug engines [reset]                      per-engine tick cost, active/sleeping cells, lag, writes   typhon.debug
 /typhon debug budget <heat|water|gas|magma> [v]    energy / water / gas / magma budgets and imbalance
 /typhon debug section <heat|water|gas|magma> <x1> <z1> <x2> <z2> [world] [file]   cross-section along a line → file

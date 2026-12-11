@@ -4,7 +4,7 @@
 <p align="right">Last Updated: <b>v1</b></p>
 
 `/typhon` is the server's, `/volcano` (or `/vol`) a volcano's. Both work the same on the Paper plugin
-and the Fabric mod, and from the console and the web API.
+and the Fabric mod, from the console, and from the [web app](/.github/docs/web.md).
 
 - `<v>` is a volcano's name, `<vent>` a vent's (a volcano's first vent is `main`).
 - `[at …]` is `at <x> <y> <z> [world]`. A player may leave it out; the console and the web must give it.
@@ -57,7 +57,7 @@ keeps its state.
 | `/typhon gaia spacing [blocks]` | get or set the least distance between two volcanoes. Paper plugin only. | `typhon.gaia` |
 | `/typhon sprint <years> [world]` | run the history of every dynamics volcano of a world ahead. | `typhon.sprint` |
 | `/typhon recover [on\|off]` | the recovery tool. Paper plugin only. | `typhon.recover` |
-| `/typhon web [token] [duration]` | dashboard link, or a temporary token. Paper plugin only. | `typhon.web` |
+| `/typhon web [list\|revoke] [id]` | a link to the web app that works once; list or revoke links and sessions. | `typhon.web` |
 | `/typhon debug engines [reset] [world]` | per-engine tick cost, active and quiet cells, lag, writes. | `typhon.debug` |
 | `/typhon debug budget <heat\|water\|gas\|magma> [volcano] [world]` | energy, water, gas or magma books and their imbalance. | `typhon.debug` |
 | `/typhon debug section <heat\|water\|gas\|magma> <x1> <z1> <x2> <z2> [world] [file]` | cross-section of a layer along a line, written to a file. | `typhon.debug` |

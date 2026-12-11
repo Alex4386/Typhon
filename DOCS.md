@@ -14,5 +14,6 @@ This plugin was designed to create an immersive experience for players by simula
 - [Volcano Creation and Management](/.github/docs/volcano/index.md)
 - [Commands](/.github/docs/commands.md)
 - [Inspect tool](/.github/docs/inspect.md)
+- [Web app](/.github/docs/web.md)
 - [Automatic volcanoes: modes and Gaia](/.github/docs/gaia.md)
 - [Settings and scales](/.github/docs/settings.md)
