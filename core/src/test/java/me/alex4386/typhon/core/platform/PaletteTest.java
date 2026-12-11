@@ -2,6 +2,7 @@ package me.alex4386.typhon.core.platform;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import me.alex4386.typhon.core.field.RockTable;
@@ -41,5 +42,37 @@ class PaletteTest {
             assertEquals(e.vanillaId(), id, e.toString());
             assertNotNull(Palette.natural(id), id + " reads back as nothing");
         }
+    }
+
+    /** Native Fabric never places a stand-in: each has a mod block. */
+    @Test
+    void everyStandInHasAModBlock() {
+        for (Palette.Entry e : Palette.entries()) assertTrue(!e.standIn() || e.modId() != null, e + " is a stand-in without a mod block");
+    }
+
+    /** Each id reads back as what it is in a world nobody built on. */
+    @Test
+    void idsReadAsTheirNaturalKind() {
+        assertEquals(BlockKind.GRANITE, Palette.natural("minecraft:granite"));
+        assertEquals(BlockKind.TUFF, Palette.natural("minecraft:tuff"));
+        assertEquals(BlockKind.BASALT, Palette.natural("minecraft:smooth_basalt"));
+        assertTrue(Palette.entry(BlockKind.RHYOLITE, Palette.SilicaClass.NONE).standIn());
+        assertTrue(Palette.entry(BlockKind.HYALOCLASTITE, Palette.SilicaClass.MAFIC).standIn());
+        assertTrue(!Palette.entry(BlockKind.TUFF, Palette.SilicaClass.FELSIC).standIn());
+    }
+
+    /** ASH, TUFF, HYALOCLASTITE and OBSIDIAN have one entry per silica class; loose ash's block follows its class. */
+    @Test
+    void classedKindsHaveAnEntryPerClass() {
+        for (BlockKind kind : new BlockKind[] {BlockKind.ASH, BlockKind.TUFF, BlockKind.HYALOCLASTITE, BlockKind.OBSIDIAN}) {
+            for (Palette.SilicaClass c : new Palette.SilicaClass[] {Palette.SilicaClass.MAFIC, Palette.SilicaClass.INTERMEDIATE, Palette.SilicaClass.FELSIC}) {
+                assertEquals(c, Palette.entry(kind, c).silica(), kind + " " + c);
+            }
+        }
+        assertEquals("minecraft:black_concrete_powder", Palette.entry(BlockKind.ASH, Palette.SilicaClass.of(50)).vanillaId());
+        assertEquals("minecraft:light_gray_concrete_powder", Palette.entry(BlockKind.ASH, Palette.SilicaClass.of(72)).vanillaId());
+        assertNull(Palette.placed(BlockKind.ASH), "the class picks ash's block, not the kind");
+        assertEquals("minecraft:tuff", Palette.placed(BlockKind.HYALOCLASTITE));
+        assertEquals(Palette.entry(BlockKind.BASALT, Palette.SilicaClass.NONE), Palette.entry(BlockKind.BASALT, Palette.SilicaClass.FELSIC));
     }
 }

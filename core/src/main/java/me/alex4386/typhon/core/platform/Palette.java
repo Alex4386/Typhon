@@ -47,8 +47,23 @@ public final class Palette {
     private static final Map<BlockKind, String> PLACED = new EnumMap<>(BlockKind.class);
     private static final Map<String, BlockKind> NATURAL = new HashMap<>();
 
+    private static void entry(BlockKind kind, SilicaClass silica, String vanillaId, String modId) {
+        ENTRIES.add(new Entry(kind, silica, "minecraft:" + vanillaId, modId == null ? null : "typhon:" + modId));
+    }
+
     private static void entry(BlockKind kind, String vanillaId, String modId) {
-        ENTRIES.add(new Entry(kind, SilicaClass.NONE, "minecraft:" + vanillaId, modId == null ? null : "typhon:" + modId));
+        entry(kind, SilicaClass.NONE, vanillaId, modId);
+    }
+
+    /** One entry per silica class, all on the same blocks. */
+    private static void classed(BlockKind kind, String vanillaId, String modId) {
+        for (SilicaClass silica : new SilicaClass[] {SilicaClass.MAFIC, SilicaClass.INTERMEDIATE, SilicaClass.FELSIC}) {
+            entry(kind, silica, vanillaId, modId);
+        }
+    }
+
+    private static void natural(String vanillaId, BlockKind kind) {
+        if (NATURAL.put("minecraft:" + vanillaId, kind) != null) throw new IllegalStateException(vanillaId + " has two natural kinds");
     }
 
     static {
@@ -60,8 +75,13 @@ public final class Palette {
         entry(BlockKind.ANDESITE, "andesite", null);
         entry(BlockKind.RHYOLITE, "granite", "rhyolite");
         entry(BlockKind.SCORIA, "blackstone", "scoria");
-        entry(BlockKind.ASH, "tuff", "ash");
-        entry(BlockKind.OBSIDIAN, "obsidian", null);
+        classed(BlockKind.OBSIDIAN, "obsidian", null);
+        // loose ash by silica class: basaltic ash is black, rhyolitic light grey. Its colour follows its composition.
+        entry(BlockKind.ASH, SilicaClass.MAFIC, "black_concrete_powder", "ash");
+        entry(BlockKind.ASH, SilicaClass.INTERMEDIATE, "gray_concrete_powder", "ash");
+        entry(BlockKind.ASH, SilicaClass.FELSIC, "light_gray_concrete_powder", "ash");
+        classed(BlockKind.TUFF, "tuff", null);
+        classed(BlockKind.HYALOCLASTITE, "tuff", "hyaloclastite");
         // magma that froze at depth: the coarse rock of its composition
         entry(BlockKind.GABBRO, "smooth_basalt", "gabbro");
         entry(BlockKind.DIORITE, "diorite", null);
@@ -72,12 +92,42 @@ public final class Palette {
         entry(BlockKind.SULFUR_SPIKE, "sulfur_spike", null);
         entry(BlockKind.CINNABAR, "cinnabar", null);
 
-        for (Entry e : ENTRIES) {
-            PLACED.merge(e.kind(), e.vanillaId(), (a, b) -> a.equals(b) ? a : "");
-            // the first kind of an id wins: granite is RHYOLITE
-            NATURAL.putIfAbsent(e.vanillaId(), e.kind());
-        }
+        // One kind per id: what the block is where nobody placed it. An entry whose kind is not its id's is a stand-in.
+        natural("air", BlockKind.AIR);
+        natural("water", BlockKind.WATER);
+        natural("lava", BlockKind.LAVA);
+        natural("magma_block", BlockKind.MOLTEN_CRUST);
+        natural("basalt", BlockKind.BASALT);
+        // the amethyst-geode shell and the nether's dark lava rock: basalt, not gabbro or scoria
+        natural("smooth_basalt", BlockKind.BASALT);
+        natural("blackstone", BlockKind.BASALT);
+        natural("andesite", BlockKind.ANDESITE);
+        natural("diorite", BlockKind.DIORITE);
+        natural("granite", BlockKind.GRANITE);
+        natural("obsidian", BlockKind.OBSIDIAN);
+        natural("tuff", BlockKind.TUFF);
+        // no world generates concrete powder: a loose powder of these colours is ash
+        natural("black_concrete_powder", BlockKind.ASH);
+        natural("gray_concrete_powder", BlockKind.ASH);
+        natural("light_gray_concrete_powder", BlockKind.ASH);
+        natural("sulfur", BlockKind.SULFUR);
+        natural("potent_sulfur", BlockKind.POTENT_SULFUR);
+        natural("sulfur_spike", BlockKind.SULFUR_SPIKE);
+        natural("cinnabar", BlockKind.CINNABAR);
+
+        for (Entry e : ENTRIES) PLACED.merge(e.kind(), e.vanillaId(), (a, b) -> a.equals(b) ? a : "");
         PLACED.values().removeIf(String::isEmpty);
+    }
+
+    /** The entry of a kind for a silica class; a kind without classes answers its one entry for any class. Null for a read-only kind. */
+    public static Entry entry(BlockKind kind, SilicaClass silica) {
+        Entry any = null;
+        for (Entry e : ENTRIES) {
+            if (e.kind() != kind) continue;
+            if (e.silica() == silica) return e;
+            if (e.silica() == SilicaClass.NONE) any = e;
+        }
+        return any;
     }
 
     /** Every placeable entry. */

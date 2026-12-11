@@ -2,7 +2,7 @@
 
 # Block palette and magmatic ore
 
-Status: design only, nothing built. Written 2026-12-11 for owner review, revised the same day after a geology and a feasibility review.
+Status: steps 1 and 2 are built (see "As built"); the rest is design. Written 2026-12-11 for owner review, revised the same day after a geology and a feasibility review.
 Numbers marked "verify" come from memory or secondary sources. Check them against the primary paper before they become defaults.
 
 Two owner requests of 2026-12-11 are covered here:
@@ -86,6 +86,7 @@ Each host builds its read map from its placement map, first entry wins (`FabricW
 - Native Fabric places mod blocks, which read back as their own kind. No store is needed there.
 - Read-back by id is the fallback: for natural blocks, and for a store entry that is missing or stale. Each id reads as one kind, its natural meaning (`granite` is GRANITE, `tuff` is TUFF, `smooth_basalt` is BASALT).
 - Stand-ins are still chosen to fall back mildly where possible. Where the fallback is wrong, the table says so.
+- Two ids not named above, as built: `blackstone` reads as BASALT (the nether's dark lava rock), not SCORIA. The three ash colours of concrete powder read as ASH: no world generates concrete powder, so its meaning is ours to set.
 
 ### Products and blocks
 
@@ -117,7 +118,7 @@ Calcite is never a stand-in for a volcanic product. It reads as carbonate: the p
 
 | Kind | Product | Vanilla | Mod | Notes |
 |---|---|---|---|---|
-| ASH | loose fresh ash, falls | `black_`, `gray_` or `light_gray_concrete_powder` by silica class, stand-in | `typhon:ash` (layered, falls) | One kind; silica from the deposit. Basaltic ash is black, rhyolitic light grey. Here the colour does follow the composition. |
+| ASH | loose fresh ash, falls | `black_`, `gray_` or `light_gray_concrete_powder` by silica class | `typhon:ash` (layered, falls) | One kind; silica from the deposit. Basaltic ash is black, rhyolitic light grey. Here the colour does follow the composition. Not a stand-in, as these ids read as ASH; the mod block still differs (layers). |
 | TUFF (new) | welded or pre-aged ash, ignimbrite | `tuff` | — | Natural tuff reads as TUFF. |
 | HYALOCLASTITE (new) | shattered glass quenched in water, any silica | `tuff`, stand-in | `typhon:hyaloclastite` | Takes over `LavaRheology:60`. Silica class per entry. Perlite is folded in. |
 | — | lapilli | `gravel` | — | Read as GRAVEL. Products stage. |
@@ -128,8 +129,7 @@ Ash to tuff:
 
 Concrete powder and read-back:
 - Core writes without block updates. The powder hangs until a neighbour changes, then falls as an entity and lands where core did not write. The store entry goes stale and is dropped (lazy check).
-- In water it becomes concrete. Concrete reads as TUFF of the same silica class in the fallback map.
-- This is accepted for now. Open question 7.
+- In water it would become concrete. Owner decision 7 blocks that hardening, so concrete is not mapped to TUFF.
 
 #### Intrusive rock
 
@@ -498,6 +498,15 @@ Showing the mod block on the client:
 - Recommendation: the mode is on for dedicated servers; singleplayer is always native. Open question 6.
 
 ## Implementation steps
+
+### As built
+
+Steps 1 and 2, 2026-12-11:
+- `core/.../platform/Palette`: entries (kind, silica class, vanilla id, mod id) and the natural read map. `TyphonHost` and `FabricWorld` build their maps from it.
+- Hosts still place by kind only: `HostWorld.place` carries no silica class yet. TUFF, HYALOCLASTITE and OBSIDIAN have the same block in every class, so nothing is lost. ASH is not placeable by kind until the place call carries the class (step 3, or the ash-fall stage). Nothing in core places ASH now.
+- `RockTable` rows for TUFF (silica NaN: the crust's) and HYALOCLASTITE (basaltic glass). Numbers flagged "verify" in the source.
+- Water quench: fragmentation first, at every silica, gives HYALOCLASTITE. The coherent rest stays OBSIDIAN if silicic, until the rate test of step 4.
+
 
 Each step is small and leaves the build green.
 

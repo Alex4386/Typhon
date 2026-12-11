@@ -50,14 +50,15 @@ public final class LavaRheology {
 
     /**
      * The rock a frozen block is, by the TAS silica boundaries (52 and 63 wt%). Quenched under water,
-     * silicic lava is glass; mafic lava shatters to hyaloclastite (placed as ASH: palagonite tuff) where
-     * {@code fragmentation} is the larger share, and stays coherent pillow lava where it is not.
+     * lava of any silica shatters to hyaloclastite where {@code fragmentation} is the larger share. The
+     * coherent rest is glass if silicic, and the lava's rock if not (pillow lava, still placed as basalt).
+     * The block's silica class is that of {@code silicaWt} ({@code Palette.SilicaClass.of}).
      *
      * @param fragmentation share of the quenched lava that shatters, 0..1; 0 on dry land
      */
     public static BlockKind rock(double silicaWt, boolean underWater, double fragmentation) {
+        if (underWater && fragmentation >= 0.5) return BlockKind.HYALOCLASTITE;
         if (underWater && silicaWt >= 63) return BlockKind.OBSIDIAN;
-        if (underWater && fragmentation >= 0.5) return BlockKind.ASH;
         return silicaWt < 52 ? BlockKind.BASALT : silicaWt < 63 ? BlockKind.ANDESITE : BlockKind.RHYOLITE;
     }
 }

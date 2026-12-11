@@ -8,7 +8,10 @@ public enum BlockKind {
     AIR, WATER, LAVA,
     /** Hot crust over molten lava. */
     MOLTEN_CRUST,
-    BASALT, ANDESITE, RHYOLITE, SCORIA, ASH, OBSIDIAN,
+    BASALT, ANDESITE, RHYOLITE, SCORIA,
+    /** Loose fresh ash, as it fell. Its silica class picks the block (Palette). */
+    ASH,
+    OBSIDIAN,
     /** Any other solid ground; read only, a host never has to place it. */
     ROCK,
     /** Burns or is buried: plants, wood, leaves. Read only. */
@@ -41,5 +44,10 @@ public enum BlockKind {
     /** A sulfur crystal standing on sulfur. Not ground: lava and probes pass it. */
     SULFUR_SPIKE,
     /** Mercury sulfide at the rim of a hot pool. */
-    CINNABAR
+    CINNABAR,
+    // Added with the block palette: the products ASH used to stand for.
+    /** Welded or lithified ash: ignimbrite, and the tuff of the world. */
+    TUFF,
+    /** Lava shattered by quenching in water, of any silica: glass shards, later palagonite. */
+    HYALOCLASTITE
 }

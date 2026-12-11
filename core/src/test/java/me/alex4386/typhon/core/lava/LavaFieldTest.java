@@ -91,9 +91,12 @@ class LavaFieldTest {
         assertTrue(LavaRheology.viscosityPaS(1020, 50) > 100 * LavaRheology.viscosityPaS(1150, 50));
         assertEquals(BlockKind.BASALT, LavaRheology.rock(50, false, 0));
         assertEquals(BlockKind.RHYOLITE, LavaRheology.rock(74, false, 0));
-        assertEquals(BlockKind.ASH, LavaRheology.rock(50, true, 0.9));
+        assertEquals(BlockKind.HYALOCLASTITE, LavaRheology.rock(50, true, 0.9));
         assertEquals(BlockKind.BASALT, LavaRheology.rock(50, true, 0.1));
         assertEquals(BlockKind.OBSIDIAN, LavaRheology.rock(74, true, 0.1));
+        // the water quench shatters lava of every silica
+        assertEquals(BlockKind.HYALOCLASTITE, LavaRheology.rock(58, true, 0.9));
+        assertEquals(BlockKind.HYALOCLASTITE, LavaRheology.rock(74, true, 0.9));
     }
 
     @Test
@@ -176,8 +179,8 @@ class LavaFieldTest {
         assertEquals(0, onLand.stats().steamKgPerS());
         intoSea.freezeAll(sea);
         onLand.freezeAll(dry);
-        assertTrue(sea.count(BlockKind.ASH) > 0, "shallow quenched basalt is hyaloclastite");
-        assertEquals(0, dry.count(BlockKind.ASH));
+        assertTrue(sea.count(BlockKind.HYALOCLASTITE) > 0, "shallow quenched basalt is hyaloclastite");
+        assertEquals(0, dry.count(BlockKind.HYALOCLASTITE));
         assertConserved(intoSea, sea);
     }
 

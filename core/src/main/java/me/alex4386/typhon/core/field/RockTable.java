@@ -51,6 +51,16 @@ public final class RockTable {
                 case SEDIMENT -> row(kind, 2400, 2.5, 900, -6, 0.15, 66, 3.0, 5);
                 case SCORIA -> row(kind, 1500, 0.5, 900, -3, 0.50, 50, 0.5, 1);
                 case ASH -> row(kind, 1000, 0.3, 900, -4, 0.55, 60, 1.0, 0.5);
+                // Tuff between non-welded (about 1400 kg/m³) and densely welded ignimbrite (about 2300); porosity
+                // 1 − 2000/2550 from a glass and feldspar grain density of 2550. Conductivity, permeability, bound
+                // water (glass hydration, zeolites) and strength of welded tuff (verify). Silica NaN: the tuff of the
+                // world is of the world's crust; tuff a volcano writes gets its class from the palette entry.
+                case TUFF -> row(kind, 2000, 1.2, 900, -7, 0.22, Double.NaN, 2.0, 3);
+                // Hyaloclastite: sideromelane grains (about 2800 kg/m³) at a porosity of 0.30, Icelandic
+                // hyaloclastite being 0.2–0.4 (verify), so 2800 × 0.7 ≈ 1950. An aquifer rock (verify). Heat capacity,
+                // bound water and silica of fresh basalt glass, its commonest composition; the class of a written
+                // block is its palette entry's. Loose as scoria.
+                case HYALOCLASTITE -> row(kind, 1950, 0.8, 840, -5, 0.30, 50, 0.5, 1);
                 case GRAVEL -> row(kind, 2000, 1.5, 900, -3.5, 0.30, 66, 1.0, 0);
                 case SAND -> row(kind, 1800, 1.2, 900, -4, 0.35, 80, 0.5, 0);
                 case SOIL -> row(kind, 1500, 0.8, 1200, -5, 0.45, 66, 5.0, 0);
@@ -142,12 +152,14 @@ public final class RockTable {
     }
 
     /**
-     * SiO2 (wt%).
+     * SiO2 (wt%). Kinds whose own composition is not known (ROCK, ORE, TUFF) take the crust's.
      *
      * @param crustSilica,deepCrustSilica the world's {@code rock.crustSilica} and {@code rock.deepCrustSilica}
      */
     public static double silicaWt(BlockKind kind, double crustSilica, double deepCrustSilica) {
-        return kind == BlockKind.ROCK || kind == BlockKind.ORE ? crustSilica : kind == BlockKind.DENSE_ROCK ? deepCrustSilica : SILICA[kind.ordinal()];
+        double own = SILICA[kind.ordinal()];
+        // NaN: the crust's own rock (ROCK, ORE, TUFF), or the lower crust's (DENSE_ROCK)
+        return !Double.isNaN(own) ? own : kind == BlockKind.DENSE_ROCK ? deepCrustSilica : crustSilica;
     }
 
     /** Bound H2O (wt%) that melting sets free. */
