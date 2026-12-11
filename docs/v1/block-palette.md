@@ -1,0 +1,577 @@
+> This note may be out of date. The source comes first: read the code before acting on anything here.
+
+# Block palette and magmatic ore
+
+Status: design only, nothing built. Written 2026-12-11 for owner review, revised the same day after a geology and a feasibility review.
+Numbers marked "verify" come from memory or secondary sources. Check them against the primary paper before they become defaults.
+
+Two owner requests of 2026-12-11 are covered here:
+
+1. Magma brings iron and other metals up with it. Where they cluster, ore forms. Place it, and pick the host variant (stone, deepslate, ...) on its own.
+2. Blocks were often picked only to match a colour. Make them geologically sensible. Where vanilla has no honest match, vanilla shows a substitute and the mod shows its own block.
+
+Related notes:
+- `docs/ai/ore-genesis.md`: the ore families, the `ore.cells` ledger and the `reward.ores` option.
+- `docs/ai/subsurface-design.md`: plumbing, heat field, block expression.
+
+## What the audit found
+
+Paths below are short forms:
+- core: `core/src/main/java/me/alex4386/typhon/core/`;
+- Paper: `server-bukkit/src/main/java/me/alex4386/plugin/typhon/`;
+- Fabric: `fabric/src/main/java/me/alex4386/typhon/fabric/`.
+
+Line numbers are from 2026-12-11 and will shift.
+
+### Picks made by colour
+
+| Product | Placed as | Where | Problem |
+|---|---|---|---|
+| Rhyolite lava | `granite` | `TyphonHost:40`, `FabricWorld:43` | Granite is plutonic. Same block as GRANITE, so it reads back as RHYOLITE. |
+| Scoria | `blackstone` | `TyphonHost:41`, `FabricWorld:44` | Colour only. Core never places SCORIA anyway. |
+| Ash | `tuff` | `TyphonHost:42`, `FabricWorld:45` | One kind for loose ash and for hardened tuff. Core uses it for hyaloclastite (`LavaRheology:60`). |
+| Gabbro | `smooth_basalt` | `TyphonHost:45`, `FabricWorld:48` | Fine, even texture for a coarse rock. |
+| Hornfels (CONTACT) | `deepslate` | `AlterationTable:66` | Colour. Reads back as DENSE_ROCK, so the rock takes the lower-crust silica. |
+| Baked soil, gravel, cobble | `stone` | `AlterationTable:82,88` | No geological basis. |
+| Geyser plug without heat | BASALT | `Geothermal:624` | Ignores local silica. |
+| Frozen sheet of unknown silica | DIORITE (58 wt%) | `BlockExpression:956` | Magic default. |
+| Every flow block | `basalt`, axis Y | `HostWorld.place` | Columns only form in thick, ponded flows. |
+
+The v0 palette on Paper is worse (`volcano/VolcanoComposition.java`):
+- `getExtrusiveRock` gives deepslate and blackstone below 41 % SiO2, stone, cobblestone, crying obsidian and quartz block for dacite, amethyst and quartz above 77 %.
+- `getBombRock` gives cobbled deepslate, netherrack, nether quartz ore, tuff and amethyst.
+- The `Router` (`TyphonWorlds:170-180`) throws away the core's BASALT, ANDESITE and RHYOLITE and puts `getExtrusiveRock` in their place.
+- `VolcanoSuccession.removeOre` (`:346-357`) turns every ore, vanilla ones included, into random silica rock.
+- `VolcanoSuccession.erodeBlock` turns dark rock into cobbled deepslate and light rock into cobblestone.
+- `VolcanoMetamorphism:284` turns burnt trunks into `coal_block`.
+
+### Read-back collisions
+
+Each host builds its read map from its placement map, first entry wins (`FabricWorld:85-90`, `TyphonHost:141`).
+- Natural granite reads as RHYOLITE. Harmless for silica.
+- Natural tuff reads as ASH: loose-ash density and porosity for solid rock.
+- Natural blackstone reads as SCORIA, smooth basalt as GABBRO. In vanilla, smooth basalt is the amethyst-geode shell, not gabbro.
+- Deepslate made by CONTACT reads as DENSE_ROCK.
+
+### Choices that hold up
+
+- `basalt`, `andesite`, `diorite`, `granite` (as plutonic rock), `obsidian`, `magma_block` for crust.
+- `tuff` for pyroclastic-flow deposits and caldera fill.
+- The 26.x `sulfur`, `potent_sulfur`, `sulfur_spike` and `cinnabar` blocks.
+
+### What is missing
+
+- No ore is ever placed. `BlockKind.ORE` is read only, with no metal and no host variant.
+- Magma has no Fe, Mg or metal content (`physics/Magma.java`: SiO2, T, H2O, CO2, S, crystals).
+- No product kinds for dacite, granodiorite, medium-grained rock, pumice, loose ash, pillow lava, glass on dry land, hornfels, quartzite, sinter, travertine, acid clay or residual silica.
+
+## The palette
+
+### Where it lives
+
+- `BlockKind` stays the vocabulary of the simulation. New kinds go where they read best; ordinals are not persisted (`CrustColumn` saves names).
+- A new table in core, `platform/Palette`, holds one **entry** per placeable product:
+  - the kind;
+  - a silica class (mafic, intermediate, felsic) for kinds whose composition varies: ASH, HYALOCLASTITE, OBSIDIAN;
+  - the vanilla id;
+  - the mod id, or none where vanilla is honest.
+- An entry is a **stand-in** where its kind is not the natural meaning of its vanilla id.
+- Every stand-in entry has a mod block. So native Fabric never places a stand-in.
+- Both hosts build their placement and read maps from this table. The id literals leave `TyphonHost` and `FabricWorld`.
+- Every new kind needs an explicit `RockTable` row with sources. The static switch has no default, so a missing row gives density, conductivity and permeability 0. A test checks that every non-void kind has density > 0.
+
+### Read-back rule
+
+- Where Typhon placed a stand-in, the `palette.cells` store (see "Mod blocks") gives the exact entry. The store is **always** kept on Paper, and on Fabric in vanilla-compatibility mode.
+- Native Fabric places mod blocks, which read back as their own kind. No store is needed there.
+- Read-back by id is the fallback: for natural blocks, and for a store entry that is missing or stale. Each id reads as one kind, its natural meaning (`granite` is GRANITE, `tuff` is TUFF, `smooth_basalt` is BASALT).
+- Stand-ins are still chosen to fall back mildly where possible. Where the fallback is wrong, the table says so.
+
+### Products and blocks
+
+"Own" means the Fabric mod registers a block. "Stand-in" means the vanilla block is not an honest match.
+
+#### Lava rock
+
+| Kind | Product | Vanilla | Mod | Notes |
+|---|---|---|---|---|
+| BASALT | basalt, < 52 wt% SiO2 | `basalt` | — | Axis Y only for the cores of thick, ponded flows (needs an axis argument, step 10). |
+| PILLOW (new) | coherent lava quenched under water | `basalt` | `typhon:pillow_basalt` | BASALT row. The code already keeps it (`LavaRheology` javadoc); the palette now lists it. |
+| ANDESITE | andesite, 52–63 | `andesite` | — | Basaltic andesite (52–57) is folded in. |
+| DACITE (new) | dacite, 63 to the TAS line | `andesite`, stand-in | `typhon:dacite` | Fallback reads as ANDESITE. |
+| RHYOLITE | rhyolite, above the TAS line | `granite`, stand-in | `typhon:rhyolite` | Fallback reads as GRANITE, same silica class. |
+| OBSIDIAN | glass, by silica class | `obsidian` | — | On dry land by cooling rate (below). |
+| SCORIA | vesicular mafic clasts; clinker on a'a and flow tops; welded spatter | `blackstone`, stand-in | `typhon:scoria` | Products stage (vesicularity, thickness). Spatter is folded in. |
+| RED_SCORIA (new) | oxidised scoria | `blackstone`, stand-in | `typhon:red_scoria` | Not `netherrack`: it burns forever. |
+| PUMICE (new) | frothy silicic glass, loose | `white_concrete_powder`, stand-in | `typhon:pumice` | Loose tephra, bulk 400–1000 kg/m³ (verify). Never `calcite` (see below). |
+
+TAS limits follow Le Bas et al. 1986 (J. Petrol. 27:745):
+- The dacite–rhyolite line runs from (77, 0) to (69, 8) in SiO2 against Na2O + K2O.
+- Core does not track alkalis. Estimate them from silica with a sourced calc-alkaline trend (source to find), or take a site input. Typical dacite has 6–7 wt% alkalis, which puts the line near 70–71 wt% (verify).
+- The check is on a volatile-free basis.
+- The same line names the coarse rocks (GRANODIORITE against GRANITE), after Middlemost 1994 (verify).
+
+Calcite is never a stand-in for a volcanic product. It reads as carbonate: the protolith of MARBLE and SKARN and a CO2 source. Pumice placed as calcite would become marble at a later contact.
+
+#### Pyroclastic and water-quenched rock
+
+| Kind | Product | Vanilla | Mod | Notes |
+|---|---|---|---|---|
+| ASH | loose fresh ash, falls | `black_`, `gray_` or `light_gray_concrete_powder` by silica class, stand-in | `typhon:ash` (layered, falls) | One kind; silica from the deposit. Basaltic ash is black, rhyolitic light grey. Here the colour does follow the composition. |
+| TUFF (new) | welded or pre-aged ash, ignimbrite | `tuff` | — | Natural tuff reads as TUFF. |
+| HYALOCLASTITE (new) | shattered glass quenched in water, any silica | `tuff`, stand-in | `typhon:hyaloclastite` | Takes over `LavaRheology:60`. Silica class per entry. Perlite is folded in. |
+| — | lapilli | `gravel` | — | Read as GRAVEL. Products stage. |
+
+Ash to tuff:
+- Burial lithification (compaction, zeolites) takes 10³ to 10⁶ years. Within game time, ash falls and cold deposits stay ASH.
+- TUFF forms where a pyroclastic flow is emplaced above the welding temperature, the glass transition under load, about 600–750 °C (verify, Quane and Russell 2005). Or it comes from pre-aged deposits.
+
+Concrete powder and read-back:
+- Core writes without block updates. The powder hangs until a neighbour changes, then falls as an entity and lands where core did not write. The store entry goes stale and is dropped (lazy check).
+- In water it becomes concrete. Concrete reads as TUFF of the same silica class in the fallback map.
+- This is accepted for now. Open question 7.
+
+#### Intrusive rock
+
+Grain size gives three classes. Each silica range has a kind in each class.
+
+| Silica | Fine | Medium | Coarse |
+|---|---|---|---|
+| mafic, < 52 | BASALT | DOLERITE (new) | GABBRO |
+| intermediate, 52–63 | ANDESITE | MICRODIORITE (new) | DIORITE |
+| 63 to the TAS line | DACITE | MICRODIORITE | GRANODIORITE (new) |
+| above the TAS line | RHYOLITE | MICROGRANITE (new) | GRANITE |
+
+| Kind | Vanilla | Mod | Notes |
+|---|---|---|---|
+| DOLERITE | `smooth_basalt`, stand-in | `typhon:dolerite` | Fallback reads as BASALT, same class. |
+| GABBRO | `smooth_basalt`, stand-in | `typhon:gabbro` | Same. |
+| MICRODIORITE | `andesite`, stand-in | `typhon:microdiorite` | Fallback reads as ANDESITE. Covers microgranodiorite. |
+| DIORITE | `diorite` | — | Vanilla diorite is too white, but fair. |
+| GRANODIORITE | `diorite`, stand-in | `typhon:granodiorite` | The common arc pluton and the porphyry-copper host. Fallback reads as DIORITE (flag). |
+| MICROGRANITE | `granite`, stand-in | `typhon:microgranite` | Fallback reads as GRANITE. |
+| GRANITE | `granite` | — | |
+| PERIDOTITE (reserved) | to choose with the MgO stage | `typhon:peridotite` | About 40–45 wt% SiO2, about 3300 kg/m³ (verify). `smooth_basalt` fails the class rule. |
+| MOLTEN_CRUST | `magma_block` | — | Unchanged. |
+
+- Porphyry (phenocrysts in a fine or medium groundmass) is a texture, not a grain class. It is written as the kind of its groundmass. Flag.
+- `PhaseModel.plutonic` keeps its three classes. Its `volcanic` field is the heat-field law (`MagmaCells.law`), and those laws stay as they are. The block a frozen cell is written as comes from a separate naming function of silica and grain class. So the new kinds do not change the heat laws.
+
+#### Contact and hydrothermal rock
+
+| Kind | Product | Vanilla | Mod | Notes |
+|---|---|---|---|---|
+| HORNFELS (new) | baked fine-grained rock | `deepslate`, stand-in | `typhon:hornfels` | NaN silica: reads as the world's crust silica, like ROCK and ORE. Fallback reads as DENSE_ROCK (flag; open question 9). |
+| QUARTZITE (new) | sandstone in the inner aureole | `sandstone` stays | `typhon:quartzite` | Not `quartz_block`, which is kept for veins. |
+| MARBLE (reserved) | baked limestone or calcite | `calcite` | — | |
+| SKARN (reserved) | garnet–pyroxene rock at a carbonate contact | `green_terracotta`, stand-in | `typhon:skarn` | Fallback reads as SEDIMENT (flag). |
+| SINTER (reserved) | opal silica at boiling chloride springs | `smooth_quartz`, stand-in | `typhon:sinter` | Not calcite: calcite is carbonate (ore-genesis.md). |
+| TRAVERTINE (reserved) | CaCO3 at CO2-rich springs | `dripstone_block` | — | |
+| ARGILLIC (reserved) | kaolinite and alunite clay from acid gas | `clay` where unstained; white, yellow, orange, red `terracotta` where iron-stained or hardened | `typhon:argillic` | One kind. The block follows the iron stain, not appearance. |
+| RESIDUAL_SILICA (reserved) | vuggy silica, core of a high-sulfidation lithocap | stand-in chosen with the acid-gas stage; not `smooth_quartz`, `quartz_block` or `calcite` | `typhon:residual_silica` | Next to ARGILLIC. |
+| — | mud pot | `mud` | — | |
+| SULFUR, POTENT_SULFUR, SULFUR_SPIKE, CINNABAR | as now | 26.x blocks | — | Unchanged. |
+
+"Reserved" means the kind and its row are added with the stage that produces it, not in the first palette step.
+
+### Rules that pick the entry
+
+#### Lava that freezes (`lava/LavaRheology`, called from `LavaField`)
+
+- Silica gives BASALT, ANDESITE, DACITE or RHYOLITE by the TAS limits above.
+- Glass:
+  - Glass forms where the cooling rate through the glass transition is above the critical cooling rate Rc of the melt, and the melt is degassed.
+  - Rc falls steeply with silica and rises with water. Take Rc(SiO2, H2O) from Vetere et al. 2015, Earth-Science Reviews 150:25–44.
+  - The rate is per block, across its whole thickness. Compute it from the block's depth to the nearest cooling surface (conductive t ≈ d²/κ), or store it when the cell crosses Tg.
+  - Today `LavaField.cool` zeroes `cell.cooling` each step and returns once a cell is frozen through (`LavaField:666-672`). At the freeze the rate is 0 or stale, and there is one rate per column. So this needs new state.
+  - Basalt glass rinds are millimetres to centimetres thick. Basalt glass never fills a block on dry land.
+- A rhyolite flow, from the top down (Fink and Manley 1987, Big Obsidian Flow):
+  - a finely vesicular pumice carapace, once vesicularity exists (products stage). Until then the carapace is RHYOLITE;
+  - obsidian below it, where the rate test passes;
+  - a crystalline core, RHYOLITE.
+- Under water:
+  - Fragmentation (`quenchFragmentationDepthM`) applies at every silica. The shattered share gives HYALOCLASTITE of the lava's silica class.
+  - The coherent part: mafic gives PILLOW; silicic gives OBSIDIAN where the rate test passes, otherwise the lava kind.
+  - Today `LavaRheology.rock` returns OBSIDIAN for silica ≥ 63 before the fragmentation check. That goes.
+- Thin flows and flow tops get SCORIA-like clinker once vesicularity or thickness exists. Axis-Y columns only in thick flow cores.
+
+#### Intrusions and sheets (`field/PhaseModel`, `express/BlockExpression`)
+
+- The grain class decides fine, medium or coarse, not a fixed body type.
+- The class comes from the cooling time of the body, estimated from its half-thickness L as L²/κ (`Reservoir` or `Sheet` geometry). Pre-aged and instantly frozen bodies need this, as they have no history.
+- The class limits on cooling time are calibrated on known bodies: the Makaopuhi lava lake (Cashman and Marsh 1988), the Palisades sill, and a gabbro of about 100 m (all verify).
+- Physical basis: crystal growth rates of 1e-12 to 1e-13 m/s (that is, 1e-10 to 1e-11 cm/s; Cashman and Marsh 1988, Cashman 1993). The rate falls as cooling slows (Cashman 1993), so one fixed G × t does not work.
+- G × t is only a class decision. For bodies much larger than a cell it gives absurd crystal sizes.
+- The IUGS sizes (fine < 1 mm, medium 1–5 mm, coarse > 5 mm) are only names.
+- Sheet silica:
+  - A sheet block freezes in `sheets()` on `has && !wanted`, after the sheet has stopped rastering there. `owner[local]` no longer points at a live `Sheet`, so `rockAt` has no composition (`BlockExpression:929-957`).
+  - Fix: write the sheet's silica per block when it is drawn (a small array next to the sheet bits). Then the default of 58 goes.
+- CUMULATE cells keep their lowered silica. Olivine cumulates become PERIDOTITE once the MgO axis exists.
+
+#### Geothermal (`geo/Geothermal`)
+
+- If the plug under a hot pool was never drawn, nothing is written.
+- If it replaces the feature's own LAVA or MOLTEN_CRUST (`MODE_OWN`), it becomes rock of the local silica through `LavaRheology.rock`: the heating magma's silica, or `heat.silicaWt` of the neighbours.
+- With heat it stays LAVA or MOLTEN_CRUST as now.
+
+#### Alterations (`express/AlterationTable`)
+
+- Tables are keyed on the read-back kind or a palette group, not only on `minecraft:` ids. Today `AlterationTable.target` returns null for any other namespace, so BAKE and CONTACT would skip all mod rock. Ids stay the fallback for vanilla blocks the palette does not cover.
+- CONTACT stays an alteration, with its plant handling. Protoliths:
+  - fine-grained rock (stone, deepslate, tuff, andesite and the fine volcanic kinds; mudstone or shale if they ever exist): the palette's HORNFELS id;
+  - calcite, dripstone: MARBLE (later SKARN where fluids allow);
+  - sandstone in the inner aureole, above about 500 °C at the contact (verify): QUARTZITE;
+  - coarse igneous hosts (granite, diorite, granodiorite, gabbro) stay as they are. They already hold a high-temperature assemblage. Next to a hotter magma they partly melt, through the heat field.
+- BAKE, corrected:
+  - soil, grass and podzol: `coarse_dirt` (organics burnt). Kept.
+  - clay: `terracotta`. Kept.
+  - coarse dirt to stone, gravel to stone, cobblestone to stone: dropped. Nothing welds these at a contact.
+  - sand to sandstone: dropped. Sand needs a cement, not heat. Sand that reaches melting is part of the melt.
+- OXIDIZE has no call site in core. Leave it for the acid-gas work.
+- Springs (`geo/Geothermal`, later stage):
+  - SINTER only at neutral-chloride, boiling springs fed by a reservoir above about 175–200 °C (quartz geothermometer, Fournier 1977, verify).
+  - Acid-sulfate, steam-heated springs give ARGILLIC and RESIDUAL_SILICA.
+  - The spring type comes from the gas and groundwater state.
+
+### Paper's legacy palette
+
+- Remove the `Router` override. The core's kind stands.
+- `VolcanoComposition` callers (`VolcanoVent.cool`, bombs, ash) take entries from the palette until their v1 rebuild.
+- `removeOre` must stop. It would delete magmatic ore.
+- Non-physical v0 picks are not deleted. They move to the gamification list in `docs/ai/v0-parity.md`:
+  - amethyst and quartz in high-silica lava and bombs;
+  - crying obsidian, netherrack and nether quartz ore;
+  - `coal_block` for burnt trunks (the products stage plans charcoal from pyroclastic flows instead).
+- Erosion to cobblestone and the blackstone–netherrack–tuff chain belong to the succession stage. They are flagged here, not fixed here.
+
+## Magmatic ore
+
+### What it is
+
+- Metals travel as part of the magma's composition through the whole plumbing: deep source, reservoirs, dikes and sills, conduit.
+- Partial melting of the mantle sets them at the source. Crystallisation, settling, assimilation, mixing and fluid exsolution change them on the way.
+- Ore blocks form only where physics concentrates a metal into its own phase: a cumulate layer, a sulfide or oxide liquid, a fluid deposit.
+- Plain frozen basalt is about 10 wt% FeO and about 100 ppm Cu. It is not ore and never becomes ore blocks.
+- There is **no ledger of melted vanilla ore**. Natural ore melts like any other ground, as crust with background metals, and is not returned (owner, 2026-12-11; ore-genesis.md:480). Coal burns.
+  - This also keeps ore-genesis's farm risk away: ORE cannot tell natural ore from player-placed raw blocks.
+
+### What always runs and what the option gates
+
+| Part | Runs |
+|---|---|
+| Metal tracer in the magma | always |
+| Partial melting at the source | always |
+| Partition at settling, assimilation, mixing, fluid loss | always |
+| Saturation checks, segregated floor masses | always |
+| Booking to `ore.cells` | always |
+| Writing ore blocks | behind `reward.ores`, off by default, as `docs/ai/ore-genesis.md` says |
+
+The owner's request "place it" may mean magmatic ore blocks are baseline physics, not reward. That disagrees with the ore note. It is open question 1.
+Either way, the tracers run, so a world that turns writing on later sees what already formed.
+
+### The tracer
+
+`Magma` gains a nested record `Metals`. It defaults to a sourced basalt value, so the 21 `new Magma(` sites keep working.
+
+| Field | Unit | Why |
+|---|---|---|
+| `feoWt` | wt% FeO (total Fe) | oxide saturation, SCSS, magnetite |
+| `mgoWt` | wt% | olivine, chromite, D_Ni; the future MgO axis |
+| `niPpm` | ppm | sulfide base (folded into iron blocks) |
+| `crPpm` | ppm | chromite |
+| `cuPpm` | ppm | sulfide top, porphyry |
+| `auPpb` | ppb | sulfide top, epithermal |
+| `pgePpb` | ppb | sulfide; ledger only, never gold blocks |
+| `clWt` | wt% | metal loss to fluid |
+| `fo2Dfmq` | log units relative to FMQ | sulfate vs sulfide, oxide saturation |
+
+Where it lives:
+- `Magma.metals()`; JSON as a `metals` object in `Plumbing.magma(JsonObject)`. No compat for old saves.
+- `MagmaCells.Section`: float arrays for `feo`, `ni`, `cr`, `cu`, `au` only (5 × 4 B per cell).
+  - MgO, Cl and fO2 come from the body's `Magma`.
+  - Cells with `body == 0` (sheets, frozen remnants, cells left after a reservoir is removed) have none. They use the site supply's values. Flag; store them per cell if that proves too coarse.
+- `Reservoir` and sheets: two segregated floor masses, kept out of the pool mixing:
+  - `sulfide`: kg, kg of Fe, Ni, Cu, Au, PGE, the cumulative R factor and T;
+  - `oxide`: kg, kg of Fe and Cr.
+
+### The source: partial melting
+
+- The deep supply stays a labelled boundary condition (`MeltSource`, `SiteSurvey.supplyMagma`).
+- Two new inputs per site: the degree of melting F and the source fO2. Open question 2 asks where they come from.
+- Batch melting: C_melt = C_source / (D + F(1 − D)).
+  - Mantle: Ni about 1960 ppm, Cr about 2625, Cu about 30, S about 250 ppm, Au about 1 ppb (McDonough & Sun 1995, verify).
+  - Ni (olivine) and Cr (spinel, cpx) stay with the residue.
+  - Cu and Au follow the residual sulfide. While sulfide is left, the melt sits at sulfide saturation and Cu, Au are buffered.
+  - The residual sulfide runs out at F_exh ≈ S_mantle / SCSS, about 18–25 % melting (Hamlyn & Keays 1985; Lee et al. 2012, Science 336:64). Above it, Cu, Au and PGE enter the melt fully.
+  - So low-degree melts are poor in Au and PGE; high-degree plume melts are fertile (Kambalda, Norilsk).
+- Source fO2 is contested:
+  - Oxidised melts hold S as sulfate, delay sulfide saturation and keep Cu and Au for porphyry ore (Mungall 2002, Geology 30:915; Jugo 2009).
+  - But Lee et al. 2012 use V/Sc to show arc mantle sources are about as oxidised as MORB sources. On that view arc magmas become oxidised later, in the crust.
+  - So no high fixed arc source value. Crustal processes change fO2: degassing, magnetite crystallisation (below), assimilation.
+- One closed Rayleigh step takes the primary melt to the supply's silica (48–60 wt%), the lower-crust "hot zone" (Annen et al. 2006, J. Petrol.). It runs once per site, not per event. Flagged closure.
+
+### Processes along the plumbing
+
+| Process | Code hook | Effect on metals |
+|---|---|---|
+| Mixing and recharge | `MagmaCells.intrude`, `Reservoir.blend`, dike delivery | Mass-weighted, like silica. A primitive recharge can push a pool into the chromite field (Irvine 1977). |
+| Crystallisation and settling | `Plumbing.kinetics` (`settledM3`), `PlumbingWorld.settle` (CUMULATE) | Cumulate gets D_bulk × C_pool; the pool is debited by mass balance. D_bulk from mineral D and modal proportions. |
+| Assimilation, wall-rock melting | `PlumbingWorld.evolve` | Adds the rock's metals, S and C. Defaults by family: upper crust FeO 5.0 wt%, Cu 28 ppm, Ni 47, Cr 92, Au 1.5 ppb; lower crust FeO 8.6, Cu 26, Ni 88, Cr 215 (Rudnick & Gao 2003, verify). S and C only from natural rock (farm risk, ore-genesis.md). |
+| Fluid exsolution | `Plumbing.kinetics`, roof outgassing | Cu and Au leave with the fluid by a Cl-dependent partition (Candela & Holland 1984; Zajacz et al. 2008). This feeds the porphyry and epithermal paths of ore-genesis.md. Degassing also shifts fO2. |
+| Freezing in place | freeze branch of `PlumbingWorld.evolve` | Bulk kept, nothing segregates. The floor masses are booked to `ore.cells`. |
+| Remelting generated ore | `PlumbingWorld.evolve` | Returns only ledger mass that is unwritten or still present (ore-genesis.md), with the ledger's SiO2, not the ROCK row. A remelted magnetite floor does not assimilate as felsic crust. |
+| Eruption | conduit to lava | Metals leave with the lava. Lava places no ore. |
+
+Partition values (verify, needs tables):
+- Ni in olivine: D_Ni ≈ 124/MgO − 0.9, MgO in wt% of the melt (Hart and Davis 1978). The mineral D rises as the melt evolves. Bulk D falls once olivine leaves the crystallising assemblage.
+- Cr 5–30; Cu, Au 0.1–0.2; FeO 0.6–0.8 until oxides saturate.
+- `evolve` today assimilates the whole cell. Real wall-rock melting is partial and gives a felsic melt plus a residue. That is a later refinement; flag it.
+
+### Concentration triggers and the ore they make
+
+| Trigger | Phase | Where it collects | Blocks | Time |
+|---|---|---|---|---|
+| Melt S above SCSS(T, P, FeO, SiO2, H2O) | sulfide liquid | reservoir and sill floors; conduit widenings and sill entries, where flow speed drops below the droplet settling speed | base (Fe–Ni MSS): iron; top, margins and footwall cells under the floor mass (Cu-rich liquid): copper; gold where the Au tenor carries a block | live in sills (hours to days to settle) |
+| Melt FeO at oxide saturation (T, fO2) | magnetite, ilmenite | floor layers of large, long-lived bodies | iron | centuries to 10⁵ yr: pre-aged sites |
+| Melt pushed into the chromite field by mixing or a siliceous contaminant | chromite | floor seams | open question 3 | needs the MgO axis; deferred |
+| Fluid exsolution | porphyry Cu, epithermal Au, cinnabar | as in ore-genesis.md | copper, gold, cinnabar | pre-aged |
+
+Details:
+- SCSS from Smythe, Wood & Kiseeva 2017 (Am. Mineral. 102:795) or Fortin et al. 2015 (GCA). Above about FMQ+1 add the sulfate capacity.
+- Sulfide takes metals by C_sul = C_melt · D(R + 1)/(R + D) (Campbell & Naldrett 1979). D about 1000 for Cu, 10⁴ and more for Au (Mungall & Brenan 2014, verify). The melt is debited.
+- The magnetite crisis (Jenner et al. 2010, J. Petrol. 51:2445):
+  - Magnetite takes Fe3+. By Fe3+ mass balance this lowers `fo2Dfmq` of an oxidised melt.
+  - The S6+/S2− ratio is recomputed from fO2 (Jugo 2009). Sulfate turns to sulfide, and the melt reaches sulfide saturation.
+  - The crisis emerges; no rule is needed. The drop in FeO, which lowers SCSS, is a secondary effect.
+- Early sulfide saturation strips Cu and Au, so the same magma makes poor porphyry ore later (Sillitoe 2010). This emerges; no rule is needed.
+- Sulfide density about 4000–4500 kg/m³ against melt about 2700. Settling uses the existing hindered-Stokes rule.
+- Olivine cumulates hold Ni inside olivine. That is rock, not ore.
+- Kiruna-type magnetite flotation (Knipping et al. 2015) is a contested model. It is left out, as in ore-genesis.md, rather than added behind a switch.
+- Native copper in basalt vesicles (Keweenaw) is **not** magmatic. It came from burial-metamorphic fluids tens of Myr after the lavas (USGS PP 144; Bornhorst). It goes to "ores that should not come from volcanoes". This corrects the earlier assistant message.
+- Magnetite lava flows (El Laco) need an Fe-oxide melt in `LavaRheology` and `PhaseModel`. Out of scope.
+
+`PhaseModel` gains `scss(...)`, `scas(fO2)`, `oxideSaturationFeO(T, fO2)`, `chromiteCrSolubility(T, fO2)`, the S6+/S2− ratio and a mineral-D table.
+
+### How big, and where in the body
+
+- One underground block is 10 × 10 × 40 m, about 10–12 kt of rock.
+- A real segregation is thin: a 2 m magnetite layer is 1/20 of a block. So the floor mass is never diluted over the cell.
+- Block count = metal mass in the floor mass / `ores.<metal>.tonnesPerBlock`. That knob is a display and economy scale (ore-genesis.md).
+- Gold blocks are sized from the Au tracer only. PGE stay in the ledger.
+- The ore exists only where a segregated phase exists. No grade cutoff is needed to keep plain basalt barren. The optional "real cutoff grade" of ore-genesis.md stays optional.
+- Blocks go to the floor cells of the body, lowest first. Sulfide zoning puts iron at the base, copper and gold at the top, the margins and the footwall cells under the floor mass (Sudbury footwall, Noril'sk). Ties inside a level break by the flagged coordinate hash, as `BlockExpression.grow` does.
+- Worked example: a 2 m magnetite layer under 100 m² (one block footprint) is 200 m³ × 5150 kg/m³ ≈ 1030 t magnetite ≈ 745 t Fe.
+
+### Host variant
+
+Ore inside a body that core writes itself (pluton, sill floor):
+- Core picks the variant from the plutonic kind it is writing: GABBRO, DOLERITE, PERIDOTITE give the dark variant; DIORITE, GRANODIORITE, GRANITE and the medium felsic kinds the light one.
+- The ore is placed as a placeable ore entry in the same `put`, in place of the rock. There is no second op.
+- Why not an alteration afterwards: `BlockWriter.flush` checks only `open()` for `MODE_ALTER` (`BlockWriter.java:244-260`). The ALTER class has the smallest budget share (0.125) and BAKE and CONTACT fill it. The pluton is written by MAGMA-class `grow()` over many ticks, so an ore op that landed first would read the old wall rock: `iron_ore` in stone inside a gabbro body.
+
+Ore in wall rock and fluid deposits (porphyry, epithermal, footwall veins):
+- Alter by host, through `express/OreTable.variant(mineral, host)`, keyed on the read-back kind or palette group, with ids as the fallback.
+- The op stays PENDING in `ore.cells` until the host block's receipt arrives.
+
+Groups follow vanilla's own worldgen tags (`stone_ore_replaceables`, `deepslate_ore_replaceables`, verify):
+
+| Host | Vanilla ore | Mod ore |
+|---|---|---|
+| light: stone, granite, diorite, andesite, and the kinds placed on them (RHYOLITE, DACITE, GRANODIORITE, MICRODIORITE, MICROGRANITE) | `X_ore` | light-host Typhon ore for magnetite, sulfide, chromite; vanilla for copper and gold |
+| dark: deepslate, tuff, basalt, smooth basalt, and the kinds GABBRO, DOLERITE, PILLOW, SCORIA, HYALOCLASTITE, HORNFELS | `deepslate_X_ore` | dark-host Typhon ore |
+
+- Never by Y. The vanilla deepslate band is about 2.2–2.5 km deep at 40 m per block, unrelated to an intrusion's host.
+- Sandstone, quartzite and calcite hosts get no magmatic ore (skarn is a separate family).
+
+Minerals to blocks:
+
+| Mineral | Vanilla | Mod |
+|---|---|---|
+| magnetite | `iron_ore` / `deepslate_iron_ore` | `typhon:magnetite_ore`, light and dark host |
+| ilmenite | `iron_ore` / `deepslate_iron_ore` (game abstraction: mined for Ti) | `typhon:magnetite_ore` |
+| Fe–Ni sulfide (pyrrhotite, pentlandite) | `iron_ore` / `deepslate_iron_ore` (game abstraction: mined for Ni and Cu) | `typhon:sulfide_ore`, light and dark host |
+| Cu-rich sulfide (chalcopyrite) | `copper_ore` / `deepslate_copper_ore` | — |
+| Au | `gold_ore` / `deepslate_gold_ore`, from the Au tracer only | — |
+| PGE | ledger only | — |
+| massive magnetite or sulfide | `raw_iron_block` (question 4) | — |
+| chromite | question 3 | `typhon:chromite_ore` |
+
+Raw blocks follow the vanilla drop yield (ore-genesis.md): a raw iron block is 9 ores.
+
+### Fit with `docs/ai/ore-genesis.md`
+
+This note extends it and needs these changes there:
+- the partial-melting source (F, fO2), with source fO2 flagged as contested, and the deep-fractionation closure;
+- `settle`: PGE go to the cumulate only through sulfide; Ni by Hart and Davis mineral D and modal bulk D; FeO rises until oxides saturate;
+- a separate oxide floor mass, like the sulfide one, and the magnetite crisis by Fe3+ mass balance;
+- `ore.cells` additions: kg of Ni and Cr, and a phase byte (oxide, sulfide or fluid), so the ledger can pick `typhon:magnetite_ore` over `typhon:sulfide_ore` and book chromite. PGE as its own mass;
+- placeable ore entries per mineral and host group. ore-genesis has only ORE_FE; magnetite, sulfide and chromite need their own;
+- host groups gain tuff, the new intrusive kinds and hornfels, and are keyed on kinds;
+- ore inside core-written bodies is placed in the same `put`, not by alteration;
+- Keweenaw native copper joins the non-volcanic list;
+- the option gate is question 1.
+
+When this note is accepted, ore-genesis.md should be updated to match.
+
+## Mod blocks
+
+### The list
+
+| Block | Replaces stand-in | Notes |
+|---|---|---|
+| `typhon:rhyolite` | `granite` | flow-banded |
+| `typhon:dacite` | `andesite` | |
+| `typhon:pillow_basalt` | `basalt` | |
+| `typhon:dolerite`, `typhon:gabbro` | `smooth_basalt` | |
+| `typhon:microdiorite` | `andesite` | |
+| `typhon:granodiorite` | `diorite` | |
+| `typhon:microgranite` | `granite` | |
+| `typhon:hornfels` | `deepslate` | |
+| `typhon:quartzite` | `sandstone` | |
+| `typhon:hyaloclastite` | `tuff` | |
+| `typhon:ash` | `*_concrete_powder` | layered, falls |
+| `typhon:pumice` | `white_concrete_powder` | light, loose |
+| `typhon:scoria`, `typhon:red_scoria` | `blackstone` | |
+| `typhon:magnetite_ore`, `typhon:sulfide_ore`, `typhon:chromite_ore` | `iron_ore` / `deepslate_iron_ore` | two host textures each (question 5) |
+| reserved: `typhon:peridotite`, `typhon:skarn`, `typhon:sinter`, `typhon:argillic`, `typhon:residual_silica` | see the palette | with their stages |
+
+Each block needs:
+- registration with a `ResourceKey` on its properties (26.x), and a BlockItem;
+- blockstate, model, texture, item model definition, lang entry;
+- a loot table;
+- tags: `mineable/pickaxe`, `needs_*_tool`, `base_stone_overworld` for rock, `iron_ores` and similar for ore.
+
+### Vanilla-compatibility mode
+
+The owner decided this on 2026-12-11:
+- The Paper plugin never places custom blocks.
+- In vanilla-compatibility mode the world holds only vanilla stand-ins. Modded clients are told over the side channel which positions are really which palette entry, and show the mod's block there.
+- A Fabric server without the mode places the real mod blocks.
+
+The mode is a mod config read at init (`config/typhon.json` or a system property), not a world setting. Block registration happens at mod init, before any world or settings layer loads, and one JVM registers once for all worlds. So it is per installation. Singleplayer is always native.
+
+Registry sync: a Fabric server that registers `typhon:` blocks rejects clients without the mod. So in the mode, no blocks are registered on the server. How a modded client with registered blocks joins such a server must be checked (verify Fabric registry sync with client-only extras).
+
+### The `palette.cells` store
+
+Where it runs:
+- Paper: always.
+- Fabric: whenever a stand-in is placed, which is only in the mode.
+
+Layout:
+- In the mode and on Paper, most of what a volcano writes is a stand-in. So the store is dense where it exists, not sparse.
+- Per section: a presence bit, and for sections with entries a byte per block (palette entry) plus the expected vanilla id of each entry.
+- `readSection` (Fabric section palette; Paper `ChunkSnapshot`) does one presence check per section, then reads the byte array. The per-state fast path stays.
+- On Paper the store is safe to read from Folia region threads.
+- Saved with the region data.
+
+Keeping it in sync:
+- Core writes the entry from the `BlockWriter` receipt, not from host events. Host events miss WorldEdit, other plugins' `setType`, pistons, API explosions and fluid replacement.
+- Each entry keeps the expected id. On read and on send, an entry whose block no longer has that id is dropped.
+- On Fabric, `LevelChunkMixin` also sees core's writes. The `place` path sets `TyphonMod.coreWrites`; the `alter` path (`FabricWorld:270-303`) does not and must.
+
+Sending:
+- The store goes on the existing `typhon:visual` channel, per section, only to clients that sent the Hello. Paper has the same channel.
+
+Showing the mod block on the client:
+- Proposed: the client replaces the block state locally with the registered mod block, and checks again on each chunk packet and block update. Collision is identical for full cubes. Mining and drops stay with the server.
+- Drawing a different model without changing the client level would need a mixin into section compilation. That clashes with Sodium and Embeddium, which replace the compiler, and data arriving after meshing causes flicker. It is not chosen.
+- Either way this is its own design step, with a compatibility check against Sodium.
+
+### Removing the mod
+
+- Without the mode, the save holds `typhon:` blocks. When a chunk loads without the mod, unknown block states are dropped and become air (verify on 26.x).
+  - Rock turns into holes, ore disappears, flows get air pockets.
+  - This hits singleplayer worlds and Fabric servers that drop the mod.
+- With the mode, nothing is at risk: the world is vanilla.
+- Mitigation without the mode:
+  - `palette.cells` is not used for this.
+  - Find `typhon:` ids through the section palettes. A section whose palette lacks every `typhon:` id is skipped.
+  - A command, for example `/typhon palette vanilla`, goes region by region over those sections and rewrites the blocks to their stand-ins. An offline region rewriter is the alternative for worlds that are too large to load.
+- Core's own stores keep kind names (`CrustColumn`), so the simulation's state survives either way.
+- Recommendation: the mode is on for dedicated servers; singleplayer is always native. Open question 6.
+
+## Implementation steps
+
+Each step is small and leaves the build green.
+
+1. Core `Palette` table for today's kinds. Both hosts build their maps from it. No change in placed blocks. Test: every non-void kind has density > 0.
+2. Read-back rule and the ASH split: add TUFF and HYALOCLASTITE (silica class) with `RockTable` rows; one natural kind per id (granite to GRANITE, tuff to TUFF, smooth basalt to BASALT); hyaloclastite takes over the water quench at every silica.
+3. `palette.cells` store on Paper with the receipt write and lazy id check. Read-back becomes exact for stand-ins.
+4. DACITE, PILLOW, the TAS line with estimated alkalis, and the per-block glass rule in `LavaRheology` and `LavaField`.
+5. Grain classes for intrusions and sheets; the naming function; DOLERITE, MICRODIORITE, GRANODIORITE, MICROGRANITE; per-block sheet silica, dropping the default of 58; the geyser plug.
+6. Alterations keyed on kinds; HORNFELS (NaN silica) and QUARTZITE through CONTACT; corrected BAKE rules.
+7. Paper legacy: remove the Router override; route `VolcanoComposition` to the palette; stop `removeOre`; move the gamey picks to the gamification list.
+8. `Magma.Metals` and the `Section` arrays, with JSON. Carried by mixing only; no behaviour change.
+9. Source partial melting and the deep-fractionation closure.
+10. Partition in `settle`, metals in assimilation, metal loss to fluid, remelting of ledger ore.
+11. `PhaseModel` saturation functions and the S6+/S2− ratio; Fe3+ mass balance at magnetite; sulfide floor mass with settling; then oxide floor mass.
+12. `ore.cells` additions and booking at freeze; ore entries placed in the pluton `put`; `OreTable` for wall rock; the write behind the gate decided in question 1.
+13. Fabric blocks and assets; the mode as an install config; the conversion command over section palettes.
+14. Fabric side of the store, side channel, and client-side block replacement (after 13, with its own compatibility check).
+15. An axis argument on `HostWorld.place`, so basalt columns stand at right angles to the cooling surface. Without it they stay axis Y.
+16. Reserved kinds (pumice, scoria and clinker, ash fall, ash welding, sinter, argillic, residual silica, skarn, peridotite) come with the stages that produce them.
+
+Steps 1–7 and 8–12 are independent tracks. Steps 13–14 depend on 1 and 3. Step 14 depends on 13.
+
+## Tests
+
+- Every placeable entry has a vanilla id that resolves on both hosts (`Material.matchMaterial`, `BuiltInRegistries.BLOCK`), and every stand-in entry has a mod id.
+- Every non-void kind has a `RockTable` row with density > 0.
+- Read-back: with the store, each placed entry reads back exactly; with the store cleared, each id reads as its natural kind.
+- Store: an entry whose block was changed by a non-core write is dropped on read.
+- TAS: 51, 53, 64 and 73 wt% freeze to BASALT, ANDESITE, DACITE and RHYOLITE.
+- Glass: the interior of a degassed rhyolite flow below the carapace is OBSIDIAN where the rate passes; a basalt block on dry land is never OBSIDIAN.
+- Under water: silicic lava with high fragmentation gives felsic HYALOCLASTITE; coherent basalt gives PILLOW.
+- Grain: a 10 m sill freezes fine or medium, a 100 m body coarse, with the calibration bodies in their known classes.
+- CONTACT: stone becomes hornfels, sandstone in the inner aureole quartzite, granite and gabbro stay.
+- Batch melting reproduces the source numbers: Ni stays, Cu and Au jump at F_exh.
+- Mass balance: metals summed over pool, cumulate, floor masses, fluid and lava stay constant through `settle`, saturation and eruption.
+- Magnetite crisis: an oxidised melt that crystallises magnetite drops in fO2 and reaches sulfide saturation.
+- Barren case: frozen basalt with no saturation writes no ore.
+- Sulfide case: assimilating S-bearing rock in a sill makes a sulfide floor mass: iron at the base, copper at the top, margins and footwall.
+- Host variant: ore inside a gabbro body is `deepslate_X_ore` even where the wall was stone; ore in a stone wall is `X_ore`.
+- Gate: with writing off, `ore.cells` fills and no ore block appears; turning it on writes the booked ore.
+- Fabric gametest: in the mode, the world holds no `typhon:` ids and the store lists the stand-ins; the conversion command leaves no `typhon:` ids.
+
+## Open questions for the owner
+
+1. Are magmatic ore blocks (sulfide and oxide segregations) baseline physics, always written? Or do all ore blocks stay behind `reward.ores`, off by default, as ore-genesis.md says? The tracers run either way.
+2. Where do the source melting degree F and fO2 come from: a per-site input, the `deep.province` world setting, or a labelled seed draw like today's silica? Source fO2 is contested (Lee et al. 2012 against Mungall 2002), so the proposal is a MORB-like source with fO2 changed by crustal processes. Acceptable?
+3. Chromite on vanilla: no block (ledger only), `deepslate_iron_ore`, or only the mod block?
+4. `raw_iron_block` for massive magnetite or sulfide: acceptable?
+5. Mod ore blocks: two host textures each (light and dark), or one per host rock?
+6. Vanilla-compatibility mode on for dedicated servers, and singleplayer always native: acceptable? The mode is per installation, not per world.
+7. Loose ash on vanilla: concrete powder by silica class (falls when a neighbour changes, hardens in water), or `tuff`?
+8. Pumice on vanilla: `white_concrete_powder`, or `gravel`?
+9. Hornfels on vanilla: `deepslate` (dark, layered; the fallback reads as DENSE_ROCK), or leave the host block and show hornfels only in the mod?
+10. Do the v0 picks (amethyst, quartz, crying obsidian, netherrack, coal block for trees) go to the gamification list, as proposed?
+11. Medium-grained kinds: three mod blocks (dolerite, microdiorite, microgranite), or only dolerite, with the other medium rock written as the fine kind?
+
+## Sources
+
+- Le Bas et al. 1986, J. Petrol. 27:745 (TAS); Middlemost 1994, Earth-Sci. Rev. 37:215 (plutonic names, verify).
+- McDonough & Sun 1995, Chem. Geol. 120:223 (primitive mantle).
+- Hamlyn & Keays 1985; Lee et al. 2012, Science 336:64 (sulfide exhaustion, arc Cu, V/Sc source fO2).
+- Mungall 2002, Geology 30:915 (oxidised melts and Cu–Au).
+- Mungall & Brenan 2014, GCA (sulfide partition).
+- Campbell & Naldrett 1979, Econ. Geol. (R factor).
+- Hart & Davis 1978, EPSL 40:203 (Ni in olivine).
+- Smythe, Wood & Kiseeva 2017, Am. Mineral. 102:795; Fortin et al. 2015, GCA (SCSS).
+- Jugo 2009, Geology (sulfate); Jenner et al. 2010, J. Petrol. 51:2445 (magnetite crisis).
+- Irvine 1975, 1977 (chromitite).
+- Knipping et al. 2015, Geology 43:591 (Kiruna flotation, not used).
+- Rudnick & Gao 2003, Treatise on Geochemistry (crust).
+- Candela & Holland 1984; Zajacz et al. 2008 (fluid partition).
+- Sillitoe 2010, Econ. Geol. 105:3 (porphyry).
+- Annen et al. 2006, J. Petrol. (hot zone).
+- Cashman & Marsh 1988, Contrib. Mineral. Petrol. 99:292; Cashman 1993, Contrib. Mineral. Petrol. 113:126 (crystal growth, verify).
+- Vetere et al. 2015, Earth-Sci. Rev. 150:25–44 (glass-forming ability, critical cooling rate).
+- Fink & Manley 1987, GSA Spec. Pap. 212 (rhyolite flow structure).
+- Quane & Russell 2005, Bull. Volcanol. (welding, verify).
+- Fournier 1977, Geothermics (quartz geothermometer, verify).
+- Keweenaw copper: [USGS age study](https://pubs.usgs.gov/publication/70206764); [MDPI Minerals 12:474](https://www.mdpi.com/2075-163X/12/4/474).
+- Scoria and tephra: [USGS glossary](https://www.usgs.gov/volcanoes/glossary); [SDSU tephra](https://volcanoes.sdsu.edu/Tephra.html).
+- Palagonite: [sideromelane alteration, Clays and Clay Minerals](https://cambridge.org/core/journals/clays-and-clay-minerals/article/very-lowtemperature-alteration-of-sideromelane-in-hyaloclastites-and-hyalotuffs-from-kilauea-and-mauna-kea-volcanoes-implications-for-the-mechanism-of-palagonite-formation/DB502EB19B01DC9CDB78198A0EA58928).
+
+Most of these are cited from memory (verify) and were not fetched for this note.
