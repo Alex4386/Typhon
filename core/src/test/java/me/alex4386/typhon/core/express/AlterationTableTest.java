@@ -3,6 +3,9 @@ package me.alex4386.typhon.core.express;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import me.alex4386.typhon.core.platform.BlockKind;
 
 import org.junit.jupiter.api.Test;
 
@@ -13,19 +16,21 @@ class AlterationTableTest {
     }
 
     @Test
-    void theLegacyRulesAreKept() {
+    void bakingKeepsOnlyWhatHeatDoes() {
         assertEquals("minecraft:coarse_dirt", bake("dirt"));
         assertEquals("minecraft:coarse_dirt", bake("grass_block"));
         assertEquals("minecraft:coarse_dirt", bake("podzol"));
         assertEquals("minecraft:coarse_dirt", bake("farmland"));
-        assertEquals("minecraft:stone", bake("coarse_dirt"));
-        assertEquals("minecraft:stone", bake("cobblestone"));
-        assertEquals("minecraft:stone", bake("gravel"));
+        assertEquals("minecraft:terracotta", bake("clay"));
+        // the silverfish dies, the stone it hid in stays
         assertEquals("minecraft:stone", bake("infested_stone"));
         assertEquals("minecraft:deepslate", bake("infested_deepslate"));
-        assertEquals("minecraft:sandstone", bake("sand"));
-        assertEquals("minecraft:red_sandstone", bake("red_sand"));
-        assertEquals("minecraft:terracotta", bake("clay"));
+        assertEquals("minecraft:stone_bricks", bake("infested_stone_bricks"));
+        // nothing welds loose ground at a contact, and sand needs a cement, not heat
+        for (String loose : new String[] {"coarse_dirt", "cobblestone", "mossy_cobblestone", "cobbled_deepslate", "gravel", "sand", "red_sand"}) {
+            assertNull(bake(loose), loose);
+            assertNull(AlterationTable.target(Alteration.CONTACT_INNER, "minecraft:" + loose), loose);
+        }
         assertNull(bake("stone"), "heat alone leaves stone what it is");
         assertNull(bake("diamond_ore"));
         assertNull(bake("chest"));
@@ -35,11 +40,41 @@ class AlterationTableTest {
     }
 
     @Test
-    void contactIsBakingAndStoneBecomesContactRock() {
-        assertEquals("minecraft:deepslate", AlterationTable.target(Alteration.CONTACT, "minecraft:stone"));
-        assertEquals("minecraft:sandstone", AlterationTable.target(Alteration.CONTACT, "minecraft:sand"));
-        assertNull(AlterationTable.target(Alteration.CONTACT, "minecraft:deepslate"));
-        assertNull(AlterationTable.target(Alteration.CONTACT, "minecraft:obsidian"));
+    void contactRockIsKeyedOnKinds() {
+        // stone becomes hornfels, not deepslate by id: the kind is placed, as deepslate on a vanilla world
+        assertNull(AlterationTable.target(Alteration.CONTACT_AUREOLE, "minecraft:stone"));
+        assertEquals(BlockKind.HORNFELS, AlterationTable.product(Alteration.CONTACT_AUREOLE, BlockKind.ROCK, "minecraft:stone"));
+        assertEquals(BlockKind.HORNFELS, AlterationTable.product(Alteration.CONTACT_AUREOLE, BlockKind.DENSE_ROCK, "minecraft:deepslate"));
+        for (BlockKind fine : new BlockKind[] {BlockKind.BASALT, BlockKind.ANDESITE, BlockKind.DACITE, BlockKind.RHYOLITE, BlockKind.TUFF, BlockKind.HYALOCLASTITE})
+            assertEquals(BlockKind.HORNFELS, AlterationTable.product(Alteration.CONTACT_AUREOLE, fine, null), fine.name());
+        // cobble and bricks read as ROCK too, but are no protolith
+        assertNull(AlterationTable.product(Alteration.CONTACT_INNER, BlockKind.ROCK, "minecraft:cobblestone"));
+        assertNull(AlterationTable.product(Alteration.CONTACT_INNER, BlockKind.ROCK, null));
+        // sandstone only in the inner aureole
+        assertEquals(BlockKind.QUARTZITE, AlterationTable.product(Alteration.CONTACT_INNER, BlockKind.SEDIMENT, "minecraft:sandstone"));
+        assertNull(AlterationTable.product(Alteration.CONTACT_AUREOLE, BlockKind.SEDIMENT, "minecraft:sandstone"));
+        // coarse and medium igneous hosts stay; so does contact rock
+        for (BlockKind stays : new BlockKind[] {BlockKind.GRANITE, BlockKind.GABBRO, BlockKind.DIORITE, BlockKind.GRANODIORITE,
+                BlockKind.DOLERITE, BlockKind.HORNFELS, BlockKind.QUARTZITE})
+            assertNull(AlterationTable.product(Alteration.CONTACT_INNER, stays, null), stays.name());
+        // below the aureole grade nothing recrystallises; soil still bakes
+        assertNull(AlterationTable.product(Alteration.CONTACT, BlockKind.ROCK, "minecraft:stone"));
+        assertEquals("minecraft:coarse_dirt", AlterationTable.target(Alteration.CONTACT, "minecraft:dirt"));
+    }
+
+    @Test
+    void theGradeIsWhatTheHeatReachesThroughTheBlock() {
+        // half the step at the contact, less further out, more beside a thicker sheet
+        assertEquals(0.5, AlterationTable.peakShare(0, 10), 1e-12);
+        assertTrue(AlterationTable.peakShare(10, 10) < AlterationTable.peakShare(5, 10));
+        assertTrue(AlterationTable.peakShare(10, 100) > AlterationTable.peakShare(10, 10));
+        assertTrue(AlterationTable.peakShare(1e-3, 10) > 0.49);
+        // basalt lava one 10 m block thick heats no block of the ground through: the floor stays
+        assertSame(Alteration.CONTACT, AlterationTable.contact(1150, 15, 5, 10));
+        // a basalt sill 300 m thick (Palisades) bakes the next 10 m block into the inner aureole
+        assertSame(Alteration.CONTACT_INNER, AlterationTable.contact(1150, 15, 150, 10));
+        // a cooler rhyolite contact reaches the aureole grade but not the quartzite grade
+        assertSame(Alteration.CONTACT_AUREOLE, AlterationTable.contact(850, 15, 150, 10));
     }
 
     @Test

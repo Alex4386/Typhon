@@ -64,17 +64,13 @@ public final class TyphonHost implements Host {
         return new BukkitWorld(world, null, saveDirectory(world));
     }
 
-    /** The world for an engine that picks its own blocks and wants to hear of each one it wrote. */
+    /** The world for an engine that wants to hear of each block it wrote. */
     public static HostWorld world(World world, Writes writes) {
         return new BukkitWorld(world, writes, saveDirectory(world));
     }
 
-    /** What an engine adds to its block writes. Both are called on the thread that writes. */
+    /** What an engine adds to its block writes: called on the thread that writes, after {@code block} was set. The block is the palette's. */
     public interface Writes {
-        /** The block to place for {@code kind} at {@code block}, or null for the host's own choice. */
-        Material material(Block block, BlockKind kind);
-
-        /** Called after {@code block} was set. */
         void written(Block block, BlockKind kind);
     }
 
@@ -407,8 +403,7 @@ public final class TyphonHost implements Host {
                 Material material = PLACED[kind.ordinal()];
                 if (material == null) throw new IllegalArgumentException(kind + " is not placed by kind alone");
                 Block block = world.getBlockAt(xs[i], ys[i], zs[i]);
-                Material chosen = writes == null ? null : writes.material(block, kind);
-                if (chosen == null) chosen = material;
+                Material chosen = material;
                 if (modes[i] == MODE_CONVERT) {
                     // natural ground only: nothing a player would miss (containers, signs), nothing unbreakable
                     Material there = block.getType();

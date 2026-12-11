@@ -88,6 +88,39 @@ class PaletteCellsTest {
         assertEquals(BlockKind.RHYOLITE, cells.get(0, 70, 0).kind);
     }
 
+    /** The CONTACT cases of the block palette: stone becomes hornfels, sandstone in the inner aureole quartzite, granite and gabbro stay. */
+    @Test
+    void contactRockIsPlacedByKindAndReadsBackExactly() {
+        VanillaWorld host = new VanillaWorld();
+        PaletteCells cells = new PaletteCells(null);
+        PaletteWorld world = new PaletteWorld(host, cells);
+        host.setId(0, 70, 0, "minecraft:stone");
+        host.setId(1, 70, 0, "minecraft:sandstone");
+        host.setId(2, 70, 0, "minecraft:sandstone");
+        host.setId(3, 70, 0, "minecraft:granite");
+        place(world, 4, 70, 0, BlockKind.GABBRO);
+        place(world, 5, 70, 0, BlockKind.DACITE);
+        host.setId(6, 70, 0, "minecraft:deepslate");
+        byte inner = (byte) me.alex4386.typhon.core.express.Alteration.CONTACT_INNER.ordinal(),
+                aureole = (byte) me.alex4386.typhon.core.express.Alteration.CONTACT_AUREOLE.ordinal();
+        world.alter(7, new int[] {0, 1, 2, 3, 4, 5, 6}, new int[] {70, 70, 70, 70, 70, 70, 70}, new int[] {0, 0, 0, 0, 0, 0, 0},
+                new byte[] {aureole, inner, aureole, inner, inner, aureole, aureole});
+        assertEquals(BlockKind.HORNFELS, world.kind(0, 70, 0));
+        assertEquals(Palette.idNumber("minecraft:deepslate"), host.paletteId(0, 70, 0), "hornfels on a vanilla world is deepslate");
+        assertEquals(BlockKind.QUARTZITE, world.kind(1, 70, 0));
+        assertEquals(BlockKind.SEDIMENT, world.kind(2, 70, 0), "sandstone short of the inner aureole stays");
+        assertEquals(BlockKind.GRANITE, world.kind(3, 70, 0));
+        assertEquals(BlockKind.GABBRO, world.kind(4, 70, 0));
+        assertEquals(BlockKind.HORNFELS, world.kind(5, 70, 0), "a stand-in is altered by its exact kind");
+        assertEquals(BlockKind.HORNFELS, world.kind(6, 70, 0), "deepslate stays deepslate and is booked as hornfels");
+        assertEquals(BlockKind.HORNFELS, bulk(world, 6, 70, 0));
+        // what no kind rule took went to the host's id rules and plant routines
+        assertEquals(3, host.alterations.size());
+        // without the store, hornfels falls back to the dense crust, quartzite to sediment
+        assertEquals(BlockKind.DENSE_ROCK, host.kind(0, 70, 0));
+        assertEquals(BlockKind.SEDIMENT, host.kind(1, 70, 0));
+    }
+
     @Test
     void anEntryWhoseBlockWasChangedIsDropped() {
         VanillaWorld host = new VanillaWorld();

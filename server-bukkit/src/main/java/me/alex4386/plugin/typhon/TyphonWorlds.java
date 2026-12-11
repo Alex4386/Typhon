@@ -161,28 +161,16 @@ public final class TyphonWorlds implements Listener {
     }
 
     /**
-     * What the plugin adds to the blocks the core writes in a world: the rock palette of the nearest
-     * vent's composition for lava that froze, and that vent's bookkeeping (map, chunk tickets, summit).
-     * Called on the thread that writes, which owns the chunk.
+     * What the plugin adds to the blocks the core writes in a world: the bookkeeping of the nearest
+     * vent (map, chunk tickets, summit). The blocks are the core's palette; the v0 rock picks of a
+     * vent's composition no longer replace them (docs/v1/block-palette.md). Called on the thread that
+     * writes, which owns the chunk.
      */
     private record Router(World world) implements TyphonHost.Writes {
         @Override
-        public Material material(Block block, me.alex4386.typhon.core.platform.BlockKind kind) {
-            switch (kind) {
-                case BASALT, ANDESITE, RHYOLITE -> {
-                    VolcanoVent vent = nearestVent(block);
-                    return vent == null ? null : vent.lavaFlow.material(block, kind);
-                }
-                default -> {
-                    return null;
-                }
-            }
-        }
-
-        @Override
         public void written(Block block, me.alex4386.typhon.core.platform.BlockKind kind) {
             switch (kind) {
-                case LAVA, MOLTEN_CRUST, BASALT, ANDESITE, RHYOLITE, OBSIDIAN, SCORIA -> {
+                case LAVA, MOLTEN_CRUST, BASALT, ANDESITE, DACITE, RHYOLITE, OBSIDIAN, SCORIA, PILLOW, HYALOCLASTITE -> {
                     // underground it is the magma's block, not a flow's: nothing of a vent's to keep
                     if (block.getY() < block.getWorld().getHighestBlockYAt(block.getX(), block.getZ()) - 8) return;
                     VolcanoVent vent = nearestVent(block);

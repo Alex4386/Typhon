@@ -7,7 +7,10 @@ package me.alex4386.typhon.core.express;
 public enum Alteration {
     /** The rock reached the aureole grade (300 °C): loose ground hardens, plants on it die. */
     BAKE,
-    /** The block touches molten rock: as {@link #BAKE}, stone becomes contact rock, and what burns is gone. */
+    /**
+     * The block touches molten rock: as {@link #BAKE}, and what burns is gone. The heat does not get
+     * through the whole block to the aureole grade, so rock stays what it is ({@link AlterationTable#contact}).
+     */
     CONTACT,
     /** Acid gas over the ground: copper weathers one stage. */
     OXIDIZE,
@@ -22,7 +25,11 @@ public enum Alteration {
     /** Ground above freezing: the snow layer, snow block or ice there melts. */
     MELT_SNOW,
     /** Water standing on ground above its boiling point: the block boils away. */
-    EVAPORATE;
+    EVAPORATE,
+    /** As {@link #CONTACT}, and the heat gets through the whole block to the aureole grade: fine-grained rock becomes hornfels. */
+    CONTACT_AUREOLE,
+    /** As {@link #CONTACT_AUREOLE}, hot enough through the block to recrystallise quartz: sandstone becomes quartzite. */
+    CONTACT_INNER;
 
     private static final Alteration[] VALUES = values();
 

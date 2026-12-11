@@ -69,6 +69,13 @@ public final class RockTable {
                 // bound water and silica of fresh basalt glass, its commonest composition; the class of a written
                 // block is its palette entry's. Loose as scoria.
                 case HYALOCLASTITE -> row(kind, 1950, 0.8, 840, -5, 0.30, 50, 0.5, 1);
+                // Contact rock (verify). Hornfels: dense, recrystallised, about the dense crust's row; silica NaN, as
+                // it keeps the crust's composition (block palette). Quartzite: about 2650 kg/m³ at near zero porosity,
+                // and quartz makes it the best conductor of common rocks, 5–6 W/m/K (Clauser and Huenges 1995, verify).
+                // Its silica is the SAND row's: the quartz sand it was, as far as the phase laws reach (real quartzite
+                // is 90–98 wt%; flag).
+                case HORNFELS -> row(kind, 2750, 2.8, 800, -10, 0.01, Double.NaN, 0.5, 15);
+                case QUARTZITE -> row(kind, 2650, 5.5, 750, -10, 0.01, 80, 0.2, 15);
                 case GRAVEL -> row(kind, 2000, 1.5, 900, -3.5, 0.30, 66, 1.0, 0);
                 case SAND -> row(kind, 1800, 1.2, 900, -4, 0.35, 80, 0.5, 0);
                 case SOIL -> row(kind, 1500, 0.8, 1200, -5, 0.45, 66, 5.0, 0);
@@ -76,7 +83,8 @@ public final class RockTable {
                 // hydrothermal minerals: thin at the surface, so only their being rock matters to the fields
                 case SULFUR, POTENT_SULFUR -> row(kind, 2070, 0.27, 710, -4, 0.30, 66, 0, 1); // a friable, porous crust
                 case CINNABAR -> row(kind, 8100, 2.0, 210, -8, 0.02, 66, 0, 5);
-                case AIR, WATER, VEGETATION, OTHER, ICE, SNOW, SULFUR_SPIKE -> {
+                // charred wood is a plant to the fields, as the wood it was
+                case AIR, WATER, VEGETATION, OTHER, ICE, SNOW, SULFUR_SPIKE, CHARRED_WOOD -> {
                     VOID[kind.ordinal()] = true;
                     LOG10_K[kind.ordinal()] = Double.NEGATIVE_INFINITY;
                 }

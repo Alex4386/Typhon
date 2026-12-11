@@ -70,19 +70,17 @@ Silica content determines lava viscosity and flow behavior. Low-silica lava flow
 
 ### Lava Types
 
-| Lava Type | Silica % | Flow Behavior | Cooling Products |
-|-----------|----------|---------------|------------------|
-| **Ultramafic** | <41% | Extremely fluid | DEEPSLATE, COBBLED_DEEPSLATE, NETHERRACK |
-| **Mafic** | 41-45% | Very fluid | BASALT, POLISHED_BASALT, DEEPSLATE |
-| **Basaltic** | 45-52% | Fluid, extensive flows | BASALT, POLISHED_BASALT |
-| **Basaltic-Andesitic** | 52-57% | Moderately fluid | ANDESITE, TUFF, BASALT, POLISHED_BASALT |
-| **Andesitic** | 57-63% | Thick, moderate flows | ANDESITE, TUFF |
-| **Andesitic-Dacitic** | 63-68% | Thick, limited flows | ANDESITE, TUFF, QUARTZ_BLOCK, OBSIDIAN, GRANITE |
-| **Dacitic** | 68-72% | Very thick, short flows | STONE, OBSIDIAN, QUARTZ_BLOCK, AMETHYST_BLOCK, GRANITE |
-| **Rhyolitic** | >72% | Extremely viscous | STONE, OBSIDIAN, QUARTZ_BLOCK, AMETHYST_BLOCK, GRANITE |
+| Lava Type | Silica % | Flow Behavior | Rock when it freezes |
+|-----------|----------|---------------|----------------------|
+| **Basaltic** | < 52% | Fluid, extensive flows | basalt |
+| **Andesitic** | 52-63% | Thick, moderate flows | andesite |
+| **Dacitic** | 63% to about 69% | Very thick, short flows | dacite (andesite blocks without the mod) |
+| **Rhyolitic** | above about 69% | Extremely viscous | rhyolite (granite blocks without the mod) |
+
+The line between dacite and rhyolite is the TAS line for typical alkali contents. Glass, pillow lava and hyaloclastite are in the "Frozen" row above. Volcanic bombs are scoria (blackstone) from basaltic magma, and dense rock of the magma's own kind otherwise.
 
 > [!TIP]  
-> Curious about the technical implementation? Check the [VolcanoComposition.java](/server-bukkit/src/main/java/me/alex4386/plugin/typhon/volcano/VolcanoComposition.java) source code for details.
+> The blocks come from the palette in [Palette.java](/core/src/main/java/me/alex4386/typhon/core/platform/Palette.java).
 
 ### Viscosity
 

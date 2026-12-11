@@ -907,10 +907,17 @@ public final class BlockExpression implements Engine {
         return true;
     }
 
-    /** The rock beside a new molten block is contact rock: queued in the alteration class while that has room. */
+    /**
+     * The rock beside a new molten block is contact rock, to the grade the heat reaches through it
+     * ({@link AlterationTable#contact}): queued in the alteration class while that has room. The body is
+     * taken as thin as its grain class allows, and at least half a cell: the least it can heat.
+     */
     private void contact(Open o, MagmaCells.Section sec, int local) {
         CellGrid grid = sec.domain.grid;
         int lx = Keys.localX(local), ly = Keys.localY(local), lz = Keys.localZ(local);
+        int mx = (o.sx << 4) + lx, my = (o.sy << 4) + ly, mz = (o.sz << 4) + lz;
+        double magmaC = heat.temperatureC(mx, my, mz), blockH = grid.dxM() / (1 << grid.shift), blockV = grid.dyM(my);
+        double half = Math.max(0.5 * Math.min(grid.dxM(), blockV), IgneousRock.leastHalfThicknessM(MagmaCells.grain(sec, grid.cell(lx, ly, lz), my)));
         for (int d = 0; d < 6; d++) {
             int x = lx + DX[d], y = ly + DY[d], z = lz + DZ[d];
             if ((x | y | z) < 0 || x > 15 || y > 15 || z > 15) continue;
@@ -923,7 +930,9 @@ public final class BlockExpression implements Engine {
                 return;
             }
             set(contacted, n);
-            writer.alter(BlockWriter.ALTER, (o.sx << 4) + x, (o.sy << 4) + y, (o.sz << 4) + z, Alteration.CONTACT.ordinal());
+            int wx = (o.sx << 4) + x, wy = (o.sy << 4) + y, wz = (o.sz << 4) + z;
+            Alteration op = AlterationTable.contact(magmaC, heat.temperatureC(wx, wy, wz), half, DY[d] != 0 ? blockV : blockH);
+            writer.alter(BlockWriter.ALTER, wx, wy, wz, op.ordinal());
         }
     }
 

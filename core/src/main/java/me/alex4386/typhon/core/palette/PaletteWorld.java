@@ -1,6 +1,9 @@
 package me.alex4386.typhon.core.palette;
 
+import me.alex4386.typhon.core.express.Alteration;
+import me.alex4386.typhon.core.express.AlterationTable;
 import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.Palette;
 import me.alex4386.typhon.core.platform.HostWorld;
 
 import java.nio.file.Path;
@@ -91,10 +94,55 @@ public final class PaletteWorld implements HostWorld {
         return host.convertible(x, y, z);
     }
 
+    /**
+     * Rock that an alteration turns into a palette kind ({@link AlterationTable#product}, keyed on the
+     * exact kind) is placed here, as natural ground only, and booked; the rest goes to the host's id
+     * rules and plant routines, in the arrays given, compacted. A block the host alters by id keeps its
+     * entry until a read finds its id changed.
+     */
     @Override
     public void alter(int n, int[] xs, int[] ys, int[] zs, byte[] ops) {
-        // an altered block keeps its entry until a read finds its id changed
-        host.alter(n, xs, ys, zs, ops);
+        int places = 0, rest = 0;
+        for (int i = 0; i < n; i++) {
+            Alteration op = Alteration.of(ops[i]);
+            BlockKind to = null;
+            if (op == Alteration.CONTACT_AUREOLE || op == Alteration.CONTACT_INNER) {
+                int id = host.paletteId(xs[i], ys[i], zs[i]);
+                to = AlterationTable.product(op, kind(xs[i], ys[i], zs[i]), id < 0 ? null : Palette.ids().get(id));
+            }
+            if (to != null) {
+                if (px == null || px.length < n) grow(n);
+                px[places] = xs[i];
+                py[places] = ys[i];
+                pz[places] = zs[i];
+                pk[places] = to;
+                pm[places++] = MODE_CONVERT;
+                // the host still burns what grows on it
+            } else {
+                if (rest != i) {
+                    xs[rest] = xs[i];
+                    ys[rest] = ys[i];
+                    zs[rest] = zs[i];
+                    ops[rest] = ops[i];
+                }
+                rest++;
+            }
+        }
+        if (places > 0) place(places, px, py, pz, pk, pm);
+        if (rest > 0) host.alter(rest, xs, ys, zs, ops);
+    }
+
+    /** The places an alteration makes, kept for the next call. Writer thread only, as everything here. */
+    private int[] px, py, pz;
+    private BlockKind[] pk;
+    private byte[] pm;
+
+    private void grow(int n) {
+        px = new int[n];
+        py = new int[n];
+        pz = new int[n];
+        pk = new BlockKind[n];
+        pm = new byte[n];
     }
 
     @Override

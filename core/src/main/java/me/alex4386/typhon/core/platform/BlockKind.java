@@ -59,5 +59,12 @@ public enum BlockKind {
     /** Medium-grained, 52 wt% SiO2 up to the dacite–rhyolite line: microgranodiorite is folded in. */
     MICRODIORITE,
     GRANODIORITE,
-    MICROGRANITE
+    MICROGRANITE,
+    // Contact rock (AlterationTable), and the vanilla stand-in for charcoal (products stage).
+    /** Fine-grained rock recrystallised beside magma. Of the crust's composition: it keeps no silica of its own. */
+    HORNFELS,
+    /** Sandstone recrystallised in the inner aureole. */
+    QUARTZITE,
+    /** Wood charred where it stood, by a pyroclastic flow. Burns, as plants do. Reserved: the products stage places it. */
+    CHARRED_WOOD
 }

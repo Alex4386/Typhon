@@ -678,7 +678,7 @@ public class VolcanoVent {
             if (this.erupt.getStyle().lavaMultiplier < 1) {
                 TyphonBlocks.setBlockType(
                         block,
-                        VolcanoComposition.getBombRock(this.lavaFlow.settings.silicateLevel, 0));
+                        VolcanoComposition.getBombRock(this.lavaFlow.settings.silicateLevel));
             } else {
                 TyphonBlocks.setBlockType(
                         block,

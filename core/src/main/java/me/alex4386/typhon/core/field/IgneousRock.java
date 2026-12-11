@@ -86,6 +86,16 @@ public final class IgneousRock {
         return size < FINE_MAX_M ? Grain.FINE : size < MEDIUM_MAX_M ? Grain.MEDIUM : Grain.COARSE;
     }
 
+    /** The least half-thickness of a body of a grain class: the inverse of {@link #grain} at the class's lower limit (0 for fine). */
+    public static double leastHalfThicknessM(Grain grain) {
+        double size = switch (grain) {
+            case FINE -> 0;
+            case MEDIUM -> FINE_MAX_M;
+            case COARSE -> MEDIUM_MAX_M;
+        };
+        return Math.sqrt(size * ROCK_DIFFUSIVITY_M2_PER_S / GROWTH_M_PER_S);
+    }
+
     /**
      * Critical cooling rate Rc (K/s) of a degassed melt: the constant rate from above the liquidus at
      * which it solidifies with at most 2 area% crystals (Vetere et al. 2015). Measured 9000, 8020, 3020,

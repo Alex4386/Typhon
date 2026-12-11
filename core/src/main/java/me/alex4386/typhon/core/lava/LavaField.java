@@ -1032,7 +1032,7 @@ public final class LavaField {
                     put(cell, i, top = rock(cell, i), HostWorld.MODE_PLACE);
                 } else if (i > cell.shown || kind != cell.shownKind) {
                     put(cell, i, kind, HostWorld.MODE_PLACE);
-                    if (writer != null && i > cell.shown) contact(writer, cell.x, cell.base + i, cell.z, i == 1);
+                    if (writer != null && i > cell.shown) contact(writer, cell, cell.base + i, i == 1);
                 }
             }
             lava.held(cell, cell.shown, solid ? 0 : blocks);
@@ -1060,16 +1060,20 @@ public final class LavaField {
     /**
      * What new lava touches burns or bakes: the contact alteration of the blocks beside it (and under
      * the first block of a column), queued in the alteration class while that has room. The lava does
-     * not wait for it.
+     * not wait for it. Its grade ({@code AlterationTable.contact}) is that of a sheet as thick as the lava
+     * in the column now, at the lava's temperature, in ground at the column's: a thin flow heats no block
+     * through, so the ground under it stays what it is. The column may thicken later; the grade is not
+     * raised then (flag).
      */
-    private void contact(BlockWriter writer, int x, int y, int z, boolean floor) {
+    private void contact(BlockWriter writer, Cell cell, int y, boolean floor) {
+        int x = cell.x, z = cell.z;
         // the lava of this pass is queued after it: its blocks count against the same tick
         if (writer.allowance(BlockWriter.ALTER) - written < 5) {
             writer.unmet(BlockWriter.ALTER, 5);
             return;
         }
         syncAlters += floor ? 5 : 4;
-        int op = me.alex4386.typhon.core.express.Alteration.CONTACT.ordinal();
+        int op = me.alex4386.typhon.core.express.AlterationTable.contact(cell.t, cell.groundC, cell.h / 2, block).ordinal();
         writer.alter(BlockWriter.ALTER, x + 1, y, z, op);
         writer.alter(BlockWriter.ALTER, x - 1, y, z, op);
         writer.alter(BlockWriter.ALTER, x, y, z + 1, op);

@@ -95,6 +95,11 @@ public final class Palette {
         entry(BlockKind.GRANODIORITE, "diorite", "granodiorite");
         entry(BlockKind.MICROGRANITE, "granite", "microgranite");
         entry(BlockKind.GRANITE, "granite", null);
+        // contact rock (AlterationTable): hornfels on deepslate (owner decision 9), quartzite on the sandstone it was
+        entry(BlockKind.HORNFELS, "deepslate", "hornfels");
+        entry(BlockKind.QUARTZITE, "sandstone", "quartzite");
+        // wood charred by a pyroclastic flow: coal stands in for charcoal (owner decision 10). Reserved for the products stage.
+        entry(BlockKind.CHARRED_WOOD, "coal_block", "charred_log");
         // what hot water and volcanic gas leave at the surface; the game works out the states of the last two
         entry(BlockKind.SULFUR, "sulfur", null);
         entry(BlockKind.POTENT_SULFUR, "potent_sulfur", null);
@@ -115,6 +120,12 @@ public final class Palette {
         natural("granite", BlockKind.GRANITE);
         natural("obsidian", BlockKind.OBSIDIAN);
         natural("tuff", BlockKind.TUFF);
+        // the protoliths contact rules name by id: the kinds they read as are wider (AlterationTable.product)
+        natural("stone", BlockKind.ROCK);
+        natural("deepslate", BlockKind.DENSE_ROCK);
+        natural("sandstone", BlockKind.SEDIMENT);
+        // a coal block burns, as the plants it is made of: charred wood placed as coal is a stand-in
+        natural("coal_block", BlockKind.VEGETATION);
         // no world generates concrete powder: a loose powder of these colours is ash
         natural("black_concrete_powder", BlockKind.ASH);
         natural("gray_concrete_powder", BlockKind.ASH);

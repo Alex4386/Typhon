@@ -77,8 +77,10 @@ class BlockExpressionTest {
             assertEquals(16 * 8 * 16, lava, "the full cells: the reservoir");
             assertEquals(12 * 32, rig.count(-12, Y0, Z0, -9, Y1, Z1, BlockKind.MOLTEN_CRUST), "three quarters of each cell of the west wall");
             // a quarter of magma in cold rock froze where it was put: written once as the rock it is, and let go.
-            // It never belonged to a body: as small as its cell, it chilled fine-grained
-            assertEquals(4 * 32, rig.count(8, Y0, Z0, 11, Y1, Z1, BlockKind.BASALT));
+            // It never belonged to a body: as small as its cell, it chilled fine-grained. Where the live body beside
+            // it heats a block through to the aureole grade, that basalt is hornfels
+            assertEquals(4 * 32, rig.count(8, Y0, Z0, 11, Y1, Z1, BlockKind.BASALT) + rig.count(8, Y0, Z0, 11, Y1, Z1, BlockKind.HORNFELS));
+            assertTrue(rig.count(8, Y0, Z0, 11, Y1, Z1, BlockKind.BASALT) > 0);
             assertFalse(rig.express().shown(9, 20, 0));
             assertEquals(lava + crust, rig.count(-40, -64, -40, 39, 100, 39, BlockKind.LAVA) + rig.count(-40, -64, -40, 39, 100, 39, BlockKind.MOLTEN_CRUST),
                     "nothing is drawn outside the cells");
@@ -94,9 +96,13 @@ class BlockExpressionTest {
             assertEquals(lava, rig.held(-40, 0, -40, 39, 40, 39));
 
             // the wall rock beside the new magma is contact rock, and nothing of the body is
-            assertTrue(rig.world.altered(Alteration.CONTACT.ordinal()) > 0);
-            for (int[] a : rig.world.alterations)
-                if (a[3] == Alteration.CONTACT.ordinal()) assertEquals(0, rig.cells().m(a[0], a[1], a[2]), "only wall rock is altered");
+            int contacts = 0;
+            for (int[] a : rig.world.alterations) {
+                if (!AlterationTable.contact(Alteration.of(a[3]))) continue;
+                contacts++;
+                assertEquals(0, rig.cells().m(a[0], a[1], a[2]), "only wall rock is altered");
+            }
+            assertTrue(contacts > 0);
             // nothing more is written once the world shows the cells
             long written = rig.runtime.writes.written();
             rig.tick(20);

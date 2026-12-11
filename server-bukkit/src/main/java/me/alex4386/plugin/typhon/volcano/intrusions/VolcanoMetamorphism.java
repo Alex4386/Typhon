@@ -5,7 +5,6 @@ import me.alex4386.plugin.typhon.TyphonBlocks;
 import me.alex4386.plugin.typhon.TyphonPlugin;
 import me.alex4386.plugin.typhon.TyphonUtils;
 import me.alex4386.plugin.typhon.volcano.Volcano;
-import me.alex4386.plugin.typhon.volcano.VolcanoComposition;
 import me.alex4386.plugin.typhon.volcano.utils.VolcanoMath;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 
@@ -26,6 +25,10 @@ import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
 public class VolcanoMetamorphism {
+    /** The block a burnt trunk becomes: the palette's charred wood. */
+    private static final Material CHARRED_WOOD = Material.matchMaterial(
+            me.alex4386.typhon.core.platform.Palette.placed(me.alex4386.typhon.core.platform.BlockKind.CHARRED_WOOD));
+
     Volcano volcano;
     Random random = new Random();
 
@@ -281,7 +284,8 @@ public class VolcanoMetamorphism {
                 // set facing direction to facing outward of the vent
 
                 Location loc = baseBlock.getLocation();
-                this.setBlock(baseBlock, Material.COAL_BLOCK);
+                // charcoal: the palette's charred wood, coal on a vanilla world (owner decision 10)
+                this.setBlock(baseBlock, CHARRED_WOOD);
             }
 
             logBlocks.add(baseBlock);
@@ -368,9 +372,6 @@ public class VolcanoMetamorphism {
         Material material = block.getType();
         String blockTypeName = TyphonUtils.toLowerCaseDumbEdition(material.name());
 
-        VolcanoVent vent = volcano.manager.getNearestVent(block);
-        double silicateLevel = vent == null ? 0.45 : vent.lavaFlow.settings.silicateLevel;
-
         Material target = null;
 
         if (material.isBurnable()) {
@@ -435,7 +436,9 @@ public class VolcanoMetamorphism {
         } else if (material == Material.MOSS_BLOCK) {
             target = Material.DIRT;
         } else if (blockTypeName.contains("infested")) {
-            target = VolcanoComposition.getExtrusiveRock(silicateLevel);
+            // the silverfish dies; the stone it hid in stays (the core's table)
+            String to = me.alex4386.typhon.core.express.AlterationTable.target(me.alex4386.typhon.core.express.Alteration.BAKE, material.getKey().toString());
+            target = to == null ? null : Material.matchMaterial(to);
         } else if (material == Material.SEA_PICKLE) {
             target = Material.AIR;
         }

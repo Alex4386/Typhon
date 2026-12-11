@@ -238,7 +238,7 @@ public class VolcanoBomb {
             BlockState state = this.block.getBlockState();
 //            System.out.println("[HandleHeat] Cooling down. current type: "+state.getType().name());
             if (state.getType() == defaultBombMaterial) {
-                state.setType(VolcanoComposition.getBombRock(vent.lavaFlow.settings.silicateLevel, this.getDistanceRatio()));
+                state.setType(VolcanoComposition.getBombRock(vent.lavaFlow.settings.silicateLevel));
                 this.block.setBlockState(state);
             }
         }
@@ -276,11 +276,11 @@ public class VolcanoBomb {
             return;
         }
 
-        Material targetMaterial = VolcanoComposition.getBombRock(vent.lavaFlow.settings.silicateLevel, this.getDistanceRatio());
+        Material targetMaterial = VolcanoComposition.getBombRock(vent.lavaFlow.settings.silicateLevel);
         if (this.block != null) {
             BlockState state = this.block.getBlockState();
             if (state.getType() == defaultBombMaterial) {
-                targetMaterial = VolcanoComposition.getBombRock(vent.lavaFlow.settings.silicateLevel, this.getDistanceRatio());
+                targetMaterial = VolcanoComposition.getBombRock(vent.lavaFlow.settings.silicateLevel);
                 state.setType(targetMaterial);
 
                 this.block.setBlockState(state);
@@ -485,7 +485,7 @@ public class VolcanoBomb {
                 finalBlock.getWorld().createExplosion(finalBlock.getLocation(), 1, true, false);
             } else {
                 for (Block bombBlock : bomb) {
-                    Material material = VolcanoComposition.getBombRock(lavaFlow.settings.silicateLevel, this.getDistanceRatio(finalBlock.getLocation(bombBlock.getLocation())));
+                    Material material = VolcanoComposition.getBombRock(lavaFlow.settings.silicateLevel);
                     if (this.targetMaterial != null) material = this.targetMaterial;
 
                     if (vent == null)
@@ -503,7 +503,7 @@ public class VolcanoBomb {
 
             for (Block bombBlock : bomb) {
                 Random random = new Random();
-                Material material = VolcanoComposition.getBombRock(lavaFlow.settings.silicateLevel, this.getDistanceRatio());
+                Material material = VolcanoComposition.getBombRock(lavaFlow.settings.silicateLevel);
                 switch (random.nextInt(3)) {
                     case 0:
                         material = null;

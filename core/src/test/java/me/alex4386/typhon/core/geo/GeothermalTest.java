@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import me.alex4386.typhon.core.express.Alteration;
+import me.alex4386.typhon.core.express.AlterationTable;
 import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.heat.HeatBudget;
 import me.alex4386.typhon.core.lava.LavaRheology;
@@ -216,7 +217,7 @@ class GeothermalTest {
         // sour air: driver SO2 at the level that irritates
         assertTrue(rig.world.altered(Alteration.KILL_PLANT.ordinal()) >= 0);
         for (int[] a : rig.world.alterations) {
-            if (a[3] == Alteration.BAKE.ordinal() || a[3] == Alteration.CONTACT.ordinal()) continue; // the body's own aureole
+            if (a[3] == Alteration.BAKE.ordinal() || AlterationTable.contact(Alteration.of(a[3]))) continue; // the body's own aureole
             assertTrue(Math.abs(a[0] - rig.viewerX[0]) <= Geothermal.VIEW_BLOCKS + 4 && Math.abs(a[2] - rig.viewerZ[0]) <= Geothermal.VIEW_BLOCKS + 4, "only near the player");
             assertTrue(a[1] <= GeoRig.ground(a[0], a[2]) + 1 && a[1] >= GeoRig.ground(a[0], a[2]) - Geothermal.MAX_POOL_DEPTH, "at the ground");
         }
@@ -231,7 +232,7 @@ class GeothermalTest {
             for (int n : alone.effects) shown += n;
             assertEquals(0, shown);
             int altered = 0;
-            for (int[] a : alone.world.alterations) if (a[3] != Alteration.BAKE.ordinal() && a[3] != Alteration.CONTACT.ordinal()) altered++;
+            for (int[] a : alone.world.alterations) if (a[3] != Alteration.BAKE.ordinal() && !AlterationTable.contact(Alteration.of(a[3]))) altered++;
             assertEquals(0, altered);
         }
     }

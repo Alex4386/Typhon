@@ -38,7 +38,14 @@ Sections 1 to 6 are the audit report as it came out.
 - On the list so far:
   - bombs aimed at players ("sentient bombs");
   - ore generation, plug enrichment and ore weathering;
-  - amethyst geodes.
+  - amethyst geodes;
+  - the v0 rock picks of `VolcanoComposition`, removed from the code on 2026-12-11 (block palette, step 7):
+    - amethyst and quartz blocks in high-silica lava and bombs;
+    - crying obsidian in dacitic lava;
+    - netherrack and nether quartz ore in basaltic bombs.
+    The old code is in git history before that change.
+- Not on the list: the coal block for burnt trunks. It is the vanilla stand-in for charcoal
+  (palette kind `CHARRED_WOOD`, owner decision 10).
 
 ### How a fissure works in v1 today
 - A dike that reaches the surface opens one conduit (`Plumbing.arrive`).

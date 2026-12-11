@@ -3,150 +3,46 @@ package me.alex4386.plugin.typhon.volcano;
 import org.bukkit.Material;
 
 import me.alex4386.plugin.typhon.TyphonUtils;
+import me.alex4386.typhon.core.field.IgneousRock;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.Palette;
 
-import java.util.Random;
-
+/**
+ * The blocks the plugin's own v0 routines (vent plug, bombs) place for a vent's composition, taken
+ * from the core's palette until those routines are rebuilt on the core. The v0 picks (amethyst,
+ * quartz, crying obsidian, netherrack, nether quartz ore) are on the gamification list in
+ * {@code docs/ai/v0-parity.md}.
+ *
+ * <p>These blocks are set by the plugin, not through the core, so no stand-in is booked in the
+ * palette store: a scoria bomb reads back as the basalt its block naturally is.
+ */
 public class VolcanoComposition {
+    private VolcanoComposition() {}
 
+    /** The SiO2 (wt%) of a vent's silicate level, a fraction. */
+    private static double silicaWt(double silicateLevel) {
+        return silicateLevel * 100;
+    }
+
+    /**
+     * A bomb that landed: basaltic clots are vesicular, scoria; more silicic magma throws dense clasts
+     * of its own fine rock (breadcrust bombs). How far it flew does not change what it is.
+     */
     public static Material getBombRock(double silicateLevel) {
-        return getBombRock(silicateLevel, 1);
+        double silica = silicaWt(silicateLevel);
+        return material(Palette.SilicaClass.of(silica) == Palette.SilicaClass.MAFIC ? BlockKind.SCORIA : IgneousRock.name(silica, IgneousRock.Grain.FINE));
     }
 
-    // distance = 0: close to the vent
-    // distance = 1: far away from the vent (linear)
-    public static Material getBombRock(double silicateLevel, double distanceScale) {
-        Random random = new Random();
-
-        if (silicateLevel < 0.57) {
-            double redScoriaRatio =
-                    ((silicateLevel - 0.45) / (0.57 - 0.45));
-            double redScoriaPercentage = Math.max(0, Math.min(Math.pow(redScoriaRatio, 2), 1));
-
-            double threshold = 0.6;
-            double adapted = 1.0;
-            if (distanceScale < threshold) {
-                    adapted = 1.0 - (Math.pow((1.0 - distanceScale / threshold), 2));
-                }
-
-            double scaled = Math.max(0.1, adapted);
-            double s = random.nextDouble();
-
-            if (s < scaled) {
-                return Material.COBBLED_DEEPSLATE;
-            } else {
-                if (Math.random() > redScoriaPercentage) {
-                    if (Math.random() < 0.0001) {
-                        return Material.NETHER_QUARTZ_ORE;
-                    } else {
-                        return Material.NETHERRACK;
-                    }
-                } else {
-                    return Material.COBBLED_DEEPSLATE;
-                }
-            }
-        } else {
-            if (silicateLevel < 0.7) {
-                return Material.TUFF;
-            } else if (silicateLevel < 0.90) {
-                double s = random.nextDouble();
-                if (s > 0.2) {
-                    return Material.TUFF;
-                } else if (s > 0.1) {
-                    return Material.AMETHYST_BLOCK;
-                } else {
-                    if (Math.random() < 0.9) {
-                        return Material.NETHER_QUARTZ_ORE;
-                    } else {
-                        return Material.QUARTZ_BLOCK;
-                    }
-                }
-            } else {
-                if (Math.random() < 0.9) {
-                    return Material.NETHER_QUARTZ_ORE;
-                } else {
-                    return Material.QUARTZ_BLOCK;
-                }
-            }
-        }
-    }
-
+    /** Lava of the vent's composition that froze at the surface: the fine rock of its silica. */
     public static Material getExtrusiveRock(double silicateLevel) {
-        Random random = new Random();
-
-        if (silicateLevel < 0.41) {
-            if (Math.random() < 0.3) return Material.DEEPSLATE;
-            return Material.BLACKSTONE;
-        } else if (silicateLevel < 0.45) {
-                double ratio = (silicateLevel - 0.45) / (0.45 - 0.41);
-
-                double s = random.nextDouble();
-            if (s > ratio) {
-                return VolcanoComposition.getExtrusiveRock(0.40);
-            } else {
-                if (random.nextBoolean()) return Material.POLISHED_BASALT;
-                return Material.BASALT;
-            }
-        } else if (silicateLevel < 0.53) {
-            if (random.nextBoolean()) return Material.POLISHED_BASALT;
-            return Material.BASALT;
-        } else if (silicateLevel < 0.57) {
-            double ratio = (silicateLevel - 0.53) / (0.57 - 0.53);
-
-            double s = random.nextDouble();
-            if (s > ratio) {
-                if (random.nextBoolean()) return Material.POLISHED_BASALT;
-                return Material.BASALT;
-            } else {
-                return getExtrusiveRock(0.64);
-            }
-        } else if (silicateLevel < 0.65) {
-            if (Math.random() < 0.3) return Material.TUFF;
-            return Material.ANDESITE;
-        } else if (silicateLevel < 0.69) {
-            double ratio = (silicateLevel - 0.65) / (0.69 - 0.65);
-
-            double s = random.nextDouble();
-            if (s > ratio) {
-                return getExtrusiveRock(0.64);
-            } else {
-                if (random.nextDouble() < 0.01 * ratio) return Material.QUARTZ_BLOCK;
-                if (random.nextDouble() < 0.5 * ratio) { return (random.nextDouble() < 0.9) ? Material.OBSIDIAN : Material.CRYING_OBSIDIAN; }
-                if (random.nextDouble() < 0.1 * ratio) return Material.GRANITE;
-                return (Math.random() < 0.3) ? Material.COBBLESTONE : Material.STONE;
-            }
-        } else if (silicateLevel < 0.77) {
-            double ratio = (silicateLevel - 0.77) / (0.83 - 0.77);
-
-            double s = random.nextDouble();
-            if (s > ratio) {
-                if (random.nextDouble() < 0.02) return Material.QUARTZ_BLOCK;
-                if (random.nextBoolean()) return Material.OBSIDIAN;
-                return Material.STONE;
-            } else {
-                if (random.nextDouble() < 0.5 * ratio) return Material.AMETHYST_BLOCK;
-                return Material.GRANITE;
-            }
-        } else if (silicateLevel < 0.90) {
-            double ratio = (silicateLevel - 0.77) / (0.90 - 0.77);
-
-            double s = random.nextDouble();
-            if (s > ratio && silicateLevel < 0.83) {
-                if (random.nextDouble() < 0.5 * ratio) return Material.AMETHYST_BLOCK;
-                return Material.GRANITE;
-            } else {
-                s = random.nextDouble();
-                double silicateRatio = (silicateLevel - 0.83) / (0.90 - 0.83);
-                if (s > silicateRatio) {
-                    return Material.AMETHYST_BLOCK;
-                } else {
-                    return Material.QUARTZ_BLOCK;
-                }
-            }
-        } else {
-            return Material.QUARTZ_BLOCK;
-        }
+        return material(IgneousRock.name(silicaWt(silicateLevel), IgneousRock.Grain.FINE));
     }
 
+    private static Material material(BlockKind kind) {
+        Material material = Material.matchMaterial(Palette.placed(kind));
+        if (material == null) throw new IllegalStateException("the palette's block for " + kind + " is no block of this server");
+        return material;
+    }
 
     public static boolean isVolcanicRock(Material material) {
         String materialName = TyphonUtils.toLowerCaseDumbEdition(material.name());

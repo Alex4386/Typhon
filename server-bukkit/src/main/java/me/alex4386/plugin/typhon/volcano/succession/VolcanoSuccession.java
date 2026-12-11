@@ -239,8 +239,7 @@ public class VolcanoSuccession {
                 "Succession on block "+TyphonUtils.blockLocationTostring(targetBlock)+" ACTIVE!");
 
 
-        // first do the ore removal
-        this.removeOre(targetBlock);
+        this.weatherBlackstone(targetBlock);
 
         if (!this.volcano.manager.isInAnyVent(block)) {
             if (force || tolerates(targetBlock)) {
@@ -338,15 +337,18 @@ public class VolcanoSuccession {
         }
     }
 
-    private void removeOre(Block targetBlock) {
+    private void weatherBlackstone(Block targetBlock) {
         VolcanoVent vent = this.volcano.manager.getNearestVent(targetBlock);
-        removeOre(vent, targetBlock);
+        weatherBlackstone(vent, targetBlock);
     }
 
-    public void removeOre(VolcanoVent vent, Block targetBlock) {    
-        if (isTypeOfVolcanicOre(targetBlock.getType())) {
-            vent.lavaFlow.queueImmediateBlockUpdate(targetBlock, VolcanoComposition.getExtrusiveRock(vent.lavaFlow.settings.silicateLevel));
-        } else if (targetBlock.getType() == Material.BLACKSTONE) {
+    /**
+     * The v0 blackstone, netherrack and tuff chain, flagged for the succession stage. Ore is left
+     * alone: v0 turned every ore into random lava rock, which would delete magmatic ore
+     * (docs/v1/block-palette.md).
+     */
+    public void weatherBlackstone(VolcanoVent vent, Block targetBlock) {
+        if (targetBlock.getType() == Material.BLACKSTONE) {
             if (Math.random() < 0.01) {
                 vent.lavaFlow.queueImmediateBlockUpdate(targetBlock, Material.NETHERRACK);
             }

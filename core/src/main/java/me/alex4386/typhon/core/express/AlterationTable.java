@@ -2,22 +2,28 @@ package me.alex4386.typhon.core.express;
 
 import java.util.Locale;
 
+import me.alex4386.typhon.core.heat.HeatField;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.plumbing.DikeMechanics;
+
 /**
- * The metamorphic conversions of the legacy plugin ({@code VolcanoMetamorphism}) as one table of
- * block-id rules that both hosts apply: a host turns a block into its namespaced id, asks
- * {@link #target}, and sets the block of the id it gets. Ids are vanilla's; a block of another
- * namespace has no rule.
+ * The metamorphic conversions, as one table both hosts apply. Two kinds of rule:
+ * <ul>
+ * <li>by kind ({@link #product}): rock that recrystallises at a contact becomes a palette kind,
+ * placed and booked by core ({@code PaletteWorld.alter}), so mod rock and stand-ins are covered;
+ * <li>by vanilla id ({@link #target}): loose ground, plants' soil, snow, copper. A host turns a block
+ * into its namespaced id, asks, and sets the block of the id it gets. A block of another namespace
+ * has no id rule.
+ * </ul>
  *
  * <p>Plants are not in the table as ids (there are hundreds, and mods add more): the host knows
  * what burns and what is a tree, asks {@link #plants} what the alteration does to them, and runs
  * its own routine (a tree is killed or removed as a whole).
  *
- * <p>The legacy rules, kept: dirt, grass, podzol and farmland dry to coarse dirt, coarse dirt
- * hardens to stone; cobblestone, gravel and infested stone weld to stone; sand becomes sandstone,
- * red sand red sandstone, clay terracotta. The legacy code also meant stone in contact with lava
- * to become rock of the magma and copper to weather, but returned before it reached either; both
- * are rules here ({@link Alteration#CONTACT} makes stone deepslate, the contact hornfels of a
- * vanilla crust; {@link Alteration#OXIDIZE} moves copper one stage on).
+ * <p>Baking keeps only what heat does: soil loses its organics (coarse dirt), clay fires to
+ * terracotta, the silverfish in infested stone dies. Nothing welds gravel, cobble or coarse dirt
+ * to stone at a contact, and sand needs a cement, not heat, to become sandstone; those legacy
+ * rules are gone (docs/v1/block-palette.md).
  */
 public final class AlterationTable {
     private AlterationTable() {}
@@ -30,7 +36,7 @@ public final class AlterationTable {
     public static Plants plants(Alteration op) {
         return switch (op) {
             case BAKE, KILL_TREE -> Plants.KILL;
-            case CONTACT, BURN_TREE -> Plants.REMOVE;
+            case CONTACT, CONTACT_AUREOLE, CONTACT_INNER, BURN_TREE -> Plants.REMOVE;
             case OXIDIZE, SCORCH, KILL_PLANT, MELT_SNOW, EVAPORATE -> Plants.KEEP;
         };
     }
@@ -42,14 +48,74 @@ public final class AlterationTable {
      */
     public static boolean herbs(Alteration op) {
         return switch (op) {
-            case BAKE, CONTACT, KILL_PLANT, KILL_TREE, BURN_TREE -> true;
+            case BAKE, CONTACT, CONTACT_AUREOLE, CONTACT_INNER, KILL_PLANT, KILL_TREE, BURN_TREE -> true;
             case OXIDIZE, SCORCH, MELT_SNOW, EVAPORATE -> false;
         };
     }
 
     /** Whether everything that burns goes, built or grown: only at the temperatures that light wood. */
     public static boolean burnables(Alteration op) {
-        return op == Alteration.BAKE || op == Alteration.CONTACT || op == Alteration.BURN_TREE;
+        return op == Alteration.BAKE || contact(op) || op == Alteration.BURN_TREE;
+    }
+
+    /** Whether the op is one of the contact grades. */
+    public static boolean contact(Alteration op) {
+        return op == Alteration.CONTACT || op == Alteration.CONTACT_AUREOLE || op == Alteration.CONTACT_INNER;
+    }
+
+    /**
+     * Where quartz sand recrystallises to quartzite at a contact (°C): about 500 (block palette;
+     * verify). Hornfels starts at the aureole grade, {@link HeatField#AUREOLE_C}.
+     */
+    public static final double QUARTZITE_C = 500;
+
+    /**
+     * The contact grade of a block beside a body of molten rock: the highest temperature the far side
+     * of the block reaches, by conduction from a sheet of half-thickness {@code halfThicknessM} at
+     * {@code magmaC} into wall rock at {@code wallC} ({@link #peakShare}). A block becomes contact rock
+     * only where all of it got there, as a block is glass only where all of it cooled fast enough.
+     */
+    public static Alteration contact(double magmaC, double wallC, double halfThicknessM, double blockM) {
+        double peak = wallC + peakShare(blockM, halfThicknessM) * Math.max(0, magmaC - wallC);
+        return peak >= QUARTZITE_C ? Alteration.CONTACT_INNER : peak >= HeatField.AUREOLE_C ? Alteration.CONTACT_AUREOLE : Alteration.CONTACT;
+    }
+
+    /**
+     * The highest temperature reached at a distance {@code d} from the contact of a sheet of
+     * half-thickness L emplaced at once, as a share of the step from the wall's temperature to the
+     * magma's: conduction alone, no latent heat and no flow through the sheet (both would heat more;
+     * Jaeger 1964). T = ½[erf((2L + d)/s) − erf(d/s)] with s = 2√(κt); its peak in time is at
+     * s² = 4L(L + d)/ln((2L + d)/d). ½ at the contact.
+     */
+    public static double peakShare(double d, double halfThicknessM) {
+        if (!(halfThicknessM > 0)) return 0;
+        if (!(d > 0)) return 0.5;
+        double far = 2 * halfThicknessM + d;
+        double s = Math.sqrt(4 * halfThicknessM * (halfThicknessM + d) / Math.log(far / d));
+        return 0.5 * (DikeMechanics.erf(far / s) - DikeMechanics.erf(d / s));
+    }
+
+    /**
+     * The kind a block becomes under an alteration, by what it is, or null where no kind rule applies
+     * (the id rules of {@link #target} may). Contact rock (block palette):
+     * <ul>
+     * <li>fine-grained rock at the aureole grade becomes HORNFELS: the fine volcanic kinds, tuff, and
+     * stone and deepslate by id ({@code ROCK} and {@code DENSE_ROCK} also hold cobble, bricks and the like);
+     * <li>sandstone in the inner aureole becomes QUARTZITE;
+     * <li>coarse and medium igneous rock stays: it already holds a high-temperature assemblage.
+     * </ul>
+     *
+     * @param vanillaId the block's id, or null where the palette does not name it
+     */
+    public static BlockKind product(Alteration op, BlockKind kind, String vanillaId) {
+        if (op != Alteration.CONTACT_AUREOLE && op != Alteration.CONTACT_INNER) return null;
+        return switch (kind) {
+            case BASALT, PILLOW, ANDESITE, DACITE, RHYOLITE, SCORIA, TUFF, HYALOCLASTITE -> BlockKind.HORNFELS;
+            case ROCK -> (NS + "stone").equals(vanillaId) ? BlockKind.HORNFELS : null;
+            case DENSE_ROCK -> (NS + "deepslate").equals(vanillaId) ? BlockKind.HORNFELS : null;
+            case SEDIMENT -> op == Alteration.CONTACT_INNER && (NS + "sandstone").equals(vanillaId) ? BlockKind.QUARTZITE : null;
+            default -> null;
+        };
     }
 
     /**
@@ -63,7 +129,7 @@ public final class AlterationTable {
         String name = blockId.substring(NS.length());
         String to = switch (op) {
             case BAKE -> bake(name);
-            case CONTACT -> name.equals("stone") ? "deepslate" : bake(name);
+            case CONTACT, CONTACT_AUREOLE, CONTACT_INNER -> bake(name);
             case OXIDIZE -> oxidize(name);
             case SCORCH -> scorch(name);
             case MELT_SNOW -> melt(name);
@@ -78,16 +144,16 @@ public final class AlterationTable {
         return NS + enumName.toLowerCase(Locale.ROOT);
     }
 
+    /** Soil loses its organics, clay fires, the silverfish in infested stone dies and leaves the stone. */
     private static String bake(String name) {
-        if (name.equals("coarse_dirt")) return "stone";
         if (name.equals("dirt") || name.equals("rooted_dirt") || name.equals("grass_block") || name.equals("podzol")
                 || name.equals("farmland") || name.equals("dirt_path") || name.equals("mycelium")) return "coarse_dirt";
-        if (name.equals("sand")) return "sandstone";
-        if (name.equals("red_sand")) return "red_sandstone";
         if (name.equals("clay")) return "terracotta";
-        if (name.equals("gravel") || name.equals("cobblestone") || name.equals("mossy_cobblestone")) return "stone";
-        if (name.startsWith("infested_")) return name.equals("infested_deepslate") ? "deepslate" : "stone";
-        if (name.equals("cobbled_deepslate")) return "deepslate";
+        if (name.startsWith("infested_")) {
+            String host = name.substring("infested_".length());
+            return host.equals("chiseled_stone_bricks") || host.equals("cracked_stone_bricks") || host.equals("mossy_stone_bricks")
+                    || host.equals("stone_bricks") || host.equals("cobblestone") || host.equals("deepslate") ? host : "stone";
+        }
         return null;
     }
 

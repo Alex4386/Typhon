@@ -88,16 +88,6 @@ As lava cools, minerals crystallize and concentrate.
 - Different volcanic compositions create different ore types
 - Check cooled lava fields for valuable minerals
 
-### The Succession Trade-off
-
-⚠️ **Important:** Ore deposits on the surface will gradually be removed by ecological succession.
-
-**Why?** To prevent infinite ore farming from repeated eruptions. This mimics natural weathering processes.
-
-**If you want the ores:**
-- Mine them before succession removes them
-- Or disable succession (see below)
-
 ## Ecological Succession: Life Returns
 
 Over time, the barren volcanic landscape will naturally recover through ecological succession - the process where life gradually reclaims the land.
@@ -189,7 +179,6 @@ Turn recovery on or off for the whole volcano (Paper plugin):
 
 **Disable if you want to:**
 - Keep the raw volcanic landscape
-- Preserve ore deposits
 - Build on volcanic terrain
 - Study the volcanic features
 
@@ -314,7 +303,6 @@ What remains after succession completes:
 
 **Removed by succession:**
 - 🗿 Surface ash/tuff layers
-- 💎 Surface ore deposits
 - 💀 Dead trees (replaced with new growth)
 - 🔥 Burn marks
 

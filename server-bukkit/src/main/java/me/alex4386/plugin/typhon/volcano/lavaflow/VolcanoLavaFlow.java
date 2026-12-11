@@ -9,7 +9,6 @@ import me.alex4386.plugin.typhon.TyphonPlugin;
 import me.alex4386.plugin.typhon.TyphonScheduler;
 import me.alex4386.plugin.typhon.TyphonUtils;
 import me.alex4386.plugin.typhon.volcano.Volcano;
-import me.alex4386.plugin.typhon.volcano.VolcanoComposition;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 import me.alex4386.typhon.core.lava.LavaConfig;
@@ -393,15 +392,6 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     }
 
     // --- what the field writes ---
-
-    @Override
-    public Material material(Block block, BlockKind kind) {
-        return switch (kind) {
-            // the plugin's rock palette for the vent's composition, the same the cone and the bombs are made of
-            case BASALT, ANDESITE, RHYOLITE -> VolcanoComposition.getExtrusiveRock(settings.silicateLevel);
-            default -> null;
-        };
-    }
 
     @Override
     public void written(Block block, BlockKind kind) {

@@ -85,10 +85,10 @@ public interface HostWorld {
     /** What lava cannot push aside: the floor a {@link #probe} looks for, and what {@link #MODE_CONVERT} converts. */
     static boolean ground(BlockKind kind) {
         return switch (kind) {
-            case AIR, WATER, LAVA, MOLTEN_CRUST, VEGETATION, OTHER, SULFUR_SPIKE -> false;
+            case AIR, WATER, LAVA, MOLTEN_CRUST, VEGETATION, OTHER, SULFUR_SPIKE, CHARRED_WOOD -> false;
             case BASALT, ANDESITE, RHYOLITE, SCORIA, ASH, OBSIDIAN, ROCK, DENSE_ROCK, SEDIMENT, SOIL, SAND, GRAVEL,
                     CLAY, ICE, SNOW, GABBRO, DIORITE, GRANITE, ORE, SULFUR, POTENT_SULFUR, CINNABAR, TUFF, HYALOCLASTITE,
-                    DACITE, PILLOW, DOLERITE, MICRODIORITE, GRANODIORITE, MICROGRANITE -> true;
+                    DACITE, PILLOW, DOLERITE, MICRODIORITE, GRANODIORITE, MICROGRANITE, HORNFELS, QUARTZITE -> true;
         };
     }
 
@@ -108,7 +108,9 @@ public interface HostWorld {
      * {@code express.Alteration}. The host looks each block's id up in the core's
      * {@code AlterationTable} and sets what that says; what happens to trees and other plants is the
      * host's own routine. Blocks without a rule are left alone. Only called for loaded sections, on a
-     * thread that owns them; a host skips blocks that are protected.
+     * thread that owns them; a host skips blocks that are protected. Rock that an alteration makes a
+     * palette kind (contact rock) is placed by the runtime's world ({@code PaletteWorld}) and does not
+     * come here.
      */
     default void alter(int n, int[] xs, int[] ys, int[] zs, byte[] ops) {}
 

@@ -2,7 +2,7 @@
 
 # Block palette and magmatic ore
 
-Status: steps 1 to 5 are built (see "As built"); the rest is design. Written 2026-12-11 for owner review, revised the same day after a geology and a feasibility review.
+Status: steps 1 to 7 are built (see "As built"); the rest is design. Written 2026-12-11 for owner review, revised the same day after a geology and a feasibility review.
 Numbers marked "verify" come from memory or secondary sources. Check them against the primary paper before they become defaults.
 
 Two owner requests of 2026-12-11 are covered here:
@@ -123,6 +123,7 @@ Calcite is never a stand-in for a volcanic product. It reads as carbonate: the p
 | TUFF (new) | welded or pre-aged ash, ignimbrite | `tuff` | — | Natural tuff reads as TUFF. |
 | HYALOCLASTITE (new) | shattered glass quenched in water, any silica | `tuff`, stand-in | `typhon:hyaloclastite` | Takes over `LavaRheology:60`. Silica class per entry. Perlite is folded in. |
 | — | lapilli | `gravel` | — | Read as GRAVEL. Products stage. |
+| CHARRED_WOOD (new, reserved) | wood charred where it stood by a pyroclastic flow | `coal_block`, stand-in | `typhon:charred_log` | Owner decision 10. Placed by the products stage; Paper's burnt trunks use its block now. Fallback reads as VEGETATION: it burns. |
 
 Ash to tuff:
 - Burial lithification (compaction, zeolites) takes 10³ to 10⁶ years. Within game time, ash falls and cold deposits stay ASH.
@@ -162,7 +163,7 @@ Grain size gives three classes. Each silica range has a kind in each class.
 
 | Kind | Product | Vanilla | Mod | Notes |
 |---|---|---|---|---|
-| HORNFELS (new) | baked fine-grained rock | `deepslate`, stand-in | `typhon:hornfels` | NaN silica: reads as the world's crust silica, like ROCK and ORE. Fallback reads as DENSE_ROCK (flag; open question 9). |
+| HORNFELS (new) | baked fine-grained rock | `deepslate`, stand-in | `typhon:hornfels` | NaN silica: reads as the world's crust silica, like ROCK and ORE. Fallback reads as DENSE_ROCK (owner decision 9). |
 | QUARTZITE (new) | sandstone in the inner aureole | `sandstone` stays | `typhon:quartzite` | Not `quartz_block`, which is kept for veins. |
 | MARBLE (reserved) | baked limestone or calcite | `calcite` | — | |
 | SKARN (reserved) | garnet–pyroxene rock at a carbonate contact | `green_terracotta`, stand-in | `typhon:skarn` | Fallback reads as SEDIMENT (flag). |
@@ -245,6 +246,17 @@ Grain size gives three classes. Each silica range has a kind in each class.
   - coarse dirt to stone, gravel to stone, cobblestone to stone: dropped. Nothing welds these at a contact.
   - sand to sandstone: dropped. Sand needs a cement, not heat. Sand that reaches melting is part of the melt.
 - OXIDIZE has no call site in core. Leave it for the acid-gas work.
+- As built (step 6):
+  - Kind rules live in `AlterationTable.product`; the id rules stay in `target`. `PaletteWorld.alter` reads each block's exact kind, places the product as natural ground and books it. Everything else goes to the host as before.
+  - `stone` and `deepslate` are hornfels protoliths by id. Their kinds, ROCK and DENSE_ROCK, also hold cobble, bricks and the like. So the palette now names `stone`, `deepslate` and `sandstone` as read ids, with the kinds they had.
+  - The fine kinds that become HORNFELS: BASALT, PILLOW, ANDESITE, DACITE, RHYOLITE, SCORIA, TUFF, HYALOCLASTITE. Medium-grained rock stays, like coarse rock.
+  - Deviation: the grade is decided per block, not per contact. A block becomes contact rock only where its far side reaches the grade, as a block is glass only where all of it passed.
+    - Peak temperature beside a sheet emplaced at once, by conduction only (Jaeger 1964): T = T_wall + ½[erf((2L + d)/s) − erf(d/s)](T_magma − T_wall), at its peak s² = 4L(L + d)/ln((2L + d)/d). No latent heat and no flow through the sheet, so it is low (flag).
+    - Grades: HORNFELS from the aureole grade, `HeatField.AUREOLE_C` (300 °C); QUARTZITE from 500 °C (verify). So the ops are now CONTACT (no rock change), CONTACT_AUREOLE and CONTACT_INNER.
+    - Intrusions take L as the least of their grain class (`IgneousRock.leastHalfThicknessM`), at least half a cell, and the heat field's temperatures.
+    - Lava takes L as half the lava in the column when the block is first shown, the lava's temperature and the ground's. Why: otherwise every flow would turn the ground and the older flows under it to hornfels, while real baked zones under flows are centimetres to a metre. A 10 m flow at 10 m a block heats no block through. The grade is not raised when the column thickens later (flag).
+  - QUARTZITE's silica is the SAND row's 80 wt%, the upper end the phase laws are made for (real quartzite is 90–98).
+  - Infested blocks bake to the block the silverfish hid in (stone bricks stay stone bricks), not always to stone.
 - Springs (`geo/Geothermal`, later stage):
   - SINTER only at neutral-chloride, boiling springs fed by a reservoir above about 175–200 °C (quartz geothermometer, Fournier 1977, verify).
   - Acid-sulfate, steam-heated springs give ARGILLIC and RESIDUAL_SILICA.
@@ -259,7 +271,18 @@ Grain size gives three classes. Each silica range has a kind in each class.
   - amethyst and quartz in high-silica lava and bombs;
   - crying obsidian, netherrack and nether quartz ore;
   - `coal_block` for burnt trunks (the products stage plans charcoal from pyroclastic flows instead).
+    - Owner decision 10 keeps it: it is the vanilla stand-in for charcoal, palette kind CHARRED_WOOD.
 - Erosion to cobblestone and the blackstone–netherrack–tuff chain belong to the succession stage. They are flagged here, not fixed here.
+
+As built (step 7):
+- `TyphonHost.Writes` lost its `material` hook. Neither the world's `Router` nor a vent's lava flow can swap the core's block any more.
+- `VolcanoComposition` takes the palette. Frozen lava of the vent plug is the fine rock of the vent's silica (`IgneousRock.name`). Bombs are SCORIA below 52 wt% and that fine rock above.
+  - Not the spec's PUMICE for silicic bombs: pumice is reserved for the products stage, and Paper's ballistic blocks stand for dense clasts (breadcrust bombs).
+  - The plugin sets these blocks itself, so they are not booked in `palette.cells`. A scoria bomb reads back as BASALT, the natural kind of `blackstone`: a mild fallback.
+- `VolcanoSuccession` no longer touches ore. The blackstone chain it shared a method with stays, flagged for the succession stage.
+- The v0 picks are listed under "Gamification" in `docs/ai/v0-parity.md`.
+- Burnt trunks take the palette's CHARRED_WOOD block (`coal_block`).
+- Paper's legacy `evaporateBlock` turned infested stone into the vent's lava rock; it now uses the bake rule.
 
 ## Magmatic ore
 
@@ -448,6 +471,7 @@ When this note is accepted, ore-genesis.md should be updated to match.
 | `typhon:hyaloclastite` | `tuff` | |
 | `typhon:ash` | `*_concrete_powder` | layered, falls |
 | `typhon:pumice` | `white_concrete_powder` | light, loose |
+| `typhon:charred_log` | `coal_block` | reserved, products stage |
 | `typhon:scoria`, `typhon:red_scoria` | `blackstone` | |
 | `typhon:magnetite_ore`, `typhon:sulfide_ore`, `typhon:chromite_ore` | `iron_ore` / `deepslate_iron_ore` | two host textures each (question 5) |
 | reserved: `typhon:peridotite`, `typhon:skarn`, `typhon:sinter`, `typhon:argillic`, `typhon:residual_silica` | see the palette | with their stages |
@@ -558,6 +582,13 @@ Steps 4 and 5, 2026-12-11:
 - Geyser plugs freeze to rock of the local silica.
 - Behaviour changes: a pocket of magma that never belonged to a body now freezes fine (basalt, not gabbro). So does a body less than about 63 m thick: the Fabric game test's 50 m body is now basalt.
 
+Steps 6 and 7, 2026-12-11:
+- New kinds HORNFELS, QUARTZITE and CHARRED_WOOD (reserved), with palette entries; `RockTable` rows for the first two, flagged "verify". Charred wood is void to the fields, as plants are.
+- `AlterationTable`: kind rules for contact rock, contact grades from the peak temperature through a block, corrected BAKE. Details under "Alterations".
+- `PaletteWorld.alter` places and books contact rock.
+- Paper legacy: details under "Paper's legacy palette".
+- Behaviour change: frozen basalt beside a live body can now be hornfels. A core test counts both.
+
 Each step is small and leaves the build green.
 
 1. Core `Palette` table for today's kinds. Both hosts build their maps from it. No change in placed blocks. Test: every non-void kind has density > 0.
@@ -591,6 +622,7 @@ Steps 1–7 and 8–12 are independent tracks. Steps 13–14 depend on 1 and 3. 
 - Grain: a 10 m sill freezes fine or medium, a 100 m body coarse, with the calibration bodies in their known classes.
   - As built: a 100 m body is medium (see the grain rules); the 300 m Palisades sill is coarse.
 - CONTACT: stone becomes hornfels, sandstone in the inner aureole quartzite, granite and gabbro stay.
+  - As built: `PaletteCellsTest.contactRockIsPlacedByKindAndReadsBackExactly`, and the grades in `AlterationTableTest`.
 - Batch melting reproduces the source numbers: Ni stays, Cu and Au jump at F_exh.
 - Mass balance: metals summed over pool, cumulate, floor masses, fluid and lava stay constant through `settle`, saturation and eruption.
 - Magnetite crisis: an oxidised melt that crystallises magnetite drops in fO2 and reaches sulfide saturation.
