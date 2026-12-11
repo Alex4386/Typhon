@@ -1,3 +1,5 @@
+import java.util.zip.ZipFile
+
 // The Paper plugin.
 plugins {
     java
@@ -50,8 +52,9 @@ val webBuild by tasks.registering(Exec::class) {
     workingDir = file("web")
     commandLine(npm, "run", "build")
     inputs.dir("web/src")
+    inputs.dir("web/signal") // the mailbox Worker: type-checked by the build
     inputs.files("web/index.html", "web/package.json", "web/package-lock.json", "web/vite.config.ts",
-        "web/tsconfig.json", "web/components.json")
+        "web/tsconfig.json", "web/components.json", rootProject.file("THIRD-PARTY-NOTICES.txt"))
     outputs.dir("web/dist")
 }
 
@@ -78,6 +81,8 @@ tasks.processResources {
     filesMatching("plugin.yml") {
         filter { line -> if (line.trim() == "\${permissions}") permissions.readText().trimEnd() else line.replace("\${project.version}", version) }
     }
+    // the licences of the bundled libraries (libdatachannel, LSP4J, ...)
+    from(rootProject.file("THIRD-PARTY-NOTICES.txt")) { into("META-INF") }
 }
 
 tasks.jar { enabled = false }
@@ -98,4 +103,16 @@ tasks.shadowJar {
 }
 
 tasks.assemble { dependsOn(tasks.shadowJar) }
+
+// the jar carries the third-party notices
+val checkNotices by tasks.registering {
+    val jar = tasks.shadowJar.flatMap { it.archiveFile }
+    inputs.file(jar)
+    doLast {
+        val file = jar.get().asFile
+        val present = ZipFile(file).use { zip -> zip.getEntry("META-INF/THIRD-PARTY-NOTICES.txt") != null }
+        if (!present) throw GradleException("META-INF/THIRD-PARTY-NOTICES.txt is missing from " + file.name)
+    }
+}
+tasks.check { dependsOn(checkNotices) }
 tasks.build { dependsOn(webBuild) }
