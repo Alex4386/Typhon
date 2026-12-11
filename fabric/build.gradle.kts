@@ -40,6 +40,14 @@ dependencies {
     implementation(project(":core"))
     include(project(":core"))
 
+    // remote access for the web app (/typhon web), and the libraries it needs, also jar-in-jar;
+    // Minecraft provides Gson and SLF4J
+    implementation(project(":remote"))
+    include(project(":remote"))
+    include("org.eclipse.lsp4j:org.eclipse.lsp4j.jsonrpc:1.0.0") { isTransitive = false }
+    include("tel.schich:libdatachannel-java:0.24.1.1") { isTransitive = false }
+    include("tel.schich:libdatachannel-java-arch-detect:0.24.1.1") { isTransitive = false }
+
     // optional at run time: only the config screen entrypoint touches it
     "clientCompileOnly"("com.terraformersmc:modmenu:21.0.2") { isTransitive = false }
 }

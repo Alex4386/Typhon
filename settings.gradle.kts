@@ -9,5 +9,6 @@ pluginManagement {
 rootProject.name = "typhon"
 
 include("core")
+include("remote")
 include("server-bukkit")
 include("fabric")

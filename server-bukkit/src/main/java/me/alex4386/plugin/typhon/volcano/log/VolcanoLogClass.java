@@ -25,7 +25,7 @@ public enum VolcanoLogClass {
     TREMOR("Tremor"),
     UTILS("Utils"),
     VENT("Vent"),
-    WEB("Web API"),
+    WEB("Web"),
     ;
 
     private final String string;

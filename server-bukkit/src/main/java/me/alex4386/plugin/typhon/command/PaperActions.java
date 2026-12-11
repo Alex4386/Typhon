@@ -13,7 +13,6 @@ import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentBuilderType;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentType;
-import me.alex4386.plugin.typhon.web.server.TyphonAPIServer;
 import me.alex4386.typhon.core.command.Arg;
 import me.alex4386.typhon.core.command.Args;
 import me.alex4386.typhon.core.command.CommandException;
@@ -46,7 +45,7 @@ import java.util.Locale;
 /**
  * What the Paper plugin does for the core's commands: its worlds and global settings, its volcano
  * objects around the core's, the plugin's own engines (bombs, flows, caldera, landslide, builder,
- * recovery), Gaia, the web dashboard and the inspect line. The manual triggers of the engines
+ * recovery), Gaia, the links of /typhon web and the inspect line. The manual triggers of the engines
  * ({@code erupt ...}) are the legacy ones, kept as they were until the products stage replaces them.
  */
 public final class PaperActions implements CommandHost {
@@ -516,33 +515,10 @@ public final class PaperActions implements CommandHost {
         return Reply.of().line("Recovery ran at %d %d %d.", p.x(), p.y(), p.z()).build();
     }
 
-    private static final String TYPHON_UI_BASE = "https://typhon-ui.alex4386.me";
-
-    private Reply web(Sender sender, Args args) throws CommandException {
-        TyphonAPIServer server = TyphonPlugin.apiServer;
-        if (server == null || !server.isEnabled()) throw new CommandException("the web features are off: configure the web section of config.yml and reload");
-        if (!server.isRunning()) throw new CommandException("the web API is not running: see the server log");
-        if (args.has("token")) {
-            if (!server.isIssueTempTokenEnabled()) throw new CommandException("temporary tokens are switched off");
-            long ms = 2 * 60 * 60 * 1000L;
-            String label = "2 hours";
-            if (args.has("duration")) {
-                double s = me.alex4386.typhon.core.settings.Durations.parse(args.word("duration"), 0.05);
-                if (!(s > 0)) throw new CommandException("not a duration: " + args.word("duration") + " (30s, 30m, 2h, 7d)");
-                ms = (long) (s * 1000);
-                label = args.word("duration");
-            }
-            String token = server.getAuth().createTempToken(ms);
-            return Reply.of().line("Token (expires in %s):", label).line(token).put("token", token).build();
-        }
-        String url = server.getPublicUrl();
-        Reply.Builder b = Reply.of();
-        if (server.isServeBundled()) b.line("Bundled dashboard: " + url + "/web/");
-        StringBuilder connect = new StringBuilder(TYPHON_UI_BASE).append("/#/connect?server=").append(url);
-        if (server.isIssueTempTokenEnabled()) connect.append("&token=").append(server.getAuth().createTempToken(2 * 60 * 60 * 1000L));
-        b.line("Remote dashboard%s: %s", server.isIssueTempTokenEnabled() ? " (expires in 2 hours)" : "", connect);
-        if (url.contains("<your-server-ip>")) b.line("Replace <your-server-ip> with your server's public address.");
-        return b.put("url", connect.toString()).build();
+    /** {@code /typhon web [list|revoke <id|all>]}: the remote module does it; this host says who asks. */
+    private Reply web(Sender sender, Args args) {
+        return me.alex4386.typhon.remote.WebCommand.run(me.alex4386.plugin.typhon.PaperRemote.remote, sender,
+                me.alex4386.plugin.typhon.PaperRemote.invoker(sender), args.word("action"), args.word("id"));
     }
 
     private Reply map(Args args) throws CommandException {

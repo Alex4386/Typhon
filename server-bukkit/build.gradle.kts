@@ -20,9 +20,10 @@ repositories {
 
 dependencies {
     implementation(project(":core"))
+    // remote access for the web app (/typhon web): WebRTC and JSON-RPC, shared with the other hosts
+    implementation(project(":remote"))
     implementation("com.googlecode.json-simple:json-simple:1.1")
     implementation("org.jetbrains:annotations:21.0.1")
-    implementation("io.javalin:javalin:6.6.0")
 
     // provided by the server or by optional plugins (softdepend)
     compileOnly("io.papermc.paper:paper-api:26.3.build.273-stable")
@@ -34,7 +35,8 @@ dependencies {
 // tests see the provided APIs, as with Maven's provided scope
 configurations.testImplementation { extendsFrom(configurations.compileOnly.get()) }
 
-// Web UI (Vite + React), bundled into the jar under /web. Needs node and npm on the PATH.
+// The web app (Vite + React, in web/): hosted on its own, not in the jar; the build checks that it
+// builds. Needs node and npm on the PATH.
 // Windows has npm.cmd only, and a process is not started by a name without its extension there
 val npm = if (System.getProperty("os.name").startsWith("Windows")) "npm.cmd" else "npm"
 val npmInstall by tasks.registering(Exec::class) {
@@ -76,7 +78,6 @@ tasks.processResources {
     filesMatching("plugin.yml") {
         filter { line -> if (line.trim() == "\${permissions}") permissions.readText().trimEnd() else line.replace("\${project.version}", version) }
     }
-    from(webBuild) { into("web") }
 }
 
 tasks.jar { enabled = false }
@@ -84,13 +85,17 @@ tasks.jar { enabled = false }
 tasks.shadowJar {
     archiveBaseName = "typhon"
     archiveClassifier = ""
-    // drop unused classes of the libraries, but keep Javalin and Jetty whole (they load classes reflectively)
+    // Paper provides SLF4J (libdatachannel-java logs to it)
+    dependencies { exclude(dependency("org.slf4j:.*")) }
+    // drop unused classes of the libraries, but keep the remote side whole: LSP4J finds its methods by
+    // reflection, and libdatachannel's native code calls back into its classes
     minimize {
         exclude(project(":core"))
-        exclude(dependency("io.javalin:.*"))
-        exclude(dependency("org.eclipse.jetty:.*"))
-        exclude(dependency("org.eclipse.jetty.ee10:.*"))
+        exclude(project(":remote"))
+        exclude(dependency("org.eclipse.lsp4j:.*"))
+        exclude(dependency("tel.schich:.*"))
     }
 }
 
 tasks.assemble { dependsOn(tasks.shadowJar) }
+tasks.build { dependsOn(webBuild) }

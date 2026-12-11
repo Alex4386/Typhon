@@ -19,7 +19,7 @@ import java.util.function.BiFunction;
 /**
  * Listing, showing and setting values: the settings of a layer ({@code /typhon settings ...}), and
  * the settings and nodes of a volcano or vent ({@code set}). One behaviour per key on every path,
- * the web's included: the web's {@code GET|PATCH config} calls the same methods.
+ * remote clients' included: they run the same commands.
  */
 public final class Setter {
     private Setter() {}
@@ -52,7 +52,7 @@ public final class Setter {
         o.addProperty("kind", "setting");
         o.addProperty("type", s.type.name().toLowerCase(Locale.ROOT));
         if (r.unresolved()) o.add("value", null);
-        else if (s.type == Setting.Type.CHOICE) o.addProperty("value", s.text(r.value())); // by name, as the web's choices list them
+        else if (s.type == Setting.Type.CHOICE) o.addProperty("value", s.text(r.value())); // by name, as the choices list them
         else o.addProperty("value", r.value());
         o.addProperty("min", s.min);
         o.addProperty("max", s.max);
@@ -228,7 +228,7 @@ public final class Setter {
         return Reply.of().line(o.get("text").getAsString()).line(n.description()).put("node", o).build();
     }
 
-    /** Every setting and node of a volcano and every node of each vent, as the web's {@code config} returns them. */
+    /** Every setting and node of a volcano and every node of each vent, as data. */
     public static JsonObject config(CommandHost host, WorldVolcano v) {
         JsonObject o = new JsonObject();
         JsonArray volcano = new JsonArray();

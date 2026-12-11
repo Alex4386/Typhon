@@ -89,7 +89,7 @@ public final class Reports {
         return b.build();
     }
 
-    /** One volcano as data: what the web's {@code GET /volcanoes/{v}} returns. */
+    /** One volcano as data: what {@code /typhon list} and remote clients get. */
     public static JsonObject volcanoJson(WorldVolcano v) {
         Plumbing p = v.plumbing;
         JsonObject o = new JsonObject();

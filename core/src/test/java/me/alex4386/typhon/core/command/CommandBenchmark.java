@@ -8,7 +8,7 @@ import java.io.IOException;
 
 /**
  * What a command costs on the server thread: building the tree, dispatching a line, completing a
- * token, the schema the web API serves, and a guided start (one style solve and the sizing of its decline).
+ * token, the command schema, and a guided start (one style solve and the sizing of its decline).
  */
 @Tag("benchmark")
 class CommandBenchmark {

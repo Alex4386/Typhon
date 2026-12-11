@@ -6,8 +6,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * What a command answers: lines for chat and the console, and the same facts as data for the web
- * API and tests. One executor makes both, so they cannot disagree.
+ * What a command answers: lines for chat and the console, and the same facts as data for remote
+ * clients and tests. One executor makes both, so they cannot disagree.
  *
  * @param ok false when the command did nothing (refused, not found, infeasible)
  */

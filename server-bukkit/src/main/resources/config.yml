@@ -21,22 +21,11 @@ coreProtect:
 #   scale.time: 0.05
 #   speed.succession: 20
 
-web:
-  connect:
-    listen:
-      enable: false
-      host: 0.0.0.0   # defaults to 0.0.0.0
-      port: 18080     #
-      #publicUrl: https://typhon-api.my-server.com   # <- use this if your public point is different (i.e. CF ArgoTunnel)
-
-  ui:
-    serveBundled: false                        # whether bundled ui should be served from api server from path /web
-
-  api: # Authentication - else the people with permission should
-    auth:
-      allowAnonymous: false     # if false, authentication is always required (temp tokens from /typhon web still work)
-      #tokens:
-      #   - AuthorizedToken
-      #   - username: username
-      #     password: password
-      issueTempToken: true      # when person runs /typhon web allow providing temporary token for that session
+# /typhon web needs no setup. Only to use your own copy of the web app, your own signalling
+# mailbox, or a TURN server (when players' networks block direct connections):
+# web:
+#   app: https://typhon-web.alex4386.me/web/
+#   signal: https://typhon-web.alex4386.me/signal
+#   iceServers:
+#     - stun:stun.l.google.com:19302
+#     - turn:user:password@turn.example.com:3478

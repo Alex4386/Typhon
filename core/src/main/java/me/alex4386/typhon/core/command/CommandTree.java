@@ -13,8 +13,8 @@ import java.util.Set;
 
 /**
  * The command tree, defined once in core ({@link TyphonCommands}). Hosts register its roots with
- * their own command system and hand every line to {@link #dispatch}; completion, help and the web
- * API's schema come from here too, so all of them show the same tree.
+ * their own command system and hand every line to {@link #dispatch}; completion, help and the schema
+ * for remote clients come from here too, so all of them show the same tree.
  */
 public final class CommandTree {
     private final CommandHost host;
@@ -258,7 +258,7 @@ public final class CommandTree {
         return perms;
     }
 
-    /** The whole tree: names, arguments, permissions and help, for the web API. */
+    /** The whole tree: names, arguments, permissions and help, for remote clients. */
     public JsonObject schema() {
         JsonObject o = new JsonObject();
         JsonArray list = new JsonArray();

@@ -397,7 +397,7 @@ class CommandTreeTest {
         assertFalse(run(TestSender.player(false), "typhon inspect on").ok(), "needs typhon.inspect");
         Reply cell = run(console, "typhon debug cell at 0 50 0 w");
         assertTrue(cell.ok() && cell.data().has("temperatureC") && cell.data().has("magmaFraction") && cell.data().get("volcano") != null,
-                "the web's inspect route gets the whole sample: " + cell.data());
+                "the reply's data has the whole sample: " + cell.data());
     }
 
     @Test

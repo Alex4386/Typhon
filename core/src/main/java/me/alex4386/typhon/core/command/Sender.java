@@ -3,7 +3,7 @@ package me.alex4386.typhon.core.command;
 import java.util.UUID;
 
 /**
- * Who runs a command: a player, the console or the web API. Hosts wrap their own sources in it.
+ * Who runs a command: a player, the console or a remote client (the web app). Hosts wrap their own sources in it.
  * Only a player has a position and a look target; commands that act at a position take
  * {@code at <x> <y> <z> [world]} from everyone else.
  */
@@ -12,7 +12,7 @@ public interface Sender {
 
     boolean has(Permission permission);
 
-    /** The player's uuid, or null for the console and the web. */
+    /** The player's uuid, or null for the console and remote clients. */
     UUID player();
 
     /** The world the sender is in, or null. */

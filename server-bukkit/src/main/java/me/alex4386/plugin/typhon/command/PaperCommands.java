@@ -14,6 +14,7 @@ import me.alex4386.typhon.core.command.Node;
 import me.alex4386.typhon.core.command.Reply;
 import me.alex4386.typhon.core.command.TyphonCommands;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -31,7 +32,7 @@ import java.util.Map;
 public final class PaperCommands {
     private PaperCommands() {}
 
-    /** The tree of the running plugin: the commands, and the web API's executors. */
+    /** The tree of the running plugin: the commands, also for remote sessions. */
     public static CommandTree tree;
 
     public static void register(JavaPlugin plugin) {
@@ -84,16 +85,14 @@ public final class PaperCommands {
         return reply.ok() ? 1 : 0;
     }
 
-    /** A reply in chat: lines of a refused command in red. */
+    /** A reply in chat: lines of a refused command in red, a line that is a link (from /typhon web) clickable. */
     public static void show(CommandSender sender, Reply reply) {
-        for (String line : reply.lines()) sender.sendMessage(reply.ok() ? Component.text(line) : Component.text(line, NamedTextColor.RED));
-    }
-
-    /** Runs a line as a sender would type it (without the slash): for the web API and tests. */
-    public static Reply dispatch(me.alex4386.typhon.core.command.Sender sender, String line) {
-        String[] tokens = CommandTree.tokens(line, false);
-        if (tokens.length == 0) return Reply.error("empty command");
-        return tree.dispatch(sender, tokens[0], Arrays.copyOfRange(tokens, 1, tokens.length));
+        for (String line : reply.lines()) {
+            if (!reply.ok()) sender.sendMessage(Component.text(line, NamedTextColor.RED));
+            else if (line.startsWith("https://") && !line.contains(" "))
+                sender.sendMessage(Component.text(line, NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(line)));
+            else sender.sendMessage(Component.text(line));
+        }
     }
 
     static TyphonPlugin plugin() {
