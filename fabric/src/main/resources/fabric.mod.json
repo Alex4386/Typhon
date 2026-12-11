@@ -8,7 +8,7 @@
   "contact": {
     "sources": "https://github.com/Alex4386/Typhon"
   },
-  "license": "GPL-3.0",
+  "license": "MIT",
   "environment": "*",
   "entrypoints": {
     "main": ["me.alex4386.typhon.fabric.TyphonMod"],
