@@ -534,19 +534,22 @@ Steps 1–7 and 8–12 are independent tracks. Steps 13–14 depend on 1 and 3. 
 - Gate: with writing off, `ore.cells` fills and no ore block appears; turning it on writes the booked ore.
 - Fabric gametest: in the mode, the world holds no `typhon:` ids and the store lists the stand-ins; the conversion command leaves no `typhon:` ids.
 
-## Open questions for the owner
+## Owner decisions of 2026-12-11
 
-1. Are magmatic ore blocks (sulfide and oxide segregations) baseline physics, always written? Or do all ore blocks stay behind `reward.ores`, off by default, as ore-genesis.md says? The tracers run either way.
-2. Where do the source melting degree F and fO2 come from: a per-site input, the `deep.province` world setting, or a labelled seed draw like today's silica? Source fO2 is contested (Lee et al. 2012 against Mungall 2002), so the proposal is a MORB-like source with fO2 changed by crustal processes. Acceptable?
-3. Chromite on vanilla: no block (ledger only), `deepslate_iron_ore`, or only the mod block?
-4. `raw_iron_block` for massive magnetite or sulfide: acceptable?
-5. Mod ore blocks: two host textures each (light and dark), or one per host rock?
-6. Vanilla-compatibility mode on for dedicated servers, and singleplayer always native: acceptable? The mode is per installation, not per world.
-7. Loose ash on vanilla: concrete powder by silica class (falls when a neighbour changes, hardens in water), or `tuff`?
-8. Pumice on vanilla: `white_concrete_powder`, or `gravel`?
-9. Hornfels on vanilla: `deepslate` (dark, layered; the fallback reads as DENSE_ROCK), or leave the host block and show hornfels only in the mod?
-10. Do the v0 picks (amethyst, quartz, crying obsidian, netherrack, coal block for trees) go to the gamification list, as proposed?
-11. Medium-grained kinds: three mod blocks (dolerite, microdiorite, microgranite), or only dolerite, with the other medium rock written as the fine kind?
+These answer the open questions. Where the text above differs, this section wins.
+
+1. **Magmatic ore is normal physics.** Sulfide and oxide segregations are always written as ore blocks. Ordinary basalt never becomes ore (the old implementation's limit). `reward.ores` no longer gates physical ore: when it is on, it adds a reward layer on top, by making deep plumbing of "rich" (fertile) magma more likely. `docs/ai/ore-genesis.md` must follow this.
+2. **Source melting degree F and fO2 come from `deep.province`.** Better still, infer the tectonic setting (arc, rift, hotspot, craton...) from the Minecraft world where possible, and implement one inference. The setting stays overridable per world and per volcano.
+3. **Chromite:** recorded in the ledger. On vanilla it is filled in with `deepslate` or the base block of that body's rock, not an ore block. The mod shows `typhon:chromite_ore`.
+4. `raw_iron_block` for massive magnetite or sulfide: accepted.
+5. Mod ore blocks: two host textures each (light and dark): accepted.
+6. Vanilla-compatibility mode on for dedicated servers, singleplayer always native: accepted.
+7. **Loose ash on vanilla: concrete powder by silica class.** Our ash must not turn into concrete in water: block the vanilla hardening for ash we placed (Paper: cancel the form event for positions in `palette.cells`; Fabric: the same through a mixin or the store).
+8. Pumice on vanilla: `white_concrete_powder`.
+9. Hornfels on vanilla: `deepslate`.
+10. The v0 picks go to the gamification list, **except** the coal block for burnt trees: that was the vanilla representation of trees charred by pyroclastic flows, and stays as the vanilla stand-in for charcoal (charred wood). The mod gets its own charred-log block.
+11. Medium-grained kinds: three mod blocks (dolerite, microdiorite, microgranite).
+12. **Do not reinvent the wheel.** Where a datapack, Fabric API or an existing vanilla-compatibility framework (for example Polymer on Fabric) does a part of this, use it instead of our own mechanism.
 
 ## Sources
 
