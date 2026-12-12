@@ -410,40 +410,60 @@ public final class GasField implements Engine, SurfaceModel.Listener {
             if (!patches.containsKey(key)) load(key);
             budget.work(StepBudget.SAMPLE);
         }
-        if (active.isEmpty()) {
+        if (active.isEmpty() && stepPatches == null) {
             layerS = clockS;
             lagS = 0;
             return;
         }
-        for (int a = 0; a < active.size(); a++) {
-            GasPatch p = active.get(a);
+        // gas in transit rises patch by patch while the budget lasts, from where the last step stopped; a patch left for later
+        // rises over all its time then (each keeps its own clock)
+        for (int n = 0, size = active.size(); n < size && !budget.spent(); n++) {
+            if (riseAt >= active.size()) riseAt = 0;
+            GasPatch p = active.get(riseAt++);
             if (p.rising.isEmpty() || clockS - p.transitS < p.riseStepS) continue;
             rise(p, clockS - p.transitS);
             p.transitS = clockS;
+            budget.work(1 + (p.rising.size() >> 2));
+        }
+        // the hazard levels are published patch by patch with half of what is left, so that neither this nor the layer waits for the other
+        StepBudget settling = new StepBudget(budget.remainingNanos() / 2);
+        for (int n = 0, size = active.size(); n < size && !settling.spent(); n++) {
+            if (settleAt >= active.size()) settleAt = 0;
+            GasPatch p = active.get(settleAt++);
+            settle(p);
+            settling.work(1 + (p.layerEmpty() ? 0 : (p.maxX - p.minX + 1) * (p.maxZ - p.minZ + 1) >> 6));
         }
         if (layerS != layerS) layerS = clockS;
-        if (clockS - layerS > maxLagS) {
+        if (stepPatches == null && clockS - layerS > maxLagS) {
             // too far behind: the time is given up, said aloud
             skippedS += clockS - layerS - maxLagS;
             layerS = clockS - maxLagS;
         }
-        while (layerS < clockS && !budget.spent()) {
-            double dt = Math.min(clockS - layerS, stepS());
-            boolean forwards = (sweeps++ & 1) == 0;
-            for (int a = 0; a < active.size(); a++) {
-                GasPatch p = active.get(a);
-                if (p.layerEmpty()) continue;
-                sweep(p, dt, forwards);
+        // a layer step goes over the patches active when it began, one patch at a time while the budget lasts, and goes on in the
+        // next tick with the same step and direction; the clock of the layer moves when the last patch has done it
+        while (!budget.spent()) {
+            if (stepPatches == null) {
+                if (!(layerS < clockS) || active.isEmpty()) break;
+                stepDt = Math.min(clockS - layerS, stepS());
+                stepForwards = (sweeps++ & 1) == 0;
+                stepPatches = active.toArray(new GasPatch[0]);
+                stepAt = 0;
+            }
+            while (stepAt < stepPatches.length && !budget.spent()) {
+                GasPatch p = stepPatches[stepAt];
+                stepPatches[stepAt++] = null;
+                if (!p.active || p.layerEmpty()) continue;
+                sweep(p, stepDt, stepForwards);
                 budget.work(1 + ((p.maxX - p.minX + 1) * (p.maxZ - p.minZ + 1) >> 6));
             }
-            layerS += dt;
+            if (stepAt < stepPatches.length) break;
+            stepPatches = null;
+            layerS += stepDt;
             steps++;
         }
         lagS = clockS - layerS;
         for (int a = active.size() - 1; a >= 0; a--) {
             GasPatch p = active.get(a);
-            settle(p);
-            p.fed = false;
             if (!p.layerEmpty() || !p.rising.isEmpty()) continue;
             active.remove(a);
             p.active = false;
@@ -457,6 +477,14 @@ public final class GasField implements Engine, SurfaceModel.Listener {
             }
         }
     }
+
+    /** Where the rise and the publishing of the active patches go on next tick. */
+    private int riseAt, settleAt;
+    /** The layer step under way: its patches, the next of them, its length and its direction; null between steps. */
+    private GasPatch[] stepPatches;
+    private int stepAt;
+    private double stepDt;
+    private boolean stepForwards;
 
     /** The step of the surface layer (s): a quarter of what diffusion, the fastest drift and entrainment each need, as a power of two. */
     private double stepS() {
@@ -697,8 +725,10 @@ public final class GasField implements Engine, SurfaceModel.Listener {
                 + h2s * (1 - GasSpecies.AIR_MOLAR_MASS / GasSpecies.H2S.molarMass);
     }
 
-    /** After the passes of a tick: a layer that nothing feeds and that is thin everywhere is given to the air; what changed is published. */
+    /** Once a tick, patch by patch within the budget: a layer that nothing feeds and that is thin everywhere is given to the air; what changed is published. */
     private void settle(GasPatch p) {
+        boolean fed = p.fed;
+        p.fed = false;
         if (p.layer != null && !p.layerEmpty()) {
             double[] co2 = p.layer[GasPatch.CO2], so2 = p.layer[GasPatch.SO2], h2s = p.layer[GasPatch.H2S];
             double most = 0, sumCo2 = 0, sumSo2 = 0, sumH2s = 0, densest = 0;
@@ -715,7 +745,7 @@ public final class GasField implements Engine, SurfaceModel.Listener {
                 }
             }
             p.densest = densest;
-            if (most < CLEAR_PPM && !p.fed && p.rising.isEmpty()) {
+            if (most < CLEAR_PPM && !fed && p.rising.isEmpty()) {
                 double volume = p.areaM2 * heightM;
                 GasBudget world = budget(0);
                 world.ventilatedKg[GasSpecies.CO2.ordinal()] += sumCo2 * volume;
