@@ -344,6 +344,21 @@ public final class WorldVolcano {
         return v == null ? null : plumbing.open(vent, v.x(), ventFloor(v), v.z(), Plumbing.FeedChoice.RESERVOIR);
     }
 
+    /** What a guided start at a vent solves for (see {@link Plumbing#planGuided}); the solve may then run on a worker. */
+    public Plumbing.GuidedPlan planGuided(String vent, me.alex4386.typhon.core.physics.EruptionClassifier.Style style, double intensityKgPerS,
+                                          double durationS) {
+        Vent v = vent(vent);
+        return plumbing.planGuided(vent, v.x(), ventFloor(v), v.z(), style, null, intensityKgPerS, durationS, ventMagma(vent));
+    }
+
+    /** Applies a solved guided start (see {@link Plumbing#applyGuided}); null when the volcano changed under the plan. */
+    public Plumbing.GuidedStart applyGuided(String vent, Plumbing.GuidedPlan plan, Plumbing.GuidedSolve solved) {
+        Plumbing.GuidedStart start = plumbing.applyGuided(plan, solved);
+        if (start != null && start.conduit() != null && start.conduit().feed() instanceof me.alex4386.typhon.core.plumbing.GuidedFeed guided)
+            guided.keepStyle = ventKeepStyle(vent);
+        return start;
+    }
+
     /** A guided start at a vent (see {@link Plumbing#startGuided}). */
     public Plumbing.GuidedStart startGuided(String vent, me.alex4386.typhon.core.physics.EruptionClassifier.Style style, double intensityKgPerS,
                                             double durationS) {

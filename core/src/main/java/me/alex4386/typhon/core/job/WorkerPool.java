@@ -27,6 +27,21 @@ public final class WorkerPool implements Executor, AutoCloseable {
         executor = Executors.newFixedThreadPool(Math.max(1, threads), factory);
     }
 
+    private static volatile WorkerPool shared;
+
+    /**
+     * One pool for whoever has none of their own, made on first use with {@link #defaultThreads}
+     * threads. Its threads are daemons: nothing needs to close it.
+     */
+    public static WorkerPool shared() {
+        WorkerPool pool = shared;
+        if (pool != null) return pool;
+        synchronized (WorkerPool.class) {
+            if (shared == null) shared = new WorkerPool("worker", defaultThreads());
+            return shared;
+        }
+    }
+
     /** About half the cores less one: the host's own threads keep the rest. */
     public static int defaultThreads() {
         return Math.max(1, Runtime.getRuntime().availableProcessors() / 2 - 1);

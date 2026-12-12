@@ -301,9 +301,25 @@ class CommandTreeTest {
         Reply noStyle = run(console, "volcano Etna start");
         assertFalse(noStyle.ok());
         assertTrue(noStyle.lines().get(0).contains("name a style"), noStyle.lines().toString());
-        Reply guided = run(console, "volcano Etna start hawaiian for 6h");
+        // the style is solved on a worker and the conduit opens in a later tick of the world: the sender is told then
+        List<String> told = new ArrayList<>();
+        Sender telling = new Sender() {
+            public String name() { return "console"; }
+            public boolean has(Permission permission) { return true; }
+            public UUID player() { return null; }
+            public String world() { return null; }
+            public double x() { return Double.NaN; }
+            public double y() { return Double.NaN; }
+            public double z() { return Double.NaN; }
+            public float yaw() { return 0; }
+            public int[] lookTarget(int reach) { return null; }
+            @Override public void tell(String line) { told.add(line); }
+        };
+        Reply guided = run(telling, "volcano Etna start hawaiian for 6h");
         assertTrue(guided.ok(), guided.lines().toString());
-        assertTrue(String.join("\n", guided.lines()).contains("6.0 h (0.25 game days, 6000 ticks)"), guided.lines().toString());
+        assertTrue(String.join("\n", guided.lines()).contains("Solving"), guided.lines().toString());
+        for (int i = 0; i < 200_000 && told.isEmpty(); i++) host.runtime.tick(0);
+        assertTrue(String.join("\n", told).contains("6.0 h (0.25 game days, 6000 ticks)"), told.toString());
         ConduitState c = v.plumbing.conduit("main");
         assertInstanceOf(GuidedFeed.class, c.feed());
         assertEquals(6 * 3600, c.guidedTargetS);

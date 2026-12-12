@@ -10,7 +10,7 @@ import me.alex4386.typhon.core.settings.SettingsLayer;
  * plain fields in its inner loop; the settings are the only place the values are kept. A config made
  * with {@code new} holds the built-in defaults (tests, and code that runs before any settings exist).
  */
-public final class ConduitConfig {
+public final class ConduitConfig implements Cloneable {
     /** Standard atmosphere at the datum (Pa) and the density of air there (kg/m³): constants, not settings. */
     public static final double ATMOSPHERIC_PA = 101325, AIR_DENSITY_KG_PER_M3 = 1.2;
     /** Density of the water over a vent (kg/m³). */
@@ -68,6 +68,15 @@ public final class ConduitConfig {
     public static final double YEAR_S = 365.25 * 86400;
 
     /** Takes every coefficient from the settings as they resolve on {@code layer} now. */
+    /** A copy with the same values: for a computation on another thread while this one is read again. */
+    public ConduitConfig copy() {
+        try {
+            return (ConduitConfig) super.clone();
+        } catch (CloneNotSupportedException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     public ConduitConfig read(SettingsLayer layer) {
         frictionFactor = layer.get(Settings.CONDUIT_FRICTION);
         fragmentationPorosity = layer.get(Settings.CONDUIT_FRAGMENTATION_POROSITY);

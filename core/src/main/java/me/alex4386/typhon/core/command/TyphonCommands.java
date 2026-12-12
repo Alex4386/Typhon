@@ -778,7 +778,7 @@ public final class TyphonCommands {
                 if (mode != ControlMode.GUIDED)
                     throw new CommandException("a start with a style belongs to guided mode (/volcano " + v.name() + " mode guided); in " + low(mode)
                             + " mode use /volcano " + v.name() + " vent " + vent + " style " + low(style));
-                return guided(v, vent, style, a);
+                return guided(s, v, vent, style, a);
             }
             if (how.equals("manual")) {
                 if (mode != ControlMode.MANUAL)
@@ -812,11 +812,43 @@ public final class TyphonCommands {
         return b.build();
     }
 
-    private Reply guided(WorldVolcano v, String vent, EruptionClassifier.Style style, Args a) throws CommandException {
+    /**
+     * A guided start: what it solves for is taken now, under the world's lock; the style solver and
+     * the decline run on a worker; the conduit opens in the world's next tick (as a job of the world),
+     * and the sender is told then. A volcano that changed under the solve is solved again.
+     */
+    private Reply guided(Sender s, WorldVolcano v, String vent, EruptionClassifier.Style style, Args a) throws CommandException {
         Arg.Target target = a.get("target");
         double intensity = a.number("intensity", Double.NaN);
         double duration = target == null ? Double.NaN : target.seconds();
-        Plumbing.GuidedStart start = v.startGuided(vent, style, intensity, duration);
+        Plumbing.GuidedPlan plan = v.planGuided(vent, style, intensity, duration);
+        if (plan.refused != null) return guidedReply(v, vent, style, target, plan.refused);
+        var job = guidedJob(v, vent, style, intensity, duration, plan, 3).named("guided start");
+        report(s, v.world.jobs.submit(job), start -> {
+            if (start == null) return "Typhon: " + v.name() + " changed while its " + low(style) + " start at vent " + vent + " was solved; nothing started.";
+            host.changed(v);
+            return String.join("\n", guidedReply(v, vent, style, target, start).lines());
+        });
+        return Reply.of().line("Solving how %s erupts at vent %s as %s; you are told when it starts.", v.name(), vent, low(style)).build();
+    }
+
+    /** Solve on a worker, then open on the world's thread; plans again (at most {@code tries} times) where the volcano changed meanwhile. */
+    private static me.alex4386.typhon.core.job.ResumableJob<Plumbing.GuidedStart> guidedJob(WorldVolcano v, String vent, EruptionClassifier.Style style,
+            double intensity, double duration, Plumbing.GuidedPlan plan, int tries) {
+        return me.alex4386.typhon.core.job.Jobs.offThread(me.alex4386.typhon.core.job.WorkerPool.shared(), () -> Plumbing.solveGuided(plan))
+                .then(solved -> {
+                    // deleted, or no longer guided: nothing to open
+                    if (v.world.volcano(v.name()) != v || v.mode() != ControlMode.GUIDED || v.vent(vent) == null)
+                        return me.alex4386.typhon.core.job.Jobs.done(null);
+                    Plumbing.GuidedStart start = v.applyGuided(vent, plan, solved);
+                    if (start != null || tries <= 0) return me.alex4386.typhon.core.job.Jobs.done(start);
+                    Plumbing.GuidedPlan again = v.planGuided(vent, style, intensity, duration);
+                    return again.refused != null ? me.alex4386.typhon.core.job.Jobs.done(again.refused)
+                            : guidedJob(v, vent, style, intensity, duration, again, tries - 1);
+                });
+    }
+
+    private static Reply guidedReply(WorldVolcano v, String vent, EruptionClassifier.Style style, Arg.Target target, Plumbing.GuidedStart start) {
         double tick = v.settings.get(Settings.SCALE_TIME);
         if (start.solution() instanceof StyleSolver.Infeasible no)
             return Reply.refused().line("%s cannot erupt as %s at vent %s: %s.", v.name(), low(style), vent, no.reason())

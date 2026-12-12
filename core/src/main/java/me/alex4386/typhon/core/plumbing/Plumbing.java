@@ -634,6 +634,76 @@ public final class Plumbing {
      */
     public GuidedStart startGuided(String vent, int x, int y, int z, EruptionClassifier.Style style, EruptionClassifier.Cause cause,
                                    double intensityKgPerS, double durationS, Magma magma) {
+        GuidedPlan plan = planGuided(vent, x, y, z, style, cause, intensityKgPerS, durationS, magma);
+        if (plan.refused != null) return plan.refused;
+        return applyGuided(plan, solveGuided(plan));
+    }
+
+    /**
+     * What a guided start solves for, taken on the plumbing's thread: the vent, the reservoir under
+     * it, the environment and conditions, and copies of the magma and the conduit settings. The solve
+     * ({@link #solveGuided}) reads nothing else, so it may run on a worker.
+     */
+    public static final class GuidedPlan {
+        final String vent;
+        final int x, y, z;
+        final EruptionClassifier.Style style;
+        final double intensityKgPerS, target, length, crust, surfaceM;
+        final boolean indefinite, repeats;
+        /** The reservoir under the vent when the plan was made, or 0; and its magma then. */
+        final int underId;
+        final Magma underMagma;
+        final VentEnvironment env;
+        final StyleSolver.Conditions conditions;
+        final Magma solveMagma;
+        final EruptionClassifier.Cause cause;
+        /** Set when there is nothing to solve: the start is refused as it stands. */
+        public final GuidedStart refused;
+
+        private GuidedPlan(GuidedStart refused) {
+            this.refused = refused;
+            vent = null;
+            x = y = z = underId = 0;
+            style = null;
+            cause = null;
+            intensityKgPerS = target = length = crust = surfaceM = 0;
+            indefinite = repeats = false;
+            underMagma = solveMagma = null;
+            env = null;
+            conditions = null;
+        }
+
+        private GuidedPlan(String vent, int x, int y, int z, EruptionClassifier.Style style, EruptionClassifier.Cause cause, double intensityKgPerS,
+                           double target, double length, double crust, double surfaceM, Reservoir under, VentEnvironment env,
+                           StyleSolver.Conditions conditions, Magma solveMagma) {
+            this.refused = null;
+            this.vent = vent;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.style = style;
+            this.cause = cause;
+            this.intensityKgPerS = intensityKgPerS;
+            this.target = target;
+            this.indefinite = Double.isInfinite(target);
+            this.repeats = indefinite && StyleSolver.transientStyle(style);
+            this.length = length;
+            this.crust = crust;
+            this.surfaceM = surfaceM;
+            this.underId = under != null ? under.id : 0;
+            this.underMagma = under != null ? under.magma : null;
+            this.env = env;
+            this.conditions = conditions;
+            this.solveMagma = solveMagma;
+        }
+    }
+
+    /** What the solve of a {@link GuidedPlan} found: the solver's answer, and the decline of a solution (its samples of the conduit). */
+    public record GuidedSolve(StyleSolver.Result result, Decline decline) {}
+
+    /** Takes what a guided start solves for (see {@link #startGuided}); on the plumbing's thread. */
+    public GuidedPlan planGuided(String vent, int x, int y, int z, EruptionClassifier.Style style, EruptionClassifier.Cause cause,
+                                 double intensityKgPerS, double durationS, Magma magma) {
         ScaleDomain domain = domainOf.get();
         readSettings();
         ensureSource();
@@ -641,23 +711,52 @@ public final class Plumbing {
         Reservoir under = reservoirUnder(x, z, surfaceM);
         ConduitState holder = under != null ? manualOn(under.id) : null;
         if (holder != null && !holder.vent.equals(vent))
-            return new GuidedStart(null, new StyleSolver.Infeasible("reservoir #" + under.id + " is held by the manual eruption at vent " + holder.vent,
-                    "that eruption stopped"), 0, 0, false, 0, 0, null);
+            return new GuidedPlan(new GuidedStart(null, new StyleSolver.Infeasible("reservoir #" + under.id + " is held by the manual eruption at vent "
+                    + holder.vent, "that eruption stopped"), 0, 0, false, 0, 0, null));
         double target = durationS == durationS ? durationS : StyleSolver.typicalDurationS(style);
-        boolean indefinite = Double.isInfinite(target), repeats = indefinite && StyleSolver.transientStyle(style);
         double length = under != null ? Math.max(1, surfaceM - under.topM) : Math.max(1, surfaceM - source.elevationM);
         double crust = site.crust.meanDensity(surfaceM - length, surfaceM);
         ConduitState probe = new ConduitState(vent, x, y, z, ConduitState.GUIDED, null, config);
         probe.radiusM = USER_CONDUIT_RADIUS_M;
         probe.lengthM = length;
         VentEnvironment env = environment(probe, domain);
-        StyleSolver.Result result = StyleSolver.solve(style, cause, intensityKgPerS, env,
-                new StyleSolver.Conditions(length, crust, config, under != null ? Math.max(1e5, under.ruptureLimitPa) : 3e8, under != null),
+        // the solve may run on a worker: it gets its own copy of the conduit settings, which the step reads again
+        StyleSolver.Conditions conditions = new StyleSolver.Conditions(length, crust, config.copy(),
+                under != null ? Math.max(1e5, under.ruptureLimitPa) : 3e8, under != null);
+        return new GuidedPlan(vent, x, y, z, style, cause, intensityKgPerS, target, length, crust, surfaceM, under, env, conditions,
                 under != null ? under.magma : magma);
+    }
+
+    /** Solves a {@link GuidedPlan}: pure computation over the plan, safe on any thread. */
+    public static GuidedSolve solveGuided(GuidedPlan plan) {
+        StyleSolver.Result result = StyleSolver.solve(plan.style, plan.cause, plan.intensityKgPerS, plan.env, plan.conditions, plan.solveMagma);
+        if (!(result instanceof StyleSolver.StyleSolution solution)) return new GuidedSolve(result, null);
+        ConduitInput in = new ConduitInput(plan.length, solution.radiusM(), plan.crust, plan.conditions.config());
+        return new GuidedSolve(result, new Decline(in, solution.magma(), plan.env, solution.overpressurePa()));
+    }
+
+    /**
+     * Applies a solved {@link GuidedPlan} on the plumbing's thread: opens the conduit and sizes the
+     * eruption. Null when the volcano changed under the plan since it was made (another body under
+     * the vent, its magma changed, a manual eruption holds it): plan and solve again.
+     */
+    public GuidedStart applyGuided(GuidedPlan plan, GuidedSolve solved) {
+        if (plan.refused != null) return plan.refused;
+        Reservoir under = reservoirUnder(plan.x, plan.z, plan.surfaceM);
+        if ((under != null ? under.id : 0) != plan.underId || under != null && !under.magma.equals(plan.underMagma)) return null;
+        ConduitState holder = under != null ? manualOn(under.id) : null;
+        if (holder != null && !holder.vent.equals(plan.vent)) return null;
+        ScaleDomain domain = domainOf.get();
+        String vent = plan.vent;
+        int x = plan.x, y = plan.y, z = plan.z;
+        EruptionClassifier.Style style = plan.style;
+        double intensityKgPerS = plan.intensityKgPerS, target = plan.target, length = plan.length, crust = plan.crust, surfaceM = plan.surfaceM;
+        boolean indefinite = plan.indefinite, repeats = plan.repeats;
+        VentEnvironment env = plan.env;
+        StyleSolver.Result result = solved.result();
         if (!(result instanceof StyleSolver.StyleSolution solution)) return new GuidedStart(null, result, 0, 0, false, 0, 0, null);
         close(vent);
-        ConduitInput in = new ConduitInput(length, solution.radiusM(), crust, config);
-        Decline decline = new Decline(in, solution.magma(), env, solution.overpressurePa());
+        Decline decline = solved.decline();
         double sizeFor = repeats ? StyleSolver.typicalDurationS(style) : indefinite ? StyleSolver.typicalDurationS(style) : target;
         String note = null;
         ConduitState c;
@@ -1175,10 +1274,25 @@ public final class Plumbing {
         if (c.pulses > 0 || budget.get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME) > 0) everHeld = true;
         // the dikes broke the rock they rose through: their traces are failed cells, in their plane
         if (c.traceBaseM == c.traceBaseM) {
-            Seismicity s = seismicity(domain);
+            // marked a layer at a time within the step budget (markTrace), before the live model goes on
             int y0 = (int) Math.floor(domain.scale.yAtElevation(c.traceBaseM)), y1 = (int) Math.floor(domain.scale.yAtElevation(c.traceTipM - 1e-6));
-            for (int y = Math.max(world.bottomY(), y0); y <= y1; y++) s.opened(site.x, y, site.z, site.stressAzimuthRad, Math.PI / 2);
+            traceY = Math.max(world.bottomY(), y0);
+            traceY1 = y1;
         }
+    }
+
+    /** The layers of a coarse sprint's dike trace still to be marked as failed cells: [traceY, traceY1]; none when traceY > traceY1. */
+    private int traceY = 0, traceY1 = -1;
+
+    /** Marks the dike trace a layer at a time while the budget lasts; true when none is left. */
+    private boolean markTrace(ScaleDomain domain, StepBudget work) {
+        if (traceY > traceY1) return true;
+        Seismicity s = seismicity(domain);
+        do {
+            s.opened(site.x, traceY++, site.z, site.stressAzimuthRad, Math.PI / 2);
+            work.work(40); // a stress evaluation
+        } while (traceY <= traceY1 && !work.spent());
+        return traceY > traceY1;
     }
 
     /** Elastic excess with no body to go to (m³): it joins {@link #coarseExcessM3}, placed as {@link #placeCoarseExcess} places it. */
@@ -1641,6 +1755,7 @@ public final class Plumbing {
             if (coarse.writeBack(work)) completeCoarse();
             return;
         }
+        if (!markTrace(domain, work)) return;
         if (sprinting && !sprintExact) {
             // the reduced model reads the column and runs within the budget; the live model waits until its write-back is done
             if (coarse == null) coarse = new CoarseSprint(this, domain, (sprintTargetS - sprintDoneS) / YEAR_S, sprintThrough);
@@ -2880,6 +2995,12 @@ public final class Plumbing {
         sprint.addProperty("exact", sprintExact);
         sprint.add("writing", writingBack() ? coarse.writingJson() : com.google.gson.JsonNull.INSTANCE);
         sprint.addProperty("freezeQueued", freezeQueued);
+        JsonArray trace = new JsonArray();
+        if (traceY <= traceY1) {
+            trace.add(traceY);
+            trace.add(traceY1);
+        }
+        sprint.add("trace", trace);
         JsonArray queued = new JsonArray();
         if (queuedSprint != null) for (double v : queuedSprint) queued.add(v);
         sprint.add("queued", queued);
@@ -2980,7 +3101,8 @@ public final class Plumbing {
         holdDikes = Json.bool(holds, "dikes");
         budget.load(Json.object(o, "budget"));
         JsonObject sprint = Json.object(o, "sprint");
-        if (sprint.has("writing")) Json.keys(sprint, "sprint", "active", "targetS", "doneS", "through", "exact", "writing", "freezeQueued", "queued");
+        if (sprint.has("trace")) Json.keys(sprint, "sprint", "active", "targetS", "doneS", "through", "exact", "writing", "freezeQueued", "queued", "trace");
+        else if (sprint.has("writing")) Json.keys(sprint, "sprint", "active", "targetS", "doneS", "through", "exact", "writing", "freezeQueued", "queued");
         else Json.keys(sprint, "sprint", "active", "targetS", "doneS", "through", "exact");
         sprinting = Json.bool(sprint, "active");
         sprintTargetS = Json.number(sprint, "targetS");
@@ -2990,6 +3112,15 @@ public final class Plumbing {
         coarse = null;
         freezeQueued = false;
         queuedSprint = null;
+        traceY = 0;
+        traceY1 = -1;
+        if (sprint.has("trace")) {
+            JsonArray trace = Json.array(sprint, "trace");
+            if (trace.size() == 2) {
+                traceY = trace.get(0).getAsInt();
+                traceY1 = trace.get(1).getAsInt();
+            } else if (!trace.isEmpty()) throw new IOException("sprint: \"trace\" is not a range of layers");
+        }
         if (sprint.has("writing")) {
             JsonElement writing = sprint.get("writing");
             if (writing.isJsonObject()) coarse = new CoarseSprint(this, domainOf.get(), writing.getAsJsonObject());
