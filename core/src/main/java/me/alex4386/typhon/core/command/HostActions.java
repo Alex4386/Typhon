@@ -91,8 +91,8 @@ public interface HostActions {
                 return "Its lava is frozen; " + waiting + " columns of it are still to be written as rock (a budget's worth each tick,"
                         + " and only in loaded chunks). It is paused and kept until then: run the command again in a moment.";
             }
+            // the next world save writes what the deletion changed; its folder goes at once (on the store's writer)
             runtime.delete(volcano);
-            runtime.save();
         }
         return null;
     }

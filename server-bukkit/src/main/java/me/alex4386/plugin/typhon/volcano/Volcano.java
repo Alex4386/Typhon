@@ -324,8 +324,8 @@ public class Volcano implements Listener {
         this.basePath = null; // nothing of it is written again
         WorldRuntime runtime = runtime();
         synchronized (runtime) {
+            // the next world save writes what the deletion changed; its folder goes at once (on the store's writer)
             runtime.delete(core);
-            runtime.save();
         }
 
         logger.log(VolcanoLogClass.CORE, "Delete Complete!");
