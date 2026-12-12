@@ -292,7 +292,7 @@ already in the simulation; this makes the fluids see it. The water cells hold it
 `field.GroundStructure`): fractures, lava rock and breccia spans, `seal` (0..1), `alteration`
 (0..1) and frozen dikes across faces. The conductance used by groundwater, steam and gas becomes
 `K = (K_rock + K_fracture) × (1 − seal)`, that is `K_rock × (1 + damage) × (1 − seal)`. As built
-in `docs/v1/s8.md`, step 4.
+in `docs/ai/s8-design.md`, step 4.
 
 `K_rock` from what the ground is made of, not only its top block:
 
@@ -360,13 +360,13 @@ fault are what it leaves.
   - pore pressure from the groundwater and steam fields, which lowers the effective normal stress.
 - Failure test per cell: Mohr–Coulomb on the effective stress, `τ ≥ c + μ (σ_n − p)`, and tensile
   opening where `σ_3 − p < −T`. Cohesion and tensile strength are the rock mass's, from `RockTable`
-  (Hoek–Brown with GSI, owner decision of 2026-12-12 in `docs/v1/s8.md`), reduced by `alteration`
+  (Hoek–Brown with GSI, owner decision of 2026-12-12 in `docs/ai/s8-design.md`), reduced by `alteration`
   and by existing damage. The criterion also gives the plane: strike and dip of the
   failure plane, normal, reverse or strike-slip sense. Cracks ahead of a dike follow from the
   stress. A shear plane has a conjugate at the same margin, so Mohr–Coulomb cannot choose between
   them: a flagged tie rule takes the one dipping away from an inflating source and towards a
   deflating one (outward over inflation, inward over withdrawal). Where σ_1 is inclined both
-  conjugates can dip the same way; the rule then takes the nearer one (S8 step 1 in `docs/v1/s8.md`).
+  conjugates can dip the same way; the rule then takes the nearer one (S8 step 1 in `docs/ai/s8-design.md`).
 - A failing cell drops its shear stress to the residual. That is one `SeismicEvent` at the cell,
   with moment `μ × area × slip` from the stress drop and the cell size, and the mechanism
   (strike, dip, rake) attached. The drop is passed to the neighbouring cells along the plane, so
@@ -411,7 +411,7 @@ fault are what it leaves.
   whose plane is open (in tension) slides and opens without new events; a water patch that stepped charges its cells with their new pore
   pressure; a surface change charges the cells around its load. The heat grid has no coarse
   levels: cells are sampled at a stride that doubles with distance. Work is bounded per step by
-  the engine budget and continues in the next. Details in `docs/v1/s8.md`, step 2.
+  the engine budget and continues in the next. Details in `docs/ai/s8-design.md`, step 2.
 - Limits, flagged: elastic half-space solutions superposed, so no stress shadowing between bodies
   beyond superposition and no plastic flow; the edifice enters as a load, not as geometry; one
   plane per cell.
@@ -1618,8 +1618,8 @@ Everything not derived. Material properties and published law coefficients are n
 | σ_ci, m_i and GSI per kind (lavas GSI 70, pillows 50, obsidian 60, intrusions and crust 75, sediment and tuff 55, hyaloclastite 45) | `RockTable.mass` (S8) | calibration | m_i from Hoek & Brown (1997) and Marinos & Hoek (2000); σ_ci the middle of each rock's lab range (Schultz 1995 for basalt); GSI from the Marinos & Hoek chart, lava cores of Tenerife 55–80 (del Potro & Hürlimann 2008; verify). Gives T 0.5–1.9 MPa and c 2–6 MPa for the hard rocks |
 | loose kinds (scoria, ash, sulfur, argillic, gravel, sand, soil, clay) keep their row's T, cohesion 2T | `RockTable` (S8) | closure | Hoek–Brown is for rock; Griffith's relation for the rest. Scoria's 1 MPa and ash's 0.5 MPa are high for loose tephra (verify); at Hoek–Brown's 0.01 MPa for scoria the whole deposit failed and `DikeFeaturesTest` ran out of memory |
 | a septum a few blocks thick breaks at the intact (lab) tensile strength | `BlockExpression` thin-wall check | closure | thinner than the joint spacing, so no rock-mass reduction |
-| dikes nucleate, rise and open against the intact (lab) tensile strength | `Plumbing`, `CoarseSprint` (S8) | limit (model) | with the rock mass a dike carries only a small rupture pulse and freezes: a 3 m³/s site first erupted after 1500 y instead of 1.15 y. Lifted when dikes are fed by the reservoir while they rise (owner question in `docs/v1/s8.md`) |
-| conjugate tie: dip away from an inflating source, towards a deflating one; else the eastern, then northern plane | `Failure` (S8) | rule | Mohr–Coulomb gives both conjugates the same margin; the sense is the design's ring-fault sense (owner question in `docs/v1/s8.md`) |
+| dikes nucleate, rise and open against the intact (lab) tensile strength | `Plumbing`, `CoarseSprint` (S8) | limit (model) | with the rock mass a dike carries only a small rupture pulse and freezes: a 3 m³/s site first erupted after 1500 y instead of 1.15 y. Lifted when dikes are fed by the reservoir while they rise (owner question in `docs/ai/s8-design.md`) |
+| conjugate tie: dip away from an inflating source, towards a deflating one; else the eastern, then northern plane | `Failure` (S8) | rule | Mohr–Coulomb gives both conjugates the same margin; the sense is the design's ring-fault sense (owner question in `docs/ai/s8-design.md`) |
 | `stress.residualFriction` 0.5 | `Seismicity` (S8) | calibration | sets the drop of a broken cell slipping again, (μ − μ_r) σ_n′: about 5 MPa at 50 MPa, inside the 1–10 MPa of Kanamori & Anderson (1975); laboratory friction at seismic slip rates is lower (Di Toro et al. 2011; verify). A first rupture also sheds the rock mass's cohesion: 4–6 MPa over a body 1 km down (`RockMassTest`) |
 | tied principal stresses (within 0.01 MPa): the axis nearest the vertical is the more compressive of the pair; a horizontal tied pair by the tie direction, else along x | `Failure.resolveTies` (S8) | rule | the stress cannot choose; the vertical is principal at a free surface (Anderson 1951); the same plane `DikePlane` takes for the same tie; without it the eigen solver chose by round-off on flat ground |
 | relief outside the load patch may leave out 5 % of the topographic stress at a body (`StressField.NEGLECTED_LOAD_SHARE`): half-width = reach of each body + 2.52 × its lowest point's depth | `Plumbing.ringsFor` (S8) | chosen limit | a uniform load outside radius R gives (1 + (R/d)²)^(−3/2) of itself at depth d (Boussinesq); 5 % is below the spread of the crust's density and of Heim's rule |
@@ -3345,7 +3345,7 @@ Deviations, with reasons:
   cell's material (void for air and water) and the magma cells (melt where `MOLTEN`, else mush).
 - **A server takes no `PART` from a client.** Clients send only `HELLO` and `INSPECT_CONTROL`, both small.
 - **The forecast line in the magma layer** and the `stress` layer came with S8 step 7 (protocol
-  `VERSION = 4`; see `docs/v1/s8.md`).
+  `VERSION = 4`; see `docs/ai/s8-design.md`).
 - **The design's "the action bar starts with -40 m"**: the depth printed is the real one, the
   difference of the two blocks' elevations, so 58 blocks at 40 m a block underground print as about 2300 m.
 

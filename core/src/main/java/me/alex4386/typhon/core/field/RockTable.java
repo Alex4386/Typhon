@@ -290,7 +290,7 @@ public final class RockTable {
      * Tensile strength (Pa) of the kind's rock mass in the ground: Hoek–Brown from the intact strength
      * and GSI ({@link #hoekBrown}), about 0.5–2 MPa for the hard rocks, the 0.5–6 MPa of hydraulic
      * fracturing in situ (Gudmundsson 2011, ch. 7; verify) at its low end. For what breaks over tens of metres:
-     * the crust's failures and a hydrothermal cap. Dikes still use the intact value (flagged; docs/v1/s8.md).
+     * the crust's failures and a hydrothermal cap. Dikes still use the intact value (flagged; docs/ai/s8-design.md).
      */
     public static double tensileStrengthPa(BlockKind kind) {
         return MASS_TENSILE_PA[kind.ordinal()];

@@ -140,7 +140,7 @@ class GuidedModeTest {
         p.mode(ControlMode.GUIDED);
         // a small Vulcanian (400 kg/s, below the observed range the solver aims at without one): at the range's
         // 1e5 kg/s the solved conduit here is buoyant enough that the held recharge keeps it flowing once its wall
-        // narrows it (an open question in docs/v1/s8.md, step 7)
+        // narrows it (an open question in docs/ai/s8-design.md, step 7)
         Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.VULCANIAN, null, 400,
                 Double.POSITIVE_INFINITY, new Magma(64, 950, 3, 0.1, 0.05, 0.3));
         assertNotNull(start.conduit(), "Vulcanian is feasible from this dacite: " + start.solution());

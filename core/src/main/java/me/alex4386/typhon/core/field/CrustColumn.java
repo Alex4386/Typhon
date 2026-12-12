@@ -87,7 +87,7 @@ public final class CrustColumn {
     /**
      * Tensile strength of intact rock at an elevation (Pa): {@link RockTable#intactTensileStrengthPa}. What a
      * dike nucleates and rises against (flagged: with the rock mass's strength the dikes come out too small
-     * to reach the surface, see {@code docs/v1/s8.md}).
+     * to reach the surface, see {@code docs/ai/s8-design.md}).
      */
     public double intactTensileStrengthPa(double elevationM) {
         return RockTable.intactTensileStrengthPa(kindAt(elevationM));

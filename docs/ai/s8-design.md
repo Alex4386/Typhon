@@ -2,7 +2,7 @@
 
 # S8: stress, permeability, coarse sprint, forecast
 
-Status: in progress. Plan written 2026-12-11 at `d50e85e`. Steps 1 to 8 are built, and the review
+Status: finished 2026-12-12 (note moved to `docs/ai/`). Plan written 2026-12-11 at `d50e85e`. Steps 1 to 8 are built, and the review
 of steps 1 to 4 is fixed ("Review of steps 1 to 4" below), with the owner decisions of 2026-12-12
 on its findings 1 and 19. The review of steps 5 to 8 is fixed too ("Review of steps 5 to 8").
 
@@ -643,8 +643,10 @@ horizontal reach from the site plus 2.52 × the depth of its lowest point.
     and the pulses stall and freeze. The fast-fed site of `ForecastTest` (3 m³/s) first erupted
     after about 1500 y instead of 1.15 y, the default site after about 2500–3900 y instead of
     67 y. The cause is in the dike model: a dike takes only its rupture's pulse and is not fed
-    on by the reservoir while it rises. Owner question: feed dikes from the reservoir while the
-    reservoir's pressure is above the wall's, then switch nucleation to the rock mass.
+    on by the reservoir while it rises. Owner decision (2026-12-12): keep dikes on the intact
+    strength. A dike tip breaks rock at the scale of its process zone, smaller than the joint
+    spacing, so the intact value is the right one there. Feeding dikes from the reservoir while
+    they rise is not planned.
   - Loose kinds (scoria, ash, sulfur, argillic, gravel, sand, soil, clay) keep their row, with
     Griffith's c = 2T. Hoek–Brown is for rock.
   - Scoria is treated as loose, a deviation. As breccia (GSI 40) it got T = 0.01 MPa, and the
@@ -701,7 +703,7 @@ Tests changed because the weaker rock breaks more:
 
 Left:
 
-- Dikes on the intact strength (owner question above).
+- Dikes on the intact strength: decided, kept (owner, 2026-12-12).
 - Weak Hoek–Brown rocks: hyaloclastite 0.01 MPa, tuff 0.1 MPa, sediment 0.12 MPa. A large mass
   of them may fail cell by cell and fill memory as scoria did; nothing bounds the growth of
   `stress.cells` yet.

@@ -137,7 +137,7 @@ class Okada92Test {
      * {@link Deformation#dike} is a two-dimensional solution, tapered beyond the ends. Over the middle
      * of a dike much longer than it is deep the rectangle lifts the ground the same. Its horizontal part
      * is not compared: it lacks the d x / (x² + d²) terms of the exact solution and is too large near
-     * the dike (docs/v1/s8.md).
+     * the dike (docs/ai/s8-design.md).
      */
     @Test
     void aLongDikeAgreesWithTheDeformationColumns() {
