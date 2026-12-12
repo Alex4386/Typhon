@@ -417,7 +417,8 @@ public final class GasField implements Engine, SurfaceModel.Listener {
         }
         // gas in transit rises patch by patch while the budget lasts, from where the last step stopped; a patch left for later
         // rises over all its time then (each keeps its own clock)
-        for (int n = 0, size = active.size(); n < size && !budget.spent(); n++) {
+        int risen = 0;
+        for (int size = active.size(); risen < size && !budget.spent(); risen++) {
             if (riseAt >= active.size()) riseAt = 0;
             GasPatch p = active.get(riseAt++);
             if (p.rising.isEmpty() || clockS - p.transitS < p.riseStepS) continue;
@@ -425,14 +426,10 @@ public final class GasField implements Engine, SurfaceModel.Listener {
             p.transitS = clockS;
             budget.work(1 + (p.rising.size() >> 2));
         }
-        // the hazard levels are published patch by patch with half of what is left, so that neither this nor the layer waits for the other
-        StepBudget settling = new StepBudget(budget.remainingNanos() / 2);
-        for (int n = 0, size = active.size(); n < size && !settling.spent(); n++) {
-            if (settleAt >= active.size()) settleAt = 0;
-            GasPatch p = active.get(settleAt++);
-            settle(p);
-            settling.work(1 + (p.layerEmpty() ? 0 : (p.maxX - p.minX + 1) * (p.maxZ - p.minZ + 1) >> 6));
-        }
+        if (risen == active.size()) riseAt = 0;
+        // a quarter of what is left is kept for publishing the hazard levels after the layer step
+        long left = budget.remainingNanos();
+        StepBudget layerBudget = left == Long.MAX_VALUE ? budget : new StepBudget(left - left / 4);
         if (layerS != layerS) layerS = clockS;
         if (stepPatches == null && clockS - layerS > maxLagS) {
             // too far behind: the time is given up, said aloud
@@ -441,7 +438,7 @@ public final class GasField implements Engine, SurfaceModel.Listener {
         }
         // a layer step goes over the patches active when it began, one patch at a time while the budget lasts, and goes on in the
         // next tick with the same step and direction; the clock of the layer moves when the last patch has done it
-        while (!budget.spent()) {
+        while (!layerBudget.spent()) {
             if (stepPatches == null) {
                 if (!(layerS < clockS) || active.isEmpty()) break;
                 stepDt = Math.min(clockS - layerS, stepS());
@@ -449,18 +446,28 @@ public final class GasField implements Engine, SurfaceModel.Listener {
                 stepPatches = active.toArray(new GasPatch[0]);
                 stepAt = 0;
             }
-            while (stepAt < stepPatches.length && !budget.spent()) {
+            while (stepAt < stepPatches.length && !layerBudget.spent()) {
                 GasPatch p = stepPatches[stepAt];
                 stepPatches[stepAt++] = null;
                 if (!p.active || p.layerEmpty()) continue;
                 sweep(p, stepDt, stepForwards);
-                budget.work(1 + ((p.maxX - p.minX + 1) * (p.maxZ - p.minZ + 1) >> 6));
+                layerBudget.work(1 + ((p.maxX - p.minX + 1) * (p.maxZ - p.minZ + 1) >> 6));
             }
             if (stepAt < stepPatches.length) break;
             stepPatches = null;
             layerS += stepDt;
             steps++;
         }
+        // after the layer step, as before: a layer that nothing feeds and that is thin everywhere is given to the air, and what
+        // changed is published, patch by patch (last first) from where the last tick stopped, at least one patch a tick
+        int settled = 0, count = active.size();
+        for (; settled < count && (settled == 0 || !budget.spent()); settled++) {
+            if (settleAt <= 0 || settleAt > count) settleAt = count;
+            GasPatch p = active.get(--settleAt);
+            settle(p);
+            budget.work(1 + (p.layerEmpty() ? 0 : (p.maxX - p.minX + 1) * (p.maxZ - p.minZ + 1) >> 6));
+        }
+        if (settled == count) settleAt = 0;
         lagS = clockS - layerS;
         for (int a = active.size() - 1; a >= 0; a--) {
             GasPatch p = active.get(a);
