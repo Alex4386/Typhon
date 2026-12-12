@@ -584,14 +584,17 @@ public final class TyphonWorlds implements Listener {
         open(event.getWorld());
     }
 
-    /** The server saves the world: so does Typhon, and at no other time. */
+    /**
+     * The server saves the world: so does Typhon, and at no other time. The save is taken in pieces
+     * over the next ticks, within their budget; a world that goes away is saved at once when it closes.
+     */
     @EventHandler(priority = EventPriority.MONITOR)
     public void onWorldSave(WorldSaveEvent event) {
         WorldRuntime runtime = worlds.get(event.getWorld().getUID());
         if (runtime == null) return;
         synchronized (runtime) {
             saveVolcanoes(runtime);
-            runtime.save();
+            runtime.saveInPieces();
         }
     }
 

@@ -3,6 +3,7 @@ package me.alex4386.typhon.core.world;
 import me.alex4386.typhon.core.engine.BlockWriter;
 import me.alex4386.typhon.core.engine.Diagnostics;
 import me.alex4386.typhon.core.engine.EngineSet;
+import me.alex4386.typhon.core.job.JobHandle;
 import me.alex4386.typhon.core.job.JobScheduler;
 import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.engine.WorldService;
@@ -571,7 +572,8 @@ public final class WorldRuntime implements AutoCloseable {
         // the tick owns no chunk: a read of terrain that is not cached is asked for, and made when the world is served
         reads.defer(true);
         try {
-            engines.step(clockS, budgetNanos);
+            // a save in pieces is a snapshot of one moment: the engines wait for it, and owe the time
+            if (savingJob == null) engines.step(clockS, budgetNanos);
         } finally {
             reads.defer(false);
         }
@@ -668,7 +670,8 @@ public final class WorldRuntime implements AutoCloseable {
         adoptBudget.reset(Math.max(SERVICE_MIN_NANOS, (long) (sliceNanos * SERVICE_SHARE)));
         lava.adopt(world, adoptBudget);
         view.publishHeld();
-        lava.refreshTerrain();
+        // terrain read again with what the take-up left of its share (a tile at least)
+        lava.refreshTerrain(adoptBudget);
         StepBudget budget = serveBudget();
         service.serveAll(world, budget);
         geo.serveAll(world);
@@ -740,39 +743,161 @@ public final class WorldRuntime implements AutoCloseable {
     // ---- saving ----
 
     /**
-     * The save hook: call whenever the host saves this world. Writes what changed since the last
-     * save (regions, volcanoes, world.json) and nothing else.
+     * The save hook for a world that is going away, a server that stops and an explicit save: writes
+     * what changed since the last save (regions, volcanoes, world.json) and nothing else, at once. A
+     * save in pieces under way is finished first. Hosts save running worlds with {@link #saveInPieces}.
      *
      * @return what was written, or null for a world without a save directory
      */
     public SaveReport save() {
         if (store == null || closed) return null;
-        engines.beforeSave();
-        lava.beforeSave();
-        // the clock of a world that holds nothing is nobody's time: such a world is never written
-        if (!volcanoes.isEmpty() || !domains.all().isEmpty()) store.world().clockS(clockS);
-        if (domains.dirty()) store.world().domains(domains.toJson());
-        store.world().heatBudget(heat.budget.isZero() ? null : heat.budget.toJson());
-        if (caves.dirty()) store.world().lavaPockets(caves.toJson());
-        store.world().gasBudgets(gas.budgetsToJson());
-        store.world().craters(geo.cratersToJson());
-        store.world().settings(settings.overrides());
-        // a volcano.json that could not be written is written again, whether the volcano changed since or not
-        for (String name : store.volcanoes().takeFailed()) {
-            WorldVolcano volcano = volcanoes.get(name);
-            if (volcano != null) volcano.unsaved();
+        SaveJob job = new SaveJob();
+        while (!job.step(StepBudget.unlimited())) {
+            // all of it, at once
         }
-        for (WorldVolcano volcano : volcanoes.values()) if (volcano.sync()) store.volcanoes().write(volcano.record);
-        SaveReport report = store.save();
-        if (report.failures() > 0)
-            io.log(Level.ERROR, "Typhon could not write " + report.failures() + " file(s) of world \"" + settings.name()
-                    + "\"; the files of the save before are still there");
-        store.unloadIdle(IDLE_NANOS);
-        heat.afterSave();
-        water.afterSave();
-        gas.afterSave();
-        geo.afterSave();
-        return report;
+        return job.result();
+    }
+
+    /**
+     * The save hook of a running world (the host's world save): the same save as {@link #save}, taken
+     * in pieces within the tick's budget, the files encoded and written on the store's writer. While it
+     * is taken the engines do not step: the snapshot is of one moment, and the clock goes on; the
+     * engines catch up on the time after it, as after any tick their budget did not cover. A second
+     * call while one is under way gives that one.
+     *
+     * @return the save's handle, done when the last file is queued; null for a world without a save directory
+     */
+    public JobHandle<SaveReport> saveInPieces() {
+        if (store == null || closed) return null;
+        if (saving != null && savingJob != null) return saving;
+        SaveJob job = new SaveJob();
+        saving = jobs.submit(job.withPriority(me.alex4386.typhon.core.job.Priority.HIGH));
+        saving.whenFinished(h -> saving = null);
+        return saving;
+    }
+
+    /** The save in pieces under way, or null. */
+    private JobHandle<SaveReport> saving;
+    /** Its job, which {@link #save} finishes at once. */
+    private SaveJob savingJob;
+
+    /** Whether a save in pieces is under way: the engines wait for it. */
+    public boolean saving() {
+        return savingJob != null;
+    }
+
+    /**
+     * A save, a piece at a time: what the engines and the lava mark for it, then each volcano's file,
+     * then the regions one by one, then world.json and the books.
+     */
+    private final class SaveJob implements me.alex4386.typhon.core.job.ResumableJob<SaveReport> {
+        private int phase, at;
+        private List<WorldVolcano> list;
+        private WorldStore.Save save;
+        private SaveReport report;
+        private boolean finished;
+
+        SaveJob() {
+            // a save at once finishes the save in pieces under way: what that one took is not taken twice
+            if (savingJob != null && savingJob != this) {
+                SaveJob other = savingJob;
+                while (!other.step(StepBudget.unlimited())) {
+                    // the rest of it
+                }
+            }
+            savingJob = this;
+        }
+
+        @Override
+        public String name() {
+            return "save";
+        }
+
+        @Override
+        public boolean step(StepBudget budget) {
+            if (finished) return true;
+            if (closed) {
+                // closed meanwhile: close saved everything already
+                finished = true;
+                done();
+                return true;
+            }
+            while (true) {
+                switch (phase) {
+                    case 0 -> {
+                        // each engine marks its dirty regions and prunes: a piece each
+                        if (at < engines.engines().size()) {
+                            if (engines.engines().get(at).beforeSave(budget)) at++;
+                            budget.work(StepBudget.SAMPLE);
+                            break;
+                        }
+                        lava.beforeSave();
+                        // the clock of a world that holds nothing is nobody's time: such a world is never written
+                        if (!volcanoes.isEmpty() || !domains.all().isEmpty()) store.world().clockS(clockS);
+                        if (domains.dirty()) store.world().domains(domains.toJson());
+                        store.world().heatBudget(heat.budget.isZero() ? null : heat.budget.toJson());
+                        if (caves.dirty()) store.world().lavaPockets(caves.toJson());
+                        store.world().gasBudgets(gas.budgetsToJson());
+                        store.world().craters(geo.cratersToJson());
+                        store.world().settings(settings.overrides());
+                        // a volcano.json that could not be written is written again, whether the volcano changed since or not
+                        for (String name : store.volcanoes().takeFailed()) {
+                            WorldVolcano volcano = volcanoes.get(name);
+                            if (volcano != null) volcano.unsaved();
+                        }
+                        list = new ArrayList<>(volcanoes.values());
+                        phase = 1;
+                        at = 0;
+                        budget.work(StepBudget.SAMPLE);
+                    }
+                    case 1 -> {
+                        // a volcano's file is made a tree here and its text on the writer
+                        if (at < list.size()) {
+                            WorldVolcano volcano = list.get(at++);
+                            if (!volcano.deleted && volcano.sync()) store.volcanoes().write(volcano.record);
+                            budget.work(StepBudget.SAMPLE);
+                            break;
+                        }
+                        save = store.beginSave();
+                        phase = 2;
+                    }
+                    case 2 -> {
+                        if (!store.saveSome(save, budget.timed() ? budget : null)) return false;
+                        phase = 3;
+                    }
+                    default -> {
+                        report = store.finishSave(save);
+                        if (report.failures() > 0)
+                            io.log(Level.ERROR, "Typhon could not write " + report.failures() + " file(s) of world \"" + settings.name()
+                                    + "\"; the files of the save before are still there");
+                        store.unloadIdle(IDLE_NANOS);
+                        heat.afterSave();
+                        water.afterSave();
+                        gas.afterSave();
+                        geo.afterSave();
+                        finished = true;
+                        done();
+                        return true;
+                    }
+                }
+                if (budget.spent()) return false;
+            }
+        }
+
+        private void done() {
+            if (savingJob == this) savingJob = null;
+        }
+
+        @Override
+        public SaveReport result() {
+            return report;
+        }
+
+        @Override
+        public void cancel() {
+            // dropped by close: close saves at once, which takes what this one had not
+            done();
+        }
     }
 
     /** Saves, waits until everything is on disk, and takes the world's layers out of the settings tree. */

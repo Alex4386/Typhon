@@ -227,7 +227,7 @@ public final class TyphonMod implements ModInitializer {
             FabricPaletteConversion.levelClosed(level);
             close(level);
         });
-        ServerLifecycleEvents.BEFORE_SAVE.register((server, flush, force) -> save());
+        ServerLifecycleEvents.BEFORE_SAVE.register((server, flush, force) -> save(flush));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             for (ServerLevel level : new ArrayList<>(dimensions.keySet())) close(level);
             volcanoes.clear();
@@ -373,8 +373,15 @@ public final class TyphonMod implements ModInitializer {
         server.getPlayerList().broadcastSystemMessage(Component.literal("[Typhon] " + message), false);
     }
 
-    /** Writes what changed in every dimension since the last save; the server is saving its worlds. */
-    public static void save() {
-        for (Dimension in : dimensions.values()) in.runtime().save();
+    /**
+     * Writes what changed in every dimension since the last save; the server is saving its worlds. An
+     * autosave is taken in pieces over the next ticks, within their budget; a save that flushes (a
+     * server that stops, {@code /save-all flush}) is taken at once.
+     */
+    public static void save(boolean flush) {
+        for (Dimension in : dimensions.values()) {
+            if (flush) in.runtime().save();
+            else in.runtime().saveInPieces();
+        }
     }
 }

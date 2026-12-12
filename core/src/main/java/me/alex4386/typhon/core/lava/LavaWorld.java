@@ -1,5 +1,7 @@
 package me.alex4386.typhon.core.lava;
 
+import me.alex4386.typhon.core.job.StepBudget;
+
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import me.alex4386.typhon.core.lava.LavaCells.Pending;
 import me.alex4386.typhon.core.lava.LavaField.Cell;
@@ -330,14 +332,35 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
      * the share of a tick is taken once, whoever calls.
      */
     public void refreshTerrain() {
+        refreshTerrain(null);
+    }
+
+    /**
+     * {@link #refreshTerrain()} within a budget (null: none): a tile at least, then tile by tile while
+     * the budget lasts. Tiles not read again this tick are the oldest, and so the first of the next.
+     */
+    public void refreshTerrain(StepBudget budget) {
         int period = terrainRefreshTicks;
         if (period <= 0 || reads.tiles() == 0) return;
         if (refreshTick != ticks) {
             refreshTick = ticks;
             refreshLeft = Math.max(2, reads.tiles() / period + 1);
         }
-        if (refreshLeft > 0) refreshLeft -= reads.refresh(ticks - period + 1, refreshLeft);
+        if (budget == null) {
+            if (refreshLeft > 0) refreshLeft -= reads.refresh(ticks - period + 1, refreshLeft);
+            return;
+        }
+        while (refreshLeft > 0) {
+            int done = reads.refresh(ticks - period + 1, 1);
+            if (done == 0) break;
+            refreshLeft -= done;
+            budget.work(TILE_WORK);
+            if (budget.spent()) break;
+        }
     }
+
+    /** Work units of reading a tile again: one probe of 256 columns, about a microsecond each. */
+    private static final int TILE_WORK = 256;
 
     /**
      * The host loaded a column of sections (or one section of it): stored cells that waited for it

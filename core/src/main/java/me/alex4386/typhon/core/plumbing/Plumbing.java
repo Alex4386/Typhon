@@ -1916,32 +1916,75 @@ public final class Plumbing {
         return seen == seen ? seen : site.crust.surfaceM();
     }
 
+    /**
+     * A step of the conduits under way: a sprint's step can take thousands of the conduits' sub-steps,
+     * so they are solved within the budget, and the rest of the volcano's step waits for them. The
+     * step's lengths and where the conduits are; null between steps.
+     */
+    private static final class ConduitStep {
+        final double slow, fast, conduction;
+        double onSource;
+        /** The conduit whose step is cut, and its environment; null when none is. */
+        ConduitState at;
+        VentEnvironment env;
+
+        ConduitStep(double slow, double fast, double conduction) {
+            this.slow = slow;
+            this.fast = fast;
+            this.conduction = conduction;
+        }
+    }
+
+    private ConduitStep conduitStep;
+    /** Conduits whose part of {@link #conduitStep} is done. */
+    private final java.util.Set<ConduitState> conduitsDone = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
     /** One step of the world's clock ({@code dtWorldS} seconds of it); the failure cascade works within {@code work}. */
     void step(double dtWorldS, StepBudget work) {
         if (!enabled || !(dtWorldS > 0)) return;
         ScaleDomain domain = domainOf.get();
         readSettings();
         ensureSource();
+        // a step whose conduits were cut goes on (PlumbingWorld takes it on before a new step)
+        if (conduitStep == null && (conduitStep = beginStep(dtWorldS, domain, work)) == null) return;
+        finishStep(domain, work);
+    }
+
+    /** Takes the rest of a step whose conduits were cut, within the budget; true once none is under way. */
+    boolean finishStep(StepBudget work) {
+        if (conduitStep == null) return true;
+        readSettings();
+        ensureSource();
+        return finishStep(domainOf.get(), work);
+    }
+
+    /** Whether a step whose conduits were cut is under way. */
+    boolean midStep() {
+        return conduitStep != null;
+    }
+
+    /** The part of a step before the conduits: null while the live model waits. */
+    private ConduitStep beginStep(double dtWorldS, ScaleDomain domain, StepBudget work) {
         if (coarseExcessM3 != 0) placeCoarseExcess(domain);
         if (writingBack()) {
             // a coarse sprint writes its column back within the budget, whether its sprint goes on or was ended; the live model waits
-            if (!coarse.prepared() && !coarse.prepare(work)) return;
+            if (!coarse.prepared() && !coarse.prepare(work)) return null;
             if (coarse.writeBack(work)) completeCoarse();
-            return;
+            return null;
         }
         // a freeze under way cools the cells first; the live model waits for it as for a write-back
-        if (!stepFreeze(work)) return;
+        if (!stepFreeze(work)) return null;
         // the first stress field after a load reads its ground within the budget; the live model waits for it
-        if (!firstSeismicity(domain, work)) return;
+        if (!firstSeismicity(domain, work)) return null;
         // sheets that ended are handed to the cells before any new cooling
         stepHanding(work);
-        if (!markTrace(domain, work)) return;
+        if (!markTrace(domain, work)) return null;
         if (sprinting && !sprintExact) {
             // the reduced model reads the column and runs within the budget; the live model waits until its write-back is done
             if (coarse == null) coarse = new CoarseSprint(this, domain, (sprintTargetS - sprintDoneS) / YEAR_S, sprintThrough);
-            if (!coarse.finished && !coarse.run(work)) return;
+            if (!coarse.finished && !coarse.run(work)) return null;
             if (coarse.writeBack(work)) completeCoarse();
-            return;
+            return null;
         }
         double base = dtWorldS * settings.get(Settings.SPEED_PLUMBING);
         double slow = base * pace(base);
@@ -1952,7 +1995,6 @@ public final class Plumbing {
         ageS += slow;
         stepOutgassedKgPerS = stepTremorW = 0;
         stepFailures = 0;
-        double delivered = 0;
 
         source.supplyM3PerS = siteSupplyM3PerS() * slow / fast;
         // A source at its rupture limit that may not send a dike takes no more: the supply is driven by
@@ -1968,7 +2010,16 @@ public final class Plumbing {
             r.changed();
             budget.add(MagmaBudget.HELD_IN, v, r.magma);
         }
-        double sourceEruptingS = stepConduits(fast, conduction, domain);
+        return new ConduitStep(slow, fast, conduction);
+    }
+
+    /** The conduits' part of a step and what follows them; false while the conduits are not done. */
+    private boolean finishStep(ScaleDomain domain, StepBudget work) {
+        ConduitStep step = conduitStep;
+        if (!stepConduits(step, domain, work)) return false;
+        conduitStep = null;
+        conduitsDone.clear();
+        double slow = step.slow, fast = step.fast, conduction = step.conduction, sourceEruptingS = step.onSource, delivered = 0;
         if (source.supplyM3PerS > 0) {
             source.supply(fast - sourceEruptingS);
             // what came in while a conduit drew on the source went straight out through it
@@ -2005,6 +2056,7 @@ public final class Plumbing {
         }
         silent = false;
         forecastStep(work);
+        return true;
     }
 
     /**
@@ -2332,28 +2384,55 @@ public final class Plumbing {
         }
     }
 
-    /** @return the time conduits on the deep source erupted (s) */
-    private double stepConduits(double dtS, double conductionS, ScaleDomain domain) {
-        double onSource = 0;
+    /**
+     * The conduits' part of a step, within the budget: each conduit's step is solved sub-step by
+     * sub-step, and one cut by the budget goes on where it was. Adds to {@code step.onSource} the time
+     * conduits on the deep source erupted (s).
+     *
+     * @return whether every conduit has taken its step
+     */
+    private boolean stepConduits(ConduitStep step, ScaleDomain domain, StepBudget work) {
+        double dtS = step.fast, conductionS = step.conduction;
+        java.util.function.BooleanSupplier stop = () -> {
+            work.work(CONDUIT_SUBSTEP_WORK);
+            return work.spent();
+        };
         for (int i = 0; i < conduits.size(); i++) {
             ConduitState c = conduits.get(i);
-            if (c.feedId > 0) c.feed = world.finder.byId(c.feedId);
-            if (c.feed == null) {
-                if (c.system.erupting) ended(c);
-                c.system.erupting = false;
-                drop(c);
-                i--;
-                if (c.manual == null) onDead.accept(c.vent);
-                continue;
+            if (conduitsDone.contains(c)) continue;
+            MagmaSystem.Step r;
+            VentEnvironment env;
+            if (step.at == c) {
+                env = step.env;
+                r = c.system.advance(c, env, stop);
+            } else {
+                if (c.feedId > 0) c.feed = world.finder.byId(c.feedId);
+                if (c.feed == null) {
+                    if (c.system.erupting) ended(c);
+                    c.system.erupting = false;
+                    drop(c);
+                    i--;
+                    if (c.manual == null) onDead.accept(c.vent);
+                    continue;
+                }
+                env = c.system.erupting || c.open() ? environment(c, domain) : VentEnvironment.DRY;
+                if (c.manual != null) holdManual(c, env);
+                if (c.feed instanceof GuidedFeed solved) {
+                    if (!c.system.erupting) solved.recharge(dtS);
+                    resolve(c, solved, env, domain);
+                }
+                if (c.repeats()) c.quietS = 0; // the plug keeps the path; it is what closes the conduit between eruptions
+                c.system.begin(dtS, c);
+                r = c.system.advance(c, env, stop);
             }
-            VentEnvironment env = c.system.erupting || c.open() ? environment(c, domain) : VentEnvironment.DRY;
-            if (c.manual != null) holdManual(c, env);
-            if (c.feed instanceof GuidedFeed solved) {
-                if (!c.system.erupting) solved.recharge(dtS);
-                resolve(c, solved, env, domain);
+            if (r == null) {
+                step.at = c;
+                step.env = env;
+                return false;
             }
-            if (c.repeats()) c.quietS = 0; // the plug keeps the path; it is what closes the conduit between eruptions
-            MagmaSystem.Step r = c.system.step(dtS, c, env);
+            step.at = null;
+            step.env = null;
+            conduitsDone.add(c);
             if (c.manual != null) influx(c);
             c.lastOutput = r.vent();
             if (r.started()) {
@@ -2364,7 +2443,7 @@ public final class Plumbing {
             double erupting = r.eruptingS();
             if (erupting > 0) {
                 c.quietS = 0;
-                if (c.feedId == ConduitState.SOURCE) onSource += erupting;
+                if (c.feedId == ConduitState.SOURCE) step.onSource += erupting;
                 // a manual eruption holds its conduit's radius with the rest of its state
                 if (c.manual == null && c.segments.isEmpty()) c.balance(erupting * conductionS / dtS, r.vent().ascentSpeedMPerS);
                 products(c, r.vent(), dtS, erupting, env, domain);
@@ -2387,8 +2466,11 @@ public final class Plumbing {
                 onDead.accept(c.vent);
             }
         }
-        return onSource;
+        return true;
     }
+
+    /** Work units counted for a sub-step of a conduit's step (a solve of the conduit takes some microseconds). */
+    private static final int CONDUIT_SUBSTEP_WORK = 8;
 
     private void ended(ConduitState c) {
         c.pollEnded = true;
@@ -3339,6 +3421,8 @@ public final class Plumbing {
             world.finder.restore(r);
         }
         conduits.clear();
+        conduitStep = null;
+        conduitsDone.clear();
         for (JsonElement e : Json.array(o, "conduits")) {
             JsonObject c = object(e);
             Json.keys(c, "conduit", ConduitState.KEYS);

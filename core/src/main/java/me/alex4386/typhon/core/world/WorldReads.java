@@ -286,6 +286,45 @@ public final class WorldReads {
         }
     }
 
+    /** Columns read with one probe by {@link #flushNow(me.alex4386.typhon.core.job.StepBudget)}: a tile's worth. */
+    static final int FLUSH_BATCH = 256;
+    private final int[] batchX = new int[FLUSH_BATCH], batchZ = new int[FLUSH_BATCH], batchHint = new int[FLUSH_BATCH];
+
+    /**
+     * {@link #flushNow()} within a budget: the requests are read in the order they came, a probe of
+     * {@value #FLUSH_BATCH} columns at a time, a batch at least, then while the budget lasts. What is
+     * left waits for the next flush.
+     */
+    public void flushNow(me.alex4386.typhon.core.job.StepBudget budget) {
+        while (pending > 0) {
+            int m = Math.min(pending, FLUSH_BATCH);
+            System.arraycopy(pendingX, 0, batchX, 0, m);
+            System.arraycopy(pendingZ, 0, batchZ, 0, m);
+            System.arraycopy(pendingHint, 0, batchHint, 0, m);
+            // taken out of the queue before anything is stored: a listener may ask for more
+            int rest = pending - m;
+            System.arraycopy(pendingX, m, pendingX, 0, rest);
+            System.arraycopy(pendingZ, m, pendingZ, 0, rest);
+            System.arraycopy(pendingHint, m, pendingHint, 0, rest);
+            pending = rest;
+            for (int i = 0; i < m; i++) pendingKeys.remove(Keys.column(batchX[i], batchZ[i]));
+            if (outFloor.length < m) {
+                outFloor = new int[Math.max(m, pendingX.length)];
+                outWater = new int[outFloor.length];
+                outState = new byte[outFloor.length];
+            }
+            probes++;
+            misses += m;
+            world.probe(m, batchX, batchZ, batchHint, reach, outFloor, outWater, outState);
+            for (int i = 0; i < m; i++) {
+                byte kind = outState[i] == HostWorld.STATE_OPEN ? (byte) world.kind(batchX[i], outFloor[i], batchZ[i]).ordinal() : 0;
+                store(batchX[i], batchZ[i], outFloor[i], outWater[i], outState[i], kind, batchHint[i]);
+            }
+            budget.work(m);
+            if (budget.spent()) return;
+        }
+    }
+
     private Tile read(int x, int z, int hintY) {
         Tile t = tile(x >> 4, z >> 4);
         if (t != null && valid(t, index(x, z))) {

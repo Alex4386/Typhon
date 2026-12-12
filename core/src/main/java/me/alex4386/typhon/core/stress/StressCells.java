@@ -117,6 +117,45 @@ public final class StressCells {
             return true;
         }
 
+        /** The cells as packed copies: the world's thread copies, the writer encodes ({@link #write}'s format). */
+        @Override
+        public Payload snapshot(Region r) {
+            int[] keys = r.cells.keySet().toIntArray();
+            java.util.Arrays.sort(keys); // the same file for the same cells
+            int n = keys.length;
+            int[] damage = new int[n];
+            byte[] bytes = new byte[4 * n];
+            float[] floats = new float[8 * n];
+            for (int i = 0; i < n; i++) {
+                Cell c = r.cells.get(keys[i]);
+                damage[i] = c.damage;
+                bytes[4 * i] = c.strike;
+                bytes[4 * i + 1] = c.dip;
+                bytes[4 * i + 2] = c.rake;
+                bytes[4 * i + 3] = (byte) (c.open ? 1 : 0);
+                floats[8 * i] = c.shearSlipM;
+                floats[8 * i + 1] = c.openingM;
+                System.arraycopy(c.offset, 0, floats, 8 * i + 2, 6);
+            }
+            return new Payload() {
+                @Override
+                public void write(DataOutput out) throws IOException {
+                    out.writeInt(n);
+                    for (int i = 0; i < n; i++) {
+                        out.writeInt(keys[i]);
+                        out.writeInt(damage[i]);
+                        for (int b = 0; b < 4; b++) out.writeByte(bytes[4 * i + b]);
+                        for (int f = 0; f < 8; f++) out.writeFloat(floats[8 * i + f]);
+                    }
+                }
+
+                @Override
+                public long size() {
+                    return 4 + 44L * n;
+                }
+            };
+        }
+
         @Override
         public void write(Region r, DataOutput out) throws IOException {
             int[] keys = r.cells.keySet().toIntArray();

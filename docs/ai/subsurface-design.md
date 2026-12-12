@@ -701,14 +701,26 @@ Budgeted on 2026-12-13:
 - Serve: the clock is read at every section of a chunk, since what the engines do with a section
   is not counted in work units.
 
-Still unbudgeted (2026-12-12):
+Budgeted later on 2026-12-13, found by `TickGuardTest` (foundation-design.md, section 8):
 
-- a region read on demand (a miss in the middle of a step), and the parse of a region;
-- world open;
-- the save's copy of the arrays (one tick);
-- `requestStyle` and the sync `styleOnReservoir` (no command uses them);
-- one column of a hydrothermal chunk, one section an engine observes, a patch's edges, classing
-  and stability (about 1 to 3 ms each in an exact sprint at the default scale).
+- Conduits: a conduit's step is solved sub-step by sub-step (`MagmaSystem.begin`/`advance`). A
+  step cut by the budget goes on at the next tick. Until it is done the plumbing world does nothing
+  else and its clock waits, so no time is lost and the sub-steps are the same.
+  An exact sprint's step could take thousands of sub-steps (about 15 to 25 ms).
+- Water: a patch's edges, classing and stability go row by row; the heads' sub-steps resume.
+  The claims of a patch are split from the work after them.
+- The save: the engines' `beforeSave`, each volcano's file and the store's regions go a piece at
+  a time; region and volcano snapshots are copies, encoded on the writer. A save finishes the
+  conduit steps under way and prunes the magma cells' regions within the budget.
+- Serve: the lava's terrain refresh and the world reads' flush go in batches.
+- The coarse sprint's final read of the column resumes by layer.
+
+Still unbudgeted (2026-12-13):
+
+- world open (the lava and settings are read on the calling thread, about 85 ms);
+- a region read on demand after an open, and the parse of a region (a few ms each);
+- world close (the rest of the save at once);
+- `requestStyle` and the sync `styleOnReservoir` (no command uses them).
 
 `Diagnostics` (S1) is a host-free class of pure text reports — `cell(x, y, z)` (every raw value of
 `Fields.sample`) and `engines()` (the `EngineStats` table) — so that the steps before the command

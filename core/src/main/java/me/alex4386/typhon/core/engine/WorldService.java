@@ -248,7 +248,7 @@ public final class WorldService {
     /** Serves queued chunks, urgent ones first, until the budget is spent: for hosts with one world thread. */
     public void serveAll(HostWorld world, StepBudget budget) {
         writes.flushAll(world, budget);
-        reads.flushNow();
+        reads.flushNow(budget);
         for (int n = urgent.size(); n > 0 && !budget.spent(); n--) {
             long key = urgent.dequeueLong();
             if (onlyLimited(key)) urgent.enqueue(key);

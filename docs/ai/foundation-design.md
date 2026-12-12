@@ -449,6 +449,10 @@ Notes from Step B (implemented):
   something inside it is among them, and then only for the operations queued on those paths (the
   last one each, as the writer keeps order), not for the whole queue. A region load in the tick
   path during a save costs no drain.
+- Since 2026-12-13 a read of a file whose write or deletion is still queued does not wait at all.
+  It is answered from the queue (`StoreIo.ahead`), so a `Content` may be built twice and must give
+  the same bytes each time. Only a folder's move or deletion that bears on the path is waited for.
+  `LayerStore` keeps the regions it queued (`inFlight`) and reads those back without the disk.
 - `world.json`: `format`, `regionShift`, `saveSequence`, `settings`, `lavaLevelY` (null until
   observed), `clockS`. It is written only when something else was, or when one of its values
   changed: a world Typhon does nothing in gets no folder. The lava clock runs only from the world's
@@ -476,8 +480,9 @@ Notes from Step B (implemented):
   `StoreIo.inline()` does all of it on the caller, for tests.
 - Vertically sparse: a region object exists only where a layer has data; a layer may be sparser
   inside (the heat field will keep a 16³ array per touched section).
-- Save hook contract for hosts: call `WorldStore.save()` on the world's thread whenever the host
-  saves that world, and `close()` when the world unloads or the server stops. `close()` only
+- Save hook contract for hosts: call `WorldRuntime.saveInPieces()` on the world's thread whenever
+  the host saves that world, and `close()` when the world unloads or the server stops. Fabric uses
+  `save()` (all at once) for a save that flushes. `close()` only
   queues the last writes; the server's stop closes the shared `StoreIo`, which waits for them. No
   timer. Paper:
   `WorldSaveEvent`, `WorldUnloadEvent`, `onDisable`. Fabric: `ServerLifecycleEvents.BEFORE_SAVE`,
@@ -534,6 +539,9 @@ Typhon, so it could be lifted into another project as it is.
 - `JobHandle<T>`: poll, cancel, and continuations, which run on the thread that owns the place.
 - `StepBudget` lives here. `StepBudget.ofUnits(n)` is a budget of work units with no clock, for
   tests that must run the same everywhere.
+- A timed `StepBudget` looks at the clock after the first unit of work, then less often while the
+  units are cheap (up to every 64 units) and more often while they are dear. A step that does a few
+  large units still stops in time.
 
 Who runs which scheduler:
 
@@ -546,6 +554,15 @@ Who runs which scheduler:
   tick with what is left of `budget.tickMillis`. Their jobs write host blocks (v0 block queue,
   caldera rings, palette conversion) or search (Gaia sites).
 - Remote calls queue on their own scheduler, pumped on the simulation thread within 2 ms a tick.
+
+A save of a running world is a job too (`WorldRuntime.saveInPieces`, priority HIGH):
+
+- The engines and the lava mark what they save (`Engine.beforeSave(StepBudget)`), then each
+  volcano's file is queued, then the store snapshots its dirty regions a few at a time.
+- The engines do not step while it runs, so the snapshot is of one moment. The clock goes on, and
+  the engines catch up afterwards.
+- Encoding (region payloads, `volcano.json`) happens on the `StoreIo` writer.
+- `save()` and `close()` take the same job all at once.
 
 The engines' own resumable passes are not jobs yet. They keep their cursors inside the engines.
 A few of them implement `ResumableJob` already and are stepped by their engine: a sheet's heat
@@ -888,6 +905,20 @@ Benchmarks (`@Tag("benchmark")`, run with `:core:test`, a few seconds each (`Lav
 `LavaTickBenchmark` (sheet on a plane, channel on a slope, ponded lake; 1k/10k/100k cells: ms per
 host tick, cell updates per tick, active against total), `MagmaSystemBenchmark` (driver step),
 `WorldReadsBenchmark` (hit and miss cost), `RegionStoreBenchmark` (serialise, write, read 100k cells).
+
+Tick guard (`TickGuardTest`, 2026-12-13): realistic scenarios with the real 2 ms budget. They are
+the default site, an eruption with lava, an exact sprint, a coarse sprint, a forecast, a pre-aged
+Gaia volcano, and a save during a sprint followed by a reload. Every engine step, serve, tick, save
+and command is timed.
+
+- A call may run over its ceiling by 2 ms, the size of the largest piece of work between two looks
+  at the budget. Steps during a garbage collection are not judged.
+- Once in 1000 calls of a kind may run further, up to 6 ms over: the OS preempts the thread now and
+  then. A watcher thread records the stack of every overrun.
+- Known stalls are held to their own ceiling so that they do not grow: opening a world (lava
+  and settings read on the calling thread, about 85 ms), the first ticks after an open (regions
+  read and parsed on the world's thread), and closing a world (the rest of its save at once).
+- The worst calls per scenario go to `core/build/reports/benchmarks/TickGuard.txt`.
 
 Hosts: Fabric game tests — create, erupt, save, close and reopen the store through core, find the
 volcano and its lava; break a held lava block, reload, the cell is gone; settings command shows

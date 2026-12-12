@@ -42,8 +42,8 @@ public final class WorldVolcano {
     private GeoScale scale;
     /** The geometry field sections around this volcano are allocated in. */
     private ScaleDomain domain;
-    /** volcano.json as last handed to the store, to write it only when it changed. */
-    private String saved;
+    /** volcano.json as last handed to the store, to write it only when it changed: a tree, so its text is made on the store's writer only. */
+    private JsonObject saved;
     boolean deleted;
 
     /** A new volcano: pins what its world says now. */
@@ -431,7 +431,7 @@ public final class WorldVolcano {
         }
         plumbing = p;
         applyNodes();
-        saved = Json.bytesAsString(toJson());
+        saved = toJson();
     }
 
     public long uid() {
@@ -577,7 +577,7 @@ public final class WorldVolcano {
     boolean sync() {
         // the field of a retired vent goes once nothing of it is left to flow or to write
         for (LavaField field : lavaFields()) if (!field.id.equals("main") && vent(field.id) == null) dropLava(field.id);
-        String now = Json.bytesAsString(toJson());
+        JsonObject now = toJson();
         if (now.equals(saved)) return false;
         saved = now;
         return true;

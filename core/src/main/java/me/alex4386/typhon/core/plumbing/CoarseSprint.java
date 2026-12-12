@@ -562,8 +562,8 @@ final class CoarseSprint {
         }
         while (phase == 4 && !work.spent()) {
             if (cursor >= magmaList.size()) {
-                magmaList = null;
-                finishRead();
+                // the averages a layer at a time within the budget; the list goes once they are all done
+                if (finishRead(work)) magmaList = null;
                 break;
             }
             MagmaCells.Section sec = magmaList.get(cursor);
@@ -621,8 +621,14 @@ final class CoarseSprint {
     }
 
     /** The rings' averages, what the column holds, the bodies' excess and the body's cells: in the call that read the last section. */
-    private void finishRead() {
-        for (int i = 0; i < layers; i++) {
+    private boolean finishRead(StepBudget work) {
+        for (; finishAt < layers; finishAt++) {
+            // a layer at least, then while the budget lasts
+            if (finishAt > finishFrom && work.spent()) {
+                finishFrom = finishAt;
+                return false;
+            }
+            int i = finishAt;
             for (int j = 0; j < rings; j++) {
                 int k = at(i, j), cols = ringX[j].length;
                 t[k] = cols > 0 ? (sumT[k] + (cols - seenT[k]) * bg[i]) / cols : bg[i];
@@ -635,11 +641,17 @@ final class CoarseSprint {
                 melted[k] = cols > 0 ? sumMelted[k] / cols : 0;
                 law[k] = magmaLaw[k] * 2 > cols ? MagmaCells.law(silica[k]) : voted[k] != null && seenT[k] * 2 > cols ? voted[k] : rock[i];
             }
+            // what the column holds over its background, summed in columnJ's order as the layers are done
+            for (int j = 0; j < rings; j++) {
+                int k = at(i, j);
+                finishJ += (heat.enthalpyJPerM3(law[k], t[k]) - heat.enthalpyJPerM3(law[k], bg[i])) * cellM3(i, j);
+            }
+            work.work(1 + rings);
         }
         sumT = sumM = sumSilica = sumWater = sumCo2 = sumS = sumMelted = temps = null;
         seenT = magmaLaw = kindVotes = null;
         voted = null;
-        startJ = columnJ();
+        startJ = finishJ;
         ageAtStartS = p.ageS;
         for (Reservoir r : p.world.finder.reservoirs) {
             if (r.ownerUid != p.uid || r.cells() == 0 || r.excessM3 == 0) continue;
@@ -653,7 +665,12 @@ final class CoarseSprint {
         }
         membership();
         phase = 5;
+        return true;
     }
+
+    /** Where the averages of {@link #finishRead} go on, where they began in this call, and the column's enthalpy so far. */
+    private int finishAt, finishFrom;
+    private double finishJ;
 
     /**
      * What the column holds over its background (J), by each cell's law. Its change over the sprint is

@@ -34,5 +34,14 @@ public interface Engine {
     /** Called before the world's store is saved: mark dirty regions, prune. */
     void beforeSave();
 
+    /**
+     * {@link #beforeSave} within a budget, for a save taken in pieces: called again until it returns
+     * true. The default does it all at once.
+     */
+    default boolean beforeSave(StepBudget budget) {
+        beforeSave();
+        return true;
+    }
+
     EngineStats stats();
 }

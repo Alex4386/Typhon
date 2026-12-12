@@ -349,23 +349,29 @@ public final class LayerStore<R> {
         }
         Path file = file(regionKey);
         java.util.concurrent.CompletableFuture<byte[]> read = reading.remove(regionKey);
+        // a read the writer has not got to (it is behind the files queued before it) is not waited for: the region is read here
+        if (read != null && !read.isDone()) read = null;
         try {
             byte[] raw;
             if (read != null) {
-                // read and inflated off this thread already (or still being: then this waits for that one file)
+                // read and inflated off this thread already
                 try {
                     raw = read.join();
                 } catch (java.util.concurrent.CompletionException x) {
                     throw x.getCause() instanceof IOException ioe ? ioe : new IOException(x.getCause());
                 }
+            } else if (queuedFile(regionKey, file)) {
+                // its file is still queued on the writer: what it will hold is here, and the writer is not waited for
+                RegionLayer.Payload queued = inFlight.get(regionKey);
+                raw = queued == DELETED ? null : bytes(queued);
             } else {
                 byte[] bytes = io.read(file);
                 raw = bytes == null ? null : RegionFile.decode(bytes, layer.id(), layer.version(), regionKey);
             }
             if (raw != null) {
-                DataInputStream in = new DataInputStream(new ByteArrayInputStream(raw));
+                ByteSource in = new ByteSource(raw);
                 e.region = layer.read(regionKey, in);
-                if (in.available() != 0) throw new IOException(in.available() + " bytes left over");
+                if (in.remaining() != 0) throw new IOException(in.remaining() + " bytes left over");
                 e.unverified = new long[Keys.REGION_SECTIONS / 64];
                 java.util.Arrays.fill(e.unverified, -1L);
                 e.unverifiedCount = Keys.REGION_SECTIONS;
@@ -391,51 +397,115 @@ public final class LayerStore<R> {
      * taken stays dirty, and one whose file then cannot be written is dirty again by the next save,
      * which retries it.
      */
+    /**
+     * What the last save queued for each region whose file may not be on disk yet ({@link #DELETED}
+     * for a file being deleted): a region asked for again meanwhile is made from it, so that the world's
+     * thread never waits for the writer to get to that file. Dropped once the file is settled.
+     */
+    private final Long2ObjectOpenHashMap<RegionLayer.Payload> inFlight = new Long2ObjectOpenHashMap<>();
+    private static final RegionLayer.Payload DELETED = new RegionLayer.Payload() {
+        @Override
+        public void write(java.io.DataOutput out) {}
+
+        @Override
+        public long size() {
+            return 0;
+        }
+    };
+
+    /** Whether the region's file has an operation queued that this layer knows the outcome of. */
+    private boolean queuedFile(long regionKey, Path file) {
+        if (!inFlight.containsKey(regionKey)) return false;
+        if (io.pending(file)) return true;
+        inFlight.remove(regionKey);
+        return false;
+    }
+
+    private static byte[] bytes(RegionLayer.Payload payload) throws IOException {
+        ByteSink out = new ByteSink((int) Math.min(1 << 24, Math.max(1 << 12, payload.size())));
+        payload.write(out);
+        return out.toByteArray();
+    }
+
     void save(long sequence, int[] counts, long[] bytes) {
+        beginSave();
+        while (saveNext(sequence, counts, bytes)) {
+            // every region taken, at once
+        }
+    }
+
+    /** The dirty regions a save in pieces took, and the next of them; null between saves. */
+    private long[] saving;
+    private int savingAt;
+
+    /**
+     * Begins a save of this layer: the dirty regions are taken now, and those marked dirty from now
+     * on belong to the next save. {@link #saveNext} then writes them one at a time.
+     */
+    void beginSave() {
         if (io == null) {
             dirty.clear();
+            saving = null;
             return;
         }
         takeFailed();
         saveIndex();
-        if (dirty.isEmpty()) return;
-        LongOpenHashSet kept = null;
-        for (LongIterator it = dirty.iterator(); it.hasNext(); ) {
-            long key = it.nextLong();
-            Entry<R> e = regions.get(key);
-            if (e == null) continue;
-            layer.beforeSave(e.region);
-            Path file = file(key);
-            Long boxed = key;
-            if (layer.isEmpty(e.region)) {
-                io.delete(file, () -> failed.add(boxed));
-                counts[1]++;
-                continue;
-            }
-            RegionLayer.Payload payload;
-            try {
-                payload = layer.snapshot(e.region);
-            } catch (IOException | RuntimeException failure) {
-                io.log(System.Logger.Level.ERROR, "Typhon store: could not serialise " + file + ": " + failure);
-                counts[2]++;
-                if (kept == null) kept = new LongOpenHashSet();
-                kept.add(key);
-                continue;
-            }
-            String id = layer.id();
-            int version = layer.version();
-            io.write(file, () -> {
-                ByteArrayOutputStream buffer = new ByteArrayOutputStream((int) Math.min(1 << 24, Math.max(1 << 12, payload.size())));
-                DataOutputStream out = new DataOutputStream(buffer);
-                payload.write(out);
-                out.flush();
-                byte[] raw = buffer.toByteArray();
-                return RegionFile.encode(id, version, key, sequence, raw, raw.length);
-            }, () -> failed.add(boxed));
-            counts[0]++;
-            bytes[0] += payload.size();
-        }
+        // files the writer has settled since are read from disk again
+        if (!inFlight.isEmpty()) inFlight.long2ObjectEntrySet().removeIf(x -> !io.pending(file(x.getLongKey())));
+        saving = dirty.toLongArray();
+        savingAt = 0;
         dirty.clear();
-        if (kept != null) dirty.addAll(kept);
+    }
+
+    /** Whether a save of this layer has regions left ({@link #saveNext}). */
+    boolean saving() {
+        return saving != null && savingAt < saving.length;
+    }
+
+    /**
+     * Snapshots the next region the save took and queues its file on the writer.
+     *
+     * @return false when there was none left
+     */
+    boolean saveNext(long sequence, int[] counts, long[] bytes) {
+        if (!saving()) {
+            saving = null;
+            return false;
+        }
+        long key = saving[savingAt++];
+        Entry<R> e = regions.get(key);
+        if (e == null) return true;
+        layer.beforeSave(e.region);
+        Path file = file(key);
+        Long boxed = key;
+        if (layer.isEmpty(e.region)) {
+            io.delete(file, () -> failed.add(boxed));
+            inFlight.put(key, DELETED);
+            counts[1]++;
+            return true;
+        }
+        RegionLayer.Payload payload;
+        try {
+            payload = layer.snapshot(e.region);
+        } catch (IOException | RuntimeException failure) {
+            io.log(System.Logger.Level.ERROR, "Typhon store: could not serialise " + file + ": " + failure);
+            counts[2]++;
+            dirty.add(key); // kept for the next save
+            return true;
+        }
+        String id = layer.id();
+        int version = layer.version();
+        io.write(file, () -> {
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream((int) Math.min(1 << 24, Math.max(1 << 12, payload.size())));
+            DataOutputStream out = new DataOutputStream(buffer);
+            payload.write(out);
+            out.flush();
+            byte[] raw = buffer.toByteArray();
+            return RegionFile.encode(id, version, key, sequence, raw, raw.length);
+        }, () -> failed.add(boxed));
+        inFlight.put(key, payload);
+        counts[0]++;
+        bytes[0] += payload.size();
+        return true;
     }
 }

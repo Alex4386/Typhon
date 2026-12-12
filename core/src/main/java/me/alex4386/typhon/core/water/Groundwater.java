@@ -358,6 +358,34 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
 
     /** Makes a patch whose cells are derived (all but its edges and stability, which need its neighbours) part of the field. */
     private WaterPatch register(WaterPatch p) {
+        link(p, true);
+        derive(p, true, null);
+        return registered(p);
+    }
+
+    /**
+     * The patch being claimed goes on within the budget: its cells, then, linked into the field, its
+     * edges and stability ({@link #register} in pieces). True when it is part of the field; it steps
+     * from then on, never half derived.
+     */
+    private boolean claimOn(StepBudget budget) {
+        WaterPatch p = claiming;
+        if (p.derivePhase < 2) {
+            derive(p, true, budget);
+            if (p.derivePhase < 2) return false;
+        }
+        if (patches.get(p.key) != p) {
+            link(p, true);
+            if (budget.spent()) return false;
+        }
+        if (!derive(p, true, budget)) return false;
+        claiming = null;
+        registered(p);
+        return true;
+    }
+
+    /** Puts a patch into the field and links it with its neighbours (the first half of {@link #register}). */
+    private void link(WaterPatch p, boolean fresh) {
         long key = p.key;
         patches.put(key, p);
         patchesChanged++;
@@ -367,7 +395,10 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         Arrays.fill(p.faceS, clockS);
         link(p);
         for (int d = 0; d < 4; d++) if (p.link[d] != null) p.faceS[d] = p.link[d].faceS[d ^ 1] = Math.max(clockS, p.link[d].lastStepS);
-        derive(p, true, null);
+    }
+
+    /** A derived patch begins to step (the second half of {@link #register}). */
+    private WaterPatch registered(WaterPatch p) {
         p.rate = baseRate(p);
         p.dueS = nextDue(clockS, p.rate);
         push(p);
@@ -736,18 +767,28 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         }
         // the edges and the stability read the neighbours: a patch being claimed waits here until it is part of the field
         if (patches.get(p.key) != p) return false;
+        // the rest a row of cells at a time where it goes cell by cell, each pass whole where it does not
         if (p.derivePhase == 2) {
-            edges(p);
+            if (!rows(p, budget, this::edge)) return false;
             Arrays.fill(p.transHead, Float.NaN);
             p.transDirty = true;
-            classify(p);
             p.derivePhase = 3;
+            if (budget != null && budget.spent()) return false;
+        }
+        if (p.derivePhase == 3) {
+            classify(p);
+            p.derivePhase = 4;
             if (budget != null) {
                 budget.work(1 + (p.cells >> 4));
                 if (budget.spent()) return false;
             }
         }
-        p.stableS = stability(p);
+        if (p.derivePhase == 4) {
+            if (!rows(p, budget, this::refresh)) return false;
+            p.derivePhase = 5;
+            if (budget != null && budget.spent()) return false;
+        }
+        p.stableS = stabilityRefreshed(p);
         if (budget != null) budget.work(1 + (p.cells >> 5));
         p.derivePhase = p.deriveAt = 0;
         p.stale = false;
@@ -775,31 +816,53 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
      * Which cells hold the edge of their flow: a neighbour has no lava rock up to this one's base (none,
      * or a lower flow). The front's rubble runs through such a cell (flagged: at the size of a cell).
      */
-    private void edges(WaterPatch p) {
+    private interface CellPass {
+        void cell(WaterPatch p, int c);
+    }
+
+    /**
+     * A pass over the cells of a patch from {@code p.deriveAt}, a row at a time while the budget
+     * lasts (null: to the end). True when the last row is done; {@code p.deriveAt} is then 0.
+     */
+    private static boolean rows(WaterPatch p, StepBudget budget, CellPass pass) {
         int n = p.n;
-        for (int c = 0; c < p.cells; c++) {
-            p.lavaEdge[c] = false;
-            float base = p.lavaBase[c];
-            if (base != base) continue;
-            int cx = c % n, cz = c / n;
-            for (int d = 0; d < 4 && !p.lavaEdge[c]; d++) {
-                int nx = cx + DX[d], nz = cz + DZ[d];
-                double top;
-                if (nx >= 0 && nx < n && nz >= 0 && nz < n) {
-                    top = p.lavaTop[nz * n + nx];
-                } else {
-                    int bx = p.x(c) + DX[d] * (1 << p.shift), bz = p.z(c) + DZ[d] * (1 << p.shift);
-                    WaterPatch nb = p.link[d];
-                    if (nb != null && nb.allocated()) {
-                        top = nb.lavaTop[nb.cell(bx, bz)];
-                    } else {
-                        int known = deposits.lavaRock(bx, bz, lavaRock);
-                        if (known < 0) continue;
-                        top = known > 0 ? p.domain.scale.elevationM(lavaRock[0] + 1) : Double.NaN;
-                    }
-                }
-                p.lavaEdge[c] = !(top > base);
+        for (int c = p.deriveAt; c < p.cells; ) {
+            if (budget != null && c > p.deriveAt && budget.spent()) {
+                p.deriveAt = c;
+                return false;
             }
+            int end = Math.min(p.cells, c + n);
+            for (; c < end; c++) pass.cell(p, c);
+            if (budget != null) budget.work(n);
+        }
+        p.deriveAt = 0;
+        return true;
+    }
+
+    /** Whether a cell's lava rock ends at its side: a neighbour's lava rock is not over its base. */
+    private void edge(WaterPatch p, int c) {
+        int n = p.n;
+        p.lavaEdge[c] = false;
+        float base = p.lavaBase[c];
+        if (base != base) return;
+        int cx = c % n, cz = c / n;
+        for (int d = 0; d < 4 && !p.lavaEdge[c]; d++) {
+            int nx = cx + DX[d], nz = cz + DZ[d];
+            double top;
+            if (nx >= 0 && nx < n && nz >= 0 && nz < n) {
+                top = p.lavaTop[nz * n + nx];
+            } else {
+                int bx = p.x(c) + DX[d] * (1 << p.shift), bz = p.z(c) + DZ[d] * (1 << p.shift);
+                WaterPatch nb = p.link[d];
+                if (nb != null && nb.allocated()) {
+                    top = nb.lavaTop[nb.cell(bx, bz)];
+                } else {
+                    int known = deposits.lavaRock(bx, bz, lavaRock);
+                    if (known < 0) continue;
+                    top = known > 0 ? p.domain.scale.elevationM(lavaRock[0] + 1) : Double.NaN;
+                }
+            }
+            p.lavaEdge[c] = !(top > base);
         }
     }
 
@@ -1328,10 +1391,8 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
                 claiming = unclaimed(key);
                 if (claiming == null) continue;
             }
-            derive(claiming, true, stepBudget);
-            if (claiming.derivePhase < 2) break;
-            WaterPatch p = register(claiming);
-            claiming = null;
+            WaterPatch p = claiming;
+            if (!claimOn(stepBudget)) break;
             wake(p);
         }
         while (!broken.isEmpty() && stress != null && !stepBudget.spent()) {
@@ -1349,10 +1410,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
                 } else if (claiming.key != key) {
                     break; // another claim goes on first
                 }
-                derive(claiming, true, stepBudget);
-                if (claiming.derivePhase < 2) break;
-                register(claiming);
-                claiming = null;
+                if (!claimOn(stepBudget)) break;
             }
             broken.removeFirstLong();
             project(x, z);
@@ -1363,6 +1421,11 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             anyStale = false;
             for (WaterPatch p : patches.values()) {
                 if (!p.stale) continue;
+                // the patch whose step goes on is derived again when its step is done
+                if (heads != null && heads.p == p || p == claiming) {
+                    anyStale = true;
+                    continue;
+                }
                 // a row at a time; a patch half derived goes on in the next step
                 if (stepBudget.spent() || !derive(p, false, stepBudget)) {
                     anyStale = true;
@@ -1372,6 +1435,16 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             }
         }
         blasts(stepBudget);
+        // a patch whose sub-steps of the heads did not fit goes on first, a sub-step at a time; no other patch steps meanwhile
+        if (heads != null) {
+            WaterPatch p = heads.p;
+            if (!heads(stepBudget)) {
+                lagS = clockS - p.dueS;
+                return;
+            }
+            patchListener.accept(p.key);
+            sift(p);
+        }
         // a patch whose hydrothermal pass did not fit goes on first, chunk by chunk; no other patch steps meanwhile
         if (sweep != null) {
             WaterPatch p = sweep.p;
@@ -1387,7 +1460,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             double dt = p.stepS();
             stepBudget.work(1 + (p.cells >> 6));
             // a derive the budget cut off is finished before the patch steps (one not begun waits for the stale pass, as before)
-            if (p.stale && p.derivePhase > 0 && !derive(p, false, stepBudget)) break;
+            if (p.stale && !derive(p, false, stepBudget)) break;
             if (!step(p, Math.max(p.dueS, Math.floor(clockS / dt) * dt), stepBudget)) break;
             patchListener.accept(p.key);
             sift(p);
@@ -1611,34 +1684,81 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         double whole = t1 - p.lastStepS, most = STEPS_PER_LOOK * Math.scalb(1.0, baseRate(p)), span = Math.min(whole, most);
         // a patch at its base step that is looked at late loses the rest: said in the statistics
         if (whole > most && p.rate <= baseRate(p)) skippedS += whole - most;
-        int cells = p.cells, n = p.n;
+        int cells = p.cells;
         if (before.length < cells) before = new double[cells];
         System.arraycopy(p.head, 0, before, 0, cells);
+        Heads h = new Heads(p, t1, span, most, sigma);
         if (span > 0 && sigma > 0) {
-            double[] head = p.head;
-            double stable = p.stableS = stability(p), rain = 0, time = span * sigma;
+            double stable = p.stableS = stability(p), time = span * sigma;
             // explicit steps no longer than the stability limit: every face moves what the heads at the
             // start of the step drive, so the steady state is that of the equation and no water is lost
-            int parts = stable < Double.POSITIVE_INFINITY ? Math.max(1, (int) Math.ceil(time / stable)) : 1;
-            double part = time / parts;
+            h.parts = stable < Double.POSITIVE_INFINITY ? Math.max(1, (int) Math.ceil(time / stable)) : 1;
+            h.part = time / h.parts;
             if (old.length < cells) old = new double[cells];
-            float[] gx = p.gx, gz = p.gz, recharge = p.recharge, yield = p.yield;
-            byte[] fix = p.fix;
-            double[] old = this.old;
-            for (int k = 0; k < parts; k++) {
-                System.arraycopy(head, 0, old, 0, cells);
-                for (int c = 0; c < cells; c++) {
-                    if (fix[c] == FREE && recharge[c] != 0) {
-                        head[c] += recharge[c] * part / yield[c];
-                        rain += recharge[c] * part;
-                    }
-                    double g = gx[c];
-                    if (g != 0) flux(p, c, c + 1, g * (old[c] - old[c + 1]) * part);
-                    g = gz[c];
-                    if (g != 0) flux(p, c, c + n, g * (old[c] - old[c + n]) * part);
+        }
+        heads = h;
+        p.sweeping = true;
+        return heads(budget);
+    }
+
+    /**
+     * A patch step whose explicit sub-steps of the heads go on: they are taken a sub-step at a time
+     * (one at least) while the budget lasts, and no other patch steps until they and the step's
+     * hydrothermal pass are done ({@link #sweep}).
+     */
+    private static final class Heads {
+        final WaterPatch p;
+        final double t1, span, most, sigma;
+        int k, parts;
+        double part;
+
+        Heads(WaterPatch p, double t1, double span, double most, double sigma) {
+            this.p = p;
+            this.t1 = t1;
+            this.span = span;
+            this.most = most;
+            this.sigma = sigma;
+        }
+    }
+
+    /** The patch step whose sub-steps of the heads have parts left, or null. */
+    private Heads heads;
+
+    /**
+     * Runs the sub-steps of {@link #heads} on, then the faces, the springs and the hydrothermal pass.
+     *
+     * @return whether the step is done
+     */
+    private boolean heads(StepBudget budget) {
+        Heads h = heads;
+        WaterPatch p = h.p;
+        int cells = p.cells, n = p.n;
+        double[] head = p.head, old = this.old;
+        float[] gx = p.gx, gz = p.gz, recharge = p.recharge, yield = p.yield;
+        byte[] fix = p.fix;
+        int first = h.k;
+        for (; h.k < h.parts; h.k++) {
+            // a sub-step at least, then while the budget lasts: a sub-step goes over every cell of the patch
+            if (h.k > first && budget.spent()) return false;
+            double part = h.part, rain = 0;
+            System.arraycopy(head, 0, old, 0, cells);
+            for (int c = 0; c < cells; c++) {
+                if (fix[c] == FREE && recharge[c] != 0) {
+                    head[c] += recharge[c] * part / yield[c];
+                    rain += recharge[c] * part;
                 }
+                double g = gx[c];
+                if (g != 0) flux(p, c, c + 1, g * (old[c] - old[c + 1]) * part);
+                g = gz[c];
+                if (g != 0) flux(p, c, c + n, g * (old[c] - old[c + n]) * part);
             }
+            // booked with its sub-step: a save between two sub-steps finds the heads and the books alike
             p.budget.rainKg += rain * WATER_DENSITY * p.areaM2;
+            budget.work(1 + (cells >> 4));
+        }
+        heads = null;
+        double t1 = h.t1, span = h.span, most = h.most, sigma = h.sigma;
+        if (span > 0 && sigma > 0) {
             for (int d = 0; d < 4; d++) {
                 WaterPatch nb = p.link[d];
                 double since = Math.min(t1 - p.faceS[d], most);
@@ -1677,8 +1797,8 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         Sweep w = new Sweep(p, t1, span, java.util.Arrays.copyOf(before, cells));
         // the heads are at t1 now: were the patch saved before its pass ends, it would not step them again
         p.lastStepS = t1;
-        p.sweeping = true;
         sweep = w;
+        if (budget.spent()) return false;
         return sweep(budget);
     }
 
@@ -1783,8 +1903,13 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
      * transmissivity of the faces on the way; both only when a cell's transmissivity changed.
      */
     private double stability(WaterPatch p) {
+        for (int c = 0; c < p.cells; c++) refresh(p, c);
+        return stabilityRefreshed(p);
+    }
+
+    /** {@link #stability} once every cell's transmissivity has been brought up to date. */
+    private double stabilityRefreshed(WaterPatch p) {
         int cells = p.cells, n = p.n;
-        for (int c = 0; c < cells; c++) refresh(p, c);
         if (!p.transDirty) return p.stableS;
         float[] trans = p.trans, transZ = p.transZ, gx = p.gx, gz = p.gz;
         byte[] fix = p.fix;
@@ -2269,7 +2394,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     }
 
     boolean keep(WaterPatch p) {
-        return p.allocated() && (p.heated || p.stale || p.sweeping || p.stepS() <= KEEP_AWAKE_S);
+        return p.allocated() && (p.heated || p.stale || p.sweeping || p == claiming || p.stepS() <= KEEP_AWAKE_S);
     }
 
     @Override

@@ -32,11 +32,9 @@ public interface RegionLayer<R> {
      * once with {@link #write}.
      */
     default Payload snapshot(R region) throws IOException {
-        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(1 << 12);
-        java.io.DataOutputStream out = new java.io.DataOutputStream(buffer);
+        ByteSink out = new ByteSink(1 << 12);
         write(region, out);
-        out.flush();
-        byte[] raw = buffer.toByteArray();
+        byte[] raw = out.toByteArray();
         return new Payload() {
             @Override
             public void write(DataOutput to) throws IOException {

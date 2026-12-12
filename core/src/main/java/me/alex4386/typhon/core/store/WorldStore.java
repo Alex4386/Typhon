@@ -94,13 +94,60 @@ public final class WorldStore implements AutoCloseable {
      * carries the save sequence and is written last. Costs nothing when nothing changed.
      */
     public SaveReport save() {
+        Save save = beginSave();
+        saveSome(save, null);
+        return finishSave(save);
+    }
+
+    /** A save taken in pieces: {@link #beginSave}, {@link #saveSome} until it says done, then {@link #finishSave}. */
+    public static final class Save {
+        final long sequence, start;
+        final int[] counts = new int[3]; // written, deleted, failed to serialise
+        final long[] bytes = new long[1];
+        int layer;
+
+        Save(long sequence, long start) {
+            this.sequence = sequence;
+            this.start = start;
+        }
+    }
+
+    /** Begins a save: the dirty regions of every layer are taken now; what is marked dirty from now on goes with the next save. */
+    public Save beginSave() {
         if (closed) throw new IllegalStateException("the store is closed");
-        long start = System.nanoTime();
-        long sequence = world.saveSequence() + 1;
-        int[] counts = new int[3]; // written, deleted, failed to serialise
-        long[] bytes = new long[1];
-        for (LayerStore<?> layer : layers) layer.save(sequence, counts, bytes);
+        Save save = new Save(world.saveSequence() + 1, System.nanoTime());
+        for (LayerStore<?> layer : layers) layer.beginSave();
+        return save;
+    }
+
+    /**
+     * Snapshots the regions the save took, one at a time while the budget lasts (null: all of them),
+     * and queues their files on the writer.
+     *
+     * @return true when every region is done
+     */
+    public boolean saveSome(Save save, me.alex4386.typhon.core.job.StepBudget budget) {
+        while (save.layer < layers.size()) {
+            if (!layers.get(save.layer).saveNext(save.sequence, save.counts, save.bytes)) {
+                save.layer++;
+                continue;
+            }
+            if (budget == null) continue;
+            budget.work(REGION_WORK);
+            if (budget.spent()) return save.layer >= layers.size();
+        }
+        return true;
+    }
+
+    /** Work units of a region's snapshot: a copy of its arrays, or a serialisation of a small region. */
+    private static final int REGION_WORK = 256;
+
+    /** Ends a save whose regions are done: the changed volcanoes and then world.json are queued. */
+    public SaveReport finishSave(Save save) {
         int files = volcanoes.save();
+        int[] counts = save.counts;
+        long[] bytes = save.bytes;
+        long sequence = save.sequence;
         if (counts[0] + counts[1] + files > 0 || world.dirty() || worldFileFailed.getAndSet(false)) {
             byte[] json = Json.bytes(world.toJson(sequence));
             io.write(directory.resolve("world.json"), () -> json, () -> worldFileFailed.set(true));
@@ -108,7 +155,7 @@ public final class WorldStore implements AutoCloseable {
             files++;
             bytes[0] += json.length;
         }
-        return new SaveReport(world.saveSequence(), counts[0], counts[1], files, bytes[0], System.nanoTime() - start,
+        return new SaveReport(world.saveSequence(), counts[0], counts[1], files, bytes[0], System.nanoTime() - save.start,
                 counts[2] + io.takeFailures(directory));
     }
 

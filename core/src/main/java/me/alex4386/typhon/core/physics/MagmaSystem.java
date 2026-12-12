@@ -1,5 +1,7 @@
 package me.alex4386.typhon.core.physics;
 
+import java.util.function.BooleanSupplier;
+
 import me.alex4386.typhon.core.plumbing.MagmaFeed;
 
 /**
@@ -44,33 +46,76 @@ public final class MagmaSystem {
      * history: an eruption may start, end, or do both inside one step.
      */
     public Step step(double dtS, MagmaFeed feed, VentEnvironment env) {
+        begin(dtS, feed);
+        return advance(feed, env, null);
+    }
+
+    /** A step under way: what is left of it and what it has given so far; null between steps. */
+    private Run run;
+
+    private static final class Run {
+        final double dtS, imposed;
+        final boolean isImposed;
+        final VentOutput vent = new VentOutput();
+        double left, eruptingS;
+        boolean started, ended;
+
+        Run(double dtS, double imposed) {
+            this.dtS = dtS;
+            this.imposed = imposed;
+            this.isImposed = imposed == imposed;
+            this.left = dtS;
+        }
+    }
+
+    /** Starts a step of {@code dtS} seconds, to be taken by {@link #advance}; a step under way is dropped. */
+    public void begin(double dtS, MagmaFeed feed) {
+        run = new Run(dtS, feed.imposedFluxM3PerS());
+    }
+
+    /** Whether a step begun is not finished yet. */
+    public boolean stepping() {
+        return run != null;
+    }
+
+    /**
+     * Goes on with the step begun: at least one sub-step, then more until {@code stop} says to stop
+     * (null: to the end). The sub-steps are the same however the step is cut, so the history is too.
+     *
+     * @return the step's results once it is finished, else null
+     */
+    public Step advance(MagmaFeed feed, VentEnvironment env, BooleanSupplier stop) {
+        Run r = run;
         ConduitConfig c = config;
-        boolean started = false, ended = false;
-        VentOutput vent = new VentOutput();
-        double eruptingS = 0, imposed = feed.imposedFluxM3PerS();
-        boolean isImposed = imposed == imposed;
-        for (double left = dtS, dt; left > 0; left -= dt) {
+        double dtS = r.dtS, imposed = r.imposed;
+        boolean isImposed = r.isImposed;
+        VentOutput vent = r.vent;
+        boolean first = true;
+        for (double dt; r.left > 0; r.left -= dt) {
+            // each call takes one sub-step at least
+            if (!first && stop != null && stop.getAsBoolean()) return null;
+            first = false;
             ConduitInput in = new ConduitInput(feed.conduitLengthM(), feed.conduitRadiusM(), feed.meanCrustDensityKgPerM3(), c);
             Magma magma = feed.magma();
             VentOutput now = feed.open() && magma != null ? Conduit.solve(in, magma, feed.overpressurePa(), env) : null;
             if (isImposed) {
                 // an imposed-flux boundary: the conduit carries what the user set until the user closes it
                 if (now == null || !(imposed > 0)) {
-                    if (erupting) ended = true;
+                    if (erupting) r.ended = true;
                     erupting = false;
                     break;
                 }
                 if (!erupting) {
-                    erupting = started = true;
+                    erupting = r.started = true;
                     eruptionElapsedS = eruptedM3 = 0;
                     classifier.reset();
                 }
-                dt = left;
+                dt = r.left;
                 if (now.drainM3PerS > 0) now.scaleRates(imposed / now.drainM3PerS);
                 feed.withdraw(imposed * dt, now);
                 eruptedM3 += imposed * dt;
                 eruptionElapsedS += dt;
-                eruptingS += dt;
+                r.eruptingS += dt;
                 classifier.observe(now, dt);
                 vent.add(now, dt / dtS);
                 continue;
@@ -80,12 +125,12 @@ public final class MagmaSystem {
                     || !erupting && plug == plug && feed.overpressurePa() < plug) {
                 if (erupting) {
                     erupting = false;
-                    ended = true;
+                    r.ended = true;
                 }
                 break; // between eruptions the feed pressurises itself; a plugged conduit waits for its plug to break
             }
             if (!erupting) {
-                erupting = started = true;
+                erupting = r.started = true;
                 eruptionElapsedS = eruptedM3 = 0;
                 classifier.reset();
             }
@@ -96,7 +141,7 @@ public final class MagmaSystem {
             double balance = supply / conductance, relaxationS = capacity / conductance;
             double gap = Math.abs(now.drivingPressurePa - balance);
             double allowed = MAX_CHANGE_PER_SUBSTEP * now.drivingPressurePa;
-            dt = gap > allowed ? Math.min(left, -relaxationS * Math.log(1 - allowed / gap)) : left;
+            dt = gap > allowed ? Math.min(r.left, -relaxationS * Math.log(1 - allowed / gap)) : r.left;
             double change = (now.drivingPressurePa - balance) * Math.expm1(-dt / relaxationS);
             double erupted = supply * dt - capacity * change;
             now.scaleRates(erupted / (now.drainM3PerS * dt));
@@ -104,13 +149,13 @@ public final class MagmaSystem {
             feed.withdraw(erupted, now);
             eruptedM3 += erupted;
             eruptionElapsedS += dt;
-            eruptingS += dt;
+            r.eruptingS += dt;
             classifier.observe(now, dt);
             vent.add(now, dt / dtS);
         }
-
+        run = null;
         double tremor = c.seismicEfficiency * vent.drainM3PerS * vent.drivingPressurePa;
         // quakes (stress.Seismicity), uplift and the gas that leaks between eruptions are the plumbing's (Deformation, outgassing)
-        return new Step(vent, new Unrest(0, 0, tremor, 0, vent.gasKgPerS), started, ended, eruptingS);
+        return new Step(vent, new Unrest(0, 0, tremor, 0, vent.gasKgPerS), r.started, r.ended, r.eruptingS);
     }
 }

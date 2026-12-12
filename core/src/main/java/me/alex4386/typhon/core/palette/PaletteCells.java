@@ -199,6 +199,32 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
         return columns.get(Keys.column(Keys.regionX(region.key), Keys.regionZ(region.key))) > 0;
     }
 
+    /** A copy of the region's sections: the world's thread copies, the writer packs ({@link #write}). */
+    @Override
+    public Payload snapshot(Region region) {
+        Region copy = new Region(region.key);
+        for (int i = 1; i < region.table.size(); i++) copy.table.add(region.table.get(i));
+        long size = 3;
+        for (int s = 0; s < Keys.REGION_SECTIONS; s++) {
+            if (region.sections[s] == null) continue;
+            copy.sections[s] = region.sections[s].clone();
+            size += 4 + 4096 / 8;
+        }
+        System.arraycopy(region.counts, 0, copy.counts, 0, region.counts.length);
+        long bytes = size;
+        return new Payload() {
+            @Override
+            public void write(DataOutput out) throws IOException {
+                PaletteCells.this.write(copy, out);
+            }
+
+            @Override
+            public long size() {
+                return bytes;
+            }
+        };
+    }
+
     /**
      * Format: the table of the entries in use (kind name, silica class name, vanilla id; no
      * ordinals), then per section with entries its index in the region, a small palette of table

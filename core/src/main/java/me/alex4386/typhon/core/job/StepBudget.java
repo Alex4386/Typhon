@@ -2,17 +2,27 @@ package me.alex4386.typhon.core.job;
 
 /**
  * What a piece of work may spend in one call: wall time, or (for tests that must come out the same
- * on every machine) a number of work units. The clock is read once every {@value #SAMPLE} work units
- * ({@link #work}), so asking {@link #spent} in an inner loop is one comparison.
+ * on every machine) a number of work units. The clock is read at most once every {@value #SAMPLE}
+ * work units ({@link #work}), so asking {@link #spent} in an inner loop is one comparison.
+ *
+ * <p>A unit is meant to be about a microsecond, but callers can only guess what their work costs.
+ * So a budget of time does not trust the guess: it reads the clock after the first unit, and widens
+ * the gap between two reads (doubling it, up to {@value #SAMPLE} units) only while the units between
+ * two reads take less than {@value #SAMPLE_TARGET_NANOS} ns; it narrows it again when they take more.
+ * Work counted too low then overruns by about one call to {@link #work}, not by {@value #SAMPLE} of
+ * them. A budget of units ({@link #ofUnits}) and an unlimited one never read the clock.
  *
  * <p>Not thread-safe: a budget belongs to the thread that runs the work.
  */
 public final class StepBudget {
     /** Work units between two looks at the clock. */
     public static final int SAMPLE = 64;
+    /** Wall time the units between two looks at the clock should take at most (ns). */
+    public static final long SAMPLE_TARGET_NANOS = 20_000;
 
     private long deadline;
-    private int untilSample;
+    private int untilSample, interval;
+    private long sampledAt;
     private boolean spent;
     private long units;
     /** Units after which the budget is spent, or {@code Long.MAX_VALUE} for a budget of time. */
@@ -44,7 +54,9 @@ public final class StepBudget {
         // an unlimited budget must stay unlimited when nanoTime is negative
         deadline = nanos == Long.MAX_VALUE ? Long.MAX_VALUE : now + Math.max(0, nanos);
         spent = nanos <= 0;
-        untilSample = SAMPLE;
+        interval = deadline == Long.MAX_VALUE ? SAMPLE : 1;
+        untilSample = interval;
+        sampledAt = now;
         units = 0;
         unitLimit = Long.MAX_VALUE;
     }
@@ -72,8 +84,17 @@ public final class StepBudget {
         units += n;
         if (units >= unitLimit) spent = true;
         if ((untilSample -= n) > 0) return;
-        untilSample = SAMPLE;
-        if (deadline != Long.MAX_VALUE && System.nanoTime() - deadline >= 0) spent = true;
+        if (deadline == Long.MAX_VALUE) {
+            untilSample = SAMPLE;
+            return;
+        }
+        long now = System.nanoTime(), took = now - sampledAt;
+        sampledAt = now;
+        if (now - deadline >= 0) spent = true;
+        // the units since the last look were cheap: look less often; dear: more often
+        if (took < SAMPLE_TARGET_NANOS / 2) interval = Math.min(SAMPLE, interval << 1);
+        else if (took > SAMPLE_TARGET_NANOS) interval = Math.max(1, interval >> 1);
+        untilSample = interval;
     }
 
     /** Work units counted since the last {@link #reset}. */

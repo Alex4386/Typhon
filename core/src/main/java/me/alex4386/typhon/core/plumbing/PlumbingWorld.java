@@ -392,6 +392,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         double dt = this.clockS == this.clockS ? Math.max(0, clockS - this.clockS) : 0;
         // after a load the marks are drawn again first; until they are, the plumbing's clock waits (no time is lost)
         if (marksStale && !remark(budget)) return;
+        // a volcano's step whose conduits the budget cut goes on first, with nothing else moving; the clock waits (no time is lost)
+        if (midStep()) {
+            finishSteps(budget);
+            return;
+        }
         this.clockS = clockS;
         if (volcanoes.isEmpty() && leaving.isEmpty() && cells.sectionCount() == 0) return;
         requestColumns();
@@ -983,10 +988,36 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
 
     @Override
     public void beforeSave() {
+        finishSteps(StepBudget.unlimited());
         // a coarse sprint writing its column back is saved as it stands, with the cursor that writes the rest (Plumbing.toJson)
         for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).beforeSave();
         cells.beforeSave();
         deformation.beforeSave();
+    }
+
+    private boolean midStep() {
+        for (int i = 0; i < volcanoes.size(); i++) if (volcanoes.get(i).midStep()) return true;
+        return false;
+    }
+
+    /** Takes the rest of the volcanoes' steps whose conduits were cut, within the budget; true once none is under way. */
+    private boolean finishSteps(StepBudget budget) {
+        boolean done = true;
+        for (int i = 0; i < volcanoes.size(); i++) done &= volcanoes.get(i).finishStep(budget);
+        return done;
+    }
+
+    /**
+     * {@link #beforeSave()} with the volcanoes' steps under way finished and the sources the deformation
+     * still adds row by row added, within the budget, first.
+     */
+    @Override
+    public boolean beforeSave(StepBudget budget) {
+        if (!finishSteps(budget) || !cells.beforeSave(budget)) return false;
+        deformation.drain(budget);
+        if (deformation.pendingSources() > 0) return false;
+        beforeSave();
+        return true;
     }
 
     /** Active: cells of molten magma. Sleeping: the other cells that hold magma or a sheet. */

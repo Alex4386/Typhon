@@ -389,7 +389,7 @@ public final class LavaField {
         ahead = world == null ? (int) Math.clamp(Math.ceil(elapsed / dt), 1, 4) : 0;
         if (world != null) {
             lava.adopt(world);
-            lava.refreshTerrain();
+            lava.refreshTerrain(stepBudget);
         }
         if (!recheck.isEmpty()) {
             // columns that were not cached when their cells were to be written have been read since

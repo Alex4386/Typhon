@@ -26,12 +26,16 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@code <name>.tmp}, forced to disk and renamed over the old one, so a crash leaves either the
  * old file or the new one, never half of one.
  *
- * <p>Reading does not wait for the writer, except for the very path (or a folder above or below it)
- * that an operation is still queued for: a save in progress costs the world thread nothing when it
- * reads another file.
+ * <p>Reading does not wait for the writer: a file whose write or deletion is queued is answered from
+ * the queue, and only a path that a folder's move or deletion still bears on is waited for. A save in
+ * progress costs the world thread nothing when it reads.
  */
 public final class StoreIo implements AutoCloseable {
-    /** What to write, built on the writer thread (compression and checksums are not the world thread's work). */
+    /**
+     * What to write, built on the writer thread (compression and checksums are not the world thread's
+     * work). A read of the file while it is queued builds it again on the reader's thread, so it must
+     * give the same bytes each time.
+     */
     public interface Content {
         byte[] bytes() throws IOException;
     }
@@ -92,6 +96,7 @@ public final class StoreIo implements AutoCloseable {
      *     still there): the caller marks its data as unsaved again. May be null.
      */
     public void write(Path file, Content content, Runnable onFailure) {
+        if (writer != null) ahead.put(file, content);
         run("write " + file, onFailure, file, null, () -> {
             byte[] bytes = content.bytes();
             Files.createDirectories(file.getParent());
@@ -113,6 +118,7 @@ public final class StoreIo implements AutoCloseable {
 
     /** {@link #delete(Path)}; {@code onFailure} as for {@link #write(Path, Content, Runnable)}. */
     public void delete(Path path, Runnable onFailure) {
+        if (writer != null) ahead.put(path, GONE);
         run("delete " + path, onFailure, path, null, () -> deleteTree(path));
     }
 
@@ -156,6 +162,37 @@ public final class StoreIo implements AutoCloseable {
         settle(path);
     }
 
+    // ---- what is queued, for reads that do not wait for the writer ----
+
+    /**
+     * The newest content queued for each file whose write or deletion is not done ({@link #GONE} for a
+     * deletion). A read of such a file is answered from here on the caller's thread, and the caller
+     * does not wait for the writer to get to it: a world opened again on the folder another one is
+     * still writing reads what that one queued, not what is on disk yet.
+     */
+    private final ConcurrentHashMap<Path, Object> ahead = new ConcurrentHashMap<>();
+    private static final Object GONE = new Object();
+
+    /** The queued content of exactly this file, if nothing else queued (a folder's move or deletion) bears on it; else null. */
+    private Object ahead(Path path) {
+        Object a = ahead.get(path);
+        if (a == null) return null;
+        for (Path busy : pending.keySet()) {
+            if (busy.equals(path)) continue;
+            if (path.startsWith(busy) || busy.startsWith(path) && !ahead.containsKey(busy)) return null;
+        }
+        return a;
+    }
+
+    /** Whether everything queued in a folder is a file's write or deletion this store knows the outcome of. */
+    private boolean known(Path directory) {
+        for (Path busy : pending.keySet()) {
+            if (directory.startsWith(busy) && !busy.equals(directory)) return false;
+            if (busy.startsWith(directory) && !ahead.containsKey(busy)) return false;
+        }
+        return true;
+    }
+
     /** The last operation queued on each path that is still queued or running. */
     private final ConcurrentHashMap<Path, java.util.concurrent.CompletableFuture<Void>> last = new ConcurrentHashMap<>();
 
@@ -163,6 +200,8 @@ public final class StoreIo implements AutoCloseable {
 
     /** The bytes of a file, or null if there is none. */
     public byte[] read(Path file) throws IOException {
+        Object queued = ahead(file);
+        if (queued != null) return queued == GONE ? null : ((Content) queued).bytes();
         settle(file);
         try {
             return Files.readAllBytes(file);
@@ -173,7 +212,9 @@ public final class StoreIo implements AutoCloseable {
 
     /** The names of the files in a folder; none if it does not exist. */
     public java.util.List<String> list(Path directory) {
-        settle(directory);
+        // what is queued in it is known: the folder as it will be, from the disk and the queue, without waiting
+        boolean known = writer != null && queued.get() > 0 && known(directory);
+        if (!known) settle(directory);
         java.util.List<String> names = new java.util.ArrayList<>();
         try (java.util.stream.Stream<Path> files = Files.list(directory)) {
             files.forEach(file -> names.add(file.getFileName().toString()));
@@ -182,10 +223,27 @@ public final class StoreIo implements AutoCloseable {
         } catch (IOException e) {
             log.log(Level.ERROR, "Typhon store: could not list " + directory + ": " + e);
         }
+        if (known) {
+            // a file the writer is replacing shows as its .tmp meanwhile
+            names.removeIf(name -> name.endsWith(".tmp"));
+            for (java.util.Map.Entry<Path, Object> e : ahead.entrySet()) {
+                Path path = e.getKey();
+                if (!path.startsWith(directory) || path.equals(directory)) continue;
+                String name = directory.relativize(path).getName(0).toString();
+                boolean child = path.getParent().equals(directory);
+                if (e.getValue() != GONE) {
+                    if (!names.contains(name)) names.add(name);
+                } else if (child) {
+                    names.remove(name);
+                }
+            }
+        }
         return names;
     }
 
     public boolean exists(Path path) {
+        Object queued = ahead(path);
+        if (queued != null) return queued != GONE;
         settle(path);
         return Files.exists(path);
     }
@@ -272,6 +330,8 @@ public final class StoreIo implements AutoCloseable {
 
     private void run(String what, Runnable onFailure, Path path, Path other, Operation operation) {
         java.util.concurrent.CompletableFuture<Void> done = new java.util.concurrent.CompletableFuture<>();
+        // what this operation put ahead of the disk: gone from there once the disk has it (unless a newer one replaced it)
+        Object aheadOf = writer == null ? null : ahead.get(path);
         Runnable task = () -> {
             try {
                 operation.run();
@@ -286,6 +346,7 @@ public final class StoreIo implements AutoCloseable {
                 queued.decrementAndGet();
                 last.remove(path, done);
                 if (other != null) last.remove(other, done);
+                if (aheadOf != null) ahead.remove(path, aheadOf);
                 done.complete(null);
             }
         };

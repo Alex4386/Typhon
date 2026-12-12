@@ -464,7 +464,7 @@ class RegionStoreTest {
     }
 
     @Test
-    void aReadDoesNotWaitForTheWriterUnlessItIsItsOwnFile() throws Exception {
+    void aReadDoesNotWaitForTheWriter() throws Exception {
         java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1),
                 release = new java.util.concurrent.CountDownLatch(1);
         Path slow = dir.resolve("slow.bin"), other = dir.resolve("other.bin");
@@ -489,7 +489,7 @@ class RegionStoreTest {
                 assertNull(threaded.read(dir.resolve("regions/none.bin")));
                 assertTrue(threaded.exists(other));
             });
-            // its own file is waited for
+            // its own file is answered from the queue: what was queued, built again on this thread
             Thread releaser = new Thread(() -> {
                 try {
                     Thread.sleep(100);
@@ -501,6 +501,7 @@ class RegionStoreTest {
             releaser.start();
             assertArrayEquals(new byte[] {1}, threaded.read(slow));
             releaser.join();
+            threaded.await(slow);
             assertFalse(threaded.pending(slow));
         }
         assertTrue(log.isEmpty(), log.toString());

@@ -561,8 +561,20 @@ public final class MagmaCells {
     }
 
     void beforeSave() {
-        for (MagmaLayer.Region region : regions) {
+        beforeSave(me.alex4386.typhon.core.job.StepBudget.unlimited());
+    }
+
+    /** The next region {@link #beforeSave(me.alex4386.typhon.core.job.StepBudget)} looks at. */
+    private int pruneAt;
+
+    /** Takes out the sections that hold nothing any more, region by region within the budget; true once all are looked at. */
+    boolean beforeSave(me.alex4386.typhon.core.job.StepBudget budget) {
+        for (; pruneAt < regions.size(); pruneAt++) {
+            if (budget.spent()) return false;
+            MagmaLayer.Region region = regions.get(pruneAt);
             if (!region.dirty) continue;
+            // a look at a section's cells is some microseconds
+            budget.work(4 * region.sections.size());
             region.dirty = false;
             // a section that holds nothing any more is not kept
             for (var it = region.sections.int2ObjectEntrySet().iterator(); it.hasNext(); ) {
@@ -576,6 +588,8 @@ public final class MagmaCells {
             }
             layer.markDirty(region.key);
         }
+        pruneAt = 0;
+        return true;
     }
 
     /** Whether block expression still keeps something with the section: blocks it drew, rock to write, cells to bake, booked ore. */

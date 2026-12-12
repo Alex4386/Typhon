@@ -1,0 +1,454 @@
+package me.alex4386.typhon.core.world;
+
+import me.alex4386.typhon.core.engine.EngineSet;
+import me.alex4386.typhon.core.lava.LavaConfig;
+import me.alex4386.typhon.core.lava.LavaField;
+import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.plumbing.ControlMode;
+import me.alex4386.typhon.core.plumbing.Forecast;
+import me.alex4386.typhon.core.plumbing.Plumbing;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.settings.SettingsLayer;
+import me.alex4386.typhon.core.settings.WorldProfile;
+import me.alex4386.typhon.core.store.StoreIo;
+import me.alex4386.typhon.core.testing.BenchmarkReport;
+import me.alex4386.typhon.core.testing.TestWorld;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.lang.management.GarbageCollectorMXBean;
+import java.lang.management.ManagementFactory;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The simulation never stalls a server tick. A world is run as a host runs it, with the real
+ * {@code budget.tickMillis} (2 ms), through the scenarios a server meets: the default site living,
+ * an eruption with lava, an exact sprint, a coarse sprint with its write-back, a forecast, a new
+ * volcano pre-aged as Gaia ages one, saves during a sprint, and a reload. The wall time of every
+ * call the server thread makes into the runtime is recorded, and of every engine step inside a tick.
+ *
+ * <p>What each call may take is what the design gives it ({@link WorldRuntime#tick}, {@link WorldRuntime#serveAll}):
+ * <ul>
+ *   <li>an engine step: the world's slice, {@code B} = 2 ms, at most;</li>
+ *   <li>a tick: {@code B} for the engines, then at least {@code B/8} for the inspect tool and {@code B/8}
+ *       for the world's jobs: {@code 1.25 B};</li>
+ *   <li>a serve: a quarter of {@code B} for stored lava taken up and a quarter for the reads and
+ *       writes, at least 0.1 ms each: {@code 0.5 B};</li>
+ *   <li>a save, a close, an open and a create: one slice, {@code B}. Their work goes to the store's writer
+ *       (open and close are known stalls, below).</li>
+ * </ul>
+ *
+ * <p>Tolerance: {@link #TOLERANCE_NANOS} on top of the ceiling. A budget is looked at between pieces
+ * of work (a section, a row of cells, a region's snapshot), so a step runs over by its last piece; the
+ * largest pieces now take up to about 2 ms (a water patch's sub-step, a volcano's file as a tree, a
+ * column pass of the coarse model). A step during which the garbage collector ran is not judged: a
+ * collection pauses every thread, it is not this code's work, and it is counted in the report instead.
+ *
+ * <p>Outliers: the operating system preempts the test's thread now and then (Windows schedules in
+ * quanta of about 15 ms, and the store's writer, the worker pool and the build run beside the test).
+ * A stall the code makes comes back at the same place (every save, every region read); a preemption
+ * does not. So a kind of call may run over its ceiling and the tolerance at most once in
+ * {@value #OUTLIER_CALLS} calls (once at least), and never by more than {@value #OUTLIER_FACTOR} times
+ * the tolerance. Every overrun is printed with the stack a watcher thread took while it ran.
+ *
+ * <p>Known stalls, not fixed yet, are reported and held to a ceiling of their own so that they do not
+ * grow ({@link #KNOWN}): opening a world reads its stored lava and settings on the calling thread,
+ * the regions an engine asks for first after an open are read and parsed on the world's thread, and
+ * closing a world takes the rest of its save at once.
+ *
+ * <p>JIT warm-up: every scenario is run once unmeasured before the measured pass. Until the JIT
+ * compiles a method it is interpreted, tens of times slower, and the first time a scenario runs
+ * would measure the JVM's start, which a server pays once, not the budget. The measured pass runs the
+ * same scenarios in fresh worlds.
+ */
+class TickGuardTest {
+    static final Magma BASALT = new Magma(50, 1150, 0.1, 0);
+    /** What a step may run over its ceiling: one piece of work plus the scheduler's jitter (see the class comment). */
+    static final long TOLERANCE_NANOS = 2_000_000;
+    /** A kind of call may run over once in this many calls (see the class comment). */
+    static final int OUTLIER_CALLS = 1000;
+    /** ... by at most this many times the tolerance. */
+    static final int OUTLIER_FACTOR = 3;
+    /** Ticks after a world is opened whose calls are counted as {@code "... after open"}. */
+    static final int AFTER_OPEN_TICKS = 200;
+    /**
+     * Known stalls and the most each may take (ns), from what they take now with room to spare: they
+     * are defects, held so that they do not grow while they wait to be fixed.
+     */
+    static final Map<String, Long> KNOWN = Map.of(
+            "open", 400_000_000L,
+            "close", 40_000_000L,
+            "tick after open", 60_000_000L,
+            "serve after open", 60_000_000L,
+            "engine water after open", 60_000_000L,
+            "engine gas after open", 60_000_000L,
+            "engine geo after open", 60_000_000L,
+            "engine lava after open", 60_000_000L,
+            "engine caves after open", 60_000_000L);
+    static final int GROUND = 64;
+
+    @TempDir
+    Path dir;
+
+    /** One kind of call: how many, the worst, and the total. */
+    static final class Stat {
+        final long ceiling;
+        long count, worst, total, gcSkipped;
+        /** The calls that ran over the ceiling and the tolerance: what each took and where it was. */
+        final List<String> over = new ArrayList<>();
+        long worstOver;
+
+        Stat(long ceiling) {
+            this.ceiling = ceiling;
+        }
+    }
+
+    /** The calls of one scenario. */
+    static final class Guard {
+        final String scenario;
+        final boolean measured;
+        final long budget;
+        final Map<String, Stat> stats = new LinkedHashMap<>();
+        final List<String> failures = new ArrayList<>();
+
+        Guard(String scenario, boolean measured, long budget) {
+            this.scenario = scenario;
+            this.measured = measured;
+            this.budget = budget;
+        }
+
+        void record(String what, long nanos, long ceiling, boolean gc) {
+            record(what, nanos, ceiling, gc, null);
+        }
+
+        void record(String what, long nanos, long ceiling, boolean gc, StackTraceElement[] stack) {
+            Stat s = stats.computeIfAbsent(what, k -> new Stat(ceiling));
+            if (gc) {
+                s.gcSkipped++;
+                return;
+            }
+            s.count++;
+            s.total += nanos;
+            s.worst = Math.max(s.worst, nanos);
+            if (nanos > ceiling + TOLERANCE_NANOS) {
+                s.worstOver = Math.max(s.worstOver, nanos);
+                if (s.over.size() < 10)
+                    s.over.add(String.format("%s: %s took %.3f ms, ceiling %.3f ms + %.1f ms", scenario, what, nanos / 1e6, ceiling / 1e6,
+                            TOLERANCE_NANOS / 1e6) + Watcher.where(stack));
+                else s.over.add("");
+            }
+        }
+
+        /** The calls after an open are counted apart while this is above 0. */
+        int afterOpen;
+
+        String name(String what) {
+            return afterOpen > 0 ? what + " after open" : what;
+        }
+
+        /** What fails: kinds of call that ran over more often or further than an outlier may, and known stalls past their ceiling. */
+        void judge() {
+            for (Map.Entry<String, Stat> e : stats.entrySet()) {
+                Stat s = e.getValue();
+                if (s.over.isEmpty()) continue;
+                Long known = KNOWN.get(e.getKey());
+                boolean fails;
+                if (known != null) fails = s.worst > known;
+                else fails = s.over.size() > Math.max(1, (s.count + OUTLIER_CALLS - 1) / OUTLIER_CALLS)
+                        || s.worstOver > s.ceiling + OUTLIER_FACTOR * TOLERANCE_NANOS;
+                if (!fails) continue;
+                for (String o : s.over) if (!o.isEmpty()) failures.add(o);
+            }
+        }
+
+        <T> T time(String what, long ceiling, java.util.function.Supplier<T> call) {
+            long gc = gcCount();
+            watcher.begin(ceiling + TOLERANCE_NANOS);
+            long t0 = System.nanoTime();
+            T result = call.get();
+            long took = System.nanoTime() - t0;
+            record(what, took, ceiling, gcCount() != gc, watcher.end());
+            return result;
+        }
+
+        void run(String what, long ceiling, Runnable call) {
+            time(what, ceiling, () -> {
+                call.run();
+                return null;
+            });
+        }
+
+        /** One server tick: the tick, its engines one by one, and the serve. */
+        void tick(WorldRuntime runtime) {
+            long gc = gcCount();
+            watcher.begin(budget + budget / 4 + TOLERANCE_NANOS);
+            long t0 = System.nanoTime();
+            runtime.tick(1);
+            long took = System.nanoTime() - t0;
+            StackTraceElement[] stack = watcher.end();
+            boolean collected = gcCount() != gc;
+            record(name("tick"), took, budget + budget / 4, collected, stack);
+            EngineSet engines = runtime.engines;
+            for (int i = 0; i < engines.engines().size(); i++)
+                record(name("engine " + engines.engines().get(i).id()), engines.stats(i).lastNanos(), budget, collected);
+            run(name("serve"), Math.max(budget / 2, 200_000), runtime::serveAll);
+            if (afterOpen > 0) afterOpen--;
+        }
+
+        void ticks(WorldRuntime runtime, int n) {
+            for (int i = 0; i < n; i++) tick(runtime);
+        }
+    }
+
+    /**
+     * Where the test's thread was when a call ran over: a watcher thread looks all the time and takes
+     * the stack of a call that has run longer than its ceiling and the tolerance. A failure says where
+     * the time went.
+     */
+    static final class Watcher {
+        private final Thread target = Thread.currentThread();
+        private volatile long startNanos, limitNanos;
+        private volatile StackTraceElement[] stack;
+        private final Thread thread = new Thread(this::watch, "tick-guard-watcher");
+        private volatile boolean stop;
+
+        Watcher() {
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        void begin(long limit) {
+            stack = null;
+            limitNanos = limit;
+            startNanos = System.nanoTime();
+        }
+
+        /** The stack taken during the call, or null. */
+        StackTraceElement[] end() {
+            startNanos = 0;
+            return stack;
+        }
+
+        private void watch() {
+            while (!stop) {
+                long start = startNanos;
+                if (start != 0 && stack == null && System.nanoTime() - start > limitNanos) {
+                    StackTraceElement[] s = target.getStackTrace();
+                    if (startNanos == start) stack = s;
+                }
+                // a park sleeps a whole timer tick on some systems (15 ms on Windows): the watcher spins, on a core of its own
+                Thread.onSpinWait();
+            }
+        }
+
+        void close() {
+            stop = true;
+        }
+
+        static String where(StackTraceElement[] stack) {
+            if (stack == null) return "";
+            StringBuilder b = new StringBuilder();
+            int shown = 0;
+            for (StackTraceElement e : stack) {
+                if (!e.getClassName().startsWith("me.alex4386")) continue;
+                if (e.getClassName().contains("TickGuardTest")) break;
+                b.append(System.lineSeparator()).append("      at ").append(e);
+                if (++shown == 14) break;
+            }
+            return b.toString();
+        }
+    }
+
+    static Watcher watcher;
+
+    static long gcCount() {
+        long n = 0;
+        for (GarbageCollectorMXBean bean : ManagementFactory.getGarbageCollectorMXBeans()) n += Math.max(0, bean.getCollectionCount());
+        return n;
+    }
+
+    private final List<String> log = new ArrayList<>();
+
+    private SettingsLayer global() {
+        return new SettingsLayer(SettingsLayer.Level.GLOBAL, "global", null, WorldProfile.NONE);
+    }
+
+    /** Rock from Y -64 to Y 100 over a square of 2 * GROUND blocks, saved in its own folder. */
+    private TestWorld world(String name) throws IOException {
+        TestWorld world = new TestWorld();
+        world.saveDirectory = Files.createDirectories(dir.resolve(name));
+        world.ground(-GROUND, -GROUND, GROUND - 1, GROUND - 1, -64, 100);
+        return world;
+    }
+
+    private interface Scenario {
+        void run(Guard guard, TestWorld world, StoreIo io) throws IOException;
+    }
+
+    private Guard scenario(String name, boolean measured, Scenario scenario) throws IOException {
+        long budget = (long) (global().get(Settings.BUDGET_TICK_MILLIS) * 1e6);
+        Guard guard = new Guard(name, measured, budget);
+        StoreIo io = StoreIo.threaded("typhon-io-test", (level, message) -> log.add(message));
+        try {
+            scenario.run(guard, world((measured ? "m-" : "w-") + name.replace(' ', '-')), io);
+        } finally {
+            io.close();
+        }
+        return guard;
+    }
+
+    private WorldRuntime open(Guard g, TestWorld world, StoreIo io) {
+        return g.time("open", g.budget, () -> {
+            try {
+                return WorldRuntime.open(world, "w", global(), io);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+    }
+
+    private static void close(Guard g, WorldRuntime runtime) {
+        g.run("close", g.budget, runtime::close);
+    }
+
+    /** A volcano of the default site: dynamics, with the default supply and source, as Gaia makes one. */
+    private static WorldVolcano create(Guard g, WorldRuntime runtime, String name, int x, int z) {
+        WorldVolcano v = g.time("create", g.budget, () -> runtime.create(name, x, 100, z));
+        g.time("mode", g.budget, () -> v.mode(ControlMode.DYNAMICS));
+        return v;
+    }
+
+    /** The host's world save: begun at once, taken in pieces in the ticks that follow (they are measured as ticks). */
+    private static void save(Guard g, WorldRuntime runtime) {
+        var handle = g.time("save", g.budget, runtime::saveInPieces);
+        for (int i = 0; i < 10_000 && !handle.isDone(); i++) g.tick(runtime);
+        assertTrue(handle.succeeded(), "the save is done: " + handle.state());
+    }
+
+    private static void sprintToEnd(Guard g, WorldRuntime runtime, Plumbing p, int maxTicks, int saveEvery) {
+        for (int i = 0; i < maxTicks && p.sprinting(); i++) {
+            g.tick(runtime);
+            if (saveEvery > 0 && i % saveEvery == saveEvery - 1) save(g, runtime);
+        }
+    }
+
+    private final Map<String, Scenario> scenarios = new LinkedHashMap<>();
+
+    {
+        scenarios.put("default site", (g, world, io) -> {
+            WorldRuntime runtime = open(g, world, io);
+            create(g, runtime, "Etna", 0, 0);
+            g.ticks(runtime, 1200);
+            save(g, runtime);
+            close(g, runtime);
+        });
+        scenarios.put("eruption with lava", (g, world, io) -> {
+            WorldRuntime runtime = open(g, world, io);
+            WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+            g.ticks(runtime, 20);
+            g.time("open vent", g.budget, () -> v.openManual(v.mainVent().name()));
+            LavaField field = v.lava("main", new LavaConfig(), v.record.ventX, v.record.ventZ);
+            field.source(v.record.ventX, v.record.ventZ, 40, BASALT);
+            g.ticks(runtime, 1200);
+            save(g, runtime);
+            close(g, runtime);
+        });
+        scenarios.put("exact sprint", (g, world, io) -> {
+            WorldRuntime runtime = open(g, world, io);
+            WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+            g.ticks(runtime, 20);
+            g.run("sprint", g.budget, () -> v.plumbing.sprint(100, true, true));
+            sprintToEnd(g, runtime, v.plumbing, 3000, 400);
+            close(g, runtime);
+        });
+        scenarios.put("coarse sprint", (g, world, io) -> {
+            WorldRuntime runtime = open(g, world, io);
+            WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+            g.ticks(runtime, 20);
+            g.run("sprint", g.budget, () -> v.plumbing.sprint(2000, true, false));
+            sprintToEnd(g, runtime, v.plumbing, 6000, 500);
+            g.ticks(runtime, 100);
+            close(g, runtime);
+        });
+        scenarios.put("forecast", (g, world, io) -> {
+            WorldRuntime runtime = open(g, world, io);
+            WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+            g.ticks(runtime, 20);
+            Forecast f = null;
+            for (int i = 0; i < 40_000; i++) {
+                f = g.time("forecast", g.budget, v.plumbing::forecast);
+                if (f.why() != Forecast.Why.COMPUTING) break;
+                g.tick(runtime);
+            }
+            assertTrue(f != null && f.why() != Forecast.Why.COMPUTING, "the forecast is made: " + f);
+            close(g, runtime);
+        });
+        scenarios.put("gaia pre-aged volcano", (g, world, io) -> {
+            WorldRuntime runtime = open(g, world, io);
+            g.ticks(runtime, 20);
+            WorldVolcano v = create(g, runtime, "Gaia", 20, -20);
+            g.run("write volcano", g.budget, () -> runtime.writeVolcano(v));
+            g.run("sprint", g.budget, () -> v.plumbing.sprint(v.settings.get(Settings.GAIA_SITE_AGE), true, false));
+            sprintToEnd(g, runtime, v.plumbing, 6000, 0);
+            g.ticks(runtime, 100);
+            close(g, runtime);
+        });
+        scenarios.put("save during sprint and reload", (g, world, io) -> {
+            WorldRuntime runtime = open(g, world, io);
+            WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+            g.ticks(runtime, 20);
+            v.openManual(v.mainVent().name());
+            LavaField field = v.lava("main", new LavaConfig(), v.record.ventX, v.record.ventZ);
+            field.source(v.record.ventX, v.record.ventZ, 40, BASALT);
+            g.ticks(runtime, 400);
+            g.run("sprint", g.budget, () -> v.plumbing.sprint(50, true, true));
+            sprintToEnd(g, runtime, v.plumbing, 600, 100);
+            close(g, runtime);
+            runtime = open(g, world, io);
+            g.afterOpen = AFTER_OPEN_TICKS;
+            g.ticks(runtime, 600);
+            save(g, runtime);
+            close(g, runtime);
+        });
+    }
+
+    @Test
+    void noStepOfTheSimulationStallsATick() throws IOException {
+        watcher = new Watcher();
+        try {
+            guard();
+        } finally {
+            watcher.close();
+        }
+    }
+
+    private void guard() throws IOException {
+        // the warm-up pass: the JIT compiles what the scenarios run (see the class comment)
+        for (Map.Entry<String, Scenario> e : scenarios.entrySet()) scenario(e.getKey(), false, e.getValue());
+        BenchmarkReport report = new BenchmarkReport("TickGuard", String.format("%-30s %-24s %8s %10s %10s %10s %6s %6s", "scenario", "call", "count",
+                "worst ms", "mean ms", "ceiling", "over", "gc"));
+        List<String> failures = new ArrayList<>();
+        for (Map.Entry<String, Scenario> e : scenarios.entrySet()) {
+            Guard g = scenario(e.getKey(), true, e.getValue());
+            for (Map.Entry<String, Stat> s : g.stats.entrySet()) {
+                Stat st = s.getValue();
+                report.row("%-30s %-24s %8d %10.3f %10.4f %10.3f %6d %6d", e.getKey(), s.getKey(), st.count, st.worst / 1e6,
+                        st.count == 0 ? 0 : st.total / 1e6 / st.count, st.ceiling / 1e6, st.over.size(), st.gcSkipped);
+            }
+            // the overruns an outlier may make are printed too, with where they were
+            for (Stat st : g.stats.values()) for (String o : st.over) if (!o.isEmpty()) System.out.println(o);
+            g.judge();
+            failures.addAll(g.failures);
+        }
+        report.write();
+        assertTrue(failures.isEmpty(), String.join("\n", failures));
+    }
+}

@@ -78,6 +78,48 @@ final class WaterLayer implements RegionLayer<WaterPatch> {
         }
     }
 
+    /** A copy of the patch's saved arrays: the world's thread copies, the writer encodes ({@link #write}'s format). */
+    @Override
+    public Payload snapshot(WaterPatch p) throws IOException {
+        me.alex4386.typhon.core.store.ByteSink head = new me.alex4386.typhon.core.store.ByteSink(256);
+        head.writeInt(p.domain.id);
+        head.writeDouble(p.lastStepS);
+        head.writeByte(p.rate);
+        p.budget.write(head);
+        byte[] header = head.toByteArray();
+        int cells = p.cells;
+        double[] heads = java.util.Arrays.copyOf(p.head, cells);
+        byte[] flags = java.util.Arrays.copyOf(p.flags, cells), kinds = java.util.Arrays.copyOf(p.topKind, cells);
+        int[] aquiferY = java.util.Arrays.copyOf(p.aquiferY, cells);
+        float[][] floats = {p.yield, p.lakeM, p.shallowC, p.steamFlux};
+        for (int i = 0; i < floats.length; i++) floats[i] = java.util.Arrays.copyOf(floats[i], cells);
+        float[][] structure = structure(p);
+        for (int i = 0; i < structure.length; i++) structure[i] = java.util.Arrays.copyOf(structure[i], cells);
+        long size = header.length + (long) cells * (8 + 1 + 1 + 4 * 4 + 4 + 4L * structure.length);
+        return new Payload() {
+            @Override
+            public void write(DataOutput out) throws IOException {
+                out.write(header);
+                for (int c = 0; c < cells; c++) {
+                    out.writeDouble(heads[c]);
+                    out.writeByte(flags[c]);
+                    out.writeByte(kinds[c]);
+                    out.writeFloat(floats[0][c]);
+                    out.writeFloat(floats[1][c]);
+                    out.writeInt(aquiferY[c]);
+                    out.writeFloat(floats[2][c]);
+                    out.writeFloat(floats[3][c]);
+                    for (float[] a : structure) out.writeFloat(a[c]);
+                }
+            }
+
+            @Override
+            public long size() {
+                return size;
+            }
+        };
+    }
+
     @Override
     public WaterPatch read(long regionKey, DataInput in) throws IOException {
         if (Keys.regionY(regionKey) != 0) throw new IOException("a water patch outside region y 0");

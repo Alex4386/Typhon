@@ -1,5 +1,7 @@
 package me.alex4386.typhon.core.store;
 
+import com.google.gson.JsonObject;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -145,9 +147,12 @@ public final class VolcanoFiles {
             if (!record.name.equals(e.getKey()))
                 throw new IllegalStateException("volcano \"" + e.getKey() + "\" was renamed to \"" + record.name
                         + "\" without VolcanoFiles.rename");
-            byte[] bytes = Json.bytes(record.toJson());
+            // the tree is taken here and written out as text on the writer: a volcano's file can be a megabyte
+            JsonObject json = record.toJson();
+            if (json.get("nodes") instanceof JsonObject nodes) json.add("nodes", nodes.deepCopy());
+            if (json.get("engines") instanceof JsonObject engines) json.add("engines", engines.deepCopy());
             String name = record.name;
-            io.write(directory(name).resolve(FILE), () -> bytes, () -> failed.add(name));
+            io.write(directory(name).resolve(FILE), () -> Json.bytes(json), () -> failed.add(name));
             n++;
         }
         dirty.clear();
