@@ -410,7 +410,7 @@ public final class WorldStore implements AutoCloseable {
     public SaveReport save();                           // the save hook: writes every dirty file
     public void sectionLoaded(long sectionKey, HostWorld world);  // reconciles regions that are in memory
     public void unloadIdle(long idleNanos);
-    public void close();                                // save, then wait for the writer (the io is shared, not closed)
+    public void close();                                // save; does not wait for the writer (StoreIo.close at server stop does)
 }
 
 public final class LayerStore<R> {
@@ -442,7 +442,9 @@ Notes from Step B (implemented):
   `world.json`. The old file stays meanwhile, which is what the atomic rename is for.
 - Reads do not wait for the writer (review round): `StoreIo` keeps the paths with an operation
   queued, and `read`/`list`/`exists`/`setAside` wait only when their own path, a folder above it or
-  something inside it is among them. A region load in the tick path during a save costs no drain.
+  something inside it is among them, and then only for the operations queued on those paths (the
+  last one each, as the writer keeps order), not for the whole queue. A region load in the tick
+  path during a save costs no drain.
 - `world.json`: `format`, `regionShift`, `saveSequence`, `settings`, `lavaLevelY` (null until
   observed), `clockS`. It is written only when something else was, or when one of its values
   changed: a world Typhon does nothing in gets no folder. The lava clock runs only from the world's
@@ -471,7 +473,9 @@ Notes from Step B (implemented):
 - Vertically sparse: a region object exists only where a layer has data; a layer may be sparser
   inside (the heat field will keep a 16³ array per touched section).
 - Save hook contract for hosts: call `WorldStore.save()` on the world's thread whenever the host
-  saves that world, and `close()` when the world unloads or the server stops. No timer. Paper:
+  saves that world, and `close()` when the world unloads or the server stops. `close()` only
+  queues the last writes; the server's stop closes the shared `StoreIo`, which waits for them. No
+  timer. Paper:
   `WorldSaveEvent`, `WorldUnloadEvent`, `onDisable`. Fabric: `ServerLifecycleEvents.BEFORE_SAVE`,
   `ServerLevelEvents.UNLOAD`, `SERVER_STOPPING`.
 - Reconciliation: data read from disk is unverified. An engine must treat an unverified section as

@@ -598,6 +598,33 @@ subsurface engines of **all** worlds; the host gives each world a slice in propo
 work of the last tick, with a floor of 5 %) and `world.blockWrites` (WORLD, default 800 blocks/tick
 shared by every writer). Served bulk reads are charged to the `caves` share.
 
+Owner rule (2026-12-12): the simulation never blocks the server. Work that does not fit the budget
+goes on in the next tick; nothing is skipped to save time. Passes made resumable so far:
+
+- Heat: a change of a sprint's pace steps nothing at once. Each section keeps the pace its step
+  was scheduled with (`heat.Paces`), steps no further than the change, and takes up the new pace
+  from there; the domain's sections are made due at the change in budgeted pieces. The reshape
+  queue, the re-basing after a change of the geotherm, and the delivery of the sources (each with
+  its own time delivered up to) are budgeted too. A marked section is reshaped and re-based before
+  it steps.
+- Plumbing: a coarse sprint reads its column within the budget (`CoarseSprint.prepare`), and so
+  does the forecast's model. The write-back is never forced: a save keeps the column and the
+  cursor, and a cancel, new sprint, freeze or delete waits for it.
+- Stress: the seismicity walks go on cube by cube from a queue; tests wait for them.
+  `Seismicity.closest` keeps the n lowest margins in a heap; the heap compaction keeps its live
+  entries in place and heapifies.
+- Gas: the layer step goes over the patches one at a time, with a fixed step and direction, and
+  resumes in the next tick; the rise and the publishing are budgeted and go round the patches.
+- Geothermal: the touched features are worked off from a cursor.
+- Lava: the sweeps stop where the engine's budget ends; the time not stepped is owed.
+- Store: a synchronous read waits only for the writes queued for that path; closing one world
+  does not wait for the writer (only stopping the server does).
+
+Still unbudgeted (2026-12-12): the reservoir relabel and refresh, the dike propagation loop and the
+sheet hand-over, the deformation of a failure, the groundwater claim and hydrothermal pass,
+region reads, the save's serialisation, block writes in serve, inspect, and the host-side paths
+(Gaia site picking, debug commands, remote calls, palette conversion, v0 block queue).
+
 `Diagnostics` (S1) is a host-free class of pure text reports — `cell(x, y, z)` (every raw value of
 `Fields.sample`) and `engines()` (the `EngineStats` table) — so that the steps before the command
 system can be debugged in game: until S6 each host calls it from a two-line hook in its existing
