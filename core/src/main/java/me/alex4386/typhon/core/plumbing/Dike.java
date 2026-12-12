@@ -53,6 +53,8 @@ public final class Dike extends Sheet {
     /** Length run along the strike (m), for a lateral dike. */
     public double lateralM;
     public double speedMPerS, stalledS;
+    /** Time the tip has not yet risen through (s): a step whose budget ran out leaves the rest of its time to the next. */
+    double pendingS;
     /** The sill it feeds, the reservoir it entered, or 0. */
     public int sill, target;
 
@@ -137,13 +139,16 @@ public final class Dike extends Sheet {
         o.addProperty("dipRad", dipRad);
         o.addProperty("lateralM", lateralM);
         o.addProperty("stalledS", stalledS);
+        o.addProperty("pendingS", pendingS);
         o.addProperty("sill", sill);
         o.addProperty("target", target);
         return o;
     }
 
     static Dike fromJson(JsonObject o) throws IOException {
-        Json.keys(o, "dike", "id", "magma", "volumeM3", "areaM2", "enthalpyJ", "ageS", "deliveredToS", "deformedM3", "state", "arrest", "feed", "baseX",
+        if (o.has("pendingS")) Json.keys(o, "dike", "id", "magma", "volumeM3", "areaM2", "enthalpyJ", "ageS", "deliveredToS", "deformedM3", "state", "arrest", "feed", "baseX",
+                "baseZ", "baseM", "tipX", "tipZ", "tipM", "breadthM", "openingM", "strikeRad", "tipStrikeRad", "dipRad", "lateralM", "stalledS", "pendingS", "sill", "target");
+        else Json.keys(o, "dike", "id", "magma", "volumeM3", "areaM2", "enthalpyJ", "ageS", "deliveredToS", "deformedM3", "state", "arrest", "feed", "baseX",
                 "baseZ", "baseM", "tipX", "tipZ", "tipM", "breadthM", "openingM", "strikeRad", "tipStrikeRad", "dipRad", "lateralM", "stalledS", "sill", "target");
         Dike d = new Dike(Json.int32(o, "id"), Plumbing.magma(Json.object(o, "magma")));
         d.read(o);
@@ -167,6 +172,10 @@ public final class Dike extends Sheet {
         d.dipRad = Json.number(o, "dipRad");
         d.lateralM = Json.number(o, "lateralM");
         d.stalledS = Json.number(o, "stalledS");
+        if (o.has("pendingS")) {
+            d.pendingS = Json.number(o, "pendingS");
+            if (!(d.pendingS >= 0) || d.pendingS == Double.POSITIVE_INFINITY) throw new IOException("a dike with a time left that cannot be");
+        }
         d.sill = Json.int32(o, "sill");
         d.target = Json.int32(o, "target");
         return d;

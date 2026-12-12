@@ -1124,6 +1124,8 @@ public final class Plumbing {
             sprintChecked = 0;
             // the heat field behind, or stress walks left over from earlier steps: the pace is too fast for the budget
             boolean behind = world.heat.stats().lagS() > SPRINT_HEAT_LAG_S || seismicity != null && seismicity.pendingWalks() > SPRINT_WALKS_BEHIND;
+            // a dike whose tip could not rise through its time within the budget
+            for (int i = 0; i < dikes.size() && !behind; i++) behind = dikes.get(i).pendingS > 0;
             if (behind) sprintThrottle = Math.min(1 << 20, sprintThrottle * 2);
             else if (sprintThrottle > 1) sprintThrottle /= 2;
         }
@@ -1685,7 +1687,7 @@ public final class Plumbing {
         }
         for (int i = 0; i < dikes.size(); i++) {
             Dike d = dikes.get(i);
-            delivered += stepDike(d, slow, conduction, domain);
+            delivered += stepDike(d, slow, conduction, domain, work);
             if (d.state == Dike.State.FROZEN) dikes.remove(i--);
         }
         for (int i = 0; i < sills.size(); i++) if (stepSill(sills.get(i), conduction, domain)) sills.remove(i--);
@@ -2407,8 +2409,14 @@ public final class Plumbing {
         return v;
     }
 
-    /** @return the volume the dike delivered to a sill or a reservoir (m³) */
-    private double stepDike(Dike d, double dtS, double conductionS, ScaleDomain domain) {
+    /**
+     * The tip rises a cell layer per pass while the step budget lasts; where it runs out, the time the
+     * tip has not risen through is kept on the dike ({@code Dike.pendingS}) and the next step goes on
+     * from there, so no time of the dike is skipped. At least one pass is made per step.
+     *
+     * @return the volume the dike delivered to a sill or a reservoir (m³)
+     */
+    private double stepDike(Dike d, double dtS, double conductionS, ScaleDomain domain, StepBudget work) {
         Body body = body(d.feed);
         CrustColumn crust = site.crust;
         double delivered = 0;
@@ -2423,9 +2431,15 @@ public final class Plumbing {
             if (DikeMechanics.stressIntensity(tip, d.breadthM) >= toughness) d.state = Dike.State.PROPAGATING;
             else settle(d, body, domain);
         }
-        double left = dtS;
+        double left = dtS + d.pendingS;
+        d.pendingS = 0;
         double[] move = new double[2];
         for (int guard = 0; d.state == Dike.State.PROPAGATING && left > 0 && guard < 4096; guard++) {
+            if (guard > 0 && work.spent()) {
+                d.pendingS = left;
+                break;
+            }
+            work.work(16); // a pass: the tip's mechanics, a heat read, a failed plane and the cells
             double surface = surfaceM(d.tipX, d.tipZ, domain);
             if (d.tipM >= surface - 1e-6) {
                 arrive(d, body, domain);
@@ -2456,8 +2470,9 @@ public final class Plumbing {
             }
             double dh = Math.min(Math.min(v * left, domain.grid.dyM(tipY)), surface - d.tipM);
             // the rock ahead decides the plane, once per cell the tip enters
-            double[] plane = (int) Math.floor(domain.scale.yAtElevation(d.tipM + dh)) != tipY ? plane(d, d.tipX, d.tipM + dh, d.tipZ, tip, domain)
-                    : new double[] {d.tipStrikeRad, d.dipRad};
+            boolean entering = (int) Math.floor(domain.scale.yAtElevation(d.tipM + dh)) != tipY;
+            double[] plane = entering ? plane(d, d.tipX, d.tipM + dh, d.tipZ, tip, domain) : new double[] {d.tipStrikeRad, d.dipRad};
+            if (entering) work.work(StepBudget.SAMPLE); // the stress of the rock ahead, over every load and source
             if (plane[1] < DIKE_LEAST_DIP_RAD) {
                 d.arrest = Dike.Arrest.TURNED;
                 settle(d, body, domain);
