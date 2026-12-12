@@ -472,9 +472,21 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
             this.rimM = rimM;
             this.reach = (int) Math.ceil(2 * radiusBlocks);
             this.side = 2 * reach + 1;
-            for (int i = 0; i < side * side; i++) {
-                if (Math.hypot(i % side - reach, i / side - reach) <= 2 * radiusBlocks) left++;
-                else done.set(i);
+            // row by row: the open columns of a row are one run about the middle (a square of millions of columns is
+            // marked in word-sized pieces, not column by column)
+            double outer = 2 * radiusBlocks;
+            for (int row = 0; row < side; row++) {
+                int dz = row - reach, start = row * side;
+                int m = (int) Math.floor(Math.sqrt(Math.max(0, outer * outer - (double) dz * dz)));
+                while (m + 1 <= reach && Math.hypot(m + 1, dz) <= outer) m++;
+                while (m >= 0 && Math.hypot(m, dz) > outer) m--;
+                if (m < 0) {
+                    done.set(start, start + side);
+                    continue;
+                }
+                done.set(start, start + reach - m);
+                done.set(start + reach + m + 1, start + side);
+                left += 2 * m + 1;
             }
         }
 
