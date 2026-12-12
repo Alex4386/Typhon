@@ -1236,12 +1236,13 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             if (!patches.containsKey(key)) load(key);
             stepBudget.work(StepBudget.SAMPLE);
         }
-        if (!wanted.isEmpty()) {
-            for (long key : wanted) {
-                WaterPatch p = claim(Keys.regionX(key) << 8, Keys.regionZ(key) << 8);
-                if (p != null) wake(p);
-            }
-            wanted.clear();
+        // the patches heat reached are claimed while the budget lasts, each derived whole; the rest wait for the next step
+        while (!wanted.isEmpty() && !stepBudget.spent()) {
+            long key = wanted.iterator().nextLong();
+            wanted.remove(key);
+            WaterPatch p = claim(Keys.regionX(key) << 8, Keys.regionZ(key) << 8);
+            if (p != null) wake(p);
+            stepBudget.work(p == null ? 1 : 1 + (p.cells >> 4));
         }
         while (!broken.isEmpty() && stress != null && !stepBudget.spent()) {
             long column = broken.removeFirstLong();
