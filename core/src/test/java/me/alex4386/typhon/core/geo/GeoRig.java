@@ -81,7 +81,11 @@ final class GeoRig implements AutoCloseable {
         SettingsLayer global = new SettingsLayer(SettingsLayer.Level.GLOBAL, "global", null, WorldProfile.NONE);
         global.set(Settings.SPEED_PLUMBING, 1000);
         global.set(Settings.SCALE_MELT_SOURCE_DEPTH, 5000);
-        return WorldRuntime.open(world, "w", global, StoreIo.inline((level, message) -> {}));
+        WorldRuntime opened = WorldRuntime.open(world, "w", global, StoreIo.inline((level, message) -> {}));
+        // as a host does when the world opens: the lava level is looked for before any volcano is made
+        opened.observeLavaLevel(60, 60);
+        for (int i = 0; i < 10_000 && opened.lavaLevelScans() > 0; i++) opened.serveAll();
+        return opened;
     }
 
     /** A steady supply of heat into one cell. */

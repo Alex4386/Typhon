@@ -123,6 +123,9 @@ class SubsurfaceWaterGasTest {
         List<CaveObserver.LavaPocket> pockets;
         long uid;
         try (WorldRuntime runtime = WorldRuntime.open(world, "w", global(), io)) {
+            // as a host does when the world opens: the lava level is looked for before any volcano is made
+            runtime.observeLavaLevel(60, 60);
+            for (int i = 0; i < 10_000 && runtime.lavaLevelScans() > 0; i++) runtime.serveAll();
             WorldVolcano volcano = runtime.create("Etna", 60, FLOOR + 1, 60);
             uid = volcano.uid();
             assertEquals(-55, runtime.profile().lavaLevelY(), "the lava sea was found");
