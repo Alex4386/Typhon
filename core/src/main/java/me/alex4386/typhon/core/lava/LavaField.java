@@ -1,5 +1,7 @@
 package me.alex4386.typhon.core.lava;
 
+import me.alex4386.typhon.core.engine.StepBudget;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -349,8 +351,29 @@ public final class LavaField {
      * within the lava class's allowance.
      */
     public void advance(double elapsed) {
+        advance(elapsed, null);
+    }
+
+    /**
+     * {@link #advance(double)} within the engine's budget as well as the field's own limit of updates:
+     * the sweep stops where the budget ends and goes on there in the next call, and the time not
+     * stepped is owed ({@link Stats#lagSeconds}).
+     */
+    public void advance(double elapsed, StepBudget budget) {
         if (lava.writer == null) throw new IllegalStateException("a field outside a runtime is stepped with step(world, seconds)");
-        run(null, elapsed);
+        stepBudget = budget;
+        try {
+            run(null, elapsed);
+        } finally {
+            stepBudget = null;
+        }
+    }
+
+    /** The engine's budget while {@link #advance} runs; null otherwise. */
+    private StepBudget stepBudget;
+
+    private boolean spent() {
+        return stepBudget != null && stepBudget.spent();
     }
 
     /** Chunks with a parked cell whose column was not cached: read by the next step, and tried again then. */
@@ -395,6 +418,7 @@ public final class LavaField {
         updates = 0;
         int budget = config.maxCellUpdatesPerStep;
         while (true) {
+            if (spent()) break; // the engine's budget is spent: the time is owed
             if (!inSweep) {
                 sources.removeIf(source -> source.m3PerS == 0 && source.pendingM3 <= 0);
                 if (liveCells == 0 && sources.isEmpty()) {
@@ -407,14 +431,16 @@ public final class LavaField {
                 cursor = 0;
             }
             // the sleeping cells whose turn is due: each leaves the top of the heap for a later step, or freezes
-            while (heapSize > 0 && heap[0].due <= steps && updates < budget) {
+            while (heapSize > 0 && heap[0].due <= steps && updates < budget && !spent()) {
                 rest(heap[0]);
                 updates++;
+                if (stepBudget != null) stepBudget.work(1);
             }
             if (heapSize > 0 && heap[0].due <= steps) break; // out of budget: the sweep goes on next step, where it stopped
-            while (cursor < active.size() && updates < budget) {
+            while (cursor < active.size() && updates < budget && !spent()) {
                 update(active.get(cursor++));
                 updates++;
+                if (stepBudget != null) stepBudget.work(1);
             }
             if (cursor < active.size()) break;
             inSweep = false;
