@@ -75,10 +75,12 @@ public final class Sill extends Sheet {
     }
 
     static Sill fromJson(JsonObject o) throws IOException {
+        double owed = takeOwed(o);
         Json.keys(o, "sill", "id", "magma", "volumeM3", "areaM2", "enthalpyJ", "ageS", "deliveredToS", "x", "z", "elevationM", "radiusM",
                 "depthM", "rimFrozen", "deformedM3");
         Sill s = new Sill(Json.int32(o, "id"), Plumbing.magma(Json.object(o, "magma")));
         s.read(o);
+        s.owedJ = owed;
         s.x = Json.number(o, "x");
         s.z = Json.number(o, "z");
         s.elevationM = Json.number(o, "elevationM");

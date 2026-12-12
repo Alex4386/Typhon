@@ -1033,18 +1033,48 @@ public final class TyphonCommands {
         return Reply.of().line("%s is now the main vent of %s.", vent, v.name()).build();
     }
 
+    /**
+     * A style on the reservoir under a vent: what it solves for is taken under the world's lock, the
+     * style solver runs on a worker, and the answer (and the holds, with "apply") comes in the world's
+     * next tick as a job of the world; the sender is told then.
+     */
     private Reply ventStyle(Sender s, Args a) throws CommandException {
         WorldVolcano v = a.get("volcano");
         String vent = a.word("vent");
         EruptionClassifier.Style style = a.get("style");
         boolean apply = a.has("apply");
-        Plumbing.ReservoirStyle r;
-        boolean manual;
+        Plumbing.StylePlan plan;
         synchronized (v.world) {
             WorldVolcano.Vent w = v.vent(vent);
-            r = v.plumbing.styleOnReservoir(vent, w.x(), v.ventFloor(w), w.z(), style, Double.NaN, apply);
-            manual = v.plumbing.conduit(vent) != null && v.plumbing.conduit(vent).manual != null;
+            plan = v.plumbing.planStyle(vent, w.x(), v.ventFloor(w), w.z(), style, Double.NaN, apply);
         }
+        if (plan.refused != null) return styleReply(v, vent, style, plan.refused);
+        var job = styleJob(v, vent, style, apply, plan, 3).named("vent style");
+        report(s, v.world.jobs.submit(job), r -> {
+            if (r == null) return "Typhon: " + v.name() + " changed while " + low(style) + " at vent " + vent + " was solved; nothing changed.";
+            if (r.applied()) host.changed(v);
+            return String.join("\n", styleReply(v, vent, style, r).lines());
+        });
+        return Reply.of().line("Solving what %s at vent %s of %s takes; you are told when it is known.", low(style), vent, v.name()).build();
+    }
+
+    /** Solve on a worker, then apply on the world's thread; plans again (at most {@code tries} times) where the volcano changed meanwhile. */
+    private static me.alex4386.typhon.core.job.ResumableJob<Plumbing.ReservoirStyle> styleJob(WorldVolcano v, String vent, EruptionClassifier.Style style,
+            boolean apply, Plumbing.StylePlan plan, int tries) {
+        return me.alex4386.typhon.core.job.Jobs.offThread(me.alex4386.typhon.core.job.WorkerPool.shared(), () -> Plumbing.solveStyle(plan))
+                .then(solved -> {
+                    // deleted, or the vent is gone: nothing to apply
+                    if (v.world.volcano(v.name()) != v || v.vent(vent) == null) return me.alex4386.typhon.core.job.Jobs.done(null);
+                    Plumbing.ReservoirStyle r = v.plumbing.applyStyle(plan, solved);
+                    if (r != null || tries <= 0) return me.alex4386.typhon.core.job.Jobs.done(r);
+                    WorldVolcano.Vent w = v.vent(vent);
+                    Plumbing.StylePlan again = v.plumbing.planStyle(vent, w.x(), v.ventFloor(w), w.z(), style, Double.NaN, apply);
+                    return again.refused != null ? me.alex4386.typhon.core.job.Jobs.done(again.refused) : styleJob(v, vent, style, apply, again, tries - 1);
+                });
+    }
+
+    private Reply styleReply(WorldVolcano v, String vent, EruptionClassifier.Style style, Plumbing.ReservoirStyle r) {
+        boolean manual = v.plumbing.conduit(vent) != null && v.plumbing.conduit(vent).manual != null;
         if (r.result() instanceof StyleSolver.Infeasible no)
             return Reply.refused().line("%s cannot come out of vent %s: %s.", low(style), vent, no.reason()).line("It would take " + no.needed() + ".")
                     .put("reason", no.reason()).put("needed", no.needed()).build();
@@ -1055,7 +1085,6 @@ public final class TyphonCommands {
                 + v.name() + " stop " + vent + "\"."
                 : r.applied() ? "Applied: the reservoir is held at that pressure and the conduit held open (\"/volcano " + v.name() + " hold clear\" lets go)."
                 : "Nothing changed; add \"apply\" to hold the reservoir at that pressure and the conduit open.");
-        if (r.applied()) host.changed(v);
         return b.put("overpressurePa", sol.overpressurePa()).put("radiusM", sol.radiusM()).put("applied", r.applied()).build();
     }
 
@@ -1073,7 +1102,7 @@ public final class TyphonCommands {
             v.plumbing.freeze();
         }
         host.changed(v);
-        return Reply.of().line("All magma of %s is rock now: its conduits are closed, its sheets and bodies frozen at their solidus.", v.name()).build();
+        return Reply.of().line("All magma of %s is freezing: its conduits are closed; its sheets and bodies freeze at their solidus over the next ticks.", v.name()).build();
     }
 
     private Reply sprint(Sender s, Args a) throws CommandException {

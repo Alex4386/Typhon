@@ -146,12 +146,14 @@ public final class Dike extends Sheet {
     }
 
     static Dike fromJson(JsonObject o) throws IOException {
+        double owed = takeOwed(o);
         if (o.has("pendingS")) Json.keys(o, "dike", "id", "magma", "volumeM3", "areaM2", "enthalpyJ", "ageS", "deliveredToS", "deformedM3", "state", "arrest", "feed", "baseX",
                 "baseZ", "baseM", "tipX", "tipZ", "tipM", "breadthM", "openingM", "strikeRad", "tipStrikeRad", "dipRad", "lateralM", "stalledS", "pendingS", "sill", "target");
         else Json.keys(o, "dike", "id", "magma", "volumeM3", "areaM2", "enthalpyJ", "ageS", "deliveredToS", "deformedM3", "state", "arrest", "feed", "baseX",
                 "baseZ", "baseM", "tipX", "tipZ", "tipM", "breadthM", "openingM", "strikeRad", "tipStrikeRad", "dipRad", "lateralM", "stalledS", "sill", "target");
         Dike d = new Dike(Json.int32(o, "id"), Plumbing.magma(Json.object(o, "magma")));
         d.read(o);
+        d.owedJ = owed;
         try {
             d.state = State.valueOf(Json.string(o, "state"));
             d.arrest = Arrest.valueOf(Json.string(o, "arrest"));

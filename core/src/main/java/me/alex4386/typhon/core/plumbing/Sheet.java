@@ -34,6 +34,10 @@ public abstract class Sheet {
     int[] markedX, markedY, markedZ;
     float markedFraction;
     int marked;
+    /** The heat delivery under way, worked within the step budget ({@link CoolPass}); null between deliveries. Not saved as such. */
+    CoolPass cooling;
+    /** Heat a delivery cut short by a save still owes the walls (J): the next delivery gives it with its own. */
+    double owedJ;
 
     Sheet(int id, Magma composition) {
         this.id = id;
@@ -77,6 +81,33 @@ public abstract class Sheet {
 
     public abstract void forEachCell(MagmaCells cells, CellVisitor visitor);
 
+    /** The cells {@link #forEachCell} visits, in its order, as arrays (pure arithmetic: no field is read). */
+    static final class Footprint {
+        int n;
+        int[] x = new int[16], y = new int[16], z = new int[16];
+        double[] share = new double[16];
+
+        void add(int cx, int cy, int cz, double s) {
+            if (n == x.length) {
+                int size = n * 2;
+                x = java.util.Arrays.copyOf(x, size);
+                y = java.util.Arrays.copyOf(y, size);
+                z = java.util.Arrays.copyOf(z, size);
+                share = java.util.Arrays.copyOf(share, size);
+            }
+            x[n] = cx;
+            y[n] = cy;
+            z[n] = cz;
+            share[n++] = s;
+        }
+    }
+
+    Footprint footprint(MagmaCells cells) {
+        Footprint f = new Footprint();
+        forEachCell(cells, f::add);
+        return f;
+    }
+
     /** Share of a crossed cell's volume the sheet fills. */
     public abstract double cellFraction(MagmaCells cells);
 
@@ -89,6 +120,22 @@ public abstract class Sheet {
         o.addProperty("ageS", ageS);
         o.addProperty("deliveredToS", deliveredToS);
         o.addProperty("deformedM3", deformedM3);
+        // a delivery cut short: the heat it gave is out of the sheet already, the rest is owed to the next one
+        double owed = owedJ;
+        if (cooling != null && cooling.giving()) {
+            o.addProperty("deliveredToS", cooling.toAgeS);
+            owed += cooling.left();
+        }
+        if (owed > 0) o.addProperty("owedJ", owed);
+    }
+
+    /** Takes the optional {@code owedJ} out of a sheet's JSON (so that its strict key check holds), and gives it. */
+    static double takeOwed(JsonObject o) throws IOException {
+        if (!o.has("owedJ")) return 0;
+        double owed = Json.number(o, "owedJ");
+        if (!(owed >= 0)) throw new IOException("a sheet that owes heat that cannot be");
+        o.remove("owedJ");
+        return owed;
     }
 
     void read(JsonObject o) throws IOException {

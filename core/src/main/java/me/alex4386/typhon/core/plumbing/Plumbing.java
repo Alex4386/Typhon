@@ -321,6 +321,7 @@ public final class Plumbing {
         for (Dike d : dikes) sum += d.volumeM3;
         for (Sill s : sills) sum += s.volumeM3;
         for (CavityFlow f : flows) sum += f.volumeM3;
+        for (HandOver h : handing) sum += h.sheet.volumeM3;
         for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid) sum += r.excessM3;
         return sum + coarseExcessM3;
     }
@@ -493,6 +494,13 @@ public final class Plumbing {
      */
     private void holdManual(ConduitState c, VentEnvironment env) {
         ManualHold m = c.manual;
+        Resolved solved = resolved(c, env);
+        if (solved != null && solved.result() instanceof StyleSolver.StyleSolution s && m.requested != null && m.keepStyle) {
+            // the style solved again on a worker for these surroundings
+            m.fluxM3PerS = s.fluxM3PerS();
+            c.radiusM = s.radiusM();
+            solveManual(c, env);
+        }
         boolean moved = !env.equals(c.solvedFor);
         if (!moved && c.feed.magma().equals(m.solvedFor)) return;
         c.solvedFor = env;
@@ -500,15 +508,36 @@ public final class Plumbing {
             VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), c.feed.magma(), m.pressurePa, env);
             if (EruptionClassifier.style(now) != m.requested) {
                 boolean wet = env.waterDepthM() > 0 || env.aquiferInflowKgPerS() > 0;
-                StyleSolver.Result again = StyleSolver.solve(m.requested, wet ? EruptionClassifier.Cause.PHREATOMAGMATIC : EruptionClassifier.Cause.MAGMATIC,
-                        Double.NaN, env, new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config, ManualHold.MAX_OVERPRESSURE_PA, true), c.feed.magma());
-                if (again instanceof StyleSolver.StyleSolution s) {
-                    m.fluxM3PerS = s.fluxM3PerS();
-                    c.radiusM = s.radiusM();
-                }
+                EruptionClassifier.Style style = m.requested;
+                StyleSolver.Conditions conditions = new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config.copy(), ManualHold.MAX_OVERPRESSURE_PA, true);
+                Magma magma = c.feed.magma();
+                // the solver runs on a worker: until it is done the conduit goes on as it is
+                resolveLater(c, env, () -> new Resolved(StyleSolver.solve(style, wet ? EruptionClassifier.Cause.PHREATOMAGMATIC : EruptionClassifier.Cause.MAGMATIC,
+                        Double.NaN, env, conditions, magma), null));
             }
         }
         solveManual(c, env);
+    }
+
+    /** A style solved again on a worker, and the decline of what it chose where that was asked for (else null). */
+    record Resolved(StyleSolver.Result result, Decline decline) {}
+
+    /** Starts solving a conduit's style again on a worker, for the surroundings {@code env}. */
+    private static void resolveLater(ConduitState c, VentEnvironment env, java.util.function.Supplier<Resolved> solve) {
+        c.resolvingFor = env;
+        c.resolving = java.util.concurrent.CompletableFuture.supplyAsync(solve, me.alex4386.typhon.core.job.WorkerPool.shared());
+    }
+
+    /**
+     * A style solved again on a worker that is done, if it was solved for the surroundings the conduit
+     * is in now; null otherwise (one solved for surroundings that changed again is dropped).
+     */
+    private static Resolved resolved(ConduitState c, VentEnvironment env) {
+        if (c.resolving == null || !c.resolving.isDone()) return null;
+        java.util.concurrent.CompletableFuture<Resolved> done = c.resolving;
+        c.resolving = null;
+        if (!env.equals(c.resolvingFor) || done.isCompletedExceptionally()) return null;
+        return done.join();
     }
 
     /**
@@ -575,29 +604,111 @@ public final class Plumbing {
     public record ReservoirStyle(int reservoirId, StyleSolver.Result result, boolean applied) {}
 
     /**
-     * Solves a style on the reservoir under a vent. With {@code apply} the solution is imposed through
-     * holds: the reservoir is held at the solved overpressure and the vent's conduit (opened on it if
-     * none is) is held open at the solved radius.
+     * Solves a style on the reservoir under a vent, at once. With {@code apply} the solution is imposed
+     * through holds: the reservoir is held at the solved overpressure and the vent's conduit (opened
+     * on it if none is) is held open at the solved radius. A command plans ({@link #planStyle}), solves
+     * on a worker ({@link #solveStyle}) and applies ({@link #applyStyle}) instead.
      */
     public ReservoirStyle styleOnReservoir(String vent, int x, int y, int z, EruptionClassifier.Style style, double intensityKgPerS, boolean apply) {
+        StylePlan plan = planStyle(vent, x, y, z, style, intensityKgPerS, apply);
+        if (plan.refused != null) return plan.refused;
+        ReservoirStyle r = applyStyle(plan, solveStyle(plan));
+        return r != null ? r : new ReservoirStyle(plan.underId, new StyleSolver.Infeasible("the reservoir changed while it was solved", "a try again"), false);
+    }
+
+    /** What {@link #styleOnReservoir} solves for, taken on the volcano's thread; the solve may then run on a worker. */
+    public static final class StylePlan {
+        final String vent;
+        final int x, y, z;
+        final EruptionClassifier.Style style;
+        final double intensityKgPerS;
+        final boolean apply;
+        /** The manual eruption at the vent holds the reservoir: its own style is solved (as {@link #requestStyle}). */
+        final boolean manual;
+        final int underId;
+        final Magma magma;
+        final VentEnvironment env;
+        final StyleSolver.Conditions conditions;
+        final EruptionClassifier.Cause cause;
+        /** The answer without a solve (no reservoir, or one held by another vent's manual eruption), else null. */
+        public final ReservoirStyle refused;
+
+        private StylePlan(String vent, int x, int y, int z, EruptionClassifier.Style style, double intensityKgPerS, boolean apply, boolean manual,
+                          int underId, Magma magma, VentEnvironment env, StyleSolver.Conditions conditions, EruptionClassifier.Cause cause,
+                          ReservoirStyle refused) {
+            this.vent = vent;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.style = style;
+            this.intensityKgPerS = intensityKgPerS;
+            this.apply = apply;
+            this.manual = manual;
+            this.underId = underId;
+            this.magma = magma;
+            this.env = env;
+            this.conditions = conditions;
+            this.cause = cause;
+            this.refused = refused;
+        }
+
+        static StylePlan refused(ReservoirStyle r) {
+            return new StylePlan(null, 0, 0, 0, null, Double.NaN, false, false, r.reservoirId(), null, null, null, null, r);
+        }
+    }
+
+    /** Takes what a style on the reservoir under a vent is solved for (see {@link #styleOnReservoir}). */
+    public StylePlan planStyle(String vent, int x, int y, int z, EruptionClassifier.Style style, double intensityKgPerS, boolean apply) {
         ScaleDomain domain = domainOf.get();
         readSettings();
         double surfaceM = domain.scale.elevationM(y + 1);
         Reservoir under = reservoirUnder(x, z, surfaceM);
-        if (under == null) return new ReservoirStyle(0, new StyleSolver.Infeasible("no reservoir lies under vent " + vent,
-                "a reservoir: let the volcano grow one (sprint), or intrude sills"), false);
+        if (under == null) return StylePlan.refused(new ReservoirStyle(0, new StyleSolver.Infeasible("no reservoir lies under vent " + vent,
+                "a reservoir: let the volcano grow one (sprint), or intrude sills"), false));
+        ConduitState c = conduit(vent), manual = manualOn(under.id);
+        if (apply && manual != null && manual == c) {
+            // the manual eruption's own conduit and magma, as requestStyle solves them
+            return new StylePlan(vent, x, y, z, style, intensityKgPerS, true, true, under.id, c.feed.magma(), environment(c, domain),
+                    new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config.copy(), ManualHold.MAX_OVERPRESSURE_PA, true), null, null);
+        }
         double length = Math.max(1, surfaceM - under.topM), crust = site.crust.meanDensity(surfaceM - length, surfaceM);
         ConduitState probe = new ConduitState(vent, x, y, z, under.id, under, config);
         probe.radiusM = USER_CONDUIT_RADIUS_M;
         probe.lengthM = length;
-        StyleSolver.Result result = StyleSolver.solve(style, null, intensityKgPerS, environment(probe, domain),
-                new StyleSolver.Conditions(length, crust, config, Math.max(1e5, under.ruptureLimitPa), true), under.magma);
-        if (!apply || !(result instanceof StyleSolver.StyleSolution solution)) return new ReservoirStyle(under.id, result, false);
-        ConduitState c = conduit(vent), manual = manualOn(under.id);
-        if (manual != null && manual == c) return new ReservoirStyle(under.id, requestStyle(vent, style, null, intensityKgPerS), true);
+        return new StylePlan(vent, x, y, z, style, intensityKgPerS, apply, false, under.id, under.magma, environment(probe, domain),
+                new StyleSolver.Conditions(length, crust, config.copy(), Math.max(1e5, under.ruptureLimitPa), true), null, null);
+    }
+
+    /** The solve of a plan: pure, on any thread. */
+    public static StyleSolver.Result solveStyle(StylePlan plan) {
+        return StyleSolver.solve(plan.style, plan.cause, plan.intensityKgPerS, plan.env, plan.conditions, plan.magma);
+    }
+
+    /**
+     * Applies a solved plan on the volcano's thread; null when the reservoir or the manual eruption
+     * changed under it (plan again).
+     */
+    public ReservoirStyle applyStyle(StylePlan plan, StyleSolver.Result result) {
+        Reservoir under = world.finder.byId(plan.underId);
+        // the body is the one solved on (its magma moves on a little meanwhile, as it would between two commands)
+        if (under == null || under.ownerUid != uid) return null;
+        ConduitState c = conduit(plan.vent), manual = manualOn(under.id);
+        if (plan.manual) {
+            if (c == null || manual != c || c.manual == null) return null;
+            if (result instanceof StyleSolver.StyleSolution s) {
+                c.manual.fluxM3PerS = s.fluxM3PerS();
+                c.manual.requested = plan.style;
+                c.radiusM = s.radiusM();
+                c.solvedFor = plan.env;
+                solveManual(c, plan.env);
+            }
+            return new ReservoirStyle(under.id, result, true);
+        }
+        if (!plan.apply || !(result instanceof StyleSolver.StyleSolution solution)) return new ReservoirStyle(under.id, result, false);
+        if (manual != null && manual == c) return null; // a manual eruption there now: its own style is solved
         if (manual != null) return new ReservoirStyle(under.id, new StyleSolver.Infeasible("reservoir #" + under.id
                 + " is held by the manual eruption at vent " + manual.vent, "that eruption stopped"), false);
-        if (c == null || c.feedId != under.id) c = open(vent, x, y, z, FeedChoice.RESERVOIR);
+        if (c == null || c.feedId != under.id) c = open(plan.vent, plan.x, plan.y, plan.z, FeedChoice.RESERVOIR);
         if (c == null) return new ReservoirStyle(under.id, result, false);
         c.radiusM = solution.radiusM();
         c.held = true;
@@ -905,19 +1016,34 @@ public final class Plumbing {
 
     /** A guided eruption on a solved feed whose surroundings changed: solved again for its style, with what is left of its target. */
     private void resolve(ConduitState c, GuidedFeed feed, VentEnvironment env, ScaleDomain domain) {
-        if (env.equals(c.solvedFor)) return;
-        c.solvedFor = env;
+        Resolved done = resolved(c, env);
+        if (done == null) {
+            if (env.equals(c.solvedFor)) return;
+            c.solvedFor = env;
+            if (!feed.keepStyle || feed.requested == null || !c.system.erupting) return;
+            VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), feed.magma, feed.overpressurePa, env);
+            if (EruptionClassifier.style(now) == feed.requested) return;
+            // the solver runs on a worker: until it is done the eruption goes on as it is
+            EruptionClassifier.Style style = feed.requested;
+            double intensity = c.guidedIntensityKgPerS;
+            ConduitConfig copy = config.copy();
+            StyleSolver.Conditions conditions = new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, copy, 3e8, false);
+            Magma magma = feed.magma;
+            double length = c.lengthM, crust = c.crustDensityKgPerM3;
+            resolveLater(c, env, () -> {
+                StyleSolver.Result r = StyleSolver.solve(style, null, intensity, env, conditions, magma);
+                return new Resolved(r, r instanceof StyleSolver.StyleSolution s
+                        ? new Decline(new ConduitInput(length, s.radiusM(), crust, copy), s.magma(), env, s.overpressurePa()) : null);
+            });
+            return;
+        }
         if (!feed.keepStyle || feed.requested == null || !c.system.erupting) return;
-        VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), feed.magma, feed.overpressurePa, env);
-        if (EruptionClassifier.style(now) == feed.requested) return;
-        StyleSolver.Result again = StyleSolver.solve(feed.requested, null, c.guidedIntensityKgPerS, env,
-                new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config, 3e8, false), feed.magma);
-        if (!(again instanceof StyleSolver.StyleSolution s)) return;
+        if (!(done.result() instanceof StyleSolver.StyleSolution s)) return;
         feed.magma = s.magma();
         feed.overpressurePa = s.overpressurePa();
         feed.radiusM = c.radiusM = s.radiusM();
         double left = c.guidedTargetS - c.system.eruptionElapsedS;
-        Decline decline = new Decline(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), feed.magma, env, feed.overpressurePa);
+        Decline decline = done.decline();
         if (Double.isInfinite(left)) {
             if (!c.repeats()) feed.rechargeM3PerS = decline.startFlowM3PerS();
             else c.guidedPlugPa = feed.overpressurePa;
@@ -1015,9 +1141,47 @@ public final class Plumbing {
             r.excessM3 = 0;
             r.changed();
         }
-        double joules = world.freeze(domain);
-        if (joules > 0) budget.add(MagmaBudget.HELD_OUT, 0, 0, joules, 0, 0, 0);
+        // the cells are cooled to their solidus within the step budget, once the sheets are handed over; the live model waits
+        freezing = world.new FreezeSweep(() -> domain);
         if (sprinting) endSprint(false);
+    }
+
+    /** The cooling of the volcano's cells to their solidus a freeze asked for, under way; null when none. */
+    private PlumbingWorld.FreezeSweep freezing;
+    /** Sheets that ended and are being handed to the cells, oldest first. */
+    private final ArrayList<HandOver> handing = new ArrayList<>();
+
+    /** Sheets that ended and whose magma is still being handed to the cells (what is left of it is theirs). */
+    public List<Sheet> handingOver() {
+        ArrayList<Sheet> list = new ArrayList<>(handing.size());
+        for (HandOver h : handing) list.add(h.sheet);
+        return list;
+    }
+
+    /** Whether a freeze is under way (its cells are being cooled within the step budget). */
+    public boolean freezing() {
+        return freezing != null;
+    }
+
+    /** Hands over ended sheets, oldest first, within the budget. @return whether none is left */
+    private boolean stepHanding(StepBudget work) {
+        while (!handing.isEmpty()) {
+            if (!handing.get(0).step(work)) return false;
+            handing.remove(0);
+            if (work.spent()) return handing.isEmpty();
+        }
+        return true;
+    }
+
+    /** Goes on with a freeze: the sheets first, then the cells. @return whether it is done */
+    private boolean stepFreeze(StepBudget work) {
+        if (freezing == null) return true;
+        if (!stepHanding(work)) return false;
+        boolean done = freezing.step(work);
+        double joules = freezing.takenJ();
+        if (joules > 0) budget.add(MagmaBudget.HELD_OUT, 0, 0, joules, 0, 0, 0);
+        if (done) freezing = null;
+        return done;
     }
 
     // ---- holds ----
@@ -1195,17 +1359,25 @@ public final class Plumbing {
     }
 
     /**
-     * Goes on with a write-back within the budget, for a volcano taken out of the world while its
-     * coarse sprint was writing ({@code PlumbingWorld.remove}): its cells are the world's either way.
+     * Goes on with the work a volcano taken out of the world left ({@code PlumbingWorld.remove}): a
+     * coarse write-back, a freeze, sheets being handed over. Within the budget; its cells are the
+     * world's either way.
      *
      * @return whether it is done
      */
-    boolean stepWriteBack(StepBudget work) {
-        if (!writingBack()) return true;
-        if (!coarse.prepared() && !coarse.prepare(work)) return false;
-        if (!coarse.writeBack(work)) return false;
-        completeCoarse();
-        return !writingBack();
+    boolean stepLeftovers(StepBudget work) {
+        if (writingBack()) {
+            if (!coarse.prepared() && !coarse.prepare(work)) return false;
+            if (!coarse.writeBack(work)) return false;
+            completeCoarse();
+            if (writingBack()) return false;
+        }
+        return stepFreeze(work) && stepHanding(work);
+    }
+
+    /** Whether work is left that must finish even if the volcano leaves the world: a write-back, hand-overs, a freeze. */
+    boolean leftovers() {
+        return writingBack() || freezing != null || !handing.isEmpty();
     }
     private void setPace(double pace) {
         sprintPace = pace;
@@ -1755,6 +1927,10 @@ public final class Plumbing {
             if (coarse.writeBack(work)) completeCoarse();
             return;
         }
+        // a freeze under way cools the cells first; the live model waits for it as for a write-back
+        if (!stepFreeze(work)) return;
+        // sheets that ended are handed to the cells before any new cooling
+        stepHanding(work);
         if (!markTrace(domain, work)) return;
         if (sprinting && !sprintExact) {
             // the reduced model reads the column and runs within the budget; the live model waits until its write-back is done
@@ -1805,11 +1981,11 @@ public final class Plumbing {
             delivered += stepDike(d, slow, conduction, domain, work);
             if (d.state == Dike.State.FROZEN) dikes.remove(i--);
         }
-        for (int i = 0; i < sills.size(); i++) if (stepSill(sills.get(i), conduction, domain)) sills.remove(i--);
+        for (int i = 0; i < sills.size(); i++) if (stepSill(sills.get(i), conduction, domain, work)) sills.remove(i--);
         for (int i = 0; i < flows.size(); i++) {
             CavityFlow f = flows.get(i);
             // lava in a cavity cools like any thin body, and is cells of rock once it has frozen
-            if (!(f.volumeM3 > 0) || !cool(f, conduction)) continue;
+            if (!(f.volumeM3 > 0) || !cool(f, conduction, work)) continue;
             handOver(f, domain, true);
             flows.remove(i--);
         }
@@ -1880,8 +2056,10 @@ public final class Plumbing {
     private void seismic(StepBudget work, ScaleDomain domain) {
         ArrayList<Seismicity.Body> now = bodies(domain);
         stressRings = Math.max(stressRings, ringsFor(now, domain));
-        Seismicity s = seismicity(domain);
-        s.update(now, work, r -> quake(r, true, domain));
+        seismicity(domain);
+        // a field being rebuilt reads its ground first; it takes over once it has
+        if (building != null && building.step(work)) install();
+        seismicity.update(now, work, r -> quake(r, true, domain));
     }
 
     /**
@@ -1980,24 +2158,30 @@ public final class Plumbing {
         double differential = settings.get(Settings.STRESS_REGIONAL_DIFFERENTIAL);
         if (seismicity == null) stressRings = Math.max(stressRings, ringsFor(bodies(domain), domain));
         Object[] of = {site.crust, domain.grid, world.bottomY(), mu, nu, friction, residual, differential, site.stressAzimuthRad, stressRings};
-        if (seismicity != null && java.util.Arrays.equals(of, seismicityMadeOf)) return seismicity;
-        seismicityMadeOf = of;
+        if (seismicity != null && java.util.Arrays.equals(of, seismicityMadeOf)) {
+            building = null; // a rebuild for a constant that changed back is not needed
+            return seismicity;
+        }
+        if (building == null || !java.util.Arrays.equals(of, building.of)) building = new SeismicityBuild(of, domain, friction, residual, differential);
+        // the field in use serves until the new one has read its ground ({@link #seismic} reads it within the budget);
+        // with none in use, it is read now
+        if (seismicity != null) return seismicity;
+        building.step(null);
+        return install();
+    }
+
+    /** A Seismicity being rebuilt: its ground patch and rings are read a few cells per step; null when none. */
+    private SeismicityBuild building;
+
+    private Seismicity install() {
+        SeismicityBuild b = building;
+        building = null;
+        seismicityMadeOf = b.of;
+        ScaleDomain domain = b.domain;
         Seismicity s = new Seismicity(world.stress, domain.grid, site.crust, (x, z) -> world.surfaceM(domain, x, z), world.bottomY(), site.x, site.z,
-                mu, nu, friction, residual);
-        s.field.regional(site.stressAzimuthRad, differential);
-        int c = 1 << Deformation.CELL_SHIFT, half = STRESS_PATCH_CELLS / 2, cx0 = (site.x >> Deformation.CELL_SHIFT) - half,
-                cz0 = (site.z >> Deformation.CELL_SHIFT) - half;
-        double[] ground = new double[STRESS_PATCH_CELLS * STRESS_PATCH_CELLS];
-        for (int j = 0; j < STRESS_PATCH_CELLS; j++)
-            for (int i = 0; i < STRESS_PATCH_CELLS; i++) ground[j * STRESS_PATCH_CELLS + i] = world.surfaceM(domain, (cx0 + i) * c + c / 2, (cz0 + j) * c + c / 2);
-        int perRing = StressField.RING_CELLS * StressField.RING_CELLS;
-        double[] rings = new double[stressRings * perRing];
-        for (int k = 1; k <= stressRings; k++)
-            for (int i = 0; i < perRing; i++) {
-                int[] at = StressField.ringCell(cx0, cz0, half, k, i);
-                rings[(k - 1) * perRing + i] = at == null ? Double.NaN : world.surfaceM(domain, at[0] * c + c / 2, at[1] * c + c / 2);
-            }
-        s.field.surface(cx0, cz0, STRESS_PATCH_CELLS, STRESS_PATCH_CELLS, ground, stressRings, rings);
+                mu, nu, b.friction, b.residual);
+        s.field.regional(site.stressAzimuthRad, b.differential);
+        s.field.surface(b.cx0, b.cz0, STRESS_PATCH_CELLS, STRESS_PATCH_CELLS, b.ground, b.rings, b.ringM);
         // the bodies are in the field before a dike asks it for a plane in this step, not only after the step's update
         s.sources(bodies(domain));
         if (world.water != null) {
@@ -2011,6 +2195,50 @@ public final class Plumbing {
             });
         }
         return seismicity = s;
+    }
+
+    /** The ground a new Seismicity's load is made of, read within the budget: the patch, then the rings. */
+    private final class SeismicityBuild {
+        final Object[] of;
+        final ScaleDomain domain;
+        final double friction, residual, differential;
+        final int rings, cx0, cz0, half;
+        final double[] ground, ringM;
+        private int at;
+
+        SeismicityBuild(Object[] of, ScaleDomain domain, double friction, double residual, double differential) {
+            this.of = of;
+            this.domain = domain;
+            this.friction = friction;
+            this.residual = residual;
+            this.differential = differential;
+            rings = stressRings;
+            half = STRESS_PATCH_CELLS / 2;
+            cx0 = (site.x >> Deformation.CELL_SHIFT) - half;
+            cz0 = (site.z >> Deformation.CELL_SHIFT) - half;
+            ground = new double[STRESS_PATCH_CELLS * STRESS_PATCH_CELLS];
+            ringM = new double[rings * StressField.RING_CELLS * StressField.RING_CELLS];
+        }
+
+        /** @param work null: to the end */
+        boolean step(StepBudget work) {
+            int c = 1 << Deformation.CELL_SHIFT, patch = ground.length, perRing = StressField.RING_CELLS * StressField.RING_CELLS;
+            while (at < patch + ringM.length) {
+                if (at < patch) {
+                    int i = at % STRESS_PATCH_CELLS, j = at / STRESS_PATCH_CELLS;
+                    ground[at] = world.surfaceM(domain, (cx0 + i) * c + c / 2, (cz0 + j) * c + c / 2);
+                } else {
+                    int r = at - patch, k = r / perRing + 1;
+                    int[] cell = StressField.ringCell(cx0, cz0, half, k, r % perRing);
+                    ringM[r] = cell == null ? Double.NaN : world.surfaceM(domain, cell[0] * c + c / 2, cell[1] * c + c / 2);
+                }
+                at++;
+                if (work == null) continue;
+                work.work(1);
+                if (work.spent()) return at >= patch + ringM.length;
+            }
+            return true;
+        }
     }
 
     /** A water patch stepped: the pore pressure of the cells in it may have changed. */
@@ -2330,7 +2558,7 @@ public final class Plumbing {
     }
 
     /** Books the volume a sheet gained since it was last booked as deformation of the ground. */
-    private void deform(Sheet s, ScaleDomain domain) {
+    void deform(Sheet s, ScaleDomain domain) {
         double dv = s.volumeM3 - s.deformedM3;
         if (Math.abs(dv) < 1 || Math.abs(dv) < 0.02 * s.volumeM3) return;
         double block = domain.scale.horizontalMetresPerBlock();
@@ -2350,63 +2578,29 @@ public final class Plumbing {
      *
      * @return whether the sheet ends here: it froze, or it is thick enough to be cells
      */
-    private boolean cool(Sheet s, double conductionS) {
+    private boolean cool(Sheet s, double conductionS, StepBudget work) {
         s.ageS += conductionS;
-        if (s.ageS < (s.deliveredToS <= 0 ? Sheet.FIRST_DELIVERY_S : s.deliveredToS * Sheet.DELIVERY_RATIO) || !(s.volumeM3 > 0)) return false;
-        // heat goes only into the cells that are colder than the sheet, each by how much colder it is
-        double hot = s.temperatureC(world.cells);
-        double[] wall = new double[2];
-        // each visit's weight is taken before any heat is given, so that the weights sum to one
-        coolWeights.clear();
-        s.forEachCell(world.cells, (x, y, z, share) -> {
-            double w = share * Math.max(0, hot - world.heat.temperatureC(x, y, z));
-            coolWeights.add(w);
-            wall[0] += w;
-            wall[1] += share;
-        });
-        if (wall[1] == 0) return true; // nowhere the field can hold it
-        BlockKind law = MagmaCells.law(s.composition.silicaWt());
-        double colder = wall[0] / wall[1];
-        double q = 4 * s.areaM2 * ConduitState.CONDUCTIVITY * colder * (Math.sqrt(s.ageS) - Math.sqrt(s.deliveredToS))
-                / Math.sqrt(Math.PI * ConduitState.KAPPA);
-        double joules = Math.max(0, Math.min(q, s.enthalpyJ - s.volumeM3 * world.heat.enthalpyJPerM3(law, hot - colder)));
-        if (joules > 0 && wall[0] > 0) {
-            int[] visit = {0};
-            s.forEachCell(world.cells, (x, y, z, share) -> {
-                double k = coolWeights.getDouble(visit[0]++) / wall[0];
-                if (k > 0) world.heat.addJ(x, y, z, joules * k);
-            });
-            s.enthalpyJ -= joules;
+        if (s.cooling == null) {
+            if (s.ageS < (s.deliveredToS <= 0 ? Sheet.FIRST_DELIVERY_S : s.deliveredToS * Sheet.DELIVERY_RATIO) || !(s.volumeM3 > 0)) return false;
+            // heat goes only into the cells that are colder than the sheet, each by how much colder it is (CoolPass)
+            s.cooling = new CoolPass(this, s);
         }
-        s.deliveredToS = s.ageS;
-        world.mark(s, true);
-        return frozen(s) || s.cellFraction(world.cells) >= MagmaCells.MAJORITY;
+        if (!s.cooling.step(work)) return false;
+        boolean ends = s.cooling.result();
+        s.cooling = null;
+        return ends;
     }
 
-    private final it.unimi.dsi.fastutil.doubles.DoubleArrayList coolWeights = new it.unimi.dsi.fastutil.doubles.DoubleArrayList();
-
-    private boolean frozen(Sheet s) {
+    boolean frozen(Sheet s) {
         return s.temperatureC(world.cells) < PhaseModel.solidusC(s.composition.silicaWt(), s.composition.waterWt());
     }
 
-    /** The end of a sheet: its magma becomes resolved magma of the cells it crosses, at the temperature it has. */
+    /**
+     * The end of a sheet: its magma becomes resolved magma of the cells it crosses, at the temperature
+     * it has. Worked within the step budget ({@link HandOver}); the caller takes the sheet out of its list.
+     */
     private void handOver(Sheet s, ScaleDomain domain, boolean frozen) {
-        world.mark(s, false);
-        if (!(s.volumeM3 > 0)) return;
-        deform(s, domain);
-        Magma m = s.magma(world.cells);
-        double[] lost = new double[2];
-        double volume = s.volumeM3;
-        world.bookDisplaced = false; // its volume is in the deformation books already
-        s.forEachCell(world.cells, (x, y, z, share) -> {
-            lost[0] += world.cells.intrude(x, y, z, volume * share, m, world.topY(domain, x, z));
-            lost[1] += world.cells.lastDisplacedJ;
-        });
-        world.bookDisplaced = true;
-        budget.energy(MagmaBudget.DISPLACED, lost[1]);
-        if (lost[0] > 0) budget.add(MagmaBudget.BREACHED, lost[0], m); // found no room below the surface
-        s.volumeM3 = 0;
-        s.enthalpyJ = 0;
+        handing.add(new HandOver(this, s, domain));
     }
 
     private Sill sill(int id) {
@@ -2415,7 +2609,7 @@ public final class Plumbing {
     }
 
     /** @return whether the sill ended (it is cells now) */
-    private boolean stepSill(Sill s, double conductionS, ScaleDomain domain) {
+    private boolean stepSill(Sill s, double conductionS, ScaleDomain domain, StepBudget work) {
         s.rimFrozen = s.crystalFraction(world.cells) >= lockUp;
         if (!s.rimFrozen && s.volumeM3 > 0) {
             double target = Math.min(closedRadius(s.volumeM3), Math.max(s.depthM, domain.grid.dxM() / 2));
@@ -2423,7 +2617,7 @@ public final class Plumbing {
         }
         s.areaM2 = Math.PI * s.radiusM * s.radiusM;
         deform(s, domain);
-        if (!cool(s, conductionS)) return false;
+        if (!cool(s, conductionS, work)) return false;
         handOver(s, domain, frozen(s));
         return true;
     }
@@ -2697,6 +2891,8 @@ public final class Plumbing {
                     budget.add(MagmaBudget.ERUPTED, 0, 0, d.enthalpyJ - hot, 0, 0, 0);
                     d.enthalpyJ = hot;
                     d.ageS = d.deliveredToS = 0;
+                    d.owedJ = 0;
+                    if (d.cooling != null) d.cooling.toAgeS = 0; // a delivery under way delivers nothing more of the old heat
                 }
             }
             default -> {}
@@ -2710,7 +2906,7 @@ public final class Plumbing {
             world.mark(d, false);
             close(d);
             d.state = Dike.State.FROZEN;
-        } else if (cool(d, conductionS)) {
+        } else if (cool(d, conductionS, work)) {
             close(d);
             dam(d, domain);
             handOver(d, domain, frozen(d));
@@ -3031,12 +3227,48 @@ public final class Plumbing {
         state.addProperty("coarseExcessTopM", goneBody != null ? goneBody.topM() : coarseExcessTopM);
         state.add("coarseExcessMagma", magma(goneBody != null ? goneBody.magma : coarseExcessMagma != null ? coarseExcessMagma : site.supply));
         o.add("state", state);
+        if (!handing.isEmpty() || freezing != null) {
+            // work an ended sheet or a freeze left: the sheets' magma not yet handed over, and whether the cells still cool
+            JsonObject left = new JsonObject();
+            JsonArray sheets = new JsonArray();
+            for (HandOver h : handing) {
+                JsonObject e = new JsonObject();
+                Sheet sheet = h.sheet;
+                e.addProperty("kind", sheet instanceof Dike ? "dike" : sheet instanceof Sill ? "sill" : "flow");
+                e.add("sheet", sheet instanceof Dike d ? d.toJson() : sheet instanceof Sill sill ? sill.toJson() : ((CavityFlow) sheet).toJson());
+                sheets.add(e);
+            }
+            left.add("handing", sheets);
+            left.addProperty("freezing", freezing != null);
+            o.add("leftover", left);
+        }
         return o;
     }
 
     /** Sets the plumbing to what {@link #toJson} wrote. Strict: a missing or unknown key fails the load. */
     public void load(JsonObject o) throws IOException {
-        Json.keys(o, "plumbing", "site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "holds", "budget", "sprint", "aged", "state");
+        if (o.has("leftover")) Json.keys(o, "plumbing", "site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "holds", "budget", "sprint", "aged",
+                "state", "leftover");
+        else Json.keys(o, "plumbing", "site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "holds", "budget", "sprint", "aged", "state");
+        handing.clear();
+        freezing = null;
+        if (o.has("leftover")) {
+            JsonObject left = Json.object(o, "leftover");
+            Json.keys(left, "leftover", "handing", "freezing");
+            for (JsonElement e : Json.array(left, "handing")) {
+                JsonObject h = object(e);
+                Json.keys(h, "handing", "kind", "sheet");
+                JsonObject sheet = Json.object(h, "sheet");
+                Sheet each = switch (Json.string(h, "kind")) {
+                    case "dike" -> Dike.fromJson(sheet);
+                    case "sill" -> Sill.fromJson(sheet);
+                    case "flow" -> CavityFlow.fromJson(sheet);
+                    default -> throw new IOException("a sheet being handed over of a kind this version does not know");
+                };
+                handing.add(new HandOver(this, each, null));
+            }
+            if (Json.bool(left, "freezing")) freezing = world.new FreezeSweep(domainOf);
+        }
         JsonObject s = Json.object(o, "site");
         Json.keys(s, "site", "x", "z", "supply", "stressAzimuth", "crust", "crustObserved", "tectonic");
         site.x = Json.int32(s, "x");

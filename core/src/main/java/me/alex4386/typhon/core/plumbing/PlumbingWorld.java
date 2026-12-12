@@ -128,9 +128,9 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** Takes a volcano out of the world: freeze it first if its magma is not to stay as it is. */
     public void remove(Plumbing plumbing) {
         volcanoes.remove(plumbing);
-        if (plumbing.writingBack()) {
-            // a coarse sprint writing its column back finishes within the step budget, then the freeze asked for runs; its
-            // bodies stay its own until then
+        if (plumbing.leftovers()) {
+            // a coarse sprint writing its column back, sheets being handed over and a freeze under way finish within the
+            // step budget (a freeze asked for during a write-back runs after it); its bodies stay its own until then
             leaving.add(plumbing);
             return;
         }
@@ -142,7 +142,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         cells.membershipChanged = true; // its reservoirs find a new owner
     }
 
-    /** Volcanoes taken out of the world whose coarse sprint is still writing its column back. */
+    /** Volcanoes taken out of the world with work left: a coarse write-back, sheets being handed over, a freeze. */
     private final ArrayList<Plumbing> leaving = new ArrayList<>();
 
     public List<Plumbing> volcanoes() {
@@ -223,6 +223,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
 
     /** Draws a sheet into the cells it crosses ({@code sheetM}), or takes it out again. */
     void mark(Sheet s, boolean on) {
+        // a delivery that is drawing the sheet's marks again is overtaken: the marks are drawn here
+        if (s.cooling != null && s.cooling.marking()) s.cooling = null;
         unmark(s);
         if (!on || !(s.volumeM3 > 0)) return;
         double fraction = s.cellFraction(cells);
@@ -260,30 +262,89 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     }
 
     /**
-     * Cools every cell of a domain that holds magma above its solidus to just under it.
+     * Cools every cell of a domain that holds magma above its solidus to just under it, a cell at a
+     * time within the step budget. Its result is the heat taken out (J), counted as it goes
+     * ({@link #takenJ}) so that the books can take it in pieces.
      *
-     * @return the heat taken out (J)
+     * <p>The cells go on between steps. A pool's mix reads its cells' temperatures and writes them
+     * later, so it would put back what the sweep took: the pools of the domain are not mixed while it
+     * freezes ({@link #refreshes}), and a pass starts only after a mix under way there is done. Heat
+     * can still reach a cell after its turn (from the rock around), so a pass that found a cell above
+     * its solidus is followed by another; the sweep ends with a pass that found none.
      */
-    double freeze(ScaleDomain domain) {
-        double taken = 0;
-        for (MagmaCells.Section sec : cells.sections()) {
-            if (sec.domain != domain) continue;
-            CellGrid grid = sec.domain.grid;
-            int n = grid.side, size = 1 << grid.shift;
-            for (int i = 0; i < sec.m.length; i++) {
-                if (!(sec.m[i] > 0)) continue;
-                int x = (Keys.sectionX(sec.key) << 4) + (i % n) * size, y = (Keys.sectionY(sec.key) << 4) + i / grid.layer,
-                        z = (Keys.sectionZ(sec.key) << 4) + (i % grid.layer / n) * size;
-                double solidus = PhaseModel.solidusC(sec.silica[i], sec.h2o[i]) - 1, t = heat.temperatureC(x, y, z);
-                if (t <= solidus) continue;
-                BlockKind kind = heat.material(x, y, z);
-                double joules = grid.volumeM3(y) * (heat.enthalpyJPerM3(kind, t) - heat.enthalpyJPerM3(kind, solidus));
-                heat.addJ(x, y, z, -joules);
-                taken += joules;
-            }
-            cells.due(sec);
+    final class FreezeSweep implements me.alex4386.typhon.core.job.ResumableJob<Double> {
+        private final java.util.function.Supplier<ScaleDomain> domainOf;
+        private MagmaCells.Section[] sections;
+        private int at, cell;
+        private double taken, booked;
+        /** Whether this pass found a cell above its solidus. */
+        private boolean found;
+
+        /** @param domainOf the domain to cool, asked for when the sweep starts */
+        FreezeSweep(java.util.function.Supplier<ScaleDomain> domainOf) {
+            this.domainOf = domainOf;
         }
-        return taken;
+
+        @Override
+        public boolean step(StepBudget budget) {
+            if (sections == null) {
+                ScaleDomain domain = domainOf.get();
+                if (refreshing != null && in(refreshing.r, domain)) return false;
+                ArrayList<MagmaCells.Section> list = new ArrayList<>();
+                for (MagmaCells.Section sec : cells.sections()) if (sec.domain == domain) list.add(sec);
+                sections = list.toArray(new MagmaCells.Section[0]);
+                budget.work(1 + sections.length / 64);
+            }
+            while (at < sections.length) {
+                MagmaCells.Section sec = sections[at];
+                CellGrid grid = sec.domain.grid;
+                int n = grid.side, size = 1 << grid.shift;
+                while (cell < sec.m.length) {
+                    int i = cell++;
+                    if (!(sec.m[i] > 0)) continue;
+                    budget.work(1);
+                    int x = (Keys.sectionX(sec.key) << 4) + (i % n) * size, y = (Keys.sectionY(sec.key) << 4) + i / grid.layer,
+                            z = (Keys.sectionZ(sec.key) << 4) + (i % grid.layer / n) * size;
+                    double solidus = PhaseModel.solidusC(sec.silica[i], sec.h2o[i]) - 1, t = heat.temperatureC(x, y, z);
+                    if (t > solidus) {
+                        BlockKind kind = heat.material(x, y, z);
+                        double joules = grid.volumeM3(y) * (heat.enthalpyJPerM3(kind, t) - heat.enthalpyJPerM3(kind, solidus));
+                        heat.addJ(x, y, z, -joules);
+                        taken += joules;
+                        if (t > solidus + 1) found = true;
+                    }
+                    if (budget.spent() && cell < sec.m.length) return false;
+                }
+                cells.due(sec);
+                at++;
+                cell = 0;
+                budget.work(1);
+                if (budget.spent() && at < sections.length) return false;
+            }
+            if (!found) return true;
+            // another pass, over the sections as they are now
+            found = false;
+            sections = null;
+            at = 0;
+            return false;
+        }
+
+        /** Heat taken out since the last call (J). */
+        double takenJ() {
+            double d = taken - booked;
+            booked = taken;
+            return d;
+        }
+
+        @Override
+        public Double result() {
+            return taken;
+        }
+
+        @Override
+        public String name() {
+            return "magma freeze";
+        }
     }
 
     // ---- stepping ----
@@ -349,7 +410,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         deformation.drain(budget);
         for (int i = 0; i < leaving.size() && !budget.spent(); i++) {
             Plumbing p = leaving.get(i);
-            if (!p.stepWriteBack(budget)) continue;
+            if (!p.stepLeftovers(budget)) continue;
             leaving.remove(i--);
             release(p);
         }
@@ -616,7 +677,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             Reservoir next = null;
             for (int k = 0; k < n && next == null; k++) {
                 Reservoir r = finder.reservoirs.get((refreshFrom + k) % n);
-                if (r.stale) {
+                // a pool being frozen is mixed once the freeze is done (FreezeSweep)
+                if (r.stale && !(r.cellCount > 0 && freezingIn(r.sections[0].domain))) {
                     next = r;
                     refreshFrom = (refreshFrom + k + 1) % n;
                 }
@@ -625,6 +687,17 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             if (!beginRefresh(next)) continue;
             if (refreshing.step(budget)) endRefresh();
         }
+    }
+
+    /** Whether a freeze is cooling the cells of a domain, for a volcano of the world or one that left it. */
+    private boolean freezingIn(ScaleDomain domain) {
+        for (int i = 0; i < volcanoes.size(); i++) if (volcanoes.get(i).freezing() && volcanoes.get(i).domain() == domain) return true;
+        for (int i = 0; i < leaving.size(); i++) if (leaving.get(i).freezing() && leaving.get(i).domain() == domain) return true;
+        return false;
+    }
+
+    private static boolean in(Reservoir r, ScaleDomain domain) {
+        return r.cellCount > 0 && r.sections[0].domain == domain;
     }
 
     /** Totals, pool, owner and the crust around one reservoir; then the crystals that settled become cumulate on its floor. */

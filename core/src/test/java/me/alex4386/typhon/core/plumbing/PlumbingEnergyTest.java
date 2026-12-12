@@ -38,6 +38,7 @@ class PlumbingEnergyTest {
         for (Dike d : p.dikes()) held += d.enthalpyJ;
         for (Sill s : p.sills()) held += s.enthalpyJ;
         for (CavityFlow f : p.flows()) held += f.enthalpyJ;
+        for (Sheet s : p.handingOver()) held += s.enthalpyJ;
         for (Reservoir r : rig.world.finder.reservoirs) {
             if (r.ownerUid != p.uid) continue;
             held += r.excessM3 * rig.world.cells.enthalpyJPerM3(r.magma) + r.pendingJ;

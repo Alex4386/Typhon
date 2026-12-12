@@ -72,6 +72,9 @@ public final class ConduitState implements MagmaFeed {
     public double guidedPlugPa = Double.NaN;
     /** The surroundings a requested style was last solved for. */
     VentEnvironment solvedFor;
+    /** A style solved again on a worker for the surroundings {@code resolvingFor}; taken on the volcano's thread when done. Not saved. */
+    java.util.concurrent.CompletableFuture<Plumbing.Resolved> resolving;
+    VentEnvironment resolvingFor;
     /**
      * A fissure a dike opened: its segments along the strike, widest flow first to freeze last; empty
      * for a pipe (a conduit a user opened, a guided eruption, a breakout). While there are segments,

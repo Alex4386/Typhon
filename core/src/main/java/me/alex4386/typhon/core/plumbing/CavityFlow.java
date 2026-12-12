@@ -88,10 +88,12 @@ public final class CavityFlow extends Sheet {
     }
 
     static CavityFlow fromJson(JsonObject o) throws IOException {
+        double owed = takeOwed(o);
         Json.keys(o, "cavity flow", "id", "magma", "volumeM3", "areaM2", "enthalpyJ", "ageS", "deliveredToS", "deformedM3", "feedKind", "feedId",
                 "blockAreaM2", "blocks");
         CavityFlow f = new CavityFlow(Json.int32(o, "id"), Plumbing.magma(Json.object(o, "magma")), Json.int32(o, "feedKind"), Json.int32(o, "feedId"));
         f.read(o);
+        f.owedJ = owed;
         f.blockAreaM2 = Json.number(o, "blockAreaM2");
         for (JsonElement e : Json.array(o, "blocks")) f.blocks.add(e.getAsLong());
         return f;
