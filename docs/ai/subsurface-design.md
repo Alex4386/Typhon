@@ -658,15 +658,41 @@ Budgeted since (2026-12-12):
 - Water: a patch's hydrothermal pass goes chunk by chunk within the budget. A save in the middle
   of a pass followed by a restart loses the rest of that pass.
 
+Budgeted later the same day:
+
+- Sheets: a delivery of a sheet's heat (`CoolPass`) weighs the walls, gives the heat and draws
+  the marks again within the budget. The heat leaves the sheet cell by cell as it lands. A save
+  in the middle owes the rest to the next delivery (`owedJ`).
+- Hand-over: an ended sheet leaves its list at once and is handed to the cells a cell at a time
+  (`HandOver`). The magma not yet handed over stays the sheet's, and is saved (`leftover`).
+- Freeze: the plumbing's freeze queues the hand-overs and cools the cells a cell at a time
+  (`PlumbingWorld.FreezeSweep`). The live model waits for it, as for a write-back. A volcano
+  deleted meanwhile finishes it in `PlumbingWorld.leaving`.
+  The domain's pools are not mixed during the sweep: a mix writes back the temperatures it read
+  before, and would undo the cooling. The sweep runs passes until one finds no cell above its
+  solidus.
+- Water: a patch is derived a row at a time. A patch heat reached has its cells and the
+  estimates past its edges derived before it is part of the field. Its edges and stability read
+  the neighbours, so they come after it is linked. A sync `claim` finishes the derive at once.
+  A derive the budget cut off is finished before the patch steps.
+- Stress: a rebuilt Seismicity reads its ground patch and rings a cell at a time. The old field
+  serves until then; with none (after a load) the first is read at once.
+- Region reads: the engines' load queues read and inflate region files on the store's writer
+  (`LayerStore.request`, at most four at once). The parse stays on the tick. Under a budget
+  without a clock (tests) the queue waits for the read, so runs stay deterministic. Heat sections of a
+  read region are taken up a few per step; a section asked for before its turn is taken up then.
+- Style: a kept style is solved again on a worker, and so is `vent <x> style`. The conduit goes
+  on as it is until the solve is back.
+- Delete no longer saves the world; the next save writes it.
+
 Still unbudgeted (2026-12-12):
 
-- a sheet's cooling and hand-over, and the plumbing's freeze;
-- a water patch's derive;
-- the Seismicity rebuild's surface patch;
-- region reads and world open;
-- the save's copy of the arrays (one tick), and the saves that create and delete ask for;
-- the style solver of `styleOnReservoir` and `requestStyle`;
-- the vents' start-up chunk loads (v0).
+- a region read on demand (a miss in the middle of a step), and the parse of a region;
+- world open;
+- the save's copy of the arrays (one tick), also in the save that creating a volcano asks for;
+- `requestStyle` and the sync `styleOnReservoir` (no command uses them);
+- the vents' surface refresh (v0, every 500 ms);
+- the first Seismicity after a load reads its ground at once.
 
 `Diagnostics` (S1) is a host-free class of pure text reports — `cell(x, y, z)` (every raw value of
 `Fields.sample`) and `engines()` (the `EngineStats` table) — so that the steps before the command

@@ -435,6 +435,10 @@ Notes from Step B (implemented):
 - `StoreIo.write` takes a `Content` that is evaluated on the writer thread: the world thread only
   serialises the payload; deflate, CRC and the file are the writer's. A read waits for queued
   writes first, so a region dropped from memory right after a save is read back complete.
+- Prefetch (2026-12-12): `LayerStore.request` reads and inflates a region file on the writer,
+  after what is queued for it, and `takeRead` hands the read ones of an engine's load queue to the
+  engine within the budget. The parse into the layer's objects stays on the world thread. A region
+  asked for while its read is under way waits for that read only.
 - A failed write is logged and counted in the next `SaveReport.failures`, and it is retried: the
   writer tells the layer (a callback per write), the region is dirty again at the next save, and a
   region whose file is still queued is not dropped from memory by `unloadIdle`. A region that could
@@ -544,6 +548,9 @@ Who runs which scheduler:
 - Remote calls queue on their own scheduler, pumped on the simulation thread within 2 ms a tick.
 
 The engines' own resumable passes are not jobs yet. They keep their cursors inside the engines.
+A few of them implement `ResumableJob` already and are stepped by their engine: a sheet's heat
+delivery (`CoolPass`), its hand-over (`HandOver`) and a freeze's cooling of the cells
+(`PlumbingWorld.FreezeSweep`).
 The look for the lava level (`LavaLevelObserver.Scan`) is a `ResumableJob`, but the runtime
 steps it itself: in `serveAll` with what the serve left, or on Folia in the serve of the region
 that owns the place (`WorldRuntime.stepLavaLevel`).
