@@ -1,5 +1,9 @@
 package me.alex4386.typhon.remote;
 
+import me.alex4386.typhon.core.job.JobHandle;
+import me.alex4386.typhon.core.job.JobScheduler;
+import me.alex4386.typhon.core.job.Jobs;
+import me.alex4386.typhon.core.job.StepBudget;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -115,15 +119,51 @@ final class Services {
         });
     }
 
+    /** Calls a session may have queued or running at once; more are refused. */
+    static final int MAX_IN_FLIGHT = 4;
+    /** What the calls may take of the simulation thread per pump (a tick on Paper); at least one call runs. */
+    static final long CALL_BUDGET_NANOS = 2_000_000;
+
+    /**
+     * The remote calls waiting for the simulation thread: jobs of one scheduler, pumped on that
+     * thread a budget's worth per tick, so calls that arrive together do not all run in one tick.
+     */
+    private static final JobScheduler CALLS = new JobScheduler();
+    private static final java.util.concurrent.atomic.AtomicBoolean PUMPING = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** Runs queued calls on the simulation thread within the budget; goes again later while any are left. */
+    private static void pump(RemoteHost host) {
+        if (!PUMPING.compareAndSet(false, true)) return;
+        try {
+            host.simThread().execute(() -> {
+                try {
+                    CALLS.run(new StepBudget(CALL_BUDGET_NANOS));
+                } finally {
+                    PUMPING.set(false);
+                    if (CALLS.pending() > 0) pump(host);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            PUMPING.set(false);
+        }
+    }
+
     /**
      * Runs {@code work} on the simulation thread once the invoker is online and holds
      * {@code permission} (both checked there, live). Every method goes through here. Only {@code work}
-     * runs there: the result is completed on another thread.
+     * runs there, as a job of the call queue (a budget's worth of calls per tick); the result is
+     * completed on another thread. A session has at most {@value #MAX_IN_FLIGHT} calls in flight; a
+     * call that times out before it ran is dropped, not run late.
      */
     static <T> CompletableFuture<T> guarded(RemoteSession s, Permission permission, Supplier<T> work) {
         CompletableFuture<T> future = new CompletableFuture<>();
+        if (s.inFlight.incrementAndGet() > MAX_IN_FLIGHT) {
+            s.inFlight.decrementAndGet();
+            return CompletableFuture.failedFuture(new ConnectException(Code.RESOURCE_EXHAUSTED,
+                    "this session already waits for " + MAX_IN_FLIGHT + " calls; try again when they are answered"));
+        }
         Executor io = s.io();
-        s.host().simThread().execute(() -> {
+        JobHandle<Void> call = CALLS.submit(Jobs.run(() -> {
             Runnable complete;
             try {
                 if (!s.host().online(s.invoker)) {
@@ -145,11 +185,16 @@ final class Services {
             } catch (RejectedExecutionException e) {
                 // remote access is shutting down; the session goes with it
             }
-        });
+        }, 1).named("remote call"));
+        call.whenFinished(h -> s.inFlight.decrementAndGet());
+        pump(s.host());
         return future.orTimeout(10, TimeUnit.SECONDS).exceptionallyCompose(e -> {
             Throwable cause = e instanceof java.util.concurrent.CompletionException && e.getCause() != null ? e.getCause() : e;
-            return CompletableFuture.failedFuture(cause instanceof java.util.concurrent.TimeoutException
-                    ? new ConnectException(Code.DEADLINE_EXCEEDED, "the server did not answer in 10 s") : cause);
+            if (cause instanceof java.util.concurrent.TimeoutException) {
+                call.cancel(); // not run late if it has not run yet
+                return CompletableFuture.failedFuture(new ConnectException(Code.DEADLINE_EXCEEDED, "the server did not answer in 10 s"));
+            }
+            return CompletableFuture.failedFuture(cause);
         });
     }
 

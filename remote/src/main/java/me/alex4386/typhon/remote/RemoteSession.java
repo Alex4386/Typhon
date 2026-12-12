@@ -27,6 +27,8 @@ final class RemoteSession {
     final Invoker invoker;
     final Instant created = Instant.now();
     final Instant until;
+    /** Calls of this session queued or running on the simulation thread ({@link Services#guarded}). */
+    final java.util.concurrent.atomic.AtomicInteger inFlight = new java.util.concurrent.atomic.AtomicInteger();
     private final byte[] key = new byte[Offer.KEY_BYTES];
     private final Remote remote;
     private final RemoteSender sender;
