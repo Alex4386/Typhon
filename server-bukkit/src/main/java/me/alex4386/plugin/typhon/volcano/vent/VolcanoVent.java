@@ -58,6 +58,11 @@ public class VolcanoVent {
 
     private List<Block> cachedVentBlocks = null;
     private long cachedVentBlocksLastSync = 0;
+    /** The vent blocks whose surface is being read again, a budget's worth per call; null between passes. */
+    private List<Block> refreshingVentBlocks = null;
+    private int refreshAt = 0;
+    /** Time a call of {@link #getVentBlocks} may spend reading the surface under the vent. */
+    private static final long REFRESH_NANOS = 250_000;
 
     public List<Block> coreBlocks = null;
     private List<Block> leeveBlocks = null;
@@ -441,7 +446,7 @@ public class VolcanoVent {
                     "Calculating highest points of vent blocks of " + this.getName() + "...");
         
         
-        if (this.cachedVentBlocksLastSync != 0) {
+        if (this.refreshingVentBlocks == null && this.cachedVentBlocksLastSync != 0) {
             // check if summit has updated from since:
             boolean isCacheExpired = false;
 
@@ -458,20 +463,21 @@ public class VolcanoVent {
             if (!isCacheExpired) return this.cachedVentBlocks;
         }
             
-        List<Block> newCachedVentBlocks = new ArrayList<>();
-        for (Block block : this.cachedVentBlocks) {
+        // the surface under the vent is read again a budget's worth per call, never all at once; the
+        // blocks in use stay what they were until the pass has gone round
+        if (this.refreshingVentBlocks == null) {
+            this.refreshingVentBlocks = new ArrayList<>(this.cachedVentBlocks);
+            this.refreshAt = 0;
+        }
+        List<Block> refreshing = this.refreshingVentBlocks;
+        long until = System.nanoTime() + REFRESH_NANOS;
+        while (this.refreshAt < refreshing.size()) {
+            Block block = refreshing.get(this.refreshAt++);
             // a block in a chunk that is not loaded keeps what was known of it: reading it would load the chunk here
-            if (!block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)) {
-                newCachedVentBlocks.add(block);
-                continue;
+            if (block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4) && block.getType() != Material.LAVA) {
+                refreshing.set(this.refreshAt - 1, TyphonUtils.getHighestRocklikes(block.getLocation()));
             }
-            if (block.getType() == Material.LAVA) {
-                newCachedVentBlocks.add(block);
-                continue;
-            }
-
-            newCachedVentBlocks.add(TyphonUtils.getHighestRocklikes(block.getLocation()));
-            // newCachedVentBlocks.add(TyphonUtils.getHighestLocation(block.getLocation()).getBlock());
+            if (this.refreshAt < refreshing.size() && System.nanoTime() > until) return this.cachedVentBlocks; // the rest on a later call
         }
 
         if (isFirstLoad)
@@ -479,7 +485,8 @@ public class VolcanoVent {
                     VolcanoLogClass.VENT,
                     "Vent block calculation of " + this.getName() + " complete.");
 
-        this.cachedVentBlocks = newCachedVentBlocks;
+        this.refreshingVentBlocks = null;
+        this.cachedVentBlocks = refreshing;
         this.cachedVentBlocksLastSync = System.currentTimeMillis();
 
         // Everyday I'm shuffl'in
@@ -495,6 +502,7 @@ public class VolcanoVent {
     public void flushCache() {
         this.cachedVentBlocks = null;
         this.cachedVentBlocksLastSync = 0;
+        this.refreshingVentBlocks = null;
         this.coreBlocks = null;
         this.leeveBlocks = null;
         this.previousSummitBlock = null;
@@ -641,7 +649,7 @@ public class VolcanoVent {
             }
         }
 
-        List<Block> cachedVentBlocks = this.getVentBlocks();
+        List<Block> cachedVentBlocks = new ArrayList<>(this.getVentBlocks()); // the cache itself is not added to
         if (this.type == VolcanoVentType.FISSURE) {
             cachedVentBlocks.addAll(this.getLeeveBlocks());
         }
