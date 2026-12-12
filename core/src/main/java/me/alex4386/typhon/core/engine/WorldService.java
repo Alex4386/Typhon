@@ -210,7 +210,8 @@ public final class WorldService {
         int kept = 0;
         // once one section of the chunk is read, the rest asked for go too, past the tick's count of
         // sections (a host reads a chunk at a time: Paper takes a snapshot of the whole chunk), but
-        // never past the time budget
+        // never past the time budget, which is read at every section: what the engines do with a
+        // section they observe is not counted in work units
         boolean begun = false;
         for (int i = 0; i < w.n; i++) {
             long section = w.sections[i];
@@ -219,7 +220,7 @@ public final class WorldService {
             long start = System.nanoTime();
             if (outside) {
                 Arrays.fill(kinds, (byte) BlockKind.AIR.ordinal()); // no block exists there, loaded or not
-            } else if (budget.spent() || !begun && limited() || !world.readSection(chunkX, sy, chunkZ, kinds)) {
+            } else if (begun && (budget.spent() || budget.remainingNanos() == 0) || !begun && (budget.spent() || limited()) || !world.readSection(chunkX, sy, chunkZ, kinds)) {
                 w.sections[kept++] = section;
                 continue;
             } else {
