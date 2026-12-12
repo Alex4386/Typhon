@@ -92,6 +92,8 @@ public final class WaterPatch {
     double stableS = Double.POSITIVE_INFINITY;
     /** Whether the surface, the materials or the settings changed (derive again), and whether heat lies under the patch. */
     boolean stale = true, heated, dirty;
+    /** How far a derive of the patch has come (Groundwater.derive): the phase and the cell or edge it goes on at. Not saved. */
+    int derivePhase, deriveAt;
     /** Its step's hydrothermal pass is under way (Groundwater.sweep): kept in memory until it ends. */
     boolean sweeping;
     /** Chunks (16 × 16 of them) whose columns the hydrothermal operator reported in the last pass. */

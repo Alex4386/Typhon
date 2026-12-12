@@ -328,13 +328,37 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         long key = key(x, z);
         WaterPatch p = patch(key);
         if (p != null) return p;
-        int cx = (x >> 8 << 8) + 128, cz = (z >> 8 << 8) + 128;
+        if (claiming != null && claiming.key == key) {
+            // the patch the step derives within its budget is wanted now: it is finished here
+            p = claiming;
+            claiming = null;
+        } else {
+            p = unclaimed(key);
+            if (p == null) return null;
+        }
+        derive(p, true, null); // up to its edges, which register derives with its neighbours linked
+        return register(p);
+    }
+
+    /** A patch heat reached, derived within the step budget before it is claimed ({@link #register}); null when none. */
+    private WaterPatch claiming;
+
+    /** A new patch over a region, allocated and not yet derived or known to the field. Null where the world has no geometry. */
+    private WaterPatch unclaimed(long key) {
+        int cx = (Keys.regionX(key) << 8) + 128, cz = (Keys.regionZ(key) << 8) + 128;
         ScaleDomain domain = domainAt.at(cx, cz);
         if (domain == null) return null;
         readSettings();
-        p = layer.region(key);
+        WaterPatch p = layer.region(key);
         p.allocate(domain);
         domains.retain(domain);
+        p.derivePhase = p.deriveAt = 0;
+        return p;
+    }
+
+    /** Makes a patch whose cells are derived (all but its edges and stability, which need its neighbours) part of the field. */
+    private WaterPatch register(WaterPatch p) {
+        long key = p.key;
         patches.put(key, p);
         patchesChanged++;
         known.add(key);
@@ -343,7 +367,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         Arrays.fill(p.faceS, clockS);
         link(p);
         for (int d = 0; d < 4; d++) if (p.link[d] != null) p.faceS[d] = p.link[d].faceS[d ^ 1] = Math.max(clockS, p.link[d].lastStepS);
-        derive(p, true);
+        derive(p, true, null);
         p.rate = baseRate(p);
         p.dueS = nextDue(clockS, p.rate);
         push(p);
@@ -408,7 +432,10 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         initialDepthM = depth;
         rainMPerS = rain;
         minBody = body;
-        for (WaterPatch p : patches.values()) p.stale = anyStale = true;
+        for (WaterPatch p : patches.values()) {
+            p.stale = anyStale = true;
+            p.derivePhase = p.deriveAt = 0;
+        }
     }
 
     /**
@@ -622,58 +649,109 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
      * seated at its initial head; every change of what is stored is booked.
      */
     private void derive(WaterPatch p, boolean fresh) {
+        p.derivePhase = p.deriveAt = 0;
+        while (!derive(p, fresh, null)) ;
+    }
+
+    /**
+     * {@link #derive(WaterPatch, boolean)} within a budget (null: to the end): the cells a row at a time,
+     * then the estimates past its edges, then its edges, bodies and stability. A cell is derived whole
+     * when it is reached; the patch counts as derived (not {@code stale}) only when every phase is done.
+     *
+     * @return whether the derive is done
+     */
+    private boolean derive(WaterPatch p, boolean fresh, StepBudget budget) {
         GeoScale scale = p.domain.scale;
-        int datum = scale.datumY();
-        double patchM = 256 * scale.horizontalMetresPerBlock();
-        for (int c = 0; c < p.cells; c++) {
-            int x = p.x(c), z = p.z(c);
-            double surfaceM = scale.elevationM(surface.topY(x, z, datum) + 1), base = baseDepth(scale, surfaceM);
-            double weathered = Math.min(weatheredM, base);
-            int kind = p.topKind[c];
-            double kTop = kind == WaterPatch.UNKNOWN_KIND ? CRUST_K : RockTable.hydraulicConductivity(kind);
-            double yield = kind == WaterPatch.UNKNOWN_KIND || !(RockTable.porosity(kind) > 0) ? UNKNOWN_YIELD : RockTable.porosity(kind);
-            p.surfM[c] = (float) surfaceM;
-            p.kTop[c] = (float) kTop;
-            p.tDeep[c] = (float) crustTransmissivity(weathered, base);
-            lava(p, c, x, z, surfaceM, scale);
-            p.recharge[c] = (float) recharge(x, z, infiltrationK(p, c));
-            boolean observed = surface.observed(x, z), assumed = (p.flags[c] & WaterPatch.ASSUMED) != 0;
-            if (fresh) {
+        if (p.derivePhase == 0) {
+            int datum = scale.datumY();
+            double patchM = 256 * scale.horizontalMetresPerBlock();
+            for (int c = p.deriveAt; c < p.cells; c++) {
+                if (budget != null && c > p.deriveAt && c % p.n == 0) {
+                    budget.work(p.n >> 2);
+                    if (budget.spent()) {
+                        p.deriveAt = c;
+                        return false;
+                    }
+                }
+                int x = p.x(c), z = p.z(c);
+                double surfaceM = scale.elevationM(surface.topY(x, z, datum) + 1), base = baseDepth(scale, surfaceM);
+                double weathered = Math.min(weatheredM, base);
+                int kind = p.topKind[c];
+                double kTop = kind == WaterPatch.UNKNOWN_KIND ? CRUST_K : RockTable.hydraulicConductivity(kind);
+                double yield = kind == WaterPatch.UNKNOWN_KIND || !(RockTable.porosity(kind) > 0) ? UNKNOWN_YIELD : RockTable.porosity(kind);
+                p.surfM[c] = (float) surfaceM;
+                p.kTop[c] = (float) kTop;
+                p.tDeep[c] = (float) crustTransmissivity(weathered, base);
+                lava(p, c, x, z, surfaceM, scale);
+                p.recharge[c] = (float) recharge(x, z, infiltrationK(p, c));
+                boolean observed = surface.observed(x, z), assumed = (p.flags[c] & WaterPatch.ASSUMED) != 0;
+                if (fresh) {
+                    p.yield[c] = (float) yield;
+                    p.inv[c] = 1 / (p.yield[c] * p.dxM * p.dxM);
+                    p.head[c] = initialHead(surfaceM, p.recharge[c], kTop * weathered + p.tDeep[c], patchM);
+                    p.flags[c] = observed ? 0 : WaterPatch.ASSUMED;
+                    p.fix[c] = observed ? FREE : FAR;
+                    if (observed) p.budget.seatedKg += mass(p, c);
+                    continue;
+                }
+                if (p.fix[c] == FREE && (float) yield != p.yield[c]) {
+                    // the same head in ground that holds another amount of water
+                    // each yield is a float, their difference is taken in double: a float difference is rounded, and the budget would not close
+                    p.budget.seatedKg += WATER_DENSITY * ((double) (float) yield - (double) p.yield[c]) * p.areaM2 * p.head[c];
+                }
                 p.yield[c] = (float) yield;
                 p.inv[c] = 1 / (p.yield[c] * p.dxM * p.dxM);
-                p.head[c] = initialHead(surfaceM, p.recharge[c], kTop * weathered + p.tDeep[c], patchM);
-                p.flags[c] = observed ? 0 : WaterPatch.ASSUMED;
-                p.fix[c] = observed ? FREE : FAR;
-                if (observed) p.budget.seatedKg += mass(p, c);
-                continue;
+                if (assumed && observed) {
+                    p.flags[c] &= ~WaterPatch.ASSUMED;
+                    p.head[c] = initialHead(surfaceM, p.recharge[c], kTop * weathered + p.tDeep[c], patchM);
+                } else if (assumed) {
+                    p.head[c] = initialHead(surfaceM, p.recharge[c], kTop * weathered + p.tDeep[c], patchM);
+                }
             }
-            if (p.fix[c] == FREE && (float) yield != p.yield[c]) {
-                // the same head in ground that holds another amount of water
-                // each yield is a float, their difference is taken in double: a float difference is rounded, and the budget would not close
-                p.budget.seatedKg += WATER_DENSITY * ((double) (float) yield - (double) p.yield[c]) * p.areaM2 * p.head[c];
-            }
-            p.yield[c] = (float) yield;
-            p.inv[c] = 1 / (p.yield[c] * p.dxM * p.dxM);
-            if (assumed && observed) {
-                p.flags[c] &= ~WaterPatch.ASSUMED;
-                p.head[c] = initialHead(surfaceM, p.recharge[c], kTop * weathered + p.tDeep[c], patchM);
-            } else if (assumed) {
-                p.head[c] = initialHead(surfaceM, p.recharge[c], kTop * weathered + p.tDeep[c], patchM);
-            }
+            if (budget != null) budget.work(p.n >> 2);
+            p.derivePhase = 1;
+            p.deriveAt = 0;
+            if (budget != null && budget.spent()) return false;
         }
-        edges(p);
-        Arrays.fill(p.transHead, Float.NaN);
-        p.transDirty = true;
-        classify(p);
-        for (int d = 0; d < 4; d++) {
-            for (int i = 0; i < p.n; i++) {
+        if (p.derivePhase == 1) {
+            for (int e = p.deriveAt; e < 4 * p.n; e++) {
+                if (budget != null && e > p.deriveAt && (e & 63) == 0) {
+                    budget.work(64);
+                    if (budget.spent()) {
+                        p.deriveAt = e;
+                        return false;
+                    }
+                }
+                int d = e / p.n, i = e % p.n;
                 int c = edgeCell(p, d, i), x = p.x(c) + DX[d] * (1 << p.shift), z = p.z(c) + DZ[d] * (1 << p.shift);
                 p.far[d * p.n + i] = (float) estimate(p.domain, x, z);
             }
+            p.derivePhase = 2;
+            p.deriveAt = 0;
+            if (budget != null) {
+                budget.work(64);
+                if (budget.spent()) return false;
+            }
+        }
+        // the edges and the stability read the neighbours: a patch being claimed waits here until it is part of the field
+        if (patches.get(p.key) != p) return false;
+        if (p.derivePhase == 2) {
+            edges(p);
+            Arrays.fill(p.transHead, Float.NaN);
+            p.transDirty = true;
+            classify(p);
+            p.derivePhase = 3;
+            if (budget != null) {
+                budget.work(1 + (p.cells >> 4));
+                if (budget.spent()) return false;
+            }
         }
         p.stableS = stability(p);
+        if (budget != null) budget.work(1 + (p.cells >> 5));
+        p.derivePhase = p.deriveAt = 0;
         p.stale = false;
         touch(p);
+        return true;
     }
 
     /**
@@ -847,6 +925,8 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     }
 
     private void stale(WaterPatch p) {
+        // a derive under way starts again: what changed may be in the rows it already did
+        if (p.stale) p.derivePhase = p.deriveAt = 0;
         p.stale = anyStale = true;
         wake(p);
     }
@@ -1230,18 +1310,28 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     public void step(double clockS, StepBudget stepBudget) {
         this.clockS = clockS;
         readSettings();
-        while (!toLoad.isEmpty() && !stepBudget.spent()) {
-            long key = toLoad.dequeueLong();
-            if (!patches.containsKey(key)) load(key);
-            stepBudget.work(StepBudget.SAMPLE);
-        }
+        // regions are read and inflated on the store's writer; those read are taken up while the budget lasts
+        layer.takeRead(toLoad, patches::containsKey, this::load, stepBudget);
         // the patches heat reached are claimed while the budget lasts, each derived whole; the rest wait for the next step
-        while (!wanted.isEmpty() && !stepBudget.spent()) {
-            long key = wanted.iterator().nextLong();
-            wanted.remove(key);
-            WaterPatch p = claim(Keys.regionX(key) << 8, Keys.regionZ(key) << 8);
-            if (p != null) wake(p);
-            stepBudget.work(p == null ? 1 : 1 + (p.cells >> 4));
+        // (a patch is derived a row at a time before it is claimed: nothing steps a half-built patch)
+        while ((claiming != null || !wanted.isEmpty()) && !stepBudget.spent()) {
+            if (claiming == null) {
+                long key = wanted.iterator().nextLong();
+                wanted.remove(key);
+                stepBudget.work(1);
+                WaterPatch p = patch(key);
+                if (p != null) {
+                    wake(p);
+                    continue;
+                }
+                claiming = unclaimed(key);
+                if (claiming == null) continue;
+            }
+            derive(claiming, true, stepBudget);
+            if (claiming.derivePhase < 2) break;
+            WaterPatch p = register(claiming);
+            claiming = null;
+            wake(p);
         }
         while (!broken.isEmpty() && stress != null && !stepBudget.spent()) {
             long column = broken.removeFirstLong();
@@ -1253,13 +1343,12 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             anyStale = false;
             for (WaterPatch p : patches.values()) {
                 if (!p.stale) continue;
-                if (stepBudget.spent()) {
+                // a row at a time; a patch half derived goes on in the next step
+                if (stepBudget.spent() || !derive(p, false, stepBudget)) {
                     anyStale = true;
                     continue;
                 }
-                derive(p, false);
                 wake(p);
-                stepBudget.work(1 + (p.cells >> 4));
             }
         }
         blasts(stepBudget);
@@ -1277,6 +1366,8 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             WaterPatch p = heap[0];
             double dt = p.stepS();
             stepBudget.work(1 + (p.cells >> 6));
+            // a derive the budget cut off is finished before the patch steps (one not begun waits for the stale pass, as before)
+            if (p.stale && p.derivePhase > 0 && !derive(p, false, stepBudget)) break;
             if (!step(p, Math.max(p.dueS, Math.floor(clockS / dt) * dt), stepBudget)) break;
             patchListener.accept(p.key);
             sift(p);
