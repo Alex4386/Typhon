@@ -49,10 +49,16 @@ public final class ScaleDomain {
         return conductionSpeed.getAsDouble() * sprint;
     }
 
+    /** σ_κ at a given sprint pace: what the heat field steps a section with whose step was scheduled at that pace. */
+    public double conductionSpeedAt(double sprintPace) {
+        return conductionSpeed.getAsDouble() * sprintPace;
+    }
+
     /**
      * The pace of a sprint of the domain's volcano (1 = none): its slow system, and with it the
      * conduction of its domain, runs this many times faster for as long as the sprint lasts. Set
-     * only through {@code HeatField.changeSpeed}, so that no heat step spans the change.
+     * only through {@code HeatField.changeSpeed}, which keeps the pace each heat step was scheduled
+     * with, so that no heat step spans the change.
      */
     public void sprint(double factor) {
         sprint = factor;

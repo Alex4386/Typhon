@@ -116,6 +116,9 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     private int heapSize;
     private final ArrayList<HeatSource> sources = new ArrayList<>();
     private double[] sourceJ = new double[0];
+    /** Up to when each source has delivered (s); NaN until its first delivery. */
+    private double[] sourceFromS = new double[0];
+    private int deliverAt;
     private int delivering = -1;
     private final ArrayList<HeatSection> reshape = new ArrayList<>();
     /** Sections with a face to the air whose temperatures changed since the last {@link #publish}. */
@@ -241,8 +244,24 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         double oldGradient = gradientKPerM;
         gradientKPerM = gradient;
         if (first || gradient == oldGradient) return;
-        // The geotherm changed: every cell keeps its departure from the background.
-        for (HeatSection sec : sections.values()) background(sec);
+        // The geotherm changed: every cell keeps its departure from the background. The sections take the new background within
+        // the step budget (rebase), and each before it is stepped, whichever comes first.
+        geotherm++;
+        rebase.clear();
+        rebase.addAll(sections.values());
+        rebaseAt = 0;
+    }
+
+    /** Counts changes of the geotherm: a section whose {@code HeatSection.geotherm} is behind has the old background. */
+    private int geotherm;
+    private final ArrayList<HeatSection> rebase = new ArrayList<>();
+    private int rebaseAt;
+
+    /** A section takes the background of the geotherm now, if it has not yet. */
+    private void rebased(HeatSection sec) {
+        if (sec.geotherm == geotherm) return;
+        sec.geotherm = geotherm;
+        background(sec);
     }
 
     /** Departure from the background (K) of a rock cell holding {@code a} J/m³ above the enthalpy of its background {@code bg}. */
@@ -338,6 +357,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
 
     /** A section read from disk: shaped, linked and scheduled; its materials wait for a new observation. */
     private void adopt(HeatSection sec) {
+        sec.geotherm = geotherm; // read with the background of the geotherm now
         awayJ -= energyJ(sec);
         sections.put(sec.key, sec);
         columns.addTo(Keys.column(sec.sx, sec.sz), 1);
@@ -365,10 +385,13 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         guess(sec, null);
         sec.surfC = surface.climateC((sec.sx << 4) + 8, (sec.sz << 4) + 8);
         background(sec);
+        sec.geotherm = geotherm;
         shape(sec);
         if (sec.solid == 0) return null; // nothing but air: not worth a section
         sec.lastStepS = nowS;
         Arrays.fill(sec.faceS, nowS);
+        sec.paces = paces(domain);
+        sec.epoch = sec.paces.epochAt(nowS);
         sec.rate = rateFor(sec, Double.POSITIVE_INFINITY);
         sec.region = region(key);
         sec.region.sections.put(Keys.sectionInRegion(key), sec);
@@ -619,11 +642,28 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         }
     }
 
-    private void reshape() {
-        for (int r = 0; r < reshape.size(); r++) {
-            HeatSection sec = reshape.get(r);
+    /** Reshapes the marked sections while the budget lasts; a marked section is reshaped before it is stepped in any case. */
+    private void reshape(StepBudget stepBudget) {
+        while (reshapeAt < reshape.size() && !stepBudget.spent()) {
+            HeatSection sec = reshape.get(reshapeAt);
+            reshape.set(reshapeAt++, null);
+            if (!sec.reshape) continue; // done already, before it stepped
+            reshapeOne(sec);
+            stepBudget.work(1 + (sec.h.length >> 6));
+        }
+        if (reshapeAt == reshape.size()) {
+            reshape.clear();
+            reshapeAt = 0;
+        }
+    }
+
+    private int reshapeAt;
+
+    private void reshapeOne(HeatSection sec) {
+        {
             sec.reshape = false;
-            if (sections.get(sec.key) != sec) continue;
+            if (sections.get(sec.key) != sec) return;
+            rebased(sec);
             short[] before = sec.top.clone();
             boolean moved = tops(sec);
             double surfC = surface.climateC((sec.sx << 4) + 8, (sec.sz << 4) + 8);
@@ -638,7 +678,6 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
             wake(sec, clockS);
             touch(sec.region);
         }
-        reshape.clear();
     }
 
     // ---- observations ----
@@ -722,6 +761,8 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     public void addSource(HeatSource source) {
         sources.add(source);
         sourceJ = Arrays.copyOf(sourceJ, sources.size());
+        sourceFromS = Arrays.copyOf(sourceFromS, sources.size());
+        sourceFromS[sources.size() - 1] = Double.NaN;
     }
 
     public void removeSource(HeatSource source) {
@@ -730,6 +771,8 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         sources.remove(i);
         System.arraycopy(sourceJ, i + 1, sourceJ, i, sourceJ.length - i - 1);
         sourceJ = Arrays.copyOf(sourceJ, sources.size());
+        System.arraycopy(sourceFromS, i + 1, sourceFromS, i, sourceFromS.length - i - 1);
+        sourceFromS = Arrays.copyOf(sourceFromS, sources.size());
     }
 
     /** Joules each source has delivered since the field was made, in the order they were added. */
@@ -821,6 +864,11 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     /** The section if it is in memory. Reads nothing. */
     HeatSection held(int sx, int sy, int sz) {
         return sections.get(Keys.section(sx, sy, sz));
+    }
+
+    /** The section if it is in memory. Reads nothing. */
+    public HeatSection heldSection(long key) {
+        return sections.get(key);
     }
 
     /** Makes the section of a chunk column exist in the geometry of the sections around it; null where no rock can be. */
@@ -1012,26 +1060,103 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
 
     /**
      * Changes the conduction speed of a domain (a sprint of its volcano begins, changes pace or ends)
-     * without a step ever spanning the change: every section of the domain is first stepped up to now
-     * at the speed it was scheduled with, then {@code change} runs, then the sections are given the
-     * step class the new speed allows.
+     * without a step ever spanning the change, and without stepping anything now: each section keeps
+     * the pace its current step was scheduled with ({@link Paces}), steps no further than the change,
+     * and takes up the new pace from there. The sections of the domain are made due at the change in
+     * pieces inside the step budget ({@link #step}), so that none waits past it on a step class of the
+     * old pace.
      */
     public void changeSpeed(ScaleDomain domain, Runnable change) {
-        ArrayList<HeatSection> own = new ArrayList<>();
-        for (HeatSection sec : sections.values()) if (sec.domain == domain && sec.heapSlot >= 0) own.add(sec);
-        for (HeatSection sec : own) {
-            if (sec.lastStepS < clockS) {
-                step(sec, clockS);
-                touch(sec.region);
-            }
-        }
+        Paces p = paces(domain);
         change.run();
-        for (HeatSection sec : own) {
-            if (sec.heapSlot < 0) continue;
-            byte rate = rateFor(sec, Math.scalb(1.0, sec.rate));
-            if (rate < sec.rate) sec.rate = rate;
-            sec.dueS = nextDue(clockS, sec.rate);
-            sift(sec);
+        p.add(clockS, domain.sprint());
+        // a wake of the domain still under way does: it brings its sections to an earlier change, past which none steps either
+        for (Wake w : waking) if (w.domain == domain) return;
+        waking.addLast(new Wake(domain, clockS, Arrays.copyOf(heap, heapSize)));
+    }
+
+    /** Sections of a domain to be made due at a change of its pace, worked through inside the budget. */
+    private static final class Wake {
+        final ScaleDomain domain;
+        final double atS;
+        final HeatSection[] list;
+        int next;
+
+        Wake(ScaleDomain domain, double atS, HeatSection[] list) {
+            this.domain = domain;
+            this.atS = atS;
+            this.list = list;
+        }
+    }
+
+    private final java.util.ArrayDeque<Wake> waking = new java.util.ArrayDeque<>();
+    private final java.util.IdentityHashMap<ScaleDomain, Paces> paces = new java.util.IdentityHashMap<>();
+
+    private Paces paces(ScaleDomain domain) {
+        return paces.computeIfAbsent(domain, Paces::new);
+    }
+
+    /** σ_κ of a section over its current step: the pace it was scheduled with. */
+    private double speed(HeatSection sec) {
+        return sec.paces == null ? sec.domain.conductionSpeed() : sec.domain.conductionSpeedAt(sec.paces.pace(sec.epoch));
+    }
+
+    /** σ_κ of a section's domain at a time (s). */
+    private double speedAt(HeatSection sec, double tS) {
+        Paces p = sec.paces;
+        return p == null ? sec.domain.conductionSpeed() : sec.domain.conductionSpeedAt(p.pace(p.epochAt(tS)));
+    }
+
+    /** σ_κ a neighbour may step at soon: the faster of its own pace and its domain's newest. */
+    private double speedAhead(HeatSection sec) {
+        Paces p = sec.paces;
+        return p == null ? sec.domain.conductionSpeed() : sec.domain.conductionSpeedAt(Math.max(p.pace(sec.epoch), p.pace(p.latest())));
+    }
+
+    /** Where the section's current pace ends (s): no step of it runs past this. */
+    private static double capS(HeatSection sec) {
+        return sec.paces == null ? Double.POSITIVE_INFINITY : sec.paces.endS(sec.epoch);
+    }
+
+    /** A section that has stepped up to the end of its pace takes up the next; true if it did. */
+    private static boolean advance(HeatSection sec) {
+        if (sec.paces == null) return false;
+        boolean moved = false;
+        while (sec.lastStepS >= sec.paces.endS(sec.epoch)) {
+            sec.paces.enter(sec.epoch + 1);
+            sec.paces.leave(sec.epoch);
+            sec.epoch++;
+            moved = true;
+        }
+        return moved;
+    }
+
+    /** After a change of pace: the step class the new pace allows, and the next step from where the section is. */
+    private void rerate(HeatSection sec) {
+        byte rate = rateFor(sec, Math.scalb(1.0, sec.rate));
+        if (rate < sec.rate) sec.rate = rate;
+        sec.dueS = Math.min(nextDue(sec.lastStepS, sec.rate), capS(sec));
+    }
+
+    /** Makes the sections of a domain due at a change of its pace, while the budget lasts. */
+    private void wakeForPaces(StepBudget stepBudget) {
+        while (!waking.isEmpty() && !stepBudget.spent()) {
+            Wake w = waking.peekFirst();
+            if (w.next >= w.list.length) {
+                waking.removeFirst();
+                continue;
+            }
+            HeatSection sec = w.list[w.next];
+            w.list[w.next++] = null;
+            stepBudget.work(1);
+            if (sec.domain != w.domain || sec.heapSlot < 0) continue;
+            if (advance(sec)) {
+                rerate(sec);
+                sift(sec);
+            } else if (sec.lastStepS < w.atS && sec.dueS > w.atS) {
+                sec.dueS = w.atS;
+                sift(sec);
+            }
         }
     }
 
@@ -1099,22 +1224,59 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
             if (!regions.containsKey(key)) load(key);
             stepBudget.work(StepBudget.SAMPLE);
         }
-        if (!reshape.isEmpty()) reshape();
+        while (rebaseAt < rebase.size() && !stepBudget.spent()) {
+            HeatSection sec = rebase.get(rebaseAt);
+            rebase.set(rebaseAt++, null);
+            if (sections.get(sec.key) == sec) rebased(sec);
+            stepBudget.work(1 + (sec.h.length >> 6));
+        }
+        if (rebaseAt == rebase.size() && rebaseAt > 0) {
+            rebase.clear();
+            rebaseAt = 0;
+        }
+        if (!reshape.isEmpty()) reshape(stepBudget);
         if (!sources.isEmpty()) {
-            double from = deliveredS == deliveredS ? deliveredS : clockS;
-            for (int i = 0; i < sources.size(); i++) {
+            // each source delivers over the time since it last did, from where the last step stopped, while the budget lasts: one not
+            // reached this step delivers the whole interval in a later one
+            for (int n = 0, size = sources.size(); n < size && !stepBudget.spent(); n++) {
+                if (deliverAt >= sources.size()) deliverAt = 0;
+                int i = deliverAt++;
+                double from = sourceFromS[i] == sourceFromS[i] ? sourceFromS[i] : deliveredS == deliveredS ? deliveredS : clockS;
                 delivering = i;
                 sources.get(i).deliver(from, clockS, this);
                 sources.get(i).sections(this::keepAwake);
+                sourceFromS[i] = clockS;
+                stepBudget.work(StepBudget.SAMPLE);
             }
             delivering = -1;
         }
         deliveredS = clockS;
+        wakeForPaces(stepBudget);
         while (heapSize > 0 && heap[0].dueS <= clockS && !stepBudget.spent()) {
             HeatSection sec = heap[0];
+            if (sec.reshape) {
+                // a marked section never steps against a stale surface
+                reshapeOne(sec);
+                stepBudget.work(1 + (sec.h.length >> 6));
+            }
+            rebased(sec);
+            if (sec.heapSlot != 0 || sec.dueS > clockS) continue; // the reshape woke or moved it
+            if (advance(sec)) {
+                // stepped up to a change of pace before: the step class of the new one
+                rerate(sec);
+                sift(sec);
+                continue;
+            }
+            double cap = capS(sec);
+            if (sec.dueS > cap) {
+                // scheduled at a pace that has since changed: no further than the change
+                sec.dueS = cap;
+                sift(sec);
+                continue;
+            }
             double lag = clockS - sec.dueS, dt = sec.stepS();
             if (lag > maxLagS && lag > CATCH_UP_STEPS * dt) {
-                double to = Math.floor(clockS / dt) * dt;
+                double to = Math.max(sec.lastStepS, Math.min(cap, Math.floor(clockS / dt) * dt));
                 if (sec.touched) {
                     // fed and too far behind: the time is given up, said aloud
                     skippedS += to - sec.lastStepS;
@@ -1122,6 +1284,8 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
                     stepped(sec);
                     for (int d = 0; d < 6; d++) face(sec, d, to);
                     sec.dueS = nextDue(to, sec.rate);
+                    if (advance(sec)) rerate(sec);
+                    sec.dueS = Math.min(sec.dueS, capS(sec));
                     sift(sec);
                     continue;
                 }
@@ -1191,10 +1355,10 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
 
     /** The step class for a section whose fastest cell changes by {@code kPerS}: the accuracy rule within the stability limit of itself and its neighbours. */
     private byte rateFor(HeatSection sec, double dtAccuracy) {
-        double sigma = sec.domain.conductionSpeed(), dt = Math.min(dtAccuracy, sec.stableS / sigma);
+        double sigma = speed(sec), dt = Math.min(dtAccuracy, sec.stableS / sigma);
         for (int d = 0; d < 6; d++) {
             HeatSection nb = sec.link[d];
-            if (nb != null) dt = Math.min(dt, nb.stableS / nb.domain.conductionSpeed());
+            if (nb != null) dt = Math.min(dt, nb.stableS / speedAhead(nb));
         }
         if (!(dt < Double.POSITIVE_INFINITY)) return MAX_RATE;
         return (byte) Math.clamp(Math.getExponent(dt), MIN_RATE, MAX_RATE);
@@ -1209,7 +1373,9 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         final float[] h = sec.h, bg = sec.bg;
         final byte[] mat = sec.mat;
         final double[] th = theta, e = dE, r = resist;
-        double sigma = sec.domain.conductionSpeed(), maxTheta = 0;
+        double sigma = speed(sec), maxTheta = 0;
+        // a step that ends where the pace changes exchanges every face, so that no face's span runs across the change
+        boolean atChange = t1 >= capS(sec);
         for (int i = 0; i < cells; i++) {
             int kind = mat[i];
             e[i] = 0;
@@ -1338,14 +1504,15 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
                     continue;
                 }
             }
-            if (sec.rate > nb.rate || sec.rate == nb.rate && (d & 1) == 0) {
+            if (atChange || sec.rate > nb.rate || sec.rate == nb.rate && (d & 1) == 0) {
                 double span = t1 - sec.faceS[d];
-                if (span > 0) exchange(sec, nb, d, span);
+                if (span > 0) exchange(sec, nb, d, span, t1);
                 sec.faceS[d] = nb.faceS[d ^ 1] = t1;
             }
         }
 
-        // the next step
+        // the next step, at the pace from here on
+        advance(sec);
         double fastest = Math.max(maxRate, sec.faceRate);
         sec.faceRate = 0;
         byte rate = rateFor(sec, fastest > 0 ? RATE_STEPS * RATE_K / fastest : Double.POSITIVE_INFINITY);
@@ -1354,12 +1521,12 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
             if (nb != null && nb.rate + 1 < rate) rate = (byte) (nb.rate + 1);
         }
         sec.rate = rate;
-        sec.dueS = nextDue(t1, rate);
+        sec.dueS = Math.min(nextDue(t1, rate), capS(sec));
         for (int d = 0; d < 6; d++) {
             HeatSection nb = sec.link[d];
             if (nb == null || nb.rate <= rate + 1) continue;
             nb.rate = (byte) (rate + 1);
-            double due = nextDue(Math.max(nb.lastStepS, t1), nb.rate);
+            double due = Math.min(nextDue(Math.max(nb.lastStepS, t1), nb.rate), capS(nb));
             if (due < nb.dueS) {
                 nb.dueS = due;
                 sift(nb);
@@ -1404,9 +1571,10 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
      * block size, so the face is defined across the datum and between two domains; where the cells of
      * the two sides differ in size, the finer side's cells are paired with the coarser cell they touch.
      */
-    private void exchange(HeatSection a, HeatSection b, int d, double span) {
+    private void exchange(HeatSection a, HeatSection b, int d, double span, double t1) {
         CellGrid ga = a.domain.grid, gb = b.domain.grid;
-        double sa = a.domain.conductionSpeed(), sb = b.domain.conductionSpeed();
+        // each side at the pace its domain ran at over the span
+        double mid = t1 - span / 2, sa = speedAt(a, mid), sb = speedAt(b, mid);
         if (!(sa > 0 && sb > 0)) return;
         int shift = Math.min(ga.shift, gb.shift), fine = 16 >> shift, size = 1 << shift;
         int axis = d >> 1;
@@ -1481,7 +1649,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
             CellGrid grid = sec.domain.grid;
             double mean = 0;
             for (int i = 0; i < sec.h.length; i++) if (!isVoid[sec.mat[i]]) mean += kappa[sec.mat[i]];
-            mean = mean / sec.solid * sec.domain.conductionSpeed();
+            mean = mean / sec.solid * speed(sec);
             double height = 0;
             for (int j = 0; j < 16; j++) height += sec.dy[j];
             double lx = 16 * grid.scale.horizontalMetresPerBlock() * run(sec, 0), ly = height * run(sec, 2), lz = 16 * grid.scale.horizontalMetresPerBlock() * run(sec, 4);
@@ -1502,6 +1670,8 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         stepped(sec);
         for (int d = 0; d < 6; d++) face(sec, d, to);
         sec.dueS = nextDue(to, sec.rate);
+        if (advance(sec)) rerate(sec);
+        sec.dueS = Math.min(sec.dueS, capS(sec));
     }
 
     /** Sections in a row through this one along an axis (d = 0, 2 or 4), up to eight each way. */
@@ -1519,6 +1689,10 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     }
 
     private void push(HeatSection sec) {
+        sec.paces = paces(sec.domain);
+        sec.epoch = sec.paces.epochAt(sec.lastStepS);
+        sec.paces.enter(sec.epoch);
+        sec.dueS = Math.min(sec.dueS, capS(sec));
         if (heapSize == heap.length) heap = Arrays.copyOf(heap, heapSize * 2);
         sec.heapSlot = heapSize;
         heap[heapSize++] = sec;
@@ -1527,6 +1701,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
 
     private void remove(HeatSection sec) {
         int slot = sec.heapSlot;
+        sec.paces.leave(sec.epoch);
         HeatSection moved = heap[--heapSize];
         heap[heapSize] = null;
         sec.heapSlot = -1;

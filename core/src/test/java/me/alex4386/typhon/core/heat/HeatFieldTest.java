@@ -103,6 +103,33 @@ class HeatFieldTest {
         assertEquals(0, rig.field.budget.lostToAirJ + rig.field.budget.deepJ, "nothing leaves a closed box");
     }
 
+    /**
+     * A change of a sprint's pace steps nothing at once: each section ends the step it was scheduled
+     * with at the old pace, no further than the change, and goes on at the new one. Over a run that
+     * changes pace the result is that of the same physics in pieces: a pace of 1000 for half the time
+     * after a pace of 1 is the error function at the summed κ t, and the energy closes.
+     */
+    @Test
+    void aChangeOfPaceStepsNothingAtOnceAndKeepsThePhysics() {
+        Rig rig = stepAlongX(1);
+        double t1 = 1e9;
+        rig.run(t1);
+        long before = rig.field.steps();
+        rig.field.changeSpeed(rig.cubes, () -> rig.cubes.sprint(1000));
+        assertEquals(before, rig.field.steps(), "the change itself steps no section");
+        double t2 = 1e6;
+        rig.run(t1 + t2);
+        double kt = ROCK_KAPPA * (t1 + 1000 * t2), worst = 0;
+        for (int x = 0; x < 64; x++) worst = Math.max(worst, Math.abs(rig.theta(x, 7, 9) - 50 * erfc((x + 0.5 - 32) * 10 / (2 * Math.sqrt(kt)))));
+        assertTrue(worst < 0.5, "worst departure across the change of pace: " + worst + " K");
+        assertTrue(rig.imbalance() < 1e-5, "energy: " + rig.imbalance());
+        // and back, within a budget that is spent at once: nothing is stepped in that call either
+        before = rig.field.steps();
+        rig.field.changeSpeed(rig.cubes, () -> rig.cubes.sprint(1));
+        rig.field.step(t1 + t2 + 1, new StepBudget(0));
+        assertEquals(before, rig.field.steps(), "a spent budget steps nothing");
+    }
+
     @Test
     void conductionSpeedScalesTime() {
         // sigma = 1000 for a thousandth of the time is the same problem

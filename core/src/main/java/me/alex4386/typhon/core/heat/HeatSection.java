@@ -29,6 +29,11 @@ public final class HeatSection {
     /** Step class: the section steps every 2^rate seconds. */
     byte rate;
     int heapSlot = -1;
+    /** The sprint paces of the domain, and the epoch of the one this section's current step runs at (see {@link Paces}). */
+    Paces paces;
+    long epoch;
+    /** The geotherm its background was computed with ({@code HeatField.geotherm}). */
+    int geotherm;
     /** The clock up to which each face (−x, +x, −y, +y, −z, +z) was exchanged; equal on both sides of a face. */
     final double[] faceS = new double[6];
     final HeatSection[] link = new HeatSection[6];
