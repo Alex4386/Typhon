@@ -13,6 +13,7 @@ import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 import me.alex4386.typhon.core.lava.LavaConfig;
 import me.alex4386.typhon.core.lava.LavaField;
+import me.alex4386.typhon.core.plumbing.ConduitState;
 import me.alex4386.typhon.core.lava.LavaRheology;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.settings.Clock;
@@ -103,7 +104,7 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     private long[] sourceColumns = {};
     private double suppliedM3 = 0;
 
-    private record Supply(double m3PerS, double silicaWt, double temperatureC, Block first, int coreBlocks) {}
+    private record Supply(double m3PerS, double silicaWt, double temperatureC, Block first, int coreBlocks, List<ConduitState.Source> segments) {}
 
     /** Columns that lately showed molten lava, for the geothermal effects along a flow. */
     private final Block[] recent = new Block[256];
@@ -222,20 +223,40 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
         // the vent's columns, without loading their chunks: while they are closed the field keeps what
         // erupts at the vent and lets it out at the rate it came once they open
         List<Block> core = vent.getCoreBlocksUnloaded();
-        Supply now = new Supply(rate, magma.silicaWt(), magma.temperatureC(), core.get(0), core.size());
+        List<ConduitState.Source> segments = segments();
+        Supply now = new Supply(rate, magma.silicaWt(), magma.temperatureC(), core.get(0), core.size(), segments);
         if (now.equals(supply)) return rate;
 
         LavaField field = field();
         synchronized (runtime()) {
-            setSources(field, rate, magma, core);
+            setSources(field, rate, magma, core, segments);
         }
         supply = rate > 0 ? now : null;
         return rate;
     }
 
-    private void setSources(LavaField field, double rate, Magma magma, List<Block> core) {
-        // the fissure may have grown or the supply ended: the old sources stop first
+    /** The segments of the fissure a dike opened under the vent, each with its columns and share of the flow; empty for a pipe. */
+    private List<ConduitState.Source> segments() {
+        synchronized (runtime()) {
+            me.alex4386.typhon.core.plumbing.Plumbing plumbing = getVolcano().core.plumbing;
+            ConduitState c = plumbing.conduit(vent.isMainVent() ? plumbing.mainVent : vent.name);
+            return c == null ? List.of() : c.sources(scale().horizontalMetresPerBlock());
+        }
+    }
+
+    private void setSources(LavaField field, double rate, Magma magma, List<Block> core, List<ConduitState.Source> segments) {
+        // the fissure may have grown or narrowed, or the supply ended: the old sources stop first
         for (long column : sourceColumns) field.source((int) (column >> 32), (int) column, 0, magma);
+        if (rate > 0 && !segments.isEmpty()) {
+            // each segment of the fissure feeds its own columns with its share of the flow
+            sourceColumns = new long[segments.size()];
+            for (int i = 0; i < sourceColumns.length; i++) {
+                ConduitState.Source s = segments.get(i);
+                sourceColumns[i] = (long) s.x() << 32 | s.z() & 0xffffffffL;
+                field.source(s.x(), s.z(), rate * s.share(), magma);
+            }
+            return;
+        }
         Set<Long> columns = new LinkedHashSet<>();
         if (rate > 0) {
             int n = Math.min(core.size(), MAX_SOURCES);
@@ -253,10 +274,6 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     // --- stepping ---
 
     private void tick() {
-        if (vent.isKillSwitchActive()) {
-            vent.kill();
-            return;
-        }
         World w = vent.location.getWorld();
         int chunkX = vent.location.getBlockX() >> 4, chunkZ = vent.location.getBlockZ() >> 4;
         if (w == null) return;
@@ -320,6 +337,23 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
         synchronized (runtime()) {
             return field.stats();
         }
+    }
+
+    /**
+     * Stops what the vent supplies to its field, and lets go of the field without freezing it: the
+     * vent retired, and the lava already out flows and sets on its own (the world's lava engine steps
+     * it; the core forgets the field once it holds nothing).
+     */
+    public synchronized void release() {
+        if (field != null) {
+            Magma magma = magma();
+            synchronized (runtime()) {
+                for (long column : sourceColumns) field.source((int) (column >> 32), (int) column, 0, magma);
+            }
+        }
+        field = null;
+        supply = null;
+        sourceColumns = new long[0];
     }
 
     /** Lets go of a field that holds nothing any more; the next lava starts a new one. */

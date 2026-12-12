@@ -17,6 +17,7 @@ import me.alex4386.typhon.core.world.WorldVolcano;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
@@ -158,7 +159,8 @@ public final class FabricVolcano {
 
     /**
      * Feeds each vent's lava field what the vent erupts (lava and dome alike, at the magma's
-     * temperature), spread along a fissure. The fields themselves are stepped by the lava engine of
+     * temperature): a fissure a dike opened at each segment's columns by its share of the flow, a
+     * vent a user drew along its line. The fields themselves are stepped by the lava engine of
      * the dimension's runtime, on the world's clock: lava already out goes on flowing and cooling
      * while the magma system is paused, and a vent column that is not loaded keeps what erupts at it
      * until it is.
@@ -169,17 +171,39 @@ public final class FabricVolcano {
             VentLava v = e.getValue();
             WorldVolcano.Vent vent = core.vent(e.getKey());
             if (vent == null) {
-                it.remove(); // removed with its lava field
+                // removed by a user with its lava field, or retired: a retired vent's field stays, and erupts no more
+                LavaField left = core.lava(e.getKey());
+                if (left != null && v.magma != null) for (long c : v.columns) left.source((int) (c >> 32), (int) c, 0, v.magma);
+                it.remove();
                 continue;
             }
             LavaField lava = lava(vent);
             if (!lava.scale.equals(scale())) continue; // re-scaled: the old field only writes the rock it still owes closed columns
             double supply = enabled() && v.erupting ? v.out.lavaM3PerS() + v.out.domeM3PerS() : 0;
-            long[] columns = supply > 0 ? columns(vent) : new long[0];
+            ConduitState conduit = core.plumbing.conduit(vent.name());
+            List<ConduitState.Source> segments = conduit == null ? List.of() : conduit.sources(scale().horizontalMetresPerBlock());
+            long[] columns;
+            double[] shares;
+            if (supply <= 0) {
+                columns = new long[0];
+                shares = new double[0];
+            } else if (!segments.isEmpty()) {
+                // a fissure: each segment feeds its own columns with its share of the flow
+                columns = new long[segments.size()];
+                shares = new double[segments.size()];
+                for (int i = 0; i < columns.length; i++) {
+                    columns[i] = pack(segments.get(i).x(), segments.get(i).z());
+                    shares[i] = segments.get(i).share();
+                }
+            } else {
+                columns = columns(vent);
+                shares = new double[columns.length];
+                java.util.Arrays.fill(shares, 1.0 / columns.length);
+            }
             Magma magma = v.magma != null ? v.magma : magma(vent.name());
             // the columns it no longer erupts at stop first; this is also the one call that ends a supply
             for (long c : v.columns) if (!contains(columns, c)) lava.source((int) (c >> 32), (int) c, 0, magma);
-            for (long c : columns) lava.source((int) (c >> 32), (int) c, supply / columns.length, magma);
+            for (int i = 0; i < columns.length; i++) lava.source((int) (columns[i] >> 32), (int) columns[i], supply * shares[i], magma);
             v.columns = columns;
             if (supply <= 0 && !v.erupting) it.remove();
         }

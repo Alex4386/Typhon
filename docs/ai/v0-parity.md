@@ -10,8 +10,7 @@ Sections 1 to 6 are the audit report as it came out.
 
 ### Fissures and the vent system
 - The v0.9.x fissure-to-crater switch does not fit the v0.9.x vent system, and it is not a model.
-- In v1 a fissure is one equivalent conduit today (see "How a fissure works in v1 today" below).
-  Focusing needs the conduit split into segments along strike.
+- In v1 a fissure is split into segments that freeze one by one (see "How a fissure works in v1" below).
 
 ### Build limit
 - A cone that keeps growing past the build limit ends up with a flat top: a plateau.
@@ -47,26 +46,22 @@ Sections 1 to 6 are the audit report as it came out.
 - Not on the list: the coal block for burnt trunks. It is the vanilla stand-in for charcoal
   (palette kind `CHARRED_WOOD`, owner decision 10).
 
-### How a fissure works in v1 today
+### How a fissure works in v1 (S8 step 8)
 - A dike that reaches the surface opens one conduit (`Plumbing.arrive`).
   - Within 24 blocks of the main vent it uses the main vent.
-  - Elsewhere it raises `FlankBreakout` and the volcano records a `fissure` vent with the
-    dike's strike and length.
-- The open stretch is capped at one head length, `DikeMechanics.MIN_HEAD_M` (200 m).
-- The conduit is a single cylinder of the same cross-section:
-  radius = √(opening × min(breadth, 200 m) / π).
-- That cylinder widens or freezes as a whole by its wall heat balance (`ConduitState`).
-  So there is no per-segment freezing, and no focusing.
-- Lava output:
-  - The core records the flank vent as a fissure along the dike's strike, as long as its blade
-    (`WorldVolcano.flank`). Both hosts make their vent from that record.
-  - Paper: every erupting conduit is driven (`VolcanoAutoStart.drives`); up to 32 columns along
-    the fissure get an equal share of the flow (`VolcanoLavaFlow.setSources`).
-  - Fabric: every erupting conduit feeds its own lava field, up to 8 columns along a fissure
-    (`FabricVolcano.stepLava`).
-- Plan: split the fissure conduit into segments, each with its own width and heat balance.
-  Flow goes as width³, so narrow segments freeze first and the widest takes over.
-  When one segment is left, the vent becomes a crater. Each segment feeds its own lava columns.
+  - Elsewhere it raises `FlankBreakout` and the volcano records a `fissure` vent along the
+    dike's strike, as long as the stretch the blade opened.
+- The conduit is split along the strike into segments of about one heat cell
+  (`Plumbing.fissure`, `Segment`). Their widths follow the elliptical opening of the dike.
+- Each segment has its own wall heat balance (`ConduitState.flow`). Flow goes as width³ over
+  viscosity, so narrow segments cool, stiffen and freeze first, and the widest takes over.
+- When one segment is left, `FissureFocused` is raised and a flank vent's record becomes a crater
+  at that segment.
+- Lava output: each segment feeds its own columns with its share of the flow
+  (`ConduitState.sources`; Paper `VolcanoLavaFlow.setSources`, Fabric `FabricVolcano.stepLava`).
+  Vents a user added keep the old even spread along their line.
+- A flank vent whose conduit is gone and has no reservoir under it is removed
+  (`WorldVolcano.dead`, `VentRetired`). Paper's kill switch is gone.
 
 ## Realism check of the missing items
 
@@ -74,10 +69,10 @@ Keep: real, build it physically. Change: real effect, wrong mechanism in v0.9.x.
 
 | v0.9.x | Verdict | v1 form |
 |---|---|---|
-| Fissure focuses into a crater | Keep | Per-segment conduit heat balance (see above) |
+| Fissure focuses into a crater | Keep | Per-segment conduit heat balance (see above); built in S8 step 8 |
 | Caldera at the build limit | Change | Calderas from chamber withdrawal; the build limit plateau is a separate problem |
 | New vents on a caldera floor | Keep | Needs the vent system rework and the stress field (ring faults, unloaded floor) |
-| Temporary vents | Change | A vent ends when its dike freezes; retire the record then |
+| Temporary vents | Change | A vent ends when its dike freezes; retire the record then. Built in S8 step 8 |
 | Columns along the flow | Change | Column axis normal to the cooling surface, only in thick flows |
 | Caves under a flow fill up | Change | Lava drains into connected cavities by gravity and head only |
 | Kelp and seagrass cleared by lava | Keep | By water temperature |

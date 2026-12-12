@@ -5,6 +5,15 @@ public sealed interface PlumbingEvent {
     /** A dike reached the surface away from the main vent: a vent record of that name was added to the volcano. */
     record FlankBreakout(int x, int y, int z, double strikeRad, int lengthBlocks, String ventName) implements PlumbingEvent {}
 
+    /**
+     * A fissure froze down to its last segment: the vent is a crater at that segment from now on
+     * (a flank vent's record moved and changed its shape; the main vent stays where it is).
+     */
+    record FissureFocused(String vent, int x, int y, int z) implements PlumbingEvent {}
+
+    /** A flank vent's conduit froze and no reservoir lies under it: its record was removed from the volcano. Its lava field stays until its lava has set. */
+    record VentRetired(String vent) implements PlumbingEvent {}
+
     record EruptionStarted(String vent) implements PlumbingEvent {}
 
     record EruptionEnded(String vent) implements PlumbingEvent {}

@@ -293,10 +293,7 @@ public final class Reports {
     }
 
     private static Reservoir reservoirUnder(WorldVolcano v, WorldVolcano.Vent vent) {
-        for (Reservoir r : v.plumbing.reservoirs()) {
-            if (Math.hypot(r.centreX - vent.x(), r.centreZ - vent.z()) * v.scale().horizontalMetresPerBlock() <= Math.max(r.breadthM, 500)) return r;
-        }
-        return null;
+        return v.reservoirUnder(vent);
     }
 
     static JsonObject ventJson(WorldVolcano v, WorldVolcano.Vent vent) {

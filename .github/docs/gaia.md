@@ -37,7 +37,9 @@ changes it; field state (heat, magma, reservoirs) is never reset by a change.
   to keep the conduit molten. There is no eruption timer.
 - **Style.** Lava, bombs, ash and pyroclastic flows follow from the magma, the conduit and any
   water over the vent; the style is named from what the eruption does.
-- **Flank vents.** A dike that comes up away from the main vent opens a vent there.
+- **Flank vents.** A dike that comes up away from the main vent opens a vent there, as a fissure
+  along the dike. Narrow parts of the fissure freeze first, until one crater is left. When the vent
+  freezes shut and no reservoir lies under it, the vent is removed; its lava stays.
 - **Caldera.** When an eruption drains a reservoir below the strength of its roof, the roof founders.
 
 Time at real pace is slow: a new site may take years of simulated time before its first eruption.

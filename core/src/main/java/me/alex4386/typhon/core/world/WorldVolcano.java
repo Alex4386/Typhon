@@ -73,7 +73,42 @@ public final class WorldVolcano {
         p.enabled = record.enabled;
         p.mainVent = record.ventName;
         p.onFlank = this::flank;
+        p.onFocused = this::focused;
+        p.onDead = this::dead;
         return p;
+    }
+
+    /** A fissure froze down to one segment: a flank fissure's record becomes a crater at that segment. */
+    private void focused(PlumbingEvent.FissureFocused e) {
+        for (int i = 0; i < record.vents.size(); i++) {
+            VolcanoRecord.Vent v = record.vents.get(i);
+            if (!v.name().equals(e.vent()) || !v.origin().equals(VolcanoRecord.Vent.FLANK)) continue;
+            record.vents.set(i, new VolcanoRecord.Vent(v.name(), e.x(), e.y(), e.z(), VolcanoRecord.Vent.CRATER, 0, 0, v.origin()));
+        }
+    }
+
+    /**
+     * The conduit of a vent is gone. A flank vent a dike opened retires when no reservoir lies under
+     * it (the test of its derived genesis): nothing can open it again. Its lava field stays, and is
+     * forgotten once its lava has set ({@link #sync}).
+     */
+    private void dead(String name) {
+        Vent v = vent(name);
+        if (v == null || v.main() || !v.origin().equals(VolcanoRecord.Vent.FLANK) || reservoirUnder(v) != null) return;
+        record.vents.removeIf(r -> r.name().equals(name));
+        ventNodes().remove(name);
+        plumbing.retired(name);
+    }
+
+    /**
+     * The reservoir under a vent, or null: one whose middle is within its breadth (at least 500 m) of
+     * the vent. A vent with one is polygenetic; its conduit can open again.
+     */
+    public me.alex4386.typhon.core.plumbing.Reservoir reservoirUnder(Vent vent) {
+        for (me.alex4386.typhon.core.plumbing.Reservoir r : plumbing.reservoirs()) {
+            if (Math.hypot(r.centreX - vent.x(), r.centreZ - vent.z()) * scale.horizontalMetresPerBlock() <= Math.max(r.breadthM, 500)) return r;
+        }
+        return null;
     }
 
     /** A dike broke out on the flank: the volcano has a vent there from now on. */
@@ -524,6 +559,8 @@ public final class WorldVolcano {
 
     /** Brings the record up to date; true if the file has to be written. */
     boolean sync() {
+        // the field of a retired vent goes once nothing of it is left to flow or to write
+        for (LavaField field : lavaFields()) if (!field.id.equals("main") && vent(field.id) == null) dropLava(field.id);
         String now = Json.bytesAsString(toJson());
         if (now.equals(saved)) return false;
         saved = now;

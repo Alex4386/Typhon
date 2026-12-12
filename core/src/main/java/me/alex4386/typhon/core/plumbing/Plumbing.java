@@ -106,6 +106,10 @@ public final class Plumbing {
     public int ventX, ventY, ventZ;
     /** Told of a flank vent the moment its dike breaks out, before the event is drained. */
     public Consumer<PlumbingEvent.FlankBreakout> onFlank = e -> {};
+    /** Told of a fissure that froze down to one segment, before the event is drained. */
+    public Consumer<PlumbingEvent.FissureFocused> onFocused = e -> {};
+    /** Told of a conduit physics opened that is gone (frozen shut, or its body or dike is gone): the vent name. */
+    public Consumer<String> onDead = vent -> {};
 
     final Site site;
     final MagmaBudget budget = new MagmaBudget();
@@ -1762,6 +1766,7 @@ public final class Plumbing {
                 c.system.erupting = false;
                 drop(c);
                 i--;
+                if (c.manual == null) onDead.accept(c.vent);
                 continue;
             }
             VentEnvironment env = c.system.erupting || c.open() ? environment(c, domain) : VentEnvironment.DRY;
@@ -1784,8 +1789,13 @@ public final class Plumbing {
                 c.quietS = 0;
                 if (c.feedId == ConduitState.SOURCE) onSource += erupting;
                 // a manual eruption holds its conduit's radius with the rest of its state
-                if (c.manual == null) c.balance(erupting * conductionS / dtS, r.vent().ascentSpeedMPerS);
+                if (c.manual == null && c.segments.isEmpty()) c.balance(erupting * conductionS / dtS, r.vent().ascentSpeedMPerS);
                 products(c, r.vent(), dtS, erupting, env, domain);
+                if (c.manual == null && !c.segments.isEmpty()) {
+                    // the flow while it erupted, bubble-free, split between the segments
+                    double flux = r.vent().magmaDensityKgPerM3 > 0 ? r.vent().massRateKgPerS / r.vent().magmaDensityKgPerM3 * dtS / erupting : 0;
+                    if (c.flow(erupting * conductionS / dtS, flux)) focus(c, domain);
+                }
             }
             if (!c.system.erupting) c.quietS += conductionS * (1 - erupting / dtS);
             stepTremorW += r.unrest().tremorPowerW();
@@ -1797,6 +1807,7 @@ public final class Plumbing {
             if (c.manual == null && !c.repeats() && !c.system.erupting && !c.open()) {
                 drop(c);
                 i--;
+                onDead.accept(c.vent);
             }
         }
         return onSource;
@@ -1824,26 +1835,33 @@ public final class Plumbing {
         }
         if (world.water != null && env.aquiferInflowKgPerS() > 0)
             world.water.withdrawKg(c.ventX, c.ventZ, env.aquiferInflowKgPerS() * eruptingS, WaterBudget.Use.CONDUIT);
-        // the wall loss of the flowing conduit warms the column it crosses
-        double joules = c.wallLossWPerM2(Math.max(1, c.system.eruptionElapsedS)) * 2 * Math.PI * c.radiusM * c.lengthM * eruptingS;
+        // the wall loss of the flowing conduit warms the columns it crosses: a pipe its vent's, each segment of a fissure its own
         int y1 = c.ventY, y0 = Math.max(world.bottomY(), (int) Math.floor(domain.scale.yAtElevation(domain.scale.elevationM(c.ventY + 1) - c.lengthM)));
-        if (joules > 0 && y1 >= y0) {
-            double each = joules / (y1 - y0 + 1);
-            Magma flowing = c.feed.magma();
-            BlockKind law = MagmaCells.law(flowing.silicaWt());
-            double hotJ = world.heat.enthalpyJPerM3(law, flowing.temperatureC());
-            double given = 0;
-            for (int y = y0; y <= y1; y++) {
-                // a wall is not heated past the magma that heats it
-                double room = (hotJ - world.heat.enthalpyJPerM3(law, world.heat.temperatureC(c.ventX, y, c.ventZ))) * domain.grid.volumeM3(y);
-                if (room > 0) {
-                    world.heat.addJ(c.ventX, y, c.ventZ, Math.min(each, room));
-                    given += Math.min(each, room);
-                }
-            }
-            // the erupted magma left that heat in the walls
-            budget.add(MagmaBudget.ERUPTED, 0, 0, -given, 0, 0, 0);
+        if (y1 < y0) return;
+        Magma flowing = c.feed.magma();
+        BlockKind law = MagmaCells.law(flowing.silicaWt());
+        double hotJ = world.heat.enthalpyJPerM3(law, flowing.temperatureC()), given = 0;
+        if (c.segments.isEmpty()) {
+            given = wallHeat(c.wallHeatJ(null, eruptingS), c.ventX, c.ventZ, y0, y1, law, hotJ, domain);
+        } else {
+            for (Segment s : c.segments) given += wallHeat(c.wallHeatJ(s, eruptingS), s.blockX(), s.blockZ(), y0, y1, law, hotJ, domain);
         }
+        // the erupted magma left that heat in the walls
+        if (given > 0) budget.add(MagmaBudget.ERUPTED, 0, 0, -given, 0, 0, 0);
+    }
+
+    /** Gives a column's cells from y0 to y1 a share each of {@code joules}, none past the magma that heats it; returns what was given (J). */
+    private double wallHeat(double joules, int x, int z, int y0, int y1, BlockKind law, double hotJ, ScaleDomain domain) {
+        if (!(joules > 0)) return 0;
+        double each = joules / (y1 - y0 + 1), given = 0;
+        for (int y = y0; y <= y1; y++) {
+            double room = (hotJ - world.heat.enthalpyJPerM3(law, world.heat.temperatureC(x, y, z))) * domain.grid.volumeM3(y);
+            if (room > 0) {
+                world.heat.addJ(x, y, z, Math.min(each, room));
+                given += Math.min(each, room);
+            }
+        }
+        return given;
     }
 
     // ---- bodies ----
@@ -2394,11 +2412,12 @@ public final class Plumbing {
             if (c.system.erupting) ended(c);
             c.system.erupting = false;
             drop(c);
+            onDead.accept(c.vent);
         }
     }
 
     /** A dike at the surface opens a conduit on the body it left: at the main vent if its blade passes it, else at a new flank vent. */
-    private void arrive(Dike d, Body body, ScaleDomain domain) {
+    void arrive(Dike d, Body body, ScaleDomain domain) {
         int x = (int) Math.floor(d.tipX), z = (int) Math.floor(d.tipZ);
         double seen = world.surfaceM(domain, x, z);
         if (seen != seen && !sprinting) {
@@ -2417,14 +2436,22 @@ public final class Plumbing {
         double cos = Math.cos(d.strikeRad), sin = Math.sin(d.strikeRad);
         double rx = ventX + 0.5 - d.tipX, rz = ventZ + 0.5 - d.tipZ, along = Math.clamp(rx * cos + rz * sin, d.alongMinM() / block, d.alongMaxM() / block);
         String vent = mainVent;
+        // the stretch the blade opened at the surface, in segments of about one heat cell (see fissure)
+        double extent = Math.max(1, d.breadthM + d.lateralM);
+        int count = 2 * (int) Math.floor(extent / (2 * domain.grid.dxM())) + 1;
+        double middle = (d.alongMinM() + d.alongMaxM()) / 2 / block;
         if (Math.hypot(rx - along * cos, rz - along * sin) <= MAIN_VENT_BLOCKS) {
             x = ventX;
             z = ventZ;
             y = ventY;
         } else {
             vent = "flank-" + ++flankCount;
+            // the record's place is the middle of the trace, its length the trace's
+            x = (int) Math.floor(d.tipX + middle * cos);
+            z = (int) Math.floor(d.tipZ + middle * sin);
+            y = (int) Math.floor(domain.scale.yAtElevation(surfaceM(x + 0.5, z + 0.5, domain))) - 1;
             PlumbingEvent.FlankBreakout e = new PlumbingEvent.FlankBreakout(x, y, z, d.strikeRad,
-                    (int) Math.ceil(Math.min(d.breadthM + d.lateralM, DikeMechanics.MIN_HEAD_M) / block), vent);
+                    count > 1 ? Math.max(2, (int) Math.round(extent / block)) : 1, vent);
             onFlank.accept(e);
             event(e);
         }
@@ -2436,14 +2463,61 @@ public final class Plumbing {
         ConduitState c = new ConduitState(vent, x, y, z, d.feed, feed, config);
         c.dikeId = d.id;
         c.lengthM = Math.max(1, Math.hypot(d.tipM - d.baseM, Math.hypot(d.tipX - d.baseX, d.tipZ - d.baseZ) * block));
-        // the stretch of the fissure that stays open is taken as one head length: a conduit of the same cross-section
-        c.radiusM = Math.sqrt(Math.max(d.openingM, d.thicknessM()) * Math.min(d.breadthM, DikeMechanics.MIN_HEAD_M) / Math.PI);
+        fissure(c, d, extent, count, domain);
         c.crustDensityKgPerM3 = site.crust.meanDensity(d.baseM, d.tipM);
         c.wallC = world.heat.backgroundC(x, (int) Math.floor(domain.scale.yAtElevation((d.baseM + d.tipM) / 2)), z);
         conduits.add(c);
         world.mark(c, domain, true);
         d.state = Dike.State.ERUPTING;
         if (sprinting && !sprintThrough) endSprint(true);
+    }
+
+    /**
+     * Lays out the fissure a dike opened at the surface: {@code count} segments (odd, so the middle
+     * one is the widest) over the whole stretch of its blade, each about one heat cell long. Their
+     * widths follow the elliptical opening of a pressurised crack, w = w_max √(1 − (2s/b)²)
+     * (Sneddon 1946; Pollard 1987), w_max the dike's opening, or 4/π its mean thickness where that is
+     * more. Each has the wall rock of its own column.
+     */
+    private void fissure(ConduitState c, Dike d, double extent, int count, ScaleDomain domain) {
+        double block = domain.scale.horizontalMetresPerBlock(), cos = Math.cos(d.strikeRad), sin = Math.sin(d.strikeRad);
+        double widest = Math.max(d.openingM, 4 / Math.PI * d.thicknessM()), length = extent / count;
+        int mid = (int) Math.floor(domain.scale.yAtElevation((d.baseM + d.tipM) / 2));
+        c.strikeRad = d.strikeRad;
+        c.segments.clear();
+        for (int i = 0; i < count; i++) {
+            double s = d.alongMinM() + (i + 0.5) * length, f = (s - (d.alongMinM() + d.alongMaxM()) / 2) / (extent / 2);
+            double w = widest * Math.sqrt(Math.max(0, 1 - f * f));
+            double x = d.tipX + s * cos / block, z = d.tipZ + s * sin / block;
+            if (!(w > 0)) continue;
+            c.segments.add(new Segment(x, z, length, world.heat.backgroundC((int) Math.floor(x), mid, (int) Math.floor(z)), w));
+        }
+        if (c.segments.isEmpty()) c.segments.add(new Segment(d.tipX, d.tipZ, length, world.heat.backgroundC((int) Math.floor(d.tipX), mid,
+                (int) Math.floor(d.tipZ)), Math.max(widest, 1e-3)));
+        c.fitRadius();
+    }
+
+    /**
+     * A fissure froze down to its last segment: the vent is a crater there. A flank vent moves to
+     * that segment's column; the main vent stays where it is.
+     */
+    private void focus(ConduitState c, ScaleDomain domain) {
+        Segment last = c.segments.get(0);
+        if (!c.vent.equals(mainVent)) {
+            world.mark(c, domain, false);
+            c.ventX = last.blockX();
+            c.ventZ = last.blockZ();
+            c.ventY = (int) Math.floor(domain.scale.yAtElevation(surfaceM(last.x, last.z, domain))) - 1;
+            world.mark(c, domain, true);
+        }
+        PlumbingEvent.FissureFocused e = new PlumbingEvent.FissureFocused(c.vent, c.ventX, c.ventY, c.ventZ);
+        onFocused.accept(e);
+        event(e);
+    }
+
+    /** A flank vent was retired by its volcano: the hosts are told. */
+    public void retired(String vent) {
+        event(new PlumbingEvent.VentRetired(vent));
     }
 
     // ---- the site's crust ----

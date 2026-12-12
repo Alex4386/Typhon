@@ -12,6 +12,10 @@ import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.store.Json;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 
 /**
  * A conduit from a feed to a vent: its real length, its radius, how long it has been quiet. It is
@@ -28,7 +32,8 @@ public final class ConduitState implements MagmaFeed {
     static final double KAPPA = 1e-6, CONDUCTIVITY = 2.5;
 
     public final String vent;
-    public final int ventX, ventY, ventZ;
+    /** The vent's block: a fissure that focuses moves it to the segment left. */
+    public int ventX, ventY, ventZ;
     public int feedId;
     /** The dike that opened it, or 0 (a user did). */
     public int dikeId;
@@ -67,6 +72,14 @@ public final class ConduitState implements MagmaFeed {
     public double guidedPlugPa = Double.NaN;
     /** The surroundings a requested style was last solved for. */
     VentEnvironment solvedFor;
+    /**
+     * A fissure a dike opened: its segments along the strike, widest flow first to freeze last; empty
+     * for a pipe (a conduit a user opened, a guided eruption, a breakout). While there are segments,
+     * {@link #radiusM} is the pipe that carries the same flow under the same pressure gradient.
+     */
+    final ArrayList<Segment> segments = new ArrayList<>();
+    /** Direction of the fissure's strike: along (cos, sin) in (x, z). */
+    public double strikeRad;
     /** Whether it is drawn into the cells of its column, and with what share of a cell. Not saved. */
     boolean marked;
     double markedFraction;
@@ -82,11 +95,19 @@ public final class ConduitState implements MagmaFeed {
         this.system.classifier.windowS = STYLE_WINDOW_S;
     }
 
-    /** Time a quiet conduit takes to freeze through (s): (r² / κ)(1 + L / (c ΔT)). */
+    /**
+     * Time a quiet conduit takes to freeze through (s): (a² / κ)(1 + L / (c ΔT)), a the distance heat
+     * has to cross: the radius of a pipe, half the width of a fissure's widest segment.
+     */
     public double freezeS() {
         Magma m = feed == null ? null : feed.magma();
         double undercooling = m == null ? 500 : Math.max(50, m.temperatureC() - wallC);
-        return radiusM * radiusM / KAPPA * (1 + PhaseModel.LATENT_HEAT_J_PER_KG / (MagmaBudget.MAGMA_SPECIFIC_HEAT * undercooling));
+        double a = radiusM;
+        if (!segments.isEmpty()) {
+            a = 0;
+            for (Segment s : segments) a = Math.max(a, s.widthM / 2);
+        }
+        return a * a / KAPPA * (1 + PhaseModel.LATENT_HEAT_J_PER_KG / (MagmaBudget.MAGMA_SPECIFIC_HEAT * undercooling));
     }
 
     /** 1 while magma flows, falling to 0 as the quiet conduit freezes: 1 − √(quiet / freeze). */
@@ -132,6 +153,173 @@ public final class ConduitState implements MagmaFeed {
         double rate = (advected - conducted) / (m.density() * (PhaseModel.LATENT_HEAT_J_PER_KG + MagmaBudget.MAGMA_SPECIFIC_HEAT * Math.max(1, m.temperatureC() - wallC)));
         if (held && rate < 0) return;
         radiusM = Math.max(0, radiusM + rate * dtS);
+    }
+
+    // ---- fissure segments ----
+
+    /**
+     * Nusselt number of laminar flow between parallel plates at a fixed wall temperature, on the
+     * hydraulic diameter: fully developed, and the factors of the developing flow's local and mean
+     * values on Gz^(1/3) (Lévêque; Shah &amp; London 1978).
+     */
+    static final double SLOT_NUSSELT = 7.54, SLOT_LEVEQUE_LOCAL = 1.233, SLOT_LEVEQUE_MEAN = 1.849;
+    /** Passes of the flow split: each segment's viscosity follows the flow it gets, which follows the viscosity. */
+    private static final int SPLIT_PASSES = 4;
+
+    /** The segments of a fissure, along its strike; empty for a pipe. */
+    public List<Segment> segments() {
+        return Collections.unmodifiableList(segments);
+    }
+
+    /**
+     * Sets the pipe the integrator sees from the segments: the one of the same hydraulic conductance
+     * for the feed's magma, π r⁴ / 8 = Σ l w³ (η / η_i) / 12 (Poiseuille in a pipe and in a slot), so
+     * the flow under a pressure gradient is the fissure's.
+     */
+    void fitRadius() {
+        if (segments.isEmpty()) return;
+        radiusM = Math.pow(2 * conductance() / (3 * Math.PI), 0.25);
+    }
+
+    /**
+     * The pipe of the same conductance as a whole elliptical fissure of that opening and stretch, as it
+     * opens: Σ l w³ → b w³ 3π/16, so r = (b w³ / 8)^(1/4). For the coarse model, which does not follow the segments.
+     */
+    public static double fissureRadiusM(double widestM, double stretchM) {
+        return Math.pow(Math.max(0, stretchM) * widestM * widestM * widestM / 8, 0.25);
+    }
+
+    private static double weight(Segment s) {
+        return s.lengthM * s.widthM * s.widthM * s.widthM * s.fluidity;
+    }
+
+    /** Σ l w³ (η / η_i) of the segments: what each carries is its term over this. */
+    private double conductance() {
+        double sum = 0;
+        for (Segment s : segments) sum += weight(s);
+        return sum;
+    }
+
+    /** Share of the flow a segment carries under the common pressure gradient: l w³ / η_i over all (Wylie et al. 1999). */
+    public double share(Segment s) {
+        double sum = conductance();
+        return sum > 0 ? weight(s) / sum : 0;
+    }
+
+    /**
+     * The wall heat balance of each segment over {@code dtS} of flow at {@code fluxM3PerS} through the
+     * whole fissure (Bruce &amp; Huppert 1989), taken where a segment closes first: at its top, where
+     * its magma has given the most heat to the walls.
+     * <ul>
+     * <li>The flow splits as l w³ / η_i under the common pressure gradient; a segment's speed is its
+     * flow over its cross-section.</li>
+     * <li>The magma's superheat over the solidus falls along the conduit as e^(−NTU), NTU = h A / (ρ c Q_i)
+     * with h from the mean Nusselt number of a slot, max(7.54, 1.849 Gz^(1/3)) on the hydraulic
+     * diameter 2w (heat-exchanger form; Shah &amp; London 1978). Its viscosity is that of the magma at
+     * the log-mean superheat, with the crystals of that temperature; the split is solved again with
+     * it, a few passes (Wylie et al. 1999).</li>
+     * <li>At the top, advection gives the wall the local Nusselt number, max(7.54, 1.233 Gz^(1/3)),
+     * times the superheat left; conduction takes k ΔT / √(π κ t) into the plane wall (Carslaw &amp;
+     * Jaeger 1959).</li>
+     * <li>dw/dt = 2 (q_adv − q_cond) / (ρ (L + c ΔT)), on both walls.</li>
+     * </ul>
+     * Narrow segments lose their superheat before the top and freeze first, and the widest takes the
+     * flow they lose. Frozen segments are gone.
+     *
+     * @return whether the fissure is down to one segment from more
+     */
+    boolean flow(double dtS, double fluxM3PerS) {
+        Magma m = feed.magma();
+        if (m == null || segments.isEmpty() || !(dtS > 0)) return false;
+        int before = segments.size(), n = segments.size();
+        double solidus = PhaseModel.solidusC(m.silicaWt(), m.waterWt()), superheat = Math.max(0, m.temperatureC() - solidus);
+        double rho = m.density(), length = Math.max(1, lengthM), since = Math.max(1, system.eruptionElapsedS);
+        double eta = m.viscosity(m.waterWt());
+        double[] top = new double[n];
+        for (int pass = 0; pass < SPLIT_PASSES; pass++) {
+            double sum = conductance();
+            double[] fluidity = new double[n];
+            for (int i = 0; i < n; i++) {
+                Segment s = segments.get(i);
+                double w = s.widthM, hydraulic = 2 * w;
+                double q = sum > 0 && fluxM3PerS > 0 ? fluxM3PerS * weight(s) / sum : 0;
+                double u = q / (s.lengthM * w);
+                if (!(u > 0) || !(superheat > 0)) {
+                    top[i] = 0;
+                    fluidity[i] = s.fluidity;
+                    continue;
+                }
+                double graetz = u * hydraulic * hydraulic / (KAPPA * length);
+                double mean = Math.max(SLOT_NUSSELT, SLOT_LEVEQUE_MEAN * Math.cbrt(graetz));
+                double local = Math.max(SLOT_NUSSELT, SLOT_LEVEQUE_LOCAL * Math.cbrt(graetz));
+                double ntu = mean * CONDUCTIVITY * length / (rho * MagmaBudget.MAGMA_SPECIFIC_HEAT * u * w * w);
+                top[i] = local * CONDUCTIVITY * superheat * Math.exp(-ntu) / hydraulic;
+                double meanC = solidus + superheat * (ntu > 1e-9 ? -Math.expm1(-ntu) / ntu : 1);
+                Magma cooled = new Magma(m.silicaWt(), meanC, m.waterWt(), m.co2Wt(), m.sulfurWt(),
+                        Math.max(m.crystalFraction(), 1 - PhaseModel.meltFraction(meanC, m.silicaWt(), m.waterWt())), m.metals());
+                fluidity[i] = Math.min(1, eta / cooled.viscosity(m.waterWt()));
+            }
+            for (int i = 0; i < n; i++) segments.get(i).fluidity = fluidity[i];
+        }
+        double[] rate = new double[n];
+        for (int i = 0; i < n; i++) {
+            Segment s = segments.get(i);
+            rate[i] = 2 * (top[i] - planeWallLossWPerM2(s, since)) / (rho * (PhaseModel.LATENT_HEAT_J_PER_KG + MagmaBudget.MAGMA_SPECIFIC_HEAT
+                    * Math.max(1, m.temperatureC() - s.wallC)));
+        }
+        for (int i = n - 1; i >= 0; i--) {
+            if (held && rate[i] < 0) continue;
+            Segment s = segments.get(i);
+            s.widthM = Math.max(0, s.widthM + rate[i] * dtS);
+            if (!(s.widthM > 0)) segments.remove(i);
+        }
+        if (segments.isEmpty()) radiusM = 0;
+        else fitRadius();
+        return before > 1 && segments.size() == 1;
+    }
+
+    /** Heat conducted into a segment's plane wall per area (W/m²) a time after flow began: k ΔT / √(π κ t). */
+    double planeWallLossWPerM2(Segment s, double sinceS) {
+        Magma m = feed == null ? null : feed.magma();
+        double hot = m == null ? 1000 : m.temperatureC();
+        return CONDUCTIVITY * Math.max(0, hot - s.wallC) / Math.sqrt(Math.PI * KAPPA * Math.max(1e-6, sinceS));
+    }
+
+    /** A column magma comes out at, and the share of the conduit's output it gets. */
+    public record Source(int x, int z, double share) {}
+
+    /**
+     * Where the output comes out: the block columns of each segment along the strike, each segment's
+     * share of the flow split evenly between its columns. Empty for a pipe (the host's vent says).
+     */
+    public List<Source> sources(double metresPerBlock) {
+        List<Source> out = new ArrayList<>();
+        double sum = conductance();
+        if (!(sum > 0)) return out;
+        double cos = Math.cos(strikeRad), sin = Math.sin(strikeRad);
+        // a column two segments touch gets both shares
+        java.util.LinkedHashMap<Long, Double> shares = new java.util.LinkedHashMap<>();
+        for (Segment s : segments) {
+            LinkedHashSet<Long> columns = new LinkedHashSet<>();
+            double half = s.lengthM / 2 / metresPerBlock;
+            // two samples a block along the segment, at the middles of equal steps
+            int steps = Math.max(1, (int) Math.ceil(4 * half));
+            for (int k = 0; k < steps; k++) {
+                double a = -half + 2 * half * (k + 0.5) / steps;
+                columns.add((long) (int) Math.floor(s.x + a * cos) << 32 | (int) Math.floor(s.z + a * sin) & 0xffffffffL);
+            }
+            double each = weight(s) / sum / columns.size();
+            for (long c : columns) shares.merge(c, each, Double::sum);
+        }
+        for (var e : shares.entrySet()) out.add(new Source((int) (e.getKey() >> 32), (int) (long) e.getKey(), e.getValue()));
+        return out;
+    }
+
+    /** Heat the flowing conduit gives its walls over {@code eruptingS} of flow (J): per segment for a fissure, the whole pipe else. */
+    double wallHeatJ(Segment s, double eruptingS) {
+        double since = Math.max(1, system.eruptionElapsedS);
+        if (s != null) return planeWallLossWPerM2(s, since) * 2 * s.lengthM * lengthM * eruptingS;
+        return wallLossWPerM2(since) * 2 * Math.PI * radiusM * lengthM * eruptingS;
     }
 
     @Override
@@ -252,11 +440,15 @@ public final class ConduitState implements MagmaFeed {
             g.add("feed", feed instanceof GuidedFeed solved ? solved.toJson() : new JsonObject()); // empty on a reservoir
         }
         o.add("guided", g); // empty unless a guided start set it
+        o.addProperty("strikeRad", strikeRad);
+        com.google.gson.JsonArray list = new com.google.gson.JsonArray();
+        for (Segment s : segments) list.add(s.toJson());
+        o.add("segments", list);
         return o;
     }
 
     static final String[] KEYS = {"vent", "x", "y", "z", "feed", "dike", "lengthM", "radiusM", "quietS", "crustDensityKgPerM3", "wallC", "closed",
-            "held", "erupting", "eruptionElapsedS", "eruptionM3", "eruptedM3", "manual", "guided"};
+            "held", "erupting", "eruptionElapsedS", "eruptionM3", "eruptedM3", "manual", "guided", "strikeRad", "segments"};
 
     void read(JsonObject o) throws IOException {
         dikeId = Json.int32(o, "dike");
@@ -271,6 +463,14 @@ public final class ConduitState implements MagmaFeed {
         system.eruptionElapsedS = Json.number(o, "eruptionElapsedS");
         system.eruptedM3 = Json.number(o, "eruptionM3");
         eruptedM3 = Json.number(o, "eruptedM3");
+        strikeRad = Json.number(o, "strikeRad");
+        segments.clear();
+        for (com.google.gson.JsonElement e : Json.array(o, "segments")) {
+            if (!e.isJsonObject()) throw new IOException("a segment is not an object");
+            Segment s = Segment.fromJson(e.getAsJsonObject());
+            if (!(s.widthM > 0 && s.lengthM > 0)) throw new IOException("a segment without width or length");
+            segments.add(s);
+        }
         JsonObject m = Json.object(o, "manual");
         if (m.size() > 0) {
             Json.keys(m, "manual", "fluxM3PerS", "overpressurePa", "requested", "keepStyle");

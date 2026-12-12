@@ -80,9 +80,6 @@ public class VolcanoVent {
     public double successionTreeProbability = 0.05;
     public double fullPyroclasticFlowProbability = 0.0001;
 
-    public boolean enableKillSwitch = false;
-    public long killAt = 0;
-
     long lastVentShuffle = 0;
 
     public VolcanoVent(Volcano volcano) {
@@ -181,11 +178,28 @@ public class VolcanoVent {
         this.getVolcano().trySave(true);
     }
 
-    public void kill() {
-        volcano.logger.log(VolcanoLogClass.VENT, "Killing vent " + name+" due to kill switch.");
+    /**
+     * The core retired this flank vent: its conduit froze and no reservoir lies under it. The vent
+     * goes; its lava is not frozen here, it flows and sets as it would.
+     */
+    public void retire() {
+        volcano.logger.log(VolcanoLogClass.VENT, "Vent " + name + " froze shut with no reservoir under it; it is retired");
+        this.lavaFlow.release();
+        this.erupt.stop();
         this.shutdown();
-        this.quickCool();
-        this.delete();
+        volcano.subVents.remove(name);
+        volcano.dataLoader.deleteSubVentConfig(this.getName());
+        if (volcano.mainVent != null) volcano.mainVent.record.ejectaVolumeList.addAll(this.record.ejectaVolumeList);
+        TyphonBlueMapUtils.removeVolcanoVentMarker(this);
+        volcano.trySave(true);
+    }
+
+    /** A fissure the core follows froze down to one segment: the vent is a crater at that segment from now on. */
+    public void focus(int x, int y, int z) {
+        volcano.logger.log(VolcanoLogClass.VENT, "Fissure of vent " + name + " narrowed to one crater at " + x + " " + y + " " + z);
+        this.location = new Location(this.location.getWorld(), x, y, z);
+        this.setType(VolcanoVentType.CRATER);
+        volcano.trySave(true);
     }
 
     public void quickCool() {
@@ -194,11 +208,6 @@ public class VolcanoVent {
     }
 
     public void initialize() {
-        if (this.isKillSwitchActive()) {
-            this.kill();
-            return;
-        }
-
         volcano.logger.log(VolcanoLogClass.VENT, "Starting up vent " + name);
         this.getVentBlocks();
 
@@ -831,10 +840,6 @@ public class VolcanoVent {
         return this.name + ".json";
     }
 
-    public boolean isKillSwitchActive() {
-        return this.enableKillSwitch && this.killAt > 0 && this.killAt < System.currentTimeMillis();
-    }
-
     public void importConfig(JSONObject configData) {
         this.enabled = (boolean) configData.get("enabled");
         this.type = VolcanoVentType.fromString((String) configData.get("type"));
@@ -858,10 +863,6 @@ public class VolcanoVent {
         this.successionProbability = (double) TyphonUtils.need(configData, "successionProbability");
         this.successionTreeProbability = (double) TyphonUtils.need(configData, "successionTreeProbability");
         this.fullPyroclasticFlowProbability = (double) TyphonUtils.need(configData, "fullPyroclasticFlowProbability");
-
-        JSONObject killSwitchConfig = (JSONObject) TyphonUtils.need(configData, "killSwitch");
-        this.enableKillSwitch = (boolean) TyphonUtils.need(killSwitchConfig, "enable");
-        this.killAt = (long) TyphonUtils.need(killSwitchConfig, "killAt");
 
         this.postProcessImport();
     }
@@ -912,11 +913,6 @@ public class VolcanoVent {
         configData.put("record", recordConfig);
 
         configData.put("calderaRadius", calderaRadius);
-
-        JSONObject killSwitchConfig = new JSONObject();
-        killSwitchConfig.put("enable", this.enableKillSwitch);
-        killSwitchConfig.put("killAt", this.killAt);
-        configData.put("killSwitch", killSwitchConfig);
 
         return configData;
     }

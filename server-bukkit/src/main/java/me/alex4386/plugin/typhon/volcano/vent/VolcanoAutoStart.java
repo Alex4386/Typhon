@@ -195,6 +195,10 @@ public class VolcanoAutoStart {
         return volcano.subVents.get(name);
     }
 
+    /** Fissures that focused and vents the core retired this step, applied to the plugin's vents after the lock is let go. */
+    private final java.util.ArrayList<PlumbingEvent.FissureFocused> focused = new java.util.ArrayList<>();
+    private final java.util.ArrayList<String> retired = new java.util.ArrayList<>();
+
     /** Quakes drained from the plumbing this step, shown after the lock is let go. */
     private final java.util.ArrayList<me.alex4386.typhon.core.plumbing.SeismicEvent> quakes = new java.util.ArrayList<>();
 
@@ -214,6 +218,8 @@ public class VolcanoAutoStart {
                 else if (event instanceof PlumbingEvent.Quake quake) quakes.add(quake.event());
                 else if (event instanceof PlumbingEvent.HydrothermalExplosion blast) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
                         "Hydrothermal explosion at %d %d %d: a crater %.0f m across", blast.x(), blast.y(), blast.z(), 2 * blast.craterRadiusM()));
+                else if (event instanceof PlumbingEvent.FissureFocused focus) focused.add(focus);
+                else if (event instanceof PlumbingEvent.VentRetired gone) retired.add(gone.vent());
                 else if (event instanceof PlumbingEvent.SprintEnded sprint) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
                         "Sprint ended after %.0f years%s", sprint.yearsDone(), sprint.atEruption() ? ": a dike reached the surface" : ""));
             });
@@ -279,6 +285,21 @@ public class VolcanoAutoStart {
             mainVent.setStatus(level);
             changed = true;
         }
+
+        for (PlumbingEvent.FissureFocused f : focused) {
+            VolcanoVent v = f.vent().equals(plumbing.mainVent) ? null : volcano.subVents.get(f.vent());
+            if (v != null) v.focus(f.x(), f.y(), f.z());
+        }
+        focused.clear();
+        for (String name : retired) {
+            Drive gone = drives.remove(name);
+            VolcanoVent v = volcano.subVents.get(name);
+            if (v == null) continue;
+            if (gone != null) releaseKnobs(gone, v);
+            v.retire();
+            changed = true;
+        }
+        retired.clear();
 
         // every quake is shown; nobody near feels nothing
         for (me.alex4386.typhon.core.plumbing.SeismicEvent quake : quakes) mainVent.tremor.quake(quake);

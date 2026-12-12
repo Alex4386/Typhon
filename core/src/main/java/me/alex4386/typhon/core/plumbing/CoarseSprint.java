@@ -952,13 +952,13 @@ final class CoarseSprint {
     /**
      * A dike reached the surface. Not through: the sprint ends before the pulse, its feed left at the
      * rupture limit, so the live model sends that dike. Through: the feed's pressure declines through
-     * the conduit the dike opened, of the cross-section {@code Plumbing.arrive} gives it, down to where
+     * the conduit the dike opened, the pipe of the conductance of the whole fissure as {@code Plumbing.arrive} opens it (no focusing), down to where
      * the conduit can no longer stay open ({@link Decline}); what left is recorded, and the dike freezes
      * in place.
      */
     private void erupt(boolean source, Magma magma, double volume, double opening, double breadth, double baseM, int base, int tipLayer) {
         double surface = crust.surfaceM(), length = Math.max(1, surface - baseM);
-        double radius = Math.sqrt(Math.max(opening, 1e-3) * Math.min(breadth, DikeMechanics.MIN_HEAD_M) / Math.PI);
+        double radius = ConduitState.fissureRadiusM(Math.max(opening, 1e-3), Math.max(1, breadth));
         ConduitInput in = new ConduitInput(length, radius, crust.meanDensity(baseM, surface), p.config);
         if (!through) {
             take(source, -volume);

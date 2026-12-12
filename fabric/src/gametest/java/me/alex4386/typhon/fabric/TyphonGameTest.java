@@ -309,6 +309,55 @@ public class TyphonGameTest {
         helper.succeed();
     }
 
+    /**
+     * A fissure feeds its lava at each of its segments' columns, by each one's share of the flow. A
+     * dike-opened fissure needs a dike to reach the surface; the segments are put on a manual conduit
+     * here (by reflection: the core lays them out only from a dike).
+     */
+    @GameTest
+    public void aFissureFeedsLavaAtEachSegment(GameTestHelper helper) throws ReflectiveOperationException {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        CommandSourceStack source = server.createCommandSourceStack().withLevel(level)
+                .withPosition(Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO))).withSuppressedOutput();
+        server.getCommands().performPrefixedCommand(source, "volcano fissuretest delete"); // left by a failed run
+        server.getCommands().performPrefixedCommand(source, "typhon settings world scale.underground 50");
+        server.getCommands().performPrefixedCommand(source, "typhon create fissuretest manual" + at(helper));
+        FabricVolcano volcano = TyphonMod.volcanoes.get("fissuretest");
+        int x = volcano.x, y = volcano.y, z = volcano.z;
+        server.getCommands().performPrefixedCommand(source, "volcano fissuretest start");
+        me.alex4386.typhon.core.plumbing.ConduitState c = volcano.conduit();
+        helper.assertTrue(c != null, "start opens a conduit");
+        var make = me.alex4386.typhon.core.plumbing.Segment.class.getDeclaredConstructor(double.class, double.class, double.class, double.class, double.class);
+        make.setAccessible(true);
+        var field = me.alex4386.typhon.core.plumbing.ConduitState.class.getDeclaredField("segments");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.List<me.alex4386.typhon.core.plumbing.Segment> segments = (java.util.List<me.alex4386.typhon.core.plumbing.Segment>) field.get(c);
+        double block = volcano.scale().horizontalMetresPerBlock();
+        segments.add(make.newInstance(x + 5.5, z + 0.5, block, 20.0, 1.0));
+        segments.add(make.newInstance(x - 4.5, z + 0.5, block, 20.0, 2.0));
+        var columns = c.sources(block);
+        helper.assertTrue(columns.size() == 2 && Math.abs(columns.get(0).share() - 1.0 / 9) < 1e-9 && Math.abs(columns.get(1).share() - 8.0 / 9) < 1e-9,
+                "one column a segment, the flow split as width cubed: " + columns);
+
+        for (int i = 0; i < 40 && !(TyphonMod.holdsLava(level, new BlockPos(x + 5, y + 1, z)) && TyphonMod.holdsLava(level, new BlockPos(x - 5, y + 1, z))); i++) {
+            volcano.in.runtime().tick(TyphonMod.PERIOD_TICKS);
+            volcano.step(TyphonMod.PERIOD_TICKS);
+            volcano.stepLava(TyphonMod.PERIOD_TICKS);
+            pump(volcano.in, 2);
+        }
+        helper.assertTrue(volcano.erupting(), "it erupts");
+        helper.assertTrue(TyphonMod.holdsLava(level, new BlockPos(x + 5, y + 1, z)) && TyphonMod.holdsLava(level, new BlockPos(x - 5, y + 1, z)),
+                "lava comes out at both segments: " + volcano.lava().stats());
+
+        server.getCommands().performPrefixedCommand(source, "volcano fissuretest stop");
+        volcano.lava().freezeAll(volcano.in.world());
+        server.getCommands().performPrefixedCommand(source, "volcano fissuretest delete");
+        helper.assertTrue(!TyphonMod.volcanoes.containsKey("fissuretest"), "deleted");
+        helper.succeed();
+    }
+
     /** The subsurface step: bulk reads and climate as the engines get them, the new ground kinds, heat under a volcano, the debug reports. */
     @GameTest
     public void theGroundIsReadInBulkAndHeated(GameTestHelper helper) {
