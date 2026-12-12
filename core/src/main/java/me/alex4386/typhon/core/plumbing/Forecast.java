@@ -172,18 +172,24 @@ public final class Forecast {
 
     /** The whole forecast at once, the model run to its end on the caller's thread: for tests, never for a server's tick. */
     static Forecast now(Plumbing p, String vent) {
-        Forecast now = immediate(p, vent);
+        Forecast now = immediate(p, vent, () -> zones(p));
         if (now != null) return now;
         Job job = new Job(p);
-        job.step(StepBudget.unlimited());
+        job.step(p, StepBudget.unlimited());
         return job.result(p);
     }
 
     /**
      * What the forecast says without the reduced model: the erupting conduits, or why no eruption can
-     * come. Null where the next eruption needs the model ({@link Job}).
+     * come. Null where the next eruption needs the model ({@link Job}). The stressed zones are the
+     * plumbing's last ({@link Plumbing#stressedZones}): they are worked out again within the step
+     * budget, not here.
      */
     static Forecast immediate(Plumbing p, String vent) {
+        return immediate(p, vent, p::stressedZones);
+    }
+
+    private static Forecast immediate(Plumbing p, String vent, java.util.function.Supplier<List<Zone>> zonesOf) {
         p.ready();
         List<Erupting> now = new ArrayList<>();
         ScaleDomain domain = p.domain();
@@ -191,15 +197,15 @@ public final class Forecast {
             if (!c.system.erupting || vent != null && !vent.equals(c.vent)) continue;
             now.add(erupting(p, c, domain));
         }
-        if (!now.isEmpty()) return new Forecast(p.ageS, List.copyOf(now), null, null, zones(p));
-        if (p.sprinting()) return new Forecast(p.ageS, List.of(), null, Why.SPRINTING, zones(p));
-        if (!p.enabled || p.dikesHeld()) return new Forecast(p.ageS, List.of(), null, Why.HELD, zones(p));
+        if (!now.isEmpty()) return new Forecast(p.ageS, List.copyOf(now), null, null, zonesOf.get());
+        if (p.sprinting()) return new Forecast(p.ageS, List.of(), null, Why.SPRINTING, zonesOf.get());
+        if (!p.enabled || p.dikesHeld()) return new Forecast(p.ageS, List.of(), null, Why.HELD, zonesOf.get());
         boolean atLimit = false, excess = false;
         for (Reservoir r : p.reservoirs()) {
             atLimit |= r.overpressurePa() >= r.ruptureLimitPa();
             excess |= r.excessM3 > 0;
         }
-        if (!(p.siteSupplyM3PerS() > 0) && !atLimit) return new Forecast(p.ageS, List.of(), null, excess ? Why.PRESSURE_FALLING : Why.NO_SUPPLY, zones(p));
+        if (!(p.siteSupplyM3PerS() > 0) && !atLimit) return new Forecast(p.ageS, List.of(), null, excess ? Why.PRESSURE_FALLING : Why.NO_SUPPLY, zonesOf.get());
         return null;
     }
 
@@ -211,25 +217,34 @@ public final class Forecast {
      */
     static final class Job {
         final CoarseSprint model;
+        /** After the model: the dike's path to the surface (if one erupts), then the stressed zones; each within the budget. */
+        private Plumbing.PathWalk path;
+        private Zones zones;
 
         Job(Plumbing p) {
             p.ready();
             model = new CoarseSprint(p, p.domain(), HORIZON_YEARS, false, false);
         }
 
-        /** Runs the model within the budget; true when it is done. */
-        boolean step(StepBudget work) {
-            return model.finished || model.run(work);
+        /** Runs the model, then the path and the zones, within the budget; true when all are done. */
+        boolean step(Plumbing p, StepBudget work) {
+            if (!model.finished && !model.run(work)) return false;
+            if (model.atEruption) {
+                if (path == null) path = p.new PathWalk(model.nextBaseM, model.nextStartPa);
+                if (!path.step(work)) return false;
+            }
+            if (zones == null) zones = new Zones();
+            return zones.step(p, work);
         }
 
-        /** The forecast it made, dated from when the model read the volcano. */
+        /** The forecast it made, dated from when the model read the volcano. Call once {@link #step} is done. */
         Forecast result(Plumbing p) {
             CoarseSprint m = model;
             if (!m.atEruption) {
                 Why why = m.blocked || m.body.volumeM3 == 0 && locked(p) ? Why.LOCKED_UP : Why.BEYOND_HORIZON;
-                return new Forecast(m.ageAtStartS, List.of(), null, why, zones(p));
+                return new Forecast(m.ageAtStartS, List.of(), null, why, zones.result());
             }
-            return new Forecast(m.ageAtStartS, List.of(), next(p, m, p.domain()), null, zones(p));
+            return new Forecast(m.ageAtStartS, List.of(), next(p, m, path.result(), p.domain()), null, zones.result());
         }
 
         /**
@@ -250,10 +265,9 @@ public final class Forecast {
         return true;
     }
 
-    private static Next next(Plumbing p, CoarseSprint m, ScaleDomain domain) {
+    private static Next next(Plumbing p, CoarseSprint m, double[] path, ScaleDomain domain) {
         double factor = Plumbing.COARSE_VOLUME_FACTOR;
         VentOutput o = m.nextOutput;
-        double[] path = p.path(m.nextBaseM, m.nextStartPa);
         boolean turned = path[3] > 0;
         int x = (int) Math.floor(path[0]), z = (int) Math.floor(path[1]);
         double dx = x + 0.5 - (p.ventX + 0.5), dz = z + 0.5 - (p.ventZ + 0.5), off = Math.hypot(dx, dz);
@@ -374,15 +388,60 @@ public final class Forecast {
         return best;
     }
 
-    /** The tracked cells closest to failure, as load over strength now, grouped by where they are around the main vent. */
+    /** The tracked cells closest to failure, as load over strength now, grouped by where they are around the main vent: at once. */
     static List<Zone> zones(Plumbing p) {
-        ScaleDomain domain = p.domain();
-        if (domain == null) return List.of();
-        List<String> names = new ArrayList<>();
-        List<double[]> sums = new ArrayList<>(); // depth sum, highest ratio, count
-        for (int[] cell : p.closestCells(ZONE_CANDIDATES)) {
+        Zones z = new Zones();
+        z.step(p, StepBudget.unlimited());
+        return z.result();
+    }
+
+    /**
+     * The stressed zones worked out within a step budget: the candidates are taken at once (a bounded
+     * heap over the tracked cells, {@code Seismicity.closest}), then each one's load is worked out in
+     * turn, one per budget sample, and the zones are made when the last is done.
+     */
+    static final class Zones {
+        private List<int[]> candidates;
+        private int next;
+        private final List<String> names = new ArrayList<>();
+        private final List<double[]> sums = new ArrayList<>(); // depth sum, highest ratio, count
+        private List<Zone> result;
+
+        /** True when the zones are made. */
+        boolean step(Plumbing p, StepBudget work) {
+            if (result != null) return true;
+            ScaleDomain domain = p.domain();
+            if (domain == null) {
+                result = List.of();
+                return true;
+            }
+            if (candidates == null) {
+                if (work.spent()) return false;
+                candidates = p.closestCells(ZONE_CANDIDATES);
+                work.work(StepBudget.SAMPLE);
+            }
+            while (next < candidates.size()) {
+                if (work.spent()) return false;
+                add(p, domain, candidates.get(next++));
+                work.work(StepBudget.SAMPLE); // a stress load and a ground lookup: tens of microseconds
+            }
+            List<Zone> zones = new ArrayList<>();
+            for (int i = 0; i < names.size(); i++) {
+                double[] sum = sums.get(i);
+                zones.add(new Zone(names.get(i), sum[0] / sum[2], sum[1], (int) sum[2]));
+            }
+            zones.sort((a, b) -> Double.compare(b.ratio(), a.ratio()));
+            result = List.copyOf(zones.subList(0, Math.min(ZONES, zones.size())));
+            return true;
+        }
+
+        List<Zone> result() {
+            return result;
+        }
+
+        private void add(Plumbing p, ScaleDomain domain, int[] cell) {
             Seismicity.Load load = p.stressAt(cell[0], cell[1], cell[2]);
-            if (load == null || !(load.ratio() == load.ratio())) continue;
+            if (load == null || !(load.ratio() == load.ratio())) return;
             int size = 1 << domain.grid.shift;
             double cx = cell[0] + size / 2.0, cz = cell[2] + size / 2.0, dx = cx - (p.ventX + 0.5), dz = cz - (p.ventZ + 0.5);
             String place = place(dx, dz, Math.hypot(dx, dz));
@@ -400,13 +459,6 @@ public final class Forecast {
             sum[1] = Math.max(sum[1], load.ratio());
             sum[2]++;
         }
-        List<Zone> zones = new ArrayList<>();
-        for (int i = 0; i < names.size(); i++) {
-            double[] sum = sums.get(i);
-            zones.add(new Zone(names.get(i), sum[0] / sum[2], sum[1], (int) sum[2]));
-        }
-        zones.sort((a, b) -> Double.compare(b.ratio(), a.ratio()));
-        return List.copyOf(zones.subList(0, Math.min(ZONES, zones.size())));
     }
 
     /** "under the summit" within the main vent's reach ({@link Plumbing#MAIN_VENT_BLOCKS}), else the compass flank. */

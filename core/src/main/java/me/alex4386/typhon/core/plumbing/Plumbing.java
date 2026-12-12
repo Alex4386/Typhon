@@ -1258,32 +1258,66 @@ public final class Plumbing {
      *     there (its plane flatter than {@link #DIKE_LEAST_DIP_RAD}), else 0
      */
     double[] path(double baseM, double overpressurePa) {
-        ScaleDomain domain = domainOf.get();
-        ready();
-        Seismicity s = seismicity(domain);
-        StressField.Sample sample = new StressField.Sample();
-        double x = site.x + 0.5, z = site.z + 0.5, tip = baseM, strike = site.stressAzimuthRad, dip = Math.PI / 2;
-        double[] move = new double[2];
-        for (int guard = 0; guard < 1 << 16; guard++) {
-            double surface = surfaceM(x, z, domain);
-            if (!(tip < surface)) return new double[] {x, z, surface, 0};
-            int y = (int) Math.floor(domain.scale.yAtElevation(tip));
-            double dh = Math.min(domain.scale.elevationM(y + 1) - tip, surface - tip);
-            if (!(dh > 1e-6)) dh = Math.min(domain.grid.dyM(y), surface - tip);
-            double ahead = tip + dh;
-            s.stressWithout(Long.MIN_VALUE, x, ahead, z, sample);
-            double magmaPa = s.field.lithostaticPa(x, ahead, z) + overpressurePa;
-            double[] plane = DikePlane.choose(sample.stress, magmaPa, s.failedAt((int) Math.floor(x), (int) Math.floor(domain.scale.yAtElevation(ahead)),
-                    (int) Math.floor(z)), strike, dip);
-            if (plane[1] < DIKE_LEAST_DIP_RAD) return new double[] {x, z, tip, 1};
-            strike = plane[0];
-            dip = plane[1];
-            DikePlane.upDip(strike, dip, dh, domain.scale.horizontalMetresPerBlock(), move);
-            x += move[0];
-            z += move[1];
-            tip = ahead;
+        PathWalk walk = new PathWalk(baseM, overpressurePa);
+        walk.step(StepBudget.unlimited());
+        return walk.result();
+    }
+
+    /** {@link #path} a cell layer at a time within a step budget: the forecast walks it over the steps that follow its model. */
+    final class PathWalk {
+        private final double overpressurePa;
+        private final StressField.Sample sample = new StressField.Sample();
+        private final double[] move = new double[2];
+        private double x = site.x + 0.5, z = site.z + 0.5, tip, strike = site.stressAzimuthRad, dip = Math.PI / 2;
+        private int guard;
+        private double[] result;
+
+        PathWalk(double baseM, double overpressurePa) {
+            this.tip = baseM;
+            this.overpressurePa = overpressurePa;
         }
-        return new double[] {x, z, tip, 0};
+
+        /** Where it stopped ({@link #path}); null until {@link #step} is done. */
+        double[] result() {
+            return result;
+        }
+
+        /** True when the walk is done. */
+        boolean step(StepBudget work) {
+            if (result != null) return true;
+            ScaleDomain domain = domainOf.get();
+            ready();
+            Seismicity s = seismicity(domain);
+            for (; guard < 1 << 16; guard++) {
+                if (work.spent()) return false;
+                work.work(StepBudget.SAMPLE / 4); // a stress sample with its sources: some microseconds
+                double surface = surfaceM(x, z, domain);
+                if (!(tip < surface)) {
+                    result = new double[] {x, z, surface, 0};
+                    return true;
+                }
+                int y = (int) Math.floor(domain.scale.yAtElevation(tip));
+                double dh = Math.min(domain.scale.elevationM(y + 1) - tip, surface - tip);
+                if (!(dh > 1e-6)) dh = Math.min(domain.grid.dyM(y), surface - tip);
+                double ahead = tip + dh;
+                s.stressWithout(Long.MIN_VALUE, x, ahead, z, sample);
+                double magmaPa = s.field.lithostaticPa(x, ahead, z) + overpressurePa;
+                double[] plane = DikePlane.choose(sample.stress, magmaPa, s.failedAt((int) Math.floor(x), (int) Math.floor(domain.scale.yAtElevation(ahead)),
+                        (int) Math.floor(z)), strike, dip);
+                if (plane[1] < DIKE_LEAST_DIP_RAD) {
+                    result = new double[] {x, z, tip, 1};
+                    return true;
+                }
+                strike = plane[0];
+                dip = plane[1];
+                DikePlane.upDip(strike, dip, dh, domain.scale.horizontalMetresPerBlock(), move);
+                x += move[0];
+                z += move[1];
+                tip = ahead;
+            }
+            result = new double[] {x, z, tip, 0};
+            return true;
+        }
     }
 
     private Forecast forecast, modelResult;
@@ -1336,13 +1370,35 @@ public final class Plumbing {
         return forecastJob.computing(this, modelResult);
     }
 
-    /** The forecast's model runs with what the step left of its budget. */
+    /** The forecast's model, its path and its zones run with what the step left of its budget. */
     private void forecastStep(StepBudget work) {
+        zonesStep(work);
         if (forecastJob == null || work.spent()) return;
-        if (!forecastJob.step(work)) return;
+        if (!forecastJob.step(this, work)) return;
         modelResult = forecastJob.result(this);
         modelKey = jobKey;
         forecastJob = null;
+    }
+
+    private List<Forecast.Zone> zones = List.of();
+    private double zonesAgeS = Double.NaN;
+    private Forecast.Zones zonesJob;
+
+    /**
+     * The stressed zones as last worked out (none before the first): asking for them has them worked
+     * out again over the steps that follow, within their budget, unless they are of this age already.
+     */
+    List<Forecast.Zone> stressedZones() {
+        if (zonesJob == null && zonesAgeS != ageS) zonesJob = new Forecast.Zones();
+        return zones;
+    }
+
+    private void zonesStep(StepBudget work) {
+        if (zonesJob == null || work.spent()) return;
+        if (!zonesJob.step(this, work)) return;
+        zones = zonesJob.result();
+        zonesAgeS = ageS;
+        zonesJob = null;
     }
 
     // ---- stepping ----

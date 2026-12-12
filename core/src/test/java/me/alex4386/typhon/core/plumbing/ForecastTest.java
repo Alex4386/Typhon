@@ -115,7 +115,8 @@ class ForecastTest {
         System.out.printf("the forecast took %d steps of 1 ms: %s%n", steps, f.line(p.ageS));
         assertNotNull(f.next());
         assertEquals(expected.next().inS(), f.next().inS(), "the same as the model run at once");
-        assertEquals(expected.madeAtS(), f.madeAtS(), "dated from when the model read the volcano");
+        // the column is read over the steps too: the forecast is dated from when that read ended
+        assertTrue(f.madeAtS() >= expected.madeAtS() && f.madeAtS() <= p.ageS, "dated from when the model had read the volcano: " + f.madeAtS());
     }
 
     @Test
