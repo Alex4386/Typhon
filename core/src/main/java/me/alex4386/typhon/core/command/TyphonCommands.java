@@ -979,8 +979,8 @@ public final class TyphonCommands {
             var field = v.lava(vent);
             if (field != null) {
                 field.freezeAll(v.world.world);
-                if (!v.dropLava(vent)) throw new CommandException("vent " + vent + " is stopped and its lava frozen, but some of it is in chunks that "
-                        + "are not loaded; the vent is kept until they are written as rock. Run the command again then.");
+                if (!v.dropLava(vent)) throw new CommandException("vent " + vent + " is stopped and its lava frozen; its rock is written a budget's "
+                        + "worth each tick, and only in loaded chunks. The vent is kept until then: run the command again in a moment.");
             }
             v.removeVent(vent);
         }

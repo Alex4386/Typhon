@@ -245,7 +245,7 @@ public final class LavaField {
     /**
      * Queued cells whose column was closed when their turn to be written came, by chunk, in the order
      * they were queued; and those columns. They go back to the front of the queue when their chunk
-     * loads, and every {@value #UNPARK_CALLS} calls.
+     * loads, and every {@value #UNPARK_CALLS} calls (chunk by chunk, within the engine's budget).
      */
     private final Long2ObjectOpenHashMap<ArrayList<Cell>> parked = new Long2ObjectOpenHashMap<>();
     private final LongOpenHashSet parkedColumns = new LongOpenHashSet();
@@ -396,13 +396,21 @@ public final class LavaField {
             for (long chunk : recheck) unpark(Keys.columnX(chunk), Keys.columnZ(chunk));
             recheck.clear();
         }
-        if (++calls % UNPARK_CALLS == 0) unparkAll();
+        if (++calls % UNPARK_CALLS == 0 && unparkKeys == null && !parked.isEmpty()) {
+            unparkKeys = parked.keySet().toLongArray();
+            unparkAt = 0;
+        }
+        if (unparkKeys != null) unparkSome();
         double display = settings.get(Settings.SCALE_LAVA_DISPLAY_THICKNESS);
         if (display != displayM) {
             displayM = display;
-            for (Cell cell : active) show(cell);
-            for (int i = 0; i < heapSize; i++) show(heap[i]);
+            // every live cell is looked at again in the new display, a budget's worth each call
+            reshow = new Cell[active.size() + heapSize];
+            for (int i = 0; i < active.size(); i++) reshow[i] = active.get(i);
+            System.arraycopy(heap, 0, reshow, active.size(), heapSize);
+            reshowAt = 0;
         }
+        if (reshow != null) reshowSome();
         for (Source source : sources) {
             if (source.m3PerS <= 0) continue;
             source.pendingM3 += source.m3PerS * elapsed;
@@ -1147,7 +1155,36 @@ public final class LavaField {
         if (waiting != null) requeue(waiting);
     }
 
+    /** Chunks of parked cells to put back in the queue, taken every {@value #UNPARK_CALLS} calls and worked off within the budget; null when none are. */
+    private long[] unparkKeys;
+    private int unparkAt;
+    /** Cells to look at again after a change of the display thickness, worked off within the budget; null when none are. */
+    private Cell[] reshow;
+    private int reshowAt;
+
+    private void unparkSome() {
+        while (unparkAt < unparkKeys.length && !spent()) {
+            ArrayList<Cell> waiting = parked.remove(unparkKeys[unparkAt++]);
+            if (waiting == null) continue;
+            requeue(waiting);
+            if (stepBudget != null) stepBudget.work(1 + waiting.size() / 4);
+        }
+        if (unparkAt >= unparkKeys.length) unparkKeys = null;
+    }
+
+    private void reshowSome() {
+        while (reshowAt < reshow.length && !spent()) {
+            Cell cell = reshow[reshowAt];
+            reshow[reshowAt++] = null;
+            // a cell that froze or left since is shown by what froze it
+            if (cell.rock < 0 && cell.field == this) show(cell);
+            if (stepBudget != null) stepBudget.work(1);
+        }
+        if (reshowAt >= reshow.length) reshow = null;
+    }
+
     private void unparkAll() {
+        unparkKeys = null;
         if (parked.isEmpty()) return;
         for (ArrayList<Cell> waiting : parked.values()) requeue(waiting);
         parked.clear();
@@ -1236,10 +1273,10 @@ public final class LavaField {
     }
 
     /**
-     * Freezes every cell where it stands, ends the supply and writes everything that is waiting, whatever
-     * the block budget: an admin's quick cool, or a change of the volcano's geometry. Lava still waiting
-     * at a vent never erupts. Rock for closed columns keeps waiting ({@link Stats#waitingBlocks}); call
-     * again, or {@link #step}, once they are open, and keep the field until then.
+     * Freezes every cell where it stands and ends the supply: an admin's quick cool, or a change of the
+     * volcano's geometry. Lava still waiting at a vent never erupts. The rock is written within the
+     * block budget of the following steps and serves, not here ({@link Stats#waitingBlocks} counts it
+     * meanwhile, with rock for closed columns); keep the field until none waits.
      *
      * @param world the world, if the caller's thread owns all of it; null in a runtime whose chunks
      *              belong to several threads: the rock is then written as each chunk is served
@@ -1255,10 +1292,10 @@ public final class LavaField {
         sources.clear();
         debt = 0;
         unparkAll();
-        // in a runtime the rock is queued in the world's writer, all of it: an admin's order is not rationed
-        sync(lava.writer != null ? null : world, Integer.MAX_VALUE);
-        // the caller owns the world it passes: written now. With null the blocks are written as their chunks are served
-        if (lava.writer != null && world != null) lava.writer.flushAll(world);
+        // in a runtime the rock is written as any other is, within the block budget of the next steps
+        // and serves: a command never writes a whole flow in one tick. A field on its own (tests, tools)
+        // has no later serve, so its caller's world takes it all now
+        if (lava.writer == null && world != null) sync(world, Integer.MAX_VALUE);
     }
 
     // --- what others read ---

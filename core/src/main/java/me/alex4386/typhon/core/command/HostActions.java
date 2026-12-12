@@ -88,8 +88,8 @@ public interface HostActions {
             }
             if (waiting > 0) {
                 volcano.enabled(false);
-                return waiting + " columns of its lava are in chunks that are not loaded. It is paused and kept until they are written"
-                        + " as rock: go there, or wait until they load, and run the command again.";
+                return "Its lava is frozen; " + waiting + " columns of it are still to be written as rock (a budget's worth each tick,"
+                        + " and only in loaded chunks). It is paused and kept until then: run the command again in a moment.";
             }
             runtime.delete(volcano);
             runtime.save();

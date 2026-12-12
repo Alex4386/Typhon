@@ -258,6 +258,8 @@ class WorldRuntimeTest {
             run(runtime, field, 5);
             assertTrue(runtime.lava.holds(30, 101, 0));
             field.freezeAll(world);
+            // the rock is written within the block budget of the next ticks, as a deleting host waits for
+            for (int i = 0; i < 100 && field.stats().waitingCells() > 0; i++) run(runtime, field, 1);
             runtime.delete(fuji);
             assertNull(runtime.volcano("Fuji"));
             assertFalse(runtime.lava.holds(30, 101, 0));
@@ -289,7 +291,9 @@ class WorldRuntimeTest {
 
             SetResult result = volcano.set(Settings.SCALE_HORIZONTAL, 5);
             assertTrue(result.applied() && !result.warnings().isEmpty());
-            assertEquals(0, molten(world), "the lava froze where it stood");
+            assertEquals(0, field.stats().cells(), "the lava froze where it stood");
+            for (int i = 0; i < 100 && field.stats().waitingCells() > 0; i++) run(runtime, field, 1);
+            assertEquals(0, molten(world), "and is written as rock within the block budget of the next ticks");
             assertEquals(5, volcano.scale().metresPerBlock());
             LavaField next = field(volcano);
             assertNotSame(field, next);
