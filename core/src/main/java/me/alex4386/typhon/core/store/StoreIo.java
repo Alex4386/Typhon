@@ -151,6 +151,11 @@ public final class StoreIo implements AutoCloseable {
         }
     }
 
+    /** Waits for the operations queued on a path, a folder it is in or anything inside it, and only those. */
+    public void await(Path path) {
+        settle(path);
+    }
+
     /** The last operation queued on each path that is still queued or running. */
     private final ConcurrentHashMap<Path, java.util.concurrent.CompletableFuture<Void>> last = new ConcurrentHashMap<>();
 

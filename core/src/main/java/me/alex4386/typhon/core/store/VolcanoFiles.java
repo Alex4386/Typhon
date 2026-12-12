@@ -69,7 +69,7 @@ public final class VolcanoFiles {
 
     /** Names of the volcanoes on disk (folders holding a volcano.json), sorted. */
     public List<String> names() throws IOException {
-        io.drain();
+        io.await(directory); // the volcanoes' own queued writes, not every world's
         List<String> names = new ArrayList<>();
         if (!Files.isDirectory(directory)) return names;
         try (Stream<Path> children = Files.list(directory)) {
