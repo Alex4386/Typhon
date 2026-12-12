@@ -92,6 +92,8 @@ public final class WaterPatch {
     double stableS = Double.POSITIVE_INFINITY;
     /** Whether the surface, the materials or the settings changed (derive again), and whether heat lies under the patch. */
     boolean stale = true, heated, dirty;
+    /** Its step's hydrothermal pass is under way (Groundwater.sweep): kept in memory until it ends. */
+    boolean sweeping;
     /** Chunks (16 × 16 of them) whose columns the hydrothermal operator reported in the last pass. */
     final long[] hot = new long[4];
     /** Largest change of a head in the last step (m). */

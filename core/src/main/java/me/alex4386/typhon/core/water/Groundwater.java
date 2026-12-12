@@ -198,7 +198,6 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     private double steppingDt;
     private boolean steamed;
     private boolean anyStale;
-    private int hydroWork;
 
     /**
      * @param heat the field whose cells the hydrothermal operator works on; null runs the groundwater alone
@@ -1264,12 +1263,22 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             }
         }
         blasts(stepBudget);
+        // a patch whose hydrothermal pass did not fit goes on first, chunk by chunk; no other patch steps meanwhile
+        if (sweep != null) {
+            WaterPatch p = sweep.p;
+            if (!sweep(stepBudget)) {
+                lagS = clockS - p.dueS;
+                return;
+            }
+            patchListener.accept(p.key);
+            sift(p);
+        }
         while (heapSize > 0 && heap[0].dueS <= clockS && !stepBudget.spent()) {
             WaterPatch p = heap[0];
             double dt = p.stepS();
-            step(p, Math.max(p.dueS, Math.floor(clockS / dt) * dt));
+            stepBudget.work(1 + (p.cells >> 6));
+            if (!step(p, Math.max(p.dueS, Math.floor(clockS / dt) * dt), stepBudget)) break;
             patchListener.accept(p.key);
-            stepBudget.work(1 + (p.cells >> 6) + hydroWork);
             sift(p);
         }
         // a blast of this step goes on with what is left
@@ -1475,7 +1484,13 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         p.transDirty = true;
     }
 
-    private void step(WaterPatch p, double t1) {
+    /**
+     * Steps a patch to {@code t1}: the heads at once (explicit sub-steps over its own arrays), then the
+     * hydrothermal pass over its heated chunks within the budget ({@link #sweep}).
+     *
+     * @return whether the step is done; if not, {@link #sweep} goes on with it in the next calls
+     */
+    private boolean step(WaterPatch p, double t1, StepBudget budget) {
         if (p.stale) derive(p, false);
         // a structure that changed since the last look sets the base step this look is bounded by
         p.stableS = stability(p);
@@ -1547,11 +1562,91 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             p.budget.fixedKg += raised * WATER_DENSITY * p.areaM2;
             p.budget.springKg += seeped * WATER_DENSITY * p.areaM2;
         }
-        double limit = span > 0 ? hydrothermal(p, span) : Double.POSITIVE_INFINITY;
+        // the hydrothermal pass of the same span, chunk by chunk within the budget: the step is done when its last chunk is
+        Sweep w = new Sweep(p, t1, span, java.util.Arrays.copyOf(before, cells));
+        // the heads are at t1 now: were the patch saved before its pass ends, it would not step them again
+        p.lastStepS = t1;
+        p.sweeping = true;
+        sweep = w;
+        return sweep(budget);
+    }
+
+    /** A patch step whose hydrothermal pass goes on: its chunk cursor and what the pass found so far. */
+    private static final class Sweep {
+        final WaterPatch p;
+        final double t1, span;
+        final double[] before;
+        int bit;
+        double limit = Double.POSITIVE_INFINITY;
+        boolean heated, steamed;
+
+        Sweep(WaterPatch p, double t1, double span, double[] before) {
+            this.p = p;
+            this.t1 = t1;
+            this.span = span;
+            this.before = before;
+        }
+    }
+
+    /** The patch step whose hydrothermal pass has chunks left, or null. */
+    private Sweep sweep;
+
+    /**
+     * Runs the hydrothermal pass of {@link #sweep} on, a chunk at a time (one chunk at least), and
+     * ends its step when the last chunk is done. Every chunk gets one pass over the whole span.
+     *
+     * @return whether the step is done
+     */
+    private boolean sweep(StepBudget budget) {
+        Sweep w = sweep;
+        WaterPatch p = w.p;
+        if (w.span > 0 && hydrothermal != null && heat.minSectionY() <= heat.maxSectionY()) {
+            stepping = p;
+            steppingDt = w.span;
+            steamed = w.steamed;
+            int first = w.bit;
+            try {
+                for (; w.bit < 256; w.bit++) {
+                    if (w.bit > first && budget.spent()) return false;
+                    int bit = w.bit, cz = bit >> 4, cx = bit & 15;
+                    int sx = (p.px << 4) + cx, sz = (p.pz << 4) + cz;
+                    boolean was = (p.hot[bit >> 6] & 1L << bit) != 0;
+                    double asked = Double.NaN;
+                    if (heat.holdsColumn(sx, sz)) {
+                        w.heated = true;
+                        long cellsBefore = hydrothermal.cells;
+                        asked = hydrothermal.chunk(sx, sz, w.span, this, this);
+                        budget.work(1 + (int) Math.min(Integer.MAX_VALUE >> 1, (hydrothermal.cells - cellsBefore) >> 6));
+                    }
+                    if (asked == asked) {
+                        p.hot[bit >> 6] |= 1L << bit;
+                        w.limit = Math.min(w.limit, asked);
+                    } else if (was) {
+                        p.hot[bit >> 6] &= ~(1L << bit);
+                        clear(p, sx, sz);
+                    }
+                }
+            } finally {
+                w.steamed = steamed;
+                stepping = null;
+            }
+        }
+        sweep = null;
+        p.sweeping = false;
+        if (w.span > 0) p.heated = w.heated;
+        finish(w);
+        return true;
+    }
+
+    private void finish(Sweep w) {
+        WaterPatch p = w.p;
+        int cells = p.cells;
+        double t1 = w.t1, span = w.span, limit = w.limit;
+        steamed = w.steamed;
+        double[] before = w.before;
         double moved = 0;
         for (int c = 0; c < cells; c++) moved = Math.max(moved, Math.abs(p.head[c] - before[c]));
         p.moved = moved;
-        p.lastStepS = t1;
         steps++;
         cellSteps += cells;
         byte base = baseRate(p);
@@ -1683,41 +1778,6 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         }
         if (moved != 0) touch(b);
         if (most >= quietM) wake(b);
-    }
-
-    /** Runs the hydrothermal operator over the chunks of the patch that hold heat. Returns the step it asks for (s). */
-    private double hydrothermal(WaterPatch p, double span) {
-        steamed = false;
-        hydroWork = 0;
-        long cellsBefore = hydrothermal == null ? 0 : hydrothermal.cells;
-        boolean heated = false;
-        double limit = Double.POSITIVE_INFINITY;
-        if (hydrothermal != null && heat.minSectionY() <= heat.maxSectionY()) {
-            stepping = p;
-            steppingDt = span;
-            for (int cz = 0; cz < 16; cz++) {
-                for (int cx = 0; cx < 16; cx++) {
-                    int sx = (p.px << 4) + cx, sz = (p.pz << 4) + cz, bit = cz << 4 | cx;
-                    boolean was = (p.hot[bit >> 6] & 1L << bit) != 0;
-                    double asked = Double.NaN;
-                    if (heat.holdsColumn(sx, sz)) {
-                        heated = true;
-                        asked = hydrothermal.chunk(sx, sz, span, this, this);
-                    }
-                    if (asked == asked) {
-                        p.hot[bit >> 6] |= 1L << bit;
-                        limit = Math.min(limit, asked);
-                    } else if (was) {
-                        p.hot[bit >> 6] &= ~(1L << bit);
-                        clear(p, sx, sz);
-                    }
-                }
-            }
-            stepping = null;
-            hydroWork = (int) Math.min(Integer.MAX_VALUE >> 1, (hydrothermal.cells - cellsBefore) >> 6);
-        }
-        p.heated = heated;
-        return limit;
     }
 
     /** The heat under a chunk went quiet: its columns are no longer warmed and give off no steam. */
@@ -2094,7 +2154,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     }
 
     boolean keep(WaterPatch p) {
-        return p.allocated() && (p.heated || p.stale || p.stepS() <= KEEP_AWAKE_S);
+        return p.allocated() && (p.heated || p.stale || p.sweeping || p.stepS() <= KEEP_AWAKE_S);
     }
 
     @Override
