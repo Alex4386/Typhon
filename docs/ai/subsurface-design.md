@@ -3064,7 +3064,9 @@ reservoir after 1.8 y of volcano time; a sprint lives about 1e6 s per world seco
 4.6 ms per tick (2.7 s of wall time per volcano year), so `gaia.siteAge` = 10 000 y is hours for
 that volcano and minutes for a default one (1e10 m³ source at 0.05 m³/s: the pace cap of 1e7 s per
 step applies, about 3e4 steps); silica of the most evolved body 61 wt% from a 50 wt% supply within
-4 y (assimilated crust, not fractionation); one sill pulse of 1e9 m³ costs one 74 ms tick; a filling
+4 y (assimilated crust, not fractionation); one sill pulse of 1e9 m³ cost one 74 ms tick before S8.
+Since S8 the crust that pulse breaks is a cascade of about a million stress cells, so the benchmark
+ticks it within `budget.tickMillis`, as a server does. A filling
 source alone costs under 1 µs per tick; the volume books close to 2e-8 of the supply.
 `gaia.siteAge` and `speed.plumbing` are kept as decided.
 
