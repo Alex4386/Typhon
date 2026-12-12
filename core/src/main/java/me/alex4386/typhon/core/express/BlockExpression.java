@@ -130,7 +130,28 @@ public final class BlockExpression implements Engine {
         int ya, yb;
         /** The sections it is drawn in as last rastered (those its blocks fall in, not its bounding box); null while not drawn. */
         LongOpenHashSet footprint;
+        /** The shape it takes once its footprint is built ({@link #reshaping}); null while none is being built. */
+        Item next;
+        /** How far the build of this (next) shape's footprint got: boxes are walked layer, row, section; dikes level and sub-step. */
+        long cursor;
+
+        void raster(Item from) {
+            ax = from.ax;
+            az = from.az;
+            bx = from.bx;
+            bz = from.bz;
+            cos = from.cos;
+            sin = from.sin;
+            this.from = from.from;
+            extent = from.extent;
+            radius = from.radius;
+            ya = from.ya;
+            yb = from.yb;
+        }
     }
+
+    /** A footprint whose sections are wanted again, a budget's worth at a time; keys in {@code skip} are passed over. */
+    private record Wanting(it.unimi.dsi.fastutil.longs.LongIterator keys, LongOpenHashSet skip) {}
 
     private final PlumbingWorld plumbing;
     private final MagmaCells cells;
@@ -145,6 +166,12 @@ public final class BlockExpression implements Engine {
     private final ArrayList<Open> queue = new ArrayList<>();
     private final IdentityHashMap<Object, Item> items = new IdentityHashMap<>();
     private final ArrayList<Item> drawn = new ArrayList<>();
+    /** Items whose new shape waits for its footprint, built within the budget; the old one is drawn meanwhile. */
+    private final ArrayList<Item> reshaping = new ArrayList<>();
+    /** Footprints left or taken, whose sections are wanted again within the budget. */
+    private final java.util.ArrayDeque<Wanting> wanting = new java.util.ArrayDeque<>();
+    /** Where {@link #item} works out a shape before it is compared with the drawn one. */
+    private final Item scratch = new Item();
     private final ArrayList<Breach> breaches = new ArrayList<>();
     private final Long2ObjectOpenHashMap<Breach> fills = new Long2ObjectOpenHashMap<>();
     /** Water blocks being boiled off, by the lava block that does it. */
@@ -401,6 +428,7 @@ public final class BlockExpression implements Engine {
             } while (it.hasNext() && !budget.spent());
         }
         items();
+        reshape(budget);
         process(budget);
         if (breachOn && !breaches.isEmpty()) breaches(dt);
     }
@@ -442,7 +470,8 @@ public final class BlockExpression implements Engine {
             Item item = drawn.get(i);
             if (item.seen) continue;
             // gone: what it drew turns to rock where it was
-            if (item.footprint != null) wantAll(item.footprint);
+            if (item.footprint != null) wanting.add(new Wanting(item.footprint.iterator(), null));
+            if (item.next != null) reshaping.remove(item);
             items.remove(item.ref);
             drawn.remove(i);
         }
@@ -459,6 +488,7 @@ public final class BlockExpression implements Engine {
             drawn.add(item);
         }
         item.seen = true;
+        Item g = scratch;
         double block = domain.scale.horizontalMetresPerBlock();
         boolean show, mush;
         long sig;
@@ -468,58 +498,58 @@ public final class BlockExpression implements Engine {
                 Dike d = (Dike) ref;
                 show = d.volumeM3 > 0 && Math.max(d.openingM, d.thicknessM()) >= displayM;
                 mush = !p.flows(d);
-                item.ya = (int) Math.floor(domain.scale.yAtElevation(d.baseM));
-                item.yb = Math.max(item.ya, (int) Math.ceil(domain.scale.yAtElevation(d.tipM)) - 1);
-                item.ax = d.baseX;
-                item.az = d.baseZ;
-                item.bx = d.tipX;
-                item.bz = d.tipZ;
-                item.cos = Math.cos(d.strikeRad);
-                item.sin = Math.sin(d.strikeRad);
-                item.from = -d.breadthM / 2 / block;
-                item.extent = (d.breadthM + d.lateralM) / block;
-                double ex = Math.abs(item.cos) * (Math.abs(item.from) + item.extent) + 1, ez = Math.abs(item.sin) * (Math.abs(item.from) + item.extent) + 1;
-                x0 = (int) Math.floor(Math.min(item.ax, item.bx) - ex);
-                x1 = (int) Math.ceil(Math.max(item.ax, item.bx) + ex);
-                z0 = (int) Math.floor(Math.min(item.az, item.bz) - ez);
-                z1 = (int) Math.ceil(Math.max(item.az, item.bz) + ez);
-                y0 = item.ya;
-                y1 = item.yb;
-                sig = 31L * (31L * (31L * (31L * Math.round(item.ax * 2) + Math.round(item.az * 2)) + Math.round(item.bx * 2)) + Math.round(item.bz * 2))
-                        + 7L * Math.round(item.extent * 2) + 13L * Math.round(item.from * 2) + 1009L * item.ya + 9176L * item.yb + Math.round(d.strikeRad * 4096);
+                g.ya = (int) Math.floor(domain.scale.yAtElevation(d.baseM));
+                g.yb = Math.max(g.ya, (int) Math.ceil(domain.scale.yAtElevation(d.tipM)) - 1);
+                g.ax = d.baseX;
+                g.az = d.baseZ;
+                g.bx = d.tipX;
+                g.bz = d.tipZ;
+                g.cos = Math.cos(d.strikeRad);
+                g.sin = Math.sin(d.strikeRad);
+                g.from = -d.breadthM / 2 / block;
+                g.extent = (d.breadthM + d.lateralM) / block;
+                double ex = Math.abs(g.cos) * (Math.abs(g.from) + g.extent) + 1, ez = Math.abs(g.sin) * (Math.abs(g.from) + g.extent) + 1;
+                x0 = (int) Math.floor(Math.min(g.ax, g.bx) - ex);
+                x1 = (int) Math.ceil(Math.max(g.ax, g.bx) + ex);
+                z0 = (int) Math.floor(Math.min(g.az, g.bz) - ez);
+                z1 = (int) Math.ceil(Math.max(g.az, g.bz) + ez);
+                y0 = g.ya;
+                y1 = g.yb;
+                sig = 31L * (31L * (31L * (31L * Math.round(g.ax * 2) + Math.round(g.az * 2)) + Math.round(g.bx * 2)) + Math.round(g.bz * 2))
+                        + 7L * Math.round(g.extent * 2) + 13L * Math.round(g.from * 2) + 1009L * g.ya + 9176L * g.yb + Math.round(d.strikeRad * 4096);
             }
             case SILL -> {
                 Sill s = (Sill) ref;
                 show = s.volumeM3 > 0 && s.thicknessM() >= displayM;
                 mush = !p.flows(s);
-                item.ax = s.x;
-                item.az = s.z;
-                item.radius = s.radiusM / block;
-                item.ya = item.yb = (int) Math.floor(domain.scale.yAtElevation(s.elevationM));
-                x0 = (int) Math.floor(s.x - item.radius);
-                x1 = (int) Math.ceil(s.x + item.radius);
-                z0 = (int) Math.floor(s.z - item.radius);
-                z1 = (int) Math.ceil(s.z + item.radius);
-                y0 = y1 = item.ya;
-                sig = 31L * (31L * (31L * (long) Math.floor(s.x) + (long) Math.floor(s.z)) + (long) Math.floor(item.radius)) + item.ya;
+                g.ax = s.x;
+                g.az = s.z;
+                g.radius = s.radiusM / block;
+                g.ya = g.yb = (int) Math.floor(domain.scale.yAtElevation(s.elevationM));
+                x0 = (int) Math.floor(s.x - g.radius);
+                x1 = (int) Math.ceil(s.x + g.radius);
+                z0 = (int) Math.floor(s.z - g.radius);
+                z1 = (int) Math.ceil(s.z + g.radius);
+                y0 = y1 = g.ya;
+                sig = 31L * (31L * (31L * (long) Math.floor(s.x) + (long) Math.floor(s.z)) + (long) Math.floor(g.radius)) + g.ya;
             }
             case CONDUIT -> {
                 ConduitState c = (ConduitState) ref;
                 show = !c.closed && 2 * c.radiusM >= displayM;
                 mush = !c.system.erupting;
-                item.ax = c.ventX;
-                item.az = c.ventZ;
-                item.radius = c.radiusM / block;
-                item.yb = c.ventY;
-                item.ya = Math.max(plumbing.floorY(), (int) Math.floor(domain.scale.yAtElevation(domain.scale.elevationM(c.ventY + 1) - c.lengthM)));
-                int r = (int) Math.floor(item.radius);
+                g.ax = c.ventX;
+                g.az = c.ventZ;
+                g.radius = c.radiusM / block;
+                g.yb = c.ventY;
+                g.ya = Math.max(plumbing.floorY(), (int) Math.floor(domain.scale.yAtElevation(domain.scale.elevationM(c.ventY + 1) - c.lengthM)));
+                int r = (int) Math.floor(g.radius);
                 x0 = c.ventX - r;
                 x1 = c.ventX + r;
                 z0 = c.ventZ - r;
                 z1 = c.ventZ + r;
-                y0 = item.ya;
-                y1 = item.yb;
-                sig = 31L * (31L * (31L * c.ventX + c.ventZ) + item.ya) + item.yb + 977L * r;
+                y0 = g.ya;
+                y1 = g.yb;
+                sig = 31L * (31L * (31L * c.ventX + c.ventZ) + g.ya) + g.yb + 977L * r;
             }
             default -> {
                 CavityFlow f = (CavityFlow) ref;
@@ -540,54 +570,110 @@ public final class BlockExpression implements Engine {
             }
         }
         sig = sig * 4 + (show ? 2 : 0) + (mush ? 1 : 0);
-        if (sig == item.sig && show == item.drawn) return;
-        // the sections it was drawn in and those it is drawn in now compare again
-        LongOpenHashSet was = item.footprint;
-        item.sig = sig;
-        item.drawn = show;
-        item.mush = mush;
-        item.x0 = x0;
-        item.y0 = y0;
-        item.z0 = z0;
-        item.x1 = x1;
-        item.y1 = y1;
-        item.z1 = z1;
-        item.footprint = show ? footprint(item) : null;
-        if (was != null) wantAll(was);
-        if (item.footprint != null) for (long key : item.footprint) if (was == null || !was.contains(key)) want(open(key));
-    }
-
-    private void wantAll(LongOpenHashSet keys) {
-        for (long key : keys) want(open(key));
+        if (item.next != null) return; // the shape being built is taken first; this one is compared after
+        if (sig == item.sig && show == item.drawn) {
+            item.raster(g);
+            return;
+        }
+        // the sections it was drawn in and those it is drawn in now compare again, once the new
+        // footprint is built: until then the old shape stays drawn
+        Item next = new Item();
+        next.kind = kind;
+        next.raster(g);
+        next.sig = sig;
+        next.drawn = show;
+        next.mush = mush;
+        next.x0 = x0;
+        next.y0 = y0;
+        next.z0 = z0;
+        next.x1 = x1;
+        next.y1 = y1;
+        next.z1 = z1;
+        next.footprint = show ? new LongOpenHashSet() : null;
+        item.next = next;
+        reshaping.add(item);
     }
 
     /**
-     * The sections an item's blocks fall in. A dike's blade is walked level by level as {@link
+     * Builds the footprints of reshaped items and wants the sections they left or took, while the
+     * budget lasts (at least one step of each). An item takes its new shape only when its footprint
+     * is complete, so a half-built footprint is never drawn.
+     */
+    private void reshape(StepBudget budget) {
+        boolean first = true;
+        while (!reshaping.isEmpty() && (first || !budget.spent())) {
+            first = false;
+            Item item = reshaping.get(0);
+            Item next = item.next;
+            if (next.footprint != null && !build(next, budget)) return;
+            reshaping.remove(0);
+            item.next = null;
+            LongOpenHashSet was = item.footprint;
+            item.sig = next.sig;
+            item.drawn = next.drawn;
+            item.mush = next.mush;
+            item.x0 = next.x0;
+            item.y0 = next.y0;
+            item.z0 = next.z0;
+            item.x1 = next.x1;
+            item.y1 = next.y1;
+            item.z1 = next.z1;
+            item.raster(next);
+            item.footprint = next.footprint;
+            if (was != null) wanting.add(new Wanting(was.iterator(), null));
+            if (item.footprint != null) wanting.add(new Wanting(item.footprint.iterator(), was));
+        }
+        first = true;
+        while (!wanting.isEmpty() && (first || !budget.spent())) {
+            first = false;
+            Wanting w = wanting.peek();
+            for (int n = 0; n < 64 && w.keys.hasNext(); n++) {
+                long key = w.keys.nextLong();
+                if (w.skip != null && w.skip.contains(key)) continue;
+                want(open(key));
+                budget.work(1);
+            }
+            if (!w.keys.hasNext()) wanting.poll();
+        }
+    }
+
+    /**
+     * Adds to an item's footprint the sections its blocks fall in, from its cursor while the budget
+     * lasts (at least one row); true once complete. A dike's blade is walked level by level as {@link
      * #raster} draws it, each level's segment through the 16-block grid, so a slanted blade wants
      * the sections it crosses and not its whole bounding box.
      */
-    private static LongOpenHashSet footprint(Item item) {
-        LongOpenHashSet keys = new LongOpenHashSet();
-        if (item.x0 > item.x1) return keys;
+    private static boolean build(Item item, StepBudget budget) {
+        LongOpenHashSet keys = item.footprint;
+        if (item.x0 > item.x1) return true;
         if (item.kind != DIKE) {
-            for (int sy = item.y0 >> 4; sy <= item.y1 >> 4; sy++)
-                for (int sz = item.z0 >> 4; sz <= item.z1 >> 4; sz++)
-                    for (int sx = item.x0 >> 4; sx <= item.x1 >> 4; sx++) keys.add(Keys.section(sx, sy, sz));
-            return keys;
+            int sx0 = item.x0 >> 4, sz0 = item.z0 >> 4, sy0 = item.y0 >> 4;
+            int nx = (item.x1 >> 4) - sx0 + 1, nz = (item.z1 >> 4) - sz0 + 1, ny = (item.y1 >> 4) - sy0 + 1;
+            long rows = (long) ny * nz;
+            do {
+                if (item.cursor >= rows) return true;
+                int sy = sy0 + (int) (item.cursor / nz), sz = sz0 + (int) (item.cursor % nz);
+                for (int i = 0; i < nx; i++) keys.add(Keys.section(sx0 + i, sy, sz));
+                item.cursor++;
+                budget.work(1 + (nx >> 4));
+            } while (!budget.spent());
+            return item.cursor >= rows;
         }
         int span = item.yb - item.ya;
         double lean = span == 0 ? 0 : Math.max(Math.abs(item.bx - item.ax), Math.abs(item.bz - item.az)) / span;
         int sub = Math.max(1, (int) Math.ceil(lean));
+        long steps = (long) (span + 1) * sub;
         double s0 = item.from, s1 = item.from + item.extent;
-        for (int y = item.ya; y <= item.yb; y++) {
-            int sy = y >> 4;
-            for (int k = 0; k < sub; k++) {
-                double f = span == 0 ? 0 : Math.min(1, (y - item.ya + (double) k / sub) / span);
-                double cx = item.ax + (item.bx - item.ax) * f, cz = item.az + (item.bz - item.az) * f;
-                segment(cx + s0 * item.cos, cz + s0 * item.sin, cx + s1 * item.cos, cz + s1 * item.sin, sy, keys);
-            }
-        }
-        return keys;
+        do {
+            if (item.cursor >= steps) return true;
+            int y = item.ya + (int) (item.cursor / sub), k = (int) (item.cursor % sub);
+            double f = span == 0 ? 0 : Math.min(1, (y - item.ya + (double) k / sub) / span);
+            double cx = item.ax + (item.bx - item.ax) * f, cz = item.az + (item.bz - item.az) * f;
+            segment(cx + s0 * item.cos, cz + s0 * item.sin, cx + s1 * item.cos, cz + s1 * item.sin, y >> 4, keys);
+            item.cursor++;
+            budget.work(1);
+        } while (!budget.spent());
+        return item.cursor >= steps;
     }
 
     /** Adds the sections of layer {@code sy} a horizontal segment passes through (a grid walk over 16-block cells). */
