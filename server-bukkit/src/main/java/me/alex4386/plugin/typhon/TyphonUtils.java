@@ -957,6 +957,6 @@ public class TyphonUtils {
     }
 
     public static long getWorldArea(World world) {
-        return getChunkCount(world) * 16 * 16;
+        return getChunkCount(world) * 512L * 512L; // getChunkCount counts region files, of 512 x 512 blocks each
     }
 }

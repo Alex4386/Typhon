@@ -592,7 +592,11 @@ public final class PaperActions implements CommandHost {
                     } else {
                         World world = where != null ? Bukkit.getWorld(where) : sender.world() != null ? Bukkit.getWorld(sender.world()) : null;
                         if (world == null) throw new CommandException("give the world: gaia spawn <world>");
-                        made = TyphonGaia.spawnRandomVolcano(world);
+                        // the search and the chunk load run as jobs; the sender is told how it ended
+                        TyphonGaia.spawnRandomVolcano(world, v -> sender.tell(v == null ? "Gaia found no place for a volcano."
+                                : String.format("Gaia created %s (dynamics) at %d %d %d; it lives through its history in the background.", v.name,
+                                        v.location.getBlockX(), v.location.getBlockY(), v.location.getBlockZ())));
+                        return Reply.of().line("Gaia is looking for a site in %s; you are told when the volcano is made.", world.getName()).build();
                     }
                     if (made == null) throw new CommandException("Gaia found no place for a volcano");
                     return Reply.of().line("Gaia created %s (dynamics) at %d %d %d; it lives through its history in the background.", made.name,
