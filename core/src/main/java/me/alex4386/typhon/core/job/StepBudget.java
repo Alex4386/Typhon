@@ -53,6 +53,11 @@ public final class StepBudget {
         return spent;
     }
 
+    /** Whether the budget ends in time: false for {@link #unlimited} and {@link #ofUnits}, where waiting costs it nothing. */
+    public boolean timed() {
+        return deadline != Long.MAX_VALUE;
+    }
+
     /** Nanoseconds left; samples the clock. A budget of units has no end in time. */
     public long remainingNanos() {
         if (spent) return 0;

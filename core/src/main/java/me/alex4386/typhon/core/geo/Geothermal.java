@@ -405,11 +405,8 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         cueRange = (int) settings.get(Settings.EFFECTS_MAGMA_CUE_RANGE);
         evaporation = settings.enabled(Settings.EFFECTS_EVAPORATION);
         biomes = settings.enabled(Settings.WORLD_BIOME_CHANGES);
-        while (!toLoad.isEmpty() && !budget.spent()) {
-            long key = toLoad.dequeueLong();
-            if (!patches.containsKey(key)) load(key);
-            budget.work(StepBudget.SAMPLE);
-        }
+        // regions are read and inflated on the store's writer; those read are taken up while the budget lasts
+        layer.takeRead(toLoad, patches::containsKey, this::load, budget);
         // every feature is looked at again once per review time, a few each step
         if (!all.isEmpty() && dt > 0) {
             reviewOwed = Math.min(all.size(), reviewOwed + all.size() * dt / REVIEW_S);

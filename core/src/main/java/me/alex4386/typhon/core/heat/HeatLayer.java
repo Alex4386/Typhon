@@ -27,6 +27,8 @@ final class HeatLayer implements RegionLayer<HeatLayer.Region> {
         /** By {@code Keys.sectionInRegion}. */
         final Int2ObjectOpenHashMap<HeatSection> sections = new Int2ObjectOpenHashMap<>();
         boolean dirty;
+        /** Sections read and not yet taken up by the field (HeatField.adopt), a few per step; null when none. */
+        java.util.ArrayDeque<HeatSection> toAdopt;
 
         Region(long key) {
             this.key = key;

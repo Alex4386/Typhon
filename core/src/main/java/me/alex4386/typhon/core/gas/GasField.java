@@ -405,11 +405,8 @@ public final class GasField implements Engine, SurfaceModel.Listener {
         diffusivity = settings.get(Settings.GAS_EDDY_DIFFUSIVITY);
         entrainment = settings.get(Settings.GAS_ENTRAINMENT);
         scrubM = settings.get(Settings.GAS_SCRUB_LENGTH);
-        while (!toLoad.isEmpty() && !budget.spent()) {
-            long key = toLoad.dequeueLong();
-            if (!patches.containsKey(key)) load(key);
-            budget.work(StepBudget.SAMPLE);
-        }
+        // regions are read and inflated on the store's writer; those read are taken up while the budget lasts
+        layer.takeRead(toLoad, patches::containsKey, this::load, budget);
         if (active.isEmpty() && stepPatches == null) {
             layerS = clockS;
             lagS = 0;

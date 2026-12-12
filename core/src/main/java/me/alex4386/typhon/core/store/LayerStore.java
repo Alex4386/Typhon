@@ -112,6 +112,69 @@ public final class LayerStore<R> {
         return activeAway.toLongArray();
     }
 
+    /** Reads of region files at most under way at once ({@link #request}): each holds its inflated payload until it is taken. */
+    static final int READS_IN_FLIGHT = 4;
+    /** Regions whose file is being read and inflated on the store's writer (owning thread only). */
+    private final Long2ObjectOpenHashMap<java.util.concurrent.CompletableFuture<byte[]>> reading = new Long2ObjectOpenHashMap<>();
+
+    /**
+     * Starts reading a region's file off the world's thread, on the store's writer after whatever is
+     * queued for the file: the read, the checksum and the inflate happen there, the parse on the
+     * caller when it takes the region ({@link #region}). Does nothing for a region in memory, or when
+     * {@link #READS_IN_FLIGHT} reads are under way.
+     *
+     * @return whether the region can be taken now without waiting for the disk (in memory, or read)
+     */
+    public boolean request(long regionKey) {
+        if (io == null || regions.containsKey(regionKey)) return true;
+        java.util.concurrent.CompletableFuture<byte[]> f = reading.get(regionKey);
+        if (f == null) {
+            if (reading.size() >= READS_IN_FLIGHT) return false;
+            java.util.concurrent.CompletableFuture<byte[]> read = new java.util.concurrent.CompletableFuture<>();
+            reading.put(regionKey, f = read);
+            Path file = file(regionKey);
+            String id = layer.id();
+            int version = layer.version();
+            io.executor().execute(() -> {
+                // on the writer itself: everything queued for the file before is done; nothing of the world is touched
+                try {
+                    byte[] bytes;
+                    try {
+                        bytes = java.nio.file.Files.readAllBytes(file);
+                    } catch (java.nio.file.NoSuchFileException none) {
+                        bytes = null;
+                    }
+                    read.complete(bytes == null ? null : RegionFile.decode(bytes, id, version, regionKey));
+                } catch (Throwable failure) {
+                    read.completeExceptionally(failure);
+                }
+            });
+        }
+        return f.isDone();
+    }
+
+    /**
+     * Works off a queue of regions an engine wants in memory: each is {@link #request requested}, and
+     * those read are handed to {@code load} (which takes them up) while the budget lasts. The others
+     * go back to the queue, in order, for the next step.
+     *
+     * @param held whether the engine holds the region already (it is skipped)
+     */
+    public void takeRead(it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue queue, java.util.function.LongPredicate held,
+                         java.util.function.LongConsumer load, me.alex4386.typhon.core.job.StepBudget budget) {
+        for (int n = queue.size(); n > 0; n--) {
+            long key = queue.dequeueLong();
+            if (held.test(key)) continue;
+            // a budget without a clock waits for the read: such runs take regions up in the same steps on every machine
+            if (budget.spent() || !request(key) && budget.timed()) {
+                queue.enqueue(key);
+                continue;
+            }
+            load.accept(key);
+            budget.work(me.alex4386.typhon.core.job.StepBudget.SAMPLE);
+        }
+    }
+
     /** The region, read from disk on first use; an empty one if there is no (readable) file. Never null. */
     public R region(long regionKey) {
         return entry(regionKey).region;
@@ -285,10 +348,21 @@ public final class LayerStore<R> {
             return e;
         }
         Path file = file(regionKey);
+        java.util.concurrent.CompletableFuture<byte[]> read = reading.remove(regionKey);
         try {
-            byte[] bytes = io.read(file);
-            if (bytes != null) {
-                byte[] raw = RegionFile.decode(bytes, layer.id(), layer.version(), regionKey);
+            byte[] raw;
+            if (read != null) {
+                // read and inflated off this thread already (or still being: then this waits for that one file)
+                try {
+                    raw = read.join();
+                } catch (java.util.concurrent.CompletionException x) {
+                    throw x.getCause() instanceof IOException ioe ? ioe : new IOException(x.getCause());
+                }
+            } else {
+                byte[] bytes = io.read(file);
+                raw = bytes == null ? null : RegionFile.decode(bytes, layer.id(), layer.version(), regionKey);
+            }
+            if (raw != null) {
                 DataInputStream in = new DataInputStream(new ByteArrayInputStream(raw));
                 e.region = layer.read(regionKey, in);
                 if (in.available() != 0) throw new IOException(in.available() + " bytes left over");

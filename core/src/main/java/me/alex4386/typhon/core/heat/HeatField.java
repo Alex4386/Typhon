@@ -282,8 +282,14 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         HeatSection sec = sections.get(key);
         if (sec == null && !known.isEmpty()) {
             long regionKey = Keys.regionOfSection(key);
-            if (known.contains(regionKey) && !regions.containsKey(regionKey)) {
+            HeatLayer.Region region = regions.get(regionKey);
+            if (region == null && known.contains(regionKey)) {
                 load(regionKey);
+                sec = sections.get(key);
+            } else if (region != null && region.toAdopt != null) {
+                // read, and not yet taken up: this one is taken up now, before its turn
+                HeatSection waiting = region.sections.get(Keys.sectionInRegion(key));
+                if (waiting != null && sections.get(waiting.key) != waiting) adopt(waiting);
                 sec = sections.get(key);
             }
         }
@@ -299,7 +305,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     public void sectionsNear(double x, double z, double range, java.util.function.Consumer<HeatSection> each) {
         for (HeatLayer.Region region : regions.values()) {
             if (!regionNear(region.key, x, z, range)) continue;
-            for (HeatSection sec : region.sections.values()) each.accept(sec);
+            for (HeatSection sec : region.sections.values()) if (region.toAdopt == null || sections.get(sec.key) == sec) each.accept(sec);
         }
     }
 
@@ -343,16 +349,50 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         return region;
     }
 
-    /** Brings a region into memory (from its file, if it has one) and takes up its sections. */
+    /** Brings a region into memory (from its file, if it has one) and takes up its sections, all at once. */
     private HeatLayer.Region load(long regionKey) {
+        HeatLayer.Region region = loadLater(regionKey);
+        if (region.toAdopt != null) {
+            for (HeatSection sec; (sec = region.toAdopt.poll()) != null; ) if (sections.get(sec.key) != sec) adopt(sec);
+            region.toAdopt = null;
+            adopting.remove(region);
+        }
+        return region;
+    }
+
+    /** Regions read whose sections are taken up a few per step ({@link #adoptSome}). */
+    private final java.util.ArrayDeque<HeatLayer.Region> adopting = new java.util.ArrayDeque<>();
+
+    /**
+     * Brings a region into memory; its sections are taken up later, within the step budget. Until
+     * then the energy they hold is booked as away, and a section asked for is taken up at once.
+     */
+    private HeatLayer.Region loadLater(long regionKey) {
         HeatLayer.Region region = layer.region(regionKey);
         regions.put(regionKey, region);
         known.add(regionKey);
-        for (HeatSection sec : region.sections.values()) {
-            sec.region = region;
-            adopt(sec);
+        for (HeatSection sec : region.sections.values()) sec.region = region;
+        if (!region.sections.isEmpty()) {
+            region.toAdopt = new java.util.ArrayDeque<>(region.sections.values());
+            adopting.add(region);
         }
         return region;
+    }
+
+    /** Takes up read sections while the budget lasts. */
+    private void adoptSome(StepBudget budget) {
+        while (!adopting.isEmpty()) {
+            HeatLayer.Region region = adopting.peekFirst();
+            for (HeatSection sec; region.toAdopt != null && (sec = region.toAdopt.peekFirst()) != null; ) {
+                if (budget.spent()) return;
+                region.toAdopt.pollFirst();
+                if (sections.get(sec.key) == sec || region.sections.get(Keys.sectionInRegion(sec.key)) != sec) continue;
+                adopt(sec);
+                budget.work(1 + (sec.h.length >> 6));
+            }
+            region.toAdopt = null;
+            adopting.pollFirst();
+        }
     }
 
     /** A section read from disk: shaped, linked and scheduled; its materials wait for a new observation. */
@@ -1219,11 +1259,9 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     public void step(double clockS, StepBudget stepBudget) {
         this.clockS = clockS;
         properties();
-        while (!toLoad.isEmpty() && !stepBudget.spent()) {
-            long key = toLoad.dequeueLong();
-            if (!regions.containsKey(key)) load(key);
-            stepBudget.work(StepBudget.SAMPLE);
-        }
+        // regions are read and inflated on the store's writer; those read are taken up while the budget lasts
+        layer.takeRead(toLoad, regions::containsKey, this::loadLater, stepBudget);
+        adoptSome(stepBudget);
         while (rebaseAt < rebase.size() && !stepBudget.spent()) {
             HeatSection sec = rebase.get(rebaseAt);
             rebase.set(rebaseAt++, null);
@@ -1774,14 +1812,17 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
             var entry = it.next();
             if (layer.ifLoaded(entry.getLongKey()) != null) continue;
             for (HeatSection sec : entry.getValue().sections.values()) {
+                if (sections.get(sec.key) != sec) continue; // never taken up: its energy is still booked as away
                 awayJ += energyJ(sec);
                 unlink(sec);
             }
+            adopting.remove(entry.getValue());
             it.remove();
         }
     }
 
     boolean keep(HeatLayer.Region region) {
+        if (region.toAdopt != null && !region.toAdopt.isEmpty()) return true; // still being taken up
         for (HeatSection sec : region.sections.values()) if (sec.touched || sec.stepS() <= KEEP_AWAKE_S || sec.reshape) return true;
         return false;
     }
