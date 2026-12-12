@@ -666,8 +666,9 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             int datum = scale.datumY();
             double patchM = 256 * scale.horizontalMetresPerBlock();
             for (int c = p.deriveAt; c < p.cells; c++) {
-                if (budget != null && c > p.deriveAt && c % p.n == 0) {
-                    budget.work(p.n >> 2);
+                // a cell at a time: a cell whose surface is estimated looks for the nearest observed one, which can cost tens of µs
+                if (budget != null && c > p.deriveAt) {
+                    budget.work(1);
                     if (budget.spent()) {
                         p.deriveAt = c;
                         return false;
@@ -708,7 +709,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
                     p.head[c] = initialHead(surfaceM, p.recharge[c], kTop * weathered + p.tDeep[c], patchM);
                 }
             }
-            if (budget != null) budget.work(p.n >> 2);
+            if (budget != null) budget.work(1);
             p.derivePhase = 1;
             p.deriveAt = 0;
             if (budget != null && budget.spent()) return false;
@@ -1334,8 +1335,27 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             wake(p);
         }
         while (!broken.isEmpty() && stress != null && !stepBudget.spent()) {
-            long column = broken.removeFirstLong();
-            project(Keys.columnX(column), Keys.columnZ(column));
+            long column = broken.firstLong();
+            int x = Keys.columnX(column), z = Keys.columnZ(column);
+            long key = key(x, z);
+            if (patch(key) == null) {
+                // the patch under it is claimed first, derived within the budget as those heat reached; the column waits
+                if (claiming == null) {
+                    claiming = unclaimed(key);
+                    if (claiming == null) {
+                        broken.removeFirstLong(); // no geometry there: nothing to project into
+                        continue;
+                    }
+                } else if (claiming.key != key) {
+                    break; // another claim goes on first
+                }
+                derive(claiming, true, stepBudget);
+                if (claiming.derivePhase < 2) break;
+                register(claiming);
+                claiming = null;
+            }
+            broken.removeFirstLong();
+            project(x, z);
             stepBudget.work(StepBudget.SAMPLE);
         }
         if (anyStale) {
@@ -1698,16 +1718,20 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             int first = w.bit;
             try {
                 for (; w.bit < 256; w.bit++) {
-                    if (w.bit > first && budget.spent()) return false;
+                    // the clock is read at every chunk: a chunk's work is not charged in proportion to its cost
+                    if (w.bit > first && (budget.spent() || budget.remainingNanos() == 0)) return false;
                     int bit = w.bit, cz = bit >> 4, cx = bit & 15;
                     int sx = (p.px << 4) + cx, sz = (p.pz << 4) + cz;
                     boolean was = (p.hot[bit >> 6] & 1L << bit) != 0;
                     double asked = Double.NaN;
-                    if (heat.holdsColumn(sx, sz)) {
+                    if (hydrothermal.resuming(sx, sz) || heat.holdsColumn(sx, sz)) {
                         w.heated = true;
                         long cellsBefore = hydrothermal.cells;
-                        asked = hydrothermal.chunk(sx, sz, w.span, this, this);
+                        // a chunk goes column by column: one that does not fit goes on from its next column in the next call
+                        boolean done = hydrothermal.chunk(sx, sz, w.span, this, this, budget);
                         budget.work(1 + (int) Math.min(Integer.MAX_VALUE >> 1, (hydrothermal.cells - cellsBefore) >> 6));
+                        if (!done) return false;
+                        asked = hydrothermal.lastLimit();
                     }
                     if (asked == asked) {
                         p.hot[bit >> 6] |= 1L << bit;

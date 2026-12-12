@@ -175,8 +175,54 @@ public final class Hydrothermal {
      *     chunk holds no heat worth a pass (no column was reported)
      */
     public double chunk(int sx, int sz, double dtS, Water water, Columns out) {
+        chunk(sx, sz, dtS, water, out, me.alex4386.typhon.core.job.StepBudget.unlimited());
+        return lastLimit;
+    }
+
+    /** What the last pass of a chunk that was completed returned (see {@link #chunk(int, int, double, Water, Columns)}). */
+    public double lastLimit() {
+        return lastLimit;
+    }
+
+    private double lastLimit = Double.NaN;
+    /** A pass of a chunk with columns left (its set-up and lateral flow done), or false. */
+    private boolean pending;
+    private int pendingSx, pendingSz, pendingCount, pendingColumn, pendingRing;
+    private boolean pendingWestQuiet, pendingNorthQuiet;
+    private double pendingDt, pendingSigmaK, pendingSigmaH, pendingAreaTop, pendingDx;
+    private HeatSection pendingFirst;
+
+    /**
+     * {@link #chunk(int, int, double, Water, Columns)} within a budget: the set-up at once, then the
+     * lateral flow a level of cells at a time, then the columns one at a time, while the budget lasts
+     * (one piece at least). The lateral flow of the whole chunk ends before its first column. A pass that did
+     * not end goes on with its next column when called again for the same chunk; the sections are
+     * looked up again then, so a section the field made or dropped meanwhile is the one written.
+     *
+     * @return whether the pass ended; then {@link #lastLimit} is its result
+     */
+    public boolean chunk(int sx, int sz, double dtS, Water water, Columns out, me.alex4386.typhon.core.job.StepBudget budget) {
+        if (pending && (pendingSx != sx || pendingSz != sz || pendingDt != dtS)) pending = false; // left unfinished: not resumed
+        if (pending) {
+            CellGrid grid = pendingFirst.domain.grid;
+            for (int n = 0; n < pendingCount; n++) {
+                int sy = pendingFirst.sy + n;
+                HeatSection sec = field.held(sx, sy, sz);
+                stack[n] = sec != null && sec.domain.grid == grid ? sec : null;
+                sec = field.held(sx + 1, sy, sz);
+                east[n] = sec != null && sec.domain.grid == grid ? sec : null;
+                sec = field.held(sx, sy, sz + 1);
+                south[n] = sec != null && sec.domain.grid == grid ? sec : null;
+                sec = pendingWestQuiet ? field.held(sx - 1, sy, sz) : null;
+                west[n] = sec != null && sec.domain.grid == grid ? sec : null;
+                sec = pendingNorthQuiet ? field.held(sx, sy, sz - 1) : null;
+                north[n] = sec != null && sec.domain.grid == grid ? sec : null;
+            }
+            return resume(budget);
+        }
+        lastLimit = Double.NaN;
         int lo = field.minSectionY(), hi = field.maxSectionY();
-        if (lo > hi || !(dtS > 0) || !field.holdsColumn(sx, sz)) return Double.NaN;
+        if (lo > hi || !(dtS > 0) || !field.holdsColumn(sx, sz)) return true;
         // the sections of the chunk, lowest first; those of another geometry than the lowest are left out
         HeatSection first = null, last = null;
         for (int sy = lo; sy <= hi; sy++) {
@@ -186,7 +232,7 @@ public final class Hydrothermal {
             if (sec.domain.grid != first.domain.grid) continue;
             last = sec;
         }
-        if (first == null || !active(sx, sz, lo, hi)) return Double.NaN;
+        if (first == null || !active(sx, sz, lo, hi)) return true;
         ScaleDomain domain = first.domain;
         CellGrid grid = domain.grid;
         GeoScale scale = domain.scale;
@@ -197,7 +243,7 @@ public final class Hydrothermal {
             topSum += first.top[c];
         }
         int loSy = first.sy, hiSy = Math.max(last.sy, topMax >> 4), count = hiSy - loSy + 1, levels = count << 4;
-        if (count > 4096) return Double.NaN; // a surface estimate far above the heat: nothing sensible to walk
+        if (count > 4096) return true; // a surface estimate far above the heat: nothing sensible to walk
         if (stack.length < count) {
             stack = new HeatSection[count];
             east = new HeatSection[count];
@@ -274,17 +320,72 @@ public final class Hydrothermal {
         minBoilC = WaterSaturation.saturationTemperatureC(WaterSaturation.atmosphericPressurePa(scale.elevationM(topMax + 1)));
         cells += (long) levels * layer;
         this.ring = ring;
-        if (anyWater) lateral(count, grid, dtS, sigmaH, ring);
-        for (int zc = 0; zc < side; zc++)
-            for (int xc = 0; xc < side; xc++)
-                column(first, count, xc, zc, x0 + (xc << shift) + half, z0 + (zc << shift) + half, dtS, sigmaK, sigmaH, ring, areaTop, dx, out);
+        pending = true;
+        pendingLevel = anyWater ? 0 : count << 4;
+        pendingSx = sx;
+        pendingSz = sz;
+        pendingDt = dtS;
+        pendingCount = count;
+        pendingColumn = 0;
+        pendingRing = ring;
+        pendingWestQuiet = westQuiet;
+        pendingNorthQuiet = northQuiet;
+        pendingSigmaK = sigmaK;
+        pendingSigmaH = sigmaH;
+        pendingAreaTop = areaTop;
+        pendingDx = dx;
+        pendingFirst = first;
+        pendingOut = out;
+        return resume(budget);
+    }
+
+    /** The pending pass from where it stopped: its lateral flow a level at a time, then its columns; true when it ended. */
+    private boolean resume(me.alex4386.typhon.core.job.StepBudget budget) {
+        int levels = pendingCount << 4;
+        boolean begun = false;
+        if (pendingLevel < levels) {
+            if (!lateral(pendingCount, pendingFirst.domain.grid, pendingDt, pendingSigmaH, pendingRing, budget)) return false;
+            begun = true;
+        }
+        if (begun && (budget.spent() || budget.remainingNanos() == 0)) return false;
+        return columns(budget);
+    }
+
+    private int pendingLevel;
+
+    private Columns pendingOut;
+
+    /** Whether a pass of that chunk stopped with columns left. */
+    public boolean resuming(int sx, int sz) {
+        return pending && pendingSx == sx && pendingSz == sz;
+    }
+
+    /** The columns of the pending pass from where it stopped, while the budget lasts (one at least); true when the pass ended. */
+    private boolean columns(me.alex4386.typhon.core.job.StepBudget budget) {
+        HeatSection first = pendingFirst;
+        CellGrid grid = first.domain.grid;
+        int side = grid.side, shift = grid.shift, half = (1 << shift) >> 1, count = pendingCount;
+        int x0 = pendingSx << 4, z0 = pendingSz << 4, columns = side * side;
+        int start = pendingColumn;
+        while (pendingColumn < columns) {
+            // the clock is read at every column: a column's cost is that of its whole height
+            if (pendingColumn > start && (budget.spent() || budget.remainingNanos() == 0)) return false;
+            int zc = pendingColumn / side, xc = pendingColumn % side;
+            column(first, count, xc, zc, x0 + (xc << shift) + half, z0 + (zc << shift) + half, pendingDt, pendingSigmaK, pendingSigmaH, pendingRing,
+                    pendingAreaTop, pendingDx, pendingOut);
+            pendingColumn++;
+        }
+        pending = false;
+        pendingFirst = null;
+        pendingOut = null;
         passes++;
         Arrays.fill(stack, 0, count, null);
         Arrays.fill(east, 0, count, null);
         Arrays.fill(south, 0, count, null);
         Arrays.fill(west, 0, count, null);
         Arrays.fill(north, 0, count, null);
-        return limit;
+        lastLimit = limit;
+        return true;
     }
 
     /** Whether a chunk holds heat worth a pass of its own: a section of it is warm or was touched. */
@@ -319,15 +420,19 @@ public final class Hydrothermal {
         return sec.bg[i] + field.thetaOf(sec, i) < field.solidusC(kind);
     }
 
-    /** Darcy flow across the faces towards +x and +z of every cell, below both water tables. */
-    private void lateral(int count, CellGrid grid, double dt, double sigmaH, int ring) {
+    /** Darcy flow across the faces towards +x and +z of every cell, below both water tables: the levels from where it stopped; true when all are done. */
+    private boolean lateral(int count, CellGrid grid, double dt, double sigmaH, int ring, me.alex4386.typhon.core.job.StepBudget budget) {
         int side = grid.side, layer = grid.layer;
         double dx = grid.dxM();
-        for (int n = 0; n < count; n++) {
+        int start = pendingLevel;
+        for (; pendingLevel < count << 4; pendingLevel++) {
+            // the clock is read at every level of cells
+            if (pendingLevel > start && (budget.spent() || budget.remainingNanos() == 0)) return false;
+            int n = pendingLevel >> 4, j = pendingLevel & 15;
             HeatSection sec = stack[n];
             if (sec == null) continue;
-            for (int j = 0; j < 16; j++) {
-                int level = (n << 4) + j;
+            {
+                int level = pendingLevel;
                 double e = elev[level], flowArea = sideA[level] / dx * sigmaH * dt;
                 for (int zc = 0; zc < side; zc++) {
                     for (int xc = 0; xc < side; xc++) {
@@ -361,6 +466,7 @@ public final class Hydrothermal {
                 }
             }
         }
+        return true;
     }
 
     /**
