@@ -904,10 +904,13 @@ public final class Seismicity {
 
     // ---- charging tracked cells ----
 
-    /** Starts a lap over the tracked cells, in key order, that brings their shapes to the bodies as they are. */
+    /**
+     * Starts a lap over the tracked cells that brings their shapes to the bodies as they are. The lap
+     * goes in the map's own order, which the same history of the map always gives (no sort of every
+     * tracked cell in one call); a lap done in full gives the same shapes in any order.
+     */
     private void startShapes() {
         shapeKeys = tracked.keySet().toLongArray();
-        java.util.Arrays.sort(shapeKeys);
         shapeAt = 0;
     }
 
