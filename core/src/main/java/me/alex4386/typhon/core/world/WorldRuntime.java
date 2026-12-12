@@ -468,6 +468,7 @@ public final class WorldRuntime implements AutoCloseable {
      * Simulation only: nothing here touches the world, so any thread may call it under the world's lock.
      */
     public void tick(long ticks, long budgetNanos) {
+        long startNanos = System.nanoTime();
         clockS += Clock.seconds(settings, ticks);
         tickCount++;
         lava.clock(clockS);
@@ -485,7 +486,9 @@ public final class WorldRuntime implements AutoCloseable {
         heat.publish();
         view.publish();
         cells.publish();
-        inspect.tick(tickCount);
+        // the inspect tool takes what the engines left of the slice, and at least an eighth of it, so that it always gets on
+        long left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
+        inspect.tick(tickCount, budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
         feed.tick(tickCount);
     }
 

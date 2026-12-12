@@ -21,6 +21,9 @@ public final class InspectSession {
     public boolean subscribed;
     /** Whether the last update had a block to sample. */
     public boolean hadTarget;
+    /** An update came and its sample is not yet made (the inspect budget ran out); an overlay square being filled. */
+    boolean updateDue;
+    Inspector.Overlay overlayJob;
     // control rate limit: the second of the window and the controls taken in it
     long controlSecond = Long.MIN_VALUE;
     int controlsInSecond;

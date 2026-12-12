@@ -1,5 +1,6 @@
 package me.alex4386.typhon.core.inspect;
 
+import me.alex4386.typhon.core.engine.StepBudget;
 import me.alex4386.typhon.core.field.Fields;
 import me.alex4386.typhon.core.gas.GasSpecies;
 import me.alex4386.typhon.core.plumbing.Forecast;
@@ -322,8 +323,18 @@ public final class Inspector {
 
     // ---- the update ----
 
-    /** Call once per server tick, under the world lock. */
+    /** Call once per server tick, under the world lock: {@link #tick(long, StepBudget)} with no limit (tests). */
     public void tick(long tickCount) {
+        tick(tickCount, StepBudget.unlimited());
+    }
+
+    /**
+     * Call once per server tick, under the world lock, with the inspect share of the world's slice.
+     * Samples of players whose update is due are made while the budget lasts; the rest are made in the
+     * next tick. An overlay square is filled a cell at a time within the budget over the ticks that
+     * follow its update, and sent when it is complete; until then the client keeps the last one.
+     */
+    public void tick(long tickCount, StepBudget budget) {
         tick = tickCount;
         if (sessions.isEmpty()) return;
         long start = System.nanoTime();
@@ -333,7 +344,11 @@ public final class Inspector {
             InspectSession s = e.getValue();
             Viewer v = feed.find(e.getKey());
             if (v != null) feed.subscribe(v, s.on || s.subscribed);
-            if (!s.on) continue;
+            if (!s.on) {
+                s.overlayJob = null;
+                s.updateDue = false;
+                continue;
+            }
             if (pins) {
                 for (Pin pin : s.pins) {
                     if (pin == null) continue;
@@ -342,23 +357,41 @@ public final class Inspector {
                     pin.record(pinSample, tickCount, runtime.clockS());
                 }
             }
-            if (!update || v == null) continue;
-            boolean has = v.hasTarget();
-            if (has) {
-                int x = v.targetX(), top = v.targetY(), z = v.targetZ(), y = top - s.probeDepth;
-                sample(x, y, z, s.last);
-                s.last.probeDepth = s.probeDepth;
-                s.last.probeM = s.probeDepth == 0 ? 0 : fields.elevationM(x, top, z) - fields.elevationM(x, y, z);
+            if (update) s.updateDue = true;
+            if (v == null) {
+                s.overlayJob = null;
+                continue;
             }
-            s.hadTarget = has;
-            if (v.hasMod()) {
-                feed.show(v, null);
-                feed.inspect(v, state(s, has));
-                messages++;
-                if (s.overlay && has && updates % OVERLAY_UPDATES == 0) feed.inspect(v, cells(s.layer, s.last.f.x, s.last.f.y, s.last.f.z));
-            } else {
-                feed.show(v, view(s, has));
-                views++;
+            if (s.updateDue && !budget.spent()) {
+                s.updateDue = false;
+                boolean has = v.hasTarget();
+                if (has) {
+                    int x = v.targetX(), top = v.targetY(), z = v.targetZ(), y = top - s.probeDepth;
+                    sample(x, y, z, s.last);
+                    s.last.probeDepth = s.probeDepth;
+                    s.last.probeM = s.probeDepth == 0 ? 0 : fields.elevationM(x, top, z) - fields.elevationM(x, y, z);
+                }
+                budget.work(StepBudget.SAMPLE);
+                s.hadTarget = has;
+                if (v.hasMod()) {
+                    feed.show(v, null);
+                    feed.inspect(v, state(s, has));
+                    messages++;
+                    if (s.overlay && has && updates % OVERLAY_UPDATES == 0 && s.overlayJob == null) {
+                        s.overlayJob = new Overlay(s.layer, s.last.f.x, s.last.f.y, s.last.f.z);
+                    }
+                } else {
+                    feed.show(v, view(s, has));
+                    views++;
+                }
+            }
+            Overlay job = s.overlayJob;
+            if (job != null) {
+                if (!s.overlay || !v.hasMod() || job.layer != s.layer) s.overlayJob = null;
+                else if (fill(job, budget)) {
+                    s.overlayJob = null;
+                    feed.inspect(v, job.message());
+                }
             }
         }
         lastUpdateNanos = System.nanoTime() - start;
@@ -376,32 +409,66 @@ public final class Inspector {
                 s.probeDepth, has ? x.slots() : new float[0], x.volcano, x.reservoirId, pins);
     }
 
-    /** The overlay square of a layer around a block. */
+    /** The overlay square of a layer around a block, at once. */
     public InspectCells cells(InspectLayer layer, int cx, int y, int cz) {
-        int side = OVERLAY_SIDE, half = side / 2;
-        byte[] cells = new byte[side * side];
-        // the stress field's cells are several blocks wide: each is worked out once
-        java.util.HashMap<Long, Double> stressed = layer == InspectLayer.STRESS ? new java.util.HashMap<>() : null;
-        for (int j = 0; j < side; j++) {
-            for (int i = 0; i < side; i++) {
-                int x = cx - half + i, z = cz - half + j;
-                double value = switch (layer) {
-                    case OVERVIEW, HEAT -> fields.cellC(x, y, z);
-                    case WATER -> fields.waterTableDepthM(x, z);
-                    case GAS -> InspectLayer.worstGas(fields.ppm(GasSpecies.CO2, x, y, z), fields.ppm(GasSpecies.SO2, x, y, z),
-                            fields.ppm(GasSpecies.H2S, x, y, z));
-                    case LAVA -> fields.lavaThicknessM(x, z);
-                    case MAGMA -> fields.magmaFraction(x, y, z);
-                    case STRESS -> stressed.computeIfAbsent(stressKey(x, y, z), k -> {
-                        Plumbing p = runtime.plumbing.volcanoAt(x, z);
-                        Seismicity.Load load = p == null ? null : p.stressAt(x, y, z);
-                        return load == null ? Double.NaN : load.ratio();
-                    });
-                };
-                cells[j * side + i] = (byte) layer.quantise(value);
-            }
+        Overlay job = new Overlay(layer, cx, y, cz);
+        fill(job, StepBudget.unlimited());
+        return job.message();
+    }
+
+    /** An overlay square being filled: its layer and centre, the cells so far and the next one. */
+    public static final class Overlay {
+        final InspectLayer layer;
+        final int cx, y, cz;
+        final byte[] cells = new byte[OVERLAY_SIDE * OVERLAY_SIDE];
+        int next;
+        /** The stress field's cells are several blocks wide: each is worked out once. */
+        final java.util.HashMap<Long, Double> stressed;
+
+        Overlay(InspectLayer layer, int cx, int y, int cz) {
+            this.layer = layer;
+            this.cx = cx;
+            this.y = y;
+            this.cz = cz;
+            stressed = layer == InspectLayer.STRESS ? new java.util.HashMap<>() : null;
         }
-        return new InspectCells(cx - half, cz - half, y, layer.ordinal(), side, cells);
+
+        InspectCells message() {
+            int half = OVERLAY_SIDE / 2;
+            return new InspectCells(cx - half, cz - half, y, layer.ordinal(), OVERLAY_SIDE, cells);
+        }
+    }
+
+    /** Fills an overlay a cell at a time while the budget lasts; true when it is complete. */
+    private boolean fill(Overlay o, StepBudget budget) {
+        int side = OVERLAY_SIDE, half = side / 2;
+        while (o.next < o.cells.length) {
+            if (budget.spent()) return false;
+            int i = o.next % side, j = o.next / side;
+            int x = o.cx - half + i, z = o.cz - half + j, y = o.y;
+            double value = switch (o.layer) {
+                case OVERVIEW, HEAT -> fields.cellC(x, y, z);
+                case WATER -> fields.waterTableDepthM(x, z);
+                case GAS -> InspectLayer.worstGas(fields.ppm(GasSpecies.CO2, x, y, z), fields.ppm(GasSpecies.SO2, x, y, z),
+                        fields.ppm(GasSpecies.H2S, x, y, z));
+                case LAVA -> fields.lavaThicknessM(x, z);
+                case MAGMA -> fields.magmaFraction(x, y, z);
+                case STRESS -> {
+                    long key = stressKey(x, y, z);
+                    Double known = o.stressed.get(key);
+                    if (known != null) yield known;
+                    Plumbing p = runtime.plumbing.volcanoAt(x, z);
+                    Seismicity.Load load = p == null ? null : p.stressAt(x, y, z);
+                    double ratio = load == null ? Double.NaN : load.ratio();
+                    o.stressed.put(key, ratio);
+                    budget.work(StepBudget.SAMPLE); // a stress load: tens of microseconds
+                    yield ratio;
+                }
+            };
+            o.cells[o.next++] = (byte) o.layer.quantise(value);
+            budget.work(1);
+        }
+        return true;
     }
 
     /** The stress cell holding a block: the heat grid's cell of its volcano's domain. */
