@@ -676,7 +676,8 @@ Budgeted later the same day:
   the neighbours, so they come after it is linked. A sync `claim` finishes the derive at once.
   A derive the budget cut off is finished before the patch steps.
 - Stress: a rebuilt Seismicity reads its ground patch and rings a cell at a time. The old field
-  serves until then; with none (after a load) the first is read at once.
+  serves until then. With none (after a load) the first is read the same way, and the live model
+  waits for it. A stress reader outside the step gets nothing until then.
 - Region reads: the engines' load queues read and inflate region files on the store's writer
   (`LayerStore.request`, at most four at once). The parse stays on the tick. Under a budget
   without a clock (tests) the queue waits for the read, so runs stay deterministic. Heat sections of a
@@ -684,15 +685,16 @@ Budgeted later the same day:
 - Style: a kept style is solved again on a worker, and so is `vent <x> style`. The conduit goes
   on as it is until the solve is back.
 - Delete no longer saves the world; the next save writes it.
+- Create no longer saves the world either: it writes only the new `volcano.json`, on the store's
+  writer (`WorldRuntime.writeVolcano`).
 
 Still unbudgeted (2026-12-12):
 
 - a region read on demand (a miss in the middle of a step), and the parse of a region;
 - world open;
-- the save's copy of the arrays (one tick), also in the save that creating a volcano asks for;
+- the save's copy of the arrays (one tick);
 - `requestStyle` and the sync `styleOnReservoir` (no command uses them);
-- the vents' surface refresh (v0, every 500 ms);
-- the first Seismicity after a load reads its ground at once.
+- the vents' surface refresh (v0, every 500 ms).
 
 `Diagnostics` (S1) is a host-free class of pure text reports — `cell(x, y, z)` (every raw value of
 `Fields.sample`) and `engines()` (the `EngineStats` table) — so that the steps before the command
