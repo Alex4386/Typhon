@@ -114,7 +114,7 @@ public final class WorldRuntime implements AutoCloseable {
      */
     public final JobScheduler jobs;
     private final FieldView view = new FieldView();
-    private final StepBudget serveBudget = new StepBudget(0);
+    private final StepBudget serveBudget = new StepBudget(0), adoptBudget = new StepBudget(0);
     /** Share of a tick's time slice that serving the world's reads may take on top of it, and the least it gets (ns). */
     private static final double SERVICE_SHARE = 0.25;
     private static final long SERVICE_MIN_NANOS = 100_000;
@@ -654,7 +654,9 @@ public final class WorldRuntime implements AutoCloseable {
 
     /** {@link #serve} for every chunk with queued work: for hosts where one thread owns the whole world. Call right after {@link #tick}. */
     public void serveAll() {
-        lava.adopt(world);
+        // stored lava is taken up chunk by chunk, with a share of its own as large as the serve's
+        adoptBudget.reset(Math.max(SERVICE_MIN_NANOS, (long) (sliceNanos * SERVICE_SHARE)));
+        lava.adopt(world, adoptBudget);
         view.publishHeld();
         lava.refreshTerrain();
         StepBudget budget = serveBudget();

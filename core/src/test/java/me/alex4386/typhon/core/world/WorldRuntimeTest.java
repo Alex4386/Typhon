@@ -137,6 +137,9 @@ class WorldRuntimeTest {
             LavaField field = volcano.lava("main");
             assertNotNull(field, "the field is registered before the first tick, so its cells are not orphans");
             assertSame(field, field(volcano));
+            // the stored cells are taken up chunk by chunk, within the serve's budget
+            for (int i = 0; i < 1000 && runtime.lava.pendingCells() > 0; i++) runtime.serveAll();
+            assertEquals(0, runtime.lava.pendingCells());
             run(runtime, field, 1);
             assertEquals(0, runtime.lava.orphansDropped + runtime.lava.cellsDropped);
             LavaField.Stats after = field.stats();
@@ -259,7 +262,7 @@ class WorldRuntimeTest {
             assertTrue(runtime.lava.holds(30, 101, 0));
             field.freezeAll(world);
             // the rock is written within the block budget of the next ticks, as a deleting host waits for
-            for (int i = 0; i < 100 && field.stats().waitingCells() > 0; i++) run(runtime, field, 1);
+            for (int i = 0; i < 400 && (field.stats().waitingCells() > 0 || molten(world) > 0); i++) run(runtime, field, 1);
             runtime.delete(fuji);
             assertNull(runtime.volcano("Fuji"));
             assertFalse(runtime.lava.holds(30, 101, 0));
@@ -292,7 +295,7 @@ class WorldRuntimeTest {
             SetResult result = volcano.set(Settings.SCALE_HORIZONTAL, 5);
             assertTrue(result.applied() && !result.warnings().isEmpty());
             assertEquals(0, field.stats().cells(), "the lava froze where it stood");
-            for (int i = 0; i < 100 && field.stats().waitingCells() > 0; i++) run(runtime, field, 1);
+            for (int i = 0; i < 400 && (field.stats().waitingCells() > 0 || molten(world) > 0); i++) run(runtime, field, 1);
             assertEquals(0, molten(world), "and is written as rock within the block budget of the next ticks");
             assertEquals(5, volcano.scale().metresPerBlock());
             LavaField next = field(volcano);

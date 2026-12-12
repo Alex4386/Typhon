@@ -638,12 +638,51 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
      * them. A cell whose field is not registered is dropped at once, loaded or not: its volcano no
      * longer exists. The waiting sections are looked at when the host said one loaded
      * ({@link #columnLoaded}) and, in case that was missed, once in {@value #ADOPT_POLL_CALLS} calls:
-     * a call in between costs nothing.
+     * a call in between costs nothing. All of it at once: a lava world used on its own, and tests.
      */
     public void adopt(HostWorld world) {
-        adoptChunks.clear();
-        adopt(world, true, 0);
+        adopt(world, me.alex4386.typhon.core.job.StepBudget.unlimited());
     }
+
+    /**
+     * {@link #adopt(HostWorld)} within a budget: chunk by chunk, each chunk's sections verified and
+     * their cells adopted in one piece (so a stacked cell never comes before the cell under it), and
+     * the chunks not reached left for the next call. A stored flow of 10⁵ cells is taken up over many
+     * serves, never in one.
+     */
+    public void adopt(HostWorld world, me.alex4386.typhon.core.job.StepBudget budget) {
+        adoptChunks.clear();
+        verifyGround(world, true, 0, budget);
+        if (pendingCells == 0) {
+            adoptPlan.clear();
+            return;
+        }
+        if (adoptPlan.isEmpty()) {
+            if (!adoptNow && ++adoptCalls < ADOPT_POLL_CALLS) return;
+            adoptNow = false;
+            adoptCalls = 0;
+            // the waiting sections, by chunk: the plan this and the next calls work off
+            for (LavaCells.Region region : unadopted) {
+                for (long section : region.pending.keySet().toLongArray()) {
+                    long chunk = Keys.column(Keys.sectionX(section), Keys.sectionZ(section));
+                    ArrayList<SectionRef> refs = adoptPlan.get(chunk);
+                    if (refs == null) adoptPlan.put(chunk, refs = new ArrayList<>());
+                    refs.add(new SectionRef(region, section));
+                }
+            }
+        }
+        while (!adoptPlan.isEmpty() && !budget.spent()) {
+            ArrayList<SectionRef> refs = adoptPlan.removeFirst();
+            budget.work(1 + adoptSections(world, refs));
+        }
+    }
+
+    /** A waiting section of a stored cell region. */
+    private record SectionRef(LavaCells.Region region, long section) {}
+
+    /** Chunks whose waiting sections the next budgeted calls of {@link #adopt(HostWorld, me.alex4386.typhon.core.job.StepBudget)} look at, in order. */
+    private final it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap<ArrayList<SectionRef>> adoptPlan =
+            new it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap<>();
 
     /**
      * {@link #adopt(HostWorld)} for one chunk, by the thread that owns it: only sections of that chunk
@@ -653,7 +692,13 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
         long chunk = Keys.column(chunkX, chunkZ);
         boolean loaded = adoptChunks.remove(chunk);
         if (!loaded && unverifiedGround.isEmpty()) return;
-        adopt(world, false, chunk);
+        verifyGround(world, false, chunk, me.alex4386.typhon.core.job.StepBudget.unlimited());
+        if (pendingCells == 0) return;
+        ArrayList<SectionRef> refs = new ArrayList<>();
+        for (LavaCells.Region region : unadopted)
+            for (long section : region.pending.keySet().toLongArray())
+                if (Keys.column(Keys.sectionX(section), Keys.sectionZ(section)) == chunk) refs.add(new SectionRef(region, section));
+        adoptSections(world, refs);
     }
 
     /** Chunks where stored lava or stored frozen ground waits to be compared with the world. */
@@ -665,49 +710,54 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
         }
     }
 
-    private void adopt(HostWorld world, boolean all, long chunk) {
-        if (!unverifiedGround.isEmpty()) {
-            for (var it = unverifiedGround.iterator(); it.hasNext(); ) {
-                long section = it.nextLong();
-                if (!all && Keys.column(Keys.sectionX(section), Keys.sectionZ(section)) != chunk) continue;
-                if (ground.verify(section, world)) it.remove();
-            }
+    private void verifyGround(HostWorld world, boolean all, long chunk, me.alex4386.typhon.core.job.StepBudget budget) {
+        if (unverifiedGround.isEmpty()) return;
+        for (var it = unverifiedGround.iterator(); it.hasNext() && !budget.spent(); ) {
+            long section = it.nextLong();
+            if (!all && Keys.column(Keys.sectionX(section), Keys.sectionZ(section)) != chunk) continue;
+            if (ground.verify(section, world)) it.remove();
+            budget.work(4);
         }
-        if (pendingCells == 0) return;
-        if (all) {
-            if (!adoptNow && ++adoptCalls < ADOPT_POLL_CALLS) return;
-            adoptNow = false;
-            adoptCalls = 0;
-        }
+    }
+
+    /**
+     * Verifies the given waiting sections (one chunk's) and hands the cells of those that match to
+     * their fields, in the order they froze.
+     *
+     * @return cells adopted or dropped: the work done
+     */
+    private int adoptSections(HostWorld world, ArrayList<SectionRef> refs) {
         ArrayList<Pending> ready = new ArrayList<>();
-        for (int r = unadopted.size() - 1; r >= 0; r--) {
-            LavaCells.Region region = unadopted.get(r);
-            // verify may drop cells and empty lists: collect the sections first
-            long[] sections = region.pending.keySet().toLongArray();
-            for (long section : sections) {
-                if (!all && Keys.column(Keys.sectionX(section), Keys.sectionZ(section)) != chunk) continue;
-                ArrayList<Pending> waiting = region.pending.get(section);
-                if (waiting != null && waiting.removeIf(p -> find(p.volcano, p.field) == null)) {
-                    int gone = region.pendingCount;
-                    region.pendingCount = 0;
-                    for (ArrayList<Pending> list : region.pending.values()) region.pendingCount += list.size();
-                    gone -= region.pendingCount;
-                    pendingCells -= gone;
-                    orphansDropped += gone;
-                    if (waiting.isEmpty()) region.pending.remove(section);
-                    touch(region);
-                    if (waiting.isEmpty()) continue;
-                }
-                if (!cells.verify(section, world)) continue;
-                ArrayList<Pending> list = region.pending.remove(section);
-                if (list == null) continue;
-                region.pendingCount -= list.size();
-                ready.addAll(list);
+        int work = 0;
+        for (SectionRef ref : refs) {
+            LavaCells.Region region = ref.region();
+            long section = ref.section();
+            ArrayList<Pending> waiting = region.pending.get(section);
+            if (waiting == null) continue; // taken up or dropped since the plan was made
+            work += waiting.size();
+            if (waiting.removeIf(p -> find(p.volcano, p.field) == null)) {
+                int gone = region.pendingCount;
+                region.pendingCount = 0;
+                for (ArrayList<Pending> list : region.pending.values()) region.pendingCount += list.size();
+                gone -= region.pendingCount;
+                pendingCells -= gone;
+                orphansDropped += gone;
+                if (waiting.isEmpty()) region.pending.remove(section);
                 touch(region);
+                if (waiting.isEmpty()) {
+                    if (region.pendingCount == 0) unadopted.remove(region);
+                    continue;
+                }
             }
-            if (region.pendingCount == 0) unadopted.remove(r);
+            if (!cells.verify(section, world)) continue;
+            ArrayList<Pending> list = region.pending.remove(section);
+            if (list == null) continue;
+            region.pendingCount -= list.size();
+            ready.addAll(list);
+            touch(region);
+            if (region.pendingCount == 0) unadopted.remove(region);
         }
-        if (ready.isEmpty()) return;
+        if (ready.isEmpty()) return work;
         ready.sort(LavaCells.ORDER);
         for (Pending p : ready) {
             pendingCells--;
@@ -722,6 +772,7 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
                 field.lost(p.cell);
             }
         }
+        return work;
     }
 
     /**

@@ -418,4 +418,29 @@ class LavaStoreTest {
             }
         }
     }
+
+    @Test
+    void aLargeStoredFlowIsTakenUpChunkByChunkWithinTheBudget() throws IOException {
+        TestWorld world = slope();
+        int cells;
+        try (Session s = new Session(world)) {
+            s.field.source(0, 0, 4, BASALT);
+            s.run(10 * MINUTE);
+            s.save();
+            cells = s.field.stats().cells();
+            assertTrue(cells > 50, "a flow of some size: " + cells);
+        }
+        try (Session s = new Session(world)) {
+            assertEquals(cells, s.lava.pendingCells());
+            int calls = 0;
+            while (s.lava.pendingCells() > 0 && calls < 10_000) {
+                s.lava.adopt(world, me.alex4386.typhon.core.job.StepBudget.ofUnits(8));
+                calls++;
+            }
+            assertEquals(0, s.lava.pendingCells());
+            assertTrue(calls > 3, "spread over several calls: " + calls);
+            assertEquals(0, s.lava.cellsDropped + s.lava.orphansDropped, "nothing lost by the slicing");
+            assertEquals(cells, s.field.stats().cells());
+        }
+    }
 }
