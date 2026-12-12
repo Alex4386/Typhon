@@ -1243,10 +1243,11 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
                 int i = deliverAt++;
                 double from = sourceFromS[i] == sourceFromS[i] ? sourceFromS[i] : deliveredS == deliveredS ? deliveredS : clockS;
                 delivering = i;
+                boolean owed = sources.get(i).owes();
                 sources.get(i).deliver(from, clockS, this);
                 sources.get(i).sections(this::keepAwake);
                 sourceFromS[i] = clockS;
-                stepBudget.work(StepBudget.SAMPLE);
+                if (owed) stepBudget.work(StepBudget.SAMPLE);
             }
             delivering = -1;
         }

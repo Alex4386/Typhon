@@ -10,6 +10,11 @@ public interface HeatSource {
     /** Adds what the source delivered between two times on the world's clock into the field through {@code sink}. */
     void deliver(double fromS, double toS, HeatSink sink);
 
+    /** Whether the source has anything to deliver; one that has not costs no work of the step's budget. */
+    default boolean owes() {
+        return true;
+    }
+
     /** Sections the source touches, so that they are allocated and kept awake. */
     void sections(LongConsumer sectionKeys);
 

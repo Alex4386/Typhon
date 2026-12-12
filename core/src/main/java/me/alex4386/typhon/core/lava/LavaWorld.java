@@ -294,6 +294,11 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
         gone = 0;
     }
 
+    @Override
+    public boolean owes() {
+        return !owing.isEmpty() || gone > 0;
+    }
+
     /** The sections under the columns that delivered heat at the last {@link #deliver}. */
     @Override
     public void sections(java.util.function.LongConsumer sectionKeys) {
