@@ -232,9 +232,13 @@ public final class Forecast {
             return new Forecast(m.ageAtStartS, List.of(), next(p, m, p.domain()), null, zones(p));
         }
 
-        /** The forecast while it runs: how far the model has looked ahead. */
-        Forecast computing(Plumbing p) {
-            return new Forecast(p.ageS, List.of(), null, Why.COMPUTING, zones(p), model.doneS / Plumbing.YEAR_S);
+        /**
+         * The forecast while it runs: how far the model has looked ahead. The stressed zones are those
+         * of the last forecast the model made ({@code last}, none if there is none): they are worked
+         * out again when this one is done, not on every look while it runs.
+         */
+        Forecast computing(Plumbing p, Forecast last) {
+            return new Forecast(p.ageS, List.of(), null, Why.COMPUTING, last != null ? last.zones() : List.of(), model.doneS / Plumbing.YEAR_S);
         }
     }
 

@@ -892,6 +892,12 @@ public final class Plumbing {
      * magma's solidus is cooled to it. What that takes out is booked as held.
      */
     public void freeze() {
+        if (writingBack()) {
+            // the column a coarse sprint is writing back is the volcano's magma too: it freezes once the write-back is done
+            freezeQueued = true;
+            if (sprinting) endSprint(false);
+            return;
+        }
         ScaleDomain domain = domainOf.get();
         for (ConduitState c : new ArrayList<>(conduits)) close(c.vent);
         for (Dike d : dikes) handOver(d, domain, true);
@@ -1013,6 +1019,11 @@ public final class Plumbing {
     public void sprint(double years, boolean through, boolean exact) {
         if (!(years > 0)) return;
         if (sprinting) cancelSprint();
+        if (writingBack()) {
+            // a write-back under way finishes within the step budget first; the new sprint starts after it
+            queuedSprint = new double[]{years, through ? 1 : 0, exact ? 1 : 0};
+            return;
+        }
         sprinting = true;
         sprintThrough = through;
         sprintExact = exact;
@@ -1036,51 +1047,84 @@ public final class Plumbing {
     private void endSprint(boolean atEruption) {
         sprinting = false;
         if (coarse != null) {
-            // a coarse sprint stopped before its write-back leaves the world as it was; one that is writing finishes its write-back
             if (coarse.finished) {
-                coarse.writeBack(StepBudget.unlimited());
-                finishCoarse();
-            } else {
-                coarse.restore();
+                // a coarse sprint that is writing its column back goes on writing within the step budget; the sprint ends when it is done
+                coarse.atEruption = atEruption;
+                return;
             }
+            // a coarse sprint stopped before its write-back leaves the world as it was
+            coarse.restore();
             coarse = null;
         }
         setPace(1);
         event(new PlumbingEvent.SprintEnded(sprintDoneS / YEAR_S, atEruption));
     }
 
-    /**
-     * Before the world is saved: a coarse sprint that is writing its column back finishes the write-back
-     * now, so that no save holds half a column. A coarse sprint still running keeps nothing (its column
-     * is not saved; {@link #toJson} gives the bodies back the excess it took) and starts again after a load.
-     */
-    void beforeSave() {
-        if (!sprinting || coarse == null || !coarse.finished) return;
-        coarse.writeBack(StepBudget.unlimited());
-        completeCoarse();
+    /** Whether a coarse sprint is writing its column back (its sprint may have ended): the live model waits for it. */
+    public boolean writingBack() {
+        return coarse != null && coarse.finished;
     }
 
-    /** A coarse sprint whose write-back is done ends: the volcano takes what it made. */
+    /** A freeze, and a sprint, asked for while a write-back was under way: they run when it is done. */
+    private boolean freezeQueued;
+    private double[] queuedSprint;
+
+    /**
+     * Before the world is saved. Nothing is written back here: a coarse sprint writing its column back
+     * is saved as it stands, the column and the cursor that writes the rest ({@link #toJson}), and goes
+     * on after a load. A coarse sprint still running keeps nothing (its column is not saved;
+     * {@link #toJson} gives the bodies back the excess it took) and starts again after a load.
+     */
+    void beforeSave() {}
+
+    /** A coarse sprint whose write-back is done ends: the volcano takes what it made; a freeze or sprint asked for meanwhile runs. */
     private void completeCoarse() {
         boolean atEruption = coarse.atEruption;
         finishCoarse();
         coarse = null;
         sprinting = false;
         event(new PlumbingEvent.SprintEnded(sprintDoneS / YEAR_S, atEruption));
+        if (freezeQueued) {
+            freezeQueued = false;
+            freeze();
+        }
+        if (queuedSprint != null) {
+            double[] q = queuedSprint;
+            queuedSprint = null;
+            sprint(q[0], q[1] != 0, q[2] != 0);
+        }
     }
 
+    /**
+     * Goes on with a write-back within the budget, for a volcano taken out of the world while its
+     * coarse sprint was writing ({@code PlumbingWorld.remove}): its cells are the world's either way.
+     *
+     * @return whether it is done
+     */
+    boolean stepWriteBack(StepBudget work) {
+        if (!writingBack()) return true;
+        if (!coarse.prepared() && !coarse.prepare(work)) return false;
+        if (!coarse.writeBack(work)) return false;
+        completeCoarse();
+        return !writingBack();
+    }
     private void setPace(double pace) {
         sprintPace = pace;
         ScaleDomain domain = domainOf.get();
         if (domain.sprint() != pace) world.heat.changeSpeed(domain, () -> domain.sprint(pace));
     }
 
+    /** Stress walks left over (each a body's change) above which a sprint slows down: a few steps' worth. */
+    static final int SPRINT_WALKS_BEHIND = 16;
+
     /** The pace of this step: 1, or what a sprint runs at now (a power of two, so that it changes rarely). */
     private double pace(double stepS) {
         if (!sprinting) return 1;
         if (++sprintChecked >= 20) {
             sprintChecked = 0;
-            if (world.heat.stats().lagS() > SPRINT_HEAT_LAG_S) sprintThrottle = Math.min(1 << 20, sprintThrottle * 2);
+            // the heat field behind, or stress walks left over from earlier steps: the pace is too fast for the budget
+            boolean behind = world.heat.stats().lagS() > SPRINT_HEAT_LAG_S || seismicity != null && seismicity.pendingWalks() > SPRINT_WALKS_BEHIND;
+            if (behind) sprintThrottle = Math.min(1 << 20, sprintThrottle * 2);
             else if (sprintThrottle > 1) sprintThrottle /= 2;
         }
         double aim = Math.min(SPRINT_MAX_STEP_S, reposeEstimateS() / SPRINT_STEPS_PER_REPOSE);
@@ -1173,9 +1217,9 @@ public final class Plumbing {
 
     // ---- forecast and stress ----
 
-    /** Whether a sprint is under way: the forecast waits for it (its column holds the bodies' excess). */
+    /** Whether a sprint is under way, or the column of one is still being written back: the forecast waits for it (its column holds the bodies' excess). */
     public boolean sprinting() {
-        return sprinting;
+        return sprinting || writingBack();
     }
 
     /**
@@ -1253,7 +1297,7 @@ public final class Plumbing {
         for (ConduitState c : conduits) vents.append(c.vent).append(c.system.erupting ? '+' : '-');
         int bodies = 0;
         for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid && r.cells() > 0) bodies++;
-        return new Object[] {mode, siteSupplyM3PerS(), holdDikes, sprinting, vents.toString(), dikes.size(), bodies, enabled};
+        return new Object[] {mode, siteSupplyM3PerS(), holdDikes, sprinting(), vents.toString(), dikes.size(), bodies, enabled};
     }
 
     /** Whether a forecast made from {@code key} still holds: its inputs are the same, and the volcano has not lived past its window. */
@@ -1289,7 +1333,7 @@ public final class Plumbing {
             forecastJob = new Forecast.Job(this);
             jobKey = key;
         }
-        return forecastJob.computing(this);
+        return forecastJob.computing(this, modelResult);
     }
 
     /** The forecast's model runs with what the step left of its budget. */
@@ -1533,8 +1577,14 @@ public final class Plumbing {
         readSettings();
         ensureSource();
         if (coarseExcessM3 != 0) placeCoarseExcess(domain);
+        if (writingBack()) {
+            // a coarse sprint writes its column back within the budget, whether its sprint goes on or was ended; the live model waits
+            if (!coarse.prepared() && !coarse.prepare(work)) return;
+            if (coarse.writeBack(work)) completeCoarse();
+            return;
+        }
         if (sprinting && !sprintExact) {
-            // the reduced model runs; the live model waits until its write-back is done
+            // the reduced model reads the column and runs within the budget; the live model waits until its write-back is done
             if (coarse == null) coarse = new CoarseSprint(this, domain, (sprintTargetS - sprintDoneS) / YEAR_S, sprintThrough);
             if (!coarse.finished && !coarse.run(work)) return;
             if (coarse.writeBack(work)) completeCoarse();
@@ -2754,8 +2804,14 @@ public final class Plumbing {
         sprint.addProperty("targetS", sprintTargetS);
         sprint.addProperty("doneS", sprintDoneS);
         sprint.addProperty("through", sprintThrough);
-        // a coarse sprint keeps nothing of its column: after a load it starts again from the world as it is
+        // a coarse sprint still running keeps nothing of its column: after a load it starts again from the world as it is;
+        // one writing its column back keeps the column and its cursor, and goes on writing
         sprint.addProperty("exact", sprintExact);
+        sprint.add("writing", writingBack() ? coarse.writingJson() : com.google.gson.JsonNull.INSTANCE);
+        sprint.addProperty("freezeQueued", freezeQueued);
+        JsonArray queued = new JsonArray();
+        if (queuedSprint != null) for (double v : queuedSprint) queued.add(v);
+        sprint.add("queued", queued);
         o.add("sprint", sprint);
         list = new JsonArray();
         for (AgedEruption e : aged) {
@@ -2853,13 +2909,25 @@ public final class Plumbing {
         holdDikes = Json.bool(holds, "dikes");
         budget.load(Json.object(o, "budget"));
         JsonObject sprint = Json.object(o, "sprint");
-        Json.keys(sprint, "sprint", "active", "targetS", "doneS", "through", "exact");
+        if (sprint.has("writing")) Json.keys(sprint, "sprint", "active", "targetS", "doneS", "through", "exact", "writing", "freezeQueued", "queued");
+        else Json.keys(sprint, "sprint", "active", "targetS", "doneS", "through", "exact");
         sprinting = Json.bool(sprint, "active");
         sprintTargetS = Json.number(sprint, "targetS");
         sprintDoneS = Json.number(sprint, "doneS");
         sprintThrough = Json.bool(sprint, "through");
         sprintExact = Json.bool(sprint, "exact");
         coarse = null;
+        freezeQueued = false;
+        queuedSprint = null;
+        if (sprint.has("writing")) {
+            JsonElement writing = sprint.get("writing");
+            if (writing.isJsonObject()) coarse = new CoarseSprint(this, domainOf.get(), writing.getAsJsonObject());
+            else if (!writing.isJsonNull()) throw new IOException("sprint: \"writing\" is not an object");
+            freezeQueued = Json.bool(sprint, "freezeQueued");
+            JsonArray queued = Json.array(sprint, "queued");
+            if (queued.size() == 3) queuedSprint = new double[]{queued.get(0).getAsDouble(), queued.get(1).getAsDouble(), queued.get(2).getAsDouble()};
+            else if (!queued.isEmpty()) throw new IOException("sprint: \"queued\" is not a sprint");
+        }
         aged.clear();
         for (JsonElement e : Json.array(o, "aged")) {
             JsonObject a = object(e);

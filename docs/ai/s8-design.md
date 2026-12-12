@@ -589,8 +589,10 @@ A review after step 4 found these; each is fixed as said.
 - **Bounded passes.** The tests, the pore-pressure charge (resumable, per patch, in the order they
   stepped) and a lap over the tracked cells' shapes (resumable, after the tests) run within the
   budget. The heap is rebuilt from the cells' levels once stale entries are three in four, without
-  the shapes. `byPatch` holds each key once. Walks count their samples on the budget but run to
-  their end (flagged). Left: the tracked set is not pruned; it grows with the volcano's life.
+  the shapes. `byPatch` holds each key once. Walks are bounded too (2026-12-12): a walk is queued
+  with its geometry and strength and goes on cube by cube from an explicit stack, in the order the
+  recursion had. While a walk is left, no cell is tested and the heap charges nothing; they wait
+  for the walks. Left: the tracked set is not pruned; it grows with the volcano's life.
 - **Quake rate over long steps.** A step's failures count as spread over it:
   n (1 − e^(−x)) / x with x = dt / day. Steady failures now give the same rate in a sprint as in
   real time. A sprint's failures no longer set the felt-quake flag of the next poll.
@@ -923,9 +925,18 @@ its span, the fracture pores, and how deep acid altered the ground.
 - The dikes' trace is opened in `stress.cells`, on the site's axis in the regional strike.
 - Ore hooks: frozen magma is written as magma under its solidus, so the cells' own freeze runs on
   it after the write-back.
-- A save never holds half a sprint. A save while the model runs gives the bodies back the excess
-  it took; after a load the sprint starts again. A save during the write-back finishes the
-  write-back first (`PlumbingWorld.beforeSave`).
+- The column is read within the budget too: the rings are laid out a row at a time, then the
+  heat and magma sections near the site are read one at a time (`CoarseSprint.prepare`). The
+  averages, the start energy, the bodies' excess and the body's cells are taken in the call that
+  reads the last section. The forecast's model reads the same way, so the forecast is dated from
+  when the read ended.
+- The write-back is never forced. A save while the model runs gives the bodies back the excess it
+  took; after a load the sprint starts again. A save during the write-back saves the column and
+  the cursor that writes the rest (`sprint.writing` in the plumbing's JSON); after a load the
+  write-back goes on. Cancelling, a new sprint or a freeze during the write-back lets it finish
+  within the budget first: the sprint ends then, and the new sprint or the freeze runs then. A
+  volcano deleted during it finishes its write-back in `PlumbingWorld` before it lets its bodies
+  go.
 
 #### Commands
 

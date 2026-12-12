@@ -17,7 +17,16 @@ import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.Keys;
 import me.alex4386.typhon.core.settings.Settings;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import me.alex4386.typhon.core.store.Json;
+
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 
 /**
  * The reduced model a sprint runs by default: the volcano's slow system stepped by events, not by
@@ -61,7 +70,8 @@ final class CoarseSprint {
     final CrustColumn crust;
     double targetS;
     final boolean through;
-    final double ageAtStartS;
+    /** The volcano's age when the column was read (s): what the forecast is dated from. */
+    double ageAtStartS;
     double doneS;
     /** Why it stopped: it ran its years, or (not through) a dike would reach the surface. */
     boolean finished, atEruption;
@@ -73,7 +83,7 @@ final class CoarseSprint {
     final double[] ringAreaM2, ringOuterM, ringCentreM;
     final int x0, z0;
     /** The world cell columns (block x, z of a cell) of each ring. */
-    final int[][] ringX, ringZ;
+    int[][] ringX, ringZ;
     /** Per cell (layer × rings + ring): temperature, magma fraction, its rock's melted fraction, frozen magma fraction, composition. */
     final double[] t, m, melted, pluton, silica, water, co2, sulfur;
     final BlockKind[] law, rock;
@@ -109,7 +119,7 @@ final class CoarseSprint {
      */
     double materialJ;
     /** What the column held over its background when it was read (J): {@link #columnJ}. */
-    final double startJ;
+    double startJ;
     final ArrayList<Plumbing.AgedEruption> eruptions = new ArrayList<>();
     /** The lowest base and the highest tip (m) of the dikes that rose on the site's axis. */
     double traceBaseM = Double.NaN, traceTipM = Double.NaN;
@@ -194,33 +204,13 @@ final class CoarseSprint {
         ringAreaM2 = new double[rings];
         ringOuterM = new double[rings];
         ringCentreM = new double[rings];
-        int size = 1 << grid.shift, span = ((int) Math.ceil(reach / block) / size + 1) * size;
+        size = 1 << grid.shift;
+        span = ((int) Math.ceil(reach / block) / size + 1) * size;
         x0 = Math.floorDiv(p.site.x, size) * size;
         z0 = Math.floorDiv(p.site.z, size) * size;
-        int[] count = new int[rings];
-        for (int dz = -span; dz <= span; dz += size) {
-            for (int dx = -span; dx <= span; dx += size) {
-                int j = ringOf(x0 + dx, z0 + dz);
-                if (j >= 0) count[j]++;
-            }
-        }
-        ringX = new int[rings][];
-        ringZ = new int[rings][];
         for (int j = 0; j < rings; j++) {
-            ringX[j] = new int[count[j]];
-            ringZ[j] = new int[count[j]];
-            ringAreaM2[j] = count[j] * grid.areaTopM2();
             ringOuterM[j] = (j + 1) * width;
             ringCentreM[j] = (j + 0.5) * width;
-        }
-        int[] fill = new int[rings];
-        for (int dz = -span; dz <= span; dz += size) {
-            for (int dx = -span; dx <= span; dx += size) {
-                int j = ringOf(x0 + dx, z0 + dz);
-                if (j < 0) continue;
-                ringX[j][fill[j]] = x0 + dx;
-                ringZ[j][fill[j]++] = z0 + dz;
-            }
         }
         int n = layers * rings;
         t = new double[n];
@@ -234,9 +224,423 @@ final class CoarseSprint {
         law = new BlockKind[n];
         startM3 = new double[n];
         member = new boolean[n];
-        read();
-        startJ = columnJ();
+        this.take = take;
         body.compressibilityPerPa = p.compressibility();
+        // the rings and the world's state of the column are read over the steps that follow, within their budget ({@link #prepare})
+        rowDz = -span;
+        ringCount = new int[rings];
+    }
+
+    // ---- a write-back under way, saved and read ----
+
+    /**
+     * What a coarse sprint that is writing its column back needs to go on after a load: the column's
+     * geometry (its rings are laid out again from it), the state of each cell, where the write-back
+     * stands, and the books the volcano takes when it is done. The cells already written are the
+     * world's and are saved with it, so the save holds the column and the cursor that writes the rest.
+     */
+    JsonObject writingJson() {
+        if (writtenTop < 0) {
+            findActive();
+            writtenTop = activeTop;
+        }
+        JsonObject o = new JsonObject();
+        o.addProperty("targetS", targetS);
+        o.addProperty("through", through);
+        o.addProperty("ageAtStartS", ageAtStartS);
+        o.addProperty("doneS", doneS);
+        o.addProperty("atEruption", atEruption);
+        o.addProperty("bottomY", bottomY);
+        o.addProperty("layers", layers);
+        o.addProperty("rings", rings);
+        o.addProperty("width", width);
+        o.addProperty("x0", x0);
+        o.addProperty("z0", z0);
+        o.addProperty("span", span);
+        o.add("bg", numbers(bg));
+        for (String key : new String[]{"t", "m", "pluton", "silica", "water", "co2", "sulfur", "startM3"}) o.add(key, numbers(array(key)));
+        JsonArray laws = new JsonArray();
+        for (BlockKind k : law) laws.add(k.name());
+        o.add("law", laws);
+        o.addProperty("writeLayer", writeLayer);
+        o.addProperty("writeRing", writeRing);
+        o.addProperty("writtenTop", writtenTop);
+        o.addProperty("writtenJ", writtenJ);
+        o.addProperty("writeTakenJ", writeTakenJ);
+        o.addProperty("sourceStoredM3", sourceStoredM3);
+        o.add("budget", budget.toJson());
+        o.addProperty("deliveredJ", deliveredJ);
+        o.addProperty("takenJ", takenJ);
+        o.addProperty("bottomInJ", bottomInJ);
+        o.addProperty("lostJ", lostJ);
+        o.addProperty("materialJ", materialJ);
+        o.addProperty("startJ", startJ);
+        o.addProperty("bodyExcessM3", bodyExcessM3);
+        o.add("bodyMagma", Plumbing.magma(body.magma));
+        o.add("bodyTopM", maybe(body.topM));
+        JsonArray list = new JsonArray();
+        for (Plumbing.AgedEruption e : eruptions) {
+            JsonObject a = new JsonObject();
+            a.addProperty("atS", e.atS());
+            a.addProperty("volumeM3", e.volumeM3());
+            a.addProperty("style", e.style().name());
+            list.add(a);
+        }
+        o.add("eruptions", list);
+        o.addProperty("deliveredM3", deliveredM3);
+        o.addProperty("pulses", pulses);
+        o.addProperty("sills", sills);
+        o.add("lastSillM", maybe(lastSillM));
+        o.add("traceBaseM", maybe(traceBaseM));
+        o.add("traceTipM", maybe(traceTipM));
+        return o;
+    }
+
+    private static final String[] WRITING_KEYS = {"targetS", "through", "ageAtStartS", "doneS", "atEruption", "bottomY", "layers", "rings", "width", "x0",
+            "z0", "span", "bg", "t", "m", "pluton", "silica", "water", "co2", "sulfur", "startM3", "law", "writeLayer", "writeRing", "writtenTop", "writtenJ",
+            "writeTakenJ", "sourceStoredM3", "budget", "deliveredJ", "takenJ", "bottomInJ", "lostJ", "materialJ", "startJ", "bodyExcessM3", "bodyMagma",
+            "bodyTopM", "eruptions", "deliveredM3", "pulses", "sills", "lastSillM", "traceBaseM", "traceTipM"};
+
+    private double[] array(String key) {
+        return switch (key) {
+            case "t" -> t;
+            case "m" -> m;
+            case "pluton" -> pluton;
+            case "silica" -> silica;
+            case "water" -> water;
+            case "co2" -> co2;
+            case "sulfur" -> sulfur;
+            case "startM3" -> startM3;
+            default -> throw new IllegalArgumentException(key);
+        };
+    }
+
+    private static JsonArray numbers(double[] values) {
+        JsonArray a = new JsonArray();
+        for (double v : values) a.add(v);
+        return a;
+    }
+
+    private static void numbers(JsonObject o, String key, double[] into) throws IOException {
+        JsonArray a = Json.array(o, key);
+        if (a.size() != into.length) throw new IOException("\"" + key + "\" has " + a.size() + " values, not " + into.length);
+        for (int i = 0; i < into.length; i++) {
+            JsonElement e = a.get(i);
+            if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber() || !Double.isFinite(e.getAsDouble())) throw new IOException("\"" + key + "\" holds a value that is not a finite number");
+            into[i] = e.getAsDouble();
+        }
+    }
+
+    /** NaN as null: JSON has no NaN. */
+    private static JsonElement maybe(double v) {
+        return v == v ? new JsonPrimitive(v) : JsonNull.INSTANCE;
+    }
+
+    private static double maybe(JsonObject o, String key) throws IOException {
+        JsonElement e = o.get(key);
+        return e == null || e.isJsonNull() ? Double.NaN : Json.number(o, key);
+    }
+
+    /** A coarse sprint that was writing its column back when it was saved: it lays its rings out again, then writes the rest ({@link #writeBack}). */
+    CoarseSprint(Plumbing p, ScaleDomain domain, JsonObject o) throws IOException {
+        Json.keys(o, "coarse write-back", WRITING_KEYS);
+        this.p = p;
+        this.domain = domain;
+        this.grid = domain.grid;
+        this.heat = p.world.heat;
+        this.crust = p.site.crust;
+        this.targetS = Json.number(o, "targetS");
+        this.through = Json.bool(o, "through");
+        this.ageAtStartS = Json.number(o, "ageAtStartS");
+        this.doneS = Json.number(o, "doneS");
+        this.atEruption = Json.bool(o, "atEruption");
+        this.finished = true;
+        this.take = true;
+        budget.law = p.budget.law;
+        mu = nu = toughness = lockUp = Double.NaN; // the model does not run again
+        supplyM3PerS = sourceRadiusM = supplyC = sourceCapacity = sourceLimitPa = Double.NaN;
+        bottomY = Json.int32(o, "bottomY");
+        layers = Json.int32(o, "layers");
+        rings = Json.int32(o, "rings");
+        width = Json.number(o, "width");
+        x0 = Json.int32(o, "x0");
+        z0 = Json.int32(o, "z0");
+        span = Json.int32(o, "span");
+        size = 1 << grid.shift;
+        if (layers < 1 || rings < 1 || rings > MAX_RINGS || !(width > 0) || span < 0) throw new IOException("coarse write-back: a column that cannot be");
+        dy = new double[layers];
+        centreM = new double[layers];
+        bg = new double[layers];
+        perArea = new double[layers];
+        rock = new BlockKind[layers];
+        for (int i = 0; i < layers; i++) {
+            int y = bottomY + i;
+            dy[i] = grid.dyM(y);
+            centreM[i] = domain.scale.elevationM(y) + dy[i] / 2;
+            rock[i] = crust.kindAt(centreM[i]);
+            perArea[i] = grid.volumeM3(y) / grid.areaTopM2();
+        }
+        numbers(o, "bg", bg);
+        ringAreaM2 = new double[rings];
+        ringOuterM = new double[rings];
+        ringCentreM = new double[rings];
+        for (int j = 0; j < rings; j++) {
+            ringOuterM[j] = (j + 1) * width;
+            ringCentreM[j] = (j + 0.5) * width;
+        }
+        int n = layers * rings;
+        t = new double[n];
+        m = new double[n];
+        melted = new double[n];
+        pluton = new double[n];
+        silica = new double[n];
+        water = new double[n];
+        co2 = new double[n];
+        sulfur = new double[n];
+        startM3 = new double[n];
+        member = new boolean[n];
+        for (String key : new String[]{"t", "m", "pluton", "silica", "water", "co2", "sulfur", "startM3"}) numbers(o, key, array(key));
+        law = new BlockKind[n];
+        JsonArray laws = Json.array(o, "law");
+        if (laws.size() != n) throw new IOException("coarse write-back: \"law\" has " + laws.size() + " values, not " + n);
+        try {
+            for (int k = 0; k < n; k++) law[k] = BlockKind.valueOf(laws.get(k).getAsString());
+        } catch (RuntimeException x) {
+            throw new IOException("coarse write-back: a material this version does not know");
+        }
+        writeLayer = Json.int32(o, "writeLayer");
+        writeRing = Json.int32(o, "writeRing");
+        writtenTop = Json.int32(o, "writtenTop");
+        if (writtenTop < 0 || writtenTop >= layers || writeRing < 0 || writeRing >= rings || writeLayer < 0) throw new IOException("coarse write-back: a cursor outside its column");
+        writtenJ = Json.number(o, "writtenJ");
+        writeTakenJ = Json.number(o, "writeTakenJ");
+        sourceStoredM3 = Json.number(o, "sourceStoredM3");
+        budget.load(Json.object(o, "budget"));
+        deliveredJ = Json.number(o, "deliveredJ");
+        takenJ = Json.number(o, "takenJ");
+        bottomInJ = Json.number(o, "bottomInJ");
+        lostJ = Json.number(o, "lostJ");
+        materialJ = Json.number(o, "materialJ");
+        startJ = Json.number(o, "startJ");
+        bodyExcessM3 = Json.number(o, "bodyExcessM3");
+        body.magma = Plumbing.magma(Json.object(o, "bodyMagma"));
+        body.topM = maybe(o, "bodyTopM");
+        for (JsonElement e : Json.array(o, "eruptions")) {
+            if (!e.isJsonObject()) throw new IOException("coarse write-back: an eruption that is not an object");
+            JsonObject a = e.getAsJsonObject();
+            Json.keys(a, "aged eruption", "atS", "volumeM3", "style");
+            try {
+                eruptions.add(new Plumbing.AgedEruption(Json.number(a, "atS"), Json.number(a, "volumeM3"), EruptionClassifier.Style.valueOf(Json.string(a, "style"))));
+            } catch (IllegalArgumentException x) {
+                throw new IOException("a style this version does not know");
+            }
+        }
+        deliveredM3 = Json.number(o, "deliveredM3");
+        pulses = Json.integer(o, "pulses");
+        sills = Json.integer(o, "sills");
+        lastSillM = maybe(o, "lastSillM");
+        traceBaseM = maybe(o, "traceBaseM");
+        traceTipM = maybe(o, "traceTipM");
+        // the rings are laid out again by the budgeted pieces of prepare; nothing is read
+        restored = true;
+        rowDz = -span;
+        ringCount = new int[rings];
+    }
+
+    /** Read from a save in the middle of its write-back: {@link #prepare} lays out the rings and reads nothing. */
+    private boolean restored;
+
+    // ---- reading the column, in pieces ----
+
+    private static final BlockKind[] KINDS = BlockKind.values();
+    private final boolean take;
+    private final int size, span;
+    /** 0 counts the rings' columns, 1 fills them, 2 lists the sections near the site, 3 reads the heat, 4 the magma, 5 done. */
+    private int phase;
+    private int rowDz, cursor;
+    private int[] ringCount;
+    private ArrayList<me.alex4386.typhon.core.heat.HeatSection> heatList;
+    private ArrayList<MagmaCells.Section> magmaList;
+    private double[] sumT, sumM, sumSilica, sumWater, sumCo2, sumS, sumMelted, temps;
+    private int[] seenT, magmaLaw, kindVotes;
+    private BlockKind[] voted;
+
+    /** Whether the column has been read and the model can run. */
+    boolean prepared() {
+        return phase == 5;
+    }
+
+    /**
+     * Reads the column within the budget, a row of the ring square or one section at a time, and
+     * goes on where it stopped on the next call. When everything is read it averages the rings,
+     * counts what the column holds, takes the bodies' excess (a sprint) and marks the body, all in
+     * that one call, so that what it read and what it took agree.
+     *
+     * @return whether the column is read
+     */
+    boolean prepare(StepBudget work) {
+        int row = 2 * span / size + 1;
+        while (phase == 0 && !work.spent()) {
+            for (int dx = -span; dx <= span; dx += size) {
+                int j = ringOf(x0 + dx, z0 + rowDz);
+                if (j >= 0) ringCount[j]++;
+            }
+            work.work(1 + (row >> 4));
+            if ((rowDz += size) > span) {
+                ringX = new int[rings][];
+                ringZ = new int[rings][];
+                for (int j = 0; j < rings; j++) {
+                    ringX[j] = new int[ringCount[j]];
+                    ringZ[j] = new int[ringCount[j]];
+                    ringAreaM2[j] = ringCount[j] * grid.areaTopM2();
+                }
+                Arrays.fill(ringCount, 0);
+                rowDz = -span;
+                phase = 1;
+            }
+        }
+        while (phase == 1 && !work.spent()) {
+            for (int dx = -span; dx <= span; dx += size) {
+                int j = ringOf(x0 + dx, z0 + rowDz);
+                if (j < 0) continue;
+                ringX[j][ringCount[j]] = x0 + dx;
+                ringZ[j][ringCount[j]++] = z0 + rowDz;
+            }
+            work.work(1 + (row >> 4));
+            if ((rowDz += size) > span) {
+                ringCount = null;
+                phase = restored ? 5 : 2;
+            }
+        }
+        if (phase == 2 && !work.spent()) {
+            int n = layers * rings;
+            sumT = new double[n];
+            sumM = new double[n];
+            sumSilica = new double[n];
+            sumWater = new double[n];
+            sumCo2 = new double[n];
+            sumS = new double[n];
+            sumMelted = new double[n];
+            seenT = new int[n];
+            magmaLaw = new int[n];
+            kindVotes = new int[n];
+            voted = new BlockKind[n];
+            temps = new double[grid.cellsPerSection()];
+            double reach = rings * width / domain.scale.horizontalMetresPerBlock() + 16;
+            heatList = new ArrayList<>();
+            heat.sectionsNear(x0, z0, reach, sec -> {
+                if (sec.domain != domain) return;
+                int sy = Keys.sectionY(sec.key) << 4;
+                if (sy + 15 < bottomY || sy > bottomY + layers - 1) return;
+                heatList.add(sec);
+            });
+            magmaList = new ArrayList<>();
+            for (MagmaCells.Section sec : p.world.cells.sections()) {
+                if (sec.domain != domain) continue;
+                int sx = Keys.sectionX(sec.key) << 4, sy = Keys.sectionY(sec.key) << 4, sz = Keys.sectionZ(sec.key) << 4;
+                if (sy + 15 < bottomY || sy > bottomY + layers - 1) continue;
+                // a section wholly outside the square of the rings holds nothing of the column
+                if (sx + 16 <= x0 - span || sx > x0 + span || sz + 16 <= z0 - span || sz > z0 + span) continue;
+                magmaList.add(sec);
+            }
+            work.work(1 + ((heatList.size() + magmaList.size()) >> 4));
+            cursor = 0;
+            phase = 3;
+        }
+        while (phase == 3 && !work.spent()) {
+            if (cursor >= heatList.size()) {
+                heatList = null;
+                cursor = 0;
+                phase = 4;
+                break;
+            }
+            me.alex4386.typhon.core.heat.HeatSection sec = heatList.get(cursor);
+            heatList.set(cursor++, null);
+            // a section the field freed or read again since the list was taken is read as the field holds it now, or not at all
+            if (heat.heldSection(sec.key) == sec) readHeat(sec);
+            work.work(1 + (grid.cellsPerSection() >> 6));
+        }
+        while (phase == 4 && !work.spent()) {
+            if (cursor >= magmaList.size()) {
+                magmaList = null;
+                finishRead();
+                break;
+            }
+            MagmaCells.Section sec = magmaList.get(cursor);
+            magmaList.set(cursor++, null);
+            if (p.world.cells.section(sec.key) == sec) readMagma(sec);
+            work.work(1 + (sec.m.length >> 6));
+        }
+        return phase == 5;
+    }
+
+    private void readHeat(me.alex4386.typhon.core.heat.HeatSection sec) {
+        int sx = Keys.sectionX(sec.key) << 4, sy = Keys.sectionY(sec.key) << 4, sz = Keys.sectionZ(sec.key) << 4;
+        heat.temperatures(sec, temps);
+        byte[] mats = heat.materials(sec);
+        int side = grid.side;
+        for (int c = 0; c < grid.layer; c++) {
+            int x = sx + (c % side) * size, z = sz + (c / side) * size, j = ringOf(x, z);
+            if (j < 0) continue;
+            for (int yy = 0; yy < 16; yy++) {
+                int i = sy + yy - bottomY;
+                if (i < 0 || i >= layers) continue;
+                int cell = yy * grid.layer + c, k = at(i, j);
+                sumT[k] += temps[cell];
+                seenT[k]++;
+                BlockKind kind = KINDS[mats[cell]];
+                if (RockTable.isVoid(kind)) continue;
+                if (voted[k] == kind) kindVotes[k]++;
+                else if (--kindVotes[k] < 0) {
+                    voted[k] = kind;
+                    kindVotes[k] = 1;
+                }
+            }
+        }
+    }
+
+    private void readMagma(MagmaCells.Section sec) {
+        int sx = Keys.sectionX(sec.key) << 4, sy = Keys.sectionY(sec.key) << 4, sz = Keys.sectionZ(sec.key) << 4;
+        int side = grid.side;
+        for (int cell = 0; cell < sec.m.length; cell++) {
+            double mm = sec.m[cell];
+            if (!(mm > 0)) continue;
+            int c = cell % grid.layer, i = sy + cell / grid.layer - bottomY;
+            if (i < 0 || i >= layers) continue;
+            int j = ringOf(sx + (c % side) * size, sz + (c / side) * size);
+            if (j < 0) continue;
+            int k = at(i, j);
+            sumM[k] += mm;
+            sumSilica[k] += mm * sec.silica[cell];
+            sumWater[k] += mm * sec.h2o[cell];
+            sumCo2[k] += mm * sec.co2[cell];
+            sumS[k] += mm * sec.sulfur[cell];
+            sumMelted[k] += sec.melted[cell];
+            if (mm >= MagmaCells.MAJORITY) magmaLaw[k]++;
+        }
+    }
+
+    /** The rings' averages, what the column holds, the bodies' excess and the body's cells: in the call that read the last section. */
+    private void finishRead() {
+        for (int i = 0; i < layers; i++) {
+            for (int j = 0; j < rings; j++) {
+                int k = at(i, j), cols = ringX[j].length;
+                t[k] = cols > 0 ? (sumT[k] + (cols - seenT[k]) * bg[i]) / cols : bg[i];
+                m[k] = cols > 0 ? sumM[k] / cols : 0;
+                startM3[k] = sumM[k] * grid.volumeM3(bottomY + i);
+                silica[k] = sumM[k] > 0 ? sumSilica[k] / sumM[k] : p.site.supply.silicaWt();
+                water[k] = sumM[k] > 0 ? sumWater[k] / sumM[k] : p.site.supply.waterWt();
+                co2[k] = sumM[k] > 0 ? sumCo2[k] / sumM[k] : 0;
+                sulfur[k] = sumM[k] > 0 ? sumS[k] / sumM[k] : 0;
+                melted[k] = cols > 0 ? sumMelted[k] / cols : 0;
+                law[k] = magmaLaw[k] * 2 > cols ? MagmaCells.law(silica[k]) : voted[k] != null && seenT[k] * 2 > cols ? voted[k] : rock[i];
+            }
+        }
+        sumT = sumM = sumSilica = sumWater = sumCo2 = sumS = sumMelted = temps = null;
+        seenT = magmaLaw = kindVotes = null;
+        voted = null;
+        startJ = columnJ();
+        ageAtStartS = p.ageS;
         for (Reservoir r : p.world.finder.reservoirs) {
             if (r.ownerUid != p.uid || r.cells() == 0 || r.excessM3 == 0) continue;
             // what the bodies stored elastically moves into the lumped body
@@ -248,6 +652,7 @@ final class CoarseSprint {
             r.changed();
         }
         membership();
+        phase = 5;
     }
 
     /**
@@ -343,84 +748,6 @@ final class CoarseSprint {
         return perArea[i] * ringAreaM2[j];
     }
 
-    /**
-     * The world's state of the column: the mean temperature of each ring's cells (the background
-     * where the field holds no section), their material by majority, and the magma they hold. Only the
-     * sections the field and the cells have are visited.
-     */
-    private void read() {
-        int n = layers * rings;
-        double[] sumT = new double[n], sumM = new double[n], sumSilica = new double[n], sumWater = new double[n], sumCo2 = new double[n],
-                sumS = new double[n], sumMelted = new double[n];
-        int[] seenT = new int[n], magmaLaw = new int[n];
-        int[] kindVotes = new int[n];
-        BlockKind[] voted = new BlockKind[n];
-        double reach = rings * width / domain.scale.horizontalMetresPerBlock() + 16;
-        double[] temps = new double[grid.cellsPerSection()];
-        heat.sectionsNear(x0, z0, reach, sec -> {
-            if (sec.domain != domain) return;
-            int sx = Keys.sectionX(sec.key) << 4, sy = Keys.sectionY(sec.key) << 4, sz = Keys.sectionZ(sec.key) << 4;
-            if (sy + 15 < bottomY || sy > bottomY + layers - 1) return;
-            heat.temperatures(sec, temps);
-            byte[] mats = heat.materials(sec);
-            int side = grid.side, size = 1 << grid.shift;
-            for (int c = 0; c < grid.layer; c++) {
-                int x = sx + (c % side) * size, z = sz + (c / side) * size, j = ringOf(x, z);
-                if (j < 0) continue;
-                for (int yy = 0; yy < 16; yy++) {
-                    int i = sy + yy - bottomY;
-                    if (i < 0 || i >= layers) continue;
-                    int cell = yy * grid.layer + c, k = at(i, j);
-                    sumT[k] += temps[cell];
-                    seenT[k]++;
-                    BlockKind kind = BlockKind.values()[mats[cell]];
-                    if (RockTable.isVoid(kind)) continue;
-                    if (voted[k] == kind) kindVotes[k]++;
-                    else if (--kindVotes[k] < 0) {
-                        voted[k] = kind;
-                        kindVotes[k] = 1;
-                    }
-                }
-            }
-        });
-        for (MagmaCells.Section sec : p.world.cells.sections()) {
-            if (sec.domain != domain) continue;
-            int sx = Keys.sectionX(sec.key) << 4, sy = Keys.sectionY(sec.key) << 4, sz = Keys.sectionZ(sec.key) << 4;
-            if (sy + 15 < bottomY || sy > bottomY + layers - 1) continue;
-            int side = grid.side, size = 1 << grid.shift;
-            for (int cell = 0; cell < sec.m.length; cell++) {
-                double mm = sec.m[cell];
-                if (!(mm > 0)) continue;
-                int c = cell % grid.layer, i = sy + cell / grid.layer - bottomY;
-                if (i < 0 || i >= layers) continue;
-                int j = ringOf(sx + (c % side) * size, sz + (c / side) * size);
-                if (j < 0) continue;
-                int k = at(i, j);
-                sumM[k] += mm;
-                sumSilica[k] += mm * sec.silica[cell];
-                sumWater[k] += mm * sec.h2o[cell];
-                sumCo2[k] += mm * sec.co2[cell];
-                sumS[k] += mm * sec.sulfur[cell];
-                sumMelted[k] += sec.melted[cell];
-                if (mm >= MagmaCells.MAJORITY) magmaLaw[k]++;
-            }
-        }
-        for (int i = 0; i < layers; i++) {
-            for (int j = 0; j < rings; j++) {
-                int k = at(i, j), cols = ringX[j].length;
-                t[k] = cols > 0 ? (sumT[k] + (cols - seenT[k]) * bg[i]) / cols : bg[i];
-                m[k] = cols > 0 ? sumM[k] / cols : 0;
-                startM3[k] = sumM[k] * grid.volumeM3(bottomY + i);
-                silica[k] = sumM[k] > 0 ? sumSilica[k] / sumM[k] : p.site.supply.silicaWt();
-                water[k] = sumM[k] > 0 ? sumWater[k] / sumM[k] : p.site.supply.waterWt();
-                co2[k] = sumM[k] > 0 ? sumCo2[k] / sumM[k] : 0;
-                sulfur[k] = sumM[k] > 0 ? sumS[k] / sumM[k] : 0;
-                melted[k] = cols > 0 ? sumMelted[k] / cols : 0;
-                law[k] = magmaLaw[k] * 2 > cols ? MagmaCells.law(silica[k]) : voted[k] != null && seenT[k] * 2 > cols ? voted[k] : rock[i];
-            }
-        }
-    }
-
     // ---- running ----
 
     /**
@@ -429,6 +756,7 @@ final class CoarseSprint {
      * @return whether the model has finished (the write-back is next)
      */
     boolean run(StepBudget work) {
+        if (phase != 5 && !prepare(work)) return false;
         while (!finished && !work.spent()) {
             double left = targetS - doneS;
             if (!(left > targetS * 1e-12)) {

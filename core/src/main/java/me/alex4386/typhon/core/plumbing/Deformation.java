@@ -132,13 +132,13 @@ public final class Deformation {
         double cellM = (1 << CELL_SHIFT) * metresPerBlock, c = (1 - poisson) * volumeChangeM3 / Math.PI;
         int reach = (int) Math.min(MAX_REACH_CELLS, Math.ceil(REACH_DEPTHS * depthM / cellM));
         int cx = (int) Math.floor(x) >> CELL_SHIFT, cz = (int) Math.floor(z) >> CELL_SHIFT;
-        for (int dz = -reach; dz <= reach; dz++) {
+        queue(reach, dz -> {
             for (int dx = -reach; dx <= reach; dx++) {
                 double e = ((cx + dx + 0.5) * (1 << CELL_SHIFT) - x) * metresPerBlock, s = ((cz + dz + 0.5) * (1 << CELL_SHIFT) - z) * metresPerBlock;
                 double q = depthM * depthM + e * e + s * s, g = c / (q * Math.sqrt(q));
                 add(cx + dx, cz + dz, g * e, -g * s, g * depthM);
             }
-        }
+        });
     }
 
     /**
@@ -158,7 +158,7 @@ public final class Deformation {
         double cellM = (1 << CELL_SHIFT) * metresPerBlock;
         int reach = (int) Math.min(MAX_REACH_CELLS, Math.ceil((REACH_DEPTHS * d2 + half) / cellM));
         int cx = (int) Math.floor(x) >> CELL_SHIFT, cz = (int) Math.floor(z) >> CELL_SHIFT;
-        for (int dz = -reach; dz <= reach; dz++) {
+        queue(reach, dz -> {
             for (int dx = -reach; dx <= reach; dx++) {
                 double px = ((cx + dx + 0.5) * (1 << CELL_SHIFT) - x) * metresPerBlock, pz = ((cz + dz + 0.5) * (1 << CELL_SHIFT) - z) * metresPerBlock;
                 double along = px * sx + pz * sz, across = -px * sz + pz * sx;
@@ -169,7 +169,7 @@ public final class Deformation {
                 // the normal is (−sz, sx) in x, z; north is −z
                 add(cx + dx, cz + dz, perpendicular * -sz, -(perpendicular * sx), up);
             }
-        }
+        });
     }
 
     /**
@@ -188,13 +188,13 @@ public final class Deformation {
         int reach = (int) Math.min(MAX_REACH_CELLS, Math.ceil(REACH_DEPTHS * depthM / cellM));
         int cx = (int) Math.floor(x) >> CELL_SHIFT, cz = (int) Math.floor(z) >> CELL_SHIFT;
         double[] u = new double[3];
-        for (int dz = -reach; dz <= reach; dz++) {
+        queue(reach, dz -> {
             for (int dx = -reach; dx <= reach; dx++) {
                 double e = ((cx + dx + 0.5) * (1 << CELL_SHIFT) - x) * metresPerBlock, n = -((cz + dz + 0.5) * (1 << CELL_SHIFT) - z) * metresPerBlock;
                 me.alex4386.typhon.core.stress.Okada85.pointShear(e * se + n * sn, -e * sn + n * se, depthM, dipRad, rakeRad, potencyM3, poisson, u);
                 add(cx + dx, cz + dz, u[0] * se - u[1] * sn, u[0] * sn + u[1] * se, u[2]);
             }
-        }
+        });
     }
 
     /**
@@ -214,13 +214,68 @@ public final class Deformation {
         int reach = (int) Math.min(MAX_REACH_CELLS, Math.ceil(REACH_DEPTHS * depthM / cellM));
         int cx = (int) Math.floor(x) >> CELL_SHIFT, cz = (int) Math.floor(z) >> CELL_SHIFT;
         double[] u = new double[3];
-        for (int dz = -reach; dz <= reach; dz++) {
+        queue(reach, dz -> {
             for (int dx = -reach; dx <= reach; dx++) {
                 double e = ((cx + dx + 0.5) * (1 << CELL_SHIFT) - x) * metresPerBlock, n = -((cz + dz + 0.5) * (1 << CELL_SHIFT) - z) * metresPerBlock;
                 me.alex4386.typhon.core.stress.Okada85.pointTensile(e * se + n * sn, -e * sn + n * se, depthM, dipRad, potencyM3, poisson, u);
                 add(cx + dx, cz + dz, u[0] * se - u[1] * sn, u[0] * sn + u[1] * se, u[2]);
             }
+        });
+    }
+
+    // ---- sources worked off within the budget ----
+
+    /** One row (dz) of a source's square of cells. */
+    private interface Row {
+        void run(int dz);
+    }
+
+    /** A source not yet added in full: its rows from {@code dz} to {@code reach}. */
+    private static final class Pending {
+        final int reach;
+        final Row row;
+        int dz;
+
+        Pending(int reach, Row row) {
+            this.reach = reach;
+            this.row = row;
+            this.dz = -reach;
         }
+    }
+
+    private final java.util.ArrayDeque<Pending> pending = new java.util.ArrayDeque<>();
+    /**
+     * Whether sources wait to be added within a step budget ({@link #drain}): the plumbing of a world
+     * sets it, so that a failure does not move the ground in one go. Off, a source is added at once.
+     */
+    public boolean deferred;
+
+    private void queue(int reach, Row row) {
+        Pending p = new Pending(reach, row);
+        if (!deferred) {
+            for (; p.dz <= reach; p.dz++) row.run(p.dz);
+            return;
+        }
+        pending.addLast(p);
+    }
+
+    /** Adds the sources that wait, row by row in the order they came, while the budget lasts. */
+    public void drain(me.alex4386.typhon.core.engine.StepBudget budget) {
+        while (!pending.isEmpty() && !budget.spent()) {
+            Pending p = pending.peekFirst();
+            if (p.dz > p.reach) {
+                pending.pollFirst();
+                continue;
+            }
+            p.row.run(p.dz++);
+            // about a microsecond and a half per cell of a row (an Okada point source and a patch lookup)
+            budget.work(2 * (2 * p.reach + 1));
+        }
+    }
+
+    /** Sources not yet added in full. */
+    public int pendingSources() {
+        return pending.size();
     }
 
     /** The accumulated displacement of the column of a block into {@code out}: east, north, up (m). */
@@ -242,6 +297,8 @@ public final class Deformation {
     }
 
     void beforeSave() {
+        // what still waits is added before the save, so that no save holds half a source (flagged: not within a budget)
+        drain(me.alex4386.typhon.core.engine.StepBudget.unlimited());
         for (Patch p : patches.values()) {
             if (!p.dirty) continue;
             p.dirty = false;

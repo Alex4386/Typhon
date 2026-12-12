@@ -91,7 +91,8 @@ class CoarseSprintTest {
 
     /**
      * Saved while it runs, the sprint keeps nothing of its column: the save has the bodies' excess where
-     * it was, and after a load the sprint starts again. A save while it writes back finishes the write-back first.
+     * it was, and after a load the sprint starts again. A save while it writes back keeps the column and the cursor, and the
+     * write-back goes on after a load.
      */
     @Test
     void savesNeverHoldHalfASprint() throws IOException {
@@ -122,10 +123,25 @@ class CoarseSprintTest {
         assertEquals(excess, rig.world.reservoir(body.id).excessM3, 1e-9);
         assertEquals(JsonParser.parseString(before).getAsJsonObject().get("budget"), saved.get("budget"), "a sprint under way booked nothing");
 
-        // a save while the column is written back finishes the write-back first
+        // a save while the column is written back writes nothing more: it keeps the column and the cursor, and the write-back goes
+        // on after a load, within the budget
         for (int i = 0; i < 100_000 && (p.coarse == null || !p.coarse.finished || p.coarse.writeLayer == 0); i++) p.step(1, new StepBudget(200_000));
         assertTrue(p.coarse != null && p.coarse.finished && p.coarse.writeLayer > 0, "the write-back is part way");
+        int layer = p.coarse.writeLayer, ring = p.coarse.writeRing;
         rig.world.beforeSave();
+        assertTrue(p.writingBack(), "the save forced nothing");
+        assertEquals(layer, p.coarse.writeLayer);
+        assertEquals(ring, p.coarse.writeRing);
+        JsonObject writing = p.toJson();
+        assertTrue(writing.getAsJsonObject("sprint").get("writing").isJsonObject(), "the save has the column");
+        p.load(writing);
+        assertTrue(p.writingBack(), "after the load the write-back goes on");
+        assertEquals(layer, p.coarse.writeLayer);
+        // a cancel does not finish it at once either
+        p.cancelSprint();
+        assertTrue(p.writingBack(), "a cancel lets the write-back finish within the budget");
+        for (int i = 0; i < 100_000 && p.writingBack(); i++) p.step(1, new StepBudget(200_000));
+        assertFalse(p.writingBack());
         assertNull(p.sprintStatus(), "the sprint ended");
         assertEquals(300 + 100, p.ageS / Plumbing.YEAR_S, 0.01);
         assertEquals(0, rig.volumeGap(), 1e-6 * p.budget().get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME), "the volume books close");

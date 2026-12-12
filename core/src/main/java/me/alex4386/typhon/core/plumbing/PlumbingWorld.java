@@ -76,6 +76,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         });
         this.finder = new ReservoirFinder(cells);
         this.deformation = new Deformation(store);
+        this.deformation.deferred = true;
         this.stress = new me.alex4386.typhon.core.stress.StressCells(store);
         // the stress field follows the load on the ground and the water in the pores, when they change
         if (surface != null) {
@@ -127,9 +128,22 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** Takes a volcano out of the world: freeze it first if its magma is not to stay as it is. */
     public void remove(Plumbing plumbing) {
         volcanoes.remove(plumbing);
+        if (plumbing.writingBack()) {
+            // a coarse sprint writing its column back finishes within the step budget, then the freeze asked for runs; its
+            // bodies stay its own until then
+            leaving.add(plumbing);
+            return;
+        }
+        release(plumbing);
+    }
+
+    private void release(Plumbing plumbing) {
         for (Reservoir r : finder.reservoirs) if (r.ownerUid == plumbing.uid) r.ownerUid = 0;
         cells.membershipChanged = true; // its reservoirs find a new owner
     }
+
+    /** Volcanoes taken out of the world whose coarse sprint is still writing its column back. */
+    private final ArrayList<Plumbing> leaving = new ArrayList<>();
 
     public List<Plumbing> volcanoes() {
         return java.util.Collections.unmodifiableList(volcanoes);
@@ -316,7 +330,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     public void step(double clockS, StepBudget budget) {
         double dt = this.clockS == this.clockS ? Math.max(0, clockS - this.clockS) : 0;
         this.clockS = clockS;
-        if (volcanoes.isEmpty() && cells.sectionCount() == 0) return;
+        if (volcanoes.isEmpty() && leaving.isEmpty() && cells.sectionCount() == 0) return;
         if (marksStale) remark();
         requestColumns();
         evolve(budget);
@@ -331,6 +345,14 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             finder.heirs.clear();
         }
         for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).step(dt, budget);
+        // the ground the failures and bodies of this step moved, within what is left of the budget (or the next steps')
+        deformation.drain(budget);
+        for (int i = 0; i < leaving.size() && !budget.spent(); i++) {
+            Plumbing p = leaving.get(i);
+            if (!p.stepWriteBack(budget)) continue;
+            leaving.remove(i--);
+            release(p);
+        }
         lagS = 0;
     }
 
@@ -822,7 +844,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
 
     @Override
     public void beforeSave() {
-        // a coarse sprint writing its column back finishes first: half a column on disk would be read as the world
+        // a coarse sprint writing its column back is saved as it stands, with the cursor that writes the rest (Plumbing.toJson)
         for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).beforeSave();
         cells.beforeSave();
         deformation.beforeSave();
