@@ -196,6 +196,7 @@ public final class TyphonPlugin extends JavaPlugin {
         // Plugin shutdown logic
         try {
             closeVolcanoes();
+            TyphonWork.shutdown();
             vbl.shutdown();
             visualChannel.shutdown();
             events.shutdown();

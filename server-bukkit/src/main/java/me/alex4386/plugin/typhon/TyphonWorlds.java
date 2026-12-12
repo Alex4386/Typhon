@@ -262,6 +262,16 @@ public final class TyphonWorlds implements Listener {
      * Everywhere else this thread owns every chunk and serves them at once.
      */
     private static void tick() {
+        long started = System.nanoTime();
+        try {
+            tickWorlds();
+        } finally {
+            // the host's own queued work takes what the worlds left of the same budget
+            TyphonWork.tick((long) (SETTINGS.get(Settings.BUDGET_TICK_MILLIS) * 1e6), System.nanoTime() - started);
+        }
+    }
+
+    private static void tickWorlds() {
         tickCount++;
         int n = 0;
         UUID[] ids = new UUID[worlds.size()];
@@ -282,10 +292,19 @@ public final class TyphonWorlds implements Listener {
             World world = Bukkit.getWorld(id);
             long[] steam = null;
             int effects;
+            Gate gate = gate(runtime);
+            if (TyphonMultithreading.isPaperMultithread && !gate.enter()) {
+                // a region serves this world now: it is not waited for; the world's clock takes this tick with its next
+                gate.missed++;
+                continue;
+            }
+            try {
             synchronized (runtime) {
                 applyChanges(id, runtime);
                 if (world != null && (tickCount & 15) == 0) viewers(world, runtime);
-                runtime.tick(1, slices[i]);
+                int ticks = 1 + gate.missed;
+                gate.missed = 0;
+                runtime.tick(ticks, slices[i]);
                 if (!TyphonMultithreading.isPaperMultithread) runtime.serveAll();
                 if (!runtime.express.steam.isEmpty()) {
                     steam = runtime.express.steam.toLongArray();
@@ -303,17 +322,112 @@ public final class TyphonWorlds implements Listener {
                 runtime.pendingChunks(key -> {
                     if (!flying.add(key)) return;
                     int cx = me.alex4386.typhon.core.platform.Keys.columnX(key), cz = me.alex4386.typhon.core.platform.Keys.columnZ(key);
-                    Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, world, cx, cz, task -> {
-                        try {
-                            synchronized (runtime) {
-                                if (!runtime.closed()) runtime.serve(cx, cz);
-                            }
-                        } finally {
-                            flying.remove(key);
-                        }
-                    });
+                    Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, world, cx, cz, task -> serve(world, runtime, cx, cz, key, flying));
                 });
             }
+            } finally {
+                if (TyphonMultithreading.isPaperMultithread) gate.leave();
+            }
+        }
+    }
+
+    /**
+     * Folia: a region serves one chunk of a world. It never waits for the world's tick or another
+     * region's serve: while either runs, the serve goes again in the region's next tick.
+     */
+    private static void serve(World world, WorldRuntime runtime, int cx, int cz, long key, java.util.Set<Long> flying) {
+        if (runtime.closed()) {
+            flying.remove(key);
+            return;
+        }
+        Gate gate = gate(runtime);
+        if (!gate.enter()) {
+            Bukkit.getRegionScheduler().runDelayed(TyphonPlugin.plugin, world, cx, cz, task -> serve(world, runtime, cx, cz, key, flying), 1L);
+            return;
+        }
+        try {
+            synchronized (runtime) {
+                drainChunkEvents(runtime, key);
+                if (!runtime.closed()) runtime.serve(cx, cz);
+            }
+        } finally {
+            gate.leave();
+            flying.remove(key);
+        }
+    }
+
+    /**
+     * Folia: who is in a world's runtime on the hot paths (its tick, a region's serve, chunk loads),
+     * taken without waiting; whoever does not get it comes back later instead of blocking its thread.
+     * Other paths (commands, tools) still take the runtime's monitor, and those wait only for each other
+     * and for the one holder of the gate.
+     */
+    private static final class Gate {
+        private final java.util.concurrent.atomic.AtomicBoolean held = new java.util.concurrent.atomic.AtomicBoolean();
+        /** Ticks of the world the global tick did not get the gate for: the next tick takes them. Global thread only. */
+        int missed;
+        /** Chunk loads and unloads not yet told, by chunk, in the order they came. */
+        final Map<Long, java.util.concurrent.ConcurrentLinkedQueue<Boolean>> chunkEvents = new ConcurrentHashMap<>();
+
+        boolean enter() {
+            return held.compareAndSet(false, true);
+        }
+
+        void leave() {
+            held.set(false);
+        }
+    }
+
+    private static final Map<WorldRuntime, Gate> gates = new ConcurrentHashMap<>();
+
+    private static Gate gate(WorldRuntime runtime) {
+        return gates.computeIfAbsent(runtime, k -> new Gate());
+    }
+
+    /** Tells the runtime the loads and unloads of one chunk that are waiting, in order. The caller holds the gate. */
+    private static void drainChunkEvents(WorldRuntime runtime, long key) {
+        java.util.concurrent.ConcurrentLinkedQueue<Boolean> events = gate(runtime).chunkEvents.get(key);
+        if (events == null) return;
+        int cx = me.alex4386.typhon.core.platform.Keys.columnX(key), cz = me.alex4386.typhon.core.platform.Keys.columnZ(key);
+        for (Boolean loaded = events.poll(); loaded != null; loaded = events.poll()) {
+            if (runtime.closed()) continue;
+            if (loaded) runtime.chunkLoaded(cx, cz);
+            else runtime.chunkUnloaded(cx, cz);
+        }
+        gate(runtime).chunkEvents.remove(key, events);
+    }
+
+    /**
+     * A chunk loaded or unloaded: told to the runtime now where nothing else is in it, else queued and
+     * told by a task of the chunk's region (Folia), in the order they came.
+     */
+    private static void chunkEvent(World world, WorldRuntime runtime, int cx, int cz, boolean loaded) {
+        if (!TyphonMultithreading.isPaperMultithread || Thread.holdsLock(runtime)) {
+            synchronized (runtime) {
+                if (loaded) runtime.chunkLoaded(cx, cz);
+                else runtime.chunkUnloaded(cx, cz);
+            }
+            return;
+        }
+        long key = me.alex4386.typhon.core.platform.Keys.column(cx, cz);
+        Gate gate = gate(runtime);
+        gate.chunkEvents.computeIfAbsent(key, k -> new java.util.concurrent.ConcurrentLinkedQueue<>()).add(loaded);
+        tellChunk(world, runtime, cx, cz, key);
+    }
+
+    private static void tellChunk(World world, WorldRuntime runtime, int cx, int cz, long key) {
+        Gate gate = gate(runtime);
+        if (!gate.chunkEvents.containsKey(key)) return;
+        if (!gate.enter()) {
+            Bukkit.getRegionScheduler().runDelayed(TyphonPlugin.plugin, world, cx, cz, task -> tellChunk(world, runtime, cx, cz, key), 1L);
+            return;
+        }
+        try {
+            synchronized (runtime) {
+                drainChunkEvents(runtime, key);
+            }
+        } finally {
+            gate.leave();
         }
     }
 
@@ -481,6 +595,7 @@ public final class TyphonWorlds implements Listener {
         synchronized (runtime) {
             runtime.close();
         }
+        gates.remove(runtime);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -492,18 +607,14 @@ public final class TyphonWorlds implements Listener {
     public void onChunkLoad(ChunkLoadEvent event) {
         WorldRuntime runtime = worlds.get(event.getWorld().getUID());
         if (runtime == null) return;
-        synchronized (runtime) {
-            runtime.chunkLoaded(event.getChunk().getX(), event.getChunk().getZ());
-        }
+        chunkEvent(event.getWorld(), runtime, event.getChunk().getX(), event.getChunk().getZ(), true);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onChunkUnload(ChunkUnloadEvent event) {
         WorldRuntime runtime = worlds.get(event.getWorld().getUID());
         if (runtime == null) return;
-        synchronized (runtime) {
-            runtime.chunkUnloaded(event.getChunk().getX(), event.getChunk().getZ());
-        }
+        chunkEvent(event.getWorld(), runtime, event.getChunk().getX(), event.getChunk().getZ(), false);
     }
 
     // ---- block changes: the cached reads of the world hear of every one Bukkit reports ----

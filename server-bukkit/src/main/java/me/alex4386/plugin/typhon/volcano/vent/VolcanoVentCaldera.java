@@ -4,6 +4,10 @@ import me.alex4386.plugin.typhon.TyphonBlueMapUtils;
 import me.alex4386.plugin.typhon.TyphonPlugin;
 import me.alex4386.plugin.typhon.TyphonScheduler;
 import me.alex4386.plugin.typhon.TyphonUtils;
+import me.alex4386.plugin.typhon.TyphonWork;
+import me.alex4386.typhon.core.job.Jobs;
+import me.alex4386.typhon.core.job.Place;
+import me.alex4386.typhon.core.job.Priority;
 import me.alex4386.plugin.typhon.volcano.ash.VolcanoPyroclasticFlow;
 import me.alex4386.plugin.typhon.volcano.bomb.VolcanoBomb;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
@@ -49,7 +53,8 @@ public class VolcanoVentCaldera {
     VolcanoEruptStyle backedupStyle = VolcanoEruptStyle.STROMBOLIAN;
 
     int currentIteration = 0;
-    Map<Chunk, List<Block>> currentIterationPerChunks = new HashMap<>();
+    /** The columns of the ring step under way, by chunk ({@code cx << 32 | cz}); a chunk's entry goes once its columns are dug. */
+    Map<Long, List<Block>> currentIterationPerChunks = new java.util.concurrent.ConcurrentHashMap<>();
 
     VolcanoVentCaldera(VolcanoVent vent) {
         this.vent = vent;
@@ -249,46 +254,56 @@ public class VolcanoVentCaldera {
             }
 
             List<Block> blocks = VolcanoMath.getCircle(this.baseBlock, this.currentRadius);
-            Set<Chunk> chunks = new HashSet<>();
-
+            // by chunk from the coordinates (Block.getChunk() would load it), in one pass
+            Map<Long, List<Block>> byChunk = new LinkedHashMap<>();
             for (Block block : blocks) {
-                chunks.add(block.getChunk());
+                byChunk.computeIfAbsent(chunkKey(block.getX() >> 4, block.getZ() >> 4), k -> new ArrayList<>()).add(block);
             }
-
-            for (Chunk chunk : chunks) {
-                List<Block> list = new ArrayList<>();
-                for (Block block : blocks) {
-                    if (block.getChunk().equals(chunk)) {
-                        list.add(block);
+            this.currentIterationPerChunks.putAll(byChunk);
+            for (Map.Entry<Long, List<Block>> e : byChunk.entrySet()) {
+                long key = e.getKey();
+                int cx = (int) (key >> 32), cz = (int) key;
+                int[] at = {0};
+                boolean[] asked = {false};
+                org.bukkit.World world = this.baseBlock.getWorld();
+                // each chunk's columns are dug on the thread that owns it, a budget's worth a tick
+                TyphonWork.QUEUE.submit(Jobs.of(budget -> {
+                    List<Block> list = this.currentIterationPerChunks.get(key);
+                    if (list == null) return true;
+                    if (!world.isChunkLoaded(cx, cz)) {
+                        // loaded by the server's own chunk system, never on this thread; the job waits for it
+                        if (!asked[0]) {
+                            asked[0] = true;
+                            world.getChunkAtAsync(cx, cz);
+                        }
+                        return false;
                     }
-                }
-
-                this.currentIterationPerChunks.put(chunk, list);
-
-                TyphonScheduler.run(chunk, () -> {
-                    this.runSessionPerChunk(chunk);
-                });
+                    while (at[0] < list.size() && !budget.spent()) {
+                        this.excavateColumn(list.get(at[0]++));
+                        budget.work(8);
+                    }
+                    if (at[0] < list.size()) return false;
+                    this.currentIterationPerChunks.remove(key);
+                    return true;
+                }).at(new Place(world, cx, cz)).withPriority(Priority.LOW).named("caldera ring"));
             }
         }
     }
 
-    public void runSessionPerChunk(Chunk chunk) {
-        List<Block> list = this.currentIterationPerChunks.get(chunk);
-        if (list == null) return;
+    private static long chunkKey(int cx, int cz) {
+        return (long) cx << 32 | cz & 0xffffffffL;
+    }
 
-        for (Block block:list) {
-            Block targetBlock = TyphonUtils.getHighestRocklikes(block);
-            int targetY = this.getCurrentTargetY(block);
-            if (targetBlock.getY() <= targetY) continue;
+    private void excavateColumn(Block block) {
+        Block targetBlock = TyphonUtils.getHighestRocklikes(block);
+        int targetY = this.getCurrentTargetY(block);
+        if (targetBlock.getY() <= targetY) return;
 
-            int excavated = this.excavateUntilSpecificY(targetBlock, targetY);
-            if (excavated > 0) {
-                this.vent.record.addEjectaVolume(excavated, this.ejectaRecordIdx);
-                notProcessedEjecta += excavated;
-            }
+        int excavated = this.excavateUntilSpecificY(targetBlock, targetY);
+        if (excavated > 0) {
+            this.vent.record.addEjectaVolume(excavated, this.ejectaRecordIdx);
+            notProcessedEjecta += excavated;
         }
-
-        this.currentIterationPerChunks.remove(chunk);
     }
 
     /* ====== STATUS ====== */
