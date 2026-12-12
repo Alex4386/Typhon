@@ -688,13 +688,27 @@ Budgeted later the same day:
 - Create no longer saves the world either: it writes only the new `volcano.json`, on the store's
   writer (`WorldRuntime.writeVolcano`).
 
+Budgeted on 2026-12-13:
+
+- Express: a sheet's new footprint is built a row at a time; the old shape stays drawn until it
+  is complete. The sections it left or took are wanted again a budget's worth at a time.
+- Water: a hydrothermal chunk does its lateral flow a level of cells at a time and then its
+  columns one at a time; the lateral flow of the whole chunk ends before its first column. The
+  sweep reads the clock at every chunk. A broken column whose patch is not there yet waits until
+  the patch is derived within the budget. A patch's cells are derived one at a time.
+- Sheets: the list of cells a delivery or a hand-over works on is built a piece at a time, from
+  the sheet's geometry when the job began.
+- Serve: the clock is read at every section of a chunk, since what the engines do with a section
+  is not counted in work units.
+
 Still unbudgeted (2026-12-12):
 
 - a region read on demand (a miss in the middle of a step), and the parse of a region;
 - world open;
 - the save's copy of the arrays (one tick);
 - `requestStyle` and the sync `styleOnReservoir` (no command uses them);
-- the vents' surface refresh (v0, every 500 ms).
+- one column of a hydrothermal chunk, one section an engine observes, a patch's edges, classing
+  and stability (about 1 to 3 ms each in an exact sprint at the default scale).
 
 `Diagnostics` (S1) is a host-free class of pure text reports — `cell(x, y, z)` (every raw value of
 `Fields.sample`) and `engines()` (the `EngineStats` table) — so that the steps before the command
