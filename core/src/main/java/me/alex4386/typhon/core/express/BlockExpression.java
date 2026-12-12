@@ -377,19 +377,28 @@ public final class BlockExpression implements Engine {
         this.clockS = clockS;
         if (!booted) boot();
         breachOn = settings.get(Settings.EFFECTS_BREACH) != 0;
+        // the sections that changed and the heat sections that baked are worked off while the budget
+        // lasts (at least one of each); the rest wait, still flagged, for the next step
         if (!cells.changed.isEmpty()) {
-            for (int i = 0; i < cells.changed.size(); i++) {
-                MagmaCells.Section sec = cells.changed.get(i);
+            int i = 0;
+            do {
+                MagmaCells.Section sec = cells.changed.get(i++);
                 sec.expressDirty = false;
                 Open o = open(sec.key);
                 bind(o, sec);
                 want(o);
-            }
-            cells.changed.clear();
+                budget.work(8);
+            } while (i < cells.changed.size() && !budget.spent());
+            if (i == cells.changed.size()) cells.changed.clear();
+            else cells.changed.subList(0, i).clear();
         }
         if (!heat.baked.isEmpty()) {
-            for (long key : heat.baked) bakeDue(key);
-            heat.baked.clear();
+            var it = heat.baked.iterator();
+            do {
+                long key = it.nextLong();
+                it.remove();
+                if (bakeDue(key)) budget.work(64);
+            } while (it.hasNext() && !budget.spent());
         }
         items();
         process(budget);
@@ -397,12 +406,13 @@ public final class BlockExpression implements Engine {
     }
 
     /** Flags the cells of a heat section that passed the aureole grade and were not baked yet. */
-    private void bakeDue(long key) {
+    /** Flags the cells of a baked heat section that are due to bake; false when there was nothing to scan. */
+    private boolean bakeDue(long key) {
         HeatSection hs = heat.section(key);
         float[] peaks = hs == null ? null : heat.peaks(hs);
-        if (peaks == null) return;
+        if (peaks == null) return false;
         MagmaCells.Section sec = cells.sectionFor(Keys.sectionX(key) << 4, Keys.sectionY(key) << 4, Keys.sectionZ(key) << 4);
-        if (sec == null || sec.flags.length != peaks.length) return;
+        if (sec == null || sec.flags.length != peaks.length) return false;
         boolean any = false;
         for (int i = 0; i < peaks.length; i++) {
             if (peaks[i] < HeatField.AUREOLE_C || (sec.flags[i] & (MagmaCells.BAKE_DUE | MagmaCells.BAKED)) != 0) continue;
@@ -410,6 +420,7 @@ public final class BlockExpression implements Engine {
             any = true;
         }
         if (any) cells.touch(sec);
+        return true;
     }
 
     // ---- sheets: what is drawn of dikes, sills, conduits and cavity flows ----
