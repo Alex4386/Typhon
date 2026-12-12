@@ -409,8 +409,8 @@ public class VolcanoVent {
                                     + "/"
                                     + chunks.size()
                                     + ")");
-                    Chunk chunk = world.getChunkAt((int) chunkData.x, (int) chunkData.z);
-                    if (!chunk.isLoaded()) chunk.load();
+                    // asked of the server's asynchronous chunk system, never loaded on this thread
+                    if (!world.isChunkLoaded((int) chunkData.x, (int) chunkData.z)) world.getChunkAtAsync((int) chunkData.x, (int) chunkData.z);
                     i++;
                 }
             }
@@ -460,6 +460,11 @@ public class VolcanoVent {
             
         List<Block> newCachedVentBlocks = new ArrayList<>();
         for (Block block : this.cachedVentBlocks) {
+            // a block in a chunk that is not loaded keeps what was known of it: reading it would load the chunk here
+            if (!block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)) {
+                newCachedVentBlocks.add(block);
+                continue;
+            }
             if (block.getType() == Material.LAVA) {
                 newCachedVentBlocks.add(block);
                 continue;
