@@ -164,8 +164,16 @@ public final class WorldService {
      */
     public void serve(int chunkX, int chunkZ, HostWorld world, StepBudget budget) {
         long key = Keys.column(chunkX, chunkZ);
-        // writes first: what is read after them is what the world now holds
-        writes.flush(chunkX, chunkZ, world);
+        // writes first: what is read after them is what the world now holds. Writes the budget does not
+        // reach wait for the next serve, and so do the chunk's reads
+        if (!writes.flush(chunkX, chunkZ, world, budget)) {
+            Work waitingWork = ready.get(key);
+            if (waitingWork != null) {
+                if (waitingWork.urgent) urgent.enqueue(key);
+                else order.enqueue(key);
+            }
+            return;
+        }
         if (reads.pendingColumns() > 0) reads.flushChunk(chunkX, chunkZ);
         Work w = ready.remove(key);
         if (w == null) return;
@@ -200,9 +208,9 @@ public final class WorldService {
             budget.work(SURFACE_UNITS);
         }
         int kept = 0;
-        // once one section of the chunk is read, the rest asked for go too, past the tick's limit: a
-        // host reads a chunk at a time (Paper takes a snapshot of the whole chunk), and a chunk served
-        // over several ticks pays for that every tick
+        // once one section of the chunk is read, the rest asked for go too, past the tick's count of
+        // sections (a host reads a chunk at a time: Paper takes a snapshot of the whole chunk), but
+        // never past the time budget
         boolean begun = false;
         for (int i = 0; i < w.n; i++) {
             long section = w.sections[i];
@@ -211,7 +219,7 @@ public final class WorldService {
             long start = System.nanoTime();
             if (outside) {
                 Arrays.fill(kinds, (byte) BlockKind.AIR.ordinal()); // no block exists there, loaded or not
-            } else if (!begun && (budget.spent() || limited()) || !world.readSection(chunkX, sy, chunkZ, kinds)) {
+            } else if (budget.spent() || !begun && limited() || !world.readSection(chunkX, sy, chunkZ, kinds)) {
                 w.sections[kept++] = section;
                 continue;
             } else {
@@ -238,7 +246,7 @@ public final class WorldService {
 
     /** Serves queued chunks, urgent ones first, until the budget is spent: for hosts with one world thread. */
     public void serveAll(HostWorld world, StepBudget budget) {
-        writes.flushAll(world);
+        writes.flushAll(world, budget);
         reads.flushNow();
         for (int n = urgent.size(); n > 0 && !budget.spent(); n--) {
             long key = urgent.dequeueLong();

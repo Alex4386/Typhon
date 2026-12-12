@@ -1,5 +1,7 @@
 package me.alex4386.typhon.core.engine;
 
+import me.alex4386.typhon.core.job.StepBudget;
+
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
@@ -58,7 +60,8 @@ public final class BlockWriter {
     }
 
     private static final class Chunk {
-        int n;
+        /** Writes before {@code head} are made; those from it on wait (a flush the budget cut short). */
+        int head, n;
         int[] x = new int[16], y = new int[16], z = new int[16];
         byte[] kind = new byte[16], mode = new byte[16], cls = new byte[16], axis = new byte[16];
 
@@ -234,13 +237,43 @@ public final class BlockWriter {
      * then the receipts in the order the writes were queued. The caller owns the chunk.
      */
     public void flush(int chunkX, int chunkZ, HostWorld world) {
-        Chunk chunk = chunks.remove(Keys.column(chunkX, chunkZ));
-        if (chunk == null) return;
-        int n = chunk.n, places = 0, alters = 0;
-        grow(n);
+        flush(chunkX, chunkZ, world, null);
+    }
+
+    /** Writes made per batch of a budgeted flush, between looks at the budget. */
+    static final int BATCH = 32;
+    /** Work units a write is charged: a host's block write with its checks is a few µs. */
+    static final int WRITE_UNITS = 4;
+
+    /**
+     * {@link #flush(int, int, HostWorld)} within a budget: the writes go in batches of
+     * {@value #BATCH} in the order they were queued, and those the budget does not reach stay queued
+     * for the next flush.
+     *
+     * @param budget null for no limit
+     * @return true when the chunk has nothing left queued
+     */
+    public boolean flush(int chunkX, int chunkZ, HostWorld world, StepBudget budget) {
+        long key = Keys.column(chunkX, chunkZ);
+        Chunk chunk = chunks.get(key);
+        if (chunk == null) return true;
+        while (chunk.head < chunk.n) {
+            if (budget != null && budget.spent()) return false;
+            int from = chunk.head, to = budget == null ? chunk.n : Math.min(chunk.n, from + BATCH);
+            flush(chunk, chunkX, chunkZ, world, from, to);
+            chunk.head = to;
+            if (budget != null) budget.work((to - from) * WRITE_UNITS);
+        }
+        chunks.remove(key);
+        return true;
+    }
+
+    private void flush(Chunk chunk, int chunkX, int chunkZ, HostWorld world, int from, int to) {
+        int places = 0, alters = 0;
+        grow(to - from);
         int lastSection = Integer.MIN_VALUE;
         boolean sectionLoaded = false;
-        for (int i = 0; i < n; i++) {
+        for (int i = from; i < to; i++) {
             int x = chunk.x[i], y = chunk.y[i], z = chunk.z[i];
             byte mode = chunk.mode[i];
             if (y >> 4 != lastSection) {
@@ -268,7 +301,7 @@ public final class BlockWriter {
                     }
                 }
             }
-            done[i] = ok;
+            done[i - from] = ok;
             if (!ok) continue;
             if (mode == MODE_ALTER) {
                 ax[alters] = x;
@@ -288,19 +321,48 @@ public final class BlockWriter {
         }
         if (places > 0) world.place(places, px, py, pz, pk, pm, pa);
         if (alters > 0) world.alter(alters, ax, ay, az, ao);
-        for (int i = 0; i < n; i++) {
+        for (int i = from; i < to; i++) {
             int cls = chunk.cls[i];
-            if (done[i]) written[cls]++;
+            boolean ok = done[i - from];
+            if (ok) written[cls]++;
             else refused[cls]++;
             Receipt receipt = receipts[cls];
-            if (receipt != null) receipt.written(chunk.x[i], chunk.y[i], chunk.z[i], chunk.kind[i], chunk.mode[i], done[i]);
+            if (receipt != null) receipt.written(chunk.x[i], chunk.y[i], chunk.z[i], chunk.kind[i], chunk.mode[i], ok);
         }
     }
 
     /** {@link #flush} for every chunk with queued writes: for hosts where one thread owns the whole world. */
     public void flushAll(HostWorld world) {
-        if (chunks.isEmpty()) return;
-        long[] keys = chunks.keySet().toLongArray();
-        for (long key : keys) flush(Keys.columnX(key), Keys.columnZ(key), world);
+        flushAll(world, null);
     }
+
+    /**
+     * {@link #flushAll(HostWorld)} within a budget (null: none): chunk after chunk, a chunk's writes
+     * in batches, the rest left queued. The chunk the budget ran out in goes first next time.
+     *
+     * @return true when nothing is left queued
+     */
+    public boolean flushAll(HostWorld world, StepBudget budget) {
+        if (chunks.isEmpty()) return true;
+        long[] keys = chunks.keySet().toLongArray();
+        if (budget != null && resumeAt != Long.MIN_VALUE) {
+            // the chunk cut short last time first, so that its writes are not passed over
+            for (int i = 0; i < keys.length; i++) if (keys[i] == resumeAt) {
+                keys[i] = keys[0];
+                keys[0] = resumeAt;
+                break;
+            }
+        }
+        resumeAt = Long.MIN_VALUE;
+        for (long key : keys) {
+            if (!flush(Keys.columnX(key), Keys.columnZ(key), world, budget)) {
+                resumeAt = key;
+                return false;
+            }
+        }
+        return chunks.isEmpty();
+    }
+
+    /** The chunk a budgeted {@link #flushAll} stopped in. */
+    private long resumeAt = Long.MIN_VALUE;
 }
