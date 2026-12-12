@@ -1518,6 +1518,7 @@ public final class Plumbing {
         ScaleDomain domain = domainOf.get();
         if (domain == null) return null;
         ready();
+        if (!firstSeismicity(domain, null)) return null; // not read yet: the step reads it
         return seismicity(domain).load(x, y, z);
     }
 
@@ -1526,6 +1527,7 @@ public final class Plumbing {
         ScaleDomain domain = domainOf.get();
         if (domain == null) return List.of();
         ready();
+        if (!firstSeismicity(domain, null)) return List.of(); // not read yet: the step reads it
         return seismicity(domain).closest(n);
     }
 
@@ -1929,6 +1931,8 @@ public final class Plumbing {
         }
         // a freeze under way cools the cells first; the live model waits for it as for a write-back
         if (!stepFreeze(work)) return;
+        // the first stress field after a load reads its ground within the budget; the live model waits for it
+        if (!firstSeismicity(domain, work)) return;
         // sheets that ended are handed to the cells before any new cooling
         stepHanding(work);
         if (!markTrace(domain, work)) return;
@@ -2152,17 +2156,45 @@ public final class Plumbing {
         return Math.cbrt(3 * volumeM3 / (4 * Math.PI));
     }
 
-    /** The volcano's {@link Seismicity}: made again (all margins unknown) when the crust, the grid or a constant of it changed. */
-    private Seismicity seismicity(ScaleDomain domain) {
+    /**
+     * Whether the volcano has a {@link Seismicity}. With none (after a load) the first one's ground is
+     * read here: within {@code work}, or not at all with null (a reader outside the step only starts it).
+     */
+    private boolean firstSeismicity(ScaleDomain domain, StepBudget work) {
+        if (seismicity != null) return true;
+        if (building == null) {
+            stressRings = Math.max(stressRings, ringsFor(bodies(domain), domain));
+            building = newBuild(domain);
+        }
+        if (work == null || !building.step(work)) return false;
+        install();
+        return true;
+    }
+
+    private SeismicityBuild newBuild(ScaleDomain domain) {
+        return newBuild(seismicityOf(domain), domain);
+    }
+
+    private SeismicityBuild newBuild(Object[] of, ScaleDomain domain) {
+        return new SeismicityBuild(of, domain, (Double) of[5], (Double) of[6], (Double) of[7]);
+    }
+
+    /** What a Seismicity is made of: when any of it changes, it is made again. */
+    private Object[] seismicityOf(ScaleDomain domain) {
         double friction = settings.get(Settings.STRESS_FRICTION), residual = settings.get(Settings.STRESS_RESIDUAL_FRICTION);
         double differential = settings.get(Settings.STRESS_REGIONAL_DIFFERENTIAL);
+        return new Object[] {site.crust, domain.grid, world.bottomY(), mu, nu, friction, residual, differential, site.stressAzimuthRad, stressRings};
+    }
+
+    /** The volcano's {@link Seismicity}: made again (all margins unknown) when the crust, the grid or a constant of it changed. */
+    private Seismicity seismicity(ScaleDomain domain) {
         if (seismicity == null) stressRings = Math.max(stressRings, ringsFor(bodies(domain), domain));
-        Object[] of = {site.crust, domain.grid, world.bottomY(), mu, nu, friction, residual, differential, site.stressAzimuthRad, stressRings};
+        Object[] of = seismicityOf(domain);
         if (seismicity != null && java.util.Arrays.equals(of, seismicityMadeOf)) {
             building = null; // a rebuild for a constant that changed back is not needed
             return seismicity;
         }
-        if (building == null || !java.util.Arrays.equals(of, building.of)) building = new SeismicityBuild(of, domain, friction, residual, differential);
+        if (building == null || !java.util.Arrays.equals(of, building.of)) building = newBuild(of, domain);
         // the field in use serves until the new one has read its ground ({@link #seismic} reads it within the budget);
         // with none in use, it is read now
         if (seismicity != null) return seismicity;
