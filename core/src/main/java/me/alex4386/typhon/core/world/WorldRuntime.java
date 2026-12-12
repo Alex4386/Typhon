@@ -45,6 +45,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -125,6 +126,12 @@ public final class WorldRuntime implements AutoCloseable {
     private final Map<String, WorldVolcano> volcanoes = new LinkedHashMap<>();
     /** Places (256-block squares) where a look at loaded chunks found no lava level. */
     private final it.unimi.dsi.fastutil.longs.LongOpenHashSet noLavaLevel = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+    /** Looks for the lava level not finished yet, worked off where the world is served. */
+    private final java.util.ArrayDeque<LavaLevelObserver.Scan> lavaScans = new java.util.ArrayDeque<>();
+    /** Places whose last look ended without a level (with too little loaded to be sure): a create there goes on with the fallback. */
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet lavaScanned = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+    /** Volcanoes made while their world's lava level was being looked for: re-pinned to the world's geometry when it is found. */
+    private final List<WorldVolcano> provisional = new ArrayList<>();
     private boolean closed;
 
     private WorldRuntime(HostWorld host, SettingsLayer settings, WorldStore store, StoreIo io) {
@@ -352,28 +359,90 @@ public final class WorldRuntime implements AutoCloseable {
      * underground scale uses the world's bottom until one observation succeeds. Hosts call it around
      * the spawn when the world opens; {@link #create} calls it around the vent.
      *
-     * <p>One look reads at most {@link LavaLevelObserver#MAX_READS} blocks. A place where loaded
-     * chunks were looked at and showed no lava level is remembered until the world is opened again,
-     * and not looked at twice: a world without bottom lava costs one look per place, not one per volcano.
+     * <p>The look ({@link LavaLevelObserver.Scan}, at most {@link LavaLevelObserver#MAX_READS} blocks)
+     * is not made here: it is started, and worked off with what is left of the serve budget each
+     * time the whole world is served ({@link #serveAll}), a few columns a tick. A host whose regions
+     * serve their own chunks (Folia) steps it with {@link #stepLavaLevel} on a thread that may read
+     * the place. A place where loaded chunks were looked at and showed no lava
+     * level is remembered until the world is opened again, and not looked at twice: a world without
+     * bottom lava costs one look per place, not one per volcano.
      *
      * @return whether the level is known now
      */
     public boolean observeLavaLevel(int x, int z) {
         if (profile().lavaLevelObserved()) return true;
         int level = store == null ? WorldProfile.UNKNOWN : store.world().lavaLevelY();
-        if (level == WorldProfile.UNKNOWN) {
-            long place = Keys.column(x >> Keys.REGION_SHIFT, z >> Keys.REGION_SHIFT);
-            if (noLavaLevel.contains(place)) return false;
-            LavaLevelObserver.Observation seen = LavaLevelObserver.look(world, x, z);
-            if (seen.levelY() == HostWorld.UNKNOWN) {
-                if (seen.nothingThere()) noLavaLevel.add(place);
-                return false;
-            }
-            level = seen.levelY();
-            if (store != null) store.world().lavaLevelY(level);
+        if (level != WorldProfile.UNKNOWN) {
+            settings.profile(profile().withLavaLevel(level));
+            return true;
         }
-        settings.profile(profile().withLavaLevel(level));
-        return true;
+        long place = Keys.column(x >> Keys.REGION_SHIFT, z >> Keys.REGION_SHIFT);
+        if (noLavaLevel.contains(place)) return false;
+        for (LavaLevelObserver.Scan scan : lavaScans) if (scan.square() == place) return false;
+        lavaScans.add(new LavaLevelObserver.Scan(world, x, z));
+        return false;
+    }
+
+    /**
+     * Whether the lava level around a position is as known as it gets: known, or a look there ended
+     * without one. Starts that look otherwise ({@link #observeLavaLevel}). A place whose look ended
+     * on too little loaded ground counts once, and is looked at again the next time.
+     */
+    public boolean lavaLevelSettled(int x, int z) {
+        long place = Keys.column(x >> Keys.REGION_SHIFT, z >> Keys.REGION_SHIFT);
+        if (profile().lavaLevelObserved() || noLavaLevel.contains(place) || lavaScanned.remove(place)) return true;
+        return observeLavaLevel(x, z);
+    }
+
+    /** Looks for the lava level started and not finished. */
+    public int lavaLevelScans() {
+        return lavaScans.size();
+    }
+
+    /**
+     * Works off the looks for the lava level within {@code budget} (a column at least). The caller
+     * may read the blocks around the place looked at: a host with one world thread, or on Folia the
+     * region that owns the place ({@link #lavaLevelPlace}).
+     */
+    public void stepLavaLevel(StepBudget budget) {
+        stepLavaScans(budget);
+    }
+
+    /** Block x and z of the look for the lava level to step next, or null. */
+    public int[] lavaLevelPlace() {
+        LavaLevelObserver.Scan scan = lavaScans.peek();
+        return scan == null ? null : new int[] {scan.centreX(), scan.centreZ()};
+    }
+
+    private void stepLavaScans(StepBudget budget) {
+        LavaLevelObserver.Scan scan = lavaScans.peek();
+        while (scan != null) {
+            if (!scan.step(budget)) return;
+            lavaScans.poll();
+            scanned(scan);
+            scan = lavaScans.peek();
+            if (budget.spent()) return;
+        }
+    }
+
+    private void scanned(LavaLevelObserver.Scan scan) {
+        LavaLevelObserver.Observation seen = scan.result();
+        if (profile().lavaLevelObserved()) return;
+        if (seen.levelY() == HostWorld.UNKNOWN) {
+            if (seen.nothingThere()) noLavaLevel.add(scan.square());
+            else lavaScanned.add(scan.square());
+            return;
+        }
+        if (store != null) store.world().lavaLevelY(seen.levelY());
+        settings.profile(profile().withLavaLevel(seen.levelY()));
+        lavaScans.clear();
+        // volcanoes made while the look ran pinned the fallback geometry: they take the world's now
+        for (WorldVolcano volcano : provisional) {
+            if (volcano.deleted) continue;
+            for (me.alex4386.typhon.core.settings.Setting s : Settings.all())
+                if (volcano.rescales(s, Settings.INHERIT)) volcano.set(s, Settings.INHERIT);
+        }
+        provisional.clear();
     }
 
     // ---- volcanoes ----
@@ -411,9 +480,10 @@ public final class WorldRuntime implements AutoCloseable {
         if (problem != null) throw new IllegalArgumentException(problem);
         if (volcanoIgnoringCase(name) != null)
             throw new IllegalArgumentException("a volcano named \"" + volcanoIgnoringCase(name).record.name + "\" exists in this world");
-        observeLavaLevel(x, z);
+        boolean settled = lavaLevelSettled(x, z);
         WorldVolcano volcano = new WorldVolcano(this, VolcanoRecord.create(name, x, y, z));
         volcanoes.put(name, volcano);
+        if (!settled) provisional.add(volcano);
         return volcano;
     }
 
@@ -425,6 +495,7 @@ public final class WorldRuntime implements AutoCloseable {
     public void delete(WorldVolcano volcano) {
         if (volcanoes.remove(volcano.record.name) != volcano) return;
         volcano.deleted = true;
+        provisional.remove(volcano);
         volcano.plumbing.freeze();
         plumbing.remove(volcano.plumbing);
         for (LavaField field : volcano.lavaFields()) lava.remove(field);
@@ -586,8 +657,11 @@ public final class WorldRuntime implements AutoCloseable {
         lava.adopt(world);
         view.publishHeld();
         lava.refreshTerrain();
-        service.serveAll(world, serveBudget());
+        StepBudget budget = serveBudget();
+        service.serveAll(world, budget);
         geo.serveAll(world);
+        // with what the serve left, and a column at least: it reads blocks anywhere, so only where one thread owns the world
+        stepLavaScans(budget);
         cells.publish();
     }
 

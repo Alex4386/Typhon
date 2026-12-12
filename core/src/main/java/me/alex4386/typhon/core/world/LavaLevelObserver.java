@@ -2,6 +2,8 @@ package me.alex4386.typhon.core.world;
 
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import me.alex4386.typhon.core.job.ResumableJob;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
@@ -73,38 +75,110 @@ public final class LavaLevelObserver {
         return look(world, centreX, centreZ).levelY();
     }
 
-    /** {@link #observe(HostWorld, int, int)}, with what it cost. */
+    /** {@link #observe(HostWorld, int, int)}, with what it cost: a {@link Scan} run to its end at once (tests, and hosts before any tick). */
     public static Observation look(HostWorld world, int centreX, int centreZ) {
-        int sea = world.seaLevel();
-        if (sea == HostWorld.UNKNOWN) return new Observation(HostWorld.UNKNOWN, 0, 0);
-        int bottom = world.minY() != HostWorld.UNKNOWN ? world.minY() : sea - UNBOUNDED_DEPTH;
-        int top = sea - Settings.MIN_UNDERGROUND_BLOCKS;
-        int side = (int) Math.sqrt(MAX_COLUMNS), columns = side * side;
-        Int2IntOpenHashMap votes = new Int2IntOpenHashMap();
-        int[] reads = new int[1];
-        int total = 0, columnsRead = 0;
-        // every 1571st column of the grid (coprime to its size): the first hundred already cover the whole area
-        for (int n = 0, k = 0; n < columns && reads[0] < MAX_READS; n++, k = (k + 1571) % columns) {
-            int x = centreX + (k / side - side / 2) * STRIDE, z = centreZ + (k % side - side / 2) * STRIDE;
-            int before = reads[0];
-            int y = topLava(world, x, z, bottom, top, reads);
-            if (reads[0] > before) columnsRead++;
-            if (y == HostWorld.UNKNOWN) continue;
-            total++;
-            int count = votes.addTo(y, 1) + 1;
-            if (count >= CLEAR_LEAD && count * 3 >= total * 2) return new Observation(y, columnsRead, reads[0]);
+        Scan scan = new Scan(world, centreX, centreZ);
+        StepBudget unlimited = StepBudget.unlimited();
+        while (!scan.step(unlimited)) {
+            // an unlimited budget finishes it in one call
         }
-        int best = HostWorld.UNKNOWN, count = 0;
-        for (Int2IntMap.Entry e : votes.int2IntEntrySet()) {
-            // on a tie the lower level: lakes above the aquifer are the exception
-            if (e.getIntValue() > count || e.getIntValue() == count && e.getIntKey() < best) {
-                best = e.getIntKey();
-                count = e.getIntValue();
+        return scan.result();
+    }
+
+    /**
+     * One look as a resumable job: it reads whole columns while the budget lasts and goes on with the
+     * next column in the next call, so a look of up to {@link #MAX_READS} blocks is spread over ticks.
+     * The columns, their order and the vote rule are those of {@link #look}, whatever the budget.
+     * It reads the world, so it is stepped where the world is served, by the thread that owns it.
+     */
+    public static final class Scan implements ResumableJob<Observation> {
+        private final HostWorld world;
+        private final int centreX, centreZ, bottom, top, side, columns;
+        private final Int2IntOpenHashMap votes = new Int2IntOpenHashMap();
+        private final int[] reads = new int[1];
+        private int total, columnsRead, n, k;
+        private Observation result;
+
+        public Scan(HostWorld world, int centreX, int centreZ) {
+            this.world = world;
+            this.centreX = centreX;
+            this.centreZ = centreZ;
+            int sea = world.seaLevel();
+            this.side = (int) Math.sqrt(MAX_COLUMNS);
+            this.columns = side * side;
+            if (sea == HostWorld.UNKNOWN) {
+                bottom = top = 0;
+                result = new Observation(HostWorld.UNKNOWN, 0, 0);
+            } else {
+                bottom = world.minY() != HostWorld.UNKNOWN ? world.minY() : sea - UNBOUNDED_DEPTH;
+                top = sea - Settings.MIN_UNDERGROUND_BLOCKS;
             }
         }
-        // scattered springs at many heights are not a level
-        boolean agreed = count >= MIN_AGREEING && count * 3 >= total;
-        return new Observation(agreed ? best : HostWorld.UNKNOWN, columnsRead, reads[0]);
+
+        @Override
+        public boolean step(StepBudget budget) {
+            if (result != null) return true;
+            // every 1571st column of the grid (coprime to its size): the first hundred already cover the whole area
+            do {
+                if (n >= columns || reads[0] >= MAX_READS) {
+                    result = settle();
+                    return true;
+                }
+                int x = centreX + (k / side - side / 2) * STRIDE, z = centreZ + (k % side - side / 2) * STRIDE;
+                n++;
+                k = (k + 1571) % columns;
+                int before = reads[0];
+                int y = topLava(world, x, z, bottom, top, reads);
+                // a block read is a few hundred ns: about three to a work unit
+                budget.work(1 + (reads[0] - before) / 3);
+                if (reads[0] > before) columnsRead++;
+                if (y == HostWorld.UNKNOWN) continue;
+                total++;
+                int count = votes.addTo(y, 1) + 1;
+                if (count >= CLEAR_LEAD && count * 3 >= total * 2) {
+                    result = new Observation(y, columnsRead, reads[0]);
+                    return true;
+                }
+            } while (!budget.spent());
+            return false;
+        }
+
+        private Observation settle() {
+            int best = HostWorld.UNKNOWN, count = 0;
+            for (Int2IntMap.Entry e : votes.int2IntEntrySet()) {
+                // on a tie the lower level: lakes above the aquifer are the exception
+                if (e.getIntValue() > count || e.getIntValue() == count && e.getIntKey() < best) {
+                    best = e.getIntKey();
+                    count = e.getIntValue();
+                }
+            }
+            // scattered springs at many heights are not a level
+            boolean agreed = count >= MIN_AGREEING && count * 3 >= total;
+            return new Observation(agreed ? best : HostWorld.UNKNOWN, columnsRead, reads[0]);
+        }
+
+        @Override
+        public Observation result() {
+            return result;
+        }
+
+        public int centreX() {
+            return centreX;
+        }
+
+        public int centreZ() {
+            return centreZ;
+        }
+
+        /** The 256-block square it looks at. */
+        public long square() {
+            return Keys.column(centreX >> Keys.REGION_SHIFT, centreZ >> Keys.REGION_SHIFT);
+        }
+
+        @Override
+        public String name() {
+            return "lava level";
+        }
     }
 
     /** Highest lava block in [bottom, top) with a block that is not lava above it, in loaded sections only. */

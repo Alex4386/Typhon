@@ -346,6 +346,8 @@ class WorldRuntimeTest {
         try (WorldRuntime runtime = WorldRuntime.open(world, "w", global(), io)) {
             assertFalse(runtime.profile().lavaLevelObserved());
             WorldVolcano volcano = runtime.create("Etna", 0, 100, 0);
+            // the look is worked off where the world is served; the volcano made meanwhile takes the level when it is found
+            for (int i = 0; i < 10_000 && runtime.lavaLevelScans() > 0; i++) runtime.serveAll();
             assertEquals(-54, runtime.profile().lavaLevelY());
             assertEquals(40, volcano.scale().undergroundMetresPerBlock(), 1e-9);
             assertEquals(40.0 * (63 + 54), volcano.settings.get(Settings.SCALE_MELT_SOURCE_DEPTH), 1e-9);

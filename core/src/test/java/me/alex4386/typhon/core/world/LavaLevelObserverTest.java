@@ -146,4 +146,34 @@ class LavaLevelObserverTest {
             assertEquals(-54, again.profile().lavaLevelY());
         }
     }
+
+    @Test
+    void aScanSteppedInSmallBudgetsFindsWhatOneLookFinds() {
+        TestWorld world = caves(-54, 10);
+        LavaLevelObserver.Observation once = LavaLevelObserver.look(world, 0, 0);
+        LavaLevelObserver.Scan scan = new LavaLevelObserver.Scan(world, 0, 0);
+        int steps = 0;
+        while (!scan.step(me.alex4386.typhon.core.job.StepBudget.ofUnits(64))) steps++;
+        assertTrue(steps > 10, "spread over many steps: " + steps);
+        assertEquals(once, scan.result());
+    }
+
+    @Test
+    void theRuntimeLooksWhileServingAndRepinsVolcanoesMadeMeanwhile() throws Exception {
+        TestWorld host = caves(-54, 10);
+        SettingsLayer global = new SettingsLayer(SettingsLayer.Level.GLOBAL, "global", null, WorldProfile.NONE);
+        try (WorldRuntime runtime = WorldRuntime.open(host, "world", global, null)) {
+            host.kindCalls = 0;
+            assertFalse(runtime.observeLavaLevel(0, 0), "only started");
+            assertEquals(0, host.kindCalls, "nothing read outside a serve");
+            WorldVolcano early = runtime.create("early", 0, 60, 0);
+            double fallback = early.settings.get(Settings.SCALE_MELT_SOURCE_DEPTH);
+            for (int i = 0; i < 10_000 && runtime.lavaLevelScans() > 0; i++) runtime.serveAll();
+            assertEquals(0, runtime.lavaLevelScans());
+            assertEquals(-54, runtime.profile().lavaLevelY());
+            double now = early.settings.get(Settings.SCALE_MELT_SOURCE_DEPTH);
+            assertNotEquals(fallback, now);
+            assertEquals(40.0 * 117, now, 1e-9, "re-pinned to the world's geometry");
+        }
+    }
 }

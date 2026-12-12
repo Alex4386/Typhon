@@ -286,6 +286,16 @@ public class TyphonGaia {
                 return false;
             }
             if (chunk.isCompletedExceptionally() || tooClose(world, site[0], site[2])) return true;
+            // the volcano pins the world's geometry: wait until the look for the lava level there has ended
+            WorldRuntime runtime = TyphonWorlds.opened(world);
+            if (runtime != null) {
+                boolean settled;
+                synchronized (runtime) {
+                    settled = runtime.lavaLevelSettled(site[0], site[2]);
+                }
+                budget.work(1);
+                if (!settled) return false;
+            }
             Location target = site[3] == 1 ? TyphonUtils.getHighestRocklikes(world.getBlockAt(site[0], 0, site[2])).getLocation()
                     : new Location(world, site[0], site[1], site[2]);
             made = spawnSite(target);

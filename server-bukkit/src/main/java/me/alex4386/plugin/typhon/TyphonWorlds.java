@@ -252,6 +252,9 @@ public final class TyphonWorlds implements Listener {
     /** Before the worlds are opened and after they are closed nothing is queued: a write happens where it is asked. */
     private static final StoreIo INLINE = StoreIo.inline(TyphonHost.INSTANCE::log);
 
+    /** Folia: what the region owning the place of a look for the lava level gives it each tick (ns). */
+    private static final long LAVA_LEVEL_NANOS = 200_000;
+
     /** Folia: chunks of each world with a region task on its way to serve them. At most one per chunk. */
     private static final Map<UUID, java.util.Set<Long>> serving = new ConcurrentHashMap<>();
 
@@ -324,6 +327,14 @@ public final class TyphonWorlds implements Listener {
                     int cx = me.alex4386.typhon.core.platform.Keys.columnX(key), cz = me.alex4386.typhon.core.platform.Keys.columnZ(key);
                     Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, world, cx, cz, task -> serve(world, runtime, cx, cz, key, flying));
                 });
+                // the look for the lava level reads blocks around its place: the region that owns that place steps it
+                int[] lavaAt = runtime.lavaLevelPlace();
+                if (lavaAt != null) {
+                    int cx = lavaAt[0] >> 4, cz = lavaAt[1] >> 4;
+                    long key = me.alex4386.typhon.core.platform.Keys.column(cx, cz);
+                    if (flying.add(key))
+                        Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, world, cx, cz, task -> serve(world, runtime, cx, cz, key, flying));
+                }
             }
             } finally {
                 if (TyphonMultithreading.isPaperMultithread) gate.leave();
@@ -348,7 +359,12 @@ public final class TyphonWorlds implements Listener {
         try {
             synchronized (runtime) {
                 drainChunkEvents(runtime, key);
-                if (!runtime.closed()) runtime.serve(cx, cz);
+                if (!runtime.closed()) {
+                    runtime.serve(cx, cz);
+                    int[] lavaAt = runtime.lavaLevelPlace();
+                    if (lavaAt != null && lavaAt[0] >> 4 == cx && lavaAt[1] >> 4 == cz)
+                        runtime.stepLavaLevel(new me.alex4386.typhon.core.job.StepBudget(LAVA_LEVEL_NANOS));
+                }
             }
         } finally {
             gate.leave();
