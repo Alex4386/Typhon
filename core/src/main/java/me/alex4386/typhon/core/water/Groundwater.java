@@ -1263,6 +1263,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
                 stepBudget.work(1 + (p.cells >> 4));
             }
         }
+        blasts(stepBudget);
         while (heapSize > 0 && heap[0].dueS <= clockS && !stepBudget.spent()) {
             WaterPatch p = heap[0];
             double dt = p.stepS();
@@ -1271,6 +1272,8 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             stepBudget.work(1 + (p.cells >> 6) + hydroWork);
             sift(p);
         }
+        // a blast of this step goes on with what is left
+        blasts(stepBudget);
         lagS = heapSize > 0 && heap[0].dueS < clockS ? clockS - heap[0].dueS : 0;
     }
 
@@ -1903,25 +1906,104 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         double radius = depth / Math.tan(CRATER_WALL_RAD), rim = depth / 9;
         int x = p.x(c), z = p.z(c);
         GeoScale scale = p.domain.scale;
-        double radiusBlocks = radius / scale.horizontalMetresPerBlock();
-        int size = 1 << p.shift, reach = (int) Math.ceil(radiusBlocks) + size;
-        for (int bz = Math.floorDiv(z - reach, size) * size; bz <= z + reach; bz += size) {
-            for (int bx = Math.floorDiv(x - reach, size) * size; bx <= x + reach; bx += size) {
-                boolean own = bx <= x && x < bx + size && bz <= z && z < bz + size;
-                if (!own && Math.hypot(bx + size / 2.0 - (x + 0.5), bz + size / 2.0 - (z + 0.5)) > radiusBlocks) continue;
-                WaterPatch q = claim(bx, bz);
-                if (q == null) continue;
-                int k = q.cell(bx, bz);
-                q.silicaKg[k] = 0;
-                q.sealMean[k] = q.poreM3[k] = Float.NaN;
-                q.sealVar[k] = 0;
-                q.seal[k] = 0;
-                q.dirty = true;
+        Blast blast = new Blast(x, z, radius, radius / scale.horizontalMetresPerBlock(), 1 << p.shift, surfaceM, focusM);
+        // the caps of the disc go at once where their patches are in memory (array writes only), so that
+        // none of them fires again before the blast is worked; claiming the others and the breccia are worked
+        // in step within the budget
+        clearSeal(p, c);
+        long lastKey = Long.MIN_VALUE;
+        WaterPatch q = null;
+        for (int bz = blast.bz; bz <= z + blast.reach; bz += blast.size) {
+            for (int bx = Math.floorDiv(x - blast.reach, blast.size) * blast.size; bx <= x + blast.reach; bx += blast.size) {
+                if (!blast.covers(bx, bz)) continue;
+                long k = key(bx, bz);
+                if (k != lastKey) {
+                    lastKey = k;
+                    q = patches.get(k);
+                }
+                if (q != null && q.allocated()) clearSeal(q, q.cell(bx, bz));
             }
         }
-        breccia(x, z, radius, surfaceM, focusM);
+        blasts.add(blast);
         explosionCount++;
         explosions.accept(new Explosion(x, (int) Math.floor(scale.yAtElevation(surfaceM)) - 1, z, depth, radius, rim, overPa));
+    }
+
+    private static void clearSeal(WaterPatch q, int k) {
+        q.silicaKg[k] = 0;
+        q.sealMean[k] = q.poreM3[k] = Float.NaN;
+        q.sealVar[k] = 0;
+        q.seal[k] = 0;
+        q.dirty = true;
+    }
+
+    /**
+     * The ground a cap explosion breaks: every water cell of the crater disc loses what sealed it and
+     * is breccia from the surface to the focus. Worked a cell at a time in {@link #step} within the
+     * budget, row by row from where it stopped; the crater itself is dug by the geothermal engine.
+     */
+    private static final class Blast {
+        final int x, z, size, reach;
+        final double radiusM, radiusBlocks, surfaceM, focusM;
+        int bx, bz;
+
+        Blast(int x, int z, double radiusM, double radiusBlocks, int size, double surfaceM, double focusM) {
+            this.x = x;
+            this.z = z;
+            this.radiusM = radiusM;
+            this.radiusBlocks = radiusBlocks;
+            this.size = size;
+            this.surfaceM = surfaceM;
+            this.focusM = focusM;
+            this.reach = (int) Math.ceil(radiusBlocks) + size;
+            this.bz = Math.floorDiv(z - reach, size) * size;
+            this.bx = Math.floorDiv(x - reach, size) * size;
+        }
+
+        boolean done() {
+            return bz > z + reach;
+        }
+
+        /** Whether the water cell at (bx, bz) is in the disc: its middle within the radius, or the vent's own. */
+        boolean covers(int bx, int bz) {
+            boolean own = bx <= x && x < bx + size && bz <= z && z < bz + size;
+            return own || Math.hypot(bx + size / 2.0 - (x + 0.5), bz + size / 2.0 - (z + 0.5)) <= radiusBlocks;
+        }
+
+        void next() {
+            bx += size;
+            if (bx > x + reach) {
+                bx = Math.floorDiv(x - reach, size) * size;
+                bz += size;
+            }
+        }
+    }
+
+    private final java.util.ArrayDeque<Blast> blasts = new java.util.ArrayDeque<>();
+
+    /** Works the cap explosions' discs while the budget lasts. */
+    private void blasts(StepBudget budget) {
+        while (!blasts.isEmpty() && !budget.spent()) {
+            Blast b = blasts.peek();
+            if (b.done()) {
+                blasts.poll();
+                continue;
+            }
+            int bx = b.bx, bz = b.bz;
+            b.next();
+            if (!b.covers(bx, bz)) continue;
+            int had = patches.size();
+            WaterPatch q = claim(bx, bz);
+            budget.work(patches.size() > had && q != null ? 1 + (q.cells >> 4) : 1);
+            if (q == null) continue;
+            int k = q.cell(bx, bz);
+            clearSeal(q, k);
+            // as breccia(): the conduit-like column from the surface to the focus
+            q.brecciaTop[k] = (float) (q.brecciaTop[k] == q.brecciaTop[k] ? Math.max(q.brecciaTop[k], b.surfaceM) : b.surfaceM);
+            q.brecciaBottom[k] = (float) (q.brecciaBottom[k] == q.brecciaBottom[k] ? Math.min(q.brecciaBottom[k], b.focusM) : b.focusM);
+            restructured(q, k);
+            budget.work(4);
+        }
     }
 
     private void publish(WaterPatch p, int c, float shallowC) {
