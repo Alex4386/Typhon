@@ -133,12 +133,21 @@ public final class WorldStore implements AutoCloseable {
         for (LayerStore<?> layer : layers) layer.unloadIdle(idleNanos);
     }
 
-    /** Saves, then waits until everything is on disk. */
+    /**
+     * Saves and closes without waiting for the disk: the writer writes what is queued in order, and a
+     * store opened again on the same folder reads each file only after the writes queued for it. Only
+     * stopping the server waits for the writer ({@link StoreIo#close}).
+     */
     @Override
     public void close() {
         if (closed) return;
         save();
         closed = true;
+    }
+
+    /** {@link #close}, then waits until everything queued so far is on disk: for tools and tests that read the files themselves. */
+    public void closeAndWait() {
+        close();
         io.drain();
     }
 }

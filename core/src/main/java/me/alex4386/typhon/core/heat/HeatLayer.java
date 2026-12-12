@@ -92,7 +92,10 @@ final class HeatLayer implements RegionLayer<HeatLayer.Region> {
             out.writeDouble(sec.surfC);
             for (short top : sec.top) out.writeShort(top);
             out.write(sec.mat);
-            for (float h : sec.h) out.writeInt(Float.floatToRawIntBits(h));
+            // the floats in one piece, big-endian raw bits as writeInt wrote them
+            java.nio.ByteBuffer bytes = java.nio.ByteBuffer.allocate(sec.h.length * 4);
+            bytes.asFloatBuffer().put(sec.h);
+            out.write(bytes.array());
             if (sec.peakC != null) for (float peak : sec.peakC) out.writeByte(peakByte(peak));
         }
     }
@@ -121,10 +124,10 @@ final class HeatLayer implements RegionLayer<HeatLayer.Region> {
             for (int c = 0; c < sec.top.length; c++) sec.top[c] = in.readShort();
             in.readFully(sec.mat);
             for (byte kind : sec.mat) if (kind < 0 || kind >= kinds) throw new IOException("a material this version does not know");
-            for (int i = 0; i < sec.h.length; i++) {
-                sec.h[i] = Float.intBitsToFloat(in.readInt());
-                if (!Float.isFinite(sec.h[i])) throw new IOException("an enthalpy that is not a number");
-            }
+            byte[] raw = new byte[sec.h.length * 4];
+            in.readFully(raw);
+            java.nio.ByteBuffer.wrap(raw).asFloatBuffer().get(sec.h);
+            for (float h : sec.h) if (!Float.isFinite(h)) throw new IOException("an enthalpy that is not a number");
             if ((flags & PEAK) != 0) {
                 sec.peakC = new float[sec.h.length];
                 for (int i = 0; i < sec.h.length; i++) sec.peakC[i] = peakC(in.readUnsignedByte());

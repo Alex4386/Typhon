@@ -131,9 +131,28 @@ public final class StoreIo implements AutoCloseable {
         return false;
     }
 
+    /**
+     * Waits for the operations queued for this path, a folder it is in or something inside it, and
+     * only those: the writer runs them in order, so the last queued on each such path is enough.
+     */
     private void settle(Path path) {
-        if (pending(path)) drain();
+        if (writer == null || queued.get() == 0) return;
+        for (java.util.Map.Entry<Path, java.util.concurrent.CompletableFuture<Void>> e : last.entrySet()) {
+            Path busy = e.getKey();
+            if (!(path.startsWith(busy) || busy.startsWith(path))) continue;
+            try {
+                e.getValue().get();
+            } catch (InterruptedException x) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (ExecutionException x) {
+                // failures are logged and counted by the operation itself
+            }
+        }
     }
+
+    /** The last operation queued on each path that is still queued or running. */
+    private final ConcurrentHashMap<Path, java.util.concurrent.CompletableFuture<Void>> last = new ConcurrentHashMap<>();
 
     // ---- synchronous operations: they first wait for what is queued for the same path, and only that ----
 
@@ -223,6 +242,7 @@ public final class StoreIo implements AutoCloseable {
     }
 
     private void run(String what, Runnable onFailure, Path path, Path other, Operation operation) {
+        java.util.concurrent.CompletableFuture<Void> done = new java.util.concurrent.CompletableFuture<>();
         Runnable task = () -> {
             try {
                 operation.run();
@@ -235,11 +255,16 @@ public final class StoreIo implements AutoCloseable {
                 pending.compute(path, (p, n) -> n == null || n <= 1 ? null : Integer.valueOf(n - 1));
                 if (other != null) pending.compute(other, (p, n) -> n == null || n <= 1 ? null : Integer.valueOf(n - 1));
                 queued.decrementAndGet();
+                last.remove(path, done);
+                if (other != null) last.remove(other, done);
+                done.complete(null);
             }
         };
         queued.incrementAndGet();
         pending.merge(path, 1, Integer::sum);
         if (other != null) pending.merge(other, 1, Integer::sum);
+        last.put(path, done);
+        if (other != null) last.put(other, done);
         if (writer == null) task.run();
         else writer.execute(task);
     }
