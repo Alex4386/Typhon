@@ -644,11 +644,29 @@ goes on in the next tick; nothing is skipped to save time. Passes made resumable
 - Water: a cap explosion clears the caps in memory at once; the claims and the breccia of its
   disc are worked within the budget.
 
-Still unbudgeted (2026-12-12): a sheet's cooling and hand-over, a single water patch's derive and
-hydrothermal pass, the Seismicity rebuild's surface patch, the coarse trace marking, region reads,
-the save's serialisation, the lava adoption after a load, the lava unpark and re-show, the
-lava-level observation, freezing a lava field's cells, world open, the vents' start-up chunk
-loads (v0), and the style solver of a guided start.
+Budgeted since (2026-12-12):
+
+- Lava level: `create` no longer looks. It starts a look that is worked off a few columns per
+  serve. A volcano made before the level is known is re-pinned to the world's geometry when it
+  is found. Hosts start the look around the spawn when the world opens.
+- Lava after a load: stored cells are taken up chunk by chunk within a share as large as the
+  serve's. Unparking and re-showing a field go a budget's worth at a time.
+- Freezing a field in a runtime only marks its cells; the rock is written by the serve.
+- Coarse trace: a coarse dike's trace is marked one cell layer per pass (saved as `sprint.trace`).
+- Guided start: the style solver runs on a worker (see foundation-design 4.1).
+- Save: the heat and magma arrays are copied on the tick and encoded on the store's writer.
+- Water: a patch's hydrothermal pass goes chunk by chunk within the budget. A save in the middle
+  of a pass followed by a restart loses the rest of that pass.
+
+Still unbudgeted (2026-12-12):
+
+- a sheet's cooling and hand-over, and the plumbing's freeze;
+- a water patch's derive;
+- the Seismicity rebuild's surface patch;
+- region reads and world open;
+- the save's copy of the arrays (one tick), and the saves that create and delete ask for;
+- the style solver of `styleOnReservoir` and `requestStyle`;
+- the vents' start-up chunk loads (v0).
 
 `Diagnostics` (S1) is a host-free class of pure text reports — `cell(x, y, z)` (every raw value of
 `Fields.sample`) and `engines()` (the `EngineStats` table) — so that the steps before the command

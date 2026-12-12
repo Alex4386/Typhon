@@ -535,12 +535,18 @@ Who runs which scheduler:
 
 - Each `WorldRuntime` has `jobs`, run at the end of its tick with what the engines and inspect
   left of its slice. Its jobs touch only the runtime (for example `debug section` and `debug dump`).
+  The guided start of a command is one too: it is planned under the runtime's lock, solved on
+  `WorkerPool.shared()`, and applied on the owning thread. If the reservoir changed meanwhile it
+  is planned again (at most three times). The sender is told when it starts.
 - Paper has `TyphonWork.QUEUE`, and Fabric has `FabricWork.QUEUE`. They run after the worlds'
   tick with what is left of `budget.tickMillis`. Their jobs write host blocks (v0 block queue,
   caldera rings, palette conversion) or search (Gaia sites).
 - Remote calls queue on their own scheduler, pumped on the simulation thread within 2 ms a tick.
 
 The engines' own resumable passes are not jobs yet. They keep their cursors inside the engines.
+The look for the lava level (`LavaLevelObserver.Scan`) is a `ResumableJob`, but the runtime
+steps it itself: in `serveAll` with what the serve left, or on Folia in the serve of the region
+that owns the place (`WorldRuntime.stepLavaLevel`).
 
 ---
 
