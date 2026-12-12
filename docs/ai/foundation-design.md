@@ -512,6 +512,36 @@ value)` (which applies the re-scale rule of 2.2: fields are frozen first) and th
 sections (`engine(id)`). Threading: a `WorldRuntime` is used from one thread at
 a time. Folia hosts guard each runtime with one lock (7.1).
 
+### 4.1 Jobs (`core.job`)
+
+Added 2026-12-12. Work too large for one tick is a job. The package depends on nothing else of
+Typhon, so it could be lifted into another project as it is.
+
+- `ResumableJob<T>`: `step(StepBudget)` goes on from its own cursor and says whether it is done;
+  `result()` gives the `T`. It also has a priority, a `Place` (a world's chunk column, or global),
+  `ready()` (false while it waits for another thread) and `cancel()`.
+- Composition: `map` and `then` chain jobs into one. `Jobs.offThread` runs a pure computation on
+  an executor. `SnapshotJob.of` is snapshot (owning thread) -> compute (worker) -> apply (owning
+  thread). `IoJob.of` runs file work on the `StoreIo` writer (`StoreIo.executor()`).
+- `JobScheduler`: priorities first, then places and jobs take turns. Each job is stepped at most
+  once per run, with what is left of the budget. `run(budget)` is for a host with one thread;
+  `dispatch(Dispatcher, nanosPerTick)` sends each place to its owner (Folia regions). It keeps the
+  cost of each kind of job; `/typhon debug engines` shows them.
+- `JobHandle<T>`: poll, cancel, and continuations, which run on the thread that owns the place.
+- `StepBudget` lives here. `StepBudget.ofUnits(n)` is a budget of work units with no clock, for
+  tests that must run the same everywhere.
+
+Who runs which scheduler:
+
+- Each `WorldRuntime` has `jobs`, run at the end of its tick with what the engines and inspect
+  left of its slice. Its jobs touch only the runtime (for example `debug section` and `debug dump`).
+- Paper has `TyphonWork.QUEUE`, and Fabric has `FabricWork.QUEUE`. They run after the worlds'
+  tick with what is left of `budget.tickMillis`. Their jobs write host blocks (v0 block queue,
+  caldera rings, palette conversion) or search (Gaia sites).
+- Remote calls queue on their own scheduler, pumped on the simulation thread within 2 ms a tick.
+
+The engines' own resumable passes are not jobs yet. They keep their cursors inside the engines.
+
 ---
 
 ## 5. Lava (`core.lava`)

@@ -637,11 +637,18 @@ goes on in the next tick; nothing is skipped to save time. Passes made resumable
   at a time, round the stale ones, each summing and mixing in budgeted pieces. After a load the
   marks are drawn again a section at a time before the plumbing's clock moves.
 
-Still unbudgeted (2026-12-12): a sheet's cooling and
-hand-over, a single water patch's derive and hydrothermal pass, the Seismicity rebuild's surface
-patch, the coarse trace marking, region reads, the save's serialisation, block writes in serve, the lava unpark and
-re-show, and the host-side paths (Gaia site picking, debug commands, remote calls, palette
-conversion, v0 block queue).
+- Serve: block writes go in batches within the serve budget; the rest wait for the next serve.
+- Host work runs as jobs (`core.job`, see foundation-design 4.1): the v0 block queue and caldera
+  rings, Gaia's site search (async chunk loads), the palette conversion, `debug section` and
+  `debug dump` (files written on the store's writer), and remote calls.
+- Water: a cap explosion clears the caps in memory at once; the claims and the breccia of its
+  disc are worked within the budget.
+
+Still unbudgeted (2026-12-12): a sheet's cooling and hand-over, a single water patch's derive and
+hydrothermal pass, the Seismicity rebuild's surface patch, the coarse trace marking, region reads,
+the save's serialisation, the lava adoption after a load, the lava unpark and re-show, the
+lava-level observation, freezing a lava field's cells, world open, the vents' start-up chunk
+loads (v0), and the style solver of a guided start.
 
 `Diagnostics` (S1) is a host-free class of pure text reports — `cell(x, y, z)` (every raw value of
 `Fields.sample`) and `engines()` (the `EngineStats` table) — so that the steps before the command
