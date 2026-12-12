@@ -120,6 +120,8 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
     private GeoPatch lastPatch;
     /** Every feature; those to look at now; those with blocks to write; those near a player. */
     private final ArrayList<Feature> all = new ArrayList<>(), touched = new ArrayList<>(), working = new ArrayList<>(), visible = new ArrayList<>();
+    /** The first of {@link #touched} not yet evaluated: the list is worked off within the budget. */
+    private int touchedHead;
     /** Features with a pool, by the chunk of their anchor. */
     private final Long2ObjectOpenHashMap<ArrayList<Feature>> pools = new Long2ObjectOpenHashMap<>();
     private final ColumnValue head, steam, sulfur;
@@ -417,13 +419,22 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
                 if (clockS - f.seenS >= REVIEW_S / 2) touch(f);
             }
         }
-        for (int i = 0; i < touched.size(); i++) {
-            Feature f = touched.get(i);
+        // touched features are evaluated while the budget lasts; the rest stay touched and wait for the next step. evaluate
+        // integrates over the time since the feature was last seen, so a later evaluation covers the same interval
+        while (touchedHead < touched.size() && !budget.spent()) {
+            Feature f = touched.get(touchedHead);
+            touched.set(touchedHead++, null);
             f.touched = false;
             if (f.slot >= 0) evaluate(f);
             budget.work(WORK_UNITS);
         }
-        touched.clear();
+        if (touchedHead == touched.size()) {
+            touched.clear();
+            touchedHead = 0;
+        } else if (touchedHead > touched.size() / 2) {
+            touched.subList(0, touchedHead).clear();
+            touchedHead = 0;
+        }
         awaiting = 0;
         int kept = 0;
         for (int i = 0; i < working.size(); i++) {
