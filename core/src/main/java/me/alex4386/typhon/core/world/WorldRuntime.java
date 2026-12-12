@@ -488,6 +488,16 @@ public final class WorldRuntime implements AutoCloseable {
     }
 
     /**
+     * Writes a new volcano's own file (its {@code volcano.json}) on the store's writer, without a
+     * world save: it exists from the moment it is created. Its domain is made again from its
+     * settings if a crash comes before the next world save.
+     */
+    public void writeVolcano(WorldVolcano volcano) {
+        if (store == null || closed || volcanoes.get(volcano.record.name) != volcano) return;
+        if (volcano.sync()) store.volcanoes().write(volcano.record);
+    }
+
+    /**
      * Deletes a volcano and its folder (with what the host keeps in it). Freeze its lava first
      * ({@link LavaField#freezeAll}): lava it still holds is let go as it stands, and is vanilla lava
      * from then on. What froze on the ground stays the world's.

@@ -145,7 +145,8 @@ public class Volcano implements Listener {
         }
         volcano.write();
         synchronized (runtime) {
-            runtime.save(); // a volcano exists from the moment it is created, not from the next world save
+            // a volcano exists from the moment it is created: its own file goes now (on the store's writer), the rest with the next world save
+            runtime.writeVolcano(core);
         }
         TyphonPlugin.listVolcanoes.put(name, volcano);
         return volcano;
