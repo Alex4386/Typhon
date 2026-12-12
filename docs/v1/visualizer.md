@@ -315,3 +315,26 @@ For VEI and statistics later. Design only.
 6. **Runner.** Promote the test worlds, noise and imported terrain, stepping with `tick`, block
    saving, stdin console.
 7. **Isosurfaces and volume rendering** of chambers and fields.
+
+## Interactive interface (owner goal, 2026-12-12)
+
+Not scheduled. It starts once the Minecraft side works properly and core can run on its own.
+
+The owner wants an interactive simulation interface about as capable as Universe Sandbox 2.
+Design our own interface; do not copy that game's look.
+
+What it should do:
+
+- A 3D cut-away of the volcano: chamber, conduit, dikes, sills, stress field, isotherms, water
+  table and deposit layers (the inspect layers in 3D).
+- Select a volcano, body or conduit and see its live physical values: pressure, conduit radius,
+  flux, velocity, viscosity, gas fraction, fragmentation depth, margin to flank failure.
+- The manual and guided inputs as controls. On a change it shows which lever moved (conduit
+  widened, flow turned to a fragmented jet, and so on), and why a combination is impossible.
+- A preview before applying, run on the coarse model (forecast, campaign plans).
+- Time controls: pause, speed, sprint; rewind from snapshots in the standalone runner.
+- Graphs over time: pressure, eruption rate, quake count, deformation.
+- Tools: place a volcano, change the supply, set campaign goals.
+
+Until then, products and plumbing work should export the values above through core, so the
+interface has its data when it is built.
