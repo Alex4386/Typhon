@@ -571,7 +571,7 @@ final class CoarseSprint {
             body.topM = centreM[topLayer] + dy[topLayer] / 2;
             body.centreM = body.topM - v / Math.max(1, topArea) / 2;
             body.lithostaticPa = crust.pressurePa(body.centreM);
-            body.ruptureLimitPa = 2 * crust.tensileStrengthPa(body.topM);
+            body.ruptureLimitPa = 2 * crust.intactTensileStrengthPa(body.topM);
             body.crustDensityKgPerM3 = crust.meanDensity(body.topM, crust.surfaceM());
             bodyBreadthM = 2 * Math.sqrt(topArea / Math.PI);
             lastBodyMagma = body.magma;
@@ -904,11 +904,11 @@ final class CoarseSprint {
     private void settle(boolean source, Magma magma, double volume, double baseM, double tipM, double breadth, double opening, Dike.Arrest arrest,
                         int base, int tipLayer) {
         double feed = Math.max(0, source ? sourceStoredM3 / sourceCapacity : bodyPressurePa());
-        double level = tipM, most = feed + DikeMechanics.buoyancyPa(crust, magma, baseM, tipM) - crust.tensileStrengthPa(tipM);
+        double level = tipM, most = feed + DikeMechanics.buoyancyPa(crust, magma, baseM, tipM) - crust.intactTensileStrengthPa(tipM);
         for (int layer = 1; layer < crust.layers(); layer++) {
             double z = crust.layerTopM(layer);
             if (!(z > baseM && z < tipM)) continue;
-            double over = feed + DikeMechanics.buoyancyPa(crust, magma, baseM, z) - crust.tensileStrengthPa(z + 1e-3);
+            double over = feed + DikeMechanics.buoyancyPa(crust, magma, baseM, z) - crust.intactTensileStrengthPa(z + 1e-3);
             if (over > most) {
                 most = over;
                 level = z;

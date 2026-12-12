@@ -422,7 +422,7 @@ class BlockExpressionTest {
         assertTrue(rig.volcano.plumbing.feedState(CavityFlow.RESERVOIR, r.id, feed));
         double pressure = Breach.drivingPressurePa(feed[Plumbing.FEED_PRESSURE], feed[Plumbing.FEED_ELEVATION], feed[Plumbing.FEED_DENSITY],
                 rig.grid.scale.elevationM(y + 0.5));
-        double strength = me.alex4386.typhon.core.field.RockTable.tensileStrengthPa(BlockKind.ROCK);
+        double strength = me.alex4386.typhon.core.field.RockTable.intactTensileStrengthPa(BlockKind.ROCK);
         if (rig.runtime.heat.peakC(X1 + blocks, y, 0) >= HeatField.AUREOLE_C) strength *= Breach.HOT_ROCK_STRENGTH;
         double radius = 0.5 * rig.grid.scale.horizontalMetresPerBlock(), thickness = blocks * rig.grid.scale.horizontalMetresPerBlock();
         double failure = Breach.failurePressurePa(strength, radius, thickness);

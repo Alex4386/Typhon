@@ -11,8 +11,8 @@ import me.alex4386.typhon.core.platform.BlockKind;
  *
  * <ul>
  *   <li><b>Shear</b>, Mohr–Coulomb: τ ≥ c + μ σ_n' on the best-oriented plane. μ is {@code stress.friction}
- *   (0.6, Byerlee 1978). The cohesion is twice the tensile strength (Griffith; Jaeger, Cook &amp;
- *   Zimmerman 2007, ch. 10). The plane contains σ_2 and lies at 45° − φ/2 from σ_1, tan φ = μ.</li>
+ *   (0.6, Byerlee 1978). Cohesion c and tensile strength T are the rock mass's ({@link RockTable#cohesionPa},
+ *   from Hoek–Brown and GSI). The plane contains σ_2 and lies at 45° − φ/2 from σ_1, tan φ = μ.</li>
  *   <li><b>Tension</b>: the least compressive effective stress pulls harder than the tensile strength,
  *   σ_3' &gt; T (tension positive). The crack is normal to σ_3.</li>
  * </ul>
@@ -56,24 +56,27 @@ public final class Failure {
     }
 
     public static Result test(StressField.Sample sample, BlockKind rock, double friction) {
-        return test(sample.stress, sample.porePa, RockTable.tensileStrengthPa(rock), friction, sample.tieE, sample.tieN);
+        return test(sample.stress, sample.porePa, RockTable.tensileStrengthPa(rock), RockTable.cohesionPa(rock), friction, sample.tieE,
+                sample.tieN);
     }
 
     /**
      * @param stress total stress, tension positive
      * @param porePa pore pressure above the atmosphere
-     * @param tensilePa tensile strength T; the cohesion is 2T
+     * @param tensilePa tensile strength T
+     * @param cohesionPa cohesion c
      * @param friction μ
      * @param tieE horizontal direction (east, north) a tied shear plane dips towards; 0, 0: none
      */
-    public static Result test(StressTensor stress, double porePa, double tensilePa, double friction, double tieE, double tieN) {
+    public static Result test(StressTensor stress, double porePa, double tensilePa, double cohesionPa, double friction, double tieE,
+                              double tieN) {
         StressTensor effective = new StressTensor().set(stress).addIsotropic(porePa);
         double[] values = new double[3], vectors = new double[9];
         effective.principal(values, vectors);
         resolveTies(values, vectors, tieE, tieN);
         // compression positive for Mohr's circle
         double s1 = -values[0], s3 = -values[2], centre = (s1 + s3) / 2, radius = (s1 - s3) / 2;
-        double shear = 2 * tensilePa + friction * centre - radius * Math.sqrt(1 + friction * friction);
+        double shear = cohesionPa + friction * centre - radius * Math.sqrt(1 + friction * friction);
         double tensile = tensilePa - values[2];
         double[] n = new double[3];
         if (tensile <= shear) {
@@ -99,16 +102,16 @@ public final class Failure {
     /**
      * How close intact rock is to breaking: load over strength, 1 where it fails, by the nearer way.
      * In tension the least compressive effective stress over T; in shear the Mohr radius times
-     * √(1 + μ²) over 2T + μ times the circle's centre (the two sides of the shear margin of
+     * √(1 + μ²) over c + μ times the circle's centre (the two sides of the shear margin of
      * {@link #test}). 0 where nothing pulls or shears; infinite where the rock has no strength left
      * that way and is loaded.
      */
-    public static double loadRatio(StressTensor stress, double porePa, double tensilePa, double friction) {
+    public static double loadRatio(StressTensor stress, double porePa, double tensilePa, double cohesionPa, double friction) {
         StressTensor effective = new StressTensor().set(stress).addIsotropic(porePa);
         double[] values = new double[3], vectors = new double[9];
         effective.principal(values, vectors);
         double s1 = -values[0], s3 = -values[2], centre = (s1 + s3) / 2, radius = (s1 - s3) / 2;
-        double load = radius * Math.sqrt(1 + friction * friction), strength = 2 * tensilePa + friction * centre;
+        double load = radius * Math.sqrt(1 + friction * friction), strength = cohesionPa + friction * centre;
         double shear = strength > 0 ? load / strength : load > 0 ? Double.POSITIVE_INFINITY : 0;
         double tensile = values[2] <= 0 ? 0 : tensilePa > 0 ? values[2] / tensilePa : Double.POSITIVE_INFINITY;
         return Math.max(shear, tensile);

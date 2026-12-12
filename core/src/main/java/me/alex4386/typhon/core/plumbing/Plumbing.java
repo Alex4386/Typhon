@@ -91,7 +91,8 @@ public final class Plumbing {
     static final double SPRINT_STEPS_PER_REPOSE = 50, SPRINT_MAX_STEP_S = 1e7;
     /** A sprint halves its pace while the heat field is further behind than this (s of the world's clock). */
     static final double SPRINT_HEAT_LAG_S = 60;
-    private static final int MAX_EVENTS = 256, MAX_AGED = 512;
+    static final int MAX_EVENTS = 256;
+    private static final int MAX_AGED = 512;
 
     public final long uid;
     final PlumbingWorld world;
@@ -865,7 +866,7 @@ public final class Plumbing {
             deform(s, domain);
         } else {
             // a blade as tall as it is broad, opened by the tensile strength of the rock there
-            double p = site.crust.tensileStrengthPa(level);
+            double p = site.crust.intactTensileStrengthPa(level);
             double b = Math.max(1, Math.min(Math.cbrt(volumeM3 * mu / ((1 - nu) * p)), level - source.elevationM));
             Dike d = new Dike(nextSheet++, magma);
             d.feed = ConduitState.MANUAL;
@@ -1452,7 +1453,7 @@ public final class Plumbing {
         source.volumeM3 = settings.get(Settings.PLUMBING_SOURCE_VOLUME);
         source.compressibilityPerPa = compressibility();
         source.lithostaticPa = site.crust.pressurePa(bottomM);
-        source.ruptureLimitPa = 2 * site.crust.tensileStrengthPa(bottomM + 1);
+        source.ruptureLimitPa = 2 * site.crust.intactTensileStrengthPa(bottomM + 1);
         source.crustDensityKgPerM3 = site.crust.meanDensity(bottomM, site.crust.surfaceM());
     }
 
@@ -1592,13 +1593,46 @@ public final class Plumbing {
 
     /** Ids of the bodies in the stress field: reservoirs by their own id, sheets above 2^32, the deep source −1. */
     private static final long SHEET_IDS = 1L << 32, SOURCE_ID = -1;
-    /** The surface patch the stress field loads: this many 16-block cells a side, centred on the site. */
+    /**
+     * The inner surface patch the stress field loads in 16-block cells: this many a side, centred on the
+     * site. Rings of coarser cells reach out from it as far as the deepest body needs ({@link #stressRings}).
+     */
     static final int STRESS_PATCH_CELLS = 32;
+    /** Rings of coarse load cells around the inner patch: grown to what the deepest body needs, never shrunk while this lives. */
+    private int stressRings;
 
     /** The stress field of the bodies as they are now: re-tests what their changes can break, within the budget. */
     private void seismic(StepBudget work, ScaleDomain domain) {
+        ArrayList<Seismicity.Body> now = bodies(domain);
+        stressRings = Math.max(stressRings, ringsFor(now, domain));
         Seismicity s = seismicity(domain);
-        s.update(bodies(domain), work, r -> quake(r, true, domain));
+        s.update(now, work, r -> quake(r, true, domain));
+    }
+
+    /**
+     * Rings the load patch needs so that relief outside it leaves out less than
+     * {@link StressField#NEGLECTED_LOAD_SHARE} of the topographic stress at every body: for each, its
+     * horizontal reach from the site plus {@link StressField#PATCH_PER_DEPTH} times its lowest point's
+     * depth below the ground at the site.
+     */
+    private int ringsFor(List<Seismicity.Body> now, ScaleDomain domain) {
+        double block = domain.scale.horizontalMetresPerBlock(), top = surfaceM(site.x + 0.5, site.z + 0.5, domain), need = 0;
+        if (!Double.isFinite(top)) top = site.crust.surfaceM();
+        for (Seismicity.Body b : now) {
+            double reach, lowest;
+            if (b instanceof Seismicity.Sphere sp) {
+                reach = Math.hypot(sp.x() - site.x - 0.5, sp.z() - site.z - 0.5) * block + sp.radiusM();
+                lowest = sp.elevationM() - sp.radiusM();
+            } else {
+                Seismicity.Sheet sh = (Seismicity.Sheet) b;
+                double sd = Math.sin(sh.dipRad()), cd = Math.abs(Math.cos(sh.dipRad()));
+                reach = Math.hypot(sh.x() - site.x - 0.5, sh.z() - site.z - 0.5) * block + Math.max(Math.abs(sh.l1()), Math.abs(sh.l2()))
+                        + Math.max(Math.abs(sh.w1()), Math.abs(sh.w2())) * cd;
+                lowest = sh.referenceM() + Math.min(0, Math.min(sh.w1() * sd, sh.w2() * sd));
+            }
+            need = Math.max(need, reach + StressField.PATCH_PER_DEPTH * Math.max(0, top - lowest));
+        }
+        return StressField.ringsFor(need, STRESS_PATCH_CELLS / 2, block);
     }
 
     /** The bodies of the stress field, in a fixed order: the deep source, the reservoirs, the dikes, the sills. */
@@ -1669,7 +1703,8 @@ public final class Plumbing {
     private Seismicity seismicity(ScaleDomain domain) {
         double friction = settings.get(Settings.STRESS_FRICTION), residual = settings.get(Settings.STRESS_RESIDUAL_FRICTION);
         double differential = settings.get(Settings.STRESS_REGIONAL_DIFFERENTIAL);
-        Object[] of = {site.crust, domain.grid, world.bottomY(), mu, nu, friction, residual, differential, site.stressAzimuthRad};
+        if (seismicity == null) stressRings = Math.max(stressRings, ringsFor(bodies(domain), domain));
+        Object[] of = {site.crust, domain.grid, world.bottomY(), mu, nu, friction, residual, differential, site.stressAzimuthRad, stressRings};
         if (seismicity != null && java.util.Arrays.equals(of, seismicityMadeOf)) return seismicity;
         seismicityMadeOf = of;
         Seismicity s = new Seismicity(world.stress, domain.grid, site.crust, (x, z) -> world.surfaceM(domain, x, z), world.bottomY(), site.x, site.z,
@@ -1680,7 +1715,14 @@ public final class Plumbing {
         double[] ground = new double[STRESS_PATCH_CELLS * STRESS_PATCH_CELLS];
         for (int j = 0; j < STRESS_PATCH_CELLS; j++)
             for (int i = 0; i < STRESS_PATCH_CELLS; i++) ground[j * STRESS_PATCH_CELLS + i] = world.surfaceM(domain, (cx0 + i) * c + c / 2, (cz0 + j) * c + c / 2);
-        s.field.surface(cx0, cz0, STRESS_PATCH_CELLS, STRESS_PATCH_CELLS, ground);
+        int perRing = StressField.RING_CELLS * StressField.RING_CELLS;
+        double[] rings = new double[stressRings * perRing];
+        for (int k = 1; k <= stressRings; k++)
+            for (int i = 0; i < perRing; i++) {
+                int[] at = StressField.ringCell(cx0, cz0, half, k, i);
+                rings[(k - 1) * perRing + i] = at == null ? Double.NaN : world.surfaceM(domain, at[0] * c + c / 2, at[1] * c + c / 2);
+            }
+        s.field.surface(cx0, cz0, STRESS_PATCH_CELLS, STRESS_PATCH_CELLS, ground, stressRings, rings);
         // the bodies are in the field before a dike asks it for a plane in this step, not only after the step's update
         s.sources(bodies(domain));
         if (world.water != null) {
@@ -2106,11 +2148,11 @@ public final class Plumbing {
         double p = feed + DikeMechanics.buoyancyPa(site.crust, magma, d.baseM, d.tipM);
         // a sill opens where the magma's overpressure exceeds the rock's strength by most: at the tip in
         // rock it is buoyant in all the way, at a density step it rose past (the level of neutral buoyancy)
-        double level = d.tipM, most = p - site.crust.tensileStrengthPa(d.tipM);
+        double level = d.tipM, most = p - site.crust.intactTensileStrengthPa(d.tipM);
         for (int layer = 1; layer < site.crust.layers(); layer++) {
             double z = site.crust.layerTopM(layer);
             if (!(z > d.baseM && z < d.tipM)) continue;
-            double over = feed + DikeMechanics.buoyancyPa(site.crust, magma, d.baseM, z) - site.crust.tensileStrengthPa(z + 1e-3);
+            double over = feed + DikeMechanics.buoyancyPa(site.crust, magma, d.baseM, z) - site.crust.intactTensileStrengthPa(z + 1e-3);
             if (over > most) {
                 most = over;
                 level = z;

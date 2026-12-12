@@ -1599,7 +1599,7 @@ public final class BlockExpression implements Engine {
                 radius = Math.min(radius, 0.5 * run * (DY[e] != 0 ? vertical : horizontal));
             }
             int first = kindAt(o, x + DX[d], y + DY[d], z + DZ[d]);
-            double strength = RockTable.tensileStrengthPa(first >= 0 ? KINDS[first] : BlockKind.ROCK);
+            double strength = RockTable.intactTensileStrengthPa(first >= 0 ? KINDS[first] : BlockKind.ROCK);
             if (heat.peakC(x + DX[d], y + DY[d], z + DZ[d]) >= HeatField.AUREOLE_C) strength *= Breach.HOT_ROCK_STRENGTH;
             if (!(Breach.plateStressPa(pressure, radius, thickness) > strength)) continue;
             wallsBroken++;

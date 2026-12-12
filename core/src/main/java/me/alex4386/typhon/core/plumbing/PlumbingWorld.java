@@ -570,7 +570,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         r.compressibilityPerPa = owner.compressibility();
         r.lithostaticPa = owner.site.crust.pressurePa(r.centreM);
         r.crustDensityKgPerM3 = owner.site.crust.meanDensity(r.topM, owner.site.crust.surfaceM());
-        r.ruptureLimitPa = 2 * owner.site.crust.tensileStrengthPa(r.topM);
+        r.ruptureLimitPa = 2 * owner.site.crust.intactTensileStrengthPa(r.topM);
         r.changed();
         remelt(r);
         if (r.holdState && r.heldC == r.heldC) {

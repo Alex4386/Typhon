@@ -307,8 +307,8 @@ in `docs/v1/s8.md`, step 4.
   trace of a dike that came up under a flank becomes a line of broken ground (a rift). A shear
   crack keeps its slip times a dilation; an opening crack counts only while it gapes;
 - an inflating body breaks its own wall, so more broken rock stands under the rim of the body than
-  over its roof: a ring, without anyone drawing one. With the rock's lab tensile strength it stays
-  at depth;
+  over its roof: a ring, without anyone drawing one. With the rock mass's strength the roof breaks
+  too, so the ring stands out only a little;
 - conduits, including frozen ones: a brecciated pipe stays permeable, so an old crater keeps
   steaming long after its eruption;
 - breach and thin-wall failures, flank breakouts, and (products stage) collapse faults and
@@ -359,8 +359,9 @@ fault are what it leaves.
     differential stress, flagged);
   - pore pressure from the groundwater and steam fields, which lowers the effective normal stress.
 - Failure test per cell: Mohr–Coulomb on the effective stress, `τ ≥ c + μ (σ_n − p)`, and tensile
-  opening where `σ_3 − p < −T`. Cohesion and tensile strength come from `RockTable`, reduced by
-  `alteration` and by existing damage. The criterion also gives the plane: strike and dip of the
+  opening where `σ_3 − p < −T`. Cohesion and tensile strength are the rock mass's, from `RockTable`
+  (Hoek–Brown with GSI, owner decision of 2026-12-12 in `docs/v1/s8.md`), reduced by `alteration`
+  and by existing damage. The criterion also gives the plane: strike and dip of the
   failure plane, normal, reverse or strike-slip sense. Cracks ahead of a dike follow from the
   stress. A shear plane has a conjugate at the same margin, so Mohr–Coulomb cannot choose between
   them: a flagged tie rule takes the one dipping away from an inflating source and towards a
@@ -694,6 +695,10 @@ heat, K hydraulic conductivity (m/s), g = 9.81 m/s².
 
 `RockTable` — static arrays indexed by `BlockKind` ordinal; values from the hephaestus
 `MaterialTable`:
+
+The tensile column is the intact rock's (a laboratory sample). The crust breaks with the rock
+mass's strength, derived from it by Hoek–Brown and GSI (`RockTable.tensileStrengthPa`,
+`cohesionPa`; S8).
 
 | Kind | ρ | k | c | log10 K | porosity | SiO2 wt% | H2O wt% | tensile MPa |
 |---|---|---|---|---|---|---|---|---|
@@ -1561,7 +1566,7 @@ Everything not derived. Material properties and published law coefficients are n
 | `m ≥ 0.5` | a cell counts as magma for reservoirs | numerical | majority rule of a mixed cell |
 | Ra > 1e3 for mixing | reservoir convection | physical criterion | onset of convection in an enclosed body; order of magnitude only |
 | Nu cap 200, Ra_c 40 | hydrothermal convection | 40 is the Lapwood value; 200 bounds the explicit step | the cap is numerical |
-| 2 × tensile strength | dike nucleation | physical criterion | hoop stress at a pressurised cavity (Tait et al. 1989) |
+| 2 × tensile strength (intact rock; flagged, see the next table row on the rock mass) | dike nucleation | physical criterion | hoop stress at a pressurised cavity (Tait et al. 1989) |
 | `plumbing.sourceVolume` 1e10 m³ | melt source | unobservable | sets the pulse size and, with the supply, the repose (`V_s β_s ΔP_c / Q`, printed in dumps); nothing in a Minecraft world constrains it. The parameter with the most influence in this table |
 | `speed.plumbing` 1000 | pace | scale knob | chosen so that a pulse comes within hours of uptime; owner to confirm |
 | join at lock-up − 0.05, leave at lock-up | reservoir labelling | numerical hysteresis | keeps a mushy margin from relabelling every step |
@@ -1609,11 +1614,17 @@ Everything not derived. Material properties and published law coefficients are n
 | transit density 2 kg/m³, viscosity 1.8e-5 Pa·s for every species | gas subsurface path (S2) | simplification | one buoyant Darcy speed per column; the species differ by a few 10 % |
 | lithostatic horizontal = vertical (Heim's rule) | `StressField` (S8) | closure | Pinel & Jaupart 2003 use it; the uniaxial-strain value ν/(1 − ν) σ_v would put the crust past Byerlee friction a few km down |
 | `stress.regionalDifferential` 1 MPa, σ_H more compressive by it, σ_h lithostatic | `StressField` (S8) | boundary condition | regional tectonics are not modelled; the split keeps the regional term from pulling the surface into tension |
-| cohesion = 2 × tensile strength | `Failure` (S8) | physical relation | Griffith; Jaeger, Cook & Zimmerman 2007, ch. 10 |
+| rock-mass T and c by generalised Hoek–Brown, D = 0: T = s σ_ci / m_b, c = the envelope's shear strength at σ_n = 0 | `RockTable.hoekBrown` (S8) | physical relation | Hoek, Carranza-Torres & Corkum (2002); Balmer (1952) for the envelope; owner decision of 2026-12-12 |
+| σ_ci, m_i and GSI per kind (lavas GSI 70, pillows 50, obsidian 60, intrusions and crust 75, sediment and tuff 55, hyaloclastite 45) | `RockTable.mass` (S8) | calibration | m_i from Hoek & Brown (1997) and Marinos & Hoek (2000); σ_ci the middle of each rock's lab range (Schultz 1995 for basalt); GSI from the Marinos & Hoek chart, lava cores of Tenerife 55–80 (del Potro & Hürlimann 2008; verify). Gives T 0.5–1.9 MPa and c 2–6 MPa for the hard rocks |
+| loose kinds (scoria, ash, sulfur, argillic, gravel, sand, soil, clay) keep their row's T, cohesion 2T | `RockTable` (S8) | closure | Hoek–Brown is for rock; Griffith's relation for the rest. Scoria's 1 MPa and ash's 0.5 MPa are high for loose tephra (verify); at Hoek–Brown's 0.01 MPa for scoria the whole deposit failed and `DikeFeaturesTest` ran out of memory |
+| a septum a few blocks thick breaks at the intact (lab) tensile strength | `BlockExpression` thin-wall check | closure | thinner than the joint spacing, so no rock-mass reduction |
+| dikes nucleate, rise and open against the intact (lab) tensile strength | `Plumbing`, `CoarseSprint` (S8) | limit (model) | with the rock mass a dike carries only a small rupture pulse and freezes: a 3 m³/s site first erupted after 1500 y instead of 1.15 y. Lifted when dikes are fed by the reservoir while they rise (owner question in `docs/v1/s8.md`) |
 | conjugate tie: dip away from an inflating source, towards a deflating one; else the eastern, then northern plane | `Failure` (S8) | rule | Mohr–Coulomb gives both conjugates the same margin; the sense is the design's ring-fault sense (owner question in `docs/v1/s8.md`) |
-| `stress.residualFriction` 0.5 | `Seismicity` (S8) | calibration | sets the drop of a broken cell slipping again, (μ − μ_r) σ_n′: about 5 MPa at 50 MPa, inside the 1–10 MPa of Kanamori & Anderson (1975); laboratory friction at seismic slip rates is lower (Di Toro et al. 2011; verify). A first rupture of intact rock also sheds its cohesion 2T: with the lab T of `RockTable` (15 MPa) that is 30 MPa and more, so first-rupture slips, moments and ground moves are about ten times too large until the rock-mass strength question is settled (Gudmundsson's in-situ T of 0.5–6 MPa gives 1–12 MPa; owner question in `docs/v1/s8.md`) |
+| `stress.residualFriction` 0.5 | `Seismicity` (S8) | calibration | sets the drop of a broken cell slipping again, (μ − μ_r) σ_n′: about 5 MPa at 50 MPa, inside the 1–10 MPa of Kanamori & Anderson (1975); laboratory friction at seismic slip rates is lower (Di Toro et al. 2011; verify). A first rupture also sheds the rock mass's cohesion: 4–6 MPa over a body 1 km down (`RockMassTest`) |
 | tied principal stresses (within 0.01 MPa): the axis nearest the vertical is the more compressive of the pair; a horizontal tied pair by the tie direction, else along x | `Failure.resolveTies` (S8) | rule | the stress cannot choose; the vertical is principal at a free surface (Anderson 1951); the same plane `DikePlane` takes for the same tie; without it the eigen solver chose by round-off on flat ground |
-| stress patch 32 × 32 load cells of 16 blocks (512 blocks a side) around the site (`STRESS_PATCH_CELLS`) | `Plumbing.seismicity` (S8) | limit (performance) | relief beyond 256 blocks of the site loads nothing; a Boussinesq load falls off as cos⁵ of its angle, so a body deeper than about a third of the half-width misses load from outside it, and on an edifice wider than the patch the reference surface (the patch mean) sits high. Owner question: size it from the deepest body (half-width about 3 × its depth) at coarser cells |
+| relief outside the load patch may leave out 5 % of the topographic stress at a body (`StressField.NEGLECTED_LOAD_SHARE`): half-width = reach of each body + 2.52 × its lowest point's depth | `Plumbing.ringsFor` (S8) | chosen limit | a uniform load outside radius R gives (1 + (R/d)²)^(−3/2) of itself at depth d (Boussinesq); 5 % is below the spread of the crust's density and of Heim's rule |
+| load patch: 32 × 32 cells of 16 blocks, then rings that double the half-width, in cells of a quarter of the ring's inner half-width (192 a ring); one ground sample at a ring cell's middle | `StressField` (S8) | numerical | a lumped cell of side L at distance R is off by about (L/R)², at most 6 % of its own term (`StressPatchTest`: within 6 % of fine cells); a single sample aliases rough ground in a cell kilometres wide |
+| the rings grow with the deepest body and do not shrink while the plumbing lives; a new ring count makes the `Seismicity` again | `Plumbing.seismic` (S8) | rule | the source sets the size from the start, so this is rare; after a reload the size is taken from the bodies then |
 | a shed share crosses at most 256 broken cells (`Seismicity.MAX_FRONT_STEPS`) | `Seismicity.shed` (S8) | numerical guard | past it the share is lost like one shed into the air (counted in `notPassed`); a broken patch that wide (10 km at 40 m) is not reached in the tests |
 | a change is followed to where its bound falls below 0.01 MPa | `Seismicity` (S8) | cited limit | static stress change below which triggering is not seen (King, Stein & Lin 1994) |
 | bound constants 4 (reservoir, (a/r)³ ΔP), 2 (sheet, μ w min(1/d, A/d³)), 1 (load, F/d²) | `Seismicity` (S8) | numerical | largest eigenvalue over the form, measured over the half-space by `SeismicityBoundsTest` (3.15, 1.31, 0.48) with room |
@@ -1646,7 +1657,7 @@ Everything not derived. Material properties and published law coefficients are n
 | a column's conductivity is worked out again when its open share (1 − seal) or its unaltered share moved by 1 % of itself | `Groundwater.RESTRUCTURE_SHARE` (S8) | limit (cost) | far inside what a conductivity is known to |
 | alteration = 1 − exp(−dose / 1e10 ppm·s), from the ground down to the deepest water table seen | `Groundwater.ALTERATION_DOSE_PPM_S` (S8) | calibration | albite in acid (Palandri & Kharaka 2004, verify) at 100 °C and pH 2, 1 mm grains: about 30 years; that time taken at 10 ppm of acid gas over the ground |
 | altered ground: clay (1e-9 m/s) and rock mixed by the geometric mean, `k^(1−a) K_clay^a`, in every direction | `GroundStructure.altered` (S8) | closure | effective K of ground that varies at random (Matheron 1967; Gelhar 1993); the series bound would make 1 % of clay a cap |
-| altered rock's tensile strength (and cohesion 2T) × (1 − alteration) | `Seismicity.tensilePa` (S8) | closure | clay has none (the CLAY row); its few kPa of cohesion left out |
+| altered rock's tensile strength and cohesion × (1 − alteration) | `Seismicity.tensilePa` (S8) | closure | clay has none (the CLAY row); its few kPa of cohesion left out |
 | a block is written argillic where the column's alteration is ½ or more | `Geothermal.ARGILLIC_SHARE` (S8) | rule | the block shows what most of it is |
 | steam held under a sealed cell goes to the side cell (same chunk) that lets it up best, else back below | `Hydrothermal.aside` (S8) | closure | steam travels under a cap to the next open path; a side in the next chunk is not looked at |
 | explosion: only a whole seal (1) holds pressure; P_sat(T) of a cell under it against the air, the rock and pore water over it, and the tensile strength of the cap's base | `Hydrothermal.blast` (S8) | physical criterion / limit | Browne & Lawless (2001); a partly sealed cap leaks, and the pressure between is not followed |

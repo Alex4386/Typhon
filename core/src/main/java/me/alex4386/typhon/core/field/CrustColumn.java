@@ -79,8 +79,23 @@ public final class CrustColumn {
         return density[layerAt(elevationM)];
     }
 
+    /** Tensile strength of the rock mass at an elevation (Pa): {@link RockTable#tensileStrengthPa}. */
     public double tensileStrengthPa(double elevationM) {
         return RockTable.tensileStrengthPa(kindAt(elevationM));
+    }
+
+    /**
+     * Tensile strength of intact rock at an elevation (Pa): {@link RockTable#intactTensileStrengthPa}. What a
+     * dike nucleates and rises against (flagged: with the rock mass's strength the dikes come out too small
+     * to reach the surface, see {@code docs/v1/s8.md}).
+     */
+    public double intactTensileStrengthPa(double elevationM) {
+        return RockTable.intactTensileStrengthPa(kindAt(elevationM));
+    }
+
+    /** Cohesion of the rock mass at an elevation (Pa): {@link RockTable#cohesionPa}. */
+    public double cohesionPa(double elevationM) {
+        return RockTable.cohesionPa(kindAt(elevationM));
     }
 
     /** Lithostatic pressure at an elevation (Pa), 0 at and above the surface. */

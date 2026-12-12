@@ -80,27 +80,36 @@ class PermeabilityTest {
     void aDikesTraceIsALineOfBrokenGroundAlongItsStrike() {
         Broken b = risenDike();
         int on = 0, off = 0;
+        double logOn = 0, logOff = 0;
         double along = 0, across = 0, minAlong = Double.MAX_VALUE, maxAlong = -Double.MAX_VALUE, sumX = 0, sumZ = 0;
         for (int z = -120; z < 120; z += 4) {
             for (int x = -120; x < 120; x += 4) {
                 double t = b.fractureT(x, z);
                 if (!(t > 0)) continue;
                 double[] f = traceFrame(x + 2, z + 2);
-                if (f[0] <= 12) on++;
-                else off++;
+                if (f[0] <= 12) {
+                    on++;
+                    logOn += Math.log10(t);
+                } else {
+                    off++;
+                    logOff += Math.log10(t);
+                }
                 minAlong = Math.min(minAlong, f[1]);
                 maxAlong = Math.max(maxAlong, f[1]);
+                if (f[0] > 12) continue;
                 WaterPatch p = b.patch(x, z);
                 sumX += p.fracX[p.cell(x, z)];
                 sumZ += p.fracZ[p.cell(x, z)];
             }
         }
         assertTrue(on > 20, "broken columns along the trace: " + on);
-        assertTrue(off < on / 4, "few away from it: " + off + " against " + on);
+        // the rock mass is weak (RockTable, Hoek–Brown): a dike's few MPa break the rock for about its own length
+        // around it, but the trace is where it is broken most, an order of magnitude more transmissive
+        assertTrue(logOn / on > logOff / off + 0.5, "the trace carries more: " + logOn / on + " against " + logOff / off + " (log10 m²/s)");
         // 300 m long at 2.5 m a block: 120 blocks
         assertTrue(maxAlong - minAlong > 90, "as long as the dike: " + (maxAlong - minAlong) + " blocks");
-        // its cracks run along the strike, which is mostly along x: the x faces carry more
-        assertTrue(sumX > 2 * sumZ, "along x " + sumX + ", along z " + sumZ);
+        // its cracks run along the strike, which is mostly along x: on the trace the x faces carry more
+        assertTrue(sumX > sumZ, "along x " + sumX + ", along z " + sumZ);
         // and the paths up are open there, not beside it
         double near = b.rig.water.pathConductivity(0, 0, 900), far = b.rig.water.pathConductivity(0, 80, 900);
         assertTrue(near > 5 * far, "path up over the trace " + near + " m/s, beside it " + far);
@@ -108,14 +117,21 @@ class PermeabilityTest {
         // the dike freezes and goes: its opening cracks close, the cracks that slipped stay dilated along the trace
         b.update(List.of());
         int left = 0, leftOff = 0;
+        double logLeft = 0, logLeftOff = 0;
         for (int z = -120; z < 120; z += 4) {
             for (int x = -120; x < 120; x += 4) {
                 if (!(b.fractureT(x, z) > 0)) continue;
-                if (traceFrame(x + 2, z + 2)[0] <= 12) left++;
-                else leftOff++;
+                if (traceFrame(x + 2, z + 2)[0] <= 12) {
+                    left++;
+                    logLeft += Math.log10(b.fractureT(x, z));
+                } else {
+                    leftOff++;
+                    logLeftOff += Math.log10(b.fractureT(x, z));
+                }
             }
         }
-        assertTrue(left >= 5 && leftOff <= left / 2, "a line of slipped cracks stays: " + left + " on, " + leftOff + " off");
+        assertTrue(left >= 5 && logLeft / left > logLeftOff / leftOff + 0.5,
+                "a line of slipped cracks stays: " + left + " on at " + logLeft / left + ", " + leftOff + " off at " + logLeftOff / leftOff);
         assertTrue(left < on, "fewer than while it was open");
     }
 
@@ -158,7 +174,8 @@ class PermeabilityTest {
     @Test
     void anInflatingBodyBreaksARing() {
         Broken b = new Broken(new GeoScale(10, 40, 63, 1), BlockKind.ROCK);
-        for (double p = 10e6; p <= 70e6; p += 10e6) b.update(List.of(new Seismicity.Sphere(7, 0, -600, 0, 200, p)));
+        // up to 14 MPa: a few times the rock mass's strength (RockTable)
+        for (double p = 2e6; p <= 14e6; p += 2e6) b.update(List.of(new Seismicity.Sphere(7, 0, -600, 0, 200, p)));
         double rim = 0, centre = 0, reach = 0;
         int nRim = 0, nCentre = 0;
         for (int z = -60; z < 60; z += 4) for (int x = -60; x < 60; x += 4) if (b.fractureT(x, z) > 0) reach = Math.max(reach, Math.hypot(x + 2, z + 2));
@@ -177,8 +194,9 @@ class PermeabilityTest {
             }
         }
         assertTrue(nRim > 0 && nCentre > 0);
-        // the wall of the body stands under the rim: more broken rock per column there than over its roof
-        assertTrue(rim / nRim > centre / nCentre + 0.3, "rim " + rim / nRim + ", centre " + centre / nCentre + " (log10 m²/s)");
+        // the wall of the body stands under the rim: more broken rock per column there than over its roof. With the
+        // rock mass's strength the roof breaks too, so the contrast is small (about 0.1 in log10)
+        assertTrue(rim / nRim > centre / nCentre, "rim " + rim / nRim + ", centre " + centre / nCentre + " (log10 m²/s)");
     }
 
     @Test

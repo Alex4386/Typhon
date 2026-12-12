@@ -45,14 +45,14 @@ class FailureTest {
             for (double p : new double[] {5e6, 1.23e7, 1.234e7, 3.3e7, 8.1e7}) {
                 StressTensor s = new StressTensor(-p - d * he * he, -p - d * hn * hn, -p, -d * he * hn, 0, 0);
                 // pore pressure past lithostatic + T: an opening crack
-                Failure.Result crack = Failure.test(s, p + 2 * T, T, MU, 0, 0);
+                Failure.Result crack = Failure.test(s, p + 2 * T, T, 2 * T, MU, 0, 0);
                 assertEquals(Failure.Mode.TENSILE, crack.mode());
                 assertEquals(Math.PI / 2, crack.dipRad(), 1e-9, "az " + az + " p " + p);
                 double[] n = new double[3];
                 Seismicity.normal(crack.strikeRad(), crack.dipRad(), n);
                 assertEquals(0, n[0] * he + n[1] * hn, 1e-9, "the crack holds σ_H");
                 // no strength, pore pressure just under lithostatic: shear on a vertical plane
-                Failure.Result shear = Failure.test(s, p - 1e5, 0, MU, 0, 0);
+                Failure.Result shear = Failure.test(s, p - 1e5, 0, 0, MU, 0, 0);
                 assertEquals(Failure.Mode.SHEAR, shear.mode());
                 assertEquals(Math.PI / 2, shear.dipRad(), 1e-9, "az " + az + " p " + p);
                 assertEquals(0, Math.sin(shear.rakeRad()), 1e-9);
@@ -64,18 +64,18 @@ class FailureTest {
     @Test
     void andersonsFaults() {
         // σ_1 vertical, σ_3 east: normal fault striking north
-        Failure.Result normal = Failure.test(new StressTensor(-1e7, -5e7, -1e8, 0, 0, 0), 0, 0, MU, 1, 0);
+        Failure.Result normal = Failure.test(new StressTensor(-1e7, -5e7, -1e8, 0, 0, 0), 0, 0, 0, MU, 1, 0);
         assertEquals(Failure.Mode.SHEAR, normal.mode());
         assertEquals(PSI, normal.dipRad(), 1e-9);
         assertEquals(-Math.PI / 2, normal.rakeRad(), 1e-9);
         // dipping east: strike north, which is −z, 270° from +x towards +z
         assertEquals(1.5 * Math.PI, normal.strikeRad(), 1e-9);
         // σ_1 east, σ_3 vertical: reverse
-        Failure.Result reverse = Failure.test(new StressTensor(-1e8, -5e7, -1e7, 0, 0, 0), 0, 0, MU, 1, 0);
+        Failure.Result reverse = Failure.test(new StressTensor(-1e8, -5e7, -1e7, 0, 0, 0), 0, 0, 0, MU, 1, 0);
         assertEquals(Math.PI / 2 - PSI, reverse.dipRad(), 1e-9);
         assertEquals(Math.PI / 2, reverse.rakeRad(), 1e-9);
         // σ_1 east, σ_3 north: strike-slip on a vertical plane
-        Failure.Result strikeSlip = Failure.test(new StressTensor(-1e8, -1e7, -5e7, 0, 0, 0), 0, 0, MU, 1, 0);
+        Failure.Result strikeSlip = Failure.test(new StressTensor(-1e8, -1e7, -5e7, 0, 0, 0), 0, 0, 0, MU, 1, 0);
         assertEquals(Math.PI / 2, strikeSlip.dipRad(), 1e-9);
         assertEquals(0, Math.abs(Math.sin(strikeSlip.rakeRad())), 1e-9);
     }
@@ -84,18 +84,18 @@ class FailureTest {
     @Test
     void porePressureAloneBreaksRock() {
         StressTensor s = new StressTensor(-4e7, -4e7, -1.2e8, 0, 0, 0);
-        Failure.Result dry = Failure.test(s, 0, T, MU, 0, 0);
+        Failure.Result dry = Failure.test(s, 0, T, 2 * T, MU, 0, 0);
         assertFalse(dry.fails());
         double centre = 8e7, radius = 4e7, root = Math.sqrt(1 + MU * MU);
         assertEquals(2 * T + MU * centre - radius * root, dry.marginPa(), 1);
         // the pore pressure at which it fails, and just either side of it
         double critical = centre - (radius * root - 2 * T) / MU;
-        assertFalse(Failure.test(s, critical - 1e4, T, MU, 0, 0).fails());
-        Failure.Result wet = Failure.test(s, critical + 1e4, T, MU, 0, 0);
+        assertFalse(Failure.test(s, critical - 1e4, T, 2 * T, MU, 0, 0).fails());
+        Failure.Result wet = Failure.test(s, critical + 1e4, T, 2 * T, MU, 0, 0);
         assertTrue(wet.fails());
         assertEquals(Failure.Mode.SHEAR, wet.mode());
         // under a nearly even stress it opens the rock instead: effective tension past T
-        Failure.Result open = Failure.test(new StressTensor(-4e7, -4e7, -4.5e7, 0, 0, 0), 4e7 + T + 1e4, T, MU, 0, 0);
+        Failure.Result open = Failure.test(new StressTensor(-4e7, -4e7, -4.5e7, 0, 0, 0), 4e7 + T + 1e4, T, 2 * T, MU, 0, 0);
         assertEquals(Failure.Mode.TENSILE, open.mode());
         assertTrue(open.fails());
     }
@@ -116,7 +116,7 @@ class FailureTest {
             double t = Math.toRadians(deg), r = a * 1.0001;
             double east = r * Math.sin(t), elevation = -depth + r * Math.cos(t);
             f.at(east / 10, elevation, 0, s);
-            Failure.Result result = Failure.test(s.stress, 0, T, MU, s.tieE, s.tieN);
+            Failure.Result result = Failure.test(s.stress, 0, T, 2 * T, MU, s.tieE, s.tieN);
             if (result.marginPa() < best) {
                 best = result.marginPa();
                 bestTheta = deg;
@@ -151,7 +151,7 @@ class FailureTest {
         for (int deg = 0; deg <= 90; deg += 5) {
             double t = Math.toRadians(deg), r = a * 1.0001;
             f.at(r * Math.sin(t) / 10, -depth + r * Math.cos(t), 0, s);
-            Failure.Result result = Failure.test(s.stress, 0, T, MU, s.tieE, s.tieN);
+            Failure.Result result = Failure.test(s.stress, 0, T, 2 * T, MU, s.tieE, s.tieN);
             if (result.marginPa() < best) {
                 best = result.marginPa();
                 bestTheta = deg;
@@ -165,7 +165,7 @@ class FailureTest {
         // the same ring north of the axis, at the same margin
         double t = Math.toRadians(bestTheta), r = a * 1.0001;
         f.at(0, -depth + r * Math.cos(t), -r * Math.sin(t) / 10, s);
-        Failure.Result north = Failure.test(s.stress, 0, T, MU, s.tieE, s.tieN);
+        Failure.Result north = Failure.test(s.stress, 0, T, 2 * T, MU, s.tieE, s.tieN);
         assertEquals(first.marginPa(), north.marginPa(), 1e-6 * Math.abs(first.marginPa()));
         // the deflating body asks for a dip towards its axis (west here), an inflating one away from it
         f.at(r * Math.sin(t) / 10, -depth + r * Math.cos(t), 0, s);
@@ -180,13 +180,13 @@ class FailureTest {
     @Test
     void theTieDirectionPicksTheConjugate() {
         StressTensor normalFaulting = new StressTensor(-1e7, -5e7, -1e8, 0, 0, 0);
-        assertTrue(normal(Failure.test(normalFaulting, 0, 0, MU, 1, 0))[0] > 0.5);
-        assertTrue(normal(Failure.test(normalFaulting, 0, 0, MU, -1, 0))[0] < -0.5);
-        assertTrue(normal(Failure.test(normalFaulting, 0, 0, MU, 0, 0))[0] > 0.5, "no direction: the eastern one");
+        assertTrue(normal(Failure.test(normalFaulting, 0, 0, 0, MU, 1, 0))[0] > 0.5);
+        assertTrue(normal(Failure.test(normalFaulting, 0, 0, 0, MU, -1, 0))[0] < -0.5);
+        assertTrue(normal(Failure.test(normalFaulting, 0, 0, 0, MU, 0, 0))[0] > 0.5, "no direction: the eastern one");
         // both conjugates dip east when σ_1 plunges 45° west: the one that dips least east is nearer a western tie
         double c = Math.sqrt(0.5);
         StressTensor inclined = rotated(-1e8, -1e7, c);
-        Failure.Result west = Failure.test(inclined, 0, 0, MU, -1, 0), east = Failure.test(inclined, 0, 0, MU, 1, 0);
+        Failure.Result west = Failure.test(inclined, 0, 0, 0, MU, -1, 0), east = Failure.test(inclined, 0, 0, 0, MU, 1, 0);
         assertTrue(normal(west)[0] > 0 && normal(east)[0] > 0, "both dip east");
         assertTrue(west.dipRad() < east.dipRad());
     }
@@ -211,7 +211,7 @@ class FailureTest {
         StressField.Sample s = new StressField.Sample();
         double d = 10, elevation = -2000;
         f.at((1000 + d) * cx / 10, elevation, (1000 + d) * cz / 10, s);
-        Failure.Result ahead = Failure.test(s.stress, 0, T, MU, s.tieE, s.tieN);
+        Failure.Result ahead = Failure.test(s.stress, 0, T, 2 * T, MU, s.tieE, s.tieN);
         assertTrue(ahead.fails(), "ahead along strike: " + ahead);
         assertEquals(Failure.Mode.TENSILE, ahead.mode());
         // the stress across the dike's plane is tension there, against a lithostatic pressure of 52 MPa
@@ -219,13 +219,13 @@ class FailureTest {
         double normalStress = s.stress.ee * ne * ne + s.stress.nn * nn * nn + 2 * s.stress.en * ne * nn;
         assertTrue(normalStress > T, "tension across the plane: " + normalStress);
         f.at(-d * cz / 10, elevation, d * cx / 10, s);
-        Failure.Result beside = Failure.test(s.stress, 0, T, MU, s.tieE, s.tieN);
+        Failure.Result beside = Failure.test(s.stress, 0, T, 2 * T, MU, s.tieE, s.tieN);
         assertFalse(beside.fails(), "beside the wall");
         double across = s.stress.ee * ne * ne + s.stress.nn * nn * nn + 2 * s.stress.en * ne * nn;
         assertTrue(across < -f.lithostaticPa(elevation), "the wall is pressed");
         // above the top, tension too
         f.at(0, -1000 + d, 0, s);
-        assertTrue(Failure.test(s.stress, 0, T, MU, s.tieE, s.tieN).fails(), "above the top");
+        assertTrue(Failure.test(s.stress, 0, T, 2 * T, MU, s.tieE, s.tieN).fails(), "above the top");
     }
 
     /** The upward unit normal of a result's plane, from its strike and dip. */

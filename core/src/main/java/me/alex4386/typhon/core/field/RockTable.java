@@ -194,7 +194,123 @@ public final class RockTable {
         return WATER[kind.ordinal()];
     }
 
+    // ---- strength of the rock mass ----
+
+    private static final double[] MASS_TENSILE_PA = new double[N], MASS_COHESION_PA = new double[N], GSI = new double[N];
+
+    /**
+     * Intact strength σ_ci (MPa) and Hoek–Brown m_i of a kind, and the Geological Strength Index of its
+     * rock mass in the ground. m_i from Hoek &amp; Brown (1997, table 3) and Marinos &amp; Hoek (2000);
+     * σ_ci the middle of each rock's laboratory range (Hoek &amp; Brown 1997; Schultz 1995 for basalt);
+     * GSI from the chart of Marinos &amp; Hoek (2000): lava flows and the shallow volcanic rocks "blocky",
+     * jointed by cooling (del Potro &amp; Hürlimann 2008: 55–80 in the lava cores of Tenerife; verify),
+     * intrusions and the crust "blocky" to "intact or massive", pyroclastic rock and breccia "very
+     * blocky" to "disintegrated". All flagged in the design's table (2.12).
+     */
+    private static void mass(BlockKind kind, double sciMPa, double mi, double gsi) {
+        double[] tc = hoekBrown(sciMPa * 1e6, mi, gsi);
+        int i = kind.ordinal();
+        MASS_TENSILE_PA[i] = tc[0];
+        MASS_COHESION_PA[i] = tc[1];
+        GSI[i] = gsi;
+    }
+
+    static {
+        for (BlockKind kind : BlockKind.values()) {
+            int i = kind.ordinal();
+            // loose and soil-like kinds: Hoek–Brown is for rock (Hoek & Brown 1997); their own row is already
+            // the deposit's, and Griffith's cohesion 2T is kept (flagged)
+            MASS_TENSILE_PA[i] = TENSILE_PA[i];
+            MASS_COHESION_PA[i] = 2 * TENSILE_PA[i];
+            GSI[i] = Double.NaN;
+            switch (kind) {
+                case BASALT, LAVA, MOLTEN_CRUST, ANDESITE -> mass(kind, 150, 25, 70);
+                // pillows: a pile of rounded lobes with glassy rinds and voids between, "very blocky" (verify)
+                case PILLOW -> mass(kind, 150, 25, 50);
+                case DACITE -> mass(kind, 130, 25, 70);
+                case RHYOLITE -> mass(kind, 120, 25, 70);
+                // glass breaks along close cooling joints and perlitic cracks
+                case OBSIDIAN -> mass(kind, 100, 19, 60);
+                case DOLERITE -> mass(kind, 200, 16, 75);
+                case MICRODIORITE -> mass(kind, 180, 25, 75);
+                case MICROGRANITE -> mass(kind, 180, 32, 75);
+                case GRANODIORITE -> mass(kind, 170, 29, 75);
+                case GRANITE -> mass(kind, 170, 32, 75);
+                case DIORITE -> mass(kind, 170, 25, 75);
+                case GABBRO, DENSE_ROCK -> mass(kind, 200, 27, 75);
+                // the generic crust and the ore in it: gneiss (m_i 28)
+                case ROCK, ORE, MAGNETITE_ORE, DEEPSLATE_MAGNETITE_ORE, SULFIDE_ORE, DEEPSLATE_SULFIDE_ORE, CHROMITE_ORE,
+                        DEEPSLATE_CHROMITE_ORE, COPPER_ORE, DEEPSLATE_COPPER_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE -> mass(kind, 150, 28, 75);
+                case MASSIVE_ORE -> mass(kind, 150, 25, 75);
+                case HORNFELS -> mass(kind, 200, 19, 75);
+                case QUARTZITE -> mass(kind, 200, 20, 75);
+                case SEDIMENT -> mass(kind, 60, 17, 55);
+                // welded tuff; hyaloclastite as volcanic breccia (m_i 19). Scoria is a fall deposit and keeps its row
+                case TUFF -> mass(kind, 40, 13, 55);
+                case HYALOCLASTITE -> mass(kind, 15, 19, 45);
+                case CINNABAR -> mass(kind, 30, 10, 50);
+                default -> {}
+            }
+        }
+    }
+
+    /**
+     * The rock mass's tensile strength T and cohesion c (Pa) from the intact strength and GSI by the
+     * generalised Hoek–Brown criterion (Hoek, Carranza-Torres &amp; Corkum 2002), undisturbed ground (D = 0):
+     *
+     * <ul>
+     *   <li>m_b = m_i e^((GSI − 100)/28), s = e^((GSI − 100)/9), a = 1/2 + (e^(−GSI/15) − e^(−20/3))/6;</li>
+     *   <li>σ_1 = σ_3 + σ_ci (m_b σ_3/σ_ci + s)^a, compression positive;</li>
+     *   <li>T = s σ_ci / m_b (their eq. 4), where the envelope meets the tensile axis;</li>
+     *   <li>c is the shear strength of the envelope where the normal stress on the plane is zero: the
+     *   cohesion in its own sense, the intercept of the Mohr–Coulomb line {@code stress.friction} adds
+     *   to. The envelope point of a σ_3 is Balmer's (1952): k = dσ_1/dσ_3, σ_n = (σ_1 + σ_3)/2 −
+     *   (σ_1 − σ_3)/2 · (k − 1)/(k + 1), τ = (σ_1 − σ_3) √k/(k + 1); σ_3 where σ_n = 0 by bisection.</li>
+     * </ul>
+     *
+     * @return {T, c}
+     */
+    public static double[] hoekBrown(double sciPa, double mi, double gsi) {
+        double mb = mi * Math.exp((gsi - 100) / 28), s = Math.exp((gsi - 100) / 9);
+        double a = 0.5 + (Math.exp(-gsi / 15) - Math.exp(-20.0 / 3)) / 6;
+        double t = s * sciPa / mb;
+        double lo = -t * (1 - 1e-12), hi = 0, tau = 0;
+        for (int i = 0; i < 200; i++) {
+            double s3 = (lo + hi) / 2, x = mb * s3 / sciPa + s, s1 = s3 + sciPa * Math.pow(x, a);
+            double k = 1 + a * mb * Math.pow(x, a - 1);
+            double sn = (s1 + s3) / 2 - (s1 - s3) / 2 * (k - 1) / (k + 1);
+            tau = (s1 - s3) * Math.sqrt(k) / (k + 1);
+            if (sn > 0) hi = s3;
+            else lo = s3;
+        }
+        return new double[] {t, tau};
+    }
+
+    /**
+     * Tensile strength (Pa) of the kind's rock mass in the ground: Hoek–Brown from the intact strength
+     * and GSI ({@link #hoekBrown}), about 0.5–2 MPa for the hard rocks, the 0.5–6 MPa of hydraulic
+     * fracturing in situ (Gudmundsson 2011, ch. 7; verify) at its low end. For what breaks over tens of metres:
+     * the crust's failures and a hydrothermal cap. Dikes still use the intact value (flagged; docs/v1/s8.md).
+     */
     public static double tensileStrengthPa(BlockKind kind) {
+        return MASS_TENSILE_PA[kind.ordinal()];
+    }
+
+    /** Cohesion (Pa) of the kind's rock mass: Hoek–Brown's shear strength at no normal stress ({@link #hoekBrown}). */
+    public static double cohesionPa(BlockKind kind) {
+        return MASS_COHESION_PA[kind.ordinal()];
+    }
+
+    /** The kind's Geological Strength Index; NaN for a loose or soil-like kind, which keeps its own row. */
+    public static double gsi(BlockKind kind) {
+        return GSI[kind.ordinal()];
+    }
+
+    /**
+     * Tensile strength (Pa) of intact rock, as a laboratory sample: for what breaks over a block or two,
+     * smaller than the spacing of the joints (a septum of a few blocks between a magma pocket and the air).
+     */
+    public static double intactTensileStrengthPa(BlockKind kind) {
         return TENSILE_PA[kind.ordinal()];
     }
 }

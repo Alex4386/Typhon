@@ -57,10 +57,10 @@ import java.util.function.Consumer;
  * not followed (flagged: full Coulomb transfer by Okada shear dislocations is exact and too slow). A
  * cell that failed has lost cohesion and tensile strength: it slips again on its plane by friction alone.
  *
- * <p>The first failure of intact rock also sheds its cohesion 2T, so with the laboratory tensile
- * strengths of {@code RockTable} (15 MPa for crystalline rock) its drop is 30 MPa and more, not the
- * 1–10 MPa of Kanamori &amp; Anderson (1975): first ruptures come out about ten times too large in slip
- * and moment until the rock-mass strength is settled (flagged, an open question for the owner).
+ * <p>The first failure of intact rock also sheds its cohesion: Δτ = c + (μ − μ_r) σ_n'. The strengths are
+ * the rock mass's, not a laboratory sample's ({@code RockTable}: Hoek–Brown from the intact strength and
+ * GSI, c about 1.5–4 MPa for the hard rocks), so first ruptures drop the 1–10 MPa of Kanamori &amp;
+ * Anderson (1975) a few km down.
  *
  * <p>Deterministic: the walks, the queue and the transfer have a fixed order; nothing is random. The
  * tests, the lap that brings the tracked cells' shapes to new geometry and the pore-pressure charge are
@@ -135,8 +135,8 @@ public final class Seismicity {
 
     /**
      * How far acid turned the rock at a point to clay (0..1): altered ground is weak. The tensile
-     * strength, and with it the cohesion 2T, falls with the share of clay, which has none (the CLAY
-     * row; flag: clay's own few kPa of cohesion are left out).
+     * strength and the cohesion fall with the share of clay, which has none (the CLAY row; flag: clay's
+     * own few kPa of cohesion are left out).
      */
     @FunctionalInterface
     public interface Weakness {
@@ -262,10 +262,19 @@ public final class Seismicity {
         weakened.add(Keys.column(cellX(x), cellX(z)));
     }
 
-    /** Tensile strength of the intact rock at a cell's middle (Pa): the crust's, less what acid turned to clay. */
+    /** Share of the rock mass's strength left at a cell's middle: what acid did not turn to clay. */
+    private double unaltered(double xc, double zc, double elevationM) {
+        return 1 - Math.clamp(weakness.alteration((int) Math.floor(xc), (int) Math.floor(zc), elevationM), 0, 1);
+    }
+
+    /** Tensile strength of the unbroken rock mass at a cell's middle (Pa): the crust's, less what acid turned to clay. */
     private double tensilePa(double xc, double zc, double elevationM) {
-        double a = weakness.alteration((int) Math.floor(xc), (int) Math.floor(zc), elevationM);
-        return crust.tensileStrengthPa(elevationM) * (1 - Math.clamp(a, 0, 1));
+        return crust.tensileStrengthPa(elevationM) * unaltered(xc, zc, elevationM);
+    }
+
+    /** Cohesion of the unbroken rock mass at a cell's middle (Pa), as {@link #tensilePa}. */
+    private double cohesionPa(double xc, double zc, double elevationM) {
+        return crust.cohesionPa(elevationM) * unaltered(xc, zc, elevationM);
     }
 
     /** Queues the tracked cells of the weakened columns for a test, while the budget lasts. */
@@ -340,9 +349,9 @@ public final class Seismicity {
             return new Load(ratio, open ? Failure.Mode.TENSILE : Failure.Mode.SHEAR, cell.strikeRad(), cell.dipRad(), cell.shearSlipM, cell.openingM,
                     cell.damage, open);
         }
-        double tensile = tensilePa(xc, zc, elevation);
-        Failure.Result r = Failure.test(total, at.porePa, tensile, friction, at.tieE, at.tieN);
-        return new Load(Failure.loadRatio(total, at.porePa, tensile, friction), r.mode(), r.strikeRad(), r.dipRad(), 0, 0, 0, false);
+        double tensile = tensilePa(xc, zc, elevation), cohesion = cohesionPa(xc, zc, elevation);
+        Failure.Result r = Failure.test(total, at.porePa, tensile, cohesion, friction, at.tieE, at.tieN);
+        return new Load(Failure.loadRatio(total, at.porePa, tensile, cohesion, friction), r.mode(), r.strikeRad(), r.dipRad(), 0, 0, 0, false);
     }
 
     /**
@@ -1089,7 +1098,8 @@ public final class Seismicity {
                 dip = sd[1];
             }
         } else {
-            Failure.Result result = Failure.test(sample.stress, pore, tensilePa(xc, zc, elevation), friction, sample.tieE, sample.tieN);
+            Failure.Result result = Failure.test(sample.stress, pore, tensilePa(xc, zc, elevation), cohesionPa(xc, zc, elevation), friction,
+                    sample.tieE, sample.tieN);
             margin = result.marginPa();
             mode = result.mode();
             strike = result.strikeRad();

@@ -90,7 +90,10 @@ class PlumbingFormationTest {
         System.out.printf("formation: %.3e m3 molten in %d bodies (largest %d cells), most %.3e, frozen %.3e of %.3e supplied, %d eruptions%n", molten,
                 p.reservoirs().size(), cells, most, p.budget().get(MagmaBudget.FROZEN, MagmaBudget.VOLUME),
                 p.budget().get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME), p.agedEruptions().size());
-        assertTrue(molten > 1e6 && cells >= 16, "a body formed: " + molten + " m³, " + cells + " cells");
+        // with the rock mass's strength (RockTable) sills and dikes break more rock around them, and later dikes follow
+        // those planes sideways (DikePlane), so less of the supply gathers: 6e5 m³ in 12 cells, against 2.3e6 m³ in 27
+        // cells with laboratory strength
+        assertTrue(molten > 3e5 && cells >= 8, "a body formed: " + molten + " m³, " + cells + " cells");
         assertTrue(p.budget().get(MagmaBudget.FROZEN, MagmaBudget.VOLUME) > 0, "part of what came up froze on the way");
 
         PlumbingRig weak = new PlumbingRig().step(-2500).observe(40).dynamics(0.06, 1e9);

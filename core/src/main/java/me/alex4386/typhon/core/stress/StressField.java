@@ -18,10 +18,12 @@ import java.util.List;
  *   <li><b>Lithostatic.</b> The weight of the crust column from the reference surface down, on all
  *   three axes alike (Heim's rule, as Pinel &amp; Jaupart 2003 use it). Flagged: the uniaxial-strain
  *   value ν/(1 − ν) σ_v would put the whole crust past Byerlee friction a few km down.</li>
- *   <li><b>Topography.</b> The reference surface is the mean surface of the given cells; each 16-block
- *   cell ({@link Deformation}'s) that stands above it presses on the half-space with ρ g (h − h_ref),
- *   one that lies below it pulls. Each is a Boussinesq point load (Johnson 1985, ch. 3), split 4 × 4
- *   within two cells of the point (Pinel &amp; Jaupart 2000 for the effect on dikes).</li>
+ *   <li><b>Topography.</b> The reference surface is the area-weighted mean surface of the given cells;
+ *   each cell that stands above it presses on the half-space with ρ g (h − h_ref) over its area, one
+ *   that lies below it pulls. Each is a Boussinesq point load (Johnson 1985, ch. 3), split 4 × 4 within
+ *   two of its own sides of the point (Pinel &amp; Jaupart 2000 for the effect on dikes). The cells are
+ *   the 16-block cells ({@link Deformation}'s) of a square patch around the site, and around it
+ *   {@link #RING_CELLS rings} of coarser cells that double the half-width each ({@link #rings}).</li>
  *   <li><b>Reservoirs.</b> A centre of dilatation in the half-space (Mindlin &amp; Cheng 1950) of
  *   strength a³ ΔP / 4μ, which is Lamé's field of a pressurised sphere near it and Mogi's at the
  *   surface. Inside the sphere, the magma's pressure.</li>
@@ -39,13 +41,34 @@ import java.util.List;
 public final class StressField {
     static final double GRAVITY = CrustColumn.GRAVITY;
     static final int CELL_BLOCKS = 1 << Deformation.CELL_SHIFT;
-    /** Loads nearer than this many cells, horizontally and in depth, are split into SPLIT × SPLIT. */
+    /** Loads nearer than this many of their sides, horizontally and in depth, are split into SPLIT × SPLIT. */
     static final int NEAR_CELLS = 2, SPLIT = 4;
+
+    /**
+     * Share of the topographic load's stress at a body that relief outside the patch may leave out. A
+     * uniform load q outside a circle of radius R gives at depth d under its centre σ_zz = q d³/(R² + d²)^(3/2)
+     * (Boussinesq's circular load, Johnson 1985 §3.4: under a disc it is q [1 − d³/(R² + d²)^(3/2)]), so the
+     * share left out is (1 + (R/d)²)^(−3/2), and R = d √(share^(−2/3) − 1): 2.52 d at 5 %. Flagged in the
+     * design's table (2.12): a choice, below the spread of the crust's density and of Heim's rule.
+     */
+    public static final double NEGLECTED_LOAD_SHARE = 0.05;
+    /** R / d of {@link #NEGLECTED_LOAD_SHARE}. */
+    public static final double PATCH_PER_DEPTH = Math.sqrt(Math.pow(NEGLECTED_LOAD_SHARE, -2.0 / 3) - 1);
+    /**
+     * A ring k (from 1) runs from half-width H·2^(k−1) to H·2^k around the inner patch of half-width H
+     * (16-block cells), in cells of a quarter of its inner half-width, 16 × 16 of them less the 8 × 8 inside:
+     * 192 a ring. A point load for a cell of side L at distance R is off by the second moment of the
+     * cell, about (L/R)² of its own term: at most 6 %, at the ring's inner edge.
+     */
+    public static final int RING_CELLS = 16, RING_INNER = 8;
 
     private final CrustColumn crust;
     private final double mu, nu, lambda, alpha, metresPerBlock;
     private int cellX0, cellZ0, width, length;
     private double[] surfaceM = new double[0], loadN = new double[0];
+    /** Rings around the inner patch: count, then RING_CELLS² entries a ring (inner ones NaN and 0). */
+    private int rings, halfCells;
+    private double[] ringSurfaceM = new double[0], ringLoadN = new double[0];
     private double referenceM;
     private double azimuthRad, differentialPa;
     private PorePressure.Source pore = PorePressure.Source.DRY;
@@ -88,26 +111,106 @@ public final class StressField {
      * {@code width} cells along x; NaN where it is not known (no load there). Sets the reference surface.
      */
     public void surface(int cellX0, int cellZ0, int width, int length, double[] surfaceM) {
+        surface(cellX0, cellZ0, width, length, surfaceM, 0, new double[0]);
+    }
+
+    /**
+     * As {@link #surface(int, int, int, int, double[])}, with {@code rings} rings of coarser cells around
+     * a square patch whose half-width is a multiple of 4 cells: {@code ringSurfaceM} has RING_CELLS²
+     * entries a ring, row by row from the ring's corner of least x and z ({@link #ringCell}); the entries
+     * inside the ring are not read.
+     */
+    public void surface(int cellX0, int cellZ0, int width, int length, double[] surfaceM, int rings, double[] ringSurfaceM) {
         if (surfaceM.length != width * length) throw new IllegalArgumentException("one surface elevation per cell");
+        if (rings > 0 && (width != length || width % 8 != 0)) throw new IllegalArgumentException("rings need a square patch of 8n cells");
+        if (ringSurfaceM.length != rings * RING_CELLS * RING_CELLS) throw new IllegalArgumentException("one surface elevation per ring cell");
         this.cellX0 = cellX0;
         this.cellZ0 = cellZ0;
         this.width = width;
         this.length = length;
         this.surfaceM = surfaceM.clone();
-        double sum = 0;
-        int n = 0;
+        this.rings = rings;
+        this.halfCells = width / 2;
+        this.ringSurfaceM = ringSurfaceM.clone();
+        double cell = CELL_BLOCKS * metresPerBlock, sum = 0, weight = 0;
         for (double h : surfaceM) {
             if (!Double.isFinite(h)) continue;
-            sum += h;
-            n++;
+            sum += h * cell * cell;
+            weight += cell * cell;
         }
-        referenceM = n == 0 ? crust.surfaceM() : sum / n;
-        double area = Math.pow(CELL_BLOCKS * metresPerBlock, 2);
+        for (int i = 0; i < this.ringSurfaceM.length; i++) {
+            if (inner(i)) this.ringSurfaceM[i] = Double.NaN;
+            double h = this.ringSurfaceM[i], a = ringAreaM2(i / (RING_CELLS * RING_CELLS) + 1);
+            if (!Double.isFinite(h)) continue;
+            sum += h * a;
+            weight += a;
+        }
+        referenceM = weight == 0 ? crust.surfaceM() : sum / weight;
         loadN = new double[surfaceM.length];
-        for (int i = 0; i < surfaceM.length; i++) {
-            double h = surfaceM[i];
-            loadN[i] = Double.isFinite(h) ? crust.densityAt(h) * GRAVITY * (h - referenceM) * area : 0;
-        }
+        for (int i = 0; i < surfaceM.length; i++) loadN[i] = load(surfaceM[i], cell * cell);
+        ringLoadN = new double[this.ringSurfaceM.length];
+        for (int i = 0; i < ringLoadN.length; i++) ringLoadN[i] = load(this.ringSurfaceM[i], ringAreaM2(i / (RING_CELLS * RING_CELLS) + 1));
+    }
+
+    private double load(double h, double areaM2) {
+        return Double.isFinite(h) ? crust.densityAt(h) * GRAVITY * (h - referenceM) * areaM2 : 0;
+    }
+
+    private static boolean inner(int index) {
+        int a = index % RING_CELLS, b = (index / RING_CELLS) % RING_CELLS, lo = (RING_CELLS - RING_INNER) / 2, hi = lo + RING_INNER;
+        return a >= lo && a < hi && b >= lo && b < hi;
+    }
+
+    /** Side of a ring's cells, in 16-block cells, around an inner patch of {@code halfCells}. */
+    public static int ringSide(int halfCells, int ring) {
+        return (halfCells << (ring - 1)) / 4;
+    }
+
+    private double ringAreaM2(int ring) {
+        double side = ringSide(halfCells, ring) * CELL_BLOCKS * metresPerBlock;
+        return side * side;
+    }
+
+    /**
+     * The 16-block cell that stands for ring cell {@code index} (0..RING_CELLS² − 1) of a ring around the
+     * square patch from cell ({@code cellX0}, {@code cellZ0}) of half-width {@code halfCells}: the one at
+     * its middle, whose ground is its ground (one sample a cell, flagged). {x, z}, or null inside the ring.
+     */
+    public static int[] ringCell(int cellX0, int cellZ0, int halfCells, int ring, int index) {
+        if (inner(index)) return null;
+        int side = ringSide(halfCells, ring), half = halfCells << ring;
+        int x0 = cellX0 + halfCells - half, z0 = cellZ0 + halfCells - half;
+        return new int[] {x0 + (index % RING_CELLS) * side + side / 2, z0 + (index / RING_CELLS) * side + side / 2};
+    }
+
+    /** Rings that make the half-width of a patch of {@code halfCells} at least {@code halfWidthM} (m). */
+    public static int ringsFor(double halfWidthM, int halfCells, double metresPerBlock) {
+        double inner = halfCells * CELL_BLOCKS * metresPerBlock;
+        if (!(halfWidthM > inner) || halfCells <= 0) return 0;
+        return (int) Math.ceil(Math.log(halfWidthM / inner) / Math.log(2) - 1e-12);
+    }
+
+    /** The ring entry holding 16-block cell (i, j), or −1 outside the rings and inside the inner patch. */
+    private int ringIndex(int i, int j) {
+        if (rings == 0) return -1;
+        int ci = cellX0 + halfCells, cj = cellZ0 + halfCells, di = i - ci, dj = j - cj;
+        int reach = Math.max(di < 0 ? -di - 1 : di, dj < 0 ? -dj - 1 : dj);
+        if (reach < halfCells) return -1;
+        int ring = 32 - Integer.numberOfLeadingZeros(reach / halfCells);
+        if (ring > rings) return -1;
+        int side = ringSide(halfCells, ring), half = halfCells << ring;
+        int a = Math.floorDiv(di + half, side), b = Math.floorDiv(dj + half, side);
+        return (ring - 1) * RING_CELLS * RING_CELLS + b * RING_CELLS + a;
+    }
+
+    /** Half-width of the loaded patch (m) around its middle. */
+    public double patchHalfWidthM() {
+        return ((long) halfCells << rings) * CELL_BLOCKS * metresPerBlock;
+    }
+
+    /** Point loads the topography term sums at every point. */
+    public int loadCells() {
+        return width * length + rings * (RING_CELLS * RING_CELLS - RING_INNER * RING_INNER);
     }
 
     /** The regional term: the horizontal stress along {@code azimuthRad} (from +x towards +z) is more compressive by {@code differentialPa}. */
@@ -181,11 +284,23 @@ public final class StressField {
      * @return the change of the cell's load (N); 0 outside the surface patch or where nothing changed
      */
     public double surfaceCell(double x, double z, double elevationM) {
-        int i = (int) Math.floor(x / CELL_BLOCKS) - cellX0, j = (int) Math.floor(z / CELL_BLOCKS) - cellZ0;
-        if (i < 0 || j < 0 || i >= width || j >= length || !Double.isFinite(elevationM)) return 0;
+        if (!Double.isFinite(elevationM)) return 0;
+        int ci = (int) Math.floor(x / CELL_BLOCKS), cj = (int) Math.floor(z / CELL_BLOCKS), i = ci - cellX0, j = cj - cellZ0;
+        if (i < 0 || j < 0 || i >= width || j >= length) {
+            // a ring cell follows the 16-block cell that stands for it
+            int r = ringIndex(ci, cj);
+            if (r < 0) return 0;
+            int ring = r / (RING_CELLS * RING_CELLS) + 1;
+            int[] at = ringCell(cellX0, cellZ0, halfCells, ring, r % (RING_CELLS * RING_CELLS));
+            if (at == null || at[0] != ci || at[1] != cj) return 0;
+            double load = load(elevationM, ringAreaM2(ring)), change = load - ringLoadN[r];
+            ringSurfaceM[r] = elevationM;
+            ringLoadN[r] = load;
+            return change;
+        }
         int c = j * width + i;
-        double area = Math.pow(CELL_BLOCKS * metresPerBlock, 2);
-        double load = crust.densityAt(elevationM) * GRAVITY * (elevationM - referenceM) * area, change = load - loadN[c];
+        double cell = CELL_BLOCKS * metresPerBlock;
+        double load = load(elevationM, cell * cell), change = load - loadN[c];
         surfaceM[c] = elevationM;
         loadN[c] = load;
         return change;
@@ -263,33 +378,52 @@ public final class StressField {
     }
 
     private double surfaceAt(double x, double z) {
-        int i = (int) Math.floor(x / CELL_BLOCKS) - cellX0, j = (int) Math.floor(z / CELL_BLOCKS) - cellZ0;
-        if (i < 0 || j < 0 || i >= width || j >= length) return referenceM;
-        double h = surfaceM[j * width + i];
+        int ci = (int) Math.floor(x / CELL_BLOCKS), cj = (int) Math.floor(z / CELL_BLOCKS), i = ci - cellX0, j = cj - cellZ0;
+        double h;
+        if (i < 0 || j < 0 || i >= width || j >= length) {
+            int r = ringIndex(ci, cj);
+            h = r < 0 ? referenceM : ringSurfaceM[r];
+        } else {
+            h = surfaceM[j * width + i];
+        }
         return Double.isFinite(h) ? h : referenceM;
     }
 
     private void topography(double e, double n, double depth, StressTensor out) {
         if (loadN.length == 0) return;
-        double side = CELL_BLOCKS * metresPerBlock, sub = side / SPLIT;
-        // a point load stands for a spread one: nearer than half its spacing the spread matters (numerical floor)
-        double zeta = Math.max(depth, sub / 2), near = NEAR_CELLS * side;
+        double side = CELL_BLOCKS * metresPerBlock;
         for (int j = 0; j < length; j++) {
             for (int i = 0; i < width; i++) {
                 double f = loadN[j * width + i];
                 if (f == 0) continue;
                 double ce = ((cellX0 + i) * CELL_BLOCKS + CELL_BLOCKS / 2.0) * metresPerBlock;
                 double cn = -((cellZ0 + j) * CELL_BLOCKS + CELL_BLOCKS / 2.0) * metresPerBlock;
-                double de = e - ce, dn = n - cn;
-                if (de * de + dn * dn < near * near && depth < near) {
-                    for (int b = 0; b < SPLIT; b++)
-                        for (int a = 0; a < SPLIT; a++)
-                            HalfSpace.pointLoad(de - (a + 0.5 - SPLIT / 2.0) * sub, dn - (b + 0.5 - SPLIT / 2.0) * sub, zeta,
-                                    f / (SPLIT * SPLIT), nu, out);
-                } else {
-                    HalfSpace.pointLoad(de, dn, zeta, f, nu, out);
-                }
+                pointLoad(e - ce, n - cn, depth, side, f, out);
             }
+        }
+        for (int r = 0; r < ringLoadN.length; r++) {
+            double f = ringLoadN[r];
+            if (f == 0) continue;
+            int ring = r / (RING_CELLS * RING_CELLS) + 1, cells = ringSide(halfCells, ring);
+            int[] at = ringCell(cellX0, cellZ0, halfCells, ring, r % (RING_CELLS * RING_CELLS));
+            // the middle of the ring cell: its standing 16-block cell's corner (cells is even)
+            double ce = (at[0] - cells / 2 + cells / 2.0) * CELL_BLOCKS * metresPerBlock;
+            double cn = -(at[1] - cells / 2 + cells / 2.0) * CELL_BLOCKS * metresPerBlock;
+            pointLoad(e - ce, n - cn, depth, cells * side, f, out);
+        }
+    }
+
+    /** A cell's load f (N) of side {@code side} (m) at horizontal offset (de, dn) and depth: one point, or 4 × 4 when near. */
+    private void pointLoad(double de, double dn, double depth, double side, double f, StressTensor out) {
+        double sub = side / SPLIT, near = NEAR_CELLS * side;
+        // a point load stands for a spread one: nearer than half its spacing the spread matters (numerical floor)
+        double zeta = Math.max(depth, sub / 2);
+        if (de * de + dn * dn < near * near && depth < near) {
+            for (int b = 0; b < SPLIT; b++)
+                for (int a = 0; a < SPLIT; a++)
+                    HalfSpace.pointLoad(de - (a + 0.5 - SPLIT / 2.0) * sub, dn - (b + 0.5 - SPLIT / 2.0) * sub, zeta, f / (SPLIT * SPLIT), nu, out);
+        } else {
+            HalfSpace.pointLoad(de, dn, Math.max(depth, CELL_BLOCKS * metresPerBlock / SPLIT / 2), f, nu, out);
         }
     }
 
