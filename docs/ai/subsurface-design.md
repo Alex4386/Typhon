@@ -618,12 +618,30 @@ goes on in the next tick; nothing is skipped to save time. Passes made resumable
 - Geothermal: the touched features are worked off from a cursor.
 - Lava: the sweeps stop where the engine's budget ends; the time not stepped is owed.
 - Store: a synchronous read waits only for the writes queued for that path; closing one world
-  does not wait for the writer (only stopping the server does).
+  does not wait for the writer (only stopping the server does). Listing the volcanoes waits only
+  for their own folder.
+- Forecast: building a job reads nothing. The model, the dike's path to the surface and the
+  stressed zones run in the plumbing's step within its budget. `Forecast.immediate` shows the
+  last zones and asks for new ones; they are worked out a load at a time.
+- Deformation: a failure's or a body's ground movement is added row by row within the budget.
+- Inspect: takes what the engines left of the world's slice (at least an eighth). Samples wait
+  for the next tick when it is spent, and the overlay square is filled a cell at a time and sent
+  when complete.
+- Groundwater: the patches heat reaches are claimed within the budget.
+- Dikes: the tip rises a cell layer per pass while the budget lasts (at least one pass a step).
+  The time it has not risen through is kept on the dike (`pendingS`, saved) and used first in the
+  next step; an exact sprint slows down while a dike is behind.
+- Stress: a lap of shapes goes in the tracked map's own order, with no sort of every cell.
+- Reservoirs: the labelling floods into scratch labels a budget's worth of cells at a time and is
+  taken over in one go when complete; until then the old bodies stay. Refreshes go one reservoir
+  at a time, round the stale ones, each summing and mixing in budgeted pieces. After a load the
+  marks are drawn again a section at a time before the plumbing's clock moves.
 
-Still unbudgeted (2026-12-12): the reservoir relabel and refresh, the dike propagation loop and the
-sheet hand-over, the deformation of a failure, the groundwater claim and hydrothermal pass,
-region reads, the save's serialisation, block writes in serve, inspect, and the host-side paths
-(Gaia site picking, debug commands, remote calls, palette conversion, v0 block queue).
+Still unbudgeted (2026-12-12): a sheet's cooling and
+hand-over, a single water patch's derive and hydrothermal pass, the Seismicity rebuild's surface
+patch, the coarse trace marking, region reads, the save's serialisation, block writes in serve, the lava unpark and
+re-show, and the host-side paths (Gaia site picking, debug commands, remote calls, palette
+conversion, v0 block queue).
 
 `Diagnostics` (S1) is a host-free class of pure text reports — `cell(x, y, z)` (every raw value of
 `Fields.sample`) and `engines()` (the `EngineStats` table) — so that the steps before the command

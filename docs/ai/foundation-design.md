@@ -686,6 +686,8 @@ What differs from the text above as first written, and why (the text above is al
   0.6 to 0.9 µs per cell update; a 100 000-cell lake at rest costs 16 ms a tick against 380 ms with
   sleeping off; a 100 000-cell sheet that all moves is about 1 s a tick, which is what
   `maxCellUpdatesPerStep` is for. The per-update cost is the next thing to work on.
+- In a runtime the sweep also stops where the engine's `StepBudget` ends (2026-12-12), and the
+  fields share the budget from a start that turns each tick. Time not stepped is owed as above.
 
 ---
 

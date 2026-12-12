@@ -93,6 +93,8 @@ public final class MagmaCells {
         MagmaLayer.Region region;
         /** Scratch of the labelling. */
         short[] label;
+        /** The labelling the scratch belongs to. */
+        int labelGen;
 
         Section(long key, ScaleDomain domain) {
             this.key = key;

@@ -329,16 +329,16 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     @Override
     public void step(double clockS, StepBudget budget) {
         double dt = this.clockS == this.clockS ? Math.max(0, clockS - this.clockS) : 0;
+        // after a load the marks are drawn again first; until they are, the plumbing's clock waits (no time is lost)
+        if (marksStale && !remark(budget)) return;
         this.clockS = clockS;
         if (volcanoes.isEmpty() && leaving.isEmpty() && cells.sectionCount() == 0) return;
-        if (marksStale) remark();
         requestColumns();
         evolve(budget);
-        if (cells.membershipChanged) relabel();
-        for (int i = 0; i < finder.reservoirs.size(); i++) {
-            Reservoir r = finder.reservoirs.get(i);
-            if (r.stale) refresh(r);
-        }
+        // a refresh under way goes on first: the cells are not labelled again while a pool is half mixed
+        if (refreshing != null && refreshing.step(budget)) endRefresh();
+        relabel(budget);
+        refreshes(budget);
         if (!finder.heirs.isEmpty()) {
             // after the refresh, so that a merged body's top is known
             for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).followHeirs(finder.heirs);
@@ -356,21 +356,44 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         lagS = 0;
     }
 
-    /** After a load the sheets and conduits are drawn into the cells again: the marks are not what is saved. */
-    private void remark() {
-        marksStale = false;
-        for (MagmaCells.Section sec : cells.sections()) {
+    /** The sections whose saved marks are being taken out after a load, and how far; null when none. */
+    private MagmaCells.Section[] remarkSections;
+    private int remarkAt;
+
+    /**
+     * After a load the sheets and conduits are drawn into the cells again: the marks are not what is
+     * saved. A section at a time while the budget lasts (at least one), then the volcanoes' bodies.
+     *
+     * @return true when done
+     */
+    private boolean remark(StepBudget budget) {
+        if (remarkSections == null) {
+            ArrayList<MagmaCells.Section> list = new ArrayList<>();
+            for (MagmaCells.Section sec : cells.sections()) list.add(sec);
+            remarkSections = list.toArray(new MagmaCells.Section[0]);
+            remarkAt = 0;
+        }
+        boolean least = true;
+        while (remarkAt < remarkSections.length) {
+            if (!least && budget.spent()) return false;
+            least = false;
+            MagmaCells.Section sec = remarkSections[remarkAt++];
             for (int i = 0; i < sec.sheetM.length; i++) {
                 if (sec.sheetM[i] == 0) continue;
                 cells.sheet((Keys.sectionX(sec.key) << 4) + (i % sec.domain.grid.side << sec.domain.grid.shift), (Keys.sectionY(sec.key) << 4) + i / sec.domain.grid.layer,
                         (Keys.sectionZ(sec.key) << 4) + (i % sec.domain.grid.layer / sec.domain.grid.side << sec.domain.grid.shift), -sec.sheetM[i], true);
             }
+            budget.work(1 + (sec.sheetM.length >> 4));
         }
+        if (!least && budget.spent()) return false;
+        marksStale = false;
+        remarkSections = null;
         for (Plumbing p : volcanoes) {
             for (Dike d : p.dikes()) mark(d, true);
             for (Sill s : p.sills()) mark(s, true);
             for (ConduitState c : p.conduits()) mark(c, p.domain(), true);
         }
+        return true;
     }
 
     /** Asks once for the blocks of each site's column: the crust dikes rise through. */
@@ -538,9 +561,16 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         if (frozenM3 > 0) owner.budget.add(MagmaBudget.FROZEN, frozenM3, new Magma(frozenSilica / frozenM3, 700, 0, 0, 0, 1));
     }
 
-    private void relabel() {
+    /**
+     * Labels the cells again when their membership changed, in budgeted pieces; what the labelling
+     * ended is settled when it is taken over. A take-over waits while a pool is half mixed.
+     */
+    private void relabel(StepBudget budget) {
+        if (!cells.membershipChanged && !finder.labelling()) return;
         ArrayList<Reservoir> orphaned = new ArrayList<>();
-        finder.relabel(orphaned);
+        if (!finder.relabel(orphaned, budget, refreshing == null || !refreshing.mixing())) return;
+        // a refresh summing cells that were labelled again starts over (the take-over marks every reservoir stale)
+        if (refreshing != null) refreshing = null;
         for (Reservoir old : finder.ended) {
             // what still floated in it stays in its cells, spread through the rock; its floor masses are booked as ore
             disseminate(old);
@@ -570,11 +600,38 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         for (Reservoir r : finder.reservoirs) r.stale = true;
     }
 
+    /** The refresh under way, or null; and where the next one is looked for among the stale reservoirs. */
+    private ReservoirFinder.Refreshing refreshing;
+    private Plumbing refreshOwner;
+    private int refreshFrom;
+
+    /** Starts refreshes of the stale reservoirs, round the list from where the last left off, while the budget lasts. */
+    private void refreshes(StepBudget budget) {
+        boolean least = refreshing == null;
+        // each stale reservoir at most once a step
+        for (int started = 0; refreshing == null && started < finder.reservoirs.size(); started++) {
+            if (!least && budget.spent()) return;
+            least = false;
+            int n = finder.reservoirs.size();
+            Reservoir next = null;
+            for (int k = 0; k < n && next == null; k++) {
+                Reservoir r = finder.reservoirs.get((refreshFrom + k) % n);
+                if (r.stale) {
+                    next = r;
+                    refreshFrom = (refreshFrom + k + 1) % n;
+                }
+            }
+            if (next == null) return;
+            if (!beginRefresh(next)) continue;
+            if (refreshing.step(budget)) endRefresh();
+        }
+    }
+
     /** Totals, pool, owner and the crust around one reservoir; then the crystals that settled become cumulate on its floor. */
-    private void refresh(Reservoir r) {
+    private boolean beginRefresh(Reservoir r) {
         if (r.cellCount == 0) {
             r.stale = false;
-            return;
+            return false;
         }
         Plumbing owner = owner(r.ownerUid);
         if (owner == null) {
@@ -584,7 +641,16 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         }
         // a new body takes what its cells do not keep (MgO, Cl, Pt + Pd, fO2) from the supply of its site
         if (!r.composed && owner != null) r.magma = r.magma.withMetals(owner.site.supply.metals());
-        finder.refresh(r, owner == null ? 0.5 : owner.lockUp());
+        refreshOwner = owner;
+        refreshing = finder.new Refreshing(r, owner == null ? 0.5 : owner.lockUp());
+        return true;
+    }
+
+    private void endRefresh() {
+        Reservoir r = refreshing.r;
+        Plumbing owner = refreshOwner;
+        refreshing = null;
+        refreshOwner = null;
         if (r.volumeM3 > 0) r.composed = true;
         if (owner == null || !(r.volumeM3 > 0)) return;
         r.ownerUid = owner.uid;
