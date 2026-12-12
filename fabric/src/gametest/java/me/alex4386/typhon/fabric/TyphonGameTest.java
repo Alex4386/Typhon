@@ -1027,6 +1027,8 @@ public class TyphonGameTest {
             CommandSourceStack source = level.getServer().createCommandSourceStack().withLevel(level)
                     .withPosition(Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO))).withSuppressedOutput();
             level.getServer().getCommands().performPrefixedCommand(source, "typhon palette vanilla");
+            // the conversion is a job: the loaded chunks go first, here in one unlimited run
+            FabricWork.QUEUE.run(me.alex4386.typhon.core.job.StepBudget.unlimited());
             helper.assertTrue(modIds(helper).isEmpty(), "no typhon: block is left: " + modIds(helper));
             for (int i = 0; i < at.size(); i++) {
                 BlockPos pos = at.get(i);

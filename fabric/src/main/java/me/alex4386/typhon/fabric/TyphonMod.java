@@ -266,6 +266,7 @@ public final class TyphonMod implements ModInitializer {
         // slice of budget.tickMillis. One thread owns every chunk here, so what the engines asked of the
         // world is served right after.
         int n = dimensions.size();
+        long started = System.nanoTime();
         FabricInspect.report(server);
         if (n > 0) {
             WorldRuntime[] runtimes = new WorldRuntime[n];
@@ -284,10 +285,12 @@ public final class TyphonMod implements ModInitializer {
                 in.world().resendBiomes();
             }
             if (server.getTickCount() % 20 == 0) FabricEffects.second(server);
-            FabricPaletteConversion.tick(server);
             FabricTremor.tick();
             FabricInspect.drain(server);
         }
+        // the mod's own queued work takes what the worlds left of the same budget
+        long tickNanos = (long) (SETTINGS.get(Settings.BUDGET_TICK_MILLIS) * 1e6);
+        FabricWork.tick(tickNanos, System.nanoTime() - started);
         for (FabricVolcano volcano : volcanoes.values()) {
             if (!period) {
                 volcano.stepLava(1);

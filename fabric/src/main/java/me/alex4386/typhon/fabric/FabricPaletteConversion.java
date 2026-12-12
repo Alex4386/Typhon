@@ -81,125 +81,256 @@ public final class FabricPaletteConversion {
 
     static void levelClosed(ServerLevel level) {
         LOADED.remove(level);
-        JOBS.removeIf(job -> job.level == level);
+        var job = JOBS.remove(level);
+        if (job != null) job.cancel();
     }
 
     /**
-     * Writes the mod's blocks of one loaded chunk as their stand-ins and books them.
+     * Writes the mod's blocks of one loaded chunk as their stand-ins and books them, all at once:
+     * for tests. The conversion itself goes a budget's worth of cells at a time ({@link ChunkCursor}).
      *
      * @return the blocks written
      */
     public static int convert(ServerLevel level, LevelChunk chunk, PaletteCells cells) {
-        Map<Block, Target> targets = targets();
-        if (targets.isEmpty()) return 0;
-        LevelChunkSection[] sections = chunk.getSections();
-        int written = 0;
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        int baseX = chunk.getPos().getMinBlockX(), baseZ = chunk.getPos().getMinBlockZ();
-        for (int i = 0; i < sections.length; i++) {
-            LevelChunkSection section = sections[i];
-            if (section.hasOnlyAir() || !section.maybeHas(state -> targets.containsKey(state.getBlock()))) continue;
-            int baseY = chunk.getSectionYFromSectionIndex(i) << 4;
-            for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
-                Target target = targets.get(section.getBlockState(x, y, z).getBlock());
-                if (target == null) continue;
-                pos.set(baseX + x, baseY + y, baseZ + z);
-                // as core writes: no neighbour or shape updates, clients told; the store keeps what it is
-                level.setBlock(pos, target.state(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SKIP_ON_PLACE);
-                if (cells != null) cells.book(pos.getX(), pos.getY(), pos.getZ(), target.entry().kind(), target.entry().silica(), target.entry().vanillaId());
-                written++;
-            }
-        }
-        return written;
+        ChunkCursor c = new ChunkCursor(level, chunk);
+        c.step(me.alex4386.typhon.core.job.StepBudget.unlimited(), cells);
+        return c.written;
     }
 
-    /** One conversion of a level's chunks on disk, done a little each tick. */
-    private static final class Job {
+    /** Where the conversion of one chunk stands: a section, then a cell of it. */
+    private static final class ChunkCursor {
+        final ServerLevel level;
+        final LevelChunk chunk;
+        final LevelChunkSection[] sections;
+        int section = -1, cell, written;
+        final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+
+        ChunkCursor(ServerLevel level, LevelChunk chunk) {
+            this.level = level;
+            this.chunk = chunk;
+            this.sections = chunk.getSections();
+        }
+
+        /** @return true when the chunk is done */
+        boolean step(me.alex4386.typhon.core.job.StepBudget budget, PaletteCells cells) {
+            Map<Block, Target> targets = targets();
+            if (targets.isEmpty()) return true;
+            int baseX = chunk.getPos().getMinBlockX(), baseZ = chunk.getPos().getMinBlockZ();
+            while (true) {
+                if (section < 0 || cell >= 4096) {
+                    // the next section whose palette may hold a block of the mod
+                    do {
+                        section++;
+                        cell = 0;
+                        if (section >= sections.length) return true;
+                        budget.work(1);
+                    } while (sections[section].hasOnlyAir() || !sections[section].maybeHas(state -> targets.containsKey(state.getBlock())));
+                }
+                if (budget.spent()) return false;
+                LevelChunkSection sec = sections[section];
+                int baseY = chunk.getSectionYFromSectionIndex(section) << 4;
+                // a row of 256 cells between looks at the budget
+                int end = Math.min(4096, cell + 256);
+                for (; cell < end; cell++) {
+                    int x = cell & 15, z = (cell >> 4) & 15, y = cell >> 8;
+                    Target target = targets.get(sec.getBlockState(x, y, z).getBlock());
+                    if (target == null) continue;
+                    pos.set(baseX + x, baseY + y, baseZ + z);
+                    // as core writes: no neighbour or shape updates, clients told; the store keeps what it is
+                    level.setBlock(pos, target.state(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SKIP_ON_PLACE);
+                    if (cells != null) cells.book(pos.getX(), pos.getY(), pos.getZ(), target.entry().kind(), target.entry().silica(), target.entry().vanillaId());
+                    written++;
+                    budget.work(4);
+                }
+                budget.work(16);
+            }
+        }
+    }
+
+    /**
+     * One conversion of a level, as a job of {@link FabricWork}: its loaded chunks, then the chunks
+     * on disk. The region folder is listed on a worker; saved chunks are read by the game's own
+     * background reader, and only those whose saved palettes name a {@code typhon:} block are loaded,
+     * through the game's chunk futures (never waited for); each chunk is converted a budget's worth
+     * of cells at a time, under the world's lock for that piece only.
+     */
+    private static final class Conversion implements me.alex4386.typhon.core.job.ResumableJob<Void> {
         final ServerLevel level;
         final Consumer<String> report;
+        final ArrayDeque<Long> loadedNow = new ArrayDeque<>();
+        final LongOpenHashSet loadedAtStart;
+        CompletableFuture<LongArrayList> listing;
         final ArrayDeque<Long> stored = new ArrayDeque<>();
         final List<Pending> reading = new ArrayList<>();
-        int blocks, chunks, checked;
+        final ArrayDeque<Long> toLoad = new ArrayDeque<>();
+        final List<Loading> loading = new ArrayList<>();
+        ChunkCursor current;
+        boolean currentStored;
+        int blocksNow, chunksNow, blocks, chunks, checked;
+        boolean toldNow, listed;
 
-        Job(ServerLevel level, Consumer<String> report) {
+        Conversion(ServerLevel level, Consumer<String> report, LongOpenHashSet loaded) {
             this.level = level;
             this.report = report;
+            this.loadedAtStart = loaded;
+            for (long p : loaded.toLongArray()) loadedNow.add(p);
+        }
+
+        @Override
+        public boolean ready() {
+            if (current != null || !loadedNow.isEmpty() || !toLoad.isEmpty()) return true;
+            if (listing != null && !listing.isDone()) return false;
+            if (listing != null && !listed) return true;
+            if (listing != null && stored.isEmpty() && reading.isEmpty() && loading.isEmpty()) return true;
+            for (Pending p : reading) if (p.data().isDone()) return true;
+            for (Loading l : loading) if (l.future().isDone()) return true;
+            return !stored.isEmpty() && reading.size() < READS_IN_FLIGHT;
+        }
+
+        @Override
+        public boolean step(me.alex4386.typhon.core.job.StepBudget budget) {
+            WorldRuntime runtime = TyphonMod.dimension(level).runtime();
+            while (!budget.spent()) {
+                if (current != null) {
+                    boolean done;
+                    synchronized (runtime) {
+                        done = current.step(budget, runtime.cells);
+                    }
+                    if (!done) return false;
+                    if (currentStored) {
+                        blocks += current.written;
+                        if (current.written > 0) chunks++;
+                    } else {
+                        blocksNow += current.written;
+                        if (current.written > 0) chunksNow++;
+                    }
+                    current = null;
+                    continue;
+                }
+                if (!loadedNow.isEmpty()) {
+                    long p = loadedNow.poll();
+                    LevelChunk chunk = level.getChunkSource().getChunkNow(ChunkPos.getX(p), ChunkPos.getZ(p));
+                    budget.work(1);
+                    if (chunk != null) {
+                        current = new ChunkCursor(level, chunk);
+                        currentStored = false;
+                    }
+                    continue;
+                }
+                if (!toldNow) {
+                    toldNow = true;
+                    report.accept(String.format("Typhon palette: wrote %d blocks in %d loaded chunks of %s as their vanilla stand-ins.", blocksNow, chunksNow,
+                            level.dimension().identifier()));
+                }
+                if (listing == null) {
+                    Path folder = new FabricWorld(level).saveDirectory().resolve("region");
+                    listing = new CompletableFuture<>();
+                    CompletableFuture<LongArrayList> f = listing;
+                    FabricWork.WORKERS.execute(() -> {
+                        try {
+                            f.complete(storedChunks(folder));
+                        } catch (Throwable e) {
+                            f.completeExceptionally(e);
+                        }
+                    });
+                    return false;
+                }
+                if (!listing.isDone()) return false;
+                if (!listed) {
+                    listed = true;
+                    for (long p : listing.join()) if (!loadedAtStart.contains(p)) stored.add(p);
+                    if (stored.isEmpty()) return finish();
+                }
+                // keep the game's background reader busy
+                while (reading.size() < READS_IN_FLIGHT && !stored.isEmpty()) {
+                    long p = stored.poll();
+                    reading.add(new Pending(p, level.getChunkSource().chunkMap.read(new ChunkPos(ChunkPos.getX(p), ChunkPos.getZ(p)))));
+                    budget.work(1);
+                }
+                boolean any = false;
+                for (Iterator<Pending> r = reading.iterator(); r.hasNext() && !budget.spent(); ) {
+                    Pending pending = r.next();
+                    if (!pending.data().isDone()) continue;
+                    r.remove();
+                    any = true;
+                    checked++;
+                    CompoundTag data = pending.data().getNow(Optional.empty()).orElse(null);
+                    budget.work(16);
+                    if (data != null && namesModBlock(data)) toLoad.add(pending.pos());
+                }
+                while (!toLoad.isEmpty() && loading.size() < LOADS_IN_FLIGHT) {
+                    long p = toLoad.poll();
+                    // a future of the game's chunk system: asked for here, never waited on
+                    loading.add(new Loading(p, level.getChunkSource().getChunkFuture(ChunkPos.getX(p), ChunkPos.getZ(p), ChunkStatus.FULL, true)));
+                    any = true;
+                }
+                for (Iterator<Loading> l = loading.iterator(); l.hasNext(); ) {
+                    Loading load = l.next();
+                    if (!load.future().isDone()) continue;
+                    l.remove();
+                    any = true;
+                    LevelChunk chunk = level.getChunkSource().getChunkNow(ChunkPos.getX(load.pos()), ChunkPos.getZ(load.pos()));
+                    if (chunk == null) {
+                        toLoad.add(load.pos()); // let go of again before its turn: asked for again
+                        continue;
+                    }
+                    current = new ChunkCursor(level, chunk);
+                    currentStored = true;
+                    break;
+                }
+                if (current != null) continue;
+                if (stored.isEmpty() && reading.isEmpty() && loading.isEmpty() && toLoad.isEmpty()) return finish();
+                if (!any) return false;
+            }
+            return false;
+        }
+
+        private boolean finish() {
+            report.accept(String.format("Typhon palette: %s is converted: %d more blocks in %d saved chunks (%d checked).",
+                    level.dimension().identifier(), blocks, chunks, checked));
+            return true;
+        }
+
+        @Override
+        public Void result() {
+            return null;
+        }
+
+        @Override
+        public String name() {
+            return "palette conversion";
         }
     }
 
     private record Pending(long pos, CompletableFuture<Optional<CompoundTag>> data) {}
 
-    private static final List<Job> JOBS = new ArrayList<>();
-    /** Reads of stored chunks in flight per job: the region files are read off the server thread meanwhile. */
+    private record Loading(long pos, CompletableFuture<?> future) {}
+
+    /** The conversions running, by level. */
+    private static final Map<ServerLevel, me.alex4386.typhon.core.job.JobHandle<Void>> JOBS = new IdentityHashMap<>();
+    /** Reads of stored chunks in flight per conversion: the region files are read off the server thread meanwhile. */
     private static final int READS_IN_FLIGHT = 64;
+    /** Chunk loads asked of the game at once per conversion. */
+    private static final int LOADS_IN_FLIGHT = 8;
 
     /** Whether a conversion of this level runs. */
     public static boolean running(ServerLevel level) {
-        for (Job job : JOBS) if (job.level == level) return true;
-        return false;
+        var h = JOBS.get(level);
+        return h != null && !h.isDone();
     }
 
     /**
-     * Converts a level: its loaded chunks now, its stored chunks in the background.
+     * Starts the conversion of a level as a job: its loaded chunks first, then its stored chunks,
+     * all within the server's tick budget. What it wrote is reported as it goes.
      *
-     * @return the line for the command: what was written now and what follows
+     * @return the line for the command
      */
     public static String start(ServerLevel level, Consumer<String> report) throws IOException {
         if (!TyphonBlocks.registered()) return "This installation writes no typhon: blocks (vanilla-compatibility mode): there is nothing to convert.";
         if (running(level)) return "A conversion of this world is running already.";
-        PaletteCells cells = TyphonMod.dimension(level).runtime().cells;
-        WorldRuntime runtime = TyphonMod.dimension(level).runtime();
-        int blocks = 0, chunks = 0;
-        LongOpenHashSet loaded = LOADED.getOrDefault(level, new LongOpenHashSet());
-        synchronized (runtime) {
-            for (long p : loaded.toLongArray()) {
-                LevelChunk chunk = level.getChunkSource().getChunkNow(ChunkPos.getX(p), ChunkPos.getZ(p));
-                if (chunk == null) continue;
-                int n = convert(level, chunk, cells);
-                blocks += n;
-                if (n > 0) chunks++;
-            }
-        }
-        Job job = new Job(level, report);
-        for (long p : storedChunks(new FabricWorld(level).saveDirectory().resolve("region"))) if (!loaded.contains(p)) job.stored.add(p);
-        String now = String.format("Wrote %d blocks in %d loaded chunks as their vanilla stand-ins.", blocks, chunks);
-        if (job.stored.isEmpty()) return now + " No other chunk is saved.";
-        JOBS.add(job);
-        return now + String.format(" %d saved chunks are checked in the background; the result goes to the log.", job.stored.size());
-    }
-
-    /** Works on the running conversions within the server's tick budget. */
-    static void tick(MinecraftServer server) {
-        if (JOBS.isEmpty()) return;
-        long end = System.nanoTime() + (long) (TyphonMod.SETTINGS.get(Settings.BUDGET_TICK_MILLIS) * 1e6);
-        for (Iterator<Job> it = JOBS.iterator(); it.hasNext(); ) {
-            Job job = it.next();
-            while (job.reading.size() < READS_IN_FLIGHT && !job.stored.isEmpty()) {
-                long p = job.stored.poll();
-                job.reading.add(new Pending(p, job.level.getChunkSource().chunkMap.read(new ChunkPos(ChunkPos.getX(p), ChunkPos.getZ(p)))));
-            }
-            WorldRuntime runtime = TyphonMod.dimension(job.level).runtime();
-            for (Iterator<Pending> r = job.reading.iterator(); r.hasNext() && System.nanoTime() < end; ) {
-                Pending pending = r.next();
-                if (!pending.data().isDone()) continue;
-                r.remove();
-                job.checked++;
-                CompoundTag data = pending.data().getNow(Optional.empty()).orElse(null);
-                if (data == null || !namesModBlock(data)) continue;
-                LevelChunk chunk = (LevelChunk) job.level.getChunkSource().getChunk(ChunkPos.getX(pending.pos()), ChunkPos.getZ(pending.pos()), ChunkStatus.FULL, true);
-                int n;
-                synchronized (runtime) {
-                    n = convert(job.level, chunk, runtime.cells);
-                }
-                job.blocks += n;
-                if (n > 0) job.chunks++;
-            }
-            if (job.stored.isEmpty() && job.reading.isEmpty()) {
-                it.remove();
-                job.report.accept(String.format("Typhon palette: %s is converted: %d more blocks in %d saved chunks (%d checked).",
-                        job.level.dimension().identifier(), job.blocks, job.chunks, job.checked));
-            }
-        }
+        LongOpenHashSet loaded = new LongOpenHashSet(LOADED.getOrDefault(level, new LongOpenHashSet()));
+        JOBS.put(level, FabricWork.QUEUE.submit(new Conversion(level, report, loaded)));
+        return String.format("Converting the %d loaded chunks, then the saved ones, in the background; the result goes to the log.", loaded.size());
     }
 
     /** Whether a saved full chunk's section palettes name a block of the mod. A chunk that is not full was never written by Typhon. */
