@@ -3,7 +3,7 @@ package me.alex4386.typhon.core.world;
 import me.alex4386.typhon.core.engine.BlockWriter;
 import me.alex4386.typhon.core.engine.Diagnostics;
 import me.alex4386.typhon.core.engine.EngineSet;
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.engine.WorldService;
 import me.alex4386.typhon.core.express.BlockExpression;
 import me.alex4386.typhon.core.field.Domains;

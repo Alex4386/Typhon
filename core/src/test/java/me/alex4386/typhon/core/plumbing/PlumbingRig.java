@@ -1,6 +1,6 @@
 package me.alex4386.typhon.core.plumbing;
 
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.field.CrustColumn;
 import me.alex4386.typhon.core.field.Domains;
 import me.alex4386.typhon.core.field.ScaleDomain;

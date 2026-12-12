@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.field.CrustColumn;
 import me.alex4386.typhon.core.field.GroundStructure;
 import me.alex4386.typhon.core.field.RockTable;

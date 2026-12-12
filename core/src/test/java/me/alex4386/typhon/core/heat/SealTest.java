@@ -134,7 +134,7 @@ class SealTest {
         long passes = rig.water.hydrothermal.passes;
         for (int i = 0; i < 256 && rig.water.hydrothermal.passes == passes; i++) {
             rig.clock += 64;
-            rig.water.step(rig.clock, me.alex4386.typhon.core.engine.StepBudget.unlimited());
+            rig.water.step(rig.clock, me.alex4386.typhon.core.job.StepBudget.unlimited());
         }
         assertEquals(passes + 1, rig.water.hydrothermal.passes, "one pass");
         if (!out.isEmpty()) {

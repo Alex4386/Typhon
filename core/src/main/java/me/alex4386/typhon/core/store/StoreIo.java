@@ -202,6 +202,30 @@ public final class StoreIo implements AutoCloseable {
         }
     }
 
+    /**
+     * Runs tasks on the writer thread, after every operation queued before them (inline: at once):
+     * the executor of {@link me.alex4386.typhon.core.job.IoJob}s, so that their reads and writes
+     * keep the order of the store's own.
+     */
+    public java.util.concurrent.Executor executor() {
+        if (writer == null) return Runnable::run;
+        return task -> {
+            queued.incrementAndGet();
+            try {
+                writer.execute(() -> {
+                    try {
+                        task.run();
+                    } finally {
+                        queued.decrementAndGet();
+                    }
+                });
+            } catch (RuntimeException e) {
+                queued.decrementAndGet();
+                throw e;
+            }
+        };
+    }
+
     /** Returns when everything queued so far is on disk (or has failed). */
     public void drain() {
         if (writer == null || queued.get() == 0) return;

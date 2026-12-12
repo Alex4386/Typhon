@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonArray;
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.Keys;
 import org.junit.jupiter.api.Test;

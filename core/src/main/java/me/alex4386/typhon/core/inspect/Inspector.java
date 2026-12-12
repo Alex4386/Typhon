@@ -1,6 +1,6 @@
 package me.alex4386.typhon.core.inspect;
 
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.field.Fields;
 import me.alex4386.typhon.core.gas.GasSpecies;
 import me.alex4386.typhon.core.plumbing.Forecast;

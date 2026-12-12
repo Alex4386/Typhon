@@ -1,5 +1,7 @@
 package me.alex4386.typhon.core.engine;
 
+import me.alex4386.typhon.core.job.StepBudget;
+
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import me.alex4386.typhon.core.field.SurfaceModel;

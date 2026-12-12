@@ -1,6 +1,6 @@
 package me.alex4386.typhon.core.lava;
 
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;

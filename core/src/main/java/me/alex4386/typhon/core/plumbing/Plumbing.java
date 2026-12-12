@@ -5,7 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import me.alex4386.typhon.core.driver.EruptionDriver;
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.field.CrustColumn;
 import me.alex4386.typhon.core.field.PhaseModel;
 import me.alex4386.typhon.core.field.RockTable;

@@ -1,6 +1,6 @@
 package me.alex4386.typhon.core.plumbing;
 
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.testing.BenchmarkReport;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;

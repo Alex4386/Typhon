@@ -8,7 +8,7 @@ import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import me.alex4386.typhon.core.engine.Engine;
 import me.alex4386.typhon.core.engine.EngineStats;
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.engine.WorldService;
 import me.alex4386.typhon.core.field.SurfaceModel;
 import me.alex4386.typhon.core.platform.BlockKind;

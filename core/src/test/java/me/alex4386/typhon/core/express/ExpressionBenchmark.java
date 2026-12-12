@@ -54,7 +54,7 @@ class ExpressionBenchmark {
             // a drawn body that does not change: the engine has nothing queued
             rig.tick(20);
             long idle = BenchmarkReport.best(5, () -> {
-                for (int i = 0; i < 100; i++) rig.express().step(rig.runtime.clockS(), me.alex4386.typhon.core.engine.StepBudget.unlimited());
+                for (int i = 0; i < 100; i++) rig.express().step(rig.runtime.clockS(), me.alex4386.typhon.core.job.StepBudget.unlimited());
             });
             report.row("%-52s %14.1f %14s", "idle step beside " + rig.express().trackedSections() + " tracked sections", idle / 100.0, "ns");
 

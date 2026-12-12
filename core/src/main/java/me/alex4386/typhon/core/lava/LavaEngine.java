@@ -2,7 +2,7 @@ package me.alex4386.typhon.core.lava;
 
 import me.alex4386.typhon.core.engine.Engine;
 import me.alex4386.typhon.core.engine.EngineStats;
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 
 import java.util.List;
 

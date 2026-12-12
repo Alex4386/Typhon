@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import me.alex4386.typhon.core.engine.Engine;
 import me.alex4386.typhon.core.engine.EngineSet;
 import me.alex4386.typhon.core.engine.EngineStats;
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.field.FieldSample;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.heat.HeatBudget;

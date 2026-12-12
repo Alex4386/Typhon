@@ -260,7 +260,7 @@ public final class Deformation {
     }
 
     /** Adds the sources that wait, row by row in the order they came, while the budget lasts. */
-    public void drain(me.alex4386.typhon.core.engine.StepBudget budget) {
+    public void drain(me.alex4386.typhon.core.job.StepBudget budget) {
         while (!pending.isEmpty() && !budget.spent()) {
             Pending p = pending.peekFirst();
             if (p.dz > p.reach) {
@@ -298,7 +298,7 @@ public final class Deformation {
 
     void beforeSave() {
         // what still waits is added before the save, so that no save holds half a source (flagged: not within a budget)
-        drain(me.alex4386.typhon.core.engine.StepBudget.unlimited());
+        drain(me.alex4386.typhon.core.job.StepBudget.unlimited());
         for (Patch p : patches.values()) {
             if (!p.dirty) continue;
             p.dirty = false;

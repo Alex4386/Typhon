@@ -1,5 +1,7 @@
 package me.alex4386.typhon.core.engine;
 
+import me.alex4386.typhon.core.job.StepBudget;
+
 /**
  * One subsurface engine of a world (heat, later water, gas, plumbing, expression). Engines are
  * stepped by the world's {@link EngineSet} under the world lock, on whatever thread the host ticks on.

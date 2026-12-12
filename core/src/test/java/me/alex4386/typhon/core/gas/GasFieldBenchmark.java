@@ -1,6 +1,6 @@
 package me.alex4386.typhon.core.gas;
 
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.testing.BenchmarkReport;
 import org.junit.jupiter.api.Test;
 

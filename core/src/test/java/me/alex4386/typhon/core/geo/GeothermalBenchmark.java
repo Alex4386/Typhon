@@ -1,6 +1,6 @@
 package me.alex4386.typhon.core.geo;
 
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.testing.BenchmarkReport;

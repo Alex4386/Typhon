@@ -6,7 +6,7 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import me.alex4386.typhon.core.engine.Engine;
 import me.alex4386.typhon.core.engine.EngineStats;
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.field.Domains;
 import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.field.GroundStructure;

@@ -3,7 +3,7 @@ package me.alex4386.typhon.core.plumbing;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.field.CellGrid;
 import me.alex4386.typhon.core.field.PhaseModel;
 import me.alex4386.typhon.core.heat.HeatField;
