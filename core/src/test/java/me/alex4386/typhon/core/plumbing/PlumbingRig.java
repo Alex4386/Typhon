@@ -71,6 +71,16 @@ final class PlumbingRig {
         heat.step(clockS, StepBudget.unlimited());
     }
 
+    /**
+     * One tick within a server's budget of {@code nanos}: the plumbing and the heat field get half each,
+     * and what does not fit goes on next tick, as on a server.
+     */
+    void tick(double dtS, long nanos) {
+        clockS += dtS;
+        world.step(clockS, new StepBudget(nanos / 2));
+        heat.step(clockS, new StepBudget(nanos / 2));
+    }
+
     void run(int ticks, double dtS) {
         for (int i = 0; i < ticks; i++) tick(dtS);
     }

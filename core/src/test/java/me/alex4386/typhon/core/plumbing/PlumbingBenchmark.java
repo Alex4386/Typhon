@@ -66,20 +66,22 @@ class PlumbingBenchmark {
                 rig.heat.sectionCount(), rig.world.relabels());
         report.row("%-44s %.3e of what was supplied", "volume the books do not account for", Math.abs(rig.volumeGap()) / p.budget().get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME));
 
-        // 4. one large sill pulse: 1e9 m³ put in at once, 2 km down
+        // 4. one large sill pulse: 1e9 m³ put in at once, 2 km down, ticked within a server's budget (budget.tickMillis).
+        // The crust it breaks is a cascade of about a million cells: unbudgeted, its first tick takes minutes and holds them all
         PlumbingRig pulse = new PlumbingRig().crust(-1500).observe(40);
+        long tickNanos = (long) (pulse.settings.get(Settings.BUDGET_TICK_MILLIS) * 1e6);
         long put = System.nanoTime();
         pulse.plumbing.intrude(Plumbing.Intrusion.SILL, 1e9, 2000);
         double worst = 0;
         int handed = -1;
         for (int i = 0; i < 2000; i++) {
             long tick = System.nanoTime();
-            pulse.tick(60);
+            pulse.tick(60, tickNanos);
             worst = Math.max(worst, (System.nanoTime() - tick) / 1e6);
             if (handed < 0 && pulse.plumbing.sills().isEmpty()) handed = i;
         }
-        report.row("%-44s %.1f ms worst tick, %.0f ms for 2000 ticks, cells after tick %d: %d cells, %d bodies", "one sill pulse of 1e9 m3",
-                worst, (System.nanoTime() - put) / 1e6, handed, pulse.world.cells.cellsUsed(), pulse.plumbing.reservoirs().size());
+        report.row("%-44s %.1f ms worst tick (budget %.1f ms), %.0f ms for 2000 ticks, cells after tick %d: %d cells, %d bodies", "one sill pulse of 1e9 m3",
+                worst, tickNanos / 1e6, (System.nanoTime() - put) / 1e6, handed, pulse.world.cells.cellsUsed(), pulse.plumbing.reservoirs().size());
 
         // 5. the same volcano at rest on the world's clock: what a tick costs when nothing is asked of it
         PlumbingRig idle = new PlumbingRig().crust(-1500).observe(40).dynamics(0.05, 1e12);
