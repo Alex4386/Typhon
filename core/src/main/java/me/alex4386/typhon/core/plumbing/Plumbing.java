@@ -697,10 +697,19 @@ public final class Plumbing {
                 interval = StyleSolver.repeatIntervalS(style);
                 feed.capacityM3PerPa = decline.capacityFor(sizeFor, 0);
                 recharge = 0;
-                // the recharge refills the feed between eruptions and slows each decline: size both together
-                for (int i = 0; i < 6; i++) {
-                    recharge = repeatRecharge(decline, feed.capacityM3PerPa, interval);
-                    feed.capacityM3PerPa = decline.capacityFor(sizeFor, recharge);
+                // the recharge refills the feed between eruptions and slows each decline: size both together. The decline's
+                // length C T(C ΔP / I) grows with the capacity C from 0 without bound as the recharge nears the decline's end
+                // flow, so one capacity gives the length asked for: found by bisection
+                double span = decline.startPa() - decline.endPa(), most = span > 0 ? decline.endFlowM3PerS() * Math.max(1, interval) / span : 0;
+                if (most > 0) {
+                    double lo = 0, hi = most;
+                    for (int i = 0; i < 100; i++) {
+                        double mid = 0.5 * (lo + hi);
+                        if (decline.durationS(mid, repeatRecharge(decline, mid, interval)) < sizeFor) lo = mid;
+                        else hi = mid;
+                    }
+                    feed.capacityM3PerPa = lo;
+                    recharge = repeatRecharge(decline, lo, interval);
                 }
                 expected = decline.durationS(feed.capacityM3PerPa, recharge);
             } else {
@@ -1140,6 +1149,100 @@ public final class Plumbing {
             budget.add(MagmaBudget.BREACHED, coarseExcessM3, coarseExcessMagma);
         }
         coarseExcessM3 = 0;
+    }
+
+    // ---- forecast and stress ----
+
+    /** Whether a sprint is under way: the forecast waits for it (its column holds the bodies' excess). */
+    public boolean sprinting() {
+        return sprinting;
+    }
+
+    /**
+     * The rock of the cell holding block x, y, z: load over strength, the plane, slip and damage
+     * ({@link Seismicity#load}). Null in the air, in magma, or without a domain.
+     */
+    public Seismicity.Load stressAt(int x, int y, int z) {
+        ScaleDomain domain = domainOf.get();
+        if (domain == null) return null;
+        ready();
+        return seismicity(domain).load(x, y, z);
+    }
+
+    /** The tracked cells closest to failure, nearest first ({@link Seismicity#closest}). */
+    List<int[]> closestCells(int n) {
+        ScaleDomain domain = domainOf.get();
+        if (domain == null) return List.of();
+        ready();
+        return seismicity(domain).closest(n);
+    }
+
+    /** The settings read and the source made, as a step would have them: for readers called before the first step. */
+    void ready() {
+        readSettings();
+        ensureSource();
+    }
+
+    /**
+     * Where a dike that leaves the site's axis at {@code baseM} would go, by the path rule of
+     * {@code stepDike} on the stress field as it stands: at each cell layer its tip enters it opens normal
+     * to σ3 of the field (or takes a failed plane its magma can open) and rises up the dip of that plane.
+     * The magma's overpressure is held at {@code overpressurePa} all the way (flagged: the live dike's
+     * tip pressure falls as it rises, which only matters for taking a failed plane). Nothing is changed.
+     *
+     * @return block x and z where it stops, the elevation it reached (m), and 1 when it turned to a sill
+     *     there (its plane flatter than {@link #DIKE_LEAST_DIP_RAD}), else 0
+     */
+    double[] path(double baseM, double overpressurePa) {
+        ScaleDomain domain = domainOf.get();
+        ready();
+        Seismicity s = seismicity(domain);
+        StressField.Sample sample = new StressField.Sample();
+        double x = site.x + 0.5, z = site.z + 0.5, tip = baseM, strike = site.stressAzimuthRad, dip = Math.PI / 2;
+        double[] move = new double[2];
+        for (int guard = 0; guard < 1 << 16; guard++) {
+            double surface = surfaceM(x, z, domain);
+            if (!(tip < surface)) return new double[] {x, z, surface, 0};
+            int y = (int) Math.floor(domain.scale.yAtElevation(tip));
+            double dh = Math.min(domain.scale.elevationM(y + 1) - tip, surface - tip);
+            if (!(dh > 1e-6)) dh = Math.min(domain.grid.dyM(y), surface - tip);
+            double ahead = tip + dh;
+            s.stressWithout(Long.MIN_VALUE, x, ahead, z, sample);
+            double magmaPa = s.field.lithostaticPa(x, ahead, z) + overpressurePa;
+            double[] plane = DikePlane.choose(sample.stress, magmaPa, s.failedAt((int) Math.floor(x), (int) Math.floor(domain.scale.yAtElevation(ahead)),
+                    (int) Math.floor(z)), strike, dip);
+            if (plane[1] < DIKE_LEAST_DIP_RAD) return new double[] {x, z, tip, 1};
+            strike = plane[0];
+            dip = plane[1];
+            DikePlane.upDip(strike, dip, dh, domain.scale.horizontalMetresPerBlock(), move);
+            x += move[0];
+            z += move[1];
+            tip = ahead;
+        }
+        return new double[] {x, z, tip, 0};
+    }
+
+    private Forecast forecast;
+    private Object[] forecastKey;
+
+    /**
+     * The forecast of the volcano as a whole, kept until what it was made from changes: the mode, the
+     * supply, the holds, a sprint, the conduits and whether they erupt, the dikes, the bodies. A forecast
+     * of the next eruption is made again once the volcano lives past its window. For the inspect tool.
+     */
+    public Forecast forecast() {
+        StringBuilder vents = new StringBuilder();
+        for (ConduitState c : conduits) vents.append(c.vent).append(c.system.erupting ? '+' : '-');
+        int bodies = 0;
+        for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid && r.cells() > 0) bodies++;
+        Object[] key = {mode, siteSupplyM3PerS(), holdDikes, sprinting, vents.toString(), dikes.size(), bodies, enabled};
+        boolean stale = forecast == null || !java.util.Arrays.equals(key, forecastKey)
+                || forecast.next() != null && ageS > forecast.madeAtS() + forecast.next().inS().high();
+        if (stale) {
+            forecast = Forecast.of(this, null);
+            forecastKey = key;
+        }
+        return forecast;
     }
 
     // ---- stepping ----
@@ -1610,7 +1713,7 @@ public final class Plumbing {
 
     // ---- conduits ----
 
-    private VentEnvironment environment(ConduitState c, ScaleDomain domain) {
+    VentEnvironment environment(ConduitState c, ScaleDomain domain) {
         double water = world.waterDepthM(domain, c.ventX, c.ventZ), aquifer = 0;
         if (world.water != null) {
             double top = domain.scale.elevationM(c.ventY + 1);

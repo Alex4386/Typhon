@@ -1,0 +1,398 @@
+package me.alex4386.typhon.core.plumbing;
+
+import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.field.ScaleDomain;
+import me.alex4386.typhon.core.lava.LavaRheology;
+import me.alex4386.typhon.core.physics.Conduit;
+import me.alex4386.typhon.core.physics.ConduitInput;
+import me.alex4386.typhon.core.physics.EruptionClassifier;
+import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.physics.VentEnvironment;
+import me.alex4386.typhon.core.physics.VentOutput;
+import me.alex4386.typhon.core.settings.Durations;
+import me.alex4386.typhon.core.stress.Seismicity;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * What a volcano is expected to do (design, "Forecast"): an estimate, never a steer. Nothing in the
+ * world changes while it is made.
+ *
+ * <ul>
+ *   <li><b>Erupting:</b> each erupting conduit's decline as the integrator runs it, in closed form
+ *   ({@link Decline}): the time and volume left, the styles along the way, the highest column, how far
+ *   its lava runs before it cools to a stop, and what ends it.</li>
+ *   <li><b>Not erupting:</b> the reduced model of the coarse sprint ({@link CoarseSprint}) on a copy of
+ *   the state, run to the first dike that reaches the surface: when, where by the dikes' path rule on
+ *   the stress field ({@link Plumbing#path}), the style and size of what it would erupt. Or why none
+ *   comes.</li>
+ *   <li>The cells of the stress field closest to failure, grouped by where they are.</li>
+ * </ul>
+ *
+ * <p>Every figure is a range. Its width is what the reduced model is held to against the exact one
+ * (step 6's acceptance test): volumes within a factor {@link Plumbing#COARSE_VOLUME_FACTOR}, and so the
+ * times that fill or drain them. A column height follows the mass rate as Q^0.241 (Mastin et al. 2009),
+ * so its range is that factor to the 0.241. A lava length is worked out at both ends of the flux range.
+ */
+public final class Forecast {
+    /** How far ahead the reduced model looks for the next eruption (years): the span {@code SprintBenchmark} holds it to (flagged). */
+    public static final double HORIZON_YEARS = 10_000;
+    /** Exponent of the column height in the mass rate, H ∝ Q^0.241 (Mastin et al. 2009, eq. 1). */
+    static final double COLUMN_EXPONENT = 0.241;
+    /**
+     * Graetz number at which a cooling-limited lava flow stops, about 300 (Pinkerton &amp; Wilson 1994,
+     * from Hawaiian and Etnean channel flows; verify). Not {@code conduit.criticalGraetz}: that is the
+     * conduit's, whose flow is confined on all sides.
+     */
+    public static final double LAVA_CRITICAL_GRAETZ = 300;
+    /** Thermal diffusivity of lava (m²/s): the conduit's {@link ConduitState#KAPPA}. */
+    static final double LAVA_DIFFUSIVITY = ConduitState.KAPPA;
+    /** Tracked cells read for the stressed zones, and zones listed: a cost bound and a display choice (flagged). */
+    static final int ZONE_CANDIDATES = 64, ZONES = 3;
+    /** Horizontal distance from the slope sample (blocks): one load cell of the stress field (a resolution choice). */
+    static final int SLOPE_BLOCKS = 1 << Deformation.CELL_SHIFT;
+
+    /** A figure and the range it lies in. */
+    public record Range(double low, double mid, double high) {
+        static Range factor(double mid, double factor) {
+            return new Range(mid / factor, mid, mid * factor);
+        }
+
+        static final Range NONE = new Range(Double.NaN, Double.NaN, Double.NaN);
+    }
+
+    /** Why no eruption is expected. */
+    public enum Why {
+        /** No magma comes in, and no body stands at its rupture limit. */
+        NO_SUPPLY,
+        /** A body holds an excess but nothing adds to it: its wall creeps and its pressure falls. */
+        PRESSURE_FALLING,
+        /** Nothing can leave: the bodies are too crystalline to move, or the source cannot drain. */
+        LOCKED_UP,
+        /** The mode or a hold keeps dikes in the bodies. */
+        HELD,
+        /** The model ran its horizon without one. */
+        BEYOND_HORIZON,
+        /** A sprint is under way. */
+        SPRINTING
+    }
+
+    /** A style the decline passes through, from a time after now (s). */
+    public record Phase(EruptionClassifier.Style style, double fromS) {}
+
+    /**
+     * An erupting conduit.
+     *
+     * @param remainingS time left (s); infinite where nothing ends it
+     * @param lavaLengthM how far its lava runs on the slope at the vent before it cools to a stop (m); NaN without lava
+     * @param ends what ends it, in words
+     */
+    public record Erupting(String vent, Range remainingS, Range remainingM3, List<Phase> phases, Range columnM, Range lavaLengthM, String ends) {}
+
+    /**
+     * The next eruption.
+     *
+     * @param inS time until it (s)
+     * @param ruptureS time until the next dike leaves a body (s)
+     * @param x block x where it reaches the surface, by the path rule
+     * @param flank whether that is away from the main vent
+     * @param turnedM elevation at which the path turns into a sill (m), NaN where it reaches the surface
+     */
+    public record Next(Range inS, double ruptureS, Range volumeM3, EruptionClassifier.Style style, Range columnM, Range lavaLengthM,
+                       int x, int z, boolean flank, double turnedM, String where) {}
+
+    /** Cells close to failure in one place: the sector, mean depth below the ground (m), the highest load over strength, how many. */
+    public record Zone(String place, double depthM, double ratio, int cells) {}
+
+    private final double madeAtS;
+    private final List<Erupting> erupting;
+    private final Next next;
+    private final Why why;
+    private final List<Zone> zones;
+
+    private Forecast(double madeAtS, List<Erupting> erupting, Next next, Why why, List<Zone> zones) {
+        this.madeAtS = madeAtS;
+        this.erupting = erupting;
+        this.next = next;
+        this.why = why;
+        this.zones = zones;
+    }
+
+    /** The volcano's age when it was made (s). */
+    public double madeAtS() {
+        return madeAtS;
+    }
+
+    public List<Erupting> erupting() {
+        return erupting;
+    }
+
+    /** The next eruption, or null (erupting, or none expected: {@link #why}). */
+    public Next next() {
+        return next;
+    }
+
+    /** Why no eruption is expected; null when one is. */
+    public Why why() {
+        return why;
+    }
+
+    public List<Zone> zones() {
+        return zones;
+    }
+
+    // ---- making it ----
+
+    /**
+     * The forecast of a volcano under the world's lock.
+     *
+     * @param vent only this vent's eruption, or null for every erupting vent
+     */
+    public static Forecast of(Plumbing p, String vent) {
+        p.ready();
+        List<Zone> zones = zones(p);
+        List<Erupting> now = new ArrayList<>();
+        ScaleDomain domain = p.domain();
+        for (ConduitState c : p.conduits()) {
+            if (!c.system.erupting || vent != null && !vent.equals(c.vent)) continue;
+            now.add(erupting(p, c, domain));
+        }
+        if (!now.isEmpty()) return new Forecast(p.ageS, List.copyOf(now), null, null, zones);
+        if (p.sprinting()) return new Forecast(p.ageS, List.of(), null, Why.SPRINTING, zones);
+        if (!p.enabled || p.dikesHeld()) return new Forecast(p.ageS, List.of(), null, Why.HELD, zones);
+        boolean atLimit = false, excess = false;
+        for (Reservoir r : p.reservoirs()) {
+            atLimit |= r.overpressurePa() >= r.ruptureLimitPa();
+            excess |= r.excessM3 > 0;
+        }
+        if (!(p.siteSupplyM3PerS() > 0) && !atLimit) return new Forecast(p.ageS, List.of(), null, excess ? Why.PRESSURE_FALLING : Why.NO_SUPPLY, zones);
+        CoarseSprint model = new CoarseSprint(p, domain, HORIZON_YEARS, false);
+        try {
+            model.run(StepBudget.unlimited());
+        } finally {
+            model.restore(); // the bodies get back the excess its column took: the world is as it was
+        }
+        if (!model.atEruption) {
+            Why why = model.blocked || model.body.volumeM3 == 0 && locked(p) ? Why.LOCKED_UP : Why.BEYOND_HORIZON;
+            return new Forecast(p.ageS, List.of(), null, why, zones);
+        }
+        return new Forecast(p.ageS, List.of(), next(p, model, domain), null, zones);
+    }
+
+    /** Whether the volcano has bodies and every one is too crystalline to move. */
+    private static boolean locked(Plumbing p) {
+        List<Reservoir> own = p.reservoirs();
+        if (own.isEmpty()) return false;
+        for (Reservoir r : own) if (r.magma.crystalFraction() < p.lockUp()) return false;
+        return true;
+    }
+
+    private static Next next(Plumbing p, CoarseSprint m, ScaleDomain domain) {
+        double factor = Plumbing.COARSE_VOLUME_FACTOR;
+        VentOutput o = m.nextOutput;
+        double[] path = p.path(m.nextBaseM, m.nextStartPa);
+        boolean turned = path[3] > 0;
+        int x = (int) Math.floor(path[0]), z = (int) Math.floor(path[1]);
+        double dx = x + 0.5 - (p.ventX + 0.5), dz = z + 0.5 - (p.ventZ + 0.5), off = Math.hypot(dx, dz);
+        boolean flank = off > Plumbing.MAIN_VENT_BLOCKS;
+        String where = turned ? String.format(Locale.ROOT, "the dike's path turns flat %.0f m down, under %s", p.site.crust.surfaceM() - path[2],
+                flank ? place(dx, dz, off) : "the summit")
+                : flank ? String.format(Locale.ROOT, "a flank vent %.0f blocks %s of the main vent", off, compass(dx, dz)) : "the main vent";
+        return new Next(Range.factor(m.doneS, factor), m.firstPulseS, Range.factor(m.nextVolumeM3, factor), EruptionClassifier.style(o),
+                column(o.plumeHeightM), lava(p, m.nextMagma, o.lavaM3PerS(), 2 * m.nextConduit.radiusM(), x, z, domain), x, z, flank, turned ? path[2] : Double.NaN, where);
+    }
+
+    private static Erupting erupting(Plumbing p, ConduitState c, ScaleDomain domain) {
+        double factor = Plumbing.COARSE_VOLUME_FACTOR;
+        MagmaFeed f = c.feed();
+        Magma magma = f.magma();
+        VentEnvironment env = p.environment(c, domain);
+        ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, p.config);
+        VentOutput now = Conduit.solve(in, magma, c.overpressurePa(), env);
+        if (c.manual != null) {
+            return new Erupting(c.vent, new Range(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY), Range.NONE,
+                    List.of(new Phase(EruptionClassifier.style(now), 0)), column(now.plumeHeightM), lava(p, magma, now.lavaM3PerS(), 2 * c.radiusM, c.ventX, c.ventZ, domain),
+                    "nothing: a user holds it (manual) until stop");
+        }
+        double start = c.overpressurePa(), capacity = f.capacityM3PerPa();
+        double recharge = f.inflowM3PerS() + (f instanceof Reservoir r ? r.heldSupplyM3PerS : 0)
+                + (c.feedId == ConduitState.SOURCE ? p.siteSupplyM3PerS() : 0);
+        Decline d = new Decline(in, magma, env, start);
+        double end = Math.min(start, d.endPa());
+        // the styles on the way down, at the decline's own samples, from the top: t(P) = C ∫ dP / (Q − q)
+        int n = Decline.SAMPLES;
+        double ds = Math.sqrt(Math.max(0, start - end)) / n, t = 0, peak = now.plumeHeightM;
+        boolean endless = false;
+        ArrayList<Phase> phases = new ArrayList<>();
+        EruptionClassifier.Style last = EruptionClassifier.style(now);
+        if (last != null) phases.add(new Phase(last, 0));
+        for (int i = n - 1; i >= 0; i--) {
+            double s = (i + 0.5) * ds, pa = end + s * s;
+            VentOutput o = Conduit.solve(in, magma, pa, env);
+            double q = d.flowM3PerS(pa) - recharge;
+            if (!(q > 0)) {
+                endless = true;
+                break;
+            }
+            t += capacity * 2 * s * ds / q;
+            peak = Math.max(peak, o.plumeHeightM);
+            EruptionClassifier.Style style = o.massRateKgPerS > 0 ? EruptionClassifier.style(o) : null;
+            if (style != null && style != last) {
+                phases.add(new Phase(style, t));
+                last = style;
+            }
+        }
+        String ends;
+        Range remaining, volume;
+        if (c.guidedStyle != null && Double.isInfinite(c.guidedTargetS)) {
+            endless = true;
+            ends = c.repeats() ? "nothing: it repeats each time the feed breaks the plug, until stop" : "nothing: it is held steady until stop";
+        } else if (endless) {
+            ends = "nothing while the supply lasts: the recharge keeps up with the flow";
+        } else {
+            VentOutput below = Conduit.solve(in, magma, end - Math.max(1, 1e-6 * Math.abs(end)), env);
+            boolean freezes = below.drainM3PerS > 0 && below.ascentSpeedMPerS < in.freezingSpeedMPerS();
+            ends = freezes ? "the conduit freezing: the flow becomes too slow to keep it molten" : "the pressure being spent";
+            if (f instanceof Reservoir r && r.heldSupplyM3PerS > 0 && c.guidedStyle != null) ends += "; the held recharge ends with it";
+        }
+        if (endless) {
+            remaining = new Range(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY);
+            volume = Range.NONE;
+        } else {
+            remaining = Range.factor(t, factor);
+            volume = Range.factor(Math.max(0, capacity * (start - end) + recharge * t), factor);
+        }
+        return new Erupting(c.vent, remaining, volume, List.copyOf(phases), column(peak), lava(p, magma, now.lavaM3PerS(), 2 * c.radiusM, c.ventX, c.ventZ, domain), ends);
+    }
+
+    private static Range column(double heightM) {
+        if (!(heightM > 0)) return new Range(0, 0, 0);
+        return Range.factor(heightM, Math.pow(Plumbing.COARSE_VOLUME_FACTOR, COLUMN_EXPONENT));
+    }
+
+    /** The cooling-limited length of the lava (m) over the flux range, in a channel as wide as the vent; NaN without lava. */
+    private static Range lava(Plumbing p, Magma magma, double fluxM3PerS, double ventWidthM, int x, int z, ScaleDomain domain) {
+        if (magma == null || !(fluxM3PerS > 0)) return Range.NONE;
+        double slope = slope(p, x, z, domain), factor = Plumbing.COARSE_VOLUME_FACTOR;
+        double eta = LavaRheology.viscosityPaS(magma.temperatureC(), magma.silicaWt()), rho = magma.density();
+        return new Range(lavaLengthM(fluxM3PerS / factor, eta, rho, slope, ventWidthM), lavaLengthM(fluxM3PerS, eta, rho, slope, ventWidthM),
+                lavaLengthM(fluxM3PerS * factor, eta, rho, slope, ventWidthM));
+    }
+
+    /**
+     * The length at which a lava flow stops by cooling (m), by the Graetz criterion of Pinkerton &amp;
+     * Wilson (1994): the flow advances until Gz = u d_e² / (κ L) falls to {@link #LAVA_CRITICAL_GRAETZ}, so
+     * L = u d_e² / (κ Gz_c), with d_e the hydraulic diameter 4 w d / (w + 2 d) of an open channel. The
+     * channel is as wide as the vent (flagged: it does not widen down the flow), and its depth carries
+     * the flux at the speed of a Newtonian sheet, u = ρ g sin α d² / (3 η) (Jeffreys 1925), so
+     * d = (3 η Q / (ρ g sin α w))^(1/3). On flat ground the lava piles up at the vent: 0.
+     */
+    public static double lavaLengthM(double fluxM3PerS, double viscosityPaS, double densityKgPerM3, double sinSlope, double widthM) {
+        if (!(fluxM3PerS > 0) || !(widthM > 0)) return Double.NaN;
+        if (!(sinSlope > 0)) return 0;
+        double d = Math.cbrt(3 * viscosityPaS * fluxM3PerS / (densityKgPerM3 * Magma.GRAVITY * sinSlope * widthM));
+        double u = fluxM3PerS / (widthM * d), de = 4 * widthM * d / (widthM + 2 * d);
+        return u * de * de / (LAVA_DIFFUSIVITY * LAVA_CRITICAL_GRAETZ);
+    }
+
+    /** Sine of the steepest descent from a column over {@link #SLOPE_BLOCKS}, on the ground as seen. */
+    static double slope(Plumbing p, int x, int z, ScaleDomain domain) {
+        double here = p.world.surfaceM(domain, x, z);
+        if (!(here == here)) return 0;
+        double block = domain.scale.horizontalMetresPerBlock(), best = 0;
+        for (int i = 0; i < 8; i++) {
+            double a = i * Math.PI / 4;
+            int bx = x + (int) Math.round(SLOPE_BLOCKS * Math.cos(a)), bz = z + (int) Math.round(SLOPE_BLOCKS * Math.sin(a));
+            double there = p.world.surfaceM(domain, bx, bz);
+            if (!(there == there)) continue;
+            double run = Math.hypot(bx - x, bz - z) * block, drop = here - there;
+            if (drop > 0) best = Math.max(best, drop / Math.hypot(run, drop));
+        }
+        return best;
+    }
+
+    /** The tracked cells closest to failure, as load over strength now, grouped by where they are around the main vent. */
+    static List<Zone> zones(Plumbing p) {
+        ScaleDomain domain = p.domain();
+        if (domain == null) return List.of();
+        List<String> names = new ArrayList<>();
+        List<double[]> sums = new ArrayList<>(); // depth sum, highest ratio, count
+        for (int[] cell : p.closestCells(ZONE_CANDIDATES)) {
+            Seismicity.Load load = p.stressAt(cell[0], cell[1], cell[2]);
+            if (load == null || !(load.ratio() == load.ratio())) continue;
+            int size = 1 << domain.grid.shift;
+            double cx = cell[0] + size / 2.0, cz = cell[2] + size / 2.0, dx = cx - (p.ventX + 0.5), dz = cz - (p.ventZ + 0.5);
+            String place = place(dx, dz, Math.hypot(dx, dz));
+            double ground = p.world.surfaceM(domain, (int) Math.floor(cx), (int) Math.floor(cz));
+            if (!(ground == ground)) ground = p.site.crust.surfaceM();
+            double depth = ground - domain.scale.elevationM(cell[1] + 0.5);
+            int at = names.indexOf(place);
+            if (at < 0) {
+                names.add(place);
+                sums.add(new double[] {0, 0, 0});
+                at = names.size() - 1;
+            }
+            double[] sum = sums.get(at);
+            sum[0] += depth;
+            sum[1] = Math.max(sum[1], load.ratio());
+            sum[2]++;
+        }
+        List<Zone> zones = new ArrayList<>();
+        for (int i = 0; i < names.size(); i++) {
+            double[] sum = sums.get(i);
+            zones.add(new Zone(names.get(i), sum[0] / sum[2], sum[1], (int) sum[2]));
+        }
+        zones.sort((a, b) -> Double.compare(b.ratio(), a.ratio()));
+        return List.copyOf(zones.subList(0, Math.min(ZONES, zones.size())));
+    }
+
+    /** "under the summit" within the main vent's reach ({@link Plumbing#MAIN_VENT_BLOCKS}), else the compass flank. */
+    static String place(double dx, double dz, double distance) {
+        return distance <= Plumbing.MAIN_VENT_BLOCKS ? "under the summit" : compass(dx, dz) + " flank";
+    }
+
+    /** Compass name of a horizontal direction in blocks (north is −z). */
+    static String compass(double dx, double dz) {
+        String[] names = {"south", "south-west", "west", "north-west", "north", "north-east", "east", "south-east"};
+        double yaw = Math.toDegrees(Math.atan2(-dx, dz));
+        return names[(int) Math.floorMod(Math.round(yaw / 45), 8)];
+    }
+
+    // ---- text ----
+
+    /** Times as the replies give them: a range of durations. */
+    public static String span(Range r) {
+        if (Double.isInfinite(r.mid())) return "no end";
+        return Durations.text(r.low()) + " to " + Durations.text(r.high());
+    }
+
+    /** The one line the inspect tool shows, counted from {@code nowS} (the volcano's age now). */
+    public String line(double nowS) {
+        double since = nowS - madeAtS;
+        if (!erupting.isEmpty()) {
+            Erupting e = erupting.getFirst();
+            if (Double.isInfinite(e.remainingS().mid())) return "erupting at " + e.vent() + ", no end in sight";
+            return "erupting at " + e.vent() + ", ends in " + Durations.text(Math.max(0, e.remainingS().low() - since)) + " to "
+                    + Durations.text(Math.max(0, e.remainingS().high() - since));
+        }
+        if (next != null) {
+            double low = next.inS().low() - since, high = next.inS().high() - since;
+            return (low > 0 ? "eruption in " + Durations.text(low) + " to " + Durations.text(high) : "eruption due, within " + Durations.text(high))
+                    + " at " + next.where();
+        }
+        return "no eruption: " + reason(why);
+    }
+
+    public static String reason(Why why) {
+        return switch (why) {
+            case NO_SUPPLY -> "no supply";
+            case PRESSURE_FALLING -> "no supply, and the pressure is falling";
+            case LOCKED_UP -> "the magma is locked up";
+            case HELD -> "dikes are held (mode or hold)";
+            case BEYOND_HORIZON -> String.format(Locale.ROOT, "none within %.0f years", HORIZON_YEARS);
+            case SPRINTING -> "a sprint is under way";
+        };
+    }
+}

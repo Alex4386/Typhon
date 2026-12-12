@@ -110,6 +110,18 @@ final class CoarseSprint {
     /** Volume the pulses delivered to sills and the body (m³). */
     double deliveredM3;
     double lastSillM = Double.NaN;
+    /** Model time of the first pulse (s; NaN before it): the next rupture, for the forecast. */
+    double firstPulseS = Double.NaN;
+    /**
+     * The eruption a sprint that is not through stopped before, as the coarse model would run it: its
+     * conduit, magma, start pressure, the elevation of the dike's base, whether the source fed it, the
+     * volume it would erupt (m³) and its steady output at the start. Null until then. For the forecast.
+     */
+    ConduitInput nextConduit;
+    Magma nextMagma;
+    double nextStartPa = Double.NaN, nextBaseM = Double.NaN, nextVolumeM3 = Double.NaN;
+    boolean nextFromSource;
+    me.alex4386.typhon.core.physics.VentOutput nextOutput;
     // constants
     final double mu, nu, toughness, lockUp;
     // progress
@@ -344,13 +356,21 @@ final class CoarseSprint {
             double left = targetS - doneS;
             if (!(left > targetS * 1e-12)) {
                 finished = true;
+                if (stall != null) freezeStall(); // still molten at the end: written back as the magma of its blade, which the cells freeze
                 break;
             }
-            // the clock jumps to the next rupture of the source, or to the end
+            // the clock jumps to the next rupture of the source, to a stalled dike going on, or to the end
             boolean supplied = sourceHot && !blocked && !connected;
             double toRupture = supplied ? Math.max(0, (sourceCapacity * sourceLimitPa - sourceStoredM3) / supplyM3PerS) : Double.POSITIVE_INFINITY;
-            if (!advance(Math.min(left, toRupture), work)) break; // the budget ran out inside the stretch; the rest comes next step
-            if (supplied && !finished && sourceStoredM3 >= sourceCapacity * sourceLimitPa * (1 - 1e-9)) pulse(true);
+            double toStall = stall != null ? Math.max(0, stall.atS - doneS) : Double.POSITIVE_INFINITY;
+            if (!advance(Math.min(left, Math.min(toRupture, toStall)), work)) break; // the budget ran out inside the stretch; the rest comes next step
+            if (finished) break;
+            if (stall != null && doneS >= stall.atS - 1e-9 * Math.max(1, stall.atS)) {
+                if (sourceHot && !blocked && !connected) resume();
+                else freezeStall();
+            } else if (supplied && sourceStoredM3 >= sourceCapacity * sourceLimitPa * (1 - 1e-9)) {
+                pulse(true);
+            }
         }
         return finished;
     }
@@ -664,13 +684,30 @@ final class CoarseSprint {
      * in the regional strike (flagged: the coarse model does not ask the stress field for a plane).
      */
     private void pulse(boolean source) {
-        pulses++;
+        if (pulses++ == 0) firstPulseS = doneS;
+        if (source && stall != null) freezeStall(); // one stalled dike at a time: the older one freezes where it stands
         Magma magma = source ? p.site.supply : body.magma;
         double baseM = source ? domain.scale.elevationM(bottomY) : body.topM, surface = crust.surfaceM();
         double breadth = Math.max(grid.dxM(), Math.min(source ? 2 * sourceRadiusM : Math.max(bodyBreadthM, grid.dxM()), surface - baseM));
+        Walk w = walk(source, magma, baseM, baseM, breadth);
+        take(source, w.volume);
+        if (!(w.volume > 0) && w.arrest != Dike.Arrest.SURFACE) {
+            // nothing could leave: the feed stays at its limit, and the supply cannot enter a source that cannot drain
+            if (source) blocked = true;
+            return;
+        }
+        stopped(source, magma, baseM, w.tipM, breadth, w.volume, w.opening, w.arrest);
+    }
+
+    /** Where a walk up the column stopped, the volume it took from its feed (m³), its last opening (m), and why. */
+    private record Walk(double tipM, double volume, double opening, Dike.Arrest arrest) {}
+
+    /** Walks a dike's tip from {@code tipM} up the column, fed by its body as it stands now. */
+    private Walk walk(boolean source, Magma magma, double baseM, double tipM, double breadth) {
+        double surface = crust.surfaceM();
         double feedPa = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa();
         double capacity = source ? sourceCapacity : body.capacityM3PerPa();
-        double tipM = baseM, volume = 0, opening = 0;
+        double volume = 0, opening = 0;
         Dike.Arrest arrest;
         double eta = magma.viscosity(magma.waterWt()), rho = magma.density(), solidus = PhaseModel.solidusC(magma.silicaWt(), magma.waterWt());
         while (true) {
@@ -709,12 +746,11 @@ final class CoarseSprint {
                 break;
             }
         }
-        take(source, volume);
-        if (!(volume > 0) && arrest != Dike.Arrest.SURFACE) {
-            // nothing could leave: the feed stays at its limit, and the supply cannot enter a source that cannot drain
-            if (source) blocked = true;
-            return;
-        }
+        return new Walk(tipM, volume, opening, arrest);
+    }
+
+    /** What a dike does where its walk stopped: erupt, join the body, or settle (a sill, a frozen blade, or a stall). */
+    private void stopped(boolean source, Magma magma, double baseM, double tipM, double breadth, double volume, double opening, Dike.Arrest arrest) {
         int base = layerAt(baseM + 1e-6), tipLayer = Math.max(base, layerAt(tipM - 1e-6));
         switch (arrest) {
             case SURFACE -> erupt(source, magma, volume, opening, breadth, baseM, base, tipLayer);
@@ -726,9 +762,73 @@ final class CoarseSprint {
                 deliveredM3 += volume + more;
                 connected = true;
             }
-            default -> settle(source, magma, volume, baseM, tipM, breadth, base, tipLayer);
+            default -> settle(source, magma, volume, baseM, tipM, breadth, opening, arrest, base, tipLayer);
         }
         if (arrest != Dike.Arrest.SURFACE || through) trace(baseM, tipM);
+    }
+
+    /**
+     * A dike from the source that stopped without a sill and is still attached waits molten, as
+     * {@code Plumbing} keeps a stalled dike and tries it again each step with what its feed holds then:
+     * the supply raises the source's pressure until the tip's stress intensity reaches the toughness
+     * again, at a feed of K_c / √(π b / 2) less the dike's buoyancy (the attached tip's overpressure is
+     * linear in the feed), and until it holds the magma that opens the next cell layer, unless the dike freezes first ({@link DikeMechanics#solidificationS} of its
+     * opening against the rock at its tip).
+     */
+    private static final class Stall {
+        final Magma magma;
+        final double baseM, tipM, breadth, volume, opening, atS;
+
+        Stall(Magma magma, double baseM, double tipM, double breadth, double volume, double opening, double atS) {
+            this.magma = magma;
+            this.baseM = baseM;
+            this.tipM = tipM;
+            this.breadth = breadth;
+            this.volume = volume;
+            this.opening = opening;
+            this.atS = atS;
+        }
+    }
+
+    /** The stalled dike, or null. */
+    private Stall stall;
+
+    /** The model time at which a stalled dike goes on (s), or NaN where it freezes before the supply can push it. */
+    private double resumeAtS(Magma magma, double baseM, double tipM, double breadth, double opening) {
+        if (!(sourceHot && !blocked && !connected && supplyM3PerS > 0 && opening > 0)) return Double.NaN;
+        double needPa = toughness / Math.sqrt(Math.PI * breadth / 2) - DikeMechanics.buoyancyPa(crust, magma, baseM, tipM);
+        // and the magma to open the next cell layer at the opening it has (a walk takes what the source holds over its lithostatic load)
+        int layer = layerAt(tipM);
+        double dh = Math.min(domain.scale.elevationM(bottomY + layer + 1), crust.surfaceM()) - tipM;
+        if (!(dh > 1e-6)) dh = Math.min(dy[layer], crust.surfaceM() - tipM);
+        double needM3 = Math.max(needPa * sourceCapacity, opening * breadth * dh);
+        double waitS = Math.max(0, needM3 - sourceStoredM3) / supplyM3PerS;
+        double freezeS = DikeMechanics.solidificationS(opening, ConduitState.KAPPA, MagmaBudget.MAGMA_SPECIFIC_HEAT,
+                PhaseModel.solidusC(magma.silicaWt(), magma.waterWt()), t[at(layerAt(tipM - 1e-6), 0)]);
+        return waitS <= freezeS ? doneS + waitS : Double.NaN;
+    }
+
+    /** The stalled dike goes on from where it stood, with what the source holds now. */
+    private void resume() {
+        Stall s = stall;
+        stall = null;
+        Walk w = walk(true, s.magma, s.baseM, s.tipM, s.breadth);
+        if (!(w.volume > 0) && w.arrest != Dike.Arrest.SURFACE) {
+            // the tip stands at its toughness and no more comes: it freezes where it is
+            stall = s;
+            freezeStall();
+            return;
+        }
+        take(true, w.volume);
+        stopped(true, s.magma, s.baseM, w.tipM, s.breadth, s.volume + w.volume, w.volume > 0 ? w.opening : s.opening, w.arrest);
+    }
+
+    /** The stalled dike freezes where it stands. */
+    private void freezeStall() {
+        Stall s = stall;
+        stall = null;
+        int base = layerAt(s.baseM + 1e-6), tipLayer = Math.max(base, layerAt(s.tipM - 1e-6));
+        deposit(s.volume, s.magma, base, tipLayer, s.breadth / 2, true);
     }
 
     private void trace(double baseM, double tipM) {
@@ -801,7 +901,8 @@ final class CoarseSprint {
      * it; else it freezes where it is. A dike that would run sideways at its level of neutral buoyancy
      * freezes where it stands (flagged: the coarse model has no lateral dikes).
      */
-    private void settle(boolean source, Magma magma, double volume, double baseM, double tipM, double breadth, int base, int tipLayer) {
+    private void settle(boolean source, Magma magma, double volume, double baseM, double tipM, double breadth, double opening, Dike.Arrest arrest,
+                        int base, int tipLayer) {
         double feed = Math.max(0, source ? sourceStoredM3 / sourceCapacity : bodyPressurePa());
         double level = tipM, most = feed + DikeMechanics.buoyancyPa(crust, magma, baseM, tipM) - crust.tensileStrengthPa(tipM);
         for (int layer = 1; layer < crust.layers(); layer++) {
@@ -814,7 +915,9 @@ final class CoarseSprint {
             }
         }
         if (!(most >= 0)) {
-            deposit(volume, magma, base, tipLayer, breadth / 2, true);
+            double at = source && arrest != Dike.Arrest.FROZE ? resumeAtS(magma, baseM, tipM, breadth, opening) : Double.NaN;
+            if (at == at) stall = new Stall(magma, baseM, tipM, breadth, volume, opening, at);
+            else deposit(volume, magma, base, tipLayer, breadth / 2, true);
             return;
         }
         double depth = Math.max(1, crust.surfaceM() - level), buoyancy = DikeMechanics.buoyancyPa(crust, magma, baseM, level);
@@ -854,15 +957,24 @@ final class CoarseSprint {
      * in place.
      */
     private void erupt(boolean source, Magma magma, double volume, double opening, double breadth, double baseM, int base, int tipLayer) {
+        double surface = crust.surfaceM(), length = Math.max(1, surface - baseM);
+        double radius = Math.sqrt(Math.max(opening, 1e-3) * Math.min(breadth, DikeMechanics.MIN_HEAD_M) / Math.PI);
+        ConduitInput in = new ConduitInput(length, radius, crust.meanDensity(baseM, surface), p.config);
         if (!through) {
             take(source, -volume);
+            // what it would do, for the forecast: the same decline the through branch runs, on the feed as it stands
+            double start = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa(), end = Math.min(start, new Decline(in, magma, VentEnvironment.DRY, start).endPa());
+            nextConduit = in;
+            nextMagma = magma;
+            nextStartPa = start;
+            nextBaseM = baseM;
+            nextFromSource = source;
+            nextOutput = Conduit.solve(in, magma, start, VentEnvironment.DRY);
+            nextVolumeM3 = source ? Math.max(0, (start - end) * sourceCapacity) : Math.max(0, bodyExcessAt(start) - bodyExcessAt(end));
             finished = true;
             atEruption = true;
             return;
         }
-        double surface = crust.surfaceM(), length = Math.max(1, surface - baseM);
-        double radius = Math.sqrt(Math.max(opening, 1e-3) * Math.min(breadth, DikeMechanics.MIN_HEAD_M) / Math.PI);
-        ConduitInput in = new ConduitInput(length, radius, crust.meanDensity(baseM, surface), p.config);
         double start = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa();
         Decline decline = new Decline(in, magma, VentEnvironment.DRY, start);
         double end = Math.min(start, decline.endPa()), erupted;
@@ -885,6 +997,18 @@ final class CoarseSprint {
         }
         eruptions.add(new Plumbing.AgedEruption(ageAtStartS + doneS, erupted, EruptionClassifier.style(Conduit.solve(in, magma, start, VentEnvironment.DRY))));
         deposit(volume, magma, base, tipLayer, breadth / 2, true);
+    }
+
+    /** The elastic excess at which the body stands at an overpressure (m³); the body's own excess is left as it was. */
+    private double bodyExcessAt(double pa) {
+        double before = bodyExcessM3;
+        body.excessM3 = bodyExcessM3;
+        body.changed();
+        body.settleAt(pa);
+        double at = body.excessM3;
+        body.excessM3 = before;
+        body.changed();
+        return at;
     }
 
     /**

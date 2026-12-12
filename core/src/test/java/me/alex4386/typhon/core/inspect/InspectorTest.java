@@ -213,7 +213,7 @@ class InspectorTest {
             assertEquals(InspectLayer.HEAT, inspect.find(dave).layer);
             assertTrue(inspect.control(dave, new InspectControl(InspectControl.LAYER_PREV, 0), true, 0));
             assertTrue(inspect.control(dave, new InspectControl(InspectControl.LAYER_PREV, 0), true, 0));
-            assertEquals(InspectLayer.MAGMA, inspect.find(dave).layer, "the cycle wraps");
+            assertEquals(InspectLayer.STRESS, inspect.find(dave).layer, "the cycle wraps");
             assertFalse(inspect.control(dave, new InspectControl(InspectControl.LAYER_SET, 99), true, 0));
             assertTrue(inspect.control(dave, new InspectControl(InspectControl.PIN, 0), true, 0));
             assertEquals(2, inspect.find(dave).pins[0].x, "the looked-at block is pinned");
@@ -224,6 +224,25 @@ class InspectorTest {
             assertTrue(inspect.find(dave).overlay);
             assertTrue(inspect.control(dave, new InspectControl(InspectControl.OVERLAY_OFF, 0), true, 1000), "the next second takes it");
             assertFalse(inspect.find(dave).overlay);
+        }
+    }
+
+    @Test
+    void theStressLayerIsTheVolcanosStressFieldAndTheMagmaLineHasTheForecast() throws IOException {
+        try (RuntimeRig rig = new RuntimeRig(24)) {
+            rig.tick(2);
+            InspectSample s = rig.runtime.inspect.sample(5, 40, 3);
+            var load = rig.volcano.plumbing.stressAt(5, 40, 3);
+            assertNotNull(load, "rock under the volcano");
+            assertEquals(load.ratio(), s.stressRatio, 0);
+            assertEquals(load.strikeRad(), s.stressStrikeRad, 0);
+            assertEquals(s.stressRatio, InspectLayer.STRESS.value(s), 0);
+            assertTrue(Inspector.line(InspectLayer.STRESS, s).startsWith("Stress "), Inspector.line(InspectLayer.STRESS, s));
+            assertTrue(Inspector.line(InspectLayer.MAGMA, s).contains("forecast:"), Inspector.line(InspectLayer.MAGMA, s));
+            InspectSample back = new InspectSample().slots(s.slots(), 5, 40, 3, -1, 0, s.volcano, s.reservoirId);
+            assertEquals(Inspector.line(InspectLayer.MAGMA, s), Inspector.line(InspectLayer.MAGMA, back), "a client with the mod shows the same line");
+            assertEquals((float) s.stressRatio, (float) back.stressRatio, 0);
+            assertTrue(Double.isNaN(rig.runtime.inspect.sample(5, 200, 3).stressRatio), "no stress in the air");
         }
     }
 }

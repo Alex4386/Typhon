@@ -29,6 +29,20 @@ That body is held at the pressure that gives `lava.supply`, and as much of the s
 in from below as erupts. What erupts is the body's own magma. `stop` ends it at once; the body
 keeps its state.
 
+A guided start without `kg/s` aims at the middle of the mass rates observed for that style, as close
+as the conduit allows.
+
+## Forecast
+`/volcano <v> forecast [vent]` says what the volcano is expected to do. It changes nothing.
+
+- Erupting: time and volume left, the styles on the way, the highest column, how far the lava runs,
+  and what ends it.
+- Not erupting: when the next eruption comes, where (the main vent or a flank), its style and size,
+  or why none is expected.
+- The parts of the rock closest to breaking.
+
+It is an estimate from the reduced model of `sprint`. Every figure is a range.
+
 ## All commands
 <!-- commands: generated from the command tree, do not edit by hand -->
 | Command | What it does | Permission |
@@ -39,7 +53,7 @@ keeps its state.
 | `/typhon list [world]` | volcanoes: mode, alert, erupting, distance. | `typhon.list` (everyone) |
 | `/typhon near [at <x> <y> <z> [world]]` | volcanoes and vents near a position, and the hazards there. | `typhon.near` (everyone) |
 | `/typhon inspect [on\|off]` | the inspect tool: live values of the block you look at. | `typhon.inspect` |
-| `/typhon inspect layer <overview\|heat\|water\|gas\|lava\|magma>` | what the tool shows. | `typhon.inspect` |
+| `/typhon inspect layer <overview\|heat\|water\|gas\|lava\|magma\|stress>` | what the tool shows. | `typhon.inspect` |
 | `/typhon inspect depth <blocks\|off>` | probe that far below the block you look at. | `typhon.inspect` |
 | `/typhon inspect overlay [on\|off]` | colour the cells around the block you look at (clients with the mod). | `typhon.inspect` |
 | `/typhon inspect pin [label] [at <x> <y> <z> [world]]` | pin the block you look at, or a position (at most 8). | `typhon.inspect` |
@@ -103,6 +117,7 @@ keeps its state.
 | `/volcano <volcano> sprint <years> [through] [exact]` | run the slow system ahead (coarse unless exact); stops at the first eruption unless through. | `typhon.volcano.sprint` |
 | `/volcano <volcano> sprint status` | how far the sprint is. | `typhon.volcano.sprint` |
 | `/volcano <volcano> sprint cancel` | stop the sprint. | `typhon.volcano.sprint` |
+| `/volcano <volcano> forecast [vent]` | what the volcano is expected to do: an estimate of the reduced model, every figure a range. | `typhon.volcano.forecast` |
 | `/volcano <volcano> hold` | constraints you impose on the plumbing; alone: the list. | `typhon.volcano.hold` |
 | `/volcano <volcano> hold dikes [on\|off]` | no new dike leaves the volcano's bodies. | `typhon.volcano.hold` |
 | `/volcano <volcano> hold conduit <vent> [on\|off]` | a vent's conduit cannot close. | `typhon.volcano.hold` |

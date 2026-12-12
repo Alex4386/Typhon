@@ -2,11 +2,13 @@ package me.alex4386.typhon.core.inspect;
 
 import me.alex4386.typhon.core.field.Fields;
 import me.alex4386.typhon.core.gas.GasSpecies;
+import me.alex4386.typhon.core.plumbing.Forecast;
 import me.alex4386.typhon.core.plumbing.MagmaCells;
 import me.alex4386.typhon.core.plumbing.MagmaFeed;
 import me.alex4386.typhon.core.plumbing.Plumbing;
 import me.alex4386.typhon.core.plumbing.Reservoir;
 import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.stress.Seismicity;
 import me.alex4386.typhon.core.visual.InspectCells;
 import me.alex4386.typhon.core.visual.InspectControl;
 import me.alex4386.typhon.core.visual.InspectState;
@@ -148,6 +150,7 @@ public final class Inspector {
             if (s.pins[i] != null) continue;
             Pin pin = new Pin(x, y, z, label == null || label.isBlank() ? "#" + (i + 1) : label);
             fields.sample(x, y, z, pinSample.f);
+            stress(x, y, z, pinSample);
             pin.record(pinSample, tick, runtime.clockS());
             s.pins[i] = pin;
             return i + 1;
@@ -269,9 +272,51 @@ public final class Inspector {
         out.chamberCrystals = r == null ? Double.NaN : r.magma.crystalFraction();
         out.lockUp = p == null ? Double.NaN : p.lockUp();
         out.alert = p == null ? -1 : p.alert().ordinal();
+        stress(x, y, z, out);
+        forecast(p, out);
         out.probeDepth = 0;
         out.probeM = 0;
         return out;
+    }
+
+    /** The stress layer of a sample: the rock of the stress field of the volcano whose ground it is. */
+    private void stress(int x, int y, int z, InspectSample out) {
+        Plumbing p = runtime.plumbing.volcanoAt(x, z);
+        Seismicity.Load load = p == null ? null : p.stressAt(x, y, z);
+        out.stressRatio = load == null ? Double.NaN : load.ratio();
+        out.stressStrikeRad = load == null ? Double.NaN : load.strikeRad();
+        out.stressDipRad = load == null ? Double.NaN : load.dipRad();
+        out.stressSlipM = load == null ? Double.NaN : load.shearSlipM();
+        out.stressOpeningM = load == null ? Double.NaN : load.openingM();
+        out.stressDamage = load == null ? 0 : load.damage();
+    }
+
+    /** The one-line forecast of the volcano, as a state and a window from now ({@link Plumbing#forecast} keeps it until its inputs change). */
+    private static void forecast(Plumbing p, InspectSample out) {
+        out.forecast = InspectSample.FORECAST_NONE;
+        out.forecastLowS = out.forecastHighS = Double.NaN;
+        if (p == null) return;
+        Forecast fc = p.forecast();
+        double since = p.ageS - fc.madeAtS();
+        if (!fc.erupting().isEmpty()) {
+            Forecast.Range r = fc.erupting().getFirst().remainingS();
+            out.forecast = InspectSample.FORECAST_ERUPTING;
+            out.forecastLowS = Math.max(0, r.low() - since);
+            out.forecastHighS = Math.max(0, r.high() - since);
+        } else if (fc.next() != null) {
+            out.forecast = InspectSample.FORECAST_NEXT;
+            out.forecastLowS = Math.max(0, fc.next().inS().low() - since);
+            out.forecastHighS = Math.max(0, fc.next().inS().high() - since);
+        } else {
+            out.forecast = switch (fc.why()) {
+                case NO_SUPPLY -> InspectSample.FORECAST_NO_SUPPLY;
+                case PRESSURE_FALLING -> InspectSample.FORECAST_FALLING;
+                case LOCKED_UP -> InspectSample.FORECAST_LOCKED;
+                case HELD -> InspectSample.FORECAST_HELD;
+                case BEYOND_HORIZON -> InspectSample.FORECAST_BEYOND;
+                case SPRINTING -> InspectSample.FORECAST_SPRINTING;
+            };
+        }
     }
 
     // ---- the update ----
@@ -292,6 +337,7 @@ public final class Inspector {
                 for (Pin pin : s.pins) {
                     if (pin == null) continue;
                     fields.sample(pin.x, pin.y, pin.z, pinSample.f);
+                    stress(pin.x, pin.y, pin.z, pinSample);
                     pin.record(pinSample, tickCount, runtime.clockS());
                 }
             }
@@ -333,6 +379,8 @@ public final class Inspector {
     public InspectCells cells(InspectLayer layer, int cx, int y, int cz) {
         int side = OVERLAY_SIDE, half = side / 2;
         byte[] cells = new byte[side * side];
+        // the stress field's cells are several blocks wide: each is worked out once
+        java.util.HashMap<Long, Double> stressed = layer == InspectLayer.STRESS ? new java.util.HashMap<>() : null;
         for (int j = 0; j < side; j++) {
             for (int i = 0; i < side; i++) {
                 int x = cx - half + i, z = cz - half + j;
@@ -343,11 +391,23 @@ public final class Inspector {
                             fields.ppm(GasSpecies.H2S, x, y, z));
                     case LAVA -> fields.lavaThicknessM(x, z);
                     case MAGMA -> fields.magmaFraction(x, y, z);
+                    case STRESS -> stressed.computeIfAbsent(stressKey(x, y, z), k -> {
+                        Plumbing p = runtime.plumbing.volcanoAt(x, z);
+                        Seismicity.Load load = p == null ? null : p.stressAt(x, y, z);
+                        return load == null ? Double.NaN : load.ratio();
+                    });
                 };
                 cells[j * side + i] = (byte) layer.quantise(value);
             }
         }
         return new InspectCells(cx - half, cz - half, y, layer.ordinal(), side, cells);
+    }
+
+    /** The stress cell holding a block: the heat grid's cell of its volcano's domain. */
+    private long stressKey(int x, int y, int z) {
+        Plumbing p = runtime.plumbing.volcanoAt(x, z);
+        int shift = p == null || p.domain() == null ? 0 : p.domain().grid.shift;
+        return me.alex4386.typhon.core.platform.Keys.section(x >> shift, y, z >> shift) * 31 + (p == null ? 0 : p.uid);
     }
 
     /** The view a vanilla client gets. */
@@ -415,6 +475,9 @@ public final class Inspector {
                     ? new Bar(f("Crystals %.0f %% of %.0f %% lock-up", s.f.crystalFraction * 100, s.lockUp * 100),
                             Math.clamp(s.f.crystalFraction / s.lockUp, 0, 1), InspectView.PURPLE)
                     : new Bar("No magma here", 0, InspectView.PURPLE);
+            case STRESS -> s.stressRatio == s.stressRatio
+                    ? new Bar(f("Stress %.0f %% of strength", Math.min(s.stressRatio, 9.99) * 100), Math.clamp(s.stressRatio, 0, 1), InspectView.YELLOW)
+                    : new Bar("No stress field here", 0, InspectView.YELLOW);
         };
     }
 
@@ -461,6 +524,7 @@ public final class Inspector {
             case GAS -> "Gas";
             case LAVA -> "Lava";
             case MAGMA -> "Magma";
+            case STRESS -> "Stress";
         };
     }
 
@@ -489,7 +553,30 @@ public final class Inspector {
                     : f("No magma here (rock %.0f C)", s.f.temperatureC))
                     + (s.reservoirId > 0 ? " | reservoir #" + s.reservoirId : "")
                     + (Math.abs(s.f.upM) + Math.abs(s.f.eastM) + Math.abs(s.f.northM) >= 0.005
-                    ? f(" | ground moved %+.2f m up, %+.2f m east, %+.2f m north", s.f.upM, s.f.eastM, s.f.northM) : "");
+                    ? f(" | ground moved %+.2f m up, %+.2f m east, %+.2f m north", s.f.upM, s.f.eastM, s.f.northM) : "")
+                    + forecastText(s);
+            case STRESS -> s.stressRatio == s.stressRatio
+                    ? f("Stress %.2f of strength | plane strike %.0f, dip %.0f deg%s", s.stressRatio, Math.toDegrees(s.stressStrikeRad),
+                    Math.toDegrees(s.stressDipRad), s.stressDamage > 0
+                            ? f(" | failed %d times, slip %.3g m, opening %.3g m", s.stressDamage, s.stressSlipM, s.stressOpeningM) : " | intact")
+                    : "Stress: no rock of a volcano's stress field here";
+        };
+    }
+
+    /** The one-line forecast of a sample's volcano, from its state and window (an estimate of the reduced model). */
+    static String forecastText(InspectSample s) {
+        String window = me.alex4386.typhon.core.settings.Durations.text(s.forecastLowS) + " to "
+                + me.alex4386.typhon.core.settings.Durations.text(s.forecastHighS);
+        return switch (s.forecast) {
+            case InspectSample.FORECAST_NEXT -> " | forecast: eruption in " + window;
+            case InspectSample.FORECAST_ERUPTING -> Double.isInfinite(s.forecastHighS) ? " | forecast: no end in sight" : " | forecast: ends in " + window;
+            case InspectSample.FORECAST_NO_SUPPLY -> " | forecast: no eruption, no supply";
+            case InspectSample.FORECAST_FALLING -> " | forecast: no eruption, pressure falling";
+            case InspectSample.FORECAST_LOCKED -> " | forecast: no eruption, magma locked up";
+            case InspectSample.FORECAST_HELD -> " | forecast: no eruption, dikes held";
+            case InspectSample.FORECAST_BEYOND -> f(" | forecast: no eruption within %.0f years", Forecast.HORIZON_YEARS);
+            case InspectSample.FORECAST_SPRINTING -> " | forecast: after the sprint";
+            default -> "";
         };
     }
 
@@ -523,6 +610,7 @@ public final class Inspector {
             case GAS -> f("%.3g of the damage limit", v);
             case LAVA -> f("lava %.2f m", v);
             case MAGMA -> f("magma %.2f", v);
+            case STRESS -> f("%.2f of strength", v);
         };
     }
 

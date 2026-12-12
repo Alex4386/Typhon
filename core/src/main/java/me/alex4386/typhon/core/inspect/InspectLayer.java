@@ -13,7 +13,9 @@ public enum InspectLayer {
     WATER,
     GAS,
     LAVA,
-    MAGMA;
+    MAGMA,
+    /** The volcano's stress field: load over strength, the plane, slip and damage. */
+    STRESS;
 
     private static final InspectLayer[] VALUES = values();
 
@@ -45,13 +47,14 @@ public enum InspectLayer {
             case GAS -> "of limit";
             case LAVA -> "m";
             case MAGMA -> "magma";
+            case STRESS -> "of strength";
         };
     }
 
     /**
      * The layer's primary value at a sample: temperature (°C) for the overview and heat; depth of
      * the water table (m); the worst gas as a share of its damage limit; lava thickness (m); the
-     * magma fraction of the cell.
+     * magma fraction of the cell; the rock's load over its strength.
      */
     public double value(InspectSample s) {
         return switch (this) {
@@ -60,6 +63,7 @@ public enum InspectLayer {
             case GAS -> worstGas(s.f.co2Ppm, s.f.so2Ppm, s.f.h2sPpm);
             case LAVA -> s.f.lavaThicknessM;
             case MAGMA -> s.f.magmaFraction;
+            case STRESS -> s.stressRatio;
         };
     }
 
@@ -74,7 +78,7 @@ public enum InspectLayer {
         return switch (this) {
             case OVERVIEW, HEAT -> me.alex4386.typhon.core.visual.VisualProtocol.temperatureByte(value);
             case WATER -> (int) Math.clamp(Math.round(255 - value * 4), 0, 255); // shallow water bright, 64 m and deeper dark
-            case GAS, MAGMA -> me.alex4386.typhon.core.visual.VisualProtocol.fractionByte(value);
+            case GAS, MAGMA, STRESS -> me.alex4386.typhon.core.visual.VisualProtocol.fractionByte(value);
             case LAVA -> (int) Math.clamp(Math.round(value * 16), 0, 255);
         };
     }
@@ -85,7 +89,7 @@ public enum InspectLayer {
         return switch (this) {
             case OVERVIEW, HEAT -> Math.clamp(value / 1200, 0, 1);
             case WATER -> Math.clamp(1 - value / 64, 0, 1);
-            case GAS, MAGMA -> Math.clamp(value, 0, 1);
+            case GAS, MAGMA, STRESS -> Math.clamp(value, 0, 1);
             case LAVA -> Math.clamp(value / 8, 0, 1);
         };
     }

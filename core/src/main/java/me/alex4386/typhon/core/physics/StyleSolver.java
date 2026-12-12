@@ -74,6 +74,36 @@ public final class StyleSolver {
         return style == Style.VULCANIAN ? 10 * HOUR_S : 10 * typicalDurationS(style);
     }
 
+    /**
+     * The mass rates observed for a style (kg/s), low and high: without a given intensity the solver
+     * aims inside this range, centred on its geometric middle. Hawaiian from effusion to fountaining, 1e3 to 1e6 (Houghton &
+     * Gonnermann 2008; verify). Strombolian to violent Strombolian, 1e2 to 1e5 (Houghton & Gonnermann
+     * 2008; Mastin et al. 2009 type M1, 5e3; verify). Vulcanian explosions, 1e5 to 1e7 (Morrissey &
+     * Mastin 2000; Mastin et al. 2009; verify). Plinian columns, 1e6 to 1e9 (Carey & Sigurdsson 1989;
+     * verify). Pelean, vigorous dome growth that collapses, 4 to 40 m³/s of dense lava at 2600 kg/m³
+     * (Soufrière Hills 1997, Sparks et al. 1998; verify). Dome growth, 0.5 to 6 m³/s (Mount St Helens
+     * 2004–2006, Sherrod et al. 2008) at 2600 kg/m³.
+     */
+    public static double[] observedMassRateKgPerS(Style style) {
+        return switch (style) {
+            case HAWAIIAN -> new double[] {1e3, 1e6};
+            case STROMBOLIAN -> new double[] {1e2, 1e5};
+            case VULCANIAN -> new double[] {1e5, 1e7};
+            case PLINIAN -> new double[] {1e6, 1e9};
+            case PELEAN -> new double[] {4 * DOME_DENSITY, 40 * DOME_DENSITY};
+            case LAVA_DOME -> new double[] {0.5 * DOME_DENSITY, 6 * DOME_DENSITY};
+        };
+    }
+
+    /** Dense dome lava (kg/m³), for the dome rows above. */
+    private static final double DOME_DENSITY = 2600;
+
+    /** The mass rate aimed at without a given intensity: √(low × high) of {@link #observedMassRateKgPerS}. */
+    public static double defaultIntensityKgPerS(Style style) {
+        double[] range = observedMassRateKgPerS(style);
+        return Math.sqrt(range[0] * range[1]);
+    }
+
     private static final double[] SILICA = {48, 52, 56, 60, 64, 68, 72, 76};
     private static final double[] WATER = {0.1, 0.3, 0.6, 1, 2, 3, 4, 6};
     private static final double[] MELT = {1, 0.85, 0.7, 0.55};
@@ -100,7 +130,8 @@ public final class StyleSolver {
 
     /**
      * @param cause null for any; phreatomagmatic needs water at the vent or an aquifer inflow
-     * @param intensityKgPerS wanted mass rate, or NaN for whatever lies deepest inside the style
+     * @param intensityKgPerS wanted mass rate, or NaN to aim inside the style's observed range
+     *     ({@link #defaultIntensityKgPerS}), as near as the style allows here
      * @param start the configuration to stay close to (the vent's magma nodes, or the reservoir's magma)
      */
     public static Result solve(Style target, Cause cause, double intensityKgPerS, VentEnvironment env, Conditions at, Magma start) {
@@ -195,6 +226,12 @@ public final class StyleSolver {
             double off = Math.abs(Math.log10(o.massRateKgPerS / intensity));
             if (off > 0.5) return;
             margin -= off;
+        } else {
+            // no intensity asked: inside the style's observed range, as near as the conduit allows (never refused for it);
+            // within the range the configuration deepest inside the style wins
+            double[] range = observedMassRateKgPerS(target);
+            double half = 0.5 * Math.log10(range[1] / range[0]);
+            margin -= Math.max(0, Math.abs(Math.log10(o.massRateKgPerS / defaultIntensityKgPerS(target))) - half);
         }
         double departure = Math.abs(m.silicaWt() - start.silicaWt()) / 30 + Math.abs(m.waterWt() - start.waterWt()) / 6
                 + Math.abs(m.temperatureC() - start.temperatureC()) / 500;

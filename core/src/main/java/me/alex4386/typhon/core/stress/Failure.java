@@ -96,6 +96,24 @@ public final class Failure {
         return plane(takeA ? a : b, effective, Mode.SHEAR, shear, tieE, tieN);
     }
 
+    /**
+     * How close intact rock is to breaking: load over strength, 1 where it fails, by the nearer way.
+     * In tension the least compressive effective stress over T; in shear the Mohr radius times
+     * √(1 + μ²) over 2T + μ times the circle's centre (the two sides of the shear margin of
+     * {@link #test}). 0 where nothing pulls or shears; infinite where the rock has no strength left
+     * that way and is loaded.
+     */
+    public static double loadRatio(StressTensor stress, double porePa, double tensilePa, double friction) {
+        StressTensor effective = new StressTensor().set(stress).addIsotropic(porePa);
+        double[] values = new double[3], vectors = new double[9];
+        effective.principal(values, vectors);
+        double s1 = -values[0], s3 = -values[2], centre = (s1 + s3) / 2, radius = (s1 - s3) / 2;
+        double load = radius * Math.sqrt(1 + friction * friction), strength = 2 * tensilePa + friction * centre;
+        double shear = strength > 0 ? load / strength : load > 0 ? Double.POSITIVE_INFINITY : 0;
+        double tensile = values[2] <= 0 ? 0 : tensilePa > 0 ? values[2] / tensilePa : Double.POSITIVE_INFINITY;
+        return Math.max(shear, tensile);
+    }
+
     /** Principal stresses closer than this are tied (Pa): {@link Seismicity#TRIGGER_FLOOR_PA}. */
     static final double RESOLVED_PA = Seismicity.TRIGGER_FLOOR_PA;
 

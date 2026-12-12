@@ -65,7 +65,7 @@ import java.util.List;
 public final class VisualProtocol {
     /** Plugin-message channel / custom-payload id. */
     public static final String CHANNEL = "typhon:visual";
-    public static final int VERSION = 3;
+    public static final int VERSION = 4;
     /** The longest piece sent in one plugin message or payload; anything longer is split into PARTs. */
     public static final int PART_BYTES = 32 * 1024;
     /** The longest message a {@link Reassembler} puts together. */

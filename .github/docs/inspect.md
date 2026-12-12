@@ -28,7 +28,8 @@ The tool never breaks a block. Every action has a command too (see below).
 | `water` | depth of the water table, saturation, boiling point | saturation |
 | `gas` | CO2, SO2, H2S, sulfur in the ground | worst gas against its damage limit |
 | `lava` | thickness, temperature, crust | lava temperature |
-| `magma` | silica, temperature, crystals, reservoir, ground movement | crystals against the lock-up fraction |
+| `magma` | silica, temperature, crystals, reservoir, ground movement, forecast | crystals against the lock-up fraction |
+| `stress` | load on the rock against its strength, the plane it breaks on, slip and damage | load against strength |
 
 Without the mod you see the line above the hotbar, a boss bar, and dust around the block and your
 pins. With the Fabric mod you see a panel with every layer at once and your pins with their recent

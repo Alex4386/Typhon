@@ -167,7 +167,7 @@ class CommandTreeTest {
                 "/volcano <volcano> plumbing", "/volcano <volcano> plumbing chamber", "/volcano <volcano> plumbing dikes",
                 "/volcano <volcano> plumbing conduit", "/volcano <volcano> plumbing gas", "/volcano <volcano> plumbing unrest",
                 "/volcano <volcano> plumbing freeze", "/volcano <volcano> sprint", "/volcano <volcano> sprint status",
-                "/volcano <volcano> sprint cancel", "/volcano <volcano> hold", "/volcano <volcano> hold dikes", "/volcano <volcano> hold conduit",
+                "/volcano <volcano> sprint cancel", "/volcano <volcano> forecast", "/volcano <volcano> hold", "/volcano <volcano> hold dikes", "/volcano <volcano> hold conduit",
                 "/volcano <volcano> hold pressure", "/volcano <volcano> hold state", "/volcano <volcano> hold clear",
                 "/volcano <volcano> intrude", "/volcano <volcano> intrude dike", "/volcano <volcano> intrude sill",
                 "/volcano <volcano> recover", "/volcano <volcano> goto", "/volcano <volcano> cool", "/volcano <volcano> rename",
@@ -356,6 +356,10 @@ class CommandTreeTest {
         assertFalse(v.plumbing.sprintStatus().through());
         assertTrue(run(console, "volcano Etna sprint cancel").ok());
         assertNull(v.plumbing.sprintStatus());
+        Reply forecast = run(console, "volcano Etna forecast");
+        assertTrue(forecast.ok() && forecast.lines().get(0).contains("estimate"), forecast.lines().toString());
+        assertTrue(forecast.data().getAsJsonObject("forecast").get("estimate").getAsBoolean(), "the web gets the figures as data");
+        assertFalse(run(console, "volcano Etna forecast nowhere").ok(), "an unknown vent");
         for (String report : new String[] {"chamber", "dikes", "conduit", "gas", "unrest"})
             assertTrue(run(console, "volcano Etna plumbing " + report).ok(), report);
         assertTrue(run(console, "typhon debug budget magma Etna").ok());
@@ -378,7 +382,9 @@ class CommandTreeTest {
         assertTrue(inspect.find(alex.player()).on);
         assertTrue(run(alex, "typhon inspect layer magma").ok());
         assertEquals(me.alex4386.typhon.core.inspect.InspectLayer.MAGMA, inspect.find(alex.player()).layer);
-        assertFalse(run(alex, "typhon inspect layer stress").ok(), "a layer of a later stage is not offered");
+        assertTrue(run(alex, "typhon inspect layer stress").ok());
+        assertEquals(me.alex4386.typhon.core.inspect.InspectLayer.STRESS, inspect.find(alex.player()).layer);
+        assertFalse(run(alex, "typhon inspect layer seismic").ok(), "a layer that does not exist is not offered");
         assertTrue(run(alex, "typhon inspect depth 23").ok());
         assertEquals(23, inspect.find(alex.player()).probeDepth);
         assertTrue(run(alex, "typhon inspect depth off").ok());

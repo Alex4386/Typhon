@@ -104,7 +104,7 @@ public final class TyphonCommands {
         Node inspect = Node.literal("inspect").help("the inspect tool: live values of the block you look at").perm("typhon.inspect")
                 .args(Arg.toggle("state").opt()).run(this::inspectToggle).then(
                         Node.literal("layer").help("what the tool shows")
-                                .args(Arg.choice("layer", "overview", "heat", "water", "gas", "lava", "magma")).run(this::inspectLayer),
+                                .args(Arg.choice("layer", "overview", "heat", "water", "gas", "lava", "magma", "stress")).run(this::inspectLayer),
                         Node.literal("depth").help("probe that far below the block you look at")
                                 .args(Arg.word("blocks").as("blocks|off")).run(this::inspectDepth),
                         Node.literal("overlay").help("colour the cells around the block you look at (clients with the mod)")
@@ -641,6 +641,8 @@ public final class TyphonCommands {
                 .args(Arg.number("years", 0.001, 1e9), Arg.choice("through", "through").opt(), Arg.choice("exact", "exact").opt()).run(this::sprint).then(
                         Node.literal("status").help("how far the sprint is").run(this::sprintStatus),
                         Node.literal("cancel").help("stop the sprint").run(this::sprintCancel));
+        Node forecast = Node.literal("forecast").help("what the volcano is expected to do: an estimate of the reduced model, every figure a range")
+                .perm("typhon.volcano.forecast").args(Arg.vent("vent").opt()).run(this::forecast);
         Node intrude = Node.literal("intrude").help("place one magma pulse by hand").perm("typhon.volcano.intrude").then(
                 Node.literal("dike").help("a dike under the main vent").args(Arg.number("volumeM3", 1, 1e13).as("m3").opt()).run(this::intrudeDike),
                 Node.literal("sill").help("a sill at a depth under the main vent").args(Arg.number("depthM", 1, 1e6).as("depth m"), Arg.number("volumeM3", 1, 1e13).as("m3").opt())
@@ -663,6 +665,7 @@ public final class TyphonCommands {
                 vents,
                 plumbing,
                 sprint,
+                forecast,
                 hold,
                 intrude,
                 Node.literal("recover").help("recovery status, or one run at a position").perm("typhon.volcano.recover").needs(Verb.RECOVER)
@@ -1022,6 +1025,15 @@ public final class TyphonCommands {
                 ? ", through eruptions (they are recorded; no blocks are placed)" : "; it stops when a dike reaches the surface, and that eruption runs live");
         if (!exact) b.line(COARSE_NOTE);
         return b.put("coarse", !exact).build();
+    }
+
+    private Reply forecast(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        String vent = a.has("vent") ? a.word("vent") : null;
+        synchronized (v.world) {
+            if (vent != null && v.vent(vent) == null) throw new CommandException("No vent " + vent + " on " + v.name());
+            return Reports.forecast(v, vent);
+        }
     }
 
     private Reply sprintStatus(Sender s, Args a) {

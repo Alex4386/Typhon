@@ -94,4 +94,16 @@ class StyleSolverTest {
         assertEquals(a.radiusM(), b.radiusM());
         assertEquals(a.magma().silicaWt(), b.magma().silicaWt());
     }
+
+    /** Without an intensity the solver aims at the middle of the style's observed range: it lands nearer it than any other point it scans. */
+    @Test
+    void withoutAnIntensityItAimsAtTheStylesTypicalRate() {
+        for (Style target : EnumSet.of(Style.HAWAIIAN, Style.PLINIAN)) {
+            StyleSolver.StyleSolution s = (StyleSolver.StyleSolution) StyleSolver.solve(target, null, Double.NaN, VentEnvironment.DRY, OPEN, BASALT);
+            double[] range = StyleSolver.observedMassRateKgPerS(target);
+            assertEquals(Math.sqrt(range[0] * range[1]), StyleSolver.defaultIntensityKgPerS(target), 1e-9 * range[1]);
+            double rate = s.predicted().massRateKgPerS;
+            assertTrue(rate >= range[0] && rate <= range[1], target + " at " + rate + " kg/s, observed " + range[0] + " to " + range[1]);
+        }
+    }
 }

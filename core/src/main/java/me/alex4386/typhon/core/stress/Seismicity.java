@@ -299,6 +299,70 @@ public final class Seismicity {
         return t == null ? Double.NaN : marginNow(t);
     }
 
+    /**
+     * The state of the rock in one cell, as the inspect tool and the forecast show it.
+     *
+     * @param ratio load over strength, 1 at failure ({@link Failure#loadRatio}); a failed cell by friction
+     *     alone on its plane, τ / (μ σ_n'), and 1 where its crack is open
+     * @param strikeRad the plane it would break on, or the plane it broke on
+     * @param damage how often it failed (0: intact)
+     */
+    public record Load(double ratio, Failure.Mode mode, double strikeRad, double dipRad, double shearSlipM, double openingM, int damage,
+                       boolean open) {}
+
+    /**
+     * The load of the cell holding block x, y, z, from the stress as {@link #test} takes it (the bodies,
+     * the load of the ground, the cell's offset, the pore pressure), computed now: nothing is tracked or
+     * changed. Null in the air or in a body's magma.
+     */
+    public Load load(int x, int y, int z) {
+        int cx = cellX(x), cz = cellX(z);
+        double xc = cx + size / 2.0, zc = cz + size / 2.0, elevation = scale.elevationM(y + 0.5);
+        if (inBody(xc * metresPerBlock, -zc * metresPerBlock, elevation) || elevation >= ground(xc, zc)) return null;
+        StressField.Sample at = new StressField.Sample();
+        field.at(xc, elevation, zc, at);
+        StressTensor total = new StressTensor().set(at.stress);
+        StressCells.Cell cell = cells.get(cx, y, cz);
+        if (cell != null) {
+            StressTensor offset = new StressTensor();
+            cell.offset(offset);
+            total.add(offset);
+        }
+        if (cell != null && cell.damage > 0) {
+            StressTensor eff = new StressTensor().set(total).addIsotropic(at.porePa);
+            double[] n = new double[3], t = new double[3];
+            normal(cell.strikeRad(), cell.dipRad(), n);
+            eff.traction(n, t);
+            double sigma = t[0] * n[0] + t[1] * n[1] + t[2] * n[2];
+            double se = t[0] - sigma * n[0], sn = t[1] - sigma * n[1], su = t[2] - sigma * n[2], tau = Math.sqrt(se * se + sn * sn + su * su);
+            boolean open = sigma > 0;
+            double ratio = open ? 1 : sigma < 0 ? tau / (friction * -sigma) : tau > 0 ? Double.POSITIVE_INFINITY : 0;
+            return new Load(ratio, open ? Failure.Mode.TENSILE : Failure.Mode.SHEAR, cell.strikeRad(), cell.dipRad(), cell.shearSlipM, cell.openingM,
+                    cell.damage, open);
+        }
+        double tensile = tensilePa(xc, zc, elevation);
+        Failure.Result r = Failure.test(total, at.porePa, tensile, friction, at.tieE, at.tieN);
+        return new Load(Failure.loadRatio(total, at.porePa, tensile, friction), r.mode(), r.strikeRad(), r.dipRad(), 0, 0, 0, false);
+    }
+
+    /**
+     * The tracked cells with the smallest margins now, nearest first, at most {@code n}: their origin
+     * blocks {x, y, z}. Ties by key, so the order is fixed.
+     */
+    public List<int[]> closest(int n) {
+        long[] keys = tracked.keySet().toLongArray();
+        java.util.Arrays.sort(keys);
+        ArrayList<Tracked> all = new ArrayList<>();
+        for (long k : keys) {
+            Tracked t = tracked.get(k);
+            if (marginNow(t) == marginNow(t)) all.add(t);
+        }
+        all.sort(java.util.Comparator.comparingDouble(this::marginNow));
+        List<int[]> out = new ArrayList<>();
+        for (int i = 0; i < Math.min(n, all.size()); i++) out.add(new int[] {all.get(i).x, all.get(i).y, all.get(i).z});
+        return out;
+    }
+
     /** The water patch of a column stepped: the pore pressure of its cells may have changed. */
     public void poreChanged(long patchKey) {
         if (byPatch.containsKey(patchKey)) poreDirty.add(patchKey);

@@ -1658,6 +1658,15 @@ Everything not derived. Material properties and published law coefficients are n
 | coarse supply goes into the body through the dike that joined it while the column's base is above the supply's solidus | `CoarseSprint.advance` (S8) | physical criterion | `Plumbing` keeps such a dike CONNECTED until it freezes |
 | coarse tolerances against exact: volume and depth × 2, mean temperature 100 K, eruptions ±1 or 30 %, checked at 600 y of the default site | `Plumbing.COARSE_*`, `CoarseSprintTest` (S8) | acceptance limits | the plan's; at 300 y the exact model's body is late (its bottom heat reaches only sections that exist), the volume ratio is 2.3 there |
 | a mixing pool does not write cells within 0.05 K of its mean (`ReservoirFinder.MIX_SKIP_K`); their share goes to the written cells by volume | `ReservoirFinder.refresh` (S8) | numerical | a write keeps a heat section awake; the share keeps mixing from making heat |
+| a stalled coarse dike (stopped without a sill, still attached to the source) waits for the supply to bring the feed to K_c / √(π b / 2) less its buoyancy and to the magma for its next cell layer, unless it freezes first (its opening's solidification time); one stalled dike at a time | `CoarseSprint.Stall` (S8 step 7) | closure | `Plumbing` keeps such a dike STALLED_MOLTEN and tries it again each step; without it the coarse model missed the eruption of a fast-fed source (1100 y against 1.15 y) |
+| forecast horizon 10 000 years (`Forecast.HORIZON_YEARS`) | `Forecast` (S8 step 7) | limit (performance) | the span `SprintBenchmark` holds the reduced model to; past it the forecast says "none within" |
+| forecast ranges: volumes and times × or ÷ 2, a column height × or ÷ 2^0.241 | `Forecast` (S8 step 7) | acceptance limits | step 6's volume tolerance; H ∝ Q^0.241 (Mastin et al. 2009) |
+| a forecast dike's path keeps the overpressure it left the body with | `Plumbing.path` (S8 step 7) | closure | the live tip's overpressure falls as it rises; it only decides whether a failed plane is taken |
+| forecast lava: Graetz number 300 at the stop (`LAVA_CRITICAL_GRAETZ`), a channel as wide as the vent, Jeffreys depth; slope the steepest drop over 16 blocks | `Forecast.lavaLengthM` (S8 step 7) | closure | Pinkerton & Wilson 1994 (verify); not `conduit.criticalGraetz`, which is the confined conduit's; the channel does not widen down the flow |
+| stressed zones: the 64 tracked cells with the smallest margins, grouped by compass flank (or under the summit within 24 blocks), the 3 highest shown | `Forecast.zones` (S8 step 7) | presentation, limit (cost) | the design's "three closest"; 24 blocks is the distance at which a dike's arrival counts as the main vent |
+| forecast for the inspect line kept until mode, supply, holds, a sprint, conduits, dikes or bodies change, or the window passes | `Plumbing.forecast` (S8 step 7) | numerical | event-driven: no forecast per sample |
+| style mass rates when no intensity is given (kg/s): Hawaiian 1e3–1e6, Strombolian 1e2–1e5, Vulcanian 1e5–1e7, Plinian 1e6–1e9, Pelean 4–40 m³/s and lava dome 0.5–6 m³/s at 2600 kg/m³; the solver aims at the range around its geometric middle (no score inside it) | `StyleSolver.observedMassRateKgPerS` (S8 step 7) | observed ranges | Houghton & Gonnermann 2008, Mastin et al. 2009, Morrissey & Mastin 2000, Carey & Sigurdsson 1989, Sparks et al. 1998, Sherrod et al. 2008; verify each row |
+| stress layer: overlay ramp 0 to 1 of strength | `InspectLayer` (S8 step 7) | presentation | failure at 1 |
 | inspect: look reach 100 blocks (`Inspector.REACH`), fluids included; probe at most 4096 blocks; update every `inspect.updateTicks` | `Inspector` (S7) | presentation | what a player can point at; replaces the S2 values (64 blocks, a session dropped after 4 silent updates: sessions now live from `on` to quit) |
 | pins: 8 a player, sampled every 20 ticks, rings of 120 samples, 16 of them on the wire | `Inspector`, `Pin` (S7) | presentation | two minutes of trend at one sample a second; small enough to send every update |
 | overlay: 33 × 33 blocks, every 2nd update, the cell's temperature (not interpolated) | `Inspector.cells` (S7) | presentation / cost | the design's square; the cell value costs half the interpolated one |
@@ -3313,8 +3322,8 @@ Deviations, with reasons:
   may hold gas, sampled at the ground at each cell's centre; `HEAT_SLICE` states come from the
   cell's material (void for air and water) and the magma cells (melt where `MOLTEN`, else mush).
 - **A server takes no `PART` from a client.** Clients send only `HELLO` and `INSPECT_CONTROL`, both small.
-- **The forecast line in the magma layer** waits for the forecast (S8), and the `stress` layer for the
-  stress field (S8).
+- **The forecast line in the magma layer** and the `stress` layer came with S8 step 7 (protocol
+  `VERSION = 4`; see `docs/v1/s8.md`).
 - **The design's "the action bar starts with -40 m"**: the depth printed is the real one, the
   difference of the two blocks' elevations, so 58 blocks at 40 m a block underground print as about 2300 m.
 

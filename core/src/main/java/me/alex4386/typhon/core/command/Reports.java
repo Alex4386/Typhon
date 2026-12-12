@@ -10,6 +10,7 @@ import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.plumbing.ConduitState;
 import me.alex4386.typhon.core.plumbing.Dike;
+import me.alex4386.typhon.core.plumbing.Forecast;
 import me.alex4386.typhon.core.plumbing.GuidedFeed;
 import me.alex4386.typhon.core.plumbing.MagmaBudget;
 import me.alex4386.typhon.core.plumbing.Plumbing;
@@ -148,6 +149,100 @@ public final class Reports {
                 : ", ends in about " + Durations.text(Math.max(0, c.guidedTargetS - c.system.eruptionElapsedS));
         return f("vent %s: %s on %s, %s%s; erupted %.3g m3 in %s", c.vent, c.system.erupting ? "erupting" : "open", feed, style, target,
                 c.system.eruptedM3, Durations.text(c.system.eruptionElapsedS));
+    }
+
+    // ---- /volcano <v> forecast ----
+
+    /** What the volcano is expected to do ({@link Forecast}): lines, and the same figures as data. */
+    static Reply forecast(WorldVolcano v, String vent) {
+        Plumbing p = v.plumbing;
+        Forecast fc = Forecast.of(p, vent);
+        Reply.Builder b = Reply.of().line("Forecast of %s: an estimate of the reduced model, not what will happen. Every figure is a range.", v.name());
+        JsonObject o = new JsonObject();
+        o.addProperty("estimate", true);
+        o.addProperty("volumeFactor", Plumbing.COARSE_VOLUME_FACTOR);
+        JsonArray erupting = new JsonArray();
+        for (Forecast.Erupting e : fc.erupting()) {
+            b.line("Vent %s is erupting. Time left: %s; volume left: %s.", e.vent(), Forecast.span(e.remainingS()), volumes(e.remainingM3()));
+            List<String> phases = new ArrayList<>();
+            for (Forecast.Phase ph : e.phases()) phases.add(low(ph.style()) + (ph.fromS() > 0 ? " from " + Durations.text(ph.fromS()) : ""));
+            if (!phases.isEmpty()) b.line("  Phases: %s.", String.join(", then ", phases));
+            b.line("  Highest column: %s. Lava: %s.", metres(e.columnM()), lavaText(e.lavaLengthM()));
+            b.line("  It ends by %s.", e.ends());
+            JsonObject j = new JsonObject();
+            j.addProperty("vent", e.vent());
+            j.add("remainingS", range(e.remainingS()));
+            j.add("remainingM3", range(e.remainingM3()));
+            JsonArray ph = new JsonArray();
+            for (Forecast.Phase x : e.phases()) {
+                JsonObject q = new JsonObject();
+                q.addProperty("style", low(x.style()));
+                q.addProperty("fromS", x.fromS());
+                ph.add(q);
+            }
+            j.add("phases", ph);
+            j.add("columnM", range(e.columnM()));
+            j.add("lavaLengthM", range(e.lavaLengthM()));
+            j.addProperty("ends", e.ends());
+            erupting.add(j);
+        }
+        o.add("erupting", erupting);
+        Forecast.Next n = fc.next();
+        if (n != null) {
+            b.line("Next eruption in %s, at %s.", Forecast.span(n.inS()), n.where());
+            if (n.ruptureS() == n.ruptureS()) b.line("  The next dike leaves a body in about %s.", Durations.text(n.ruptureS()));
+            b.line("  Style %s, %s, column %s, lava %s.", low(n.style()), volumes(n.volumeM3()), metres(n.columnM()), lavaText(n.lavaLengthM()));
+            JsonObject j = new JsonObject();
+            j.add("inS", range(n.inS()));
+            j.addProperty("ruptureS", finite(n.ruptureS()));
+            j.add("volumeM3", range(n.volumeM3()));
+            j.addProperty("style", low(n.style()));
+            j.add("columnM", range(n.columnM()));
+            j.add("lavaLengthM", range(n.lavaLengthM()));
+            j.addProperty("x", n.x());
+            j.addProperty("z", n.z());
+            j.addProperty("flank", n.flank());
+            j.addProperty("where", n.where());
+            o.add("next", j);
+        }
+        if (fc.why() != null) {
+            b.line("No eruption expected: %s.", Forecast.reason(fc.why()));
+            o.addProperty("noEruption", fc.why().name().toLowerCase(Locale.ROOT));
+        }
+        JsonArray zones = new JsonArray();
+        if (fc.zones().isEmpty()) b.line("Stress: no cells of the rock are tracked yet.");
+        for (Forecast.Zone z : fc.zones()) {
+            b.line("Stress: %s, %.0f m deep, %.2f of strength (%d cells).", z.place(), z.depthM(), z.ratio(), z.cells());
+            JsonObject j = new JsonObject();
+            j.addProperty("place", z.place());
+            j.addProperty("depthM", z.depthM());
+            j.addProperty("ratio", finite(z.ratio()));
+            j.addProperty("cells", z.cells());
+            zones.add(j);
+        }
+        o.add("stressedZones", zones);
+        return b.put("forecast", o).build();
+    }
+
+    private static JsonObject range(Forecast.Range r) {
+        JsonObject o = new JsonObject();
+        o.addProperty("low", finite(r.low()));
+        o.addProperty("mid", finite(r.mid()));
+        o.addProperty("high", finite(r.high()));
+        return o;
+    }
+
+    private static String volumes(Forecast.Range r) {
+        return r.mid() == r.mid() ? f("%.2g to %.2g m3", r.low(), r.high()) : "not bounded";
+    }
+
+    private static String metres(Forecast.Range r) {
+        return r.mid() > 0 ? f("%.2g to %.2g m", r.low(), r.high()) : "none";
+    }
+
+    private static String lavaText(Forecast.Range r) {
+        if (!(r.mid() == r.mid())) return "none, or not cooling-limited";
+        return r.mid() > 0 ? f("runs %.2g to %.2g m before it cools to a stop", r.low(), r.high()) : "piles up at the vent (flat ground)";
     }
 
     // ---- /volcano <v> vent <vent> ----

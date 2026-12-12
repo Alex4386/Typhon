@@ -24,6 +24,20 @@ public final class InspectSample {
     public double lockUp = Double.NaN;
     /** {@code EruptionDriver.Alert} ordinal of the volcano, −1 without one. */
     public int alert = -1;
+    /**
+     * The rock of the volcano's stress field at the point: load over strength (1 at failure), the
+     * plane it would break or broke on (rad), the slip and opening it had (m), how often it failed;
+     * NaN (damage 0) in the air, in magma or without a volcano.
+     */
+    public double stressRatio = Double.NaN, stressStrikeRad = Double.NaN, stressDipRad = Double.NaN, stressSlipM = Double.NaN,
+            stressOpeningM = Double.NaN;
+    public int stressDamage;
+    /** {@link #FORECAST_NONE} and the other forecast states, and the window it gives from now (s); NaN without one. */
+    public int forecast;
+    public double forecastLowS = Double.NaN, forecastHighS = Double.NaN;
+    /** Forecast states on the wire. */
+    public static final int FORECAST_NONE = 0, FORECAST_NEXT = 1, FORECAST_ERUPTING = 2, FORECAST_NO_SUPPLY = 3, FORECAST_FALLING = 4,
+            FORECAST_LOCKED = 5, FORECAST_HELD = 6, FORECAST_BEYOND = 7, FORECAST_SPRINTING = 8;
     /** Blocks the sample lies below the looked-at block, and the same in metres. */
     public int probeDepth;
     public double probeM;
@@ -32,13 +46,15 @@ public final class InspectSample {
     public static final int TEMPERATURE = 0, PEAK = 1, CLIMATE = 2, BACKGROUND = 3, CO2 = 4, SO2 = 5, H2S = 6, SULFUR = 7, TABLE = 8,
             SATURATION = 9, STEAM = 10, BOILING = 11, LAVA_THICKNESS = 12, LAVA_TEMPERATURE = 13, LAVA_CRUST = 14, MAGMA = 15,
             CRYSTALS = 16, SILICA = 17, OVERPRESSURE = 18, FAILURE = 19, CHAMBER_C = 20, CHAMBER_CRYSTALS = 21, LOCK_UP = 22,
-            ALERT = 23, FEATURE = 24, EAST = 25, NORTH = 26, UP = 27, PROBE_M = 28, MAGMA_FLAGS = 29, SLOTS = 30;
+            ALERT = 23, FEATURE = 24, EAST = 25, NORTH = 26, UP = 27, PROBE_M = 28, MAGMA_FLAGS = 29, STRESS = 30, STRIKE = 31, DIP = 32,
+            SLIP = 33, OPENING = 34, DAMAGE = 35, FORECAST = 36, FORECAST_LOW = 37, FORECAST_HIGH = 38, SLOTS = 39;
 
     /** Names of the slots, by id: the keys of the inspect object in a reply's data. */
     public static final String[] SLOT_NAMES = {"temperatureC", "peakC", "climateC", "backgroundC", "co2Ppm", "so2Ppm", "h2sPpm", "sulfurKgPerM2",
             "tableDepthM", "saturation", "steamKgPerM2S", "boilingC", "lavaThicknessM", "lavaTemperatureC", "lavaCrustM", "magmaFraction",
             "crystalFraction", "silicaWt", "chamberOverpressurePa", "chamberFailurePa", "chamberC", "chamberCrystals", "lockUp", "alert",
-            "feature", "eastM", "northM", "upM", "probeM", "magmaFlags"};
+            "feature", "eastM", "northM", "upM", "probeM", "magmaFlags", "stressRatio", "stressStrikeRad", "stressDipRad", "stressSlipM", "stressOpeningM",
+            "stressDamage", "forecast", "forecastLowS", "forecastHighS"};
 
     /** The values by slot id. */
     public float[] slots() {
@@ -73,6 +89,15 @@ public final class InspectSample {
         v[UP] = (float) f.upM;
         v[PROBE_M] = (float) probeM;
         v[MAGMA_FLAGS] = f.magmaFlags;
+        v[STRESS] = (float) stressRatio;
+        v[STRIKE] = (float) stressStrikeRad;
+        v[DIP] = (float) stressDipRad;
+        v[SLIP] = (float) stressSlipM;
+        v[OPENING] = (float) stressOpeningM;
+        v[DAMAGE] = stressDamage;
+        v[FORECAST] = forecast;
+        v[FORECAST_LOW] = (float) forecastLowS;
+        v[FORECAST_HIGH] = (float) forecastHighS;
         return v;
     }
 
@@ -115,6 +140,17 @@ public final class InspectSample {
         probeM = at(v, PROBE_M);
         double flags = at(v, MAGMA_FLAGS);
         f.magmaFlags = flags == flags ? (int) flags : 0;
+        stressRatio = at(v, STRESS);
+        stressStrikeRad = at(v, STRIKE);
+        stressDipRad = at(v, DIP);
+        stressSlipM = at(v, SLIP);
+        stressOpeningM = at(v, OPENING);
+        double damage = at(v, DAMAGE);
+        stressDamage = damage == damage ? (int) damage : 0;
+        double state = at(v, FORECAST);
+        forecast = state == state ? (int) state : FORECAST_NONE;
+        forecastLowS = at(v, FORECAST_LOW);
+        forecastHighS = at(v, FORECAST_HIGH);
         this.probeDepth = probeDepth;
         this.volcano = volcano;
         this.reservoirId = reservoirId;
