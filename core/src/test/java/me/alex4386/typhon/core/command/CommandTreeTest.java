@@ -374,6 +374,18 @@ class CommandTreeTest {
     }
 
     @Test
+    void aSectionIsSampledInBudgetedPiecesWithTheSameRows() throws Exception {
+        TestHost h = new TestHost();
+        Reports.SectionJob whole = new Reports.SectionJob(h.runtime, "heat", -20, 0, 20, 5);
+        assertTrue(whole.step(me.alex4386.typhon.core.job.StepBudget.unlimited()));
+        Reports.SectionJob pieces = new Reports.SectionJob(h.runtime, "heat", -20, 0, 20, 5);
+        int steps = 1;
+        while (!pieces.step(me.alex4386.typhon.core.job.StepBudget.ofUnits(64))) steps++;
+        assertTrue(steps > 3, "split over several steps: " + steps);
+        assertEquals(whole.result(), pieces.result());
+    }
+
+    @Test
     void theInspectCommandsActOnThePlayersSession() {
         TestSender alex = TestSender.player(true);
         assertFalse(run(console, "typhon inspect on").ok(), "the console has no look");

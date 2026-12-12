@@ -34,4 +34,10 @@ public interface Sender {
     default boolean placed() {
         return player() != null && world() != null;
     }
+
+    /**
+     * Tells the sender a line later, when work a command started has ended (a report written, a
+     * site found). Any thread may call it. Default: nothing (the sender is gone or cannot be told).
+     */
+    default void tell(String line) {}
 }

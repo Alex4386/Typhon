@@ -112,6 +112,12 @@ public final class FabricCommands {
     /** A Brigadier source as the core's {@link Sender}: operators (level 2) hold every OPERATOR node. */
     record FabricSender(CommandSourceStack source) implements Sender {
         @Override
+        public void tell(String line) {
+            // on the server thread, where a source's messages belong
+            source.getServer().execute(() -> source.sendSystemMessage(Component.literal(line)));
+        }
+
+        @Override
         public String name() {
             return source.getTextName();
         }

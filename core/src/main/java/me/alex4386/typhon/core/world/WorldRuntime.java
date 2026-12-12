@@ -3,6 +3,7 @@ package me.alex4386.typhon.core.world;
 import me.alex4386.typhon.core.engine.BlockWriter;
 import me.alex4386.typhon.core.engine.Diagnostics;
 import me.alex4386.typhon.core.engine.EngineSet;
+import me.alex4386.typhon.core.job.JobScheduler;
 import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.engine.WorldService;
 import me.alex4386.typhon.core.express.BlockExpression;
@@ -104,6 +105,13 @@ public final class WorldRuntime implements AutoCloseable {
     /** What each player is sent over the visual channel, and the inspect view of players without the mod. */
     public final me.alex4386.typhon.core.visual.VisualFeed feed;
     public final Diagnostics diagnostics;
+    /**
+     * The world's own jobs: passes over its simulation too large for one tick (reports, ...), run at
+     * the end of each {@link #tick} with what the engines and inspect left of the slice (at least an
+     * eighth of it), on the thread that ticks the world and under its lock. File work chains an
+     * {@link me.alex4386.typhon.core.job.IoJob} on {@link #ioExecutor}.
+     */
+    public final JobScheduler jobs;
     private final FieldView view = new FieldView();
     private final StepBudget serveBudget = new StepBudget(0);
     /** Share of a tick's time slice that serving the world's reads may take on top of it, and the least it gets (ns). */
@@ -125,6 +133,9 @@ public final class WorldRuntime implements AutoCloseable {
         this.settings = settings;
         this.store = store;
         this.io = io;
+        this.jobs = new JobScheduler(e -> {
+            if (io != null) io.log(Level.WARNING, "Typhon: a world job failed: " + e);
+        });
         this.reads = new WorldReads(world);
         this.surface = new SurfaceModel(store);
         this.service = new WorldService(reads, surface, engines, writes);
@@ -490,6 +501,18 @@ public final class WorldRuntime implements AutoCloseable {
         long left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
         inspect.tick(tickCount, budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
         feed.tick(tickCount);
+        if (jobs.pending() > 0) {
+            left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
+            jobs.run(budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
+        }
+    }
+
+    /**
+     * Runs tasks on the store's writer thread, after the writes queued before them: the executor of
+     * a world job's file work. Inline where the world keeps no writer.
+     */
+    public java.util.concurrent.Executor ioExecutor() {
+        return io != null ? io.executor() : Runnable::run;
     }
 
     /** Ticks this runtime has run since it was opened. */
@@ -672,6 +695,7 @@ public final class WorldRuntime implements AutoCloseable {
         if (closed) return;
         save();
         closed = true;
+        jobs.clear();
         if (store != null) store.close();
         for (WorldVolcano volcano : new ArrayList<>(volcanoes.values())) volcano.settings.detach();
         settings.detach();

@@ -132,4 +132,9 @@ public interface HostActions {
 
     /** Freezes a vent's lava before a re-scale (a host whose lava blocks are its own counts them as its rock). */
     default void beforeRescale(WorldVolcano volcano) {}
+
+    /** What the host's own jobs (its block writes, its searches) have cost: {@code debug engines} shows it. */
+    default java.util.List<me.alex4386.typhon.core.job.JobScheduler.Stats> hostJobs() {
+        return java.util.List.of();
+    }
 }

@@ -17,6 +17,11 @@ public record RemoteSender(Invoker invoker, RemoteHost host) implements Sender {
     }
 
     @Override
+    public void tell(String line) {
+        host.simThread().execute(() -> host.tell(invoker, me.alex4386.typhon.core.command.Reply.of().line(line).build()));
+    }
+
+    @Override
     public boolean has(Permission permission) {
         return host.has(invoker, permission);
     }

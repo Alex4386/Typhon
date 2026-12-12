@@ -35,6 +35,12 @@ public record PaperSender(CommandSender sender, Location location, Entity execut
     }
 
     @Override
+    public void tell(String line) {
+        // Paper's message sending is safe from any thread (Folia included)
+        sender.sendMessage(line);
+    }
+
+    @Override
     public boolean has(Permission permission) {
         return sender.hasPermission(permission.node());
     }

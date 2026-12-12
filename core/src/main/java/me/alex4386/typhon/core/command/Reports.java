@@ -595,45 +595,90 @@ public final class Reports {
      * @return the rows (header first) and how many cells were sampled
      * @throws CommandException if no column of the line has a known top
      */
-    static List<String> section(WorldRuntime runtime, String layer, int x1, int z1, int x2, int z2) throws CommandException {
-        List<String> rows = new ArrayList<>();
-        rows.add(header(layer));
-        int steps = Math.max(Math.abs(x2 - x1), Math.abs(z2 - z1));
-        int unknown = me.alex4386.typhon.core.platform.HostWorld.UNKNOWN;
-        int minY = runtime.world.minY(), maxY = runtime.world.maxY();
-        // no bottom: the deepest the simulation reaches is the melt source, where magma is drawn
-        if (minY == unknown) minY = runtime.plumbing.floorY();
-        int columns = 0;
-        FieldSample s = new FieldSample();
-        for (int i = 0; i <= steps; i++) {
-            double t = steps == 0 ? 0 : (double) i / steps;
-            int x = (int) Math.round(x1 + (x2 - x1) * t), z = (int) Math.round(z1 + (z2 - z1) * t);
-            var domain = runtime.domainAt(x, z);
-            double hm = domain == null ? 1 : domain.scale.horizontalMetresPerBlock();
-            double distance = Math.hypot(x - x1, z - z1) * hm;
-            int floor = runtime.reads.cached(x, z) ? runtime.reads.floorY(x, z, maxY) : unknown;
-            int top = floor != unknown ? (maxY != unknown ? Math.min(maxY, floor + 16) : floor + 16) : maxY;
-            if (top == unknown) continue; // neither the surface nor the world's top is known here
-            columns++;
-            int dy = 4;
-            for (int y = minY; y <= top; y += dy) {
-                runtime.fields.sample(x, y, z, s);
-                double elevation = domain == null ? y : domain.scale.elevationM(y);
-                String row = switch (layer) {
-                    case "heat" -> f("%.1f\t%d\t%.1f\t%.2f\t%.2f\t%.2f\t%s\t%.3f", distance, y, elevation, s.temperatureC, s.peakC, s.backgroundC,
-                            s.material == null ? "" : s.material.name(), runtime.plumbing.cells.m(x, y, z));
-                    case "water" -> f("%.1f\t%d\t%.1f\t%.2f\t%.2f\t%.3f\t%.1f\t%.4g", distance, y, elevation, s.headM, s.tableDepthM, s.saturation,
-                            s.boilingC, s.steamFluxKgPerM2S);
-                    case "gas" -> f("%.1f\t%d\t%.1f\t%.3g\t%.3g\t%.3g\t%.4g", distance, y, elevation, s.co2Ppm, s.so2Ppm, s.h2sPpm, s.sulfurKgPerM2);
-                    default -> f("%.1f\t%d\t%.1f\t%.3f\t%.3f\t%.2f\t%d\t%.1f", distance, y, elevation, runtime.plumbing.cells.m(x, y, z),
-                            runtime.plumbing.cells.crystalFraction(x, y, z), runtime.plumbing.cells.silicaWt(x, y, z),
-                            runtime.plumbing.cells.body(x, y, z), s.temperatureC);
-                };
-                rows.add(row);
-            }
+    /**
+     * The rows of {@code debug section} along a line, a column at a time within the budget of each
+     * step: a job of the world ({@link WorldRuntime#jobs}). Its result is every row, header first.
+     * Fails with a {@link CommandException} when no column of the line has a known surface.
+     */
+    static final class SectionJob implements me.alex4386.typhon.core.job.ResumableJob<List<String>> {
+        private final WorldRuntime runtime;
+        private final String layer;
+        private final int x1, z1, x2, z2, steps, maxY;
+        private int minY;
+        private int i, columns;
+        private final List<String> rows = new ArrayList<>();
+        private final FieldSample s = new FieldSample();
+
+        SectionJob(WorldRuntime runtime, String layer, int x1, int z1, int x2, int z2) {
+            this.runtime = runtime;
+            this.layer = layer;
+            this.x1 = x1;
+            this.z1 = z1;
+            this.x2 = x2;
+            this.z2 = z2;
+            this.steps = Math.max(Math.abs(x2 - x1), Math.abs(z2 - z1));
+            rows.add(header(layer));
+            int unknown = me.alex4386.typhon.core.platform.HostWorld.UNKNOWN;
+            minY = runtime.world.minY();
+            maxY = runtime.world.maxY();
+            // no bottom: the deepest the simulation reaches is the melt source, where magma is drawn
+            if (minY == unknown) minY = runtime.plumbing.floorY();
         }
-        if (columns == 0) throw new CommandException("no column of the line has a known surface, and the world has no top: walk along it first");
-        return rows;
+
+        /** Columns of the line. */
+        int columns() {
+            return steps + 1;
+        }
+
+        @Override
+        public boolean step(me.alex4386.typhon.core.job.StepBudget budget) {
+            int unknown = me.alex4386.typhon.core.platform.HostWorld.UNKNOWN;
+            do {
+                if (i > steps) break;
+                double t = steps == 0 ? 0 : (double) i / steps;
+                i++;
+                int x = (int) Math.round(x1 + (x2 - x1) * t), z = (int) Math.round(z1 + (z2 - z1) * t);
+                var domain = runtime.domainAt(x, z);
+                double hm = domain == null ? 1 : domain.scale.horizontalMetresPerBlock();
+                double distance = Math.hypot(x - x1, z - z1) * hm;
+                int floor = runtime.reads.cached(x, z) ? runtime.reads.floorY(x, z, maxY) : unknown;
+                int top = floor != unknown ? (maxY != unknown ? Math.min(maxY, floor + 16) : floor + 16) : maxY;
+                budget.work(1);
+                if (top == unknown) continue; // neither the surface nor the world's top is known here
+                columns++;
+                for (int y = minY; y <= top; y += 4) {
+                    rows.add(row(x, y, z, distance, domain == null ? y : domain.scale.elevationM(y)));
+                    budget.work(4);
+                }
+            } while (!budget.spent());
+            if (i <= steps) return false;
+            if (columns == 0) throw new IllegalStateException("no column of the line has a known surface, and the world has no top: walk along it first");
+            return true;
+        }
+
+        private String row(int x, int y, int z, double distance, double elevation) {
+            runtime.fields.sample(x, y, z, s);
+            return switch (layer) {
+                case "heat" -> f("%.1f\t%d\t%.1f\t%.2f\t%.2f\t%.2f\t%s\t%.3f", distance, y, elevation, s.temperatureC, s.peakC, s.backgroundC,
+                        s.material == null ? "" : s.material.name(), runtime.plumbing.cells.m(x, y, z));
+                case "water" -> f("%.1f\t%d\t%.1f\t%.2f\t%.2f\t%.3f\t%.1f\t%.4g", distance, y, elevation, s.headM, s.tableDepthM, s.saturation,
+                        s.boilingC, s.steamFluxKgPerM2S);
+                case "gas" -> f("%.1f\t%d\t%.1f\t%.3g\t%.3g\t%.3g\t%.4g", distance, y, elevation, s.co2Ppm, s.so2Ppm, s.h2sPpm, s.sulfurKgPerM2);
+                default -> f("%.1f\t%d\t%.1f\t%.3f\t%.3f\t%.2f\t%d\t%.1f", distance, y, elevation, runtime.plumbing.cells.m(x, y, z),
+                        runtime.plumbing.cells.crystalFraction(x, y, z), runtime.plumbing.cells.silicaWt(x, y, z),
+                        runtime.plumbing.cells.body(x, y, z), s.temperatureC);
+            };
+        }
+
+        @Override
+        public List<String> result() {
+            return rows;
+        }
+
+        @Override
+        public String name() {
+            return "debug section";
+        }
     }
 
     static GeoScale scale(WorldVolcano v) {

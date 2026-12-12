@@ -50,6 +50,11 @@ import java.util.Locale;
  */
 public final class PaperActions implements CommandHost {
     @Override
+    public java.util.List<me.alex4386.typhon.core.job.JobScheduler.Stats> hostJobs() {
+        return me.alex4386.plugin.typhon.TyphonWork.QUEUE.stats();
+    }
+
+    @Override
     public String hostName() {
         return "paper";
     }

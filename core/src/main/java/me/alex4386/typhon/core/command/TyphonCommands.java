@@ -476,9 +476,21 @@ public final class TyphonCommands {
         List<String> lines;
         synchronized (r) {
             if (a.has("reset")) r.engines.resetStats();
-            lines = r.diagnostics.engines();
+            lines = new ArrayList<>(r.diagnostics.engines());
         }
+        jobLines(lines, "world jobs", r.jobs.stats(), r.jobs.pending());
+        jobLines(lines, "host jobs", host.hostJobs(), -1);
         return Reply.of().line("Engines of " + r.name() + (a.has("reset") ? " (costs reset)" : "") + ":").lines(lines).build();
+    }
+
+    /** A table of what each kind of job has cost: steps, ended, mean and worst ms per step. */
+    private static void jobLines(List<String> lines, String title, List<me.alex4386.typhon.core.job.JobScheduler.Stats> stats, long pending) {
+        if (stats.isEmpty() && pending <= 0) return;
+        lines.add(title + (pending >= 0 ? " (" + pending + " queued)" : "") + ":");
+        for (var st : stats) {
+            lines.add(String.format(java.util.Locale.ROOT, "  %-18s steps %d  ended %d  mean %.3f ms  worst %.3f ms", st.name(), st.steps(), st.finished(),
+                    st.meanMillis(), st.worstNanos() / 1e6));
+        }
     }
 
     private Reply debugBudget(Sender s, Args a) throws CommandException {
@@ -510,39 +522,58 @@ public final class TyphonCommands {
         return r.store.directory().resolve("dumps").resolve(file);
     }
 
-    private static void write(Path file, String text) throws CommandException {
-        try {
+    /** Pretty JSON of {@code debug dump}; made once (its first use costs a hundred ms). */
+    private static final com.google.gson.Gson PRETTY = new GsonBuilder().setPrettyPrinting().serializeSpecialFloatingPointValues().create();
+
+    /** Writes a report file on the world's store writer thread, never on the thread that runs commands. */
+    private static me.alex4386.typhon.core.job.ResumableJob<Path> write(WorldRuntime r, Path file, java.util.function.Supplier<String> text) {
+        return me.alex4386.typhon.core.job.IoJob.of(r.ioExecutor(), () -> {
             Files.createDirectories(file.getParent());
-            Files.writeString(file, text, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new CommandException("could not write " + file + ": " + e.getMessage());
-        }
+            Files.writeString(file, text.get(), StandardCharsets.UTF_8);
+            return file;
+        });
     }
 
+    /** Tells the sender how a report job ended. */
+    private static <T> void report(Sender s, me.alex4386.typhon.core.job.JobHandle<T> h, java.util.function.Function<T, String> done) {
+        h.whenFinished(x -> {
+            if (x.succeeded()) s.tell(done.apply(x.result()));
+            else if (x.failure() != null) s.tell("Typhon: " + x.name() + " failed: " + x.failure().getMessage());
+        });
+    }
+
+    /**
+     * Samples the line as a job of the world (a budget's worth of columns a tick) and writes the
+     * file on the store's writer; the sender is told when it is written.
+     */
     private Reply debugSection(Sender s, Args a) throws CommandException {
         WorldRuntime r = worldOf(s, a);
         String layer = a.word("layer");
         int x1 = a.get("x1"), z1 = a.get("z1"), x2 = a.get("x2"), z2 = a.get("z2");
         if (Math.max(Math.abs(x2 - x1), Math.abs(z2 - z1)) > 4096) throw new CommandException("a section is at most 4096 blocks long");
-        List<String> rows;
-        synchronized (r) {
-            rows = Reports.section(r, layer, x1, z1, x2, z2);
-        }
         Path file = dumpFile(r, a.word("file"), "section-" + layer + "-" + System.currentTimeMillis() / 1000 + ".tsv");
-        write(file, String.join("\n", rows) + "\n");
-        return Reply.of().line("Wrote %d cells to %s (columns: %s)", rows.size() - 1, file, rows.get(0).replace('\t', ' '))
-                .put("file", file.toString()).put("cells", rows.size() - 1).build();
+        Reports.SectionJob section;
+        synchronized (r) {
+            section = new Reports.SectionJob(r, layer, x1, z1, x2, z2);
+        }
+        int[] cells = new int[1];
+        var job = section.then(rows -> {
+            cells[0] = rows.size() - 1;
+            return write(r, file, () -> String.join("\n", rows) + "\n");
+        }).named("debug section");
+        report(s, r.jobs.submit(job), f -> String.format("Wrote %d cells to %s (columns: %s)", cells[0], f, Reports.header(layer).replace('\t', ' ')));
+        return Reply.of().line("Sampling %d columns along the line into %s; you are told when it is written.", section.columns(), file)
+                .put("file", file.toString()).put("columns", section.columns()).build();
     }
 
+    /** Takes the plumbing's JSON in the world's next tick and writes it on the store's writer. */
     private Reply debugDump(Sender s, Args a) throws CommandException {
         WorldVolcano v = a.get("volcano");
-        JsonObject dump;
-        synchronized (v.world) {
-            dump = Reports.dump(v);
-        }
         Path file = dumpFile(v.world, a.word("file"), "dump-" + v.name() + "-" + System.currentTimeMillis() / 1000 + ".json");
-        write(file, new GsonBuilder().setPrettyPrinting().serializeSpecialFloatingPointValues().create().toJson(dump));
-        return Reply.of().line("Wrote the plumbing of %s to %s", v.name(), file).put("file", file.toString()).build();
+        var job = me.alex4386.typhon.core.job.Jobs.supply(() -> Reports.dump(v))
+                .then(dump -> write(v.world, file, () -> PRETTY.toJson(dump))).named("debug dump");
+        report(s, v.world.jobs.submit(job), f -> "Wrote the plumbing of " + v.name() + " to " + f);
+        return Reply.of().line("Writing the plumbing of %s to %s; you are told when it is written.", v.name(), file).put("file", file.toString()).build();
     }
 
     private Reply debugCell(Sender s, Args a) throws CommandException {
