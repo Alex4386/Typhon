@@ -524,7 +524,8 @@ class RegionStoreTest {
                 for (int r = 0; r < 8; r++) assertEquals(20, CellLayer.get(cells, r * 256, 0, 0));
                 store.world().clockS(77);
             }
-            // close() returned: everything is on disk, readable without the writer
+            // close() only queues (a world's close never waits on the server thread); once the writer is through, everything is on disk
+            threaded.drain();
             try (WorldStore store = WorldStore.open(dir, StoreIo.inline())) {
                 assertEquals(21, store.world().saveSequence());
                 assertEquals(77, store.world().clockS());

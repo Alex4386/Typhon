@@ -78,6 +78,36 @@ class MagmaMetalsTest {
         assertEquals(sec.metals(i, Magma.Metals.BASALT), read.metals(i, Magma.Metals.BASALT));
     }
 
+    /** A save's snapshot writes what write would have written when it was taken, whatever the section does after. */
+    @Test
+    void theSnapshotOfASaveWritesWhatTheSectionHeldWhenItWasTaken() throws IOException {
+        PlumbingRig rig = new PlumbingRig().crust(-1500);
+        MagmaCells cells = rig.world.cells;
+        int y = -20;
+        cells.intrude(0, y, 0, 0.6 * rig.domain.grid.volumeM3(y), new Magma(50, 1200, 0.5, 0, 0, 0, RICH), y);
+        MagmaCells.Section sec = cells.sectionAt(0, y, 0);
+        sec.ore = new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
+        OreCell ore = new OreCell();
+        ore.sulfide.massKg = 2e6;
+        sec.ore.put(3, ore);
+        MagmaLayer layer = new MagmaLayer(rig.domains);
+        MagmaLayer.Region region = layer.empty(0);
+        region.sections.put(0, sec);
+        ByteArrayOutputStream direct = new ByteArrayOutputStream();
+        layer.write(region, new DataOutputStream(direct));
+        me.alex4386.typhon.core.store.RegionLayer.Payload payload = layer.snapshot(region);
+        // the world goes on after the snapshot: the save does not see it
+        int i = sec.domain.grid.cell(0, y, 0);
+        sec.m[i] = 0.1f;
+        sec.silica[i] = 70;
+        ore.sulfide.massKg = 9e9;
+        ByteArrayOutputStream later = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(later);
+        payload.write(out);
+        out.flush();
+        org.junit.jupiter.api.Assertions.assertArrayEquals(direct.toByteArray(), later.toByteArray());
+    }
+
     /** ore.cells goes with its section: what is planned, written and booked comes back, and only the unwritten share would remelt. */
     @Test
     void theRegionLayerKeepsTheBookedOre() throws IOException {

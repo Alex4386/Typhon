@@ -84,20 +84,67 @@ final class HeatLayer implements RegionLayer<HeatLayer.Region> {
         out.writeInt(region.sections.size());
         for (Int2ObjectMap.Entry<HeatSection> e : region.sections.int2ObjectEntrySet()) {
             HeatSection sec = e.getValue();
-            out.writeShort(e.getIntKey());
-            out.writeInt(sec.domain.id);
-            out.writeDouble(sec.lastStepS);
-            out.writeByte(sec.rate);
-            out.writeByte((sec.materialVerified ? VERIFIED : 0) | (sec.peakC != null ? PEAK : 0));
-            out.writeDouble(sec.surfC);
-            for (short top : sec.top) out.writeShort(top);
-            out.write(sec.mat);
-            // the floats in one piece, big-endian raw bits as writeInt wrote them
-            java.nio.ByteBuffer bytes = java.nio.ByteBuffer.allocate(sec.h.length * 4);
-            bytes.asFloatBuffer().put(sec.h);
-            out.write(bytes.array());
-            if (sec.peakC != null) for (float peak : sec.peakC) out.writeByte(peakByte(peak));
+            writeSection(out, e.getIntKey(), sec.domain.id, sec.lastStepS, sec.rate, sec.materialVerified, sec.surfC, sec.top, sec.mat, sec.h, sec.peakC);
         }
+    }
+
+    private static void writeSection(DataOutput out, int index, int domain, double lastStepS, byte rate, boolean verified, double surfC, short[] tops,
+                                     byte[] mat, float[] h, float[] peakC) throws IOException {
+        out.writeShort(index);
+        out.writeInt(domain);
+        out.writeDouble(lastStepS);
+        out.writeByte(rate);
+        out.writeByte((verified ? VERIFIED : 0) | (peakC != null ? PEAK : 0));
+        out.writeDouble(surfC);
+        for (short top : tops) out.writeShort(top);
+        out.write(mat);
+        // the floats in one piece, big-endian raw bits as writeInt wrote them
+        java.nio.ByteBuffer bytes = java.nio.ByteBuffer.allocate(h.length * 4);
+        bytes.asFloatBuffer().put(h);
+        out.write(bytes.array());
+        if (peakC != null) for (float peak : peakC) out.writeByte(peakByte(peak));
+    }
+
+    /** A copy of each section's arrays: the world's thread copies, the writer encodes. */
+    @Override
+    public Payload snapshot(Region region) {
+        int n = region.sections.size(), i = 0;
+        int[] index = new int[n], domain = new int[n];
+        double[] lastStepS = new double[n], surfC = new double[n];
+        byte[] rate = new byte[n];
+        boolean[] verified = new boolean[n];
+        short[][] tops = new short[n][];
+        byte[][] mat = new byte[n][];
+        float[][] h = new float[n][], peakC = new float[n][];
+        long size = 4;
+        for (Int2ObjectMap.Entry<HeatSection> e : region.sections.int2ObjectEntrySet()) {
+            HeatSection sec = e.getValue();
+            index[i] = e.getIntKey();
+            domain[i] = sec.domain.id;
+            lastStepS[i] = sec.lastStepS;
+            surfC[i] = sec.surfC;
+            rate[i] = sec.rate;
+            verified[i] = sec.materialVerified;
+            tops[i] = sec.top.clone();
+            mat[i] = sec.mat.clone();
+            h[i] = sec.h.clone();
+            peakC[i] = sec.peakC != null ? sec.peakC.clone() : null;
+            size += 24 + 2L * tops[i].length + 5L * h[i].length + (peakC[i] != null ? h[i].length : 0);
+            i++;
+        }
+        long bytes = size;
+        return new Payload() {
+            @Override
+            public void write(DataOutput out) throws IOException {
+                out.writeInt(n);
+                for (int k = 0; k < n; k++) writeSection(out, index[k], domain[k], lastStepS[k], rate[k], verified[k], surfC[k], tops[k], mat[k], h[k], peakC[k]);
+            }
+
+            @Override
+            public long size() {
+                return bytes;
+            }
+        };
     }
 
     @Override

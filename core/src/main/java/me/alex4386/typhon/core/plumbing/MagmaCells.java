@@ -118,6 +118,34 @@ public final class MagmaCells {
             grain = new byte[n];
         }
 
+        /** A copy of what a save writes (the arrays and masks; not the ore, which the save takes as bytes): for the store's writer. */
+        Section(Section o) {
+            key = o.key;
+            domain = o.domain;
+            m = o.m.clone();
+            silica = o.silica.clone();
+            h2o = o.h2o.clone();
+            co2 = o.co2.clone();
+            sulfur = o.sulfur.clone();
+            feo = o.feo.clone();
+            ni = o.ni.clone();
+            cr = o.cr.clone();
+            cu = o.cu.clone();
+            au = o.au.clone();
+            sheetM = o.sheetM.clone();
+            melted = o.melted.clone();
+            pluton = o.pluton.clone();
+            body = o.body.clone();
+            flags = o.flags.clone();
+            grain = o.grain.clone();
+            shown = o.shown != null ? o.shown.clone() : null;
+            mush = o.mush != null ? o.mush.clone() : null;
+            sheet = o.sheet != null ? o.sheet.clone() : null;
+            sheetMush = o.sheetMush != null ? o.sheetMush.clone() : null;
+            sheetSilica = o.sheetSilica != null ? o.sheetSilica.clone() : null;
+            sheetGrain = o.sheetGrain != null ? o.sheetGrain.clone() : null;
+        }
+
         public boolean member(int i) {
             return m[i] >= MAJORITY && (flags[i] & (MOLTEN | FROZEN | CUMULATE)) == MOLTEN;
         }

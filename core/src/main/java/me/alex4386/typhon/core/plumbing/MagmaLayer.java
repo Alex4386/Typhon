@@ -75,42 +75,89 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
         for (Int2ObjectMap.Entry<MagmaCells.Section> e : region.sections.int2ObjectEntrySet()) {
             MagmaCells.Section sec = e.getValue();
             out.writeShort(e.getIntKey());
-            out.writeInt(sec.domain.id);
-            for (int i = 0; i < sec.m.length; i++) {
-                out.writeFloat(sec.m[i]);
-                out.writeFloat(sec.silica[i]);
-                out.writeFloat(sec.h2o[i]);
-                out.writeFloat(sec.co2[i]);
-                out.writeFloat(sec.sulfur[i]);
-                out.writeFloat(sec.feo[i]);
-                out.writeFloat(sec.ni[i]);
-                out.writeFloat(sec.cr[i]);
-                out.writeFloat(sec.cu[i]);
-                out.writeFloat(sec.au[i]);
-                out.writeFloat(sec.sheetM[i]);
-                out.writeFloat(sec.melted[i]);
-                out.writeShort(sec.body[i]);
-                out.writeByte(sec.flags[i]);
-                out.writeFloat(sec.pluton[i]);
-                out.writeByte(sec.grain[i]);
-            }
-            mask(out, sec.shown);
-            mask(out, sec.mush);
-            mask(out, sec.sheet);
-            mask(out, sec.sheetMush);
-            out.writeBoolean(sec.sheetSilica != null);
-            if (sec.sheetSilica != null) {
-                for (int b = 0; b < 4096; b++) {
-                    out.writeFloat(sec.sheetSilica[b]);
-                    out.writeByte(sec.sheetGrain[b]);
+            writeCells(sec, out);
+            writeOre(sec, out);
+        }
+    }
+
+    /** A copy of each section (the ore as bytes): the world's thread copies, the writer encodes. */
+    @Override
+    public Payload snapshot(Region region) throws IOException {
+        int n = region.sections.size(), i = 0;
+        int[] index = new int[n];
+        MagmaCells.Section[] copies = new MagmaCells.Section[n];
+        byte[][] ore = new byte[n][];
+        long size = 4;
+        for (Int2ObjectMap.Entry<MagmaCells.Section> e : region.sections.int2ObjectEntrySet()) {
+            MagmaCells.Section sec = e.getValue();
+            index[i] = e.getIntKey();
+            copies[i] = new MagmaCells.Section(sec);
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(64);
+            java.io.DataOutputStream to = new java.io.DataOutputStream(bytes);
+            writeOre(sec, to);
+            to.flush();
+            ore[i] = bytes.toByteArray();
+            size += 6 + 56L * sec.m.length + ore[i].length;
+            i++;
+        }
+        long bytes = size;
+        return new Payload() {
+            @Override
+            public void write(DataOutput out) throws IOException {
+                out.writeInt(n);
+                for (int k = 0; k < n; k++) {
+                    out.writeShort(index[k]);
+                    writeCells(copies[k], out);
+                    out.write(ore[k]);
                 }
             }
-            out.writeShort(sec.ore == null ? 0 : sec.ore.size());
-            if (sec.ore != null) {
-                for (Int2ObjectMap.Entry<OreCell> o : sec.ore.int2ObjectEntrySet()) {
-                    out.writeShort(o.getIntKey());
-                    o.getValue().write(out);
-                }
+
+            @Override
+            public long size() {
+                return bytes;
+            }
+        };
+    }
+
+    private static void writeCells(MagmaCells.Section sec, DataOutput out) throws IOException {
+        out.writeInt(sec.domain.id);
+        for (int i = 0; i < sec.m.length; i++) {
+            out.writeFloat(sec.m[i]);
+            out.writeFloat(sec.silica[i]);
+            out.writeFloat(sec.h2o[i]);
+            out.writeFloat(sec.co2[i]);
+            out.writeFloat(sec.sulfur[i]);
+            out.writeFloat(sec.feo[i]);
+            out.writeFloat(sec.ni[i]);
+            out.writeFloat(sec.cr[i]);
+            out.writeFloat(sec.cu[i]);
+            out.writeFloat(sec.au[i]);
+            out.writeFloat(sec.sheetM[i]);
+            out.writeFloat(sec.melted[i]);
+            out.writeShort(sec.body[i]);
+            out.writeByte(sec.flags[i]);
+            out.writeFloat(sec.pluton[i]);
+            out.writeByte(sec.grain[i]);
+        }
+        mask(out, sec.shown);
+        mask(out, sec.mush);
+        mask(out, sec.sheet);
+        mask(out, sec.sheetMush);
+        out.writeBoolean(sec.sheetSilica != null);
+        if (sec.sheetSilica != null) {
+            for (int b = 0; b < 4096; b++) {
+                out.writeFloat(sec.sheetSilica[b]);
+                out.writeByte(sec.sheetGrain[b]);
+            }
+        }
+    }
+
+    private static void writeOre(MagmaCells.Section sec, DataOutput out) throws IOException {
+        out.writeShort(sec.ore == null ? 0 : sec.ore.size());
+        if (sec.ore != null) {
+            for (Int2ObjectMap.Entry<OreCell> o : sec.ore.int2ObjectEntrySet()) {
+                out.writeShort(o.getIntKey());
+                o.getValue().write(out);
             }
         }
     }

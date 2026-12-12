@@ -311,9 +311,11 @@ public final class LayerStore<R> {
     }
 
     /**
-     * Queues every dirty region. Serialises on the caller; compression, checksum and the file happen on
-     * the writer. A region is clean once its file is queued; one that could not be serialised stays
-     * dirty, and one whose file then cannot be written is dirty again by the next save, which retries it.
+     * Queues every dirty region. Takes each region's payload on the caller ({@link RegionLayer#snapshot}:
+     * for the large layers a copy of their arrays); the encoding, compression, checksum and the file
+     * happen on the writer. A region is clean once its file is queued; one whose payload could not be
+     * taken stays dirty, and one whose file then cannot be written is dirty again by the next save,
+     * which retries it.
      */
     void save(long sequence, int[] counts, long[] bytes) {
         if (io == null) {
@@ -323,7 +325,6 @@ public final class LayerStore<R> {
         takeFailed();
         saveIndex();
         if (dirty.isEmpty()) return;
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream(1 << 16);
         LongOpenHashSet kept = null;
         for (LongIterator it = dirty.iterator(); it.hasNext(); ) {
             long key = it.nextLong();
@@ -337,11 +338,9 @@ public final class LayerStore<R> {
                 counts[1]++;
                 continue;
             }
-            buffer.reset();
+            RegionLayer.Payload payload;
             try {
-                DataOutputStream out = new DataOutputStream(buffer);
-                layer.write(e.region, out);
-                out.flush();
+                payload = layer.snapshot(e.region);
             } catch (IOException | RuntimeException failure) {
                 io.log(System.Logger.Level.ERROR, "Typhon store: could not serialise " + file + ": " + failure);
                 counts[2]++;
@@ -349,12 +348,18 @@ public final class LayerStore<R> {
                 kept.add(key);
                 continue;
             }
-            byte[] raw = buffer.toByteArray();
             String id = layer.id();
             int version = layer.version();
-            io.write(file, () -> RegionFile.encode(id, version, key, sequence, raw, raw.length), () -> failed.add(boxed));
+            io.write(file, () -> {
+                ByteArrayOutputStream buffer = new ByteArrayOutputStream((int) Math.min(1 << 24, Math.max(1 << 12, payload.size())));
+                DataOutputStream out = new DataOutputStream(buffer);
+                payload.write(out);
+                out.flush();
+                byte[] raw = buffer.toByteArray();
+                return RegionFile.encode(id, version, key, sequence, raw, raw.length);
+            }, () -> failed.add(boxed));
             counts[0]++;
-            bytes[0] += raw.length;
+            bytes[0] += payload.size();
         }
         dirty.clear();
         if (kept != null) dirty.addAll(kept);

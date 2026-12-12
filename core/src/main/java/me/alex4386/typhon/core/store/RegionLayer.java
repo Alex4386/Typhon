@@ -25,6 +25,39 @@ public interface RegionLayer<R> {
 
     void write(R region, DataOutput out) throws IOException;
 
+    /**
+     * What a save writes of a region, taken now on the world's thread and written out later on the
+     * store's writer thread. A layer whose regions are large gives a copy of their arrays here, so that
+     * the world's thread only copies and the encoding happens on the writer; the default serialises at
+     * once with {@link #write}.
+     */
+    default Payload snapshot(R region) throws IOException {
+        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(1 << 12);
+        java.io.DataOutputStream out = new java.io.DataOutputStream(buffer);
+        write(region, out);
+        out.flush();
+        byte[] raw = buffer.toByteArray();
+        return new Payload() {
+            @Override
+            public void write(DataOutput to) throws IOException {
+                to.write(raw);
+            }
+
+            @Override
+            public long size() {
+                return raw.length;
+            }
+        };
+    }
+
+    /** A region's payload taken for a save ({@link #snapshot}): owns everything it writes, so any thread may write it. */
+    interface Payload {
+        void write(DataOutput out) throws IOException;
+
+        /** About how many bytes it writes. */
+        long size();
+    }
+
     R read(long regionKey, DataInput in) throws IOException;
 
     /** A region that is empty when saved has its file deleted. */
