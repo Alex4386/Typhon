@@ -154,4 +154,24 @@ class FissureTest {
         assertNull(p.conduit(flank.ventName()), "the conduit froze shut");
         assertEquals(List.of(flank.ventName()), dead);
     }
+
+    @Test
+    void eachSegmentWarmsItsOwnColumnFromItsGroundToTheConduitBase() {
+        PlumbingRig rig = new PlumbingRig().crust(-2000).observe(80);
+        // a slope across the fissure's strike: the ground rises a block every 4 blocks along z
+        for (int x = -80; x <= 80; x++) for (int z = -80; z <= 80; z++) rig.surface.observe(x, z, PlumbingRig.VENT_Y + Math.floorDiv(z, 4), false);
+        ConduitState c = new ConduitState("f", 60, PlumbingRig.VENT_Y, 0, ConduitState.SOURCE, new Fixed(), new me.alex4386.typhon.core.physics.ConduitConfig());
+        c.lengthM = 3000;
+        for (int z = -40; z <= 40; z += 20) c.segments.add(new Segment(60.5, z + 0.5, 40, 300, 1));
+        Plumbing p = rig.plumbing;
+        int base = p.wallBaseY(c, rig.domain);
+        java.util.Set<Integer> tops = new java.util.HashSet<>();
+        for (Segment s : c.segments()) {
+            int top = p.wallTopY(s, rig.domain);
+            assertEquals(rig.surface.topY(s.blockX(), s.blockZ(), rig.domain.scale.datumY()), top, "the ground of the segment's own column at z " + s.blockZ());
+            assertTrue(top > base);
+            tops.add(top);
+        }
+        assertTrue(tops.size() > 1, "segments up and down the slope have their own tops: " + tops);
+    }
 }

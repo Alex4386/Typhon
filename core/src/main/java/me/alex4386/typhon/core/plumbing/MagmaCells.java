@@ -402,6 +402,28 @@ public final class MagmaCells {
     }
 
     /**
+     * Sets the bulk composition of the magma a cell holds (SiO2, H2O, CO2, S), its volume as it is:
+     * a coarse sprint's column mixed it as a whole. A cell of the majority takes the law of its new
+     * silica, at the temperature it has. The metals stay the cell's.
+     */
+    public void composition(int x, int y, int z, Magma magma) {
+        Section sec = sectionAt(x, y, z);
+        if (sec == null) return;
+        int i = sec.domain.grid.cell(x, y, z);
+        if (!(sec.m[i] > 0)) return;
+        sec.silica[i] = (float) magma.silicaWt();
+        sec.h2o[i] = (float) magma.waterWt();
+        sec.co2[i] = (float) magma.co2Wt();
+        sec.sulfur[i] = (float) magma.sulfurWt();
+        if (sec.m[i] >= MAJORITY) {
+            BlockKind law = law(sec.silica[i]);
+            if (heat.material(x, y, z) != law) heat.material(x, y, z, law);
+        }
+        due(sec);
+        touch(sec);
+    }
+
+    /**
      * Takes magma out of the cell of a block (an eruption drew the body down, a player bucketed it).
      * The magma takes its heat above the cell's background with it (booked as taken out of the
      * ground), and what the rock part of the cell has of melt is counted as melted already, so the

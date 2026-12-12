@@ -29,8 +29,8 @@ That body is held at the pressure that gives `lava.supply`, and as much of the s
 in from below as erupts. What erupts is the body's own magma. `stop` ends it at once; the body
 keeps its state.
 
-A guided start without `kg/s` aims at the middle of the mass rates observed for that style, as close
-as the conduit allows.
+A guided start without `kg/s` stays inside the range of mass rates observed for that style, as
+close as the conduit allows.
 
 ## Forecast
 `/volcano <v> forecast [vent]` says what the volcano is expected to do. It changes nothing.
@@ -41,7 +41,8 @@ as the conduit allows.
   or why none is expected.
 - The parts of the rock closest to breaking.
 
-It is an estimate from the reduced model of `sprint`. Every figure is a range.
+It is an estimate from the reduced model of `sprint`. Every figure is a range. The model runs in the
+background over the next ticks; until it is done the reply says so, and you ask again.
 
 ## All commands
 <!-- commands: generated from the command tree, do not edit by hand -->

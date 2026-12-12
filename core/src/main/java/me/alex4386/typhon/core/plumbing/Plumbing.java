@@ -1101,13 +1101,18 @@ public final class Plumbing {
         sprintDoneS += c.doneS;
         source.storedM3 = c.sourceStoredM3;
         budget.add(c.budget);
-        // the field took what the write-back put in; the books say what the plumbing gave the column and what the column lost
+        // the field took what the write-back put in; the books say what the plumbing gave the column, what the source's base
+        // conducted in, what the column lost past its bounds, and where a cell took another law
         me.alex4386.typhon.core.heat.HeatBudget hb = world.heat.budget;
-        double plumbingNet = c.deliveredJ - c.takenJ, written = c.writtenJ - c.writeTakenJ;
+        double written = c.writtenJ - c.writeTakenJ;
         hb.sourceJ += c.deliveredJ - c.writtenJ;
         hb.takenJ += c.takenJ - c.writeTakenJ;
         hb.sourceConductedJ += c.bottomInJ;
-        hb.deepJ += plumbingNet + c.bottomInJ - written;
+        hb.deepJ += c.lostJ;
+        // the write-back differs from the column's own change by its projection: each cell takes its ring's temperature by its own
+        // material, not the ring's law, and over the state the field reached while the sprint ran. Measured, not closed: the field's
+        // books close only if the column kept its energy (deliveredJ - takenJ + bottomInJ - lostJ + materialJ is its change)
+        hb.materialJ += c.materialJ + written - (c.columnJ() - c.startJ);
         coarseExcessM3 += c.bodyExcessM3;
         if (c.bodyExcessM3 != 0) {
             coarseExcessMagma = c.body.magma;
@@ -1128,6 +1133,16 @@ public final class Plumbing {
             int y0 = (int) Math.floor(domain.scale.yAtElevation(c.traceBaseM)), y1 = (int) Math.floor(domain.scale.yAtElevation(c.traceTipM - 1e-6));
             for (int y = Math.max(world.bottomY(), y0); y <= y1; y++) s.opened(site.x, y, site.z, site.stressAzimuthRad, Math.PI / 2);
         }
+    }
+
+    /** Elastic excess with no body to go to (m³): it joins {@link #coarseExcessM3}, placed as {@link #placeCoarseExcess} places it. */
+    void orphanCoarseExcess(double volumeM3, Magma magma, double topM) {
+        if (volumeM3 == 0) return;
+        if (coarseExcessM3 == 0 || coarseExcessMagma == null) {
+            coarseExcessMagma = magma;
+            coarseExcessTopM = topM;
+        }
+        coarseExcessM3 += volumeM3;
     }
 
     /**
@@ -1227,27 +1242,63 @@ public final class Plumbing {
         return new double[] {x, z, tip, 0};
     }
 
-    private Forecast forecast;
-    private Object[] forecastKey;
+    private Forecast forecast, modelResult;
+    private Object[] forecastKey, modelKey, jobKey;
+    /** The reduced model a forecast runs, over steps ({@link #step}); null while none is wanted. */
+    private Forecast.Job forecastJob;
 
-    /**
-     * The forecast of the volcano as a whole, kept until what it was made from changes: the mode, the
-     * supply, the holds, a sprint, the conduits and whether they erupt, the dikes, the bodies. A forecast
-     * of the next eruption is made again once the volcano lives past its window. For the inspect tool.
-     */
-    public Forecast forecast() {
+    /** What a forecast is made from: the mode, the supply, the holds, a sprint, the conduits and whether they erupt, the dikes, the bodies. */
+    private Object[] forecastKey() {
         StringBuilder vents = new StringBuilder();
         for (ConduitState c : conduits) vents.append(c.vent).append(c.system.erupting ? '+' : '-');
         int bodies = 0;
         for (Reservoir r : world.finder.reservoirs) if (r.ownerUid == uid && r.cells() > 0) bodies++;
-        Object[] key = {mode, siteSupplyM3PerS(), holdDikes, sprinting, vents.toString(), dikes.size(), bodies, enabled};
-        boolean stale = forecast == null || !java.util.Arrays.equals(key, forecastKey)
-                || forecast.next() != null && ageS > forecast.madeAtS() + forecast.next().inS().high();
-        if (stale) {
-            forecast = Forecast.of(this, null);
-            forecastKey = key;
-        }
+        return new Object[] {mode, siteSupplyM3PerS(), holdDikes, sprinting, vents.toString(), dikes.size(), bodies, enabled};
+    }
+
+    /** Whether a forecast made from {@code key} still holds: its inputs are the same, and the volcano has not lived past its window. */
+    private boolean holds(Forecast f, Object[] made, Object[] key) {
+        return f != null && java.util.Arrays.equals(key, made) && f.why() != Forecast.Why.COMPUTING
+                && !(f.next() != null && ageS > f.madeAtS() + f.next().inS().high());
+    }
+
+    /**
+     * The forecast of the volcano as a whole, kept until what it was made from changes. A forecast of
+     * the next eruption is made again once the volcano lives past its window. For the inspect tool.
+     */
+    public Forecast forecast() {
+        Object[] key = forecastKey();
+        if (holds(forecast, forecastKey, key)) return forecast;
+        Forecast now = Forecast.immediate(this, null);
+        forecast = now != null ? now : modelForecast(key);
+        forecastKey = key;
         return forecast;
+    }
+
+    /**
+     * The next eruption by the reduced model, or why none comes: the last result while it holds, else
+     * {@link Forecast.Why#COMPUTING} while the model runs over the steps that follow.
+     */
+    public Forecast modelForecast() {
+        return modelForecast(forecastKey());
+    }
+
+    private Forecast modelForecast(Object[] key) {
+        if (holds(modelResult, modelKey, key)) return modelResult;
+        if (forecastJob == null || !java.util.Arrays.equals(jobKey, key)) {
+            forecastJob = new Forecast.Job(this);
+            jobKey = key;
+        }
+        return forecastJob.computing(this);
+    }
+
+    /** The forecast's model runs with what the step left of its budget. */
+    private void forecastStep(StepBudget work) {
+        if (forecastJob == null || work.spent()) return;
+        if (!forecastJob.step(work)) return;
+        modelResult = forecastJob.result(this);
+        modelKey = jobKey;
+        forecastJob = null;
     }
 
     // ---- stepping ----
@@ -1550,6 +1601,7 @@ public final class Plumbing {
             if (sprintDoneS >= sprintTargetS * (1 - 1e-12)) endSprint(false);
         }
         silent = false;
+        forecastStep(work);
     }
 
     /**
@@ -1877,30 +1929,45 @@ public final class Plumbing {
         }
         if (world.water != null && env.aquiferInflowKgPerS() > 0)
             world.water.withdrawKg(c.ventX, c.ventZ, env.aquiferInflowKgPerS() * eruptingS, WaterBudget.Use.CONDUIT);
-        // the wall loss of the flowing conduit warms the columns it crosses: a pipe its vent's, each segment of a fissure its own
-        int y1 = c.ventY, y0 = Math.max(world.bottomY(), (int) Math.floor(domain.scale.yAtElevation(domain.scale.elevationM(c.ventY + 1) - c.lengthM)));
-        if (y1 < y0) return;
+        // the wall loss of the flowing conduit warms the columns it crosses: a pipe its vent's, each segment of a fissure its own,
+        // from that column's ground down to the conduit's base, which is the same for all (the body or dike that feeds it)
+        int y0 = wallBaseY(c, domain);
         Magma flowing = c.feed.magma();
         BlockKind law = MagmaCells.law(flowing.silicaWt());
         double hotJ = world.heat.enthalpyJPerM3(law, flowing.temperatureC()), given = 0;
         if (c.segments.isEmpty()) {
-            given = wallHeat(c.wallHeatJ(null, eruptingS), c.ventX, c.ventZ, y0, y1, law, hotJ, domain);
+            given = wallHeat(c.wallHeatJ(null, eruptingS), c.ventX, c.ventZ, y0, c.ventY, law, hotJ, domain);
         } else {
-            for (Segment s : c.segments) given += wallHeat(c.wallHeatJ(s, eruptingS), s.blockX(), s.blockZ(), y0, y1, law, hotJ, domain);
+            for (Segment s : c.segments) given += wallHeat(c.wallHeatJ(s, eruptingS), s.blockX(), s.blockZ(), y0, wallTopY(s, domain), law, hotJ, domain);
         }
         // the erupted magma left that heat in the walls
         if (given > 0) budget.add(MagmaBudget.ERUPTED, 0, 0, -given, 0, 0, 0);
     }
 
-    /** Gives a column's cells from y0 to y1 a share each of {@code joules}, none past the magma that heats it; returns what was given (J). */
+    /** The lowest block a conduit's wall heat reaches: its base, the body or dike that feeds it, the same under every segment. */
+    int wallBaseY(ConduitState c, ScaleDomain domain) {
+        return Math.max(world.bottomY(), (int) Math.floor(domain.scale.yAtElevation(domain.scale.elevationM(c.ventY + 1) - c.lengthM)));
+    }
+
+    /** The highest block a fissure segment's wall heat reaches: the ground of its own column, as a flank vent is placed. */
+    int wallTopY(Segment s, ScaleDomain domain) {
+        return (int) Math.floor(domain.scale.yAtElevation(surfaceM(s.x, s.z, domain))) - 1;
+    }
+
+    /**
+     * Gives a column's cells from y0 to y1 a share each of {@code joules}, none past the magma that
+     * heats it; returns what the heat field took (J). Heat for a cell the field does not hold is
+     * rejected there, and stays with the erupted magma.
+     */
     private double wallHeat(double joules, int x, int z, int y0, int y1, BlockKind law, double hotJ, ScaleDomain domain) {
-        if (!(joules > 0)) return 0;
+        if (!(joules > 0) || y1 < y0) return 0;
         double each = joules / (y1 - y0 + 1), given = 0;
         for (int y = y0; y <= y1; y++) {
             double room = (hotJ - world.heat.enthalpyJPerM3(law, world.heat.temperatureC(x, y, z))) * domain.grid.volumeM3(y);
             if (room > 0) {
-                world.heat.addJ(x, y, z, Math.min(each, room));
-                given += Math.min(each, room);
+                double rejected = world.heat.budget.rejectedJ, put = Math.min(each, room);
+                world.heat.addJ(x, y, z, put);
+                given += put - (world.heat.budget.rejectedJ - rejected);
             }
         }
         return given;
@@ -2709,9 +2776,12 @@ public final class Plumbing {
         state.addProperty("quakesPerDay", quakesPerDay);
         state.addProperty("meanQuakesPerDay", meanQuakesPerDay);
         state.addProperty("failures", failures);
-        state.addProperty("coarseExcessM3", coarseExcessM3);
-        state.addProperty("coarseExcessTopM", coarseExcessTopM);
-        state.add("coarseExcessMagma", magma(coarseExcessMagma != null ? coarseExcessMagma : site.supply));
+        // and the excess it took from a body that is gone since is the plumbing's, placed after the load
+        double gone = coarse != null && !coarse.finished ? coarse.takenFromGone() : 0;
+        Reservoir goneBody = gone != 0 && (coarseExcessM3 == 0 || coarseExcessMagma == null) ? coarse.firstGone() : null;
+        state.addProperty("coarseExcessM3", coarseExcessM3 + gone);
+        state.addProperty("coarseExcessTopM", goneBody != null ? goneBody.topM() : coarseExcessTopM);
+        state.add("coarseExcessMagma", magma(goneBody != null ? goneBody.magma : coarseExcessMagma != null ? coarseExcessMagma : site.supply));
         o.add("state", state);
         return o;
     }

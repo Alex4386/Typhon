@@ -63,6 +63,23 @@ class VentRetirementTest {
     }
 
     @Test
+    void aRetiredVentKeepsItsFieldWhileLavaWaitsAtTheVent() throws Exception {
+        try (RuntimeRig rig = new RuntimeRig(64)) {
+            WorldVolcano v = rig.volcano;
+            v.plumbing.onFlank.accept(new PlumbingEvent.FlankBreakout(40, 99, 0, 0, 1, "flank-1"));
+            var field = v.lava("flank-1", new LavaConfig(), 40, 0);
+            // erupted where no column is read yet: the volume waits at the vent, no cell holds it
+            field.add(4000, 4000, 25, new me.alex4386.typhon.core.physics.Magma(50, 1150, 0.1, 0));
+            drain(v.plumbing);
+            v.plumbing.onDead.accept("flank-1");
+            assertNull(v.vent("flank-1"));
+            v.sync();
+            assertNotNull(v.lava("flank-1"), "the waiting volume is not dropped with the field");
+            assertTrue(v.lava("flank-1").stats().pendingM3() > 0);
+        }
+    }
+
+    @Test
     void aDeadFlankVentOverAReservoirStays() throws Exception {
         try (RuntimeRig rig = new RuntimeRig(64)) {
             WorldVolcano v = rig.volcano;

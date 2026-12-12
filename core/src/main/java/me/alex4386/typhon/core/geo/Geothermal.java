@@ -1,5 +1,8 @@
 package me.alex4386.typhon.core.geo;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -27,6 +30,7 @@ import me.alex4386.typhon.core.platform.Keys;
 import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
+import me.alex4386.typhon.core.store.Json;
 import me.alex4386.typhon.core.store.LayerStore;
 import me.alex4386.typhon.core.store.WorldStore;
 import me.alex4386.typhon.core.water.Groundwater;
@@ -35,6 +39,7 @@ import me.alex4386.typhon.core.water.WaterBudget;
 import me.alex4386.typhon.core.water.WaterPatch;
 import me.alex4386.typhon.core.world.WorldReads;
 
+import java.io.IOException;
 import java.util.ArrayList;
 
 /**
@@ -440,12 +445,16 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
 
     // ---- steam-blast craters ----
 
-    /** A crater being written: its focus column, its radius (blocks), its depth and apron (m), the columns of its square done, and where to look next. */
+    /**
+     * A crater being written: its focus column, its radius (blocks), its depth and apron (m), the
+     * columns of its square done, where to look next, and the column part written ({@code partI}, the
+     * next block {@code partNext} and the last {@code partEnd}; -1 for none).
+     */
     private static final class Crater {
         final int x, z, reach, side;
         final double radiusBlocks, depthM, rimM;
         final java.util.BitSet done = new java.util.BitSet();
-        int cursor, left;
+        int cursor, left, partI = -1, partNext, partEnd;
 
         Crater(int x, int z, double radiusBlocks, double depthM, double rimM) {
             this.x = x;
@@ -459,6 +468,11 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
                 if (Math.hypot(i % side - reach, i / side - reach) <= 2 * radiusBlocks) left++;
                 else done.set(i);
             }
+        }
+
+        /** Whether column {@code i} of the square is in the cone (dug) or on the apron (filled). */
+        boolean dug(int i) {
+            return Math.hypot(i % side - reach, i / side - reach) <= radiusBlocks;
         }
     }
 
@@ -489,53 +503,158 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
     private void craters(StepBudget budget) {
         for (int k = 0; k < craters.size() && !budget.spent(); ) {
             Crater c = craters.get(k);
-            int n = c.side * c.side;
-            // once round the square: columns not read yet are asked for and looked at again on a later round
-            for (int seen = 0; seen < n && c.left > 0 && !budget.spent(); seen++) {
-                int i = c.cursor;
-                c.cursor = (c.cursor + 1) % n;
-                if (c.done.get(i)) continue;
-                budget.work(1);
-                int x = c.x - c.reach + i % c.side, z = c.z - c.reach + i / c.side;
-                double r = Math.hypot(x - c.x, z - c.z);
-                ScaleDomain domain = domainAt.at(x, z);
-                if (domain == null) {
-                    c.done.set(i);
-                    c.left--;
-                    continue;
-                }
-                GeoScale scale = domain.scale;
-                int top = reads.floorY(x, z, surface.topY(x, z, scale.datumY()));
-                if (top == HostWorld.UNKNOWN) continue; // asked for
-                double ground = scale.elevationM(top + 1);
-                int lo, hi;
-                if (r <= c.radiusBlocks) {
-                    double floorM = ground - c.depthM * (1 - r / c.radiusBlocks);
-                    lo = (int) Math.ceil(scale.yAtElevation(floorM) - 0.5);
-                    hi = top;
-                } else {
-                    lo = top + 1;
-                    hi = (int) Math.ceil(scale.yAtElevation(ground + c.rimM) - 0.5) - 1;
-                }
-                int blocks = Math.max(0, hi - lo + 1);
-                if (blocks > 0 && writes.allowance(BlockWriter.FEATURE) < blocks) {
-                    writes.unmet(BlockWriter.FEATURE, blocks);
-                    return;
-                }
-                for (int y = lo; y <= hi; y++) {
-                    if (r <= c.radiusBlocks) {
-                        writes.place(BlockWriter.FEATURE, x, y, z, BlockKind.AIR, BlockWriter.MODE_NATURAL);
-                        craterDug++;
-                    } else {
-                        writes.place(BlockWriter.FEATURE, x, y, z, BlockKind.ARGILLIC, BlockWriter.MODE_FILL);
-                        apronBlocks++;
-                    }
-                }
-                c.done.set(i);
-                c.left--;
-            }
+            // the feature share of this tick is spent: no crater gets more of it
+            if (!dig(c, budget)) return;
             if (c.left == 0) craters.remove(k);
             else k++;
+        }
+    }
+
+    /**
+     * Writes what the feature share allows of one crater: first the column it is part way through,
+     * then once round the columns still open. Columns not read yet are asked for and looked at again
+     * on a later step. A step costs the open columns it probes, not the crater's square.
+     *
+     * @return false if the feature share ran out
+     */
+    private boolean dig(Crater c, StepBudget budget) {
+        if (c.partI >= 0 && !column(c)) return false;
+        int n = c.side * c.side, open = c.left;
+        for (int seen = 0; seen < open && c.left > 0 && !budget.spent(); seen++) {
+            int i = c.done.nextClearBit(c.cursor);
+            if (i >= n) i = c.done.nextClearBit(0);
+            c.cursor = i + 1 == n ? 0 : i + 1;
+            budget.work(1);
+            int x = c.x - c.reach + i % c.side, z = c.z - c.reach + i / c.side;
+            double r = Math.hypot(x - c.x, z - c.z);
+            ScaleDomain domain = domainAt.at(x, z);
+            if (domain == null) {
+                c.done.set(i);
+                c.left--;
+                continue;
+            }
+            GeoScale scale = domain.scale;
+            int top = reads.floorY(x, z, surface.topY(x, z, scale.datumY()));
+            if (top == HostWorld.UNKNOWN) continue; // asked for
+            double ground = scale.elevationM(top + 1);
+            c.partI = i;
+            if (r <= c.radiusBlocks) {
+                // dug from the ground down to the cone's floor
+                double floorM = ground - c.depthM * (1 - r / c.radiusBlocks);
+                c.partNext = top;
+                c.partEnd = (int) Math.ceil(scale.yAtElevation(floorM) - 0.5);
+            } else {
+                // the apron, laid from the ground up
+                c.partNext = top + 1;
+                c.partEnd = (int) Math.ceil(scale.yAtElevation(ground + c.rimM) - 0.5) - 1;
+            }
+            if (!column(c)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Writes the rest of the column the crater is part way through, as far as the feature share
+     * allows: a column deeper than the share is split over steps.
+     *
+     * @return false if the share ran out before the column was done
+     */
+    private boolean column(Crater c) {
+        int i = c.partI;
+        int x = c.x - c.reach + i % c.side, z = c.z - c.reach + i / c.side;
+        boolean dug = c.dug(i);
+        int step = dug ? -1 : 1;
+        int blocks = Math.max(0, (c.partEnd - c.partNext) * step + 1);
+        int now = Math.min(blocks, writes.allowance(BlockWriter.FEATURE));
+        for (int k = 0; k < now; k++, c.partNext += step) {
+            if (dug) {
+                writes.place(BlockWriter.FEATURE, x, c.partNext, z, BlockKind.AIR, BlockWriter.MODE_NATURAL);
+                craterDug++;
+            } else {
+                writes.place(BlockWriter.FEATURE, x, c.partNext, z, BlockKind.ARGILLIC, BlockWriter.MODE_FILL);
+                apronBlocks++;
+            }
+        }
+        if (now < blocks) {
+            writes.unmet(BlockWriter.FEATURE, blocks - now);
+            return false;
+        }
+        c.done.set(i);
+        c.left--;
+        c.partI = -1;
+        return true;
+    }
+
+    /**
+     * The craters still being written, for {@code world.json}: the explosion has already changed the
+     * saved ground water (its seal is gone), so its crater is kept too, or it would never be dug. A
+     * crater keeps its open columns as runs of the square's indices, and its part-written column.
+     */
+    public JsonArray cratersToJson() {
+        JsonArray array = new JsonArray();
+        for (Crater c : craters) {
+            JsonObject o = new JsonObject();
+            o.addProperty("x", c.x);
+            o.addProperty("z", c.z);
+            o.addProperty("radiusBlocks", c.radiusBlocks);
+            o.addProperty("depthM", c.depthM);
+            o.addProperty("rimM", c.rimM);
+            o.addProperty("cursor", c.cursor);
+            JsonArray open = new JsonArray();
+            int n = c.side * c.side;
+            for (int from = 0; ; ) {
+                int start = c.done.nextClearBit(from);
+                if (start >= n) break;
+                int end = c.done.nextSetBit(start);
+                if (end < 0 || end > n) end = n;
+                open.add(start);
+                open.add(end);
+                from = end;
+            }
+            o.add("open", open);
+            JsonArray part = new JsonArray();
+            if (c.partI >= 0) {
+                part.add(c.partI);
+                part.add(c.partNext);
+                part.add(c.partEnd);
+            }
+            o.add("part", part);
+            array.add(o);
+        }
+        return array;
+    }
+
+    /** Takes back the craters {@link #cratersToJson} wrote. */
+    public void loadCraters(JsonArray array) throws IOException {
+        craters.clear();
+        for (JsonElement e : array) {
+            if (!e.isJsonObject()) throw new IOException("a crater is not an object");
+            JsonObject o = e.getAsJsonObject();
+            Json.keys(o, "crater", "x", "z", "radiusBlocks", "depthM", "rimM", "cursor", "open", "part");
+            Crater c = new Crater(Json.int32(o, "x"), Json.int32(o, "z"), Json.number(o, "radiusBlocks"), Json.number(o, "depthM"), Json.number(o, "rimM"));
+            int n = c.side * c.side;
+            c.done.set(0, n);
+            c.left = 0;
+            JsonArray open = Json.array(o, "open");
+            if ((open.size() & 1) != 0) throw new IOException("a crater's open runs are not pairs");
+            for (int k = 0; k < open.size(); k += 2) {
+                int start = open.get(k).getAsInt(), end = open.get(k + 1).getAsInt();
+                if (start < 0 || end > n || start >= end) throw new IOException("a crater's open run is outside its square");
+                c.done.clear(start, end);
+                c.left += end - start;
+            }
+            c.cursor = Json.int32(o, "cursor");
+            if (c.cursor < 0 || c.cursor >= n) throw new IOException("a crater's cursor is outside its square");
+            JsonArray part = Json.array(o, "part");
+            if (part.size() == 3) {
+                c.partI = part.get(0).getAsInt();
+                c.partNext = part.get(1).getAsInt();
+                c.partEnd = part.get(2).getAsInt();
+                if (c.partI < 0 || c.partI >= n || c.done.get(c.partI)) throw new IOException("a crater's part-written column is not open");
+            } else if (part.size() != 0) {
+                throw new IOException("a crater's part-written column is not three numbers");
+            }
+            if (c.left > 0) craters.add(c);
         }
     }
 

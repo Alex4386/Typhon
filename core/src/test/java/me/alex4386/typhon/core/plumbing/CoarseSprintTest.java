@@ -3,6 +3,7 @@ package me.alex4386.typhon.core.plumbing;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import me.alex4386.typhon.core.engine.StepBudget;
+import me.alex4386.typhon.core.platform.BlockKind;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -130,5 +131,144 @@ class CoarseSprintTest {
         assertEquals(0, rig.volumeGap(), 1e-6 * p.budget().get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME), "the volume books close");
         PlumbingEnergyTest.Books k = PlumbingEnergyTest.books(rig);
         assertEquals(0, k.gap() / k.in(), 1e-5, "the energy books close");
+    }
+
+    /**
+     * The heat field goes on while a coarse sprint runs, and a body can merge or freeze away. The excess
+     * the sprint took from it is then the plumbing's own: a save has it, a cancel gives it to the
+     * volcano's largest body, and nothing of it is lost.
+     */
+    @Test
+    void excessTakenFromABodyThatIsGoneIsKept() {
+        PlumbingRig rig = site();
+        Plumbing p = rig.plumbing;
+        rig.coarse(300);
+        rig.run(200, 1);
+        Reservoir body = p.reservoirs().getFirst();
+        body.excessM3 += 1e5;
+        body.changed();
+        p.budget().add(MagmaBudget.MANUAL_IN, 1e5, body.magma);
+        double excess = body.excessM3;
+
+        p.sprint(100, true, false);
+        for (int i = 0; i < 10_000 && (p.coarse == null || p.coarse.doneS == 0); i++) p.step(1, new StepBudget(200_000));
+        assertTrue(p.coarse != null && !p.coarse.finished, "the sprint is under way");
+        assertEquals(0, body.excessM3, "it took the excess");
+        // the labelling drops the body's object (its cells are labelled again as a new one)
+        rig.world.finder.forget(body);
+        JsonObject saved = p.toJson();
+        assertEquals(excess, saved.getAsJsonObject("state").get("coarseExcessM3").getAsDouble(), 1e-9, "the save has it as the plumbing's");
+        p.cancelSprint();
+        assertEquals(excess, p.coarseExcessM3, 1e-9, "the cancel keeps it");
+        rig.run(200, 1);
+        assertEquals(0, p.coarseExcessM3, "placed");
+        double held = 0;
+        for (Reservoir r : p.reservoirs()) held += r.excessM3;
+        // what the wall's creep moved into the cells since is held there
+        assertTrue(held >= excess * 0.99, "in a body: " + held);
+        assertEquals(0, rig.volumeGap(), 1e-6 * p.budget().get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME), "the volume books close");
+    }
+
+    /**
+     * The write-back carries the column's composition into every cell that holds magma, whether its
+     * volume changed or not: a body recharged for a century holds the recharge's mix, and the cells
+     * hold what the column held.
+     */
+    @Test
+    void theWriteBackCarriesTheColumnsComposition() {
+        PlumbingRig rig = site();
+        Plumbing p = rig.plumbing;
+        rig.coarse(300);
+        rig.run(200, 1);
+        assertFalse(p.reservoirs().isEmpty(), "a body to recharge");
+        CoarseSprint c = new CoarseSprint(p, rig.domain, 100, true);
+        while (!c.finished) c.run(StepBudget.unlimited());
+        while (!c.writeBack(StepBudget.unlimited())) {
+            // all at once
+        }
+        MagmaCells cells = rig.world.cells;
+        double columnWater = 0, cellWater = 0, columnSulfur = 0, cellSulfur = 0;
+        int checked = 0;
+        for (int i = 0; i <= c.writtenTop; i++) {
+            int y = c.bottomY + i;
+            for (int j = 0; j < c.rings; j++) {
+                int k = i * c.rings + j;
+                double v = (c.m[k] + c.pluton[k]) * c.perArea[i] * c.ringAreaM2[j];
+                columnWater += v * c.water[k];
+                columnSulfur += v * c.sulfur[k];
+                for (int n = 0; n < c.ringX[j].length; n++) {
+                    int x = c.ringX[j][n], z = c.ringZ[j][n];
+                    MagmaCells.Section sec = cells.sectionAt(x, y, z);
+                    if (sec == null) continue;
+                    int cell = rig.domain.grid.cell(x, y, z);
+                    if (!(sec.m[cell] > 0)) continue;
+                    double vol = sec.m[cell] * rig.domain.grid.volumeM3(y);
+                    cellWater += vol * sec.h2o[cell];
+                    cellSulfur += vol * sec.sulfur[cell];
+                    assertEquals(c.silica[k], sec.silica[cell], 1e-4 * c.silica[k], "silica at " + x + " " + y + " " + z);
+                    assertEquals(c.water[k], sec.h2o[cell], 1e-4 * Math.max(1e-3, c.water[k]), "water at " + x + " " + y + " " + z);
+                    assertEquals(c.sulfur[k], sec.sulfur[cell], 1e-4 * Math.max(1e-6, c.sulfur[k]), "sulfur at " + x + " " + y + " " + z);
+                    checked++;
+                }
+            }
+        }
+        assertTrue(checked > 0, "cells with magma in the column");
+        assertEquals(columnWater, cellWater, 1e-4 * columnWater, "the cells hold the column's water");
+        assertEquals(columnSulfur, cellSulfur, 1e-4 * Math.max(1e-9, columnSulfur), "and its sulfur");
+    }
+
+    /** The write-back leaves each cell's own material: a column of sediment in the rings stays sediment where no magma became the majority. */
+    @Test
+    void theWriteBackKeepsEachCellsMaterial() {
+        PlumbingRig rig = site();
+        rig.tick(1);
+        int[][] columns = {{12, 3}, {20, -7}, {30, 10}};
+        int set = 0;
+        for (int[] col : columns) {
+            for (int y = PlumbingRig.BOTTOM_Y; y <= PlumbingRig.VENT_Y; y++) {
+                rig.heat.material(col[0], y, col[1], BlockKind.SEDIMENT);
+                if (rig.heat.material(col[0], y, col[1]) == BlockKind.SEDIMENT) set++;
+            }
+        }
+        assertTrue(set > 0, "sediment set");
+        rig.coarse(100);
+        int kept = 0;
+        for (int[] col : columns) {
+            for (int y = PlumbingRig.BOTTOM_Y; y <= PlumbingRig.VENT_Y; y++) {
+                MagmaCells.Section sec = rig.world.cells.sectionAt(col[0], y, col[1]);
+                double m = sec == null ? 0 : sec.m[rig.domain.grid.cell(col[0], y, col[1])];
+                BlockKind kind = rig.heat.material(col[0], y, col[1]);
+                if (kind == null || m >= MagmaCells.MAJORITY) continue;
+                assertEquals(BlockKind.SEDIMENT, kind, "at " + col[0] + " " + y + " " + col[1] + ", magma " + m);
+                kept++;
+            }
+        }
+        assertTrue(kept > 0, "cells checked");
+    }
+
+    /**
+     * The column keeps its energy: what it holds over its background changed by what the plumbing gave
+     * it and took, what the source's base conducted in, what it lost past its bounds, and where a cell
+     * took another law. And the heat field, which books those, closes after the write-back.
+     */
+    @Test
+    void theColumnKeepsItsEnergyAndTheFieldClosesAfterIt() {
+        PlumbingRig rig = site();
+        Plumbing p = rig.plumbing;
+        rig.tick(1);
+        CoarseSprint c = new CoarseSprint(p, rig.domain, 300, true);
+        while (!c.finished) c.run(StepBudget.unlimited());
+        double change = c.columnJ() - c.startJ, booked = c.deliveredJ - c.takenJ + c.bottomInJ - c.lostJ + c.materialJ;
+        double flows = Math.abs(c.deliveredJ) + Math.abs(c.takenJ) + Math.abs(c.bottomInJ) + Math.abs(c.lostJ) + Math.abs(c.materialJ);
+        System.out.printf("column: change %.6e booked %.6e (delivered %.3e taken %.3e base %.3e lost %.3e material %.3e)%n", change, booked,
+                c.deliveredJ, c.takenJ, c.bottomInJ, c.lostJ, c.materialJ);
+        assertTrue(c.lostJ > 0, "the column loses heat past its bounds");
+        assertEquals(0, (change - booked) / flows, 1e-6, "the column's energy closes");
+
+        PlumbingRig field = site();
+        field.coarse(300);
+        me.alex4386.typhon.core.heat.HeatBudget b = field.heat.budget;
+        double through = Math.abs(b.sourceJ) + Math.abs(b.takenJ) + b.sourceConductedJ + Math.abs(b.deepJ) + Math.abs(b.materialJ);
+        assertEquals(0, (field.heat.energyJ() - b.expectedJ()) / through, 1e-6, "the field's books close after the write-back");
     }
 }

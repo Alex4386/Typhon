@@ -315,6 +315,7 @@ public final class Inspector {
                 case HELD -> InspectSample.FORECAST_HELD;
                 case BEYOND_HORIZON -> InspectSample.FORECAST_BEYOND;
                 case SPRINTING -> InspectSample.FORECAST_SPRINTING;
+                case COMPUTING -> InspectSample.FORECAST_COMPUTING;
             };
         }
     }
@@ -576,6 +577,7 @@ public final class Inspector {
             case InspectSample.FORECAST_HELD -> " | forecast: no eruption, dikes held";
             case InspectSample.FORECAST_BEYOND -> f(" | forecast: no eruption within %.0f years", Forecast.HORIZON_YEARS);
             case InspectSample.FORECAST_SPRINTING -> " | forecast: after the sprint";
+            case InspectSample.FORECAST_COMPUTING -> " | forecast: being made";
             default -> "";
         };
     }

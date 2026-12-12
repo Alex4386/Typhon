@@ -103,6 +103,13 @@ final class CoarseSprint {
     double deliveredJ, takenJ;
     /** Heat the source's hot base gave the column, and what the column lost past its sides, its relaxed top and its base elsewhere (J). */
     double bottomInJ, lostJ;
+    /**
+     * Change of what the column holds where a cell took another law at the temperature it had (J):
+     * magma became its majority. The heat field books its own such changes as {@code materialJ}.
+     */
+    double materialJ;
+    /** What the column held over its background when it was read (J): {@link #columnJ}. */
+    final double startJ;
     final ArrayList<Plumbing.AgedEruption> eruptions = new ArrayList<>();
     /** The lowest base and the highest tip (m) of the dikes that rose on the site's axis. */
     double traceBaseM = Double.NaN, traceTipM = Double.NaN;
@@ -132,6 +139,15 @@ final class CoarseSprint {
     double writtenJ, writeTakenJ;
 
     CoarseSprint(Plumbing p, ScaleDomain domain, double years, boolean through) {
+        this(p, domain, years, through, true);
+    }
+
+    /**
+     * @param take whether the bodies' elastic excess moves into the column (a sprint, which writes it
+     *     back), or the column only counts it and the bodies keep theirs (the forecast, which runs over
+     *     steps while the world goes on and changes nothing)
+     */
+    CoarseSprint(Plumbing p, ScaleDomain domain, double years, boolean through, boolean take) {
         this.p = p;
         this.domain = domain;
         this.grid = domain.grid;
@@ -219,36 +235,97 @@ final class CoarseSprint {
         startM3 = new double[n];
         member = new boolean[n];
         read();
+        startJ = columnJ();
         body.compressibilityPerPa = p.compressibility();
         for (Reservoir r : p.world.finder.reservoirs) {
             if (r.ownerUid != p.uid || r.cells() == 0 || r.excessM3 == 0) continue;
             // what the bodies stored elastically moves into the lumped body
+            bodyExcessM3 += r.excessM3;
+            if (!take) continue;
             excessFrom.add(r);
             excessTaken.add(r.excessM3);
-            bodyExcessM3 += r.excessM3;
             r.excessM3 = 0;
             r.changed();
         }
         membership();
     }
 
+    /**
+     * What the column holds over its background (J), by each cell's law. Its change over the sprint is
+     * what came in less what went out: {@code deliveredJ - takenJ + bottomInJ - lostJ + materialJ}.
+     */
+    double columnJ() {
+        double sum = 0;
+        for (int i = 0; i < layers; i++) {
+            for (int j = 0; j < rings; j++) {
+                int k = at(i, j);
+                sum += (heat.enthalpyJPerM3(law[k], t[k]) - heat.enthalpyJPerM3(law[k], bg[i])) * cellM3(i, j);
+            }
+        }
+        return sum;
+    }
+
+    /** A cell of the column takes another law at the temperature it has: what it holds changes, booked as {@link #materialJ}. */
+    private void relaw(int i, int j, BlockKind kind) {
+        int k = at(i, j);
+        if (law[k] == kind) return;
+        double before = heat.enthalpyJPerM3(law[k], t[k]) - heat.enthalpyJPerM3(law[k], bg[i]);
+        law[k] = kind;
+        materialJ += (heat.enthalpyJPerM3(kind, t[k]) - heat.enthalpyJPerM3(kind, bg[i]) - before) * cellM3(i, j);
+    }
+
     private final ArrayList<Reservoir> excessFrom = new ArrayList<>();
     private final it.unimi.dsi.fastutil.doubles.DoubleArrayList excessTaken = new it.unimi.dsi.fastutil.doubles.DoubleArrayList();
 
-    /** The excess this sprint took from a body at its start (m³). */
+    /** The excess this sprint took from a body at its start (m³), while that body is still one of the world's; 0 for any other. */
     double taken(Reservoir r) {
+        if (!live(r)) return 0;
         double sum = 0;
         for (int i = 0; i < excessFrom.size(); i++) if (excessFrom.get(i) == r) sum += excessTaken.getDouble(i);
         return sum;
     }
 
-    /** A sprint stopped before its write-back: the bodies get back the excess the column took from them; nothing else was changed. */
+    /**
+     * The excess this sprint took from bodies that are no longer the world's (m³): the heat field
+     * goes on while the sprint runs, and a body can merge into another or freeze away, its object
+     * dropped. That volume has no body to go back to.
+     */
+    double takenFromGone() {
+        double sum = 0;
+        for (int i = 0; i < excessFrom.size(); i++) if (!live(excessFrom.get(i))) sum += excessTaken.getDouble(i);
+        return sum;
+    }
+
+    /** The first body that gave excess and is gone, or null: its magma and roof stand for {@link #takenFromGone}. */
+    Reservoir firstGone() {
+        for (Reservoir r : excessFrom) if (!live(r)) return r;
+        return null;
+    }
+
+    private boolean live(Reservoir r) {
+        for (Reservoir o : p.world.finder.reservoirs) if (o == r) return true;
+        return false;
+    }
+
+    /**
+     * A sprint stopped before its write-back: the bodies get back the excess the column took from
+     * them; nothing else was changed. The excess of a body that is gone goes to the plumbing's own
+     * ({@code Plumbing.coarseExcessM3}), which places it in this volcano's largest body or, where there
+     * is none, at the site column at that body's roof.
+     */
     void restore() {
         for (int i = 0; i < excessFrom.size(); i++) {
             Reservoir r = excessFrom.get(i);
-            r.excessM3 += excessTaken.getDouble(i);
-            r.changed();
+            double v = excessTaken.getDouble(i);
+            if (live(r)) {
+                r.excessM3 += v;
+                r.changed();
+            } else {
+                p.orphanCoarseExcess(v, r.magma, r.topM());
+            }
         }
+        excessFrom.clear();
+        excessTaken.clear();
     }
 
     /** The ring of a cell column (its corner block), or -1 outside the column. */
@@ -525,7 +602,7 @@ final class CoarseSprint {
                         melted[k] = melt;
                         if (country > 0) budget.add(MagmaBudget.ASSIMILATED, country * cellM3(i, j), new Magma(rockSilica, t[k], rockWater, 0, rockS, 0));
                         m[k] = Math.min(1, now);
-                        if (m[k] >= MagmaCells.MAJORITY) law[k] = MagmaCells.law(silica[k]);
+                        if (m[k] >= MagmaCells.MAJORITY) relaw(i, j, MagmaCells.law(silica[k]));
                     }
                 }
                 if (m[k] > 0 && t[k] < PhaseModel.solidusC(silica[k], water[k])) {
@@ -668,7 +745,7 @@ final class CoarseSprint {
         BlockKind magmaLaw = MagmaCells.law(magma.silicaWt());
         double hCell = heat.enthalpyJPerM3(magmaLaw, t[k]), joules = in * (heat.enthalpyJPerM3(magmaLaw, magma.temperatureC()) - hCell);
         m[k] = Math.min(1, now / cell);
-        if (m[k] >= MagmaCells.MAJORITY) law[k] = MagmaCells.law(silica[k]);
+        if (m[k] >= MagmaCells.MAJORITY) relaw(i, j, MagmaCells.law(silica[k]));
         t[k] = heat.temperatureOf(law[k], heat.enthalpyJPerM3(law[k], t[k]) + joules / cell);
         deliveredJ += joules;
         budget.energy(MagmaBudget.DISPLACED, in * hCell);
@@ -1047,8 +1124,8 @@ final class CoarseSprint {
     /**
      * Writes the column into the world, one ring of one layer at a time within the budget: each cell
      * takes the magma its ring holds now (molten, and frozen, which the cells then freeze), added to or
-     * taken from what it held in proportion to its room or its magma, and its ring's material and
-     * temperature. Layers above the stepped ones are left as they are.
+     * taken from what it held in proportion to its room or its magma, the ring's composition, and the
+     * ring's temperature by its own material. Layers above the stepped ones are left as they are.
      *
      * @return whether everything is written
      */
@@ -1064,8 +1141,9 @@ final class CoarseSprint {
                 if (work.spent()) return false;
                 int i = writeLayer, j = writeRing, y = bottomY + i, k = at(i, j), n = ringX[j].length;
                 double cellV = grid.volumeM3(y), target = (m[k] + pluton[k]) * cellM3(i, j), change = target - startM3[k];
+                Magma magma = target > 0 ? magmaAt(k) : null;
                 if (Math.abs(change) > 1e-9 * Math.max(1, target)) {
-                    Magma magma = magmaAt(k);
+                    if (magma == null) magma = magmaAt(k);
                     double room = 0;
                     for (int c = 0; c < n; c++) room += change > 0 ? 1 - fraction(cells, ringX[j][c], y, ringZ[j][c]) : fraction(cells, ringX[j][c], y, ringZ[j][c]);
                     double left = Math.abs(change);
@@ -1086,13 +1164,13 @@ final class CoarseSprint {
                 }
                 for (int c = 0; c < n; c++) {
                     int x = ringX[j][c], z = ringZ[j][c];
+                    // the column mixed its ring as a whole: every cell of it holds the ring's magma, whether its volume changed or not
+                    // (intrude mixed the added share into what the cell held)
+                    if (magma != null && fraction(cells, x, y, z) > 0) cells.composition(x, y, z, magma);
+                    // the cell keeps its own material: the cells set a magma law where magma becomes the majority, and freeze it
+                    // to rock of its kind; the ring's majority is no cell's material
                     BlockKind kind = heat.material(x, y, z);
                     if (kind == null || RockTable.isVoid(kind)) continue;
-                    if (kind != law[k] && fraction(cells, x, y, z) < MagmaCells.MAJORITY) {
-                        // the ring's material (the rock a frozen sheet left), at the temperature the cell has
-                        heat.material(x, y, z, law[k]);
-                        kind = law[k];
-                    }
                     double now = heat.temperatureC(x, y, z);
                     if (Math.abs(now - t[k]) < 1e-6) continue;
                     double joules = (heat.enthalpyJPerM3(kind, t[k]) - heat.enthalpyJPerM3(kind, now)) * cellV;

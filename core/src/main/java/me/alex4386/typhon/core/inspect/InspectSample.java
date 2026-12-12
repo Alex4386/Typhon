@@ -37,7 +37,7 @@ public final class InspectSample {
     public double forecastLowS = Double.NaN, forecastHighS = Double.NaN;
     /** Forecast states on the wire. */
     public static final int FORECAST_NONE = 0, FORECAST_NEXT = 1, FORECAST_ERUPTING = 2, FORECAST_NO_SUPPLY = 3, FORECAST_FALLING = 4,
-            FORECAST_LOCKED = 5, FORECAST_HELD = 6, FORECAST_BEYOND = 7, FORECAST_SPRINTING = 8;
+            FORECAST_LOCKED = 5, FORECAST_HELD = 6, FORECAST_BEYOND = 7, FORECAST_SPRINTING = 8, FORECAST_COMPUTING = 9;
     /** Blocks the sample lies below the looked-at block, and the same in metres. */
     public int probeDepth;
     public double probeM;

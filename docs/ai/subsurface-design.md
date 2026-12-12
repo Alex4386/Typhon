@@ -2074,9 +2074,12 @@ rounding; the counters themselves close to 1e-9). `delete(volcano)` freezes the 
 rock (it stays in the world), drops its plumbing objects and clears the owner of its domains; the
 sections keep their domain and relax (1.2).
 
-`world.json` format 3 (strict keys; S1 wrote 2, S2 added `lavaPockets` and `gasBudgets` and wrote 3): `clockS` is owned and always written by `WorldRuntime`; adds
+`world.json` format 4 (strict keys; S1 wrote 2, S2 added `lavaPockets` and `gasBudgets` and wrote 3,
+S8 added `craters` and wrote 4): `clockS` is owned and always written by `WorldRuntime`; adds
 `domains[]` (1.2) and `lavaPockets` (at most 256 Gaia candidates `x, y, z, blocks` from
-`CaveObserver`).
+`CaveObserver`). `craters[]` holds the hydrothermal-explosion craters still being written
+(`Geothermal.cratersToJson`): focus column, radius, depth, apron, cursor, the open columns as
+index runs, and the column written part way.
 
 `volcano.json` format 2 (strict keys): adds
 

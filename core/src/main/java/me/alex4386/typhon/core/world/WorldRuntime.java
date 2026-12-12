@@ -304,6 +304,7 @@ public final class WorldRuntime implements AutoCloseable {
                 }
                 runtime.caves.load(store.world().lavaPockets());
                 runtime.gas.loadBudgets(store.world().gasBudgets());
+                runtime.geo.loadCraters(store.world().craters());
             } catch (IOException e) {
                 throw new IOException("world.json: " + e.getMessage());
             }
@@ -642,6 +643,7 @@ public final class WorldRuntime implements AutoCloseable {
         store.world().heatBudget(heat.budget.isZero() ? null : heat.budget.toJson());
         if (caves.dirty()) store.world().lavaPockets(caves.toJson());
         store.world().gasBudgets(gas.budgetsToJson());
+        store.world().craters(geo.cratersToJson());
         store.world().settings(settings.overrides());
         // a volcano.json that could not be written is written again, whether the volcano changed since or not
         for (String name : store.volcanoes().takeFailed()) {

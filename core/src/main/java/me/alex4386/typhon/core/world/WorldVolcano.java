@@ -472,13 +472,14 @@ public final class WorldVolcano {
     /**
      * Forgets a field that holds nothing any more (a deleted vent).
      *
-     * @return false, and nothing happens, while it still holds lava or rock to write
+     * @return false, and nothing happens, while it still holds lava or rock to write, or volume still waits
+     *     at a vent (its column not read yet, or closed)
      */
     public boolean dropLava(String id) {
         LavaField field = world.lava.find(record.uid, id);
         if (field == null) return true;
         LavaField.Stats stats = field.stats();
-        if (stats.cells() > 0 || stats.waitingCells() > 0) return false;
+        if (stats.cells() > 0 || stats.waitingCells() > 0 || stats.pendingM3() > 0) return false;
         world.lava.remove(field);
         return true;
     }

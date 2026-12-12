@@ -27,7 +27,7 @@ import java.util.Locale;
  *   <li><b>Not erupting:</b> the reduced model of the coarse sprint ({@link CoarseSprint}) on a copy of
  *   the state, run to the first dike that reaches the surface: when, where by the dikes' path rule on
  *   the stress field ({@link Plumbing#path}), the style and size of what it would erupt. Or why none
- *   comes.</li>
+ *   comes. The model runs over the plumbing's steps within their budget, not at once.</li>
  *   <li>The cells of the stress field closest to failure, grouped by where they are.</li>
  * </ul>
  *
@@ -76,7 +76,9 @@ public final class Forecast {
         /** The model ran its horizon without one. */
         BEYOND_HORIZON,
         /** A sprint is under way. */
-        SPRINTING
+        SPRINTING,
+        /** The reduced model is still running, over the plumbing's steps: {@link #computedYears} of the horizon so far. */
+        COMPUTING
     }
 
     /** A style the decline passes through, from a time after now (s). */
@@ -111,13 +113,24 @@ public final class Forecast {
     private final Next next;
     private final Why why;
     private final List<Zone> zones;
+    private final double computedYears;
 
     private Forecast(double madeAtS, List<Erupting> erupting, Next next, Why why, List<Zone> zones) {
+        this(madeAtS, erupting, next, why, zones, Double.NaN);
+    }
+
+    private Forecast(double madeAtS, List<Erupting> erupting, Next next, Why why, List<Zone> zones, double computedYears) {
         this.madeAtS = madeAtS;
         this.erupting = erupting;
         this.next = next;
         this.why = why;
         this.zones = zones;
+        this.computedYears = computedYears;
+    }
+
+    /** While the model runs ({@link Why#COMPUTING}): the years of the horizon it has looked through; NaN otherwise. */
+    public double computedYears() {
+        return computedYears;
     }
 
     /** The volcano's age when it was made (s). */
@@ -146,39 +159,83 @@ public final class Forecast {
     // ---- making it ----
 
     /**
-     * The forecast of a volcano under the world's lock.
+     * The forecast of a volcano under the world's lock: the erupting conduits and the reasons none can
+     * come at once; the next eruption from the reduced model the plumbing runs over its steps
+     * ({@link Plumbing#modelForecast}), {@link Why#COMPUTING} until it is done.
      *
      * @param vent only this vent's eruption, or null for every erupting vent
      */
     public static Forecast of(Plumbing p, String vent) {
+        Forecast now = immediate(p, vent);
+        return now != null ? now : p.modelForecast();
+    }
+
+    /** The whole forecast at once, the model run to its end on the caller's thread: for tests, never for a server's tick. */
+    static Forecast now(Plumbing p, String vent) {
+        Forecast now = immediate(p, vent);
+        if (now != null) return now;
+        Job job = new Job(p);
+        job.step(StepBudget.unlimited());
+        return job.result(p);
+    }
+
+    /**
+     * What the forecast says without the reduced model: the erupting conduits, or why no eruption can
+     * come. Null where the next eruption needs the model ({@link Job}).
+     */
+    static Forecast immediate(Plumbing p, String vent) {
         p.ready();
-        List<Zone> zones = zones(p);
         List<Erupting> now = new ArrayList<>();
         ScaleDomain domain = p.domain();
         for (ConduitState c : p.conduits()) {
             if (!c.system.erupting || vent != null && !vent.equals(c.vent)) continue;
             now.add(erupting(p, c, domain));
         }
-        if (!now.isEmpty()) return new Forecast(p.ageS, List.copyOf(now), null, null, zones);
-        if (p.sprinting()) return new Forecast(p.ageS, List.of(), null, Why.SPRINTING, zones);
-        if (!p.enabled || p.dikesHeld()) return new Forecast(p.ageS, List.of(), null, Why.HELD, zones);
+        if (!now.isEmpty()) return new Forecast(p.ageS, List.copyOf(now), null, null, zones(p));
+        if (p.sprinting()) return new Forecast(p.ageS, List.of(), null, Why.SPRINTING, zones(p));
+        if (!p.enabled || p.dikesHeld()) return new Forecast(p.ageS, List.of(), null, Why.HELD, zones(p));
         boolean atLimit = false, excess = false;
         for (Reservoir r : p.reservoirs()) {
             atLimit |= r.overpressurePa() >= r.ruptureLimitPa();
             excess |= r.excessM3 > 0;
         }
-        if (!(p.siteSupplyM3PerS() > 0) && !atLimit) return new Forecast(p.ageS, List.of(), null, excess ? Why.PRESSURE_FALLING : Why.NO_SUPPLY, zones);
-        CoarseSprint model = new CoarseSprint(p, domain, HORIZON_YEARS, false);
-        try {
-            model.run(StepBudget.unlimited());
-        } finally {
-            model.restore(); // the bodies get back the excess its column took: the world is as it was
+        if (!(p.siteSupplyM3PerS() > 0) && !atLimit) return new Forecast(p.ageS, List.of(), null, excess ? Why.PRESSURE_FALLING : Why.NO_SUPPLY, zones(p));
+        return null;
+    }
+
+    /**
+     * The reduced model run for a forecast: up to {@link #HORIZON_YEARS} of it, which can take a good
+     * part of a second, so it runs over the plumbing's steps within their budget ({@code Plumbing.step})
+     * and the forecast says it is being made meanwhile. It counts the bodies' excess and takes nothing
+     * from them, so the world goes on as it would while it runs.
+     */
+    static final class Job {
+        final CoarseSprint model;
+
+        Job(Plumbing p) {
+            p.ready();
+            model = new CoarseSprint(p, p.domain(), HORIZON_YEARS, false, false);
         }
-        if (!model.atEruption) {
-            Why why = model.blocked || model.body.volumeM3 == 0 && locked(p) ? Why.LOCKED_UP : Why.BEYOND_HORIZON;
-            return new Forecast(p.ageS, List.of(), null, why, zones);
+
+        /** Runs the model within the budget; true when it is done. */
+        boolean step(StepBudget work) {
+            return model.finished || model.run(work);
         }
-        return new Forecast(p.ageS, List.of(), next(p, model, domain), null, zones);
+
+        /** The forecast it made, dated from when the model read the volcano. */
+        Forecast result(Plumbing p) {
+            CoarseSprint m = model;
+            if (!m.atEruption) {
+                Why why = m.blocked || m.body.volumeM3 == 0 && locked(p) ? Why.LOCKED_UP : Why.BEYOND_HORIZON;
+                return new Forecast(m.ageAtStartS, List.of(), null, why, zones(p));
+            }
+            return new Forecast(m.ageAtStartS, List.of(), next(p, m, p.domain()), null, zones(p));
+        }
+
+        /** The forecast while it runs: how far the model has looked ahead. */
+        Forecast computing(Plumbing p) {
+            return new Forecast(p.ageS, List.of(), null, Why.COMPUTING, zones(p), model.doneS / Plumbing.YEAR_S);
+        }
     }
 
     /** Whether the volcano has bodies and every one is too crystalline to move. */
@@ -382,6 +439,7 @@ public final class Forecast {
             return (low > 0 ? "eruption in " + Durations.text(low) + " to " + Durations.text(high) : "eruption due, within " + Durations.text(high))
                     + " at " + next.where();
         }
+        if (why == Why.COMPUTING) return String.format(Locale.ROOT, "being made, %.0f of %.0f years looked at", computedYears, HORIZON_YEARS);
         return "no eruption: " + reason(why);
     }
 
@@ -393,6 +451,7 @@ public final class Forecast {
             case HELD -> "dikes are held (mode or hold)";
             case BEYOND_HORIZON -> String.format(Locale.ROOT, "none within %.0f years", HORIZON_YEARS);
             case SPRINTING -> "a sprint is under way";
+            case COMPUTING -> "the model is still running";
         };
     }
 }

@@ -7,10 +7,14 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 /**
  * What the coarse sprint costs: 10 000 years of the default site (a 1e10 m³ source at 0.05 m³/s
  * under the default crust). The plan's target is under 10 s of wall time for the model and its
- * write-back together; like the other benchmarks this one reports and does not assert.
+ * write-back together. It is an acceptance item, and the forecast's horizon rests on it, so when the
+ * benchmark runs it asserts the target and that the ticked sprint's books close.
  */
 @Tag("benchmark")
 class SprintBenchmark {
@@ -60,6 +64,9 @@ class SprintBenchmark {
         report.row("%-44s volume %.2e, energy %.2e of what came in", "what the books do not account for", Math.abs(ticked.volumeGap()) / supplied,
                 Math.abs(books.gap()) / books.in());
         report.write();
+        assertTrue(total < TARGET_WALL_S, String.format("10 000 y took %.2f s, the target is %.0f s", total, TARGET_WALL_S));
+        assertEquals(0, ticked.volumeGap(), 1e-6 * supplied, "the volume books close");
+        assertEquals(0, books.gap() / books.in(), 1e-5, "the energy books close");
     }
 
     private static int columns(CoarseSprint c) {

@@ -57,10 +57,15 @@ class DikeFeaturesTest {
                 if (!any) break;
             }
             assertTrue(day < 400, "all retired after " + day + " days: " + rig.kinds());
+            // each class stood after the freeze, or the order says nothing about it
+            assertTrue(last.containsKey(FeatureKind.GEYSER_CONTINUOUS) || last.containsKey(FeatureKind.GEYSER_PERIODIC), "geysers after the freeze: " + last);
+            assertTrue(last.containsKey(FeatureKind.HOT_SPRING), "springs after the freeze: " + last);
+            assertTrue(last.containsKey(FeatureKind.FUMAROLE), "fumaroles after the freeze: " + last);
             int geysers = Math.max(last.getOrDefault(FeatureKind.GEYSER_CONTINUOUS, -1), last.getOrDefault(FeatureKind.GEYSER_PERIODIC, -1));
-            int springs = last.getOrDefault(FeatureKind.HOT_SPRING, -1), fumaroles = last.getOrDefault(FeatureKind.FUMAROLE, -1);
-            // the days are samples: springs and fumaroles that retire within one of each other retire together
-            assertTrue(geysers <= springs && springs <= fumaroles + 1, "geysers, then springs, then fumaroles: last seen on days " + last);
+            int springs = last.get(FeatureKind.HOT_SPRING), fumaroles = last.get(FeatureKind.FUMAROLE);
+            // the days are samples: springs and fumaroles that retire within one of each other retire
+            // together (the rig's springs last to day 307, its fumaroles to day 306)
+            assertTrue(geysers < springs && springs <= fumaroles + 1, "geysers, then springs, then fumaroles: last seen on days " + last);
         }
     }
 }

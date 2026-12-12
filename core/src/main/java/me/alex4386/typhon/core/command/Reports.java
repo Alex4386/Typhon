@@ -205,7 +205,12 @@ public final class Reports {
             j.addProperty("where", n.where());
             o.add("next", j);
         }
-        if (fc.why() != null) {
+        if (fc.why() == Forecast.Why.COMPUTING) {
+            // the model runs over the volcano's steps, not in the command
+            b.line("The next eruption is being worked out: the model has looked %.0f of %.0f years ahead. Ask again in a moment.",
+                    fc.computedYears(), Forecast.HORIZON_YEARS);
+            o.addProperty("computingYears", fc.computedYears());
+        } else if (fc.why() != null) {
             b.line("No eruption expected: %s.", Forecast.reason(fc.why()));
             o.addProperty("noEruption", fc.why().name().toLowerCase(Locale.ROOT));
         }
