@@ -20,6 +20,7 @@ final class HandOver implements ResumableJob<Void> {
     final Sheet sheet;
     /** The geometry the sheet was laid out in: a re-scale freezes the sheets before it changes. */
     private ScaleDomain domain;
+    private Sheet.FootprintBuilder building;
     private Sheet.Footprint cells;
     private Magma magma;
     private double volume, enthalpy;
@@ -31,7 +32,7 @@ final class HandOver implements ResumableJob<Void> {
         this.sheet = sheet;
         this.domain = domain;
         // where its cells are is taken now, in the geometry it was laid out in
-        if (domain != null && sheet.volumeM3 > 0) cells = sheet.footprint(plumbing.world.cells);
+        if (domain != null && sheet.volumeM3 > 0) building = sheet.footprintBuilder(plumbing.world.cells);
     }
 
     @Override
@@ -57,12 +58,20 @@ final class HandOver implements ResumableJob<Void> {
                 phase = DONE;
                 return true;
             }
+            // its cells are listed a piece at a time before anything is handed over
+            if (cells == null) {
+                if (building == null) building = sheet.footprintBuilder(world.cells);
+                Sheet.Footprint f = building.step(work);
+                if (f == null) return false;
+                building = null;
+                cells = f;
+                if (work.spent()) return false;
+            }
             if (domain == null) domain = plumbing.domain();
             plumbing.deform(sheet, domain);
             magma = sheet.magma(world.cells);
             volume = sheet.volumeM3;
             enthalpy = sheet.enthalpyJ;
-            if (cells == null) cells = sheet.footprint(world.cells);
             phase = INTRUDE;
             at = 0;
         }

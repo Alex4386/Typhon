@@ -99,18 +99,52 @@ public final class Dike extends Sheet {
 
     void forEachCell(ScaleDomain domain, CellVisitor visitor) {
         if (domain == null) return;
-        CellGrid grid = domain.grid;
-        int y0 = (int) Math.floor(domain.scale.yAtElevation(baseM)), y1 = Math.max(y0, (int) Math.ceil(domain.scale.yAtElevation(tipM)) - 1);
-        double extent = breadthM + lateralM, block = domain.scale.horizontalMetresPerBlock();
-        int along = Math.max(1, (int) Math.round(extent / grid.dxM()));
-        double share = 1.0 / (along * (y1 - y0 + 1)), cos = Math.cos(strikeRad), sin = Math.sin(strikeRad);
-        for (int a = 0; a < along; a++) {
-            double s = alongMinM() + (a + 0.5) / along * extent;
-            for (int y = y0; y <= y1; y++) {
-                double f = y1 == y0 ? 0 : (double) (y - y0) / (y1 - y0);
-                double x = baseX + (tipX - baseX) * f + s * cos / block, z = baseZ + (tipZ - baseZ) * f + s * sin / block;
-                visitor.cell((int) Math.floor(x), y, (int) Math.floor(z), share);
-            }
+        Cells c = new Cells(domain);
+        for (long i = 0; i < c.total; i++) c.visit(i, visitor);
+    }
+
+    @Override
+    FootprintBuilder footprintBuilder(MagmaCells cells) {
+        ScaleDomain domain = Plumbing.domainOf(cells, baseX, baseZ);
+        Footprint f = new Footprint();
+        if (domain == null) return work -> f;
+        Cells c = new Cells(domain);
+        return builder(c.total, i -> {
+            c.visit(i, f::add);
+            return true;
+        }, f);
+    }
+
+    /** The cells of the blade as it is when this is made, numbered along it, then up: {@link #forEachCell}'s order. */
+    private final class Cells {
+        final int y0, y1, along;
+        final long total;
+        final double extent, block, share, cos, sin, alongMin, baseX, baseZ, tipX, tipZ;
+
+        Cells(ScaleDomain domain) {
+            CellGrid grid = domain.grid;
+            y0 = (int) Math.floor(domain.scale.yAtElevation(baseM));
+            y1 = Math.max(y0, (int) Math.ceil(domain.scale.yAtElevation(tipM)) - 1);
+            extent = breadthM + lateralM;
+            block = domain.scale.horizontalMetresPerBlock();
+            along = Math.max(1, (int) Math.round(extent / grid.dxM()));
+            share = 1.0 / (along * (y1 - y0 + 1));
+            cos = Math.cos(strikeRad);
+            sin = Math.sin(strikeRad);
+            alongMin = alongMinM();
+            baseX = Dike.this.baseX;
+            baseZ = Dike.this.baseZ;
+            tipX = Dike.this.tipX;
+            tipZ = Dike.this.tipZ;
+            total = (long) along * (y1 - y0 + 1);
+        }
+
+        void visit(long i, CellVisitor visitor) {
+            int n = y1 - y0 + 1, a = (int) (i / n), y = y0 + (int) (i % n);
+            double s = alongMin + (a + 0.5) / along * extent;
+            double f = y1 == y0 ? 0 : (double) (y - y0) / (y1 - y0);
+            double x = baseX + (tipX - baseX) * f + s * cos / block, z = baseZ + (tipZ - baseZ) * f + s * sin / block;
+            visitor.cell((int) Math.floor(x), y, (int) Math.floor(z), share);
         }
     }
 

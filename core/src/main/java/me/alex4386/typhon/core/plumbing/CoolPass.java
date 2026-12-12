@@ -6,7 +6,7 @@ import me.alex4386.typhon.core.platform.BlockKind;
 
 /**
  * One delivery of a sheet's heat to its walls ({@code Plumbing.cool}), worked within the step budget
- * over as many steps as it needs: the walls are weighed (each cell by how much colder it is than the
+ * over as many steps as it needs: the cells the sheet crosses are listed, the walls are weighed (each cell by how much colder it is than the
  * sheet), the heat is given, then the sheet is drawn into its cells again. The heat a delivery gives
  * is fixed when the weighing ends, and leaves the sheet cell by cell as it lands, so the energy books
  * hold at every step and a save in the middle loses nothing ({@link Sheet#write} owes the rest to the
@@ -23,8 +23,10 @@ final class CoolPass implements ResumableJob<Boolean> {
     private final double hot;
     /** The sheet age the delivery brings the heat up to. Set to 0 when the sheet's clock starts again (an eruption through it). */
     double toAgeS;
-    private final Sheet.Footprint cells;
-    private final double[] weight;
+    /** Builds the cells it is delivered to, a piece at a time, from the sheet as it was when the delivery began. */
+    private Sheet.FootprintBuilder building;
+    private Sheet.Footprint cells;
+    private double[] weight;
     private int phase, at;
     private double wall, shares, joules, given;
     private float fraction;
@@ -35,8 +37,7 @@ final class CoolPass implements ResumableJob<Boolean> {
         this.s = s;
         this.toAgeS = s.ageS;
         this.hot = s.temperatureC(plumbing.world.cells);
-        this.cells = s.footprint(plumbing.world.cells);
-        this.weight = new double[cells.n];
+        this.building = s.footprintBuilder(plumbing.world.cells);
     }
 
     /** Whether heat is being given: what is left of it is owed if the sheet is saved now. */
@@ -56,6 +57,14 @@ final class CoolPass implements ResumableJob<Boolean> {
     @Override
     public boolean step(StepBudget work) {
         PlumbingWorld world = plumbing.world;
+        if (building != null) {
+            Sheet.Footprint f = building.step(work);
+            if (f == null) return false;
+            building = null;
+            cells = f;
+            weight = new double[f.n];
+            if (work.spent() && f.n > 0) return false;
+        }
         if (phase == WEIGH) {
             // each visit's weight is taken before any heat is given, so that the weights sum to one
             while (at < cells.n) {

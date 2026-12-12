@@ -108,6 +108,33 @@ public abstract class Sheet {
         return f;
     }
 
+    /**
+     * Builds a {@link Footprint} a piece at a time within the step budget. The sheet's geometry is
+     * taken when the builder is made, so a sheet that moves meanwhile does not mix two shapes.
+     */
+    interface FootprintBuilder {
+        /** Adds cells while the budget lasts (some at least); the footprint once complete, else null. */
+        Footprint step(me.alex4386.typhon.core.job.StepBudget work);
+    }
+
+    /** A builder of the footprint {@link #forEachCell} visits now; this one takes it whole (overridden where it can be large). */
+    FootprintBuilder footprintBuilder(MagmaCells cells) {
+        Footprint f = footprint(cells);
+        return work -> f;
+    }
+
+    /** A builder over cells numbered 0 to {@code total}, each visited by {@code visit} (cells to add to). */
+    static FootprintBuilder builder(long total, java.util.function.LongPredicate visit, Footprint f) {
+        long[] at = {0};
+        return work -> {
+            while (at[0] < total) {
+                if (visit.test(at[0]++)) work.work(1);
+                if ((at[0] & 15) == 0 && work.spent() && at[0] < total) return null;
+            }
+            return f;
+        };
+    }
+
     /** Share of a crossed cell's volume the sheet fills. */
     public abstract double cellFraction(MagmaCells cells);
 

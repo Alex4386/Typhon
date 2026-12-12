@@ -55,6 +55,31 @@ public final class Sill extends Sheet {
         }
     }
 
+    /** The same cells as {@link #forEachCell}, in its order, counted and then visited a piece at a time. */
+    @Override
+    FootprintBuilder footprintBuilder(MagmaCells cells) {
+        Footprint f = new Footprint();
+        ScaleDomain domain = Plumbing.domainOf(cells, x, z);
+        if (domain == null) return work -> f;
+        CellGrid grid = domain.grid;
+        int size = 1 << grid.shift, y = (int) Math.floor(domain.scale.yAtElevation(elevationM));
+        double x = this.x, z = this.z, r = radiusM / domain.scale.horizontalMetresPerBlock();
+        int x0 = Math.floorDiv((int) Math.floor(x - r), size), x1 = Math.floorDiv((int) Math.floor(x + r), size);
+        int z0 = Math.floorDiv((int) Math.floor(z - r), size), z1 = Math.floorDiv((int) Math.floor(z + r), size);
+        int cx0 = Math.floorDiv((int) Math.floor(x), size), cz0 = Math.floorDiv((int) Math.floor(z), size), nx = x1 - x0 + 1;
+        long box = (long) nx * (z1 - z0 + 1);
+        int[] count = {0};
+        return builder(2 * box, i -> {
+            long k = i % box;
+            int cz = z0 + (int) (k / nx), cx = x0 + (int) (k % nx);
+            double dx = (cx + 0.5) * size - x, dz = (cz + 0.5) * size - z;
+            if (dx * dx + dz * dz > r * r && !(cx == cx0 && cz == cz0)) return false;
+            if (i < box) count[0]++;
+            else f.add(cx * size, y, cz * size, 1.0 / count[0]);
+            return true;
+        }, f);
+    }
+
     @Override
     public double cellFraction(MagmaCells cells) {
         ScaleDomain domain = Plumbing.domainOf(cells, x, z);
