@@ -65,8 +65,11 @@ import java.util.function.Consumer;
  * <p>Deterministic: the walks, the queue and the transfer have a fixed order; nothing is random. The
  * tests, the lap that brings the tracked cells' shapes to new geometry and the pore-pressure charge are
  * bounded by the engine's {@link StepBudget} and go on in the next step (so a slow server tests some
- * cells a step later than a fast one). A walk counts its samples on the budget but runs to its end
- * (flagged).
+ * cells a step later than a fast one). The walks are bounded by it too: a walk is queued with the
+ * geometry and strength it was asked for, goes on cube by cube in the order of the recursion it
+ * stands for, and the walks finish in the order they were asked for. While a walk is left, the
+ * cells are not tested and nothing is charged from the heap: they wait for the walks, so a cell is
+ * never taken to be up to date while a walk that reaches it is still to come.
  */
 public final class Seismicity {
     /** Bound constants of the terms, checked by the tests over the half-space (eigenvalue bound over the stated form). */
@@ -359,18 +362,27 @@ public final class Seismicity {
      * blocks {x, y, z}. Ties by key, so the order is fixed.
      */
     public List<int[]> closest(int n) {
-        long[] keys = tracked.keySet().toLongArray();
-        java.util.Arrays.sort(keys);
-        ArrayList<Tracked> all = new ArrayList<>();
-        for (long k : keys) {
-            Tracked t = tracked.get(k);
-            if (marginNow(t) == marginNow(t)) all.add(t);
-        }
-        all.sort(java.util.Comparator.comparingDouble(this::marginNow));
         List<int[]> out = new ArrayList<>();
-        for (int i = 0; i < Math.min(n, all.size()); i++) out.add(new int[] {all.get(i).x, all.get(i).y, all.get(i).z});
+        if (n <= 0) return out;
+        // the n lowest margins, ties by key, kept in a heap of n with the worst of them on top: no sort of every tracked cell
+        java.util.Comparator<Pick> order = (a, b) -> a.margin != b.margin ? Double.compare(a.margin, b.margin) : Long.compare(a.key, b.key);
+        java.util.PriorityQueue<Pick> best = new java.util.PriorityQueue<>(n + 1, order.reversed());
+        for (it.unimi.dsi.fastutil.longs.Long2ObjectMap.Entry<Tracked> e : tracked.long2ObjectEntrySet()) {
+            Tracked t = e.getValue();
+            double margin = marginNow(t);
+            if (margin != margin) continue;
+            Pick p = new Pick(margin, e.getLongKey(), t);
+            if (best.size() == n && order.compare(p, best.peek()) >= 0) continue;
+            best.add(p);
+            if (best.size() > n) best.poll();
+        }
+        ArrayList<Pick> picks = new ArrayList<>(best);
+        picks.sort(order);
+        for (Pick p : picks) out.add(new int[] {p.t.x, p.t.y, p.t.z});
         return out;
     }
+
+    private record Pick(double margin, long key, Tracked t) {}
 
     /** The water patch of a column stepped: the pore pressure of its cells may have changed. */
     public void poreChanged(long patchKey) {
@@ -457,12 +469,17 @@ public final class Seismicity {
         double linear = diff();
         for (double[] l : loads) walk(new LoadBound(l[0], l[1], l[2]));
         loads.clear();
+        charged += linear;
+        if (!walks(budget)) {
+            // walks are left: the tests, the charges and the shapes wait for them (next step)
+            this.budget = StepBudget.unlimited();
+            return;
+        }
         if (shapesStale) {
             shapesStale = false;
             if (shapeKeys == null) startShapes();
             else shapeAgain = true;
         }
-        charged += linear;
         dueLinear();
         // the pore pressures queue what they can break, then the queue is tested; the rest goes on next step
         chargePore(budget);
@@ -788,33 +805,83 @@ public final class Seismicity {
         if (j1 < j0) return;
         int span = Math.max(Math.max(i1 - i0, k1 - k0), j1 - j0) + 1, s = Integer.highestOneBit(span);
         if (s < span) s <<= 1;
-        for (int j = Math.floorDiv(j0, s) * s; j <= j1; j += s)
-            for (int k = Math.floorDiv(k0, s) * s; k <= k1; k += s)
-                for (int i = Math.floorDiv(i0, s) * s; i <= i1; i += s) descend(b, reach, i, j, k, s);
+        Walk w = new Walk(b, reach);
+        // the top cubes go on the stack last first, so that they come off in the order of the loops
+        int ja = Math.floorDiv(j0, s) * s, ka = Math.floorDiv(k0, s) * s, ia = Math.floorDiv(i0, s) * s;
+        int nj = (j1 - ja) / s, nk = (k1 - ka) / s, ni = (i1 - ia) / s;
+        for (int j = ja + nj * s; j >= ja; j -= s)
+            for (int k = ka + nk * s; k >= ka; k -= s)
+                for (int i = ia + ni * s; i >= ia; i -= s) w.push(i, j, k, s);
+        pending.addLast(w);
     }
 
-    private void descend(Bound b, double reach, int i, int j, int k, int s) {
-        if (j + s <= bottomY) return;
-        double cellM = size * metresPerBlock;
-        double e = (i + s / 2.0) * cellM, n = -(k + s / 2.0) * cellM, u = scale.elevationM(j + s / 2.0);
-        double hx = s * cellM / 2, hy = (scale.elevationM(j + s) - scale.elevationM(j)) / 2;
-        double near = Math.max(0, b.rho(e, n, u) - Math.sqrt(2 * hx * hx + hy * hy));
-        if (near > reach) return;
-        double unit = Math.min(dxM, scale.undergroundMetresPerBlock());
-        double want = Math.max(1, Math.max(near, b.rhoFloor()) / (4 * unit));
-        if (s == 1 || s <= want) {
-            sample(b, i * size, j, k * size);
-            return;
+    /** A walk asked for and not done: its change, and the cubes still to visit (i, j, k, size), the next on top. */
+    private static final class Walk {
+        final Bound b;
+        final double reach;
+        int[] stack = new int[64];
+        int top;
+
+        Walk(Bound b, double reach) {
+            this.b = b;
+            this.reach = reach;
         }
-        int h = s >> 1;
-        for (int dj = 0; dj < 2; dj++)
-            for (int dk = 0; dk < 2; dk++)
-                for (int di = 0; di < 2; di++) descend(b, reach, i + di * h, j + dj * h, k + dk * h, h);
+
+        void push(int i, int j, int k, int s) {
+            if (top + 4 > stack.length) stack = java.util.Arrays.copyOf(stack, stack.length * 2);
+            stack[top++] = i;
+            stack[top++] = j;
+            stack[top++] = k;
+            stack[top++] = s;
+        }
+    }
+
+    private final java.util.ArrayDeque<Walk> pending = new java.util.ArrayDeque<>();
+
+    /** Walks left from earlier steps or this one. */
+    public int pendingWalks() {
+        return pending.size();
+    }
+
+    /**
+     * Goes on with the walks while the budget lasts, cube by cube: a cube near enough to the change is
+     * split in eight (pushed so that they come off in the recursion's order), else it is one sample.
+     *
+     * @return whether every walk is done
+     */
+    private boolean walks(StepBudget budget) {
+        double cellM = size * metresPerBlock, unit = Math.min(dxM, scale.undergroundMetresPerBlock());
+        while (!pending.isEmpty()) {
+            if (budget.spent()) return false;
+            Walk w = pending.peekFirst();
+            if (w.top == 0) {
+                pending.pollFirst();
+                continue;
+            }
+            int s = w.stack[--w.top], k = w.stack[--w.top], j = w.stack[--w.top], i = w.stack[--w.top];
+            budget.work(1);
+            if (j + s <= bottomY) continue;
+            Bound b = w.b;
+            double e = (i + s / 2.0) * cellM, n = -(k + s / 2.0) * cellM, u = scale.elevationM(j + s / 2.0);
+            double hx = s * cellM / 2, hy = (scale.elevationM(j + s) - scale.elevationM(j)) / 2;
+            double near = Math.max(0, b.rho(e, n, u) - Math.sqrt(2 * hx * hx + hy * hy));
+            if (near > w.reach) continue;
+            double want = Math.max(1, Math.max(near, b.rhoFloor()) / (4 * unit));
+            if (s == 1 || s <= want) {
+                sample(b, i * size, j, k * size);
+                continue;
+            }
+            int h = s >> 1;
+            for (int dj = 1; dj >= 0; dj--)
+                for (int dk = 1; dk >= 0; dk--)
+                    for (int di = 1; di >= 0; di--) w.push(i + di * h, j + dj * h, k + dk * h, h);
+        }
+        return true;
     }
 
     private void sample(Bound b, int x, int y, int z) {
         if (y < bottomY) return;
-        budget.work(1); // counted: a long walk leaves less of the step to the tests (a walk itself runs to its end, flagged)
+        budget.work(1); // a walk stops where the budget does and goes on next step
         double xc = x + size / 2.0, zc = z + size / 2.0, elevation = scale.elevationM(y + 0.5);
         double e = xc * metresPerBlock, n = -zc * metresPerBlock;
         if (elevation >= ground(xc, zc) || inBody(e, n, elevation)) return;
@@ -872,12 +939,28 @@ public final class Seismicity {
 
     /** Builds the heap again from the levels of the tracked cells: the stale entries go. */
     private void compact() {
-        heapSize = 0;
-        long[] keys = tracked.keySet().toLongArray();
-        java.util.Arrays.sort(keys);
-        for (long k : keys) {
+        // the live entries (a tracked cell at the level it has now, once) stay, in place; then the heap is built bottom up. The
+        // order the heap gives does not depend on how it was built: (level, key) orders every entry
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet kept = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        int n = 0;
+        for (int i = 0; i < heapSize; i++) {
+            long k = heapKey[i];
             Tracked t = tracked.get(k);
-            if (t.level < Double.POSITIVE_INFINITY) push(t.level, k);
+            if (t == null || t.level != heapLevel[i] || !kept.add(k)) continue;
+            heapLevel[n] = heapLevel[i];
+            heapKey[n++] = k;
+        }
+        heapSize = n;
+        for (int i = n / 2 - 1; i >= 0; i--) {
+            int j = i;
+            while (true) {
+                int l = 2 * j + 1, r = l + 1, m = j;
+                if (l < heapSize && before(l, m)) m = l;
+                if (r < heapSize && before(r, m)) m = r;
+                if (m == j) break;
+                swap(j, m);
+                j = m;
+            }
         }
     }
 
