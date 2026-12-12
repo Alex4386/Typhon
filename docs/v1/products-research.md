@@ -986,6 +986,124 @@ Stale text to fix: `punishing-hazards.md` "Tilt" still has `kB` and `hitMemoryDa
 `v0-parity.md:140` still calls sentient bombs a drop candidate; rods as counterplay
 (`punishing-hazards.md:347`) hold only with real host strikes (step 9), not packet bolts.
 
+## Owner decisions of 2026-12-12
+
+These win over the recommendations below and the text above.
+
+General rules:
+- v0 shortcuts and settings existed because no simulation model was possible. Replace them with
+  physics; do not ask again for each one.
+- Every eruption style (jet, Strombolian, Vulcanian, Plinian, Surtseyan, dome) is fully
+  controllable in manual and guided modes. A style that must keep going is held by physics:
+  the solver holds the values that keep it cycling (for example the plug re-forming for
+  repeated Vulcanian blasts), like ManualHold holds influx equal to outflow.
+- Display scales, display speeds and presentation aids are settings, each on its own toggle.
+
+Decisions by question number:
+1. Wind: per-world profile with climate defaults, varied by vanilla weather (flagged). Wind,
+   rain and pressure come through one atmosphere-input interface with a custom-input API, so a
+   weather or climate mod (tornado mods and the like) can drive them.
+2. Column height: physics and fallout at true height. First research showing the column and
+   ash cloud true-scale with post effects (vanilla resource-pack shaders; Iris or Veil in the
+   mod). Only if that fails, a display-compression setting for vanilla impostors.
+3. Partial collapse: interpolate across the Carazzo 2008 band (flagged);
+   `collapseRichardson` only as a test reference.
+4. Fast products: display time dilation as a setting (bombs about 1-3 s by default; PDC,
+   avalanche and column honest by default, also adjustable). Display is queued animation
+   records per player with foveated priority: near, in view or affecting the player first and
+   in full detail; far and out of view at lower detail or dropped under the bandwidth budget.
+5. Ash display: `scale.ashDisplayThickness` per world; thinner ash shown by the packet-painted
+   ash-fog biome on vanilla and drawn by the mod.
+6. Hit area: a setting. On (default): a built block is 1 m², players at their real body size.
+   Off: world scale (a block face is 100 m²).
+7. PDC: two-layer shallow water, off-thread on a terrain snapshot, applied in budgeted pieces.
+   The parcel model only as a fallback setting.
+8. Tree size for toppling: a mode setting. Real species sizes (default), apparent (blocks x
+   1 m) or world (blocks x 10 m).
+9. Tubes and voids: true scale; a presentation setting (default on) shows a void of at least
+   X m as a one-block passage; X is a setting.
+10. One deposit ledger for lava, tephra, PDC, avalanche and ballistic deposits (layers with
+    thickness and temperature, age, substrate). The mod draws the layer sequence
+    (stratigraphy) inside blocks and on cut faces.
+11. Shares: DEPOSIT writer class 12.5 % taken half from LAVA and half from MAGMA; products
+    engine split column 0.1, bombs 0.25, tephra 0.25, off-thread apply 0.4. Re-tune after the
+    tick-guard measurements.
+12. Off-thread: tephra sums, PDC, avalanche and lahars on a worker pool over snapshots; small
+    flows sliced on the tick. Optimize as far as possible (algorithms, adaptive grids,
+    incremental recompute, data layout, SIMD-friendly loops, a benchmark per product).
+13. Domes emerge: remove the lava/dome split and the dome-collapse shortcut, lift the 0.55
+    crystal cap to `MAX_PACKING`, Iverson 2006 plug; spine height limited only by failure.
+14. One plug-failure explosion model; drop `explosion.size` and `damageSize`; blast wave by
+    scaled distance; no dice.
+15. Caldera by 4τR with stick-slip during the eruption; no `!erupting` gate, no fixed
+    `rock.roofStrength`.
+16. No manual forcing of collapses.
+17. Collapse-sector tilt toward player builds: a gamification option, off by default.
+18. Palette: spatter folded into SCORIA; RED_SCORIA on blackstone; new DEBRIS (vanilla gravel,
+    hummocks keep their source kind); lapilli by type (pumice, scoria, lithic gravel). No
+    underwater stand-in: `BlockFormEvent` (Paper) and `ConcretePowderBlockMixin` (Fabric)
+    already keep our powder from hardening in water.
+19. Jet, Strombolian and steam-blast bombs first; magmatic Vulcanian bombs with the dome plug.
+20. No interim Paper bomb path.
+21. Rootless and littoral cones, by physics.
+22. Laze: HCL gas only where lava meets seawater (ocean biomes).
+23. Tube downcutting: Kauahikaua 1998, about 10 cm/day, flagged; replaceable by a thermal
+    erosion calculation.
+24. Lightning: vent and in-plume flashes as packet bolts; ground strikes as real host strikes
+    under the plume; rate fitted to Hargie 2019 and Behnke & McNutt 2014, Price & Rind as
+    fallback, flagged; thunder and flashes come first.
+25. Upper gas layer with vog, acid rain and the sulfate veil (step 31); the column leaves an
+    injection hook. Vanilla shows haze with resource-pack post-processing.
+26. Fissures: one line-source plume per cluster at first, per-segment plumes as segments
+    separate; one launcher per segment; curtain of fire from the launchers.
+    Also: in dynamics, very high chamber pressure opens a flank fissure instead of a crater
+    eruption (S8 stress decides where). Guided and manual can hold the eruption at the crater
+    (or ask for a flank fissure).
+27. Rain: live vanilla weather through `HostWorld`, intensity from biome rainfall statistics
+    (flagged), through the same atmosphere-input interface as wind.
+28. Tsunami out of this stage (mass entering the sea is recorded); dammed lakes with lahars.
+29. Fluorine varies strongly by volcano (Witham et al. 2005; Jones & Gislason 2008). Add F to
+    the magma composition like Cl; ash surface F from magma F, gas:ash ratio, grain surface
+    area and plume residence; per-cell ledger value; tunable like other magma inputs. No
+    livestock effect yet.
+30. Ash health: visibility always; mild irritation above the WHO PM10 level, no damage;
+    damage only from PDC heat and asphyxia, clast energy and burial. Add respiratory
+    protection as realism: a dust mask (particles) and a gas mask with filters (SO2, H2S,
+    HCl), both wearing out with exposure. Vanilla: a vanilla base item with item components
+    (equippable, name, optional pack model) and a datapack recipe; Fabric: mod items.
+31. Sulfate veil computed and shown. Separate toggles: world climate cooling (off by
+    default), datapack sky settings, post-process haze. Custom biomes are tinted from their
+    own colours; an option turns painting off for them, or a biome allow/deny list.
+32. CO2 pooling: a later stage with a terrain- and room-aware dense-gas model.
+33. Builder is replaced by a campaign system: a goal (cone height, shield radius, island,
+    caldera, volume, VEI, duration, lava reaching a point) plus a planned sequence of
+    eruptions and repose run by physics, previewed with the coarse model, with progress,
+    retarget and cancel, in manual and guided, with sprint. A one-phase campaign with a stop
+    condition is the old limiter. Framework early in the stage; delete `VolcanoVentBuilder`
+    when it lands.
+34. Delete `bombs.baseY` and `bombs.maxDistance`; show the current maximum bomb reach
+    read-only.
+35. BlueMap markers (bomb reach, PDC energy line, ash isopachs), late, only with BlueMap;
+    core makes the data, the host draws it; the web visualiser uses the same data.
+36. Pumice rafts float by density, drift with wind and flowing water, waterlog and sink by
+    size, strand on shores as PUMICE blocks. Shown as virtual displays; near players, real
+    standable entities (like the Happy Ghast platform) so players can walk on them and the
+    server sees ground. Check which 26.x entity gives a solid top without the mod.
+37. Subglacial: ice and snow blocks over the vent give ice thickness; heat melts ice; meltwater
+    wets the eruption; jokulhlaups with lahars; ice cauldron by sinking the ice blocks.
+38. Succession: per-world speed multiplier, default 10 (1 is real); biome change off by
+    default; catch-up from age on chunk load.
+39. Read the full texts of every **verify** value before each product's commit; values
+    without one stay flagged.
+
+Added by the owner:
+- A world-global terrain gradient system in the shared groundwork: elevation (block
+  resolution where loaded, `SurfaceModel` elsewhere), slope and aspect, flow direction (D8 and
+  D-infinity), flow accumulation, depressions and watersheds. Updated incrementally from the
+  deposit ledger and block changes, propagated downstream within the budget, snapshot-able for
+  off-thread solvers. Lava, PDC, lahars, avalanches, runoff, tephra slumping, raft drift and
+  the later dense-gas model all read it.
+
 ## Owner questions
 
 Each has a recommended answer.
