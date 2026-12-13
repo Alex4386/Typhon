@@ -6,6 +6,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.platform.Palette;
 
 import java.util.Arrays;
 import java.util.function.LongConsumer;
@@ -63,9 +64,9 @@ public final class BlockWriter {
         /** Writes before {@code head} are made; those from it on wait (a flush the budget cut short). */
         int head, n;
         int[] x = new int[16], y = new int[16], z = new int[16];
-        byte[] kind = new byte[16], mode = new byte[16], cls = new byte[16], axis = new byte[16];
+        byte[] kind = new byte[16], mode = new byte[16], cls = new byte[16], axis = new byte[16], silica = new byte[16];
 
-        void add(int cls, int bx, int by, int bz, int kindOrOp, byte mode, byte axis) {
+        void add(int cls, int bx, int by, int bz, int kindOrOp, byte mode, byte axis, byte silica) {
             if (n == x.length) {
                 int size = n * 2;
                 x = Arrays.copyOf(x, size);
@@ -75,6 +76,7 @@ public final class BlockWriter {
                 this.mode = Arrays.copyOf(this.mode, size);
                 this.cls = Arrays.copyOf(this.cls, size);
                 this.axis = Arrays.copyOf(this.axis, size);
+                this.silica = Arrays.copyOf(this.silica, size);
             }
             x[n] = bx;
             y[n] = by;
@@ -82,6 +84,7 @@ public final class BlockWriter {
             kind[n] = (byte) kindOrOp;
             this.mode[n] = mode;
             this.axis[n] = axis;
+            this.silica[n] = silica;
             this.cls[n++] = (byte) cls;
         }
     }
@@ -102,7 +105,7 @@ public final class BlockWriter {
     // scratch of flush
     private int[] px = new int[64], py = new int[64], pz = new int[64], ax = new int[64], ay = new int[64], az = new int[64];
     private BlockKind[] pk = new BlockKind[64];
-    private byte[] pm = new byte[64], pa = new byte[64], ao = new byte[64];
+    private byte[] pm = new byte[64], pa = new byte[64], ps = new byte[64], ao = new byte[64];
     private boolean[] done = new boolean[64];
 
     /** A tick begins: {@code limit} blocks ({@code world.blockWrites}) may be queued until the next. */
@@ -157,24 +160,31 @@ public final class BlockWriter {
 
     /** Queues one block. The allowance is the caller's to respect ({@link #allowance}). */
     public void place(int cls, int x, int y, int z, BlockKind kind, byte mode) {
-        add(cls, x, y, z, kind.ordinal(), mode, HostWorld.AXIS_Y);
+        add(cls, x, y, z, kind.ordinal(), mode, HostWorld.AXIS_Y, NONE);
     }
 
     /** {@link #place}, with the block's axis ({@link HostWorld#AXIS_Y} and the others), for a block that has one. */
     public void place(int cls, int x, int y, int z, BlockKind kind, byte mode, byte axis) {
-        add(cls, x, y, z, kind.ordinal(), mode, axis);
+        add(cls, x, y, z, kind.ordinal(), mode, axis, NONE);
     }
+
+    /** {@link #place}, with the block's axis and the silica class of its composition, for a kind whose block depends on it. */
+    public void place(int cls, int x, int y, int z, BlockKind kind, byte mode, byte axis, Palette.SilicaClass silica) {
+        add(cls, x, y, z, kind.ordinal(), mode, axis, (byte) silica.ordinal());
+    }
+
+    private static final byte NONE = (byte) Palette.SilicaClass.NONE.ordinal();
 
     /** Queues one alteration: {@code op} is the ordinal of an {@code express.Alteration}. */
     public void alter(int cls, int x, int y, int z, int op) {
-        add(cls, x, y, z, op, MODE_ALTER, HostWorld.AXIS_Y);
+        add(cls, x, y, z, op, MODE_ALTER, HostWorld.AXIS_Y, NONE);
     }
 
-    private void add(int cls, int x, int y, int z, int kindOrOp, byte mode, byte axis) {
+    private void add(int cls, int x, int y, int z, int kindOrOp, byte mode, byte axis, byte silica) {
         long key = Keys.column(x >> 4, z >> 4);
         Chunk chunk = chunks.get(key);
         if (chunk == null) chunks.put(key, chunk = new Chunk());
-        chunk.add(cls, x, y, z, kindOrOp, mode, axis);
+        chunk.add(cls, x, y, z, kindOrOp, mode, axis, silica);
         used[cls]++;
         usedTotal++;
     }
@@ -228,6 +238,7 @@ public final class BlockWriter {
         pk = new BlockKind[size];
         pm = new byte[size];
         pa = new byte[size];
+        ps = new byte[size];
         ao = new byte[size];
         done = new boolean[size];
     }
@@ -314,12 +325,13 @@ public final class BlockWriter {
                 pz[places] = z;
                 pk[places] = KINDS[chunk.kind[i]];
                 pa[places] = chunk.axis[i];
+                ps[places] = chunk.silica[i];
                 // a feature's blocks are the game's to finish: potent sulfur and sulfur spikes take their state from their neighbours
                 pm[places++] = mode == HostWorld.MODE_CONVERT ? HostWorld.MODE_CONVERT
                         : chunk.cls[i] == FEATURE ? HostWorld.MODE_UPDATE : HostWorld.MODE_PLACE;
             }
         }
-        if (places > 0) world.place(places, px, py, pz, pk, pm, pa);
+        if (places > 0) world.place(places, px, py, pz, pk, pm, pa, ps);
         if (alters > 0) world.alter(alters, ax, ay, az, ao);
         for (int i = from; i < to; i++) {
             int cls = chunk.cls[i];

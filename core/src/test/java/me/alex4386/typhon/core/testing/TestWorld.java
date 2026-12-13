@@ -87,14 +87,22 @@ public class TestWorld implements HostWorld {
     /** The axis each block was last placed with, where it was not {@link #AXIS_Y}. */
     public final java.util.Map<me.alex4386.typhon.core.platform.BlockPos, Byte> axes = new java.util.HashMap<>();
 
+    /** The silica class each block was last placed with, where it was not {@code NONE}. */
+    public final java.util.Map<me.alex4386.typhon.core.platform.BlockPos, me.alex4386.typhon.core.platform.Palette.SilicaClass> silica =
+            new java.util.HashMap<>();
+
     @Override
-    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, byte[] silica) {
         placeCalls++;
         placedBlocks += n;
         for (int i = 0; i < n; i++) {
             if (modes[i] == MODE_CONVERT && !HostWorld.ground(kind(xs[i], ys[i], zs[i]))) continue;
             set(xs[i], ys[i], zs[i], kinds[i]);
             axis(xs[i], ys[i], zs[i], axes == null ? AXIS_Y : axes[i]);
+            var cls = me.alex4386.typhon.core.platform.Palette.silicaClass(silica, i);
+            var at = new me.alex4386.typhon.core.platform.BlockPos(xs[i], ys[i], zs[i]);
+            if (cls == me.alex4386.typhon.core.platform.Palette.SilicaClass.NONE) this.silica.remove(at);
+            else this.silica.put(at, cls);
         }
     }
 

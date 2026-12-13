@@ -12,7 +12,7 @@ public interface HostWorld {
 
     /** Answers of {@link #probe} for one column. */
     byte STATE_OPEN = 0, STATE_CLOSED = 1, STATE_UNKNOWN = 2;
-    /** Modes of the bulk {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[])}. */
+    /** Modes of the bulk {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[], byte[])}. */
     byte MODE_PLACE = 0, MODE_CONVERT = 1;
     /**
      * As {@link #MODE_PLACE}, and the game is told as it is of a block a player placed: the block and
@@ -21,7 +21,7 @@ public interface HostWorld {
      */
     byte MODE_UPDATE = 2;
     /**
-     * Axes of the bulk {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[])}: the
+     * Axes of the bulk {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[], byte[])}: the
      * direction a block with an axis (basalt, logs) points. Y, the default, is 0, so an array of
      * zeros, or none, stands every block upright.
      */
@@ -89,23 +89,33 @@ public interface HostWorld {
      * <p>{@code axes[i]} ({@link #AXIS_Y}, {@link #AXIS_X} or {@link #AXIS_Z}) is the axis of a block
      * that has one; the host sets it where the block has the property and ignores it elsewhere.
      * Null: every block {@link #AXIS_Y}. Frozen lava passes the normal of its nearest cooling surface,
-     * along which its columns grow.
+     * along which its columns grow; a frozen dike or sill the normal of its walls.
+     *
+     * <p>{@code silica[i]} is the {@link Palette.SilicaClass} ordinal of the block's composition: the
+     * host places the palette entry of the kind and that class ({@link Palette#placedId}). {@code NONE}
+     * (0) for a kind that has one entry. Null: every block {@code NONE}. A kind whose entries differ by
+     * class (ash) must be given its class.
      */
-    void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes);
+    void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, byte[] silica);
 
     /**
-     * {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[])}, and tells which blocks it
+     * {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[], byte[])}, and tells which blocks it
      * left: {@code refused[i]} is set true for each block the host did not write (a convert it skipped,
      * a protected block) and left as it was for the others. The caller clears it first. A host that
      * may leave blocks overrides this; the default writes every block.
      */
-    default void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, boolean[] refused) {
-        place(n, xs, ys, zs, kinds, modes, axes);
+    default void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, byte[] silica, boolean[] refused) {
+        place(n, xs, ys, zs, kinds, modes, axes, silica);
     }
 
-    /** {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[])} with every block {@link #AXIS_Y}. */
+    /** {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[], byte[])} with every block of silica class {@code NONE}. */
+    default void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
+        place(n, xs, ys, zs, kinds, modes, axes, null);
+    }
+
+    /** {@link #place(int, int[], int[], int[], BlockKind[], byte[], byte[], byte[])} with every block {@link #AXIS_Y} and of silica class {@code NONE}. */
     default void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes) {
-        place(n, xs, ys, zs, kinds, modes, null);
+        place(n, xs, ys, zs, kinds, modes, null, null);
     }
 
     /** What lava cannot push aside: the floor a {@link #probe} looks for, and what {@link #MODE_CONVERT} converts. */

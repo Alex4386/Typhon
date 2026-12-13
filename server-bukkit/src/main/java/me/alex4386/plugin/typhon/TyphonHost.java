@@ -28,8 +28,11 @@ import java.util.logging.Level;
 public final class TyphonHost implements Host {
     public static final TyphonHost INSTANCE = new TyphonHost();
 
-    /** The block each kind is placed as, by ordinal: the core's palette. Null for a kind the palette does not place by kind alone. */
-    private static final Material[] PLACED = new Material[BlockKind.values().length];
+    /**
+     * The block each kind is placed as, by kind and silica class ordinal: the core's palette
+     * ({@link Palette#placedId}). Null for a read-only kind, and for a classed kind without a class.
+     */
+    private static final Material[][] PLACED = new Material[BlockKind.values().length][Palette.SilicaClass.values().length];
     /** The kind each block the palette names is read back as. */
     private static final Map<Material, BlockKind> READ = new EnumMap<>(Material.class);
     /** The {@link Palette#idNumber} of each material, by ordinal; -1 for a material the palette does not name. */
@@ -38,10 +41,11 @@ public final class TyphonHost implements Host {
     static {
         java.util.Arrays.fill(ID_NUMBERS, (byte) -1);
         for (String id : Palette.ids()) ID_NUMBERS[material(id).ordinal()] = (byte) Palette.idNumber(id);
-        for (BlockKind kind : BlockKind.values()) {
-            String id = Palette.placed(kind);
-            if (id != null) PLACED[kind.ordinal()] = material(id);
-        }
+        for (BlockKind kind : BlockKind.values())
+            for (Palette.SilicaClass silica : Palette.SilicaClass.values()) {
+                String id = Palette.placedId(kind, silica);
+                if (id != null) PLACED[kind.ordinal()][silica.ordinal()] = material(id);
+            }
         for (Map.Entry<String, BlockKind> entry : Palette.naturalIds().entrySet()) READ.put(material(entry.getKey()), entry.getValue());
     }
 
@@ -402,16 +406,16 @@ public final class TyphonHost implements Host {
         }
 
         @Override
-        public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
-            place(n, xs, ys, zs, kinds, modes, axes, null);
+        public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, byte[] silica) {
+            place(n, xs, ys, zs, kinds, modes, axes, silica, null);
         }
 
         @Override
-        public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, boolean[] refused) {
+        public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, byte[] silica, boolean[] refused) {
             for (int i = 0; i < n; i++) {
                 BlockKind kind = kinds[i];
-                Material material = PLACED[kind.ordinal()];
-                if (material == null) throw new IllegalArgumentException(kind + " is not placed by kind alone");
+                Material material = PLACED[kind.ordinal()][silica == null ? 0 : silica[i]];
+                if (material == null) throw new IllegalArgumentException(kind + " is not placed without its silica class");
                 Block block = world.getBlockAt(xs[i], ys[i], zs[i]);
                 Material chosen = material;
                 if (modes[i] == MODE_CONVERT) {

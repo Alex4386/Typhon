@@ -32,8 +32,11 @@ import java.util.Map;
 
 /** A dimension of a Fabric server (integrated or dedicated) as the simulation core sees it. */
 public record FabricWorld(ServerLevel level) implements HostWorld {
-    /** The block each kind is placed as, by ordinal: the core's palette. Null for a kind the palette does not place by kind alone. */
-    private static final Block[] PLACED = new Block[BlockKind.values().length];
+    /**
+     * The block each kind is placed as, by kind and silica class ordinal: the core's palette
+     * ({@link Palette#placedId}). Null for a read-only kind, and for a classed kind without a class.
+     */
+    private static final Block[][] PLACED = new Block[BlockKind.values().length][Palette.SilicaClass.values().length];
     /** The kind each block the palette names is read back as: one identity lookup per block read. */
     private static final Map<Block, BlockKind> READ = new IdentityHashMap<>();
     /** The {@link Palette#idNumber} of each block the palette names. */
@@ -42,10 +45,11 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     private static final Block[] NATIVE = new Block[BlockKind.values().length];
 
     static {
-        for (BlockKind kind : BlockKind.values()) {
-            String id = Palette.placed(kind);
-            if (id != null) PLACED[kind.ordinal()] = block(id);
-        }
+        for (BlockKind kind : BlockKind.values())
+            for (Palette.SilicaClass silica : Palette.SilicaClass.values()) {
+                String id = Palette.placedId(kind, silica);
+                if (id != null) PLACED[kind.ordinal()][silica.ordinal()] = block(id);
+            }
         for (Map.Entry<String, BlockKind> entry : Palette.naturalIds().entrySet()) READ.put(block(entry.getKey()), entry.getValue());
         for (String id : Palette.ids()) ID_NUMBERS.put(block(id), Palette.idNumber(id));
         // the mod's blocks exist unless the installation is in the mode; each reads back as its kind
@@ -57,10 +61,13 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         }
     }
 
-    /** The block a kind is written as now: its mod block outside the mode, else its vanilla stand-in. Null where the kind alone does not decide it. */
-    static Block placed(BlockKind kind) {
+    /**
+     * The block a kind of a silica class (ordinal) is written as now: its mod block outside the mode,
+     * else its vanilla stand-in for the class. Null where neither the kind nor the class decides it.
+     */
+    static Block placed(BlockKind kind, int silica) {
         Block own = TyphonBlocks.placeStandIns() ? null : NATIVE[kind.ordinal()];
-        return own != null ? own : PLACED[kind.ordinal()];
+        return own != null ? own : PLACED[kind.ordinal()][silica];
     }
 
     @Override
@@ -395,12 +402,12 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     }
 
     @Override
-    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
-        place(n, xs, ys, zs, kinds, modes, axes, null);
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, byte[] silica) {
+        place(n, xs, ys, zs, kinds, modes, axes, silica, null);
     }
 
     @Override
-    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, boolean[] refused) {
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, byte[] silica, boolean[] refused) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         // the core keeps its cached reads up to date for what it writes itself
         TyphonMod.coreWrites = true;
@@ -416,8 +423,9 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
                     }
                 }
                 byte axis = axes == null ? AXIS_Y : axes[i];
-                if (modes[i] == MODE_UPDATE) settle(pos, kinds[i], axis);
-                else set(pos, kinds[i], axis);
+                int cls = silica == null ? 0 : silica[i];
+                if (modes[i] == MODE_UPDATE) settle(pos, kinds[i], axis, cls);
+                else set(pos, kinds[i], axis, cls);
             }
         } finally {
             TyphonMod.coreWrites = false;
@@ -428,9 +436,9 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
      * Places a block as a player would: the game works out its state from its neighbours (a potent sulfur
      * block under water over magma is a geyser) and its neighbours are told.
      */
-    private void settle(BlockPos pos, BlockKind kind, byte axis) {
-        Block block = placed(kind);
-        if (block == null) throw new IllegalArgumentException(kind + " is not placed by kind alone");
+    private void settle(BlockPos pos, BlockKind kind, byte axis, int silica) {
+        Block block = placed(kind, silica);
+        if (block == null) throw new IllegalArgumentException(kind + " is not placed without its silica class");
         level.setBlock(pos, Block.updateFromNeighbourShapes(oriented(block.defaultBlockState(), axis), level, pos), Block.UPDATE_ALL);
     }
 
@@ -473,7 +481,7 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
 
     /** Sets one block; for the mod's own code and tests. */
     public void place(int x, int y, int z, BlockKind kind) {
-        set(new BlockPos(x, y, z), kind, AXIS_Y);
+        set(new BlockPos(x, y, z), kind, AXIS_Y, 0);
     }
 
     /** A block with an axis (basalt, a log) pointing along {@code axis}; any other block as it is. */
@@ -482,9 +490,9 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         return state.setValue(BlockStateProperties.AXIS, axis == AXIS_X ? Direction.Axis.X : Direction.Axis.Z);
     }
 
-    private void set(BlockPos pos, BlockKind kind, byte axis) {
-        Block block = placed(kind);
-        if (block == null) throw new IllegalArgumentException(kind + " is not placed by kind alone");
+    private void set(BlockPos pos, BlockKind kind, byte axis, int silica) {
+        Block block = placed(kind, silica);
+        if (block == null) throw new IllegalArgumentException(kind + " is not placed without its silica class");
         // No neighbour or shape updates and no onPlace: a lava block placed here gets no fluid tick, and
         // nothing around it is told to react. Clients are told, light and heightmaps follow as always.
         level.setBlock(pos, oriented(block.defaultBlockState(), axis),

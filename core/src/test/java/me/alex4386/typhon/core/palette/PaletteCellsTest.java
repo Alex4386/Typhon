@@ -38,8 +38,8 @@ class PaletteCellsTest {
         }
 
         @Override
-        public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
-            for (int i = 0; i < n; i++) setId(xs[i], ys[i], zs[i], Palette.placed(kinds[i]));
+        public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, byte[] silica) {
+            for (int i = 0; i < n; i++) setId(xs[i], ys[i], zs[i], Palette.placedId(kinds[i], Palette.silicaClass(silica, i)));
         }
 
         @Override
@@ -163,13 +163,48 @@ class PaletteCellsTest {
         assertEquals(3, cells.dropped);
     }
 
+    /** Ash placed by composition: each class is its own block, and reads back as ash with its class, through the writer too. */
+    @Test
+    void ashOfEachClassReadsBackWithItsClass() {
+        VanillaWorld host = new VanillaWorld();
+        host.ground(-8, -8, 8, 8, 0, 100);
+        PaletteCells cells = new PaletteCells(null);
+        PaletteWorld world = new PaletteWorld(host, cells);
+        SilicaClass[] classes = {SilicaClass.MAFIC, SilicaClass.INTERMEDIATE, SilicaClass.FELSIC};
+        String[] ids = {"minecraft:black_concrete_powder", "minecraft:gray_concrete_powder", "minecraft:light_gray_concrete_powder"};
+        for (int i = 0; i < 3; i++) {
+            world.place(1, new int[] {i}, new int[] {70}, new int[] {0}, new BlockKind[] {BlockKind.ASH}, new byte[] {HostWorld.MODE_PLACE},
+                    null, new byte[] {(byte) classes[i].ordinal()});
+            assertEquals(ids[i], host.ids.get(VanillaWorld.pos(i, 70, 0)));
+            assertEquals(BlockKind.ASH, world.kind(i, 70, 0));
+            assertEquals(BlockKind.ASH, bulk(world, i, 70, 0));
+            assertEquals(classes[i], cells.get(i, 70, 0).silica);
+        }
+        // the same through the block writer, as the engines place
+        me.alex4386.typhon.core.engine.BlockWriter writer = new me.alex4386.typhon.core.engine.BlockWriter();
+        for (int i = 0; i < 3; i++)
+            writer.place(me.alex4386.typhon.core.engine.BlockWriter.FEATURE, i, 71, 0, BlockKind.ASH, HostWorld.MODE_PLACE, HostWorld.AXIS_Y, classes[i]);
+        writer.flushAll(world);
+        for (int i = 0; i < 3; i++) {
+            assertEquals(ids[i], host.ids.get(VanillaWorld.pos(i, 71, 0)));
+            assertEquals(classes[i], cells.get(i, 71, 0).silica);
+        }
+        // a kind with one entry ignores the class it is given and books nothing where its id tells all
+        world.place(1, new int[] {5}, new int[] {70}, new int[] {0}, new BlockKind[] {BlockKind.BASALT}, new byte[] {HostWorld.MODE_PLACE},
+                null, new byte[] {(byte) SilicaClass.NONE.ordinal()});
+        assertNull(cells.get(5, 70, 0));
+        // a block placed over the ash takes its entry away
+        place(world, 0, 70, 0, BlockKind.BASALT);
+        assertNull(cells.get(0, 70, 0));
+    }
+
     /** A block the host leaves (protected, a convert it skipped) is not booked, and keeps the entry it had. */
     @Test
     void aBlockTheHostRefusedKeepsWhatItWas() {
         java.util.Set<Long> protectedAt = new java.util.HashSet<>();
         VanillaWorld host = new VanillaWorld() {
             @Override
-            public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, boolean[] refused) {
+            public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, byte[] silica, boolean[] refused) {
                 for (int i = 0; i < n; i++) {
                     if (protectedAt.contains(pos(xs[i], ys[i], zs[i]))) refused[i] = true;
                     else setId(xs[i], ys[i], zs[i], Palette.placed(kinds[i]));

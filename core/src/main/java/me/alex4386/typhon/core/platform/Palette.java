@@ -188,6 +188,26 @@ public final class Palette {
         return any;
     }
 
+    /**
+     * The vanilla id a kind of a silica class is placed as: {@link #placed(BlockKind)} where the kind
+     * alone decides it, else the entry of the class. Null for a read-only kind, and for a classed kind
+     * given {@link SilicaClass#NONE}.
+     */
+    public static String placedId(BlockKind kind, SilicaClass silica) {
+        String id = PLACED.get(kind);
+        if (id != null) return id;
+        if (silica == SilicaClass.NONE) return null;
+        Entry e = entry(kind, silica);
+        return e == null ? null : e.vanillaId();
+    }
+
+    private static final SilicaClass[] CLASSES = SilicaClass.values();
+
+    /** The class of an ordinal as {@code HostWorld.place} passes it; {@link SilicaClass#NONE} for null. */
+    public static SilicaClass silicaClass(byte[] silica, int i) {
+        return silica == null ? SilicaClass.NONE : CLASSES[silica[i]];
+    }
+
     /** Every placeable entry. */
     public static List<Entry> entries() {
         return Collections.unmodifiableList(ENTRIES);

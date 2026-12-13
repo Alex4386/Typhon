@@ -1091,6 +1091,41 @@ public class TyphonGameTest {
         helper.succeed();
     }
 
+    /**
+     * Ash is placed by its composition: in the mode each silica class is its own powder and the store
+     * keeps the class; outside it the mod's ash block reads back as ash.
+     */
+    @GameTest
+    public void ashIsPlacedByItsSilicaClass(GameTestHelper helper) {
+        WorldRuntimeOf in = new WorldRuntimeOf(helper);
+        HostWorld world = in.runtime.world;
+        me.alex4386.typhon.core.platform.Palette.SilicaClass[] classes = {me.alex4386.typhon.core.platform.Palette.SilicaClass.MAFIC,
+                me.alex4386.typhon.core.platform.Palette.SilicaClass.INTERMEDIATE, me.alex4386.typhon.core.platform.Palette.SilicaClass.FELSIC};
+        boolean before = TyphonBlocks.placeStandIns();
+        try {
+            for (boolean standIns : new boolean[] {true, false}) {
+                if (!standIns && !TyphonBlocks.registered()) continue;
+                TyphonBlocks.placeStandIns(standIns);
+                for (int i = 0; i < classes.length; i++) {
+                    BlockPos pos = helper.absolutePos(new BlockPos(1 + i, 1, standIns ? 1 : 3));
+                    world.place(1, new int[] {pos.getX()}, new int[] {pos.getY()}, new int[] {pos.getZ()}, new BlockKind[] {BlockKind.ASH},
+                            new byte[] {HostWorld.MODE_PLACE}, null, new byte[] {(byte) classes[i].ordinal()});
+                    String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(helper.getLevel().getBlockState(pos).getBlock()).toString();
+                    String expected = standIns ? me.alex4386.typhon.core.platform.Palette.placedId(BlockKind.ASH, classes[i])
+                            : me.alex4386.typhon.core.platform.Palette.modPlaced(BlockKind.ASH);
+                    helper.assertTrue(id.equals(expected), classes[i] + " ash is " + expected + ", not " + id);
+                    helper.assertTrue(in.kind(pos) == BlockKind.ASH, classes[i] + " ash reads back as ash, not " + in.kind(pos));
+                    var cell = in.runtime.cells.get(pos.getX(), pos.getY(), pos.getZ());
+                    if (standIns) helper.assertTrue(cell != null && cell.silica == classes[i], classes[i] + " ash keeps its class: " + cell);
+                    helper.getLevel().setBlock(pos, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
+                }
+            }
+        } finally {
+            TyphonBlocks.placeStandIns(before);
+        }
+        helper.succeed();
+    }
+
     /** {@code /typhon palette vanilla} leaves no mod block in the world, and each block still reads back as what it was. */
     @GameTest
     public void theConversionLeavesNoModBlock(GameTestHelper helper) {

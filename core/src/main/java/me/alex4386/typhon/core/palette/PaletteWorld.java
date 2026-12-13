@@ -45,14 +45,14 @@ public final class PaletteWorld implements HostWorld {
      * convert it skipped) keeps whatever entry it had: the block there is still the one that was.
      */
     @Override
-    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
-        place(n, xs, ys, zs, kinds, modes, axes, new boolean[n]);
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, byte[] silica) {
+        place(n, xs, ys, zs, kinds, modes, axes, silica, new boolean[n]);
     }
 
     @Override
-    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, boolean[] refused) {
-        host.place(n, xs, ys, zs, kinds, modes, axes, refused);
-        cells.placed(n, xs, ys, zs, kinds, refused, host.placesStandIns());
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, byte[] silica, boolean[] refused) {
+        host.place(n, xs, ys, zs, kinds, modes, axes, silica, refused);
+        cells.placed(n, xs, ys, zs, kinds, silica, refused, host.placesStandIns());
     }
 
     @Override

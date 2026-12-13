@@ -92,7 +92,7 @@ public class TerrainWorld implements HostWorld {
     }
 
     @Override
-    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes) {
+    public void place(int n, int[] xs, int[] ys, int[] zs, BlockKind[] kinds, byte[] modes, byte[] axes, byte[] silica) {
         for (int i = 0; i < n; i++) {
             if (modes[i] == MODE_CONVERT) {
                 if (!solid(kind(xs[i], ys[i], zs[i]))) {
