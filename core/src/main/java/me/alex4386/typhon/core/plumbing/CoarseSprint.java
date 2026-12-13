@@ -982,13 +982,19 @@ final class CoarseSprint {
     private void membership() {
         // the excess is held at the body's enthalpy: when the body changes, the excess gives the difference to its cells (or takes it)
         double excessJ = bodyExcessM3 != 0 && body.volumeM3 > 0 ? bodyExcessM3 * budget.law.applyAsDouble(body.magma) : Double.NaN;
-        double v = 0, h = 0, s = 0, w = 0, c = 0, su = 0, topArea = 0;
-        int topLayer = -1;
-        for (int i = 0; i <= Math.max(activeTop, 0) && i < layers; i++) {
+        double v = 0, h = 0, s = 0, w = 0, c = 0, su = 0, topArea = 0, cellsJ = 0, minC = Double.POSITIVE_INFINITY, maxC = Double.NEGATIVE_INFINITY;
+        int topLayer = -1, bottomLayer = -1;
+        int last = Math.min(Math.max(activeTop, 0), layers - 1);
+        Arrays.fill(lawVolume, 0);
+        for (int i = 0; i <= last; i++) {
             for (int j = 0; j < rings; j++) {
                 int k = at(i, j);
+                if (m[k] < MagmaCells.MAJORITY) {
+                    member[k] = false;
+                    continue;
+                }
                 double crystals = 1 - PhaseModel.meltFraction(t[k], silica[k], water[k]);
-                member[k] = m[k] >= MagmaCells.MAJORITY && (member[k] ? crystals < lockUp : crystals <= lockUp - MagmaCells.HYSTERESIS);
+                member[k] = member[k] ? crystals < lockUp : crystals <= lockUp - MagmaCells.HYSTERESIS;
                 if (!member[k]) continue;
                 double vol = m[k] * cellM3(i, j);
                 v += vol;
@@ -997,6 +1003,11 @@ final class CoarseSprint {
                 w += vol * water[k];
                 c += vol * co2[k];
                 su += vol * sulfur[k];
+                cellsJ += heat.enthalpyJPerM3(law[k], t[k]) * cellM3(i, j);
+                lawVolume[law[k].ordinal()] += cellM3(i, j);
+                minC = Math.min(minC, t[k]);
+                maxC = Math.max(maxC, t[k]);
+                if (bottomLayer < 0) bottomLayer = i;
                 if (i > topLayer) {
                     topLayer = i;
                     topArea = 0;
@@ -1008,6 +1019,15 @@ final class CoarseSprint {
         if (v > 0) {
             double tc = h / v, sil = s / v, wat = w / v;
             body.magma = new Magma(sil, tc, wat, c / v, su / v, 1 - PhaseModel.meltFraction(tc, sil, wat), p.site.supply.metals());
+            // a convecting interior is one pool, as the cells' bodies are ({@code ReservoirFinder.refresh}): its cells take the
+            // temperature at which they hold what they hold now, each by its own law, and the pool's composition
+            double meanC = poolC(cellsJ, minC, maxC);
+            Magma pool = new Magma(sil, meanC, wat, c / v, su / v, 1 - PhaseModel.meltFraction(meanC, sil, wat), p.site.supply.metals());
+            double height = centreM[topLayer] + dy[topLayer] / 2 - (centreM[bottomLayer] - dy[bottomLayer] / 2);
+            if (ReservoirFinder.convects(pool, maxC - minC, height, lockUp)) {
+                mix(meanC, cellsJ, last, pool);
+                body.magma = pool;
+            }
             body.topM = centreM[topLayer] + dy[topLayer] / 2;
             body.centreM = body.topM - v / Math.max(1, topArea) / 2;
             body.lithostaticPa = crust.pressurePa(body.centreM);
@@ -1026,6 +1046,53 @@ final class CoarseSprint {
         }
         body.excessM3 = bodyExcessM3;
         body.changed();
+    }
+
+    /** Volume of the body's cells by their law (m³), summed by {@link #membership}; and a temperature per law, for {@link #mix}. */
+    private final double[] lawVolume = new double[KINDS.length], lawC = new double[KINDS.length];
+
+    /** The temperature at which the body's cells, each by its own law, hold {@code cellsJ} (whole cells, as the cells' pools are summed). */
+    private double poolC(double cellsJ, double minC, double maxC) {
+        if (!(maxC > minC)) return minC;
+        double lo = minC, hi = maxC;
+        for (int it = 0; it < 60 && hi - lo > 1e-6; it++) {
+            double mid = 0.5 * (lo + hi), sum = 0;
+            for (int kind = 0; kind < KINDS.length; kind++) if (lawVolume[kind] > 0) sum += lawVolume[kind] * heat.enthalpyJPerM3(KINDS[kind], mid);
+            if (sum < cellsJ) lo = mid;
+            else hi = mid;
+        }
+        return 0.5 * (lo + hi);
+    }
+
+    /**
+     * Mixes the body's cells to the pool: each takes what a cell of its law holds at the pool's
+     * temperature, less the same share per m³ of what the bisection left over, so that the cells hold
+     * {@code cellsJ} as before and mixing makes no heat; then the pool's composition and the law it gives.
+     */
+    private void mix(double meanC, double cellsJ, int last, Magma pool) {
+        double held = 0, volume = 0;
+        for (int kind = 0; kind < KINDS.length; kind++) {
+            if (!(lawVolume[kind] > 0)) continue;
+            held += lawVolume[kind] * heat.enthalpyJPerM3(KINDS[kind], meanC);
+            volume += lawVolume[kind];
+        }
+        double off = (held - cellsJ) / volume;
+        for (int kind = 0; kind < KINDS.length; kind++) {
+            if (lawVolume[kind] > 0) lawC[kind] = heat.temperatureOf(KINDS[kind], heat.enthalpyJPerM3(KINDS[kind], meanC) - off);
+        }
+        BlockKind kind = MagmaCells.law(pool.silicaWt());
+        for (int i = 0; i <= last; i++) {
+            for (int j = 0; j < rings; j++) {
+                int k = at(i, j);
+                if (!member[k]) continue;
+                t[k] = lawC[law[k].ordinal()];
+                silica[k] = pool.silicaWt();
+                water[k] = pool.waterWt();
+                co2[k] = pool.co2Wt();
+                sulfur[k] = pool.sulfurWt();
+                relaw(i, j, kind);
+            }
+        }
     }
 
     private double bodyPressurePa() {

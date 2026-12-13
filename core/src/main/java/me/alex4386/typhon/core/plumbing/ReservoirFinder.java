@@ -609,16 +609,26 @@ final class ReservoirFinder {
             }
             r.magma = r.magma.withTemperature(meanC, 1 - PhaseModel.meltFraction(meanC, r.magma.silicaWt(), r.magma.waterWt()));
             if (r.excessM3 != 0) r.pendingJ += excessJ - r.excessM3 * cells.enthalpyJPerM3(r.magma);
-            // Ra = g α ΔT L³ / (κ ν) above 1e3: the interior convects and is one pool
-            double height = Math.max(1, top - bottom), nu = r.magma.viscosity(r.magma.waterWt()) / r.magma.density();
-            double rayleigh = 9.81 * 5e-5 * Math.max(maxC - minC, 1) * height * height * height / (1e-6 * nu);
-            r.convecting = rayleigh > 1e3 && r.magma.crystalFraction() < lockUp;
+            r.convecting = convects(r.magma, maxC - minC, top - bottom, lockUp);
             mix = r.convecting || r.holdState;
             phase = mix && !r.holdState ? SKIP : WRITE;
         }
     }
 
     private static final BlockKind[] KINDS = BlockKind.values();
+
+    /**
+     * Whether a body's interior convects and is one pool: Ra = g α ΔT L³ / (κ ν) above 1e3, and the
+     * pool under lock-up. The same test for the cells' bodies and the coarse sprint's.
+     *
+     * @param rangeK the spread of its cells' temperatures (K; at least 1)
+     * @param heightM the height from its lowest cell's floor to its highest cell's top (m; at least 1)
+     */
+    static boolean convects(Magma pool, double rangeK, double heightM, double lockUp) {
+        double height = Math.max(1, heightM), nu = pool.viscosity(pool.waterWt()) / pool.density();
+        double rayleigh = 9.81 * 5e-5 * Math.max(rangeK, 1) * height * height * height / (1e-6 * nu);
+        return rayleigh > 1e3 && pool.crystalFraction() < lockUp;
+    }
 
     /** A cell this close (K) to its pool's mean is not written when the pool mixes. */
     static final double MIX_SKIP_K = 0.05;
