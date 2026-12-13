@@ -98,9 +98,10 @@ public final class Segregation {
     static double solveDfmq(double nFe, double nS, double capacity) {
         double lo = -10, hi = 10;
         for (int i = 0; i < 80; i++) {
-            double mid = 0.5 * (lo + hi);
+            double mid = 0.5 * (lo + hi), wasLo = lo, wasHi = hi;
             if (capacity(nFe, nS, mid) < capacity) lo = mid;
             else hi = mid;
+            if (lo == wasLo && hi == wasHi) break; // at the resolution of a double: every further halving is this one
         }
         return 0.5 * (lo + hi);
     }
@@ -155,9 +156,10 @@ public final class Segregation {
             if (productAfter(nFe, nS, cap, lo, u, buffered ? m.fo2Dfmq : Double.NaN) <= k) hi = lo;
         }
         for (int i = 0; i < 80 && hi > lo; i++) {
-            double mid = 0.5 * (lo + hi);
+            double mid = 0.5 * (lo + hi), wasLo = lo, wasHi = hi;
             if (productAfter(nFe, nS, cap, mid, u, buffered ? m.fo2Dfmq : Double.NaN) > k) lo = mid;
             else hi = mid;
+            if (lo == wasLo && hi == wasHi) break; // at the resolution of a double: every further halving is this one
         }
         double n = hi;
         if (n == 0) return out;
@@ -199,10 +201,11 @@ public final class Segregation {
         double lo = m.fo2Dfmq, hi = buffered ? m.fo2Dfmq : 10;
         double[] r = new double[6];
         for (int i = 0; i < 80 && hi > lo; i++) {
-            double mid = 0.5 * (lo + hi);
+            double mid = 0.5 * (lo + hi), wasLo = lo, wasHi = hi;
             separate(m, mid, r);
             if (capacity(nFe - r[1], r[0] / Partition.S, mid) < cap) lo = mid;
             else hi = mid;
+            if (lo == wasLo && hi == wasHi) break; // at the resolution of a double: every further halving is this one
         }
         double dfmq = 0.5 * (lo + hi);
         separate(m, dfmq, r);
