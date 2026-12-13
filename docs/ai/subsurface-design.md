@@ -1003,7 +1003,8 @@ multiplied again.
   a supplied site it is the background value, so unallocated cells stay exact. Inside the footprint
   of a `MeltSource` (2.6) it is the supply magma's temperature; the joules that enter are booked as
   `sourceConductedJ`. The crust above a supplied site is therefore pre-heated from below, which
-  dikes then travel through.
+  dikes then travel through. The field makes the bottom row of sections exist over the whole
+  footprint (`Bottom.footprints`, S8), so all of it conducts from the start.
 - Sources (`HeatSource`), all in joules so that energy is booked:
 
 ```java
@@ -1844,7 +1845,7 @@ Everything not derived. Material properties and published law coefficients are n
 | coarse loss past the outer ring: a cylinder's flux at the sprint's elapsed time | `CoarseSprint` (S8) | closure | `CylinderConduction` for a column that was hot since the sprint began; the field's books take it as `deepJ` |
 | coarse dikes: vertical blades in the regional strike, rising on the site's axis; no lateral dikes | `CoarseSprint.pulse` (S8) | representation limit | the coarse model does not ask the stress field for a plane; a dike that would run sideways freezes where it stands |
 | coarse supply goes into the body through the dike that joined it while the column's base is above the supply's solidus | `CoarseSprint.advance` (S8) | physical criterion | `Plumbing` keeps such a dike CONNECTED until it freezes |
-| coarse tolerances against exact: volume and depth × 2, mean temperature 100 K, eruptions ±1 or 30 %, checked at 600 y of the default site | `Plumbing.COARSE_*`, `CoarseSprintAcceptanceTest` (S8) | acceptance limits | the plan's; at 300 y the exact model's body is late (its bottom heat reaches only sections that exist), the volume ratio is 2.3 there |
+| coarse tolerances against exact: volume and depth × 2, mean temperature 100 K, eruptions ±1 or 30 %, checked at 300 y of the default site | `Plumbing.COARSE_*`, `CoarseSprintAcceptanceTest` (S8) | acceptance limits | the plan's; with the footprint's sections made from the start the exact model matches at 300 y |
 | a mixing pool does not write cells within 0.05 K of its mean (`ReservoirFinder.MIX_SKIP_K`); their share goes to the written cells by volume | `ReservoirFinder.refresh` (S8) | numerical | a write keeps a heat section awake; the share keeps mixing from making heat |
 | a stalled coarse dike (stopped without a sill, still attached to the source) waits for the supply to bring the feed to K_c / √(π b / 2) less its buoyancy and to the magma for its next cell layer, unless it freezes first (its opening's solidification time); one stalled dike at a time | `CoarseSprint.Stall` (S8 step 7) | closure | `Plumbing` keeps such a dike STALLED_MOLTEN and tries it again each step; without it the coarse model missed the eruption of a fast-fed source (1100 y against 1.15 y) |
 | forecast horizon 10 000 years (`Forecast.HORIZON_YEARS`) | `Forecast` (S8 step 7) | limit (performance) | the span `SprintBenchmark` holds the reduced model to; past it the forecast says "none within" |
@@ -2904,6 +2905,8 @@ Where the code differs from the text above, and why. Later steps build on what i
   surface lava near the first vent can be taken for it (seen in the Fabric game test world). It is
   only evaluated in sections that exist, and a section over a footprint is stepped even while it
   holds nothing. Until S3 supplies `HeatField.Bottom`, the bottom is at its background everywhere.
+  Since S8 the field also makes those sections exist over every footprint (see the S8 note,
+  "Footprint sections"); a section the base heats counts as fed, so it is never relaxed away.
 - **`Fields.temperatureC`** interpolates θ bilinearly between cell centres within a layer;
   `HeatField.temperatureC` is the raw cell. `FieldView.groundC` is NaN where the ground is not
   warmed (table 2.12).

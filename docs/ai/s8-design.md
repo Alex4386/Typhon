@@ -977,12 +977,13 @@ its span, the fracture pores, and how deep acid altered the ground.
 
 #### Results
 
-Default site (1e10 m³ source, 0.05 m³/s), 600 y:
+Default site (1e10 m³ source, 0.05 m³/s), 300 y, with the footprint's sections made from the
+start (see "Footprint sections" below):
 
 | Model | Body volume | Roof depth | Mean temperature | Eruptions | Wall time |
 |---|---|---|---|---|---|
-| exact | 1.37e8 m³ | 5010 m | 1040 °C | 8 | about 80 s |
-| coarse | 1.01e8 m³ | 5050 m | 1097 °C | 8 | under 1 s |
+| exact | 1.22e8 m³ | 5050 m | 1065 °C | 4 | about 2 min |
+| coarse | 1.25e8 m³ | 5050 m | 1046 °C | 4 | under 1 s |
 
 `SprintBenchmark`, 10 000 y of the default site: about 5 s for the model and 0.2–0.5 s for the
 write-back (target 10 s). About 780 pulses and 370 eruptions. The books close to 1e-9 (volume)
@@ -993,9 +994,10 @@ and 1e-13 (energy).
 - The column is r–z, not 1D: a 1D column cannot hold the footprint's lateral spread.
 - The body is the column's molten cells, not a separate lumped store. Its volume, enthalpy and
   composition are theirs.
-- The acceptance test runs 600 y, not a few hundred. At 300 y the volume ratio is 2.3. The exact
-  model heats the source's footprint only in heat sections that already exist, so its body melts
-  late. Owner question: should the field allocate sections over the whole footprint?
+- The acceptance test ran 600 y at first: the exact model heated the source's footprint only in
+  heat sections that already existed, so its body melted late (volume ratio 2.3 to 2.7 at 300 y).
+  Decided by the owner on 2026-12-12: the field makes sections over the whole footprint. Built
+  below; the test runs 300 y again.
 - Not in the coarse model: reservoir kinetics (outgassing, crystal settling, segregation), cavity
   flows, lateral dikes, dike planes from the stress field. Gas is not booked during a coarse
   sprint.
@@ -1008,12 +1010,59 @@ and 1e-13 (energy).
 
 - `PlumbingEnergy{Dikes,Sills,Eruptions,Coarse}Test`: the default site, a sill site, an eruption site, and a coarse sprint
   followed by the exact model.
-- `CoarseSprintAcceptanceTest`: the 600 y acceptance against exact. `CoarseSprintTest`: a sprint that is not through stops at
+- `CoarseSprintAcceptanceTest`: the 300 y acceptance against exact. `CoarseSprintTest`: a sprint that is not through stops at
   the first eruption and the live model sends it; saves never hold half a sprint.
 - `SprintBenchmark` (tag `benchmark`).
 - `ReservoirHeatTest`: after a recharge the refresh leaves pending only what the excess took up as
   the pool warmed.
 - `CommandTreeTest`: coarse is the default; `through exact` and `exact` alone parse.
+- `HeatFieldTest.theWholeFootprintConductsFromTheStartAndItsSectionsAreMadeWithinTheBudget`: a
+  pass under a small budget of units takes several steps, makes exactly the sections with a held
+  cell, and they warm and stay; the books close.
+
+#### Footprint sections
+
+Owner decision of 2026-12-12: the exact model gives heat sections to the whole footprint of the
+source, coarse first, refined where needed, within the tick budget.
+
+What is built:
+
+- `HeatField.Bottom.footprints` gives the discs where the base is held. `PlumbingWorld` gives one
+  per supplied volcano, the disc `Plumbing.overSource` tests.
+- `HeatField.cover` makes the bottom row of sections over every disc, in the domain's cells. Only a
+  section column with a cell centre inside the disc gets one, the same test the step's boundary
+  makes. The rows above are made by the halo as the heat rises.
+- It runs within the step's budget, a section column at a time, with a cursor. A pass starts when
+  the discs change. A section whose region is on disk is read first; the pass waits for it.
+- A section whose base is held counts as fed, so it is never relaxed away. Before this, a new
+  bottom section with nothing in it yet could be settled after its first step.
+- Energy: nothing new is booked. The base's heat enters as `sourceConductedJ` when a section
+  conducts it, as before. A section still pending has not started to conduct, so nothing is owed
+  to it. At the default site the pass ends within a few steps.
+
+Coarse first is not built. One domain has one cell shift, and the sections' users take their
+cells from the heat section: the magma cells, the reservoir finder (which does not join cells of
+another shift), the water and the gas. Dikes leave from the bottom row, so magma cells are made
+there often. Faces between two shifts are already exchanged (between domains). Refinement would
+need:
+
+- a second domain per volcano at shift 4, for the footprint's interior;
+- coarse only where the whole cell lies inside the disc: the base is uniform there, so a coarse
+  cell forces no sideways gradient. No constant is needed for that;
+- a split when anything other than conduction touches the section (claim, heat added, a material,
+  magma): each child cell takes the coarse cell's enthalpy per m³, so the energy is the same, and
+  its own material and background;
+- the halo above a coarse section in the same domain while it stays inside the disc.
+
+Memory and cost at the default site (40 m cells, 256 per section):
+
+- 248 sections over the footprint (radius 1337 m), about 4 KB each with their peak temperatures:
+  about 1 MB.
+- 419 heat sections in memory at the end of the exact 300 y run.
+- The acceptance test (exact 300 y and coarse) took 117 s before and 138 s after, alone on one
+  machine. `:core:test` stays within its 11–20 min.
+- Refinement starts to matter for a large source: 1e13 m³ (radius 13 km) gives about 22 000
+  sections, about 90 MB.
 
 ## Step 7: forecast, inspect stress layer, default intensity
 
