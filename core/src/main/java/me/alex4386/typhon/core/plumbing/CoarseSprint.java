@@ -874,10 +874,15 @@ final class CoarseSprint {
         return limit;
     }
 
+    private double[] conducted;
+
     /** Explicit conduction over the stepped layers: vertical and radial faces, the source's hot base, the analytic side loss. */
     private void conduct(double dtS) {
         int top = activeTop + 1;
-        double[] q = new double[top * rings];
+        // the heat each cell takes this step: one array kept for every step, not a new one each time
+        if (conducted == null || conducted.length < top * rings) conducted = new double[layers * rings];
+        double[] q = conducted;
+        java.util.Arrays.fill(q, 0, top * rings, 0);
         for (int i = 0; i < top; i++) {
             for (int j = 0; j < rings; j++) {
                 int k = at(i, j);
