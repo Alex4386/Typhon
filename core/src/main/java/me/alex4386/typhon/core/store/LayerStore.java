@@ -54,6 +54,45 @@ public final class LayerStore<R> {
         this.layer = layer;
         this.directory = directory;
         this.io = io;
+        if (io != null) listFiles();
+    }
+
+    /**
+     * The regions that had a file when the folder was listed, on the store's writer after everything
+     * queued before (null if it could not be listed). Most regions an engine asks for have no file, and
+     * on some systems asking the disk for a file that is not there takes milliseconds; with the list
+     * such a region is made empty at once, without the disk.
+     */
+    private java.util.concurrent.CompletableFuture<LongOpenHashSet> listed;
+    /** Regions whose file this store queued since the folder was listed: the list does not know them. */
+    private final LongOpenHashSet writtenSinceListed = new LongOpenHashSet();
+
+    private void listFiles() {
+        java.util.concurrent.CompletableFuture<LongOpenHashSet> list = new java.util.concurrent.CompletableFuture<>();
+        listed = list;
+        Path folder = directory;
+        io.executor().execute(() -> {
+            // on the writer itself: every file queued before is on disk
+            LongOpenHashSet keys = new LongOpenHashSet();
+            try (java.util.stream.Stream<Path> files = java.nio.file.Files.list(folder)) {
+                files.forEach(file -> {
+                    long key = RegionFile.key(file.getFileName().toString());
+                    if (key != RegionFile.NO_KEY) keys.add(key);
+                });
+                list.complete(keys);
+            } catch (java.nio.file.NoSuchFileException none) {
+                list.complete(keys);
+            } catch (Throwable failure) {
+                list.complete(null);
+            }
+        });
+    }
+
+    /** Whether the region surely has no file on disk: the folder was listed without it and it was not written since. */
+    private boolean surelyNoFile(long regionKey) {
+        if (!listed.isDone() || writtenSinceListed.contains(regionKey)) return false;
+        LongOpenHashSet keys = listed.getNow(null);
+        return keys != null && !keys.contains(regionKey);
     }
 
     /**
@@ -129,6 +168,7 @@ public final class LayerStore<R> {
         if (io == null || regions.containsKey(regionKey)) return true;
         java.util.concurrent.CompletableFuture<byte[]> f = reading.get(regionKey);
         if (f == null) {
+            if (surelyNoFile(regionKey) && !inFlight.containsKey(regionKey)) return true; // made empty when taken, without the disk
             if (reading.size() >= READS_IN_FLIGHT) return false;
             java.util.concurrent.CompletableFuture<byte[]> read = new java.util.concurrent.CompletableFuture<>();
             reading.put(regionKey, f = read);
@@ -364,6 +404,8 @@ public final class LayerStore<R> {
                 // its file is still queued on the writer: what it will hold is here, and the writer is not waited for
                 RegionLayer.Payload queued = inFlight.get(regionKey);
                 raw = queued == DELETED ? null : bytes(queued);
+            } else if (surelyNoFile(regionKey)) {
+                raw = null;
             } else {
                 byte[] bytes = io.read(file);
                 raw = bytes == null ? null : RegionFile.decode(bytes, layer.id(), layer.version(), regionKey);
@@ -495,6 +537,7 @@ public final class LayerStore<R> {
         }
         String id = layer.id();
         int version = layer.version();
+        writtenSinceListed.add(key);
         io.write(file, () -> {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream((int) Math.min(1 << 24, Math.max(1 << 12, payload.size())));
             DataOutputStream out = new DataOutputStream(buffer);
