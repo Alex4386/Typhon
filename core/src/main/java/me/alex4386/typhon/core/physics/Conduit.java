@@ -32,9 +32,10 @@ public final class Conduit {
         double retainedWt = dissolvedAtVent + (m.waterWt() - dissolvedAtVent) * Math.exp(-darcySpeed / speed);
         double fragmentationPressure = fragmentationPressure(c, retainedWt, rho, rt, ambient, chamber);
         boolean fragmented = fragmentationPressure > ambient;
+        double fragmentationDepth = 0;
         if (fragmented) {
             // Above the fragmentation level the gas carries the clasts: light and nearly frictionless.
-            double fragmentationDepth = Math.min(length - r, (fragmentationPressure - ambient) / (light * g));
+            fragmentationDepth = Math.min(length - r, (fragmentationPressure - ambient) / (light * g));
             double viscousLength = length - fragmentationDepth;
             drive = overpressurePa + (crust - rho) * g * viscousLength
                     + (crust - light) * g * fragmentationDepth;
@@ -54,8 +55,15 @@ public final class Conduit {
         double carriedGas = (retainedWt - dissolvedAtVent) / 100;
 
         double lava = 0, dome = 0, bombs = 0, ash = 0, pdc = 0, jetSpeed = 0, bombSize = c.fluidClastMedianM;
+        o.grainMedianM = c.fluidClastMedianM;
+        o.grainSigmaPhi = c.clastSigmaPhi;
+        o.exitGasFraction = carriedGas;
+        o.exitTemperatureK = m.temperatureK(); // lumped: no cooling by gas expansion in the conduit
+        o.fragmentationDepthM = fragmentationDepth;
         if (!fragmented) {
             o.exitViscosityPaS = m.viscosity(dissolvedAtVent);
+            o.porosity = porosity(carriedGas, rho, rt, ambient);
+            o.residualWaterWt = dissolvedAtVent;
             double domeShare = o.exitViscosityPaS / (o.exitViscosityPaS + c.domeViscosityPaS);
             // shortcut: a dome's collapsing share is taken as its remaining gas porosity relative to
             // the fragmentation porosity; replace with a dome stability model when domes are built in-world.
@@ -64,8 +72,11 @@ public final class Conduit {
             dome = main * domeShare * (1 - collapsing);
             pdc = main * domeShare * collapsing;
         } else {
-            double meltViscosity = m.meltViscosity(Math.min(retainedWt, Magma.waterSolubilityWt(fragmentationPressure)));
-            o.exitViscosityPaS = m.viscosity(Math.min(retainedWt, Magma.waterSolubilityWt(fragmentationPressure)));
+            // the melt quenches into clasts at the fragmentation level with the water it holds there
+            o.residualWaterWt = Math.min(retainedWt, Magma.waterSolubilityWt(fragmentationPressure));
+            o.porosity = c.fragmentationPorosity;
+            double meltViscosity = m.meltViscosity(o.residualWaterWt);
+            o.exitViscosityPaS = m.viscosity(o.residualWaterWt);
             double exitSpeed = speed / (1 - c.fragmentationPorosity);
             jetSpeed = Math.sqrt(exitSpeed * exitSpeed + 2 * carriedGas * rt * Math.log(fragmentationPressure / ambient));
             // Papale (1999): melt strained faster than it can relax breaks into ash; fluid melt tears into clots.
@@ -77,6 +88,8 @@ public final class Conduit {
             double carriedSize = Math.min(c.bombSizeM, 3 * c.clastDragCoefficient * (ambient / rt) * jetSpeed * jetSpeed
                     / (4 * c.clastDensityKgPerM3 * g));
             double carried = finerThan(c, carriedSize, median);
+            o.grainMedianM = median;
+            o.carriedSizeM = carriedSize;
             double jetDensity = 1 / (carriedGas * rt / ambient + (1 - carriedGas) / rho);
             double richardson = g * r * Math.max(0, jetDensity - c.airDensityKgPerM3)
                     / (c.airDensityKgPerM3 * jetSpeed * jetSpeed);
@@ -98,6 +111,8 @@ public final class Conduit {
 
         double slugPressure = ambient + rho * g * c.slugLengthRadii * r;
         double burstSpeed = Math.sqrt(2 * rt / (1 + c.slugEjectaMassRatio) * Math.log(slugPressure / ambient));
+        o.jetSpeedMPerS = jetSpeed;
+        o.burstSpeedMPerS = burstSpeed;
         o.bombSpeedMPerS = bombs + burst > 0 ? (bombs * jetSpeed + burst * burstSpeed) / (bombs + burst) : 0;
         o.burstsPerS = slugGas * rt / slugPressure / (area * c.slugLengthRadii * r);
         bombs += burst;

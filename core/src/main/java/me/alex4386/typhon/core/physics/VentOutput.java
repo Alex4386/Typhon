@@ -12,6 +12,26 @@ public final class VentOutput {
     public double bombKgPerS, bombsPerS, bombDiameterM, bombSpeedMPerS;
     /** Part of the bombs thrown by bursting gas slugs (kg/s), and the number of bursts. */
     public double burstKgPerS, burstsPerS;
+    /**
+     * Speed of the gas jet at the vent (m/s; 0 where the magma did not fragment) and launch speed of
+     * the clots of a bursting gas slug (m/s). {@link #bombSpeedMPerS} is the two mixed by mass.
+     */
+    public double jetSpeedMPerS, burstSpeedMPerS;
+    /**
+     * The fragments' log-normal size distribution: median diameter (m) and sorting σφ (φ = −log2 of
+     * the size in mm); and the largest clast the jet carries (m; 0 where nothing fragmented). Without
+     * fragmentation the median is the size of the fluid clots that bursts throw.
+     */
+    public double grainMedianM, grainSigmaPhi, carriedSizeM;
+    /** Free gas leaving with the magma (mass fraction) and the temperature it leaves at (K). */
+    public double exitGasFraction, exitTemperatureK;
+    /**
+     * Depth of the fragmentation level below the vent (m; 0 where none), and the gas volume fraction
+     * of what leaves: the fragmentation porosity for clasts, the vesicles of lava otherwise.
+     */
+    public double fragmentationDepthM, porosity;
+    /** Water still dissolved in the melt of the clasts or lava that leave (wt%). */
+    public double residualWaterWt;
     /** Ash carried up by the buoyant column (kg/s) and how high it rises above the vent (m). */
     public double ashKgPerS, plumeHeightM;
     /** Pyroclastic density currents: column collapse, dome collapse and wet base surges (kg/s). */
@@ -68,6 +88,16 @@ public final class VentOutput {
         if (massRateKgPerS == 0) {
             bombDiameterM = o.bombDiameterM;
             bombSpeedMPerS = o.bombSpeedMPerS;
+            jetSpeedMPerS = o.jetSpeedMPerS;
+            burstSpeedMPerS = o.burstSpeedMPerS;
+            grainMedianM = o.grainMedianM;
+            grainSigmaPhi = o.grainSigmaPhi;
+            carriedSizeM = o.carriedSizeM;
+            exitGasFraction = o.exitGasFraction;
+            exitTemperatureK = o.exitTemperatureK;
+            fragmentationDepthM = o.fragmentationDepthM;
+            porosity = o.porosity;
+            residualWaterWt = o.residualWaterWt;
             plumeHeightM = o.plumeHeightM;
             waterMagmaRatio = o.waterMagmaRatio;
             fountainHeightM = o.fountainHeightM;
