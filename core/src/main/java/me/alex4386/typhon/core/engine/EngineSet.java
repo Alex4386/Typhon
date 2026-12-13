@@ -9,8 +9,16 @@ import java.util.List;
 /**
  * The engines of one world in their fixed order, each with a share of the world's time slice. What an
  * engine leaves of its share rolls on to the engines after it; the time each took is measured here.
+ * What an engine takes beyond its share comes out of the engines after it, but never below
+ * {@link #FLOOR} of their own share: an engine after one that overruns tick after tick still gets on.
  */
 public final class EngineSet {
+    /**
+     * The part of its own share of the slice an engine gets whatever the engines before it took. Without
+     * it an engine whose share they took got a budget spent before it began, did nothing, and what waits
+     * for it (a read, a body to draw, a floor to see) waited for as long as the overruns went on.
+     */
+    static final double FLOOR = 0.25;
     private final ArrayList<Engine> engines = new ArrayList<>();
     private double[] shares = new double[0];
     private long[] lastNanos = new long[0], avgNanos = new long[0];
@@ -37,10 +45,12 @@ public final class EngineSet {
     public void step(double clockS, long budgetNanos) {
         double left = 0;
         for (double s : shares) left += s;
+        double total = left;
         long remaining = budgetNanos, work = 0;
         for (int i = 0; i < engines.size(); i++) {
-            // its own share of what is left, so that unused time rolls on
+            // its own share of what is left, so that unused time rolls on, and never less than its floor
             long slice = left > 0 ? (long) (remaining * (shares[i] / left)) : 0;
+            if (total > 0) slice = Math.max(slice, (long) (budgetNanos * (shares[i] / total) * FLOOR));
             left -= shares[i];
             long start = System.nanoTime();
             budget.reset(slice);

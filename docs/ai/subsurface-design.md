@@ -538,7 +538,8 @@ public final class StepBudget {                     // System.nanoTime sampled e
     public boolean spent(); public long remainingNanos(); public void work(int units);
 }
 public final class EngineSet {                      // fixed order, nanoTime around each step
-    public void add(Engine e, double share);        // share of this world's slice; unused share rolls on
+    public void add(Engine e, double share);        // share of this world's slice; unused share rolls on;
+                                                    // an overrun takes from later engines, never below 1/4 of their share
     public void step(double clockS, long budgetNanos);
     public List<Engine> engines();
 }
@@ -1719,7 +1720,7 @@ Everything not derived. Material properties and published law coefficients are n
 | 5 K feature evaluation quantum | features | numerical | re-evaluation trigger only |
 | `scale.sulfurDisplayThickness` 0.02 m, `scale.sheetDisplayThickness` 1 m | expression | display | a scaled block is far larger than the real thing it stands for |
 | `effects.copperDose`, `effects.cookDose` | effects | gameplay | no physical single value at block scale |
-| write shares 50 / 25 / 12.5 / 12.5 %, world slice floor 5 % | budgets | performance | keep every writer and every world moving |
+| write shares 50 / 25 / 12.5 / 12.5 %, world slice floor 5 %, engine floor 1/4 of its share | budgets | performance | keep every writer, every world and every engine moving |
 | legacy `recovery.soilChance`, `recovery.treeChance`, `bombs.interval`, `bombs.count.min|max`, `bombs.power.min|max`, `bombs.radius.min|max` | Paper engines not rebuilt in this stage | legacy rolls and timers | kept unchanged until the succession and products stages replace them; they are random draws and are listed here so nobody takes them for physics |
 | dike stops rising where its plane dips under 45° | dike path (S8) | representation limit | the sheet then runs further than it rises; the sill is the closer of the two forms the model has |
 | a dike tip's broken cell drops the rock's tensile strength, no offset kept | `Seismicity.opened` (S8) | closure | the rock failed at T; the dike's own Okada term carries the stress while it lives |

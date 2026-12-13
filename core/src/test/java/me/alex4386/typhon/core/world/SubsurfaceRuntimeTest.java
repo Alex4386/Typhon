@@ -462,6 +462,29 @@ class SubsurfaceRuntimeTest {
         }, 1);
         set.step(1, 0);
         assertEquals(1, calls[0]);
+
+        // an engine after one that took the whole slice still gets the floor of its own share
+        EngineSet overrun = new EngineSet();
+        boolean[] given = new boolean[1];
+        overrun.add(probe("hog", b -> {
+            long end = System.nanoTime() + 3_000_000;
+            while (System.nanoTime() < end) Thread.onSpinWait();
+        }), 1);
+        overrun.add(probe("after", b -> given[0] = !b.spent()), 1);
+        overrun.step(1, 2_000_000);
+        assertTrue(given[0], "the engine after the overrun got its floor");
+    }
+
+    private static Engine probe(String id, java.util.function.Consumer<StepBudget> step) {
+        return new Engine() {
+            @Override public String id() { return id; }
+            @Override public void step(double clockS, StepBudget b) { step.accept(b); }
+            @Override public void blockChanged(int x, int y, int z) {}
+            @Override public void sectionObserved(long sectionKey, byte[] kinds4096) {}
+            @Override public void sectionUnloaded(long sectionKey) {}
+            @Override public void beforeSave() {}
+            @Override public EngineStats stats() { return EngineStats.NONE; }
+        };
     }
 
     @Test
