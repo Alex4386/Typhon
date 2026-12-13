@@ -1,5 +1,6 @@
 package me.alex4386.typhon.core.plumbing;
 
+import me.alex4386.typhon.core.StateHash;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.field.PhaseModel;
 import me.alex4386.typhon.core.water.CaveObserver;
@@ -61,11 +62,7 @@ public final class SiteSurvey {
     }
 
     private static double unit(long seed, int x, int z, int stream) {
-        long h = seed ^ x * 0x9E3779B97F4A7C15L ^ z * 0xC2B2AE3D27D4EB4FL ^ stream * 0x165667B19E3779F9L;
-        h = (h ^ h >>> 30) * 0xBF58476D1CE4E5B9L;
-        h = (h ^ h >>> 27) * 0x94D049BB133111EBL;
-        h ^= h >>> 31;
-        return (h >>> 11) * 0x1.0p-53;
+        return StateHash.unit(seed, x, z, stream);
     }
 
     /** The magma a site at a column is fed with: basalt to andesite at its liquidus, with its volatiles. A boundary condition. */
