@@ -2295,7 +2295,16 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         /** Whether the water cell at (bx, bz) is in the disc: its middle within the radius, or the vent's own. */
         boolean covers(int bx, int bz) {
             boolean own = bx <= x && x < bx + size && bz <= z && z < bz + size;
-            return own || Math.hypot(bx + size / 2.0 - (x + 0.5), bz + size / 2.0 - (z + 0.5)) <= radiusBlocks;
+            if (own) return true;
+            double dx = bx + size / 2.0 - (x + 0.5), dz = bz + size / 2.0 - (z + 0.5);
+            if (radiusBlocks > 0) {
+                // Math.hypot is slow and a disc has up to hundreds of thousands of cells: the square decides
+                // where it is clear of the edge, and hypot as before where it is not
+                double d2 = dx * dx + dz * dz, r2 = radiusBlocks * radiusBlocks;
+                if (d2 < r2 * (1 - 1e-9)) return true;
+                if (d2 > r2 * (1 + 1e-9)) return false;
+            }
+            return Math.hypot(dx, dz) <= radiusBlocks;
         }
 
         void next() {
