@@ -276,7 +276,8 @@ public final class WorldService {
             queue.enqueue(key);
             return;
         }
-        serve(Keys.columnX(key), Keys.columnZ(key), world, StepBudget.ofUnits(SURFACE_UNITS + SECTION_UNITS));
+        // spent by the first section read, whether or not the surface came first: one section, never two
+        serve(Keys.columnX(key), Keys.columnZ(key), world, StepBudget.ofUnits(SURFACE_UNITS + 1));
     }
 
     /** Whether a queued chunk waits for nothing but section reads that this tick has no allowance left for. */
