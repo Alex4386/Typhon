@@ -675,8 +675,8 @@ Budgeted later the same day:
   estimates past its edges derived before it is part of the field. Its edges and stability read
   the neighbours, so they come after it is linked. A sync `claim` finishes the derive at once.
   A derive the budget cut off is finished before the patch steps.
-- Stress: a rebuilt Seismicity reads its ground patch and rings a cell at a time. The old field
-  serves until then. With none (after a load) the first is read the same way, and the live model
+- Stress: a rebuilt Seismicity reads its ground patch and rings a row at least each step, then
+  cell by cell while the budget lasts. The old field serves until then. With none (after a load) the first is read the same way, and the live model
   waits for it. A stress reader outside the step gets nothing until then.
 - Region reads: the engines' load queues read and inflate region files on the store's writer
   (`LayerStore.request`, at most four at once). The parse stays on the tick. Under a budget

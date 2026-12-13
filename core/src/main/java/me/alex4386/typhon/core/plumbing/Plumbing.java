@@ -2304,9 +2304,16 @@ public final class Plumbing {
             ringM = new double[rings * StressField.RING_CELLS * StressField.RING_CELLS];
         }
 
-        /** @param work null: to the end */
+        /**
+         * A row of cells at least (of the patch, or of a ring), then while the budget lasts: a field
+         * whose step comes after the budget is spent still gets on, and a volcano's first one is read
+         * in a few dozen steps rather than a step per cell.
+         *
+         * @param work null: to the end
+         */
         boolean step(StepBudget work) {
             int c = 1 << Deformation.CELL_SHIFT, patch = ground.length, perRing = StressField.RING_CELLS * StressField.RING_CELLS;
+            int least = at + (at < patch ? STRESS_PATCH_CELLS : StressField.RING_CELLS);
             while (at < patch + ringM.length) {
                 if (at < patch) {
                     int i = at % STRESS_PATCH_CELLS, j = at / STRESS_PATCH_CELLS;
@@ -2319,7 +2326,7 @@ public final class Plumbing {
                 at++;
                 if (work == null) continue;
                 work.work(1);
-                if (work.spent()) return at >= patch + ringM.length;
+                if (at >= least && work.spent()) return at >= patch + ringM.length;
             }
             return true;
         }

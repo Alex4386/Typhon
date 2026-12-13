@@ -30,6 +30,28 @@ class PlumbingControlTest {
         return p.budget().get(MagmaBudget.ERUPTED, MagmaBudget.VOLUME);
     }
 
+    /**
+     * A new volcano reads its first stress field before its live model runs, within the step budget.
+     * On a busy server the budget may be spent before the volcano's turn: it still reads a row of the
+     * field each step, so a manual start erupts within a few dozen steps, not one step per load cell.
+     */
+    @Test
+    void aManualStartEruptsSoonWhenItsStepsFindTheBudgetSpent() {
+        PlumbingRig rig = rig();
+        Plumbing p = rig.plumbing;
+        ConduitState c = p.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);
+        assertNotNull(c);
+        int steps = 0;
+        while (!c.system.erupting) {
+            rig.clockS += 1;
+            me.alex4386.typhon.core.job.StepBudget spent = me.alex4386.typhon.core.job.StepBudget.ofUnits(1);
+            spent.work(1);
+            rig.world.step(rig.clockS, spent);
+            assertTrue(++steps < 200, "no eruption after " + steps + " steps");
+        }
+        assertTrue(p.poll("main").tick().started(), "the start is told");
+    }
+
     /** With no reservoir under the vent a manual start draws on the deep source: held there, refilled from below, until stop. */
     @Test
     void aManualStartWithoutAReservoirHoldsTheDeepSource() {
