@@ -58,7 +58,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * A stall the code makes comes back at the same place (every save, every region read); a preemption
  * does not. So a kind of call may run over its ceiling and the tolerance at most once in
  * {@value #OUTLIER_CALLS} calls (once at least), and never by more than {@value #OUTLIER_FACTOR} times
- * the tolerance. Every overrun is printed with the stack a watcher thread took while it ran.
+ * the tolerance. Every overrun is printed with the stack a watcher thread took while it ran, and with
+ * how long the watcher itself stood still meanwhile: it spins on a core of its own, so when it and
+ * the test's thread stall together the time went to the machine (other programs, the OS) or the JVM,
+ * not to this code. Taking a stack halts the test's thread (on OpenJ9 for up to tens of ms), so no
+ * call begins while the watcher takes one.
  *
  * <p>Known stalls, not fixed yet, are reported and held to a ceiling of their own so that they do not
  * grow ({@link #KNOWN}): opening a world reads its stored lava and settings on the calling thread,
@@ -144,7 +148,7 @@ class TickGuardTest {
                 s.worstOver = Math.max(s.worstOver, nanos);
                 if (s.over.size() < 10)
                     s.over.add(String.format("%s: %s took %.3f ms, ceiling %.3f ms + %.1f ms", scenario, what, nanos / 1e6, ceiling / 1e6,
-                            TOLERANCE_NANOS / 1e6) + Watcher.where(stack));
+                            TOLERANCE_NANOS / 1e6) + watcher.stalled() + Watcher.where(stack));
                 else s.over.add("");
             }
         }
@@ -190,6 +194,8 @@ class TickGuardTest {
 
         /** One server tick: the tick, its engines one by one, and the serve. */
         void tick(WorldRuntime runtime) {
+            // during a save in pieces the engines wait: their last times are those of an earlier tick
+            boolean stepped = !runtime.saving();
             long gc = gcCount();
             watcher.begin(budget + budget / 4 + TOLERANCE_NANOS);
             long t0 = System.nanoTime();
@@ -199,7 +205,7 @@ class TickGuardTest {
             boolean collected = gcCount() != gc;
             record(name("tick"), took, budget + budget / 4, collected, stack);
             EngineSet engines = runtime.engines;
-            for (int i = 0; i < engines.engines().size(); i++)
+            for (int i = 0; stepped && i < engines.engines().size(); i++)
                 record(name("engine " + engines.engines().get(i).id()), engines.stats(i).lastNanos(), budget, collected);
             run(name("serve"), Math.max(budget / 2, 200_000), runtime::serveAll);
             if (afterOpen > 0) afterOpen--;
@@ -216,11 +222,18 @@ class TickGuardTest {
      * the time went.
      */
     static final class Watcher {
+        /** A pause of the spinning watcher longer than this: the OS or the JVM did not run it (see the class comment). */
+        static final long STALL_NANOS = 1_000_000;
         private final Thread target = Thread.currentThread();
         private volatile long startNanos, limitNanos;
         private volatile StackTraceElement[] stack;
         private final Thread thread = new Thread(this::watch, "tick-guard-watcher");
         private volatile boolean stop;
+        /** Taking a stack halts the test's thread, on OpenJ9 for up to tens of ms: no call begins meanwhile. */
+        private volatile boolean inspecting;
+        /** When the watcher last went round, and how long it stood still during the call. */
+        private volatile long beatNanos, stalledNanos;
+        private long lastStalledNanos;
 
         Watcher() {
             thread.setDaemon(true);
@@ -228,23 +241,43 @@ class TickGuardTest {
         }
 
         void begin(long limit) {
+            while (inspecting) Thread.onSpinWait();
             stack = null;
+            stalledNanos = 0;
             limitNanos = limit;
             startNanos = System.nanoTime();
         }
 
         /** The stack taken during the call, or null. */
         StackTraceElement[] end() {
+            long now = System.nanoTime(), start = startNanos;
             startNanos = 0;
+            // a stall still going on is not counted by the watcher yet (taking a stack is not a stall)
+            long beat = beatNanos, ongoing = inspecting ? 0 : now - Math.max(beat, start);
+            lastStalledNanos = Math.min(now - start, stalledNanos + (ongoing > STALL_NANOS ? ongoing : 0));
             return stack;
         }
 
+        /** How long the watcher stood still during the last call, for its report. */
+        String stalled() {
+            return lastStalledNanos == 0 ? "" : String.format(" (the watcher thread stood still for %.3f ms of it)", lastStalledNanos / 1e6);
+        }
+
         private void watch() {
+            long last = System.nanoTime();
             while (!stop) {
+                long now = System.nanoTime();
                 long start = startNanos;
-                if (start != 0 && stack == null && System.nanoTime() - start > limitNanos) {
+                if (start != 0 && now - last > STALL_NANOS) stalledNanos += now - Math.max(last, start);
+                last = now;
+                beatNanos = now;
+                if (start != 0 && stack == null && now - start > limitNanos) {
+                    inspecting = true;
                     StackTraceElement[] s = target.getStackTrace();
+                    inspecting = false;
                     if (startNanos == start) stack = s;
+                    last = System.nanoTime();
+                    beatNanos = last;
                 }
                 // a park sleeps a whole timer tick on some systems (15 ms on Windows): the watcher spins, on a core of its own
                 Thread.onSpinWait();
