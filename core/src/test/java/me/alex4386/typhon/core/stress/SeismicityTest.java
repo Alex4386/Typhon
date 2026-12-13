@@ -156,6 +156,38 @@ class SeismicityTest {
         assertEquals(first.dipRad(), c.dipRad(), Math.PI / 2 / 255);
     }
 
+    /**
+     * A shallow body that withdraws (centre 800 m down, radius 600 m, 20 MPa under the lithostatic
+     * pressure, about what its 21 MPa there allows) breaks its roof through to the surface. Where the
+     * failures reach the ground they dip outward with a reverse sense, and the broken zone narrows
+     * upward: an outward-dipping ring around a piston that widens downward, as in the analogue models of
+     * Roche, Druitt &amp; Merle (2000) and Anderson (1936). No rule about the source picks the conjugate:
+     * the cascade does (owner, 2026-12-12). Over the same body inflating the roof breaks on inward-dipping
+     * planes and only tensile cracks reach the surface; that is not asserted.
+     */
+    @Test
+    void aWithdrawingBodyBreaksAnOutwardDippingRingToTheSurface() {
+        Seismicity s = seismicity(new StressCells(null));
+        List<Seismicity.Rupture> all = update(s, List.of(new Seismicity.Sphere(1, 0, -800, 0, 600, -20e6)));
+        int outward = 0, inward = 0, reverse = 0;
+        double atSurface = 0, deeper = 0;
+        for (Seismicity.Rupture r : all) {
+            double e = r.x() * 10.0, n = -r.z() * 10.0, h = Math.hypot(e, n);
+            if (r.elevationM() > -40) atSurface = Math.max(atSurface, h);
+            if (r.elevationM() < -440 && r.elevationM() > -480) deeper = Math.max(deeper, h);
+            if (r.mode() != Failure.Mode.SHEAR || r.elevationM() < -80) continue;
+            double[] normal = new double[3];
+            Seismicity.normal(r.strikeRad(), r.dipRad(), normal);
+            if (normal[0] * e + normal[1] * n > 0) outward++;
+            else inward++;
+            if (Math.sin(r.rakeRad()) > 0) reverse++;
+        }
+        assertTrue(outward + inward > 100, "the roof breaks through to the surface: " + (outward + inward));
+        assertTrue(outward > 0.95 * (outward + inward), "outward " + outward + ", inward " + inward);
+        assertTrue(reverse > 0.95 * (outward + inward), "reverse " + reverse + " of " + (outward + inward));
+        assertTrue(atSurface < deeper - 100, "the ring narrows upward: " + atSurface + " m at the surface, " + deeper + " m at 460 m down");
+    }
+
     @Test
     void theNextCellTakesSneddonsShareOfTheDrop() {
         // (2/π)[q/√(1 − q²) − arcsin q] at q = 1/2

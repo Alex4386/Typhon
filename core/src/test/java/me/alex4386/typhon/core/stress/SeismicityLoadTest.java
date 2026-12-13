@@ -28,7 +28,7 @@ class SeismicityLoadTest {
             Seismicity.Load load = s.load(at[0], at[1], at[2]);
             assertNotNull(load);
             assertEquals(expected, load.ratio(), 1e-12 * Math.max(1, expected), "at " + java.util.Arrays.toString(at));
-            Failure.Result r = Failure.test(sample.stress, sample.porePa, tensile, cohesion, SeismicityTest.FRICTION, sample.tieE, sample.tieN);
+            Failure.Result r = Failure.test(sample.stress, sample.porePa, tensile, cohesion, SeismicityTest.FRICTION, sample.awayE, sample.awayN);
             assertEquals(r.strikeRad(), load.strikeRad(), 1e-12);
             assertEquals(r.dipRad(), load.dipRad(), 1e-12);
             assertEquals(r.marginPa() < 0, load.ratio() > 1, "past its strength exactly where it fails");

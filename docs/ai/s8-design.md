@@ -153,7 +153,8 @@ Pure core, no world access. New package `stress`.
   - Returns the margin (strength minus load), the plane (strike, dip) and the sense (rake).
     Shear plane at 45° − φ/2 from σ_1 in the σ_1–σ_3 plane. Tensile plane normal to σ_3.
   - Conjugate planes tie: take the one whose dip direction points away from the largest source
-    term at that point (Anderson 1936 ring-fault geometry). Flag it in 2.12.
+    term at that point (Anderson 1936 ring-fault geometry). Flag it in 2.12. (Replaced: the cascade
+    chooses, see "Tie rule" under "Step 1 as built".)
 - Tests, against analytic solutions:
   - Mindlin–Cheng surface displacement equals `Deformation.mogi`; Okada surface displacement
     equals Okada (1985) and agrees with `Deformation.dike` where that one is valid.
@@ -187,16 +188,46 @@ Where it differs from the plan, and why:
 - **Regional term.** σ_H is more compressive by the differential; σ_h stays at the lithostatic
   value. A ±Δ/2 split would pull the surface into tension and break weak deposits (ash, T = 0.5 MPa)
   everywhere from a boundary condition alone.
-- **Tie rule.** The plan's rule ("dip away from the largest source") gives outward dips over a
-  deflating body too, which disagrees with the design's "inward over withdrawal". Built with the
-  sign of the volume change: away from an inflating source, towards a deflating one.
-  - On the shoulder of a shallow deflating sphere, where it fails first, σ_1 plunges at about 45°.
-    There both conjugates dip outward (about 16° and 75°); the rule takes the one that dips least
-    outward. So the plan's test "fails as an inward-dipping ring" does not hold; the test checks
-    the ring and the tie direction instead.
-  - Anderson (1936) and Roche et al. (2000) have the primary collapse ring faults dipping outward.
-    Owner question: keep the design's sense, or follow those. The cascade of step 2 may decide it
-    without the rule, by which planes link up to the surface.
+- **Tie rule.** First built with the sign of the source's volume change: dip away from an
+  inflating source, towards a deflating one. Replaced on 2026-12-12 (below).
+  - On the shoulder of a shallow deflating sphere, where it fails first, σ1 plunges at about 45°.
+    There both conjugates dip outward (about 16° and 75°). So the plan's test "fails as an
+    inward-dipping ring" does not hold; `FailureTest` checks the ring and that both conjugates
+    dip outward.
+  - Owner decision (2026-12-12): follow the literature. Primary collapse ring faults dip outward
+    (Anderson 1936; Roche, Druitt & Merle 2000; Acocella 2007). No hand rule breaks the tie; the
+    cascade decides which plane slips and links up.
+  - Built: `Failure.Result` gives both conjugates, the steeper first (a label only).
+    `Seismicity.slipping` chooses when intact rock fails in shear. For each plane it sheds the slip
+    to that plane's front cells, as the cascade would (`fronts`, Sneddon's share), and reads their
+    margins. The plane whose shed leaves a front cell with the lower margin slips: the rupture runs
+    on where the next cell fails first.
+  - If those are equal, the larger summed drop of the front cells' margins (their Coulomb stress
+    change) decides. If that is equal too, the steeper plane is taken. Flagged: that needs a load
+    mirror-symmetric about the cell, where the two outcomes are mirror images.
+  - Cost: up to four front cells a plane, each a field sample charged to the budget as a test
+    (32 units). Only a failing intact shear cell pays it.
+  - `StressField.Sample` now carries only the direction away from the largest source, without
+    the sign of its volume change. `Failure.resolveTies` uses it for a tied horizontal pair.
+  - Result (`SeismicityTest.aWithdrawingBodyBreaksAnOutwardDippingRingToTheSurface`): a body 800 m
+    down, 600 m across, 20 MPa under lithostatic, breaks its roof to the surface. At the surface
+    755 shear failures dip outward and 8 inward, all reverse. The broken zone narrows from about
+    680 m radius at 460 m down to about 440 m at the surface: an outward-dipping ring around a
+    piston that widens downward, as in Roche et al. (2000).
+  - The old rule gave almost the same picture there (748 outward, 14 inward): the stress around
+    the shoulder makes both conjugates dip outward, so the dip comes from the stress, not the rule.
+  - The same body inflating by 20 MPa: the roof breaks on inward-dipping planes (mostly), and only
+    tensile cracks reach the surface, out to about 1.4 km. No shear ring links up. Not asserted.
+  - Tests changed with it. `FailureTest` gives both conjugates instead of a tie direction.
+    `PermeabilityTest.anInflatingBodyBreaksARing` no longer asks the rim to be more permeable than
+    the roof: the same columns break, but the rim now has about 0.1 less in log10 (−5.35 against
+    −5.23), where the old rule gave it 0.1 more. `PlumbingChamberTest`: 2.2e6 m³ molten in 20 bodies
+    of at most 7 cells (was 5.3e5 m³ in 2, the largest 12): the dikes meet other failed planes. It now
+    asks for a body of 4 cells.
+  - The new path showed a leak in the volume books: `MagmaCells.intrude` and `remove` booked the
+    volume asked for, but the cell keeps its share as a float. A wall that creeps a little magma into
+    a full roof cell every step lost the rounding each time (about 3 m³ a step, 670 m³ over five
+    years). Both now book what the float holds. The gap of that test fell from 670 m³ to about 1 m³.
 - **The edifice.** Above the reference surface the stress is the weight of the rock above the point,
   on all axes, and the bodies are seen as if from the reference surface. The half-space has no
   room for the edifice itself.
@@ -559,8 +590,8 @@ A review after step 4 found these; each is fixed as said.
   horizontal cell by cell. Two principal stresses within the 0.01 MPa trigger floor now tie. Of the
   pair, the axis nearest the vertical is the more compressive one (the free surface makes the
   vertical principal, Anderson 1951), so the crack is the vertical plane through σ1, the plane
-  `DikePlane` takes for the same tie. A horizontal pair goes by the tie direction (a radial
-  crack), else along x. A rule, flagged. The broken-cell tensile branch uses it too.
+  `DikePlane` takes for the same tie. A horizontal pair goes by the direction away from the largest
+  source (a radial crack), else along x. A rule, flagged. The broken-cell tensile branch uses it too.
 - **Opening failures move the ground as a point tensile crack** (Okada 1985 eq. 25, tensile terms;
   `Okada85.pointTensile`, `Deformation.tensile`), not as a Mogi source. Over a vertical crack the
   ground sinks between raised flanks; over a horizontal one it rises twice as much as Mogi gives.

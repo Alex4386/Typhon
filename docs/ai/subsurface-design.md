@@ -364,9 +364,10 @@ fault are what it leaves.
   and by existing damage. The criterion also gives the plane: strike and dip of the
   failure plane, normal, reverse or strike-slip sense. Cracks ahead of a dike follow from the
   stress. A shear plane has a conjugate at the same margin, so Mohr–Coulomb cannot choose between
-  them: a flagged tie rule takes the one dipping away from an inflating source and towards a
-  deflating one (outward over inflation, inward over withdrawal). Where σ_1 is inclined both
-  conjugates can dip the same way; the rule then takes the nearer one (S8 step 1 in `docs/ai/s8-design.md`).
+  them. The cascade does: the plane whose slip, shed to the next cells along it, brings one of them
+  nearest to failure slips (owner decision 2026-12-12; "Tie rule" in `docs/ai/s8-design.md`). Over
+  a withdrawing body this gives outward-dipping reverse ring faults, as in Roche, Druitt & Merle
+  (2000).
 - A failing cell drops its shear stress to the residual. That is one `SeismicEvent` at the cell,
   with moment `μ × area × slip` from the stress drop and the cell size, and the mechanism
   (strike, dip, rake) attached. The drop is passed to the neighbouring cells along the plane, so
@@ -416,7 +417,7 @@ fault are what it leaves.
   beyond superposition and no plastic flow; the edifice enters as a load, not as geometry; one
   plane per cell.
 - Tests: an inflating sphere gives failure first where the analytic solution has its maximum
-  shear, with the analytic plane; a deflating one gives inward-dipping ring failure; a dike gives
+  shear, with the analytic plane; a shallow withdrawing one breaks an outward-dipping ring to the surface; a dike gives
   tensile failure ahead of its tip along strike; raising pore pressure alone triggers failure
   (swarm without magma movement); the cascade conserves moment (released = stress drop × volume);
   identical runs give identical catalogues.
@@ -1795,9 +1796,9 @@ Everything not derived. Material properties and published law coefficients are n
 | loose kinds (scoria, ash, sulfur, argillic, gravel, sand, soil, clay) keep their row's T, cohesion 2T | `RockTable` (S8) | closure | Hoek–Brown is for rock; Griffith's relation for the rest. Scoria's 1 MPa and ash's 0.5 MPa are high for loose tephra (verify); at Hoek–Brown's 0.01 MPa for scoria the whole deposit failed and `DikeFeaturesTest` ran out of memory |
 | a septum a few blocks thick breaks at the intact (lab) tensile strength | `BlockExpression` thin-wall check | closure | thinner than the joint spacing, so no rock-mass reduction |
 | dikes nucleate, rise and open against the intact (lab) tensile strength | `Plumbing`, `CoarseSprint` (S8) | limit (model) | with the rock mass a dike carries only a small rupture pulse and freezes: a 3 m³/s site first erupted after 1500 y instead of 1.15 y. Lifted when dikes are fed by the reservoir while they rise (owner question in `docs/ai/s8-design.md`) |
-| conjugate tie: dip away from an inflating source, towards a deflating one; else the eastern, then northern plane | `Failure` (S8) | rule | Mohr–Coulomb gives both conjugates the same margin; the sense is the design's ring-fault sense (owner question in `docs/ai/s8-design.md`) |
+| conjugate tie: the plane whose shed leaves a front cell with the lower margin; then the larger summed margin drop; then the steeper | `Seismicity.slipping` (S8) | physical relation, last step a rule | Mohr–Coulomb gives both conjugates the same margin; the cascade chooses (owner decision 2026-12-12). The last step only acts under a load mirror-symmetric about the cell |
 | `stress.residualFriction` 0.5 | `Seismicity` (S8) | calibration | sets the drop of a broken cell slipping again, (μ − μ_r) σ_n′: about 5 MPa at 50 MPa, inside the 1–10 MPa of Kanamori & Anderson (1975); laboratory friction at seismic slip rates is lower (Di Toro et al. 2011; verify). A first rupture also sheds the rock mass's cohesion: 4–6 MPa over a body 1 km down (`RockMassTest`) |
-| tied principal stresses (within 0.01 MPa): the axis nearest the vertical is the more compressive of the pair; a horizontal tied pair by the tie direction, else along x | `Failure.resolveTies` (S8) | rule | the stress cannot choose; the vertical is principal at a free surface (Anderson 1951); the same plane `DikePlane` takes for the same tie; without it the eigen solver chose by round-off on flat ground |
+| tied principal stresses (within 0.01 MPa): the axis nearest the vertical is the more compressive of the pair; a horizontal tied pair by the direction away from the largest source, else along x | `Failure.resolveTies` (S8) | rule | the stress cannot choose; the vertical is principal at a free surface (Anderson 1951); the same plane `DikePlane` takes for the same tie; without it the eigen solver chose by round-off on flat ground |
 | relief outside the load patch may leave out 5 % of the topographic stress at a body (`StressField.NEGLECTED_LOAD_SHARE`): half-width = reach of each body + 2.52 × its lowest point's depth | `Plumbing.ringsFor` (S8) | chosen limit | a uniform load outside radius R gives (1 + (R/d)²)^(−3/2) of itself at depth d (Boussinesq); 5 % is below the spread of the crust's density and of Heim's rule |
 | load patch: 32 × 32 cells of 16 blocks, then rings that double the half-width, in cells of a quarter of the ring's inner half-width (192 a ring); one ground sample at a ring cell's middle | `StressField` (S8) | numerical | a lumped cell of side L at distance R is off by about (L/R)², at most 6 % of its own term (`StressPatchTest`: within 6 % of fine cells); a single sample aliases rough ground in a cell kilometres wide |
 | the rings grow with the deepest body and do not shrink while the plumbing lives; a new ring count makes the `Seismicity` again | `Plumbing.seismic` (S8) | rule | the source sets the size from the start, so this is rare; after a reload the size is taken from the bodies then |

@@ -57,6 +57,12 @@ import java.util.function.Consumer;
  * not followed (flagged: full Coulomb transfer by Okada shear dislocations is exact and too slow). A
  * cell that failed has lost cohesion and tensile strength: it slips again on its plane by friction alone.
  *
+ * <p>Intact rock that fails in shear has two conjugate planes at the same margin. No rule about the
+ * sources picks one: the slip on each is shed to that plane's front cells as above, and the plane
+ * whose shed leaves a front cell nearest to failure (lowest margin) slips, so the rupture runs on where
+ * the rock next to it breaks first ({@code slipping}). Which planes link up into a ring fault and
+ * reach the surface comes out of the cascade.
+ *
  * <p>The first failure of intact rock also sheds its cohesion: Δτ = c + (μ − μ_r) σ_n'. The strengths are
  * the rock mass's, not a laboratory sample's ({@code RockTable}: Hoek–Brown from the intact strength and
  * GSI, c about 1.5–4 MPa for the hard rocks), so first ruptures drop the 1–10 MPa of Kanamori &amp;
@@ -353,7 +359,7 @@ public final class Seismicity {
                     cell.damage, open);
         }
         double tensile = tensilePa(xc, zc, elevation), cohesion = cohesionPa(xc, zc, elevation);
-        Failure.Result r = Failure.test(total, at.porePa, tensile, cohesion, friction, at.tieE, at.tieN);
+        Failure.Result r = Failure.test(total, at.porePa, tensile, cohesion, friction, at.awayE, at.awayN);
         return new Load(Failure.loadRatio(total, at.porePa, tensile, cohesion, friction), r.mode(), r.strikeRad(), r.dipRad(), 0, 0, 0, false);
     }
 
@@ -1185,7 +1191,8 @@ public final class Seismicity {
             }
         } else {
             Failure.Result result = Failure.test(sample.stress, pore, tensilePa(xc, zc, elevation), cohesionPa(xc, zc, elevation), friction,
-                    sample.tieE, sample.tieN);
+                    sample.awayE, sample.awayN);
+            if (result.mode() == Failure.Mode.SHEAR && result.fails()) result = slipping(x, y, z, xc, zc, elevation, result);
             margin = result.marginPa();
             mode = result.mode();
             strike = result.strikeRad();
@@ -1206,23 +1213,15 @@ public final class Seismicity {
         effective.traction(n, t3);
         double sigma = t3[0] * n[0] + t3[1] * n[1] + t3[2] * n[2];
         if (mode == Failure.Mode.SHEAR) {
-            double se = t3[0] - sigma * n[0], sn = t3[1] - sigma * n[1], su = t3[2] - sigma * n[2], tau = Math.sqrt(se * se + sn * sn + su * su);
-            stressDrop = tau - residual * Math.max(0, -sigma);
-            if (!(stressDrop > 0) || tau == 0) {
+            double[] along = new double[3];
+            stressDrop = shearDrop(effective, n, drop, along);
+            if (!(stressDrop > 0)) {
                 t.marginLeft = 0;
                 t.base = charged;
                 note(t);
                 return;
             }
-            se /= tau;
-            sn /= tau;
-            su /= tau;
-            drop.ee = -2 * stressDrop * n[0] * se;
-            drop.nn = -2 * stressDrop * n[1] * sn;
-            drop.uu = -2 * stressDrop * n[2] * su;
-            drop.en = -stressDrop * (n[0] * sn + n[1] * se);
-            drop.eu = -stressDrop * (n[0] * su + n[2] * se);
-            drop.nu = -stressDrop * (n[1] * su + n[2] * sn);
+            double se = along[0], sn = along[1], su = along[2];
             slip = 16 * stressDrop * r / (7 * Math.PI * shearModulus);
             moment = 16.0 / 7 * stressDrop * r * r * r;
             double ste = Math.cos(strike), stn = -Math.sin(strike);
@@ -1267,21 +1266,15 @@ public final class Seismicity {
         note(t);
     }
 
-    /** Most cells a shed load crosses to reach unbroken rock (a guard; reached, the share is lost like one shed into the air). */
-    static final int MAX_FRONT_STEPS = 256;
-
     /**
-     * Gives the stress a failed cell shed ({@link #drop}, negated) along its plane, along strike and
-     * along dip both ways, to the first unbroken cell that way: the edge of the broken patch, where a
-     * rupture front concentrates its load. Each gets the share the slipped patch puts on it at its
-     * distance ({@link #transfer}). A cell that already failed takes none. A way that reaches the air,
-     * the bottom of the world or a body's magma (which carries no shear) gives nothing.
+     * The first unbroken cell along a plane (normal {@code n}, {@code strike}) from the cell at x, y, z,
+     * along strike and along dip both ways: their origin blocks into {@code found}, three a cell. Returns
+     * how many there are (a way that reaches the air, the bottom of the world or magma has none).
      */
-    private void shed(int x, int y, int z, double xc, double zc, double elevation, double[] n, double strike) {
+    private int fronts(int x, int y, int z, double xc, double zc, double elevation, double[] n, double strike, int[] found) {
         double ste = Math.cos(strike), stn = -Math.sin(strike);
         double de = n[2] * stn, dn = -n[2] * ste, du = -(n[0] * stn - n[1] * ste); // down dip = −(n × strike)
         double[][] dirs = {{ste, stn, 0}, {-ste, -stn, 0}, {de, dn, du}, {-de, -dn, -du}};
-        int[] found = new int[12];
         int count = 0;
         for (double[] d : dirs) {
             double norm = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
@@ -1321,6 +1314,22 @@ public final class Seismicity {
             found[3 * count + 2] = cz;
             count++;
         }
+        return count;
+    }
+
+    /** Most cells a shed load crosses to reach unbroken rock (a guard; reached, the share is lost like one shed into the air). */
+    static final int MAX_FRONT_STEPS = 256;
+
+    /**
+     * Gives the stress a failed cell shed ({@link #drop}, negated) along its plane, along strike and
+     * along dip both ways, to the first unbroken cell that way: the edge of the broken patch, where a
+     * rupture front concentrates its load. Each gets the share the slipped patch puts on it at its
+     * distance ({@link #transfer}). A cell that already failed takes none. A way that reaches the air,
+     * the bottom of the world or a body's magma (which carries no shear) gives nothing.
+     */
+    private void shed(int x, int y, int z, double xc, double zc, double elevation, double[] n, double strike) {
+        int[] found = new int[12];
+        int count = fronts(x, y, z, xc, zc, elevation, n, strike, found);
         // each way gets what the slipped patch puts on that cell; two ways that end on the same cell give it both
         double r = Math.min(dxM, scale.elevationM(y + 1) - scale.elevationM(y)) / 2, given = 0;
         for (int i = 0; i < count; i++) {
@@ -1342,6 +1351,101 @@ public final class Seismicity {
         notPassed.en += drop.en * kept;
         notPassed.eu += drop.eu * kept;
         notPassed.nu += drop.nu * kept;
+    }
+
+    /**
+     * Of a shear failure's two conjugate planes, the one that slips: Mohr–Coulomb gives both the same
+     * margin, so the cascade decides. Each plane's slip sheds its drop to the cells at the front of the
+     * broken patch along it ({@link #fronts}, {@link #transfer}), as {@link #shed} would. The plane that
+     * slips is the one whose shed leaves a front cell with the lower margin: the rupture runs on where
+     * the next cell fails first. Equal: the larger summed drop of the front cells' margins (the Coulomb
+     * stress change the slip puts on them). Still equal, which takes a load mirror-symmetric about the
+     * cell: the steeper plane, the one {@link Failure} gives first (flagged; the two outcomes are mirror
+     * images). Each front cell sampled is a test's work on the budget.
+     */
+    private Failure.Result slipping(int x, int y, int z, double xc, double zc, double elevation, Failure.Result r) {
+        Failure.Result other = r.conjugate();
+        double[] a = frontMargin(x, y, z, xc, zc, elevation, r), b = frontMargin(x, y, z, xc, zc, elevation, other);
+        if (a[0] != b[0]) return a[0] < b[0] ? r : other;
+        if (a[1] != b[1]) return a[1] > b[1] ? r : other;
+        return r;
+    }
+
+    private final StressField.Sample probe = new StressField.Sample();
+    private final StressTensor probeDrop = new StressTensor(), probeStress = new StressTensor(), probeOffset = new StressTensor();
+    private final double[] probeValues = new double[3], probeVectors = new double[9];
+
+    /**
+     * For a slip on the plane of {@code r}: [the least margin of the front cells after its shed, the
+     * summed drop of their margins]. [+∞, −∞] where it cannot slip or sheds to no cell.
+     */
+    private double[] frontMargin(int x, int y, int z, double xc, double zc, double elevation, Failure.Result r) {
+        double[] n = new double[3];
+        normal(r.strikeRad(), r.dipRad(), n);
+        if (!(shearDrop(effective, n, probeDrop, new double[3]) > 0)) return new double[] {Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        int[] found = new int[12];
+        int count = fronts(x, y, z, xc, zc, elevation, n, r.strikeRad(), found);
+        double radius = Math.min(dxM, scale.elevationM(y + 1) - scale.elevationM(y)) / 2, least = Double.POSITIVE_INFINITY, fall = 0;
+        if (count == 0) fall = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < count; i++) {
+            int nx = found[3 * i], ny = found[3 * i + 1], nz = found[3 * i + 2];
+            boolean seen = false;
+            for (int j = 0; j < i; j++) seen |= found[3 * j] == nx && found[3 * j + 1] == ny && found[3 * j + 2] == nz;
+            if (seen) continue;
+            double ncx = nx + size / 2.0, ncz = nz + size / 2.0, nce = scale.elevationM(ny + 0.5);
+            double rho = Math.hypot(Math.hypot((ncx - xc) * metresPerBlock, (ncz - zc) * metresPerBlock), nce - elevation);
+            // two ways that end on the same cell give it both shares, as the shed does
+            double share = 0;
+            for (int j = i; j < count; j++)
+                if (found[3 * j] == nx && found[3 * j + 1] == ny && found[3 * j + 2] == nz) share += transfer(radius / Math.max(rho, 2 * radius));
+            field.at(ncx, nce, ncz, probe);
+            probeStress.set(probe.stress);
+            StressCells.Cell c = cells.get(nx, ny, nz);
+            if (c != null) {
+                c.offset(probeOffset);
+                probeStress.add(probeOffset);
+            }
+            double tensile = tensilePa(ncx, ncz, nce), cohesion = cohesionPa(ncx, ncz, nce);
+            double before = Failure.margin(probeStress, probe.porePa, tensile, cohesion, friction, probeValues, probeVectors);
+            probeStress.ee -= share * probeDrop.ee;
+            probeStress.nn -= share * probeDrop.nn;
+            probeStress.uu -= share * probeDrop.uu;
+            probeStress.en -= share * probeDrop.en;
+            probeStress.eu -= share * probeDrop.eu;
+            probeStress.nu -= share * probeDrop.nu;
+            double after = Failure.margin(probeStress, probe.porePa, tensile, cohesion, friction, probeValues, probeVectors);
+            least = Math.min(least, after);
+            fall += before - after;
+            budget.work(32);
+        }
+        return new double[] {least, fall};
+    }
+
+    /**
+     * The shear stress a slip on the plane of normal {@code n} drops under {@code eff}, τ − μ_r σ_n'
+     * (Pa, at most 0 where none), the tensor it takes off the cell into {@code drop}, and the unit
+     * direction of the shear traction into {@code along}.
+     */
+    private double shearDrop(StressTensor eff, double[] n, StressTensor drop, double[] along) {
+        double[] t3 = new double[3];
+        eff.traction(n, t3);
+        double sigma = t3[0] * n[0] + t3[1] * n[1] + t3[2] * n[2];
+        double se = t3[0] - sigma * n[0], sn = t3[1] - sigma * n[1], su = t3[2] - sigma * n[2], tau = Math.sqrt(se * se + sn * sn + su * su);
+        double stressDrop = tau - residual * Math.max(0, -sigma);
+        if (!(stressDrop > 0) || tau == 0) return 0;
+        se /= tau;
+        sn /= tau;
+        su /= tau;
+        along[0] = se;
+        along[1] = sn;
+        along[2] = su;
+        drop.ee = -2 * stressDrop * n[0] * se;
+        drop.nn = -2 * stressDrop * n[1] * sn;
+        drop.uu = -2 * stressDrop * n[2] * su;
+        drop.en = -stressDrop * (n[0] * sn + n[1] * se);
+        drop.eu = -stressDrop * (n[0] * su + n[2] * se);
+        drop.nu = -stressDrop * (n[1] * su + n[2] * sn);
+        return stressDrop;
     }
 
     /**
@@ -1388,7 +1492,7 @@ public final class Seismicity {
         double se = t3[0] - sigma * n[0], sn = t3[1] - sigma * n[1], su = t3[2] - sigma * n[2];
         double shear = friction * -sigma - Math.sqrt(se * se + sn * sn + su * su);
         eff.principal(values, vectors);
-        Failure.resolveTies(values, vectors, sample.tieE, sample.tieN);
+        Failure.resolveTies(values, vectors, sample.awayE, sample.awayN);
         double tensile = -values[2];
         return tensile < shear ? new double[] {tensile, 1} : new double[] {shear, 0};
     }

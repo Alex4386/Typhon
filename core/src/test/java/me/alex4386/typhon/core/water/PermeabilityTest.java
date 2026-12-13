@@ -193,10 +193,11 @@ class PermeabilityTest {
                 }
             }
         }
-        assertTrue(nRim > 0 && nCentre > 0);
-        // the wall of the body stands under the rim: more broken rock per column there than over its roof. With the
-        // rock mass's strength the roof breaks too, so the contrast is small (about 0.1 in log10)
-        assertTrue(rim / nRim > centre / nCentre, "rim " + rim / nRim + ", centre " + centre / nCentre + " (log10 m²/s)");
+        // the ground over the roof and out to the wall is broken. No contrast between them is asserted: the rim had
+        // about 0.1 more in log10 while a rule took the conjugate dipping away from an inflating source; since the
+        // cascade picks the plane (owner, 2026-12-12) the same columns break, the rim about 0.1 less (−5.35 against
+        // −5.23 over the roof)
+        assertTrue(nRim > 0 && nCentre > 0, "rim " + nRim + ", centre " + nCentre + " columns");
     }
 
     @Test

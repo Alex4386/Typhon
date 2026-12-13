@@ -17,13 +17,10 @@ import me.alex4386.typhon.core.platform.BlockKind;
  *   σ_3' &gt; T (tension positive). The crack is normal to σ_3.</li>
  * </ul>
  *
- * <p>A shear plane has a conjugate at the same margin. The tie is broken by the sample's tie direction
- * (from the largest source term there, {@link StressField.Sample#tieE}): the plane that dips away from
- * an inflating source and towards a deflating one, the ring-fault sense the design names (outward over
- * inflation, inward over withdrawal). Where σ_1 is inclined both conjugates may dip the same way;
- * then the one whose dip direction is nearer the tie direction. A rule, flagged: Mohr–Coulomb cannot
- * choose. Where no source gives a direction, the plane dipping more to the east, then to the north,
- * is taken (flagged).
+ * <p>A shear plane has a conjugate at the same margin: Mohr–Coulomb cannot choose between them. The
+ * result gives both. Which one slips is left to the cascade ({@link Seismicity}): the plane whose slip
+ * brings the rock next to it nearer to failure. Where only this class is asked, the plane given first
+ * is the steeper of the two (a label, not a choice: the conjugate is in the same result).
  *
  * <p>Two principal stresses closer than the 0.01 MPa trigger floor of {@link Seismicity} are tied (the
  * floor {@link DikePlane} takes too): their axes are any pair in their plane, and the eigen solver
@@ -32,8 +29,9 @@ import me.alex4386.typhon.core.platform.BlockKind;
  * tied pair the axis nearest the vertical is the more compressive one, the other horizontal. So with
  * σ_2 = σ_3 under a horizontal σ_1 the crack is vertical and holds σ_1, the plane {@link DikePlane}
  * takes for the same tie. Where the tied plane is horizontal (σ_1 or σ_3 vertical), the horizontal axis
- * normal to the sample's tie direction is the least compressive (a radial crack around a source), and
- * without a tie direction the one along x. A rule, flagged: the stress cannot choose.
+ * normal to the direction away from the largest source there ({@link StressField.Sample#awayE}) is the
+ * least compressive (a radial crack around a source), and without a source the one along x. A rule,
+ * flagged: the stress cannot choose.
  *
  * <p>Angles: strike in radians from +x towards +z, like a dike's, with the plane dipping to the
  * right of it seen from above; dip from the horizontal; rake (Aki &amp; Richards) of the hanging wall's
@@ -48,16 +46,25 @@ public final class Failure {
     /**
      * @param marginPa strength minus load (Pa) of the nearer way to break: negative means the rock fails
      * @param mode the nearer way
+     * @param strikeRad the plane: an opening crack's, or the steeper of the two shear conjugates
+     * @param conjugateStrikeRad the other shear conjugate (NaN for an opening crack)
      */
-    public record Result(double marginPa, Mode mode, double strikeRad, double dipRad, double rakeRad) {
+    public record Result(double marginPa, Mode mode, double strikeRad, double dipRad, double rakeRad, double conjugateStrikeRad,
+                         double conjugateDipRad, double conjugateRakeRad) {
         public boolean fails() {
             return marginPa < 0;
+        }
+
+        /** The same failure on the conjugate plane (a shear failure only; an opening crack has one plane). */
+        public Result conjugate() {
+            if (mode != Mode.SHEAR) return this;
+            return new Result(marginPa, mode, conjugateStrikeRad, conjugateDipRad, conjugateRakeRad, strikeRad, dipRad, rakeRad);
         }
     }
 
     public static Result test(StressField.Sample sample, BlockKind rock, double friction) {
-        return test(sample.stress, sample.porePa, RockTable.tensileStrengthPa(rock), RockTable.cohesionPa(rock), friction, sample.tieE,
-                sample.tieN);
+        return test(sample.stress, sample.porePa, RockTable.tensileStrengthPa(rock), RockTable.cohesionPa(rock), friction, sample.awayE,
+                sample.awayN);
     }
 
     /**
@@ -66,14 +73,14 @@ public final class Failure {
      * @param tensilePa tensile strength T
      * @param cohesionPa cohesion c
      * @param friction μ
-     * @param tieE horizontal direction (east, north) a tied shear plane dips towards; 0, 0: none
+     * @param awayE horizontal direction (east, north) away from the largest source, for tied principal stresses; 0, 0: none
      */
-    public static Result test(StressTensor stress, double porePa, double tensilePa, double cohesionPa, double friction, double tieE,
-                              double tieN) {
+    public static Result test(StressTensor stress, double porePa, double tensilePa, double cohesionPa, double friction, double awayE,
+                              double awayN) {
         StressTensor effective = new StressTensor().set(stress).addIsotropic(porePa);
         double[] values = new double[3], vectors = new double[9];
         effective.principal(values, vectors);
-        resolveTies(values, vectors, tieE, tieN);
+        resolveTies(values, vectors, awayE, awayN);
         // compression positive for Mohr's circle
         double s1 = -values[0], s3 = -values[2], centre = (s1 + s3) / 2, radius = (s1 - s3) / 2;
         double shear = cohesionPa + friction * centre - radius * Math.sqrt(1 + friction * friction);
@@ -81,7 +88,8 @@ public final class Failure {
         double[] n = new double[3];
         if (tensile <= shear) {
             for (int i = 0; i < 3; i++) n[i] = vectors[6 + i];
-            return plane(n, effective, Mode.TENSILE, tensile, tieE, tieN);
+            double[] sr = plane(n, effective, Mode.TENSILE);
+            return new Result(tensile, Mode.TENSILE, sr[0], sr[1], sr[2], Double.NaN, Double.NaN, Double.NaN);
         }
         double psi = Math.PI / 4 + Math.atan(friction) / 2, c = Math.cos(psi), s = Math.sin(psi);
         double[] a = new double[3], b = new double[3];
@@ -91,12 +99,10 @@ public final class Failure {
         }
         up(a);
         up(b);
-        double da = a[0] * tieE + a[1] * tieN, db = b[0] * tieE + b[1] * tieN;
-        boolean takeA;
-        if (da != db && (tieE != 0 || tieN != 0)) takeA = da > db;
-        else if (a[0] != b[0]) takeA = a[0] > b[0];
-        else takeA = a[1] >= b[1];
-        return plane(takeA ? a : b, effective, Mode.SHEAR, shear, tieE, tieN);
+        // the steeper first: the smaller vertical part of the upward normal
+        double[] first = b[2] < a[2] ? b : a, second = first == a ? b : a;
+        double[] p = plane(first, effective, Mode.SHEAR), q = plane(second, effective, Mode.SHEAR);
+        return new Result(shear, Mode.SHEAR, p[0], p[1], p[2], q[0], q[1], q[2]);
     }
 
     /**
@@ -124,14 +130,14 @@ public final class Failure {
      * Breaks ties between principal stresses (ascending {@code values}, unit {@code vectors} in rows: σ_1,
      * σ_2, σ_3) by the rule of the class comment: rewrites the axes of a tied pair, keeps the values.
      */
-    static void resolveTies(double[] values, double[] vectors, double tieE, double tieN) {
+    static void resolveTies(double[] values, double[] vectors, double awayE, double awayN) {
         boolean tie23 = values[2] - values[1] < RESOLVED_PA, tie12 = values[1] - values[0] < RESOLVED_PA;
         if (!tie23 && !tie12) return;
         if (tie23 && tie12) {
-            // isotropic: the vertical is σ_1, the horizontal pair by the tie direction
+            // isotropic: the vertical is σ_1, the horizontal pair by the direction away from the source
             vectors[0] = vectors[1] = 0;
             vectors[2] = 1;
-            horizontal(vectors, 6, 3, tieE, tieN, false);
+            horizontal(vectors, 6, 3, awayE, awayN, false);
             return;
         }
         // the axis that is not tied, and the pair to choose in the plane normal to it
@@ -141,8 +147,8 @@ public final class Failure {
         double ve = -fu * fe, vn = -fu * fn, vu = 1 - fu * fu, size = Math.sqrt(ve * ve + vn * vn + vu * vu);
         if (size < 1e-6) {
             // the fixed axis is vertical: the pair is horizontal
-            if (tie23) horizontal(vectors, less, more, tieE, tieN, false);
-            else horizontal(vectors, more, less, tieE, tieN, true);
+            if (tie23) horizontal(vectors, less, more, awayE, awayN, false);
+            else horizontal(vectors, more, less, awayE, awayN, true);
             return;
         }
         vectors[more] = ve / size;
@@ -152,14 +158,14 @@ public final class Failure {
     }
 
     /**
-     * Sets a horizontal pair: the axis at {@code at} normal to the tie direction (along x without one),
-     * or along it when {@code along}; the axis at {@code other} horizontal and normal to it.
+     * Sets a horizontal pair: the axis at {@code at} normal to the direction away from the source (along
+     * x without one), or along it when {@code along}; the axis at {@code other} horizontal and normal to it.
      */
-    private static void horizontal(double[] v, int at, int other, double tieE, double tieN, boolean along) {
-        double h = Math.hypot(tieE, tieN), e, n;
+    private static void horizontal(double[] v, int at, int other, double awayE, double awayN, boolean along) {
+        double h = Math.hypot(awayE, awayN), e, n;
         if (h > 0) {
-            e = along ? tieE / h : -tieN / h;
-            n = along ? tieN / h : tieE / h;
+            e = along ? awayE / h : -awayN / h;
+            n = along ? awayN / h : awayE / h;
         } else {
             e = 1;
             n = 0;
@@ -194,10 +200,10 @@ public final class Failure {
         return new double[] {strike, Math.atan2(horizontal, n[2])};
     }
 
-    private static Result plane(double[] n, StressTensor effective, Mode mode, double margin, double tieE, double tieN) {
+    /** Strike, dip and rake (rad) of the plane with normal {@code n} (turned to point up in place). */
+    private static double[] plane(double[] n, StressTensor effective, Mode mode) {
         up(n);
         double horizontal = Math.hypot(n[0], n[1]);
-        double dip = Math.atan2(horizontal, n[2]);
         // strike: the dip direction turned 90° anticlockwise seen from above (the plane dips to its right)
         double se, sn;
         if (horizontal < 1e-12) {
@@ -219,6 +225,19 @@ public final class Failure {
             double ue = n[1] * 0 - n[2] * sn, un = n[2] * se - n[0] * 0, uu = n[0] * sn - n[1] * se;
             rake = Math.atan2(te * ue + tn * un + tu * uu, te * se + tn * sn);
         }
-        return new Result(margin, mode, strike, dip, rake);
+        return new double[] {strike, Math.atan2(horizontal, n[2]), rake};
+    }
+
+    /**
+     * Strength minus load (Pa) of intact rock by the nearer way to break, as {@link #test} gives it,
+     * without finding the plane. {@code values} (3) and {@code vectors} (9) are scratch.
+     */
+    public static double margin(StressTensor stress, double porePa, double tensilePa, double cohesionPa, double friction,
+                                double[] values, double[] vectors) {
+        StressTensor effective = new StressTensor().set(stress).addIsotropic(porePa);
+        effective.principal(values, vectors);
+        double s1 = -values[0], s3 = -values[2];
+        double shear = cohesionPa + friction * (s1 + s3) / 2 - (s1 - s3) / 2 * Math.sqrt(1 + friction * friction);
+        return Math.min(shear, tensilePa - values[2]);
     }
 }

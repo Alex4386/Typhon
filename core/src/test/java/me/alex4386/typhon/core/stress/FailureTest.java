@@ -68,8 +68,13 @@ class FailureTest {
         assertEquals(Failure.Mode.SHEAR, normal.mode());
         assertEquals(PSI, normal.dipRad(), 1e-9);
         assertEquals(-Math.PI / 2, normal.rakeRad(), 1e-9);
-        // dipping east: strike north, which is −z, 270° from +x towards +z
-        assertEquals(1.5 * Math.PI, normal.strikeRad(), 1e-9);
+        assertEquals(PSI, normal.conjugateDipRad(), 1e-9);
+        assertEquals(-Math.PI / 2, normal.conjugateRakeRad(), 1e-9);
+        // one dips east (strike north, which is −z, 270° from +x towards +z), its conjugate west
+        double east = normal(normal)[0] > 0 ? normal.strikeRad() : normal.conjugateStrikeRad();
+        double west = normal(normal)[0] > 0 ? normal.conjugateStrikeRad() : normal.strikeRad();
+        assertEquals(1.5 * Math.PI, east, 1e-9);
+        assertEquals(0.5 * Math.PI, west, 1e-9);
         // σ_1 east, σ_3 vertical: reverse
         Failure.Result reverse = Failure.test(new StressTensor(-1e8, -5e7, -1e7, 0, 0, 0), 0, 0, 0, MU, 1, 0);
         assertEquals(Math.PI / 2 - PSI, reverse.dipRad(), 1e-9);
@@ -116,7 +121,7 @@ class FailureTest {
             double t = Math.toRadians(deg), r = a * 1.0001;
             double east = r * Math.sin(t), elevation = -depth + r * Math.cos(t);
             f.at(east / 10, elevation, 0, s);
-            Failure.Result result = Failure.test(s.stress, 0, T, 2 * T, MU, s.tieE, s.tieN);
+            Failure.Result result = Failure.test(s.stress, 0, T, 2 * T, MU, s.awayE, s.awayN);
             if (result.marginPa() < best) {
                 best = result.marginPa();
                 bestTheta = deg;
@@ -138,7 +143,8 @@ class FailureTest {
     /**
      * A shallow deflating sphere fails first in a ring on its upper shoulder, not at its apex: the free
      * surface concentrates the shear there. σ_1 is inclined there, so both conjugate planes dip away
-     * from the axis; the tie takes the one that dips least away (the plan expected an inward dip).
+     * from the axis (outward, as the ring faults of Roche, Druitt &amp; Merle 2000). Which of them slips
+     * is the cascade's choice ({@code SeismicityTest}).
      */
     @Test
     void aShallowDeflatingSphereFailsFirstInARing() {
@@ -151,7 +157,7 @@ class FailureTest {
         for (int deg = 0; deg <= 90; deg += 5) {
             double t = Math.toRadians(deg), r = a * 1.0001;
             f.at(r * Math.sin(t) / 10, -depth + r * Math.cos(t), 0, s);
-            Failure.Result result = Failure.test(s.stress, 0, T, 2 * T, MU, s.tieE, s.tieN);
+            Failure.Result result = Failure.test(s.stress, 0, T, 2 * T, MU, s.awayE, s.awayN);
             if (result.marginPa() < best) {
                 best = result.marginPa();
                 bestTheta = deg;
@@ -165,30 +171,37 @@ class FailureTest {
         // the same ring north of the axis, at the same margin
         double t = Math.toRadians(bestTheta), r = a * 1.0001;
         f.at(0, -depth + r * Math.cos(t), -r * Math.sin(t) / 10, s);
-        Failure.Result north = Failure.test(s.stress, 0, T, 2 * T, MU, s.tieE, s.tieN);
+        Failure.Result north = Failure.test(s.stress, 0, T, 2 * T, MU, s.awayE, s.awayN);
         assertEquals(first.marginPa(), north.marginPa(), 1e-6 * Math.abs(first.marginPa()));
-        // the deflating body asks for a dip towards its axis (west here), an inflating one away from it
+        // both conjugates dip away from the axis (east here)
+        assertTrue(normal(first)[0] > 0 && normal(first.conjugate())[0] > 0, "both dip outward: " + first);
+        // the direction away from the source has no sign of its volume change: it only orders tied principal stresses
         f.at(r * Math.sin(t) / 10, -depth + r * Math.cos(t), 0, s);
-        assertEquals(-1, s.tieE, 1e-12);
+        assertEquals(1, s.awayE, 1e-12);
         StressField g = field();
         g.reservoir(0, -depth, 0, a, -dp);
         g.at(r * Math.sin(t) / 10, -depth + r * Math.cos(t), 0, s);
-        assertEquals(1, s.tieE, 1e-12);
+        assertEquals(1, s.awayE, 1e-12);
     }
 
-    /** Conjugate planes tie; the tie direction picks the one that dips towards it, else the eastern one. */
+    /**
+     * Conjugate planes tie: the result gives both, the steeper first, and no direction passed in picks
+     * between them (the cascade does). It replaced a test of the rule that took the plane dipping towards
+     * a deflating source and away from an inflating one (owner, 2026-12-12: the literature's outward
+     * ring faults, decided by the cascade).
+     */
     @Test
-    void theTieDirectionPicksTheConjugate() {
+    void bothConjugatesAreGiven() {
         StressTensor normalFaulting = new StressTensor(-1e7, -5e7, -1e8, 0, 0, 0);
-        assertTrue(normal(Failure.test(normalFaulting, 0, 0, 0, MU, 1, 0))[0] > 0.5);
-        assertTrue(normal(Failure.test(normalFaulting, 0, 0, 0, MU, -1, 0))[0] < -0.5);
-        assertTrue(normal(Failure.test(normalFaulting, 0, 0, 0, MU, 0, 0))[0] > 0.5, "no direction: the eastern one");
-        // both conjugates dip east when σ_1 plunges 45° west: the one that dips least east is nearer a western tie
+        Failure.Result r = Failure.test(normalFaulting, 0, 0, 0, MU, 1, 0);
+        assertEquals(-1, normal(r)[0] * normal(r.conjugate())[0] / Math.pow(Math.sin(PSI), 2), 1e-9, "mirror images");
+        assertEquals(r, Failure.test(normalFaulting, 0, 0, 0, MU, -1, 0), "the direction does not choose");
+        // both conjugates dip east when σ_1 plunges 45° west; the steeper is given first
         double c = Math.sqrt(0.5);
-        StressTensor inclined = rotated(-1e8, -1e7, c);
-        Failure.Result west = Failure.test(inclined, 0, 0, 0, MU, -1, 0), east = Failure.test(inclined, 0, 0, 0, MU, 1, 0);
-        assertTrue(normal(west)[0] > 0 && normal(east)[0] > 0, "both dip east");
-        assertTrue(west.dipRad() < east.dipRad());
+        Failure.Result inclined = Failure.test(rotated(-1e8, -1e7, c), 0, 0, 0, MU, 0, 0);
+        assertTrue(normal(inclined)[0] > 0 && normal(inclined.conjugate())[0] > 0, "both dip east");
+        assertTrue(inclined.dipRad() > inclined.conjugateDipRad());
+        assertEquals(inclined.marginPa(), inclined.conjugate().marginPa());
     }
 
     /** σ_1 along (−c, 0, c) and σ_3 along (c, 0, c) in east, north, up; the intermediate 5e7 along north. */
@@ -211,7 +224,7 @@ class FailureTest {
         StressField.Sample s = new StressField.Sample();
         double d = 10, elevation = -2000;
         f.at((1000 + d) * cx / 10, elevation, (1000 + d) * cz / 10, s);
-        Failure.Result ahead = Failure.test(s.stress, 0, T, 2 * T, MU, s.tieE, s.tieN);
+        Failure.Result ahead = Failure.test(s.stress, 0, T, 2 * T, MU, s.awayE, s.awayN);
         assertTrue(ahead.fails(), "ahead along strike: " + ahead);
         assertEquals(Failure.Mode.TENSILE, ahead.mode());
         // the stress across the dike's plane is tension there, against a lithostatic pressure of 52 MPa
@@ -219,13 +232,13 @@ class FailureTest {
         double normalStress = s.stress.ee * ne * ne + s.stress.nn * nn * nn + 2 * s.stress.en * ne * nn;
         assertTrue(normalStress > T, "tension across the plane: " + normalStress);
         f.at(-d * cz / 10, elevation, d * cx / 10, s);
-        Failure.Result beside = Failure.test(s.stress, 0, T, 2 * T, MU, s.tieE, s.tieN);
+        Failure.Result beside = Failure.test(s.stress, 0, T, 2 * T, MU, s.awayE, s.awayN);
         assertFalse(beside.fails(), "beside the wall");
         double across = s.stress.ee * ne * ne + s.stress.nn * nn * nn + 2 * s.stress.en * ne * nn;
         assertTrue(across < -f.lithostaticPa(elevation), "the wall is pressed");
         // above the top, tension too
         f.at(0, -1000 + d, 0, s);
-        assertTrue(Failure.test(s.stress, 0, T, 2 * T, MU, s.tieE, s.tieN).fails(), "above the top");
+        assertTrue(Failure.test(s.stress, 0, T, 2 * T, MU, s.awayE, s.awayN).fails(), "above the top");
     }
 
     /** The upward unit normal of a result's plane, from its strike and dip. */

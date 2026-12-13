@@ -74,15 +74,15 @@ public final class StressField {
     private PorePressure.Source pore = PorePressure.Source.DRY;
     private final List<Source> sources = new ArrayList<>();
 
-    /** What {@link #at} gives: the total stress, the pore pressure, and the tie direction for {@link Failure}. */
+    /** What {@link #at} gives: the total stress, the pore pressure, and the direction away from the largest source. */
     public static final class Sample {
         public final StressTensor stress = new StressTensor();
         public double porePa;
         /**
-         * Horizontal unit vector (east, north) a shear plane should dip towards where its two conjugates
-         * tie, from the source whose term is largest here; 0, 0 where none is. See {@link Failure}.
+         * Horizontal unit vector (east, north) away from the source whose term is largest here; 0, 0 where
+         * none is. It orders tied principal stresses ({@link Failure#resolveTies}), nothing else.
          */
-        public double tieE, tieN;
+        public double awayE, awayN;
     }
 
     /**
@@ -312,7 +312,7 @@ public final class StressField {
         return s.stress;
     }
 
-    /** The stress, pore pressure and tie direction at block x, z and an elevation in m. */
+    /** The stress, pore pressure and direction away from the largest source at block x, z and an elevation in m. */
     public void at(double x, double elevationM, double z, Sample out) {
         at(x, elevationM, z, out, -1);
     }
@@ -337,24 +337,24 @@ public final class StressField {
         }
         double up = Math.min(0, elevationM - referenceM);
         StressTensor term = new StressTensor();
-        double largest = 0, tieE = 0, tieN = 0;
-        double[] tie = new double[2];
+        double largest = 0, awayE = 0, awayN = 0;
+        double[] away = new double[2];
         for (int i = 0; i < sources.size(); i++) {
             if (i == skip) continue;
             Source source = sources.get(i);
             term.clear();
-            tie[0] = tie[1] = 0;
-            if (!source.add(this, e, n, up, term, tie)) continue;
+            away[0] = away[1] = 0;
+            if (!source.add(this, e, n, up, term, away)) continue;
             s.add(term);
             double size = term.deviatoricNorm();
             if (size > largest) {
                 largest = size;
-                tieE = tie[0];
-                tieN = tie[1];
+                awayE = away[0];
+                awayN = away[1];
             }
         }
-        out.tieE = tieE;
-        out.tieN = tieN;
+        out.awayE = awayE;
+        out.awayN = awayN;
         out.porePa = pore.pressurePa(x, elevationM, z);
     }
 
@@ -439,15 +439,15 @@ public final class StressField {
     }
 
     private abstract static class Source {
-        /** Adds its stress at (e, n) m and {@code up} ≤ 0 m from the reference surface; the tie direction into {@code tie}. False: no term. */
-        abstract boolean add(StressField f, double e, double n, double up, StressTensor out, double[] tie);
+        /** Adds its stress at (e, n) m and {@code up} ≤ 0 m from the reference surface; the direction away from it into {@code away}. False: no term. */
+        abstract boolean add(StressField f, double e, double n, double up, StressTensor out, double[] away);
 
-        /** The unit of (de, dn) times the sign of the volume change, or 0, 0. */
-        static void tie(double de, double dn, double sign, double[] tie) {
+        /** The unit of (de, dn), or 0, 0. */
+        static void away(double de, double dn, double[] away) {
             double h = Math.hypot(de, dn);
-            if (h == 0 || sign == 0) return;
-            tie[0] = Math.signum(sign) * de / h;
-            tie[1] = Math.signum(sign) * dn / h;
+            if (h == 0) return;
+            away[0] = de / h;
+            away[1] = dn / h;
         }
     }
 
@@ -463,7 +463,7 @@ public final class StressField {
         }
 
         @Override
-        boolean add(StressField f, double pe, double pn, double up, StressTensor out, double[] tie) {
+        boolean add(StressField f, double pe, double pn, double up, StressTensor out, double[] away) {
             double c = f.referenceM - elevationM;
             if (!(c > 0) || overpressurePa == 0) return false;
             double de = pe - e, dn = pn - n, dz = up + c;
@@ -474,7 +474,7 @@ public final class StressField {
             double[] u = new double[3], g = new double[9];
             HalfSpace.dilatation(de, dn, up, c, radiusM * radiusM * radiusM * overpressurePa / (4 * f.mu), f.nu, u, g);
             f.hooke(g, out);
-            tie(de, dn, overpressurePa, tie);
+            away(de, dn, away);
             return true;
         }
     }
@@ -499,7 +499,7 @@ public final class StressField {
         }
 
         @Override
-        boolean add(StressField f, double pe, double pn, double up, StressTensor out, double[] tie) {
+        boolean add(StressField f, double pe, double pn, double up, StressTensor out, double[] away) {
             double c = f.referenceM - bottomM, sd = Math.sin(dipRad), cd = Math.cos(dipRad);
             if (!(c > 0) || openingM == 0) return false;
             // the part above the reference surface is not in the half-space: the sheet ends at it
@@ -529,10 +529,10 @@ public final class StressField {
             out.en = r[0][1];
             out.eu = r[0][2];
             out.nu = r[1][2];
-            // tie: away from the nearest point of the sheet's map view
+            // away from the nearest point of the sheet's map view
             double nx = Math.max(l1, Math.min(l2, x)), ny = Math.max(Math.min(w1 * cd, top * cd), Math.min(Math.max(w1 * cd, top * cd), y));
             double ox = x - nx, oy = y - ny;
-            tie(ox * se - oy * sn, ox * sn + oy * se, openingM, tie);
+            away(ox * se - oy * sn, ox * sn + oy * se, away);
             return true;
         }
     }
