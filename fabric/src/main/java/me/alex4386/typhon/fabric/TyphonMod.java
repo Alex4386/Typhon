@@ -87,6 +87,11 @@ public final class TyphonMod implements ModInitializer {
         return FabricLoader.getInstance().getConfigDir().resolve("typhon-server.json");
     }
 
+    /** Returns when every file the stores queued so far is on disk: closing a dimension does not wait for it. For tests that read the files. */
+    public static void drainStore() {
+        if (io != null) io.drain();
+    }
+
     private static StoreIo io() {
         if (io == null) {
             io = StoreIo.threaded("Typhon store", (level, message) -> {

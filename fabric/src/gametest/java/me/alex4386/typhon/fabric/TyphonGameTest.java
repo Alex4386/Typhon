@@ -281,6 +281,7 @@ public class TyphonGameTest {
         LavaField.Stats saved = volcano.lava().stats();
         TyphonMod.close(level);
         helper.assertTrue(!TyphonMod.holdsLava(level, front), "closed: nothing is held");
+        TyphonMod.drainStore(); // closing does not wait for the store's writer; the files are looked at here
         helper.assertTrue(Files.isDirectory(world.saveDirectory().resolve("typhon").resolve("regions").resolve("lava.cells")),
                 "the cells are in region files");
         level.setBlock(front, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS
