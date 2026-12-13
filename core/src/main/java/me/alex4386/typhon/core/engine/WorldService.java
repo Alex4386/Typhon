@@ -245,8 +245,13 @@ public final class WorldService {
         }
     }
 
-    /** Serves queued chunks, urgent ones first, until the budget is spent: for hosts with one world thread. */
+    /**
+     * Serves queued chunks, urgent ones first, until the budget is spent: for hosts with one world
+     * thread. Writes that fill the budget in every serve (a large flow) do not keep the world unread:
+     * a serve that read nothing else reads the first queued chunk's surface or one of its sections.
+     */
     public void serveAll(HostWorld world, StepBudget budget) {
+        long read = sectionsRead + surfacesRead;
         writes.flushAll(world, budget);
         reads.flushNow(budget);
         for (int n = urgent.size(); n > 0 && !budget.spent(); n--) {
@@ -259,6 +264,19 @@ public final class WorldService {
             if (onlyLimited(key)) order.enqueue(key);
             else serve(Keys.columnX(key), Keys.columnZ(key), world, budget);
         }
+        if (sectionsRead + surfacesRead == read) serveLeast(world);
+    }
+
+    /** The first queued chunk (urgent ones first) with a budget of its surface and one section; it goes to the back if more is left. */
+    private void serveLeast(HostWorld world) {
+        LongArrayFIFOQueue queue = !urgent.isEmpty() ? urgent : order;
+        if (queue.isEmpty()) return;
+        long key = queue.dequeueLong();
+        if (onlyLimited(key)) {
+            queue.enqueue(key);
+            return;
+        }
+        serve(Keys.columnX(key), Keys.columnZ(key), world, StepBudget.ofUnits(SURFACE_UNITS + SECTION_UNITS));
     }
 
     /** Whether a queued chunk waits for nothing but section reads that this tick has no allowance left for. */
