@@ -371,7 +371,9 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     private boolean claimOn(StepBudget budget) {
         WaterPatch p = claiming;
         if (p.derivePhase < 2) {
-            derive(p, true, budget);
+            // once linked its cells are seated: a derive started again (a change of the settings, or of the
+            // ground near it) derives them as those of any patch, and seats none of them twice
+            derive(p, patches.get(p.key) != p, budget);
             if (p.derivePhase < 2) return false;
         }
         if (patches.get(p.key) != p) {
@@ -447,7 +449,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     }
 
     /** A heat section came to be: the groundwater over it has to exist and look. */
-    private void heatAt(long sectionKey) {
+    void heatAt(long sectionKey) {
         wanted.add(Keys.region(Keys.sectionX(sectionKey) >> Keys.REGION_SECTION_SHIFT, 0, Keys.sectionZ(sectionKey) >> Keys.REGION_SECTION_SHIFT));
     }
 
@@ -736,6 +738,12 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
                 if (assumed && observed) {
                     p.flags[c] &= ~WaterPatch.ASSUMED;
                     p.head[c] = initialHead(surfaceM, p.recharge[c], kTop * weathered + p.tDeep[c], patchM);
+                    // seated now, as its flag says: the derive may end in a later step, and a save between writes the flags,
+                    // from which a load takes what holds the cell (the classification after may hold it again)
+                    if (p.fix[c] == FAR) {
+                        p.fix[c] = FREE;
+                        p.budget.seatedKg += mass(p, c);
+                    }
                 } else if (assumed) {
                     p.head[c] = initialHead(surfaceM, p.recharge[c], kTop * weathered + p.tDeep[c], patchM);
                 }

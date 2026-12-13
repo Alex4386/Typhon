@@ -264,6 +264,59 @@ class GroundwaterTest {
         assertTrue(rig.water.balanceKg()[0] != 0 && rig.imbalance() < 1e-9, "seen ground is seated");
     }
 
+    /**
+     * A patch is derived again a row at a time when its ground is seen. Between the steps its cells are
+     * held as their flags say: a save in the middle writes the flags, and a load takes what holds a
+     * cell from them. A cell seen for the first time is seated when its flag says it is seen.
+     */
+    @Test
+    void aPatchHalfDerivedIsHeldAsItsFlagsSay() {
+        Rig rig = new Rig(COARSE);
+        WaterPatch p = rig.water.claim(100, 100);
+        rig.run(1e9);
+        assertEquals(WaterPatch.ASSUMED, rig.water.flags(100, 100));
+        rig.floor(0, 0, 256, 256, 100, 0);
+        int steps = 0;
+        double clock = 1e9;
+        do {
+            clock += 1;
+            rig.water.step(clock, StepBudget.ofUnits(32));
+            for (int c = 0; c < p.cells; c++)
+                assertEquals(Groundwater.fixOf(p.flags[c]), p.fix[c], "cell " + c + " after " + steps + " steps, phase " + p.derivePhase);
+            assertTrue(rig.imbalance() < 1e-9, "every kilogram is booked after " + steps + " steps");
+            assertTrue(++steps < 10_000, "the derive does not end");
+        } while (p.stale);
+        assertTrue(steps > 2, "a small budget takes several steps: " + steps);
+        assertEquals(0, rig.water.flags(100, 100));
+        assertTrue(rig.water.balanceKg()[0] != 0, "seen ground is seated");
+    }
+
+    /**
+     * A patch heat reached is claimed within the step budget. A derive started again while it is
+     * claimed (here: the settings change once it is part of the field) seats none of its cells twice.
+     */
+    @Test
+    void aClaimDerivedAgainSeatsItsCellsOnce() {
+        Rig rig = new Rig(COARSE);
+        rig.floor(0, 0, 256, 256, 100, 0);
+        rig.water.heatAt(Keys.section(8, 0, 8));
+        boolean changed = false;
+        int steps = 0;
+        double clock = 1;
+        while (!changed || rig.water.patchCount() == 0 || rig.water.patch(100, 100).stale) {
+            clock += 1;
+            rig.water.step(clock, StepBudget.ofUnits(32));
+            if (!changed && rig.water.patchCount() > 0) {
+                rig.settings.set(Settings.WATER_INITIAL_DEPTH, 35);
+                changed = true;
+            }
+            assertTrue(++steps < 10_000, "the claim does not end");
+        }
+        assertTrue(rig.water.balanceKg()[0] != 0, "seen ground is seated");
+        assertTrue(rig.imbalance() < 1e-9, "every kilogram is booked once: stores " + rig.water.balanceKg()[0] + " against "
+                + rig.water.balanceKg()[1]);
+    }
+
     @Test
     void aMoundRelaxesThePatchSleepsAndAWithdrawalWakesIt() {
         Rig rig = new Rig(COARSE);
