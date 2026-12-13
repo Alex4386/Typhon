@@ -111,7 +111,7 @@ public final class AlterationTable {
         if (op == Alteration.ARGILLIZE) return argillic(kind, vanillaId);
         if (op != Alteration.CONTACT_AUREOLE && op != Alteration.CONTACT_INNER) return null;
         return switch (kind) {
-            case BASALT, PILLOW, ANDESITE, DACITE, RHYOLITE, SCORIA, TUFF, HYALOCLASTITE -> BlockKind.HORNFELS;
+            case BASALT, PILLOW, ANDESITE, DACITE, RHYOLITE, SCORIA, RED_SCORIA, TUFF, HYALOCLASTITE -> BlockKind.HORNFELS;
             case ROCK -> (NS + "stone").equals(vanillaId) ? BlockKind.HORNFELS : null;
             case DENSE_ROCK -> (NS + "deepslate").equals(vanillaId) ? BlockKind.HORNFELS : null;
             case SEDIMENT -> op == Alteration.CONTACT_INNER && (NS + "sandstone").equals(vanillaId) ? BlockKind.QUARTZITE : null;
@@ -122,13 +122,13 @@ public final class AlterationTable {
     /**
      * What acid gas turns to argillic rock: rock with feldspar or volcanic glass to leach, of every grain
      * class, and the world's own stone, deepslate and tuff by id ({@code ROCK} and {@code DENSE_ROCK}
-     * also hold cobble, bricks and the like, which are left). Not loose soil, sand or gravel (no rule;
-     * flag), not obsidian (glass leaches, but the block is kept for what it is), not ore, sulfur or
-     * clay, and not argillic rock again.
+     * also hold cobble, bricks and the like, which are left). Ash and pumice are glass and leach. Not
+     * loose soil, sand, gravel or debris (no rule; flag), not obsidian (glass leaches, but the block is
+     * kept for what it is), not ore, sulfur or clay, and not argillic rock again.
      */
     private static BlockKind argillic(BlockKind kind, String vanillaId) {
         return switch (kind) {
-            case BASALT, PILLOW, ANDESITE, DACITE, RHYOLITE, SCORIA, TUFF, HYALOCLASTITE, ASH, DOLERITE, GABBRO, MICRODIORITE, DIORITE,
+            case BASALT, PILLOW, ANDESITE, DACITE, RHYOLITE, SCORIA, RED_SCORIA, TUFF, HYALOCLASTITE, ASH, PUMICE, DOLERITE, GABBRO, MICRODIORITE, DIORITE,
                     GRANODIORITE, MICROGRANITE, GRANITE, HORNFELS -> BlockKind.ARGILLIC;
             case ROCK -> (NS + "stone").equals(vanillaId) ? BlockKind.ARGILLIC : null;
             case DENSE_ROCK -> (NS + "deepslate").equals(vanillaId) ? BlockKind.ARGILLIC : null;

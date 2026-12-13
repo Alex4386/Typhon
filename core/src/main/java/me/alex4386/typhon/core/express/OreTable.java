@@ -51,7 +51,7 @@ public final class OreTable {
         if (kind == null) return null;
         return switch (kind) {
             // the deepslate family, and the dark rock Typhon places on deepslate, smooth basalt, basalt, blackstone and tuff
-            case DENSE_ROCK, TUFF, BASALT, HORNFELS, GABBRO, DOLERITE, PILLOW, SCORIA, HYALOCLASTITE -> Host.DARK;
+            case DENSE_ROCK, TUFF, BASALT, HORNFELS, GABBRO, DOLERITE, PILLOW, SCORIA, RED_SCORIA, HYALOCLASTITE -> Host.DARK;
             // the stone family, and the light rock Typhon places on stone, granite, diorite and andesite
             case ROCK, GRANITE, DIORITE, ANDESITE, RHYOLITE, DACITE, GRANODIORITE, MICRODIORITE, MICROGRANITE -> Host.LIGHT;
             default -> null;

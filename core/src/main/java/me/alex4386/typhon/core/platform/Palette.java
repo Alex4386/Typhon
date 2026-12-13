@@ -82,6 +82,12 @@ public final class Palette {
         entry(BlockKind.DACITE, "andesite", "dacite");
         entry(BlockKind.RHYOLITE, "granite", "rhyolite");
         entry(BlockKind.SCORIA, "blackstone", "scoria");
+        // oxidised scoria on blackstone too: netherrack would burn for ever (owner decision 18 of the products stage)
+        entry(BlockKind.RED_SCORIA, "blackstone", "red_scoria");
+        // pumice, loose: white powder, which no world generates. Never calcite, which reads as carbonate (block palette)
+        entry(BlockKind.PUMICE, "white_concrete_powder", "pumice");
+        // the matrix of a debris avalanche: gravel, which reads back as the loose gravel it is closest to
+        entry(BlockKind.DEBRIS, "gravel", "debris");
         classed(BlockKind.OBSIDIAN, "obsidian", null);
         // loose ash by silica class: basaltic ash is black, rhyolitic light grey. Its colour follows its composition.
         entry(BlockKind.ASH, SilicaClass.MAFIC, "black_concrete_powder", "ash");
@@ -150,6 +156,9 @@ public final class Palette {
         natural("black_concrete_powder", BlockKind.ASH);
         natural("gray_concrete_powder", BlockKind.ASH);
         natural("light_gray_concrete_powder", BlockKind.ASH);
+        // and white powder, pumice's stand-in, falls back as ash: loose tephra, the nearest kind
+        natural("white_concrete_powder", BlockKind.ASH);
+        natural("gravel", BlockKind.GRAVEL);
         natural("sulfur", BlockKind.SULFUR);
         natural("potent_sulfur", BlockKind.POTENT_SULFUR);
         natural("sulfur_spike", BlockKind.SULFUR_SPIKE);
@@ -206,6 +215,20 @@ public final class Palette {
     /** The class of an ordinal as {@code HostWorld.place} passes it; {@link SilicaClass#NONE} for null. */
     public static SilicaClass silicaClass(byte[] silica, int i) {
         return silica == null ? SilicaClass.NONE : CLASSES[silica[i]];
+    }
+
+    /**
+     * The kind a lapillus (a clast of 2 to 64 mm) is written as, by its type (owner decision 18 of the
+     * products stage): a juvenile clast is PUMICE where its magma is intermediate or felsic and SCORIA
+     * where it is mafic, by the definitions of the two kinds; a lithic clast, torn from the wall
+     * rock, is GRAVEL. Dense juvenile clasts and basaltic reticulite are not told apart (flag).
+     *
+     * @param silica the class of the juvenile magma; not {@link SilicaClass#NONE} for a juvenile clast
+     */
+    public static BlockKind lapilli(boolean juvenile, SilicaClass silica) {
+        if (!juvenile) return BlockKind.GRAVEL;
+        if (silica == SilicaClass.NONE) throw new IllegalArgumentException("a juvenile clast has its magma's class");
+        return silica == SilicaClass.MAFIC ? BlockKind.SCORIA : BlockKind.PUMICE;
     }
 
     /** Every placeable entry. */

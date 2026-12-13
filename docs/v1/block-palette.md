@@ -87,6 +87,7 @@ Each host builds its read map from its placement map, first entry wins (`FabricW
 - Read-back by id is the fallback: for natural blocks, and for a store entry that is missing or stale. Each id reads as one kind, its natural meaning (`granite` is GRANITE, `tuff` is TUFF, `smooth_basalt` is BASALT).
 - Stand-ins are still chosen to fall back mildly where possible. Where the fallback is wrong, the table says so.
 - Two ids not named above, as built: `blackstone` reads as BASALT (the nether's dark lava rock), not SCORIA. The three ash colours of concrete powder read as ASH: no world generates concrete powder, so its meaning is ours to set.
+  - Products G3: white concrete powder, pumice's stand-in, reads as ASH too, and `gravel` as GRAVEL.
 
 ### Products and blocks
 
@@ -104,7 +105,7 @@ Each host builds its read map from its placement map, first entry wins (`FabricW
 | OBSIDIAN | glass, by silica class | `obsidian` | — | On dry land by cooling rate (below). |
 | SCORIA | vesicular mafic clasts; clinker on a'a and flow tops; welded spatter | `blackstone`, stand-in | `typhon:scoria` | Products stage (vesicularity, thickness). Spatter is folded in. |
 | RED_SCORIA (new) | oxidised scoria | `blackstone`, stand-in | `typhon:red_scoria` | Not `netherrack`: it burns forever. |
-| PUMICE (new) | frothy silicic glass, loose | `white_concrete_powder`, stand-in | `typhon:pumice` | Loose tephra, bulk 400–1000 kg/m³ (verify). Never `calcite` (see below). |
+| PUMICE (new) | frothy silicic glass, loose | `white_concrete_powder`, stand-in | `typhon:pumice` | Loose tephra, bulk 400–1000 kg/m³ (verify). Never `calcite` (see below). As built (products G3): the row is about 350 kg/m³, from its porosity. Fallback reads as ASH. Stays powder in water as ash does. |
 
 TAS limits follow Le Bas et al. 1986 (J. Petrol. 27:745):
 - The dacite–rhyolite line runs from (77, 0) to (69, 8) in SiO2 against Na2O + K2O.
@@ -122,7 +123,8 @@ Calcite is never a stand-in for a volcanic product. It reads as carbonate: the p
 | ASH | loose fresh ash, falls | `black_`, `gray_` or `light_gray_concrete_powder` by silica class | `typhon:ash` (layered, falls) | One kind; silica from the deposit. Basaltic ash is black, rhyolitic light grey. Here the colour does follow the composition. Not a stand-in, as these ids read as ASH; the mod block still differs (layers). |
 | TUFF (new) | welded or pre-aged ash, ignimbrite | `tuff` | — | Natural tuff reads as TUFF. |
 | HYALOCLASTITE (new) | shattered glass quenched in water, any silica | `tuff`, stand-in | `typhon:hyaloclastite` | Takes over `LavaRheology:60`. Silica class per entry. Perlite is folded in. |
-| — | lapilli | `gravel` | — | Read as GRAVEL. Products stage. |
+| — | lapilli | by clast type | — | Pumice lapilli are PUMICE, scoria lapilli SCORIA, lithic lapilli `gravel` (GRAVEL). As built (products G3): `Palette.lapilli`; a juvenile clast is PUMICE where its magma is intermediate or felsic, SCORIA where mafic. |
+| DEBRIS (new) | the matrix of a debris avalanche | `gravel`, stand-in | `typhon:debris` | Products decision 18. Hummocks keep the kinds of the flank they came from. Fallback reads as GRAVEL. |
 | CHARRED_WOOD (new, reserved) | wood charred where it stood by a pyroclastic flow | `coal_block`, stand-in | `typhon:charred_log` | Owner decision 10. Placed by the products stage; Paper's burnt trunks use its block now. Fallback reads as VEGETATION: it burns. |
 
 Ash to tuff:
@@ -499,6 +501,7 @@ As of step 12, ore-genesis.md follows decision 1 and points here for what is bui
 | `typhon:pumice` | `white_concrete_powder` | light, loose |
 | `typhon:charred_log` | `coal_block` | reserved, products stage |
 | `typhon:scoria`, `typhon:red_scoria` | `blackstone` | |
+| `typhon:debris` | `gravel` | loose, falls; products G3 |
 | `typhon:magnetite_ore`, `typhon:sulfide_ore` | `iron_ore` / `deepslate_iron_ore` | two host textures each (question 5); the dark one is `typhon:deepslate_X_ore` |
 | `typhon:chromite_ore` | `stone` / `deepslate` (decision 3) | two host textures |
 | `typhon:argillic` | `white_terracotta` | S8 step 5 |

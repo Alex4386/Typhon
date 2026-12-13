@@ -198,6 +198,40 @@ class PaletteCellsTest {
         assertNull(cells.get(0, 70, 0));
     }
 
+    /**
+     * The deposits' kinds (products G3) read back exactly through the store, and fall back mildly
+     * without it. Pumice placed as white powder is booked, the entry both hosts' hardening guards look
+     * for, so it stays powder in water as ash does. A class it is placed with is kept, as for any kind.
+     */
+    @Test
+    void depositKindsAreBookedAndReadBackExactly() {
+        VanillaWorld host = new VanillaWorld();
+        PaletteCells cells = new PaletteCells(null);
+        PaletteWorld world = new PaletteWorld(host, cells);
+        BlockKind[] kinds = {BlockKind.PUMICE, BlockKind.RED_SCORIA, BlockKind.DEBRIS};
+        BlockKind[] fallback = {BlockKind.ASH, BlockKind.BASALT, BlockKind.GRAVEL};
+        for (int i = 0; i < kinds.length; i++) place(world, i, 70, 0, kinds[i]);
+        world.place(1, new int[] {3}, new int[] {70}, new int[] {0}, new BlockKind[] {BlockKind.PUMICE}, new byte[] {HostWorld.MODE_PLACE},
+                null, new byte[] {(byte) SilicaClass.FELSIC.ordinal()});
+        for (int i = 0; i < kinds.length; i++) {
+            assertEquals(kinds[i], world.kind(i, 70, 0), "read of " + kinds[i]);
+            assertEquals(kinds[i], bulk(world, i, 70, 0), "bulk read of " + kinds[i]);
+            assertEquals(fallback[i], host.kind(i, 70, 0), kinds[i] + " without the store");
+        }
+        assertEquals("minecraft:white_concrete_powder", host.ids.get(VanillaWorld.pos(0, 70, 0)));
+        cells.publish();
+        int powder = Palette.idNumber("minecraft:white_concrete_powder");
+        assertEquals(powder, cells.expectedId(0, 70, 0), "the guards' check: an entry with the block's id");
+        assertEquals(powder, cells.expectedId(3, 70, 0));
+        assertEquals(BlockKind.PUMICE, cells.get(3, 70, 0).kind);
+        assertEquals(SilicaClass.FELSIC, cells.get(3, 70, 0).silica, "one block for every class, which the store keeps");
+        // natural gravel and powder a player sets are no deposit
+        host.setId(0, 71, 0, "minecraft:white_concrete_powder");
+        host.setId(2, 71, 0, "minecraft:gravel");
+        assertEquals(BlockKind.ASH, world.kind(0, 71, 0));
+        assertEquals(BlockKind.GRAVEL, world.kind(2, 71, 0));
+    }
+
     /** A block the host leaves (protected, a convert it skipped) is not booked, and keeps the entry it had. */
     @Test
     void aBlockTheHostRefusedKeepsWhatItWas() {

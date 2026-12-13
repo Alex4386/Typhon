@@ -94,4 +94,76 @@ class PaletteTest {
         assertEquals("minecraft:tuff", Palette.vanillaOf("typhon:hyaloclastite").vanillaId());
         assertNull(Palette.vanillaOf("typhon:no_such_block"));
     }
+
+    /**
+     * The deposits' kinds (products G3): each a stand-in with a mod block, falling back mildly. Pumice
+     * is white powder, read back without its entry as ash; debris is gravel; red scoria blackstone.
+     */
+    @Test
+    void theDepositKindsAreStandInsThatFallBackMildly() {
+        assertEquals("minecraft:white_concrete_powder", Palette.placed(BlockKind.PUMICE));
+        assertEquals("minecraft:blackstone", Palette.placed(BlockKind.RED_SCORIA));
+        assertEquals("minecraft:gravel", Palette.placed(BlockKind.DEBRIS));
+        assertEquals("typhon:pumice", Palette.modPlaced(BlockKind.PUMICE));
+        assertEquals("typhon:red_scoria", Palette.modPlaced(BlockKind.RED_SCORIA));
+        assertEquals("typhon:debris", Palette.modPlaced(BlockKind.DEBRIS));
+        for (BlockKind kind : new BlockKind[] {BlockKind.PUMICE, BlockKind.RED_SCORIA, BlockKind.DEBRIS})
+            assertTrue(Palette.entry(kind, Palette.SilicaClass.NONE).standIn(), kind + " is a stand-in");
+        assertEquals(BlockKind.ASH, Palette.natural("minecraft:white_concrete_powder"));
+        assertEquals(BlockKind.GRAVEL, Palette.natural("minecraft:gravel"));
+        assertEquals(BlockKind.BASALT, Palette.natural("minecraft:blackstone"));
+        assertTrue(Palette.ids().size() < 128, "an id number fits a byte");
+    }
+
+    /** Lapilli by clast type (products decision 18): pumice and scoria by the magma's class, lithic clasts gravel. */
+    @Test
+    void lapilliAreWrittenByClastType() {
+        assertEquals(BlockKind.SCORIA, Palette.lapilli(true, Palette.SilicaClass.MAFIC));
+        assertEquals(BlockKind.PUMICE, Palette.lapilli(true, Palette.SilicaClass.INTERMEDIATE));
+        assertEquals(BlockKind.PUMICE, Palette.lapilli(true, Palette.SilicaClass.FELSIC));
+        for (Palette.SilicaClass c : Palette.SilicaClass.values()) assertEquals(BlockKind.GRAVEL, Palette.lapilli(false, c));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> Palette.lapilli(true, Palette.SilicaClass.NONE));
+    }
+
+    /** Pumice's row comes from its porosity: a clast lighter than water, a bed lighter still. */
+    @Test
+    void pumiceDensityFollowsFromItsPorosity() {
+        double solid = RockTable.density(BlockKind.PUMICE) / (1 - RockTable.porosity(BlockKind.PUMICE));
+        assertEquals(2350, solid, 1e-9, "bed density over solid fraction is the glass");
+        assertTrue(RockTable.density(BlockKind.PUMICE) < 1000, "pumice floats");
+        assertTrue(RockTable.density(BlockKind.PUMICE) < RockTable.density(BlockKind.SCORIA));
+        assertTrue(RockTable.density(BlockKind.DEBRIS) > RockTable.density(BlockKind.PUMICE));
+        assertEquals(RockTable.density(BlockKind.SCORIA), RockTable.density(BlockKind.RED_SCORIA));
+    }
+
+    /**
+     * The doc's tables say what the palette does: each kind with a row in docs/v1/block-palette.md
+     * names its vanilla block there, and its mod block or none. Tests run in the core project directory.
+     */
+    @Test
+    void theDocsRowsMatchThePalette() throws java.io.IOException {
+        java.nio.file.Path doc = java.nio.file.Path.of("..", "docs", "v1", "block-palette.md");
+        assertTrue(java.nio.file.Files.isRegularFile(doc), "missing " + doc.toAbsolutePath());
+        java.util.List<String> lines = java.nio.file.Files.readAllLines(doc);
+        int checked = 0;
+        for (Palette.Entry e : Palette.entries()) {
+            String row = null;
+            for (String line : lines)
+                if (line.startsWith("| " + e.kind().name() + " |") || line.startsWith("| " + e.kind().name() + " (new")) row = line;
+            if (row == null) continue;
+            String vanilla = e.vanillaId().substring("minecraft:".length());
+            // the three ash colours share one cell: `black_`, `gray_` or `light_gray_concrete_powder`
+            boolean named = row.contains("`" + vanilla + "`") || vanilla.endsWith("_concrete_powder") && row.contains("concrete_powder");
+            assertTrue(named, e.kind() + " row names " + vanilla + ": " + row);
+            String mod = e.modId() == null ? "—" : "`" + e.modId() + "`";
+            assertTrue(row.contains(mod), e.kind() + " row names " + mod + ": " + row);
+            checked++;
+        }
+        for (BlockKind kind : new BlockKind[] {BlockKind.PUMICE, BlockKind.RED_SCORIA, BlockKind.DEBRIS}) {
+            boolean found = false;
+            for (String line : lines) found |= line.startsWith("| " + kind.name() + " ");
+            assertTrue(found, kind + " has a row");
+        }
+        assertTrue(checked > 10, "rows found: " + checked);
+    }
 }

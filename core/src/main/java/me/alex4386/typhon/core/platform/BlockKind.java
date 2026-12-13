@@ -83,5 +83,12 @@ public enum BlockKind {
     MASSIVE_ORE,
     // Hydrothermal rock (S8): what acid gas leaves of the ground.
     /** Rock that acid gas turned to clay (kaolinite, alunite): bleached, soft, tight. Of the crust's composition. */
-    ARGILLIC
+    ARGILLIC,
+    // Products stage (G3): the deposits' own kinds.
+    /** Frothy silicic glass, loose: pumice lapilli and blocks, of intermediate or felsic magma. */
+    PUMICE,
+    /** Scoria oxidised while hot in air: red-brown, as cone rims and flow tops are. */
+    RED_SCORIA,
+    /** Lithic debris: the matrix of a debris avalanche. Its hummocks keep the kinds of the flank they came from. */
+    DEBRIS
 }
