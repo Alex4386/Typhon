@@ -439,6 +439,9 @@ Notes from Step B (implemented):
   after what is queued for it, and `takeRead` hands the read ones of an engine's load queue to the
   engine within the budget. The parse into the layer's objects stays on the world thread. A region
   asked for while its read is under way waits for that read only.
+- Since 2026-12-13 a layer lists its folder once (on the writer, after what is queued), and a region
+  without a file is made empty without asking the disk. A layer may parse a region in pieces
+  (`RegionLayer.readInPieces`, the heat layer does), which `takeRead` drives within the budget.
 - A failed write is logged and counted in the next `SaveReport.failures`, and it is retried: the
   writer tells the layer (a callback per write), the region is dirty again at the next save, and a
   region whose file is still queued is not dropped from memory by `unloadIdle`. A region that could

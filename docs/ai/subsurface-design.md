@@ -714,11 +714,15 @@ Budgeted later on 2026-12-13, found by `TickGuardTest` (foundation-design.md, se
   conduit steps under way and prunes the magma cells' regions within the budget.
 - Serve: the lava's terrain refresh and the world reads' flush go in batches.
 - The coarse sprint's final read of the column resumes by layer.
+- Region reads: a timed plumbing step does not wait for the disk. A magma section whose heat is
+  still on disk, and the first stress field's ground, wait for a read off the world's thread
+  (`HeatField.onDisk`, `SurfaceModel.onDisk`). Heat regions are parsed a section at a time.
 
 Still unbudgeted (2026-12-13):
 
 - world open (the lava and settings are read on the calling thread, about 85 ms);
-- a region read on demand after an open, and the parse of a region (a few ms each);
+- other region reads on demand after an open, and the parse of a region of the other layers
+  (a few ms each);
 - world close (the rest of the save at once);
 - `requestStyle` and the sync `styleOnReservoir` (no command uses them).
 
