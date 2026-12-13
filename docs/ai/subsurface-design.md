@@ -720,13 +720,59 @@ Budgeted later on 2026-12-13, found by `TickGuardTest` (foundation-design.md, se
   still on disk, and the first stress field's ground, wait for a read off the world's thread
   (`HeatField.onDisk`, `SurfaceModel.onDisk`). Heat regions are parsed a section at a time.
 
-Still unbudgeted (2026-12-13):
+Still unbudgeted (2026-12-13, measured by `TickGuardTest` on the owner's desktop). The owner
+accepted the present level: the usual ticks stay within the budget and these are occasional
+spikes. They wait for a later optimisation pass. Worst single call in brackets.
 
-- world open (the lava and settings are read on the calling thread, about 85 ms);
-- other region reads on demand after an open, and the parse of a region of the other layers
-  (a few ms each);
-- world close (the rest of the save at once);
+Steps of the engines done in one go:
+
+- `Groundwater.explode` clears its whole disc at once (up to 46 ms).
+- A blast claims and derives a whole water patch at once (5–11 ms).
+- The groundwater's whole-patch transmissivity refresh (4–5 ms).
+- One step of the expression engine in an exact sprint (up to 29 ms).
+- `GasField.sweep` (20 ms); gas regions are parsed whole (2.5–4 ms).
+- The tail of a plumbing step: `kinetics` / `MagmaCells.remove`, `stepDike`, `seismic`
+  (4–10 ms). Also seen: `CoarseSprint.membership`, `Seismicity` / `StressField`, `GasField.face`.
+
+Serve:
+
+- `WorldReads.flushChunk` scans the whole pending column queue for every chunk it serves
+  (3–4 ms, dozens of times in a save and reload). Needs the queue indexed by chunk.
+
+Save:
+
+- Save pieces done whole: `Plumbing.toJson`, `CoarseSprint.writingJson` (7–14 ms),
+  `CoarseSprint.numbers`, `Geothermal.cratersToJson`, `MagmaCells.beforeSave` /
+  `MagmaCells.drawn`, `LayerStore.saveIndex` (5–9 ms).
+- The snapshot of a magma or surface region (`MagmaLayer.snapshot`, 5–9 ms). Copy-on-write
+  would remove it.
+
+Open and close:
+
+- World open: the lava and settings are read on the calling thread (about 140 ms). Needs an
+  asynchronous open phase.
+- The ticks after an open: region reads and parses of the other layers (up to about 13 ms).
+- World close: the rest of the save at once.
+
+Structure:
+
+- The engines' own resumable passes are not yet jobs on the shared `core.job` scheduler.
+- `PlumbingWorld.leaving` has no minimum progress when the budget is spent (the same kind of
+  bug as the first stress field had).
 - `requestStyle` and the sync `styleOnReservoir` (no command uses them).
+
+Test side:
+
+- `TickGuardTest` fails on a busy desktop. Stalls of the whole process (8–20 ms, the watcher
+  thread stands still too) break its one-outlier rule about once a run. Open question for the
+  owner: excuse calls in which the watcher also stood still (reported, not failed), or run the
+  guard only on an idle machine.
+- The Fabric game tests share one world that grows from run to run. Budgeted work then does not
+  finish within their 400-tick waits. Run them in a fresh world each time.
+- Gradle hands test classes to forks without knowing their length, so one fork can get a long
+  chain (`:core:test` 11–20 min). Balancing the slow classes would help.
+- The engine floor (each engine gets at least a quarter of its share, `EngineSet.FLOOR`) stays:
+  starving an engine drops physics for as long as an overload lasts.
 
 `Diagnostics` (S1) is a host-free class of pure text reports — `cell(x, y, z)` (every raw value of
 `Fields.sample`) and `engines()` (the `EngineStats` table) — so that the steps before the command
