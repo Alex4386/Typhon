@@ -1297,6 +1297,34 @@ public class TyphonGameTest {
         });
     }
 
+    /**
+     * Pumice placed as white concrete powder (products G3) stays powder when water comes next to it,
+     * through the same guard as ash; white powder that is not ours sets to concrete.
+     */
+    @GameTest
+    public void ourPumiceStaysPowderInWater(GameTestHelper helper) {
+        me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonMod.dimension(helper.getLevel()).runtime();
+        var powder = Blocks.CONCRETE_POWDER.white().defaultBlockState();
+        for (int x : new int[] {1, 5}) {
+            helper.setBlock(x, 0, 1, Blocks.STONE);
+            helper.setBlock(x, 1, 1, powder);
+        }
+        BlockPos ours = helper.absolutePos(new BlockPos(1, 1, 1));
+        String id = me.alex4386.typhon.core.platform.Palette.placed(BlockKind.PUMICE);
+        helper.assertTrue("minecraft:white_concrete_powder".equals(id), "pumice stands on white powder, not " + id);
+        book(runtime, ours, BlockKind.PUMICE, me.alex4386.typhon.core.platform.Palette.SilicaClass.NONE, id);
+        helper.setBlock(1, 2, 1, Blocks.WATER);
+        helper.setBlock(5, 2, 1, Blocks.WATER);
+        helper.assertBlockPresent(Blocks.CONCRETE_POWDER.white(), new BlockPos(1, 1, 1));
+        helper.assertBlockPresent(Blocks.CONCRETE.white(), new BlockPos(5, 1, 1));
+        helper.assertTrue(new WorldRuntimeOf(runtime).kind(ours) == BlockKind.PUMICE, "and reads back as pumice");
+        synchronized (runtime) {
+            runtime.cells.drop(ours.getX(), ours.getY(), ours.getZ());
+            runtime.cells.publish();
+        }
+        helper.succeed();
+    }
+
     /** Our ash dug out and powder placed by hand in its place: a new block without an entry, which hardens as always. */
     @GameTest
     public void powderPlacedWhereOurAshWasHardens(GameTestHelper helper) {

@@ -17,6 +17,10 @@
       "required": false
     },
     {
+      "id": "typhon:red_scoria",
+      "required": false
+    },
+    {
       "id": "typhon:hyaloclastite",
       "required": false
     },

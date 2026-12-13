@@ -170,7 +170,7 @@ public final class TyphonWorlds implements Listener {
         @Override
         public void written(Block block, me.alex4386.typhon.core.platform.BlockKind kind) {
             switch (kind) {
-                case LAVA, MOLTEN_CRUST, BASALT, ANDESITE, DACITE, RHYOLITE, OBSIDIAN, SCORIA, PILLOW, HYALOCLASTITE -> {
+                case LAVA, MOLTEN_CRUST, BASALT, ANDESITE, DACITE, RHYOLITE, OBSIDIAN, SCORIA, RED_SCORIA, PILLOW, HYALOCLASTITE -> {
                     // underground it is the magma's block, not a flow's: nothing of a vent's to keep
                     if (block.getY() < block.getWorld().getHighestBlockYAt(block.getX(), block.getZ()) - 8) return;
                     VolcanoVent vent = nearestVent(block);

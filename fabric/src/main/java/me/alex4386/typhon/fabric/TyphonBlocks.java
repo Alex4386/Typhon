@@ -116,11 +116,19 @@ public final class TyphonBlocks {
             // its dust is the colour of its stand-in, intermediate (grey) ash
             case "ash" -> new ColoredFallingBlock(new ColorRGBA(0xFF000000 | MapColor.COLOR_GRAY.col),
                     BlockBehaviour.Properties.ofLegacyCopy(standIn(id)).setId(key));
+            // pumice is loose like ash: it falls, and never hardens in water. White dust, as its stand-in's
+            case "pumice" -> new ColoredFallingBlock(new ColorRGBA(0xFF000000 | MapColor.SNOW.col),
+                    BlockBehaviour.Properties.ofLegacyCopy(standIn(id)).setId(key));
+            // debris is loose as the gravel it stands on, with gravel's dust
+            case "debris" -> new ColoredFallingBlock(new ColorRGBA(GRAVEL_DUST), BlockBehaviour.Properties.ofLegacyCopy(standIn(id)).setId(key));
             case "chromite_ore" -> new Block(BlockBehaviour.Properties.ofLegacyCopy(Blocks.IRON_ORE).setId(key));
             case "deepslate_chromite_ore" -> new Block(BlockBehaviour.Properties.ofLegacyCopy(Blocks.DEEPSLATE_IRON_ORE).setId(key));
             default -> new Block(BlockBehaviour.Properties.ofLegacyCopy(standIn(id)).setId(key));
         };
     }
+
+    /** The dust colour of vanilla gravel's falling block ({@code Blocks.GRAVEL}), ARGB. */
+    private static final int GRAVEL_DUST = -8356741;
 
     /**
      * Whether a mod block mines as its vanilla stand-in does (hardness, tool), so a client may show

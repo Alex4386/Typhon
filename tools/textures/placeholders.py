@@ -150,6 +150,7 @@ def main():
     rock("rhyolite", (196, 170, 160), 6, bands=([(206, 182, 172), (176, 150, 142), (214, 196, 186)], 3.0, 0.6))  # flow-banded
     rock("pillow_basalt", (52, 52, 56), 7, rims=(22, 22, 24))  # pillows with glassy rims
     rock("scoria", (58, 46, 44), 10, holes=((18, 15, 15), 9))  # vesicular
+    rock("red_scoria", (122, 54, 38), 12, holes=((52, 22, 16), 9))  # vesicular, oxidised: hematite red-brown
     rock("hyaloclastite", (150, 118, 62), 12, grains=[([(24, 22, 22), (40, 36, 34)], 14, 3)])  # glass shards in palagonite
     # intrusive rock: medium and coarse grain
     rock("dolerite", (62, 64, 62), 8, grains=[([(118, 118, 112)], 18, 2), ([(30, 32, 30)], 10, 2)])
@@ -164,6 +165,9 @@ def main():
     rock("argillic", (222, 216, 204), 6, grains=[([(206, 176, 128), (232, 230, 224)], 10, 3)])
     # tephra
     rock("ash", (118, 118, 116), 10)
+    rock("pumice", (226, 224, 214), 6, holes=((186, 184, 174), 14))  # frothy glass: many small vesicles
+    # debris-avalanche matrix: poorly sorted, clasts of every rock of the flank in a grey matrix
+    rock("debris", (112, 106, 100), 12, grains=[([(150, 146, 140), (70, 66, 64)], 8, 4), ([(132, 96, 78), (60, 60, 64)], 12, 2)])
     # ore: magnetite black and metallic, sulfide bronze and brass, chromite black-brown
     magnetite = [(26, 26, 30), (60, 62, 72)]
     sulfide = [(170, 140, 80), (196, 170, 96), (140, 112, 66)]

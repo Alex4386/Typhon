@@ -74,8 +74,10 @@ public final class TyphonDataGenerator implements DataGeneratorEntrypoint {
         return ore(id) && (id.contains("magnetite") || id.contains("sulfide"));
     }
 
+    /** Loose tephra and debris: dug with a shovel, as the powder and gravel they stand on. */
     private static boolean loose(String id) {
-        return path(id).equals("ash");
+        String path = path(id);
+        return path.equals("ash") || path.equals("pumice") || path.equals("debris");
     }
 
     private static boolean wood(String id) {

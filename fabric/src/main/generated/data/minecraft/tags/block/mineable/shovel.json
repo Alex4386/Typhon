@@ -1,6 +1,14 @@
 {
   "values": [
     {
+      "id": "typhon:pumice",
+      "required": false
+    },
+    {
+      "id": "typhon:debris",
+      "required": false
+    },
+    {
       "id": "typhon:ash",
       "required": false
     }
