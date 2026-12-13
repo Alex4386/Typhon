@@ -708,7 +708,8 @@ Budgeted later on 2026-12-13, found by `TickGuardTest` (foundation-design.md, se
   else and its clock waits, so no time is lost and the sub-steps are the same.
   An exact sprint's step could take thousands of sub-steps (about 15 to 25 ms).
 - Water: a patch's edges, classing and stability go row by row; the heads' sub-steps resume.
-  The claims of a patch are split from the work after them.
+  The claims of a patch are split from the work after them. A patch over failed rock queues its
+  cells for projection a row at a time.
 - The save: the engines' `beforeSave`, each volcano's file and the store's regions go a piece at
   a time; region and volcano snapshots are copies, encoded on the writer. A save finishes the
   conduit steps under way and prunes the magma cells' regions within the budget.
