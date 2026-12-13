@@ -520,11 +520,13 @@ public class TyphonGameTest {
         // the walk may be over already: it began when the heat brought the patch
         runtime.gas.injectSurface(x, z, me.alex4386.typhon.core.gas.GasSpecies.CO2, 5000, volcano.core.uid());
         // the patch is derived and the floor read a budget's worth each tick
-        for (int i = 0; i < 40 || i < 400 && (runtime.caves.observed == 0
-                || runtime.water.flags(x, z) == me.alex4386.typhon.core.water.WaterPatch.ASSUMED); i++) {
+        for (int i = 0; i < 40; i++) {
             runtime.tick(1);
             runtime.serveAll();
         }
+        // the cave observer's reads are served within the world's budget, which the other tests' engines share: waited for in wall time
+        pumpUntil(volcano.in, () -> runtime.caves.observed > 0
+                && runtime.water.flags(x, z) != me.alex4386.typhon.core.water.WaterPatch.ASSUMED, 20_000);
         helper.assertTrue(runtime.caves.asked > 0 && runtime.caves.observed > 0, "the cave observer walks the sections under the patch: asked "
                 + runtime.caves.asked + ", seen " + runtime.caves.observed);
         double table = runtime.fields.waterTableDepthM(x, z);
@@ -535,8 +537,14 @@ public class TyphonGameTest {
                 + balance[0] + ", booked " + balance[1] + " of " + balance[2] + " moved" + budgetOf(runtime.water.totalBudget()) + ", patches " + runtime.water.patchCount());
         double ppm = runtime.fields.ppm(me.alex4386.typhon.core.gas.GasSpecies.CO2, x, y + 1, z);
         helper.assertTrue(ppm > 0, "CO2 lies on the ground at the vent: " + ppm + " ppm");
-        helper.assertTrue(Math.abs(runtime.gas.heldKg(me.alex4386.typhon.core.gas.GasSpecies.CO2)
-                - runtime.gas.totalBudget().expectedHeldKg(me.alex4386.typhon.core.gas.GasSpecies.CO2)) < 1e-6, "and every kilogram of it is booked");
+        // rounding grows with what passed through, as in the core's gas test: other tests' volcanoes outgas into the same field
+        me.alex4386.typhon.core.gas.GasBudget gasBooked = runtime.gas.totalBudget();
+        int co2 = me.alex4386.typhon.core.gas.GasSpecies.CO2.ordinal();
+        double co2In = gasBooked.injectedSubsurfaceKg[co2] + gasBooked.injectedSurfaceKg[co2] + Math.abs(gasBooked.convertedKg[co2]);
+        double co2Held = runtime.gas.heldKg(me.alex4386.typhon.core.gas.GasSpecies.CO2);
+        double co2Booked = gasBooked.expectedHeldKg(me.alex4386.typhon.core.gas.GasSpecies.CO2);
+        helper.assertTrue(Math.abs(co2Held - co2Booked) <= 1e-9 * Math.max(1, co2In), "and every kilogram of it is booked: holds "
+                + co2Held + ", booked " + co2Booked + " of " + co2In + " put in");
         for (String prefix : new String[] {"water budget", "gas budget", "caves:"})
             helper.assertTrue(runtime.diagnostics.engines().stream().anyMatch(line -> line.startsWith(prefix)), "the engines report has " + prefix);
         helper.assertTrue(runtime.diagnostics.cell(x, deep, z).stream().anyMatch(line -> line.contains("water: head")), "the cell report has the water");
@@ -591,18 +599,28 @@ public class TyphonGameTest {
         level.setBlock(new BlockPos(bx + 1, by + 1, bz + 1), Blocks.IRON_ORE.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
         for (int cx = x0 >> 4; cx <= x0 + 23 >> 4; cx++) for (int cz = z0 >> 4; cz <= z0 + 23 >> 4; cz++) runtime.service.requestSurface(cx, cz);
         runtime.settings.set(Settings.EFFECTS_BREACH, 0); // first what stays where it is
-        pump(in, 10);
+        // until the surface is read the plot is the estimate's air, and a cell of air takes no magma: the read is served
+        // by the world service within its budget, waited for in wall time
+        me.alex4386.typhon.core.field.SurfaceModel surface = runtime.surface;
+        pumpUntil(in, () -> {
+            for (int x = bx; x < bx + 8; x += size)
+                for (int z = bz; z < bz + 8; z += size) if (surface.topY(x, z, Integer.MIN_VALUE) < y0 + 11) return false;
+            return true;
+        }, 20_000);
+        pump(in, 2);
 
         Magma basalt = new Magma(50, 1200, 0.5, 0);
         for (int y = by; y < by + 4; y++)
             for (int z = bz; z < bz + 8; z += size)
                 for (int x = bx; x < bx + 8; x += size) runtime.plumbing.cells.intrude(x, y, z, grid.volumeM3(y), basalt, y);
-        int lava = 0;
-        for (int i = 0; i < 400 && lava < 256; i++) {
-            pump(in, 1);
-            lava = 0;
-            for (BlockPos pos : BlockPos.betweenClosed(bx, by, bz, bx + 7, by + 3, bz + 7)) if (level.getBlockState(pos).is(Blocks.LAVA)) lava++;
-        }
+        // drawn within the world's block budget, which the other tests' engines share: waited for in wall time, not in ticks
+        java.util.function.IntSupplier lavaInBody = () -> {
+            int n = 0;
+            for (BlockPos pos : BlockPos.betweenClosed(bx, by, bz, bx + 7, by + 3, bz + 7)) if (level.getBlockState(pos).is(Blocks.LAVA)) n++;
+            return n;
+        };
+        pumpUntil(in, () -> lavaInBody.getAsInt() == 256, 20_000);
+        int lava = lavaInBody.getAsInt();
         // the cells are labelled into a body within the budget, over as many ticks as that takes (a
         // labelling begun while the body was still drawn sees part of it). The volcano may hold other
         // bodies (magma the other tests' heat made is its, as the nearest volcano's): this one is at the plot
@@ -612,9 +630,11 @@ public class TyphonGameTest {
                 if (Math.abs(r.centreX - cx) <= 8 && Math.abs(r.centreZ - cz) <= 8) return r;
             return null;
         };
-        for (int i = 0; i < 400 && (ours.get() == null || ours.get().cells() != 16); i++) pump(in, 1);
+        pumpUntil(in, () -> ours.get() != null && ours.get().cells() == 16, 20_000);
         pump(in, 2);
-        helper.assertTrue(lava == 256, "the body is drawn as lava, the ore in it too: " + lava + " of 256 blocks");
+        helper.assertTrue(lava == 256, "the body is drawn as lava, the ore in it too: " + lava + " of 256 blocks; magma "
+                + runtime.plumbing.cells.volumeM3() + " m3, " + runtime.express.stats() + ", open " + runtime.express.openSections()
+                + " of " + runtime.express.trackedSections());
         helper.assertTrue(level.getBlockState(new BlockPos(bx + 1, by + 1, bz + 1)).is(Blocks.LAVA), "ore melts with its rock");
         helper.assertTrue(ours.get() != null && ours.get().cells() == 16, "the cells are one reservoir: " + volcano.core.plumbing.reservoirs().stream()
                 .map(r -> "#" + r.id + " " + r.cells() + " cells at " + r.centreX + " " + r.centreM + " " + r.centreZ).toList()
@@ -664,7 +684,7 @@ public class TyphonGameTest {
         level.setBlock(hole.above(), Blocks.STONE.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
         pump(in, 4);
         level.setBlock(hole, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS); // a player digs
-        for (int i = 0; i < 200 && !level.getBlockState(hole).is(Blocks.LAVA); i++) pump(in, 1);
+        pumpUntil(in, () -> level.getBlockState(hole).is(Blocks.LAVA), 20_000);
         pump(in, 2);
         double[] feed = new double[8];
         boolean fed = volcano.core.plumbing.feedState(me.alex4386.typhon.core.plumbing.CavityFlow.RESERVOIR, reservoir, feed);
