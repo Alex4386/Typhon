@@ -1900,10 +1900,23 @@ public final class Plumbing {
 
     /** Whether a column lies over the deep source while it is supplied: the heat field holds its bottom at the magma's temperature there. */
     boolean overSource(int x, int z) {
-        if (!enabled || !mode.supplied() || source == null || !(settings.get(Settings.PLUMBING_SUPPLY) > 0)) return false;
-        double r = source.footprintRadiusM() / domainOf.get().scale.horizontalMetresPerBlock();
+        if (!supplied()) return false;
+        double r = footprintBlocks();
         double dx = x - site.x, dz = z - site.z;
         return dx * dx + dz * dz <= r * r;
+    }
+
+    /** The disc of {@link #overSource}, while the source is supplied. */
+    void footprint(me.alex4386.typhon.core.heat.HeatField.Footprints out) {
+        if (supplied()) out.disc(site.x, site.z, footprintBlocks());
+    }
+
+    private boolean supplied() {
+        return enabled && mode.supplied() && source != null && settings.get(Settings.PLUMBING_SUPPLY) > 0;
+    }
+
+    private double footprintBlocks() {
+        return source.footprintRadiusM() / domainOf.get().scale.horizontalMetresPerBlock();
     }
 
     public ScaleDomain domain() {

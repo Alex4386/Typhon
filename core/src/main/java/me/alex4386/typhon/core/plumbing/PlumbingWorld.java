@@ -173,6 +173,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         return Double.NaN;
     }
 
+    @Override
+    public void footprints(HeatField.Footprints out) {
+        for (int i = 0; i < volcanoes.size(); i++) volcanoes.get(i).footprint(out);
+    }
+
     // ---- what a volcano asks of the world ----
 
     /**

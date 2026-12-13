@@ -10,11 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the exact model within its tolerances.
  */
 class CoarseSprintAcceptanceTest {
-    /**
-     * Years of the comparison: by then the exact model has melted its body over the whole source
-     * (before that its bottom heat reaches only the sections something else opened, so it is late).
-     */
-    private static final double YEARS = 600;
+    /** Years of the comparison. The exact model's base is held over the whole source from the start, as the coarse column's is. */
+    private static final double YEARS = 300;
 
     /** Molten volume, the depth of the highest roof under the surface, and the volume-weighted temperature of the bodies. */
     record Bodies(double volumeM3, double depthM, double temperatureC) {
@@ -39,6 +36,7 @@ class CoarseSprintAcceptanceTest {
         coarse.run(200, 1); // the cells written back are labelled into bodies
         Bodies e = Bodies.of(exact), c = Bodies.of(coarse);
         System.out.printf("exact %s, %d eruptions%ncoarse %s, %d eruptions%n", e, exact.plumbing.agedEruptions().size(), c, coarse.plumbing.agedEruptions().size());
+        System.out.printf("exact: %d footprint sections, %d heat sections in memory%n", exact.heat.coverAllocated(), exact.heat.sectionCount());
         assertTrue(e.volumeM3() > 0 && c.volumeM3() > 0, "both hold a body");
         double ratio = c.volumeM3() / e.volumeM3();
         assertTrue(ratio <= Plumbing.COARSE_VOLUME_FACTOR && ratio >= 1 / Plumbing.COARSE_VOLUME_FACTOR, "volume: " + ratio);

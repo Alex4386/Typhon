@@ -1,6 +1,7 @@
 package me.alex4386.typhon.core.heat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -316,6 +317,61 @@ class HeatFieldTest {
         // near the steady state a step changes a cell by less than float resolves: the books say how much that was
         assertTrue(rig.imbalance() < 1e-4, "energy: " + rig.imbalance());
         assertTrue(rig.field.peakC(2, 0, 2) >= inside - 1e-3, "the aureole remembers its peak");
+    }
+
+    @Test
+    void theWholeFootprintConductsFromTheStartAndItsSectionsAreMadeWithinTheBudget() {
+        Rig rig = new Rig();
+        rig.at = (x, z) -> rig.tall; // 40 m cells of 4 × 1 × 4 blocks under the datum
+        rig.field.halo = false;
+        rig.tall.conductionSpeed(1000);
+        rig.field.bottomY(() -> 0);
+        double cx = 8, cz = 8, r = 40;
+        rig.field.bottom(new HeatField.Bottom() {
+            @Override
+            public double temperatureC(int x, int z) {
+                double dx = x - cx, dz = z - cz;
+                return dx * dx + dz * dz <= r * r ? 900 : Double.NaN;
+            }
+
+            @Override
+            public void footprints(HeatField.Footprints out) {
+                out.disc(cx, cz, r);
+            }
+        });
+        // a small budget of units: the pass takes several steps
+        int passSteps = 0;
+        double t = 0;
+        do {
+            rig.field.step(t += 1e5, StepBudget.ofUnits(40));
+            passSteps++;
+        } while (rig.field.covering() && passSteps < 1000);
+        assertFalse(rig.field.covering(), "the pass ended");
+        assertTrue(passSteps > 2, "and took several steps: " + passSteps);
+        // every section column with a cell centre in the disc, and no other
+        int expected = 0;
+        for (int sx = -4; sx <= 4; sx++) for (int sz = -4; sz <= 4; sz++) {
+            boolean in = false;
+            for (int x = 2; x < 16 && !in; x += 4) for (int z = 2; z < 16 && !in; z += 4) {
+                double dx = (sx << 4) + x - cx, dz = (sz << 4) + z - cz;
+                in = dx * dx + dz * dz <= r * r;
+            }
+            if (in) expected++;
+            assertEquals(in, rig.field.heldSection(Keys.section(sx, 0, sz)) != null, "section " + sx + ", " + sz);
+        }
+        assertEquals(expected, rig.field.coverAllocated());
+        assertEquals(expected, rig.field.sectionCount(), "nothing else");
+        // they are fed, not freed: the base heats across the whole disc
+        for (int i = 1; i <= 20; i++) rig.run(t + i * 1e6);
+        for (int sx = -2; sx <= 2; sx++) for (int sz = -2; sz <= 2; sz++)
+            assertTrue(rig.theta((sx << 4) + 8, 0, (sz << 4) + 8) > 50, "warmed at " + sx + ", " + sz);
+        assertEquals(0, rig.field.freed());
+        assertTrue(rig.field.budget.sourceConductedJ > 0);
+        assertTrue(rig.imbalance() < 1e-5, "energy: " + rig.imbalance());
+        // an unchanged footprint starts no new pass
+        rig.run(t + 3e7);
+        assertFalse(rig.field.covering());
+        assertEquals(expected, rig.field.coverAllocated());
     }
 
     @Test

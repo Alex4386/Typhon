@@ -62,6 +62,18 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
      */
     public interface Bottom {
         double temperatureC(int x, int z);
+
+        /**
+         * The discs (centre and radius in blocks) that hold every column where {@link #temperatureC}
+         * is not NaN. The field makes the sections of the bottom row over them exist, so that the
+         * whole footprint conducts from the start.
+         */
+        default void footprints(Footprints out) {}
+    }
+
+    /** Takes the discs of {@link Bottom#footprints}. */
+    public interface Footprints {
+        void disc(double x, double z, double radiusBlocks);
     }
 
     // ---- chosen constants (all in the design's table of thresholds) ----
@@ -1290,6 +1302,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
             rebaseAt = 0;
         }
         if (!reshape.isEmpty()) reshape(stepBudget);
+        if (bottom != null) cover(stepBudget);
         if (!sources.isEmpty()) {
             // each source delivers over the time since it last did, from where the last step stopped, while the budget lasts: one not
             // reached this step delivers the whole interval in a later one
@@ -1374,6 +1387,90 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         budget.relaxedJ += energyJ(sec);
         Arrays.fill(sec.h, 0);
         sec.maxAbsTheta = 0;
+    }
+
+    // ---- the footprint of the deep melt: the bottom row exists over all of it ----
+
+    /** The discs (x, z, radius) last covered, those being covered now, and those the bottom gives this step. */
+    private double[] covered = new double[0], covering;
+    private final it.unimi.dsi.fastutil.doubles.DoubleArrayList footprintsNow = new it.unimi.dsi.fastutil.doubles.DoubleArrayList();
+    /** The cursor of the pass that covers {@link #covering}: the disc, and the section column within its square. */
+    private int coverDisc, coverSx, coverSz;
+    private long coverAllocated;
+
+    /**
+     * Makes the sections of the bottom row exist over every footprint of a melt source, within the
+     * budget. Without them the held base drives only the sections something else opened, and the
+     * rest of the footprint waits for heat to creep in sideways. A pass starts when the footprints
+     * change; a section whose region is on disk is read first, and the pass waits for it.
+     */
+    private void cover(StepBudget stepBudget) {
+        int floor = bottomY.getAsInt();
+        if (floor == HostWorld.UNKNOWN) return;
+        if (covering == null) {
+            footprintsNow.clear();
+            bottom.footprints((x, z, r) -> {
+                footprintsNow.add(x);
+                footprintsNow.add(z);
+                footprintsNow.add(r);
+            });
+            if (Arrays.equals(covered, footprintsNow.toDoubleArray())) return;
+            covering = footprintsNow.toDoubleArray();
+            coverDisc = -3;
+            coverSx = coverSz = Integer.MAX_VALUE;
+        }
+        int sy = floor >> 4;
+        while (!stepBudget.spent()) {
+            if (coverDisc < 0 || coverSz > (int) Math.floor((covering[coverDisc + 1] + covering[coverDisc + 2]) / 16)) {
+                coverDisc += 3;
+                if (coverDisc >= covering.length) {
+                    covered = covering;
+                    covering = null;
+                    return;
+                }
+                coverSx = (int) Math.floor((covering[coverDisc] - covering[coverDisc + 2]) / 16);
+                coverSz = (int) Math.floor((covering[coverDisc + 1] - covering[coverDisc + 2]) / 16);
+                continue;
+            }
+            long key = Keys.section(coverSx, sy, coverSz);
+            stepBudget.work(1);
+            if (!sections.containsKey(key)) {
+                if (onDisk(key)) return; // its region is read in a later step
+                ScaleDomain domain = domainAt.at((coverSx << 4) + 8, (coverSz << 4) + 8);
+                if (domain != null) stepBudget.work(domain.grid.layer >> 4);
+                if (domain != null && section(key) == null && held(coverSx, coverSz, domain.grid)) {
+                    HeatSection sec = allocate(key, domain, clockS);
+                    if (sec != null) {
+                        coverAllocated++;
+                        stepBudget.work(1 + (sec.h.length >> 6));
+                    }
+                }
+            }
+            if (++coverSx > (int) Math.floor((covering[coverDisc] + covering[coverDisc + 2]) / 16)) {
+                coverSx = (int) Math.floor((covering[coverDisc] - covering[coverDisc + 2]) / 16);
+                coverSz++;
+            }
+        }
+    }
+
+    /** Whether the bottom holds the base of any cell column of a section column, at the cells' centres as {@link #step} reads them. */
+    private boolean held(int sx, int sz, CellGrid grid) {
+        int n = grid.side, half = (1 << grid.shift) >> 1;
+        for (int c = 0; c < grid.layer; c++) {
+            double t = bottom.temperatureC((sx << 4) + ((c % n) << grid.shift) + half, (sz << 4) + ((c / n) << grid.shift) + half);
+            if (t == t) return true;
+        }
+        return false;
+    }
+
+    /** Sections the footprint passes allocated since the field was made. */
+    public long coverAllocated() {
+        return coverAllocated;
+    }
+
+    /** Whether a footprint pass is under way. */
+    public boolean covering() {
+        return covering != null;
     }
 
     private void keepAwake(long sectionKey) {
@@ -1510,6 +1607,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
                         double q = g * (held - bg[i] - th[i]);
                         e[i] += q;
                         in += q;
+                        sec.touched = true; // fed by the melt: never relaxed away while it holds the base
                     } else {
                         double q = g * th[i];
                         e[i] -= q;
