@@ -909,6 +909,8 @@ How the core tests run (2026-12-13):
   These measure wall-clock time, so they must not share the machine with the parallel forks.
   A test that asserts a wall-clock limit gets `@Tag("timing")`; a benchmark gets `@Tag("benchmark")`.
 - `check` and `build` run both.
+- A test JVM's heap scales with the machine's memory: half of it shared by the forks, 512 MB
+  to 4 GB each (`testHeap` in the root `build.gradle.kts`).
 
 Benchmarks (`@Tag("benchmark")`, run with `:core:timing`, a few seconds each (`LavaTickBenchmark`: about half a minute), print a table and write
 `core/build/reports/benchmarks/<name>.txt`; they assert only sanity, never timings):

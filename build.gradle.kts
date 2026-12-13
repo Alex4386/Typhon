@@ -18,5 +18,18 @@ subprojects {
         tasks.withType<Test>().configureEach {
             useJUnitPlatform()
         }
+        // after the module's own script, so that its forks are known
+        afterEvaluate {
+            tasks.withType<Test>().configureEach { maxHeapSize = testHeap(maxParallelForks) }
+        }
     }
+}
+
+// A test JVM gets an even share of half the machine's memory, at least 512 MB and at most 4 GB.
+fun testHeap(forks: Int): String {
+    val physical = (java.lang.management.ManagementFactory.getOperatingSystemMXBean()
+            as? com.sun.management.OperatingSystemMXBean)?.totalMemorySize ?: 0L
+    if (physical <= 0L) return "512m"
+    val mb = physical / 2 / forks.coerceAtLeast(1) / (1L shl 20)
+    return "${mb.coerceIn(512L, 4096L)}m"
 }
