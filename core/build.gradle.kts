@@ -14,3 +14,25 @@ dependencies {
     testImplementation(fastutil)
     testImplementation(gson)
 }
+
+// The ordinary tests run in parallel forks (Gradle spreads them by class). Tests that measure wall-clock time
+// (tagged "benchmark" or "timing") would measure the other forks, so they run in their own task, one at a time,
+// after the parallel tests. `check` and `build` run both.
+val timingTags = arrayOf("benchmark", "timing")
+
+tasks.test {
+    useJUnitPlatform { excludeTags(*timingTags) }
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+}
+
+val timing = tasks.register<Test>("timing") {
+    description = "Runs the benchmarks and the tests that assert wall-clock time, alone and one at a time."
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags(*timingTags) }
+    maxParallelForks = 1
+    mustRunAfter(tasks.test)
+}
+
+tasks.check { dependsOn(timing) }

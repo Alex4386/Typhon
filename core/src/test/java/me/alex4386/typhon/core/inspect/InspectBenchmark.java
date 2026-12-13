@@ -4,12 +4,14 @@ import me.alex4386.typhon.core.testing.BenchmarkReport;
 import me.alex4386.typhon.core.testing.RuntimeRig;
 import me.alex4386.typhon.core.visual.VisualProtocol;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.UUID;
 
 /** What the inspect tool costs: one sample, one update of many players, the overlay square. Reports; asserts no timing. */
+@Tag("benchmark")
 class InspectBenchmark {
     @Test
     void report() throws IOException {

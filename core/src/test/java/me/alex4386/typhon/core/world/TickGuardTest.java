@@ -13,6 +13,7 @@ import me.alex4386.typhon.core.settings.WorldProfile;
 import me.alex4386.typhon.core.store.StoreIo;
 import me.alex4386.typhon.core.testing.BenchmarkReport;
 import me.alex4386.typhon.core.testing.TestWorld;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -69,6 +70,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * would measure the JVM's start, which a server pays once, not the budget. The measured pass runs the
  * same scenarios in fresh worlds.
  */
+@Tag("timing")
 class TickGuardTest {
     static final Magma BASALT = new Magma(50, 1150, 0.1, 0);
     /** What a step may run over its ceiling: one piece of work plus the scheduler's jitter (see the class comment). */

@@ -6,12 +6,14 @@ import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.Keys;
 import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.testing.BenchmarkReport;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.Arrays;
 
 /** What the groundwater costs: per column stepped, with a hundred thousand columns, asleep, and per hydrothermal pass. Reports; asserts no timing. */
+@Tag("benchmark")
 class GroundwaterBenchmark {
     /** Patches side by side over rolling ground with ponds in the hollows, every floor observed. */
     private static GroundwaterTest.Rig field(GeoScale scale, int patchesPerSide) {

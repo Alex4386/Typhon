@@ -1,5 +1,6 @@
 package me.alex4386.typhon.core.job;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -111,6 +112,7 @@ class JobSchedulerTest {
     }
 
     @Test
+    @Tag("timing") // it measures wall-clock time: it runs in the timing task, not under the parallel tests
     void timeBudgetIsKept() {
         JobScheduler s = new JobScheduler();
         // a job of fine grain doing ~1 µs units

@@ -4,12 +4,14 @@ import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.testing.BenchmarkReport;
 import me.alex4386.typhon.core.testing.RuntimeRig;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.UUID;
 
 /** What planning the visual feed costs for 100 players with the mod, half of them inspecting. Reports; asserts no timing. */
+@Tag("benchmark")
 class VisualFeedBenchmark {
     @Test
     void report() throws IOException {

@@ -10,11 +10,13 @@ import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.testing.BenchmarkReport;
 import me.alex4386.typhon.core.testing.TerrainWorld;
 import me.alex4386.typhon.core.testing.TestWorld;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 
 /** What the heat field costs: per cell stepped, per section, with ten thousand sections, and per bulk read. Reports; asserts no timing. */
+@Tag("benchmark")
 class HeatFieldBenchmark {
     private static HeatField field(GeoScale scale, ScaleDomain[] out) {
         Domains domains = new Domains();

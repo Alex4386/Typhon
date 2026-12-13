@@ -5,6 +5,7 @@ import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.testing.BenchmarkReport;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -15,6 +16,7 @@ import java.nio.file.Path;
  * What the geothermal features cost, and how long the reference scenario ({@link GeoRig}) takes to
  * show its first sulfur block. Reports; asserts no timing.
  */
+@Tag("benchmark")
 class GeothermalBenchmark {
     @TempDir
     Path dir;

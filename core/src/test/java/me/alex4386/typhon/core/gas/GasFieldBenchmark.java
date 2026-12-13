@@ -2,11 +2,13 @@ package me.alex4386.typhon.core.gas;
 
 import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.testing.BenchmarkReport;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 
 /** What the gas field costs: per cell of the surface layer, per column of gas rising underground, and when there is no gas. Reports; asserts no timing. */
+@Tag("benchmark")
 class GasFieldBenchmark {
     private static GasFieldTest.Rig seeping(int patchesPerSide, int every) {
         GasFieldTest.Rig rig = new GasFieldTest.Rig(false, false);
