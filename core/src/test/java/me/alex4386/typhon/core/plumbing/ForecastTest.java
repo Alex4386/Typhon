@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * changes nothing.
  */
 class ForecastTest {
-    /** The eruption site of {@code PlumbingEnergyTest}: dense rock all the way, 3 m³/s into a 1e10 m³ source. */
+    /** The eruption site of {@code PlumbingEnergyEruptionsTest}: dense rock all the way, 3 m³/s into a 1e10 m³ source. */
     static PlumbingRig eruptionSite() {
         return new PlumbingRig().uniform(BlockKind.DENSE_ROCK).observe(40).dynamics(3, 1e10);
     }

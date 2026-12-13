@@ -1,0 +1,53 @@
+package me.alex4386.typhon.core.plumbing;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The acceptance of the coarse sprint: on the default site ({@link CoarseSprintTest#site}) it matches
+ * the exact model within its tolerances.
+ */
+class CoarseSprintAcceptanceTest {
+    /**
+     * Years of the comparison: by then the exact model has melted its body over the whole source
+     * (before that its bottom heat reaches only the sections something else opened, so it is late).
+     */
+    private static final double YEARS = 600;
+
+    /** Molten volume, the depth of the highest roof under the surface, and the volume-weighted temperature of the bodies. */
+    record Bodies(double volumeM3, double depthM, double temperatureC) {
+        static Bodies of(PlumbingRig rig) {
+            Plumbing p = rig.plumbing;
+            double v = 0, top = Double.NEGATIVE_INFINITY, t = 0;
+            for (Reservoir r : p.reservoirs()) {
+                v += r.volumeM3;
+                t += r.volumeM3 * r.magma.temperatureC();
+                top = Math.max(top, r.topM);
+            }
+            return new Bodies(v, p.site().crust.surfaceM() - top, t / v);
+        }
+    }
+
+    @Test
+    void matchesTheExactModelWithinItsTolerances() {
+        PlumbingRig exact = CoarseSprintTest.site();
+        exact.sprint(YEARS);
+        PlumbingRig coarse = CoarseSprintTest.site();
+        coarse.coarse(YEARS);
+        coarse.run(200, 1); // the cells written back are labelled into bodies
+        Bodies e = Bodies.of(exact), c = Bodies.of(coarse);
+        System.out.printf("exact %s, %d eruptions%ncoarse %s, %d eruptions%n", e, exact.plumbing.agedEruptions().size(), c, coarse.plumbing.agedEruptions().size());
+        assertTrue(e.volumeM3() > 0 && c.volumeM3() > 0, "both hold a body");
+        double ratio = c.volumeM3() / e.volumeM3();
+        assertTrue(ratio <= Plumbing.COARSE_VOLUME_FACTOR && ratio >= 1 / Plumbing.COARSE_VOLUME_FACTOR, "volume: " + ratio);
+        double depth = c.depthM() / e.depthM();
+        assertTrue(depth <= Plumbing.COARSE_VOLUME_FACTOR && depth >= 1 / Plumbing.COARSE_VOLUME_FACTOR, "depth: " + depth);
+        assertEquals(e.temperatureC(), c.temperatureC(), Plumbing.COARSE_TEMPERATURE_K, "mean temperature");
+        int ne = exact.plumbing.agedEruptions().size(), nc = coarse.plumbing.agedEruptions().size();
+        assertTrue(Math.abs(nc - ne) <= Math.max(1, Plumbing.COARSE_ERUPTION_SHARE * ne), "eruptions: " + nc + " against " + ne);
+        assertEquals(YEARS, coarse.plumbing.ageS / Plumbing.YEAR_S, 0.01);
+        assertEquals(0, coarse.volumeGap(), 1e-6 * coarse.plumbing.budget().get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME), "the volume books close");
+    }
+}

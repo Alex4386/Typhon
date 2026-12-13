@@ -57,7 +57,7 @@ class SprintBenchmark {
         double tickedS = (System.nanoTime() - t0) / 1e9;
         Plumbing q = ticked.plumbing;
         double supplied = q.budget().get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME);
-        PlumbingEnergyTest.Books books = PlumbingEnergyTest.books(ticked);
+        EnergyBooks.Books books = EnergyBooks.books(ticked);
         report.row("%-44s %.2f s", "the sprint ticked through the plumbing", tickedS);
         report.row("%-44s %.3e m3 molten in %d bodies, %.3e m3 in the source, %.3e m3 excess", "held", ticked.moltenM3(), q.reservoirs().size(),
                 q.source().storedM3, q.coarseExcessM3);

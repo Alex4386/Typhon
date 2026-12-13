@@ -20,7 +20,7 @@ import java.io.IOException;
  * rock (from 0 °C, at its temperature) that magma entering a cell pushed aside, and {@code refilled},
  * the rock at its background that closes in where magma left a cell. With them the energy of the
  * plumbing closes: what came in equals what its sheets and source hold, what left, and what the heat
- * field gained from it ({@code PlumbingEnergyTest}).
+ * field gained from it ({@code EnergyBooks} and the {@code PlumbingEnergy*Test} classes).
  */
 public final class MagmaBudget {
     public static final int SUPPLIED = 0, MANUAL_IN = 1, HELD_IN = 2, HELD_OUT = 3, ERUPTED = 4, FROZEN = 5, ASSIMILATED = 6,

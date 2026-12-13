@@ -698,7 +698,7 @@ Tests changed because the weaker rock breaks more:
 - `DikePathTest`: the dike also breaks the shallow ground around it, and the host's event queue
   (256) drops the oldest quakes of the step. The test checks every opening only when nothing was
   dropped, else that the newest are there.
-- `PlumbingFormationTest`: under the strong supply the body holds 6e5 m³ in 12 cells instead of
+- `PlumbingChamberTest`: under the strong supply the body holds 6e5 m³ in 12 cells instead of
   2.3e6 m³ in 27. Sills and dikes break more rock around them, and later dikes follow the
   near-horizontal planes there sideways (`DikePlane`, Delaney et al. 1986), so less magma gathers.
   The test now asks for more than 3e5 m³ in at least 8 cells. The weak supply still forms nothing.
@@ -710,7 +710,7 @@ Left:
   of them may fail cell by cell and fill memory as scoria did; nothing bounds the growth of
   `stress.cells` yet.
 - A dike that takes a near-horizontal failed plane walks up it as a gentle ramp. It does not open
-  a sill there. That spreads the magma of `PlumbingFormationTest` sideways.
+  a sill there. That spreads the magma of `PlumbingChamberTest` sideways.
 - Ring cells take one ground sample each; rough ground kilometres wide aliases.
 - A new ring count re-walks every body; the count never shrinks while the plumbing lives.
 
@@ -872,7 +872,7 @@ its span, the fracture pores, and how deep acid altered the ground.
 
 #### Energy test
 
-- `PlumbingEnergyTest` closes `in = out + held + field + rock` on the rig:
+- `EnergyBooks` (used by the `PlumbingEnergy*Test` classes) closes `in = out + held + field + rock` on the rig:
   - in: supplied, manual and hold input (enthalpy from 0 °C by the field's law);
   - out: erupted, hold output, breached, removed;
   - held: the source, the sheets, the cavity flows, each owned reservoir's excess and `pendingJ`,
@@ -975,9 +975,9 @@ and 1e-13 (energy).
 
 #### Tests
 
-- `PlumbingEnergyTest`: the default site, a sill site, an eruption site, and a coarse sprint
+- `PlumbingEnergy{Dikes,Sills,Eruptions,Coarse}Test`: the default site, a sill site, an eruption site, and a coarse sprint
   followed by the exact model.
-- `CoarseSprintTest`: the 600 y acceptance against exact; a sprint that is not through stops at
+- `CoarseSprintAcceptanceTest`: the 600 y acceptance against exact. `CoarseSprintTest`: a sprint that is not through stops at
   the first eruption and the live model sends it; saves never hold half a sprint.
 - `SprintBenchmark` (tag `benchmark`).
 - `ReservoirHeatTest`: after a recharge the refresh leaves pending only what the excess took up as

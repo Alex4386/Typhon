@@ -64,7 +64,7 @@ public final class Plumbing {
     public record SprintStatus(double targetYears, double doneYears, boolean through, boolean exact, double pace) {}
 
     /**
-     * What the coarse sprint is held to against the exact model (its acceptance test, {@code CoarseSprintTest}):
+     * What the coarse sprint is held to against the exact model (its acceptance test, {@code CoarseSprintAcceptanceTest}):
      * reservoir volume and depth within this factor, mean temperature within this (K), eruption count
      * within one or this share. The reply of a coarse sprint states them.
      */
