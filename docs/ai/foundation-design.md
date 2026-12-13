@@ -900,13 +900,23 @@ Core unit tests
   sleeping against never-sleeping reference, a saved field resumes through the store, reconcile drops
   cells whose blocks were removed and keeps the rest, two fields in one `LavaWorld` never share a column.
 
-Benchmarks (`@Tag("benchmark")`, run with `:core:test`, a few seconds each (`LavaTickBenchmark`: about half a minute), print a table and write
+How the core tests run (2026-12-13):
+
+- `:core:test` runs the ordinary tests in parallel forks, half the cores (Gradle spreads them by
+  class). A slow class is split into several classes that share a rig or helper, so that no one
+  class holds up the run.
+- `:core:timing` runs the tests tagged `benchmark` or `timing`, one fork, after `:core:test`.
+  These measure wall-clock time, so they must not share the machine with the parallel forks.
+  A test that asserts a wall-clock limit gets `@Tag("timing")`; a benchmark gets `@Tag("benchmark")`.
+- `check` and `build` run both.
+
+Benchmarks (`@Tag("benchmark")`, run with `:core:timing`, a few seconds each (`LavaTickBenchmark`: about half a minute), print a table and write
 `core/build/reports/benchmarks/<name>.txt`; they assert only sanity, never timings):
 `LavaTickBenchmark` (sheet on a plane, channel on a slope, ponded lake; 1k/10k/100k cells: ms per
 host tick, cell updates per tick, active against total), `MagmaSystemBenchmark` (driver step),
 `WorldReadsBenchmark` (hit and miss cost), `RegionStoreBenchmark` (serialise, write, read 100k cells).
 
-Tick guard (`TickGuardTest`, 2026-12-13): realistic scenarios with the real 2 ms budget. They are
+Tick guard (`TickGuardTest`, `@Tag("timing")`, 2026-12-13): realistic scenarios with the real 2 ms budget. They are
 the default site, an eruption with lava, an exact sprint, a coarse sprint, a forecast, a pre-aged
 Gaia volcano, and a save during a sprint followed by a reload. Every engine step, serve, tick, save
 and command is timed.
