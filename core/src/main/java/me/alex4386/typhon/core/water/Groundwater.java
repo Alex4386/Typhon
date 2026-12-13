@@ -320,7 +320,26 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
      */
     private void fractures(WaterPatch p) {
         if (stress == null || !stress.anyIn(p.x(0), p.z(0))) return;
-        for (int c = 0; c < p.cells; c++) broken.add(Keys.column(p.x(c), p.z(c)));
+        fracturing.addLast(p); // its cells are queued within the step budget: a patch has up to 65536
+    }
+
+    /** Patches whose cells wait to be queued for projection ({@link #fractures}), and the next cell of the first. */
+    private final java.util.ArrayDeque<WaterPatch> fracturing = new java.util.ArrayDeque<>();
+    private int fracturingAt;
+
+    /** Queues the cells {@link #fractures} named for projection, a row of a patch at a time while the budget lasts. */
+    private void queueFractures(StepBudget budget) {
+        while (!fracturing.isEmpty() && !budget.spent()) {
+            WaterPatch p = fracturing.peekFirst();
+            int end = Math.min(p.cells, fracturingAt + p.n);
+            for (int c = fracturingAt; c < end; c++) broken.add(Keys.column(p.x(c), p.z(c)));
+            budget.work(end - fracturingAt);
+            fracturingAt = end;
+            if (fracturingAt == p.cells) {
+                fracturing.pollFirst();
+                fracturingAt = 0;
+            }
+        }
     }
 
     /** Makes the patch over a block column exist. Null where the world has no geometry there. */
@@ -1403,6 +1422,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             if (!claimOn(stepBudget)) break;
             wake(p);
         }
+        queueFractures(stepBudget);
         while (!broken.isEmpty() && stress != null && !stepBudget.spent()) {
             long column = broken.firstLong();
             int x = Keys.columnX(column), z = Keys.columnZ(column);
