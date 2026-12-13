@@ -224,8 +224,8 @@ Where it differs from the plan, and why:
     is asserted) no longer asks the rim to be more permeable than
     the roof: the same columns break, but the rim now has about 0.1 less in log10 (−5.35 against
     −5.23), where the old rule gave it 0.1 more. `PlumbingChamberTest`: 2.2e6 m³ molten in 20 bodies
-    of at most 7 cells (was 5.3e5 m³ in 2, the largest 12): the dikes meet other failed planes. It now
-    asks for a body of 4 cells.
+    of at most 7 cells (was 5.3e5 m³ in 2, the largest 12). This was first put down to the dikes
+    meeting other failed planes, and the test was loosened to 4 cells. Wrong: see "Dike cells" below.
   - The new path showed a leak in the volume books: `MagmaCells.intrude` and `remove` booked the
     volume asked for, but the cell keeps its share as a float. A wall that creeps a little magma into
     a full roof cell every step lost the rounding each time (about 3 m³ a step, 670 m³ over five
@@ -458,6 +458,48 @@ Tests:
   the up-dip move.
 - `DikePathTest`: a dike from the deep source on flat ground strikes along the azimuth, rises
   straight and leaves a line of opened cells with a quake each.
+
+### Dike cells (2026-12-14)
+
+After the cascade began to choose the conjugate plane (7bad3f19), `PlumbingChamberTest`'s strong
+supply ended in 20 bodies of at most 7 cells instead of 2. The test was loosened from 8 cells to 4.
+A dump of every magma cell, before and after that commit, showed what the bodies were.
+
+- Both runs have one big stalled dike from the deep source (1.1e7 to 1.3e7 m³, 1240 m along a
+  strike of 29°) and a layer of crystal-locked sill magma at the density step (about 3500 cells
+  at -2520 m, not molten).
+- Every molten body was a column of wall cells beside that dike, at 0.50 to 0.53 magma: the wall
+  rock melted until the cell passed the majority, and then stopped.
+- `Dike.Cells` sampled the blade at points one cell apart along the strike. On a strike that is
+  not along an axis, some cells got two samples and some got none or one.
+- Each body cell was a cell with two samples (47 of 47 deep members after, 16 of 16 before),
+  and no cell with one sample melted that far. The doubled cells got twice the heat.
+- Before the commit the dike was vertical, so the same cells were doubled in every row: one
+  column of 12 cells. After it the dike dips 62°, its trace moves with height, and the doubled
+  cells form short columns: 20 small bodies. The plane choice only moved the aliasing.
+
+So neither count was physics. Fixed: each row of the blade follows its trace through the cell
+grid (Amanatides & Woo 1987), and each cell gets the share of the blade's area in it. This is
+what `Sheet.CellVisitor` says the share is. Heat, hand-over and marks all use it.
+
+With the fix, the dike's walls melt evenly to just under the majority and no body forms in the
+first 5 years. Then the sills at the step start to stay molten: 69 cells after 7 y, and one body
+of 3500 cells (2.2e8 m³, 2.7 km across, one cell thick) at the step after 8 y.
+
+That is the sequence in the literature:
+
+- Sills stop at a density or rigidity contrast (Menand 2011; Gudmundsson 2012).
+- The first ones freeze and warm the host; after this incubation the later ones stay molten
+  (Annen & Sparks 2002).
+- At a high emplacement rate the sills amalgamate into one body instead of staying apart
+  (Schöpa & Annen 2013). The supply here is 0.095 km³/yr, far above their rates, so a few years
+  of incubation fits.
+- Bodies grow by sheets merging into larger ones (Karlstrom, Paterson & Jellinek 2017). A row of
+  separate pockets along one uniform dike has no cause in that picture; its walls melt evenly.
+
+`PlumbingChamberTest` now runs the supply 8 years instead of 5 (the weak supply too), asks again
+for a body of at least 8 cells, and asks that the largest body is the sill complex: its top within
+two cells of the step, and more than four times as wide as it is high.
 
 ## Step 4: permeability columns
 
@@ -737,6 +779,7 @@ Tests changed because the weaker rock breaks more:
   2.3e6 m³ in 27. Sills and dikes break more rock around them, and later dikes follow the
   near-horizontal planes there sideways (`DikePlane`, Delaney et al. 1986), so less magma gathers.
   The test now asks for more than 3e5 m³ in at least 8 cells. The weak supply still forms nothing.
+  (Those bodies were dike-sampling artefacts; see "Dike cells" under step 3.)
 
 Left:
 
