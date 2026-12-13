@@ -172,7 +172,7 @@ class PermeabilityTest {
     }
 
     @Test
-    void anInflatingBodyBreaksARing() {
+    void anInflatingBodyBreaksTheGroundOverItsRoof() {
         Broken b = new Broken(new GeoScale(10, 40, 63, 1), BlockKind.ROCK);
         // up to 14 MPa: a few times the rock mass's strength (RockTable)
         for (double p = 2e6; p <= 14e6; p += 2e6) b.update(List.of(new Seismicity.Sphere(7, 0, -600, 0, 200, p)));

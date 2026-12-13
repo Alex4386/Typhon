@@ -220,7 +220,8 @@ Where it differs from the plan, and why:
   - The same body inflating by 20 MPa: the roof breaks on inward-dipping planes (mostly), and only
     tensile cracks reach the surface, out to about 1.4 km. No shear ring links up. Not asserted.
   - Tests changed with it. `FailureTest` gives both conjugates instead of a tie direction.
-    `PermeabilityTest.anInflatingBodyBreaksARing` no longer asks the rim to be more permeable than
+    `PermeabilityTest.anInflatingBodyBreaksARing` (now `anInflatingBodyBreaksTheGroundOverItsRoof`: no ring
+    is asserted) no longer asks the rim to be more permeable than
     the roof: the same columns break, but the rim now has about 0.1 less in log10 (−5.35 against
     −5.23), where the old rule gave it 0.1 more. `PlumbingChamberTest`: 2.2e6 m³ molten in 20 bodies
     of at most 7 cells (was 5.3e5 m³ in 2, the largest 12): the dikes meet other failed planes. It now
@@ -1001,7 +1002,13 @@ and 1e-13 (energy).
 - The acceptance test ran 600 y at first: the exact model heated the source's footprint only in
   heat sections that already existed, so its body melted late (volume ratio 2.3 to 2.7 at 300 y).
   Decided by the owner on 2026-12-12: the field makes sections over the whole footprint. Built
-  below; the test runs 300 y again.
+  below; the test now runs 300 y.
+- Open gap, found in review (2026-12-14): at the old 600 y the acceptance now fails. The exact
+  model goes on growing (2.54e8 m³ molten, roof 4970 m, 8 eruptions) while the coarse one does not
+  (1.04e8 m³, less than at 300 y; roof 5010 m, 8 eruptions): volume ratio 0.41, outside the
+  factor of 2. Before the footprint sections the exact model was late and met the coarse one at
+  600 y by chance. The 300 y window does not fix this; why the coarse body stops growing after
+  300 y is not known yet.
 - Not in the coarse model: reservoir kinetics (outgassing, crystal settling, segregation), cavity
   flows, lateral dikes, dike planes from the stress field. Gas is not booked during a coarse
   sprint.
@@ -1014,7 +1021,7 @@ and 1e-13 (energy).
 
 - `PlumbingEnergy{Dikes,Sills,Eruptions,Coarse}Test`: the default site, a sill site, an eruption site, and a coarse sprint
   followed by the exact model.
-- `CoarseSprintAcceptanceTest`: the 300 y acceptance against exact. `CoarseSprintTest`: a sprint that is not through stops at
+- `CoarseSprintAcceptanceTest`: the 300 y acceptance against exact (fails at 600 y, see Deviations). `CoarseSprintTest`: a sprint that is not through stops at
   the first eruption and the live model sends it; saves never hold half a sprint.
 - `SprintBenchmark` (tag `benchmark`).
 - `ReservoirHeatTest`: after a recharge the refresh leaves pending only what the excess took up as

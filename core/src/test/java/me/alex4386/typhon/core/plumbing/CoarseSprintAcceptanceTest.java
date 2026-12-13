@@ -10,7 +10,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the exact model within its tolerances.
  */
 class CoarseSprintAcceptanceTest {
-    /** Years of the comparison. The exact model's base is held over the whole source from the start, as the coarse column's is. */
+    /**
+     * Years of the comparison. The exact model's base is held over the whole source from the start, as the
+     * coarse column's is (since the footprint sections), and at 300 y the two agree.
+     *
+     * <p>Known gap, open: the test ran 600 y before the footprint sections, and at 600 y it now fails.
+     * The exact model goes on growing (2.54e8 m³ molten) while the coarse one does not (1.04e8 m³, less
+     * than its 1.25e8 m³ at 300 y): volume ratio 0.41, outside the factor of 2. Before, the exact model
+     * was late and met the coarse one at 600 y by chance. 300 y is not a fix of that gap (s8-design.md,
+     * step 6).
+     */
     private static final double YEARS = 300;
 
     /** Molten volume, the depth of the highest roof under the surface, and the volume-weighted temperature of the bodies. */
