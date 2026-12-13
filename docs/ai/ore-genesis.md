@@ -474,8 +474,8 @@ Practically absent. Lowest priority, or drop it.
 ### Fluid path
 
 - Metal released in `Plumbing.kinetics` at the roof travels a path that carries the fluid's enthalpy and deposits on its own temperature, with boiling and mixing.
-- Until S8 it walks straight up the column, so shells are columns, not focused veins.
-- When S8 lands:
+- Until it is rebuilt on S8 it walks straight up the column, so shells are columns, not focused veins.
+- S8 is built. The rebuild comes after the products stage (owner, 2026-12-12, question 8). It uses:
   - the `seal` of the water cells (`water.columns`) is the deposited-mass ledger;
   - `stress.cells` failure planes give vein sites and orientation.
   - Build on S8. Do not build a parallel model.
@@ -533,6 +533,8 @@ Practically absent. Lowest priority, or drop it.
 6. Which blocks stand for blue and yellow ground, sinter, argillic alteration and hematite crust on Paper without the mod?
 7. Should v0's quartz, amethyst and nether quartz in silicic lava and bombs become plain rock? (This note says yes.)
 8. Build order: metal tracers and the second-boiling fix now, or wait for S8 before any vein and boiling deposition?
+   - Decided (owner, 2026-12-12): hydrothermal ore (porphyry and epithermal) comes after the products stage.
+   - It is built on S8: the seal's deposited-mass ledger (`water.columns`) and the failure planes in `stress.cells` ("Fluid path" above).
 9. Gaia ore depends on what freezes within `siteAge`. Run the frozen-volume sprint test before promising porphyry copper there?
 10. Is a survival prospecting item wanted, and indicator gravel with the brush as panning?
 11. Should emerald, lapis and skarn stay on the list, knowing they will be practically absent in vanilla terrain?

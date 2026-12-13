@@ -129,6 +129,7 @@ Pure core, no world access. New package `stress`.
   - **Lithostatic load.** σ_v from `CrustColumn.pressurePa`. Horizontal stress equal to σ_v
     (Heim's rule, as Pinel & Jaupart 2003 use it). Why: the uniaxial-strain value ν/(1−ν) σ_v
     would put the whole crust past Byerlee friction at a few km and fail everywhere. Flag it.
+    Kept as the regional background (owner decision, 2026-12-12; see step 3's deviations).
   - **Topographic load.** The edifice and missing flanks as Boussinesq point loads, one per
     16-block load column (the `Deformation` cell), load `ρ g (h − h_ref)` with `h_ref` the mean
     surface of the patch. Closed form from Johnson (1985), *Contact Mechanics*, ch. 3. Pinel &
@@ -420,9 +421,11 @@ Deviations:
   - The strike is radial where σ_H is radial, and over a pressurised chamber, whose hoop tension
     sets it (Nakamura 1977).
   - The test checks these three cases. The design text is fixed.
-  - Owner question: with a uniaxial-strain background (σ_h = ν/(1 − ν) σ_v), σ3 would stay
-    horizontal and the edifice alone would give radial dikes. That ties to the Heim's rule flag of
-    step 1.
+  - Owner decision (2026-12-12): keep Heim's rule (σ_h = σ_v, lithostatic) as the regional
+    background. A uniaxial-strain background (σ_h = ν/(1 − ν) σ_v) would keep σ3 horizontal and
+    give radial dikes under the edifice, but it puts the crust past Byerlee friction a few km down.
+    Dikes focusing towards the summit under an edifice (Pinel & Jaupart 2000, 2003; Muller, Ito &
+    Martel 2001) is the accepted consequence. Nothing changed in the code.
 - **σ3 + T is not tested again.** A new crack's criterion is the dike's own K_I ≥ K_c at its tip,
   which already decides whether it moves. Only the failed-plane rule (P > σ_n) is new.
 - **A plane dipping less than 45° stops the dike** (`TURNED`). It settles, where a sill may open.
@@ -777,7 +780,8 @@ dike's middle, crust equality).
   - Decided by pressure against load; no roll.
 - **Ore-genesis fluid path: deferred.** No fluid-path code exists yet (wall-rock ore is not
   built, `ore-genesis.md` "Writing ore blocks"). Building it is the porphyry and epithermal work,
-  not a hook. Owner question 8 of that note is still open.
+  not a hook. Owner decision (2026-12-12, that note's question 8): porphyry and epithermal ore
+  come after the products stage, built on the seal ledger and `stress.cells`.
   - S8 leaves the hooks that work needs: the deposited-mass ledger behind `seal`, and the failure
     plane per cell in `stress.cells`.
 - **Tests:**
@@ -851,8 +855,8 @@ its span, the fracture pores, and how deep acid altered the ground.
   `boilingM` and flux depend on the pass length). Not changed here.
 - The dike test uses line heat sources under a scoria slope, not a plumbing dike, so it does not
   depend on step 3's stress run.
-- The ore-genesis fluid path stays deferred, as planned. The ledger and the per-cell failure plane
-  are its hooks.
+- The ore-genesis fluid path stays deferred, as planned: after the products stage (owner,
+  2026-12-12). The ledger and the per-cell failure plane are its hooks.
 
 #### Tests
 
