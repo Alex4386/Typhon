@@ -407,7 +407,13 @@ public final class MagmaCells {
             double cell = grid.volumeM3(y), free = (1 - sec.m[i]) * cell;
             double put = Math.min(left, free);
             if (!(put > 0)) continue;
-            double was = sec.m[i] * cell, now = was + put;
+            double was = sec.m[i] * cell;
+            // the share is a float: book what it holds, not what was asked (a small step into a full cell rounds away)
+            float share = (float) Math.min(1, (was + put) / cell);
+            if (share * (double) cell - was > left) share = Math.nextDown(share);
+            put = share * (double) cell - was;
+            if (!(put > 0)) continue;
+            double now = was + put;
             double cellC = heat.temperatureC(x, y, z);
             BlockKind law = law(magma.silicaWt());
             sec.silica[i] = (float) ((sec.silica[i] * was + magma.silicaWt() * put) / now);
@@ -418,7 +424,7 @@ public final class MagmaCells {
             if (sec.m[i] == 0 && sec.sheetM[i] == 0) sec.used++;
             boolean wasMajority = sec.m[i] >= MAJORITY;
             sec.pluton[i] = 0; // molten again: what waited to be written as rock is magma
-            sec.m[i] = (float) Math.min(1, now / cell);
+            sec.m[i] = share;
             // the cell takes the magma's law (at the temperature it has) before the magma's heat is added by that law
             if (!wasMajority && sec.m[i] >= MAJORITY) heat.material(x, y, z, law(sec.silica[i]));
             heat.addJ(x, y, z, put * (heat.enthalpyJPerM3(law, magma.temperatureC()) - heat.enthalpyJPerM3(law, cellC)));
@@ -469,6 +475,11 @@ public final class MagmaCells {
         int i = grid.cell(x, y, z);
         double cell = grid.volumeM3(y), take = Math.min(volumeM3, sec.m[i] * cell);
         if (!(take > 0)) return 0;
+        // the share is a float: book what leaves it, the rounding and a remnant cleared below 1e-6 included
+        float share = (float) Math.max(0, sec.m[i] - take / cell);
+        if (share < 1e-6f) share = 0;
+        take = (sec.m[i] - (double) share) * cell;
+        if (!(take > 0)) return 0;
         BlockKind law = heat.material(x, y, z);
         if (law != null) {
             double temperature = heat.temperatureC(x, y, z), background = heat.backgroundC(x, y, z);
@@ -484,9 +495,8 @@ public final class MagmaCells {
             lastTakenJ = lastRefilledJ = 0;
         }
         boolean wasMember = sec.member(i);
-        sec.m[i] = (float) Math.max(0, sec.m[i] - take / cell);
-        if (sec.m[i] < 1e-6f) {
-            sec.m[i] = 0;
+        sec.m[i] = share;
+        if (share == 0) {
             sec.flags[i] &= ~(MOLTEN | FROZEN | CUMULATE | POOLED);
             if (sec.sheetM[i] == 0) sec.used--;
         }
