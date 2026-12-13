@@ -58,6 +58,24 @@ public interface RegionLayer<R> {
 
     R read(long regionKey, DataInput in) throws IOException;
 
+    /**
+     * A read of a region taken up a piece at a time, for a layer whose regions take milliseconds to
+     * parse: the store drives it within an engine's step budget ({@link LayerStore#takeRead}). Null
+     * (the default): the region is parsed whole by {@link #read}. Reads what {@link #read} reads.
+     */
+    default Pieces<R> readInPieces(long regionKey, DataInput in) throws IOException {
+        return null;
+    }
+
+    /** A read in pieces ({@link #readInPieces}). */
+    interface Pieces<R> {
+        /** Reads on while the budget lasts (a piece at least); true once the whole region is read. */
+        boolean step(me.alex4386.typhon.core.job.StepBudget budget) throws IOException;
+
+        /** The region read so far: whole once {@link #step} returned true. */
+        R region();
+    }
+
     /** A region that is empty when saved has its file deleted. */
     boolean isEmpty(R region);
 

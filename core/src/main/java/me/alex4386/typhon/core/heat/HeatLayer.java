@@ -151,40 +151,69 @@ final class HeatLayer implements RegionLayer<HeatLayer.Region> {
 
     @Override
     public Region read(long regionKey, DataInput in) throws IOException {
+        Pieces<Region> pieces = readInPieces(regionKey, in);
+        pieces.step(me.alex4386.typhon.core.job.StepBudget.unlimited());
+        return pieces.region();
+    }
+
+    /** A section at a time: a region holds up to thousands of them, and takes milliseconds to read whole. */
+    @Override
+    public Pieces<Region> readInPieces(long regionKey, DataInput in) throws IOException {
         Region region = new Region(regionKey);
         int n = in.readInt();
         if (n < 0 || n > Keys.REGION_SECTIONS) throw new IOException(n + " sections in a region");
+        return new Pieces<>() {
+            private int s;
+
+            @Override
+            public boolean step(me.alex4386.typhon.core.job.StepBudget budget) throws IOException {
+                while (s < n) {
+                    HeatSection sec = readSection(region, in);
+                    s++;
+                    budget.work(1 + (sec.h.length >> 6));
+                    if (budget.spent()) break;
+                }
+                return s == n;
+            }
+
+            @Override
+            public Region region() {
+                return region;
+            }
+        };
+    }
+
+    private HeatSection readSection(Region region, DataInput in) throws IOException {
+        long regionKey = region.key;
         int rx = Keys.regionX(regionKey) << Keys.REGION_SECTION_SHIFT, ry = Keys.regionY(regionKey) << Keys.REGION_SECTION_SHIFT,
                 rz = Keys.regionZ(regionKey) << Keys.REGION_SECTION_SHIFT;
         int kinds = me.alex4386.typhon.core.platform.BlockKind.values().length;
-        for (int s = 0; s < n; s++) {
-            int index = in.readUnsignedShort();
-            if (index >= Keys.REGION_SECTIONS || region.sections.containsKey(index)) throw new IOException("a section twice, or outside its region");
-            ScaleDomain domain = domains.byId(in.readInt());
-            if (domain == null) throw new IOException("a section of a domain that world.json does not list");
-            long key = Keys.section(rx + Keys.localX(index), ry + Keys.localY(index), rz + Keys.localZ(index));
-            HeatSection sec = new HeatSection(key, domain);
-            sec.lastStepS = in.readDouble();
-            sec.rate = in.readByte();
-            int flags = in.readUnsignedByte();
-            sec.surfC = in.readDouble();
-            if (!Double.isFinite(sec.lastStepS) || !Double.isFinite(sec.surfC) || sec.rate < HeatField.MIN_RATE || sec.rate > HeatField.MAX_RATE)
-                throw new IOException("a section that cannot be");
-            for (int c = 0; c < sec.top.length; c++) sec.top[c] = in.readShort();
-            in.readFully(sec.mat);
-            for (byte kind : sec.mat) if (kind < 0 || kind >= kinds) throw new IOException("a material this version does not know");
-            byte[] raw = new byte[sec.h.length * 4];
-            in.readFully(raw);
-            java.nio.ByteBuffer.wrap(raw).asFloatBuffer().get(sec.h);
-            for (float h : sec.h) if (!Float.isFinite(h)) throw new IOException("an enthalpy that is not a number");
-            if ((flags & PEAK) != 0) {
-                sec.peakC = new float[sec.h.length];
-                for (int i = 0; i < sec.h.length; i++) sec.peakC[i] = peakC(in.readUnsignedByte());
-            }
-            field.background(sec);
-            region.sections.put(index, sec);
+        int index = in.readUnsignedShort();
+        if (index >= Keys.REGION_SECTIONS || region.sections.containsKey(index)) throw new IOException("a section twice, or outside its region");
+        ScaleDomain domain = domains.byId(in.readInt());
+        if (domain == null) throw new IOException("a section of a domain that world.json does not list");
+        long key = Keys.section(rx + Keys.localX(index), ry + Keys.localY(index), rz + Keys.localZ(index));
+        HeatSection sec = new HeatSection(key, domain);
+        sec.lastStepS = in.readDouble();
+        sec.rate = in.readByte();
+        int flags = in.readUnsignedByte();
+        sec.surfC = in.readDouble();
+        if (!Double.isFinite(sec.lastStepS) || !Double.isFinite(sec.surfC) || sec.rate < HeatField.MIN_RATE || sec.rate > HeatField.MAX_RATE)
+            throw new IOException("a section that cannot be");
+        for (int c = 0; c < sec.top.length; c++) sec.top[c] = in.readShort();
+        in.readFully(sec.mat);
+        for (byte kind : sec.mat) if (kind < 0 || kind >= kinds) throw new IOException("a material this version does not know");
+        byte[] raw = new byte[sec.h.length * 4];
+        in.readFully(raw);
+        java.nio.ByteBuffer.wrap(raw).asFloatBuffer().get(sec.h);
+        for (float h : sec.h) if (!Float.isFinite(h)) throw new IOException("an enthalpy that is not a number");
+        if ((flags & PEAK) != 0) {
+            sec.peakC = new float[sec.h.length];
+            for (int i = 0; i < sec.h.length; i++) sec.peakC[i] = peakC(in.readUnsignedByte());
         }
-        return region;
+        field.background(sec);
+        region.sections.put(index, sec);
+        return sec;
     }
 
     /** Nothing in the load path: the field asks for a bulk read of each section, and blocks win there. */

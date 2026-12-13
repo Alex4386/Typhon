@@ -165,7 +165,7 @@ public final class LayerStore<R> {
      * @return whether the region can be taken now without waiting for the disk (in memory, or read)
      */
     public boolean request(long regionKey) {
-        if (io == null || regions.containsKey(regionKey)) return true;
+        if (io == null || regions.containsKey(regionKey) || parsing.containsKey(regionKey)) return true;
         java.util.concurrent.CompletableFuture<byte[]> f = reading.get(regionKey);
         if (f == null) {
             if (surelyNoFile(regionKey) && !inFlight.containsKey(regionKey)) return true; // made empty when taken, without the disk
@@ -210,9 +210,61 @@ public final class LayerStore<R> {
                 queue.enqueue(key);
                 continue;
             }
+            // a layer that reads in pieces is read within the budget, over as many steps as it takes
+            if (budget.timed() && !parsed(key, budget)) {
+                queue.enqueueFirst(key);
+                return;
+            }
             load.accept(key);
             budget.work(me.alex4386.typhon.core.job.StepBudget.SAMPLE);
         }
+    }
+
+    /** A region whose file is read and that is being parsed a piece at a time ({@link RegionLayer#readInPieces}). */
+    private static final class Parse<R> {
+        final ByteSource in;
+        RegionLayer.Pieces<R> pieces;
+        /** What stopped the read: {@link #load} sets the file aside for it. */
+        Exception failure;
+        boolean done;
+
+        Parse(ByteSource in) {
+            this.in = in;
+        }
+    }
+
+    /** Regions being parsed in pieces (owning thread only): not in memory until the whole region is read. */
+    private final Long2ObjectOpenHashMap<Parse<R>> parsing = new Long2ObjectOpenHashMap<>();
+
+    /**
+     * Parses a region whose file is read, as far as the budget lets it, if its layer reads in pieces.
+     *
+     * @return true when the region can be taken up now ({@link #region} then does the rest at once)
+     */
+    private boolean parsed(long regionKey, me.alex4386.typhon.core.job.StepBudget budget) {
+        Parse<R> parse = parsing.get(regionKey);
+        if (parse == null) {
+            java.util.concurrent.CompletableFuture<byte[]> read = reading.get(regionKey);
+            if (read == null || !read.isDone() || read.isCompletedExceptionally()) return true;
+            byte[] raw = read.join();
+            if (raw == null) return true;
+            parse = new Parse<>(new ByteSource(raw));
+            try {
+                parse.pieces = layer.readInPieces(regionKey, parse.in);
+            } catch (IOException | RuntimeException failure) {
+                parse.failure = failure;
+            }
+            if (parse.pieces == null && parse.failure == null) return true; // the layer reads a region whole
+            reading.remove(regionKey);
+            parsing.put(regionKey, parse);
+        }
+        if (parse.done || parse.failure != null) return true;
+        try {
+            parse.done = parse.pieces.step(budget);
+        } catch (IOException | RuntimeException failure) {
+            parse.failure = failure;
+        }
+        return parse.done || parse.failure != null;
     }
 
     /** The region, read from disk on first use; an empty one if there is no (readable) file. Never null. */
@@ -388,12 +440,15 @@ public final class LayerStore<R> {
             return e;
         }
         Path file = file(regionKey);
+        Parse<R> parse = parsing.remove(regionKey);
         java.util.concurrent.CompletableFuture<byte[]> read = reading.remove(regionKey);
         // a read the writer has not got to (it is behind the files queued before it) is not waited for: the region is read here
         if (read != null && !read.isDone()) read = null;
         try {
             byte[] raw;
-            if (read != null) {
+            if (parse != null) {
+                raw = null; // parsed below
+            } else if (read != null) {
                 // read and inflated off this thread already
                 try {
                     raw = read.join();
@@ -410,9 +465,19 @@ public final class LayerStore<R> {
                 byte[] bytes = io.read(file);
                 raw = bytes == null ? null : RegionFile.decode(bytes, layer.id(), layer.version(), regionKey);
             }
-            if (raw != null) {
-                ByteSource in = new ByteSource(raw);
-                e.region = layer.read(regionKey, in);
+            if (parse != null || raw != null) {
+                ByteSource in;
+                if (parse != null) {
+                    // begun in pieces: the rest is read now
+                    if (parse.failure instanceof IOException x) throw x;
+                    if (parse.failure != null) throw (RuntimeException) parse.failure;
+                    while (!parse.done) parse.done = parse.pieces.step(me.alex4386.typhon.core.job.StepBudget.unlimited());
+                    in = parse.in;
+                    e.region = parse.pieces.region();
+                } else {
+                    in = new ByteSource(raw);
+                    e.region = layer.read(regionKey, in);
+                }
                 if (in.remaining() != 0) throw new IOException(in.remaining() + " bytes left over");
                 e.unverified = new long[Keys.REGION_SECTIONS / 64];
                 java.util.Arrays.fill(e.unverified, -1L);
