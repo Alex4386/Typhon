@@ -579,8 +579,8 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     }
 
     /**
-     * Columns of frozen lava the field could not write yet, because they are closed: their rock, or the
-     * surface block a thin flow turns to rock, is still to come.
+     * Columns of frozen lava the field has not written yet: their rock, or the surface block a thin flow
+     * turns to rock, is still to come (a budget's worth each tick, and only where the column is open).
      */
     public long waitingBlocks() {
         LavaField.Stats s = stats;

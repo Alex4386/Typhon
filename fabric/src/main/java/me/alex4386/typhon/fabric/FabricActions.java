@@ -82,16 +82,18 @@ final class FabricActions implements CommandHost {
     public String deleteVolcano(WorldVolcano v) {
         FabricVolcano f = of(v);
         // lava still molten freezes where it stands: left as vanilla lava it would start to run
-        for (LavaField field : v.lavaFields()) field.freezeAll(f.in.world());
         int waiting = 0;
-        for (LavaField field : v.lavaFields()) {
-            LavaField.Stats left = field.stats();
-            waiting += left.cells() + left.waitingCells();
+        synchronized (v.world) {
+            for (LavaField field : v.lavaFields()) field.freezeAll(f.in.world());
+            for (LavaField field : v.lavaFields()) {
+                LavaField.Stats left = field.stats();
+                waiting += left.cells() + left.waitingCells();
+            }
         }
         if (waiting > 0) {
             f.enabled(false);
-            return waiting + " columns of its lava are in chunks that are not loaded. It is paused and kept until they are written as rock:"
-                    + " go there, or wait until they load, and run the command again.";
+            return "Its lava is frozen; " + waiting + " columns of it are still to be written as rock (a budget's worth each tick,"
+                    + " and only in loaded chunks). It is paused and kept until then: run the command again in a moment.";
         }
         TyphonMod.remove(f);
         return null;

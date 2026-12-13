@@ -128,8 +128,8 @@ public final class PaperActions implements CommandHost {
             synchronized (v.world) {
                 v.enabled(false);
             }
-            return waiting + " blocks of its lava are in chunks that are not loaded or are protected. It is paused and kept until they are"
-                    + " written as rock: run the command again then.";
+            return "Its lava is frozen; " + waiting + " columns of it are still to be written as rock (a budget's worth each tick, and only"
+                    + " in loaded chunks that are not protected). It is paused and kept until then: run the command again in a moment.";
         }
         volcano.delete();
         return null;
