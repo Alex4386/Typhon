@@ -900,10 +900,17 @@ public final class WorldRuntime implements AutoCloseable {
         }
     }
 
-    /** Saves, waits until everything is on disk, and takes the world's layers out of the settings tree. */
+    /**
+     * Makes the block writes still queued, saves (the files are written on the store's writer; a read
+     * of one waits for it), and takes the world's layers out of the settings tree.
+     */
     @Override
     public void close() {
         if (closed) return;
+        // what the engines hold as written has to be in the blocks when they are saved: lava whose
+        // write was still queued would otherwise be missing from the world when it opens again.
+        // A section this thread may not touch refuses its writes, and the receipts say so.
+        writes.flushAll(world);
         save();
         closed = true;
         jobs.clear();
