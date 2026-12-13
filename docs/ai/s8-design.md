@@ -939,9 +939,16 @@ its span, the fracture pores, and how deep acid altered the ground.
   world's cell layers, with the field's laws. The base is held at the supply's temperature over
   the source. The loss past the outer ring is `CylinderConduction`.
 - Magma stacks, melts rock (assimilation as `evolve`) and freezes by the cells' rules.
+- The column's rock, where the field holds no section, is the rock the field would give a section
+  it makes there (`HeatField.assumedMaterial`), not the site's crust column. The column is written
+  back into the field, and the exact model melts the field's rock. The crust column is still what
+  the dikes rise through.
 - The body is the column's molten cells under lock-up, with the cells' hysteresis. Its pressure
   is a `Reservoir`'s state equation over the excess. It creeps into its roof and sends dikes at
   its limit.
+- A convecting body (`ReservoirFinder.convects`, the cells' Rayleigh test) is one pool, as in
+  `ReservoirFinder.refresh`: its cells take the temperature that holds their enthalpy, each by its
+  own law, and the pool's composition. The mix makes no heat.
 - Pulses are walked up the column a layer at a time with `DikeMechanics`, as `stepDike` does. A
   dike stops by toughness, neutral buoyancy or freezing, joins the body, or erupts. A stopped dike
   opens a sill where `Plumbing.settle` would, sized by `closedRadius`, or freezes as a blade.
@@ -982,17 +989,30 @@ its span, the fracture pores, and how deep acid altered the ground.
 
 #### Results
 
-Default site (1e10 m³ source, 0.05 m³/s), 300 y, with the footprint's sections made from the
-start (see "Footprint sections" below):
+Default site (1e10 m³ source, 0.05 m³/s), with the footprint's sections made from the start (see
+"Footprint sections" below):
 
-| Model | Body volume | Roof depth | Mean temperature | Eruptions | Wall time |
-|---|---|---|---|---|---|
-| exact | 1.22e8 m³ | 5050 m | 1065 °C | 4 | about 2 min |
-| coarse | 1.25e8 m³ | 5050 m | 1046 °C | 4 | under 1 s |
+| Model | Years | Body volume | Roof depth | Mean temperature | Eruptions | Wall time |
+|---|---|---|---|---|---|---|
+| exact | 300 | 1.22e8 m³ | 5050 m | 1065 °C | 4 | about 2 min |
+| coarse | 300 | 1.29e8 m³ | 5050 m | 1066 °C | 4 | under 1 s |
+| exact | 600 | 2.54e8 m³ | 4970 m | 1044 °C | 8 | about 5 min |
+| coarse | 600 | 2.30e8 m³ | 4970 m | 1074 °C | 8 | under 1 s |
 
 `SprintBenchmark`, 10 000 y of the default site: about 5 s for the model and 0.2–0.5 s for the
 write-back (target 10 s). About 780 pulses and 370 eruptions. The books close to 1e-9 (volume)
 and 1e-13 (energy).
+
+After the fix of the 600 y gap (2026-12-14), on the same busy desktop, one run each:
+
+| Version | Model | Write-back | Total | Pulses | Eruptions |
+|---|---|---|---|---|---|
+| before | 9.4 s | 0.9 s | 10.2 s | 784 | 372 |
+| the field's rock only | 10.4 s | 1.0 s | 11.3 s | 1224 | 469 |
+| and the pool mixed | 15.6 s | 1.3 s | 16.9 s | 1254 | 356 |
+
+The target of 10 s is missed. The mix costs most: each column step works out the enthalpy and
+crystals of every cell of the body, which grows large over 10 000 y. Not optimised yet.
 
 #### Deviations
 
@@ -1003,12 +1023,22 @@ and 1e-13 (energy).
   heat sections that already existed, so its body melted late (volume ratio 2.3 to 2.7 at 300 y).
   Decided by the owner on 2026-12-12: the field makes sections over the whole footprint. Built
   below; the test now runs 300 y.
-- Open gap, found in review (2026-12-14): at the old 600 y the acceptance now fails. The exact
-  model goes on growing (2.54e8 m³ molten, roof 4970 m, 8 eruptions) while the coarse one does not
-  (1.04e8 m³, less than at 300 y; roof 5010 m, 8 eruptions): volume ratio 0.41, outside the
-  factor of 2. Before the footprint sections the exact model was late and met the coarse one at
-  600 y by chance. The 300 y window does not fix this; why the coarse body stops growing after
-  300 y is not known yet.
+- Gap found in review (2026-12-14), now closed: at 600 y the coarse body was 0.41 of the exact
+  one (1.04e8 against 2.54e8 m³) and had stopped growing after 300 y. Before the footprint
+  sections the exact model was late and met the coarse one at 600 y by chance.
+  - Cause: the coarse column took the rock of cells the field had not made yet from the site's
+    crust column (`DENSE_ROCK` at the base, solidus 879 °C). The field makes those cells as its
+    generic crust (`ROCK`, solidus 781 °C) until a read of the world says otherwise. The exact
+    body melted the `ROCK` over it from about 300 y on (0.30 melt at 818 °C in the second
+    layer). The coarse one could not melt its `DENSE_ROCK` at the 850–950 °C its roof reached.
+    The rig's field never reads blocks; on a server both take the world's rock where the field
+    has read it.
+  - The books showed it: the same heat in both (field 4.75e18 J, column 4.86e18 J at 600 y), but
+    3.19e8 m³ assimilated in the exact model against 1.43e8 m³ in the coarse one.
+  - Fix: the column takes the field's assumed rock. The coarse body also mixes as one pool when
+    it convects, as the exact one does; before, each of its cells kept its own temperature.
+  - The test runs 600 y again with its old tolerances: volume 0.91, same roof, 30 K, 8 and 8
+    eruptions. A second class checks 300 y.
 - Not in the coarse model: reservoir kinetics (outgassing, crystal settling, segregation), cavity
   flows, lateral dikes, dike planes from the stress field. Gas is not booked during a coarse
   sprint.
@@ -1021,8 +1051,10 @@ and 1e-13 (energy).
 
 - `PlumbingEnergy{Dikes,Sills,Eruptions,Coarse}Test`: the default site, a sill site, an eruption site, and a coarse sprint
   followed by the exact model.
-- `CoarseSprintAcceptanceTest`: the 300 y acceptance against exact (fails at 600 y, see Deviations). `CoarseSprintTest`: a sprint that is not through stops at
-  the first eruption and the live model sends it; saves never hold half a sprint.
+- `CoarseSprintAcceptanceTest`: the 600 y acceptance against exact. `CoarseSprintEarlyAcceptanceTest`:
+  the same at 300 y (its own class, so the two runs go to separate forks). `CoarseSprintTest`: a
+  sprint that is not through stops at the first eruption and the live model sends it; saves never
+  hold half a sprint.
 - `SprintBenchmark` (tag `benchmark`).
 - `ReservoirHeatTest`: after a recharge the refresh leaves pending only what the excess took up as
   the pool warmed.
