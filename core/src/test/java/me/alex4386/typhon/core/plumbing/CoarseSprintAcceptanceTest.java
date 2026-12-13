@@ -11,16 +11,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class CoarseSprintAcceptanceTest {
     /**
-     * Years of the comparison. The exact model's base is held over the whole source from the start, as the
-     * coarse column's is (since the footprint sections), and at 300 y the two agree.
-     *
-     * <p>Known gap, open: the test ran 600 y before the footprint sections, and at 600 y it now fails.
-     * The exact model goes on growing (2.54e8 m³ molten) while the coarse one does not (1.04e8 m³, less
-     * than its 1.25e8 m³ at 300 y): volume ratio 0.41, outside the factor of 2. Before, the exact model
-     * was late and met the coarse one at 600 y by chance. 300 y is not a fix of that gap (s8-design.md,
-     * step 6).
+     * Years of the comparison: the body has grown through three cell layers by then, so the column's
+     * melting of its roof is checked as well as its first body. {@link CoarseSprintEarlyAcceptanceTest}
+     * checks 300 y, when the body still fills one layer.
      */
-    private static final double YEARS = 300;
+    static final double YEARS = 600;
 
     /** Molten volume, the depth of the highest roof under the surface, and the volume-weighted temperature of the bodies. */
     record Bodies(double volumeM3, double depthM, double temperatureC) {
@@ -38,10 +33,15 @@ class CoarseSprintAcceptanceTest {
 
     @Test
     void matchesTheExactModelWithinItsTolerances() {
+        check(YEARS);
+    }
+
+    /** Runs the exact and the coarse model on the default site for the years, and holds the coarse one to its tolerances. */
+    static void check(double years) {
         PlumbingRig exact = CoarseSprintTest.site();
-        exact.sprint(YEARS);
+        exact.sprint(years);
         PlumbingRig coarse = CoarseSprintTest.site();
-        coarse.coarse(YEARS);
+        coarse.coarse(years);
         coarse.run(200, 1); // the cells written back are labelled into bodies
         Bodies e = Bodies.of(exact), c = Bodies.of(coarse);
         System.out.printf("exact %s, %d eruptions%ncoarse %s, %d eruptions%n", e, exact.plumbing.agedEruptions().size(), c, coarse.plumbing.agedEruptions().size());
@@ -54,7 +54,7 @@ class CoarseSprintAcceptanceTest {
         assertEquals(e.temperatureC(), c.temperatureC(), Plumbing.COARSE_TEMPERATURE_K, "mean temperature");
         int ne = exact.plumbing.agedEruptions().size(), nc = coarse.plumbing.agedEruptions().size();
         assertTrue(Math.abs(nc - ne) <= Math.max(1, Plumbing.COARSE_ERUPTION_SHARE * ne), "eruptions: " + nc + " against " + ne);
-        assertEquals(YEARS, coarse.plumbing.ageS / Plumbing.YEAR_S, 0.01);
+        assertEquals(years, coarse.plumbing.ageS / Plumbing.YEAR_S, 0.01);
         assertEquals(0, coarse.volumeGap(), 1e-6 * coarse.plumbing.budget().get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME), "the volume books close");
     }
 }
