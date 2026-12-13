@@ -365,7 +365,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** A hydrothermal explosion: the volcano whose ground it is tells the host ({@link PlumbingEvent.HydrothermalExplosion}). */
     public void explosion(Groundwater.Explosion e) {
         Plumbing owner = volcanoAt(e.x(), e.z());
-        if (owner != null) owner.event(new PlumbingEvent.HydrothermalExplosion(e.x(), e.y(), e.z(), e.focusDepthM(), e.craterRadiusM(), e.overpressurePa()));
+        if (owner != null) owner.event(new PlumbingEvent.HydrothermalExplosion(e.x(), e.y(), e.z(), e.focusDepthM(), e.craterRadiusM(), e.rimM(), e.overpressurePa()));
     }
 
     /** The volcano a column's magma is booked with: the owner of its domain, else the nearest site; null in a world without volcanoes. */

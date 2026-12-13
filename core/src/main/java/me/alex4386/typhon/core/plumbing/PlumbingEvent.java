@@ -29,9 +29,11 @@ public sealed interface PlumbingEvent {
      * @param y the block of the ground at the focus column
      * @param focusDepthM depth of the focus below the ground (m)
      * @param craterRadiusM radius of the crater at the ground (m)
+     * @param rimM thickness of the debris apron from one to two crater radii (m)
      * @param overpressurePa the fluid's pressure over hydrostatic at the focus
      */
-    record HydrothermalExplosion(int x, int y, int z, double focusDepthM, double craterRadiusM, double overpressurePa) implements PlumbingEvent {}
+    record HydrothermalExplosion(int x, int y, int z, double focusDepthM, double craterRadiusM, double rimM, double overpressurePa)
+            implements PlumbingEvent {}
 
     /** A sprint ended: it ran its years, or stopped because a dike reached the surface. */
     record SprintEnded(double yearsDone, boolean atEruption) implements PlumbingEvent {}

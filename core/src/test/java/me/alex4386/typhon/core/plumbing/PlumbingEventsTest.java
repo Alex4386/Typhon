@@ -28,6 +28,20 @@ class PlumbingEventsTest {
         assertTrue(last instanceof PlumbingEvent.Quake q && q.event().x() == 1399);
     }
 
+    /** A hydrothermal explosion reaches the host with its crater and the apron it throws, as the ground worked them out. */
+    @Test
+    void aHydrothermalExplosionCarriesItsRim() {
+        PlumbingRig rig = new PlumbingRig();
+        var blast = new me.alex4386.typhon.core.water.Groundwater.Explosion(0, PlumbingRig.VENT_Y, 0, 20, 30, 3.3, 2e6);
+        rig.world.explosion(blast);
+        List<PlumbingEvent> drained = new ArrayList<>();
+        rig.plumbing.drainEvents(drained::add);
+        PlumbingEvent.HydrothermalExplosion e = drained.stream().filter(PlumbingEvent.HydrothermalExplosion.class::isInstance)
+                .map(PlumbingEvent.HydrothermalExplosion.class::cast).findFirst().orElseThrow();
+        assertEquals(new PlumbingEvent.HydrothermalExplosion(0, PlumbingRig.VENT_Y, 0, 20, 30, 3.3, 2e6), e);
+        assertEquals(blast.rimM(), e.rimM());
+    }
+
     /** A dike that grew sideways: its middle (its dam, its stress, its ground) is the middle of its cells. */
     @Test
     void theMiddleOfALateralDikeIsTheMiddleOfItsCells() {
