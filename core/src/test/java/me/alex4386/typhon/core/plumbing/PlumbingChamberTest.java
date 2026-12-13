@@ -8,17 +8,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A chamber forms under sustained supply and freezes when it stops (the rig of {@link PlumbingFormationTest}). */
 class PlumbingChamberTest {
+    /** The density step (m over the datum), and the years of supply. */
+    static final double STEP_M = -2500;
+    static final int YEARS = 8;
+
     /**
      * Formation in both directions. Under a density step, a supply the source keeps up with builds
-     * sills and from them a body of molten cells; a supply fifty times weaker over the same time
-     * leaves only dikes that froze; and when the supply stops the body freezes to rock.
+     * sills at the step, and once they have warmed the rock there (incubation, Annen &amp; Sparks 2002)
+     * one sill-shaped body of molten cells; a supply fifty times weaker over the same time leaves
+     * only dikes that froze; and when the supply stops the body freezes to rock.
      */
     @Test
     void aChamberFormsOnlyUnderSustainedSupplyAndFreezesWhenItStops() {
-        PlumbingRig strong = new PlumbingRig().step(-2500).observe(40).dynamics(3, 1e9);
+        PlumbingRig strong = new PlumbingRig().step(STEP_M).observe(40).dynamics(3, 1e9);
         double most = 0;
         boolean sills = false;
-        for (int year = 1; year <= 5; year++) {
+        for (int year = 1; year <= YEARS; year++) {
             strong.sprint(1);
             most = Math.max(most, strong.moltenM3());
             sills |= !strong.plumbing.sills().isEmpty();
@@ -26,22 +31,23 @@ class PlumbingChamberTest {
         }
         Plumbing p = strong.plumbing;
         double molten = strong.moltenM3();
-        int cells = 0;
-        for (Reservoir r : p.reservoirs()) cells = Math.max(cells, r.cells());
+        Reservoir largest = null;
+        for (Reservoir r : p.reservoirs()) if (largest == null || r.cells() > largest.cells()) largest = r;
+        int cells = largest == null ? 0 : largest.cells();
         System.out.printf("formation: %.3e m3 molten in %d bodies (largest %d cells), most %.3e, frozen %.3e of %.3e supplied, %d eruptions%n", molten,
                 p.reservoirs().size(), cells, most, p.budget().get(MagmaBudget.FROZEN, MagmaBudget.VOLUME),
                 p.budget().get(MagmaBudget.SUPPLIED, MagmaBudget.VOLUME), p.agedEruptions().size());
-        // with the rock mass's strength (RockTable) sills and dikes break more rock around them, and later dikes follow
-        // those planes sideways (DikePlane), so less of the supply gathers: 6e5 m³ in 12 cells, against 2.3e6 m³ in 27
-        // cells with laboratory strength. Since the cascade picks which conjugate plane slips (owner, 2026-12-12; no
-        // rule about the source's volume change), the dikes meet other failed planes: 2.2e6 m³ molten, in 20 bodies
-        // of at most 7 cells. More melt, spread over more small bodies; the body asked for is still one of several cells
-        assertTrue(molten > 3e5 && cells >= 4, "a body formed: " + molten + " m³, " + cells + " cells");
+        // the sills at the step freeze at first and warm the rock; about 7 y in, the later ones stay molten and the
+        // layer of them becomes one body (2.2e8 m³ in 3500 cells after 8 y). The bodies seen earlier along the dike
+        // (2 to 20 of a few cells) came from its cells being sampled twice or not at all (s8-design.md, "Dike cells")
+        assertTrue(molten > 3e5 && cells >= 8, "a body formed: " + molten + " m³, " + cells + " cells");
+        assertTrue(Math.abs(largest.topM() - STEP_M) <= 2 * 40 && largest.breadthM() > 4 * largest.heightM(),
+                "the body is the sills' at the step: top " + largest.topM() + " m, " + largest.breadthM() + " m across, " + largest.heightM() + " m high");
         assertTrue(p.budget().get(MagmaBudget.FROZEN, MagmaBudget.VOLUME) > 0, "part of what came up froze on the way");
 
-        PlumbingRig weak = new PlumbingRig().step(-2500).observe(40).dynamics(0.06, 1e9);
+        PlumbingRig weak = new PlumbingRig().step(STEP_M).observe(40).dynamics(0.06, 1e9);
         double weakMost = 0;
-        for (int year = 1; year <= 5; year++) {
+        for (int year = 1; year <= YEARS; year++) {
             weak.sprint(1);
             weakMost = Math.max(weakMost, weak.moltenM3());
             PlumbingFormationTest.closes(weak, "after " + year + " y of weak supply");

@@ -1,7 +1,6 @@
 package me.alex4386.typhon.core.plumbing;
 
 import com.google.gson.JsonObject;
-import me.alex4386.typhon.core.field.CellGrid;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.store.Json;
@@ -100,7 +99,7 @@ public final class Dike extends Sheet {
     void forEachCell(ScaleDomain domain, CellVisitor visitor) {
         if (domain == null) return;
         Cells c = new Cells(domain);
-        for (long i = 0; i < c.total; i++) c.visit(i, visitor);
+        while (c.next()) visitor.cell(c.x, c.y, c.z, c.share);
     }
 
     @Override
@@ -109,42 +108,105 @@ public final class Dike extends Sheet {
         Footprint f = new Footprint();
         if (domain == null) return work -> f;
         Cells c = new Cells(domain);
-        return builder(c.total, i -> {
-            c.visit(i, f::add);
-            return true;
-        }, f);
+        return work -> {
+            for (int k = 1; c.next(); k++) {
+                f.add(c.x, c.y, c.z, c.share);
+                work.work(1);
+                if ((k & 15) == 0 && work.spent()) return null;
+            }
+            return f;
+        };
     }
 
-    /** The cells of the blade as it is when this is made, numbered along it, then up: {@link #forEachCell}'s order. */
+    /**
+     * The cells of the blade as it is when this is made, a row of cells at a time from its base up:
+     * {@link #forEachCell}'s order. In each row the blade's trace is followed through the cell grid
+     * (Amanatides &amp; Woo 1987), and each cell it crosses gets the share of the blade's area in it:
+     * the length of the trace in the cell over the whole trace, over the rows. (Samples a cell apart
+     * along the strike put two samples in some cells and none in others wherever the strike is not
+     * along an axis, so a uniform blade gave its heat and magma to every few cells twice over.)
+     */
     private final class Cells {
-        final int y0, y1, along;
-        final long total;
-        final double extent, block, share, cos, sin, alongMin, baseX, baseZ, tipX, tipZ;
+        final int y0, y1, size;
+        final double lengthB, rowShare, cos, sin, startB, baseX, baseZ, tipX, tipZ;
+        /** The cell just visited: a block of it (where the trace's stretch in it is halfway), its row, its share. */
+        int x, y, z;
+        double share;
+        private int cx, cz, dirX, dirZ;
+        private double t, nextX, nextZ, stepX, stepZ, px, pz;
+        private boolean open;
 
         Cells(ScaleDomain domain) {
-            CellGrid grid = domain.grid;
             y0 = (int) Math.floor(domain.scale.yAtElevation(baseM));
             y1 = Math.max(y0, (int) Math.ceil(domain.scale.yAtElevation(tipM)) - 1);
-            extent = breadthM + lateralM;
-            block = domain.scale.horizontalMetresPerBlock();
-            along = Math.max(1, (int) Math.round(extent / grid.dxM()));
-            share = 1.0 / (along * (y1 - y0 + 1));
+            size = 1 << domain.grid.shift;
+            double block = domain.scale.horizontalMetresPerBlock();
+            lengthB = (breadthM + lateralM) / block;
+            rowShare = 1.0 / (y1 - y0 + 1);
             cos = Math.cos(strikeRad);
             sin = Math.sin(strikeRad);
-            alongMin = alongMinM();
+            startB = alongMinM() / block;
             baseX = Dike.this.baseX;
             baseZ = Dike.this.baseZ;
             tipX = Dike.this.tipX;
             tipZ = Dike.this.tipZ;
-            total = (long) along * (y1 - y0 + 1);
+            y = y0 - 1;
         }
 
-        void visit(long i, CellVisitor visitor) {
-            int n = y1 - y0 + 1, a = (int) (i / n), y = y0 + (int) (i % n);
-            double s = alongMin + (a + 0.5) / along * extent;
+        /** The row's trace begins: where it starts (blocks), the cell it starts in, and its length to the first boundary on each axis. */
+        private void row() {
             double f = y1 == y0 ? 0 : (double) (y - y0) / (y1 - y0);
-            double x = baseX + (tipX - baseX) * f + s * cos / block, z = baseZ + (tipZ - baseZ) * f + s * sin / block;
-            visitor.cell((int) Math.floor(x), y, (int) Math.floor(z), share);
+            px = baseX + (tipX - baseX) * f + startB * cos;
+            pz = baseZ + (tipZ - baseZ) * f + startB * sin;
+            cx = Math.floorDiv((int) Math.floor(px), size);
+            cz = Math.floorDiv((int) Math.floor(pz), size);
+            dirX = cos >= 0 ? 1 : -1;
+            dirZ = sin >= 0 ? 1 : -1;
+            stepX = Math.abs(cos) < 1e-12 ? Double.POSITIVE_INFINITY : size / Math.abs(cos);
+            stepZ = Math.abs(sin) < 1e-12 ? Double.POSITIVE_INFINITY : size / Math.abs(sin);
+            nextX = dirX > 0 ? ((cx + 1) * size - px) / size * stepX : (px - cx * size) / size * stepX;
+            nextZ = dirZ > 0 ? ((cz + 1) * size - pz) / size * stepZ : (pz - cz * size) / size * stepZ;
+            t = 0;
+            open = true;
+        }
+
+        /** Moves to the next cell the blade crosses; false once the blade is done. */
+        boolean next() {
+            while (true) {
+                if (!open) {
+                    if (y >= y1) return false;
+                    y++;
+                    row();
+                    if (!(lengthB > 0)) {
+                        // a blade with no length: the cell it starts in holds the row
+                        x = (int) Math.floor(px);
+                        z = (int) Math.floor(pz);
+                        share = rowShare;
+                        open = false;
+                        return true;
+                    }
+                }
+                double from = t, exit = Math.min(lengthB, Math.min(nextX, nextZ));
+                int atX = cx, atZ = cz;
+                if (exit >= lengthB) open = false;
+                else {
+                    if (nextX <= exit) {
+                        cx += dirX;
+                        nextX += stepX;
+                    }
+                    if (nextZ <= exit) {
+                        cz += dirZ;
+                        nextZ += stepZ;
+                    }
+                }
+                t = exit;
+                if (!(exit > from)) continue; // the trace only touches this cell at a corner
+                double mid = (from + exit) / 2;
+                x = (int) Math.clamp((long) Math.floor(px + mid * cos), atX * size, atX * size + size - 1);
+                z = (int) Math.clamp((long) Math.floor(pz + mid * sin), atZ * size, atZ * size + size - 1);
+                share = (exit - from) / lengthB * rowShare;
+                return true;
+            }
         }
     }
 
