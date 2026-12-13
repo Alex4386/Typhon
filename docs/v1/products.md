@@ -1,0 +1,1040 @@
+> This note may be out of date. The source comes first: read the code before acting on anything here.
+
+# Products stage: plan
+
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. Nothing of it is built yet. The note
+stays in `docs/v1/` while the stage is in progress.
+
+This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
+It does not repeat the research. The models, sources and costs are in
+`docs/v1/products-research.md`. Its "Owner decisions of 2026-12-12" win over everything else in
+it; this note cites them as "D1" to "D39" by their numbers there.
+
+Other notes this plan draws on:
+
+- `docs/v1/products-post-effects.md`: the column and ash cloud at true scale (D2).
+- `docs/ai/subsurface-design.md`, `docs/ai/s8-design.md`, `docs/ai/foundation-design.md`.
+- `docs/v1/block-palette.md`: kinds and stand-ins.
+- `docs/ai/community-frameworks.md`: FancySitula, polymer-virtual-entity, NMS.
+- `docs/ai/v0-parity.md`, `docs/ai/punishing-hazards.md`, `docs/ai/mod-experience-ideas.md`.
+
+Paths are short: core is `core/src/main/java/me/alex4386/typhon/core/`, Paper is
+`server-bukkit/src/main/java/me/alex4386/plugin/typhon/`, Fabric is
+`fabric/src/main/java/me/alex4386/typhon/fabric/`. Line numbers will shift; names are given where
+they are stable.
+
+## Order at a glance
+
+Groundwork, in dependency order:
+
+1. G1: small hooks (hash, `VentOutput` exports, silica on `place`, `rimM`, sheet axes).
+2. G2: fluorine in the magma composition (G-fluorine).
+3. G3: palette kinds `PUMICE`, `RED_SCORIA`, `DEBRIS`.
+4. G4: deposit ledger, `DEPOSIT` writer, products engine, apply queue.
+5. G5: terrain gradient and flow routing (G-terrain).
+6. G6: `BUILT` and the placed-block record.
+7. G7: virtual displays.
+8. G8: live weather in `HostWorld`.
+9. G9: atmosphere input: wind, rain, pressure (G-atmos).
+10. G10: campaign framework (G-campaign).
+
+Products:
+
+1. P1: eruption column and plume.
+2. P2: volcanic lightning.
+3. P3: bomb launcher, mass tier and deposits.
+4. P4: bomb display tier.
+5. P5: bomb event tier and steam-blast ejecta.
+6. P6: tephra phases and the off-thread sum.
+7. P7: tephra block writes, roof load, fluoride.
+8. P8: edifice from aged eruptions.
+9. P9: ash-fog biomes, airborne-ash effects, respiratory protection.
+10. P10: fissure fountains, ramparts, Pele's hair.
+11. P11: PDC dense layer.
+12. P12: PDC dilute layer.
+13. P13: PDC effects and display.
+14. P14: phreatomagmatic landforms.
+15. P15: Surtseyan and submarine eruptions, pumice rafts.
+16. P16: domes emerge in `LavaField`.
+17. P17: dome plug, Vulcanian explosions, blast wave, crater and conduit erosion.
+18. P18: lava tubes, voids, skylights, inflation.
+19. P19: lava underfill, laze, rootless and littoral cones.
+20. P20: ground deformation written to blocks.
+21. P21: calderas.
+22. P22: flank stability.
+23. P23: debris avalanche and lateral blast.
+24. P24: upper gas layer, vog, acid rain, sulfate veil.
+25. P25: vegetation succession.
+26. P26: lahars and subglacial eruptions.
+27. P27: gamification layer.
+28. P28: eruption sounds and BlueMap markers.
+
+The research's build order maps onto this: its steps 1–7 are G1, G3, G4, G6, G7, G9 and G8; its
+steps 8–35 are P1–P28 in the same order. G2, G5 and G10 are the owner's additions. The research's
+step 25 (sheet axes) moved to G1, which already had it, and `generatorHeight` (its step 7) went to G5.
+
+## Where the code moved on since the research
+
+The research was written at `a81a3c0`. Corrections, checked at `bd60e593`:
+
+- **The off-thread runner exists.** `job/` has `ResumableJob`, `StepBudget`, `JobScheduler`,
+  `SnapshotJob` (snapshot on the owning thread, compute on a worker, apply in budgeted pieces) and
+  `WorkerPool.shared()`. `WorldRuntime.jobs` runs world jobs with what the engines leave.
+  `Plumbing` already solves guided starts on `WorkerPool.shared()`. G4 adds only the products'
+  apply queue and its backlog bound, not a runner.
+- **The tick guard is `TickGuardTest`** (`core/src/test/.../world/TickGuardTest.java`), not
+  `ScratchTickProbe`. It fails on the owner's busy desktop for known reasons
+  (`subsurface-design.md`, "Still unbudgeted"). New code must add no overrun of its own.
+- **Engine shares now** (`WorldRuntime`): caves 0.05, plumbing 0.25, lava 1, heat 1, water 0.5,
+  gas 0.25, geo 0.25, express 0.25. `budget.tickMillis` is 2 ms for all worlds.
+- **Writer classes now** (`engine/BlockWriter`): LAVA 0.5, MAGMA 0.25, FEATURE 0.125,
+  ALTER 0.125 of `world.blockWrites` (800).
+- **Kinds.** `BlockKind` has `ICE`, `SNOW`, `TUFF`, `ASH`, `SCORIA`, `CHARRED_WOOD`. It has no
+  `PUMICE`, `RED_SCORIA`, `DEBRIS` or `BUILT`.
+- **Silica on `place`.** Still missing: the bulk `HostWorld.place` takes kinds, modes and axes,
+  no silica class. Nothing in core places `ASH`.
+- **Sheet axes.** The bulk `place` has axes and frozen lava passes them (`LavaField`). Dike and
+  sill expression still calls the axis-less `BlockWriter.place` (`BlockExpression`, the MAGMA
+  class writes).
+- **Events.** `PlumbingEvent.HydrothermalExplosion` still has no `rimM`;
+  `Groundwater.Explosion` has it.
+- **Caldera gate.** `Plumbing` fires `RoofCollapse` only when `!erupting`, at
+  `rock.roofStrength`, once per drained body (`r.collapsed`).
+- **Deformation.** `Deformation.shear` and the point tensile source use `Okada85`;
+  `Deformation.dike` still uses its own shortcut (the 4× horizontal error).
+- **Aged eruptions.** `Plumbing.AgedEruption(atS, volumeM3, style)`. `CoarseSprint` solves its
+  conduits with `VentEnvironment.DRY`.
+- **Halogens.** Cl lives in `Magma.Metals.clWt`, with the ore metals: mixed by volume, partitioned
+  in `MantleMelting` and `Segregation`, saved in the plumbing JSON. No `magma.*` node sets it.
+  `GasSpecies` has H2O, CO2, SO2, H2S only.
+- **Slopes.** Four places work out a slope of their own: `GasField` (dense-gas drift),
+  `PlumbingWorld.slope`, `Forecast` (steepest descent for lava length) and `LavaField`. G5 gives
+  one.
+- **SurfaceModel.** 4-block cells (40 m), patches of 64 × 64 cells, climate per chunk
+  (temperature at the datum, downfall), `LAPSE_K_PER_M` 6.5 K/km, a `Listener` on surface change.
+- **Weather.** No live weather anywhere. `water.rainMax` (2 m/yr at full downfall) drives
+  groundwater from the biome's downfall.
+- **Legacy feed.** `EruptionDriver.Feed(lavaBlocksPerS, bombs, ashPlume, pdc)` is read by Paper's
+  `VolcanoAutoStart`: bombs go to the legacy explosion scheduler (`vent.explosion.explode`), the
+  flags to `VolcanoAsh.createAshPlume` and `triggerPyroclasticFlow`.
+- **Legacy nodes left** (`command/ConfigNodes`): `bombs.baseY`, `bombs.count.*`,
+  `bombs.interval`, `bombs.power.*`, `bombs.radius.*`, `explosion.size`, `explosion.damageSize`,
+  `recovery.enabled|soilChance|treeChance`, `slide.angle`. `bombs.maxDistance` is already gone.
+- **Legacy verbs left** (`command/TyphonCommands`): `vent build`, `erupt dome|flow|collapse|slide`.
+- **Succession settings.** `speed.succession` exists with default 100; D38 says 10.
+  `world.biomeChanges` (WORLD, default off) exists.
+- **No NMS module and no Paper datapack.** Paper has no paperweight module yet; FancySitula's
+  vendored module (G7) is the first. Fabric has generated data under
+  `fabric/src/main/generated/data`. Paper has no built-in datapack yet (P9 adds one).
+- **Visual protocol** is at version 4.
+- **Coarse sprint cost.** `SprintBenchmark` now takes about 17 s against its 10 s target (the pool
+  mix of a convecting body, `s8-design.md` step 6). Campaign previews and aged edifices run on it.
+
+## Rules for every step
+
+- Realism first. Every number has a source or is flagged as a calibration or estimate in the
+  thresholds table (`subsurface-design.md` 2.12) in the same commit. D39: read the full text of
+  every **verify** value before the commit that makes it a default; values without one stay
+  flagged.
+- Physics decides start and stop. No dice, no `Random`, no `Math.random`. Ties use
+  `StateHash.unit` (G1). Whole events (hits, flashes, strikes) come from an owed accumulator that
+  fires at 1.
+- Simulate, then classify. `EruptionClassifier` names what happened; nothing reads a style to
+  decide physics.
+- v0 shortcuts exist because no model was possible. Each step deletes the v0 piece it replaces
+  in the same step (general rule of the decisions).
+- Every eruption style stays controllable in manual and guided modes. A style that must keep going
+  is held by physics (general rule of the decisions).
+- Display scales, display speeds and presentation aids are settings, each on its own toggle.
+- Never block the server. Server-thread work is a `ResumableJob` or an engine step within its
+  `StepBudget`. Big solvers run on `WorkerPool.shared()` over snapshots and are applied in
+  budgeted pieces. Physics is never dropped to save time; backlogs are bounded by merging, not by
+  skipping.
+- Products never depend on loaded chunks. Deposits book into the ledger by column; blocks are
+  written when the chunk is open; catch-up on load is the same path.
+- Vanilla clients never need the mod. Paper never places custom blocks. Core has no web or host
+  code.
+- No backward compatibility. Formats bump freely; no loaders for old data.
+- Settings added or deleted change `.github/docs/settings.md` (`SettingsDocTest`). Commands change
+  `CommandsDoc` and `.github/docs/commands.md`.
+- Each wire change bumps `VisualProtocol.VERSION` and its round-trip test in `remote` and Fabric.
+- Tests per step (research "Test plan"): determinism bit for bit; mass conservation (erupted =
+  deposited + airborne + lofted + into water); catch-up equivalence; legacy guards (no
+  `Math.random`, no `createExplosion` in product code); new keys in settings.md; Folia threads;
+  Fabric game tests with the mod and vanilla-compat. Never loosen a test, shorten simulated time
+  or raise a `TickGuardTest` ceiling to pass.
+- Fabric game tests: delete `fabric/build/run/gameTest/world` before a run.
+
+## Groundwork
+
+### G1: small hooks
+
+Goal: the small pieces several products need.
+
+- **`StateHash.unit(seed, x, y, z, stream)`** in core, public, the one deterministic tie hash.
+  `SiteSurvey.unit` (private) moves onto it.
+- **`VentOutput` exports**, all already computed inside `Conduit.solve`:
+  - jet speed and burst speed separately (today mixed into `bombSpeedMPerS`);
+  - grain-size median and σφ, the carried size;
+  - exit gas fraction and exit temperature;
+  - fragmentation depth and porosity;
+  - residual water in the clasts.
+- **Silica class on `place`.** `HostWorld.place` gains a `byte[] silica`
+  (`Palette.SilicaClass` ordinal, `NONE` where the kind has none). `BlockWriter` passes it.
+  `PaletteWorld` books the class. Paper `TyphonHost` and Fabric `FabricWorld` pick the entry by
+  kind and class. Then core can place `ASH` (and later `PUMICE`) by composition.
+- **`PlumbingEvent.HydrothermalExplosion.rimM`**, copied from `Groundwater.Explosion`.
+- **Sheet axes.** Frozen dikes and sills pass the axis normal to their walls (DeGraff & Aydin
+  1987) through `BlockWriter.place(..., axis)` in `BlockExpression`. The dike's plane is known
+  (`DikePlane`); a sill's normal is vertical.
+
+Physics: none new. Budget: none new. Tests: `VentOutput` fields equal the values `Conduit` used
+internally; a placed `ASH` of each class reads back with its class; a frozen dike's blocks carry
+the axis normal to its strike. Hosts: Paper and Fabric `place` with silica. Deletes: nothing.
+Decisions: none beyond the rules. S8 leftover: "columnar-joint axis of frozen dikes and sills"
+(`s8-design.md`, "v0-parity rows").
+
+### G2: fluorine in the magma composition (G-fluorine)
+
+Goal: F in the magma like Cl (D29), so ash-surface fluoride and HF can come from the magma.
+
+- Add `fWt` to `Magma.Metals` next to `clWt`: mixing by volume, `withCellMetals` keeps it,
+  `finite()`, the plumbing JSON.
+- Default in `Metals.BASALT`: MORB F of order 100–300 ppm (Saal et al. 2002, **verify**). Flag.
+- `MantleMelting`: F is incompatible like Cl; carry it the same way.
+- `Segregation`: a fluid–melt partition for F (much lower than for Cl: F stays in the melt;
+  Carroll & Webster 1994, **verify**). Flag.
+- Degassing: `Conduit` exports HCl and HF mass rates on `VentOutput` from the exsolved share of
+  Cl and F. Partition values flagged until verified (Aiuppa et al. 2009 review, **verify**).
+- Tunable like other magma inputs: new vent nodes `magma.fluorine` and `source.fluorine`, and the
+  same for chlorine, which has none yet (`ConfigNodes`).
+- F varies strongly by volcano (Witham et al. 2005; Jones & Gislason 2008). The nodes let a site
+  carry its own value.
+
+Not here: ash-surface F (P6, P7), HF and HCl as gas species (P19 adds `HCL` and `HF` to
+`GasSpecies`; P24 uses them). Budget: none. Tests: mixing and partition keep the F mass; the JSON
+round trip; the nodes in settings.md and the commands doc; a basalt's HF rate is below its HCl
+rate. Hosts: none. Deletes: nothing. Decisions: D29.
+
+### G3: palette kinds
+
+Goal: the kinds the deposits need (D18).
+
+- `PUMICE` on `white_concrete_powder` (vanilla stand-in), `typhon:pumice` in the mod.
+- `RED_SCORIA` on `blackstone`, `typhon:red_scoria`.
+- `DEBRIS` on `gravel`, `typhon:debris`. Hummocks keep their source kind.
+- Spatter stays in `SCORIA` (`block-palette.md` row SCORIA).
+- Lapilli by clast type: pumice lapilli `PUMICE`, scoria lapilli `SCORIA`, lithic lapilli
+  `GRAVEL`. Change `block-palette.md` row "lapilli" and its "as built".
+- Underwater: no new stand-in. Paper `BlockFormEvent` (in `TyphonEffects`/`TyphonWorlds`) and
+  Fabric `ConcretePowderBlockMixin` already keep our powder from hardening; extend both to
+  `PUMICE`.
+
+Code: `platform/BlockKind`, `platform/Palette`, `RockTable` rows (pumice density from porosity,
+flagged), `block-palette.md`. Tests: palette tables in step with the doc; read map; powder in water
+stays powder on both hosts. Hosts: Fabric mod blocks, models and data generator
+(`TyphonDataGenerator`). Deletes: nothing. Decisions: D18.
+
+### G4: deposit ledger, writer class, products engine, apply queue
+
+Goal: one place every product books what it leaves, and the budget it is written with (D10, D11,
+D12).
+
+- **Deposit ledger.** Generalise `lava.ground` (`lava/LavaGround`) into a world layer
+  `deposit.ground` in a new package `deposit/`. Per column:
+  - the layer sequence: thickness, kind, silica, temperature at deposition and time, top first
+    (D10: the mod draws the stratigraphy);
+  - the residual thinner than a block (the lava rule: accumulate, then raise a block);
+  - age since the last deposit and the substrate (for succession, P25);
+  - a below-water flag (deposits in water settle to the bottom);
+  - per-area values products add later (soluble F, P7).
+  Lava keeps its own frozen-slab fields (`frozenC`, `slabM`, `heatedS`) in the same entry.
+- **One format bump** covers the ledger, tube void bounds (P18), `LavaField` crystal fraction and
+  porosity (P16) and underfill state (P19). Their fields are declared here and filled later, so
+  the format changes once. No loader for the old `lava.ground`.
+- **Listener.** A ledger change that moves a column's top calls `SurfaceModel.observe` and tells
+  G5, so heat, water, gas, stress and routing see it.
+- **`BlockWriter.DEPOSIT`.** A fifth class with share 0.125, taken half from LAVA and half from
+  MAGMA: LAVA 0.4375, MAGMA 0.1875, FEATURE 0.125, ALTER 0.125, DEPOSIT 0.125 (D11, all
+  estimates to re-tune after `TickGuardTest`). Refused writes are recomputed from the ledger, as
+  lava does (`receipt`).
+- **Products engine.** `products/ProductsEngine` added to `WorldRuntime.engines` after the lava
+  engine and before heat (deposits warm the ground the same tick). Its share is an *estimate*:
+  start at 1 (as lava and heat) and re-tune after the tick guard. Inside, D11's split: column
+  0.1, bombs 0.25, tephra 0.25, apply 0.4.
+- **Apply queue.** Results of off-thread solvers (`SnapshotJob`) land in a per-world queue the
+  products engine drains in its apply share. The queue is bounded: when it grows, waiting work of
+  the same source merges (P6 says how for tephra). A test holds it bounded in a long run.
+
+Budget: the ledger is O(1) per booked column. Writer drains in `DEPOSIT` share. Tests: lava
+behaves as before (all `lava` tests pass on the new ledger); a deposit thinner than a block raises
+nothing, the next one raises it; refused writes come back from the ledger; catch-up equivalence
+(unloaded then loaded equals always loaded); queue bound. Hosts: none beyond core. Deletes:
+`lava.ground` as its own layer. Decisions: D10, D11, D12.
+
+### G5: terrain gradient and flow routing (G-terrain)
+
+Goal: one world-global terrain model that every flowing product reads (owner addition).
+
+- **Elevation.** Block resolution where chunks are loaded (from `WorldReads` floors), the
+  `SurfaceModel` 4-block cell elsewhere, its estimate where never observed. Where land was never
+  generated: `HostWorld.generatorHeight(x, z)` (Fabric `ChunkGenerator.getBaseHeight`; Paper
+  through the NMS module of G7), `UNKNOWN` falls back to `SurfaceModel`.
+- **Derived fields**, per tile:
+  - slope and aspect by Horn's 3 × 3 finite differences (Horn 1981);
+  - flow direction D8 (O'Callaghan & Mark 1984) and D-infinity (Tarboton 1997);
+  - flow accumulation (contributing area);
+  - depressions and their spill points, and watershed labels, by priority-flood
+    (Barnes, Lehman & Mulla 2014).
+- **Incremental updates.** Inputs: the deposit ledger (G4), `SurfaceModel.Listener`, block
+  changes the writers make. A changed cell recomputes its slope, aspect and directions; a change
+  of direction or area is propagated downstream as a delta along the receivers, a bounded number
+  of cells per step, with a cursor. Depression filling is redone only inside the basin a change
+  touches.
+- **Snapshots.** Tiles are immutable arrays swapped on change (copy on write), so an off-thread
+  solver (PDC, avalanche, lahar) takes a consistent view at no copy cost.
+- **Users.** PDC (P11), avalanche (P23), lahars and runoff (P26), tephra slumping (P7), raft
+  drift (P15), the later dense-gas model. Move `PlumbingWorld.slope`, `Forecast`'s steepest
+  descent and `GasField`'s drift slope onto it. `LavaField` keeps its own block-level flow.
+- Storage: derived fields are recomputed, not saved; elevation comes from saved sources.
+
+Budget: a `ResumableJob` on the world scheduler, or its own engine with a small share
+(*estimate* 0.1). Never a scan of the world: work starts from changed cells only. Tests: slope and
+aspect of an analytic plane and cone; D8 and D∞ on a cone point outward; accumulation on a V
+valley equals the upslope area; a filled pit spills at its lowest rim; an incremental update equals
+a full recompute; a snapshot taken before a change is unchanged after. Benchmark per update.
+Hosts: `generatorHeight` on Paper and Fabric. Deletes: the three private slope routines once their
+users move. Decisions: owner addition of 2026-12-12.
+
+### G6: `BUILT` and the placed-block record
+
+Goal: know which blocks players placed, for building damage (always on, research rules) and the
+event tier.
+
+- `BlockKind.BUILT` (read only) and a placed-block record per chunk: Paper in the chunk's
+  `PersistentDataContainer`, Fabric as a chunk attachment (Fabric API data attachments).
+- Hosts record placements and breaks by players; core reads the mask through `WorldReads`.
+- Thresholds use the 1 m apparent scale for player blocks (research rules).
+
+Budget: reads go through the `WorldService` section allowance. Tests: place, break, unload,
+reload keeps the mask; core sees `BUILT`. Hosts: both. Deletes: nothing. Decisions: D6 later uses
+it.
+
+### G7: virtual displays
+
+Goal: packet-only display entities on vanilla clients (community-frameworks decision 10).
+
+- `VirtualDisplay` interface in core (spawn, update data, move, remove), no host code.
+- Paper: vendor FancySitula in its own paperweight-userdev module (MIT notice, our logger, ids
+  from `Bukkit.getUnsafe().nextEntityId`, teleport-only moves first, skip `typhon:visual`
+  clients). This module is also where Paper's other NMS work lives (biome packets in P9,
+  `generatorHeight` in G5).
+- Fabric: polymer-virtual-entity with `ManualAttachment`, jar-in-jar.
+- Per-player animation queues with foveated priority (D4): near, in view or affecting the player
+  first; far and out of view at lower detail or dropped under `visual.bytesPerTick`.
+- Measure viewers and bandwidth on the live test server (community-frameworks Q7, Q11).
+
+Budget: packets are sent from the player's thread (region thread on Folia). Tests: a display
+spawns, moves and goes away for a vanilla client on both hosts; bandwidth stays under the setting.
+Deletes: nothing yet. Decisions: D4.
+
+### G8: live weather in `HostWorld`
+
+Goal: rain and thunder per world for the atmosphere input (D27).
+
+- `HostWorld.weather()`: raining, thundering, and the rain level where the host has one. Paper
+  `World.hasStorm` / `isThundering`; Fabric `ServerLevel.isRaining` / `isThundering` /
+  `getRainLevel`.
+- Read on the world thread once per tick, kept as a value core reads under the lock.
+
+Tests: a fake host's weather reaches core; Fabric game test toggles weather. Deletes: nothing.
+Decisions: D27. Also unblocks the rain half of the S5 host-effects pass (not this stage).
+
+### G9: atmosphere input (G-atmos)
+
+Goal: one interface for wind, rain and pressure, with a custom-input API (D1, D27).
+
+- `atmos/Atmosphere`: at a position, height and time: wind vector, air temperature, pressure and
+  density, humidity, rain intensity, thundering. Products read only this.
+- **Default profile per world**, climate from `SurfaceModel`:
+  - temperature: the datum value less 6.5 K/km to the tropopause, isothermal above (ICAO standard
+    atmosphere);
+  - pressure and density by the hydrostatic barometric law on that profile;
+  - wind: rising linearly to a jet at the tropopause, then falling (Carey & Sparks 1986;
+    Bonadonna & Phillips 2003);
+  - settings `atmosphere.windSpeed` (jet speed), `atmosphere.windDirection`,
+    `atmosphere.tropopause` (WORLD scope), defaults from climate where a source gives one, else
+    flagged.
+- **Variation by vanilla weather** (D1, flagged): stronger wind under rain and thunder. No hashed
+  weather of our own.
+- **Rain intensity** during vanilla rain from the biome's downfall statistics (D27, flagged), the
+  same downfall `water.rainMax` uses.
+- **Custom input.** `AtmosphereInput` can be registered per world to override any field: Paper
+  through Bukkit's `ServicesManager`, Fabric through an entrypoint. A weather or climate mod
+  (tornado mods and the like) drives our wind, rain and pressure through it. Core falls back to
+  the default where an input gives nothing.
+- Inspect: a `WIND` layer.
+
+Budget: profile evaluation is closed form, O(1). Tests: the standard atmosphere at sea level and
+11 km; wind profile shape; a registered input overrides; storm raises wind. Hosts: weather from G8,
+the registration on both. Deletes: nothing. Decisions: D1, D27.
+
+### G10: campaign framework (G-campaign)
+
+Goal: the successor of `VolcanoVentBuilder` (D33).
+
+- A campaign is a goal plus a planned sequence of phases: eruptions (style, intensity, duration,
+  or a manual flux) and repose between them. Physics runs each phase: guided phases go through
+  `Plumbing.startGuided` (its `GuidedPlan` solve on a worker), manual phases through `ManualHold`.
+- Goals: cone height, shield radius, island (summit above sea level), caldera, erupted volume,
+  VEI, duration, lava reaching a point. Each goal is a measure read from the world: heights from
+  G5, volumes and VEI from the eruption record (P8), lava reach from `LavaField`.
+- **Preview** with the coarse model: `CoarseSprint` on a copy, as `Forecast.Job` does, run as a
+  job within the budget. Until P8 builds terrain from records, geometric goals preview as volume
+  only and say so.
+- Progress, retarget (new goal or phases, replanned from now) and cancel. Works in manual and
+  guided; a sprint runs the plan (coarse or exact, `through`).
+- **The old limiter** is a one-phase campaign with a stop condition: "erupt until the summit is at
+  Y" ends the phase by physics (the guided target closes the conduit), not by a timer.
+- Saved with the plumbing.
+- Command `/volcano <v> campaign start|status|preview|retarget|cancel`, permission
+  `typhon.volcano.campaign`.
+
+Budget: progress checks on events (eruption end, ledger change at the vent), not per tick. Preview
+runs as a job. Tests: a one-phase campaign stops at its height; a two-eruption plan with repose
+runs both; retarget and cancel; preview leaves the state unchanged; save mid-campaign resumes.
+Hosts: none beyond commands (core command tree). Deletes: `VolcanoVentBuilder`,
+`VolcanoVentBuilderType`, the `vent build` verb (`Verb.BUILD`) and its `PaperActions` handler.
+Decisions: D33. S8 leftover: the sprint benchmark's 17 s against 10 s matters for previews; the
+preview is a job, so it does not block, but a faster sprint is wanted.
+
+## Products
+
+Each step lists: goal; physics and sources (details in the research section named); data and
+code; budget; tests and acceptance; hosts; what it deletes; decisions.
+
+### P1: eruption column and plume
+
+- Goal: a column model that decides collapse, neutral height and top; replaces the Richardson
+  shortcut and Mastin-on-carried-ash.
+- Physics: research "Eruption column and plume". 1-D steady integral plume (Morton, Taylor &
+  Turner 1956; Woods 1988), wind entrainment (Bursik 2001), partial collapse interpolated across
+  the Carazzo et al. 2008 band (D3, flagged), wet source with `wetKgPerS` and water enthalpy
+  (Koyaguchi & Woods 1996), umbrella spreading (Costa et al. 2013, **verify**), thermals for
+  bursts, co-PDC plumes. Mass above the tropopause booked for P24 (D25 injection hook). Fissures:
+  one line-source plume per cluster, per-segment as segments separate (D26).
+- Data and code: `physics/Column` (pure), called from `Conduit.solve`'s caller with the
+  atmosphere (G9). Fills `plumeHeightM`, new `neutralHeightM`, `pdcKgPerS`, `ashKgPerS`, umbrella
+  state per vent. `Forecast` uses it for the column range.
+- Budget: RK4 200–500 steps, about 20–60 µs (*estimate*), cached on quantised inputs; column share
+  of the products engine.
+- Tests: Mastin 2009 band and Degruyter & Bonadonna 2012 with wind as checks; collapse rises with
+  mass rate at fixed gas; wet column collapses past a water/magma ratio of about 0.3.
+- Hosts: protocol v5 plume message (centreline, umbrella). Display per D2 and
+  `products-post-effects.md`: vanilla post effect `typhon:eruption_column` fed by a per-player
+  virtual display (G7), test first; impostors with display compression only as the fallback. Mod:
+  raymarch pass on `LevelRenderEvents`. Column rise shown at the world clock (D4).
+- Deletes: Paper `VolcanoAsh.createAshPlume` / `createAshCloud`, the `ashPlume` flag of
+  `EruptionDriver.Feed`, the setting `conduit.collapseRichardson` (kept only as a test reference,
+  D3), the fixed wet split in `Conduit`.
+- Decisions: D1, D2, D3, D4, D25, D26.
+
+### P2: volcanic lightning
+
+- Goal: flashes and ground strikes from the column.
+- Physics: research "Volcanic lightning". Vent discharges during explosive onset (Thomas et al.
+  2007, 2010); plume lightning rate tied to mass eruption rate and its rise (Hargie et al. 2019;
+  Behnke & McNutt 2014; fitted, flagged); Price & Rind 1992 only as a stated fallback.
+- Data and code: `products/Lightning`; owed flashes per vent; position by `StateHash.unit` in the
+  charged plume footprint.
+- Budget: O(1) per vent per tick.
+- Tests: Kelud 2014 rates (field benchmark); no flashes without a column; determinism.
+- Hosts: vent and in-plume flashes as packet bolts; ground strikes as real host strikes (Paper
+  `World.strikeLightning` on the strike's region; Fabric `LightningBolt`), so fires and rods work.
+  Thunder and flashes come first.
+- Deletes: nothing (v0 had none).
+- Decisions: D24.
+
+### P3: bomb launcher, mass tier and deposits
+
+- Goal: ballistic mass from `VentOutput` lands where drag and wind put it and builds cones.
+- Physics: research "Ballistic bombs". Gas-drag launch (Wilson 1972), burst and shock-tube speeds
+  (Woods 1995; Alatorre-Ibargüengoitia et al. 2011), quadratic drag with altitude density and wind
+  (Mastin 2001), shapes (Bertin 2017), reduced-drag zone (flagged), crust cooling δ ≈ 2√(κt),
+  Deborah-number landing state (Dingwell & Webb 1989), welding to spatter or loose scoria at
+  30–33° (Head & Wilson 1989; Wood 1980). Jet, Strombolian and steam-blast launches first;
+  magmatic Vulcanian with P17 (D19).
+- Data and code: `products/Launcher` (pure trajectory), `products/BombField` per vent:
+  quadrature of size, speed, angle, azimuth (about 3000 trajectories, *estimate*), ring × sector
+  landing record, deposits through G4 (`SCORIA`, `RED_SCORIA` where oxidised, splash to
+  `LavaField.add`). One launcher per fissure segment (D26). Mass tier uses mean Cd per shape class
+  (flagged shortcut).
+- Budget: recompute only on a quantum change of vent state or wind, as a resumable job in the bombs
+  share (about 10 ms per recompute, sliced).
+- Tests: Eject! cross-check of ranges; mass conservation; a cone forms at the angle of repose;
+  determinism.
+- Hosts: none (core writes deposits). Inspect: bomb reach ring; `bombs.maxDistance` successor is a
+  read-only reach readout (D34).
+- Deletes: `bombs.baseY`, `bombs.count.*`, `bombs.interval`, `bombs.power.*`, `bombs.radius.*`,
+  the `bombs` count of `EruptionDriver.Feed`. No interim Paper path (D20).
+- Decisions: D19, D20, D26, D34.
+
+### P4: bomb display tier
+
+- Goal: players see bombs fly.
+- Physics: none new; the mod integrates the same `Launcher` function per frame.
+- Data and code: protocol v5 launch records (about 48 B, *estimate*); a few representative bombs
+  per vent per tick, capped per viewer; every event-tier bomb shown.
+- Budget: about 2 µs per bomb (*estimate*); packets per player within `visual.bytesPerTick`.
+- Tests: protocol round trip; landing block written when the displayed bomb lands.
+- Hosts: vanilla 1–4 virtual `block_display` per bomb (G7), glow above about 600 °C, block changing
+  as it cools; mod models. Display time dilation setting, flights about 1–3 s by default (D4).
+  Correct the sag numbers in `community-frameworks.md`.
+- Deletes: Paper `VolcanoBomb`, `VolcanoBombs`.
+- Decisions: D4.
+
+### P5: bomb event tier and steam-blast ejecta
+
+- Goal: bombs that hit builds and players, by expected hits, no draw.
+- Physics: impact energy ½mv² against glass, sheet roof, concrete (Spence 2007; Williams 2017,
+  **verify**), ash cushioning (Williams 2019), ignition (Hadden et al. 2011).
+- Data and code: per built block (G6) and player in reach, λ = n·A·dt into an owed accumulator.
+  Hit area per D6: built block 1 m², players at body size; off gives world scale. Steam-blast
+  ejecta: cold lithic clasts through `Launcher` with the shock-tube speed from
+  `HydrothermalExplosion.overpressurePa`; replaces the apron part of `Geothermal.crater`.
+- Budget: bombs share; only built blocks and players in the reach ring.
+- Tests: expected hits over a long run equal λ·t; k = 0 gamification later bit-identical; crater
+  apron mass equals ejecta landed.
+- Hosts: damage, fire and block breaks on both (Folia: region of the target).
+- Deletes: the direct apron write in `Geothermal.crater`.
+- Note: `Groundwater.explode` clearing its disc at once (up to 46 ms) is on the "Still
+  unbudgeted" list. Do not make it worse; the ejecta go through the launcher's budget.
+- Decisions: D6.
+
+### P6: tephra phases and the off-thread sum
+
+- Goal: ash and lapilli fall computed by an analytic model, off the tick.
+- Physics: research "Tephra fall and ash deposit". Tephra2-style advection-diffusion (Suzuki
+  1983; Bonadonna et al. 2005), Suzuki release profile, bi-Gaussian TGSD (Costa, Pioli &
+  Bonadonna 2016), settling (Bonadonna et al. 1998; Ganser 1993 or Bagheri & Bonadonna 2016),
+  clast density from porosity, aggregation by liquid water (Costa et al. 2010, **verify**; Van
+  Eaton et al. 2012, 2015). Airborne concentration near the ground C_k = Ṁ_k / v_s,k; aloft with
+  the vertical structure kept. Ash-surface fluoride from magma F (G2), gas:ash ratio, grain surface
+  area and plume residence (D29).
+- Data and code: `products/Tephra`: release phases per vent, closed on a 10 % height change, a wind
+  change, or about 10 min simulated (flagged choice). `ash.ground` raster: thickness, mass per size
+  class, silica, wet fraction, soluble F. Adaptive raster: 160 m near the vent up to 640 m far,
+  refined where the gradient is large.
+- Budget: the sum is a `SnapshotJob` on `WorkerPool.shared()` over the phase and wind; cells near
+  loaded chunks first; waiting phases of the same vent merge when the queue grows (sum of masses,
+  mass-weighted height and wind). Results drained in the apply share (G4). Memory about 1.6 MB for
+  50 km (*estimate*). Optimise per D12 with a benchmark.
+- Tests: Tephra2 reference case and Pyle 1989 thinning; mass conservation; the queue stays bounded
+  in a long Plinian run; determinism across worker counts.
+- Hosts: none (P7 writes, P9 shows).
+- Deletes: nothing yet.
+- Decisions: D1, D11, D12, D29.
+
+### P7: tephra block writes, roof load, fluoride
+
+- Goal: the raster becomes blocks and loads.
+- Physics: lapilli by type (G3); loose ash beyond repose moves downhill along G5; roof load ρgh
+  against 2.0/3.0/4.5/7.0 kPa (Spence et al. 2005), shedding by pitch (Osman 2023); crop and
+  pasture burial by thickness (Craig et al. 2016, 2021, **verify**).
+- Data and code: deposits through G4 (`ASH` by silica below 2 mm via G1, `PUMICE`, `SCORIA`,
+  `GRAVEL`); in water, settle to the bottom; `COLLAPSE` alteration for roofs that fail; soluble F
+  per area in the ledger (no livestock effect, D29). Display thickness per world
+  `scale.ashDisplayThickness`; thinner ash only drawn (D5).
+- Budget: `DEPOSIT` writer share; catch-up on load from the ledger.
+- Tests: catch-up equivalence; roof failure at the sourced load; slumping stops at repose.
+- Hosts: mod ash curtain, thin-deposit tint, layered `typhon:ash`; inspect `ASH` and
+  `AIRBORNE_ASH` layers.
+- Deletes: Paper `VolcanoAsh.fallAsh`.
+- Decisions: D5, D10, D18, D29, D30 (ash does no direct damage).
+
+### P8: edifice from aged eruptions
+
+- Goal: Gaia's pre-aged sites and `through` sprints build their volcano.
+- Physics: the bomb and tephra kernels of P3 and P6 applied to each recorded eruption.
+- Data and code: `Plumbing.AgedEruption` gains vent, position, silica, the lava/tephra/PDC mass
+  split and the column. This is the eruption record; live eruptions book the same record, and
+  column, blast and avalanche events add to it later so VEI is per event. `CoarseSprint` solves
+  with the real `VentEnvironment`, not `DRY`. Lava volume goes to the ledger as a shield shape
+  from the lava-length model in `Forecast` (flagged until a coarse flow model exists).
+- Budget: a job; deposits through G4, so unloaded land costs nothing until loaded.
+- Tests: a 10 ky site has an edifice whose volume equals the recorded deposits; wet aged eruptions
+  appear where the vent is under water.
+- Hosts: none.
+- Deletes: nothing.
+- Decisions: research "Edifice from aged eruptions"; feeds G10 previews of geometric goals.
+- S8 leftover: the sprint benchmark (17 s against 10 s) grows with this work; measure.
+
+### P9: ash-fog biomes, airborne-ash effects, respiratory protection
+
+- Goal: players see and feel ash in the air.
+- Physics: visibility from airborne concentration (P6); mild irritation above the WHO 2021 PM10
+  24-hour guideline (45 µg/m³; IVHHN levels **verify**); no damage from ash (D30).
+- Data and code: 3–4 ash-fog levels as biomes in a built-in datapack (Fabric generated data; a new
+  Paper datapack). Custom biomes are tinted from their own colours; an option turns painting off
+  for them, or a biome allow/deny list (D31).
+- Respiratory protection (D30): a dust mask (particles) and a gas mask with filters (SO2, H2S,
+  HCl), both wearing out with exposure. Vanilla: a vanilla base item with item components
+  (equippable, name, optional pack model) and a datapack recipe. Fabric: mod items.
+- Budget: biome packets per chunk on change only, within `visual.bytesPerTick`.
+- Tests: fog level follows concentration; mask reduces dose and wears; vanilla-compat game test.
+- Hosts: Paper biome packets through the NMS module (G7); Fabric `ClientboundChunksBiomesPacket`
+  from the server. Check the 26.3 environment-attribute format.
+- Deletes: nothing.
+- Decisions: D5, D30, D31.
+
+### P10: fissure fountains, ramparts, Pele's hair
+
+- Goal: curtains of fire with their own deposits.
+- Physics: fountain height and structure (Wilson & Head 1981; Head & Wilson 1989); split into
+  clastogenic lava, spatter ramparts and cinder by accumulation rate against cooling, not a fixed
+  share; Pele's hair and tears (Shimozuru 1994; Moune et al. 2007, **verify**) as a fine glass
+  class through the tephra kernel.
+- Data and code: one line-source launcher per `Segment` (S8 step 8), ramparts along strike.
+  Dynamics: very high chamber pressure opens a flank fissure instead of a crater eruption, where
+  the stress field says (D26); guided and manual can hold it at the crater or ask for a flank
+  fissure.
+- Budget: bombs share.
+- Tests: rampart along the strike; clastogenic share rises with accumulation rate.
+- Hosts: curtain-of-fire virtual displays per segment; mod particles.
+- Deletes: nothing.
+- Decisions: D26.
+
+### P11: PDC dense layer
+
+- Goal: column-collapse flows on terrain.
+- Physics: research "Pyroclastic density currents". Shallow water on the 40 m grid with retarding
+  stress T = T₀ + ρu²/ξ (Kelfoun 2009, 2011, **verify**); Coulomb rejected. Sources: column
+  collapse (P1), wet base surges.
+- Data and code: `products/pdc/DenseLayer` (pure, over a G5 snapshot plus ledger and `BUILT`).
+  Per-cell result: deposit thickness and temperature, peak P_dyn, peak T, flow vector, arrival
+  time. Per-event record: volume, runout L, drop H, H/L, area. Deposits through G4: `TUFF` where it
+  welds (about 600–750 °C, Quane & Russell 2005, **verify**), else `ASH` or `PUMICE`. Heat into
+  `HeatField.addSurfaceHeat`, so rootless fumaroles emerge in `Geothermal`.
+- Budget: off-thread (D7, D12), 30–300 ms per tick of flow (*estimate*); applied in the apply
+  share at each cell's arrival time. Small flows may run on the slice. Parcel model only as a
+  fallback setting (D7).
+- Tests: Unzen 1991 or Merapi 2010 runout and H/L; area ∝ V^{2/3}; mass conservation; determinism.
+- Hosts: none yet (P13). New events `PdcStarted`; `Forecast` gains an energy-line reach.
+- Deletes: nothing yet.
+- Decisions: D7, D11, D12.
+
+### P12: PDC dilute layer
+
+- Goal: the surge that overtops ridges and lofts.
+- Physics: box model on 80 m cells (Fr√(g′h), settling, entrainment), overtopping when
+  u²/2g′ > Δh, lofting to co-PDC plumes (Woods & Wohletz 1991; Bursik & Woods 1996) handed to P1.
+  Shore split: dense part deposits under water and makes littoral steam through the
+  `HydrothermalExplosion` path; dilute part runs on over water.
+- Data and code: `products/pdc/DiluteLayer`, same snapshot and apply path.
+- Budget: off-thread, 10–100 ms per tick of flow (*estimate*).
+- Tests: overtopping height; co-PDC plume mass equals lofted mass.
+- Hosts: none yet.
+- Decisions: D7, D12.
+
+### P13: PDC effects and display
+
+- Goal: what a PDC does to trees, buildings and entities.
+- Physics: tree toppling P_dyn > π d² MOR / (16 C_d H²) (Clarke & Voight 2000) along the flow
+  vector; charring by temperature (Scott & Glasspool 2005); building damage 1–20 kPa (Spence 2004;
+  Zuccaro 2008, **verify**); entities: heat transfer, ½ρu² push, suffocation by concentration.
+- Data and code: alterations `TOPPLE(dir)` (logs on `AXIS_X`/`AXIS_Z`) and `CHAR(degree)`
+  (`CHARRED_WOOD`); tree size mode setting: real species sizes (default), apparent, or world (D8).
+  Wrecked blocks join the deposit.
+- Budget: alterations in ALTER share; entity effects at arrival time from the per-cell peak.
+- Tests: toppling direction equals the flow vector; armour reduces damage; Folia entity scheduler.
+- Hosts: vanilla puffs along the dilute front (G7), smoke, fog after passage; mod ribbon and
+  phoenix plumes. Shown at the world clock by default, adjustable (D4).
+- Deletes: Paper `VolcanoPyroclasticFlow`, the `pdc` flag of `EruptionDriver.Feed` (and with it
+  `Feed` itself), the `erupt flow` verb.
+- Decisions: D4, D8.
+
+### P14: phreatomagmatic landforms
+
+- Goal: maars, diatremes, tuff rings and tuff cones.
+- Physics: explosion energy from the wet mass with an efficiency peaking near the optimum ratio
+  (Wohletz 1986, **verify**); crater size by scaled depth (Valentine et al. 2014; Graettinger et
+  al. 2014, **verify**); diatreme deepening (Valentine & White 2012, **verify**); rings and cones by
+  water supply (Wohletz & Sheridan 1983, **verify**).
+- Data and code: replace `Conduit`'s `ratio·exp(1−ratio)` and `conduit.waterAccess` with the
+  efficiency curve and a sourced inflow law. Crater excavation as a negative ledger entry; ring
+  beds `TUFF` or `ASH`; breccia into `GroundStructure` under the crater.
+- Budget: DEPOSIT share; ejecta through the launcher.
+- Tests: crater radius against the scaled-depth curve; a deep blast stays underground.
+- Hosts: none.
+- Deletes: `conduit.waterAccess`, the explosivity shape; `conduit.optimalWaterRatio` if the curve
+  carries its own optimum.
+- Decisions: D39.
+
+### P15: Surtseyan and submarine eruptions, pumice rafts
+
+- Goal: eruptions through water, and what floats.
+- Physics: cock's-tail jets (Thorarinsson 1967; Kokelaar 1986, **verify**); below
+  `conduit.waterSuppressionDepth` no atmospheric column, an underwater plume; rafts float by
+  density, drift with wind and flowing water (Jutzeler et al. 2014, **verify**), waterlog and sink
+  by size (Whitham & Sparks 1986, **verify**).
+- Data and code: wet slurry clasts through `Launcher`, the tuff cone through the ledger until it
+  emerges and the vent goes dry. Rafts per vent as drifting parcels over G5 and the water surface;
+  stranded rafts become `PUMICE` blocks.
+- Budget: rafts O(1) per parcel per tick in the products engine.
+- Tests: a Surtseyan vent builds a cone that emerges and turns dry; raft sinking time grows with
+  size.
+- Hosts: rafts as virtual displays; near players real standable entities with a solid top (like the
+  Happy Ghast platform); check which 26.x entity gives that without the mod (D36).
+- Deletes: Paper `VolcanoVentSurtseyan`.
+- Decisions: D18, D36.
+
+### P16: domes emerge in `LavaField`
+
+- Goal: no dome label; stiff lava piles up by itself.
+- Physics: vent crystal fraction and porosity into `LavaField` cells; relative viscosity by Costa
+  et al. 2009; cap lifted from 0.55 (`LavaRheology.MAX_CRYSTALS`) to `Magma.MAX_PACKING` so lava
+  can jam. Checks: Blake 1990, Huppert 1982, Fink & Griffiths 1998 (**verify**), Watts et al. 2002.
+- Data and code: remove the lava/dome split and the dome-collapse share from `Conduit`;
+  `domeKgPerS` becomes observed. `LavaField.remove(x, z, m³)` for P17.
+- Budget: LAVA as before.
+- Tests: high-crystal lava stands as a dome; basalt still flows; existing lava tests pass.
+- Hosts: none.
+- Deletes: `conduit.domeViscosity`.
+- Decisions: D13.
+
+### P17: dome plug, Vulcanian explosions, blast wave, crater and conduit erosion
+
+- Goal: one plug-failure explosion model for domes and summit explosions.
+- Physics: `DomePlug` per vent (Iverson et al. 2006 plug ODE with rate-weakening friction);
+  carapace gas pressure by erfc diffusion (Voight & Elsworth 2000); Vulcanian trigger
+  Δp > σ_t + ρgd, fragmenting share Δp > σ_t/φ (Spieler et al. 2004); dome collapse by
+  infinite-slope FS with Hoek-Brown strength, gas pore pressure and quake k_h. Blast wave by scaled
+  distance (Kinney & Graham 1985; Morrissey & Chouet 1997, **verify**); conduit wall erosion
+  (Macedonio, Dobran & Neri 1994, **verify**); crater excavation as in P14. Spine height limited
+  only by failure.
+- Data and code: `products/DomePlug`; hot collapses raise `DomeCollapse` and feed P11; magmatic
+  Vulcanian bombs through `Launcher` (D19). Repeated Vulcanian blasts are held by physics: the plug
+  re-forms between them, as `ManualHold` holds influx equal to outflow (general rule).
+- S8 leftover (step 7 open question): `GuidedModeTest.anIndefiniteTransientStyleRepeats` asks for
+  400 kg/s because a solved Vulcanian conduit in the observed range narrows and never ends. Decide
+  here: size repeats from the narrowed conduit's flow, or let a plug form while it still flows. The
+  plug model answers it; then restore the observed-range intensity in that test.
+- Budget: plug and gas O(1) per vent; FS sweep about 1 µs per woken cell, resumable.
+- Tests: drumbeat quakes from stick-slip; a Vulcanian cycle repeats under a held guided target;
+  blast overpressure against scaled distance.
+- Hosts: blast knockback and glass breakage on both (entity scheduler on Folia); sound later
+  (P28).
+- Deletes: `erupt dome` verb, `explosion.size`, `explosion.damageSize`, Paper `VolcanoExplosion`
+  and `VolcanoExplosionSettings`.
+- Decisions: D13, D14, D16, D19.
+
+### P18: lava tubes, voids, skylights, inflation
+
+- Goal: drained tubes stay hollow; flows inflate.
+- Physics: roof beam check (Peterson et al. 1994; Blair et al. 2017); tube cooling as a field
+  benchmark (Keszthelyi 1995); downcutting by Kauahikaua et al. 1998, about 10 cm/day (D23,
+  flagged, replaceable by thermal erosion); inflation ΔP > ρgc, tumulus clefts (Rossi &
+  Gudmundsson 1996).
+- Data and code: void bounds in the G4 format; on drainage write lining, air, roof; failing roof
+  becomes a skylight with rubble. Presentation setting (default on): a void of at least X m shown
+  as a one-block passage, X a setting (D9).
+- Budget: LAVA share; O(1) per cell update.
+- Tests: Keszthelyi 0.5–1 °C/km; a drained tube is hollow after a reload.
+- Hosts: none.
+- Deletes: drained roofs freezing solid.
+- Decisions: D9, D23.
+
+### P19: lava underfill, laze, rootless and littoral cones
+
+- Goal: lava into caves; lava meeting the sea.
+- Physics: cave roof beam with Hoek-Brown rock-mass strength; on failure or an opening, hand the
+  volume to `CavityFlow` with a new `SURFACE` feed kind (today `RESERVOIR`, `DIKE`, `SILL`). Laze
+  where lava meets seawater in ocean biomes (Edmonds & Gerlach 2006, **verify**). Rootless and
+  littoral cones when P_steam > ρgh + T/L, clasts to `Launcher`.
+- Data and code: `GasSpecies` gains `HCL` and `HF` (first user), laze as `HCL`.
+- Budget: cave reads through the `WorldService` section allowance, never synchronous.
+- Tests: a flow over a thin cave roof drains into it; laze only at ocean biomes.
+- Hosts: none.
+- S8 leftover: "lava underfill of caves" (`s8-design.md`, "v0-parity rows").
+- Decisions: D21, D22.
+
+### P20: ground deformation written to blocks
+
+- Goal: `deform.columns` moves blocks.
+- Physics: wire `Deformation.dike` to `Okada92` as `StressField` does (fixes the 4× horizontal
+  error). Fault scarps from `Okada85` slip of `stress.cells` failures.
+- Data and code: per column, the displacement not yet written; whole-block uplift or drop when the
+  vertical part crosses a block (the lava residual rule); sideways shift for the horizontal part;
+  scarp steps. Players and entities move with the column. Strain damage to long rigid builds needs
+  a per-block damage state on `BUILT` blocks (G6).
+- Budget: a terrain writer in the DEPOSIT class (or its own class, decide in the step); entity
+  moves on the entity scheduler on Folia.
+- Tests: `Deformation.dike` equals Okada92 at the surface; whole-block rule conserves the field;
+  entities stay on their block.
+- Hosts: entity moves on both.
+- S8 leftovers: "writing scarps to blocks" (`s8-design.md` step 2); the 4× defect.
+- Decisions: none specific.
+
+### P21: calderas
+
+- Goal: caldera collapse by force balance, during the eruption.
+- Physics: onset ΔP_c = 4τR (Roche & Druitt 2001); ring from the S8 failure cascade (outward
+  dipping first, owner decision of 2026-12-12); piston, trapdoor or stoping by R (Acocella 2007;
+  Lipman 1997); stick-slip steps (Kumagai et al. 2001; Segall & Anderson 2021), each a `Quake` and a
+  pressure step.
+- Data and code: remove the `!erupting` gate, the once-only `r.collapsed` and
+  `rock.roofStrength`. New `CalderaSlip` event with ring geometry. Subsidence per column through
+  the P20 writer. Vents over the dropped block move down with it; ring-fault and caldera-floor vents
+  are ordinary dikes using opened ring cells (S8 step 8 leftover). Vent geometry after collapse
+  moves to the new surface.
+- Budget: 1e5–3e5 writes for a 2 km caldera, spread over the slip steps.
+- Tests: Kīlauea 2018 step volumes; collapse can start while erupting; no manual forcing (D16).
+- S8 leftover: coarse-first heat sections (`s8-design.md` step 1, "Footprint sections"). At the
+  default site the exact footprint is 248 sections, about 1 MB; a 1e13 m³ source (radius 13 km)
+  needs about 22 000 sections, about 90 MB. Caldera-sized sources are where refinement starts to
+  matter; build it here if a large-source test needs it.
+- Hosts: Paper handler of `RoofCollapse` goes.
+- Deletes: Paper `VolcanoVentCaldera` and its handler, `erupt collapse` verb.
+- Decisions: D15, D16.
+
+### P22: flank stability
+
+- Goal: a factor of safety per flank, re-tested on change.
+- Physics: 3D Bishop on columns (Reid et al. 2000; Scoops3D), Hoek-Brown strength lowered by
+  alteration and damage, pore pressure with thermal pressurisation (Reid 2004), intrusion push
+  from `Okada92`, quake k_h (Hynes-Griffin & Franklin 1984, flagged). Candidate surfaces: connected
+  failed `StressCells` plus seeded trial surfaces.
+- Data and code: `products/FlankStability`; inspect FS layer. Re-test on a quantum change, no
+  timer. Collapse-sector tilt toward builds is gamification only (D17, P27).
+- Budget: about 1 ms total, resumable.
+- Tests: an analytic slope FS; altered ground lowers FS.
+- S8 leftover: the per-column alteration weakness kept for flank collapse (`s8-design.md` step 5).
+- Decisions: D16, D17.
+
+### P23: debris avalanche and lateral blast
+
+- Goal: flank failure runs out; unloading blasts.
+- Physics: depth-averaged granular flow, Voellmy or constant retarding stress (Kelfoun & Druitt
+  2005, **verify**), bulking about 20 % (Glicken 1996, **verify**), hummocks keep source kinds
+  (`DEBRIS`). Lateral blast where ΔP > σ_t/φ, energy from isentropic expansion (Kieffer 1981) and
+  flashing pore water (`WaterSaturation`), box-model current on rays, blast wave from P17.
+- Data and code: `FlankCollapse` and `LateralBlast` events; scar removal and deposit through the
+  ledger; vent relocation to the scar floor; scar fumaroles from the damage path.
+- Budget: off-thread on a G5 snapshot, 1e7–1e8 cell updates for a large event, applied in pieces.
+- Tests: H/L of a reference avalanche; mass conservation with bulking.
+- Deletes: Paper `VolcanoLandslide`, the `erupt slide` verb, `slide.angle`.
+- Decisions: D12, D16.
+
+### P24: upper gas layer, vog, acid rain, sulfate veil
+
+- Goal: gas injected by the column, carried by the wind.
+- Physics: SO₂ to sulfate for vog; washout of SO₂, HCl and HF during live rain (scavenging
+  coefficient from Seinfeld & Pandis, **verify**); stratospheric SO₂ to sulfate with about 35 days
+  e-folding (Bluth et al. 1992), aerosol removal about 1 year (Robock 2000).
+- Data and code: a new upper layer in `gas/`, advected by G9 wind; injection from P1's hook; acid
+  into `GasField.acidDosePpmS` downwind; `typhon:sulfate_veil` timeline and the `haze` clock.
+- Settings (D31): world climate cooling (off by default), datapack sky, post-process haze, each a
+  toggle.
+- Budget: gas engine share.
+- Tests: mass of S conserved through conversion and removal; washout only while raining.
+- Hosts: haze by resource-pack post-processing on vanilla (D25).
+- Out of scope: CO₂ pooling in rooms (D32).
+- Decisions: D25, D29, D31, D32.
+
+### P25: vegetation succession
+
+- Goal: life returns by age, substrate, climate and distance to survivors.
+- Physics: rates by substrate (del Moral & Grishin 1999; Walker & del Moral 2003, **verify**), seed
+  rain by distance (del Moral & Wood 1993, **verify**), suppression by heat, gas and fresh ash; tree
+  line at about 6.4–6.7 °C growing-season mean (Körner & Paulsen 2004).
+- Data and code: stage as a function of ledger age and substrate, rates and `StateHash.unit`
+  thresholds; catch-up from age on chunk load; regression on new ash, heat or gas. Change
+  `speed.succession` default from 100 to 10 (D38). Biome change stays behind `world.biomeChanges`
+  (off).
+- Budget: chunk-load catch-up and changed cells only.
+- Tests: catch-up equivalence; tree line by lapse.
+- Hosts: Fabric host writes (new); Paper through core.
+- Deletes: Paper `VolcanoSuccession`, `recovery.enabled|soilChance|treeChance`.
+- Note: may move right after P7 if wanted (research).
+- Decisions: D38, D31 (cooling toggle).
+
+### P26: lahars and subglacial eruptions
+
+- Goal: water-driven flows from fresh tephra, melt and breakouts.
+- Physics: Hortonian runoff on fresh tephra (Pierson & Major 2014; Jones et al. 2017), wet-tephra
+  slides (Iverson 2000), PDC snow and ice melt (Pierson et al. 1990), local-inertial shallow water
+  (Bates et al. 2010) with Manning and Voellmy, rheology by concentration (Pierson & Costa 1987);
+  LAHARZ as a check. Subglacial: ice thickness from ice and snow blocks over the vent (`ICE`,
+  `SNOW` kinds exist), melt at q / (ρ_ice L_f), meltwater wets the eruption, jökulhlaup near
+  flotation (Björnsson 2002, 2010, **verify**); ice cauldron by sinking ice blocks.
+- Data and code: `VentEnvironment` gains ice thickness; rain from G9; routing on G5; dammed lakes
+  here (D28).
+- Budget: off-thread, 50–100 ms per tick for a Ruiz-sized lahar (*estimate*).
+- Tests: LAHARZ inundation check; no lahar without rain or melt.
+- Out of scope: tsunami (mass entering the sea is recorded, D28).
+- Decisions: D27, D28, D37.
+
+### P27: gamification layer
+
+- Goal: the non-physical v0 features behind `punishing.enabled` (WORLD, off).
+- Content: sentient bombs by rejection sampling over natural launches (w = 1 + k·Tp, `playerOdds`
+  0.1, at most 1.1× hits); PDC player tilt only among physical directions; collapse-sector tilt
+  (D17); amethyst geodes and v0 rock picks; `reward.ores`.
+- Tests: k = 0 bit-identical to the untilted run.
+- Also fix stale text: `punishing-hazards.md` "Tilt" (`kB`, `hitMemoryDays`), `v0-parity.md`
+  sentient bombs line, rods as counterplay (true with P2's host strikes).
+- Decisions: D17.
+
+### P28: eruption sounds and BlueMap markers
+
+- Sounds as `WorldEffect`s from physical events (burst mass, jet flux, effusion rate, crust
+  breakage, slide volume, blast overpressure), arriving at 340 m/s. Vanilla sounds as fallback.
+  Delete Paper `TyphonSounds`' random picks.
+- BlueMap markers (D35): bomb reach, PDC energy line, ash isopachs; core makes the data, the host
+  draws it, only with BlueMap; the web visualiser uses the same data.
+- Decisions: D35.
+
+## Dependencies
+
+- G1 before everything that places `ASH` or reads the new exports. G2 before P6 and P19.
+- G3 before any deposit of pumice, scoria lapilli or debris.
+- G4 before every deposit. G5 needs G4 (incremental updates) and is needed by P7, P11–P13, P15,
+  P22, P23, P26.
+- G6 before P5, P13, P20. G7 before P1's vanilla display, P4, P9, P13, P15.
+- G8 before G9. G9 before P1, P3, P6, P24, P26.
+- G10 needs G5 for height goals; previews of geometric goals need P8.
+- P1 → P2, P3, P6, P11. P3 → P4, P5, P10. P6 → P7 → P8, P9, P25.
+- P11 → P12 → P13. P16 → P17 (P17 needs P3 and P11 too).
+- P20 → P21. P22 → P23 (needs P11's runner and P17's blast wave).
+- P6 and G9 → P26.
+
+## S8 and subsurface leftovers that touch this stage
+
+- **Repeat sizing** (S8 step 7 open question): narrowed conduit flow against a plug forming while it
+  flows. Goes with P17.
+- **Coarse-first heat refinement** (S8 step 1, "Footprint sections"): deferred. 248 sections
+  (about 1 MB) at the default site; about 22 000 sections (about 90 MB) for a 1e13 m³ source. With
+  P21 or a large-source campaign (G10).
+- **Sprint cost** (S8 step 6): `SprintBenchmark` about 17 s against 10 s. Affects G10 previews and
+  P8.
+- **Aged eruptions are dry and build nothing** (`subsurface-design.md` open points, S8 step 6):
+  P8.
+- **Scarps to blocks** (S8 step 2) and the `Deformation.dike` 4× defect: P20.
+- **Per-column alteration weakness** for flank collapse (S8 step 5): P22.
+- **Steam-blast ejecta** instead of the direct apron write (S8 step 5): P5.
+- **Caldera-floor vents** (S8 step 8): P21.
+- **Lava underfill of caves** (S8 v0-parity rows): P19.
+- **Columnar-joint axis of frozen dikes and sills** (S8 v0-parity rows): G1.
+- **Still unbudgeted** (`subsurface-design.md`): `Groundwater.explode` (up to 46 ms) touches P5;
+  `requestStyle` and the sync `styleOnReservoir` are unused, and G10 should use the async
+  `GuidedPlan` path so they can go.
+- **Host-effects pass** (S5 rows: copper golem, rain, marine life, eggs) is not this stage, but its
+  rain part can use G8.
+
+## v0 pieces and the step that deletes them
+
+| v0 piece | Step |
+|---|---|
+| `VolcanoVentBuilder`, `VolcanoVentBuilderType`, `vent build` | G10 |
+| `VolcanoAsh.createAshPlume` / `createAshCloud`, `Feed.ashPlume`, `conduit.collapseRichardson` | P1 |
+| `bombs.*` nodes, `Feed.bombs` | P3 |
+| `VolcanoBomb`, `VolcanoBombs` | P4 |
+| apron write in `Geothermal.crater` | P5 |
+| `VolcanoAsh.fallAsh` | P7 |
+| `VolcanoPyroclasticFlow`, `Feed.pdc`, `erupt flow` | P13 |
+| `conduit.waterAccess`, the explosivity shape | P14 |
+| `VolcanoVentSurtseyan` | P15 |
+| `conduit.domeViscosity`, the dome split | P16 |
+| `erupt dome`, `explosion.*`, `VolcanoExplosion`, `VolcanoExplosionSettings` | P17 |
+| drained tube roofs freezing solid | P18 |
+| `VolcanoVentCaldera`, `erupt collapse`, `rock.roofStrength`, `!erupting` gate | P21 |
+| `VolcanoLandslide`, `erupt slide`, `slide.angle` | P23 |
+| `VolcanoSuccession`, `recovery.*` | P25 |
+| `TyphonSounds` random picks | P28 |
+
+## Groundwork task list
+
+**G1: small hooks.** Add a public `StateHash.unit` in core and move `SiteSurvey.unit` onto it.
+Export from `Conduit.solve` into `VentOutput` the values it already computes: jet and burst speeds,
+grain-size median and σφ, carried size, exit gas fraction and temperature, fragmentation depth and
+porosity, residual water. Give the bulk `HostWorld.place` a silica-class array, pass it through
+`BlockWriter` and `PaletteWorld`, and pick the palette entry by kind and class on Paper and Fabric.
+Add `rimM` to `PlumbingEvent.HydrothermalExplosion`. Make `BlockExpression` pass the wall normal
+as the axis for frozen dikes and sills. Test each piece; update `block-palette.md` "as built".
+
+**G2: fluorine.** Add `fWt` to `Magma.Metals` beside `clWt` and carry it wherever `clWt` goes:
+mixing, `withCellMetals`, `finite`, `MantleMelting`, `Segregation` (its own flagged partition), the
+plumbing JSON. Default from MORB values, flagged **verify**. Export HCl and HF mass rates on
+`VentOutput` from the exsolved halogens, partitions flagged. Add vent nodes `magma.fluorine`,
+`source.fluorine`, `magma.chlorine`, `source.chlorine` with docs in settings.md and the commands
+doc. Do not add gas species here (P19 does). Test mass conservation of F through mixing and
+partition and the JSON round trip.
+
+**G3: palette kinds.** Add `PUMICE` (`white_concrete_powder`), `RED_SCORIA` (`blackstone`) and
+`DEBRIS` (`gravel`) to `BlockKind`, `Palette` and `RockTable`, with mod blocks, models and data
+generation on Fabric. Change the lapilli row of `block-palette.md` to the type rule. Extend the
+Paper `BlockFormEvent` guard and Fabric's `ConcretePowderBlockMixin` to `PUMICE`. Test the palette
+tables against the doc and that powder stays powder in water on both hosts.
+
+**G4: deposit ledger and products engine.** Create `deposit/` with the world layer
+`deposit.ground` that replaces `lava.ground`: per column the layer sequence (thickness, kind,
+silica, temperature, time), the sub-block residual, age, substrate, below-water flag and room for
+per-area values; keep lava's slab fields. Declare in the same format the fields P16, P18 and P19
+will fill (crystals and porosity, void bounds, underfill state), so the format changes once. Wire
+ledger top changes to `SurfaceModel` and to G5. Add `BlockWriter.DEPOSIT` at 0.125 and set LAVA
+0.4375, MAGMA 0.1875 (flag as estimates). Add `ProductsEngine` to `WorldRuntime` after lava and
+before heat with share 1 (estimate) and the internal split column 0.1, bombs 0.25, tephra 0.25,
+apply 0.4. Give it a bounded apply queue fed by `SnapshotJob` results. Run all lava tests on the
+new ledger, add catch-up and refusal tests, and run `TickGuardTest` to see no new overrun.
+
+**G5: terrain gradient and flow routing.** Create `terrain/` with an elevation source (block
+floors from `WorldReads` where loaded, `SurfaceModel` elsewhere, a new
+`HostWorld.generatorHeight` where never generated) in tiles held as immutable arrays. Derive
+slope and aspect (Horn 1981), D8 (O'Callaghan & Mark 1984) and D-infinity (Tarboton 1997)
+directions, flow accumulation, and depressions and watersheds by priority-flood (Barnes et al.
+2014). Update incrementally from ledger changes, `SurfaceModel.Listener` and writer block changes:
+recompute the changed cells, then push accumulation deltas downstream a bounded number of cells
+per step with a cursor, and refill only the touched basin. Expose a snapshot (the current tile
+references) for workers. Run it as a job or a small engine (share estimate 0.1). Test against
+analytic planes and cones, a V valley, a pit, and incremental against full recompute; add a
+benchmark. Then move `PlumbingWorld.slope`, `Forecast`'s descent and `GasField`'s drift slope onto
+it.
+
+**G6: placed blocks.** Add `BlockKind.BUILT` as a read-only kind and a per-chunk placed-block
+record: Paper in the chunk `PersistentDataContainer`, Fabric as a data attachment. Record player
+places and breaks on both hosts and expose the mask to core through `WorldReads`. Test persistence
+through unload and reload and core's read.
+
+**G7: virtual displays.** Add the core `VirtualDisplay` interface. On Paper, vendor FancySitula
+into its own paperweight-userdev module with the MIT notice and our logger, entity ids from
+`Bukkit.getUnsafe().nextEntityId`, teleport moves, and skipping mod clients. On Fabric, add
+polymer-virtual-entity jar-in-jar and back the interface with `ManualAttachment`. Add per-player
+animation queues with near, in-view and affecting-the-player first, within `visual.bytesPerTick`.
+Measure viewers and bandwidth on the live test server and record the numbers in this note.
+
+**G8: live weather.** Add `HostWorld.weather()` (raining, thundering, rain level). Implement it
+with `World.hasStorm` and `isThundering` on Paper and `ServerLevel.isRaining`, `isThundering` and
+`getRainLevel` on Fabric. Read once per tick on the world thread and keep the value for core. Test
+with a fake host and a Fabric game test.
+
+**G9: atmosphere input.** Create `atmos/Atmosphere` giving wind, temperature, pressure, density,
+humidity, rain intensity and thunder at a position, height and time. Default profile per world:
+ICAO lapse to a tropopause then isothermal, hydrostatic pressure, wind rising to a jet at the
+tropopause then falling (Carey & Sparks 1986; Bonadonna & Phillips 2003), with WORLD settings for
+jet speed, direction and tropopause, flagged where no source gives a default. Vary wind by G8's
+weather (flagged) and take rain intensity from biome downfall during rain (flagged). Add an
+`AtmosphereInput` registration (Paper `ServicesManager`, Fabric entrypoint) that overrides any
+field. Add an inspect `WIND` layer. Test the standard atmosphere, the wind shape, an override, and
+storm wind.
+
+**G10: campaign framework.** Create `plumbing/Campaign`: a goal (cone height, shield radius, island,
+caldera, volume, VEI, duration, lava reaching a point) and phases (guided style, intensity and
+duration; manual flux; repose), saved with the plumbing. Run guided phases through
+`Plumbing.startGuided` with its worker solve and manual phases through `ManualHold`; check the goal
+on events, not per tick. Preview the plan with `CoarseSprint` on a copy as a job, as `Forecast.Job`
+does; report geometric goals as volume until P8. Support progress, retarget, cancel, manual and
+guided, and sprints. Add `/volcano <v> campaign start|status|preview|retarget|cancel` with
+permission `typhon.volcano.campaign` and update the commands doc. Delete `VolcanoVentBuilder`,
+`VolcanoVentBuilderType`, `Verb.BUILD`, the `vent build` node and its `PaperActions` handler. Test a
+one-phase height stop, a two-eruption plan, retarget, cancel, an unchanged state after preview, and
+resume after a save.
