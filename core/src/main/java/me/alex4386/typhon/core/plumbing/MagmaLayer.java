@@ -51,7 +51,7 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
 
     @Override
     public int version() {
-        return 5;
+        return 6;
     }
 
     @Override
@@ -148,6 +148,7 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
             for (int b = 0; b < 4096; b++) {
                 out.writeFloat(sec.sheetSilica[b]);
                 out.writeByte(sec.sheetGrain[b]);
+                out.writeByte(sec.sheetAxis[b]);
             }
         }
     }
@@ -222,10 +223,13 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
             if (in.readBoolean()) {
                 sec.sheetSilica = new float[4096];
                 sec.sheetGrain = new byte[4096];
+                sec.sheetAxis = new byte[4096];
                 for (int b = 0; b < 4096; b++) {
                     sec.sheetSilica[b] = in.readFloat();
                     sec.sheetGrain[b] = in.readByte();
-                    if (!Float.isFinite(sec.sheetSilica[b]) || sec.sheetGrain[b] < 0 || sec.sheetGrain[b] > IgneousRock.Grain.values().length)
+                    sec.sheetAxis[b] = in.readByte();
+                    if (!Float.isFinite(sec.sheetSilica[b]) || sec.sheetGrain[b] < 0 || sec.sheetGrain[b] > IgneousRock.Grain.values().length
+                            || sec.sheetAxis[b] < HostWorld.AXIS_Y || sec.sheetAxis[b] > HostWorld.AXIS_Z)
                         throw new IOException("a sheet block that cannot be");
                 }
             }

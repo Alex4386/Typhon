@@ -13,6 +13,7 @@ import me.alex4386.typhon.core.lava.LavaConfig;
 import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.plumbing.CavityFlow;
 import me.alex4386.typhon.core.plumbing.ConduitState;
 import me.alex4386.typhon.core.plumbing.Dike;
@@ -581,6 +582,58 @@ class BlockExpressionTest {
             rig.settle();
             for (long b : blocks) assertEquals(expected, rig.world.kind(CavityFlow.x(b), CavityFlow.y(b), CavityFlow.z(b)));
         }
+    }
+
+    /** A frozen dike's columns grow normal to its walls (DeGraff & Aydin 1987): every block carries the horizontal axis across its strike. */
+    @Test
+    void aFrozenDikesColumnsStandNormalToItsWalls() throws IOException {
+        try (ExpressRig rig = new ExpressRig()) {
+            rig.runtime.settings.set(Settings.EFFECTS_BREACH, 0);
+            Plumbing p = rig.volcano.plumbing;
+            p.intrude(Plumbing.Intrusion.DIKE, 4e5, 1500);
+            Dike dike = p.dikes().get(0);
+            assertTrue(rig.volcano.set(Settings.SCALE_SHEET_DISPLAY_THICKNESS, Math.min(1, Math.max(dike.openingM, dike.thicknessM()) / 2)).applied());
+            rig.settle();
+            Set<Long> blocks = drawn(rig, -40, -64, -40, 39, 100, 39);
+            assertFalse(blocks.isEmpty());
+            double block = rig.volcano.domain().scale.horizontalMetresPerBlock();
+            double lean = Math.hypot(dike.tipX - dike.baseX, dike.tipZ - dike.baseZ) * block / (dike.tipM - dike.baseM);
+            assertTrue(lean < 0.5, "a steep blade: " + lean);
+            // the wall normal of a steep blade is horizontal, across the strike (cos, sin): along x where the strike runs more along z
+            byte expected = Math.abs(Math.sin(dike.strikeRad)) > Math.abs(Math.cos(dike.strikeRad)) ? HostWorld.AXIS_X : HostWorld.AXIS_Z;
+            assertEquals(expected, BlockExpression.sheetAxis(dike, block));
+            p.freeze();
+            rig.settle();
+            for (long b : blocks) assertEquals(expected, rig.world.axis(CavityFlow.x(b), CavityFlow.y(b), CavityFlow.z(b)),
+                    "the block at " + CavityFlow.x(b) + " " + CavityFlow.y(b) + " " + CavityFlow.z(b));
+        }
+    }
+
+    /** The axis of a sheet's columns from its walls alone: strike, rise and lean. */
+    @Test
+    void theSheetAxisIsNormalToTheWalls() throws IOException {
+        try (ExpressRig rig = new ExpressRig()) {
+            rig.volcano.plumbing.intrude(Plumbing.Intrusion.DIKE, 4e5, 1500);
+            walls(rig.volcano.plumbing.dikes().get(0));
+        }
+    }
+
+    private static void walls(Dike d) {
+        d.baseX = d.baseZ = d.tipX = d.tipZ = d.lateralM = 0;
+        d.baseM = -2000;
+        d.tipM = -1000;
+        d.strikeRad = 0; // walls are planes of z
+        assertEquals(HostWorld.AXIS_Z, BlockExpression.sheetAxis(d, 10));
+        d.strikeRad = Math.PI / 2; // walls are planes of x
+        assertEquals(HostWorld.AXIS_X, BlockExpression.sheetAxis(d, 10));
+        d.strikeRad = Math.PI / 4 - 0.01;
+        assertEquals(HostWorld.AXIS_Z, BlockExpression.sheetAxis(d, 10));
+        // striking along x and leaning far over in z: its walls are nearly flat, the columns nearly upright
+        d.strikeRad = 0;
+        d.tipZ = 1000;
+        assertEquals(HostWorld.AXIS_Y, BlockExpression.sheetAxis(d, 10));
+        // a sill's walls are horizontal; a conduit's columns are radial and stand upright
+        assertEquals(HostWorld.AXIS_Y, BlockExpression.sheetAxis(new Object(), 10));
     }
 
     @Test

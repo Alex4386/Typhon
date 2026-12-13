@@ -97,7 +97,7 @@ public final class BlockExpression implements Engine {
         /** Masks of a section without magma cells (a cavity flow in open air), and what its sheet blocks freeze to (as {@link MagmaCells.Section#sheetSilica}). */
         long[] sheet, sheetMush;
         float[] sheetSilica;
-        byte[] sheetGrain;
+        byte[] sheetGrain, sheetAxis;
         /** Observed since it loaded: {@link #kinds} is what its blocks are. */
         boolean open, requested, wanted, queued, nearBody;
         /** Counted in {@link #drawnChunks}: something is drawn in it, or is being. */
@@ -842,13 +842,18 @@ public final class BlockExpression implements Engine {
 
     /** Queues one block of the magma class. False when the tick's allowance is used up. */
     private boolean put(Open o, int local, BlockKind kind, byte mode, boolean sheetLayer) {
+        return put(o, local, kind, mode, HostWorld.AXIS_Y, sheetLayer);
+    }
+
+    /** {@link #put(Open, int, BlockKind, byte, boolean)} with the block's axis. */
+    private boolean put(Open o, int local, BlockKind kind, byte mode, byte axis, boolean sheetLayer) {
         if (writer.allowance(BlockWriter.MAGMA) <= 0) {
             starved = true;
             return false;
         }
         written++;
         int x = (o.sx << 4) + Keys.localX(local), y = (o.sy << 4) + Keys.localY(local), z = (o.sz << 4) + Keys.localZ(local);
-        writer.place(BlockWriter.MAGMA, x, y, z, kind, mode);
+        writer.place(BlockWriter.MAGMA, x, y, z, kind, mode, axis);
         o.inFlight++;
         if (sheetLayer) set(o.pendingSheet, local);
         else clear(o.pendingSheet, local);
@@ -1130,7 +1135,7 @@ public final class BlockExpression implements Engine {
                 if (wanted && !has) {
                     if (NATURAL[kinds[local]] && !put(o, local, mush ? BlockKind.MOLTEN_CRUST : BlockKind.LAVA, BlockWriter.MODE_NATURAL, true)) return false;
                 } else if (has && !wanted) {
-                    if (!put(o, local, rockAt(o, sec, local), BlockWriter.MODE_OWN, true)) return false;
+                    if (!put(o, local, rockAt(o, sec, local), BlockWriter.MODE_OWN, axisAt(o, sec, local), true)) return false;
                 } else if (has && get(sheetMush, local) != mush) {
                     if (!put(o, local, mush ? BlockKind.MOLTEN_CRUST : BlockKind.LAVA, BlockWriter.MODE_OWN, true)) return false;
                 }
@@ -1139,11 +1144,15 @@ public final class BlockExpression implements Engine {
         return true;
     }
 
-    /** Keeps what a wanted sheet block freezes to: the silica of the sheet that wants it, and the grain class of its half-thickness. */
+    /**
+     * Keeps what a wanted sheet block freezes to: the silica of the sheet that wants it, the grain
+     * class of its half-thickness, and the axis its columns grow along ({@link #sheetAxis}).
+     */
     private void keepSheetRock(Open o, MagmaCells.Section sec, int local) {
         int id = owner[local];
         if (id <= 0 || id > owners.size()) return;
-        Object ref = owners.get(id - 1).ref;
+        Item item = owners.get(id - 1);
+        Object ref = item.ref;
         double silica, half;
         if (ref instanceof Sheet sheet) {
             silica = sheet.composition.silicaWt();
@@ -1155,27 +1164,68 @@ public final class BlockExpression implements Engine {
             return;
         }
         float[] silicas;
-        byte[] grains;
+        byte[] grains, axes;
         if (sec != null) {
             if (sec.sheetSilica == null) {
                 sec.sheetSilica = new float[4096];
                 sec.sheetGrain = new byte[4096];
+                sec.sheetAxis = new byte[4096];
             }
             silicas = sec.sheetSilica;
             grains = sec.sheetGrain;
+            axes = sec.sheetAxis;
         } else {
             if (o.sheetSilica == null) {
                 o.sheetSilica = new float[4096];
                 o.sheetGrain = new byte[4096];
+                o.sheetAxis = new byte[4096];
             }
             silicas = o.sheetSilica;
             grains = o.sheetGrain;
+            axes = o.sheetAxis;
         }
         byte grain = MagmaCells.grainCode(IgneousRock.grain(half));
-        if (silicas[local] == (float) silica && grains[local] == grain) return;
+        ScaleDomain domain = item.plumbing.domain();
+        byte axis = sheetAxis(ref, domain == null ? 1 : domain.scale.horizontalMetresPerBlock());
+        if (silicas[local] == (float) silica && grains[local] == grain && axes[local] == axis) return;
         silicas[local] = (float) silica;
         grains[local] = grain;
+        axes[local] = axis;
         if (sec != null) cells.dirty(sec);
+    }
+
+    /**
+     * The axis the columns of a frozen sheet grow along: normal to its walls, the cooling surfaces
+     * (DeGraff &amp; Aydin 1987), as the block axis nearest that normal. A dike's walls hold its strike
+     * and its rise from base to tip (its dip); a sill's are horizontal. A conduit cools inward from a
+     * cylinder, so its columns are radial and have no one axis: they stand upright, as cavity flows do.
+     */
+    static byte sheetAxis(Object ref, double metresPerBlock) {
+        if (!(ref instanceof Dike d)) return HostWorld.AXIS_Y;
+        double sx = Math.cos(d.strikeRad), sz = Math.sin(d.strikeRad);
+        double lx = (d.tipX - d.baseX) * metresPerBlock, ly = d.tipM - d.baseM, lz = (d.tipZ - d.baseZ) * metresPerBlock;
+        double nx, ny, nz;
+        if (ly > 0) {
+            // the strike crossed with the rise
+            nx = -sz * ly;
+            ny = sz * lx - sx * lz;
+            nz = sx * ly;
+        } else {
+            // a blade without height stands vertical
+            nx = -sz;
+            ny = 0;
+            nz = sx;
+        }
+        double ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+        if (ay > ax && ay > az) return HostWorld.AXIS_Y;
+        return ax >= az ? HostWorld.AXIS_X : HostWorld.AXIS_Z;
+    }
+
+    /** The axis kept for a block of a frozen sheet ({@link #keepSheetRock}); upright without a record. */
+    private static byte axisAt(Open o, MagmaCells.Section sec, int local) {
+        if (sec != null && sec.sheetGrain != null && sec.sheetGrain[local] > 0) return sec.sheetAxis[local];
+        if (o.sheetGrain != null && o.sheetGrain[local] > 0) return o.sheetAxis[local];
+        return HostWorld.AXIS_Y;
     }
 
     /**

@@ -80,10 +80,11 @@ public final class MagmaCells {
         public final byte[] grain;
         /**
          * Per block, for the display blocks of sheets ({@code sheet}): the SiO2 (wt%) and grain class
-         * (as {@link #grain}) of the sheet that last wanted the block, what it freezes to. Null until used.
+         * (as {@link #grain}) of the sheet that last wanted the block, what it freezes to, and the axis
+         * its columns grow along ({@code HostWorld.AXIS_*}). Null until used.
          */
         public float[] sheetSilica;
-        public byte[] sheetGrain;
+        public byte[] sheetGrain, sheetAxis;
         /** {@code ore.cells}: the ore booked to cells of this section, by cell index ({@link OreCell}); null while there is none. */
         public Int2ObjectOpenHashMap<OreCell> ore;
         /** The heat field's clock for this section when its cells were last looked at. */
@@ -144,6 +145,7 @@ public final class MagmaCells {
             sheetMush = o.sheetMush != null ? o.sheetMush.clone() : null;
             sheetSilica = o.sheetSilica != null ? o.sheetSilica.clone() : null;
             sheetGrain = o.sheetGrain != null ? o.sheetGrain.clone() : null;
+            sheetAxis = o.sheetAxis != null ? o.sheetAxis.clone() : null;
         }
 
         public boolean member(int i) {

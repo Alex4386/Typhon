@@ -66,6 +66,13 @@ class MagmaMetalsTest {
         int y = -20;
         cells.intrude(0, y, 0, 0.6 * rig.domain.grid.volumeM3(y), new Magma(50, 1200, 0.5, 0, 0, 0, RICH), y);
         MagmaCells.Section sec = cells.sectionAt(0, y, 0);
+        // a frozen sheet's record: its silica, grain and the axis of its columns
+        sec.sheetSilica = new float[4096];
+        sec.sheetGrain = new byte[4096];
+        sec.sheetAxis = new byte[4096];
+        sec.sheetSilica[7] = 52;
+        sec.sheetGrain[7] = 1;
+        sec.sheetAxis[7] = me.alex4386.typhon.core.platform.HostWorld.AXIS_Z;
         MagmaLayer layer = new MagmaLayer(rig.domains);
         MagmaLayer.Region region = layer.empty(0);
         region.sections.put(0, sec);
@@ -76,6 +83,8 @@ class MagmaMetalsTest {
         assertNotNull(read);
         int i = sec.domain.grid.cell(0, y, 0);
         assertEquals(sec.metals(i, Magma.Metals.BASALT), read.metals(i, Magma.Metals.BASALT));
+        assertEquals(me.alex4386.typhon.core.platform.HostWorld.AXIS_Z, read.sheetAxis[7]);
+        assertEquals(52f, read.sheetSilica[7]);
     }
 
     /** A save's snapshot writes what write would have written when it was taken, whatever the section does after. */
