@@ -221,7 +221,14 @@ Grain size gives three classes. Each silica range has a kind in each class.
   - ties go to Y, then to X before Z. In a corner the columns fan out, which a block cannot show;
   - warm lava rock of an older flow beside the block counts as the body. It drops out of `lava.ground` once it is cold (`coldRockK`), and is a wall from then on;
   - pillow basalt takes the axis too: radial pillow joints are also normal to the cooling surface, but at a scale below a block.
-- Not done: intrusions. Their blocks (`smooth_basalt` and the mod's dolerite and gabbro) have no axis, so a dike's flat-lying columns would not show.
+- Intrusions, as built (products G1): a frozen dike or sill passes the normal of its walls.
+  - `BlockExpression.sheetAxis`: a dike's walls hold its strike and its rise from base to tip; a
+    sill's walls are horizontal. The axis is kept per block with the sheet's silica and grain
+    (`MagmaCells.Section.sheetAxis`, saved in `magma.cells` version 6).
+  - A conduit cools inward from a cylinder, so its columns are radial: it stays upright (flag), as
+    cavity flows do.
+  - Only blocks with an axis show it. A fine mafic dike is `basalt` and does; `smooth_basalt` and the
+    mod's dolerite and gabbro have none.
 
 #### Intrusions and sheets (`field/PhaseModel`, `express/BlockExpression`)
 
@@ -766,6 +773,21 @@ Review fixes, 2026-12-11:
 - Fabric client: `ClientPalette` keeps the level its overlay is for, and clears it when a chunk or block of another level arrives, before the client's next tick.
 - Tests: `SegregationTest.magnetiteSaturatesAtItsAnchorsAndNotNearTheLiquidusOfPlainBasalt`, `tiMagnetiteDissolvesAsItGrew`; `OreTableTest.disseminatedSulfideIsCountedOnce`; `PaletteCellsTest.aBlockTheHostRefusedKeepsWhatItWas`, `aBlockChangedByAPlayerLosesItsEntryEvenWithTheSameId`, `aLateChangeLeavesANewerBooking`; game test `powderPlacedWhereOurAshWasHardens`.
 
+Products G1, 2026-12-14:
+- `HostWorld.place` takes a silica class per block (`Palette.SilicaClass` ordinal; null is all
+  `NONE`). `BlockWriter.place(..., axis, silica)` carries it; `PaletteWorld` books the class.
+- `Palette.placedId(kind, class)` is the vanilla id; Paper `TyphonHost` and Fabric `FabricWorld` build
+  their block tables from it by kind and class. A classed kind given `NONE` where its classes differ
+  (ash) is refused with an error, as before.
+- So core can place `ASH` by composition. In the mode each class is its own powder and the store
+  keeps the class. Outside it the mod's `typhon:ash` still drops the class (flag stays, see
+  `Palette.vanillaOf`).
+- Lava does not pass a class: its obsidian is one block for every class, and booking it would grow
+  the store for nothing.
+- Tests: `PaletteCellsTest.ashOfEachClassReadsBackWithItsClass`, game test
+  `ashIsPlacedByItsSilicaClass`; for the dike axis `BlockExpressionTest.aFrozenDikesColumnsStandNormalToItsWalls`
+  and `theSheetAxisIsNormalToTheWalls`.
+
 Each step is small and leaves the build green.
 
 1. Core `Palette` table for today's kinds. Both hosts build their maps from it. No change in placed blocks. Test: every non-void kind has density > 0.
@@ -782,7 +804,7 @@ Each step is small and leaves the build green.
 12. `ore.cells` additions and booking at freeze; ore entries placed in the pluton `put`; `OreTable` for wall rock; the write behind the gate decided in question 1.
 13. Fabric blocks and assets; the mode as an install config; the conversion command over section palettes.
 14. Fabric side of the store, side channel, and client-side block replacement (after 13, with its own compatibility check).
-15. An axis argument on `HostWorld.place`, so basalt columns stand at right angles to the cooling surface. Without it they stay axis Y. Done for lava; see "Column axis".
+15. An axis argument on `HostWorld.place`, so basalt columns stand at right angles to the cooling surface. Without it they stay axis Y. Done for lava, and for dikes and sills in products G1; see "Column axis".
 16. Reserved kinds (pumice, scoria and clinker, ash fall, ash welding, sinter, argillic, residual silica, skarn, peridotite) come with the stages that produce them.
 
 Steps 1–7 and 8–12 are independent tracks. Steps 13–14 depend on 1 and 3. Step 14 depends on 13.

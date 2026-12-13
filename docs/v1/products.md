@@ -2,8 +2,8 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. Nothing of it is built yet. The note
-stays in `docs/v1/` while the stage is in progress.
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 is built (see its "As built");
+nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
 It does not repeat the research. The models, sources and costs are in
@@ -193,6 +193,34 @@ internally; a placed `ASH` of each class reads back with its class; a frozen dik
 the axis normal to its strike. Hosts: Paper and Fabric `place` with silica. Deletes: nothing.
 Decisions: none beyond the rules. S8 leftover: "columnar-joint axis of frozen dikes and sills"
 (`s8-design.md`, "v0-parity rows").
+
+As built, 2026-12-14:
+
+- `core/StateHash`: `unit(seed, x, y, z, stream)`, a column overload (y 0), `bits` and `mix`
+  (the SplitMix64 finaliser). The y term is new, so a column gives what `SiteSurvey.unit` gave:
+  site draws did not change. `BlockExpression.hash` (the rank jitter) is not moved onto it yet;
+  doing so would change which blocks of a cell are drawn.
+- `VentOutput`: `jetSpeedMPerS`, `burstSpeedMPerS`, `grainMedianM`, `grainSigmaPhi`,
+  `carriedSizeM`, `exitGasFraction`, `exitTemperatureK`, `fragmentationDepthM`, `porosity`,
+  `residualWaterWt`. `add` takes them from the first part, like the other sizes; `scaleRates`
+  leaves them.
+  - Without fragmentation the median is the fluid clot size, the carried size and depth are 0,
+    the porosity is the lava's vesicles at the vent and the water is what stays dissolved there.
+  - Deviation: the exit temperature is the magma's. The conduit is lumped and has no cooling by
+    gas expansion (flag; P1 may need one).
+- Silica on `place`: `HostWorld.place(..., axes, silica)` is the one abstract bulk write; the
+  `refused` form is `(..., axes, silica, refused)`. Details in `block-palette.md`, "As built".
+  Lava passes no class (its obsidian is one block for all classes).
+- `PlumbingEvent.HydrothermalExplosion` has `rimM` between the crater radius and the overpressure.
+- Sheet axes: `BlockExpression.sheetAxis`. A dike's normal is its strike crossed with its rise from
+  base to tip, in metres, then the nearest block axis. Sills are upright. Conduits stay upright too:
+  their columns are radial (flag). The axis is kept per block with the sheet's silica and grain,
+  and saved (`magma.cells` version 6).
+- Tests: `StateHashTest`, `VentOutputExportsTest`, `PlumbingEventsTest.aHydrothermalExplosionCarriesItsRim`,
+  `PaletteCellsTest.ashOfEachClassReadsBackWithItsClass`,
+  `BlockExpressionTest.aFrozenDikesColumnsStandNormalToItsWalls` and `theSheetAxisIsNormalToTheWalls`,
+  the layer round trip in `MagmaMetalsTest`, and the Fabric game test `ashIsPlacedByItsSilicaClass`.
+- No settings were added, and no budget: nothing here runs per tick beyond what did before.
 
 ### G2: fluorine in the magma composition (G-fluorine)
 
