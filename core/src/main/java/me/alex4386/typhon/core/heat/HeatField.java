@@ -301,6 +301,22 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         return sec;
     }
 
+    /**
+     * Whether {@link #section} would read the section's region from disk now: it is on disk and not in
+     * memory. Its read is then queued with the regions the field reads in its own step (off the world's
+     * thread, taken up within the budget), so a caller with a budget of time can come back for it later.
+     */
+    public boolean onDisk(long key) {
+        if (known.isEmpty() || lastSection != null && lastKey == key || sections.containsKey(key)) return false;
+        long regionKey = Keys.regionOfSection(key);
+        if (regions.containsKey(regionKey) || !known.contains(regionKey)) return false;
+        if (wanted.add(regionKey)) toLoad.enqueue(regionKey);
+        return true;
+    }
+
+    /** Regions {@link #onDisk} queued for reading, until they are read. */
+    private final LongOpenHashSet wanted = new LongOpenHashSet();
+
     /** The sections in memory whose region comes within {@code range} blocks of x, z: one test per region, then its sections. */
     public void sectionsNear(double x, double z, double range, java.util.function.Consumer<HeatSection> each) {
         for (HeatLayer.Region region : regions.values()) {
@@ -371,6 +387,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
         HeatLayer.Region region = layer.region(regionKey);
         regions.put(regionKey, region);
         known.add(regionKey);
+        wanted.remove(regionKey);
         for (HeatSection sec : region.sections.values()) sec.region = region;
         if (!region.sections.isEmpty()) {
             region.toAdopt = new java.util.ArrayDeque<>(region.sections.values());

@@ -98,6 +98,14 @@ public final class SurfaceModel implements RegionLayer<SurfaceModel.Patch> {
         return patches.region(key(x, z)); // the store keeps the region asked last at hand
     }
 
+    /**
+     * Whether what is known of the column is on disk and not read yet: its read is then started off
+     * the world's thread, and asking for the column now would wait for the disk.
+     */
+    public boolean onDisk(int x, int z) {
+        return !patches.request(key(x, z));
+    }
+
     /** Whether the block column is the one its column cell is observed through. */
     public static boolean representative(int x, int z) {
         return (x & CELL - 1) == CELL >> 1 && (z & CELL - 1) == CELL >> 1;

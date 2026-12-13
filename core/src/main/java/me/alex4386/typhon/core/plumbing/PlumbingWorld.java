@@ -175,6 +175,14 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
 
     // ---- what a volcano asks of the world ----
 
+    /**
+     * Whether the observed ground at a column is still on disk: its read is started off the world's
+     * thread, and {@link #surfaceM} would wait for it now.
+     */
+    boolean surfaceOnDisk(int x, int z) {
+        return surface.onDisk(x, z);
+    }
+
     /** Elevation of the ground at a column (m), or NaN where nobody has seen it. */
     double surfaceM(ScaleDomain domain, int x, int z) {
         if (!surface.observed(x, z)) return Double.NaN;
@@ -488,6 +496,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             cells.due.remove(key);
             MagmaCells.Section sec = cells.sections.get(key);
             if (sec == null) continue;
+            if (budget.timed() && heat.onDisk(key)) {
+                // its heat is still on disk: the heat field reads it off this thread, and the section waits for it
+                cells.due.add(key);
+                continue;
+            }
             HeatSection hs = heat.section(key);
             if (hs == null) continue;
             double stepped = heat.steppedToS(hs);

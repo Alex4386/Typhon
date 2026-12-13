@@ -2314,13 +2314,19 @@ public final class Plumbing {
         boolean step(StepBudget work) {
             int c = 1 << Deformation.CELL_SHIFT, patch = ground.length, perRing = StressField.RING_CELLS * StressField.RING_CELLS;
             int least = at + (at < patch ? STRESS_PATCH_CELLS : StressField.RING_CELLS);
+            // a budget of time does not wait for the disk: a column whose ground is still on disk is read off
+            // the world's thread, and the build goes on from it in a later step
+            boolean timed = work != null && work.timed();
             while (at < patch + ringM.length) {
                 if (at < patch) {
                     int i = at % STRESS_PATCH_CELLS, j = at / STRESS_PATCH_CELLS;
-                    ground[at] = world.surfaceM(domain, (cx0 + i) * c + c / 2, (cz0 + j) * c + c / 2);
+                    int x = (cx0 + i) * c + c / 2, z = (cz0 + j) * c + c / 2;
+                    if (timed && world.surfaceOnDisk(x, z)) return false;
+                    ground[at] = world.surfaceM(domain, x, z);
                 } else {
                     int r = at - patch, k = r / perRing + 1;
                     int[] cell = StressField.ringCell(cx0, cz0, half, k, r % perRing);
+                    if (cell != null && timed && world.surfaceOnDisk(cell[0] * c + c / 2, cell[1] * c + c / 2)) return false;
                     ringM[r] = cell == null ? Double.NaN : world.surfaceM(domain, cell[0] * c + c / 2, cell[1] * c + c / 2);
                 }
                 at++;
