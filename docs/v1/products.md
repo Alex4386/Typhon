@@ -2,8 +2,8 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 is built (see its "As built");
-nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 and G3 are built (see their
+"As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
 It does not repeat the research. The models, sources and costs are in
@@ -262,6 +262,48 @@ Code: `platform/BlockKind`, `platform/Palette`, `RockTable` rows (pumice density
 flagged), `block-palette.md`. Tests: palette tables in step with the doc; read map; powder in water
 stays powder on both hosts. Hosts: Fabric mod blocks, models and data generator
 (`TyphonDataGenerator`). Deletes: nothing. Decisions: D18.
+
+As built, 2026-12-14:
+
+- `BlockKind`: `PUMICE`, `RED_SCORIA`, `DEBRIS`, appended. All three are ground to lava and probes.
+- `Palette`: stand-ins `white_concrete_powder`, `blackstone`, `gravel`, mod blocks `typhon:pumice`,
+  `typhon:red_scoria`, `typhon:debris`.
+  - White powder now reads back as `ASH` without an entry (loose tephra, the nearest kind), and
+    `gravel` as `GRAVEL`, as the hosts already read it. Both had to be named for the read map test.
+  - Pumice has one entry for every class. A class it is placed with is kept in the store, as for
+    any kind; the mod block keeps none.
+- Lapilli: `Palette.lapilli(juvenile, silica)`. Juvenile clasts are `PUMICE` where intermediate or
+  felsic, `SCORIA` where mafic, by the kinds' definitions; lithic clasts `GRAVEL`. Vesicularity is
+  not used: dense juvenile clasts and basaltic reticulite are not told apart (flag).
+- `RockTable`:
+  - `RED_SCORIA` shares the `SCORIA` row: oxidation changes the colour, not the clasts (flag).
+  - `PUMICE` from porosity: glass 2350 kg/m³, clast vesicularity 0.75 (Houghton & Wilson 1989),
+    packing 0.6, so about 350 kg/m³ and porosity 0.85 (all verify, flagged in the code). This is
+    below the 400–1000 kg/m³ in `block-palette.md`, which fits poorly sorted beds. Silica 70.
+  - `DEBRIS`: 2000 kg/m³, porosity 0.25 (Glicken 1996, verify), 1e-5 m/s, loose; silica of the
+    crust, as the block does not keep its flank's.
+- Alteration: red scoria takes contact and acid rock as scoria does; pumice is argillised as ash
+  is (glass); debris as gravel (no rule). Red scoria hosts ore as the dark family.
+- Powder in water: no host change was needed. Paper's `BlockFormEvent` guard and Fabric's
+  `ConcretePowderBlockMixin` already skip any block with a store entry of its id, and pumice is
+  always booked (a stand-in).
+  - Deviation: pumice that falls into water sinks like ash. Real pumice floats; rafts are P15.
+- Fabric: `typhon:pumice` and `typhon:debris` are falling blocks with the properties of their
+  stand-ins (shovel); `typhon:red_scoria` is blackstone (pickaxe, base stone). Datagen output and
+  placeholder textures (`tools/textures/placeholders.py`) are committed.
+- Paper: the `Router` counts red scoria with the flow kinds, beside scoria.
+- `block-palette.md`: the lapilli row, a `DEBRIS` row, the mod block list.
+- Tests: `PaletteTest` (the new entries, fallbacks, lapilli, pumice row from porosity, and the
+  doc's rows against the palette), `PaletteCellsTest.depositKindsAreBookedAndReadBackExactly`
+  (the entry the guards look for), the Fabric game test `ourPumiceStaysPowderInWater`, and the
+  existing palette game tests, which now cover the three kinds in both runs.
+  - Paper has no live test of the guard; it is the same code path as ash's.
+  - `PhaseModelTest.everyBlockKindIsClassified` asked every rock for a bulk density above
+    500 kg/m³. A pumice bed is lighter than water, so for `PUMICE` alone the bound is now on its solid
+    (bulk over 1 − porosity). For the owner to check: this changes a test.
+  - The vanilla-compatibility game test run failed once in `theGroundIsReadInBulkAndHeated` (magma
+    mass booked) and passed on the next run, unchanged. Not touched here.
+- No settings and no budget: nothing here runs per tick.
 
 ### G4: deposit ledger, writer class, products engine, apply queue
 
