@@ -86,7 +86,14 @@ final class CoarseSprint {
     int[][] ringX, ringZ;
     /** Per cell (layer × rings + ring): temperature, magma fraction, its rock's melted fraction, frozen magma fraction, composition. */
     final double[] t, m, melted, pluton, silica, water, co2, sulfur;
-    final BlockKind[] law, rock;
+    final BlockKind[] law;
+    /**
+     * The rock of each layer where the field has not read the world: the material the field gives a
+     * cell it makes there ({@link HeatField#assumedMaterial}), not the site's crust column. The column
+     * stands in for the field and is written back into it, cell by cell in its own material; the
+     * crust column is what the dikes rise through.
+     */
+    final BlockKind[] rock;
     /** Magma volume each cell held at the start (m³): the write-back adds the difference. */
     final double[] startM3;
     /** Cells of the molten body. */
@@ -193,7 +200,7 @@ final class CoarseSprint {
             dy[i] = grid.dyM(y);
             centreM[i] = domain.scale.elevationM(y) + dy[i] / 2;
             bg[i] = heat.backgroundC(p.site.x, y, p.site.z);
-            rock[i] = crust.kindAt(centreM[i]);
+            rock[i] = assumedRock(y);
             perArea[i] = grid.volumeM3(y) / grid.areaTopM2();
         }
         // rings of the world's cell columns, out to the footprint plus the heat's reach over the sprint
@@ -229,6 +236,12 @@ final class CoarseSprint {
         // the rings and the world's state of the column are read over the steps that follow, within their budget ({@link #prepare})
         rowDz = -span;
         ringCount = new int[rings];
+    }
+
+    /** {@link #rock} of a block layer; the column holds no void, so where the field would take the site's column to be void, the crust column's kind. */
+    private BlockKind assumedRock(int y) {
+        BlockKind kind = heat.assumedMaterial(domain, p.site.x, y, p.site.z);
+        return RockTable.isVoid(kind) ? crust.kindAt(domain.scale.elevationM(y) + grid.dyM(y) / 2) : kind;
     }
 
     // ---- a write-back under way, saved and read ----
@@ -377,7 +390,7 @@ final class CoarseSprint {
             int y = bottomY + i;
             dy[i] = grid.dyM(y);
             centreM[i] = domain.scale.elevationM(y) + dy[i] / 2;
-            rock[i] = crust.kindAt(centreM[i]);
+            rock[i] = assumedRock(y);
             perArea[i] = grid.volumeM3(y) / grid.areaTopM2();
         }
         numbers(o, "bg", bg);

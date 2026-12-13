@@ -608,16 +608,33 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     private void guess(HeatSection sec, short[] before) {
         CellGrid grid = sec.domain.grid;
         int layer = grid.layer, floor = bottomY.getAsInt();
-        byte rock = (byte) BlockKind.ROCK.ordinal(), air = (byte) BlockKind.AIR.ordinal();
         for (int j = 0; j < 16; j++) {
             int y = (sec.sy << 4) + j;
             for (int c = 0; c < layer; c++) {
                 int i = j * layer + c;
-                byte kind = y > sec.top[c] || floor != HostWorld.UNKNOWN && y < floor ? air : rock;
+                byte kind = (byte) guessed(y, sec.top[c], floor).ordinal();
                 if (before != null) remat(sec, i, j, kind);
                 else sec.mat[i] = kind;
             }
         }
+    }
+
+    /** The material {@link #guess} gives a cell at a height, under a column top and over the melt-source level. */
+    private static BlockKind guessed(int y, int top, int floor) {
+        return y > top || floor != HostWorld.UNKNOWN && y < floor ? BlockKind.AIR : BlockKind.ROCK;
+    }
+
+    /**
+     * The material the field takes the cell of a block to be until a read of the world says otherwise:
+     * what a section it makes there starts with ({@link #guess}), whether or not it holds one now. A
+     * model that stands in for the field where it holds no section (the coarse sprint) steps that rock.
+     */
+    public BlockKind assumedMaterial(ScaleDomain domain, int x, int y, int z) {
+        CellGrid grid = domain.grid;
+        int half = (1 << grid.shift) >> 1;
+        int cx = (x >> grid.shift << grid.shift) + half, cz = (z >> grid.shift << grid.shift) + half;
+        int top = Math.clamp(surface.topY(cx, cz, domain.scale.datumY()), Short.MIN_VALUE, Short.MAX_VALUE);
+        return guessed(y, top, bottomY.getAsInt());
     }
 
     /** Changes the material of one cell, keeping its temperature and booking what that does to the energy. */
