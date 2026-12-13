@@ -132,7 +132,7 @@ public class TyphonGameTest {
         // but the folder, as the Paper plugin would after the world was copied to it.
         long uid = volcano.core.uid();
         double radius = volcano.conduit().radiusM;
-        TyphonMod.save();
+        TyphonMod.save(true);
         Path file = world.saveDirectory().resolve("typhon").resolve("volcanoes").resolve("gametest").resolve("volcano.json");
         in.runtime().store.volcanoes().names(); // waits for the writer
         helper.assertTrue(Files.isRegularFile(file), "volcano.json is in the dimension's typhon folder: " + file);
@@ -154,7 +154,7 @@ public class TyphonGameTest {
         server.getCommands().performPrefixedCommand(source, "volcano gametest stop");
         helper.assertTrue(loaded.conduit() == null && !loaded.erupting(), "stop closes the conduit");
         server.getCommands().performPrefixedCommand(source, "volcano gametest delete");
-        TyphonMod.save();
+        TyphonMod.save(true);
         helper.assertTrue(!TyphonMod.volcanoes.containsKey("gametest")
                 && !TyphonMod.dimension(level).runtime().store.volcanoes().names().contains("gametest"), "deleted, with its folder");
         helper.succeed();
