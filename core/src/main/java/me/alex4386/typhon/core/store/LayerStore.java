@@ -196,17 +196,20 @@ public final class LayerStore<R> {
     /**
      * Works off a queue of regions an engine wants in memory: each is {@link #request requested}, and
      * those read are handed to {@code load} (which takes them up) while the budget lasts. The others
-     * go back to the queue, in order, for the next step.
+     * go back to the queue, in order, for the next step. One region read is taken up (or a piece of
+     * it parsed) in every call, even with a budget spent before it began: an engine whose share of
+     * the tick the engines before it took still gets on with its reads, which others may wait for.
      *
      * @param held whether the engine holds the region already (it is skipped)
      */
     public void takeRead(it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue queue, java.util.function.LongPredicate held,
                          java.util.function.LongConsumer load, me.alex4386.typhon.core.job.StepBudget budget) {
+        boolean took = false;
         for (int n = queue.size(); n > 0; n--) {
             long key = queue.dequeueLong();
             if (held.test(key)) continue;
             // a budget without a clock waits for the read: such runs take regions up in the same steps on every machine
-            if (budget.spent() || !request(key) && budget.timed()) {
+            if (budget.spent() && took || !request(key) && budget.timed()) {
                 queue.enqueue(key);
                 continue;
             }
@@ -216,6 +219,7 @@ public final class LayerStore<R> {
                 return;
             }
             load.accept(key);
+            took = true;
             budget.work(me.alex4386.typhon.core.job.StepBudget.SAMPLE);
         }
     }
