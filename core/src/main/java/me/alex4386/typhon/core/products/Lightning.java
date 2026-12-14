@@ -20,12 +20,13 @@ import java.util.Map;
  * strikes to the ground, from the ash the eruption column carries up.
  *
  * <p>Charge comes with the fragments (fracture and collision, Thomas et al. 2010; Cimarelli et al. 2022),
- * so every rate is tied to the ash. Two stores per vent, in kg of ash:
+ * so every rate is tied to the ash. Two stores per vent:
  * <ul>
- * <li>A, the ash rising in the column: dA/dt = Ṁ − A/t_r, with Ṁ the ash the buoyant column takes up
- * and t_r {@code lightning.riseTime};
- * <li>B, the charged plume: dB/dt = S − B/t_c, fed at S = (A + τ · max(0, dA/dt)) / t_r and cleared
- * over t_c {@code lightning.chargeLife}.
+ * <li>A, the ash rising in the column (kg): dA/dt = Ṁ − A/t_r, with Ṁ the ash the buoyant column takes
+ * up and t_r {@code lightning.riseTime};
+ * <li>B, the charge of the plume, counted in kg of ash at the steady yield: dB/dt = S − B/t_c, fed at
+ * S = (A + τ · max(0, dA/dt)) / t_r and cleared over t_c {@code lightning.chargeLife}. B is not a mass:
+ * the growth term τ · dA/dt adds charge while the column grows (flag: a fit, see below).
  * </ul>
  * Flashes and strikes are owed at yield · B / t_c. That is yield · Ṁ at a steady eruption, more while the
  * plume grows (Kelud 2014: the rate rose in the first 30–40 min and fell below 2 strokes a minute once
@@ -42,13 +43,26 @@ import java.util.Map;
  * base. Strikes take that point's column; the host's own rules (highest block, lightning rods) choose
  * within it. No dice.
  *
- * <p>Budget: O(1) per vent per tick, plus one hash per event. A tick's events beyond {@link #MAX_EVENTS}
- * per vent and kind are merged into that many effects that stand for several each: nothing owed is dropped.
+ * <p>The growth term is a fit, flagged: τ was fitted to Kelud's rise over its first 30–40 min with an
+ * assumed linear ramp of Ṁ, and at Augustine most of the fitted flashes come from it. A faster onset
+ * owes more at once (a step to 1e8 kg/s owes some 150 strikes in its first five minutes); the max(0, ·)
+ * keeps a waning column from taking charge away. Both wait for a charging model with a source.
+ *
+ * <p>Budget: O(1) per vent per tick, plus one hash per event. The effects of a tick are at most
+ * {@link #MAX_EVENTS} per kind for the whole world, shared among the vents that owe whole events in
+ * turn; what a vent owes beyond its share is merged into its effects, so nothing owed is dropped. A
+ * vent whose charge has cleared hands its last fractions to the world's carry, which the next vent to
+ * fire takes up.
  * The state is not saved: a world that reopens starts with uncharged plumes, as the umbrella's age does.
  */
 public final class Lightning implements ColumnListener, ProductsEngine.Phase {
-    /** Effects of one kind per vent per tick at most; more are merged into these (presentation, not physics). */
+    /** Effects of one kind per world and tick at most; more are merged into these (presentation, not physics). */
     public static final int MAX_EVENTS = 16;
+    /**
+     * A vent is let go once what its stores would still owe is under this share of an event: its last
+     * fractions go to the world's carry (numerical: bounds the vents kept, drops nothing).
+     */
+    static final double SETTLE_EVENTS = 1e-3;
 
     /** Hash streams of a position. */
     private static final int ALONG = 0, RADIUS = 1, ANGLE = 2;
@@ -75,6 +89,10 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
 
     private final Map<String, Vent> vents = new LinkedHashMap<>();
     private double lastClockS = Double.NaN;
+    /** Fractions of flashes and strikes owed by vents let go; the next vent to fire takes them up. */
+    private double carryFlashes, carryStrikes;
+    /** Turns of the per-tick share of effects among the vents. */
+    private long turn;
 
     /** Totals since this was made: flashes, strikes and vent discharges owed (whole or not), for tests and books. */
     public double flashesOwedTotal, strikesOwedTotal, sparksTotal;
@@ -148,32 +166,68 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
     public void step(double clockS, StepBudget budget) {
         double dt = Double.isNaN(lastClockS) ? 0 : Math.max(0, clockS - lastClockS);
         lastClockS = clockS;
+        // the vents with whole events to fire share this tick's effects, in turn
+        int firing = 0;
+        for (Vent v : vents.values()) {
+            if (!v.fed && dt > 0) charge(v, 0, dt); // a vent that did not erupt this tick: its charge only clears
+            v.fed = false;
+            if (v.centreline == null) continue;
+            if (carryFlashes > 0 || carryStrikes > 0) {
+                v.flashes += carryFlashes;
+                v.strikes += carryStrikes;
+                carryFlashes = carryStrikes = 0;
+            }
+            if (v.flashes >= 1 || v.strikes >= 1) firing++;
+        }
+        int slot = 0;
+        long first = firing > 0 ? Math.floorMod(turn, firing) : 0;
+        turn++;
         for (Iterator<Vent> it = vents.values().iterator(); it.hasNext(); ) {
             Vent v = it.next();
             budget.work(1);
-            // a vent that did not erupt this tick: its charged ash only clears
-            if (!v.fed && dt > 0) charge(v, 0, dt);
-            v.fed = false;
             if (v.sparks >= 1) {
                 double n = Math.floor(v.sparks);
                 v.sparks -= n;
                 emit(WorldEffect.VENT_SPARKS, v.x, v.topY, v.z, (float) n);
                 sparkEffects++;
             }
-            if (v.centreline != null && !budget.spent()) {
-                v.flashes = fire(v, WorldEffect.FLASH, v.flashes, budget);
-                v.strikes = fire(v, WorldEffect.STRIKE, v.strikes, budget);
+            if (v.centreline != null && (v.flashes >= 1 || v.strikes >= 1)) {
+                // MAX_EVENTS shared among the firing vents: every vent gets its share, the remainder goes round in turn
+                long place = Math.floorMod(slot++ - first, firing);
+                int share = (int) (MAX_EVENTS / firing + (place < MAX_EVENTS % firing ? 1 : 0));
+                if (share > 0 && !budget.spent()) {
+                    v.flashes = fire(v, WorldEffect.FLASH, v.flashes, share, budget);
+                    v.strikes = fire(v, WorldEffect.STRIKE, v.strikes, share, budget);
+                }
             }
-            if ((v.risingKg * (1 + v.growthS / v.riseS) + v.chargedKg) * Math.max(v.flashYield, v.groundYield) < 1e-3 && v.flashes < 1 && v.strikes < 1 && v.sparks < 1)
-                it.remove(); // what is left would owe under a thousandth of an event: it goes, with the fractions owed
+            double left = (v.risingKg * (1 + v.growthS / v.riseS) + v.chargedKg) * Math.max(v.flashYield, v.groundYield);
+            if (left < SETTLE_EVENTS && v.flashes < 1 && v.strikes < 1 && v.sparks < 1) {
+                // what is left would owe under a thousandth of an event: the vent goes, its fractions stay owed to the world;
+                // where they make a whole event with the carry, the vent stays to fire it
+                double f = v.flashes + carryFlashes, st = v.strikes + carryStrikes;
+                if (f >= 1 || st >= 1) {
+                    v.flashes = f;
+                    v.strikes = st;
+                    carryFlashes = carryStrikes = 0;
+                } else {
+                    carryFlashes = f;
+                    carryStrikes = st;
+                    it.remove();
+                }
+            }
         }
     }
 
-    /** Fires the whole events owed of a kind, merged into at most {@link #MAX_EVENTS} effects; returns what stays owed. */
-    private double fire(Vent v, WorldEffect kind, double owed, StepBudget budget) {
+    /** Flashes and strikes owed by vents let go, not fired yet. */
+    public double carried() {
+        return carryFlashes + carryStrikes;
+    }
+
+    /** Fires the whole events owed of a kind, merged into at most {@code most} effects; returns what stays owed. */
+    private double fire(Vent v, WorldEffect kind, double owed, int most, StepBudget budget) {
         double whole = Math.floor(owed);
         if (whole < 1) return owed;
-        int n = (int) Math.min(whole, MAX_EVENTS);
+        int n = (int) Math.min(whole, most);
         double each = whole / n;
         float[] line = v.centreline;
         int points = line.length / 4;

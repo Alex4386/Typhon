@@ -194,4 +194,31 @@ class LightningTest {
         assertTrue(count[0] <= Lightning.MAX_EVENTS, count[0] + " flash effects");
         assertEquals(Math.floor(l.flashesOwedTotal), flashes[0], 1e-3 * flashes[0]);
     }
+
+    @Test
+    void manyVentsShareTheWorldsEffectsAndKeepWhatTheyOwe() {
+        Lightning l = new Lightning();
+        int vents = 40;
+        double[] fired = {0};
+        int most = 0;
+        for (int tick = 0; tick < 2000; tick++) {
+            for (int v = 0; v < vents && tick < 300; v++)
+                l.step(1, "v" + v, 1000 * v, 100, 0, out(1e8, PLINIAN), 20_000, TICK_S, SCALE, settings);
+            l.step((tick + 1) * TICK_S, StepBudget.unlimited());
+            int[] count = {0};
+            l.drainEffects((kind, x, y, z, intensity) -> {
+                if (kind == WorldEffect.VENT_SPARKS) return;
+                fired[0] += intensity;
+                if (kind == WorldEffect.FLASH) count[0]++;
+            });
+            most = Math.max(most, count[0]);
+        }
+        assertTrue(most <= Lightning.MAX_EVENTS, most + " flash effects in a tick, for the world");
+        // nothing owed is lost: what was not fired is still owed by a vent or carried
+        double owed = l.flashesOwedTotal + l.strikesOwedTotal;
+        assertTrue(fired[0] > 0.99 * owed, fired[0] + " fired of " + owed);
+        assertEquals(0, l.vents(), "the vents are let go once cleared");
+        assertTrue(l.carried() < 2, "under one flash and one strike carried: " + l.carried());
+        assertEquals(owed, fired[0] + l.carried(), 1e-6 * owed, "fired + carried = owed");
+    }
 }
