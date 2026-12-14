@@ -1839,7 +1839,7 @@ Everything not derived. Material properties and published law coefficients are n
 | a block is written argillic where the column's alteration is ½ or more | `Geothermal.ARGILLIC_SHARE` (S8) | rule | the block shows what most of it is |
 | steam held under a sealed cell goes to the side cell (same chunk) that lets it up best, else back below | `Hydrothermal.aside` (S8) | closure | steam travels under a cap to the next open path; a side in the next chunk is not looked at |
 | explosion: only a whole seal (1) holds pressure; P_sat(T) of a cell under it against the air, the rock and pore water over it, and the tensile strength of the cap's base | `Hydrothermal.blast` (S8) | physical criterion / limit | Browne & Lawless (2001); a partly sealed cap leaks, and the pressure between is not followed |
-| crater walls at 35°, radius depth / tan 35°; apron of the crater's volume from one to two radii (depth / 9 thick), no bulking; argillic blocks | `Groundwater.explode`, `Geothermal.crater` (S8) | calibration | angle of repose of loose debris; craters 5 m to 2 km across from foci down to about 450 m (Browne & Lawless 2001, verify); their deposits are clay-rich breccia of the cap |
+| crater walls at 35°, radius depth / tan 35°; the crater's volume thrown out as ejecta (products P5; the direct apron write is gone), argillic deposit | `Groundwater.explode`, `Geothermal.crater`, `BombField.blast` | calibration | angle of repose of loose debris; craters 5 m to 2 km across from foci down to about 450 m (Browne & Lawless 2001, verify); their deposits are clay-rich breccia of the cap |
 | coarse sprint column: at most 24 rings (`MAX_RINGS`), none narrower than a cell; reach the source's radius plus 3 diffusion lengths √(κ t) of the sprint with κ 1e-6 m²/s (`DIFFUSION_LENGTHS`, `REACH_DIFFUSIVITY`) | `CoarseSprint` (S8) | numerical | resolution against cost; heat that leaves the footprint stays inside the column, with κ the usual rock value |
 | coarse column stepped up to the highest layer with magma or more than 0.25 K off its background (`RELAXED_K`) | `CoarseSprint` (S8) | numerical | the heat field's own relaxed limit |
 | coarse loss past the outer ring: a cylinder's flux at the sprint's elapsed time | `CoarseSprint` (S8) | closure | `CylinderConduction` for a column that was hot since the sprint began; the field's books take it as `deepJ` |
@@ -1966,6 +1966,27 @@ Everything not derived. Material properties and published law coefficients are n
 | drawn one block per metre of clast (players' scale); a toggle draws world scale | `display.bombTrueSize` (products P4) | presentation | community-frameworks owner decision of 2026-12-11 |
 | the deposit block where a drawn bomb lands waits until it is seen landing; the booking does not | `display.bombLandingWait`, `DepositLedger.hold` (products P4) | presentation | D4: the landing block written when the displayed bomb lands |
 | the mod flies a launch over flat ground at the landing height, through an air table at 250 m levels up past the apex | `BombsState.Launch.ground`, `BombDisplay.levels` (products P4) | shortcut | the server's terrain is not sent; the path is the same until it comes down |
+| hit areas: a player's block 1 m², a player at real body size; off, both at the world's scale | `bombs.apparentHitArea`, `BombImpact.roofAreaM2`, `playerAreaM2` (products P5) | presentation | decision D6 |
+| a standing adult: shoulders 0.45 m, chest 0.25 m, stature 1.75 m; area = top cos θ + side sin θ | `BombImpact.BODY_TOP_M2`, `BODY_SIDE_M2` (products P5) | estimate | typical anthropometry, no source read |
+| roof fragility lognormal in impact energy; a band taken as ±1σ, a single value with the sheet band's spread ln(2.5)/2 | `BombImpact.Cladding`, `breakShare` (products P5) | closure | the curve form of Williams et al. 2019 (read); spread of single values an estimate |
+| glass 8–20 J | `Cladding.GLASS` (products P5) | coefficient, **verify** | research note (Spence 2007); no full text read |
+| clay tile 73 J (penetration usually exceeded above it) | `Cladding.TILE` (products P5) | coefficient | Williams et al. 2019 (read) |
+| metal sheet 400–1000 J | `Cladding.SHEET` (products P5) | coefficient | Blong 1981, Pomonis et al. 1999, Jenkins et al. 2014, as cited in Fitzgerald et al. 2018 (read); primaries not read |
+| timber boards 1.2 kJ | `Cladding.TIMBER` (products P5) | coefficient | Yamada et al. 2018, as cited in Williams et al. 2019 (read); primary not read |
+| other cladding (masonry) 2 kJ | `Cladding.MASONRY` (products P5) | coefficient | "most cladding fails above 2 kJ" (Blong 1981 and others, as cited in Williams et al. 2019, read) |
+| reinforced concrete 4–12 kJ | `Cladding.CONCRETE` (products P5) | coefficient | Jenkins & Spence 2009, Jenkins et al. 2014, as cited in Williams et al. 2019 (read) |
+| block id to cladding by name (glass, terracotta and tiles, metals, wood and cloth, concrete, the rest masonry) | `BombImpact.cladding` (products P5) | shortcut | a block stands for a roof clad with its material |
+| deposit on a roof raises the break energy 3× at 5 cm, linearly | `BombImpact.cushion` (products P5) | calibration | 3× at 5 cm (NHRP report 4629, read); at 10 cm tiles and slabs held 5.8× and 4.4× (Williams et al. 2019, read); linear form assumed |
+| flaming ignition at 1200 °C for 2.4 mm, 650 °C from 19.1 mm, log-linear between; none below 2.4 mm | `BombImpact.ignitionC` (products P5) | coefficient, extrapolated | Hadden et al. 2011 (read): steel spheres on cellulose powder; bombs larger than any tested |
+| one heart (2 health points) per 20 J of impact energy | `BombImpact.HEART_J` (products P5) | calibration | 20 J penetrates soft tissue, 156 J surely breaks a large bone (Sperazza 1976, as cited in Pudlak et al. 2018, read); game health has no physical scale |
+| a player hit by a clast hot enough to light cellulose burns as long as vanilla fire sets, 8 s | `TyphonBombHits`, `FabricBombHits` (products P5) | presentation | vanilla's own fire time |
+| sheltered: a solid block over the head; creative players and spectators are not aimed at; roofs under natural cover are hit only while they are the column's highest solid block | `BombTargets`, hosts (products P5) | closure | the roof over a player takes the hits; penetration into the room is not modelled |
+| the event tier may take a quarter of the bombs phase first; at least one target a step | `BombField.HIT_SHARE` (products P5) | performance | like the phase shares of D11 |
+| steam blast: the cone π R² d / 3 leaves as clasts at a bomb deposit's bulk density (no bulking) | `BombField.blast` (products P5) | closure | the apron the crater wrote before had the same volume |
+| lithic clast density 2500 kg/m³ | `BombField.LITHIC_DENSITY` (products P5) | estimate | altered lava and breccia; no source read |
+| steam ideal and dry, γ 1.33; saturated at the focus pressure; the water over the focus stands to the ground | `BombField.STEAM_GAMMA`, `WorldRuntime.hydrothermalExplosion` (products P5) | closure | a flashing two-phase mixture expands less hard; a deeper water table lowers the hydrostatic part |
+| blast launch: the ideal shock tube's gas speed, uniform over the crater's depth; clasts dragged up from rest | `Launcher.shockTubeSpeed`, `BombField.blast` (products P5) | closure | the shock-tube equation (Anderson, textbook); Woods 1995 and Alatorre-Ibargüengoitia et al. 2011 use the same frame (not read) |
+| blast sizes: the clast settings' log-normal about `clast.bombSize`; reduced drag within the crater radius | `BombField.blast` (products P5) | estimate | no measured size distribution of hydrothermal ejecta read |
 | `WALL_PROBE` 4 blocks; cavity extent looked at up to 8 blocks each way | thin-wall check (S4) | performance | bounds the walk per dug block; a thicker septum is not checked |
 | hot rock (peak ≥ 300 °C) at half its tensile strength | thin-wall check (S4) | chosen | strength falls with temperature; one step because the field keeps one grade |
 | rank jitter 0.05 | which blocks of a cell are drawn (S4) | presentation | large enough to break ties of the interpolation, too small to reorder a real gradient |
@@ -2325,7 +2346,7 @@ sections keep their domain and relax (1.2).
 S8 added `craters` and wrote 4): `clockS` is owned and always written by `WorldRuntime`; adds
 `domains[]` (1.2) and `lavaPockets` (at most 256 Gaia candidates `x, y, z, blocks` from
 `CaveObserver`). `craters[]` holds the hydrothermal-explosion craters still being written
-(`Geothermal.cratersToJson`): focus column, radius, depth, apron, cursor, the open columns as
+(`Geothermal.cratersToJson`): focus column, radius, depth, cursor, the open columns as
 index runs, and the column written part way.
 
 `volcano.json` format 2 (strict keys): adds

@@ -40,6 +40,13 @@ changes it; field state (heat, magma, reservoirs) is never reset by a change.
 - **Lightning.** Ash columns charge up. Sparks crackle at the vent, flashes and thunder fill the
   plume, and now and then lightning strikes the ground under it. Strikes start fires and hit
   lightning rods (`effects.lightningStrikes`). Lava fountains with little ash stay quiet.
+- **Bombs.** Bombs land where drag and wind take them and build cones. Those that land on a
+  block a player placed can break it or set it alight, and those that hit a player in the open
+  hurt them. What it takes to break a block depends on its material: glass breaks first, then
+  tiles, metal, wood and stone, and concrete last. Ash lying on a roof softens the blow. A roof over
+  your head keeps you safe until it breaks. `bombs.apparentHitArea` sets how large a target is.
+- **Steam blasts.** When boiling ground water throws off its sealed cap, the crater's rock flies out
+  as bombs and lands around it.
 - **Flank vents.** A dike that comes up away from the main vent opens a vent there, as a fissure
   along the dike. Narrow parts of the fissure freeze first, until one crater is left. When the vent
   freezes shut and no reservoir lies under it, the vent is removed; its lava stays.

@@ -2,7 +2,7 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 to P4 are built (see
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 to P5 are built (see
 their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
@@ -1343,6 +1343,76 @@ As built, 2026-12-14:
 - Note: `Groundwater.explode` clearing its disc at once (up to 46 ms) is on the "Still
   unbudgeted" list. Do not make it worse; the ejecta go through the launcher's budget.
 - Decisions: D6.
+
+As built, 2026-12-14:
+
+- Targets (`products/BombTargets`, any thread):
+  - Roofs: the hosts report the top marked block of each column of a loaded chunk
+    (`PlacedBlocks.topY`), with its cladding (`BombImpact.cladding`, by block id) and whether it
+    burns. They report as a mark changes and as a chunk loads, and forget a chunk as it unloads.
+  - Players: where each stands and whether something solid is over their head, with the viewers
+    (every 16 ticks). Creative players and spectators are not aimed at.
+- Event tier (`BombField.hits`): a pass over every target for the mass thrown since the last pass,
+  by the patterns it landed with. Patterns now keep, per entry and size, the mass share, impact
+  speed, impact angle and surface temperature (Carslaw & Jaeger, as P4's glow).
+  - λ = clasts per m² of the column × hit area, per launch and size, into an owed accumulator. A
+    whole hit fires at 1; a tick's hits on one target go out as one `BombHit`.
+  - Roof: each fired hit owes its break probability, a lognormal fragility in ½mv² by cladding,
+    cushioned by the deposit the ledger holds on the roof. The block breaks when breaks owed reach 1.
+    A clast hotter at its surface than Hadden's flaming temperature for its size owes a fire, if the
+    block burns.
+  - Player: 2 health points per 20 J, and fire for a hot clast.
+  - Hits change nothing in the mass tier: what hits a roof is booked as deposit all the same.
+  - It runs first in the bombs phase, in a quarter of it (`HIT_SHARE`), at least one target a step.
+- Hit area (D6, `bombs.apparentHitArea`, WORLD, on): a player's block 1 m², a player their real body
+  (top and side projections by the impact angle). Off: both at the world's scale.
+- Hosts apply a `BombHit` where its target is (Folia: the block's region, the player's scheduler),
+  only while the roof is still marked and the highest solid block of its column. Paper breaks the
+  block naturally and clears its mark, sets fire on top, damages the player. Fabric the same
+  (`destroyBlock`, `BaseFireBlock`, falling-block damage). Natural ground is never touched.
+- Steam-blast ejecta (`BombField.blast`, launch `BLAST`): `WorldRuntime.hydrothermalExplosion`
+  digs the crater (`Geothermal.crater`, now only the cone) and throws the cone's volume as lithic
+  clasts. Speed: the shock-tube gas speed of saturated steam at the focus pressure bursting into the
+  air (`Launcher.shockTubeSpeed`); the clasts are dragged up from rest over the crater's depth. They
+  land through the ledger as `ARGILLIC`, within the bombs' budget, and are aimed at targets like
+  any bomb. A 30 m focus at 2 MPa over throws clasts at 180–460 m/s, up to about 1 km.
+- Deleted: the apron write of `Geothermal.crater` (its square now spans one radius, `rimM` left
+  its crater and save entry) and `apronBlocks`.
+- Sources read in full for this step (D39): Williams et al. 2019 (tile 73 J, cushioning, and its
+  citations for timber 1.2 kJ, masonry 2 kJ, concrete 4–12 kJ), Fitzgerald et al. 2018 (sheet
+  400–1000 J), NHRP report 4629 (5 cm of ash triples the energy), Hadden et al. 2011 (ignition),
+  Pudlak et al. 2018 (20 J and 156 J). Glass 8–20 J stays **verify**; Williams et al. 2017 and
+  Jenkins et al. 2014 were not reachable. All flagged in the thresholds table.
+- Cost (`BombBenchmark.hitTierCost`, this desktop): 0.4–0.7 µs a target per pass, 1689 targets.
+- Tick guard: two new scenarios, both passed.
+  - "strombolian bombs on a village": about 840 roofs within 40 blocks and 8 players. Products worst
+    step 2.48 ms (mean 0.23), hit drain worst 0.07 ms.
+  - "steam blast ejecta": a 120 m focus 60 blocks off the vent. Products worst 3.49 ms (mean 0.27),
+    within the tolerance; the explosion call 0.25 ms.
+- Tests: `BombHitsTest` (owed = Σ λ over 40 blasts, fired + still owed = owed, hits never change
+  the deposit bit for bit, two runs fire the same hits, the hit area scales as the setting says,
+  sheltered players are not hit), `BombImpactTest` (shock tube against the textbook case, fragility
+  medians and cushioning, ignition, areas, claddings, `PlacedBlocks.topY`, targets forgetting a
+  chunk), `CraterTest` (the cone, and the cap's mass all landed as ejecta), `BombBenchmark`, and
+  the Fabric game test `aBombHitBreaksAPlayersRoofSetsFireAndHurts`.
+- Fabric game tests: 27 pass in both modes. The new test first clears the test area's frame above
+  its two columns, since a hit goes only to the highest block of a column.
+- `:core:test`: all pass except `GuidedModeTest`'s 12 h case, which still fails as noted in P1.
+- Deviations:
+  - "k = 0 gamification bit-identical" is not testable yet (no gamification layer); the test is that
+    aiming never changes the deposit.
+  - Every event-tier hit is not drawn: a hit is not tied to one drawn flight.
+  - Hits go only to the top marked block of a column, and only while it is the highest solid block.
+    Walls are not hit sideways; a broken roof does not let clasts into the room below.
+  - Roofs in unloaded chunks are not targets (no catch-up of hits); Paper on Folia reports the
+    chunks already loaded when a world opens only as they load again, and players' shelter as each
+    player's thread saw it last (once a second).
+  - The cushion is the deposit the ledger holds on the roof's column; wooden roofs are not floor to
+    the ledger (P3), so their cushion is always 0.
+  - Player damage is a calibration; armour counts as for any hit.
+  - The blast's hydrostatic pressure takes the water table at the ground, and its settings are the
+    world's, not the nearest volcano's.
+  - No protocol change: nothing new is sent to the mod.
 
 ### P6: tephra phases and the off-thread sum
 

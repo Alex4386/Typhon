@@ -116,6 +116,7 @@ Every setting is looked up through four layers:
 | `bombs.spreadAngle` | 30 | ° | live | volcano | Half-angle from the vertical of the cone bombs are thrown in. An estimate. |
 | `bombs.reposeAngle` | 33 | ° | live | volcano | Steepest slope loose bombs and scoria rest on; steeper, they roll down (cinder cones stand at 30–33°, Wood 1980). |
 | `bombs.packing` | 0.6 | fraction | live | volcano | Share of a bomb deposit's volume the clasts fill; the rest is the gaps between them. |
+| `bombs.apparentHitArea` | 1 (on) | toggle | live | world | Whether bombs hit a block a player placed as 1 m² and players at their real size. Off: both at the world's scale, where a block's face is the block length squared, so they are hit far more often. |
 | `gaia.siteAge` | 10000 | yr | live | world | The years of history a volcano that Gaia creates lives through before players meet it: a sprint in the background, through eruptions, which places no blocks. |
 | `world.blockWrites` | 800 | blocks/tick | live | world | The most blocks all of Typhon's engines together write to a world per tick. Lava flows get half, magma a quarter, and surface features and rock alteration an eighth each; a share nobody uses goes to the others. |
 | `scale.sheetDisplayThickness` | 1 | m | live | volcano | Real thickness from which a dike, a sill or a conduit is drawn as blocks, one block thick. Thinner sheets exist in the simulation only. |
