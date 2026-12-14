@@ -49,7 +49,7 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
     }
 
     public final WorldReads reads;
-    /** The constants frozen rock cools by where no field is asked: ambient, ground diffusivity, {@code coldRockK}. */
+    /** The constants frozen rock cools by where no field is asked: ambient and ground diffusivity. */
     public final LavaConfig rock = new LavaConfig();
 
     final Long2ObjectOpenHashMap<Cell> columns = new Long2ObjectOpenHashMap<>();
@@ -176,11 +176,6 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
             @Override
             public double diffusivity() {
                 return rock.groundConductivityWPerMK / rock.groundHeatCapacityJPerM3K;
-            }
-
-            @Override
-            public double coldRockK() {
-                return rock.coldRockK;
             }
         });
         LavaCells cellLayer = new LavaCells(this);

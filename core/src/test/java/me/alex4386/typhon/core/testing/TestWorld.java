@@ -96,6 +96,16 @@ public class TestWorld implements HostWorld {
     // ---- the record of placed blocks, as a host keeps it with each chunk ----
 
     /** Each loaded chunk's record (Keys.column of the chunk), and the saved form of unloaded ones. */
+    /** Blocks of thin cover a deposit buries (grass, flowers, a snow layer), whatever kind they read as. */
+    public final java.util.Set<me.alex4386.typhon.core.platform.BlockPos> thin = new java.util.HashSet<>();
+
+    @Override
+    public boolean buriable(int x, int y, int z) {
+        BlockKind kind = kind(x, y, z);
+        return kind == BlockKind.AIR || kind == BlockKind.WATER
+                || thin.contains(new me.alex4386.typhon.core.platform.BlockPos(x, y, z)) && !built(x, y, z);
+    }
+
     public final Long2ObjectOpenHashMap<me.alex4386.typhon.core.platform.PlacedBlocks> builds = new Long2ObjectOpenHashMap<>();
     public final Long2ObjectOpenHashMap<long[]> savedBuilds = new Long2ObjectOpenHashMap<>();
     public int builtReads;

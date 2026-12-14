@@ -373,6 +373,18 @@ public final class TyphonHost implements Host {
                     && !TyphonPlacedBlocks.get(world, x, y, z);
         }
 
+        /** Air, water, or a thin cover that is no solid block (grass, flowers, a snow layer): no container, nothing unbreakable or placed. */
+        @Override
+        public boolean buriable(int x, int y, int z) {
+            Block block = world.getBlockAt(x, y, z);
+            Material there = block.getType();
+            BlockKind kind = TyphonHost.kind(there);
+            if (kind == BlockKind.AIR || kind == BlockKind.WATER) return true;
+            return (kind == BlockKind.VEGETATION || kind == BlockKind.OTHER) && !there.isSolid() && !block.isLiquid()
+                    && there.getHardness() >= 0 && !(block.getState(false) instanceof TileState)
+                    && !TyphonPlacedBlocks.get(world, x, y, z);
+        }
+
         /**
          * The core's alteration table by block id; trees and other plants by the plugin's own routines
          * (a tree dies or goes as a whole). The caller owns the chunk; a protected block is left alone.

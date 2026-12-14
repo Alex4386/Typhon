@@ -136,10 +136,6 @@ class ProductsEngineTest {
             public double diffusivity() {
                 return 1e-6;
             }
-
-            public double coldRockK() {
-                return 1;
-            }
         });
         BlockWriter writer = new BlockWriter();
         ledger.writer = writer;

@@ -357,7 +357,7 @@ class LavaStoreTest {
     }
 
     @Test
-    void groundIsKeptUntilItsBlockChangesAndPrunedOnlyWhenColdWithNothingLeft() throws IOException {
+    void groundIsKeptUntilItsBlockChanges() throws IOException {
         TestWorld world = slope();
         double residual, hot;
         try (Session s = new Session(world)) {
@@ -384,7 +384,7 @@ class LavaStoreTest {
             s.save();
         }
 
-        // pruning: cold rock with nothing left over a block is not kept, warm rock and leftovers are
+        // nothing is pruned before a save: cold lava rock keeps its layers, the stratigraphy the mod draws (owner decision 10)
         try (WorldStore store = WorldStore.open(dir, io)) {
             LavaWorld lava = new LavaWorld(new WorldReads(world), store);
             DepositGround layer = lava.deposits.layer();
@@ -393,7 +393,7 @@ class LavaStoreTest {
             region.columns.put(DepositGround.local(2, 1), ground(100, 0, lava.clockS() - 60));
             region.columns.put(DepositGround.local(3, 1), ground(100, 0.5f, lava.clockS() - 1e13));
             layer.beforeSave(region);
-            assertFalse(region.columns.containsKey(DepositGround.local(1, 1)), "cold and nothing left: pruned");
+            assertNotNull(region.columns.get(DepositGround.local(1, 1)), "cold and nothing left: kept, as its layers are");
             assertNotNull(region.columns.get(DepositGround.local(2, 1)), "still warm: kept");
             assertNotNull(region.columns.get(DepositGround.local(3, 1)), "half a metre of rock no block shows: kept for ever");
         }

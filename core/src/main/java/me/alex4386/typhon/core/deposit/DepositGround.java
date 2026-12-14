@@ -2,7 +2,6 @@ package me.alex4386.typhon.core.deposit;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
@@ -209,26 +208,40 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         final long key;
         /** By {@link #local}. One entry per column and vertical region. */
         public final Int2ObjectOpenHashMap<Column> columns = new Int2ObjectOpenHashMap<>();
+        /** Columns with owed blocks, counted when asked; −1: not counted since the region last changed ({@link #changed}). */
+        private int owedColumns = -1;
 
         Region(long key) {
             this.key = key;
         }
+
+        /** The region's key. */
+        public long key() {
+            return key;
+        }
+
+        /** Something in the region changed: {@link #owesBlocks} counts again when it is next asked. */
+        void changed() {
+            owedColumns = -1;
+        }
+
+        /** Whether a column of the region owes blocks. */
+        boolean owesBlocks() {
+            if (owedColumns < 0) {
+                int n = 0;
+                for (Column g : columns.values()) if (g.owed > 0) n++;
+                owedColumns = n;
+            }
+            return owedColumns > 0;
+        }
     }
 
-    /** What a pruning save asks: whether an entry's rock is still warmer than cold rock. */
-    public interface Warmth {
-        boolean warm(Column column, int x, int z);
-    }
-
-    private final Warmth warmth;
     /** Entries dropped by {@link #reconcile} because the blocks no longer matched, since this object was made. */
     long dropped;
     /** Deposit thickness (m) those entries listed: booked, and no longer in the ledger. */
     double droppedM;
 
-    DepositGround(Warmth warmth) {
-        this.warmth = warmth;
-    }
+    DepositGround() {}
 
     public static int local(int x, int z) {
         return (z & 255) << 8 | (x & 255);
@@ -343,23 +356,14 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
     }
 
     /**
-     * Lava rock that is cold again, has nothing left over a block and nothing booked is not worth a
-     * line in the file. Entries that list other deposits stay: their age and substrate are read later.
+     * A region with owed blocks stays in memory, and is listed as active at a save: its columns are
+     * queued again when the world opens ({@link DepositLedger}), and the ledger never reads it from
+     * disk while it writes them. Nothing is pruned before a save: every entry's layers are the
+     * stratigraphy the mod draws (owner decision 10).
      */
     @Override
-    public void beforeSave(Region region) {
-        int x0 = Keys.regionX(region.key) << Keys.REGION_SHIFT, z0 = Keys.regionZ(region.key) << Keys.REGION_SHIFT;
-        for (ObjectIterator<Int2ObjectMap.Entry<Column>> it = region.columns.int2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
-            Int2ObjectMap.Entry<Column> e = it.next();
-            Column g = e.getValue();
-            if (g.residualM != 0 || g.owed != 0 || !lavaOnly(g)) continue;
-            if (!warmth.warm(g, x0 + (e.getIntKey() & 255), z0 + (e.getIntKey() >> 8))) it.remove();
-        }
-    }
-
-    private static boolean lavaOnly(Column g) {
-        for (int i = 0; i < g.layers; i++) if (g.source[i] != Source.LAVA.ordinal()) return false;
-        return g.voidBaseY == NO_Y && g.underfillM == 0 && g.solubleFKgPerM2 == 0;
+    public boolean keep(Region region) {
+        return region.owesBlocks();
     }
 
     /** An entry stays only while its block is still solid ground with nothing solid standing on it. */
@@ -380,6 +384,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
                 if (stands) continue;
                 region.columns.remove(local);
                 drop(g);
+                region.changed();
                 any = true;
             }
         }

@@ -366,6 +366,17 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
                 && !there.hasBlockEntity() && there.getDestroySpeed(level, pos) >= 0 && !built(x, y, z);
     }
 
+    /** Air, water, or a thin cover that is no solid block (grass, flowers, a snow layer): no block entity, nothing unbreakable or placed. */
+    @Override
+    public boolean buriable(int x, int y, int z) {
+        BlockPos pos = new BlockPos(x, y, z);
+        BlockState there = level.getBlockState(pos);
+        BlockKind kind = kind(there);
+        if (kind == BlockKind.AIR || kind == BlockKind.WATER) return true;
+        return (kind == BlockKind.VEGETATION || kind == BlockKind.OTHER) && !there.isSolid() && there.getFluidState().isEmpty()
+                && !there.hasBlockEntity() && there.getDestroySpeed(level, pos) >= 0 && !built(x, y, z);
+    }
+
     /** The block of every id the alteration table answered with so far (null: the game has no such block). */
     private static final Map<String, Block> TARGETS = new java.util.HashMap<>();
     /** Most blocks of one tree that are looked at: a forest is not one tree. */

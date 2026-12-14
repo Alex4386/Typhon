@@ -34,9 +34,13 @@ class DepositLedgerTest {
         double clock;
 
         Rig(TestWorld world) {
+            this(world, null);
+        }
+
+        Rig(TestWorld world, me.alex4386.typhon.core.store.WorldStore store) {
             this.world = world;
             reads = new WorldReads(world);
-            ledger = new DepositLedger(reads, null, this);
+            ledger = new DepositLedger(reads, store, this);
             ledger.writer = writer;
             writer.receipt(BlockWriter.DEPOSIT, ledger::receipt);
             ledger.listen((x, z, topY, wet) -> moves.add(x + "," + z + ":" + topY));
@@ -63,11 +67,6 @@ class DepositLedgerTest {
         @Override
         public double diffusivity() {
             return 1e-6;
-        }
-
-        @Override
-        public double coldRockK() {
-            return 1;
         }
     }
 
@@ -265,5 +264,84 @@ class DepositLedgerTest {
         assertEquals(2.3, c.thicknessM(1), 1e-6, "two blocks and 0.3 m of lava");
         assertEquals(0.7, c.residualM, 1e-6, "the ash lies on the lava's residual");
         assertTrue(!c.lavaOnTop());
+    }
+
+    /** Grass, flowers and a snow layer are buried; a trunk or a block a player built is not. */
+    @Test
+    void aDepositBuriesThinCoverAndNotWhatStands() {
+        TestWorld world = flat();
+        world.set(2, 65, 2, BlockKind.VEGETATION);
+        world.thin.add(new me.alex4386.typhon.core.platform.BlockPos(2, 65, 2));
+        world.set(3, 65, 2, BlockKind.OTHER);
+        world.thin.add(new me.alex4386.typhon.core.platform.BlockPos(3, 65, 2));
+        world.set(4, 65, 2, BlockKind.VEGETATION);
+        Rig r = new Rig(world);
+        for (int x = 2; x <= 4; x++) r.ledger.book(x, 2, 64, 1, 1, BlockKind.ASH, Source.TEPHRA, 60, 100, 0, false);
+        r.tick();
+        r.tick();
+        assertEquals(BlockKind.ASH, world.kind(2, 65, 2), "grass is buried");
+        assertEquals(BlockKind.ASH, world.kind(3, 65, 2), "a snow layer is buried");
+        assertEquals(BlockKind.VEGETATION, world.kind(4, 65, 2), "a trunk is not");
+        assertEquals(1, r.ledger.blocksRefused);
+    }
+
+    /** Lava over blocks booked and not yet written: they stay owed and go on top, so the blocks hold every booked metre. */
+    @Test
+    void lavaOverOwedBlocksKeepsTheirThickness() {
+        TestWorld world = flat();
+        world.unload(0, 4, 0);
+        Rig r = new Rig(world);
+        r.ledger.book(1, 1, 64, 2.4, 1, BlockKind.ASH, Source.TEPHRA, 60, 100, 0, false);
+        r.tick();
+        assertEquals(2, r.ledger.owedBlocks(), "refused: the chunk is not loaded");
+        world.load(0, 4, 0);
+        world.fill(1, 1, 65, 67, BlockKind.BASALT);
+        r.ledger.lavaFroze(1, 1, 64, 3, 0.3, 0.4, 1, 1100, 3.3, r.clock, 600, 50, BlockKind.BASALT, false);
+        r.ledger.columnLoaded(0, 0);
+        for (int i = 0; i < 4; i++) r.tick();
+        Column c = r.ledger.at(1, 69, 1);
+        assertNotNull(c, "two blocks over the lava's three");
+        assertEquals(0, c.owed);
+        assertEquals(BlockKind.BASALT, world.kind(1, 68, 1));
+        assertEquals(c.totalM(), (c.topY - 64) * c.blockM + c.residualM, 1e-5, "the blocks and the residual hold all the layers list");
+        assertEquals(Source.LAVA, c.source(0));
+        assertEquals(Source.TEPHRA, c.source(1), "the ash stays listed under the lava");
+    }
+
+    /** Owed blocks outlive a restart: the regions that had them are read again and their columns written. */
+    @Test
+    void owedBlocksAreWrittenAfterARestart(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws IOException {
+        TestWorld world = flat();
+        world.unload(0, 4, 0);
+        me.alex4386.typhon.core.store.StoreIo io = me.alex4386.typhon.core.store.StoreIo.inline((level, message) -> {});
+        try (me.alex4386.typhon.core.store.WorldStore store = me.alex4386.typhon.core.store.WorldStore.open(dir, io)) {
+            Rig r = new Rig(world, store);
+            r.ledger.book(5, 6, 64, 2.2, 1, BlockKind.PUMICE, Source.TEPHRA, 70, 100, 0, false);
+            r.tick();
+            assertEquals(2, r.ledger.owedBlocks());
+            store.save();
+        }
+        world.load(0, 4, 0);
+        try (me.alex4386.typhon.core.store.WorldStore store = me.alex4386.typhon.core.store.WorldStore.open(dir, io)) {
+            Rig r = new Rig(world, store);
+            for (int i = 0; i < 4; i++) r.tick();
+            assertEquals(BlockKind.PUMICE, world.kind(5, 65, 6));
+            assertEquals(BlockKind.PUMICE, world.kind(5, 66, 6));
+            assertEquals(0, r.ledger.owedBlocks());
+        }
+    }
+
+    /** A tick's work is the columns it serves, not the whole backlog. */
+    @Test
+    void drainingWorksOnlyOnWhatItServes() {
+        Rig r = new Rig(flat());
+        for (int x = 0; x < 48; x++) for (int z = 0; z < 16; z++) r.ledger.book(x, z, 64, 1, 1, BlockKind.ASH, Source.TEPHRA, 60, 100, 0, false);
+        r.writer.newTick(10);
+        StepBudget budget = StepBudget.unlimited();
+        r.ledger.drain(budget);
+        assertTrue(budget.units() <= 2 * 10, "ten served, at most two units each: " + budget.units());
+        assertEquals(48 * 16, r.ledger.owingColumns());
+        r.writer.flushAll(r.world);
+        assertEquals(48 * 16 - 10, r.ledger.owingColumns());
     }
 }

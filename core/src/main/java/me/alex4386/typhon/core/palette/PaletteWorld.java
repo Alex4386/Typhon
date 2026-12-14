@@ -140,6 +140,11 @@ public final class PaletteWorld implements HostWorld {
         return !host.built(x, y, z) && host.convertible(x, y, z);
     }
 
+    @Override
+    public boolean buriable(int x, int y, int z) {
+        return host.buriable(x, y, z);
+    }
+
     /**
      * Rock that an alteration turns into a palette kind ({@link AlterationTable#product}, keyed on the
      * exact kind) is placed here, as natural ground only, and booked; the rest goes to the host's id

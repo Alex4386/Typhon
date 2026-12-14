@@ -143,6 +143,17 @@ public interface HostWorld {
     }
 
     /**
+     * Whether a deposit falling on this block buries it: air, water, and a thin cover that is no solid
+     * block, such as grass, flowers or a snow layer. Not a trunk, leaves, a block entity or a
+     * {@link #built} block. Only asked where {@link #open} is true. The default knows only air and
+     * water; a host overrides it with what it knows of its blocks.
+     */
+    default boolean buriable(int x, int y, int z) {
+        BlockKind kind = kind(x, y, z);
+        return kind == BlockKind.AIR || kind == BlockKind.WATER;
+    }
+
+    /**
      * Whether a player placed the block, from the host's record of placed blocks ({@link PlacedBlocks}).
      * The host marks a block a player places and clears it when the block is broken or replaced, also
      * by {@link #place}. Only asked in loaded sections, like {@link #kind}; anything else answers false
