@@ -41,7 +41,7 @@ public final class PhaseModel {
     }
 
     /** Exponent of the melt-fraction curve: 1 for basalt, 0.5 for rhyolite, whose melt appears close to the solidus. */
-    static double exponent(double silicaWt) {
+    public static double exponent(double silicaWt) {
         return 1 - 0.5 * Magma.felsic(silicaWt);
     }
 
@@ -50,8 +50,15 @@ public final class PhaseModel {
         double solidus = solidusC(silicaWt, waterWt), liquidus = liquidusC(silicaWt, waterWt);
         if (tC <= solidus) return 0;
         if (tC >= liquidus) return 1;
-        double x = (tC - solidus) / (liquidus - solidus), b = exponent(silicaWt);
-        return b == 1 ? x : Math.pow(x, b);
+        return meltFraction(tC, solidus, liquidus, exponent(silicaWt));
+    }
+
+    /** {@link #meltFraction(double, double, double)} of a composition whose solidus, liquidus and exponent are known. */
+    public static double meltFraction(double tC, double solidusC, double liquidusC, double exponent) {
+        if (tC <= solidusC) return 0;
+        if (tC >= liquidusC) return 1;
+        double x = (tC - solidusC) / (liquidusC - solidusC);
+        return exponent == 1 ? x : Math.pow(x, exponent);
     }
 
     /**
@@ -72,15 +79,26 @@ public final class PhaseModel {
     public static double temperatureC(double hJPerM3, double rhoC, double rho, double silicaWt, double waterWt) {
         double solidus = solidusC(silicaWt, waterWt);
         if (hJPerM3 <= rhoC * solidus) return hJPerM3 / rhoC;
-        double liquidus = liquidusC(silicaWt, waterWt), latent = rho * LATENT_HEAT_J_PER_KG;
-        if (hJPerM3 >= rhoC * liquidus + latent) return (hJPerM3 - latent) / rhoC;
-        double span = liquidus - solidus, b = exponent(silicaWt);
-        if (b == 1) return solidus + (hJPerM3 - rhoC * solidus) / (rhoC + latent / span);
+        return temperatureC(hJPerM3, rhoC, rho, solidus, liquidusC(silicaWt, waterWt), exponent(silicaWt));
+    }
+
+    /**
+     * {@link #temperatureC(double, double, double, double, double)} of a composition whose solidus,
+     * liquidus and melt-curve exponent are known. Newton starts at the smaller of 1 and the u the latent
+     * heat alone would give, which is never below the root (the sensible term is not negative).
+     */
+    public static double temperatureC(double hJPerM3, double rhoC, double rho, double solidusC, double liquidusC, double exponent) {
+        if (hJPerM3 <= rhoC * solidusC) return hJPerM3 / rhoC;
+        double latent = rho * LATENT_HEAT_J_PER_KG;
+        if (hJPerM3 >= rhoC * liquidusC + latent) return (hJPerM3 - latent) / rhoC;
+        double span = liquidusC - solidusC;
+        if (exponent == 1) return solidusC + (hJPerM3 - rhoC * solidusC) / (rhoC + latent / span);
         // h = ρc (T_sol + span u^(1/b)) + L u
-        double p = 1 / b, target = hJPerM3 - rhoC * solidus, u = 1;
+        double p = 1 / exponent, target = hJPerM3 - rhoC * solidusC, a = rhoC * span, u = Math.min(1, target / latent);
         for (int i = 0; i < 40; i++) {
-            double f = rhoC * span * Math.pow(u, p) + latent * u - target;
-            double next = u - f / (rhoC * span * p * Math.pow(u, p - 1) + latent);
+            double below = Math.pow(u, p - 1);
+            double f = a * u * below + latent * u - target;
+            double next = u - f / (a * p * below + latent);
             if (!(next > 0)) next = 0;
             if (Math.abs(next - u) < 1e-14) {
                 u = next;
@@ -88,7 +106,7 @@ public final class PhaseModel {
             }
             u = next;
         }
-        return solidus + span * Math.pow(u, p);
+        return solidusC + span * Math.pow(u, p);
     }
 
     // ---- sulfur, iron redox and the saturation of sulfide and magnetite (palette note, step 11) ----

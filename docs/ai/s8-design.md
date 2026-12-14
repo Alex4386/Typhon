@@ -1055,7 +1055,12 @@ After the fix of the 600 y gap (2026-12-14), on the same busy desktop, one run e
 | and the pool mixed | 15.6 s | 1.3 s | 16.9 s | 1254 | 356 |
 
 The target of 10 s is missed. The mix costs most: each column step works out the enthalpy and
-crystals of every cell of the body, which grows large over 10 000 y. Not optimised yet.
+crystals of every cell of the body, which grows large over 10 000 y.
+
+Later the same day the target was met again (7.3 s alone, same pulses and eruptions). Most of the
+time went to inverting the enthalpy (`PhaseModel.temperatureC`). The heat field now keeps each
+material's solidus, liquidus and melt-curve exponent. Newton takes one `pow` per iteration and
+starts at `min(1, h / L)`, which is never below the root.
 
 #### Deviations
 

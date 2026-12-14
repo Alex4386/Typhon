@@ -152,7 +152,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     private static final int KINDS = BlockKind.values().length;
     private final boolean[] isVoid = new boolean[KINDS];
     private final double[] rhoC = new double[KINDS], invRhoC = new double[KINDS], rho = new double[KINDS], halfR = new double[KINDS],
-            hSolidus = new double[KINDS], solidusC = new double[KINDS], silica = new double[KINDS], water = new double[KINDS],
+            hSolidus = new double[KINDS], solidusC = new double[KINDS], liquidusC = new double[KINDS], exponent = new double[KINDS], silica = new double[KINDS], water = new double[KINDS],
             kappa = new double[KINDS];
     private double crustSilica = Double.NaN, deepSilica = Double.NaN, gradientKPerM = Double.NaN;
 
@@ -250,6 +250,8 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
                 silica[i] = RockTable.silicaWt(kind, crust, deep);
                 water[i] = RockTable.waterWt(kind);
                 solidusC[i] = PhaseModel.solidusC(silica[i], water[i]);
+                liquidusC[i] = PhaseModel.liquidusC(silica[i], water[i]);
+                exponent[i] = PhaseModel.exponent(silica[i]);
                 hSolidus[i] = rhoC[i] * solidusC[i];
             }
         }
@@ -279,11 +281,12 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     /** Departure from the background (K) of a rock cell holding {@code a} J/m³ above the enthalpy of its background {@code bg}. */
     double theta(int kind, double a, double bg) {
         if (bg <= solidusC[kind] && rhoC[kind] * bg + a <= hSolidus[kind]) return a * invRhoC[kind];
-        return PhaseModel.temperatureC(enthalpy(kind, bg) + a, rhoC[kind], rho[kind], silica[kind], water[kind]) - bg;
+        return PhaseModel.temperatureC(enthalpy(kind, bg) + a, rhoC[kind], rho[kind], solidusC[kind], liquidusC[kind], exponent[kind]) - bg;
     }
 
     double enthalpy(int kind, double tC) {
-        return tC <= solidusC[kind] ? rhoC[kind] * tC : PhaseModel.enthalpyJPerM3(tC, rhoC[kind], rho[kind], silica[kind], water[kind]);
+        return tC <= solidusC[kind] ? rhoC[kind] * tC
+                : rhoC[kind] * tC + rho[kind] * PhaseModel.LATENT_HEAT_J_PER_KG * PhaseModel.meltFraction(tC, solidusC[kind], liquidusC[kind], exponent[kind]);
     }
 
     // ---- sections ----
@@ -1283,7 +1286,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     /** Inverse of {@link #enthalpyJPerM3}. */
     public double temperatureOf(BlockKind kind, double hJPerM3) {
         int k = kind.ordinal();
-        return PhaseModel.temperatureC(hJPerM3, rhoC[k], rho[k], silica[k], water[k]);
+        return PhaseModel.temperatureC(hJPerM3, rhoC[k], rho[k], solidusC[k], liquidusC[k], exponent[k]);
     }
 
     /** SiO2 and bound H2O (wt%) the field takes a material to have: the rock a magma assimilates. */
