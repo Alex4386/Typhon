@@ -476,7 +476,13 @@ public final class DepositLedger {
 
     private void waitFor(long col, double untilS) {
         waiting.add(col);
-        waitQueue.add(new Waiting(untilS, col));
+        if (untilS < Double.POSITIVE_INFINITY) waitQueue.add(new Waiting(untilS, col)); // a hold without end waits for unhold
+    }
+
+    /** Ends the hold of a column (one without end, or not): its owed block is written in turn. */
+    public void unhold(long col) {
+        holds.remove(col);
+        if (waiting.remove(col) && owingTop.containsKey(col) && !inFlight.contains(col)) owing.add(col);
     }
 
     /** Held columns whose time came go back to the queue, as far as the budget lets (the rest on the next call). */
@@ -501,8 +507,9 @@ public final class DepositLedger {
 
     /**
      * The block a column owes waits until {@code untilS} on the world's clock: a presentation aid
-     * ({@code display.bombLandingWait}), so the deposit appears when a drawn bomb is seen landing. The
-     * deposit is booked at once; only its block write waits.
+     * ({@code display.bombLandingWait}), so the deposit appears when a drawn bomb is seen landing; or
+     * without end until {@link #unhold} (a crater still being written). The deposit is booked at once;
+     * only its block write waits.
      */
     public void hold(int x, int z, double untilS) {
         long col = Keys.column(x, z);

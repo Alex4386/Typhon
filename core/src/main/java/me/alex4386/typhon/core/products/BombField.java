@@ -1,6 +1,7 @@
 package me.alex4386.typhon.core.products;
 
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import me.alex4386.typhon.core.deposit.DepositGround;
 import me.alex4386.typhon.core.deposit.DepositLedger;
 import me.alex4386.typhon.core.job.StepBudget;
@@ -280,6 +281,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final long uid;
         final String name;
         int x, topY, z;
+        /** A steam blast's crater still being written (its focus column), or null: the blast's blocks wait for it. */
+        Long crater;
         Magma magma;
         double metresPerBlock, areaM2, bulkDensity, reposeTan;
         int[] srcX = new int[0], srcZ = new int[0];
@@ -906,6 +909,13 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         BlockKind kind = v.kind != null ? v.kind : !wet && tempC >= OXIDISE_C ? BlockKind.RED_SCORIA : BlockKind.SCORIA;
         if (floor == HostWorld.UNKNOWN) floor = v.topY - 1; // flag: unknown ground is taken at the vent's level
         ledger.book(x, z, floor, th, v.metresPerBlock, kind, DepositGround.Source.BALLISTIC, silica, tempC, clockS, wet);
+        if (v.crater != null) {
+            LongArrayList held = craterHolds.get(v.crater.longValue());
+            if (held != null) {
+                ledger.hold(x, z, Double.POSITIVE_INFINITY);
+                held.add(me.alex4386.typhon.core.platform.Keys.column(x, z));
+            }
+        }
         depositedKg += kg;
         if (wet) underwaterKg += kg;
     }
@@ -1277,6 +1287,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air);
         Vent v = new Vent(0, "blast");
         vents.put("blast/" + blasts++, v);
+        v.crater = me.alex4386.typhon.core.platform.Keys.column(x, z);
+        craterHolds.computeIfAbsent(v.crater.longValue(), k -> new LongArrayList());
         v.x = x;
         v.topY = topY;
         v.z = z;
@@ -1298,6 +1310,22 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.hitKg[BLAST] = kg;
         launchedKg += kg;
         blastKg += kg;
+    }
+
+    /** The columns a steam blast booked while its crater is still being written, by the crater's focus column. */
+    private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<LongArrayList> craterHolds = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+
+    /**
+     * The crater of the blast at (x, z) is written: the blocks its ejecta owe may be written now. The
+     * deposit was booked when it landed; only the writes waited, so that the dig took the ground, not the
+     * ejecta, for the crater's top. A block booked on ground the crater then dug moves to the new floor
+     * when its write is refused ({@link DepositLedger}).
+     */
+    public void craterDug(int x, int z) {
+        long key = me.alex4386.typhon.core.platform.Keys.column(x, z);
+        LongArrayList held = craterHolds.remove(key);
+        if (held != null) for (int i = 0; i < held.size(); i++) ledger.unhold(held.getLong(i));
+        for (Vent v : vents.values()) if (v.crater != null && v.crater == key) v.crater = null;
     }
 
     // ---- readouts ----

@@ -84,13 +84,14 @@ class CraterTest {
             for (int dz = -32; dz < 32; dz++) {
                 for (int dx = -32; dx < 32; dx++) {
                     int y = rig.world.surfaceY(x + dx, z + dz);
-                    if (rig.world.kind(x + dx, y, z + dz) != BlockKind.ARGILLIC) continue;
-                    argillic++;
-                    if (Math.hypot(dx, dz) > radiusBlocks) beyond++;
+                    if (rig.world.kind(x + dx, y, z + dz) == BlockKind.ARGILLIC) argillic++;
+                    // past the rim the apron is thin: booked, if thinner than a block
+                    var entry = ledger.stored(x + dx, y, z + dz);
+                    if (Math.hypot(dx, dz) > radiusBlocks && entry != null && entry.topY == y && (entry.owed > 0 || entry.residualM > 0)) beyond++;
                 }
             }
             assertTrue(argillic > 0, "the ejecta are in the world as argillic blocks");
-            assertTrue(beyond > 0, "some landed past the rim: " + beyond + " of " + argillic);
+            assertTrue(beyond > 0, "some landed past the rim");
         }
     }
 

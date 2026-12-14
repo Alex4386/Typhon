@@ -756,12 +756,12 @@ public final class WorldRuntime implements AutoCloseable {
      * ejecta through the bomb field (products plan P5), and the volcano whose ground it is tells the host.
      */
     public void hydrothermalExplosion(me.alex4386.typhon.core.water.Groundwater.Explosion e) {
-        // the cap leaves as the crater opens: its ejecta land on the crater's ground, not on the cap still being written away
-        geo.crater(e, () -> blast(e));
+        // the cap leaves at once; the ejecta's blocks wait until the crater is written, so the dig does not take them for ground
+        if (geo.crater(e, () -> products.bombs().craterDug(e.x(), e.z()))) blast(e);
         plumbing.explosion(e);
     }
 
-    /** The ejecta of a hydrothermal explosion whose crater is dug: thrown through the bomb field. */
+    /** The ejecta of a hydrothermal explosion: thrown through the bomb field. */
     private void blast(me.alex4386.typhon.core.water.Groundwater.Explosion e) {
         ScaleDomain domain = domainAt(e.x(), e.z());
         if (domain != null) {

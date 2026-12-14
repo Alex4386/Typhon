@@ -94,6 +94,20 @@ class DepositLedgerTest {
     }
 
     @Test
+    void aHoldWithoutEndWaitsForUnhold() {
+        Rig r = new Rig(flat());
+        r.reads.floorY(3, 4, 64);
+        r.ledger.hold(3, 4, Double.POSITIVE_INFINITY);
+        r.ledger.book(3, 4, 64, 1.2, 1, BlockKind.ARGILLIC, Source.BALLISTIC, 50, 20, 0, false);
+        for (int i = 0; i < 20; i++) r.tick();
+        assertEquals(BlockKind.AIR, r.world.kind(3, 65, 4), "held: the crater is still being written");
+        r.ledger.unhold(me.alex4386.typhon.core.platform.Keys.column(3, 4));
+        r.tick();
+        assertEquals(BlockKind.ARGILLIC, r.world.kind(3, 65, 4), "written once released");
+        assertEquals(0, r.ledger.holds());
+    }
+
+    @Test
     void aDepositThinnerThanABlockRaisesNothingAndTheNextRaisesIt() {
         Rig r = new Rig(flat());
         assertEquals(64, r.reads.floorY(3, 4, 64), "the column is read: the ledger knows what it covers");
