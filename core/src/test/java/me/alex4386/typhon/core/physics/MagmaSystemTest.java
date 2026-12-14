@@ -127,14 +127,23 @@ class MagmaSystemTest {
         assertTrue(o.hfKgPerS > 0 && o.hclKgPerS > o.hfKgPerS, "HCl " + o.hclKgPerS + ", HF " + o.hfKgPerS);
         assertTrue(o.hclKgPerS / Conduit.HCL_PER_CL <= o.massRateKgPerS * x.clWt() / 100);
         assertTrue(o.hfKgPerS / Conduit.HF_PER_F <= o.massRateKgPerS * x.fWt() / 100);
-        // the same magma without halogens gives none, and the rest of the gas is unchanged
+        // the same magma without halogens gives none, and the rest of the gas is unchanged but for the hydrogen
+        // of HCl and HF, which comes from the water: half an H2O for each
         VentOutput none = Conduit.solve(in, new Magma(50, 1200, 1, 0.2, 0.1, 0, x.withHalogens(0, 0)), 1e7, VentEnvironment.DRY);
         assertEquals(0, none.hclKgPerS + none.hfKgPerS);
-        assertEquals(o.h2oKgPerS, none.h2oKgPerS);
+        double hydrogen = o.hclKgPerS / Conduit.HCL_MOLAR_MASS + o.hfKgPerS / Conduit.HF_MOLAR_MASS;
+        assertEquals(none.h2oKgPerS - hydrogen / 2 * Conduit.H2O_MOLAR_MASS, o.h2oKgPerS, 1e-12 * none.h2oKgPerS);
+        assertEquals(none.co2KgPerS, o.co2KgPerS);
+        // mass: the gas is the volatiles that left (water, Cl, F) less the oxygen of the water that gave its hydrogen
+        double cl = o.hclKgPerS / Conduit.HCL_PER_CL, f = o.hfKgPerS / Conduit.HF_PER_F;
+        assertEquals(none.gasKgPerS + cl + f - hydrogen / 2 * (Conduit.H2O_MOLAR_MASS - 2 * 1.008), o.gasKgPerS, 1e-6 * o.gasKgPerS);
         // a closed-system batch partition: gas holds x D C, melt (1 - x) C
         double gas = 0.01;
         assertEquals(gas * 10 / (gas * 10 + (1 - gas)), Magma.gasShare(gas, 10), 1e-15);
         assertTrue(Magma.gasShare(gas, Magma.F_FLUID_PARTITION) < gas, "F is poorer in the gas than in the melt");
+        // the crystals hold no Cl: a crystal-rich magma puts more of it in the gas
+        assertEquals(gas * 10 / (gas * 10 + (1 - gas - 0.4)), Magma.gasShare(gas, 10, 0.4), 1e-15);
+        assertTrue(Magma.gasShare(gas, 10, 0.4) > Magma.gasShare(gas, 10));
     }
 
     @Test

@@ -617,17 +617,29 @@ final class ReservoirFinder {
 
     private static final BlockKind[] KINDS = BlockKind.values();
 
+    /** Thermal expansion of silicate melt (1/K): 3-6e-5 for basalt to rhyolite (Lange & Carmichael 1990, verify); 5e-5 taken (flag). */
+    static final double MELT_EXPANSION_PER_K = 5e-5;
+    /** Thermal diffusivity of silicate melt (m²/s): about 1e-6 (Spera 2000, Encyclopedia of Volcanoes, verify). */
+    static final double MELT_DIFFUSIVITY = 1e-6;
     /**
-     * Whether a body's interior convects and is one pool: Ra = g α ΔT L³ / (κ ν) above 1e3, and the
-     * pool under lock-up. The same test for the cells' bodies and the coarse sprint's.
+     * Critical Rayleigh number of a layer heated from below between rigid boundaries, 1708
+     * (Chandrasekhar 1961): a body's roof and floor are solid rock, which the melt cannot slip along.
+     */
+    static final double CRITICAL_RAYLEIGH = 1708;
+
+    /**
+     * Whether a body's interior convects and is one pool: Ra = g α ΔT L³ / (κ ν) above the critical
+     * {@link #CRITICAL_RAYLEIGH}, and the pool under lock-up. The same test for the cells' bodies and the
+     * coarse sprint's. A body of one temperature has no ΔT and does not convect: it is one temperature already.
      *
-     * @param rangeK the spread of its cells' temperatures (K; at least 1)
-     * @param heightM the height from its lowest cell's floor to its highest cell's top (m; at least 1)
+     * @param rangeK the spread of its cells' temperatures (K), taken as the ΔT that drives it (flag)
+     * @param heightM the height from its lowest cell's floor to its highest cell's top (m)
      */
     static boolean convects(Magma pool, double rangeK, double heightM, double lockUp) {
-        double height = Math.max(1, heightM), nu = pool.viscosity(pool.waterWt()) / pool.density();
-        double rayleigh = 9.81 * 5e-5 * Math.max(rangeK, 1) * height * height * height / (1e-6 * nu);
-        return rayleigh > 1e3 && pool.crystalFraction() < lockUp;
+        if (!(rangeK > 0) || !(heightM > 0)) return false;
+        double nu = pool.viscosity(pool.waterWt()) / pool.density();
+        double rayleigh = 9.81 * MELT_EXPANSION_PER_K * rangeK * heightM * heightM * heightM / (MELT_DIFFUSIVITY * nu);
+        return rayleigh > CRITICAL_RAYLEIGH && pool.crystalFraction() < lockUp;
     }
 
     /** A cell this close (K) to its pool's mean is not written when the pool mixes. */

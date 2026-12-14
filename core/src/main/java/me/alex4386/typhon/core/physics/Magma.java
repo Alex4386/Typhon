@@ -159,22 +159,31 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
 
     /**
      * Cl and F that are gas at a pressure (wt% of the magma each, into {@code out[0..1]}): each by its
-     * fluid/melt partition into the H2O and CO2 that left, closed system, as sulfur in {@link #exsolved}.
+     * fluid/melt partition into the H2O and CO2 that left, closed system. Both are incompatible: the
+     * crystals hold none, so the share is between the gas and the melt alone ({@link #gasShare(double, double, double)}).
+     * The crystal fraction is by volume and taken as by mass (crystals are about a tenth denser; flag).
      */
     public void exsolvedHalogens(double pressurePa, double[] out) {
         double h2o = Math.max(0, waterWt - waterSolubilityWt(pressurePa));
         double co2 = Math.max(0, co2Wt - co2SolubilityWt(pressurePa));
         double gas = Math.min(1, (h2o + co2) / 100);
-        out[0] = gasShare(gas, CL_FLUID_PARTITION) * metals.clWt();
-        out[1] = gasShare(gas, F_FLUID_PARTITION) * metals.fWt();
+        double crystals = Math.clamp(crystalFraction, 0, 1 - gas);
+        out[0] = gasShare(gas, CL_FLUID_PARTITION, crystals) * metals.clWt();
+        out[1] = gasShare(gas, F_FLUID_PARTITION, crystals) * metals.fWt();
+    }
+
+    /** {@link #gasShare(double, double, double)} in a magma without crystals. */
+    public static double gasShare(double gas, double d) {
+        return gasShare(gas, d, 0);
     }
 
     /**
-     * Share of an element in a gas of mass fraction x at fluid/melt partition D: the gas holds x D C
-     * and the melt (1 − x) C, so the share is x D / (1 + x (D − 1)).
+     * Share of an incompatible element in a gas of mass fraction x at fluid/melt partition D, in a
+     * magma whose crystals (mass fraction φ) hold none of it: the gas holds x D C and the melt
+     * (1 − x − φ) C, so the share is x D / (x D + 1 − x − φ).
      */
-    public static double gasShare(double gas, double d) {
-        return gas > 0 ? gas * d / (1 + gas * (d - 1)) : 0;
+    public static double gasShare(double gas, double d, double crystals) {
+        return gas > 0 ? gas * d / (gas * d + 1 - gas - crystals) : 0;
     }
 
     /** Dry melt density (kg/m³): 2750 at 48 wt% SiO2 falling by 10 per wt%, within 2300..2800. */

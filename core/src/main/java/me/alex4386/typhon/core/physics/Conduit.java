@@ -8,7 +8,8 @@ public final class Conduit {
     private Conduit() {}
 
     /** kg of HCl per kg of Cl, and of HF per kg of F (molar masses 36.46 / 35.45 and 20.01 / 19.00). */
-    static final double HCL_PER_CL = 36.46 / 35.45, HF_PER_F = 20.006 / 18.998;
+    static final double HCL_MOLAR_MASS = 36.46, HF_MOLAR_MASS = 20.006, H2O_MOLAR_MASS = 18.015;
+    static final double HCL_PER_CL = HCL_MOLAR_MASS / 35.45, HF_PER_F = HF_MOLAR_MASS / 18.998;
 
     public static VentOutput solve(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
         VentOutput o = new VentOutput();
@@ -172,6 +173,10 @@ public final class Conduit {
         m.exsolvedHalogens(ambient, halogenWt);
         o.hclKgPerS = erupted * halogenWt[0] / 100 * HCL_PER_CL;
         o.hfKgPerS = erupted * halogenWt[1] / 100 * HF_PER_F;
+        // Their hydrogen comes from the water that left: half a molecule of H2O per HCl or HF. The oxygen of that water
+        // stays in the melt, where it oxidises iron (flag), so the gas is lighter than the volatiles by that oxygen alone.
+        double hydrogenKmolPerS = o.hclKgPerS / HCL_MOLAR_MASS + o.hfKgPerS / HF_MOLAR_MASS;
+        o.h2oKgPerS = Math.max(0, o.h2oKgPerS - hydrogenKmolPerS / 2 * H2O_MOLAR_MASS);
         o.gasKgPerS = o.h2oKgPerS + o.co2KgPerS + o.so2KgPerS + o.h2sKgPerS + o.hclKgPerS + o.hfKgPerS;
         o.magmaDensityKgPerM3 = rho;
         o.ascentSpeedMPerS = speed;
