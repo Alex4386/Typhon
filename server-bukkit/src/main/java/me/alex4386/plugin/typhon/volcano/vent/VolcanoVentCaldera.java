@@ -364,17 +364,6 @@ public class VolcanoVentCaldera {
         this.isRunning = true;
     }
 
-    public void doEruptionPlume() {
-        Block randomBlock = TyphonUtils.getRandomBlockInRange(this.baseBlock, this.currentRadius);
-        if (Math.random() < 0.95) {
-            this.vent.ash.createAshCloud(TyphonUtils.getHighestRocklikes(randomBlock).getLocation(), 1);
-        } else {
-            // 5% chance to create pumice cloud
-            // Stratovolcanoes have pumice on the top, making caldera formation cause pumice clouds.
-            this.vent.ash.createPumiceCloud(TyphonUtils.getHighestRocklikes(randomBlock).getLocation(), 2);
-        }
-    }
-
     public void tryEruptionPyroclasticFlows() {
         // +5 to circumvent the caldera formation detection override
         if (this.vent.ash.activePyroclasticFlows() > 200) return;
@@ -438,11 +427,6 @@ public class VolcanoVentCaldera {
 
                         double bombVolume = (4.0 / 3.0) * Math.PI * Math.pow(bombSize, 3);
                         this.notProcessedEjecta -= (long) Math.ceil(bombVolume);
-                    }
-
-                    int plumeCount = (int) (Math.pow(random / 100.0, 2) * 4) + 1;
-                    for (int j = 0; j < plumeCount; j++) {
-                        this.doEruptionPlume();
                     }
 
                     if (Math.random() < 0.2) {

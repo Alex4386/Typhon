@@ -51,10 +51,9 @@ public final class EruptionDriver {
      *
      * @param lavaBlocksPerS lava and dome supply at the vent (blocks per real second)
      * @param bombs bombs to throw now
-     * @param ashPlume whether ash is owed and the column carries ash
      * @param pdc whether ash is owed and pyroclastic flows are running
      */
-    public record Feed(double lavaBlocksPerS, int bombs, boolean ashPlume, boolean pdc) {}
+    public record Feed(double lavaBlocksPerS, int bombs, boolean pdc) {}
 
     /** The conduit coefficients of every vent of the volcano, as its settings say: refreshed by the plumbing at each step. */
     public final ConduitConfig config;
@@ -103,7 +102,8 @@ public final class EruptionDriver {
         lavaOwed += lava - Math.max(0, placed.lava() - seen.lava()); // the dome's counter starts again with a new dome
         bombOwed += scale.cubicMetresToBlocks(out.bombKgPerS / config.clastDensityKgPerM3 * seconds)
                 - (placed.bombs() - seen.bombs());
-        ashOwed += scale.cubicMetresToBlocks((out.ashKgPerS + out.pdcKgPerS) / config.clastDensityKgPerM3 * seconds)
+        // the column's ash is no block of the legacy engines: it is the tephra fall's (products P6); flows place theirs
+        ashOwed += scale.cubicMetresToBlocks(out.pdcKgPerS / config.clastDensityKgPerM3 * seconds)
                 - (placed.ash() - seen.ash());
         seen = placed;
 
@@ -121,7 +121,7 @@ public final class EruptionDriver {
 
         // A source leaves at least one block, so never more sources than the blocks that erupted.
         return new Feed(Math.clamp(lavaOwed, 0, lava) * 20 / Math.max(1, ticks), bombs,
-                ashOwed >= 1 && out.ashKgPerS > 0, ashOwed >= 1 && out.pdcKgPerS > 0);
+                ashOwed >= 1 && out.pdcKgPerS > 0);
     }
 
     // ---- volcano.json ----

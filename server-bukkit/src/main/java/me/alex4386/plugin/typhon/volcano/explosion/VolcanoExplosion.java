@@ -190,7 +190,6 @@ public class VolcanoExplosion {
                     VolcanoLogClass.EXPLOSION,
                     bombCount+" bombs thrown. Currently Queued: "+queuedBombs
             );
-            this.vent.ash.createAshPlume();
         }
     }
 
@@ -200,7 +199,6 @@ public class VolcanoExplosion {
             if (pyroclast > 0) {
                 for (int i = 0; i < pyroclast; i++) {
                     if (Math.random() < 0.4) {
-                        this.vent.ash.createAshPlume(targetVent);
                         this.vent.ash.triggerPyroclasticFlow();
                     }
                 }

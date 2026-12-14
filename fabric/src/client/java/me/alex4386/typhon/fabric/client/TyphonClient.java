@@ -34,6 +34,7 @@ import net.minecraft.resources.Identifier;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
@@ -42,9 +43,10 @@ import java.util.Random;
  * from it. The server is the integrated one, a Fabric server with this mod, or a Paper server with
  * the Typhon plugin; all three speak {@link VisualProtocol}.
  *
- * Drawn so far: the ash plume and the lava fountain, as particles, the inspect panel
+ * Drawn so far: the eruption column (along its solved centreline, with its umbrella) and the lava fountain, as
+ * particles, the inspect panel
  * ({@link InspectHud}), and the mod's blocks in place of a server's stand-ins ({@link ClientPalette}).
- * Not drawn: ash puffs, pyroclastic flows, bombs and lava cells, and the subsurface streams (plumbing, magma cells, heat slices, gas), the features and the effects, although
+ * Not drawn: pyroclastic flows, bombs and lava cells, and the subsurface streams (plumbing, magma cells, heat slices, gas), the features and the effects, although
  * they are received and kept ({@link #subsurface}) for the screens and renderers of later stages.
  */
 public final class TyphonClient implements ClientModInitializer {
@@ -55,11 +57,6 @@ public final class TyphonClient implements ClientModInitializer {
      * from silence; send the removal itself when the protocol next changes.
      */
     private static final long STALE_TICKS = 100;
-    /**
-     * Half-angle spread of a turbulent buoyant plume: its radius grows by 6/5 of the entrainment
-     * coefficient (about 0.09) per unit of height (Morton, Taylor and Turner 1956).
-     */
-    private static final double PLUME_SPREAD = 1.2 * 0.09;
 
     /** A volcano's last state and when it arrived ({@link #ticks}). */
     public record Received(VolcanoVisual visual, long atTick) {}
@@ -179,14 +176,50 @@ public final class TyphonClient implements ClientModInitializer {
             for (VentVisual vent : received.visual().vents()) {
                 double dx = vent.x() - client.player.getX(), dz = vent.z() - client.player.getZ();
                 if (dx * dx + dz * dz > reach * reach) continue;
-                if (vent.plume() != null) {
-                    column(level, ParticleTypes.CAMPFIRE_SIGNAL_SMOKE, vent, vent.plume().height(), vent.plume().baseRadius(),
-                            PLUME_SPREAD, 0.07);
-                }
+                if (vent.plume() != null) plume(level, vent, vent.plume());
                 if (vent.fountain() != null) {
                     column(level, ParticleTypes.FLAME, vent, vent.fountain().height(), vent.craterRadius(), 0, 0.1);
                 }
             }
+        }
+    }
+
+    /**
+     * shortcut: the column as particles along the centreline the server solved, as wide as the plume is there,
+     * and the umbrella as a disc at the neutral height; steam-rich columns white, ash grey. Replace with the
+     * raymarched volume pass (products plan P1, mod display).
+     */
+    private static void plume(ClientLevel level, VentVisual vent, VentVisual.Plume plume) {
+        List<VentVisual.PlumePoint> line = plume.centreline();
+        if (line.size() < 2) return;
+        ParticleOptions particle = plume.steamShare() > 0.5 ? ParticleTypes.CLOUD : ParticleTypes.CAMPFIRE_SIGNAL_SMOKE;
+        int umbrella = plume.neutralHeight() > 0 && plume.umbrellaRadius() > 0 ? config.plumeParticlesPerTick / 3 : 0;
+        for (int i = 0; i < config.plumeParticlesPerTick - umbrella; i++) {
+            double f = RANDOM.nextDouble() * (line.size() - 1);
+            int j = (int) f;
+            double w = f - j;
+            VentVisual.PlumePoint a = line.get(j), b = line.get(j + 1);
+            double r = (a.radius() + w * (b.radius() - a.radius())) * Math.sqrt(RANDOM.nextDouble()), angle = RANDOM.nextDouble() * 2 * Math.PI;
+            // always visible: vanilla drops ordinary particles beyond 32 blocks
+            level.addAlwaysVisibleParticle(particle, true, vent.x() + a.dx() + w * (b.dx() - a.dx()) + r * Math.cos(angle),
+                    vent.y() + a.dy() + w * (b.dy() - a.dy()), vent.z() + a.dz() + w * (b.dz() - a.dz()) + r * Math.sin(angle), 0, 0.07, 0);
+        }
+        // the umbrella centres on the axis where it crosses the neutral height
+        double cx = 0, cz = 0;
+        for (int j = 0; j + 1 < line.size(); j++) {
+            VentVisual.PlumePoint a = line.get(j), b = line.get(j + 1);
+            if (b.dy() >= plume.neutralHeight()) {
+                double w = b.dy() > a.dy() ? (plume.neutralHeight() - a.dy()) / (b.dy() - a.dy()) : 0;
+                cx = a.dx() + w * (b.dx() - a.dx());
+                cz = a.dz() + w * (b.dz() - a.dz());
+                break;
+            }
+        }
+        for (int i = 0; i < umbrella; i++) {
+            double r = plume.umbrellaRadius() * Math.sqrt(RANDOM.nextDouble()), angle = RANDOM.nextDouble() * 2 * Math.PI;
+            double h = plume.neutralHeight() + (RANDOM.nextDouble() - 0.5) * plume.umbrellaThickness();
+            level.addAlwaysVisibleParticle(particle, true, vent.x() + cx + r * Math.cos(angle), vent.y() + h,
+                    vent.z() + cz + r * Math.sin(angle), plume.windX() * 0.05, 0, plume.windZ() * 0.05);
         }
     }
 

@@ -83,7 +83,6 @@ public final class VisualFeed {
         /** Null: the core's. */
         public Boolean erupting;
         public EruptionClassifier.Style style;
-        public final List<VentVisual.AshPuff> ash = new ArrayList<>();
         public final List<VentVisual.PdcFront> pdcs = new ArrayList<>();
         public final List<VentVisual.Bomb> bombs = new ArrayList<>();
 
@@ -92,7 +91,6 @@ public final class VisualFeed {
             alertLevel = -1;
             erupting = null;
             style = null;
-            ash.clear();
             pdcs.clear();
             bombs.clear();
         }
@@ -308,6 +306,24 @@ public final class VisualFeed {
 
     // ---- what every player with the mod gets ----
 
+    /** A vent's column as the wire carries it: blocks from the vent's top, the umbrella as old as its feeding. */
+    static VentVisual.Plume plume(VentOutput out, ConduitState c, Plumbing plumbing, GeoScale scale) {
+        me.alex4386.typhon.core.physics.Column.Result col = out.column;
+        float[] line = col.centreline();
+        List<VentVisual.PlumePoint> points = new ArrayList<>(line.length / 4);
+        for (int i = 0; i < line.length; i += 4) {
+            points.add(new VentVisual.PlumePoint((float) scale.metresToBlocks(line[i]), (float) scale.metresToBlocks(line[i + 2]),
+                    (float) scale.metresToBlocks(line[i + 1]), (float) scale.metresToBlocks(line[i + 3])));
+        }
+        double lambda = plumbing.conduitConfig().umbrellaShape;
+        double gas = out.columnGasKgPerS + out.columnWaterKgPerS;
+        return new VentVisual.Plume((float) scale.metresToBlocks(col.topM()), (float) scale.metresToBlocks(col.neutralM()),
+                (float) scale.metresToBlocks(col.sourceRadiusM()), (float) out.ashKgPerS, (float) col.collapseShare(),
+                (float) (col.sourceTemperatureK() - 273.15), (float) scale.metresToBlocks(col.umbrellaRadiusM(c.umbrellaAgeS, lambda)),
+                (float) scale.metresToBlocks(col.umbrellaThicknessM()), (float) scale.metresToBlocks(col.windXMPerS()),
+                (float) scale.metresToBlocks(col.windZMPerS()), (float) (gas > 0 ? out.columnWaterKgPerS / gas : 0), points);
+    }
+
     private void states(Viewer v, double range) {
         for (WorldVolcano volcano : runtime.volcanoes()) {
             double d = Math.hypot(volcano.record.ventX - v.x(), volcano.record.ventZ - v.z());
@@ -333,8 +349,7 @@ public final class VisualFeed {
             Magma magma = c == null || c.magma() == null ? plumbing.site().supply : c.magma();
             float radius = (float) scale.metresToBlocks(c == null ? Plumbing.USER_CONDUIT_RADIUS_M : c.radiusM);
             float temperature = (float) magma.temperatureC();
-            VentVisual.Plume plume = erupting && out.plumeHeightM > 0 ? new VentVisual.Plume((float) scale.metresToBlocks(out.plumeHeightM),
-                    radius, (float) out.ashKgPerS, temperature) : null;
+            VentVisual.Plume plume = erupting && out.column != null ? plume(out, c, plumbing, scale) : null;
             VentVisual.Fountain fountain = erupting && out.fountainHeightM > 0 ? new VentVisual.Fountain(
                     (float) scale.metresToBlocks(out.fountainHeightM), (float) (out.lavaKgPerS + out.bombKgPerS), temperature) : null;
             EruptionClassifier.Style style = erupting ? c.system.classifier.style() : null;
@@ -355,7 +370,7 @@ public final class VisualFeed {
                     Float.isNaN(extra.craterRadius) ? radius : extra.craterRadius, erupting, style,
                     new VentVisual.UnrestVisual(extra.alertLevel >= 0 ? extra.alertLevel : alert, (float) unrest.quakesPerDay(),
                             (float) unrest.upliftM(), (float) unrest.gasFluxKgPerS()),
-                    plume, fountain, List.copyOf(extra.ash), List.copyOf(extra.pdcs), List.copyOf(extra.bombs), cells));
+                    plume, fountain, List.copyOf(extra.pdcs), List.copyOf(extra.bombs), cells));
         }
         return new VolcanoVisual(volcano.name(), tick, vents);
     }

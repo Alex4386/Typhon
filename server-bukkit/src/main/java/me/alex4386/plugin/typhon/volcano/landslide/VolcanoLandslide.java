@@ -305,7 +305,6 @@ public class VolcanoLandslide {
         double z = direction.getX() * sin + direction.getZ() * cos;
 
         flow.setDirection(new Vector(x, 0, z));
-        this.vent.ash.createAshPlume();
     }
 
     public Block getPyroclasticFlowSource() {

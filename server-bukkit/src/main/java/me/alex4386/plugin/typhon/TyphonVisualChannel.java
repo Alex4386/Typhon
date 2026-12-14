@@ -134,7 +134,6 @@ public final class TyphonVisualChannel implements PluginMessageListener, Listene
             out.bombs.add(new VentVisual.Bomb(block.getEntityId(), (float) (p.getX() - top.getX()), (float) (p.getY() - top.getY()),
                     (float) (p.getZ() - top.getZ()), (float) v.getX(), (float) v.getY(), (float) v.getZ(), entry.getValue().bombRadius, Float.NaN));
         }
-        out.ash.addAll(vent.ash.visualPuffs(top));
         out.pdcs.addAll(vent.ash.visualFlows(top));
     }
 }

@@ -395,11 +395,9 @@ public class VolcanoAutoStart {
         vent.explosion.settings.maxBombCount = 0;
         if (feed.bombs() > 0) vent.explosion.explode(feed.bombs());
 
-        // Ash and pyroclastic flows: a plume rains ash while it lives, a flow leaves its deposit.
-        if (!vent.caldera.isForming()) {
-            if (feed.pdc() && vent.ash.activePyroclasticFlows() == 0) vent.ash.triggerPyroclasticFlow();
-            if (feed.ashPlume()) vent.ash.createAshPlume();
-        }
+        // Pyroclastic flows leave their deposit. The column is the core's (physics.Column), drawn by the mod and the displays;
+        // its ash falls with the tephra step (products P6).
+        if (!vent.caldera.isForming() && feed.pdc() && vent.ash.activePyroclasticFlows() == 0) vent.ash.triggerPyroclasticFlow();
 
         // Caldera: the roof foundered into the drained reservoir; its cone-shaped bowl (about radius/1.75 deep) holds what was withdrawn.
         int radius = collapsedM3 > 0 ? (int) Math.cbrt(5.25 * scale.cubicMetresToBlocks(collapsedM3) / Math.PI) : 0;

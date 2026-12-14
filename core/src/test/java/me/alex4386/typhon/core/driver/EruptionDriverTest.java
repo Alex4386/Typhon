@@ -48,7 +48,7 @@ class EruptionDriverTest {
         Feed first = driver.feed(out, SCALE, 20, 20, new Placed(500, 0, 0), 0, 0, 1);
         assertEquals(20.0, first.lavaBlocksPerS(), 1e-9); // 20 blocks owed over 20 ticks = 1 s
         assertEquals(0, first.bombs());
-        assertFalse(first.ashPlume() || first.pdc());
+        assertFalse(first.pdc());
 
         // the engine placed 100 blocks where 20 had erupted: nothing more until the eruption catches up
         Feed ahead = driver.feed(out, SCALE, 20, 20, new Placed(600, 0, 0), 0, 0, 1);
@@ -75,23 +75,21 @@ class EruptionDriverTest {
     }
 
     @Test
-    void ashAndFlowsAreAskedForOnlyWhileOwedAndErupting() {
+    void flowsAreAskedForOnlyWhileOwedAndErupting() {
         EruptionDriver driver = new EruptionDriver();
         VentOutput out = new VentOutput();
         out.ashKgPerS = driver.config.clastDensityKgPerM3 * 1000 * 5;
         driver.takeOver(new Placed(0, 0, 0));
         Feed feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 0, 0), 0, 0, 1);
-        assertTrue(feed.ashPlume());
-        assertFalse(feed.pdc());
+        assertFalse(feed.pdc(), "the column's ash is the tephra fall's, not a flow's");
 
         out.pdcKgPerS = out.ashKgPerS;
         out.ashKgPerS = 0;
         feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 0, 0), 0, 0, 1);
         assertTrue(feed.pdc());
-        assertFalse(feed.ashPlume());
 
-        feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 0, 50), 0, 0, 1); // the plume rained more than was owed
-        assertFalse(feed.pdc() || feed.ashPlume());
+        feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 0, 50), 0, 0, 1); // the flows placed more than was owed
+        assertFalse(feed.pdc());
     }
 
     @Test

@@ -11,15 +11,14 @@ import java.util.List;
  * @param x,y,z top of the vent in world coordinates: where plume and fountain start
  * @param craterRadius radius of the vent opening
  * @param style what the eruption looks like so far, or null if unknown or nothing has erupted
- * @param plume the buoyant ash column, or null if there is none
+ * @param plume the eruption column, or null if there is none
  * @param fountain the lava fountain or jet, or null if there is none
  */
 public record VentVisual(String name, double x, double y, double z, float craterRadius, boolean erupting,
         EruptionClassifier.Style style, UnrestVisual unrest, Plume plume, Fountain fountain,
-        List<AshPuff> ash, List<PdcFront> pdcs, List<Bomb> bombs, List<LavaCell> lava) {
+        List<PdcFront> pdcs, List<Bomb> bombs, List<LavaCell> lava) {
 
     public VentVisual {
-        ash = List.copyOf(ash);
         pdcs = List.copyOf(pdcs);
         bombs = List.copyOf(bombs);
         lava = List.copyOf(lava);
@@ -28,13 +27,33 @@ public record VentVisual(String name, double x, double y, double z, float crater
     /** What an observatory would show: {@code alertLevel} 0 (background) to 3 (eruption imminent). */
     public record UnrestVisual(int alertLevel, float quakesPerDay, float upliftM, float gasFluxKgPerS) {}
 
-    /** The sustained column, as parameters a client grows its own cloud from. */
-    public record Plume(float height, float baseRadius, float massRateKgPerS, float temperatureC) {}
+    /**
+     * The eruption column as the column model solved it ({@code physics.Column}): a client draws its own
+     * cloud from it. Lengths are blocks from the vent's top.
+     *
+     * @param height top H_t (where it all collapses: the fountain's top)
+     * @param neutralHeight H_b, where the umbrella spreads; 0 where nothing stays buoyant
+     * @param baseRadius the jet's radius at the vent
+     * @param massRateKgPerS ash the buoyant column carries
+     * @param collapseShare of what goes up, the share that collapses into density currents
+     * @param temperatureC of the mixture at the vent
+     * @param umbrellaRadius,umbrellaThickness the umbrella cloud now
+     * @param windX,windZ the wind at H_b that carries the umbrella (blocks per physical second)
+     * @param steamShare of the column's gas, the share that is external water (steam-white versus ash-grey)
+     * @param centreline the axis from the vent to the top, bent by the wind
+     */
+    public record Plume(float height, float neutralHeight, float baseRadius, float massRateKgPerS, float collapseShare, float temperatureC,
+                        float umbrellaRadius, float umbrellaThickness, float windX, float windZ, float steamShare, List<PlumePoint> centreline) {
+        public Plume {
+            centreline = List.copyOf(centreline);
+            if (centreline.size() > 255) throw new IllegalArgumentException("more than 255 centreline points");
+        }
+    }
+
+    /** A point of a column's axis and its radius there, in blocks from the vent's top. */
+    public record PlumePoint(float dx, float dy, float dz, float radius) {}
 
     public record Fountain(float height, float massRateKgPerS, float temperatureC) {}
-
-    /** One parcel of the ash cloud: a cube-ish blob {@code size} across, centred on dx,dy,dz. */
-    public record AshPuff(float dx, float dy, float dz, float size, float temperatureC) {}
 
     /** The head of a pyroclastic density current. */
     public record PdcFront(float dx, float dy, float dz, float radius, float temperatureC) {}
