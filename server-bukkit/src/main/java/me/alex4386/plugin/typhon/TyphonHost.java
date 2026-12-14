@@ -273,6 +273,18 @@ public final class TyphonHost implements Host {
             return TyphonHost.paletteId(world.getBlockAt(x, y, z).getType());
         }
 
+        /** From the chunk's record of placed blocks ({@link TyphonPlacedBlocks}). */
+        @Override
+        public boolean built(int x, int y, int z) {
+            return y >= world.getMinHeight() && y < world.getMaxHeight() && chunkOpen(x >> 4, z >> 4)
+                    && TyphonPlacedBlocks.get(world, x, y, z);
+        }
+
+        @Override
+        public boolean readBuilt(int sectionX, int sectionY, int sectionZ, long[] mask) {
+            return loaded(sectionX, sectionY, sectionZ) && TyphonPlacedBlocks.read(world, sectionX, sectionY, sectionZ, mask);
+        }
+
         /** The ids of a section from the same snapshot as {@link #readSection}. */
         @Override
         public boolean readPaletteIds(int sectionX, int sectionY, int sectionZ, byte[] ids) {
@@ -336,14 +348,15 @@ public final class TyphonHost implements Host {
             }
         }
 
-        /** Natural ground nobody would miss, ore included: no container, nothing unbreakable. */
+        /** Natural ground nobody would miss, ore included: no container, nothing unbreakable, nothing a player placed. */
         @Override
         public boolean convertible(int x, int y, int z) {
             Block block = world.getBlockAt(x, y, z);
             Material there = block.getType();
             BlockKind kind = TyphonHost.kind(there);
             return HostWorld.ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW
-                    && there.getHardness() >= 0 && !(block.getState(false) instanceof TileState);
+                    && there.getHardness() >= 0 && !(block.getState(false) instanceof TileState)
+                    && !TyphonPlacedBlocks.get(world, x, y, z);
         }
 
         /**
@@ -444,6 +457,7 @@ public final class TyphonHost implements Host {
                     continue;
                 }
                 if (update && chosen == Material.POTENT_SULFUR) settlePotentSulfur(block);
+                TyphonPlacedBlocks.set(block, false); // what core wrote is no player's block
                 if (writes != null) writes.written(block, kind);
             }
         }

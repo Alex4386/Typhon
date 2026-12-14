@@ -99,6 +99,7 @@ public final class TyphonWorlds implements Listener {
         loadGlobalSettings();
         listener = new TyphonWorlds();
         Bukkit.getPluginManager().registerEvents(listener, TyphonPlugin.plugin);
+        TyphonPlacedBlocks.initialize(); // before the worlds open: their engines read the marks
         for (World world : Bukkit.getWorlds()) open(world);
         taskId = TyphonScheduler.registerGlobalTask(TyphonWorlds::tick, 1L);
         TyphonEffects.initialize();
@@ -109,6 +110,7 @@ public final class TyphonWorlds implements Listener {
         if (taskId != -1) TyphonScheduler.unregisterTask(taskId);
         taskId = -1;
         TyphonEffects.shutdown();
+        TyphonPlacedBlocks.shutdown();
         if (listener != null) HandlerList.unregisterAll(listener);
         listener = null;
         for (UUID id : new ArrayList<>(worlds.keySet())) {

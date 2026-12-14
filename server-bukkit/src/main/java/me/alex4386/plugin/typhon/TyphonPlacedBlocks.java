@@ -1,0 +1,178 @@
+package me.alex4386.plugin.typhon;
+
+import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.platform.PlacedBlocks;
+
+import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
+import org.bukkit.NamespacedKey;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.BlockState;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockBurnEvent;
+import org.bukkit.event.block.BlockExplodeEvent;
+import org.bukkit.event.block.BlockFadeEvent;
+import org.bukkit.event.block.BlockMultiPlaceEvent;
+import org.bukkit.event.block.BlockPistonExtendEvent;
+import org.bukkit.event.block.BlockPistonRetractEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.world.ChunkUnloadEvent;
+import org.bukkit.event.world.WorldUnloadEvent;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * The record of blocks players placed ({@link PlacedBlocks}), kept in each chunk's persistent data
+ * container and read through {@code HostWorld.built}. A player's place marks the block; a break, a
+ * burn, an explosion, a fade or an entity that takes the block clears it, and a piston moves it.
+ * Typhon's own writes clear it in {@link TyphonHost}. Each chunk's record is read from its container
+ * once while the chunk is loaded and written back on every change.
+ */
+public final class TyphonPlacedBlocks implements Listener {
+    private static NamespacedKey KEY;
+    private static TyphonPlacedBlocks listener;
+    /** The record of each loaded chunk asked so far, by world and Keys.column of the chunk. Empty ones too. */
+    private static final Map<UUID, Map<Long, PlacedBlocks>> RECORDS = new ConcurrentHashMap<>();
+
+    private TyphonPlacedBlocks() {}
+
+    public static void initialize() {
+        KEY = new NamespacedKey(TyphonPlugin.plugin, "placed_blocks");
+        listener = new TyphonPlacedBlocks();
+        Bukkit.getPluginManager().registerEvents(listener, TyphonPlugin.plugin);
+    }
+
+    /** Every change is already in the chunks' containers: only the cache and the listener go. */
+    public static void shutdown() {
+        if (listener != null) org.bukkit.event.HandlerList.unregisterAll(listener);
+        listener = null;
+        RECORDS.clear();
+    }
+
+    /** The record of a loaded chunk, read from its container on first ask. The caller owns the chunk. */
+    private static PlacedBlocks record(World world, int chunkX, int chunkZ) {
+        Map<Long, PlacedBlocks> ofWorld = RECORDS.computeIfAbsent(world.getUID(), k -> new ConcurrentHashMap<>());
+        return ofWorld.computeIfAbsent(Keys.column(chunkX, chunkZ), k -> {
+            if (KEY == null) return new PlacedBlocks();
+            long[] saved = world.getChunkAt(chunkX, chunkZ).getPersistentDataContainer().get(KEY, PersistentDataType.LONG_ARRAY);
+            return PlacedBlocks.decode(saved);
+        });
+    }
+
+    /** Whether a player placed the block. The chunk must be loaded and owned by the calling thread. */
+    static boolean get(World world, int x, int y, int z) {
+        return record(world, x >> 4, z >> 4).get(x, y, z);
+    }
+
+    /** {@link PlacedBlocks#read}. The chunk must be loaded and owned by the calling thread. */
+    static boolean read(World world, int chunkX, int sectionY, int chunkZ, long[] mask) {
+        return record(world, chunkX, chunkZ).read(sectionY, mask);
+    }
+
+    /** Marks or clears one block, and writes the chunk's record back if that changed it. */
+    static void set(Block block, boolean placed) {
+        if (KEY == null) return;
+        World world = block.getWorld();
+        int cx = block.getX() >> 4, cz = block.getZ() >> 4;
+        PlacedBlocks record = record(world, cx, cz);
+        if (!record.set(block.getX(), block.getY(), block.getZ(), placed)) return;
+        PersistentDataContainer data = world.getChunkAt(cx, cz).getPersistentDataContainer();
+        if (record.isEmpty()) data.remove(KEY);
+        else data.set(KEY, PersistentDataType.LONG_ARRAY, record.encode());
+    }
+
+    // ---- players' places ----
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlace(BlockPlaceEvent event) {
+        if (event instanceof BlockMultiPlaceEvent multi) {
+            // a bed, a door: every block it set
+            for (BlockState state : multi.getReplacedBlockStates()) set(state.getBlock(), true);
+        } else {
+            set(event.getBlockPlaced(), true);
+        }
+    }
+
+    // ---- what takes a block away ----
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBreak(BlockBreakEvent event) {
+        set(event.getBlock(), false);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBurn(BlockBurnEvent event) {
+        set(event.getBlock(), false);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onFade(BlockFadeEvent event) {
+        // ice that melts, snow that goes; dead coral stays the block that was placed
+        org.bukkit.Material to = event.getNewState().getType();
+        if (to.isAir() || to == org.bukkit.Material.WATER || to == org.bukkit.Material.LAVA) set(event.getBlock(), false);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockExplode(BlockExplodeEvent event) {
+        for (Block block : event.blockList()) set(block, false);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onEntityExplode(EntityExplodeEvent event) {
+        for (Block block : event.blockList()) set(block, false);
+    }
+
+    /** An enderman takes it, a falling block lands, a sheep eats grass: the block is not the one placed. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onEntityChangeBlock(EntityChangeBlockEvent event) {
+        if (event.getBlock().getType() != event.getTo()) set(event.getBlock(), false);
+    }
+
+    // ---- pistons move the marks with the blocks ----
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPistonExtend(BlockPistonExtendEvent event) {
+        move(event.getBlocks(), event.getDirection());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPistonRetract(BlockPistonRetractEvent event) {
+        move(event.getBlocks(), event.getDirection());
+    }
+
+    private static void move(List<Block> blocks, BlockFace direction) {
+        List<Block> marked = new ArrayList<>();
+        for (Block block : blocks) {
+            if (get(block.getWorld(), block.getX(), block.getY(), block.getZ())) marked.add(block);
+        }
+        for (Block block : marked) set(block, false);
+        for (Block block : marked) set(block.getRelative(direction), true);
+    }
+
+    // ---- chunks and worlds go ----
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onChunkUnload(ChunkUnloadEvent event) {
+        Map<Long, PlacedBlocks> ofWorld = RECORDS.get(event.getWorld().getUID());
+        Chunk chunk = event.getChunk();
+        if (ofWorld != null) ofWorld.remove(Keys.column(chunk.getX(), chunk.getZ()));
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onWorldUnload(WorldUnloadEvent event) {
+        RECORDS.remove(event.getWorld().getUID());
+    }
+}
