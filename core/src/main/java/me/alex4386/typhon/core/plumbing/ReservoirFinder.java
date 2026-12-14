@@ -628,17 +628,22 @@ final class ReservoirFinder {
     static final double CRITICAL_RAYLEIGH = 1708;
 
     /**
+     * Least temperature difference (K) taken to drive a body: its cells' spread misses the cold boundary
+     * layer under its roof, which a body in cooler rock always has; a closure, not a measured value (flag).
+     */
+    static final double MIN_DRIVING_K = 1;
+
+    /**
      * Whether a body's interior convects and is one pool: Ra = g α ΔT L³ / (κ ν) above the critical
      * {@link #CRITICAL_RAYLEIGH}, and the pool under lock-up. The same test for the cells' bodies and the
-     * coarse sprint's. A body of one temperature has no ΔT and does not convect: it is one temperature already.
+     * coarse sprint's.
      *
-     * @param rangeK the spread of its cells' temperatures (K), taken as the ΔT that drives it (flag)
-     * @param heightM the height from its lowest cell's floor to its highest cell's top (m)
+     * @param rangeK the spread of its cells' temperatures (K), taken as the ΔT that drives it, at least {@link #MIN_DRIVING_K}
+     * @param heightM the height from its lowest cell's floor to its highest cell's top (m; at least 1)
      */
     static boolean convects(Magma pool, double rangeK, double heightM, double lockUp) {
-        if (!(rangeK > 0) || !(heightM > 0)) return false;
-        double nu = pool.viscosity(pool.waterWt()) / pool.density();
-        double rayleigh = 9.81 * MELT_EXPANSION_PER_K * rangeK * heightM * heightM * heightM / (MELT_DIFFUSIVITY * nu);
+        double height = Math.max(1, heightM), nu = pool.viscosity(pool.waterWt()) / pool.density();
+        double rayleigh = 9.81 * MELT_EXPANSION_PER_K * Math.max(rangeK, MIN_DRIVING_K) * height * height * height / (MELT_DIFFUSIVITY * nu);
         return rayleigh > CRITICAL_RAYLEIGH && pool.crystalFraction() < lockUp;
     }
 

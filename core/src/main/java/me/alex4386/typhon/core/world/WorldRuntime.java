@@ -626,20 +626,19 @@ public final class WorldRuntime implements AutoCloseable {
         heat.publish();
         view.publish();
         cells.publish();
-        // The inspect tool, the displays and the jobs each take what the engines left of the slice, and at least a
-        // twenty-fourth of it, so that each always gets on: together they overrun a slice the engines used up by an
-        // eighth at most.
-        inspect.tick(tickCount, tailBudget(budgetNanos, startNanos));
+        // the inspect tool takes what the engines left of the slice, and at least an eighth of it, so that it always gets on
+        long left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
+        inspect.tick(tickCount, budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
         feed.tick(tickCount);
-        displays.tick(tickCount, tailBudget(budgetNanos, startNanos)); // no work without displays
-        if (jobs.pending() > 0) jobs.run(tailBudget(budgetNanos, startNanos));
-    }
-
-    /** What is left of the slice, and at least a twenty-fourth of it: the budget of each of the three users after the engines. */
-    private static StepBudget tailBudget(long budgetNanos, long startNanos) {
-        if (budgetNanos == Long.MAX_VALUE) return StepBudget.unlimited();
-        long left = budgetNanos - (System.nanoTime() - startNanos);
-        return new StepBudget(Math.max(budgetNanos / 24, left));
+        // like the inspect tool: what the engines left of the slice, and at least an eighth of it (no work without displays).
+        // Three such floors can overrun a slice the engines used up by 3/8; a shared floor starved the display planner in
+        // the game tests, so they stay until the tick guard says how to re-tune them (flag).
+        left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
+        displays.tick(tickCount, budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
+        if (jobs.pending() > 0) {
+            left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
+            jobs.run(budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
+        }
     }
 
     /**
