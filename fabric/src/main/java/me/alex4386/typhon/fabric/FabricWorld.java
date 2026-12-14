@@ -215,6 +215,22 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         return true;
     }
 
+    /** From the chunk's record of placed blocks ({@link FabricPlacedBlocks}). */
+    @Override
+    public boolean built(int x, int y, int z) {
+        if (y < minY() || y >= maxY()) return false;
+        LevelChunk chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+        return chunk != null && FabricPlacedBlocks.get(chunk, x, y, z);
+    }
+
+    @Override
+    public boolean readBuilt(int sectionX, int sectionY, int sectionZ, long[] mask) {
+        int y = sectionY << 4;
+        if (y + 15 < minY() || y >= maxY()) return false;
+        LevelChunk chunk = level.getChunkSource().getChunkNow(sectionX, sectionZ);
+        return chunk != null && FabricPlacedBlocks.read(chunk, sectionY, mask);
+    }
+
     /** Downfall of every biome asked so far. */
     private static final IdentityHashMap<Biome, Float> DOWNFALL = new IdentityHashMap<>();
 
@@ -322,14 +338,14 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         }
     }
 
-    /** Natural ground nobody would miss, ore included: no block entity, nothing unbreakable. */
+    /** Natural ground nobody would miss, ore included: no block entity, nothing unbreakable, nothing a player placed. */
     @Override
     public boolean convertible(int x, int y, int z) {
         BlockPos pos = new BlockPos(x, y, z);
         BlockState there = level.getBlockState(pos);
         BlockKind kind = kind(there);
         return HostWorld.ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW
-                && !there.hasBlockEntity() && there.getDestroySpeed(level, pos) >= 0;
+                && !there.hasBlockEntity() && there.getDestroySpeed(level, pos) >= 0 && !built(x, y, z);
     }
 
     /** The block of every id the alteration table answered with so far (null: the game has no such block). */
@@ -426,6 +442,9 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
                 int cls = silica == null ? 0 : silica[i];
                 if (modes[i] == MODE_UPDATE) settle(pos, kinds[i], axis, cls);
                 else set(pos, kinds[i], axis, cls);
+                // what core wrote is no player's block, also where it was the same block already
+                LevelChunk chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+                if (chunk != null) FabricPlacedBlocks.set(chunk, pos.getX(), pos.getY(), pos.getZ(), false);
             }
         } finally {
             TyphonMod.coreWrites = false;

@@ -1346,6 +1346,74 @@ public class TyphonGameTest {
         helper.succeed();
     }
 
+    /**
+     * Products G6: a player's blocks are recorded in the chunk's attachment and core reads its ground as
+     * BUILT. Both halves of a door are recorded, opening it keeps them, a break and core's own write
+     * clear a mark, and the chunk's saved data holds the record and reads back the same.
+     */
+    @GameTest
+    public void aPlayersBlocksAreRecordedAndReadAsBuilt(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonMod.dimension(level).runtime();
+        FabricWorld world = new FabricWorld(level);
+        for (int x = 0; x <= 4; x++) helper.setBlock(x, 0, 1, Blocks.STONE);
+        net.minecraft.world.entity.player.Player player = helper.makeMockPlayer(net.minecraft.world.level.GameType.CREATIVE);
+        BlockPos wall = helper.absolutePos(new BlockPos(1, 1, 1)), door = helper.absolutePos(new BlockPos(3, 1, 1));
+        placeAbove(level, player, net.minecraft.world.item.Items.STONE_BRICKS, wall.below());
+        placeAbove(level, player, net.minecraft.world.item.Items.OAK_DOOR, door.below());
+        helper.assertBlockPresent(Blocks.STONE_BRICKS, new BlockPos(1, 1, 1));
+        helper.assertTrue(world.built(wall.getX(), wall.getY(), wall.getZ()), "the placed block is marked");
+        helper.assertTrue(!world.built(wall.getX(), wall.getY() - 1, wall.getZ()), "the ground under it is not");
+        helper.assertTrue(world.built(door.getX(), door.getY(), door.getZ()) && world.built(door.getX(), door.getY() + 1, door.getZ()),
+                "both halves of the door are marked");
+        helper.assertTrue(runtime.world.kind(wall.getX(), wall.getY(), wall.getZ()) == BlockKind.BUILT, "core reads the wall as BUILT");
+        helper.assertTrue(runtime.world.kind(door.getX(), door.getY(), door.getZ()) == BlockKind.VEGETATION, "a wooden door keeps its kind");
+        byte[] kinds = new byte[4096];
+        helper.assertTrue(runtime.world.readSection(wall.getX() >> 4, wall.getY() >> 4, wall.getZ() >> 4, kinds), "the section reads");
+        helper.assertTrue(kinds[me.alex4386.typhon.core.platform.Keys.local(wall.getX(), wall.getY(), wall.getZ())] == BlockKind.BUILT.ordinal(),
+                "and the bulk read sees BUILT too");
+        helper.assertTrue(!runtime.world.convertible(wall.getX(), wall.getY(), wall.getZ()), "block expression leaves it");
+
+        // opening the door changes its state, not its block
+        BlockPos upper = door.above();
+        level.setBlock(upper, level.getBlockState(upper).setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN, true), 3);
+        helper.assertTrue(world.built(upper.getX(), upper.getY(), upper.getZ()), "an opened door stays marked");
+
+        // the chunk's saved data holds the record, and it reads back the same
+        net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunkAt(wall);
+        me.alex4386.typhon.core.platform.PlacedBlocks record = chunk.getAttached(FabricPlacedBlocks.TYPE);
+        helper.assertTrue(record != null && FabricPlacedBlocks.TYPE.isPersistent(), "a persistent record is attached");
+        net.minecraft.nbt.CompoundTag saved = net.minecraft.world.level.chunk.storage.SerializableChunkData.copyOf(level, chunk).write();
+        net.minecraft.nbt.Tag stored = saved.getCompound(net.fabricmc.fabric.api.attachment.v1.AttachmentTarget.NBT_ATTACHMENT_KEY)
+                .map(t -> t.get("typhon:placed_blocks")).orElse(null);
+        helper.assertTrue(stored != null, "the chunk's saved data has the record: " + saved.keySet());
+        me.alex4386.typhon.core.platform.PlacedBlocks back = FabricPlacedBlocks.CODEC.parse(net.minecraft.nbt.NbtOps.INSTANCE, stored).getOrThrow();
+        helper.assertTrue(record.equals(back), "and reads back the same");
+
+        // a break clears the mark; so does a block core writes there
+        helper.destroyBlock(new BlockPos(1, 1, 1));
+        helper.assertTrue(!world.built(wall.getX(), wall.getY(), wall.getZ()), "a broken block is no longer marked");
+        placeAbove(level, player, net.minecraft.world.item.Items.STONE_BRICKS, wall.below());
+        helper.assertTrue(world.built(wall.getX(), wall.getY(), wall.getZ()), "placed again");
+        synchronized (runtime) {
+            runtime.world.place(1, new int[] {wall.getX()}, new int[] {wall.getY()}, new int[] {wall.getZ()},
+                    new BlockKind[] {BlockKind.BASALT}, new byte[] {HostWorld.MODE_PLACE});
+        }
+        helper.assertTrue(!world.built(wall.getX(), wall.getY(), wall.getZ()), "what core wrote is not the player's");
+        helper.setBlock(3, 2, 1, Blocks.AIR);
+        helper.setBlock(3, 1, 1, Blocks.AIR);
+        helper.assertTrue(!world.built(door.getX(), door.getY(), door.getZ()), "a block set to air by anything clears its mark");
+        helper.succeed();
+    }
+
+    /** A player places an item's block on top of {@code floor}, as a right click does. */
+    private static void placeAbove(ServerLevel level, net.minecraft.world.entity.player.Player player, net.minecraft.world.item.Item item, BlockPos floor) {
+        var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(floor).add(0, 0.5, 0), net.minecraft.core.Direction.UP, floor, false);
+        var context = new net.minecraft.world.item.context.BlockPlaceContext(level, player, net.minecraft.world.InteractionHand.MAIN_HAND,
+                new net.minecraft.world.item.ItemStack(item), hit);
+        ((net.minecraft.world.item.BlockItem) item).place(context);
+    }
+
     /** The runtime of a test's level and its reads as the engines see them. */
     private record WorldRuntimeOf(me.alex4386.typhon.core.world.WorldRuntime runtime) {
         WorldRuntimeOf(GameTestHelper helper) {

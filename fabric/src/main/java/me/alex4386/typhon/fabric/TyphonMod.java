@@ -215,6 +215,7 @@ public final class TyphonMod implements ModInitializer {
         // before anything reads the palette's blocks: FabricWorld maps the mod's blocks once
         TyphonBlocks.register();
         FabricAsh.register();
+        FabricPlacedBlocks.register();
         PayloadTypeRegistry.serverboundPlay().register(VisualPayload.TYPE, VisualPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(VisualPayload.TYPE, VisualPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(VisualPayload.TYPE,
@@ -266,6 +267,7 @@ public final class TyphonMod implements ModInitializer {
     }
 
     private static void tick(MinecraftServer server) {
+        FabricPlacedBlocks.tickEnds();
         boolean period = server.getTickCount() % PERIOD_TICKS == 0;
         // Each dimension's clock runs at its world's time scale, and its subsurface engines step inside its
         // slice of budget.tickMillis. One thread owns every chunk here, so what the engines asked of the
