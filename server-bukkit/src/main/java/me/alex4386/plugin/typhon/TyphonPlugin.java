@@ -5,8 +5,6 @@ import java.io.IOException;
 import java.util.*;
 
 import me.alex4386.plugin.typhon.volcano.Volcano;
-import me.alex4386.plugin.typhon.volcano.bomb.VolcanoBombListener;
-import me.alex4386.plugin.typhon.volcano.bomb.VolcanoBombs;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogger;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
@@ -30,7 +28,6 @@ public final class TyphonPlugin extends JavaPlugin {
     public static VolcanoLogger logger = new VolcanoLogger();
 
     public static Plugin plugin;
-    public static VolcanoBombListener vbl;
     public static TyphonVisualChannel visualChannel;
     public static TyphonToolEvents events;
 
@@ -114,12 +111,6 @@ public final class TyphonPlugin extends JavaPlugin {
         logger.log(VolcanoLogClass.PLAYER_EVENT, "Initializing...");
         logger.log(VolcanoLogClass.PLAYER_EVENT, "Initialization complete!");
 
-        logger.log(VolcanoLogClass.BOMB, "Initializing...");
-        vbl = new VolcanoBombListener();
-        vbl.initialize();
-
-        logger.log(VolcanoLogClass.BOMB, "Initialization Complete!");
-
         logger.log(VolcanoLogClass.GAIA, "Initializing...");
         TyphonGaia.initialize();
         logger.log(VolcanoLogClass.GAIA, "Initialization Complete!");
@@ -198,11 +189,9 @@ public final class TyphonPlugin extends JavaPlugin {
         try {
             closeVolcanoes();
             TyphonWork.shutdown();
-            vbl.shutdown();
             visualChannel.shutdown();
             TyphonDisplays.shutdown();
             events.shutdown();
-            VolcanoBombs.unregisterBombGlowTeams();
         } finally {
             isShuttingdown = false;
         }

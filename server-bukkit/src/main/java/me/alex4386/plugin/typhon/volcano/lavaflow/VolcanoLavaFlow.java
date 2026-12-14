@@ -81,7 +81,7 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     /** The material constants of the field; see {@link LavaConfig}. */
     public final LavaConfig config = new LavaConfig();
 
-    /** Lava the vent has supplied to its field, in blocks; bomb splashes are counted with the bombs. */
+    /** Lava the vent has supplied to its field, in blocks. */
     public long lavaBlocksPlaced = 0;
 
     private final TyphonBlockQueue blockQueue = new TyphonBlockQueue();
@@ -467,19 +467,6 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
         return true;
     }
 
-    /** A bomb that lands molten: one block of it joins the field where it fell. */
-    public void flowLavaFromBomb(Block bomb) {
-        this.flowLavaFromBomb(bomb, -1);
-    }
-
-    /** @param recordIdx the eruption record the bomb belongs to, or -1 for the current one */
-    public synchronized void flowLavaFromBomb(Block bomb, int recordIdx) {
-        if (!add(bomb)) return;
-        bomb.getWorld().spawnParticle(org.bukkit.Particle.LAVA, bomb.getLocation(), 10);
-        vent.bombs.blocksPlaced++;
-        vent.record.addEjectaVolume(1, recordIdx);
-    }
-
     /**
      * A bucket of lava emptied into the vent, or on or beside lava of the field, joins the field as one
      * block of lava. False (and the bucket is vanilla's business) anywhere else, in another world, and
@@ -547,7 +534,7 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     public double getDistanceRatio(Location dest) {
         if (dest == null || this.vent == null) return 1;
         double distance = TyphonUtils.getTwoDimensionalDistance(vent.location, dest);
-        double coneHeight = Math.max(1, this.vent.getSummitBlock().getY() - this.vent.bombs.baseY);
+        double coneHeight = Math.max(1, this.vent.getSummitBlock().getY() - this.vent.averageVentHeight());
         double distanceFromVent = Math.max(0, Math.min(distance - vent.getRadius(), coneHeight));
         return Math.min(distanceFromVent / coneHeight, 1);
     }

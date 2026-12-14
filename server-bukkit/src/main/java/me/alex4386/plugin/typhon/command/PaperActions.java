@@ -43,7 +43,7 @@ import java.util.Locale;
 
 /**
  * What the Paper plugin does for the core's commands: its worlds and global settings, its volcano
- * objects around the core's, the plugin's own engines (bombs, flows, caldera, landslide,
+ * objects around the core's, the plugin's own engines (flows, caldera, landslide,
  * recovery), Gaia, the answers of /typhon web and the inspect line. The manual triggers of the engines
  * ({@code erupt ...}) are the legacy ones, kept as they were until the products stage replaces them.
  */
@@ -336,7 +336,6 @@ public final class PaperActions implements CommandHost {
         if (args.has("vent")) {
             VolcanoVent vent = vent(volcano, args.word("vent"));
             vent.lavaFlow.cooldownAll();
-            vent.bombs.shutdown();
             return Reply.of().line("Froze the lava of vent %s.", args.word("vent")).build();
         }
         volcano.quickCool();

@@ -9,7 +9,6 @@ import me.alex4386.typhon.core.job.Jobs;
 import me.alex4386.typhon.core.job.Place;
 import me.alex4386.typhon.core.job.Priority;
 import me.alex4386.plugin.typhon.volcano.ash.VolcanoPyroclasticFlow;
-import me.alex4386.plugin.typhon.volcano.bomb.VolcanoBomb;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import me.alex4386.plugin.typhon.volcano.utils.VolcanoMath;
@@ -401,33 +400,10 @@ public class VolcanoVentCaldera {
                 this.notProcessedEjecta = 0;
                 this.runSession();
             } else {
-                // launch bombs outside the caldera
+                // the ejecta leave as flows; the v0 bombs went with products P4 (P21 replaces this engine)
                 int random = (int) (Math.random() * 100);
                 for (int i = 0; i < random; i++) {
                     if (this.notProcessedEjecta <= 0) break;
-
-                    int bombSize = (int) ((Math.random() * 3) + 2);
-
-                    VolcanoBomb bomb;
-                    if (Math.random() < 0.5) {
-                        bomb = this.vent.bombs.generateBombToDestination(
-                                TyphonUtils.getHighestRocklikes(
-                                        TyphonUtils.getFairRandomBlockInRange(this.baseBlock, this.currentRadius, (int) Math.max(this.radius + 100, this.vent.longestFlowLength))
-                                ).getLocation(), 1);
-                    } else {
-                        bomb = this.vent.bombs.tryConeBuildingBomb();
-                    }
-
-                    if (bomb != null) {
-                        if (Math.random() < 0.95) {
-                            bomb.land();
-                        } else {
-                            vent.bombs.launchSpecifiedBomb(bomb);
-                        }
-
-                        double bombVolume = (4.0 / 3.0) * Math.PI * Math.pow(bombSize, 3);
-                        this.notProcessedEjecta -= (long) Math.ceil(bombVolume);
-                    }
 
                     if (Math.random() < 0.2) {
                         this.tryEruptionPyroclasticFlows();
@@ -446,7 +422,6 @@ public class VolcanoVentCaldera {
 
         this.vent.erupt.stop();
         this.vent.volcano.quickCool();
-        this.vent.bombs.bombMap.clear();
 
         this.vent.flushSummitCache();
     }
@@ -456,8 +431,6 @@ public class VolcanoVentCaldera {
 
         this.vent.erupt.stop();
         this.vent.flushCache();
-
-        this.vent.bombs.resetBaseY();
 
         TyphonBlueMapUtils.updateVolcanoVentIcon(this.vent);
         this.vent.erupt.setStyle(backedupStyle);

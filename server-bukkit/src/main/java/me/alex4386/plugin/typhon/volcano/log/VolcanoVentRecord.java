@@ -147,7 +147,7 @@ public class VolcanoVentRecord {
             timeData.summitY = summitBlock.getY();
             timeData.summitZ = summitBlock.getZ();
         }
-        timeData.baseY = vent.bombs.getBaseY();
+        timeData.baseY = (int) vent.averageVentHeight();
         timeData.silicateLevel = vent.lavaFlow.settings.silicateLevel;
         timeData.gasContent = vent.lavaFlow.settings.gasContent;
         timeData.eruptionStyle = vent.erupt.getStyle().toString();

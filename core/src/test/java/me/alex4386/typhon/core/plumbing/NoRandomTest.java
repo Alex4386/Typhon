@@ -42,9 +42,8 @@ class NoRandomTest {
         assertTrue(found.isEmpty(), "random generators below the ground: " + found);
     }
 
-    /** The v0 plugin's explosions, which the products stage deletes (P3, P4); nothing else may add one. */
-    private static final List<String> LEGACY_EXPLOSIONS = List.of("VolcanoBomb.java", "VolcanoBombs.java", "VolcanoExplosion.java",
-            "VolcanoAutoStart.java", "VolcanoVent.java");
+    /** The v0 plugin's explosions, which the products stage deletes (P17); nothing else may add one. */
+    private static final List<String> LEGACY_EXPLOSIONS = List.of("VolcanoExplosion.java", "VolcanoAutoStart.java", "VolcanoVent.java");
 
     @Test
     void noGameExplosionsInProductCode() throws IOException {

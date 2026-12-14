@@ -9,8 +9,6 @@ public enum VolcanoLogClass {
     ASH("Ash"),
     AUTOSTART("Autostart"),
     BENCHMARK("Benchmark"),
-    BOMB("Bomb"),
-    BOMB_LAUNCHER("Bomb Launcher"),
     BLUE_MAP("BlueMap"),
     CALDERA("Caldera"),
     COMMAND("Command"),

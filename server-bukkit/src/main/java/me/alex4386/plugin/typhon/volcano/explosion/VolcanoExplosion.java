@@ -143,32 +143,7 @@ public class VolcanoExplosion {
                 .createExplosion(
                         targetVent, settings.damagingExplosionSize, false, true);
 
-        for (int i = 0; i < bombCount; i++) {
-            vent.bombs.requestBombLaunch();
-        }
-
-        // sentient mode.
-        List<Player> players = vent.getPlayersInRange();
-        for (Player player : players) {
-            if (!player.isFlying() && !vent.isInVent(player.getLocation())) {
-                int sentientBombs = (int) (bombCount * 0.1 * Math.random());
-
-                if (sentientBombs > 0) {
-                    vent.volcano.logger.log(
-                            VolcanoLogClass.EXPLOSION,
-                            "Striking "
-                                    + sentientBombs
-                                    + " volcanic bombs to player "
-                                    + player.getDisplayName());
-
-                    for (int i = 0; i < sentientBombs; i++) {
-                        vent.bombs.launchBombToDestination(player.getLocation());
-                    }
-                }
-            }
-        }
-
-        Location targetLocation = this.vent.bombs.getLaunchLocation();
+        Location targetLocation = targetVent;
 
         float volume = 2f;
         TyphonSounds.STROMBOLIAN_ERUPTION.play(

@@ -82,7 +82,7 @@ public class VolcanoPyroclasticFlow {
         }
 
         double basinCalc = VolcanoPyroclasticFlow.getFlowLength(vent) * 0.5;
-        double base = Math.min(vent.bombs.getBaseY() * Math.sqrt(3), basinCalc);
+        double base = Math.min(vent.averageVentHeight() * Math.sqrt(3), basinCalc);
         base = Math.max(200, base);
 
         double range = base * 0.2 * ((Math.pow(Math.random(), 4) * 6) + 1);

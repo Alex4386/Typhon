@@ -150,9 +150,7 @@ public class VolcanoSuccession {
     public void runSuccession(VolcanoVent vent) {
         Block coreBlock = vent.getCoreBlock();
         double longestFlow = Math.max(vent.getBasinLength(), vent.getVolcanicRadius());
-        if (Math.random() < 0.2) {
-            longestFlow = Math.max(longestFlow, vent.bombs.maxDistance);
-        } else if (Math.random() < 0.1) {
+        if (Math.random() < 0.1) {
             longestFlow = Math.max(longestFlow, vent.longestFlowLength);
         }
 

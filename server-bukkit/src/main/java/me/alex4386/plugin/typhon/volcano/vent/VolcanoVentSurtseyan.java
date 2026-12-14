@@ -1,7 +1,6 @@
 package me.alex4386.plugin.typhon.volcano.vent;
 
 import me.alex4386.plugin.typhon.TyphonUtils;
-import me.alex4386.plugin.typhon.volcano.bomb.VolcanoBomb;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -60,14 +59,5 @@ public class VolcanoVentSurtseyan {
             }
         }
         return false;
-    }
-
-    public void eruptSurtseyan(int count) {
-        for (int i = 0; i < count; i++) {
-            VolcanoBomb bomb = this.vent.bombs.tryConeBuildingBomb();
-            if (bomb == null) bomb = this.vent.bombs.generateRandomBomb(this.vent.bombs.getLaunchLocation());
-
-            this.vent.bombs.launchSpecifiedBomb(bomb);
-        }
     }
 }

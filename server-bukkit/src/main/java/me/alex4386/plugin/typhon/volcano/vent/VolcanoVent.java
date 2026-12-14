@@ -4,7 +4,6 @@ import me.alex4386.plugin.typhon.*;
 import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.VolcanoComposition;
 import me.alex4386.plugin.typhon.volcano.ash.VolcanoAsh;
-import me.alex4386.plugin.typhon.volcano.bomb.VolcanoBombs;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoErupt;
 import me.alex4386.plugin.typhon.volcano.explosion.VolcanoExplosion;
 import me.alex4386.plugin.typhon.volcano.landslide.VolcanoLandslide;
@@ -67,7 +66,6 @@ public class VolcanoVent {
     public List<Block> coreBlocks = null;
     private List<Block> leeveBlocks = null;
 
-    public VolcanoBombs bombs = new VolcanoBombs(this);
     public VolcanoExplosion explosion = new VolcanoExplosion(this);
     public VolcanoTremor tremor = new VolcanoTremor(this);
     public VolcanoLavaFlow lavaFlow = new VolcanoLavaFlow(this);
@@ -165,7 +163,7 @@ public class VolcanoVent {
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (player.getWorld().getUID().equals(this.location.getWorld().getUID())) {
                 Location loc = player.getLocation();
-                if (this.isBombAffected(loc) || this.isInLavaFlow(loc) || this.isInVent(loc)) {
+                if (this.isInLavaFlow(loc) || this.isInVent(loc)) {
                     players.add(player);
                 }
             }
@@ -178,7 +176,6 @@ public class VolcanoVent {
         this.maxFissureLength = 0;
         this.longestFlowLength = 0;
         this.longestNormalLavaFlowLength = 0;
-        this.bombs.maxDistance = 0;
         this.getVolcano().trySave(true);
     }
 
@@ -207,7 +204,6 @@ public class VolcanoVent {
     }
 
     public void quickCool() {
-        this.bombs.shutdown();
         this.lavaFlow.cooldownAll();
     }
 
@@ -220,7 +216,6 @@ public class VolcanoVent {
         explosion.initialize();
         lavaFlow.initialize();
         tremor.initialize();
-        bombs.initialize();
         landslide.initialize();
 
         volcano.logger.log(VolcanoLogClass.VENT, "Started" + " up vent " + name);
@@ -242,7 +237,6 @@ public class VolcanoVent {
         record.endEjectaTrack();
         volcano.trySave(true);
 
-        bombs.shutdown();
         landslide.shutdown();
 
         volcano.logger.log(VolcanoLogClass.VENT, "Shutted down vent " + name);
@@ -665,15 +659,6 @@ public class VolcanoVent {
             highestBlock = cachedVentBlocks.get(0);
         }
 
-        // update base, since it is now an island.
-        int seaLevel = highestBlock.getWorld().getSeaLevel();
-        if (bombs.getBaseY() < seaLevel) {
-            if (highestBlock.getY() > seaLevel + 2) {
-                bombs.baseY = seaLevel;
-                volcano.trySave();
-            }
-        }
-
         Block previousHighest = this.previousSummitBlock != null
                 ? TyphonUtils.getHighestRocklikes(this.previousSummitBlock)
                 : null;
@@ -713,10 +698,6 @@ public class VolcanoVent {
 
     public boolean isInLavaFlow(Location loc) {
         return this.getTwoDimensionalDistance(loc) <= this.longestFlowLength;
-    }
-
-    public boolean isBombAffected(Location loc) {
-        return this.getTwoDimensionalDistance(loc) <= this.bombs.maxDistance;
     }
 
     public List<Block> getCoreBlocks() {
@@ -860,7 +841,6 @@ public class VolcanoVent {
         this.fissureAngle = (double) configData.get("fissureAngle");
         this.fissureLength = (int) (long) configData.get("fissureLength");
         this.maxFissureLength = (int) (long) configData.get("maxFissureLength");
-        this.bombs.importConfig((JSONObject) configData.get("bombs"));
         this.explosion.importConfig((JSONObject) configData.get("explosion"));
         this.lavaFlow.importConfig((JSONObject) configData.get("lavaFlow"));
         this.record.importConfig((JSONObject) configData.get("record"));
@@ -907,8 +887,6 @@ public class VolcanoVent {
         configData.put("fullPyroclasticFlowProbability", this.fullPyroclasticFlowProbability);
 
 
-        JSONObject bombConfig = this.bombs.exportConfig();
-        configData.put("bombs", bombConfig);
 
         JSONObject explosionConfig = this.explosion.exportConfig();
         configData.put("explosion", explosionConfig);

@@ -83,18 +83,6 @@ public class VolcanoManager {
         return targetPlayers;
     }
 
-    public boolean isInAnyBombAffected(Location loc) {
-        List<VolcanoVent> vents = this.getVents();
-
-        for (VolcanoVent vent : vents) {
-            if (vent.isBombAffected(loc)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     public long getCurrentEjecta() {
         long total = 0;
 

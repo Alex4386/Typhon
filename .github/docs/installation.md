@@ -24,7 +24,7 @@ Volcanoes are part of the world they are in. Everything Typhon knows about a wor
 |---|---|
 | `typhon/world.json` | The world's [settings](/.github/docs/settings.md) and its observed lava level. |
 | `typhon/volcanoes/<name>/volcano.json` | The volcano: position, settings, magma system, lava fields. Read by the plugin and by the Fabric mod. |
-| `typhon/volcanoes/<name>/paper/` | What only the plugin knows about the volcano (vents, bombs, succession, ...). |
+| `typhon/volcanoes/<name>/paper/` | What only the plugin knows about the volcano (vents, succession, ...). |
 | `typhon/regions/<layer>/r.<x>.<y>.<z>.bin` | Per-block data such as flowing lava, in region files like the world's own. |
 
 - The data is written when the world is saved (autosave, `/save-all`, shutdown), so a backup of the world folder is a consistent backup of its volcanoes. Copying or moving a world moves its volcanoes with it.

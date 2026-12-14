@@ -34,11 +34,6 @@ public class VolcanoErupt {
             this.startExploding();
         }
 
-        if (this.style == VolcanoEruptStyle.HAWAIIAN) {
-            // this kind of eruption generates bigger base, therefore we should reset baseY.
-            this.vent.bombs.resetBaseY();
-        }
-
         this.vent.resetCurrentMetrics();
         this.erupting = true;
     }
