@@ -255,11 +255,12 @@ Built with the column (step 8), not with tephra.
   to about 10⁴ per second (Thomas et al. 2007; Thomas et al. 2010, USGS PP 1769). They need
   no ice and happen below a −20 °C plume top. Charging by fracture and collision
   (Cimarelli et al. 2022). Visual only.
-- Near-vent and plume lightning: rate tied to mass eruption rate and its rate of increase.
-  Kelud 2014 stroke rates rose sharply while the plume intensified and fell below 2 per
-  minute once the rate was steady (Hargie et al. 2019). Behnke & McNutt 2014 for the
-  monitoring data. Ice in mature plumes adds charging (Cimarelli et al. 2022). The rate law
-  is a flagged calibration fitted to these data (**verify** full texts).
+- Near-vent and plume lightning: rate tied to the ash rate. Kelud 2014 stroke rates rose sharply
+  while the plume intensified and fell below 2 per minute once the rate was steady (Hargie et
+  al. 2019). Flashes per kg fall with eruption size (Augustine 2006 to Hunga 2022). Ice in
+  mature plumes adds charging (Cimarelli et al. 2022; Van Eaton et al. 2020, 2023). As built
+  (2026-12-15): a power law of the ash rate fitted to these data, flagged; the rise and ice
+  charging are not modelled (products.md P2, "Charging model").
 - Price & Rind 1992 (F = 3.44e-5·H^4.9 flashes per minute, H the cloud-top height in km) is
   a thunderstorm law. Use it only as a fallback calibration, with H the plume top, and say so.
 - Flashes accumulate as "owed" and fire at 1. The position is chosen by the hash inside the

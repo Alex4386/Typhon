@@ -1096,19 +1096,22 @@ As built, 2026-12-14:
 - `products/Lightning` is the products engine's column phase. The plumbing calls it once per step of
   an erupting vent (`ColumnListener`, set by `WorldRuntime` on `PlumbingWorld.columns`); never in a
   sprint.
-- Model, per vent, in kg of ash: A rising, dA/dt = Ṁ − A/t_r; B the charged plume,
-  dB/dt = (A + τ·max(0, dA/dt))/t_r − B/t_c. Flashes and strikes are owed at yield · B/t_c. Ṁ is the
-  ash the buoyant column carries (`ashKgPerS`), so no column or no ash means no lightning.
+- Model, per vent (since 2026-12-15; see the charging model below): a steady flash rate
+  F = F₀ (Ṁ_ash / 1e6 kg/s)^b feeds two stores counted in flashes: A rising, dA/dt = F − A/t_r;
+  B the charged plume, dB/dt = A/t_r − B/t_c. Flashes are owed at B/t_c, strikes at a share of that.
+  Ṁ_ash is the ash under 2 mm the buoyant column carries, so no column or no ash means no lightning.
   Integrated exactly per step for a constant Ṁ; any tick length owes the same (test).
 - Fits (all flagged in the thresholds table):
-  - ground 3.3e-10/kg: Kelud steady, under 2 strokes a minute at about 1e8 kg/s;
-  - τ 4740 s: Kelud's peak at about three times the steady rate after 30–40 min;
-  - flashes 6.6e-8/kg: Augustine 28 Jan 2006, about 408 flashes for a 3-min explosion;
+  - F₀ 119 a minute: Augustine 28 Jan 2006, about 408 flashes for a 3-min explosion at about 1.4e6 kg/s;
+  - b 0.362: through Augustine and Hunga 2022, 2615 flashes a minute at 5e9 kg/s or more;
+  - ground 3.1e-3 of the flashes: Kelud steady, under 2 strokes a minute at about 1e8 kg/s;
   - t_r 87 s and t_c 228 s from Augustine's timings;
   - vent discharges 7e-3/kg of fragments: up to 10⁴ a second at Augustine.
-- Checks that are not fits: an Augustine-sized explosion gives 2 ground strikes (the BLM network saw
-  1–2); Kelud's steady flash rate is within a factor 3 of Price & Rind 1992 at the solved top.
-- Flashes come before strikes because strikes are about 200 times rarer, not by a rule (test).
+- Checks that are not fits (tests): Augustine 1.2 strikes (the BLM network saw 1–2); Kelud's whole
+  eruption about 270 strikes against 491 WWLLN strokes; Calbuco 2015 phase 1 about 64 against 93;
+  Eyjafjallajökull 2010 13–21 an hour against ATDnet's peak of 22; Kelud's steady flash rate within a
+  factor 3 of Price & Rind 1992 at the solved top (2.9 times it).
+- Flashes come before strikes because strikes are about 300 times rarer, not by a rule (test).
 - Positions: `StateHash.unit` picks a centreline point, then a point within the plume's radius there,
   or the umbrella's at and above its base. Strikes keep the column; the host picks the block.
 - Effects: new `WorldEffect` kinds `VENT_SPARKS`, `FLASH`, `STRIKE`, drained with the geothermal ones.
@@ -1125,22 +1128,57 @@ As built, 2026-12-14:
 - Setting `effects.lightningStrikes` (WORLD, on): off, strikes are only shown.
   Settings `lightning.*` (VOLCANO, live) hold the fits.
 - Protocol unchanged: vanilla bolts reach every client; the mod draws nothing of its own yet.
-- Cost: `LightningBenchmark`, about 2 µs a vent a tick (64 vents at 1e8 kg/s, feed and step), plus one hash
-  per event. `TickGuardTest` passes.
-- Tests: `LightningTest` (Kelud, Augustine, Price & Rind check, no column, flashes first,
-  determinism and tick independence, events under the plume, merging), `ColumnLightningTest`
-  (a guided Plinian eruption storms, a Hawaiian one does not strike).
+- Cost: `LightningBenchmark`, about 0.3 µs a vent a tick (64 vents at 1e8 kg/s, feed and step; 2 µs
+  at first), plus one hash per event. `TickGuardTest` passes.
+- Tests: `LightningTest` (Kelud, Augustine, Hunga, Calbuco, Eyjafjallajökull, Price & Rind check,
+  no column, flashes first, determinism and tick independence, events under the plume, merging,
+  nothing owed lost), `ColumnLightningTest` (a guided Plinian eruption storms; a Hawaiian one
+  flashes and strikes under a tenth as often).
 - Mass: lightning moves no mass, so the books are unchanged.
 - Deviations:
-  - Hargie et al. 2019 and Behnke & McNutt 2014 full texts could not be fetched (publisher and
-    repository blocks). Their values come from the Hargie abstract and press quotes and stay
-    **verify**. Behnke & McNutt is not used. Thomas et al. 2010 (USGS PP 1769 ch. 25) was read in full.
-  - The rate law is linear in the ash rate. It may overshoot for the largest eruptions (Hunga Tonga
-    2022 peaked near 2600 flashes a minute); not checked.
+  - The rate law is a power law fitted to two eruptions; below 1.4e6 kg/s it is extrapolated.
   - The state is not saved; a reopened world starts with uncharged plumes (as the umbrella's age).
   - Strikes spread over the umbrella centred on the axis; its downwind drift is not followed.
   - On Folia a strike drawn to a rod in another region runs on the column's region.
   - The v0 thunder on PDC steps (`VolcanoPyroclasticFlow`) stays until P13 deletes the PDC.
+
+Charging model, 2026-12-15 (owner decision: as sourced as possible):
+
+- Removed: the column growth term τ·max(0, dA/dt)/t_r and `lightning.growthTime`. It had no source,
+  was not ash, gave about 96 % of Augustine's fitted flashes, and was fitted with an assumed ramp.
+- Sources read in full for this step (D39): Hargie et al. 2019 (Kelud), Van Eaton et al. 2016
+  (Calbuco), 2020 (Bogoslof), 2023 (Hunga), Smith et al. 2021 (Sakurajima), Woodhouse & Behnke 2014
+  (Eyjafjallajökull LMA and ATDnet), Gudmundsson et al. 2012 (its rates), Behnke & Bruning 2014
+  (Redoubt, ICAE preprint), Cimarelli et al. 2022 (review), Prata et al. 2020 (Anak Krakatau).
+- Not to be had (publisher blocks, no open copy): Thomas et al. 2007, Behnke & McNutt 2014, Behnke
+  et al. 2013, McNutt & Williams 2010, Cimarelli et al. 2014, Gaudin & Cimarelli 2019, Méndez Harper
+  & Dufek 2016, Aplin et al. 2014, Deierling et al. 2008. None of their numbers is used.
+- What the sources give:
+  - No law of charge per kg of ash by grain size or collision rate exists for plumes. The lab studies
+    give trends (fines and overpressure raise discharges), not a rate.
+  - Ice charging needs the plume above the −20 °C level with condensed water (Bogoslof, Hunga,
+    Eyjafjallajökull ATDnet). The column does not track water above the vent, so it is not modelled.
+  - Flashes per kg fall with eruption size. The steady rate is a power law of the ash rate, fitted
+    through Augustine and Hunga (b 0.36). Ground strikes are a share of the flashes, fitted to Kelud.
+    Augustine, Kelud, Calbuco and Eyjafjallajökull's ATDnet strikes all fall within a factor 3.
+  - Vent discharges stay tied to the fragments leaving the vent (the near-vent mechanism).
+- Deviations:
+  - Kelud's peak in the first 30–40 min (Hargie et al. 2019 tie it to the rise of the eruption rate,
+    perhaps vent overpressure) is not made: no law for it has a source. Strikes follow the rate.
+  - Impulsive explosions flash more per kg than steady columns (Smith et al. 2021; Augustine and
+    Redoubt against Eyjafjallajökull). The fit through Augustine carries that into steady columns:
+    Eyjafjallajökull's LMA counted at most 67 discharges an hour at up to 9e5 kg/s, the law gives
+    about 6800 flashes an hour there. Strikes there agree with ATDnet. Flashes are only shown.
+  - Vent discharges come with every jet; Smith et al. 2021 saw them only in impulsive jets over about
+    50 m/s, as a statistical split, not a law.
+  - A Hawaiian fountain that lofts tens of kg/s of ash under 2 mm now flashes a few times a minute
+    and may strike about once an hour. `ColumnLightningTest` asserted no strike at all; it now asserts
+    under a tenth of a Plinian column's flashes and strikes in the same rig. The old zero came from the
+    linear yield; any law below 1 through the strike data gives about this.
+  - Smith et al. 2021 is the Sakurajima study; the Anak Krakatau study read is Prata et al. 2020.
+- Fixes from the review: a stopped vent is let go only once it cannot make a whole event of any kind;
+  what its stores still hold is owed at once and goes with its fractions, vent discharges included,
+  to the world's carry. The 1e-3 cut (`SETTLE_EVENTS`) is gone.
 
 ### P3: bomb launcher, mass tier and deposits
 
@@ -1442,9 +1480,9 @@ Review fixes, 2026-12-14 (P1 to P5):
 - Lofted gas: only the buoyant column's gas, columnGas × (1 − collapse share), goes up with the
   umbrella; the rest stays in the surface field.
 - Lightning: at most 16 effects per kind and tick for the whole world, shared among firing vents in
-  turn. A cleared vent hands its fractions to a world carry. The growth term is flagged: B is charge,
+  turn. A cleared vent hands its fractions to a world carry. The growth term was flagged: B is charge,
   not a conserved mass; τ was fitted with an assumed ramp; the rectifier has no source; a step
-  onset owes a burst. It waits for a charging model with a source (owner).
+  onset owes a burst. Replaced on 2026-12-15 (P2, "Charging model").
 - Event tier budget:
   - `BombTargets` keeps roofs by chunk: an unload drops its own chunk, and a pass copies only the
     chunks its patterns reach, and nothing unless a vent threw.
