@@ -2,7 +2,7 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 and P2 are built (see
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 to P3 are built (see
 their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
@@ -1159,6 +1159,89 @@ As built, 2026-12-14:
 - Deletes: `bombs.baseY`, `bombs.count.*`, `bombs.interval`, `bombs.power.*`, `bombs.radius.*`,
   the `bombs` count of `EruptionDriver.Feed`. No interim Paper path (D20).
 - Decisions: D19, D20, D26, D34.
+
+As built, 2026-12-14:
+
+- `products/Launcher` (pure) flies one clast with Eject!'s equations (Mastin 2001, read in full):
+  gravity and quadratic drag on a sphere against the wind, air density and wind by height from the
+  vent's `Column.Air`. RK4, the step a tenth of drag's stopping time and a fiftieth of the time to
+  the top. It stops where the clast falls through the ground and interpolates the crossing.
+- Reduced drag near the vent is Eject!'s C_d (r/r_d)². Eject! leaves r_d to the user; here it comes
+  from the gas: 5.8 jet diameters for a jet (round-jet centreline decay), and for a burst the
+  hemisphere that holds the slug's gas at the air's pressure.
+- `Launcher.gasDragLaunch`: the gas drags a clast up from the fragmentation level (Wilson 1972),
+  so big clasts leave slower. The dragging fluid is the dusty gas (gas density / gas fraction).
+  Gas speed and pressure are linear with height, as the lumped conduit has no profile.
+- `products/BombField` is the bombs phase of the products engine. The plumbing hands it each step
+  of an erupting vent (`BombListener`, set on `PlumbingWorld.bombs` by `WorldRuntime`).
+  Three launches, each with its own sizes:
+  - jet: clasts coarser than the jet carries, from the conduit's log-normal;
+  - fall: the coarsest `fallShare` of the column's sizes, which the column could not lift;
+  - burst: Strombolian clots at the burst speed.
+
+  Steam-blast clasts of a wet column come down as its fall-back. `HydrothermalExplosion`
+  ejecta stay P5's, as the plan says.
+- Landing pattern: 6 sizes (mass-quantile midpoints) × 6 launch-angle cells (uniform in solid
+  angle within `bombs.spreadAngle`) × 8 azimuth cells, 1008 trajectories. A cell's mass is spread
+  bilinearly over the quadrilateral its four corners land on, so the pattern is smooth between
+  nodes. The ground is the terrain model's at the time of the pattern.
+- A pattern is worked out again when a launch input moves by 2 % (log buckets), or the air or the
+  vent changes. It runs in budgeted pieces in the bombs phase. A plan in flight finishes before a
+  newer one starts. Until the first pattern is ready, the mass waits as airborne.
+- Landing state per trajectory: crust δ = 2√(κt). The core inside is molten, and ductile where the
+  Deborah number (η/G∞)(v/d) is under 10⁻².
+  - Ductile clots coalesce into lava (`LavaField.add`) where they pile up faster than one clot's
+    size in the time it has left to freeze through.
+  - Otherwise they weld as spatter (`SCORIA`, not slumping).
+  - Cold clasts are loose and roll down to `bombs.reposeAngle`.
+  - Deposits landing at 600 °C or more in air are `RED_SCORIA`.
+  - Clasts the gas cannot lift out pile hot and loose in the crater.
+- Booking: mass that lands is collected per launch. A pass then books it over the pattern a column
+  at a time, within the budget. A pass's mass over its time gives the pile-up rate that decides
+  coalescence. Deposits go through `DepositLedger.book` as `Source.BALLISTIC` at the bulk density
+  `clast.density × bombs.packing`. Under standing water they are booked as `belowWater`.
+- Fissures (D26): one launcher per segment. The pattern is laid at every column of every segment
+  with its share of the flow, so it is a line source along the strike.
+- Reach (D34): `BombField.reachM`, the farthest landing of the vent's current patterns. Shown by
+  `/volcano <v> vent <vent>` and Paper's `near`.
+- Deleted: the nodes `bombs.power.*`, `bombs.radius.*`, `bombs.interval`, `bombs.baseY`,
+  `bombs.count.*`; `Feed.bombs`, `Placed.bombs` and the bomb books of `EruptionDriver` (its save
+  format changed). Paper no longer throws v0 bombs for an eruption it drives (D20). `VolcanoBombs`
+  and `vent.explosion` stay for manual explosions and the caldera until P4 and P17.
+- Settings (VOLCANO, live): `bombs.spreadAngle` 30° (estimate), `bombs.reposeAngle` 33° (verify),
+  `bombs.packing` 0.6 (estimate).
+- Mass: erupted bombs = deposited (on land and under water) + splashed into lava + airborne.
+  Lofted is the column's, not here. Rounding of a pass goes with the next pass.
+- Cost (`BombBenchmark`, this desktop, after warm-up): about 30 ms a pattern for a Strombolian
+  vent and 20 ms for a Plinian one (60–90 µs a trajectory), sliced over the bombs share. A booked
+  column costs about 0.5 µs, plus the slope walk of loose clasts.
+- Tick guard: new scenario "strombolian bombs" (a guided Strombolian start, 1200 ticks). Run
+  2026-12-14: passed; the `products` engine's worst step there was 1.1 ms (mean 0.26 ms) against
+  its 2 ms ceiling.
+- Fabric game tests pass in both modes (25 each). `GuidedModeTest`'s 12 h case still fails as
+  noted under P1; nothing else fails.
+- Deviations:
+  - The landing record is per block column offset from the vent, not ring × sector.
+  - The conduit's lumped molten split still decides how much of the fall-back is lava at once. Only
+    what it books as bombs comes here. P10 (fountains) should move the rest onto the launcher.
+  - Mach-dependent C_d, spin and shape classes are not in the mass tier. C_d is `clast.drag`.
+  - The trajectories use the ground under the conduit's vent for every segment of a fissure.
+  - The ground of a pattern is read when it is worked out. A cone that grows changes landings only
+    at the next recompute.
+  - Bomb state is not saved: mass airborne when the world closes is lost (at most one pass).
+  - No inspect-tool reach ring yet; the reach is in the vent report.
+  - Not checked against field data. In the test rig a guided Strombolian eruption throws bombs up to
+    about 1.2 km, which is far for Stromboli (usually a few hundred metres); the burst speed and the
+    spread need checking against measured ejection speeds.
+  - Dingwell & Webb 1989, Webb & Dingwell 1990, Wood 1980, Head & Wilson 1989 and Pope 2000 full
+    texts were not read (the repository did not answer). Their values stay flagged **verify** or
+    estimate in the thresholds table.
+- Tests: `LauncherTest` (Eject!'s zero-drag check, eq. 11; the split-drag solution of eqs. 13–14 as
+  an upper bound; terminal velocity; size, wind, reduced drag, thin air; gas-drag launch),
+  `PlumbingBombsTest` (books close for a Strombolian eruption, two runs bit for bit, a Plinian pile
+  at the angle of repose, the reach), `EruptionDriverTest`, `BombBenchmark`.
+- Eject! cross-check: only its own validation cases (eqs. 11, 13–14 and fig. 5). Its Miller (1979)
+  table needs the Mach-dependent C_d, which the mass tier leaves out.
 
 ### P4: bomb display tier
 
