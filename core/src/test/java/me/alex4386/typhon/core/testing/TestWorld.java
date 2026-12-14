@@ -21,6 +21,15 @@ public class TestWorld implements HostWorld {
     /** Protected columns (Keys.column). */
     public final LongOpenHashSet closed = new LongOpenHashSet();
     public int probeCalls, probedColumns, kindCalls, loadedCalls;
+    /** What {@link #weather} answers, and how often it was asked. */
+    public me.alex4386.typhon.core.platform.Weather weather = me.alex4386.typhon.core.platform.Weather.CLEAR;
+    public int weatherCalls;
+
+    @Override
+    public me.alex4386.typhon.core.platform.Weather weather() {
+        weatherCalls++;
+        return weather;
+    }
 
     @Override
     public int minY() {

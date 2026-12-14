@@ -243,6 +243,15 @@ public interface HostWorld {
     }
 
     /**
+     * The world's weather now. Asked once per tick by the runtime, on the thread that ticks it
+     * (Folia: the global region, which owns the weather); a value the host keeps, so it loads and
+     * reads no block. {@link Weather#CLEAR} for a host without weather.
+     */
+    default Weather weather() {
+        return Weather.CLEAR;
+    }
+
+    /**
      * Air temperature (°C) that a vanilla biome temperature stands for: 0.15, where vanilla starts to
      * snow, is 0 °C, and one unit is 22 K, which puts plains (0.8) at 14 °C and a desert (2.0) at 41 °C.
      * A presentation choice shared by the hosts, not physics.

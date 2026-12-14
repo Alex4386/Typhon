@@ -138,6 +138,8 @@ public final class WorldRuntime implements AutoCloseable {
     /** Volcanoes made while their world's lava level was being looked for: re-pinned to the world's geometry when it is found. */
     private final List<WorldVolcano> provisional = new ArrayList<>();
     private boolean closed;
+    /** The host's weather, read once per tick. */
+    private me.alex4386.typhon.core.platform.Weather weather = me.alex4386.typhon.core.platform.Weather.CLEAR;
 
     private WorldRuntime(HostWorld host, SettingsLayer settings, WorldStore store, StoreIo io) {
         this.cells = new PaletteCells(store);
@@ -267,6 +269,11 @@ public final class WorldRuntime implements AutoCloseable {
     /** The world's physical clock (s): every engine's time. It runs at the world's {@code scale.time} from the day the world was first opened. */
     public double clockS() {
         return clockS;
+    }
+
+    /** The host's weather as of the last tick. */
+    public me.alex4386.typhon.core.platform.Weather weather() {
+        return weather;
     }
 
     /** Snapshots of the fields for listeners on other threads: no lock, at most one tick old. */
@@ -581,12 +588,17 @@ public final class WorldRuntime implements AutoCloseable {
      * One or more server ticks passed: the world's clock runs on at the world's {@code scale.time}
      * and the engines do what is due, within {@code budgetNanos} of wall time (this world's slice of
      * {@code budget.tickMillis}: {@link StepBudget#slices} by {@link EngineSet#dueWork}).
-     * Simulation only: nothing here touches the world, so any thread may call it under the world's lock.
+     * Simulation only: nothing here touches the world's blocks, so any thread may call it under the
+     * world's lock. It asks the host for its weather ({@link HostWorld#weather}) once: the caller is the
+     * thread the host reads its weather on.
      */
     public void tick(long ticks, long budgetNanos) {
         long startNanos = System.nanoTime();
         clockS += Clock.seconds(settings, ticks);
         tickCount++;
+        // a value the host keeps, not a block: read here, once, for everything that samples the air this tick
+        me.alex4386.typhon.core.platform.Weather now = world.weather();
+        weather = now == null ? me.alex4386.typhon.core.platform.Weather.CLEAR : now;
         lava.clock(clockS);
         sliceNanos = budgetNanos;
         service.newTick((int) settings.get(Settings.WATER_SCAN_SECTIONS_PER_TICK));

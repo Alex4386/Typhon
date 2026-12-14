@@ -220,4 +220,9 @@ public final class PaletteWorld implements HostWorld {
     public int generatorHeight(int x, int z) {
         return host.generatorHeight(x, z);
     }
+
+    @Override
+    public me.alex4386.typhon.core.platform.Weather weather() {
+        return host.weather();
+    }
 }
