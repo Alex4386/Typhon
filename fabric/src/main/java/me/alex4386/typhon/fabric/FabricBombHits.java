@@ -23,6 +23,21 @@ public final class FabricBombHits {
     /** Ticks a player hit by a clast hot enough to light clothing burns: as long as vanilla fire sets (8 s). */
     private static final int FIRE_TICKS = 160;
 
+    /** Whether bombs pass a player by: something solid over the head takes them, and creative players and spectators are not aimed at. */
+    static boolean sheltered(ServerLevel level, ServerPlayer player) {
+        return exempt(player) || roofed(level, player.getBlockX(), player.getBlockY(), player.getBlockZ());
+    }
+
+    /** Creative players and spectators are not aimed at. */
+    static boolean exempt(net.minecraft.world.entity.player.Player player) {
+        return player.isCreative() || player.isSpectator();
+    }
+
+    /** Whether something solid stands over the head of someone whose feet are at (x, y, z). */
+    static boolean roofed(ServerLevel level, int x, int y, int z) {
+        return level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) > y + 2;
+    }
+
     public static void apply(ServerLevel level, BombHit hit) {
         if (hit.player() != null) player(level, hit);
         else roof(level, hit);

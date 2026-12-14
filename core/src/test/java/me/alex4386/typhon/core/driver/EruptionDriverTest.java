@@ -16,6 +16,8 @@ import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.settings.GeoScale;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 class EruptionDriverTest {
     /** One block = 10 m and 1000 m³. The tests step one physical second per tick. */
     static final GeoScale SCALE = new GeoScale(10, 40, 63, 1);
@@ -47,7 +49,7 @@ class EruptionDriverTest {
 
         Feed first = driver.feed(out, SCALE, 20, 20, new Placed(500, 0));
         assertEquals(20.0, first.lavaBlocksPerS(), 1e-9); // 20 blocks owed over 20 ticks = 1 s
-                assertFalse(first.pdc());
+        assertFalse(first.pdc());
 
         // the engine placed 100 blocks where 20 had erupted: nothing more until the eruption catches up
         Feed ahead = driver.feed(out, SCALE, 20, 20, new Placed(600, 0));
@@ -59,8 +61,11 @@ class EruptionDriverTest {
     }
 
     @Test
-    void bombsAreNotTheHostsToThrow() {
-        // core lands the bombs as deposits (products P3): the feed has no bomb count and owes the host nothing for them
+    void bombsAloneOweTheHostNoLavaAndNoFlow() {
+        // core lands the bombs as deposits (products P3): the feed carries lava and flows only, nothing of the bombs
+        assertEquals(List.of("lavaBlocksPerS", "pdc"),
+                java.util.Arrays.stream(Feed.class.getRecordComponents()).map(java.lang.reflect.RecordComponent::getName).toList(),
+                "the feed has no bomb count");
         EruptionDriver driver = new EruptionDriver();
         VentOutput out = new VentOutput();
         out.bombKgPerS = driver.config.clastDensityKgPerM3 * 1000 * 100;

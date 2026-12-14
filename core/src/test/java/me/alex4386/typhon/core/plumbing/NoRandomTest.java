@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class NoRandomTest {
     private static final String[] PACKAGES = {"plumbing", "physics", "field", "heat", "water", "gas", "express", "engine", "command", "geo", "terrain",
-            "deposit", "products", "atmos", "display", "lava", "stress", "world", "visual", "inspect"};
+            "deposit", "products", "atmos", "display", "lava", "stress", "world", "visual", "inspect", "driver", "platform"};
     private static final String[] FORBIDDEN = {"java.util.Random", "RandomGenerator", "ThreadLocalRandom", "Math.random", "SecureRandom", "SplittableRandom"};
 
     @Test
@@ -43,7 +43,7 @@ class NoRandomTest {
     }
 
     /** The v0 plugin's explosions, which the products stage deletes (P17); nothing else may add one. */
-    private static final List<String> LEGACY_EXPLOSIONS = List.of("VolcanoExplosion.java", "VolcanoAutoStart.java", "VolcanoVent.java");
+    private static final List<String> LEGACY_EXPLOSIONS = List.of("VolcanoExplosion.java", "VolcanoVent.java");
 
     @Test
     void noGameExplosionsInProductCode() throws IOException {

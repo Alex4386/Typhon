@@ -382,10 +382,7 @@ public final class TyphonMod implements ModInitializer {
             playerX[n] = player.getX();
             playerY[n] = player.getY();
             playerZ[n] = player.getZ();
-            // something solid over the head: the roof takes the bombs; creative players and spectators are not aimed at
-            sheltered[n] = player.isCreative() || player.isSpectator()
-                    || in.level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, player.getBlockX(), player.getBlockZ())
-                    > player.getBlockY() + 2;
+            sheltered[n] = FabricBombHits.sheltered(in.level(), player);
             n++;
         }
         in.runtime().viewers(n, viewerX, viewerY, viewerZ);

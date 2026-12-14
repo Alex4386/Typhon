@@ -966,11 +966,6 @@ public class TyphonGameTest {
     }
 
     /**
-     * The commands are the core's tree, whole: every node the mod runs is in the dispatcher under
-     * /typhon, /volcano and /vol, with nothing else; and a guided start through it is the core's.
-     */
-    /** Every block id of the core's palette is a block of this game, and each placed entry reads back as the palette says. */
-    /**
      * Volcanic lightning on the host: a strike under a plume is a vanilla bolt that lands by vanilla's
      * rules (here on a lightning rod), and an in-plume flash is a bolt high in the air. Every client,
      * with the mod or without, gets vanilla bolts.
@@ -987,6 +982,7 @@ public class TyphonGameTest {
         java.util.function.Supplier<java.util.List<net.minecraft.world.entity.LightningBolt>> ours = () -> level.getEntitiesOfClass(
                 net.minecraft.world.entity.LightningBolt.class, new net.minecraft.world.phys.AABB(rod).inflate(0.5, 400, 0.5),
                 b -> b.tickCount == 0);
+        double was = runtime.settings.get(Settings.EFFECTS_LIGHTNING_STRIKES);
         try {
             runtime.settings.set(Settings.EFFECTS_LIGHTNING_STRIKES, 1);
             FabricEffects.show(level, me.alex4386.typhon.core.geo.WorldEffect.STRIKE, rod.getX() + 3, rod.getY(), rod.getZ() + 2, 1);
@@ -998,13 +994,31 @@ public class TyphonGameTest {
             bolts = ours.get();
             helper.assertTrue(bolts.size() == 1 && bolts.getFirst().getY() > rod.getY() + 100, "a flash is a bolt high in the plume: " + bolts);
             bolts.forEach(net.minecraft.world.entity.Entity::discard);
+            // off: a strike is only shown, a bolt that sets nothing alight and hurts no one
+            runtime.settings.set(Settings.EFFECTS_LIGHTNING_STRIKES, 0);
+            FabricEffects.show(level, me.alex4386.typhon.core.geo.WorldEffect.STRIKE, rod.getX() + 3, rod.getY(), rod.getZ() + 2, 1);
+            bolts = ours.get();
+            helper.assertTrue(bolts.size() == 1 && visualOnly(bolts.getFirst()), "off: the strike is only shown: " + bolts);
+            bolts.forEach(net.minecraft.world.entity.Entity::discard);
         } finally {
-            runtime.settings.set(Settings.EFFECTS_LIGHTNING_STRIKES, 1);
+            runtime.settings.set(Settings.EFFECTS_LIGHTNING_STRIKES, was);
             level.setBlock(rod, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_ALL);
         }
         helper.succeed();
     }
 
+    /** Whether a bolt is only shown (vanilla keeps the flag private, with no getter; the dev run has Mojang's names). */
+    private static boolean visualOnly(net.minecraft.world.entity.LightningBolt bolt) {
+        try {
+            java.lang.reflect.Field f = net.minecraft.world.entity.LightningBolt.class.getDeclaredField("visualOnly");
+            f.setAccessible(true);
+            return f.getBoolean(bolt);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Every block id of the core's palette is a block of this game, and each placed entry reads back as the palette says. */
     @GameTest
     public void thePalettesBlocksExist(GameTestHelper helper) {
         for (me.alex4386.typhon.core.platform.Palette.Entry e : me.alex4386.typhon.core.platform.Palette.entries()) {
@@ -1493,6 +1507,25 @@ public class TyphonGameTest {
         FabricBombHits.hurt(level, walker, new BombHit(walker.getUUID(), 0, 0, 0, 1, 60, false, true, 6));
         helper.assertTrue(walker.getHealth() < health, "hurt: " + walker.getHealth() + " of " + health);
         helper.assertTrue(walker.getRemainingFireTicks() > 0, "on fire");
+        // in the open survival players are aimed at; a roof over the head takes the bombs; creative players are not aimed at
+        helper.assertTrue(!FabricBombHits.exempt(walker), "survival: aimed at");
+        helper.assertTrue(FabricBombHits.exempt(helper.makeMockPlayer(net.minecraft.world.level.GameType.CREATIVE)), "creative: not aimed at");
+        BlockPos open = helper.absolutePos(new BlockPos(4, 1, 1));
+        int sky = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, open.getX(), open.getZ());
+        for (int y = open.getY(); y < sky; y++) level.setBlockAndUpdate(open.atY(y), Blocks.AIR.defaultBlockState());
+        helper.assertTrue(!FabricBombHits.roofed(level, open.getX(), open.getY(), open.getZ()), "in the open: not roofed");
+        level.setBlockAndUpdate(open.above(3), Blocks.STONE.defaultBlockState());
+        helper.assertTrue(FabricBombHits.roofed(level, open.getX(), open.getY(), open.getZ()), "under a roof: sheltered");
+        // a hit is found by the player's id in this level; an id not in it does nothing
+        net.minecraft.server.level.ServerPlayer joined = helper.makeMockServerPlayerInLevel();
+        try {
+            FabricBombHits.apply(level, new BombHit(java.util.UUID.randomUUID(), 0, 0, 0, 1, 60, false, true, 6));
+            helper.assertTrue(joined.getRemainingFireTicks() <= 0, "an unknown player is not hit");
+            FabricBombHits.apply(level, new BombHit(joined.getUUID(), 0, 0, 0, 1, 60, false, true, 6));
+            helper.assertTrue(joined.getRemainingFireTicks() > 0, "the player with the hit's id is set alight");
+        } finally {
+            level.getServer().getPlayerList().remove(joined);
+        }
         helper.succeed();
     }
 
