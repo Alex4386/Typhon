@@ -2,7 +2,7 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1, G2 and G3 are built (see their
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G4 are built (see their
 "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
@@ -385,6 +385,62 @@ behaves as before (all `lava` tests pass on the new ledger); a deposit thinner t
 nothing, the next one raises it; refused writes come back from the ledger; catch-up equivalence
 (unloaded then loaded equals always loaded); queue bound. Hosts: none beyond core. Deletes:
 `lava.ground` as its own layer. Decisions: D10, D11, D12.
+
+As built, 2026-12-14:
+
+- `deposit/DepositGround` is the region layer `deposit.ground` (version 1); `lava/LavaGround` and
+  `lava.ground` are gone, with no loader. A `Column` holds:
+  - lava's fields as before (`topY`, `baseY`, `residualM`, `blockM`, `frozenC`, `slabM`,
+    `frozenAtS`, `heatedS`, `silica`);
+  - `lastAtS`, `substrate` (the floor kind the first deposit covered), `belowWater`, `owed`;
+  - `solubleFKgPerM2` (P7), `voidBaseY`/`voidTopY` (P18), `underfillM` (P19), declared and not
+    filled yet;
+  - up to `MAX_LAYERS` (8) layers, top first: thickness, kind, `Source` (LAVA, TEPHRA, PDC,
+    AVALANCHE, BALLISTIC), silica, temperature and time. The same product on top merges into one
+    bed. Past 8 the two deepest merge by thickness. 8 is a storage bound, not physics (flag).
+- `deposit/DepositLedger` is the ledger. `LavaWorld` makes it (`lava.deposits`) and its lookups
+  go through it.
+  - `lavaFroze` books lava rock the lava wrote itself.
+  - `book` takes a thickness on a known floor. Another block length is converted as a share of a
+    block. The top slab's temperature is the thickness-weighted mean with what was warm.
+  - The residual rule raises `owed` blocks. `drain` queues one per column at a time, lowest first,
+    as `BlockWriter.MODE_COVER` (air or water) in the `DEPOSIT` class.
+  - The block's kind is the layer at its middle depth.
+  - A refused write stays owed. The column is parked and tried again when its chunk loads
+    (`WorldRuntime.chunkLoaded`) or a block of it changes (the engine's `blockChanged`).
+- Listener: a top that moves calls `SurfaceModel.observe` (wired in `WorldRuntime`). G5 adds
+  itself to the same listener.
+- Format bump: `lava.cells` version 3 has `crystals` and `porosity` per cell (P16, 0 until then).
+- `BlockWriter.DEPOSIT`: shares LAVA 0.4375, MAGMA 0.1875, FEATURE 0.125, ALTER 0.125, DEPOSIT
+  0.125 (estimates).
+- `products/ProductsEngine` (id `products`), share 1, between lava and heat.
+  - Its phases column 0.1, bombs 0.25, tephra 0.25 and apply 0.4 (estimates) each get a
+    `StepBudget.part` of what is left. Unused time rolls on.
+  - Column, bombs and tephra are empty slots (`phase(...)`) until P1, P3 and P6.
+  - Apply steps the solvers, drains the apply queue, then the ledger's owed blocks.
+- `products/ApplyQueue`: results of one source merge while they wait (`Result.merge`). It holds at
+  most one waiting result per source and the one being applied.
+- `products/Solvers` is the off-thread runner on `SnapshotJob` and `WorkerPool.shared()`. One
+  solver per source is in flight. A second `submit` returns false, and the source keeps its input
+  for the next ask. A worker still computing is passed over.
+- Deviations:
+  - `LavaWorld.lavaRock` (what groundwater reads) reports lava rock only where lava is the top
+    layer. Tephra over a flow hides it from groundwater until groundwater reads the layers.
+  - Booked blocks that lava covers before they are written stay in the layers and are never
+    shown (`buriedOwed`).
+  - Cold lava-only entries are still pruned on save. Entries with other deposits are kept, for
+    succession (P25).
+  - `book` needs the floor Y. G5's elevation source gives it where the column is not read.
+  - Entries the world no longer matches are dropped. Their thickness is counted (`droppedM`) so
+    the books still close.
+  - Solver results not applied when the world closes are lost. P6 must keep its input at the
+    source until applied.
+- Tests: `DepositLedgerTest` (residual rule, layer order of blocks, refusal and reload, a write
+  refused by what stands there, catch-up equals always loaded, conservation through merges and
+  scales, format round trip and bit-for-bit runs, lava under tephra), `ProductsEngineTest` (queue
+  bound and mass over 20 000 ticks, solvers never block, phase split, engine order),
+  `BlockWriterTest` (shares, `MODE_COVER`), and all `lava` tests on the new ledger.
+- No settings were added.
 
 ### G5: terrain gradient and flow routing (G-terrain)
 
