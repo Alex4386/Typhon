@@ -1057,7 +1057,8 @@ As built, 2026-12-14:
     with the resource pack against the Paper test server; this machine has none (Prism is
     blocked, see the live-test notes). Until it is run, vanilla players see no column. The
     impostor fallback waits on that experiment's result, as D2 says.
-  - Mod display is particles along the solved centreline, not the raymarch pass.
+  - Mod display was particles along the solved centreline; the raymarch pass replaced it on
+    2026-12-15 (below).
   - Fissures (D26): one axisymmetric plume per conduit, not a line source.
   - Thermals for bursts and co-PDC plumes are not built: nothing makes a burst ash source or a
     PDC lofting source yet (P17, P11). Both can call `Column.solve` with their source.
@@ -1087,6 +1088,38 @@ As built, 2026-12-14:
   equality), `ConduitColumnTest` (erupted = lava + dome + bombs + ash + pdc; column = ash +
   collapse + fall-back; idempotent split; rescaling; vent height and wind), `VisualProtocolTest`
   (v6 round trip), `EruptionDriverTest`.
+
+Mod display, as built 2026-12-15:
+
+- `ColumnRenderer` (fabric client) draws each column as a raymarched volume at Fabric API
+  `LevelRenderEvents.END_MAIN`: one screen-filling draw per column (custom `RenderPipeline`,
+  shaders `assets/typhon/shaders/core/eruption_column.*`). The ray runs through the column's box
+  and stops at the main target's depth, so terrain hides the column; over the sky it shows at true
+  scale at any distance. Nothing is limited by the render distance; the server's state range is.
+- Data: protocol v8 adds the ash concentration of the top-hat plume at each centreline point
+  (ash flux over π r² u; `Column.Result` keeps the axial speed u) and the plume's extinction per
+  kg of ash, 3 Q_ext / (2 ρ d32), with d32 the Sauter diameter of the source's log-normal sizes cut
+  at the largest carried clast (Hatch & Choate). Q_ext = 2 is flagged. The shader uses the
+  top-hat's Gaussian equal (half its width squared, twice its centre value); the umbrella is a lens
+  of the record's radius and thickness, at the concentration the axis has at H_b.
+- `ColumnBlock` packs a column's std140 block (unit-tested in `fabric/src/test`, no GPU).
+- Cost: GPU only. Fixed steps per ray (client setting 24/48/96, default 48), early exit when the
+  ray is opaque, ray start jittered by interleaved gradient noise. Half resolution is a setting
+  (marched into a half-size target, filtered up). At most 8 columns, the nearest.
+- Fallback: client setting `columnRaymarch` off, a pipeline that does not compile, or an Iris
+  shader pack in use: the old particles draw the column.
+- Checked: the pipelines compile on the dev client (OpenGL; environment
+  `TYPHON_COLUMN_SHADER_CHECK=1` compiles them at start and quits). Game tests pass in both modes.
+- Deviations:
+  - Not looked at in a world yet: no screenshot of an erupting column; frame time not measured.
+  - Under Iris the particles are used; the proxy-box pass of the note is not built.
+  - Light is a presentation aid: ash and steam colours, an ambient term from vanilla's cloud
+    colour and a direct-sun share by the outward normal, no self-shadowing or multiple scattering.
+  - Steam only tints the colour: condensed water is not modelled (no phase change above the vent),
+    so a column with no ash is clear.
+  - The umbrella does not drift downwind (as lightning's strikes).
+  - Half resolution upsamples without depth awareness: thin edges against terrain can halo.
+  - Bounds on drawing (8 columns, steps) are presentation limits, in the thresholds table.
 
 ### P2: volcanic lightning
 

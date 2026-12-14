@@ -167,6 +167,10 @@ cloud hook.
 
 ### Volumetric pass
 
+Built 2026-12-15 as a first version (`ColumnRenderer`; products P1 "Mod display"): an analytic
+column from the plume record, not a density texture; no `ASH_FIELD` yet, no temporal
+accumulation, and particles under Iris instead of the proxy box. The plan below is the target.
+
 - Data: the plume record and `ASH_FIELD` from visual protocol v5. Upload a coarse 3D density
   texture (ash concentration, water fraction) around the volcano, plus the plume parameters as
   a uniform block. Rebuild the texture off the render thread when a message arrives.

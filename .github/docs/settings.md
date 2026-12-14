@@ -153,6 +153,19 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 - A derived value outside the limits below is not used either (for example `scale.meltSourceDepth = 1` in the overworld gives 0.0085 m/block): the query shows why, and no volcano is created until one of the two settings is changed.
 - `-1` always means "follow the parent" when you set a value. A world whose sea level is Y −1 still works: its volcanoes pin −1 as their datum; only setting `scale.datumY` to −1 by hand is not possible.
 
+
+## Fabric mod (client)
+The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a screen for them. They change only what your client draws.
+
+| Key | Default | Why |
+|---|---|---|
+| `render` | true | Draw eruptions from the simulation data the server sends. |
+| `columnRaymarch` | true | Draw eruption columns as a volume, at true size and beyond the render distance. Off: particles within the render distance. Particles are also used while an Iris shader pack is on. |
+| `columnHalfResolution` | false | Draw the columns at half the screen resolution: cheaper, softer edges. |
+| `columnSteps` | 48 | Samples along each column ray (24, 48 or 96). More is smoother and costs more GPU time. |
+| `plumeParticlesPerTick` | 16 | Particles a tick for each fountain, and for each column where particles draw it. |
+| `debugOverlay` | false | Show the received state as text. |
+
 ## Limits
 | Key | Accepted values |
 |---|---|
