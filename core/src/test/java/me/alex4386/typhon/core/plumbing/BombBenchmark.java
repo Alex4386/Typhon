@@ -15,8 +15,8 @@ import java.io.IOException;
 class BombBenchmark {
     @Test
     void bombPatternAndBookingCost() throws IOException {
-        BenchmarkReport report = new BenchmarkReport("BombBenchmark", String.format("%-24s %10s %12s %14s %14s %12s", "style", "patterns",
-                "ms/pattern", "µs/trajectory", "columns", "µs/column"));
+        BenchmarkReport report = new BenchmarkReport("BombBenchmark", String.format("%-24s %10s %12s %14s %14s %12s %12s", "style", "patterns",
+                "ms/pattern", "µs/trajectory", "columns", "µs/column", "MB/pattern"));
         // the first run warms the JIT up; the second is measured
         for (int pass = 0; pass < 2; pass++) {
             for (Style style : new Style[] {Style.STROMBOLIAN, Style.PLINIAN}) {
@@ -27,7 +27,8 @@ class BombBenchmark {
                 double perTrajectory = b.planNanos / 1e3 / Math.max(1, b.trajectories);
                 double perColumn = b.bookNanos / 1e3 / Math.max(1, b.columnsBooked);
                 if (pass == 1) {
-                    report.row("%-24s %10d %12.2f %14.2f %14d %12.3f", style, b.patterns, perPattern, perTrajectory, b.columnsBooked, perColumn);
+                    report.row("%-24s %10d %12.2f %14.2f %14d %12.3f %12.2f", style, b.patterns, perPattern, perTrajectory, b.columnsBooked, perColumn,
+                            b.largestPatternBytes / 1e6);
                     // a pattern is worked out in budgeted pieces; the plan's estimate is about 10 ms for one
                     assertTrue(perPattern < 100, style + ": " + perPattern + " ms a pattern");
                 }

@@ -137,6 +137,49 @@ class BombHitsTest {
     }
 
     @Test
+    void aCappedDrainKeepsTheRestForLaterAndLosesNothing() {
+        Rig capped = new Rig(true), free = new Rig(true);
+        for (Rig r : new Rig[] {capped, free}) {
+            for (int x = -20; x <= 20; x += 2) for (int z = -20; z <= 20; z += 2) r.targets.roof(x, z, TOP - 1, BombImpact.Cladding.TILE, true);
+            for (int i = 0; i < 10; i++) r.blast();
+        }
+        int most = 0;
+        for (int i = 0; i < 20_000 && (capped.bombs.busy() || capped.bombs.aiming() || capped.bombs.hitsWaiting() > 0); i++) {
+            capped.clock += 1;
+            capped.bombs.step(capped.clock, StepBudget.unlimited());
+            int before = capped.hits.size();
+            capped.bombs.drainHits(capped.hits::add, 3);
+            most = Math.max(most, capped.hits.size() - before);
+        }
+        free.settle();
+        assertTrue(most <= 3, most + " hits handed over in one call");
+        assertEquals(0, capped.bombs.hitsWaiting(), "all handed over in the end");
+        double owed = capped.bombs.hitsOwedTotal;
+        assertEquals(free.bombs.hitsOwedTotal, owed, 1e-9 * owed, "the same hits owed");
+        assertEquals(owed, capped.bombs.hitsFired + capped.bombs.owedHitsLeft(), 1e-9 * owed, "fired + still owed = owed");
+        int drained = 0;
+        for (BombHit h : capped.hits) drained += h.hits();
+        assertEquals(capped.bombs.hitsFired, drained, "every fired hit reached the host");
+    }
+
+    @Test
+    void aPassCopiesOnlyTheRoofsInReach() {
+        BombTargets t = new BombTargets();
+        t.roof(3, 5, 70, BombImpact.Cladding.GLASS, false);
+        t.roof(40, 5, 70, BombImpact.Cladding.GLASS, false);
+        t.roof(1000, 1000, 70, BombImpact.Cladding.GLASS, false);
+        BombTargets.View view = new BombTargets.View();
+        t.copy(view, new int[] {0, 0, 2, 0}, 1);
+        assertEquals(2, view.roofs, "the chunks 0 to 2 along x: two roofs");
+        assertEquals(3, view.rx[0]);
+        assertEquals(40, view.rx[1]);
+        t.chunkUnloaded(0, 0);
+        t.copy(view, new int[] {0, 0, 2, 0}, 1);
+        assertEquals(1, view.roofs, "the unloaded chunk's roof is gone, the others stay");
+        assertEquals(2, t.roofCount());
+    }
+
+    @Test
     void hitsNeverChangeTheDeposit() {
         Rig aimed = new Rig(true), blind = new Rig(false);
         for (int x = -20; x <= 20; x += 2) for (int z = -20; z <= 20; z += 2) aimed.targets.roof(x, z, TOP - 1, BombImpact.Cladding.TILE, true);

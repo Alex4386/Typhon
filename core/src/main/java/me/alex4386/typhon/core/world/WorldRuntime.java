@@ -777,9 +777,13 @@ public final class WorldRuntime implements AutoCloseable {
         }
     }
 
-    /** Hands the bomb hits fired since the last drain to the host, which applies them where each target is. Under the world lock, after {@link #tick}. */
+    /**
+     * Hands the bomb hits fired since the last drain to the host, which applies them where each target is: at
+     * most {@code world.blockWrites} a call, oldest first, the rest on the next. Under the world lock, after {@link #tick}.
+     */
     public void drainHits(me.alex4386.typhon.core.products.BombHit.Sink sink) {
-        products.bombs().drainHits(sink);
+        // a hit may break a block, light one and play a sound: at most a tick's block writes of them, the rest next tick
+        products.bombs().drainHits(sink, (int) settings.get(Settings.WORLD_BLOCK_WRITES));
     }
 
     /** Where players are (blocks): what is nearest to one is written first, and what is near one is shown and heard. */

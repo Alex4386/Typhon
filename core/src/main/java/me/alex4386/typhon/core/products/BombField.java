@@ -130,6 +130,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     public double launchedKg, depositedKg, underwaterKg, splashedKg;
     /** Patterns worked out, trajectories flown, passes finished and columns booked since this was made. */
     public long patterns, trajectories, passes, columnsBooked;
+    /** The most memory one pattern held (bytes, about), for the benchmark: a plan in work holds as much again. */
+    public long largestPatternBytes;
     /** Wall time spent working out patterns and booking (ns), for the benchmark; never read by the simulation. */
     public long planNanos, bookNanos;
 
@@ -204,6 +206,14 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             this.hitSin = hitSin;
             this.hitSurfaceC = hitSurfaceC;
             this.reachM = reachM;
+        }
+
+        /** Memory the pattern holds (bytes, about): its arrays as allocated and its index. */
+        long bytes() {
+            long doubles = share.length + molten.length + need.length + temperatureC.length + hitShare.length + hitSpeed.length + hitSin.length
+                    + hitSurfaceC.length;
+            // the index: a long key and an int value per slot, at its load factor
+            return 8L * (doubles + offsets.length) + 12L * index.size() * 4 / 3;
         }
 
         /** Entry of the column at (dx, dz) from the source, or -1. */
@@ -462,6 +472,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             v.pattern[l] = finish(p);
             v.plan[l] = null;
             patterns++;
+            largestPatternBytes = Math.max(largestPatternBytes, v.pattern[l].bytes());
             if (l == BLAST) blastReachM = Math.max(blastReachM, v.pattern[l].reachM);
         }
     }
@@ -500,6 +511,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 double d = p.sizes[s], speed = p.speeds[s];
                 if (speed > 0) {
                     Launcher.fly(d, k.density, k.drag, speed, polar, azimuth, air, k.reducedDragM, ground, f);
+                    budget.work(f.steps / 2); // an RK4 step, four derivatives with their air lookups, is about half a microsecond
                     p.lx[t] = f.xM;
                     p.lz[t] = f.zM;
                     p.reach = Math.max(p.reach, Math.hypot(f.xM, f.zM));
@@ -519,8 +531,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 trajectories++;
                 budget.work(1);
             } else {
-                cell(p, p.cursor - p.n);
-                budget.work(1);
+                // a sub-sample of a cell is a bilinear blend and a hash lookup: about a quarter of a microsecond
+                budget.work(1 + cell(p, p.cursor - p.n) / 4);
             }
             p.cursor++;
             if (budget.spent()) return p.cursor >= p.n + cellsTotal;
@@ -609,8 +621,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         return airC + (k.temperatureC - airC) * BombFlight.surface(beta);
     }
 
-    /** Spreads one quadrature cell's mass over the quadrilateral its four corner trajectories landed on. */
-    private void cell(Plan p, int c) {
+    /** Spreads one quadrature cell's mass over the quadrilateral its four corner trajectories landed on; returns its sub-samples. */
+    private int cell(Plan p, int c) {
         int j = c % AZIMUTHS, i = c / AZIMUTHS % POLAR, s = c / AZIMUTHS / POLAR;
         int j1 = (j + 1) % AZIMUTHS;
         int c00 = idx(s, i, j), c10 = idx(s, i + 1, j), c01 = idx(s, i, j1), c11 = idx(s, i + 1, j1);
@@ -664,6 +676,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 p.surfaceW[h] += w * surface;
             }
         }
+        return m * m;
     }
 
     private static int idx(int s, int i, int j) {
@@ -958,7 +971,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      * damage and fire. Hits do not change the mass tier: what hits a roof is booked as deposit all the same.
      */
     private void hits(StepBudget budget) {
-        if (hitPass == null && !startHitPass()) return;
+        if (hitPass == null && !startHitPass(budget)) return;
         HitPass pass = hitPass;
         BombTargets.View t = pass.targets;
         int total = t.roofs + t.players;
@@ -966,30 +979,36 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         do {
             if (pass.cursor >= total) break;
             int i = pass.cursor++;
-            if (i < t.roofs) roof(pass, i);
-            else player(pass, i - t.roofs);
-            budget.work(1 + pass.thrown.size());
+            int work = i < t.roofs ? roof(pass, i) : player(pass, i - t.roofs);
+            budget.work(1 + work);
         } while (!budget.spent());
         if (pass.cursor >= total) hitPass = null;
     }
 
-    /** Takes the mass thrown since the last pass where its pattern is known; false if there is nothing to aim. */
-    private boolean startHitPass() {
+    /** Hits the host may apply in one tick ({@code world.blockWrites}); a pass waits while more than that are queued. */
+    private int hitCap = Integer.MAX_VALUE;
+    /** Roof changes the owed roofs were last pruned at. */
+    private long prunedAt = -1;
+    private int[] boxes = new int[16];
+
+    /**
+     * Takes the mass thrown since the last pass where its pattern is known; false if there is nothing to
+     * aim. Nothing is copied unless some vent threw: then only the roofs in the chunks its patterns reach.
+     */
+    private boolean startHitPass(StepBudget budget) {
         if (targets == null) {
             for (Vent v : vents.values()) Arrays.fill(v.hitKg, 0);
             return false;
         }
-        // taken only between passes: no pass holds the view's arrays while they are filled again
-        long before = view.version;
-        targets.copy(view);
-        BombTargets.View t = view;
-        if (t.version != before) pruneRoofs(t);
-        prunePlayers(t);
-        List<Thrown> thrown = new ArrayList<>();
-        boolean aim = t.roofs + t.players > 0;
+        // the host has not taken the hits already fired: what is thrown meanwhile stays owed, nothing is lost
+        if (fired.size() >= hitCap) return false;
+        boolean aim = targets.any();
+        List<Thrown> thrown = null;
+        int nBoxes = 0;
         for (Vent v : vents.values()) {
             double[] kg = null;
             Pattern[] patterns = null;
+            double reachM = 0;
             for (int l = 0; l < LAUNCHES; l++) {
                 if (!(v.hitKg[l] > 0)) continue;
                 if (!aim) {
@@ -1003,22 +1022,50 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 }
                 kg[l] = v.hitKg[l];
                 patterns[l] = v.pattern[l];
+                reachM = Math.max(reachM, v.pattern[l].reachM);
                 v.hitKg[l] = 0;
             }
-            if (kg != null) thrown.add(new Thrown(kg, patterns, v.srcX.clone(), v.srcZ.clone(), v.srcShare.clone(), v.metresPerBlock, v.areaM2,
-                    v.apparent, v.x, v.z));
+            if (kg == null) continue;
+            if (thrown == null) thrown = new ArrayList<>();
+            thrown.add(new Thrown(kg, patterns, v.srcX.clone(), v.srcZ.clone(), v.srcShare.clone(), v.metresPerBlock, v.areaM2, v.apparent, v.x,
+                    v.z));
+            // the chunks the patterns reach from the vent's sources
+            int reach = (int) Math.ceil(reachM / v.metresPerBlock) + 2;
+            int x0 = Integer.MAX_VALUE, z0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE, z1 = Integer.MIN_VALUE;
+            for (int i = 0; i < v.srcX.length; i++) {
+                x0 = Math.min(x0, v.srcX[i]);
+                z0 = Math.min(z0, v.srcZ[i]);
+                x1 = Math.max(x1, v.srcX[i]);
+                z1 = Math.max(z1, v.srcZ[i]);
+            }
+            if (4 * nBoxes + 4 > boxes.length) boxes = Arrays.copyOf(boxes, 2 * boxes.length);
+            boxes[4 * nBoxes] = (x0 - reach) >> 4;
+            boxes[4 * nBoxes + 1] = (z0 - reach) >> 4;
+            boxes[4 * nBoxes + 2] = (x1 + reach) >> 4;
+            boxes[4 * nBoxes + 3] = (z1 + reach) >> 4;
+            nBoxes++;
         }
-        if (thrown.isEmpty()) return false;
-        hitPass = new HitPass(thrown, t);
+        if (thrown == null) return false;
+        // taken only between passes: no pass holds the view's arrays while they are filled again
+        targets.copy(view, boxes, nBoxes);
+        budget.work(view.work);
+        long version = targets.version();
+        if (version != prunedAt) {
+            pruneRoofs(budget);
+            prunedAt = version;
+        }
+        prunePlayers(view);
+        hitPass = new HitPass(thrown, view);
         hitPasses++;
         return true;
     }
 
-    private void pruneRoofs(BombTargets.View t) {
+    /** Forgets what roofs that are gone owed. */
+    private void pruneRoofs(StepBudget budget) {
         if (roofOwed.isEmpty()) return;
-        it.unimi.dsi.fastutil.longs.LongOpenHashSet keep = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(t.roofs);
-        for (int i = 0; i < t.roofs; i++) keep.add(me.alex4386.typhon.core.platform.Keys.column(t.rx[i], t.rz[i]));
-        roofOwed.keySet().removeIf(k -> !keep.contains(k));
+        budget.work(roofOwed.size());
+        roofOwed.keySet().removeIf(k -> !targets.hasRoof(me.alex4386.typhon.core.platform.Keys.columnX(k),
+                me.alex4386.typhon.core.platform.Keys.columnZ(k)));
     }
 
     private void prunePlayers(BombTargets.View t) {
@@ -1032,17 +1079,21 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         void fire(int whole, double diameterM, double energyJ, double surfaceC);
     }
 
-    private void owe(HitPass pass, int x, int z, Owed owed, boolean roof, Fire fire) {
+    /** Owes a target the clasts of a pass that land on its column; returns the work: sources looked at and entries found. */
+    private int owe(HitPass pass, int x, int z, Owed owed, boolean roof, Fire fire) {
+        int work = 0;
         for (Thrown th : pass.thrown) {
             for (int l = 0; l < LAUNCHES; l++) {
                 Pattern pt = th.pattern[l];
                 if (pt == null) continue;
                 double reachBlocks = pt.reachM / th.metresPerBlock + 2;
+                work += th.srcX.length;
                 for (int src = 0; src < th.srcX.length; src++) {
                     int dx = x - th.srcX[src], dz = z - th.srcZ[src];
                     if (Math.abs(dx) > reachBlocks || Math.abs(dz) > reachBlocks) continue;
                     int e = pt.entry(dx, dz);
                     if (e < 0) continue;
+                    work += SIZES;
                     double kg = th.kg[l] * th.srcShare[src];
                     for (int s = 0; s < SIZES; s++) {
                         int h = e * SIZES + s;
@@ -1067,9 +1118,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 }
             }
         }
+        return work;
     }
 
-    private void roof(HitPass pass, int i) {
+    /** Owes a roof its hits; returns the work done (pattern lookups). */
+    private int roof(HitPass pass, int i) {
         BombTargets.View t = pass.targets;
         int x = t.rx[i], y = t.ry[i], z = t.rz[i];
         long key = me.alex4386.typhon.core.platform.Keys.column(x, z);
@@ -1081,7 +1134,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         double[] event = new double[2]; // hits, hardest energy
         Owed o = owed;
         double cushion = cushionM(x, y, z);
-        owe(pass, x, z, owed, true, (whole, d, energy, surface) -> {
+        int work = owe(pass, x, z, owed, true, (whole, d, energy, surface) -> {
             event[0] += whole;
             event[1] = Math.max(event[1], energy);
             o.breaks += whole * BombImpact.breakShare(energy, cladding, cushion);
@@ -1090,7 +1143,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         boolean any = false;
         for (double h : owed.hits) if (h > 0) any = true;
         if (fresh && (any || owed.breaks > 0 || owed.ignitions > 0)) roofOwed.put(key, owed);
-        if (event[0] <= 0) return;
+        if (event[0] <= 0) return work;
         boolean breaks = owed.breaks >= 1, ignites = owed.ignitions >= 1;
         if (breaks) {
             owed.breaks -= 1;
@@ -1101,6 +1154,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             firesLit++;
         }
         fired.add(new BombHit(null, x, y, z, (int) Math.min(Integer.MAX_VALUE, event[0]), event[1], breaks, ignites, 0));
+        return work;
     }
 
     /** Deposit lying on a roof the ledger knows of (m): what no block shows yet, and blocks owed but not written. */
@@ -1110,28 +1164,43 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         return g.owed * g.blockM + g.residualM;
     }
 
-    private void player(HitPass pass, int i) {
+    /** Owes a player their hits; returns the work done (pattern lookups). */
+    private int player(HitPass pass, int i) {
         BombTargets.View t = pass.targets;
-        if (t.sheltered[i]) return; // the roof over them takes the hits
+        if (t.sheltered[i]) return 0; // the roof over them takes the hits
         java.util.UUID id = t.ids[i];
         int x = (int) Math.floor(t.px[i]), z = (int) Math.floor(t.pz[i]);
         Owed owed = playerOwed.computeIfAbsent(id, k -> new Owed());
         double[] event = new double[3]; // hits, hardest energy, damage
         boolean[] burn = {false};
-        owe(pass, x, z, owed, false, (whole, d, energy, surface) -> {
+        int work = owe(pass, x, z, owed, false, (whole, d, energy, surface) -> {
             event[0] += whole;
             event[1] = Math.max(event[1], energy);
             event[2] += whole * BombImpact.damageHp(energy);
             if (surface >= BombImpact.ignitionC(d)) burn[0] = true;
         });
-        if (event[0] <= 0) return;
+        if (event[0] <= 0) return work;
         playerHits++;
         fired.add(new BombHit(id, x, (int) Math.floor(t.py[i]), z, (int) Math.min(Integer.MAX_VALUE, event[0]), event[1], false, burn[0], event[2]));
+        return work;
     }
 
-    /** Hands the hits fired since the last drain to the host. Under the world lock, after the tick. */
+    /** Hands the hits fired since the last drain to the host, oldest first. Under the world lock, after the tick. */
     public void drainHits(BombHit.Sink sink) {
-        for (BombHit h; (h = fired.poll()) != null; ) sink.hit(h);
+        drainHits(sink, Integer.MAX_VALUE);
+    }
+
+    /**
+     * Hands at most {@code most} of the hits fired to the host, oldest first; the rest wait for the next
+     * call, and no new pass starts while {@code most} or more wait. Nothing is dropped.
+     */
+    public void drainHits(BombHit.Sink sink, int most) {
+        hitCap = Math.max(1, most);
+        for (int n = 0; n < most; n++) {
+            BombHit h = fired.poll();
+            if (h == null) break;
+            sink.hit(h);
+        }
     }
 
     /** Hits waiting for the host. */

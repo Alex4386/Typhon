@@ -51,6 +51,8 @@ public final class Launcher {
         /** Vertical velocity at the landing (m/s, negative down). */
         public double vyMPerS;
         public boolean landed;
+        /** RK4 steps the flight took: its cost. */
+        public int steps;
 
         public double distanceM() {
             return Math.hypot(xM, zM);
@@ -80,6 +82,7 @@ public final class Launcher {
         double[] a = new double[5];
         double t = 0;
         out.landed = false;
+        out.steps = 0;
         if (track != null) track.at(0, 0, 0, 0);
         while (t < MAX_FLIGHT_S) {
             // the step: a tenth of the time drag takes to change the relative speed, and a fiftieth of the time to the top
@@ -98,6 +101,7 @@ public final class Launcher {
             derive(tmp, k, air, reducedDragM, a, k4);
             for (int i = 0; i < 6; i++) s[i] += dt / 6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
             t += dt;
+            out.steps++;
             if (s[4] < 0) {
                 double below = s[1] - ground.heightM(s[0], s[2]);
                 if (below <= 0) {
