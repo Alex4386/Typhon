@@ -124,7 +124,7 @@ public final class Displays {
         Entry e = new Entry(id, look, motion);
         e.until = until;
         entries.put(id, e);
-        if (until != Long.MAX_VALUE) expiring++;
+        if (until != Long.MAX_VALUE) expiring.add(e);
         active = true;
         return id;
     }
@@ -156,19 +156,17 @@ public final class Displays {
     }
 
     public void remove(int id) {
-        Entry e = entries.remove(id);
-        if (e != null && e.until != Long.MAX_VALUE) expiring--;
+        entries.remove(id);
     }
 
-    private int expiring;
+    /** Displays that go by themselves, soonest first. One removed before its time stays here until then and is passed over. */
+    private final java.util.PriorityQueue<Entry> expiring = new java.util.PriorityQueue<>(Comparator.comparingLong((Entry e) -> e.until));
 
+    /** The work is the displays that go, not all of them. */
     private void expire(long tick) {
-        for (ObjectIterator<Entry> it = entries.values().iterator(); it.hasNext(); ) {
-            Entry e = it.next();
-            if (e.until <= tick) {
-                it.remove();
-                expiring--;
-            }
+        while (!expiring.isEmpty() && expiring.peek().until <= tick) {
+            Entry e = expiring.poll();
+            if (entries.get(e.id) == e) entries.remove(e.id);
         }
     }
 
@@ -308,7 +306,7 @@ public final class Displays {
         long start = System.nanoTime();
         lastPlanned = 0;
         try {
-            if (expiring > 0) expire(tick);
+            expire(tick);
             if (test != null) test.tick(tick);
             if (tick % SAMPLE_TICKS == 0) sample(tick);
             DisplayViewer[] vs = order();

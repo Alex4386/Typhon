@@ -259,56 +259,62 @@ public final class DisplayViewer {
     /**
      * Hands what may go this tick to the host: {@code bytesPerTick} of credit a call, spent record by
      * record, most urgent first; removals go first and together. The first record always goes, so
-     * nothing waits forever.
+     * nothing waits forever. The records are chosen under the viewer's lock and handed to the host
+     * after it is released: building and sending packets never holds up the planner, which queues
+     * under the world lock. A record taken out of the outbox is not touched again by the planner (a
+     * new one is made for its display), so it is read safely outside the lock.
      */
-    synchronized void drain(VirtualDisplay.Out out, int bytesPerTick, VirtualDisplay.Costs c) {
-        credit = Math.min(credit + bytesPerTick, (long) bytesPerTick + c.spawn() + c.move());
-        if (pending.isEmpty()) {
-            credit = Math.min(credit, bytesPerTick);
-            return;
-        }
-        removals.clear();
-        sorted.clear();
-        for (Op op : pending.values()) {
-            if (op.flags == REMOVE) removals.add(op.id);
-            else sorted.add(op);
-        }
-        if (!removals.isEmpty()) {
-            long n = c.remove() + (long) c.removeId() * removals.size();
-            int[] ids = removals.toIntArray();
-            java.util.Arrays.sort(ids);
-            out.remove(ids);
-            for (int id : ids) pending.remove(id);
-            pendingBytes -= (long) c.removeId() * ids.length;
-            credit -= n;
-            bytes += n;
-            removes += ids.length;
-        }
-        // most urgent first; ties by id, so the order is the same on every run
-        sorted.sort((a, b) -> a.priority != b.priority ? Long.compare(a.priority, b.priority) : Integer.compare(a.id, b.id));
-        boolean first = removals.isEmpty();
-        for (Op op : sorted) {
-            if (credit <= 0 && !first) break;
-            first = false;
-            long n = cost(op.flags, c);
-            if ((op.flags & SPAWN) != 0) {
-                out.spawn(op.id, op.look, op.sx, op.sy, op.sz, op.period);
-                spawns++;
-            } else if ((op.flags & DATA) != 0) {
-                out.data(op.id, op.look, op.period);
-                datas++;
+    void drain(VirtualDisplay.Out out, int bytesPerTick, VirtualDisplay.Costs c) {
+        int[] ids = null;
+        ArrayList<Op> going;
+        synchronized (this) {
+            credit = Math.min(credit + bytesPerTick, (long) bytesPerTick + c.spawn() + c.move());
+            if (pending.isEmpty()) {
+                credit = Math.min(credit, bytesPerTick);
+                return;
             }
-            if ((op.flags & MOVE) != 0) {
-                out.move(op.id, op.mx, op.my, op.mz);
-                moves++;
+            removals.clear();
+            sorted.clear();
+            for (Op op : pending.values()) {
+                if (op.flags == REMOVE) removals.add(op.id);
+                else sorted.add(op);
             }
-            pending.remove(op.id);
-            pendingBytes -= n;
-            credit -= n;
-            bytes += n;
+            if (!removals.isEmpty()) {
+                long n = c.remove() + (long) c.removeId() * removals.size();
+                ids = removals.toIntArray();
+                java.util.Arrays.sort(ids);
+                for (int id : ids) pending.remove(id);
+                pendingBytes -= (long) c.removeId() * ids.length;
+                credit -= n;
+                bytes += n;
+                removes += ids.length;
+            }
+            // most urgent first; ties by id, so the order is the same on every run
+            sorted.sort((a, b) -> a.priority != b.priority ? Long.compare(a.priority, b.priority) : Integer.compare(a.id, b.id));
+            boolean first = ids == null;
+            going = new ArrayList<>();
+            for (Op op : sorted) {
+                if (credit <= 0 && !first) break;
+                first = false;
+                long n = cost(op.flags, c);
+                if ((op.flags & SPAWN) != 0) spawns++;
+                else if ((op.flags & DATA) != 0) datas++;
+                if ((op.flags & MOVE) != 0) moves++;
+                pending.remove(op.id);
+                pendingBytes -= n;
+                credit -= n;
+                bytes += n;
+                going.add(op);
+            }
+            sorted.clear();
+            if (pending.isEmpty()) credit = Math.min(credit, bytesPerTick); // nothing waits: no burst saved up beyond a tick
         }
-        sorted.clear();
-        if (pending.isEmpty()) credit = Math.min(credit, bytesPerTick); // nothing waits: no burst saved up beyond a tick
+        if (ids != null) out.remove(ids);
+        for (Op op : going) {
+            if ((op.flags & SPAWN) != 0) out.spawn(op.id, op.look, op.sx, op.sy, op.sz, op.period);
+            else if ((op.flags & DATA) != 0) out.data(op.id, op.look, op.period);
+            if ((op.flags & MOVE) != 0) out.move(op.id, op.mx, op.my, op.mz);
+        }
     }
 
     /** The player left the world: what waits goes, and the planner forgets what they had. */
