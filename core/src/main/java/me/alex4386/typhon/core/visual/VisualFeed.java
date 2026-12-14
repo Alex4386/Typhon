@@ -376,7 +376,8 @@ public final class VisualFeed {
         List<VentVisual.PlumePoint> points = new ArrayList<>(line.length / 4);
         for (int i = 0; i < line.length; i += 4) {
             points.add(new VentVisual.PlumePoint((float) scale.metresToBlocks(line[i]), (float) scale.metresToBlocks(line[i + 2]),
-                    (float) scale.metresToBlocks(line[i + 1]), (float) scale.metresToBlocks(line[i + 3])));
+                    (float) scale.metresToBlocks(line[i + 1]), (float) scale.metresToBlocks(line[i + 3]),
+                    (float) col.ashKgPerM3(i / 4, out.ashKgPerS)));
         }
         double lambda = plumbing.conduitConfig().umbrellaShape;
         double gas = out.columnGasKgPerS + out.columnWaterKgPerS;
@@ -384,7 +385,8 @@ public final class VisualFeed {
                 (float) scale.metresToBlocks(col.sourceRadiusM()), (float) out.ashKgPerS, (float) col.collapseShare(),
                 (float) (col.sourceTemperatureK() - 273.15), (float) scale.metresToBlocks(col.umbrellaRadiusM(c.umbrellaAgeS, lambda)),
                 (float) scale.metresToBlocks(col.umbrellaThicknessM()), (float) scale.metresToBlocks(col.windXMPerS()),
-                (float) scale.metresToBlocks(col.windZMPerS()), (float) (gas > 0 ? out.columnWaterKgPerS / gas : 0), points);
+                (float) scale.metresToBlocks(col.windZMPerS()), (float) (gas > 0 ? out.columnWaterKgPerS / gas : 0),
+                (float) col.extinctionM2PerKg(), (float) scale.horizontalMetresPerBlock(), points);
     }
 
     private void states(Viewer v, double range) {

@@ -39,18 +39,24 @@ public record VentVisual(String name, double x, double y, double z, float crater
      * @param umbrellaRadius,umbrellaThickness the umbrella cloud now
      * @param windX,windZ the wind at H_b that carries the umbrella (blocks per physical second)
      * @param steamShare of the column's gas, the share that is external water (steam-white versus ash-grey)
+     * @param extinctionM2PerKg visible-light extinction per kg of the ash (m²/kg; {@code Column.Result.extinctionM2PerKg})
+     * @param metresPerBlock the volcano's horizontal scale, to turn the extinction per metre into one per block
      * @param centreline the axis from the vent to the top, bent by the wind
      */
     public record Plume(float height, float neutralHeight, float baseRadius, float massRateKgPerS, float collapseShare, float temperatureC,
-                        float umbrellaRadius, float umbrellaThickness, float windX, float windZ, float steamShare, List<PlumePoint> centreline) {
+                        float umbrellaRadius, float umbrellaThickness, float windX, float windZ, float steamShare,
+                        float extinctionM2PerKg, float metresPerBlock, List<PlumePoint> centreline) {
         public Plume {
             centreline = List.copyOf(centreline);
             if (centreline.size() > 255) throw new IllegalArgumentException("more than 255 centreline points");
         }
     }
 
-    /** A point of a column's axis and its radius there, in blocks from the vent's top. */
-    public record PlumePoint(float dx, float dy, float dz, float radius) {}
+    /**
+     * A point of a column's axis and its radius there, in blocks from the vent's top, and the ash
+     * concentration of the top-hat plume there (kg/m³, physical).
+     */
+    public record PlumePoint(float dx, float dy, float dz, float radius, float ashKgPerM3) {}
 
     public record Fountain(float height, float massRateKgPerS, float temperatureC) {}
 

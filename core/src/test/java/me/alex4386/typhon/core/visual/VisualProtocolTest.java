@@ -14,8 +14,9 @@ class VisualProtocolTest {
     static VolcanoVisual sample() {
         VentVisual erupting = new VentVisual("main", 1234567.5, 181, -7654321.25, 12.5f, true,
                 EruptionClassifier.Style.PLINIAN, new UnrestVisual(3, 420.5f, 0.31f, 1.5e4f),
-                new Plume(2310.5f, 1650, 12.5f, 3.2e7f, 0.25f, 950, 4200, 1320, 1.5f, -0.75f, 0.1f,
-                        List.of(new PlumePoint(0, 0, 0, 12.5f), new PlumePoint(3.5f, 1100, -1.25f, 140), new PlumePoint(80, 2310.5f, -40, 600))),
+                new Plume(2310.5f, 1650, 12.5f, 3.2e7f, 0.25f, 950, 4200, 1320, 1.5f, -0.75f, 0.1f, 62.5f, 2,
+                        List.of(new PlumePoint(0, 0, 0, 12.5f, 4.5f), new PlumePoint(3.5f, 1100, -1.25f, 140, 0.03f),
+                                new PlumePoint(80, 2310.5f, -40, 600, 1.5e-3f))),
                 new Fountain(40, 1e5f, 1150),
                 List.of(new PdcFront(60, -35, 10, 7, 600)),
                 List.of(new LavaCell(-200, -31, 45, 2.5f, 1096, 0.4f), new LavaCell(32767, -32768, 0, 0, 0, 1)));

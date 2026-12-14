@@ -49,8 +49,9 @@ import java.util.List;
  * vent             = utf name, f64 x y z, f32 craterRadius, u8 flags, i8 style (-1 none),
  *                    u8 alertLevel, f32 quakesPerDay upliftM gasFluxKgPerS,
  *                    [plume: f32 height neutralHeight baseRadius massRate collapseShare temperature
- *                            umbrellaRadius umbrellaThickness windX windZ steamShare,
- *                            u8 n, point* = f32 dx dy dz radius]                if flags & 2
+ *                            umbrellaRadius umbrellaThickness windX windZ steamShare
+ *                            extinctionM2PerKg metresPerBlock,
+ *                            u8 n, point* = f32 dx dy dz radius ashKgPerM3]     if flags & 2
  *                    [fountain: f32 height massRate temperature]              if flags & 4
  *                    u16 n, pdc*    = f32 dx dy dz radius temperature
  *                    i32 n, cell*   = i16 dx dy dz, u8 thickness*16, u8 temperature/8, u8 crust*255
@@ -67,7 +68,7 @@ import java.util.List;
 public final class VisualProtocol {
     /** Plugin-message channel / custom-payload id. */
     public static final String CHANNEL = "typhon:visual";
-    public static final int VERSION = 7;
+    public static final int VERSION = 8;
     /** The longest piece sent in one plugin message or payload; anything longer is split into PARTs. */
     public static final int PART_BYTES = 32 * 1024;
     /** The longest message a {@link Reassembler} puts together. */
@@ -80,7 +81,7 @@ public final class VisualProtocol {
     /** Highest message type. */
     public static final int TYPES = 14;
     private static final int ERUPTING = 1, PLUME = 2, FOUNTAIN = 4;
-    private static final int POINT_BYTES = 16, PDC_BYTES = 20, LAUNCH_BYTES = 12 + 2 + 12 * 4 + 2, CELL_BYTES = 6 + 3;
+    private static final int POINT_BYTES = 20, PDC_BYTES = 20, LAUNCH_BYTES = 12 + 2 + 12 * 4 + 2, CELL_BYTES = 6 + 3;
     private static final EruptionClassifier.Style[] STYLES = EruptionClassifier.Style.values();
 
     private VisualProtocol() {}
@@ -535,9 +536,10 @@ public final class VisualProtocol {
         Plume pl = v.plume();
         if (pl != null) {
             floats(out, pl.height(), pl.neutralHeight(), pl.baseRadius(), pl.massRateKgPerS(), pl.collapseShare(), pl.temperatureC(),
-                    pl.umbrellaRadius(), pl.umbrellaThickness(), pl.windX(), pl.windZ(), pl.steamShare());
+                    pl.umbrellaRadius(), pl.umbrellaThickness(), pl.windX(), pl.windZ(), pl.steamShare(), pl.extinctionM2PerKg(),
+                    pl.metresPerBlock());
             out.writeByte(pl.centreline().size());
-            for (PlumePoint p : pl.centreline()) floats(out, p.dx(), p.dy(), p.dz(), p.radius());
+            for (PlumePoint p : pl.centreline()) floats(out, p.dx(), p.dy(), p.dz(), p.radius(), p.ashKgPerM3());
         }
         if (v.fountain() != null) floats(out, v.fountain().height(), v.fountain().massRateKgPerS(), v.fountain().temperatureC());
         out.writeShort(count(v.pdcs()));
@@ -567,12 +569,14 @@ public final class VisualProtocol {
         UnrestVisual unrest = new UnrestVisual(in.readUnsignedByte(), in.readFloat(), in.readFloat(), in.readFloat());
         Plume plume = null;
         if ((flags & PLUME) != 0) {
-            float[] f = new float[11];
+            float[] f = new float[13];
             for (int i = 0; i < f.length; i++) f[i] = in.readFloat();
             int points = length(in.readUnsignedByte(), POINT_BYTES, buffer);
             List<PlumePoint> line = new ArrayList<>(points);
-            for (int i = 0; i < points; i++) line.add(new PlumePoint(in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat()));
-            plume = new Plume(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], line);
+            for (int i = 0; i < points; i++) {
+                line.add(new PlumePoint(in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat()));
+            }
+            plume = new Plume(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12], line);
         }
         Fountain fountain = (flags & FOUNTAIN) == 0 ? null : new Fountain(in.readFloat(), in.readFloat(), in.readFloat());
 

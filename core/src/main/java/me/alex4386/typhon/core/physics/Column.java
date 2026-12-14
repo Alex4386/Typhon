@@ -64,6 +64,8 @@ public final class Column {
     public static final double C_WATER = 4186, LATENT_J_PER_KG = 2.26e6, BOILING_K = 373.15, WATER_DENSITY = 1000;
     /** Points of the centreline a {@link Result} keeps (dx, dz, height, radius each). */
     public static final int CENTRELINE = 16;
+    /** Extinction efficiency of ash grains much larger than the light's wavelength (the extinction paradox; flagged). */
+    public static final double EXTINCTION_EFFICIENCY = 2;
     /**
      * Width of a jet's scalar (here the magma's mass fraction) over the width of its velocity, both
      * Gaussian: λ about 1.1 in a round jet (van Reeuwijk et al. 2016, DNS, read: "for jets, we observe
@@ -161,6 +163,11 @@ public final class Column {
         }
     }
 
+    /** Standard normal distribution function (1 at +∞). */
+    static double normalCdf(double z) {
+        return z == Double.POSITIVE_INFINITY ? 1 : 0.5 * (1 + erf(z / Math.sqrt(2)));
+    }
+
     /** Abramowitz &amp; Stegun 7.1.26, |error| &lt; 1.5e-7. */
     static double erf(double x) {
         double t = 1 / (1 + 0.3275911 * Math.abs(x));
@@ -186,13 +193,49 @@ public final class Column {
      * @param sourceRadiusM radius of the decompressed jet at the vent
      * @param sourceTemperatureK of the mixture at the vent, after any external water took its heat
      * @param liquidShare of the external water, the share left liquid at the vent
+     * @param centrelineSpeed the mean speed along the axis (m/s) at each point of the centreline
      */
     public record Result(Source source, Air air, double collapseShare, double fallShare, double topM, double neutralM, double neutralRadiusM,
                          double umbrellaM3PerS, double buoyancyFrequency, double windXMPerS, double windZMPerS, double tropopauseM,
-                         double stratosphereShare, double sourceRadiusM, double sourceTemperatureK, double liquidShare, float[] centreline) {
+                         double stratosphereShare, double sourceRadiusM, double sourceTemperatureK, double liquidShare, float[] centreline,
+                         float[] centrelineSpeed) {
         /** Whether part of the column stays buoyant and spreads as an umbrella. */
         public boolean buoyant() {
             return neutralM > 0;
+        }
+
+        /**
+         * Ash concentration (kg/m³) at a centreline point for an ash flux the plume carries: the flux over
+         * the volume flux π r² u of the top-hat plume there. 0 where the plume does not move.
+         */
+        public double ashKgPerM3(int point, double ashKgPerS) {
+            double r = centreline[4 * point + 3], u = centrelineSpeed[point];
+            return r > 0 && u > 0 ? ashKgPerS / (Math.PI * r * r * u) : 0;
+        }
+
+        /**
+         * Visible-light extinction per kg of the column's ash (m²/kg): (3/2) Q_ext / (ρ d32), with
+         * Q_ext = 2, the large-particle limit (van de Hulst 1957; Bohren &amp; Huffman 1983; flagged:
+         * textbook, not fetched), ρ the clasts' density and d32 the Sauter diameter of the source's
+         * log-normal sizes by mass, cut at the largest clast the column gets:
+         * d32 = d50 e^{-σ²/2} Φ(a) / Φ(a + σ), σ = σφ ln 2, a = ln(d_max / d50) / σ
+         * (Hatch &amp; Choate 1929, the uncut case; the cut follows from the same moments). The
+         * smallest grains dominate, so the median alone would make the column too clear.
+         */
+        public double extinctionM2PerKg() {
+            double d50 = source.grainMedianM(), rho = source.solidDensity();
+            if (!(d50 > 0) || !(rho > 0)) return 0;
+            double sigma = Math.max(0, source.grainSigmaPhi()) * Math.log(2);
+            double max = source.grainMaxM() > 0 ? source.grainMaxM() : Double.POSITIVE_INFINITY;
+            double d32;
+            if (sigma == 0) {
+                d32 = Math.min(d50, max);
+            } else {
+                double a = Math.log(max / d50) / sigma; // +inf without a cut
+                double below = normalCdf(a), shifted = normalCdf(a + sigma);
+                d32 = shifted > 0 ? d50 * Math.exp(-sigma * sigma / 2) * below / shifted : d50 * Math.exp(-sigma * sigma / 2);
+            }
+            return d32 > 0 ? 1.5 * EXTINCTION_EFFICIENCY / (rho * d32) : 0;
         }
 
         /** Bottom of the umbrella (m above the vent): as far below H_b as its top is above it (flagged estimate). */
@@ -292,6 +335,8 @@ public final class Column {
         boolean buoyantSeen;
         /** Rise speed (m/s) and the air's density (kg/m³) at each point of the track. */
         double[] trackW = new double[256], trackRho = new double[256];
+        /** Mean speed along the axis (m/s) at each point of the track. */
+        double[] trackU = new double[256];
         double topM, neutralM = 0, neutralRadiusM, neutralQ, neutralBeta;
         // the track, for the centreline
         double[] track = new double[4 * 256];
@@ -537,12 +582,14 @@ public final class Column {
             if (points + 1 > trackW.length) {
                 trackW = Arrays.copyOf(trackW, trackW.length * 2);
                 trackRho = Arrays.copyOf(trackRho, trackRho.length * 2);
+                trackU = Arrays.copyOf(trackU, trackU.length * 2);
             }
             track[4 * points] = y[5];
             track[4 * points + 1] = y[6];
             track[4 * points + 2] = y[7];
             track[4 * points + 3] = points == 0 ? r0 : radius;
             trackW[points] = y[3] / y[0];
+            trackU[points] = Math.sqrt(y[1] * y[1] + y[2] * y[2] + y[3] * y[3]) / y[0];
             air.at(y[7], ambRecord);
             trackRho[points] = ambRecord[2];
             points++;
@@ -570,7 +617,7 @@ public final class Column {
         }
 
         Result result(Source s, double collapseShare, double fallShare) {
-            float[] line = new float[4 * CENTRELINE];
+            float[] line = new float[4 * CENTRELINE], speed = new float[CENTRELINE];
             double top = Math.max(topM, 0);
             int j = 0;
             for (int i = 0; i < CENTRELINE; i++) {
@@ -580,6 +627,7 @@ public final class Column {
                 double h0 = track[4 * j + 2], h1 = track[4 * k + 2];
                 double f = h1 > h0 ? Math.clamp((h - h0) / (h1 - h0), 0, 1) : 0;
                 for (int c = 0; c < 4; c++) line[4 * i + c] = (float) (track[4 * j + c] + f * (track[4 * k + c] - track[4 * j + c]));
+                speed[i] = (float) (trackU[j] + f * (trackU[k] - trackU[j]));
             }
             double n = 0, wx = 0, wz = 0, q = 0, strato = 0;
             double trop = air.tropopauseM - air.ventM;
@@ -595,7 +643,7 @@ public final class Column {
                 collapseShare = 1;
                 fallShare = 0;
             }
-            return new Result(s, air, collapseShare, fallShare, top, neutralM, neutralRadiusM, q, n, wx, wz, trop, strato, r0, t0, liquidShare, line);
+            return new Result(s, air, collapseShare, fallShare, top, neutralM, neutralRadiusM, q, n, wx, wz, trop, strato, r0, t0, liquidShare, line, speed);
         }
     }
 

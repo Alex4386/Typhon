@@ -172,4 +172,40 @@ class ColumnTest {
         assertEquals(101_325, Column.Air.STANDARD.pressurePa(), 1e-6);
         assertEquals(0.0107, Column.Air.STANDARD.buoyancyFrequency(1000), 3e-4, "standard troposphere: N about 0.0107 /s");
     }
+
+    @Test
+    void ashThinsOutUpTheColumnAndLeavesTheVentAtTheJetsSpeed() {
+        Column.Result r = Column.solve(source(1e6, 0.03, 0), Column.Air.STANDARD);
+        float[] speed = r.centrelineSpeed();
+        assertEquals(150, speed[0], 1.5, "the jet leaves at its exit speed");
+        double ash = 1e6 * 0.97, last = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < Column.CENTRELINE - 1; i++) {
+            double c = r.ashKgPerM3(i, ash);
+            assertTrue(c > 0 && c < last, "air entrained on the way up dilutes the ash, point " + i + ": " + c);
+            last = c;
+        }
+        // flux conservation at the vent: the whole ash flux through π r0² u0
+        assertEquals(ash / (Math.PI * r.sourceRadiusM() * r.sourceRadiusM() * speed[0]), r.ashKgPerM3(0, ash), 1e-3 * r.ashKgPerM3(0, ash));
+    }
+
+    @Test
+    void extinctionPerKgFollowsTheSauterDiameterOfTheSizes() {
+        // checked against a sum over the sizes: d32 = Σ mass / Σ (mass / d), the mass by size log-normal in φ
+        for (double max : new double[] {Double.POSITIVE_INFINITY, 1e-3, 1e-4}) {
+            Column.Source s = new Column.Source(1e6, 3e4, 0, 150, 1273.15, 1200, 1500, 0.1, 0.5, 5e-4, 2, max, 1);
+            Column.Result r = Column.solve(s, Column.Air.STANDARD);
+            double median = r.source().grainMedianM(), cut = r.source().grainMaxM(); // as solved: bucketed to 1 %
+            double mass = 0, perD = 0;
+            for (double phi = -20; phi <= 30; phi += 1e-3) {
+                double d = 1e-3 * Math.pow(2, -phi);
+                if (d > cut) continue;
+                double z = (phi + Math.log(median / 1e-3) / Math.log(2)) / 2;
+                double f = Math.exp(-z * z / 2);
+                mass += f;
+                perD += f / d;
+            }
+            double d32 = mass / perD;
+            assertEquals(1.5 * 2 / (1500 * d32), r.extinctionM2PerKg(), 1e-3 * r.extinctionM2PerKg(), "cut at " + max);
+        }
+    }
 }
