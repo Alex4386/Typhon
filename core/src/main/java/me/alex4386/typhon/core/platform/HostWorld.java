@@ -233,6 +233,16 @@ public interface HostWorld {
     }
 
     /**
+     * The Y of the top solid block the world generator puts at a column, the floor under water
+     * included, as it would be before anything changed it. Computed from the seed: loads and
+     * generates nothing. {@link #UNKNOWN} where the host cannot tell. For the terrain model where
+     * nobody has observed the ground.
+     */
+    default int generatorHeight(int x, int z) {
+        return UNKNOWN;
+    }
+
+    /**
      * Air temperature (°C) that a vanilla biome temperature stands for: 0.15, where vanilla starts to
      * snow, is 0 °C, and one unit is 22 K, which puts plains (0.8) at 14 °C and a desert (2.0) at 41 °C.
      * A presentation choice shared by the hosts, not physics.

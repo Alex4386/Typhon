@@ -215,4 +215,9 @@ public final class PaletteWorld implements HostWorld {
     public me.alex4386.typhon.core.plumbing.TectonicClassifier.Sample terrain(int x, int z) {
         return host.terrain(x, z);
     }
+
+    @Override
+    public int generatorHeight(int x, int z) {
+        return host.generatorHeight(x, z);
+    }
 }
