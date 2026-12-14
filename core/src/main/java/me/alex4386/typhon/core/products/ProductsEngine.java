@@ -38,6 +38,8 @@ public final class ProductsEngine implements Engine {
     public final Solvers solvers;
     /** Volcanic lightning: the column phase's work (P2). */
     public final Lightning lightning = new Lightning();
+    /** Ballistic bombs: the bombs phase's work (P3); null until the world sets one. */
+    private BombField bombs;
     /** Work units each phase counted in the last step. */
     private final long[] lastUnits = new long[PHASES];
 
@@ -46,6 +48,17 @@ public final class ProductsEngine implements Engine {
         this.ledger = ledger;
         this.solvers = new Solvers(workers);
         phases[COLUMN] = lightning;
+    }
+
+    /** Sets the bomb field: the bombs phase's work. */
+    public void bombs(BombField bombs) {
+        this.bombs = bombs;
+        phase(BOMBS, bombs);
+    }
+
+    /** The bomb field, or null. */
+    public BombField bombs() {
+        return bombs;
     }
 
     /** Sets the work of the column, bombs or tephra phase. */

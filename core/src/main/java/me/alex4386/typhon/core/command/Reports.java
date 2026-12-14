@@ -266,6 +266,9 @@ public final class Reports {
             b.line("Lava: %.0f m3 molten in %d columns (%d moving), %.0f m3 frozen, reached %.0f m", s.fieldM3(), s.cells(), s.activeCells(),
                     s.solidifiedM3(), s.lengthM());
         }
+        me.alex4386.typhon.core.products.BombField bombs = v.world.products.bombs();
+        double reach = bombs == null ? 0 : bombs.reachM(v.uid(), vent.name());
+        if (reach > 0) b.line("Bombs land up to %.0f m (%.0f blocks) from the vent", reach, v.scale().metresToBlocks(reach));
         int[] summit = summit(v, vent);
         if (summit != null) {
             String from = "";

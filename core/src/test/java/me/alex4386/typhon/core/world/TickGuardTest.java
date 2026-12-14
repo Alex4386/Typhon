@@ -396,6 +396,16 @@ class TickGuardTest {
             save(g, runtime);
             close(g, runtime);
         });
+        scenarios.put("strombolian bombs", (g, world, io) -> {
+            WorldRuntime runtime = open(g, world, io);
+            WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+            g.ticks(runtime, 20);
+            // the guided solve is a command's, not a tick's: only the ticks of the eruption are judged here
+            v.startGuided(v.mainVent().name(), me.alex4386.typhon.core.physics.EruptionClassifier.Style.STROMBOLIAN, Double.NaN, 3600);
+            g.ticks(runtime, 1200);
+            save(g, runtime);
+            close(g, runtime);
+        });
         scenarios.put("exact sprint", (g, world, io) -> {
             WorldRuntime runtime = open(g, world, io);
             WorldVolcano v = create(g, runtime, "Etna", 0, 0);

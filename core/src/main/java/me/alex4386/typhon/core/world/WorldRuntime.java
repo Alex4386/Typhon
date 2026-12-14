@@ -222,6 +222,31 @@ public final class WorldRuntime implements AutoCloseable {
         });
         this.products = new me.alex4386.typhon.core.products.ProductsEngine(lava.deposits, me.alex4386.typhon.core.job.WorkerPool.shared());
         plumbing.columns(products.lightning);
+        products.bombs(new me.alex4386.typhon.core.products.BombField(lava.deposits, new me.alex4386.typhon.core.products.BombField.World() {
+            @Override
+            public double surfaceY(int x, int z) {
+                return terrain.surfaceY(x, z);
+            }
+
+            @Override
+            public double waterBlocks(int x, int z) {
+                return reads.cached(x, z) ? reads.water(x, z) : 0;
+            }
+
+            @Override
+            public boolean splash(long uid, String vent, int x, int z, double volumeM3, me.alex4386.typhon.core.physics.Magma magma) {
+                me.alex4386.typhon.core.lava.LavaField field = lava.find(uid, vent);
+                if (field == null) return false;
+                field.add(x, z, volumeM3, magma);
+                return true;
+            }
+
+            @Override
+            public double clockS() {
+                return lava.clockS();
+            }
+        }));
+        plumbing.bombs(products.bombs());
         heat.addSource(lava);
         // the ground's structure: what broke, and the lava rock the flows left
         water.stress(plumbing.stress);

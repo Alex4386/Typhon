@@ -60,6 +60,11 @@ public final class ConduitState implements MagmaFeed {
     public VentOutput lastOutput = new VentOutput();
     /** The air over the vent as last tabulated (not saved: made again from the world's atmosphere). */
     me.alex4386.typhon.core.physics.Column.Air air;
+
+    /** The air over the vent as last tabulated, or null before the first step. */
+    public me.alex4386.typhon.core.physics.Column.Air air() {
+        return air;
+    }
     /**
      * How long the column has fed its umbrella without a break (s): the umbrella's radius grows with it
      * (not saved: an umbrella that was spreading when the world closed starts again).

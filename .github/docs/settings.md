@@ -113,6 +113,9 @@ Every setting is looked up through four layers:
 | `lightning.growthTime` | 4740 | s | live | volcano | How much more a growing plume flashes than a steady one (fitted to Kelud 2014, where the rate tripled while the plume grew). |
 | `lightning.riseTime` | 87 | s | live | volcano | How long the ash of an explosion takes to rise into the plume and charge it. |
 | `lightning.chargeLife` | 228 | s | live | volcano | How long the plume stays charged enough to flash after the vent stops feeding it. |
+| `bombs.spreadAngle` | 30 | ° | live | volcano | Half-angle from the vertical of the cone bombs are thrown in. An estimate. |
+| `bombs.reposeAngle` | 33 | ° | live | volcano | Steepest slope loose bombs and scoria rest on; steeper, they roll down (cinder cones stand at 30–33°, Wood 1980). |
+| `bombs.packing` | 0.6 | fraction | live | volcano | Share of a bomb deposit's volume the clasts fill; the rest is the gaps between them. |
 | `gaia.siteAge` | 10000 | yr | live | world | The years of history a volcano that Gaia creates lives through before players meet it: a sprint in the background, through eruptions, which places no blocks. |
 | `world.blockWrites` | 800 | blocks/tick | live | world | The most blocks all of Typhon's engines together write to a world per tick. Lava flows get half, magma a quarter, and surface features and rock alteration an eighth each; a share nobody uses goes to the others. |
 | `scale.sheetDisplayThickness` | 1 | m | live | volcano | Real thickness from which a dike, a sill or a conduit is drawn as blocks, one block thick. Thinner sheets exist in the simulation only. |

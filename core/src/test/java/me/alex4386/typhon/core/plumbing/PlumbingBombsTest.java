@@ -1,0 +1,182 @@
+package me.alex4386.typhon.core.plumbing;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import me.alex4386.typhon.core.deposit.DepositGround;
+import me.alex4386.typhon.core.deposit.DepositLedger;
+import me.alex4386.typhon.core.job.StepBudget;
+import me.alex4386.typhon.core.physics.EruptionClassifier.Style;
+import me.alex4386.typhon.core.physics.Magma;
+import me.alex4386.typhon.core.products.BombField;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.testing.TestWorld;
+import me.alex4386.typhon.core.world.WorldReads;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+/** The plumbing's bombs land through the bomb field into the deposit ledger: books close, runs repeat, cones stand at their angle. */
+class PlumbingBombsTest {
+    /** Ground flat at the vent's top, no writer: owed blocks stay owed, so heights are the ledger's. */
+    static final int TOP = PlumbingRig.VENT_Y + 1, R = 150;
+
+    static final class Run implements BombField.World {
+        final PlumbingRig rig = new PlumbingRig().crust(-1500).observe(40);
+        final DepositLedger ledger;
+        final BombField bombs;
+        double clock;
+        double splashM3, maxReachM;
+
+        Run(Consumer<PlumbingRig> setup) {
+            ledger = new DepositLedger(new WorldReads(new TestWorld()), null, new DepositLedger.Context() {
+                @Override
+                public double clockS() {
+                    return clock;
+                }
+
+                @Override
+                public double ambientC(int x, int z) {
+                    return 15;
+                }
+
+                @Override
+                public double diffusivity() {
+                    return 1e-6;
+                }
+            });
+            bombs = new BombField(ledger, this);
+            rig.world.bombs(bombs);
+            setup.accept(rig);
+        }
+
+        void erupt(Style style, double intensityKgPerS, double hours) {
+            Plumbing p = rig.plumbing;
+            p.mode(ControlMode.GUIDED);
+            Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, style, null, intensityKgPerS, hours * 3600,
+                    Plumbing.defaultSupply());
+            assertNotNull(start.conduit(), style + " is feasible here: " + start.solution());
+            double dt = 30;
+            for (int i = 0; i < hours * 3600 / dt; i++) {
+                rig.tick(dt);
+                clock += dt;
+                bombs.step(clock, StepBudget.unlimited());
+                maxReachM = Math.max(maxReachM, bombs.reachM(PlumbingRig.UID, "main"));
+            }
+            // the last passes land what is still owed
+            for (int i = 0; i < 4 && bombs.busy(); i++) bombs.step(clock, StepBudget.unlimited());
+        }
+
+        @Override
+        public double surfaceY(int x, int z) {
+            return TOP;
+        }
+
+        @Override
+        public double waterBlocks(int x, int z) {
+            return 0;
+        }
+
+        @Override
+        public boolean splash(long uid, String vent, int x, int z, double volumeM3, Magma magma) {
+            splashM3 += volumeM3;
+            return true;
+        }
+
+        @Override
+        public double clockS() {
+            return clock;
+        }
+
+        /** Deposit over the flat ground per column (m), in a square around the vent. */
+        double[][] heights() {
+            double[][] h = new double[2 * R + 1][2 * R + 1];
+            double mpb = PlumbingRig.SCALE.metresPerBlock();
+            for (int x = -R; x <= R; x++) {
+                for (int z = -R; z <= R; z++) {
+                    DepositGround.Column g = ledger.stored(x, TOP - 1, z);
+                    h[x + R][z + R] = g == null ? 0 : g.owed * mpb + g.residualM / g.blockM * mpb;
+                }
+            }
+            return h;
+        }
+    }
+
+    @Test
+    void aStrombolianEruptionsBombsAreAllAccountedFor() {
+        Run run = new Run(rig -> {});
+        run.erupt(Style.STROMBOLIAN, Double.NaN, 2);
+        BombField b = run.bombs;
+        assertTrue(b.launchedKg > 0, "bombs were thrown");
+        assertTrue(b.depositedKg + b.splashedKg > 0.5 * b.launchedKg, "most landed: " + b.depositedKg + " + " + b.splashedKg + " of " + b.launchedKg);
+        assertEquals(b.launchedKg, b.depositedKg + b.splashedKg + b.airborneKg(), 1e-9 * b.launchedKg,
+                "erupted = deposited + splashed + airborne");
+        // what was booked as thickness is the deposited mass at the bulk density
+        double bulk = run.rig.settings.get(Settings.CLAST_DENSITY) * run.rig.settings.get(Settings.BOMBS_PACKING);
+        double m3 = 0;
+        for (double[] row : run.heights()) for (double h : row) m3 += h * PlumbingRig.SCALE.columnAreaM2();
+        double area = PlumbingRig.SCALE.columnAreaM2();
+        assertEquals(b.depositedKg / bulk, run.ledger.bookedM * area, 1e-9 * m3, "the ledger was booked what was deposited");
+        // the columns hold it in single precision, summed over thousands of passes
+        assertEquals(b.depositedKg / bulk, m3, 1e-2 * m3, "the columns hold what was deposited");
+    }
+
+    @Test
+    void twoRunsLandTheSameBombsBitForBit() {
+        Run a = new Run(rig -> {}), b = new Run(rig -> {});
+        a.erupt(Style.STROMBOLIAN, Double.NaN, 1);
+        b.erupt(Style.STROMBOLIAN, Double.NaN, 1);
+        assertEquals(a.bombs.depositedKg, b.bombs.depositedKg);
+        assertEquals(a.bombs.splashedKg, b.bombs.splashedKg);
+        double[][] ha = a.heights(), hb = b.heights();
+        for (int i = 0; i < ha.length; i++) for (int j = 0; j < ha.length; j++) assertEquals(ha[i][j], hb[i][j], "column " + i + "," + j);
+    }
+
+    @Test
+    void looseBombsBuildAConeNoSteeperThanItsAngleOfRepose() {
+        // a Plinian eruption's bombs are stiff silicic clasts: brittle on impact, they land loose and roll down
+        Run run = new Run(rig -> {});
+        run.erupt(Style.PLINIAN, Double.NaN, 1);
+        assertTrue(run.bombs.splashedKg < 0.01 * run.bombs.depositedKg, "next to nothing flowed: " + run.bombs.splashedKg);
+        double tan = Math.tan(Math.toRadians(run.rig.settings.get(Settings.BOMBS_REPOSE_ANGLE)));
+        double mpb = PlumbingRig.SCALE.metresPerBlock(), steepest = 0, top = 0;
+        double[][] h = run.heights();
+        for (int x = 1; x < h.length - 1; x++) {
+            for (int z = 1; z < h.length - 1; z++) {
+                top = Math.max(top, h[x][z]);
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        if (dx == 0 && dz == 0) continue;
+                        double run1 = (dx != 0 && dz != 0 ? Math.sqrt(2) : 1) * mpb;
+                        steepest = Math.max(steepest, (h[x][z] - h[x + dx][z + dz]) / run1);
+                    }
+                }
+            }
+        }
+        assertTrue(top > 0, "a cone grew");
+        assertTrue(steepest > 0.9 * tan, "the pile grew to its angle of repose: " + Math.toDegrees(Math.atan(steepest)) + "°");
+        assertTrue(steepest <= tan + 1e-6, "steepest slope " + Math.toDegrees(Math.atan(steepest)) + "°, cone " + top + " m high");
+        System.out.printf("cone %.1f m high, steepest %.1f° (repose %.0f°), %.3g kg deposited%n", top, Math.toDegrees(Math.atan(steepest)),
+                Math.toDegrees(Math.atan(tan)), run.bombs.depositedKg);
+    }
+
+    @Test
+    void theReachIsReadOutWhileBombsFly() {
+        Run run = new Run(rig -> {});
+        List<Double> reach = new ArrayList<>();
+        Plumbing p = run.rig.plumbing;
+        p.mode(ControlMode.GUIDED);
+        p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.STROMBOLIAN, null, Double.NaN, 3600, Plumbing.defaultSupply());
+        for (int i = 0; i < 40; i++) {
+            run.rig.tick(30);
+            run.clock += 30;
+            run.bombs.step(run.clock, StepBudget.unlimited());
+            reach.add(run.bombs.reachM(PlumbingRig.UID, "main"));
+        }
+        double last = reach.get(reach.size() - 1);
+        assertTrue(last > 10 && last < 5000, "reach " + reach);
+    }
+}

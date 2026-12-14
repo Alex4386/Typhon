@@ -113,16 +113,8 @@ reservoir, `/volcano <v> vent <vent> style <style>` shows what pressure and cond
 own magma would need; `apply` holds them. What actually erupts is classified as it goes, and
 `/volcano <v> vent <vent>` shows the style asked for beside the style observed.
 
-## The Volcano's Base
+## Bombs
 
-The `baseY` parameter defines the volcano's foundation level:
-
-- Reference point for vertical growth calculations for cone building (i.e. strombolian/vulcanian eruptions)
-- Used for volcanic bomb trajectory calculations
-- Ensures realistic behavior as the cone grows
-
-> [!NOTE]
-> When changing to `strombolian` or `vulcanian` eruption styles, `baseY` is automatically adjusted based on current cone height.
-
-To set it, or let it follow the summit again:
-`/volcano <v> vent <vent> set bombs.baseY <y|auto>`
+Bombs land where their launch speed, the air's drag and the wind put them, and pile up into a
+scoria cone, spatter or, where hot clots land fast enough, lava. Nothing about them is set by
+hand. `/volcano <v> vent <vent>` shows how far the vent's bombs reach right now.

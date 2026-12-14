@@ -362,6 +362,19 @@ public final class Settings {
     public static final Setting LIGHTNING_CHARGE_LIFE = lightning("chargeLife", 1, 1e5, 228, "s",
             "How long the ash over a vent stays charged enough to flash once the vent stops feeding it");
 
+    /*
+     * Ballistic bombs (products/BombField). Flagged in the thresholds table.
+     */
+    /** Half-angle of the cone clasts leave the vent in, from the vertical: an estimate (no full text read for a measured spread). */
+    public static final Setting BOMBS_SPREAD_ANGLE = bombs("spreadAngle", 0, 89, 30, "°",
+            "Half-angle from the vertical of the cone bombs are thrown in");
+    /** Angle of repose of loose scoria: cinder cones stand at about 30–33° (Wood 1980; flagged verify). */
+    public static final Setting BOMBS_REPOSE_ANGLE = bombs("reposeAngle", 10, 60, 33, "°",
+            "Steepest slope loose bombs and scoria rest on; steeper, they roll down");
+    /** Solid share of a bomb deposit: random loose to close packing of spheres, 0.56–0.64 (Onoda &amp; Liniger 1990; estimate). */
+    public static final Setting BOMBS_PACKING = bombs("packing", 0.1, 1, 0.6, "fraction",
+            "Share of a bomb deposit's volume the clasts fill; the rest is the gaps between them");
+
     /** History a Gaia site is run through before players meet it: a boundary condition. */
     public static final Setting GAIA_SITE_AGE = register(Setting.number("gaia.siteAge",
             Apply.LIVE, Scope.WORLD, 0, 1e9, 10_000, "yr",
@@ -489,6 +502,10 @@ public final class Settings {
 
     private static Setting lightning(String name, double min, double max, double builtIn, String unit, String description) {
         return register(Setting.number("lightning." + name, Apply.LIVE, Scope.VOLCANO, min, max, builtIn, unit, description));
+    }
+
+    private static Setting bombs(String name, double min, double max, double builtIn, String unit, String description) {
+        return register(Setting.number("bombs." + name, Apply.LIVE, Scope.VOLCANO, min, max, builtIn, unit, description));
     }
 
     private static Setting clast(String name, double min, double max, double builtIn, String unit, String description) {

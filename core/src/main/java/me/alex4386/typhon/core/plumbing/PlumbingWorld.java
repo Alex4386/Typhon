@@ -53,6 +53,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     ColumnInjection injection = ColumnInjection.NONE;
     /** Who follows the steps of erupting columns (the lightning); none until one is set. */
     ColumnListener columns = ColumnListener.NONE;
+    /** Who takes the ballistic clasts of erupting vents (the bomb field); none until one is set. */
+    BombListener bombs = BombListener.NONE;
     private final WorldService service;
     private IntSupplier bottomY = () -> -64;
     private StandingWater standing = (x, z) -> 0;
@@ -82,6 +84,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** Who follows each step of an erupting vent's column. */
     public void columns(ColumnListener columns) {
         this.columns = columns == null ? ColumnListener.NONE : columns;
+    }
+
+    /** Who takes the ballistic clasts of each step of an erupting vent. */
+    public void bombs(BombListener bombs) {
+        this.bombs = bombs == null ? BombListener.NONE : bombs;
     }
 
     /** The world's clock (s), NaN before the first step. */
