@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.products.BombField;
 import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.testing.TestWorld;
@@ -17,22 +17,26 @@ import java.nio.file.Path;
 import java.util.Arrays;
 
 /**
- * The crater of a hydrothermal explosion, written directly until the products stage throws ejecta:
- * a cone from the ground down to the focus at its middle, and an apron of argillic debris from one to
- * two radii. The scenario's slope of scoria, at 10 m a block.
+ * The crater of a hydrothermal explosion: a cone dug from the ground down to the focus at its middle;
+ * what was in it is thrown out as ejecta through the bomb field (products plan P5). The scenario's slope
+ * of scoria, at 10 m a block.
  */
 class CraterTest {
     @Test
-    void anExplosionDigsAConeAndThrowsAnApron() throws IOException {
+    void anExplosionDigsAConeAndThrowsItsCapOutAsEjecta() throws IOException {
         try (GeoRig rig = new GeoRig(null)) {
             int x = -10, z = 10;
             double depth = 90, radius = depth / Math.tan(Groundwater.CRATER_WALL_RAD), rim = depth / 9;
             int[] before = new int[64 * 64];
             for (int dz = -32; dz < 32; dz++) for (int dx = -32; dx < 32; dx++) before[(dz + 32) * 64 + dx + 32] = rig.world.surfaceY(x + dx, z + dz);
             rig.ticks(2);
-            rig.runtime.geo.crater(new Groundwater.Explosion(x, GeoRig.ground(x, z), z, depth, radius, rim, 1e6));
+            BombField bombs = rig.runtime.products.bombs();
+            double launchedBefore = bombs.launchedKg;
+            rig.runtime.hydrothermalExplosion(new Groundwater.Explosion(x, GeoRig.ground(x, z), z, depth, radius, rim, 1e6));
             rig.ticks(40);
-            assertEquals(0, rig.runtime.geo.cratersPending(), "written");
+            assertEquals(0, rig.runtime.geo.cratersPending(), "dug");
+            for (int i = 0; i < 400 && bombs.busy(); i++) rig.ticks(1);
+            assertTrue(!bombs.busy(), "the ejecta have landed");
 
             GeoScale scale = rig.runtime.domainAt(x, z).scale;
             double radiusBlocks = radius / scale.horizontalMetresPerBlock();
@@ -40,7 +44,7 @@ class CraterTest {
             // the focus lies below the datum, where a block is 40 m: the floor is the block whose middle is below it
             double focusY = scale.yAtElevation(scale.elevationM(middle + 1) - depth);
             assertEquals(Math.ceil(focusY - 0.5) - 1, rig.world.surfaceY(x, z), "the middle is dug to the focus");
-            int apron = 0, dug = 0;
+            int dug = 0;
             for (int dz = -32; dz < 32; dz++) {
                 for (int dx = -32; dx < 32; dx++) {
                     double r = Math.hypot(dx, dz);
@@ -50,18 +54,21 @@ class CraterTest {
                         double floor = scale.yAtElevation(scale.elevationM(was + 1) - depth * (1 - r / radiusBlocks));
                         assertEquals(Math.ceil(floor - 0.5) - 1, now, "dug at " + dx + " " + dz);
                         if (now < was) dug++;
-                    } else if (r <= 2 * radiusBlocks && now > was) {
-                        assertEquals(BlockKind.ARGILLIC, rig.world.kind(x + dx, was + 1, z + dz), "the apron is argillic debris");
-                        assertEquals(1, now - was, "a block of debris: " + rim + " m");
-                        apron++;
-                    } else if (r > 2 * radiusBlocks + 1) {
-                        assertEquals(was, now, "nothing beyond the apron");
                     }
                 }
             }
             assertTrue(dug > Math.PI * radiusBlocks * radiusBlocks / 2, dug + " columns dug");
-            assertTrue(apron > Math.PI * 3 * radiusBlocks * radiusBlocks / 2, apron + " columns of apron");
-            assertEquals(rig.runtime.geo.apronBlocks, apron, "every block of the apron stands (a dry slope)");
+
+            // the cone's volume left as lithic clasts at a bomb deposit's bulk density, and all of it landed
+            double bulk = BombField.LITHIC_DENSITY * rig.runtime.settings.get(Settings.BOMBS_PACKING);
+            double cap = Math.PI * radius * radius * depth / 3 * bulk;
+            assertEquals(cap, bombs.blastKg, 1e-9 * cap, "the crater's cap was thrown");
+            assertEquals(cap, bombs.launchedKg - launchedBefore, 1e-9 * cap, "nothing else was thrown");
+            assertEquals(bombs.launchedKg, bombs.depositedKg + bombs.splashedKg + bombs.airborneKg(), 1e-9 * cap,
+                    "thrown = deposited + splashed + airborne");
+            assertEquals(0, bombs.splashedKg, "cold lithics never flow");
+            assertEquals(cap, bombs.depositedKg, 1e-9 * cap, "the apron is the ejecta that landed");
+            assertTrue(bombs.blastReachM > radius, "thrown past the crater's rim: " + bombs.blastReachM + " m");
         }
     }
 

@@ -54,6 +54,46 @@ public final class PlacedBlocks {
         return true;
     }
 
+    /**
+     * The highest marked block of a column (only the low 4 bits of x and z count), or
+     * {@link Integer#MIN_VALUE} where none is: what bombs hit of a player's build (products plan P5).
+     */
+    public int topY(int x, int z) {
+        int best = Integer.MIN_VALUE;
+        for (it.unimi.dsi.fastutil.ints.Int2ObjectMap.Entry<long[]> e : sections.int2ObjectEntrySet()) {
+            int sy = e.getIntKey();
+            if ((sy << 4) + 15 <= best) continue;
+            long[] mask = e.getValue();
+            for (int ly = 15; ly >= 0; ly--) {
+                int y = (sy << 4) + ly;
+                if (y <= best) break;
+                int i = Keys.local(x, y, z);
+                if ((mask[i >>> 6] & 1L << i) != 0) {
+                    best = y;
+                    break;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** Calls {@code column} once for each (x, z) of the chunk that has a mark, with the chunk-local x and z (0..15). */
+    public void forEachColumn(java.util.function.BiConsumer<Integer, Integer> column) {
+        boolean[] seen = new boolean[256];
+        for (long[] mask : sections.values()) {
+            for (int w = 0; w < WORDS; w++) {
+                long word = mask[w];
+                while (word != 0) {
+                    int i = w << 6 | Long.numberOfTrailingZeros(word);
+                    word &= word - 1;
+                    int xz = i & 255;
+                    seen[xz] = true;
+                }
+            }
+        }
+        for (int xz = 0; xz < 256; xz++) if (seen[xz]) column.accept(xz & 15, xz >> 4);
+    }
+
     public boolean isEmpty() {
         return sections.isEmpty();
     }

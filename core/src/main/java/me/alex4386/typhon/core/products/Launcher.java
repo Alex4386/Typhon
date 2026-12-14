@@ -48,6 +48,8 @@ public final class Launcher {
     /** Where and how a clast came down. */
     public static final class Flight {
         public double xM, zM, yM, speedMPerS, timeS;
+        /** Vertical velocity at the landing (m/s, negative down). */
+        public double vyMPerS;
         public boolean landed;
 
         public double distanceM() {
@@ -107,6 +109,7 @@ public final class Launcher {
                     out.zM = prev[2] + f * (s[2] - prev[2]);
                     double vx = prev[3] + f * (s[3] - prev[3]), vy = prev[4] + f * (s[4] - prev[4]), vz = prev[5] + f * (s[5] - prev[5]);
                     out.speedMPerS = Math.sqrt(vx * vx + vy * vy + vz * vz);
+                    out.vyMPerS = vy;
                     out.timeS = t - dt + f * dt;
                     out.landed = true;
                     if (track != null) track.at(out.timeS, out.xM, out.yM, out.zM);
@@ -119,6 +122,7 @@ public final class Launcher {
         out.yM = s[1];
         out.zM = s[2];
         out.speedMPerS = Math.sqrt(s[3] * s[3] + s[4] * s[4] + s[5] * s[5]);
+        out.vyMPerS = s[4];
         out.timeS = t;
         return false;
     }
@@ -151,10 +155,19 @@ public final class Launcher {
      */
     public static double gasDragLaunch(double diameterM, double densityKgPerM3, double drag, double lengthM, double gasStartMPerS,
                                        double gasVentMPerS, double startPa, double ventPa, double rt) {
+        return gasDragLaunch(diameterM, densityKgPerM3, drag, lengthM, gasStartMPerS, gasVentMPerS, startPa, ventPa, rt, gasStartMPerS);
+    }
+
+    /**
+     * {@link #gasDragLaunch}, the clast starting at {@code clastStartMPerS} instead of with the gas: a
+     * blast's clasts lie at rest in the cap as the gas behind the shock sweeps past them.
+     */
+    public static double gasDragLaunch(double diameterM, double densityKgPerM3, double drag, double lengthM, double gasStartMPerS,
+                                       double gasVentMPerS, double startPa, double ventPa, double rt, double clastStartMPerS) {
         if (!(lengthM > 0)) return Math.max(0, gasVentMPerS);
         double k = 3 * drag / (4 * densityKgPerM3 * diameterM);
         int n = 400;
-        double dz = lengthM / n, u = Math.max(1e-3, gasStartMPerS);
+        double dz = lengthM / n, u = Math.max(1e-3, clastStartMPerS);
         // u² is integrated: d(u²/2)/dz = drag − g, by the midpoint rule
         for (int i = 0; i < n; i++) {
             double f = (i + 0.5) / n;
@@ -173,6 +186,32 @@ public final class Launcher {
             u = Math.sqrt(2 * e);
         }
         return u;
+    }
+
+    /**
+     * Speed of the gas behind the shock when a gas at {@code drivenPa} bursts into air at {@code airPa}:
+     * the ideal shock tube (the shock-tube equation, e.g. Anderson, Modern Compressible Flow, eqs. 7.94
+     * and 7.11), the launch of a Vulcanian or steam blast (Woods 1995; Alatorre-Ibargüengoitia et al.
+     * 2011 use the same frame). Solved for the pressure behind the shock by bisection.
+     *
+     * @param gammaDriver,soundDriver the bursting gas's heat-capacity ratio and sound speed (m/s)
+     * @param gammaAir,soundAir the air's
+     * @return the gas speed behind the shock (m/s); 0 where the gas is not above the air's pressure
+     */
+    public static double shockTubeSpeed(double drivenPa, double gammaDriver, double soundDriver, double airPa, double gammaAir, double soundAir) {
+        if (!(drivenPa > airPa) || !(airPa > 0)) return 0;
+        double ratio = drivenPa / airPa, lo = 1, hi = ratio;
+        double c = (gammaDriver - 1) * soundAir / soundDriver, e = -2 * gammaDriver / (gammaDriver - 1);
+        for (int i = 0; i < 200; i++) {
+            double mid = 0.5 * (lo + hi);
+            double bracket = 1 - c * (mid - 1) / Math.sqrt(2 * gammaAir * (2 * gammaAir + (gammaAir + 1) * (mid - 1)));
+            // past where the expansion would empty the driver: too high
+            double driver = bracket > 0 ? mid * Math.pow(bracket, e) : Double.POSITIVE_INFINITY;
+            if (driver > ratio) hi = mid;
+            else lo = mid;
+        }
+        double p21 = 0.5 * (lo + hi);
+        return soundAir / gammaAir * (p21 - 1) * Math.sqrt(2 * gammaAir / (gammaAir + 1) / (p21 + (gammaAir - 1) / (gammaAir + 1)));
     }
 
     private static double accel(double k, double rhoGas, double gas, double u) {

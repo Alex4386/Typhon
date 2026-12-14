@@ -116,6 +116,8 @@ public final class WorldRuntime implements AutoCloseable {
     public final me.alex4386.typhon.core.display.Displays displays;
     /** The bombs' display tier: drawn bombs as displays and launch records (products P4). */
     public final me.alex4386.typhon.core.products.BombDisplay bombDisplay;
+    /** What bombs hit besides the ground: the hosts report players' blocks and players here (products plan P5). */
+    public final me.alex4386.typhon.core.products.BombTargets bombTargets = new me.alex4386.typhon.core.products.BombTargets();
     public final Diagnostics diagnostics;
     /**
      * The world's own jobs: passes over its simulation too large for one tick (reports, ...), run at
@@ -256,11 +258,7 @@ public final class WorldRuntime implements AutoCloseable {
         this.express = new BlockExpression(plumbing, surface, service, writes, view, settings);
         this.geo = new Geothermal(surface, domains, this::domainAt, settings, water, gas, heat, reads, service, writes, view, store);
         geo.air(this::airC);
-        // a hydrothermal explosion: its crater is written, and the volcano whose ground it is tells the host
-        water.explosions(e -> {
-            geo.crater(e);
-            plumbing.explosion(e);
-        });
+        water.explosions(this::hydrothermalExplosion);
         writes.receipt(BlockWriter.FEATURE, geo);
         engines.add(caves, 0.05);
         // before the heat field: what the magma gives the ground this tick is conducted this tick
@@ -289,6 +287,7 @@ public final class WorldRuntime implements AutoCloseable {
         this.displays = new me.alex4386.typhon.core.display.Displays(settings);
         this.bombDisplay = new me.alex4386.typhon.core.products.BombDisplay(displays, feed, lava.deposits, settings, this::tickCount, lava::clockS);
         products.bombs().display(bombDisplay);
+        products.bombs().targets(bombTargets);
         this.inspect = new Inspector(this, fields, feed);
         if (store != null) clockS = store.world().clockS();
         lava.clock(clockS);
@@ -745,6 +744,32 @@ public final class WorldRuntime implements AutoCloseable {
         service.pendingChunks(chunkKeys);
         lava.pendingChunks(chunkKeys);
         geo.pendingChunks(chunkKeys);
+    }
+
+    /**
+     * A hydrothermal explosion threw out its cap: its crater is dug, what was in it is thrown out as
+     * ejecta through the bomb field (products plan P5), and the volcano whose ground it is tells the host.
+     */
+    public void hydrothermalExplosion(me.alex4386.typhon.core.water.Groundwater.Explosion e) {
+        geo.crater(e);
+        ScaleDomain domain = domainAt(e.x(), e.z());
+        if (domain != null) {
+            me.alex4386.typhon.core.settings.GeoScale scale = domain.scale;
+            double groundM = scale.elevationM(e.y() + 1), clock = lava.clockS();
+            me.alex4386.typhon.core.physics.Column.Air air = me.alex4386.typhon.core.physics.Column.Air.of(atmosphere.column(e.x(), e.z()),
+                    atmosphere.input(), e.x(), e.z(), groundM, clock == clock ? clock : 0);
+            // the water over the focus stands to the ground (flag: a hot-spring field; a deeper table lowers it)
+            double hydrostatic = me.alex4386.typhon.core.water.Groundwater.WATER_DENSITY * me.alex4386.typhon.core.heat.Hydrothermal.GRAVITY
+                    * e.focusDepthM();
+            products.bombs().blast(e.x(), e.y() + 1, e.z(), e.focusDepthM(), e.craterRadiusM(), e.overpressurePa(), hydrostatic, air, scale,
+                    settings);
+        }
+        plumbing.explosion(e);
+    }
+
+    /** Hands the bomb hits fired since the last drain to the host, which applies them where each target is. Under the world lock, after {@link #tick}. */
+    public void drainHits(me.alex4386.typhon.core.products.BombHit.Sink sink) {
+        products.bombs().drainHits(sink);
     }
 
     /** Where players are (blocks): what is nearest to one is written first, and what is near one is shown and heard. */

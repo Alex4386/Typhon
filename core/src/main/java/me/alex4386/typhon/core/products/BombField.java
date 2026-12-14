@@ -93,8 +93,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         void launch(BombLaunch launch);
     }
 
-    /** The launches. */
-    public static final int JET = 0, FALL = 1, BURST = 2, LAUNCHES = 3;
+    /**
+     * The launches. The first {@link #STEADY} are fed by an erupting vent's steps; {@link #BLAST} is the
+     * one-off ejecta of a hydrothermal explosion ({@link #blast}).
+     */
+    public static final int JET = 0, FALL = 1, BURST = 2, BLAST = 3, STEADY = 3, LAUNCHES = 4;
     /**
      * Steps of the R3 low-discrepancy sequence (Roberts 2018: powers of 1/φ₃, φ₃ the plastic number's
      * three-dimensional kin, 1.2207…): the launch angle, azimuth and fissure column of the n-th drawn bomb.
@@ -115,6 +118,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     public static final double OXIDISE_C = 600;
     /** Quantum of a launch input (log): a pattern is worked out again when one moves by about 2 % (estimate, as the column's 1 %). */
     public static final double BUCKET = 0.02;
+    /** Share of the bombs phase the event tier may take first (estimate, like the phase shares of D11; what it leaves rolls on). */
+    static final double HIT_SHARE = 0.25;
     /** Most cells a loose deposit rolls over before it stays (bounds the work; flag). */
     static final int MAX_HOPS = 32;
 
@@ -148,7 +153,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     /** A launch, quantised: equal keys give the same pattern. */
     record Key(int launch, int x, int topY, int z, double metresPerBlock, double median, double sigma, double min, double max,
                double density, double drag, double length, double gasStart, double gasVent, double startPa, double ventPa,
-               double rt, double reducedDragM, double spreadRad, double kappa, double viscosity, double temperatureC, Column.Air air) {}
+               double rt, double reducedDragM, double spreadRad, double kappa, double viscosity, double temperatureC, double heatTransfer,
+               double heatCapacity, Column.Air air) {}
 
     private static double q(double v) {
         if (v == Double.POSITIVE_INFINITY) return v;
@@ -156,21 +162,35 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         return Math.exp(Math.rint(Math.log(v) / BUCKET) * BUCKET);
     }
 
-    /** A vent's landing pattern of one launch: offsets from the vent's block and their shares. */
+    /**
+     * A vent's landing pattern of one launch: offsets from the vent's block and their shares. The arrays are
+     * the plan's own, longer than {@link #n}: a finished plan hands them over instead of copying them.
+     */
     static final class Pattern {
         final Key key;
+        /** Entries in use. */
+        final int n;
         /** Offsets (dx, dz) packed; the share of the launch's mass, the share of that landing as ductile melt, the
          *  pile-up rate (m/s) at which that melt coalesces, and the mean landing temperature (°C). */
         final long[] offsets;
         final double[] share, molten, need, temperatureC;
+        /** Entry of an offset, -1 for none: where the event tier looks a target's column up. */
+        final Long2IntOpenHashMap index;
+        /**
+         * Per entry and size ({@code e * SIZES + s}): the share of the launch's mass landing there in that size,
+         * and those clasts' mean impact speed (m/s), sine of their impact angle from the vertical and surface
+         * temperature (°C). The event tier's hits.
+         */
+        final double[] hitShare, hitSpeed, hitSin, hitSurfaceC;
         /** Farthest landing from the vent (m). */
         final double reachM;
         /** The quadrature's sizes (m) and their launch speeds (m/s; 0: the gas cannot lift them out). */
         final double[] sizes, speeds;
 
-        Pattern(Key key, long[] offsets, double[] share, double[] molten, double[] need, double[] temperatureC, double reachM, double[] sizes,
-                double[] speeds) {
+        Pattern(Key key, int n, long[] offsets, double[] share, double[] molten, double[] need, double[] temperatureC, Long2IntOpenHashMap index,
+                double[] hitShare, double[] hitSpeed, double[] hitSin, double[] hitSurfaceC, double reachM, double[] sizes, double[] speeds) {
             this.key = key;
+            this.n = n;
             this.sizes = sizes;
             this.speeds = speeds;
             this.offsets = offsets;
@@ -178,7 +198,17 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             this.molten = molten;
             this.need = need;
             this.temperatureC = temperatureC;
+            this.index = index;
+            this.hitShare = hitShare;
+            this.hitSpeed = hitSpeed;
+            this.hitSin = hitSin;
+            this.hitSurfaceC = hitSurfaceC;
             this.reachM = reachM;
+        }
+
+        /** Entry of the column at (dx, dz) from the source, or -1. */
+        int entry(int dx, int dz) {
+            return index.get(pack(dx, dz));
         }
     }
 
@@ -187,12 +217,13 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final Key key;
         final double[] sizes = new double[SIZES], speeds = new double[SIZES];
         final int n;
-        final double[] lx, lz, molten, need, temp;
+        final double[] lx, lz, molten, need, temp, speed, sin, surface;
         int cursor;
         double reach;
         final Long2IntOpenHashMap index = new Long2IntOpenHashMap();
         long[] offsets = new long[64];
         double[] share = new double[64], moltenW = new double[64], needW = new double[64], tempW = new double[64];
+        double[] hitW = new double[64 * SIZES], speedW = new double[64 * SIZES], sinW = new double[64 * SIZES], surfaceW = new double[64 * SIZES];
         int count;
 
         Plan(Key key) {
@@ -203,6 +234,9 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             molten = new double[n];
             need = new double[n];
             temp = new double[n];
+            speed = new double[n];
+            sin = new double[n];
+            surface = new double[n];
             index.defaultReturnValue(-1);
         }
     }
@@ -228,7 +262,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         }
 
         int length() {
-            return srcX.length * pattern.offsets.length;
+            return srcX.length * pattern.n;
         }
     }
 
@@ -245,6 +279,12 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final Pattern[] pattern = new Pattern[LAUNCHES];
         final Pass[] pass = new Pass[LAUNCHES];
         final double[] waitingKg = new double[LAUNCHES], waitingS = new double[LAUNCHES], lastKgPerS = new double[LAUNCHES];
+        /** Mass thrown and not yet handed to the event tier (kg), per launch. */
+        final double[] hitKg = new double[LAUNCHES];
+        /** What its deposits are: null for magmatic clasts (scoria, spatter, red scoria), else that kind (a blast's lithics). */
+        BlockKind kind;
+        /** Hit areas at the apparent scale (D6, {@code bombs.apparentHitArea}). */
+        boolean apparent = true;
         boolean fed;
         // the display tier: the vent's clock and clast heat, bombs owed to the display per launch and size, bombs drawn
         double secondsPerTick, heatTransfer, heatCapacity;
@@ -258,7 +298,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         }
 
         boolean idle() {
-            for (int l = 0; l < LAUNCHES; l++) if (waitingKg[l] > 0 || pass[l] != null || plan[l] != null) return false;
+            for (int l = 0; l < LAUNCHES; l++) if (waitingKg[l] > 0 || pass[l] != null || plan[l] != null || hitKg[l] > 0) return false;
             return true;
         }
     }
@@ -289,6 +329,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.secondsPerTick = settings.get(Settings.SCALE_TIME);
         v.heatTransfer = settings.get(Settings.CLAST_HEAT_TRANSFER);
         v.heatCapacity = settings.get(Settings.CLAST_HEAT_CAPACITY);
+        v.apparent = settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA);
         List<ConduitState.Source> sources = c.sources(v.metresPerBlock);
         if (sources.isEmpty()) sources = List.of(new ConduitState.Source(c.ventX, c.ventZ, 1));
         if (sources.size() != v.srcX.length) {
@@ -301,7 +342,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             v.srcZ[i] = sources.get(i).z();
             v.srcShare[i] = sources.get(i).share();
         }
-        for (int l = 0; l < LAUNCHES; l++) {
+        for (int l = 0; l < STEADY; l++) {
             v.lastKgPerS[l] = kg[l];
             if (!(kg[l] > 0) && v.waitingKg[l] <= 0) {
                 v.waitingS[l] = 0; // the pile-up rate of the next pass counts from when this launch throws again
@@ -312,6 +353,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             Key key = key(l, c, out, v, settings);
             if (key != null) v.want[l] = key;
             v.waitingKg[l] += kg[l] * dtS;
+            v.hitKg[l] += kg[l] * dtS;
         }
         launchedKg += total * dtS;
     }
@@ -365,7 +407,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         return new Key(launch, c.ventX, c.ventY + 1, c.ventZ, v.metresPerBlock, q(median), Math.rint(sigma * 100) / 100, q(min), q(max),
                 q(settings.get(Settings.CLAST_DENSITY)), q(settings.get(Settings.CLAST_DRAG)), q(length), q(gasStart), q(gasVent), q(startPa),
                 q(ventPa), q(launch == BURST ? rt : dusty), q(rd), spread, q(settings.get(Settings.CONDUIT_THERMAL_DIFFUSIVITY)), q(out.exitViscosityPaS),
-                Math.rint(tempK - 273.15), air);
+                Math.rint(tempK - 273.15), q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air);
     }
 
     /** The size above which the coarsest {@code share} of a log-normal truncated at {@code max} lies. */
@@ -380,6 +422,12 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
     @Override
     public void step(double clockS, StepBudget budget) {
+        // the event tier first, in a part of its own: planning and booking would leave it nothing under load
+        long h0 = System.nanoTime();
+        StepBudget part = budget.part(HIT_SHARE);
+        hits(part);
+        budget.work((int) Math.min(Integer.MAX_VALUE, part.units()));
+        hitNanos += System.nanoTime() - h0;
         for (Iterator<Vent> it = vents.values().iterator(); it.hasNext(); ) {
             Vent v = it.next();
             // the display tier first: its work is bounded by display.bombsPerTick, and booking that waits is booked next tick
@@ -414,6 +462,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             v.pattern[l] = finish(p);
             v.plan[l] = null;
             patterns++;
+            if (l == BLAST) blastReachM = Math.max(blastReachM, v.pattern[l].reachM);
         }
     }
 
@@ -427,6 +476,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             if (!(d > 0) || Double.isInfinite(d)) d = k.median;
             p.sizes[i] = d;
             p.speeds[i] = k.launch == BURST ? k.gasVent
+                    : k.launch == BLAST ? Launcher.gasDragLaunch(d, k.density, k.drag, k.length, k.gasStart, k.gasVent, k.startPa, k.ventPa, k.rt, 0)
                     : Launcher.gasDragLaunch(d, k.density, k.drag, k.length, k.gasStart, k.gasVent, k.startPa, k.ventPa, k.rt);
         }
         return p;
@@ -454,12 +504,17 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                     p.lz[t] = f.zM;
                     p.reach = Math.max(p.reach, Math.hypot(f.xM, f.zM));
                     landing(p, t, d, f.timeS, f.speedMPerS, k, airC);
+                    p.speed[t] = f.speedMPerS;
+                    p.sin[t] = f.speedMPerS > 0 ? Math.sqrt(Math.max(0, 1 - f.vyMPerS * f.vyMPerS / (f.speedMPerS * f.speedMPerS))) : 0;
+                    p.surface[t] = surfaceC(k, f.timeS, airC);
                 } else {
                     // the gas could not lift it out: it drops back into the crater, piled there hot and loose (flag)
                     p.lx[t] = p.lz[t] = 0;
                     p.molten[t] = 0;
                     p.need[t] = Double.POSITIVE_INFINITY;
                     p.temp[t] = k.temperatureC;
+                    p.speed[t] = p.sin[t] = 0;
+                    p.surface[t] = k.temperatureC;
                 }
                 trajectories++;
                 budget.work(1);
@@ -485,6 +540,14 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         p.temp[t] = airC + (k.temperatureC - airC) * (core + (1 - core) / 2);
     }
 
+    /** Surface temperature of a clast after {@code timeS} of flight (°C): a semi-infinite solid losing heat at h (Carslaw &amp; Jaeger 1959, §2.7). */
+    static double surfaceC(Key k, double timeS, double airC) {
+        double conductivity = k.kappa * k.density * k.heatCapacity;
+        if (!(conductivity > 0) || !(k.heatTransfer > 0) || !(timeS > 0)) return k.temperatureC;
+        double beta = k.heatTransfer * Math.sqrt(k.kappa * timeS) / conductivity;
+        return airC + (k.temperatureC - airC) * BombFlight.surface(beta);
+    }
+
     /** Spreads one quadrature cell's mass over the quadrilateral its four corner trajectories landed on. */
     private void cell(Plan p, int c) {
         int j = c % AZIMUTHS, i = c / AZIMUTHS % POLAR, s = c / AZIMUTHS / POLAR;
@@ -506,6 +569,9 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 double molten = w00 * p.molten[c00] + w10 * p.molten[c10] + w01 * p.molten[c01] + w11 * p.molten[c11];
                 double need = w00 * p.need[c00] + w10 * p.need[c10] + w01 * p.need[c01] + w11 * p.need[c11];
                 double temp = w00 * p.temp[c00] + w10 * p.temp[c10] + w01 * p.temp[c01] + w11 * p.temp[c11];
+                double speed = w00 * p.speed[c00] + w10 * p.speed[c10] + w01 * p.speed[c01] + w11 * p.speed[c11];
+                double sin = w00 * p.sin[c00] + w10 * p.sin[c10] + w01 * p.sin[c01] + w11 * p.sin[c11];
+                double surface = w00 * p.surface[c00] + w10 * p.surface[c10] + w01 * p.surface[c01] + w11 * p.surface[c11];
                 int dx = (int) Math.floor(x / mpb + 0.5), dz = (int) Math.floor(z / mpb + 0.5);
                 long key = pack(dx, dz);
                 int e = p.index.get(key);
@@ -518,6 +584,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                         p.moltenW = Arrays.copyOf(p.moltenW, n);
                         p.needW = Arrays.copyOf(p.needW, n);
                         p.tempW = Arrays.copyOf(p.tempW, n);
+                        p.hitW = Arrays.copyOf(p.hitW, n * SIZES);
+                        p.speedW = Arrays.copyOf(p.speedW, n * SIZES);
+                        p.sinW = Arrays.copyOf(p.sinW, n * SIZES);
+                        p.surfaceW = Arrays.copyOf(p.surfaceW, n * SIZES);
                     }
                     p.offsets[e] = key;
                     p.index.put(key, e);
@@ -526,6 +596,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 p.moltenW[e] += w * molten;
                 p.needW[e] += w * molten * need;
                 p.tempW[e] += w * temp;
+                int h = e * SIZES + s;
+                p.hitW[h] += w;
+                p.speedW[h] += w * speed;
+                p.sinW[h] += w * sin;
+                p.surfaceW[h] += w * surface;
             }
         }
     }
@@ -534,19 +609,29 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         return (s * (POLAR + 1) + i) * AZIMUTHS + j;
     }
 
+    /** Turns the plan's sums into the pattern's means, in place: its arrays become the pattern's (no copy, no allocation). */
     private static Pattern finish(Plan p) {
         int n = p.count;
-        double[] share = new double[n], molten = new double[n], need = new double[n], temp = new double[n];
         double sum = 0;
         for (int e = 0; e < n; e++) sum += p.share[e];
         for (int e = 0; e < n; e++) {
+            double w = p.share[e];
             // the shares are made to sum to one exactly enough for the books: the cells' weights already do
-            share[e] = p.share[e] / sum;
-            molten[e] = p.share[e] > 0 ? p.moltenW[e] / p.share[e] : 0;
-            need[e] = p.moltenW[e] > 0 ? p.needW[e] / p.moltenW[e] : Double.POSITIVE_INFINITY;
-            temp[e] = p.share[e] > 0 ? p.tempW[e] / p.share[e] : 0;
+            p.share[e] = w / sum;
+            p.needW[e] = p.moltenW[e] > 0 ? p.needW[e] / p.moltenW[e] : Double.POSITIVE_INFINITY;
+            p.moltenW[e] = w > 0 ? p.moltenW[e] / w : 0;
+            p.tempW[e] = w > 0 ? p.tempW[e] / w : 0;
+            for (int s = 0; s < SIZES; s++) {
+                int h = e * SIZES + s;
+                double hw = p.hitW[h];
+                p.hitW[h] = hw / sum;
+                p.speedW[h] = hw > 0 ? p.speedW[h] / hw : 0;
+                p.sinW[h] = hw > 0 ? p.sinW[h] / hw : 0;
+                p.surfaceW[h] = hw > 0 ? p.surfaceW[h] / hw : 0;
+            }
         }
-        return new Pattern(p.key, Arrays.copyOf(p.offsets, n), share, molten, need, temp, p.reach, p.sizes.clone(), p.speeds.clone());
+        return new Pattern(p.key, n, p.offsets, p.share, p.moltenW, p.needW, p.tempW, p.index, p.hitW, p.speedW, p.sinW, p.surfaceW, p.reach, p.sizes,
+                p.speeds);
     }
 
     /** The ground around a launch, as the terrain has it now, in metres over the vent's top. */
@@ -666,7 +751,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             v.waitingS[l] = 0;
         }
         Pattern pt = pass.pattern;
-        int entries = pt.offsets.length, length = pass.length();
+        int entries = pt.n, length = pass.length();
         double mpb = v.metresPerBlock;
         while (pass.cursor < length) {
             int src = pass.cursor / entries, e = pass.cursor % entries;
@@ -744,7 +829,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         double y = world.surfaceY(x, z);
         int floor = y == y ? (int) Math.floor(y) - 1 : HostWorld.UNKNOWN;
         boolean wet = world.waterBlocks(x, z) > 0;
-        BlockKind kind = !wet && tempC >= OXIDISE_C ? BlockKind.RED_SCORIA : BlockKind.SCORIA;
+        BlockKind kind = v.kind != null ? v.kind : !wet && tempC >= OXIDISE_C ? BlockKind.RED_SCORIA : BlockKind.SCORIA;
         if (floor == HostWorld.UNKNOWN) floor = v.topY - 1; // flag: unknown ground is taken at the vent's level
         ledger.book(x, z, floor, th, v.metresPerBlock, kind, DepositGround.Source.BALLISTIC, silica, tempC, clockS, wet);
         depositedKg += kg;
@@ -759,6 +844,329 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         DepositGround.Column g = ledger.stored(x, floor, z);
         double extra = g != null && g.topY == floor ? g.owed * mpb + g.residualM / g.blockM * mpb : 0;
         return y * mpb + extra;
+    }
+
+    // ---- the event tier (P5) ----
+
+    /** Owed hits of one target: per launch and size, and the owed breaks and ignitions of a roof. */
+    private static final class Owed {
+        final double[] hits = new double[LAUNCHES * SIZES];
+        double breaks, ignitions;
+        long seen;
+    }
+
+    /** One vent's mass handed to a hit pass: per launch, with the pattern it landed by and the vent's sources. */
+    private record Thrown(double[] kg, Pattern[] pattern, int[] srcX, int[] srcZ, double[] srcShare, double metresPerBlock, double areaM2,
+                          boolean apparent, int x, int z) {}
+
+    /** A pass of the event tier over every target, for the mass thrown since the last one; a target at a time, within the budget. */
+    private static final class HitPass {
+        final List<Thrown> thrown;
+        final BombTargets.View targets;
+        int cursor;
+
+        HitPass(List<Thrown> thrown, BombTargets.View targets) {
+            this.thrown = thrown;
+            this.targets = targets;
+        }
+    }
+
+    private BombTargets targets;
+    private final BombTargets.View view = new BombTargets.View();
+    private HitPass hitPass;
+    public long hitPasses;
+    private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Owed> roofOwed = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+    private final Map<java.util.UUID, Owed> playerOwed = new java.util.HashMap<>();
+    private final java.util.ArrayDeque<BombHit> fired = new java.util.ArrayDeque<>();
+    /** Books of the event tier since this was made: hits owed (whole or not), hits fired, roofs broken, fires lit, player hits. */
+    public double hitsOwedTotal;
+    public long hitsFired, roofsBroken, firesLit, playerHits;
+    /** Wall time of the event tier (ns), for the benchmark. */
+    public long hitNanos;
+
+    /** Sets what the event tier aims at; null: nothing is hit but the ground. */
+    public void targets(BombTargets targets) {
+        this.targets = targets;
+    }
+
+    /**
+     * The event tier (products plan P5): every target owes the clasts that land on it, λ = n·A for the
+     * clasts n per m² of its column and its hit area A ({@code bombs.apparentHitArea}, D6), per launch and
+     * size. A whole hit fires when owed reaches 1: no draw. A roof then owes its breaks (the fragility of
+     * its cladding at the hit's energy, cushioned by the deposit on it) and its fires; a player their
+     * damage and fire. Hits do not change the mass tier: what hits a roof is booked as deposit all the same.
+     */
+    private void hits(StepBudget budget) {
+        if (hitPass == null && !startHitPass()) return;
+        HitPass pass = hitPass;
+        BombTargets.View t = pass.targets;
+        int total = t.roofs + t.players;
+        // a target at least each step, so the tier moves on however tight the budget
+        do {
+            if (pass.cursor >= total) break;
+            int i = pass.cursor++;
+            if (i < t.roofs) roof(pass, i);
+            else player(pass, i - t.roofs);
+            budget.work(1 + pass.thrown.size());
+        } while (!budget.spent());
+        if (pass.cursor >= total) hitPass = null;
+    }
+
+    /** Takes the mass thrown since the last pass where its pattern is known; false if there is nothing to aim. */
+    private boolean startHitPass() {
+        if (targets == null) {
+            for (Vent v : vents.values()) Arrays.fill(v.hitKg, 0);
+            return false;
+        }
+        // taken only between passes: no pass holds the view's arrays while they are filled again
+        long before = view.version;
+        targets.copy(view);
+        BombTargets.View t = view;
+        if (t.version != before) pruneRoofs(t);
+        prunePlayers(t);
+        List<Thrown> thrown = new ArrayList<>();
+        boolean aim = t.roofs + t.players > 0;
+        for (Vent v : vents.values()) {
+            double[] kg = null;
+            Pattern[] patterns = null;
+            for (int l = 0; l < LAUNCHES; l++) {
+                if (!(v.hitKg[l] > 0)) continue;
+                if (!aim) {
+                    v.hitKg[l] = 0; // nothing to hit but the ground
+                    continue;
+                }
+                if (v.pattern[l] == null) continue; // waits for its pattern, as its mass does
+                if (kg == null) {
+                    kg = new double[LAUNCHES];
+                    patterns = new Pattern[LAUNCHES];
+                }
+                kg[l] = v.hitKg[l];
+                patterns[l] = v.pattern[l];
+                v.hitKg[l] = 0;
+            }
+            if (kg != null) thrown.add(new Thrown(kg, patterns, v.srcX.clone(), v.srcZ.clone(), v.srcShare.clone(), v.metresPerBlock, v.areaM2,
+                    v.apparent, v.x, v.z));
+        }
+        if (thrown.isEmpty()) return false;
+        hitPass = new HitPass(thrown, t);
+        hitPasses++;
+        return true;
+    }
+
+    private void pruneRoofs(BombTargets.View t) {
+        if (roofOwed.isEmpty()) return;
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet keep = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(t.roofs);
+        for (int i = 0; i < t.roofs; i++) keep.add(me.alex4386.typhon.core.platform.Keys.column(t.rx[i], t.rz[i]));
+        roofOwed.keySet().removeIf(k -> !keep.contains(k));
+    }
+
+    private void prunePlayers(BombTargets.View t) {
+        if (playerOwed.isEmpty()) return;
+        java.util.Set<java.util.UUID> keep = new java.util.HashSet<>(Arrays.asList(t.ids).subList(0, t.players));
+        playerOwed.keySet().removeIf(id -> !keep.contains(id));
+    }
+
+    /** The clasts of one pass that land on a column, owed to a target there; calls {@code fire} for each launch and size with whole hits. */
+    private interface Fire {
+        void fire(int whole, double diameterM, double energyJ, double surfaceC);
+    }
+
+    private void owe(HitPass pass, int x, int z, Owed owed, boolean roof, Fire fire) {
+        for (Thrown th : pass.thrown) {
+            for (int l = 0; l < LAUNCHES; l++) {
+                Pattern pt = th.pattern[l];
+                if (pt == null) continue;
+                double reachBlocks = pt.reachM / th.metresPerBlock + 2;
+                for (int src = 0; src < th.srcX.length; src++) {
+                    int dx = x - th.srcX[src], dz = z - th.srcZ[src];
+                    if (Math.abs(dx) > reachBlocks || Math.abs(dz) > reachBlocks) continue;
+                    int e = pt.entry(dx, dz);
+                    if (e < 0) continue;
+                    double kg = th.kg[l] * th.srcShare[src];
+                    for (int s = 0; s < SIZES; s++) {
+                        int h = e * SIZES + s;
+                        double share = pt.hitShare[h];
+                        if (!(share > 0) || !(pt.speeds[s] > 0)) continue;
+                        double d = pt.sizes[s];
+                        double clasts = kg * share / BombImpact.mass(d, pt.key.density);
+                        double area = roof ? BombImpact.roofAreaM2(th.apparent, th.metresPerBlock)
+                                : BombImpact.playerAreaM2(pt.hitSin[h], th.apparent, th.metresPerBlock);
+                        double lambda = clasts * area / th.areaM2;
+                        int k = l * SIZES + s;
+                        owed.hits[k] += lambda;
+                        hitsOwedTotal += lambda;
+                        if (owed.hits[k] >= 1) {
+                            double whole = Math.floor(owed.hits[k]);
+                            owed.hits[k] -= whole;
+                            int n = (int) Math.min(Integer.MAX_VALUE, whole);
+                            hitsFired += n;
+                            fire.fire(n, d, BombImpact.energyJ(d, pt.key.density, pt.hitSpeed[h]), pt.hitSurfaceC[h]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void roof(HitPass pass, int i) {
+        BombTargets.View t = pass.targets;
+        int x = t.rx[i], y = t.ry[i], z = t.rz[i];
+        long key = me.alex4386.typhon.core.platform.Keys.column(x, z);
+        Owed owed = roofOwed.get(key);
+        boolean fresh = owed == null;
+        if (fresh) owed = new Owed();
+        BombImpact.Cladding cladding = BombImpact.Cladding.of(t.cladding[i]);
+        boolean burns = t.burns[i];
+        double[] event = new double[2]; // hits, hardest energy
+        Owed o = owed;
+        double cushion = cushionM(x, y, z);
+        owe(pass, x, z, owed, true, (whole, d, energy, surface) -> {
+            event[0] += whole;
+            event[1] = Math.max(event[1], energy);
+            o.breaks += whole * BombImpact.breakShare(energy, cladding, cushion);
+            if (burns && surface >= BombImpact.ignitionC(d)) o.ignitions += whole;
+        });
+        boolean any = false;
+        for (double h : owed.hits) if (h > 0) any = true;
+        if (fresh && (any || owed.breaks > 0 || owed.ignitions > 0)) roofOwed.put(key, owed);
+        if (event[0] <= 0) return;
+        boolean breaks = owed.breaks >= 1, ignites = owed.ignitions >= 1;
+        if (breaks) {
+            owed.breaks -= 1;
+            roofsBroken++;
+        }
+        if (ignites) {
+            owed.ignitions -= Math.floor(owed.ignitions);
+            firesLit++;
+        }
+        fired.add(new BombHit(null, x, y, z, (int) Math.min(Integer.MAX_VALUE, event[0]), event[1], breaks, ignites, 0));
+    }
+
+    /** Deposit lying on a roof the ledger knows of (m): what no block shows yet, and blocks owed but not written. */
+    private double cushionM(int x, int y, int z) {
+        DepositGround.Column g = ledger.stored(x, y, z);
+        if (g == null || g.topY != y || !(g.blockM > 0)) return 0;
+        return g.owed * g.blockM + g.residualM;
+    }
+
+    private void player(HitPass pass, int i) {
+        BombTargets.View t = pass.targets;
+        if (t.sheltered[i]) return; // the roof over them takes the hits
+        java.util.UUID id = t.ids[i];
+        int x = (int) Math.floor(t.px[i]), z = (int) Math.floor(t.pz[i]);
+        Owed owed = playerOwed.computeIfAbsent(id, k -> new Owed());
+        double[] event = new double[3]; // hits, hardest energy, damage
+        boolean[] burn = {false};
+        owe(pass, x, z, owed, false, (whole, d, energy, surface) -> {
+            event[0] += whole;
+            event[1] = Math.max(event[1], energy);
+            event[2] += whole * BombImpact.damageHp(energy);
+            if (surface >= BombImpact.ignitionC(d)) burn[0] = true;
+        });
+        if (event[0] <= 0) return;
+        playerHits++;
+        fired.add(new BombHit(id, x, (int) Math.floor(t.py[i]), z, (int) Math.min(Integer.MAX_VALUE, event[0]), event[1], false, burn[0], event[2]));
+    }
+
+    /** Hands the hits fired since the last drain to the host. Under the world lock, after the tick. */
+    public void drainHits(BombHit.Sink sink) {
+        for (BombHit h; (h = fired.poll()) != null; ) sink.hit(h);
+    }
+
+    /** Hits waiting for the host. */
+    public int hitsWaiting() {
+        return fired.size();
+    }
+
+    /** Hits a roof column owes and has not fired (whole or not), summed over launches and sizes; for tests. */
+    public double owedHits(int x, int z) {
+        Owed o = roofOwed.get(me.alex4386.typhon.core.platform.Keys.column(x, z));
+        double sum = 0;
+        if (o != null) for (double h : o.hits) sum += h;
+        return sum;
+    }
+
+    /** All hits owed and not fired, every target; for tests. */
+    public double owedHitsLeft() {
+        double sum = 0;
+        for (Owed o : roofOwed.values()) for (double h : o.hits) sum += h;
+        for (Owed o : playerOwed.values()) for (double h : o.hits) sum += h;
+        return sum;
+    }
+
+    /** Whether the event tier has a pass in work. */
+    public boolean aiming() {
+        return hitPass != null;
+    }
+
+    // ---- steam-blast ejecta (P5) ----
+
+    /** Density of the lithic clasts a hydrothermal explosion throws (kg/m³): altered lava and breccia, an estimate (flag). */
+    public static final double LITHIC_DENSITY = 2500;
+    /** Steam: gas constant (J/kg/K) and heat-capacity ratio (ideal, dry; flag: a flashing two-phase mixture expands less hard). */
+    public static final double STEAM_R = 461.5, STEAM_GAMMA = 1.33, AIR_R = 287.05, AIR_GAMMA = 1.4;
+    /** Ejecta thrown by hydrothermal explosions since this was made (kg), and the farthest any landed (m). */
+    public double blastKg, blastReachM;
+    private long blasts;
+
+    /**
+     * A hydrothermal explosion throws out its cap (products plan P5; replaces the apron {@code Geothermal}
+     * wrote). The crater's cone, π R² d / 3, leaves as cold lithic clasts at the bulk density of a bomb
+     * deposit (so the ejecta stand in as much room as the cap did: no bulking, flag) and lands where the
+     * launcher puts them, as argillic breccia (Browne &amp; Lawless 2001), through the ledger and within the
+     * bombs' budget.
+     *
+     * <p>Launch: the steam at the focus, at the hydrostatic pressure plus its overpressure and boiling
+     * there, bursts into the air as in a shock tube ({@link Launcher#shockTubeSpeed}); the gas behind the
+     * shock, at that speed over the crater's depth (flag: no profile), drags the clasts up from rest out
+     * of the crater ({@link Launcher#gasDragLaunch}). Sizes: the clast
+     * settings' log-normal about the bomb size (flag: no measured size distribution read). Reduced drag
+     * near the vent: within the crater's radius, where the steam leaves (flag).
+     *
+     * @param topY the block over the ground at the focus column
+     * @param hydrostaticPa the water's pressure at the focus over the air's (Pa)
+     */
+    public void blast(int x, int topY, int z, double focusDepthM, double craterRadiusM, double overpressurePa, double hydrostaticPa, Column.Air air,
+                      GeoScale scale, SettingsLayer settings) {
+        if (!(focusDepthM > 0) || !(craterRadiusM > 0)) return;
+        double packing = settings.get(Settings.BOMBS_PACKING);
+        double kg = Math.PI * craterRadiusM * craterRadiusM * focusDepthM / 3 * LITHIC_DENSITY * packing;
+        double[] a = new double[5];
+        air.at(0, a);
+        double airPa = a[1], airK = a[0];
+        double drivenPa = airPa + Math.max(0, hydrostaticPa) + Math.max(0, overpressurePa);
+        double steamK = me.alex4386.typhon.core.field.WaterSaturation.saturationTemperatureC(drivenPa) + 273.15;
+        double u = Launcher.shockTubeSpeed(drivenPa, STEAM_GAMMA, Math.sqrt(STEAM_GAMMA * STEAM_R * steamK), airPa, AIR_GAMMA,
+                Math.sqrt(AIR_GAMMA * AIR_R * airK));
+        double spread = Math.toRadians(settings.get(Settings.BOMBS_SPREAD_ANGLE));
+        Key key = new Key(BLAST, x, topY, z, scale.metresPerBlock(), q(settings.get(Settings.CLAST_BOMB_SIZE)),
+                Math.rint(settings.get(Settings.CLAST_SIGMA_PHI) * 100) / 100, 0, Double.POSITIVE_INFINITY, q(LITHIC_DENSITY),
+                q(settings.get(Settings.CLAST_DRAG)), q(focusDepthM), q(u), q(u), q(drivenPa), q(airPa), q(STEAM_R * steamK), q(craterRadiusM), spread,
+                q(settings.get(Settings.CONDUIT_THERMAL_DIFFUSIVITY)), Double.POSITIVE_INFINITY, Math.rint(steamK - 273.15),
+                q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air);
+        Vent v = new Vent(0, "blast");
+        vents.put("blast/" + blasts++, v);
+        v.x = x;
+        v.topY = topY;
+        v.z = z;
+        v.metresPerBlock = scale.metresPerBlock();
+        v.areaM2 = scale.columnAreaM2();
+        v.bulkDensity = LITHIC_DENSITY * packing;
+        v.reposeTan = Math.tan(Math.toRadians(settings.get(Settings.BOMBS_REPOSE_ANGLE)));
+        v.secondsPerTick = settings.get(Settings.SCALE_TIME);
+        v.heatTransfer = settings.get(Settings.CLAST_HEAT_TRANSFER);
+        v.heatCapacity = settings.get(Settings.CLAST_HEAT_CAPACITY);
+        v.apparent = settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA);
+        v.kind = BlockKind.ARGILLIC;
+        v.srcX = new int[] {x};
+        v.srcZ = new int[] {z};
+        v.srcShare = new double[] {1};
+        v.want[BLAST] = key;
+        v.waitingKg[BLAST] = kg;
+        v.waitingS[BLAST] = 1;
+        v.hitKg[BLAST] = kg;
+        launchedKg += kg;
+        blastKg += kg;
     }
 
     // ---- readouts ----
@@ -841,6 +1249,12 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     /** All launches booked or waiting, for tests: deposited + splashed + airborne. */
     public double accountedKg() {
         return depositedKg + splashedKg + airborneKg();
+    }
+
+    /** The pattern of the first hydrothermal blast still in work that has one, or null; for tests. */
+    Pattern blastPattern() {
+        for (Vent v : vents.values()) if (v.pattern[BLAST] != null) return v.pattern[BLAST];
+        return null;
     }
 
     /** The patterns of a vent's launches now, for tests and the inspect tool. */

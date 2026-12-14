@@ -374,6 +374,12 @@ public final class Settings {
     /** Solid share of a bomb deposit: random loose to close packing of spheres, 0.56–0.64 (Onoda &amp; Liniger 1990; estimate). */
     public static final Setting BOMBS_PACKING = bombs("packing", 0.1, 1, 0.6, "fraction",
             "Share of a bomb deposit's volume the clasts fill; the rest is the gaps between them");
+    /**
+     * Hit areas of the event tier (decision D6): on, a player's block is 1 m² and a player their real body;
+     * off, both at the world's scale (a block's face is the block length squared).
+     */
+    public static final Setting BOMBS_APPARENT_HIT_AREA = register(Setting.toggle("bombs.apparentHitArea", Scope.WORLD, true,
+            "Whether bombs hit a player's block as 1 m² and players at their real size, instead of at the world's scale"));
 
     /** History a Gaia site is run through before players meet it: a boundary condition. */
     public static final Setting GAIA_SITE_AGE = register(Setting.number("gaia.siteAge",

@@ -36,6 +36,44 @@ class BombBenchmark {
         report.write();
     }
 
+    /** What the event tier costs: one target looked up in every pattern of a pass, for a village of roofs and a few players. */
+    @Test
+    void hitTierCost() throws IOException {
+        BenchmarkReport report = new BenchmarkReport("BombBenchmark hits", String.format("%-24s %8s %10s %14s %12s %12s", "style", "targets",
+                "passes", "µs/target", "owed", "fired"));
+        for (int pass = 0; pass < 2; pass++) {
+            for (Style style : new Style[] {Style.STROMBOLIAN, Style.PLINIAN}) {
+                PlumbingBombsTest.Run run = new PlumbingBombsTest.Run(rig -> {});
+                me.alex4386.typhon.core.products.BombTargets t = new me.alex4386.typhon.core.products.BombTargets();
+                int roofs = 0;
+                for (int x = -60; x <= 60; x += 3) {
+                    for (int z = -60; z <= 60; z += 3) {
+                        t.roof(x, z, PlumbingBombsTest.TOP - 1, me.alex4386.typhon.core.products.BombImpact.Cladding.TIMBER, true);
+                        roofs++;
+                    }
+                }
+                java.util.UUID[] ids = new java.util.UUID[8];
+                double[] xs = new double[8], ys = new double[8], zs = new double[8];
+                for (int i = 0; i < 8; i++) {
+                    ids[i] = new java.util.UUID(0, i);
+                    xs[i] = 5.5 + 4 * i;
+                    ys[i] = PlumbingBombsTest.TOP;
+                }
+                t.players(8, ids, xs, ys, zs, new boolean[8]);
+                run.bombs.targets(t);
+                run.erupt(style, Double.NaN, 1);
+                BombField b = run.bombs;
+                int targets = roofs + 8;
+                double perTarget = b.hitNanos / 1e3 / Math.max(1, b.hitPasses * targets);
+                if (pass == 1) {
+                    report.row("%-24s %8d %10d %14.3f %12.4g %12d", style, targets, b.hitPasses, perTarget, b.hitsOwedTotal, b.hitsFired);
+                    assertTrue(perTarget < 50, style + ": " + perTarget + " µs a target");
+                }
+            }
+        }
+        report.write();
+    }
+
     /** What the display tier costs: one drawn bomb flown to the end and its path sampled at every display tick. */
     @Test
     void drawnBombCost() throws IOException {

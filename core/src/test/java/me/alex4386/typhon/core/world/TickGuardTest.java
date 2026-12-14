@@ -451,6 +451,56 @@ class TickGuardTest {
             save(g, runtime);
             close(g, runtime);
         });
+        scenarios.put("strombolian bombs on a village", (g, world, io) -> {
+            WorldRuntime runtime = open(g, world, io);
+            WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+            g.ticks(runtime, 20);
+            v.startGuided(v.mainVent().name(), me.alex4386.typhon.core.physics.EruptionClassifier.Style.STROMBOLIAN, Double.NaN, 3600);
+            // the event tier at work: players' roofs on every other column within 40 blocks of the vent, and players in the open
+            int vx = v.record.ventX, vz = v.record.ventZ;
+            for (int dx = -40; dx <= 40; dx += 2) {
+                for (int dz = -40; dz <= 40; dz += 2) {
+                    if (Math.abs(dx) < 4 && Math.abs(dz) < 4) continue;
+                    runtime.bombTargets.roof(vx + dx, vz + dz, runtime.surfaceY(vx + dx, vz + dz),
+                            me.alex4386.typhon.core.products.BombImpact.Cladding.TIMBER, true);
+                }
+            }
+            java.util.UUID[] ids = new java.util.UUID[8];
+            double[] xs = new double[8], ys = new double[8], zs = new double[8];
+            for (int i = 0; i < 8; i++) {
+                ids[i] = new java.util.UUID(1, i);
+                xs[i] = vx + 10.5 + 3 * i;
+                zs[i] = vz + 0.5;
+                ys[i] = runtime.surfaceY(vx + 10 + 3 * i, vz) + 1;
+            }
+            runtime.bombTargets.players(8, ids, xs, ys, zs, new boolean[8]);
+            long[] hits = {0};
+            for (int i = 0; i < 1200; i++) {
+                g.tick(runtime);
+                // drained after the tick in a host, under the world lock
+                g.run(g.name("hit drain"), Math.max(g.budget / 4, 100_000), () -> runtime.drainHits(h -> hits[0] += h.hits()));
+            }
+            me.alex4386.typhon.core.products.BombField bf = runtime.products.bombs();
+            if (!(bf.hitsOwedTotal > 0)) throw new AssertionError("nothing was aimed at: launched " + bf.launchedKg + " kg, " + bf.hitPasses + " passes");
+            save(g, runtime);
+            close(g, runtime);
+        });
+        scenarios.put("steam blast ejecta", (g, world, io) -> {
+            WorldRuntime runtime = open(g, world, io);
+            WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+            g.ticks(runtime, 20);
+            // a large cap blast 60 blocks off the vent: the crater is dug in the feature share, the ejecta land in the bombs'
+            int x = v.record.ventX + 60, z = v.record.ventZ;
+            double depth = 120, radius = depth / Math.tan(me.alex4386.typhon.core.water.Groundwater.CRATER_WALL_RAD);
+            g.run(g.name("explosion"), g.budget, () -> runtime.hydrothermalExplosion(
+                    new me.alex4386.typhon.core.water.Groundwater.Explosion(x, runtime.surfaceY(x, z), z, depth, radius, depth / 9, 5e6)));
+            g.ticks(runtime, 600);
+            me.alex4386.typhon.core.products.BombField bf = runtime.products.bombs();
+            if (!(bf.blastKg > 0) || bf.depositedKg < 0.5 * bf.blastKg)
+                throw new AssertionError("the ejecta did not land: thrown " + bf.blastKg + " kg, deposited " + bf.depositedKg);
+            save(g, runtime);
+            close(g, runtime);
+        });
         scenarios.put("exact sprint", (g, world, io) -> {
             WorldRuntime runtime = open(g, world, io);
             WorldVolcano v = create(g, runtime, "Etna", 0, 0);

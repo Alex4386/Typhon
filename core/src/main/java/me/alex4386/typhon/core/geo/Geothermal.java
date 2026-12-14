@@ -454,27 +454,26 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
     // ---- steam-blast craters ----
 
     /**
-     * A crater being written: its focus column, its radius (blocks), its depth and apron (m), the
-     * columns of its square done, where to look next, and the column part written ({@code partI}, the
-     * next block {@code partNext} and the last {@code partEnd}; -1 for none).
+     * A crater being dug: its focus column, its radius (blocks) and depth (m), the columns of its square
+     * done, where to look next, and the column part dug ({@code partI}, the next block {@code partNext}
+     * and the last {@code partEnd}; -1 for none).
      */
     private static final class Crater {
         final int x, z, reach, side;
-        final double radiusBlocks, depthM, rimM;
+        final double radiusBlocks, depthM;
         final java.util.BitSet done = new java.util.BitSet();
         int cursor, left, partI = -1, partNext, partEnd;
 
-        Crater(int x, int z, double radiusBlocks, double depthM, double rimM) {
+        Crater(int x, int z, double radiusBlocks, double depthM) {
             this.x = x;
             this.z = z;
             this.radiusBlocks = radiusBlocks;
             this.depthM = depthM;
-            this.rimM = rimM;
-            this.reach = (int) Math.ceil(2 * radiusBlocks);
+            this.reach = (int) Math.ceil(radiusBlocks);
             this.side = 2 * reach + 1;
             // row by row: the open columns of a row are one run about the middle (a square of millions of columns is
             // marked in word-sized pieces, not column by column)
-            double outer = 2 * radiusBlocks;
+            double outer = radiusBlocks;
             for (int row = 0; row < side; row++) {
                 int dz = row - reach, start = row * side;
                 int m = (int) Math.floor(Math.sqrt(Math.max(0, outer * outer - (double) dz * dz)));
@@ -489,30 +488,23 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
                 left += 2 * m + 1;
             }
         }
-
-        /** Whether column {@code i} of the square is in the cone (dug) or on the apron (filled). */
-        boolean dug(int i) {
-            return Math.hypot(i % side - reach, i / side - reach) <= radiusBlocks;
-        }
     }
 
     private final ArrayList<Crater> craters = new ArrayList<>();
-    /** Since the engine was made: blocks a crater dug out and blocks of its apron, queued. */
-    public long craterDug, apronBlocks;
+    /** Since the engine was made: blocks a crater dug out, queued. */
+    public long craterDug;
 
     /**
-     * A hydrothermal explosion threw out its cap: the crater and its apron are written directly, until
-     * the products stage throws ejecta. The crater is a cone from the ground down to the focus depth
-     * at its middle; the apron, the debris, stands {@code rimM} thick from one to two radii (the
-     * groundwater's {@link Groundwater#CRATER_WALL_RAD}). Its blocks are argillic rock: the deposits of
-     * hydrothermal eruptions are clay-rich breccia of the altered cap (Browne &amp; Lawless 2001). A
-     * column not read yet is asked for, and the crater waits for it. Within the feature class's share,
-     * over steps.
+     * A hydrothermal explosion threw out its cap: its crater is dug, a cone from the ground down to the
+     * focus depth at its middle (walls at the groundwater's {@link Groundwater#CRATER_WALL_RAD}). What
+     * was in it is thrown out as ejecta by the bomb field (products plan P5), which lands it. A column
+     * not read yet is asked for, and the crater waits for it. Within the feature class's share, over
+     * steps.
      */
     public void crater(Groundwater.Explosion e) {
         ScaleDomain domain = domainAt.at(e.x(), e.z());
         if (domain == null) return;
-        craters.add(new Crater(e.x(), e.z(), e.craterRadiusM() / domain.scale.horizontalMetresPerBlock(), e.focusDepthM(), e.rimM()));
+        craters.add(new Crater(e.x(), e.z(), e.craterRadiusM() / domain.scale.horizontalMetresPerBlock(), e.focusDepthM()));
     }
 
     /** Craters waiting for blocks. */
@@ -558,16 +550,10 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
             if (top == HostWorld.UNKNOWN) continue; // asked for
             double ground = scale.elevationM(top + 1);
             c.partI = i;
-            if (r <= c.radiusBlocks) {
-                // dug from the ground down to the cone's floor
-                double floorM = ground - c.depthM * (1 - r / c.radiusBlocks);
-                c.partNext = top;
-                c.partEnd = (int) Math.ceil(scale.yAtElevation(floorM) - 0.5);
-            } else {
-                // the apron, laid from the ground up
-                c.partNext = top + 1;
-                c.partEnd = (int) Math.ceil(scale.yAtElevation(ground + c.rimM) - 0.5) - 1;
-            }
+            // dug from the ground down to the cone's floor
+            double floorM = ground - c.depthM * (1 - r / c.radiusBlocks);
+            c.partNext = top;
+            c.partEnd = (int) Math.ceil(scale.yAtElevation(floorM) - 0.5);
             if (!column(c)) return false;
         }
         return true;
@@ -582,18 +568,11 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
     private boolean column(Crater c) {
         int i = c.partI;
         int x = c.x - c.reach + i % c.side, z = c.z - c.reach + i / c.side;
-        boolean dug = c.dug(i);
-        int step = dug ? -1 : 1;
-        int blocks = Math.max(0, (c.partEnd - c.partNext) * step + 1);
+        int blocks = Math.max(0, c.partNext - c.partEnd + 1);
         int now = Math.min(blocks, writes.allowance(BlockWriter.FEATURE));
-        for (int k = 0; k < now; k++, c.partNext += step) {
-            if (dug) {
-                writes.place(BlockWriter.FEATURE, x, c.partNext, z, BlockKind.AIR, BlockWriter.MODE_NATURAL);
-                craterDug++;
-            } else {
-                writes.place(BlockWriter.FEATURE, x, c.partNext, z, BlockKind.ARGILLIC, BlockWriter.MODE_FILL);
-                apronBlocks++;
-            }
+        for (int k = 0; k < now; k++, c.partNext--) {
+            writes.place(BlockWriter.FEATURE, x, c.partNext, z, BlockKind.AIR, BlockWriter.MODE_NATURAL);
+            craterDug++;
         }
         if (now < blocks) {
             writes.unmet(BlockWriter.FEATURE, blocks - now);
@@ -618,7 +597,6 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
             o.addProperty("z", c.z);
             o.addProperty("radiusBlocks", c.radiusBlocks);
             o.addProperty("depthM", c.depthM);
-            o.addProperty("rimM", c.rimM);
             o.addProperty("cursor", c.cursor);
             JsonArray open = new JsonArray();
             int n = c.side * c.side;
@@ -650,8 +628,8 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         for (JsonElement e : array) {
             if (!e.isJsonObject()) throw new IOException("a crater is not an object");
             JsonObject o = e.getAsJsonObject();
-            Json.keys(o, "crater", "x", "z", "radiusBlocks", "depthM", "rimM", "cursor", "open", "part");
-            Crater c = new Crater(Json.int32(o, "x"), Json.int32(o, "z"), Json.number(o, "radiusBlocks"), Json.number(o, "depthM"), Json.number(o, "rimM"));
+            Json.keys(o, "crater", "x", "z", "radiusBlocks", "depthM", "cursor", "open", "part");
+            Crater c = new Crater(Json.int32(o, "x"), Json.int32(o, "z"), Json.number(o, "radiusBlocks"), Json.number(o, "depthM"));
             int n = c.side * c.side;
             c.done.set(0, n);
             c.left = 0;
@@ -1129,7 +1107,6 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         if (mode == BlockWriter.MODE_ALTER) return;
         BlockKind kind = BlockKind.values()[kindOrdinal];
         if (done) reads.invalidate(x, z);
-        if (kind == BlockKind.ARGILLIC) return; // a crater's apron: nothing of a feature
         switch (kind) {
             case SULFUR, SULFUR_SPIKE -> {
                 Feature f = featureAt(x, z);
