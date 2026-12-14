@@ -213,7 +213,7 @@ class InspectorTest {
             assertEquals(InspectLayer.HEAT, inspect.find(dave).layer);
             assertTrue(inspect.control(dave, new InspectControl(InspectControl.LAYER_PREV, 0), true, 0));
             assertTrue(inspect.control(dave, new InspectControl(InspectControl.LAYER_PREV, 0), true, 0));
-            assertEquals(InspectLayer.WIND, inspect.find(dave).layer, "the cycle wraps");
+            assertEquals(InspectLayer.AIRBORNE_ASH, inspect.find(dave).layer, "the cycle wraps");
             assertFalse(inspect.control(dave, new InspectControl(InspectControl.LAYER_SET, 99), true, 0));
             assertTrue(inspect.control(dave, new InspectControl(InspectControl.PIN, 0), true, 0));
             assertEquals(2, inspect.find(dave).pins[0].x, "the looked-at block is pinned");

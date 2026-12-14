@@ -54,7 +54,7 @@ background over the next ticks; until it is done the reply says so, and you ask 
 | `/typhon list [world]` | volcanoes: mode, alert, erupting, distance. | `typhon.list` (everyone) |
 | `/typhon near [at <x> <y> <z> [world]]` | volcanoes and vents near a position, and the hazards there. | `typhon.near` (everyone) |
 | `/typhon inspect [on\|off]` | the inspect tool: live values of the block you look at. | `typhon.inspect` |
-| `/typhon inspect layer <overview\|heat\|water\|gas\|lava\|magma\|stress\|wind>` | what the tool shows. | `typhon.inspect` |
+| `/typhon inspect layer <overview\|heat\|water\|gas\|lava\|magma\|stress\|wind\|ash\|airborne_ash>` | what the tool shows. | `typhon.inspect` |
 | `/typhon inspect depth <blocks\|off>` | probe that far below the block you look at. | `typhon.inspect` |
 | `/typhon inspect overlay [on\|off]` | colour the cells around the block you look at (clients with the mod). | `typhon.inspect` |
 | `/typhon inspect pin [label] [at <x> <y> <z> [world]]` | pin the block you look at, or a position (at most 8). | `typhon.inspect` |

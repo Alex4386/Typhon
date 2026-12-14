@@ -46,6 +46,13 @@ public final class InspectSample {
      */
     public double windMPerS = Double.NaN, windFromRad = Double.NaN, jetMPerS = Double.NaN, tropopauseM = Double.NaN, heightM = Double.NaN,
             airC = Double.NaN, airPa = Double.NaN, humidity = Double.NaN, rainMPerS = Double.NaN, thunder = Double.NaN;
+    /**
+     * Fallen tephra at the column (products P7): its thickness on the ground (m), its dry load (Pa), the share that
+     * fell wet, its soluble fluoride (kg/m²), the load on a roof there (Pa, tephra and rain; NaN without one), and the
+     * ash in the air near the ground (kg/m³). NaN where nothing is known.
+     */
+    public double ashM = Double.NaN, ashLoadPa = Double.NaN, ashWetShare = Double.NaN, ashFluorideKgPerM2 = Double.NaN, roofLoadPa = Double.NaN,
+            airborneAshKgPerM3 = Double.NaN;
     /** Blocks the sample lies below the looked-at block, and the same in metres. */
     public int probeDepth;
     public double probeM;
@@ -56,7 +63,8 @@ public final class InspectSample {
             CRYSTALS = 16, SILICA = 17, OVERPRESSURE = 18, FAILURE = 19, CHAMBER_C = 20, CHAMBER_CRYSTALS = 21, LOCK_UP = 22,
             ALERT = 23, FEATURE = 24, EAST = 25, NORTH = 26, UP = 27, PROBE_M = 28, MAGMA_FLAGS = 29, STRESS = 30, STRIKE = 31, DIP = 32,
             SLIP = 33, OPENING = 34, DAMAGE = 35, FORECAST = 36, FORECAST_LOW = 37, FORECAST_HIGH = 38, WIND = 39, WIND_FROM = 40,
-            JET = 41, TROPOPAUSE = 42, HEIGHT = 43, AIR_C = 44, AIR_PA = 45, HUMIDITY = 46, RAIN = 47, THUNDER = 48, SLOTS = 49;
+            JET = 41, TROPOPAUSE = 42, HEIGHT = 43, AIR_C = 44, AIR_PA = 45, HUMIDITY = 46, RAIN = 47, THUNDER = 48, ASH = 49,
+            ASH_LOAD = 50, ASH_WET = 51, ASH_FLUORIDE = 52, ROOF_LOAD = 53, AIRBORNE_ASH = 54, SLOTS = 55;
 
     /** Names of the slots, by id: the keys of the inspect object in a reply's data. */
     public static final String[] SLOT_NAMES = {"temperatureC", "peakC", "climateC", "backgroundC", "co2Ppm", "so2Ppm", "h2sPpm", "sulfurKgPerM2",
@@ -64,7 +72,7 @@ public final class InspectSample {
             "crystalFraction", "silicaWt", "chamberOverpressurePa", "chamberFailurePa", "chamberC", "chamberCrystals", "lockUp", "alert",
             "feature", "eastM", "northM", "upM", "probeM", "magmaFlags", "stressRatio", "stressStrikeRad", "stressDipRad", "stressSlipM", "stressOpeningM",
             "stressDamage", "forecast", "forecastLowS", "forecastHighS", "windMPerS", "windFromRad", "jetMPerS", "tropopauseM", "heightM", "airC",
-            "airPa", "humidity", "rainMPerS", "thunder"};
+            "airPa", "humidity", "rainMPerS", "thunder", "ashM", "ashLoadPa", "ashWetShare", "ashFluorideKgPerM2", "roofLoadPa", "airborneAshKgPerM3"};
 
     /** The values by slot id. */
     public float[] slots() {
@@ -118,6 +126,12 @@ public final class InspectSample {
         v[HUMIDITY] = (float) humidity;
         v[RAIN] = (float) rainMPerS;
         v[THUNDER] = (float) thunder;
+        v[ASH] = (float) ashM;
+        v[ASH_LOAD] = (float) ashLoadPa;
+        v[ASH_WET] = (float) ashWetShare;
+        v[ASH_FLUORIDE] = (float) ashFluorideKgPerM2;
+        v[ROOF_LOAD] = (float) roofLoadPa;
+        v[AIRBORNE_ASH] = (float) airborneAshKgPerM3;
         return v;
     }
 
@@ -181,6 +195,12 @@ public final class InspectSample {
         humidity = at(v, HUMIDITY);
         rainMPerS = at(v, RAIN);
         thunder = at(v, THUNDER);
+        ashM = at(v, ASH);
+        ashLoadPa = at(v, ASH_LOAD);
+        ashWetShare = at(v, ASH_WET);
+        ashFluorideKgPerM2 = at(v, ASH_FLUORIDE);
+        roofLoadPa = at(v, ROOF_LOAD);
+        airborneAshKgPerM3 = at(v, AIRBORNE_ASH);
         this.probeDepth = probeDepth;
         this.volcano = volcano;
         this.reservoirId = reservoirId;

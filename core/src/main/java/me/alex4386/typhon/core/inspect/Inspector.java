@@ -276,6 +276,7 @@ public final class Inspector {
         out.alert = p == null ? -1 : p.alert().ordinal();
         stress(x, y, z, out);
         air(x, y, z, out);
+        ash(x, z, out);
         forecast(p, out);
         out.probeDepth = 0;
         out.probeM = 0;
@@ -316,6 +317,46 @@ public final class Inspector {
         out.tropopauseM = air.tropopauseM;
         me.alex4386.typhon.core.atmos.Atmosphere.sample(column, input, x, z, out.tropopauseM, runtime.clockS(), air);
         out.jetMPerS = air.windSpeed();
+    }
+
+    /**
+     * The ash layers of a sample (products P7): the raster's cell at the column (its region only where it is in
+     * memory: a read is started otherwise), the followed roof there, and the airborne ash.
+     */
+    private void ash(int x, int z, InspectSample out) {
+        out.ashM = out.ashLoadPa = out.ashWetShare = out.ashFluorideKgPerM2 = out.roofLoadPa = out.airborneAshKgPerM3 = Double.NaN;
+        var products = runtime.products;
+        var tephra = products.tephra();
+        if (tephra == null) return;
+        out.airborneAshKgPerM3 = tephra.airborneKgPerM3(x, z);
+        if (products.deposits() != null) out.roofLoadPa = products.deposits().roofLoadPa(x, z);
+        double thickness = ashM(x, z);
+        if (!(thickness == thickness)) return;
+        var ground = tephra.ground();
+        double area = cellArea(x, z), mass = ground.massKg(x, z);
+        out.ashM = thickness;
+        out.ashLoadPa = mass / area * me.alex4386.typhon.core.physics.TephraFall.G;
+        out.ashWetShare = mass > 0 ? ground.cell(me.alex4386.typhon.core.products.AshGround.WET, x, z) / mass : 0;
+        out.ashFluorideKgPerM2 = ground.cell(me.alex4386.typhon.core.products.AshGround.FLUORIDE, x, z) / area;
+    }
+
+    /** Thickness of the fallen tephra at a column (m): the raster cell's clast volume over the packing and the cell's area; NaN if not known now. */
+    private double ashM(int x, int z) {
+        var tephra = runtime.products.tephra();
+        if (tephra == null) return Double.NaN;
+        var ground = tephra.ground();
+        int tx = x >> me.alex4386.typhon.core.products.AshRaster.TILE_SHIFT, tz = z >> me.alex4386.typhon.core.products.AshRaster.TILE_SHIFT;
+        double area = cellArea(x, z);
+        if (!(area > 0) || !ground.ready(tx, tz)) return Double.NaN;
+        return ground.cell(me.alex4386.typhon.core.products.AshGround.VOLUME, x, z) / me.alex4386.typhon.core.products.AshDeposits.PACKING / area;
+    }
+
+    /** Area of a raster cell at a column (m²); NaN where the world has no scale. */
+    private double cellArea(int x, int z) {
+        var domain = runtime.domainAt(x, z);
+        if (domain == null) return Double.NaN;
+        double side = me.alex4386.typhon.core.products.AshRaster.CELL * domain.scale.metresPerBlock();
+        return side * side;
     }
 
     /** Height of a block above the datum (m) by the scale of its place; NaN where the world has none. */
@@ -492,6 +533,11 @@ public final class Inspector {
                             runtime.clockS(), air);
                     yield air.windSpeed();
                 }
+                case ASH -> ashM(x, z);
+                case AIRBORNE_ASH -> {
+                    var tephra = runtime.products.tephra();
+                    yield tephra == null ? Double.NaN : tephra.airborneKgPerM3(x, z) * 1e9;
+                }
                 case STRESS -> {
                     long key = stressKey(x, y, z);
                     Double known = o.stressed.get(key);
@@ -588,6 +634,13 @@ public final class Inspector {
             case WIND -> s.windMPerS == s.windMPerS
                     ? new Bar(f("Wind %.1f m/s%s", s.windMPerS, from(s)), layer.fraction(s.windMPerS), InspectView.WHITE)
                     : new Bar("Wind: no scale is set in this world", 0, InspectView.WHITE);
+            case ASH -> s.roofLoadPa == s.roofLoadPa
+                    ? new Bar(f("Roof load %.2f kPa", s.roofLoadPa / 1000), Math.clamp(s.roofLoadPa / 7000, 0, 1), InspectView.PINK)
+                    : s.ashM > 0 ? new Bar(f("Ash %s", length(s.ashM)), layer.fraction(s.ashM), InspectView.WHITE)
+                    : new Bar("No ash here", 0, InspectView.WHITE);
+            case AIRBORNE_ASH -> s.airborneAshKgPerM3 > 0
+                    ? new Bar(f("Airborne ash %.3g ug/m3", s.airborneAshKgPerM3 * 1e9), layer.fraction(s.airborneAshKgPerM3 * 1e9), InspectView.WHITE)
+                    : new Bar("No ash in the air", 0, InspectView.WHITE);
         };
     }
 
@@ -636,6 +689,8 @@ public final class Inspector {
             case MAGMA -> "Magma";
             case STRESS -> "Stress";
             case WIND -> "Wind";
+            case ASH -> "Ash";
+            case AIRBORNE_ASH -> "Airborne ash";
         };
     }
 
@@ -676,7 +731,17 @@ public final class Inspector {
                     s.windMPerS, from(s), s.heightM, s.jetMPerS, s.tropopauseM / 1000, s.airC, s.airPa / 100, s.humidity * 100,
                     s.rainMPerS > 0 ? f("rain %.2f mm/h%s", s.rainMPerS * 3.6e6, s.thunder > 0 ? ", thunder" : "") : s.thunder > 0 ? "thunder" : "no rain")
                     : "Wind: no scale is set in this world";
+            case ASH -> s.ashM > 0
+                    ? f("Ash %s | %.2f kPa dry | %.0f %% fell wet | fluoride %.3g mg/m2%s", length(s.ashM), s.ashLoadPa / 1000, s.ashWetShare * 100,
+                    s.ashFluorideKgPerM2 * 1e6, s.roofLoadPa == s.roofLoadPa ? f(" | roof %.2f kPa", s.roofLoadPa / 1000) : "")
+                    : s.roofLoadPa == s.roofLoadPa ? f("No fresh ash | roof %.2f kPa", s.roofLoadPa / 1000) : "No ash here";
+            case AIRBORNE_ASH -> s.airborneAshKgPerM3 > 0 ? f("Airborne ash %.3g ug/m3 near the ground", s.airborneAshKgPerM3 * 1e9) : "No ash in the air";
         };
+    }
+
+    /** A thickness as mm, cm or m. */
+    private static String length(double m) {
+        return m < 0.01 ? f("%.2f mm", m * 1000) : m < 1 ? f("%.1f cm", m * 100) : f("%.2f m", m);
     }
 
     /** Where a sample's wind comes from, as " from 270 deg", or "" in calm air. */
@@ -734,6 +799,8 @@ public final class Inspector {
             case MAGMA -> f("magma %.2f", v);
             case STRESS -> f("%.2f of strength", v);
             case WIND -> f("wind %.1f m/s", v);
+            case ASH -> "ash " + length(v);
+            case AIRBORNE_ASH -> f("airborne ash %.3g ug/m3", v);
         };
     }
 

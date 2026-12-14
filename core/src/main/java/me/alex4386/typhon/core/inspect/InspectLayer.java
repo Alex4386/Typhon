@@ -17,7 +17,11 @@ public enum InspectLayer {
     /** The volcano's stress field: load over strength, the plane, slip and damage. */
     STRESS,
     /** The air at the block: wind, the jet at the tropopause, temperature, pressure, rain. */
-    WIND;
+    WIND,
+    /** Fallen tephra at the column: thickness, load, wet share, fluoride, and the load on a roof there. */
+    ASH,
+    /** Ash in the air near the ground. */
+    AIRBORNE_ASH;
 
     private static final InspectLayer[] VALUES = values();
 
@@ -51,6 +55,8 @@ public enum InspectLayer {
             case MAGMA -> "magma";
             case STRESS -> "of strength";
             case WIND -> "m/s";
+            case ASH -> "m";
+            case AIRBORNE_ASH -> "ug/m3";
         };
     }
 
@@ -68,6 +74,8 @@ public enum InspectLayer {
             case MAGMA -> s.f.magmaFraction;
             case STRESS -> s.stressRatio;
             case WIND -> s.windMPerS;
+            case ASH -> s.ashM;
+            case AIRBORNE_ASH -> s.airborneAshKgPerM3 * 1e9;
         };
     }
 
@@ -85,6 +93,8 @@ public enum InspectLayer {
             case GAS, MAGMA, STRESS -> me.alex4386.typhon.core.visual.VisualProtocol.fractionByte(value);
             case LAVA -> (int) Math.clamp(Math.round(value * 16), 0, 255);
             case WIND -> (int) Math.clamp(Math.round(value * 4), 0, 255); // a quarter m/s per step, 64 m/s and more bright
+            case ASH -> (int) Math.clamp(Math.round(value * 1000), 0, 255); // a millimetre per step, 25.5 cm and more bright
+            case AIRBORNE_ASH -> (int) Math.clamp(Math.round(Math.log10(1 + Math.max(0, value)) * 42), 0, 255); // log: 1e6 ug/m3 bright
         };
     }
 
@@ -97,6 +107,8 @@ public enum InspectLayer {
             case GAS, MAGMA, STRESS -> Math.clamp(value, 0, 1);
             case LAVA -> Math.clamp(value / 8, 0, 1);
             case WIND -> Math.clamp(value / 50, 0, 1);
+            case ASH -> Math.clamp(value / 0.5, 0, 1);
+            case AIRBORNE_ASH -> Math.clamp(Math.log10(1 + Math.max(0, value)) / 6, 0, 1);
         };
     }
 }
