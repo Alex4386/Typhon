@@ -65,6 +65,10 @@ public final class ConfigNodes {
             "the site's", "Dissolved CO2 of the supplied magma");
     public static final ConfigNode SOURCE_SULFUR = number("source.sulfur", Kind.VOLCANO, Owner.CORE, 0, 2, "wt%", null,
             "the site's", "Dissolved sulfur of the supplied magma");
+    public static final ConfigNode SOURCE_CHLORINE = number("source.chlorine", Kind.VOLCANO, Owner.CORE, 0, 2, "wt%", null,
+            "the site's", "Cl of the supplied magma; until set, what the setting's mantle melt carries");
+    public static final ConfigNode SOURCE_FLUORINE = number("source.fluorine", Kind.VOLCANO, Owner.CORE, 0, 2, "wt%", null,
+            "the site's", "F of the supplied magma; until set, what the setting's mantle melt carries (MORB 0.01–0.03)");
 
     // ---- volcano switches of the host engines -------------------------------------------------------
 
@@ -91,6 +95,10 @@ public final class ConfigNodes {
             "inherit", "Dissolved CO2 of this vent's own magma");
     public static final ConfigNode MAGMA_SULFUR = number("magma.sulfur", Kind.VENT, Owner.CORE, 0, 2, "wt%", "source.sulfur",
             "inherit", "Dissolved sulfur of this vent's own magma");
+    public static final ConfigNode MAGMA_CHLORINE = number("magma.chlorine", Kind.VENT, Owner.CORE, 0, 2, "wt%", "source.chlorine",
+            "inherit", "Cl of this vent's own magma");
+    public static final ConfigNode MAGMA_FLUORINE = number("magma.fluorine", Kind.VENT, Owner.CORE, 0, 2, "wt%", "source.fluorine",
+            "inherit", "F of this vent's own magma");
     public static final ConfigNode LAVA_SUPPLY = number("lava.supply", Kind.VENT, Owner.CORE, 0, 1e7, "m³/s", null,
             "0", "Dense-rock flux a manual start at this vent holds; 0 = what the conduit carries at a typical overpressure");
     public static final ConfigNode ERUPTION_STYLE = add(new ConfigNode("eruption.style", Type.CHOICE, 0, 0, "",

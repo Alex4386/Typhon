@@ -26,6 +26,12 @@ public final class Site {
     public boolean crustObserved;
     /** The tectonic setting the world's terrain says the site is in, read once when the volcano was made; null if it told nothing. */
     public TectonicSetting inferred;
+    /**
+     * Cl and F of the supply set by {@code source.chlorine} and {@code source.fluorine} (wt%); NaN: what
+     * the setting's mantle melt carries ({@link MantleMelting#supply}). F varies strongly by volcano
+     * (Witham et al. 2005), so a site may carry its own.
+     */
+    public double chlorineWt = Double.NaN, fluorineWt = Double.NaN;
 
     public Site(long uid, int x, int z, Magma supply) {
         this.uid = uid;

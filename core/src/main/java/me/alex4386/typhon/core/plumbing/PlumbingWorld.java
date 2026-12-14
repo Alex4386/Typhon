@@ -965,9 +965,9 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /**
      * The metals of a cumulate cell of {@code v} m³ settled from a pool of {@code poolM3}, and of the
      * pool that is left: [cell, pool]. The cell is mush at the packing fraction: crystals at D times
-     * the melt, and melt between them (Partition). The pool is debited by mass balance. Pt + Pd and
-     * Cl, which the cells do not keep, stay in the pool: Pt + Pd go to a cumulate only through
-     * sulfide, and the Cl of the melt between the crystals is left out (flagged). MgO leaves the pool
+     * the melt, and melt between them (Partition). The pool is debited by mass balance. Pt + Pd, Cl
+     * and F, which the cells do not keep, stay in the pool: Pt + Pd go to a cumulate only through
+     * sulfide, and the Cl and F of the melt between the crystals are left out (flagged). MgO leaves the pool
      * by its D but is not kept by the cell.
      */
     static Magma.Metals[] cumulate(Magma pool, double poolM3, double v) {
@@ -980,9 +980,9 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
             cell[k] = Math.min(c, bulk[k] * poolM3 / v);
             left[k] = Math.max(0, (bulk[k] * poolM3 - cell[k] * v) / rest);
         }
-        Magma.Metals inCell = new Magma.Metals(cell[0], cell[5], cell[1], cell[2], cell[3], cell[4], 0, 0, x.fo2Dfmq());
+        Magma.Metals inCell = new Magma.Metals(cell[0], cell[5], cell[1], cell[2], cell[3], cell[4], 0, 0, 0, x.fo2Dfmq());
         Magma.Metals inPool = new Magma.Metals(left[0], left[5], left[1], left[2], left[3], left[4], x.pgePpb() * poolM3 / rest,
-                x.clWt() * poolM3 / rest, x.fo2Dfmq());
+                x.clWt() * poolM3 / rest, x.fWt() * poolM3 / rest, x.fo2Dfmq());
         return new Magma.Metals[] {inCell, inPool};
     }
 

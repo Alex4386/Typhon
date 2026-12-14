@@ -75,8 +75,10 @@ public final class Partition {
 
     // ---- magmatic fluid ----
 
-    /** Cl fluid/melt D at low Cl: about 10 (Webster 1992, Shinohara 1989 range 5–100; verify; flagged). */
-    public static final double FLUID_CL = 10;
+    /** Cl fluid/melt D at low Cl ({@link Magma#CL_FLUID_PARTITION}): the conduit degasses by the same value. */
+    public static final double FLUID_CL = Magma.CL_FLUID_PARTITION;
+    /** F fluid/melt D ({@link Magma#F_FLUID_PARTITION}): below 1, F stays in the melt. */
+    public static final double FLUID_F = Magma.F_FLUID_PARTITION;
     /**
      * Cu fluid/melt D per mol/kg of Cl in the fluid: 9.1 (Candela &amp; Holland 1984, verify). Au is
      * given the same Cl dependence (flagged: Au also travels with S, which is left out).

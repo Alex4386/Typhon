@@ -24,6 +24,7 @@ What the deep source of the volcano is supplied with. The vents' `magma.*` follo
 | `source.water` | wt% | Its dissolved water: basalt 0.5–1, andesite 2–4, rhyolite 4–6. |
 | `source.co2` | wt% | Its dissolved CO2. |
 | `source.sulfur` | wt% | Its dissolved sulfur. |
+| `source.chlorine`, `source.fluorine` | wt% | Its Cl and F. Until set, what the mantle melt of the site's setting carries (basalt about 0.01 Cl and 0.02 F). F differs a lot between volcanoes. |
 
 How much the site supplies is the setting `plumbing.supply` (m³/s).
 
@@ -34,7 +35,7 @@ from where no reservoir lies under the vent. A manual start erupts the body unde
 
 | Key | Unit | Meaning |
 |---|---|---|
-| `magma.silica`, `magma.temperature`, `magma.water`, `magma.co2`, `magma.sulfur` | wt%, °C | The magma; each follows `source.*` until set. |
+| `magma.silica`, `magma.temperature`, `magma.water`, `magma.co2`, `magma.sulfur`, `magma.chlorine`, `magma.fluorine` | wt%, °C | The magma; each follows `source.*` until set. |
 | `lava.supply` | m³/s | Dense-rock flux a manual start at this vent holds. `0`: what the conduit carries at a typical overpressure. |
 | `eruption.style` | | Guided mode only: the style `start` asks for when none is named (`hawaiian`, `strombolian`, `vulcanian`, `pelean`, `plinian`, `lava_dome`, or `none`). The solver finds the conditions for it; nothing is forced. |
 | `eruption.keepStyle` | on/off | Whether a guided eruption, or a manual one started on a style, is solved again when its surroundings change the observed style (the sea reaches the vent). |

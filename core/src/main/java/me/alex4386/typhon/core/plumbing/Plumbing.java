@@ -1704,9 +1704,9 @@ public final class Plumbing {
 
     /**
      * Gives the supply the metals its setting's mantle melt carries at the supply's silica
-     * ({@link MantleMelting#supply}), fertile where {@code reward.ores} is on. Recomputed only when the setting,
-     * the option, the silica or the water changed; what is
-     * already in the plumbing keeps what it has.
+     * ({@link MantleMelting#supply}), fertile where {@code reward.ores} is on, with the Cl and F the site
+     * sets ({@link Site#chlorineWt}). Recomputed only when the setting, the option, the silica or the water
+     * changed; what is already in the plumbing keeps what it has.
      */
     public void sourceMetals() {
         TectonicSetting setting = province();
@@ -1717,9 +1717,23 @@ public final class Plumbing {
         metalsSilica = silica;
         metalsWater = water;
         metalsFertile = fertile;
-        Magma.Metals was = site.supply.metals(), now = MantleMelting.supply(setting, silica, water, fertile);
+        supplyMetals(MantleMelting.supply(setting, silica, water, fertile));
+    }
+
+    /** Sets the Cl and F of the supply (wt%); NaN: what the mantle melt carries. */
+    public void sourceHalogens(double chlorineWt, double fluorineWt) {
+        site.chlorineWt = chlorineWt;
+        site.fluorineWt = fluorineWt;
+        metalsSetting = null; // recompute: a halogen given back to the mantle melt needs its value again
+        sourceMetals();
+    }
+
+    private void supplyMetals(Magma.Metals mantle) {
+        Magma.Metals was = site.supply.metals();
+        Magma.Metals now = mantle.withHalogens(Double.isNaN(site.chlorineWt) ? mantle.clWt() : site.chlorineWt,
+                Double.isNaN(site.fluorineWt) ? mantle.fWt() : site.fluorineWt);
         site.supply = site.supply.withMetals(now);
-        // the vent's own magma follows the supply's metals (the nodes set no metals)
+        // the vent's own magma follows the supply's metals
         if (manualMagma != null && manualMagma.metals().equals(was)) manualMagma = manualMagma.withMetals(now);
     }
 
@@ -3254,6 +3268,7 @@ public final class Plumbing {
         metals.addProperty("auPpb", t.auPpb());
         metals.addProperty("pgePpb", t.pgePpb());
         metals.addProperty("clWt", t.clWt());
+        metals.addProperty("fWt", t.fWt());
         metals.addProperty("fo2Dfmq", t.fo2Dfmq());
         o.add("metals", metals);
         return o;
@@ -3262,9 +3277,10 @@ public final class Plumbing {
     public static Magma magma(JsonObject o) throws IOException {
         Json.keys(o, "magma", "silicaWt", "temperatureC", "waterWt", "co2Wt", "sulfurWt", "crystalFraction", "metals");
         JsonObject t = Json.object(o, "metals");
-        Json.keys(t, "metals", "feoWt", "mgoWt", "niPpm", "crPpm", "cuPpm", "auPpb", "pgePpb", "clWt", "fo2Dfmq");
+        Json.keys(t, "metals", "feoWt", "mgoWt", "niPpm", "crPpm", "cuPpm", "auPpb", "pgePpb", "clWt", "fWt", "fo2Dfmq");
         Magma.Metals metals = new Magma.Metals(Json.number(t, "feoWt"), Json.number(t, "mgoWt"), Json.number(t, "niPpm"), Json.number(t, "crPpm"),
-                Json.number(t, "cuPpm"), Json.number(t, "auPpb"), Json.number(t, "pgePpb"), Json.number(t, "clWt"), Json.number(t, "fo2Dfmq"));
+                Json.number(t, "cuPpm"), Json.number(t, "auPpb"), Json.number(t, "pgePpb"), Json.number(t, "clWt"),
+                Json.number(t, "fWt"), Json.number(t, "fo2Dfmq"));
         if (!metals.finite()) throw new IOException("metals that are not numbers");
         return new Magma(Json.number(o, "silicaWt"), Json.number(o, "temperatureC"), Json.number(o, "waterWt"), Json.number(o, "co2Wt"),
                 Json.number(o, "sulfurWt"), Json.number(o, "crystalFraction"), metals);
@@ -3286,6 +3302,10 @@ public final class Plumbing {
         s.add("crust", site.crust.toJson());
         s.addProperty("crustObserved", site.crustObserved);
         s.addProperty("tectonic", site.inferred == null ? "none" : site.inferred.key());
+        JsonObject halogens = new JsonObject();
+        if (!Double.isNaN(site.chlorineWt)) halogens.addProperty("clWt", site.chlorineWt);
+        if (!Double.isNaN(site.fluorineWt)) halogens.addProperty("fWt", site.fluorineWt);
+        s.add("halogens", halogens);
         o.add("site", s);
         JsonObject src = new JsonObject();
         src.addProperty("storedM3", source.storedM3);
@@ -3410,7 +3430,7 @@ public final class Plumbing {
             if (Json.bool(left, "freezing")) freezing = world.new FreezeSweep(domainOf);
         }
         JsonObject s = Json.object(o, "site");
-        Json.keys(s, "site", "x", "z", "supply", "stressAzimuth", "crust", "crustObserved", "tectonic");
+        Json.keys(s, "site", "x", "z", "supply", "stressAzimuth", "crust", "crustObserved", "tectonic", "halogens");
         site.x = Json.int32(s, "x");
         site.z = Json.int32(s, "z");
         site.supply = magma(Json.object(s, "supply"));
@@ -3423,6 +3443,11 @@ public final class Plumbing {
             for (TectonicSetting t : TectonicSetting.values()) if (t.key().equals(tectonic)) site.inferred = t;
             if (site.inferred == null) throw new IOException("an unknown tectonic setting: " + tectonic);
         }
+        JsonObject halogens = Json.object(s, "halogens");
+        for (String key : halogens.keySet()) if (!key.equals("clWt") && !key.equals("fWt")) throw new IOException("halogens: unknown key \"" + key + "\"");
+        site.chlorineWt = halogens.has("clWt") ? Json.number(halogens, "clWt") : Double.NaN;
+        site.fluorineWt = halogens.has("fWt") ? Json.number(halogens, "fWt") : Double.NaN;
+        if (site.chlorineWt < 0 || site.fluorineWt < 0) throw new IOException("halogens below zero");
         ensureSource();
         JsonObject src = Json.object(o, "source");
         Json.keys(src, "source", "storedM3", "pressureHeld", "holdPressurePa");

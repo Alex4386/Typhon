@@ -68,8 +68,8 @@ public final class MantleMelting {
      */
     public record Melt(Magma.Metals metals, double sulfurPpm, double residueSulfide) {}
 
-    /** Batch melting of the primitive mantle to degree {@code f}, with the source's fO2 and Cl and the melt's SCSS. */
-    public static Melt batch(double f, double fo2Dfmq, double clPpm, double scssPpm) {
+    /** Batch melting of the primitive mantle to degree {@code f}, with the source's fO2, Cl and F and the melt's SCSS. */
+    public static Melt batch(double f, double fo2Dfmq, double clPpm, double fPpm, double scssPpm) {
         f = Math.clamp(f, 1e-4, 1);
         double residueSulfide = Math.max(0, (SOURCE_S_PPM - f * scssPpm) / ((1 - f) * SULFIDE_S * 1e6));
         double sulfur = residueSulfide > 0 ? scssPpm : SOURCE_S_PPM / f;
@@ -82,7 +82,7 @@ public final class MantleMelting {
                 batch(SOURCE_CU_PPM, sulfideD(residueSulfide, D_SUL_CU, D_SIL_CU), f),
                 batch(SOURCE_AU_PPB, sulfideD(residueSulfide, D_SUL_AU, D_SIL_AU), f),
                 batch(SOURCE_PGE_PPB, sulfideD(residueSulfide, D_SUL_PGE, D_SIL_PGE), f),
-                clPpm / f / 1e4, fo2Dfmq);
+                clPpm / f / 1e4, fPpm / f / 1e4, fo2Dfmq);
         return new Melt(m, sulfur, residueSulfide);
     }
 
@@ -135,7 +135,7 @@ public final class MantleMelting {
         if (fEnd >= 1) return primary;
         int steps = 200;
         double feo = primary.feoWt(), mgo = primary.mgoWt(), ni = primary.niPpm(), cr = primary.crPpm(), cu = primary.cuPpm(),
-                au = primary.auPpb(), pge = primary.pgePpb(), cl = primary.clWt();
+                au = primary.auPpb(), pge = primary.pgePpb(), cl = primary.clWt(), fl = primary.fWt();
         double f = 1;
         for (int i = 1; i <= steps; i++) {
             double next = Math.pow(fEnd, (double) i / steps), r = next / f;
@@ -148,9 +148,10 @@ public final class MantleMelting {
             au *= Math.pow(r, DC_AU - 1);
             pge *= Math.pow(r, DC_PGE - 1);
             cl /= r;
+            fl /= r;
             f = next;
         }
-        return new Magma.Metals(feo, mgo, ni, cr, cu, au, pge, cl, primary.fo2Dfmq());
+        return new Magma.Metals(feo, mgo, ni, cr, cu, au, pge, cl, fl, primary.fo2Dfmq());
     }
 
     /**
@@ -184,6 +185,7 @@ public final class MantleMelting {
         m.auPpb = primary.auPpb();
         m.pgePpb = primary.pgePpb();
         m.clWt = primary.clWt();
+        m.fWt = primary.fWt();
         m.sulfurWt = sulfurWt;
         m.fo2Dfmq = primary.fo2Dfmq();
         m.pressurePa = HOT_ZONE_PA;
@@ -199,6 +201,7 @@ public final class MantleMelting {
             m.auPpb *= Math.pow(r, DC_AU - 1);
             m.pgePpb *= Math.pow(r, DC_PGE - 1);
             m.clWt /= r;
+            m.fWt /= r;
             m.sulfurWt /= r;
             f = next;
             m.silicaWt = PRIMARY_SILICA_WT - deficitWt * Math.log(f);
@@ -207,7 +210,7 @@ public final class MantleMelting {
             Segregation.magnetite(m, 0, true);
             Segregation.sulfide(m, true);
         }
-        return new Magma.Metals(m.feoWt, m.mgoWt, m.niPpm, m.crPpm, m.cuPpm, m.auPpb, m.pgePpb, m.clWt, m.fo2Dfmq);
+        return new Magma.Metals(m.feoWt, m.mgoWt, m.niPpm, m.crPpm, m.cuPpm, m.auPpb, m.pgePpb, m.clWt, m.fWt, m.fo2Dfmq);
     }
 
     /**
@@ -237,7 +240,7 @@ public final class MantleMelting {
             f = Math.max(f, exhaustionF(SOURCE_S_PPM, PRIMARY_SCSS_PPM));
             fo2 = Math.max(fo2, FERTILE_FO2_DFMQ);
         }
-        Melt melt = batch(f, fo2, setting.clPpm, PRIMARY_SCSS_PPM);
+        Melt melt = batch(f, fo2, setting.clPpm, setting.fPpm, PRIMARY_SCSS_PPM);
         return fractionate(melt.metals(), melt.sulfurPpm() / 1e4, waterWt, silicaWt, HOT_ZONE_DEFICIT_WT);
     }
 }

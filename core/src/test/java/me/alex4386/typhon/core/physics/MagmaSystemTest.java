@@ -108,10 +108,33 @@ class MagmaSystemTest {
         ConduitInput in = new ConduitInput(5000, 2, 2700, new ConduitConfig());
         VentOutput o = Conduit.solve(in, new Magma(50, 1200, 1, 0.2, 0.1, 0), 1e7, VentEnvironment.DRY);
         assertTrue(o.h2oKgPerS > 0 && o.co2KgPerS > 0 && o.so2KgPerS + o.h2sKgPerS > 0);
-        assertEquals(o.gasKgPerS, o.h2oKgPerS + o.co2KgPerS + o.so2KgPerS + o.h2sKgPerS, 1e-9 * o.gasKgPerS);
+        assertEquals(o.gasKgPerS, o.h2oKgPerS + o.co2KgPerS + o.so2KgPerS + o.h2sKgPerS + o.hclKgPerS + o.hfKgPerS, 1e-9 * o.gasKgPerS);
         // no more of a species leaves than the magma carried
         assertTrue(o.h2oKgPerS <= o.massRateKgPerS * 0.01 * 1.0001);
         assertTrue(o.co2KgPerS <= o.massRateKgPerS * 0.002 * 1.0001);
+    }
+
+    /**
+     * Cl and F leave by their fluid/melt partitions: a basalt with more F than Cl still gives less HF
+     * than HCl (F stays in the melt), and neither halogen leaves more than the magma carried.
+     */
+    @Test
+    void aBasaltGivesLessHfThanHcl() {
+        ConduitInput in = new ConduitInput(5000, 2, 2700, new ConduitConfig());
+        Magma.Metals x = Magma.Metals.BASALT;
+        assertTrue(x.fWt() > x.clWt(), "MORB carries more F than Cl");
+        VentOutput o = Conduit.solve(in, new Magma(50, 1200, 1, 0.2, 0.1, 0), 1e7, VentEnvironment.DRY);
+        assertTrue(o.hfKgPerS > 0 && o.hclKgPerS > o.hfKgPerS, "HCl " + o.hclKgPerS + ", HF " + o.hfKgPerS);
+        assertTrue(o.hclKgPerS / Conduit.HCL_PER_CL <= o.massRateKgPerS * x.clWt() / 100);
+        assertTrue(o.hfKgPerS / Conduit.HF_PER_F <= o.massRateKgPerS * x.fWt() / 100);
+        // the same magma without halogens gives none, and the rest of the gas is unchanged
+        VentOutput none = Conduit.solve(in, new Magma(50, 1200, 1, 0.2, 0.1, 0, x.withHalogens(0, 0)), 1e7, VentEnvironment.DRY);
+        assertEquals(0, none.hclKgPerS + none.hfKgPerS);
+        assertEquals(o.h2oKgPerS, none.h2oKgPerS);
+        // a closed-system batch partition: gas holds x D C, melt (1 - x) C
+        double gas = 0.01;
+        assertEquals(gas * 10 / (gas * 10 + (1 - gas)), Magma.gasShare(gas, 10), 1e-15);
+        assertTrue(Magma.gasShare(gas, Magma.F_FLUID_PARTITION) < gas, "F is poorer in the gas than in the melt");
     }
 
     @Test

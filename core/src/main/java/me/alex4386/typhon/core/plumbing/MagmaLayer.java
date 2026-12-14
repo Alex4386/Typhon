@@ -51,7 +51,7 @@ final class MagmaLayer implements RegionLayer<MagmaLayer.Region> {
 
     @Override
     public int version() {
-        return 6;
+        return 7;
     }
 
     @Override

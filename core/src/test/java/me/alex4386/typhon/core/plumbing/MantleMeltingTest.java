@@ -12,16 +12,16 @@ class MantleMeltingTest {
     private static final double F_EXH = MantleMelting.exhaustionF(MantleMelting.SOURCE_S_PPM, SCSS);
 
     private static Magma.Metals melt(double f) {
-        return MantleMelting.batch(f, 0, 17, SCSS).metals();
+        return MantleMelting.batch(f, 0, 17, 25, SCSS).metals();
     }
 
     @Test
     void sulfideRunsOutWhereTheSourceSulfurIsAllInTheMelt() {
         assertEquals(0.25, F_EXH, 1e-12, "250 ppm S over an SCSS of 1000 ppm: inside the 0.18–0.25 of Lee et al. 2012");
-        assertTrue(MantleMelting.batch(F_EXH - 0.01, 0, 17, SCSS).residueSulfide() > 0);
-        assertEquals(0, MantleMelting.batch(F_EXH + 0.01, 0, 17, SCSS).residueSulfide());
-        assertEquals(SCSS, MantleMelting.batch(0.1, 0, 17, SCSS).sulfurPpm(), 1e-9, "saturated while sulfide is left");
-        assertEquals(MantleMelting.SOURCE_S_PPM / 0.3, MantleMelting.batch(0.3, 0, 17, SCSS).sulfurPpm(), 1e-9, "only diluted after");
+        assertTrue(MantleMelting.batch(F_EXH - 0.01, 0, 17, 25, SCSS).residueSulfide() > 0);
+        assertEquals(0, MantleMelting.batch(F_EXH + 0.01, 0, 17, 25, SCSS).residueSulfide());
+        assertEquals(SCSS, MantleMelting.batch(0.1, 0, 17, 25, SCSS).sulfurPpm(), 1e-9, "saturated while sulfide is left");
+        assertEquals(MantleMelting.SOURCE_S_PPM / 0.3, MantleMelting.batch(0.3, 0, 17, 25, SCSS).sulfurPpm(), 1e-9, "only diluted after");
     }
 
     /** Mass balance of batch melting: C0 = F C_L + (1 − F) D C_L for each metal. */
@@ -34,6 +34,7 @@ class MantleMeltingTest {
         assertEquals(MantleMelting.SOURCE_AU_PPB / (MantleMelting.D_SIL_AU + f * (1 - MantleMelting.D_SIL_AU)), m.auPpb(), 1e-9);
         assertEquals(MantleMelting.SOURCE_CR_PPM / (MantleMelting.D_CR + f * (1 - MantleMelting.D_CR)), m.crPpm(), 1e-9);
         assertEquals(17 / f / 1e4, m.clWt(), 1e-12, "Cl is incompatible");
+        assertEquals(25 / f / 1e4, m.fWt(), 1e-12, "F is incompatible");
     }
 
     @Test
@@ -70,6 +71,7 @@ class MantleMeltingTest {
         double f = MantleMelting.remainingMelt(MantleMelting.PRIMARY_SILICA_WT, 60, MantleMelting.HOT_ZONE_DEFICIT_WT);
         assertEquals(Math.exp(-12 / 15.0), f, 1e-12, "andesite at about half crystallised");
         assertEquals(primary.clWt() / f, andesite.clWt(), 1e-9, "Cl: D = 0");
+        assertEquals(primary.fWt() / f, andesite.fWt(), 1e-9, "F: D = 0");
         assertEquals(primary.cuPpm() * Math.pow(f, MantleMelting.DC_CU - 1), andesite.cuPpm(), 1e-6, "Cu: Rayleigh with D = 0.15");
         assertEquals(primary.crPpm() * Math.pow(f, MantleMelting.DC_CR - 1), andesite.crPpm(), 1e-6);
         assertTrue(andesite.niPpm() < 0.4 * primary.niPpm(), "olivine takes Ni: " + andesite.niPpm());

@@ -21,8 +21,8 @@ public final class Segregation {
 
     /** A melt's state for the saturation steps. Concentrations of the melt (crystals excluded). */
     public static final class Melt {
-        /** SiO2, dissolved H2O, total iron as FeO, MgO, dissolved S (all forms), Cl (wt%). */
-        public double silicaWt, waterWt, feoWt, mgoWt, sulfurWt, clWt;
+        /** SiO2, dissolved H2O, total iron as FeO, MgO, dissolved S (all forms), Cl, F (wt%). */
+        public double silicaWt, waterWt, feoWt, mgoWt, sulfurWt, clWt, fWt;
         /** Ni, Cr, Cu (ppm); Au, Pt + Pd (ppb). */
         public double niPpm, crPpm, cuPpm, auPpb, pgePpb;
         public double temperatureC, pressurePa, fo2Dfmq;
@@ -40,6 +40,7 @@ public final class Segregation {
             t.waterWt = Math.max(0, m.waterWt() - gas[0]) / fm;
             t.sulfurWt = Math.max(0, m.sulfurWt() - gas[2]) / fm;
             t.clWt = x.clWt() / fm;
+            t.fWt = x.fWt() / fm;
             double mgoMelt = Partition.melt(x.mgoWt(), phi, Partition.CUMULATE_MGO);
             t.feoWt = Partition.melt(x.feoWt(), phi, Partition.CUMULATE_FEO);
             t.mgoWt = mgoMelt;
@@ -251,11 +252,12 @@ public final class Segregation {
     }
 
     /**
-     * A magmatic fluid of {@code fluidKg} per kg of melt leaves: Cl by {@link Partition#FLUID_CL}, then
+     * A magmatic fluid of {@code fluidKg} per kg of melt leaves: Cl by {@link Partition#FLUID_CL} and F by
+     * {@link Partition#FLUID_F}, then
      * Cu and Au by the D that the fluid's Cl gives ({@link Partition#fluidCuD}). Each as one batch,
      * C_fluid = D C₀ R / (R + D), R = 1 / fluid. Updates the melt.
      *
-     * @return what left per kg of melt: the fluid's mass, Cl, Cu and Au
+     * @return what left per kg of melt: the fluid's mass, Cl, F, Cu and Au
      */
     public static MetalPhase fluid(Melt m, double fluidKg) {
         MetalPhase out = new MetalPhase();
@@ -263,10 +265,12 @@ public final class Segregation {
         double rf = 1 / fluidKg;
         out.massKg = fluidKg;
         out.clKg = m.clWt / 100 * take(Partition.FLUID_CL, rf);
+        out.fKg = m.fWt / 100 * take(Partition.FLUID_F, rf);
         double fluidCl = out.clKg / fluidKg, d = Partition.fluidCuD(fluidCl);
         out.cuKg = m.cuPpm * 1e-6 * take(d, rf);
         out.auKg = m.auPpb * 1e-9 * take(d, rf);
         m.clWt -= out.clKg * 100;
+        m.fWt -= out.fKg * 100;
         m.cuPpm -= out.cuKg * 1e6;
         m.auPpb -= out.auKg * 1e9;
         return out;
@@ -381,10 +385,11 @@ public final class Segregation {
     /**
      * The metals of the lower and upper crust (Rudnick &amp; Gao 2003; verify): FeOt 8.57 and 5.04,
      * MgO 7.24 and 2.48 wt%; Ni 88 and 47, Cr 215 and 92, Cu 26 and 28 ppm; Au 1.6 and 1.5,
-     * Pt + Pd 5.5 and 1.0 ppb; Cl 250 and 370 ppm. fO2 is not a property of rock here: the melt's is kept.
+     * Pt + Pd 5.5 and 1.0 ppb; Cl 250 and 370 ppm; F 570 and 557 ppm. fO2 is not a property of rock
+     * here: the melt's is kept.
      */
-    private static final Magma.Metals LOWER_CRUST = new Magma.Metals(8.57, 7.24, 88, 215, 26, 1.6, 5.5, 0.025, 0),
-            UPPER_CRUST = new Magma.Metals(5.04, 2.48, 47, 92, 28, 1.5, 1.0, 0.037, 0);
+    private static final Magma.Metals LOWER_CRUST = new Magma.Metals(8.57, 7.24, 88, 215, 26, 1.6, 5.5, 0.025, 0.057, 0),
+            UPPER_CRUST = new Magma.Metals(5.04, 2.48, 47, 92, 28, 1.5, 1.0, 0.037, 0.0557, 0);
     /** S of the lower and upper crust (wt%): 345 and 621 ppm (Rudnick &amp; Gao 2003; verify). */
     private static final double LOWER_CRUST_S = 0.0345, UPPER_CRUST_S = 0.0621;
 
@@ -408,7 +413,7 @@ public final class Segregation {
         return Double.isFinite(silicaWt) ? Math.clamp((silicaWt - LOWER_CRUST_SILICA) / (UPPER_CRUST_SILICA - LOWER_CRUST_SILICA), 0, 1) : 0.5;
     }
 
-    /** The metals, S and Cl of {@code kg} of a magma, in kg (bulk: melt and crystals). */
+    /** The metals, S, Cl and F of {@code kg} of a magma, in kg (bulk: melt and crystals). */
     public static MetalPhase contents(Magma m, double kg) {
         MetalPhase p = new MetalPhase();
         if (!(kg > 0)) return p;
@@ -422,6 +427,7 @@ public final class Segregation {
         p.auKg = kg * x.auPpb() * 1e-9;
         p.pgeKg = kg * x.pgePpb() * 1e-9;
         p.clKg = kg * x.clWt() / 100;
+        p.fKg = kg * x.fWt() / 100;
         return p;
     }
 
@@ -436,7 +442,8 @@ public final class Segregation {
         Magma.Metals y = new Magma.Metals(Math.max(0, x.feoWt() - Partition.feoOfFe(p.feKg) * k * 100), x.mgoWt(),
                 Math.max(0, x.niPpm() - p.niKg * k * 1e6), Math.max(0, x.crPpm() - p.crKg * k * 1e6),
                 Math.max(0, x.cuPpm() - p.cuKg * k * 1e6), Math.max(0, x.auPpb() - p.auKg * k * 1e9),
-                Math.max(0, x.pgePpb() - p.pgeKg * k * 1e9), Math.max(0, x.clWt() - p.clKg * k * 100), x.fo2Dfmq());
+                Math.max(0, x.pgePpb() - p.pgeKg * k * 1e9), Math.max(0, x.clWt() - p.clKg * k * 100),
+                Math.max(0, x.fWt() - p.fKg * k * 100), x.fo2Dfmq());
         return new Magma(m.silicaWt(), m.temperatureC(), m.waterWt(), m.co2Wt(), Math.max(0, m.sulfurWt() - p.sKg * k * 100),
                 m.crystalFraction(), y);
     }

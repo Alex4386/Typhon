@@ -227,6 +227,8 @@ public final class WorldVolcano {
             case "source.water": return fmt(site.waterWt());
             case "source.co2": return fmt(site.co2Wt());
             case "source.sulfur": return fmt(site.sulfurWt());
+            case "source.chlorine": return fmt(site.metals().clWt());
+            case "source.fluorine": return fmt(site.metals().fWt());
             default: break;
         }
         JsonObject o = vent == null ? null : nodesOf(vent, false);
@@ -240,10 +242,16 @@ public final class WorldVolcano {
 
     /**
      * Sets a node the core keeps; null makes a vent node follow what it inherits again. Volcano nodes
-     * ({@code source.*}) change what the deep source is supplied with from now on.
+     * ({@code source.*}) change what the deep source is supplied with from now on; null gives
+     * {@code source.chlorine} and {@code source.fluorine} back to the mantle melt.
      */
     public void node(String vent, me.alex4386.typhon.core.command.ConfigNode node, String value) {
-        if (node.kind() == me.alex4386.typhon.core.command.ConfigNode.Kind.VOLCANO) {
+        if (node.key().equals("source.chlorine") || node.key().equals("source.fluorine")) {
+            var site = plumbing.site();
+            double d = value == null ? Double.NaN : Double.parseDouble(value);
+            if (node.key().equals("source.chlorine")) plumbing.sourceHalogens(d, site.fluorineWt);
+            else plumbing.sourceHalogens(site.chlorineWt, d);
+        } else if (node.kind() == me.alex4386.typhon.core.command.ConfigNode.Kind.VOLCANO) {
             if (value == null) return;
             Magma m = plumbing.site().supply;
             double d = Double.parseDouble(value);
@@ -270,7 +278,16 @@ public final class WorldVolcano {
     /** A vent's own magma: its {@code magma.*} nodes, each following {@code source.*} unless set. Intrusions and a guided start without a reservoir use it. */
     public Magma ventMagma(String vent) {
         return new Magma(num(vent, "magma.silica"), num(vent, "magma.temperature"), num(vent, "magma.water"), num(vent, "magma.co2"),
-                num(vent, "magma.sulfur"), 0, plumbing.site().supply.metals());
+                num(vent, "magma.sulfur"), 0, ventMetals(vent));
+    }
+
+    /** The supply's metals with the Cl and F a vent sets of its own (unset, the supply's exactly, not as printed). */
+    private Magma.Metals ventMetals(String vent) {
+        Magma.Metals m = plumbing.site().supply.metals();
+        boolean cl = vent != null && nodeSet(vent, me.alex4386.typhon.core.command.ConfigNodes.MAGMA_CHLORINE);
+        boolean f = vent != null && nodeSet(vent, me.alex4386.typhon.core.command.ConfigNodes.MAGMA_FLUORINE);
+        if (!cl && !f) return m;
+        return m.withHalogens(cl ? num(vent, "magma.chlorine") : m.clWt(), f ? num(vent, "magma.fluorine") : m.fWt());
     }
 
     /** The flux a manual start at a vent holds (m³/s); 0 = what its conduit carries at a typical overpressure. */

@@ -11,14 +11,14 @@ import java.io.IOException;
  */
 public final class MetalPhase {
     /** kg of the phase, and of the elements in it. */
-    public double massKg, sKg, feKg, niKg, crKg, cuKg, auKg, pgeKg, clKg;
+    public double massKg, sKg, feKg, niKg, crKg, cuKg, auKg, pgeKg, clKg, fKg;
     /** kg of silicate melt the phase came to equilibrium with (the R factor is this over {@link #massKg}). */
     public double silicateKg;
     /** Σ kg × °C at which the phase formed: its mean temperature is this over {@link #massKg}. */
     public double formedCKg;
 
     public boolean empty() {
-        return !(massKg > 0) && !(cuKg > 0) && !(auKg > 0) && !(clKg > 0) && !(feKg > 0);
+        return !(massKg > 0) && !(cuKg > 0) && !(auKg > 0) && !(clKg > 0) && !(fKg > 0) && !(feKg > 0);
     }
 
     /** Silicate melt per kg of the phase: the cumulative R factor of Campbell &amp; Naldrett (1979). */
@@ -41,6 +41,7 @@ public final class MetalPhase {
         auKg += o.auKg * scale;
         pgeKg += o.pgeKg * scale;
         clKg += o.clKg * scale;
+        fKg += o.fKg * scale;
         silicateKg += o.silicateKg * scale;
         formedCKg += o.formedCKg * scale;
     }
@@ -61,13 +62,13 @@ public final class MetalPhase {
     }
 
     public void clear() {
-        massKg = sKg = feKg = niKg = crKg = cuKg = auKg = pgeKg = clKg = silicateKg = formedCKg = 0;
+        massKg = sKg = feKg = niKg = crKg = cuKg = auKg = pgeKg = clKg = fKg = silicateKg = formedCKg = 0;
     }
 
-    private static final String[] KEYS = {"massKg", "sKg", "feKg", "niKg", "crKg", "cuKg", "auKg", "pgeKg", "clKg", "silicateKg", "formedCKg"};
+    private static final String[] KEYS = {"massKg", "sKg", "feKg", "niKg", "crKg", "cuKg", "auKg", "pgeKg", "clKg", "fKg", "silicateKg", "formedCKg"};
 
     JsonObject toJson() {
-        double[] v = {massKg, sKg, feKg, niKg, crKg, cuKg, auKg, pgeKg, clKg, silicateKg, formedCKg};
+        double[] v = {massKg, sKg, feKg, niKg, crKg, cuKg, auKg, pgeKg, clKg, fKg, silicateKg, formedCKg};
         JsonObject o = new JsonObject();
         for (int i = 0; i < KEYS.length; i++) o.addProperty(KEYS[i], v[i]);
         return o;
@@ -85,6 +86,7 @@ public final class MetalPhase {
         p.auKg = Json.number(o, "auKg");
         p.pgeKg = Json.number(o, "pgeKg");
         p.clKg = Json.number(o, "clKg");
+        p.fKg = Json.number(o, "fKg");
         p.silicateKg = Json.number(o, "silicateKg");
         p.formedCKg = Json.number(o, "formedCKg");
         return p;

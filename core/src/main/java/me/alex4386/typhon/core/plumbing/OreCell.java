@@ -70,12 +70,12 @@ public final class OreCell {
     }
 
     private static void phase(DataOutput out, MetalPhase p) throws IOException {
-        double[] v = {p.massKg, p.sKg, p.feKg, p.niKg, p.crKg, p.cuKg, p.auKg, p.pgeKg, p.clKg, p.silicateKg, p.formedCKg};
+        double[] v = {p.massKg, p.sKg, p.feKg, p.niKg, p.crKg, p.cuKg, p.auKg, p.pgeKg, p.clKg, p.fKg, p.silicateKg, p.formedCKg};
         for (double d : v) out.writeDouble(d);
     }
 
     private static void phase(DataInput in, MetalPhase p) throws IOException {
-        double[] v = new double[11];
+        double[] v = new double[12];
         for (int i = 0; i < v.length; i++) {
             v[i] = in.readDouble();
             if (!(v[i] >= 0) || Double.isInfinite(v[i])) throw new IOException("an ore mass that cannot be");
@@ -89,7 +89,8 @@ public final class OreCell {
         p.auKg = v[6];
         p.pgeKg = v[7];
         p.clKg = v[8];
-        p.silicateKg = v[9];
-        p.formedCKg = v[10];
+        p.fKg = v[9];
+        p.silicateKg = v[10];
+        p.formedCKg = v[11];
     }
 }

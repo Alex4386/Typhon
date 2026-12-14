@@ -36,10 +36,12 @@ public final class VentOutput {
     public double ashKgPerS, plumeHeightM;
     /** Pyroclastic density currents: column collapse, dome collapse and wet base surges (kg/s). */
     public double pdcKgPerS;
-    /** Gas released at the vent (kg/s): the sum of the four species below. */
+    /** Gas released at the vent (kg/s): the sum of the six species below. */
     public double gasKgPerS;
     /** Water vapour, carbon dioxide, sulfur dioxide and hydrogen sulfide released at the vent (kg/s). */
     public double h2oKgPerS, co2KgPerS, so2KgPerS, h2sKgPerS;
+    /** Hydrogen chloride and hydrogen fluoride released at the vent (kg/s): the Cl and F of the magma that left with the gas. */
+    public double hclKgPerS, hfKgPerS;
     /** Magma fragmented by external water (kg/s) and the water/magma mass ratio. */
     public double wetKgPerS, waterMagmaRatio;
     /** Height of the fountain or jet (m). */
@@ -78,6 +80,8 @@ public final class VentOutput {
         co2KgPerS *= factor;
         so2KgPerS *= factor;
         h2sKgPerS *= factor;
+        hclKgPerS *= factor;
+        hfKgPerS *= factor;
         wetKgPerS *= factor;
         drainM3PerS *= factor;
         return this;
@@ -120,6 +124,8 @@ public final class VentOutput {
         co2KgPerS += weight * o.co2KgPerS;
         so2KgPerS += weight * o.so2KgPerS;
         h2sKgPerS += weight * o.h2sKgPerS;
+        hclKgPerS += weight * o.hclKgPerS;
+        hfKgPerS += weight * o.hfKgPerS;
         wetKgPerS += weight * o.wetKgPerS;
         drainM3PerS += weight * o.drainM3PerS;
         return this;

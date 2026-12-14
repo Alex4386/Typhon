@@ -7,6 +7,9 @@ package me.alex4386.typhon.core.physics;
 public final class Conduit {
     private Conduit() {}
 
+    /** kg of HCl per kg of Cl, and of HF per kg of F (molar masses 36.46 / 35.45 and 20.01 / 19.00). */
+    static final double HCL_PER_CL = 36.46 / 35.45, HF_PER_F = 20.006 / 18.998;
+
     public static VentOutput solve(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
         VentOutput o = new VentOutput();
         ConduitConfig c = in.config();
@@ -164,7 +167,12 @@ public final class Conduit {
         double so2Share = Math.clamp((m.temperatureC() - 100) / 300, 0, 1);
         o.so2KgPerS = sulfur * so2Share * 64.07 / 32.065;
         o.h2sKgPerS = sulfur * (1 - so2Share) * 34.08 / 32.065;
-        o.gasKgPerS = o.h2oKgPerS + o.co2KgPerS + o.so2KgPerS + o.h2sKgPerS;
+        // Cl and F leave the same way, by their fluid/melt partitions; at magmatic temperature they are HCl and HF
+        double[] halogenWt = new double[2];
+        m.exsolvedHalogens(ambient, halogenWt);
+        o.hclKgPerS = erupted * halogenWt[0] / 100 * HCL_PER_CL;
+        o.hfKgPerS = erupted * halogenWt[1] / 100 * HF_PER_F;
+        o.gasKgPerS = o.h2oKgPerS + o.co2KgPerS + o.so2KgPerS + o.h2sKgPerS + o.hclKgPerS + o.hfKgPerS;
         o.magmaDensityKgPerM3 = rho;
         o.ascentSpeedMPerS = speed;
         o.drivingPressurePa = drive;

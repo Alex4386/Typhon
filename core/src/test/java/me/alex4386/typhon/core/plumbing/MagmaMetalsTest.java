@@ -15,8 +15,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The metals tracer: kept in volcano.json and magma.cells, and carried by mixing alone (step 8 of the palette note). */
 class MagmaMetalsTest {
-    private static final Magma.Metals RICH = new Magma.Metals(12, 9, 300, 600, 150, 4, 10, 0.05, 1.5);
-    private static final Magma.Metals POOR = new Magma.Metals(6, 2, 20, 30, 40, 0.5, 0.2, 0.2, -0.5);
+    private static final Magma.Metals RICH = new Magma.Metals(12, 9, 300, 600, 150, 4, 10, 0.05, 0.1, 1.5);
+    private static final Magma.Metals POOR = new Magma.Metals(6, 2, 20, 30, 40, 0.5, 0.2, 0.2, 0.01, -0.5);
 
     @Test
     void metalsSurviveTheJson() throws IOException {
@@ -56,6 +56,7 @@ class MagmaMetalsTest {
         assertEquals(0.75 * 9 + 0.25 * 2, m.mgoWt(), 1e-9);
         assertEquals(0.75 * 10 + 0.25 * 0.2, m.pgePpb(), 1e-9);
         assertEquals(0.75 * 0.05 + 0.25 * 0.2, m.clWt(), 1e-9);
+        assertEquals(0.75 * 0.1 + 0.25 * 0.01, m.fWt(), 1e-9, "F mixes by volume like Cl: its mass is kept");
         assertEquals(0.75 * 1.5 + 0.25 * -0.5, m.fo2Dfmq(), 1e-9);
     }
 
@@ -83,6 +84,7 @@ class MagmaMetalsTest {
         assertNotNull(read);
         int i = sec.domain.grid.cell(0, y, 0);
         assertEquals(sec.metals(i, Magma.Metals.BASALT), read.metals(i, Magma.Metals.BASALT));
+        assertEquals(RICH.fWt(), read.metals(i, RICH).fWt(), "F is the body's: the cells keep what they are given");
         assertEquals(me.alex4386.typhon.core.platform.HostWorld.AXIS_Z, read.sheetAxis[7]);
         assertEquals(52f, read.sheetSilica[7]);
     }
@@ -133,6 +135,7 @@ class MagmaMetalsTest {
         cell.sulfide.massKg = 3e7;
         cell.sulfide.niKg = 1e6;
         cell.oxide.crKg = 5e3;
+        cell.sulfide.fKg = 7;
         sec.ore = new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
         sec.ore.put(i, cell);
         MagmaLayer layer = new MagmaLayer(rig.domains);

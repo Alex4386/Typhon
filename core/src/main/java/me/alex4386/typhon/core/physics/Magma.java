@@ -41,38 +41,45 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
      * @param auPpb Au (ppb)
      * @param pgePpb Pt + Pd (ppb)
      * @param clWt Cl (wt%)
+     * @param fWt F (wt%)
      * @param fo2Dfmq oxygen fugacity, log units relative to the FMQ buffer
      */
     public record Metals(double feoWt, double mgoWt, double niPpm, double crPpm, double cuPpm, double auPpb, double pgePpb,
-                         double clWt, double fo2Dfmq) {
+                         double clWt, double fWt, double fo2Dfmq) {
         /**
          * Mean mid-ocean ridge basalt, what a magma carries where nothing else is known. FeO, MgO,
          * Ni, Cr and Cu: Gale et al. 2013 (G-cubed 14:489, all-MORB mean); Au, Pt + Pd: about 1 ppb
-         * each (Jenner et al. 2010 range); Cl: 0.01 wt% (uncontaminated MORB glass); fO2: FMQ + 0.1
+         * each (Jenner et al. 2010 range); Cl: 0.01 wt% (uncontaminated MORB glass); F: 0.02 wt%,
+         * inside the 100–300 ppm of MORB glass (Saal et al. 2002, Nature 419:451); fO2: FMQ + 0.1
          * (Cottrell & Kelley 2011, EPSL 305:270). Cited from memory: verify.
          */
-        public static final Metals BASALT = new Metals(10.4, 7.6, 100, 250, 80, 1, 1, 0.01, 0.1);
+        public static final Metals BASALT = new Metals(10.4, 7.6, 100, 250, 80, 1, 1, 0.01, 0.02, 0.1);
 
         /** {@code a} and {@code b} mixed in the proportions {@code fa} and {@code fb} (summing to 1). fO2 mixes linearly in log units: an approximation. */
         public static Metals mix(Metals a, double fa, Metals b, double fb) {
             if (a.equals(b)) return a;
             return new Metals(a.feoWt * fa + b.feoWt * fb, a.mgoWt * fa + b.mgoWt * fb, a.niPpm * fa + b.niPpm * fb,
                     a.crPpm * fa + b.crPpm * fb, a.cuPpm * fa + b.cuPpm * fb, a.auPpb * fa + b.auPpb * fb,
-                    a.pgePpb * fa + b.pgePpb * fb, a.clWt * fa + b.clWt * fb, a.fo2Dfmq * fa + b.fo2Dfmq * fb);
+                    a.pgePpb * fa + b.pgePpb * fb, a.clWt * fa + b.clWt * fb, a.fWt * fa + b.fWt * fb, a.fo2Dfmq * fa + b.fo2Dfmq * fb);
         }
 
         /** With the five metals the cells keep per cell ({@code MagmaCells.Section}) replaced. */
         public Metals withCellMetals(double feoWt, double niPpm, double crPpm, double cuPpm, double auPpb) {
-            return new Metals(feoWt, mgoWt, niPpm, crPpm, cuPpm, auPpb, pgePpb, clWt, fo2Dfmq);
+            return new Metals(feoWt, mgoWt, niPpm, crPpm, cuPpm, auPpb, pgePpb, clWt, fWt, fo2Dfmq);
         }
 
         public Metals withFo2(double fo2Dfmq) {
-            return new Metals(feoWt, mgoWt, niPpm, crPpm, cuPpm, auPpb, pgePpb, clWt, fo2Dfmq);
+            return new Metals(feoWt, mgoWt, niPpm, crPpm, cuPpm, auPpb, pgePpb, clWt, fWt, fo2Dfmq);
+        }
+
+        /** With the halogens replaced: Cl and F (wt%). */
+        public Metals withHalogens(double clWt, double fWt) {
+            return new Metals(feoWt, mgoWt, niPpm, crPpm, cuPpm, auPpb, pgePpb, clWt, fWt, fo2Dfmq);
         }
 
         public boolean finite() {
             return Double.isFinite(feoWt) && Double.isFinite(mgoWt) && Double.isFinite(niPpm) && Double.isFinite(crPpm) && Double.isFinite(cuPpm)
-                    && Double.isFinite(auPpb) && Double.isFinite(pgePpb) && Double.isFinite(clWt) && Double.isFinite(fo2Dfmq);
+                    && Double.isFinite(auPpb) && Double.isFinite(pgePpb) && Double.isFinite(clWt) && Double.isFinite(fWt) && Double.isFinite(fo2Dfmq);
         }
     }
 
@@ -139,6 +146,35 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
     /** Gas/melt partition coefficient of sulfur by mass: 30 in mafic to 300 in silicic melt, log-interpolated (literature range, uncertain). */
     public static double sulfurPartition(double silicaWt) {
         return 30 * Math.pow(10, felsic(silicaWt));
+    }
+
+    /** Cl fluid/melt partition coefficient by mass at low Cl: about 10 (Webster 1992; Shinohara 1989, range 5–100; verify; flagged). */
+    public static final double CL_FLUID_PARTITION = 10;
+    /**
+     * F fluid/melt partition coefficient by mass: below 1, so F stays in the melt while Cl leaves
+     * (Carroll &amp; Webster 1994, Rev. Mineral. 30:231; Webster 1990: 0.1–1 in silicic melts; verify).
+     * 0.3, inside that range, flagged until verified against the review of Aiuppa et al. 2009 (Chem. Geol. 263:1).
+     */
+    public static final double F_FLUID_PARTITION = 0.3;
+
+    /**
+     * Cl and F that are gas at a pressure (wt% of the magma each, into {@code out[0..1]}): each by its
+     * fluid/melt partition into the H2O and CO2 that left, closed system, as sulfur in {@link #exsolved}.
+     */
+    public void exsolvedHalogens(double pressurePa, double[] out) {
+        double h2o = Math.max(0, waterWt - waterSolubilityWt(pressurePa));
+        double co2 = Math.max(0, co2Wt - co2SolubilityWt(pressurePa));
+        double gas = Math.min(1, (h2o + co2) / 100);
+        out[0] = gasShare(gas, CL_FLUID_PARTITION) * metals.clWt();
+        out[1] = gasShare(gas, F_FLUID_PARTITION) * metals.fWt();
+    }
+
+    /**
+     * Share of an element in a gas of mass fraction x at fluid/melt partition D: the gas holds x D C
+     * and the melt (1 − x) C, so the share is x D / (1 + x (D − 1)).
+     */
+    public static double gasShare(double gas, double d) {
+        return gas > 0 ? gas * d / (1 + gas * (d - 1)) : 0;
     }
 
     /** Dry melt density (kg/m³): 2750 at 48 wt% SiO2 falling by 10 per wt%, within 2300..2800. */

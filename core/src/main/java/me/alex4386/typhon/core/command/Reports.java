@@ -517,7 +517,8 @@ public final class Reports {
         Reply.Builder b = Reply.of();
         VentOutput sum = new VentOutput();
         for (ConduitState c : v.plumbing.conduits()) sum.add(c.lastOutput, 1);
-        b.line("At the vents now: H2O %.3g, CO2 %.3g, SO2 %.3g, H2S %.3g kg/s", sum.h2oKgPerS, sum.co2KgPerS, sum.so2KgPerS, sum.h2sKgPerS);
+        b.line("At the vents now: H2O %.3g, CO2 %.3g, SO2 %.3g, H2S %.3g, HCl %.3g, HF %.3g kg/s", sum.h2oKgPerS, sum.co2KgPerS, sum.so2KgPerS,
+                sum.h2sKgPerS, sum.hclKgPerS, sum.hfKgPerS);
         b.line("Left the bodies so far: H2O %.4g, CO2 %.4g, S %.4g kg", budget.get(MagmaBudget.OUTGASSED, MagmaBudget.H2O),
                 budget.get(MagmaBudget.OUTGASSED, MagmaBudget.CO2), budget.get(MagmaBudget.OUTGASSED, MagmaBudget.SULFUR));
         b.line("Surface flux (unrest): %.3g kg/s", v.plumbing.unrest().gasFluxKgPerS());
@@ -526,6 +527,8 @@ public final class Reports {
         o.addProperty("co2KgPerS", sum.co2KgPerS);
         o.addProperty("so2KgPerS", sum.so2KgPerS);
         o.addProperty("h2sKgPerS", sum.h2sKgPerS);
+        o.addProperty("hclKgPerS", sum.hclKgPerS);
+        o.addProperty("hfKgPerS", sum.hfKgPerS);
         o.addProperty("outgassedH2oKg", budget.get(MagmaBudget.OUTGASSED, MagmaBudget.H2O));
         o.addProperty("outgassedCo2Kg", budget.get(MagmaBudget.OUTGASSED, MagmaBudget.CO2));
         o.addProperty("outgassedSulfurKg", budget.get(MagmaBudget.OUTGASSED, MagmaBudget.SULFUR));

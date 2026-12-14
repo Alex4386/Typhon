@@ -278,6 +278,35 @@ class CommandTreeTest {
         assertEquals(100, v.settings.get(Settings.SPEED_SUCCESSION));
     }
 
+    /** Cl and F are magma inputs like the rest: the site's until set, kept when the supply is computed again, and saved. */
+    @Test
+    void chlorineAndFluorineAreTunableLikeTheOtherMagmaInputs() throws Exception {
+        run(console, "typhon create Etna manual at 0 100 0 w");
+        WorldVolcano v = host.runtime.volcano("Etna");
+        double mantleF = v.plumbing.site().supply.metals().fWt();
+        assertTrue(mantleF > 0, "the mantle melt carries F");
+        assertTrue(run(console, "volcano Etna vent main set magma.fluorine").lines().get(0).contains("inherited from source.fluorine"));
+        assertTrue(run(console, "volcano Etna set source.fluorine 0.15").ok());
+        assertEquals(0.15, v.plumbing.site().supply.metals().fWt(), 1e-12);
+        assertEquals(0.15, v.ventMagma("main").metals().fWt(), 1e-12, "the vent follows the site");
+        // the supply's metals computed again (new silica) keep the F the site set
+        assertTrue(run(console, "volcano Etna set source.silica 58").ok());
+        assertEquals(0.15, v.plumbing.site().supply.metals().fWt(), 1e-12);
+        assertTrue(run(console, "volcano Etna vent main set magma.chlorine 0.4").ok());
+        assertEquals(0.4, v.ventMagma("main").metals().clWt(), 1e-12);
+        assertEquals(0.15, v.ventMagma("main").metals().fWt(), 1e-12);
+        assertTrue(run(console, "volcano Etna vent main set magma.chlorine inherit").ok());
+        assertEquals(v.plumbing.site().supply.metals().clWt(), v.ventMagma("main").metals().clWt());
+        assertFalse(run(console, "volcano Etna set source.fluorine 3").ok(), "out of range");
+        // saved with the site
+        String json = v.plumbing.toJson().toString();
+        v.plumbing.site().fluorineWt = Double.NaN;
+        v.plumbing.load(com.google.gson.JsonParser.parseString(json).getAsJsonObject());
+        assertEquals(0.15, v.plumbing.site().fluorineWt);
+        assertTrue(Double.isNaN(v.plumbing.site().chlorineWt), "Cl was never set on the site");
+        assertEquals(json, v.plumbing.toJson().toString());
+    }
+
     @Test
     void theThreeModesStartTheirOwnWay() {
         run(console, "typhon create Etna manual at 0 100 0 w");

@@ -159,6 +159,18 @@ class SegregationTest {
         assertEquals(0.3 - b.clKg * 100, rich.clWt, 1e-12);
     }
 
+    /** F partitions into the fluid far less than Cl (D below 1 against about 10): it stays in the melt, and its mass is kept. */
+    @Test
+    void theFluidTakesLittleFluorine() {
+        Segregation.Melt m = arcAndesite();
+        m.clWt = 0.1;
+        m.fWt = 0.1;
+        MetalPhase out = Segregation.fluid(m, 0.02);
+        assertTrue(out.fKg > 0 && out.fKg < 0.1 * out.clKg, "F " + out.fKg + " against Cl " + out.clKg);
+        assertEquals(0.1, m.fWt + out.fKg * 100, 1e-12, "the melt lost what the fluid took");
+        assertEquals(0.1, m.clWt + out.clKg * 100, 1e-12);
+    }
+
     // ---- a body ----
 
     private static PlumbingRig rig() {
@@ -173,9 +185,9 @@ class SegregationTest {
         return rig.plumbing.reservoirs().get(0);
     }
 
-    /** FeO, Ni, Cr, Cu, Au (as kept per cell) times volume, and Pt + Pd and Cl. */
+    /** FeO, Ni, Cr, Cu, Au (as kept per cell) times volume, and Pt + Pd, Cl and F. */
     private static double[] perVolume(Magma.Metals m, double v) {
-        return new double[] {m.feoWt() * v, m.niPpm() * v, m.crPpm() * v, m.cuPpm() * v, m.auPpb() * v, m.pgePpb() * v, m.clWt() * v};
+        return new double[] {m.feoWt() * v, m.niPpm() * v, m.crPpm() * v, m.cuPpm() * v, m.auPpb() * v, m.pgePpb() * v, m.clWt() * v, m.fWt() * v};
     }
 
     @Test
@@ -203,14 +215,14 @@ class SegregationTest {
             cumulateCu += cell[3];
             cumulateV += v;
         }
-        for (int k = 0; k < 7; k++) assertEquals(before[k], after[k], 1e-6 * Math.abs(before[k]), "metal " + k + " is kept");
+        for (int k = 0; k < 8; k++) assertEquals(before[k], after[k], 1e-6 * Math.abs(before[k]), "metal " + k + " is kept");
         assertTrue(cumulateNi / cumulateV > r.magma.metals().niPpm(), "olivine takes Ni into the cumulate");
         assertTrue(cumulateCu / cumulateV < r.magma.metals().cuPpm(), "Cu stays in the melt");
         assertEquals(before[5], r.magma.metals().pgePpb() * r.volumeM3, 1e-6 * before[5], "Pt + Pd go to a cumulate only through sulfide: the pool keeps them");
     }
 
     private static double[] kg(MetalPhase... phases) {
-        double[] sum = new double[7];
+        double[] sum = new double[9];
         for (MetalPhase p : phases) {
             sum[0] += p.feKg;
             sum[1] += p.niKg;
@@ -219,6 +231,8 @@ class SegregationTest {
             sum[4] += p.auKg;
             sum[5] += p.pgeKg;
             sum[6] += p.sKg;
+            sum[7] += p.clKg;
+            sum[8] += p.fKg;
         }
         return sum;
     }
@@ -234,7 +248,7 @@ class SegregationTest {
         PlumbingRig rig = rig();
         Reservoir r = body(rig);
         r.excessM3 = 0;
-        Magma.Metals arc = new Magma.Metals(9, 3, 30, 50, 100, 2, 1, 0.1, 1.5);
+        Magma.Metals arc = new Magma.Metals(9, 3, 30, 50, 100, 2, 1, 0.1, 0.05, 1.5);
         r.magma = new Magma(60, 1000, 3, 0, 0.1, 0.2, arc);
         double[] before = held(r);
         for (int i = 0; i < 30; i++) Segregation.step(r, r.lithostaticPa, 86400, 1e6, 0.002);
@@ -244,13 +258,14 @@ class SegregationTest {
         // C_sul / C_melt = D R / (R + D), at least D / 2 where R ≥ D, as for this batch
         assertTrue(r.sulfide.cuKg / r.sulfide.massKg > 0.5 * Partition.SULFIDE_CU * r.magma.metals().cuPpm() * 1e-6, "the sulfide is rich in Cu");
         double[] mid = held(r);
-        for (int k = 0; k < 7; k++) assertEquals(before[k], mid[k], 1e-9 * Math.abs(before[k]), "element " + k + " through saturation");
+        assertTrue(r.fluid.fKg > 0 && r.fluid.clKg > 0, "the fluid took Cl and F");
+        for (int k = 0; k < 9; k++) assertEquals(before[k], mid[k], 1e-9 * Math.abs(before[k]), "element " + k + " through saturation");
         double out = 0.2 * r.volumeM3;
         r.excessM3 -= out;
         r.withdraw(out, null);
         assertTrue(r.erupted.cuKg > 0);
         double[] after = held(r);
-        for (int k = 0; k < 7; k++) assertEquals(before[k], after[k], 1e-9 * Math.abs(before[k]), "element " + k + " through eruption");
+        for (int k = 0; k < 9; k++) assertEquals(before[k], after[k], 1e-9 * Math.abs(before[k]), "element " + k + " through eruption");
     }
 
     /** Basalt below its SCSS and its magnetite product separates nothing, so nothing segregates and no floor is left. */
@@ -321,6 +336,8 @@ class SegregationTest {
         r.sulfide.massKg = 1e6;
         r.sulfide.cuKg = 3e4;
         r.oxideSuspended.feKg = 2e5;
+        r.fluid.clKg = 4e3;
+        r.fluid.fKg = 5e2;
         r.floorX = 3;
         r.floorY = -40;
         r.floorZ = -7;
@@ -328,6 +345,7 @@ class SegregationTest {
         Reservoir back = Reservoir.fromJson(o);
         assertEquals(r.sulfide.toJson(), back.sulfide.toJson());
         assertEquals(r.oxideSuspended.toJson(), back.oxideSuspended.toJson());
+        assertEquals(5e2, back.fluid.fKg);
         assertEquals(-40, back.floorY);
     }
 
