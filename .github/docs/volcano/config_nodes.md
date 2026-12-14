@@ -49,11 +49,6 @@ These nodes belong to engines only the Paper plugin has. The Fabric mod does not
 | `lava.allowPickUp` | volcano | Whether players may take the volcano's lava with a bucket. |
 | `recovery.enabled` | volcano, vent | Whether plants return to cooled ground. A vent follows the volcano until set. |
 | `recovery.soilChance`, `recovery.treeChance` | volcano | Chance per pass that rock weathers to soil, and that a tree grows. Legacy random rolls, kept until the succession stage replaces them. |
-| `bombs.power.min`, `bombs.power.max` | vent | Explosion power of a landing bomb. |
-| `bombs.radius.min`, `bombs.radius.max` | vent | Bomb radius (blocks). |
-| `bombs.interval` | vent | Ticks between two bomb salvos. |
-| `bombs.baseY` | vent | Height bombs are launched from; `auto`: the summit. See [baseY](eruption.md#basey-of-the-vent). |
-| `bombs.count.min`, `bombs.count.max` | vent | Bombs of one manual explosion. |
 | `explosion.size`, `explosion.damageSize` | vent | Power of the explosions at the vent, and of those that break blocks. |
 | `vent.radius` | vent | Crater radius (blocks). |
 | `vent.shape` | vent | `crater` or `fissure`. Changing it never changes the angle. See [Vent shape](vents.md#vent-shape). |

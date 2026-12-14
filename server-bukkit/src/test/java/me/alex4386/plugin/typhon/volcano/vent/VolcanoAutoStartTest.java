@@ -29,7 +29,7 @@ class VolcanoAutoStartTest {
         }
         for (String key : new String[] {"source.silica", "source.temperature", "source.water"})
             assertNotNull(me.alex4386.typhon.core.command.ConfigNodes.get(me.alex4386.typhon.core.command.ConfigNode.Kind.VOLCANO, key), key);
-        for (String key : new String[] {"eruption.style", "lava.supply", "magma.silica", "magma.water", "bombs.power.min", "vent.shape"})
+        for (String key : new String[] {"eruption.style", "lava.supply", "magma.silica", "magma.water", "explosion.size", "vent.shape"})
             assertNotNull(me.alex4386.typhon.core.command.ConfigNodes.get(me.alex4386.typhon.core.command.ConfigNode.Kind.VENT, key), key);
     }
 

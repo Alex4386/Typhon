@@ -109,22 +109,6 @@ public final class ConfigNodes {
 
     // ---- a vent's host engines (Paper) ------------------------------------------------------------------
 
-    public static final ConfigNode BOMBS_POWER_MIN = number("bombs.power.min", Kind.VENT, Owner.HOST, 0, 100, "", null, "1",
-            "Smallest explosion power of a landing bomb (a legacy range, flagged)");
-    public static final ConfigNode BOMBS_POWER_MAX = number("bombs.power.max", Kind.VENT, Owner.HOST, 0, 100, "", null, "1",
-            "Largest explosion power of a landing bomb (a legacy range, flagged)");
-    public static final ConfigNode BOMBS_RADIUS_MIN = integer("bombs.radius.min", Kind.VENT, Owner.HOST, 0, 64, "blocks", "1",
-            "Smallest bomb radius (a legacy range, flagged)");
-    public static final ConfigNode BOMBS_RADIUS_MAX = integer("bombs.radius.max", Kind.VENT, Owner.HOST, 0, 64, "blocks", "1",
-            "Largest bomb radius (a legacy range, flagged)");
-    public static final ConfigNode BOMBS_INTERVAL = integer("bombs.interval", Kind.VENT, Owner.HOST, 0, 72000, "ticks", "20",
-            "Ticks between two bomb salvos (a legacy timer, flagged)");
-    public static final ConfigNode BOMBS_BASE_Y = add(new ConfigNode("bombs.baseY", Type.AUTO, -30_000_000, 30_000_000, "Y",
-            "Height bombs are launched from; auto: the vent's summit", Kind.VENT, Owner.HOST, null, null, "auto"));
-    public static final ConfigNode BOMBS_COUNT_MIN = integer("bombs.count.min", Kind.VENT, Owner.HOST, 0, 10_000, "bombs", "0",
-            "Fewest bombs of one manual explosion");
-    public static final ConfigNode BOMBS_COUNT_MAX = integer("bombs.count.max", Kind.VENT, Owner.HOST, 0, 10_000, "bombs", "0",
-            "Most bombs of one manual explosion");
     public static final ConfigNode EXPLOSION_SIZE = integer("explosion.size", Kind.VENT, Owner.HOST, 0, 100, "", "1",
             "Power of the explosions at the vent");
     public static final ConfigNode EXPLOSION_DAMAGE_SIZE = integer("explosion.damageSize", Kind.VENT, Owner.HOST, 0, 100, "", "0",

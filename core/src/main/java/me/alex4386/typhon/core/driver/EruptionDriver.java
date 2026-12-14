@@ -44,16 +44,15 @@ public final class EruptionDriver {
     public record Tick(VentOutput vent, Unrest unrest, boolean started, boolean ended, Alert alert, boolean quake) {}
 
     /** Blocks the host's engines have placed so far, by product; only the differences between calls matter. */
-    public record Placed(long lava, long bombs, long ash) {}
+    public record Placed(long lava, long ash) {}
 
     /**
      * What the host's engines should do until the next step.
      *
      * @param lavaBlocksPerS lava and dome supply at the vent (blocks per real second)
-     * @param bombs bombs to throw now
      * @param pdc whether ash is owed and pyroclastic flows are running
      */
-    public record Feed(double lavaBlocksPerS, int bombs, boolean pdc) {}
+    public record Feed(double lavaBlocksPerS, boolean pdc) {}
 
     /** The conduit coefficients of every vent of the volcano, as its settings say: refreshed by the plumbing at each step. */
     public final ConduitConfig config;
@@ -67,61 +66,37 @@ public final class EruptionDriver {
         this.config = config;
     }
 
-    /** Erupted volume (blocks) the host has not placed in the world yet: lava and dome, bombs, ash and flows. */
-    private double lavaOwed = 0, bombOwed = 0, ashOwed = 0;
+    /** Erupted volume (blocks) the host has not placed in the world yet: lava and dome, and flows. Bombs are core's (products P3). */
+    private double lavaOwed = 0, ashOwed = 0;
     /** The host's placed-block counters at the last step. */
-    private Placed seen = new Placed(0, 0, 0);
-    /** Bombs handed to the host in this eruption, and its bomb counter when the eruption was taken over. */
-    private long bombsThrown = 0, bombStart = 0;
+    private Placed seen = new Placed(0, 0);
 
     /** From here the eruption is ours to feed; nothing is owed and what is already placed is not ours. */
     public void takeOver(Placed placed) {
-        lavaOwed = bombOwed = ashOwed = 0;
+        lavaOwed = ashOwed = 0;
         seen = placed;
-        bombStart = placed.bombs();
-        bombsThrown = 0;
     }
 
     /**
      * Books a stretch of output as volume owed to the world and says how to feed the host's engines.
      * The erupted volume is owed in blocks; what the engines report as placed pays it off. An engine
-     * unit (a lava source that spreads, a bomb, a plume) places an unknown number of blocks, so each
-     * engine is fed only while its debt is open.
-     * shortcut: on/off control, so the placed volume runs ahead by what is already under way (one bomb,
-     * one plume, the lava still spreading); feed in proportion to a measured blocks-per-unit if that shows.
+     * unit (a lava source that spreads, a flow) places an unknown number of blocks, so each engine is
+     * fed only while its debt is open. Bombs are not the host's: core lands them (products P3).
+     * shortcut: on/off control, so the placed volume runs ahead by what is already under way (the lava
+     * still spreading, a flow); feed in proportion to a measured blocks-per-unit if that shows.
      *
      * @param seconds physical time the output lasted, and {@code ticks} the server ticks that took
      * @param placed the engines' counters now
-     * @param bombsUnderWay bombs queued or flying
-     * @param bombRoom most bombs the host can still take before the next step
-     * @param bombRadiusBlocks radius a bomb is assumed to have until the first ones have landed
      */
-    public Feed feed(VentOutput out, GeoScale scale, double seconds, long ticks, Placed placed,
-            int bombsUnderWay, long bombRoom, double bombRadiusBlocks) {
+    public Feed feed(VentOutput out, GeoScale scale, double seconds, long ticks, Placed placed) {
         double lava = scale.cubicMetresToBlocks((out.lavaM3PerS() + out.domeM3PerS()) * seconds);
         lavaOwed += lava - Math.max(0, placed.lava() - seen.lava()); // the dome's counter starts again with a new dome
-        bombOwed += scale.cubicMetresToBlocks(out.bombKgPerS / config.clastDensityKgPerM3 * seconds)
-                - (placed.bombs() - seen.bombs());
         // the column's ash is no block of the legacy engines: it is the tephra fall's (products P6); flows place theirs
         ashOwed += scale.cubicMetresToBlocks(out.pdcKgPerS / config.clastDensityKgPerM3 * seconds)
                 - (placed.ash() - seen.ash());
         seen = placed;
-
-        int bombs = 0;
-        if (bombOwed >= 1) {
-            // What a bomb of this eruption has placed so far; before the first lands, a sphere of the given radius.
-            long landed = bombsThrown - bombsUnderWay;
-            double blocksPerBomb = landed > 0 && placed.bombs() > bombStart
-                    ? Math.max(1, (double) (placed.bombs() - bombStart) / landed)
-                    : 4.0 / 3 * Math.PI * bombRadiusBlocks * bombRadiusBlocks * bombRadiusBlocks;
-            // no more than the host throws before the next step; the rest stays owed
-            bombs = (int) Math.max(0, Math.min(bombRoom, Math.ceil(bombOwed / blocksPerBomb) - bombsUnderWay));
-            bombsThrown += bombs;
-        }
-
         // A source leaves at least one block, so never more sources than the blocks that erupted.
-        return new Feed(Math.clamp(lavaOwed, 0, lava) * 20 / Math.max(1, ticks), bombs,
-                ashOwed >= 1 && out.pdcKgPerS > 0);
+        return new Feed(Math.clamp(lavaOwed, 0, lava) * 20 / Math.max(1, ticks), ashOwed >= 1 && out.pdcKgPerS > 0);
     }
 
     // ---- volcano.json ----
@@ -134,13 +109,9 @@ public final class EruptionDriver {
         JsonObject o = new JsonObject();
         JsonObject state = new JsonObject();
         state.addProperty("lavaOwed", lavaOwed);
-        state.addProperty("bombOwed", bombOwed);
         state.addProperty("ashOwed", ashOwed);
         state.addProperty("seenLava", seen.lava());
-        state.addProperty("seenBombs", seen.bombs());
         state.addProperty("seenAsh", seen.ash());
-        state.addProperty("bombsThrown", bombsThrown);
-        state.addProperty("bombStart", bombStart);
         o.add("state", state);
         return o;
     }
@@ -152,15 +123,11 @@ public final class EruptionDriver {
     public void load(JsonObject o) throws IOException {
         Json.keys(o, "magma", "state");
         JsonObject state = Json.object(o, "state");
-        Json.keys(state, "magma state", "lavaOwed", "bombOwed", "ashOwed", "seenLava", "seenBombs", "seenAsh", "bombsThrown", "bombStart");
-        double lava = Json.number(state, "lavaOwed"), bombs = Json.number(state, "bombOwed"), ash = Json.number(state, "ashOwed");
-        Placed placed = new Placed(Json.integer(state, "seenLava"), Json.integer(state, "seenBombs"), Json.integer(state, "seenAsh"));
-        long thrown = Json.integer(state, "bombsThrown"), start = Json.integer(state, "bombStart");
+        Json.keys(state, "magma state", "lavaOwed", "ashOwed", "seenLava", "seenAsh");
+        double lava = Json.number(state, "lavaOwed"), ash = Json.number(state, "ashOwed");
+        Placed placed = new Placed(Json.integer(state, "seenLava"), Json.integer(state, "seenAsh"));
         lavaOwed = lava;
-        bombOwed = bombs;
         ashOwed = ash;
         seen = placed;
-        bombsThrown = thrown;
-        bombStart = start;
     }
 }

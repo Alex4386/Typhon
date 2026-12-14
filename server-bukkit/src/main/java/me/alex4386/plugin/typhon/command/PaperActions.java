@@ -218,14 +218,6 @@ public final class PaperActions implements CommandHost {
             case "recovery.enabled" -> node.kind() == ConfigNode.Kind.VOLCANO ? onOff(volcano.succession.isEnabled()) : onOff(vent.enableSuccession);
             case "recovery.soilChance" -> ConfigNode.fmt(volcano.mainVent.successionProbability);
             case "recovery.treeChance" -> ConfigNode.fmt(volcano.mainVent.successionTreeProbability);
-            case "bombs.power.min" -> ConfigNode.fmt(vent.bombs.minBombPower);
-            case "bombs.power.max" -> ConfigNode.fmt(vent.bombs.maxBombPower);
-            case "bombs.radius.min" -> Integer.toString(vent.bombs.minBombRadius);
-            case "bombs.radius.max" -> Integer.toString(vent.bombs.maxBombRadius);
-            case "bombs.interval" -> Integer.toString(vent.bombs.bombDelay);
-            case "bombs.baseY" -> vent.bombs.baseY == Integer.MIN_VALUE ? "auto" : Integer.toString(vent.bombs.baseY);
-            case "bombs.count.min" -> Integer.toString(vent.explosion.settings.minBombCount);
-            case "bombs.count.max" -> Integer.toString(vent.explosion.settings.maxBombCount);
             case "explosion.size" -> Integer.toString(vent.explosion.settings.explosionSize);
             case "explosion.damageSize" -> Integer.toString(vent.explosion.settings.damagingExplosionSize);
             case "vent.radius" -> Integer.toString(vent.craterRadius);
@@ -261,17 +253,6 @@ public final class PaperActions implements CommandHost {
             }
             case "recovery.soilChance" -> volcano.manager.getVents().forEach(w -> w.successionProbability = Double.parseDouble(value));
             case "recovery.treeChance" -> volcano.manager.getVents().forEach(w -> w.successionTreeProbability = Double.parseDouble(value));
-            case "bombs.power.min" -> vent.bombs.minBombPower = Float.parseFloat(value);
-            case "bombs.power.max" -> vent.bombs.maxBombPower = Float.parseFloat(value);
-            case "bombs.radius.min" -> vent.bombs.minBombRadius = Integer.parseInt(value);
-            case "bombs.radius.max" -> vent.bombs.maxBombRadius = Integer.parseInt(value);
-            case "bombs.interval" -> vent.bombs.bombDelay = Integer.parseInt(value);
-            case "bombs.baseY" -> {
-                if (value.equals("auto")) vent.bombs.resetBaseY();
-                else vent.bombs.baseY = (int) Double.parseDouble(value);
-            }
-            case "bombs.count.min" -> vent.explosion.settings.minBombCount = Integer.parseInt(value);
-            case "bombs.count.max" -> vent.explosion.settings.maxBombCount = Integer.parseInt(value);
             case "explosion.size" -> vent.explosion.settings.explosionSize = Integer.parseInt(value);
             case "explosion.damageSize" -> vent.explosion.settings.damagingExplosionSize = Integer.parseInt(value);
             case "vent.radius" -> {
@@ -529,10 +510,21 @@ public final class PaperActions implements CommandHost {
         Reply.Builder b = Reply.of();
         if (world == null) return b.build();
         Location at = new Location(world, p.x(), p.y(), p.z());
+        // bombs: how far each vent's bombs land now, from core's bomb field (products P3)
+        WorldRuntime runtime = TyphonWorlds.of(world);
+        synchronized (runtime) {
+            me.alex4386.typhon.core.products.BombField bombs = runtime.products.bombs();
+            for (WorldVolcano v : runtime.volcanoes()) {
+                for (WorldVolcano.Vent vent : v.vents()) {
+                    double reach = bombs == null ? 0 : v.scale().metresToBlocks(bombs.reachM(v.uid(), vent.name()));
+                    if (reach > 0 && Math.hypot(p.x() + 0.5 - vent.x() - 0.5, p.z() + 0.5 - vent.z() - 0.5) <= reach)
+                        b.line("  bombs of %s/%s reach here (%.0f blocks)", v.name(), vent.name(), reach);
+                }
+            }
+        }
         for (Volcano volcano : TyphonPlugin.listVolcanoes.values()) {
             if (!volcano.location.getWorld().equals(world)) continue;
             for (VolcanoVent vent : volcano.manager.getVents()) {
-                if (vent.isBombAffected(at)) b.line("  bombs of %s/%s reach here (%.0f blocks)", volcano.name, vent.getName(), vent.bombs.maxDistance);
                 if (vent.isInLavaFlow(at)) b.line("  lava of %s/%s reaches here (%.0f blocks)", volcano.name, vent.getName(), vent.longestFlowLength);
             }
         }

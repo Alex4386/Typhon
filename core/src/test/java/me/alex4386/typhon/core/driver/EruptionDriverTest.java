@@ -43,35 +43,31 @@ class EruptionDriverTest {
         VentOutput out = new VentOutput();
         out.magmaDensityKgPerM3 = 2500;
         out.lavaKgPerS = 2500 * 1000; // 1000 m³/s = one block per tick
-        driver.takeOver(new Placed(500, 0, 0));
+        driver.takeOver(new Placed(500, 0));
 
-        Feed first = driver.feed(out, SCALE, 20, 20, new Placed(500, 0, 0), 0, 0, 1);
+        Feed first = driver.feed(out, SCALE, 20, 20, new Placed(500, 0));
         assertEquals(20.0, first.lavaBlocksPerS(), 1e-9); // 20 blocks owed over 20 ticks = 1 s
-        assertEquals(0, first.bombs());
-        assertFalse(first.pdc());
+                assertFalse(first.pdc());
 
         // the engine placed 100 blocks where 20 had erupted: nothing more until the eruption catches up
-        Feed ahead = driver.feed(out, SCALE, 20, 20, new Placed(600, 0, 0), 0, 0, 1);
+        Feed ahead = driver.feed(out, SCALE, 20, 20, new Placed(600, 0));
         assertEquals(0.0, ahead.lavaBlocksPerS());
         // a counter that starts again (a new dome) is not read as lava taken back
-        driver.feed(out, SCALE, 20, 20, new Placed(0, 0, 0), 0, 0, 1);
-        for (int i = 0; i < 2; i++) driver.feed(out, SCALE, 20, 20, new Placed(0, 0, 0), 0, 0, 1);
-        assertEquals(20.0, driver.feed(out, SCALE, 20, 20, new Placed(0, 0, 0), 0, 0, 1).lavaBlocksPerS(), 1e-9);
+        driver.feed(out, SCALE, 20, 20, new Placed(0, 0));
+        for (int i = 0; i < 2; i++) driver.feed(out, SCALE, 20, 20, new Placed(0, 0));
+        assertEquals(20.0, driver.feed(out, SCALE, 20, 20, new Placed(0, 0)).lavaBlocksPerS(), 1e-9);
     }
 
     @Test
-    void bombsAreThrownForTheOwedVolumeWithinTheRoomTheHostHas() {
+    void bombsAreNotTheHostsToThrow() {
+        // core lands the bombs as deposits (products P3): the feed has no bomb count and owes the host nothing for them
         EruptionDriver driver = new EruptionDriver();
         VentOutput out = new VentOutput();
-        out.bombKgPerS = driver.config.clastDensityKgPerM3 * 1000 * 100; // 100 blocks per tick
-        driver.takeOver(new Placed(0, 0, 0));
-
-        // 100 blocks owed, a bomb of radius 1 is 4.19 blocks: 24 bombs, but the host only has room for 10
-        assertEquals(10, driver.feed(out, SCALE, 1, 1, new Placed(0, 0, 0), 0, 10, 1).bombs());
-        // those 10 landed and placed 200 blocks (20 each): 200 - 200 owed, nothing to throw
-        assertEquals(0, driver.feed(out, SCALE, 1, 1, new Placed(0, 200, 0), 0, 10, 1).bombs());
-        // 100 more owed; with 2 of the 10 still flying, 8 landed at 25 blocks each: 4 bombs, 2 of them under way
-        assertEquals(2, driver.feed(out, SCALE, 1, 1, new Placed(0, 200, 0), 2, 10, 1).bombs());
+        out.bombKgPerS = driver.config.clastDensityKgPerM3 * 1000 * 100;
+        driver.takeOver(new Placed(0, 0));
+        Feed feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 0));
+        assertEquals(0.0, feed.lavaBlocksPerS());
+        assertFalse(feed.pdc());
     }
 
     @Test
@@ -79,16 +75,16 @@ class EruptionDriverTest {
         EruptionDriver driver = new EruptionDriver();
         VentOutput out = new VentOutput();
         out.ashKgPerS = driver.config.clastDensityKgPerM3 * 1000 * 5;
-        driver.takeOver(new Placed(0, 0, 0));
-        Feed feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 0, 0), 0, 0, 1);
+        driver.takeOver(new Placed(0, 0));
+        Feed feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 0));
         assertFalse(feed.pdc(), "the column's ash is the tephra fall's, not a flow's");
 
         out.pdcKgPerS = out.ashKgPerS;
         out.ashKgPerS = 0;
-        feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 0, 0), 0, 0, 1);
+        feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 0));
         assertTrue(feed.pdc());
 
-        feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 0, 50), 0, 0, 1); // the flows placed more than was owed
+        feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 50)); // the flows placed more than was owed
         assertFalse(feed.pdc());
     }
 
@@ -110,8 +106,8 @@ class EruptionDriverTest {
         VentOutput out = new VentOutput();
         out.lavaKgPerS = 2500 * 1000;
         out.magmaDensityKgPerM3 = 2500;
-        driver.takeOver(new Placed(7, 8, 9));
-        driver.feed(out, SCALE, 20, 20, new Placed(7, 8, 9), 0, 0, 1);
+        driver.takeOver(new Placed(7, 9));
+        driver.feed(out, SCALE, 20, 20, new Placed(7, 9));
 
         com.google.gson.JsonObject saved = driver.save();
         // through text, as the store writes it

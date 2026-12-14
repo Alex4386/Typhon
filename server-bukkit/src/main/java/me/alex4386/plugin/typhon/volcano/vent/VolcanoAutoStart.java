@@ -350,8 +350,7 @@ public class VolcanoAutoStart {
 
     /** The engines' placed-block counters. */
     private static EruptionDriver.Placed placed(VolcanoVent vent) {
-        return new EruptionDriver.Placed(vent.lavaFlow.lavaBlocksPlaced,
-                vent.bombs.blocksPlaced, vent.ash.blocksPlaced);
+        return new EruptionDriver.Placed(vent.lavaFlow.lavaBlocksPlaced, vent.ash.blocksPlaced);
     }
 
     /** The style field shows the classifier's estimate; the engine renders lava, bombs and ash by it. */
@@ -377,12 +376,9 @@ public class VolcanoAutoStart {
 
         // What erupted is owed to the world in blocks; the driver feeds each engine only while its debt is open.
         long ticks = stepTicks();
-        int queued = vent.explosion.queuedBombs;
         EruptionDriver.Feed feed;
         synchronized (volcano.runtime()) {
-            feed = d.driver.feed(out, scale, seconds, ticks, placed(vent), queued + vent.bombs.bombMap.size(),
-                    vent.explosion.settings.queueSize * ticks - queued,
-                    Math.max(1, (vent.bombs.minBombRadius + vent.bombs.maxBombRadius) / 2.0));
+            feed = d.driver.feed(out, scale, seconds, ticks, placed(vent));
         }
 
         // Lava and dome: the erupted volume goes into the lava field as it is, at the magma's temperature, whether
@@ -390,10 +386,9 @@ public class VolcanoAutoStart {
         if (!vent.lavaFlow.settings.flowing && !vent.caldera.isForming()) vent.erupt.startFlowingLava();
         vent.lavaFlow.setSupply(out.lavaM3PerS() + out.domeM3PerS(), magma.temperatureC());
 
-        // Bombs: the engine's own per-style count is switched off and the erupted bomb volume is thrown instead.
+        // Bombs: the engine's own per-style count is switched off; core lands the erupted bombs as deposits (products P3).
         vent.explosion.settings.minBombCount = 0;
         vent.explosion.settings.maxBombCount = 0;
-        if (feed.bombs() > 0) vent.explosion.explode(feed.bombs());
 
         // Pyroclastic flows leave their deposit. The column is the core's (physics.Column), drawn by the mod and the displays;
         // its ash falls with the tephra step (products P6).
