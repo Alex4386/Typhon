@@ -11,6 +11,7 @@ base.archivesName = "typhon-fabric"
 
 repositories {
     maven("https://maven.terraformersmc.com/releases/") // ModMenu
+    maven("https://maven.nucleoid.xyz/") { content { includeGroup("eu.pb4") } } // polymer-virtual-entity
 }
 
 loom {
@@ -68,6 +69,11 @@ dependencies {
     include(project(":remote"))
     include("com.google.protobuf:protobuf-java:4.37.0") { isTransitive = false }
     include("tel.schich:libdatachannel-java:0.24.1.1") { isTransitive = false }
+
+    // virtual display entities (packets only) for players without the mod; LGPL-3.0, shipped unmodified
+    implementation("eu.pb4:polymer-virtual-entity:0.18.8+26.3")
+    include("eu.pb4:polymer-virtual-entity:0.18.8+26.3")
+    include("eu.pb4:polymer-common:0.18.8+26.3")
 
     // optional at run time: only the config screen entrypoint touches it
     "clientCompileOnly"("com.terraformersmc:modmenu:21.0.2") { isTransitive = false }

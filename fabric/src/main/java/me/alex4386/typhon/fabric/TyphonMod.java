@@ -144,6 +144,7 @@ public final class TyphonMod implements ModInitializer {
         // chunk): nothing has to be read again on a timer
         runtime.lava.terrainRefreshTicks = 0;
         runtime.atmosphere.input(atmosphereInput(id));
+        FabricDisplays.attach(runtime);
         Dimension in = new Dimension(id, level, world, runtime);
         dimensions.put(level, in);
         LevelData.RespawnData spawn = level.getServer().getRespawnData();
@@ -236,6 +237,7 @@ public final class TyphonMod implements ModInitializer {
                 (payload, context) -> FabricInspect.onMessage(context.player(), payload));
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             FabricInspect.quit(handler.player);
+            FabricDisplays.quit(handler.player);
             FabricRemote.left(handler.player.getUUID());
         });
         FabricInspect.register();
@@ -253,6 +255,7 @@ public final class TyphonMod implements ModInitializer {
             volcanoes.clear();
             FabricTremor.clear(); // the players it held are gone with the server
             FabricInspect.clear();
+            FabricDisplays.clear();
             if (io != null) io.close();
             io = null;
         });
@@ -289,6 +292,7 @@ public final class TyphonMod implements ModInitializer {
         int n = dimensions.size();
         long started = System.nanoTime();
         FabricInspect.report(server);
+        if (n > 0) FabricDisplays.report(server);
         if (n > 0) {
             WorldRuntime[] runtimes = new WorldRuntime[n];
             int i = 0;
@@ -308,6 +312,7 @@ public final class TyphonMod implements ModInitializer {
             if (server.getTickCount() % 20 == 0) FabricEffects.second(server);
             FabricTremor.tick();
             FabricInspect.drain(server);
+            FabricDisplays.drain(server);
         }
         // the mod's own queued work takes what the worlds left of the same budget
         long tickNanos = (long) (SETTINGS.get(Settings.BUDGET_TICK_MILLIS) * 1e6);
