@@ -231,6 +231,12 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
         return chunk != null && FabricPlacedBlocks.read(chunk, sectionY, mask);
     }
 
+    /** The level's rain and thunder and how far the rain has faded in: fields of the level, read on the server thread. */
+    @Override
+    public me.alex4386.typhon.core.platform.Weather weather() {
+        return new me.alex4386.typhon.core.platform.Weather(level.isRaining(), level.isThundering(), level.getRainLevel(1f));
+    }
+
     /** Downfall of every biome asked so far. */
     private static final IdentityHashMap<Biome, Float> DOWNFALL = new IdentityHashMap<>();
 

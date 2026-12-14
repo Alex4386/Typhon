@@ -1426,6 +1426,41 @@ public class TyphonGameTest {
     }
 
     @GameTest
+    public void theLevelsWeatherAndAnAtmosphereModReachTheAir(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonMod.dimension(level).runtime();
+        float rain = level.getRainLevel(1f), thunder = level.getThunderLevel(1f);
+        try {
+            // the server thread owns the level and ticks the runtime: the weather is read on that tick
+            level.setRainLevel(1f);
+            level.setThunderLevel(1f);
+            runtime.tick(1);
+            me.alex4386.typhon.core.platform.Weather storm = runtime.weather();
+            helper.assertTrue(storm.raining() && storm.thundering() && storm.level() == 1, "the storm reaches core: " + storm);
+            me.alex4386.typhon.core.atmos.Atmosphere.Sample air = new me.alex4386.typhon.core.atmos.Atmosphere.Sample();
+            runtime.atmosphere.sample(0, 0, runtime.settings.get(me.alex4386.typhon.core.settings.Settings.ATMOSPHERE_TROPOPAUSE), runtime.clockS(), air);
+            double stormJet = air.windSpeed();
+            helper.assertTrue(air.thundering && air.rainMPerS > 0, "rain and thunder in the air");
+            level.setRainLevel(0f);
+            level.setThunderLevel(0f);
+            runtime.tick(1);
+            helper.assertTrue(!runtime.weather().raining() && !runtime.weather().thundering(), "clear again: " + runtime.weather());
+            runtime.atmosphere.sample(0, 0, air.tropopauseM, runtime.clockS(), air);
+            helper.assertTrue(stormJet > air.windSpeed() && air.rainMPerS == 0, "the storm's wind was stronger: " + stormJet + " against " + air.windSpeed());
+            // the test mod's entrypoint is this dimension's input
+            helper.assertTrue(runtime.atmosphere.input() != null, "the atmosphere entrypoint gave an input");
+            TestAtmosphere.eastWind = 12;
+            runtime.atmosphere.sample(0, 0, 1000, runtime.clockS(), air);
+            helper.assertTrue(air.windXMPerS == 12 && air.windZMPerS == 0, "the input drives the wind: " + air.windXMPerS);
+        } finally {
+            TestAtmosphere.eastWind = Double.NaN;
+            level.setRainLevel(rain);
+            level.setThunderLevel(thunder);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void theGeneratorGivesTheGroundWhereNothingIsLoaded(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         FabricWorld world = new FabricWorld(level);

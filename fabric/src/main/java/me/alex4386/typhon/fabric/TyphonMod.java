@@ -118,6 +118,19 @@ public final class TyphonMod implements ModInitializer {
         return in != null ? in : open(level);
     }
 
+    /** Entrypoint through which another mod drives a world's wind, rain and pressure: an {@code AtmosphereInput.Provider}. */
+    public static final String ATMOSPHERE_ENTRYPOINT = "typhon:atmosphere";
+
+    /** The input of a dimension: from the first mod whose atmosphere entrypoint gives one, or none. */
+    private static me.alex4386.typhon.core.atmos.AtmosphereInput atmosphereInput(String dimension) {
+        for (var provider : FabricLoader.getInstance().getEntrypoints(ATMOSPHERE_ENTRYPOINT,
+                me.alex4386.typhon.core.atmos.AtmosphereInput.Provider.class)) {
+            var input = provider.input(dimension);
+            if (input != null) return input;
+        }
+        return null;
+    }
+
     private static Dimension open(ServerLevel level) {
         String id = level.dimension().identifier().toString();
         FabricWorld world = new FabricWorld(level);
@@ -130,6 +143,7 @@ public final class TyphonMod implements ModInitializer {
         // the block changes of this host all reach the cached reads (a mixin on every change of a loaded
         // chunk): nothing has to be read again on a timer
         runtime.lava.terrainRefreshTicks = 0;
+        runtime.atmosphere.input(atmosphereInput(id));
         Dimension in = new Dimension(id, level, world, runtime);
         dimensions.put(level, in);
         LevelData.RespawnData spawn = level.getServer().getRespawnData();
