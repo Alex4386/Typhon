@@ -293,6 +293,21 @@ public final class DepositLedger {
      */
     public int book(int x, int z, int floorY, double thicknessM, double blockM, BlockKind kind, Source source, double silicaWt,
             double tempC, double atS, boolean belowWater) {
+        return book(x, z, floorY, thicknessM, blockM, kind, source, silicaWt, tempC, atS, belowWater, 0);
+    }
+
+    /**
+     * {@link #book}, with a display thickness ({@code scale.ashDisplayThickness}, D5): a block is raised
+     * as soon as the deposit no block shows reaches {@code displayM}, not a block's length. The block then
+     * stands ahead of the deposit, and the residual is negative by what the deposit still lacks of it, so
+     * the next block comes when the true thickness passes the next block's length plus {@code displayM}.
+     * Block n of a column therefore shows at a thickness of (n − 1) blocks + {@code displayM}: at most one
+     * block more than the deposit holds. The layers keep the true thickness.
+     *
+     * @param displayM true metres; 0, or a block's length or more, raises blocks at a block's length
+     */
+    public int book(int x, int z, int floorY, double thicknessM, double blockM, BlockKind kind, Source source, double silicaWt,
+            double tempC, double atS, boolean belowWater, double displayM) {
         if (!(thicknessM > 0) || !(blockM > 0) || floorY == HostWorld.UNKNOWN) return 0;
         long regionKey = Keys.regionOf(x, floorY, z);
         int local = DepositGround.local(x, z);
@@ -317,15 +332,50 @@ public final class DepositLedger {
         g.belowWater = belowWater;
         g.push(th, kind, source, (float) silicaWt, (float) tempC, atS);
         g.residualM += th;
-        int raised = (int) Math.floor(g.residualM / g.blockM);
+        // the thickness at which the next block shows, in the column's lengths
+        float first = displayM > 0 ? (float) Math.min(g.blockM, displayM / blockM * g.blockM) : g.blockM;
+        int raised = 0;
+        while (g.residualM >= first) {
+            g.residualM -= g.blockM;
+            raised++;
+        }
+        if (first >= g.blockM && g.residualM < 0) g.residualM = 0; // rounding
         if (raised > 0) {
-            g.residualM -= raised * g.blockM;
-            if (g.residualM < 0) g.residualM = 0;
             g.owed += raised;
             queue(Keys.column(x, z), g.topY);
         }
         dirty(regionKey, region);
         return raised;
+    }
+
+    /**
+     * Soluble fluoride on the surface of the column whose floor is at {@code floorY} (D29, products plan P7):
+     * {@code kgPerM2} more, on its entry (made if there is none).
+     */
+    public void fluoride(int x, int z, int floorY, double kgPerM2, double blockM) {
+        if (!(kgPerM2 > 0) || floorY == HostWorld.UNKNOWN) return;
+        Column g = entryAt(x, z, floorY, blockM);
+        g.solubleFKgPerM2 += (float) kgPerM2;
+    }
+
+    /**
+     * The entry of the column whose floor is at {@code floorY}, made if there is none (an entry left from another
+     * floor is forgotten), and marked changed: for the fields a product keeps on it, such as the load on a roof
+     * over that floor. Never reads the world but for the substrate of a new entry where it is cached.
+     */
+    public Column entryAt(int x, int z, int floorY, double blockM) {
+        long regionKey = Keys.regionOf(x, floorY, z);
+        int local = DepositGround.local(x, z);
+        DepositGround.Region region = ground.region(regionKey);
+        Column g = region.columns.get(local);
+        if (g != null && g.topY != floorY) {
+            region.columns.remove(local);
+            forget(x, z, g);
+            g = null;
+        }
+        if (g == null) region.columns.put(local, g = fresh(x, z, floorY, blockM));
+        dirty(regionKey, region);
+        return g;
     }
 
     /**
@@ -456,7 +506,8 @@ public final class DepositLedger {
             }
             int x = Keys.columnX(col), z = Keys.columnZ(col);
             // the lowest owed block: its middle lies this deep under the top of the deposit
-            int i = g.layerAt(g.residualM + (g.owed - 0.5) * g.blockM);
+            // (a block shown ahead of its deposit has its middle above the top: the top layer)
+            int i = g.layerAt(Math.max(0, g.residualM + (g.owed - 0.5) * g.blockM));
             BlockKind kind = i < 0 ? BlockKind.DEBRIS : g.kind(i);
             Palette.SilicaClass silica = Palette.SilicaClass.of(i < 0 ? g.silica : g.silica(i));
             writer.place(BlockWriter.DEPOSIT, x, g.topY + 1, z, kind, BlockWriter.MODE_COVER, HostWorld.AXIS_Y, silica);

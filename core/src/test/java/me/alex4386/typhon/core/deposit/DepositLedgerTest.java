@@ -132,6 +132,22 @@ class DepositLedgerTest {
     }
 
     @Test
+    void aDisplayThicknessThinnerThanABlockRaisesItAheadOfTheDeposit() {
+        Rig r = new Rig(flat());
+        r.reads.floorY(3, 4, 64);
+        assertEquals(0, r.ledger.book(3, 4, 64, 0.05, 10, BlockKind.ASH, Source.TEPHRA, 60, 200, 0, false, 0.1));
+        assertEquals(1, r.ledger.book(3, 4, 64, 0.1, 10, BlockKind.ASH, Source.TEPHRA, 60, 200, 1, false, 0.1));
+        r.tick();
+        assertEquals(BlockKind.ASH, r.world.kind(3, 65, 4), "0.15 m passes the 0.1 m shown as a block");
+        Column c = r.ledger.at(3, 65, 4);
+        assertEquals(-9.85, c.residualM, 1e-5, "the block stands ahead of the deposit by what it lacks");
+        assertEquals(0.15, c.thicknessM(0), 1e-6, "the thickness is the deposit's, not the block's");
+        assertEquals(0, r.ledger.book(3, 4, 65, 9.9, 10, BlockKind.ASH, Source.TEPHRA, 60, 200, 2, false, 0.1));
+        assertEquals(1, r.ledger.book(3, 4, 65, 0.06, 10, BlockKind.ASH, Source.TEPHRA, 60, 200, 3, false, 0.1),
+                "the next block shows at one block and the display thickness");
+    }
+
+    @Test
     void aThickDepositGoesUpABlockAtATimeAndTheBlocksFollowItsLayers() {
         Rig r = new Rig(flat());
         r.ledger.book(0, 0, 64, 2, 1, BlockKind.PUMICE, Source.TEPHRA, 72, 300, 0, false);
@@ -259,6 +275,11 @@ class DepositLedgerTest {
             c.voidTopY = 52;
             c.underfillM = 0.25f;
             c.solubleFKgPerM2 = 0.001f;
+            c.roofAshM = 0.12f;
+            c.roofLapilliM = 0.03f;
+            c.roofKgPerM2 = 210f;
+            c.roofWaterKgPerM2 = 40f;
+            c.roofFKgPerM2 = 0.002f;
             byte[] b = bytes(r, 0, 2);
             if (first == null) first = b;
             else assertArrayEquals(first, b, "the same bookings make the same ledger");
@@ -270,6 +291,9 @@ class DepositLedgerTest {
             Column read = back.columns.get(DepositGround.local(0, 2));
             assertEquals(50, read.voidBaseY);
             assertEquals(0.25f, read.underfillM);
+            assertEquals(210f, read.roofKgPerM2);
+            assertEquals(40f, read.roofWaterKgPerM2);
+            assertEquals(0.002f, read.roofFKgPerM2);
         }
     }
 

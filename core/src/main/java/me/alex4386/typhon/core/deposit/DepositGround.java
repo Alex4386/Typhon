@@ -47,7 +47,9 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
      * <li>{@code topY}: Y of the floor block the entry belongs to; the entry is void once the floor is elsewhere;
      * <li>{@code baseY}: Y of the floor block the deposits under {@code topY} stand on: the blocks in
      * (baseY, topY] are deposits, of this column's listed layers;
-     * <li>{@code residualM}: deposit on that block thinner than a block, so no block shows it;
+     * <li>{@code residualM}: deposit on that block thinner than a block, so no block shows it; negative where
+     * a block is shown ahead of the deposit (a display thickness, {@link DepositLedger#book}), by what the
+     * deposit still lacks of a block;
      * <li>{@code frozenC}, {@code slabM}, {@code frozenAtS}: the top deposit was a slab this thick at this
      * temperature at this time on the world's clock; its temperature since is closed form;
      * <li>{@code heatedS}: how long lava had been heating the ground when it froze (s);
@@ -59,6 +61,9 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
      * <li>{@code solubleFKgPerM2}: soluble fluoride on the surface (kg/m², filled by tephra, P7);
      * <li>{@code voidBaseY}, {@code voidTopY}: a drained tube's void in the column (P18), {@link #NO_Y} for none;
      * <li>{@code underfillM}: lava gone into voids under the column (m, P19);
+     * <li>{@code roofAshM}, {@code roofLapilliM}, {@code roofKgPerM2}, {@code roofWaterKgPerM2}, {@code roofFKgPerM2}: tephra
+     * lying on a player's roof over this floor (P7): its ash and lapilli thickness (true metres), dry load, the rain
+     * held in its pores, and its soluble fluoride;
      * <li>the layers, top first: thickness (m), kind, source, silica (wt%), temperature at deposition (°C), time (s).
      * </ul>
      */
@@ -72,6 +77,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         public float solubleFKgPerM2;
         public int voidBaseY = NO_Y, voidTopY = NO_Y;
         public float underfillM;
+        public float roofAshM, roofLapilliM, roofKgPerM2, roofWaterKgPerM2, roofFKgPerM2;
         int layers;
         float[] thicknessM = new float[1], layerSilica = new float[1], layerC = new float[1];
         byte[] kind = new byte[1], source = new byte[1];
@@ -254,7 +260,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
 
     @Override
     public int version() {
-        return 1;
+        return 2;
     }
 
     @Override
@@ -290,6 +296,11 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
             out.writeInt(g.voidBaseY);
             out.writeInt(g.voidTopY);
             out.writeFloat(g.underfillM);
+            out.writeFloat(g.roofAshM);
+            out.writeFloat(g.roofLapilliM);
+            out.writeFloat(g.roofKgPerM2);
+            out.writeFloat(g.roofWaterKgPerM2);
+            out.writeFloat(g.roofFKgPerM2);
             out.writeByte(g.layers);
             for (int i = 0; i < g.layers; i++) {
                 out.writeFloat(g.thicknessM[i]);
@@ -329,6 +340,11 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
             g.voidBaseY = in.readInt();
             g.voidTopY = in.readInt();
             g.underfillM = in.readFloat();
+            g.roofAshM = in.readFloat();
+            g.roofLapilliM = in.readFloat();
+            g.roofKgPerM2 = in.readFloat();
+            g.roofWaterKgPerM2 = in.readFloat();
+            g.roofFKgPerM2 = in.readFloat();
             int layers = in.readUnsignedByte();
             if (layers > MAX_LAYERS) throw new IOException(layers + " layers in a column");
             g.grow(Math.max(1, layers));
@@ -346,9 +362,10 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
             if (g.topY >> Keys.REGION_SHIFT != Keys.regionY(regionKey)) throw new IOException("a column outside its region");
             if (g.baseY > g.topY) throw new IOException("deposits that end below their start");
             if (g.substrate < 0 || g.substrate >= KINDS || g.owed < 0) throw new IOException("a column that is not one");
-            if (!(g.residualM >= 0) || !(g.blockM > 0) || !Float.isFinite(g.blockM) || !Float.isFinite(g.frozenC) || !(g.slabM >= 0)
+            if (!(g.residualM >= -g.blockM) || !(g.blockM > 0) || !Float.isFinite(g.blockM) || !Float.isFinite(g.frozenC) || !(g.slabM >= 0)
                     || !Double.isFinite(g.frozenAtS) || !(g.heatedS >= 0) || !Double.isFinite(g.lastAtS) || !(g.solubleFKgPerM2 >= 0)
-                    || !(g.underfillM >= 0))
+                    || !(g.underfillM >= 0) || !(g.roofAshM >= 0) || !(g.roofLapilliM >= 0) || !(g.roofKgPerM2 >= 0)
+                    || !(g.roofWaterKgPerM2 >= 0) || !(g.roofFKgPerM2 >= 0))
                 throw new IOException("a column that is not a number");
             region.columns.put(local, g);
         }

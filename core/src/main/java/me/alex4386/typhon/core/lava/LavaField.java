@@ -854,7 +854,8 @@ public final class LavaField {
                 lookAge = 0;
             } else {
                 // what stands on the floor is a share of a block, whatever length the depositing field gave a block
-                lookVeneer = g.blockM == (float) block ? g.residualM : g.residualM / g.blockM * block;
+                // (a block shown ahead of a thin deposit: the lava stands on the block)
+                lookVeneer = Math.max(0, g.blockM == (float) block ? g.residualM : g.residualM / g.blockM * block);
                 lookGroundC = lava.temperatureC(g.frozenC, g.slabM, g.frozenAtS, config, lava.ambientC(x, z));
                 lookSlabM = g.slabM;
                 lookAge = remembered(g.heatedS, g.frozenAtS);
