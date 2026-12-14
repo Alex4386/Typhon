@@ -114,6 +114,8 @@ public final class WorldRuntime implements AutoCloseable {
     public final me.alex4386.typhon.core.visual.VisualFeed feed;
     /** Virtual display entities and what each player without the mod is sent of them. */
     public final me.alex4386.typhon.core.display.Displays displays;
+    /** The bombs' display tier: drawn bombs as displays and launch records (products P4). */
+    public final me.alex4386.typhon.core.products.BombDisplay bombDisplay;
     public final Diagnostics diagnostics;
     /**
      * The world's own jobs: passes over its simulation too large for one tick (reports, ...), run at
@@ -285,6 +287,8 @@ public final class WorldRuntime implements AutoCloseable {
         fields.features(geo);
         this.feed = new me.alex4386.typhon.core.visual.VisualFeed(this);
         this.displays = new me.alex4386.typhon.core.display.Displays(settings);
+        this.bombDisplay = new me.alex4386.typhon.core.products.BombDisplay(displays, feed, lava.deposits, settings, this::tickCount, lava::clockS);
+        products.bombs().display(bombDisplay);
         this.inspect = new Inspector(this, fields, feed);
         if (store != null) clockS = store.world().clockS();
         lava.clock(clockS);
@@ -661,6 +665,7 @@ public final class WorldRuntime implements AutoCloseable {
         // Three such floors can overrun a slice the engines used up by 3/8; a shared floor starved the display planner in
         // the game tests, so they stay until the tick guard says how to re-tune them (flag).
         left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
+        bombDisplay.tick(tickCount);
         displays.tick(tickCount, budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
         if (jobs.pending() > 0) {
             left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);

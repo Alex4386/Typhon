@@ -426,13 +426,28 @@ public final class DepositLedger {
         if (!toResume.isEmpty()) ground.takeRead(toResume, key -> false, this::resume, budget);
         if (writer == null || owing.isEmpty()) return;
         int allowance = writer.allowance(BlockWriter.DEPOSIT);
+        double now = holds.isEmpty() ? 0 : context.clockS();
+        if (holds.size() > holdsPruneAt) {
+            holds.long2DoubleEntrySet().removeIf(e -> e.getDoubleValue() <= now);
+            holdsPruneAt = 2 * holds.size() + 256;
+        }
+        // a held column is passed over this call and goes to the back of the queue after it
+        heldNow.clear();
         // one column is served in every call, even with a budget the engines before took: owed blocks always get on
         boolean first = true;
         while (allowance > 0 && !owing.isEmpty() && (first || !budget.spent())) {
             first = false;
             long col = owing.removeFirstLong();
-            Column g = entry(col, owingTop.get(col));
             budget.work(1);
+            if (!holds.isEmpty() && holds.containsKey(col)) {
+                if (now < holds.get(col)) {
+                    heldNow.add(col);
+                    first = true;
+                    continue;
+                }
+                holds.remove(col);
+            }
+            Column g = entry(col, owingTop.get(col));
             if (g == null || g.owed <= 0) {
                 owingTop.remove(col);
                 continue;
@@ -447,7 +462,29 @@ public final class DepositLedger {
             allowance--;
             budget.work(1);
         }
-        if (!owing.isEmpty()) writer.unmet(BlockWriter.DEPOSIT, owing.size());
+        for (int i = 0; i < heldNow.size(); i++) owing.add(heldNow.getLong(i));
+        if (!owing.isEmpty()) writer.unmet(BlockWriter.DEPOSIT, owing.size() - heldNow.size());
+    }
+
+    private final LongArrayList heldNow = new LongArrayList();
+
+    /** Columns whose next block write waits until a time on the world's clock (s): a drawn bomb is still on its way there. */
+    private final it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap holds = new it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap();
+    private int holdsPruneAt = 256;
+
+    /**
+     * The block a column owes waits until {@code untilS} on the world's clock: a presentation aid
+     * ({@code display.bombLandingWait}), so the deposit appears when a drawn bomb is seen landing. The
+     * deposit is booked at once; only its block write waits.
+     */
+    public void hold(int x, int z, double untilS) {
+        long col = Keys.column(x, z);
+        holds.put(col, Math.max(holds.get(col), untilS));
+    }
+
+    /** Columns held now (some may be past their time and not pruned yet). */
+    public int holds() {
+        return holds.size();
     }
 
     /** A region read back after a restart: its columns with owed blocks wait for their writes again. */

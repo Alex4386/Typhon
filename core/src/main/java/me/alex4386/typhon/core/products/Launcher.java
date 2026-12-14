@@ -39,6 +39,12 @@ public final class Launcher {
         Ground FLAT = (x, z) -> 0;
     }
 
+    /** Told the clast's position after each step of {@link #fly}, and at the landing (m from the vent, s). */
+    @FunctionalInterface
+    public interface Track {
+        void at(double timeS, double xM, double yM, double zM);
+    }
+
     /** Where and how a clast came down. */
     public static final class Flight {
         public double xM, zM, yM, speedMPerS, timeS;
@@ -59,6 +65,12 @@ public final class Launcher {
      */
     public static boolean fly(double diameterM, double densityKgPerM3, double drag, double speedMPerS, double polarRad, double azimuthRad,
                               Air air, double reducedDragM, Ground ground, Flight out) {
+        return fly(diameterM, densityKgPerM3, drag, speedMPerS, polarRad, azimuthRad, air, reducedDragM, ground, out, null);
+    }
+
+    /** {@link #fly}, telling {@code track} (null: nobody) where the clast is after each step: the display tier draws the same flight. */
+    public static boolean fly(double diameterM, double densityKgPerM3, double drag, double speedMPerS, double polarRad, double azimuthRad,
+                              Air air, double reducedDragM, Ground ground, Flight out, Track track) {
         double k = 3 * drag / (4 * densityKgPerM3 * diameterM); // drag acceleration per (ρ_a u²)
         double sinP = Math.sin(polarRad);
         double[] s = {0, 0, 0, speedMPerS * sinP * Math.cos(azimuthRad), speedMPerS * Math.cos(polarRad), speedMPerS * sinP * Math.sin(azimuthRad)};
@@ -66,6 +78,7 @@ public final class Launcher {
         double[] a = new double[5];
         double t = 0;
         out.landed = false;
+        if (track != null) track.at(0, 0, 0, 0);
         while (t < MAX_FLIGHT_S) {
             // the step: a tenth of the time drag takes to change the relative speed, and a fiftieth of the time to the top
             air.at(s[1], a);
@@ -96,9 +109,11 @@ public final class Launcher {
                     out.speedMPerS = Math.sqrt(vx * vx + vy * vy + vz * vz);
                     out.timeS = t - dt + f * dt;
                     out.landed = true;
+                    if (track != null) track.at(out.timeS, out.xM, out.yM, out.zM);
                     return true;
                 }
             }
+            if (track != null) track.at(t, s[0], s[1], s[2]);
         }
         out.xM = s[0];
         out.yM = s[1];

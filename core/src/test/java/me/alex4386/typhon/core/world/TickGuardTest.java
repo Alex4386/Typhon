@@ -406,6 +406,51 @@ class TickGuardTest {
             save(g, runtime);
             close(g, runtime);
         });
+        scenarios.put("strombolian bombs drawn", (g, world, io) -> {
+            WorldRuntime runtime = open(g, world, io);
+            WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+            g.ticks(runtime, 20);
+            v.startGuided(v.mainVent().name(), me.alex4386.typhon.core.physics.EruptionClassifier.Style.STROMBOLIAN, Double.NaN, 3600);
+            // the display tier at work: a player without the mod and one with it, 40 blocks off, looking at the vent
+            java.util.UUID plain = new java.util.UUID(0, 1), mod = new java.util.UUID(0, 2);
+            me.alex4386.typhon.core.display.DisplayViewer dv = runtime.displays.viewer(plain);
+            me.alex4386.typhon.core.visual.Viewer fv = runtime.feed.viewer(mod);
+            fv.mod(me.alex4386.typhon.core.visual.VisualProtocol.VERSION);
+            me.alex4386.typhon.core.display.VirtualDisplay.Out nowhere = new me.alex4386.typhon.core.display.VirtualDisplay.Out() {
+                public void spawn(int id, me.alex4386.typhon.core.display.DisplayLook look, double x, double y, double z, int t) {}
+
+                public void data(int id, me.alex4386.typhon.core.display.DisplayLook look, int t) {}
+
+                public void move(int id, double x, double y, double z) {}
+
+                public void remove(int[] ids) {}
+            };
+            me.alex4386.typhon.core.visual.VisualFeed.Out none = new me.alex4386.typhon.core.visual.VisualFeed.Out() {
+                public void send(byte[] message) {}
+
+                public void show(me.alex4386.typhon.core.inspect.InspectView view) {}
+
+                public void hide() {}
+            };
+            double x = v.record.ventX + 40.5, z = v.record.ventZ + 0.5, y = runtime.surfaceY(v.record.ventX + 40, v.record.ventZ) + 2.6;
+            for (int i = 0; i < 1200; i++) {
+                // yaw 90: looking along −x, at the vent
+                dv.at(x, y, z, 90, 0, 160);
+                runtime.displays.seen(dv);
+                fv.at(x, y, z, 160);
+                runtime.feed.seen(fv);
+                g.tick(runtime);
+                // drained on the players' threads in a host; timed here like the serve
+                g.run(g.name("display drain"), Math.max(g.budget / 4, 100_000), () -> runtime.displays.drain(plain, nowhere));
+                g.run(g.name("feed drain"), Math.max(g.budget / 4, 100_000), () -> runtime.feed.drain(mod, none));
+            }
+            me.alex4386.typhon.core.products.BombField bf = runtime.products.bombs();
+            if (bf.drawn == 0) throw new AssertionError("no bombs were drawn: launched " + bf.launchedKg + " kg, " + bf.patterns + " patterns, "
+                    + bf.vents() + " vents, deposited " + bf.depositedKg + ", displays " + runtime.displays.size() + ", viewers "
+                    + runtime.displays.viewers().size() + ", tick " + runtime.tickCount());
+            save(g, runtime);
+            close(g, runtime);
+        });
         scenarios.put("exact sprint", (g, world, io) -> {
             WorldRuntime runtime = open(g, world, io);
             WorldVolcano v = create(g, runtime, "Etna", 0, 0);

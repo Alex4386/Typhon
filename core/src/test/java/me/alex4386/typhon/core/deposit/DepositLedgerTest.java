@@ -77,6 +77,23 @@ class DepositLedgerTest {
     }
 
     @Test
+    void aHeldColumnWritesItsBlockWhenTheHoldEndsAndOthersGoOn() {
+        Rig r = new Rig(flat());
+        r.reads.floorY(3, 4, 64);
+        r.reads.floorY(5, 4, 64);
+        r.ledger.hold(3, 4, 1.0);
+        r.ledger.book(3, 4, 64, 1.2, 1, BlockKind.SCORIA, Source.BALLISTIC, 50, 300, 0, false);
+        r.ledger.book(5, 4, 64, 1.2, 1, BlockKind.SCORIA, Source.BALLISTIC, 50, 300, 0, false);
+        r.tick();
+        assertEquals(BlockKind.AIR, r.world.kind(3, 65, 4), "held: the drawn bomb has not landed yet");
+        assertEquals(BlockKind.SCORIA, r.world.kind(5, 65, 4), "a column not held is written at once");
+        assertEquals(1.2, r.ledger.at(3, 64, 4).owed + r.ledger.at(3, 64, 4).residualM, 1e-6, "booked at once all the same");
+        while (r.clock < 1.0) r.tick();
+        r.tick();
+        assertEquals(BlockKind.SCORIA, r.world.kind(3, 65, 4), "written when the hold ends");
+    }
+
+    @Test
     void aDepositThinnerThanABlockRaisesNothingAndTheNextRaisesIt() {
         Rig r = new Rig(flat());
         assertEquals(64, r.reads.floorY(3, 4, 64), "the column is read: the ledger knows what it covers");

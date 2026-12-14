@@ -35,4 +35,24 @@ class BombBenchmark {
         }
         report.write();
     }
+
+    /** What the display tier costs: one drawn bomb flown to the end and its path sampled at every display tick. */
+    @Test
+    void drawnBombCost() throws IOException {
+        BenchmarkReport report = new BenchmarkReport("BombDisplayBenchmark", String.format("%-24s %10s %12s %14s", "style", "drawn",
+                "µs/bomb", "µs/tick"));
+        for (int pass = 0; pass < 2; pass++) {
+            PlumbingBombDisplayTest.Drawn drawn = new PlumbingBombDisplayTest.Drawn();
+            PlumbingBombsTest.Run run = PlumbingBombDisplayTest.erupt(drawn, 1);
+            BombField b = run.bombs;
+            double perBomb = b.drawNanos / 1e3 / Math.max(1, b.drawn);
+            double perTick = b.drawNanos / 1e3 / Math.max(1, drawn.tick);
+            if (pass == 1) {
+                report.row("%-24s %10d %12.2f %14.2f", Style.STROMBOLIAN, b.drawn, perBomb, perTick);
+                // a drawn bomb is one trajectory: well under the mass tier's whole pattern
+                assertTrue(perBomb < 1000, perBomb + " µs a drawn bomb");
+            }
+        }
+        report.write();
+    }
 }

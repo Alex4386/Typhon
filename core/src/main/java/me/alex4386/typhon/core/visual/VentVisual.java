@@ -16,11 +16,10 @@ import java.util.List;
  */
 public record VentVisual(String name, double x, double y, double z, float craterRadius, boolean erupting,
         EruptionClassifier.Style style, UnrestVisual unrest, Plume plume, Fountain fountain,
-        List<PdcFront> pdcs, List<Bomb> bombs, List<LavaCell> lava) {
+        List<PdcFront> pdcs, List<LavaCell> lava) {
 
     public VentVisual {
         pdcs = List.copyOf(pdcs);
-        bombs = List.copyOf(bombs);
         lava = List.copyOf(lava);
     }
 
@@ -57,15 +56,6 @@ public record VentVisual(String name, double x, double y, double z, float crater
 
     /** The head of a pyroclastic density current. */
     public record PdcFront(float dx, float dy, float dz, float radius, float temperatureC) {}
-
-    /**
-     * A flying clast.
-     *
-     * @param id stable while the bomb flies, so a client can follow it between messages
-     * @param vx,vy,vz velocity in blocks per tick
-     */
-    public record Bomb(int id, float dx, float dy, float dz, float vx, float vy, float vz, float radius,
-            float temperatureC) {}
 
     /**
      * One column of the lava field. The values are snapped to what the wire carries (9 bytes a cell).

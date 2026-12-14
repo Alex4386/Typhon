@@ -18,10 +18,9 @@ class VisualProtocolTest {
                         List.of(new PlumePoint(0, 0, 0, 12.5f), new PlumePoint(3.5f, 1100, -1.25f, 140), new PlumePoint(80, 2310.5f, -40, 600))),
                 new Fountain(40, 1e5f, 1150),
                 List.of(new PdcFront(60, -35, 10, 7, 600)),
-                List.of(new Bomb(4711, 3, 20, -4, 0.5f, -0.8f, 0.1f, 2, 1000)),
                 List.of(new LavaCell(-200, -31, 45, 2.5f, 1096, 0.4f), new LavaCell(32767, -32768, 0, 0, 0, 1)));
         VentVisual quiet = new VentVisual("fiss_1", 0, 64, 0, 3, false, null, new UnrestVisual(0, 1, 0, 0),
-                null, null, List.of(), List.of(), List.of());
+                null, null, List.of(), List.of());
         return new VolcanoVisual("Kīlauea", 123456789012L, List.of(erupting, quiet));
     }
 
@@ -32,6 +31,30 @@ class VisualProtocolTest {
         assertEquals(state, VisualProtocol.decode(bytes));
         assertArrayEquals(bytes, VisualProtocol.encode(VisualProtocol.decode(bytes)));
         assertEquals(new VolcanoVisual("x", 0, List.of()), VisualProtocol.decode(VisualProtocol.encode(new VolcanoVisual("x", 0, List.of()))));
+    }
+
+    static BombsState bombs() {
+        BombsState.Air air = new BombsState.Air(10, new float[] {1.2f, 3, -1, 1.1f, 4, -1.5f, 1.0f, 5.5f, -2});
+        BombsState.Air calm = new BombsState.Air(2.5f, new float[] {1.225f, 0, 0});
+        return new BombsState(List.of(air, calm), List.of(
+                new BombsState.Launch(1234567, 181, -7654321, 3, 0.25f, 1500, 1, 85, 0.3f, 4.1f, 12, -6.5f, 1100, 4.75f, 0.25f, 0.5f, 1, 0),
+                new BombsState.Launch(-5, 64, 9, 65535, 2, 2600, 0.8f, 40, 0, 0, 3, 0, 1000, Float.POSITIVE_INFINITY, 0.2f, 3.6f, 2, 1)));
+    }
+
+    @Test
+    void bombLaunchesSurviveTheWire() throws IOException {
+        BombsState bombs = bombs();
+        byte[] bytes = VisualProtocol.encode(bombs);
+        assertEquals(bombs, VisualProtocol.decode(bytes));
+        assertArrayEquals(bytes, VisualProtocol.encode(VisualProtocol.decode(bytes)));
+        // a launch record is about the plan's 48 B estimate: 64 here
+        byte[] one = VisualProtocol.encode(new BombsState(List.of(bombs.airs().get(1)), List.of(bombs.launches().get(1).withAir(0))));
+        byte[] none = VisualProtocol.encode(new BombsState(List.of(bombs.airs().get(1)), List.of()));
+        assertEquals(64, one.length - none.length);
+        for (int length = 0; length < bytes.length; length++) {
+            byte[] cut = Arrays.copyOf(bytes, length);
+            assertThrows(IOException.class, () -> VisualProtocol.decode(cut));
+        }
     }
 
     @Test
@@ -65,7 +88,7 @@ class VisualProtocolTest {
     void aStateOverTheMessageLimitIsRefused() {
         List<LavaCell> cells = java.util.Collections.nCopies(VisualProtocol.MAX_MESSAGE / 9 + 1, new LavaCell(0, 0, 0, 1, 1000, 0));
         VentVisual vent = new VentVisual("main", 0, 64, 0, 3, true, null, new UnrestVisual(0, 0, 0, 0), null, null,
-                List.of(), List.of(), cells);
+                List.of(), cells);
         assertThrows(IllegalArgumentException.class, () -> VisualProtocol.encode(new VolcanoVisual("v", 0, List.of(vent))));
     }
 
@@ -152,7 +175,7 @@ class VisualProtocolTest {
         List<LavaCell> cells = new java.util.ArrayList<>();
         for (int i = 0; i < 3 * 1024 * 1024 / 9; i++) cells.add(new LavaCell(i % 1000 - 500, i % 61 - 30, i / 1000 % 1000 - 500, 1, 1000, 0.5f));
         VentVisual vent = new VentVisual("main", 0, 64, 0, 3, true, null, new UnrestVisual(0, 0, 0, 0), null, null,
-                List.of(), List.of(), cells);
+                List.of(), cells);
         return new VolcanoVisual("big", 7, List.of(vent));
     }
 

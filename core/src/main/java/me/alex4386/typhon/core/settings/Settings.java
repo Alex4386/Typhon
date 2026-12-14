@@ -449,8 +449,9 @@ public final class Settings {
 
     /**
      * Ticks between two keyframes of a moving display in full detail. A display moves in straight
-     * chords between keyframes; on a ballistic path the chord misses the arc by g·T²/8 at most: 5 cm at
-     * 4 ticks (0.2 s) for real gravity (community-frameworks, "Flight animation").
+     * chords between keyframes; on a ballistic path the chord misses the arc by g′·T²/8 at most, g′ the
+     * gravity the display shows: about half a block at 4 ticks for a bomb at the default scale and time
+     * scale (community-frameworks, "Flight animation").
      */
     public static final Setting DISPLAY_KEYFRAME_TICKS = register(Setting.number("display.keyframeTicks",
             Apply.LIVE, Scope.GLOBAL, 1, 59, 4, "ticks",
@@ -463,6 +464,27 @@ public final class Settings {
     public static final Setting DISPLAY_NEAR_BLOCKS = register(Setting.number("display.nearBlocks",
             Apply.LIVE, Scope.GLOBAL, 1, 1024, 32, "blocks",
             "Distance within which every display is shown in full detail"));
+
+    /**
+     * Display time dilation of bomb flights (decision D4): screen seconds per physical second of flight.
+     * At the default world clock (3.6 s a tick) a 10 s flight lasts 0.14 s on screen; 0.1 shows it in
+     * 1 s, and Strombolian to Vulcanian flights of 5 to 30 s in 0.5 to 3 s. A presentation setting: the
+     * physics stays on the world clock. Never faster than the world clock; 0 shows the world clock.
+     */
+    public static final Setting DISPLAY_BOMB_TIME_SCALE = register(Setting.number("display.bombTimeScale",
+            Apply.LIVE, Scope.GLOBAL, 0, 20, 0.1, "s/s",
+            "Screen seconds a bomb's flight is drawn over per physical second of it (0: the world clock)"));
+
+    /** Most bombs drawn per vent and tick: a presentation setting (the plan's "a few"), flagged. */
+    public static final Setting DISPLAY_BOMBS_PER_TICK = register(Setting.number("display.bombsPerTick",
+            Apply.LIVE, Scope.GLOBAL, 0, 64, 3, "bombs",
+            "Most bombs a vent is drawn throwing per tick; past it, a representative few (0: none drawn)"));
+
+    public static final Setting DISPLAY_BOMB_TRUE_SIZE = register(Setting.toggle("display.bombTrueSize",
+            Scope.GLOBAL, false, "Whether bombs are drawn at the world's scale instead of one block per metre, like players"));
+
+    public static final Setting DISPLAY_BOMB_LANDING_WAIT = register(Setting.toggle("display.bombLandingWait",
+            Scope.GLOBAL, true, "Whether the deposit block where a drawn bomb lands waits until it is seen landing"));
 
     private Settings() {}
 

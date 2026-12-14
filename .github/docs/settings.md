@@ -131,9 +131,13 @@ Every setting is looked up through four layers:
 | `effects.warmRock` | 60 | °C | live | world | Rock temperature from which a player nearby sees a heat shimmer and hears a low rumble. Above boiling the rock hisses. |
 | `effects.magmaCueRange` | 12 | blocks | live | world | How near magma a player has to be, through rock, to hear it rumble and see dust fall. 0 = never. |
 | `inspect.updateTicks` | 5 | ticks | live | global | Server ticks between two updates of the inspect tool. |
-| `visual.bytesPerTick` | 4096 | bytes | live | global | Bytes a player is sent per tick, on average: eruption, inspect and underground data with the mod, display entities without it. No eruption makes display entities yet. |
-| `display.keyframeTicks` | 4 | ticks | live | global | For flying bombs, which no eruption makes yet: a player without the mod sees one move in straight steps between keyframes. At 4 ticks a step misses the real arc by about 5 cm. Shorter steps cost more bandwidth. |
+| `visual.bytesPerTick` | 4096 | bytes | live | global | Bytes a player is sent per tick, on average: eruption, inspect and underground data with the mod, display entities without it. |
+| `display.keyframeTicks` | 4 | ticks | live | global | A player without the mod sees a flying bomb move in straight steps between keyframes. At 4 ticks and the default bomb settings a step misses the arc by about half a block, a few percent of its height. Shorter steps cost more bandwidth. |
 | `display.nearBlocks` | 32 | blocks | live | global | Display entities this close are shown in full detail, as are those in view or heading for the player. Others are shown in longer steps, and under the bandwidth limit they wait. |
+| `display.bombTimeScale` | 0.1 | s/s | live | global | Slows down how bombs are drawn: screen seconds per physical second of flight. At 0.1 most flights take 0.5 to 3 s on screen. The physics stays on the world clock. 0 draws them at the world clock. |
+| `display.bombsPerTick` | 3 | bombs | live | global | Most bombs drawn per vent and tick. A vent that throws more is drawn throwing a representative few. 0 draws none. |
+| `display.bombTrueSize` | 0 (off) | toggle | live | global | Off: a bomb is drawn one block per metre of its size, like players. On: at the world's scale, so mostly smaller than a block. |
+| `display.bombLandingWait` | 1 (on) | toggle | live | global | Whether the deposit block where a drawn bomb lands waits until the bomb is seen landing. |
 
 There is one physical clock per world, running at `scale.time`. A speed multiplier scales the coefficients of its own process (for `speed.heatConduction`, the conductivity of rock), never the elapsed time, so two multipliers never compound. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
 
@@ -201,6 +205,8 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `visual.bytesPerTick` | 256 to 1048576 |
 | `display.keyframeTicks` | 1 to 59 |
 | `display.nearBlocks` | 1 to 1024 |
+| `display.bombTimeScale` | 0 to 20 |
+| `display.bombsPerTick` | 0 to 64 |
 | `scale.sulfurDisplayThickness` | 0.0001 to 1000 |
 | `effects.copperDose` | 1 to 1e12 |
 | `effects.cookDose` | 1 to 1000000000 |

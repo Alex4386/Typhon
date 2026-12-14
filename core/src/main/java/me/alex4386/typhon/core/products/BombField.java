@@ -76,8 +76,31 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         double clockS();
     }
 
+    /** Where drawn bombs go (products plan P4, the display tier): the world's displays and the mod's launch records. */
+    public interface Display {
+        /** Whether anyone could see a drawn bomb now: no work for nobody. */
+        boolean wanted();
+
+        /** The server tick now. */
+        long tick();
+
+        /** Most bombs drawn per vent and tick. */
+        int perTick();
+
+        /** Physical seconds one display tick stands for, at a vent whose world clock runs {@code secondsPerTick}. */
+        double secondsPerTick(double secondsPerTick);
+
+        void launch(BombLaunch launch);
+    }
+
     /** The launches. */
     public static final int JET = 0, FALL = 1, BURST = 2, LAUNCHES = 3;
+    /**
+     * Steps of the R3 low-discrepancy sequence (Roberts 2018: powers of 1/φ₃, φ₃ the plastic number's
+     * three-dimensional kin, 1.2207…): the launch angle, azimuth and fissure column of the n-th drawn bomb.
+     * Deterministic and evenly spread: no dice.
+     */
+    static final double R1 = 0.8191725133961645, R2 = 0.6710436067037893, R3 = 0.5497004779019703;
     /** Quadrature: sizes, launch-angle cells, azimuth cells (estimates: the plan's about 3000 trajectories, here 1008). */
     public static final int SIZES = 6, POLAR = 6, AZIMUTHS = 8;
     /** Most sub-samples of a quadrature cell along a side (a cell is spread over about one per column it crosses). */
@@ -106,6 +129,14 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     public long planNanos, bookNanos;
 
     private final Map<String, Vent> vents = new LinkedHashMap<>();
+    private Display display;
+    /** Bombs drawn since this was made, and the display tier's wall time (ns, for the benchmark). */
+    public long drawn, drawNanos;
+
+    /** Sets where drawn bombs go; null: none are drawn. */
+    public void display(Display display) {
+        this.display = display;
+    }
 
     public BombField(DepositLedger ledger, World world) {
         this.ledger = ledger;
@@ -134,9 +165,14 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final double[] share, molten, need, temperatureC;
         /** Farthest landing from the vent (m). */
         final double reachM;
+        /** The quadrature's sizes (m) and their launch speeds (m/s; 0: the gas cannot lift them out). */
+        final double[] sizes, speeds;
 
-        Pattern(Key key, long[] offsets, double[] share, double[] molten, double[] need, double[] temperatureC, double reachM) {
+        Pattern(Key key, long[] offsets, double[] share, double[] molten, double[] need, double[] temperatureC, double reachM, double[] sizes,
+                double[] speeds) {
             this.key = key;
+            this.sizes = sizes;
+            this.speeds = speeds;
             this.offsets = offsets;
             this.share = share;
             this.molten = molten;
@@ -210,6 +246,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final Pass[] pass = new Pass[LAUNCHES];
         final double[] waitingKg = new double[LAUNCHES], waitingS = new double[LAUNCHES], lastKgPerS = new double[LAUNCHES];
         boolean fed;
+        // the display tier: the vent's clock and clast heat, bombs owed to the display per launch and size, bombs drawn
+        double secondsPerTick, heatTransfer, heatCapacity;
+        final double[][] owed = new double[LAUNCHES][SIZES];
+        long drawn;
+        long lastShowTick = Long.MIN_VALUE;
 
         Vent(long uid, String name) {
             this.uid = uid;
@@ -245,6 +286,9 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         double clast = settings.get(Settings.CLAST_DENSITY);
         v.bulkDensity = clast * settings.get(Settings.BOMBS_PACKING);
         v.reposeTan = Math.tan(Math.toRadians(settings.get(Settings.BOMBS_REPOSE_ANGLE)));
+        v.secondsPerTick = settings.get(Settings.SCALE_TIME);
+        v.heatTransfer = settings.get(Settings.CLAST_HEAT_TRANSFER);
+        v.heatCapacity = settings.get(Settings.CLAST_HEAT_CAPACITY);
         List<ConduitState.Source> sources = c.sources(v.metresPerBlock);
         if (sources.isEmpty()) sources = List.of(new ConduitState.Source(c.ventX, c.ventZ, 1));
         if (sources.size() != v.srcX.length) {
@@ -338,6 +382,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     public void step(double clockS, StepBudget budget) {
         for (Iterator<Vent> it = vents.values().iterator(); it.hasNext(); ) {
             Vent v = it.next();
+            // the display tier first: its work is bounded by display.bombsPerTick, and booking that waits is booked next tick
+            long t2 = System.nanoTime();
+            show(v, budget);
+            drawNanos += System.nanoTime() - t2;
             for (int l = 0; l < LAUNCHES; l++) {
                 if (budget.spent()) continue;
                 long t0 = System.nanoTime();
@@ -498,7 +546,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             need[e] = p.moltenW[e] > 0 ? p.needW[e] / p.moltenW[e] : Double.POSITIVE_INFINITY;
             temp[e] = p.share[e] > 0 ? p.tempW[e] / p.share[e] : 0;
         }
-        return new Pattern(p.key, Arrays.copyOf(p.offsets, n), share, molten, need, temp, p.reach);
+        return new Pattern(p.key, Arrays.copyOf(p.offsets, n), share, molten, need, temp, p.reach, p.sizes.clone(), p.speeds.clone());
     }
 
     /** The ground around a launch, as the terrain has it now, in metres over the vent's top. */
@@ -508,6 +556,100 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             double y = world.surfaceY(k.x + (int) Math.floor(xM / mpb + 0.5), k.z + (int) Math.floor(zM / mpb + 0.5));
             return y == y ? (y - k.topY) * mpb : 0;
         };
+    }
+
+    // ---- the display tier ----
+
+    /**
+     * Draws a few of the bombs a vent throws (products plan P4). Each launch and size owes the display
+     * its clasts as they are thrown, n = ṁ / (S m_s) a second for the S sizes of equal mass share and
+     * clast mass m_s; past {@code display.bombsPerTick} all are thinned alike, so the drawn ones stay a
+     * fair sample by number. A bomb is drawn where it owes one; its direction and fissure column are the
+     * next point of the R3 sequence over the launch cone, as the mass tier spreads its mass.
+     */
+    private void show(Vent v, StepBudget budget) {
+        if (display == null) return;
+        long tick = display.tick();
+        long elapsed = v.lastShowTick == Long.MIN_VALUE ? 1 : tick - v.lastShowTick;
+        v.lastShowTick = tick;
+        int cap = display.perTick();
+        if (cap <= 0 || !display.wanted()) {
+            for (double[] o : v.owed) Arrays.fill(o, 0);
+            return;
+        }
+        if (elapsed > 0) {
+            double total = 0;
+            for (int l = 0; l < LAUNCHES; l++) {
+                Pattern p = v.pattern[l];
+                if (p == null || !(v.lastKgPerS[l] > 0)) continue;
+                for (int s = 0; s < SIZES; s++) total += clasts(v, p, l, s);
+            }
+            double f = total > 0 ? Math.min(1, cap / total) : 0;
+            for (int l = 0; l < LAUNCHES; l++) {
+                Pattern p = v.pattern[l];
+                for (int s = 0; s < SIZES; s++) {
+                    double add = p == null || !(v.lastKgPerS[l] > 0) ? 0 : clasts(v, p, l, s) * f * elapsed;
+                    // what the budget or a late tick left owing is not saved up past one tick's worth
+                    v.owed[l][s] = Math.min(v.owed[l][s] + add, cap);
+                }
+            }
+        }
+        for (int l = 0; l < LAUNCHES; l++) {
+            Pattern p = v.pattern[l];
+            if (p == null) continue;
+            for (int s = 0; s < SIZES; s++) {
+                while (v.owed[l][s] >= 1 && !budget.spent()) {
+                    v.owed[l][s] -= 1;
+                    draw(v, p, s, tick, budget);
+                }
+            }
+        }
+    }
+
+    /** Clasts of a size a launch throws per tick: its mass rate's share over the clast's mass. */
+    private static double clasts(Vent v, Pattern p, int l, int s) {
+        double d = p.sizes[s];
+        if (!(p.speeds[s] > 0) || !(d > 0)) return 0;
+        double mass = p.key.density * Math.PI / 6 * d * d * d;
+        return v.lastKgPerS[l] / SIZES / mass * v.secondsPerTick;
+    }
+
+    /** Flies and hands on one drawn bomb of size {@code s}. */
+    private void draw(Vent v, Pattern p, int s, long tick, StepBudget budget) {
+        Key k = p.key;
+        long n = v.drawn++;
+        double u1 = frac(0.5 + n * R1), u2 = frac(0.5 + n * R2), u3 = frac(0.5 + n * R3);
+        double cos = 1 - u1 * (1 - Math.cos(k.spreadRad));
+        double polar = Math.acos(Math.clamp(cos, -1, 1)), azimuth = 2 * Math.PI * u2;
+        int src = 0;
+        for (double acc = 0; src < v.srcShare.length - 1; src++) {
+            acc += v.srcShare[src];
+            if (u3 < acc) break;
+        }
+        int sx = v.srcX.length > 0 ? v.srcX[src] : k.x, sz = v.srcZ.length > 0 ? v.srcZ[src] : k.z;
+        double mpb = k.metresPerBlock;
+        Launcher.Ground ground = (xM, zM) -> {
+            double y = world.surfaceY(sx + (int) Math.floor(xM / mpb + 0.5), sz + (int) Math.floor(zM / mpb + 0.5));
+            return y == y ? (y - k.topY) * mpb : 0;
+        };
+        double secondsPerTick = display.secondsPerTick(v.secondsPerTick);
+        Launcher.Flight f = new Launcher.Flight();
+        double d = p.sizes[s];
+        float[] path = BombFlight.path(d, k.density, k.drag, p.speeds[s], polar, azimuth, k.air::at, k.reducedDragM, ground, secondsPerTick, f);
+        budget.work(path == null ? 1 : path.length / 3);
+        if (path == null) return;
+        double[] a = new double[5];
+        k.air.at(0, a);
+        double conductivity = k.kappa * k.density * v.heatCapacity;
+        double glow = BombFlight.coolingSeconds(k.temperatureC, BombFlight.DRAPER_C, a[0] - 273.15, v.heatTransfer, conductivity, k.kappa);
+        double silica = v.magma != null ? v.magma.silicaWt() : 50;
+        display.launch(new BombLaunch(v.uid, v.name, sx, k.topY, sz, mpb, d, k.density, k.drag, p.speeds[s], polar, azimuth, k.reducedDragM,
+                k.temperatureC, glow, f.yM, secondsPerTick, k.air, path, silica, tick));
+        drawn++;
+    }
+
+    private static double frac(double x) {
+        return x - Math.floor(x);
     }
 
     // ---- booking ----

@@ -66,7 +66,7 @@ public final class VisualFeed {
     }
 
     /**
-     * What a host adds to a vent's state from engines only it has (the Paper plugin's bombs, ash and
+     * What a host adds to a vent's state from engines only it has (the Paper plugin's ash and
      * flows, its crater). Called under the world lock while a state is built.
      */
     public interface Extras {
@@ -84,7 +84,6 @@ public final class VisualFeed {
         public Boolean erupting;
         public EruptionClassifier.Style style;
         public final List<VentVisual.PdcFront> pdcs = new ArrayList<>();
-        public final List<VentVisual.Bomb> bombs = new ArrayList<>();
 
         void clear() {
             craterRadius = Float.NaN;
@@ -92,7 +91,6 @@ public final class VisualFeed {
             erupting = null;
             style = null;
             pdcs.clear();
-            bombs.clear();
         }
     }
 
@@ -201,6 +199,67 @@ public final class VisualFeed {
         effectCount++;
     }
 
+    // bombs launched since the last tick (products P4): the launch, its air, where it lands
+    private final List<BombsState.Launch> bombLaunches = new ArrayList<>();
+    private final List<BombsState.Air> bombAirs = new ArrayList<>();
+    private final List<Object> bombAirKeys = new ArrayList<>();
+    private double[] bombLand = new double[32];
+    /** Most bombs one player is sent per tick. */
+    public static final int MAX_BOMBS = 1024;
+
+    /** Whether a player with the mod is in this world: only then are bomb launches kept for the feed. */
+    public boolean anyMod() {
+        for (Viewer v : viewers.values()) if (v.hasMod()) return true;
+        return false;
+    }
+
+    /**
+     * A bomb was launched (the display tier): players with the mod near where it lands are sent its
+     * launch record. {@code airKey} names the air table: launches with the same key share it.
+     */
+    public void bomb(BombsState.Launch launch, Object airKey, java.util.function.Supplier<BombsState.Air> air, double landX, double landZ) {
+        if (viewers.isEmpty() || bombLaunches.size() == MAX_BOMBS * 4) return;
+        int a = bombAirKeys.indexOf(airKey);
+        if (a < 0) {
+            if (bombAirs.size() == 255) return;
+            a = bombAirs.size();
+            bombAirKeys.add(airKey);
+            bombAirs.add(air.get());
+        }
+        int i = bombLaunches.size();
+        if (2 * i + 2 > bombLand.length) bombLand = Arrays.copyOf(bombLand, bombLand.length * 2);
+        bombLand[2 * i] = landX;
+        bombLand[2 * i + 1] = landZ;
+        bombLaunches.add(launch.withAir(a));
+    }
+
+    private final List<BombsState.Launch> bombList = new ArrayList<>();
+    private final List<BombsState.Air> airList = new ArrayList<>();
+    private final int[] airMap = new int[255];
+
+    /** This tick's launches whose landing or start is within range of the player, with the air tables they use. */
+    private void bombs(Viewer v, double range) {
+        bombList.clear();
+        airList.clear();
+        Arrays.fill(airMap, -1);
+        double r2 = range * range;
+        for (int i = 0; i < bombLaunches.size() && bombList.size() < MAX_BOMBS; i++) {
+            BombsState.Launch l = bombLaunches.get(i);
+            double dx = bombLand[2 * i] - v.x(), dz = bombLand[2 * i + 1] - v.z();
+            double sx = l.x() + 0.5 - v.x(), sz = l.z() + 0.5 - v.z();
+            if (dx * dx + dz * dz > r2 && sx * sx + sz * sz > r2) continue;
+            int a = airMap[l.air()];
+            if (a < 0) {
+                a = airMap[l.air()] = airList.size();
+                airList.add(bombAirs.get(l.air()));
+            }
+            bombList.add(a == l.air() ? l : l.withAir(a));
+        }
+        if (bombList.isEmpty()) return;
+        // a new key each tick: launches are events, none replaces another; they go with the effects
+        queue(v, EFFECTS, runtime.tickCount(), 0, new BombsState(airList, bombList));
+    }
+
     /** Hands what may go this tick to the host. On a thread that owns the player; call once a tick. */
     public void drain(UUID id, Out out) {
         Viewer v = viewers.get(id);
@@ -291,6 +350,7 @@ public final class VisualFeed {
                 if (phase % STATE_TICKS == 0) states(v, range);
                 if (phase % PALETTE_TICKS == 0) palette(v, range);
                 if (effectCount > 0) effects(v, range);
+                if (!bombLaunches.isEmpty()) bombs(v, range);
                 if (phase % FEATURE_TICKS == 0) features(v, range);
                 if (v.subscribed && phase % SUBSURFACE_TICKS == 0) subsurface(v, range);
             }
@@ -300,6 +360,9 @@ public final class VisualFeed {
             }
         } finally {
             effectCount = 0;
+            bombLaunches.clear();
+            bombAirs.clear();
+            bombAirKeys.clear();
             lastTickNanos = System.nanoTime() - start;
         }
     }
@@ -370,7 +433,7 @@ public final class VisualFeed {
                     Float.isNaN(extra.craterRadius) ? radius : extra.craterRadius, erupting, style,
                     new VentVisual.UnrestVisual(extra.alertLevel >= 0 ? extra.alertLevel : alert, (float) unrest.quakesPerDay(),
                             (float) unrest.upliftM(), (float) unrest.gasFluxKgPerS()),
-                    plume, fountain, List.copyOf(extra.pdcs), List.copyOf(extra.bombs), cells));
+                    plume, fountain, List.copyOf(extra.pdcs), cells));
         }
         return new VolcanoVisual(volcano.name(), tick, vents);
     }

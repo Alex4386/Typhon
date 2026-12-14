@@ -1,12 +1,10 @@
 package me.alex4386.plugin.typhon;
 
 import me.alex4386.plugin.typhon.volcano.Volcano;
-import me.alex4386.plugin.typhon.volcano.bomb.VolcanoBomb;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 import me.alex4386.typhon.core.physics.EruptionClassifier;
 import me.alex4386.typhon.core.visual.Hello;
 import me.alex4386.typhon.core.visual.InspectControl;
-import me.alex4386.typhon.core.visual.VentVisual;
 import me.alex4386.typhon.core.visual.VisualFeed;
 import me.alex4386.typhon.core.visual.VisualMessage;
 import me.alex4386.typhon.core.visual.VisualProtocol;
@@ -16,14 +14,12 @@ import me.alex4386.typhon.core.world.WorldVolcano;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
-import org.bukkit.entity.FallingBlock;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.messaging.PluginMessageListener;
-import org.bukkit.util.Vector;
 
 import java.io.IOException;
 import java.util.Map;
@@ -34,7 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * The {@link VisualProtocol#CHANNEL} plugin-message channel: the hello of a client with the Typhon
  * mod, and its inspect controls. What such a player is sent is planned by the core's
  * {@link VisualFeed} of their world and handed over by {@link TyphonInspect}'s task on the player's
- * thread. The plugin's own engines (bombs, ash, flows, the crater) add to the core's volcano states
+ * thread. The plugin's own engines (flows, the crater) add to the core's volcano states
  * through {@link #extras}.
  */
 public final class TyphonVisualChannel implements PluginMessageListener, Listener {
@@ -106,7 +102,7 @@ public final class TyphonVisualChannel implements PluginMessageListener, Listene
 
     /**
      * What the plugin's engines add to a vent's state: its crater, its status as the alert, an eruption
-     * a manual engine runs, and the bombs, ash and flows only the plugin simulates. Called under the
+     * a manual engine runs, and the flows only the plugin simulates. Called under the
      * world lock while the core builds a state.
      */
     static void extras(WorldVolcano core, WorldVolcano.Vent at, VisualFeed.VentExtras out) {
@@ -126,14 +122,6 @@ public final class TyphonVisualChannel implements PluginMessageListener, Listene
         }
         Location top = new Location(vent.location.getWorld(), out.topX, out.topY, out.topZ);
         // shortcut: the engines' lists are read on the thread that builds the state (Folia: the global tick)
-        for (Map.Entry<FallingBlock, VolcanoBomb> entry : vent.bombs.bombMap.entrySet()) {
-            FallingBlock block = entry.getKey();
-            if (!block.isValid() || out.bombs.size() >= 0xFFFF) continue;
-            Location p = block.getLocation();
-            Vector v = block.getVelocity();
-            out.bombs.add(new VentVisual.Bomb(block.getEntityId(), (float) (p.getX() - top.getX()), (float) (p.getY() - top.getY()),
-                    (float) (p.getZ() - top.getZ()), (float) v.getX(), (float) v.getY(), (float) v.getZ(), entry.getValue().bombRadius, Float.NaN));
-        }
         out.pdcs.addAll(vent.ash.visualFlows(top));
     }
 }
