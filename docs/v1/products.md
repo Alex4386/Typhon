@@ -2,8 +2,8 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G4 are built (see their
-"As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G4 and G6 are built (see
+their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
 It does not repeat the research. The models, sources and costs are in
@@ -489,6 +489,58 @@ event tier.
 Budget: reads go through the `WorldService` section allowance. Tests: place, break, unload,
 reload keeps the mask; core sees `BUILT`. Hosts: both. Deletes: nothing. Decisions: D6 later uses
 it.
+
+As built, 2026-12-14:
+
+- `platform/PlacedBlocks` is the record of one chunk: a 4096-bit mask per section that has a mark.
+  It encodes to longs (version 1, then Y and mask per section, in ascending Y). Another version
+  reads as empty; there is no loader.
+- `BlockKind.BUILT` is read only and ground. `HostWorld.built(x, y, z)` and
+  `HostWorld.readBuilt(section, mask)` give the marks; both default to false and load nothing.
+- Core sees `BUILT` through `PaletteWorld`, the engines' world. Its `kind` and `readSection` turn a
+  marked block into `BUILT` only where the block is ground. A placed block that is not ground
+  (planks, doors, torches) keeps its kind, so lava, heat and water treat it as before. The mark is
+  still there for the event tier (P5) through `built`.
+- `WorldReads.built` asks the world; it caches nothing.
+- The marks come with the section read the `WorldService` already counts: one record read per
+  section, then work only on the marked bits.
+- `RockTable` gives `BUILT` the ROCK row (flagged in `subsurface-design.md` 2.12).
+- `convertible` is false for a marked block on both hosts and in `PaletteWorld`, so block
+  expression leaves a player's blocks. Lava's `MODE_CONVERT` still converts the floor it covers;
+  building damage is always on.
+- A block core writes clears its mark on both hosts.
+- Paper: `TyphonPlacedBlocks` keeps the record in the chunk's `PersistentDataContainer`
+  (`typhon:placed_blocks`, a long array). It caches each chunk's record while the chunk is loaded
+  and writes it back on every change.
+  - Marks: `BlockPlaceEvent`, and every block of a `BlockMultiPlaceEvent` (doors, beds).
+  - Clears: break, burn, block and entity explosions, a fade to air or a fluid, and an entity that
+    changes the block.
+  - Pistons move the marks with the blocks.
+- Fabric: `FabricPlacedBlocks` is a persistent Fabric API data attachment on the chunk
+  (`typhon:placed_blocks`).
+  - `BlockItemMixin` brackets a player's `BlockItem.place` on the server. Every new block set while
+    it runs is marked, so both halves of a door are.
+  - `LevelChunkMixin` clears a mark whenever the block becomes another block, by anything. A change
+    of state (a door opening) keeps it.
+- Deviations:
+  - Fabric does not move marks with pistons: a pushed block loses its mark.
+  - Paper misses changes no event reports: `/fill`, `/setblock`, other plugins, and the legacy v0
+    writers. A stale mark only matters where ground stands at the spot again.
+  - The hit area and the 1 m apparent scale for player blocks are not here; they come with D6 and
+    the steps that damage buildings (P5, P11, P20).
+- Tests: `PlacedBlocksTest` covers:
+  - marks, clears and empty sections;
+  - a bit-for-bit saved form whatever the order of placing, the round trip, and other versions;
+  - `BUILT` read through `kind`, `readSection` and `WorldReads`, with non-ground kept;
+  - `convertible`, break and core writes;
+  - unload and reload keeping the mask;
+  - one record read per budgeted section read.
+
+  The Fabric game test `aPlayersBlocksAreRecordedAndReadAsBuilt` places a wall and a door as a
+  player and checks the marks, `BUILT` and the door opening. It checks that the chunk's saved data
+  holds the record and decodes the same, that a break and a core write clear marks, and that air
+  set by anything clears them. It passes in both game-test runs.
+- No settings were added.
 
 ### G7: virtual displays
 
