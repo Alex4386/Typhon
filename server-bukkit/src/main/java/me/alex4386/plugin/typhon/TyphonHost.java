@@ -313,6 +313,11 @@ public final class TyphonHost implements Host {
         }
 
         @Override
+        public int generatorHeight(int x, int z) {
+            return TyphonTerrain.height(world, x, z);
+        }
+
+        @Override
         public void probe(int n, int[] xs, int[] zs, int[] hintY, int reach, int[] floorY, int[] water, byte[] state) {
             int min = world.getMinHeight(), max = world.getMaxHeight();
             for (int i = 0; i < n; i++) {
