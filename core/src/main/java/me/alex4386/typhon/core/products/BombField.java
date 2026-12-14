@@ -1162,7 +1162,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
     // ---- steam-blast ejecta (P5) ----
 
-    /** Density of the lithic clasts a hydrothermal explosion throws (kg/m³): altered lava and breccia, an estimate (flag). */
+    /** Density of the rock a hydrothermal explosion digs out and of its lithic clasts (kg/m³): altered lava and breccia, an estimate (flag). */
     public static final double LITHIC_DENSITY = 2500;
     /** Steam: gas constant (J/kg/K) and heat-capacity ratio (ideal, dry; flag: a flashing two-phase mixture expands less hard). */
     public static final double STEAM_R = 461.5, STEAM_GAMMA = 1.33, AIR_R = 287.05, AIR_GAMMA = 1.4;
@@ -1172,10 +1172,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
     /**
      * A hydrothermal explosion throws out its cap (products plan P5; replaces the apron {@code Geothermal}
-     * wrote). The crater's cone, π R² d / 3, leaves as cold lithic clasts at the bulk density of a bomb
-     * deposit (so the ejecta stand in as much room as the cap did: no bulking, flag) and lands where the
-     * launcher puts them, as argillic breccia (Browne &amp; Lawless 2001), through the ledger and within the
-     * bombs' budget.
+     * wrote). The crater's cone, π R² d / 3 of intact rock at {@link #LITHIC_DENSITY}, leaves as cold
+     * lithic clasts with all its mass; they land loose at the bulk density of a bomb deposit, so the
+     * deposit takes 1 / {@code bombs.packing} of the cap's room (the ejecta bulk up), where the launcher
+     * puts them, as argillic breccia (Browne &amp; Lawless 2001), through the ledger and within the bombs'
+     * budget.
      *
      * <p>Launch: the steam at the focus, at the hydrostatic pressure plus its overpressure and boiling
      * there, bursts into the air as in a shock tube ({@link Launcher#shockTubeSpeed}); the gas behind the
@@ -1191,7 +1192,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                       GeoScale scale, SettingsLayer settings) {
         if (!(focusDepthM > 0) || !(craterRadiusM > 0)) return;
         double packing = settings.get(Settings.BOMBS_PACKING);
-        double kg = Math.PI * craterRadiusM * craterRadiusM * focusDepthM / 3 * LITHIC_DENSITY * packing;
+        double kg = Math.PI * craterRadiusM * craterRadiusM * focusDepthM / 3 * LITHIC_DENSITY; // the cap's mass, all of it
         double[] a = new double[5];
         air.at(0, a);
         double airPa = a[1], airK = a[0];

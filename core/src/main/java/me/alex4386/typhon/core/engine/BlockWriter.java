@@ -53,7 +53,7 @@ public final class BlockWriter {
     public static final byte MODE_SPIKE = 22;
     /** Air or {@link HostWorld#convertible} ground: a block of a pool, dug the first time and refilled after that. */
     public static final byte MODE_POOL = 23;
-    /** {@link HostWorld#buriable}: a deposit that settles on the floor, in the open or under standing water, and buries grass or a snow layer. */
+    /** {@link HostWorld#buriable} over a block that is not air or water: a deposit that settles on the floor, in the open or under standing water, and buries grass or a snow layer. */
     public static final byte MODE_COVER = 24;
 
     /** Told of every queued write once its chunk was flushed. Called on the flushing thread, under the world lock. */
@@ -313,8 +313,12 @@ public final class BlockWriter {
                         }
                         case MODE_DRY -> ok = world.kind(x, y, z) == BlockKind.WATER;
                         case MODE_POOL -> ok = world.kind(x, y, z) == BlockKind.AIR || world.convertible(x, y, z);
-                        // tephra and flow deposits bury grass, flowers and a snow layer, not trunks or what a player built
-                        case MODE_COVER -> ok = world.buriable(x, y, z);
+                        // tephra and flow deposits bury grass, flowers and a snow layer, not trunks or what a player built; and lie on
+                        // something: a block over air or water means the floor the deposit was booked on is gone (dug out under it)
+                        case MODE_COVER -> {
+                            BlockKind under = world.kind(x, y - 1, z);
+                            ok = world.buriable(x, y, z) && under != BlockKind.AIR && under != BlockKind.WATER;
+                        }
                         default -> {}
                     }
                 }

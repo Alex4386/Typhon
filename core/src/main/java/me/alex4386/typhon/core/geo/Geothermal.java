@@ -463,6 +463,8 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         final double radiusBlocks, depthM;
         final java.util.BitSet done = new java.util.BitSet();
         int cursor, left, partI = -1, partNext, partEnd;
+        /** What happens once every column is dug (the ejecta are thrown onto the crater's ground); null for nothing. Not saved. */
+        Runnable dug;
 
         Crater(int x, int z, double radiusBlocks, double depthM) {
             this.x = x;
@@ -502,9 +504,17 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
      * steps.
      */
     public void crater(Groundwater.Explosion e) {
+        crater(e, null);
+    }
+
+    /** {@link #crater}, then {@code dug} once every column of it is dug; false (and nothing done) where no domain holds the focus. */
+    public boolean crater(Groundwater.Explosion e, Runnable dug) {
         ScaleDomain domain = domainAt.at(e.x(), e.z());
-        if (domain == null) return;
-        craters.add(new Crater(e.x(), e.z(), e.craterRadiusM() / domain.scale.horizontalMetresPerBlock(), e.focusDepthM()));
+        if (domain == null) return false;
+        Crater c = new Crater(e.x(), e.z(), e.craterRadiusM() / domain.scale.horizontalMetresPerBlock(), e.focusDepthM());
+        c.dug = dug;
+        craters.add(c);
+        return true;
     }
 
     /** Craters waiting for blocks. */
@@ -517,8 +527,12 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
             Crater c = craters.get(k);
             // the feature share of this tick is spent: no crater gets more of it
             if (!dig(c, budget)) return;
-            if (c.left == 0) craters.remove(k);
-            else k++;
+            if (c.left == 0) {
+                craters.remove(k);
+                if (c.dug != null) c.dug.run();
+            } else {
+                k++;
+            }
         }
     }
 

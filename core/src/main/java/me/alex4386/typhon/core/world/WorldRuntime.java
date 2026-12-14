@@ -229,6 +229,11 @@ public final class WorldRuntime implements AutoCloseable {
         products.bombs(new me.alex4386.typhon.core.products.BombField(lava.deposits, new me.alex4386.typhon.core.products.BombField.World() {
             @Override
             public double surfaceY(int x, int z) {
+                // the floor the world reads hold where they hold one: the terrain's tile can lag a change (a crater dug)
+                if (reads.cached(x, z)) {
+                    int floor = reads.floorY(x, z, HostWorld.UNKNOWN);
+                    if (floor != HostWorld.UNKNOWN) return floor + 1;
+                }
                 return terrain.surfaceY(x, z);
             }
 
@@ -751,7 +756,13 @@ public final class WorldRuntime implements AutoCloseable {
      * ejecta through the bomb field (products plan P5), and the volcano whose ground it is tells the host.
      */
     public void hydrothermalExplosion(me.alex4386.typhon.core.water.Groundwater.Explosion e) {
-        geo.crater(e);
+        // the cap leaves as the crater opens: its ejecta land on the crater's ground, not on the cap still being written away
+        geo.crater(e, () -> blast(e));
+        plumbing.explosion(e);
+    }
+
+    /** The ejecta of a hydrothermal explosion whose crater is dug: thrown through the bomb field. */
+    private void blast(me.alex4386.typhon.core.water.Groundwater.Explosion e) {
         ScaleDomain domain = domainAt(e.x(), e.z());
         if (domain != null) {
             me.alex4386.typhon.core.settings.GeoScale scale = domain.scale;
@@ -764,7 +775,6 @@ public final class WorldRuntime implements AutoCloseable {
             products.bombs().blast(e.x(), e.y() + 1, e.z(), e.focusDepthM(), e.craterRadiusM(), e.overpressurePa(), hydrostatic, air, scale,
                     settings);
         }
-        plumbing.explosion(e);
     }
 
     /** Hands the bomb hits fired since the last drain to the host, which applies them where each target is. Under the world lock, after {@link #tick}. */

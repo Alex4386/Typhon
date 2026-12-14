@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.products.BombField;
 import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.settings.Settings;
@@ -32,6 +33,7 @@ class CraterTest {
             rig.ticks(2);
             BombField bombs = rig.runtime.products.bombs();
             double launchedBefore = bombs.launchedKg;
+            long writtenBefore = rig.runtime.products.ledger.blocksWritten;
             rig.runtime.hydrothermalExplosion(new Groundwater.Explosion(x, GeoRig.ground(x, z), z, depth, radius, rim, 1e6));
             rig.ticks(40);
             assertEquals(0, rig.runtime.geo.cratersPending(), "dug");
@@ -43,14 +45,14 @@ class CraterTest {
             int middle = before[32 * 64 + 32];
             // the focus lies below the datum, where a block is 40 m: the floor is the block whose middle is below it
             double focusY = scale.yAtElevation(scale.elevationM(middle + 1) - depth);
-            assertEquals(Math.ceil(focusY - 0.5) - 1, rig.world.surfaceY(x, z), "the middle is dug to the focus");
+            assertEquals(Math.ceil(focusY - 0.5) - 1, rock(rig.world, x, z), "the middle is dug to the focus");
             int dug = 0;
             for (int dz = -32; dz < 32; dz++) {
                 for (int dx = -32; dx < 32; dx++) {
                     double r = Math.hypot(dx, dz);
-                    int was = before[(dz + 32) * 64 + dx + 32], now = rig.world.surfaceY(x + dx, z + dz);
+                    int was = before[(dz + 32) * 64 + dx + 32], now = rock(rig.world, x + dx, z + dz);
                     if (r <= radiusBlocks) {
-                        // walls at the angle of repose: as deep as the cone, to the block
+                        // walls at the angle of repose: as deep as the cone, to the block (under the ejecta that fell back in)
                         double floor = scale.yAtElevation(scale.elevationM(was + 1) - depth * (1 - r / radiusBlocks));
                         assertEquals(Math.ceil(floor - 0.5) - 1, now, "dug at " + dx + " " + dz);
                         if (now < was) dug++;
@@ -59,9 +61,8 @@ class CraterTest {
             }
             assertTrue(dug > Math.PI * radiusBlocks * radiusBlocks / 2, dug + " columns dug");
 
-            // the cone's volume left as lithic clasts at a bomb deposit's bulk density, and all of it landed
-            double bulk = BombField.LITHIC_DENSITY * rig.runtime.settings.get(Settings.BOMBS_PACKING);
-            double cap = Math.PI * radius * radius * depth / 3 * bulk;
+            // the cone's rock left with all its mass as lithic clasts, and all of it landed
+            double cap = Math.PI * radius * radius * depth / 3 * BombField.LITHIC_DENSITY;
             assertEquals(cap, bombs.blastKg, 1e-9 * cap, "the crater's cap was thrown");
             assertEquals(cap, bombs.launchedKg - launchedBefore, 1e-9 * cap, "nothing else was thrown");
             assertEquals(bombs.launchedKg, bombs.depositedKg + bombs.splashedKg + bombs.airborneKg(), 1e-9 * cap,
@@ -69,7 +70,35 @@ class CraterTest {
             assertEquals(0, bombs.splashedKg, "cold lithics never flow");
             assertEquals(cap, bombs.depositedKg, 1e-9 * cap, "the apron is the ejecta that landed");
             assertTrue(bombs.blastReachM > radius, "thrown past the crater's rim: " + bombs.blastReachM + " m");
+
+            // the ledger writes what landed into the world as argillic breccia, around and past the rim
+            var ledger = rig.runtime.products.ledger;
+            // until what is owed stops changing (blocks owed out of the loaded test ground wait for their chunk)
+            for (int i = 0, still = 0; i < 4000 && still < 200; i++) {
+                long owed = ledger.owedBlocks();
+                rig.ticks(1);
+                still = ledger.owedBlocks() == owed ? still + 1 : 0;
+            }
+            assertTrue(ledger.blocksWritten > writtenBefore, "the ledger wrote the ejecta's blocks");
+            int argillic = 0, beyond = 0;
+            for (int dz = -32; dz < 32; dz++) {
+                for (int dx = -32; dx < 32; dx++) {
+                    int y = rig.world.surfaceY(x + dx, z + dz);
+                    if (rig.world.kind(x + dx, y, z + dz) != BlockKind.ARGILLIC) continue;
+                    argillic++;
+                    if (Math.hypot(dx, dz) > radiusBlocks) beyond++;
+                }
+            }
+            assertTrue(argillic > 0, "the ejecta are in the world as argillic blocks");
+            assertTrue(beyond > 0, "some landed past the rim: " + beyond + " of " + argillic);
         }
+    }
+
+    /** The top of the ground under the argillic ejecta lying on a column. */
+    private static int rock(TestWorld world, int x, int z) {
+        int y = world.surfaceY(x, z);
+        while (world.kind(x, y, z) == BlockKind.ARGILLIC) y--;
+        return y;
     }
 
     /** Blocks a tick may write in the tests below: fewer than the crater's deepest column. */

@@ -517,6 +517,14 @@ public final class DepositLedger {
             return;
         }
         if (!done) {
+            // booked on a floor that is not the column's (the ground was only estimated, or changed under the entry since):
+            // the deposit lies on the real floor, and waits for its write there
+            int floor = reads.floorY(x, z, y - 1);
+            if (floor != HostWorld.UNKNOWN && floor != g.topY) {
+                refloor(x, z, g, floor);
+                queue(col, floor);
+                return;
+            }
             // still owed in the ledger: tried again when the chunk loads or the column changes
             owingTop.remove(col);
             long chunk = Keys.column(x >> 4, z >> 4);
@@ -544,6 +552,26 @@ public final class DepositLedger {
         if (reads.cached(x, z)) reads.update(x, z, y, Math.max(0, reads.water(x, z) - 1), BlockKind.values()[kind]);
         moved(x, z, y, g.belowWater);
     }
+
+    /** Moves an entry to the floor at {@code floorY}: its region's map and the store follow; an entry there before is forgotten. */
+    private void refloor(int x, int z, Column g, int floorY) {
+        long oldKey = Keys.regionOf(x, g.topY, z), newKey = Keys.regionOf(x, floorY, z);
+        DepositGround.Region region = ground.region(newKey);
+        if (oldKey != newKey) {
+            int local = DepositGround.local(x, z);
+            DepositGround.Region old = ground.region(oldKey);
+            old.columns.remove(local);
+            dirty(oldKey, old);
+            Column there = region.columns.put(local, g);
+            if (there != null && there != g) forget(x, z, there);
+        }
+        g.topY = floorY;
+        dirty(newKey, region);
+        refloored++;
+    }
+
+    /** Entries moved to the real floor after a write on the floor they were booked on was refused. */
+    public long refloored;
 
     private boolean isParked(long col) {
         return parkedTop.containsKey(col);
