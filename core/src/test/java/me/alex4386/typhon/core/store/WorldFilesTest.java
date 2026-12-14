@@ -154,7 +154,7 @@ class WorldFilesTest {
         Path file = dir.resolve("volcanoes/Etna/volcano.json");
         String good = Files.readString(file);
         String[] bad = {
-                good.replace("\"format\": 4", "\"format\": 3"),
+                good.replace("\"format\": " + VolcanoRecord.FORMAT, "\"format\": " + (VolcanoRecord.FORMAT - 1)), // no migration
                 good.replace("\"mode\": \"manual\"", "\"mode\": \"auto\""),
                 good.replace("\"vents\": {}", "\"vents\": {\"main\": {\"magma.silica\": 55}}"),
                 good.replace("\"nodes\": {", "\"nodes\": {\"volcano\": {},"),
