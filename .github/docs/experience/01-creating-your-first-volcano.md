@@ -72,7 +72,7 @@ conduit that give that style, and the eruption runs by physics. Three common sty
 **What to expect:**
 - Powerful explosive eruptions
 - Large volcanic bombs
-- Significant ash clouds
+- A tall ash column; part of it may collapse into pyroclastic flows
 - Pyroclastic flows
 - Builds steep volcanic cones
 - **Threat level:** High - bombs, ash, pyroclastic flows

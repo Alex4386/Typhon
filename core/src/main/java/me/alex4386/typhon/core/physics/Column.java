@@ -29,9 +29,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>Partial collapse (owner decision D3): laboratory jets split into a buoyant column and a collapsing
  * fountain where the top-hat model says total collapse (Carazzo, Kaminski &amp; Tait 2008, EGU abstract
  * EGU2008-A-05573: the top-hat limit is the last condition of a fully buoyant column, not the first of
- * a fountain). Across that band the column here carries the largest share of the source it can keep
- * buoyant (same exit speed and temperature, a smaller mass flux); the rest collapses. Flagged: the far
- * edge of the band is not checked against the full text of Carazzo et al. 2008.
+ * a fountain). D3 asks to interpolate across that band. What is built instead: the column carries the
+ * largest share of the source it can keep buoyant (same exit speed and temperature, a smaller mass
+ * flux); the rest collapses. A narrower jet always has a lower Richardson number, so some share nearly
+ * always stays buoyant, and the column collapses whole only below {@link #MIN_SHARE}. Flagged: the
+ * split at the same exit conditions has no source, and {@link #MIN_SHARE} is in effect the band's far
+ * edge; neither is checked against the full text of Carazzo et al. 2008.
  *
  * <p>Water: external water mixes into the source and takes its heat, first to boil, then as vapour
  * (Koyaguchi &amp; Woods 1996). A wet source is cooler and denser and collapses sooner; with enough water
@@ -59,7 +62,11 @@ public final class Column {
     public static final int CENTRELINE = 16;
     /** Bisection steps on the buoyant share: about 0.3 % in the logarithm of the share (numerical). */
     static final int BISECTIONS = 12;
-    /** The smallest buoyant share looked for; below it the column collapses whole (numerical). */
+    /**
+     * The smallest buoyant share looked for; below it the column collapses whole. Chosen as a numerical
+     * floor, but it acts as the far edge of the partial-collapse band (flag: a physical threshold without
+     * a source; see the class note).
+     */
     static final double MIN_SHARE = 1e-6;
     /**
      * RK4 step: a share of the plume radius, and a share of the length over which the mass or the rise

@@ -186,6 +186,16 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `stress.regionalDifferential` | 0 to 1e9 |
 | `unrest.seismicEfficiency` | 0 to 1 |
 | `conduit.*`, `clast.*` | the ranges listed by `/volcano <v> set <key>` |
+| `column.entrainment` | 0.01 to 0.5 |
+| `column.windEntrainment` | 0 to 2 |
+| `column.umbrellaShape` | 0.01 to 2 |
+| `lightning.ventSparks` | 0 to 1 |
+| `lightning.flashes`, `lightning.ground` | 0 to 0.001 |
+| `lightning.growthTime` | 0 to 1000000 |
+| `lightning.riseTime`, `lightning.chargeLife` | 1 to 100000 |
+| `bombs.spreadAngle` | 0 to 89 |
+| `bombs.reposeAngle` | 10 to 60 |
+| `bombs.packing` | 0.1 to 1 |
 | `gaia.siteAge` | 0 to 1e9 |
 | `water.initialDepth` | 0 to 10000 |
 | `water.rainMax` | 0 to 100 |

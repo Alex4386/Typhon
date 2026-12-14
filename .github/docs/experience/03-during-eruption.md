@@ -63,20 +63,15 @@ Large chunks of molten rock ejected into the air.
 ![Volcanic bombs](placeholder-bombs.png)
 
 **How they behave:**
-- Ejected high above the volcano
-- Follow realistic parabolic trajectories
-- Size varies by eruption style:
-  - **Strombolian**: 1-2 block bombs
-  - **Vulcanian**: 3-5 block bombs
-- Glow with heat during flight
-- Create impact craters on landing
+- Thrown out of the vent, then slowed by the air and carried by the wind
+- Their sizes come from how the magma broke up, not from the style; each is drawn one block per metre of rock
+- Glow while their surface is still hot
+- Land as scoria and build up the cone; molten clots that pile up fast enough flow on as lava
 
 **Threats:**
-- 💥 **Impact damage** - Direct hit can kill you
-- 🏠 **Structure destruction** - Can damage or destroy buildings
-- 🕳️ **Crater formation** - Creates holes where they land
-- 🔥 **Fires** - Ignite flammable materials
-- 🌋 **Lava oozing** - Release residual lava on impact
+- 💥 **Impact damage** - A hit hurts by the clast's energy; a solid block over your head takes it instead
+- 🏠 **Roofs** - The top block you placed can break: glass first, then tiles, metal, wood, stone and concrete
+- 🔥 **Fires** - Hot clasts set alight roofs that burn, and the players they hit
 
 **What to do:**
 - 👀 **Watch the sky** - Bombs are visible during flight
@@ -149,7 +144,7 @@ Towering columns of pulverized rock and volcanic glass.
 
 **Intensity by style:**
 - Hawaiian: No ash plumes
-- Strombolian: Small ash clouds
+- Strombolian: A low ash column, as high as the eruption's rate carries it
 - Vulcanian: Large, towering plumes
 - Plinian: Massive stratospheric columns
 
@@ -190,9 +185,9 @@ During eruption, you also face:
 ![Strombolian style](placeholder-strombolian-eruption.png)
 
 **Primary threats:**
-- 💣 Regular volcanic bombs (1-2 blocks)
+- 💣 Regular volcanic bombs, most of them near the vent
 - 🌋 Moderate lava flows
-- ☁️ Small ash clouds
+- ☁️ A low ash column
 - 🔥 Heat zones
 
 **Occasional threats:**
@@ -212,7 +207,7 @@ During eruption, you also face:
 ![Vulcanian style](placeholder-vulcanian-eruption.png)
 
 **Primary threats:**
-- 💣💣 Large volcanic bombs (3-5 blocks)
+- 💣💣 Large volcanic bombs, thrown far
 - 💨☠️ Frequent pyroclastic flows
 - ☁️🌋 Massive ash plumes
 - 🌋 Thick lava flows

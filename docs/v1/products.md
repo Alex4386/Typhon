@@ -1061,7 +1061,12 @@ As built, 2026-12-14:
     (about 14.4 h, against 15 %). With the new product split the style solver picks a 1 m conduit
     for Hawaiian where it picked 2 m. The conduit's wall heat balance narrows it by about 7 % in
     the first hours, and `Decline` plans with a fixed radius, so the eruption runs long. The test
-    was not loosened; the guided plan has to follow the radius (owner's call).
+    was not loosened. Fixed in the P1–P5 review: the plan now follows the radius (see there).
+  - Partial collapse does not interpolate across the Carazzo band as D3 asks. The column keeps the
+    largest share of the source that stays buoyant at the same exit speed and temperature. A
+    narrower jet always has a lower Richardson number, so total collapse happens only below
+    `Column.MIN_SHARE` (1e-6), which is in effect the band's far edge. Neither the split nor that
+    edge has a source; both are flagged.
 - Tests: `ColumnTest` (Mastin 2009 band within a factor 1.5 for 1e4–1e8 kg/s; Degruyter &
   Bonadonna 2012 with wind within a factor 3 in mass; collapse rising with mass rate at fixed gas;
   the old Richardson closure as a direction reference; wet collapse past about a third; fall-back
@@ -1107,7 +1112,8 @@ As built, 2026-12-14:
 - Positions: `StateHash.unit` picks a centreline point, then a point within the plume's radius there,
   or the umbrella's at and above its base. Strikes keep the column; the host picks the block.
 - Effects: new `WorldEffect` kinds `VENT_SPARKS`, `FLASH`, `STRIKE`, drained with the geothermal ones.
-  More than 16 events of a kind per vent and tick are merged into 16 that stand for several.
+  More than 16 events of a kind per tick in the whole world (since the review; per vent before) are
+  merged into 16 that stand for several.
 - Hosts:
   - Paper: flashes are `strikeLightningEffect`; strikes are `strikeLightning` at the target vanilla's
     `ServerLevel.findLightningTargetAround` gives (rod, mob in the open, highest block), through
@@ -1305,7 +1311,8 @@ As built, 2026-12-14:
   was 0.94 ms (mean 0.24) against 2 ms; the drains 0.05 and 0.02 ms.
   - Three runs: two passed. One failed in P3's "strombolian bombs" scenario (no players, so no
     drawing): 5 to 7 ms stalls caught in `BombField.finish`, which allocates a new pattern's arrays
-    in one piece. The baseline passed once. Flag: make `finish` budgeted, or reuse its arrays.
+    in one piece. The baseline passed once. Fixed in P5 (d6c8326f): `finish` turns the plan's arrays
+    into the pattern in place, with no copy and no allocation.
 - Tests: `PlumbingBombDisplayTest` (a few drawn, flights of about a second, the physics bit for bit
   the same with and without drawing, two runs the same, the mod's flight from the record lands
   within 1 % of the server's, drawn bombs land on booked columns), `DepositLedgerTest` (a held column),
@@ -1323,6 +1330,9 @@ As built, 2026-12-14:
   - The mod flies over flat ground at the landing height; the server's terrain is not sent.
   - Launch records are not resent: a mod client that joins mid-flight sees the next bombs only.
   - The flight is sampled linearly between Runge–Kutta steps (steps under 0.5 s).
+  - D4 asks for flights of about 1 to 3 s on screen. With `display.bombTimeScale` at 0.1 the short
+    Strombolian flights take 0.5 s, below that range; the long ones are within it. The default is
+    left as built; the owner can raise it.
   - Nothing tried on a live Paper server or with a real client: the client mixins and `ClientBombs`
     are compiled, not run.
 
@@ -1413,6 +1423,49 @@ As built, 2026-12-14:
   - The blast's hydrostatic pressure takes the water table at the ground, and its settings are the
     world's, not the nearest volcano's.
   - No protocol change: nothing new is sent to the mod.
+
+Review fixes, 2026-12-14 (P1 to P5):
+
+- Player hits: the clasts per m² of ground are a flux through a horizontal plane, so a player owes
+  n (A_top + A_side tan θ), not n (A_top cos θ + A_side sin θ). Slanted hits were too few by 1/cos θ.
+- Steam blast:
+  - The cap leaves with all its mass (cone × `LITHIC_DENSITY`); the loose deposit bulks up by
+    1 / `bombs.packing`.
+  - The ejecta are thrown at once. Their blocks wait in the ledger (a hold without end) until the
+    crater is written, so the dig takes the ground, not the ejecta, for the crater's top.
+  - Bombs book on the floor the world reads hold where known. A deposit write refused because its
+    entry sits on a wrong floor moves the entry to the real floor. A cover write needs a block
+    under it. Before this no ejecta block reached the world in `CraterTest`; the test checks the
+    world again (the crater under the ejecta, argillic blocks, the apron past the rim).
+- Cooling: the crust uses the same finite-h surface solution as the glow (2√(κt) only in the
+  limit), so short flights no longer call a hot clast frozen.
+- Lofted gas: only the buoyant column's gas, columnGas × (1 − collapse share), goes up with the
+  umbrella; the rest stays in the surface field.
+- Lightning: at most 16 effects per kind and tick for the whole world, shared among firing vents in
+  turn. A cleared vent hands its fractions to a world carry. The growth term is flagged: B is charge,
+  not a conserved mass; τ was fitted with an assumed ramp; the rectifier has no source; a step
+  onset owes a burst. It waits for a charging model with a source (owner).
+- Event tier budget:
+  - `BombTargets` keeps roofs by chunk: an unload drops its own chunk, and a pass copies only the
+    chunks its patterns reach, and nothing unless a vent threw.
+  - The host gets at most `world.blockWrites` hits a tick; the rest wait and no pass starts while
+    they do. Nothing is dropped.
+  - Work units follow the cost (sources and entries, RK4 steps, cell sub-samples).
+  - `BombBenchmark` reports pattern memory: about 8 MB for the largest pattern in the test rig. A
+    plan in work holds as much again. Not reduced: floats or exact sizing would need a copy in
+    `finish`, which is what made the P4 stall.
+- Deposit ledger: a held column leaves the queue until its time instead of being walked on every
+  call.
+- Folia: effect tasks skip unloaded chunks, as Paper and Fabric do.
+- Forecast: an erupting vent's styles solve the column at every 8th decline sample and bisect
+  where the style changes (about 20 solves instead of 128).
+- Guided plan: once the conduit's radius moves by 1 % (`Plumbing.RADIUS_DRIFT`), the guided feed
+  is sized again for the time left, from a decline worked out a flow at a time in the budget.
+  `GuidedModeTest` passes again, unchanged.
+- Tests: Fabric game tests now run the hit through `FabricBombHits.apply` on a real player
+  (lookup by id, sheltered, creative) and the strikes-off path. `NoRandomTest` covers `driver`
+  and `platform` and no longer exempts `VolcanoAutoStart`.
+- Not done: Paper's bomb hits and roof reporting have no test (no Paper test harness).
 
 ### P6: tephra phases and the off-thread sum
 
