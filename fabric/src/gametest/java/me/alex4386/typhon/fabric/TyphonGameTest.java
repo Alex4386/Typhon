@@ -1426,6 +1426,32 @@ public class TyphonGameTest {
     }
 
     @GameTest
+    public void theGeneratorGivesTheGroundWhereNothingIsLoaded(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        FabricWorld world = new FabricWorld(level);
+        // a surface-model cell centre (4k + 2) far from anything loaded
+        int x = (1 << 20) + 2, z = (1 << 20) + 2;
+        helper.assertTrue(level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null, "the far chunk is not loaded");
+        int y = world.generatorHeight(x, z);
+        helper.assertTrue(level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null, "asking the generator loaded nothing");
+        helper.assertTrue(y == me.alex4386.typhon.core.platform.HostWorld.UNKNOWN || y >= world.minY() && y < world.maxY(),
+                "the generator's floor is inside the world: " + y);
+        // the terrain model takes it where nobody observed the ground
+        me.alex4386.typhon.core.terrain.Terrain terrain = new me.alex4386.typhon.core.terrain.Terrain(new me.alex4386.typhon.core.field.SurfaceModel(null));
+        terrain.sources((a, b) -> me.alex4386.typhon.core.platform.HostWorld.UNKNOWN, world::generatorHeight, (a, b) -> level.getSeaLevel());
+        terrain.require(x, z, x, z);
+        while (!terrain.settled()) terrain.step(0, me.alex4386.typhon.core.job.StepBudget.unlimited());
+        if (y != me.alex4386.typhon.core.platform.HostWorld.UNKNOWN) {
+            helper.assertTrue(terrain.source(x, z) == me.alex4386.typhon.core.terrain.TerrainTile.GENERATOR, "the column's height is the generator's");
+            helper.assertTrue(terrain.heldY(x, z) == y + 1, "the top of the generator's floor: " + terrain.heldY(x, z) + " against " + (y + 1));
+        } else {
+            helper.assertTrue(terrain.source(x, z) == me.alex4386.typhon.core.terrain.TerrainTile.ESTIMATE, "without a generator height, the estimate");
+        }
+        helper.assertTrue(level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null, "building the tile loaded nothing");
+        helper.succeed();
+    }
+
+    @GameTest
     public void onlyTheRealSourceOfACommandOpensAWebSession(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         CommandSourceStack console = server.createCommandSourceStack();

@@ -269,6 +269,18 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     }
 
     /**
+     * The generator's ocean floor at a column, from the seed: the chunk generator the world really uses
+     * (vanilla's noise, a flat world, or a terrain mod's) works out the column's base height without
+     * loading or generating anything. Unknown where it gives the bottom of the world (a void world).
+     */
+    @Override
+    public int generatorHeight(int x, int z) {
+        net.minecraft.server.level.ServerChunkCache source = level.getChunkSource();
+        int height = source.getGenerator().getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, source.randomState());
+        return height <= level.getMinY() ? UNKNOWN : height - 1;
+    }
+
+    /**
      * Vanilla keeps a biome's downfall private; it is read from the biome's own network encoding.
      * Where that cannot be had, a biome with precipitation counts as 0.5 and one without as 0.
      */
