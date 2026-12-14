@@ -418,15 +418,18 @@ public final class DepositLedger {
      * Queues the next owed block of as many columns as the writer's {@link BlockWriter#DEPOSIT}
      * allowance and the budget let: one block per column at a time, lowest first, so a column's
      * blocks go up in order. A column with a write on its way is out of the queue until the answer,
-     * which puts it at the back: the work is the columns served, never the whole queue. Those not
-     * reached are told to the writer as unmet. First takes up, within the budget, regions read back
+     * which puts it at the back: the work is the columns served, never the whole queue, and at least
+     * one is served in every call. Those not reached are told to the writer as unmet. First takes up, within the budget, regions read back
      * after a restart whose owed columns wait again.
      */
     public void drain(StepBudget budget) {
         if (!toResume.isEmpty()) ground.takeRead(toResume, key -> false, this::resume, budget);
         if (writer == null || owing.isEmpty()) return;
         int allowance = writer.allowance(BlockWriter.DEPOSIT);
-        while (allowance > 0 && !owing.isEmpty() && !budget.spent()) {
+        // one column is served in every call, even with a budget the engines before took: owed blocks always get on
+        boolean first = true;
+        while (allowance > 0 && !owing.isEmpty() && (first || !budget.spent())) {
+            first = false;
             long col = owing.removeFirstLong();
             Column g = entry(col, owingTop.get(col));
             budget.work(1);
