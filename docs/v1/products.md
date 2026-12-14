@@ -2,7 +2,7 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 to P6 are built (see
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 to P7 are built (see
 their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
@@ -1760,6 +1760,64 @@ As built, 2026-12-15:
   `AIRBORNE_ASH` layers.
 - Deletes: Paper `VolcanoAsh.fallAsh`.
 - Decisions: D5, D10, D18, D29, D30 (ash does no direct damage).
+
+As built, 2026-12-15:
+
+- `products/AshDeposits` books the raster into the ledger, a chunk at a time, on the world thread in the
+  tephra share (half of it; the fall has the other half).
+  - What landed and is not yet booked is kept in new `BOOK_*` channels of `ash.ground` (mass, ash and
+    lapilli volume, lapilli mass, wet, fluoride, silica). Only open chunks book; a closed chunk's
+    share waits in the raster. Loading a chunk books what waited: that is the catch-up.
+  - A chunk's taking is spread evenly over its 256 columns. A chunk that closes while it is booked
+    keeps its job until it opens again; at world close the rest goes back to the raster.
+  - Lapilli (φ ≤ −2, and half of φ −1) lighter than water are `PUMICE`, heavier ones `SCORIA`; the rest
+    is `ASH`. Thickness is clast volume over a packing of 0.6.
+  - What falls into water settles to the floor under it and is booked as below water.
+- Display thickness (D5): `DepositLedger.book` takes `scale.ashDisplayThickness` (default 0.1 m, per
+  world). A column's first block shows at that thickness and stands ahead of the deposit: the
+  residual goes negative. Block n shows at (n − 1) blocks + the display thickness.
+- Slumping (G5): loose tephra stands no steeper than 35° over any of its eight neighbours; the rest
+  moves down the steepest descent of the floor plus what lies on it, up to 32 hops.
+- Roofs: `BombTargets` roof records gained a pitch bit (stairs, 45°) and a "spans" bit (air or a
+  non-ground block under the roof). A built roof over its floor takes the tephra.
+  - It keeps the Osman et al. 2023 Table 4 share for its pitch, blended by the wet share. What it
+    sheds lands on the nearest column without a roof within 8 blocks.
+  - The load (tephra plus pore water) is kept on the ledger entry of the floor under the roof
+    (`DepositGround` version 2: roof ash, lapilli, kg, water and fluoride per m²).
+  - Rain fills the pores up to saturation (Macedonio & Costa 2012), never drains.
+  - At its class mean (Spence et al. 2005: glass and masonry 2 kPa, tile, sheet and timber 3 kPa,
+    concrete 4.5 kPa) the roof collapses: an `Alteration.COLLAPSE` through the `ALTER` writer class.
+    Fabric breaks the block with drops if it is a placed one; Paper breaks it naturally if it is
+    marked and may be changed. On the receipt the load falls to the floor and is booked there.
+- Crops: where a column's tephra passes 0.1 m on land, `Alteration.CROP_LOSS` turns a crop block
+  above the floor to air.
+- Fluoride (D29): the chunk's soluble F is booked per m² on each column (`solubleFKgPerM2`), or on the
+  roof entry for a roof.
+- Inspect: layers `ASH` (thickness, load, wet share, fluoride, roof load) and `AIRBORNE_ASH` (ground-level
+  concentration, µg/m³). Sample slots 49–54; protocol version 9.
+- `fallAsh` was already gone (deleted in `90f191ec`).
+- Books: landed + into water = booked + on roofs + falling from collapsed roofs + waiting in the raster.
+- Cost (`TephraBenchmark.bookingIntoChunks`, this desktop, 2 h runs over 16 × 16 open chunks at 10 m a
+  block): a chunk's booking (256 columns and their ledger work) takes 0.25–0.28 ms on the world thread,
+  in the tephra share; 2.2–2.5 s over a run.
+- Tick guard: the "plinian tephra" scenario now books through `AshDeposits`; the guard passes. Runs on
+  this desktop failed now and then on other scenarios (water, caves, the bomb pattern, a save), at the
+  base commit too; a rerun passed.
+- Deviations:
+  - No mod rendering: no ash curtain, no thin-deposit tint, no layered `typhon:ash` block. Thin ash is
+    not drawn below the display thickness; P9 shows the air.
+  - Thickness is uniform over a chunk: the raster's finest cell is a chunk.
+  - No lithic `GRAVEL` lapilli: the size model has no lithic share.
+  - Every roof of a class fails at the class mean; the lognormal spread (CoV 20 %) is not drawn.
+  - Pasture and forestry are not modelled; the 0.1 m crop limit is read from Craig et al. 2021's figures.
+  - A roof's "spans" bit is taken when it is placed; it goes stale if the support changes.
+  - At world close, a chunk's unbooked rest is spread over the whole chunk again.
+  - Wet tephra on roofs never drains.
+- Tests: `AshDepositsTest` (display thickness, catch-up equals always loaded, pumice and scoria,
+  fluoride per area, crops, slumping stops at repose, roof collapse at the class load, pitched roofs
+  shed, rain brings a roof down, a chunk closing while booked, world close),
+  `DepositLedgerTest` (display rule, roof fields round trip), `PlumbingTephraTest` (books close
+  through the ledger; two runs book the same), inspect and command tests for the new layers.
 
 ### P8: edifice from aged eruptions
 
