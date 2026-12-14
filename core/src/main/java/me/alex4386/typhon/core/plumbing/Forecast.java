@@ -295,30 +295,55 @@ public final class Forecast {
                 + (c.feedId == ConduitState.SOURCE ? p.siteSupplyM3PerS() : 0);
         Decline d = new Decline(in, magma, env, start);
         double end = Math.min(start, d.endPa());
-        // the styles on the way down, at the decline's own samples, from the top: t(P) = C ∫ dP / (Q − q)
+        // the styles on the way down, at the decline's own samples, from the top: t(P) = C ∫ dP / (Q − q). The flow at every
+        // sample; the column (tens of µs a solve) at every STRIDE-th, and between two that differ, bisected to where it changes
         int n = Decline.SAMPLES;
-        double ds = Math.sqrt(Math.max(0, start - end)) / n, t = 0;
-        VentOutput peak = now;
+        double ds = Math.sqrt(Math.max(0, start - end)) / n;
+        double[] pa = new double[n], at = new double[n];
+        int m = 0;
         boolean endless = false;
-        ArrayList<Phase> phases = new ArrayList<>();
-        EruptionClassifier.Style last = EruptionClassifier.style(now);
-        if (last != null) phases.add(new Phase(last, 0));
-        for (int i = n - 1; i >= 0; i--) {
-            double s = (i + 0.5) * ds, pa = end + s * s;
-            VentOutput o = Conduit.solve(in, magma, pa, env);
-            double q = d.flowM3PerS(pa) - recharge;
+        for (double t = 0; m < n; m++) {
+            int i = n - 1 - m;
+            double s = (i + 0.5) * ds;
+            pa[m] = end + s * s;
+            double q = d.flowM3PerS(pa[m]) - recharge;
             if (!(q > 0)) {
                 endless = true;
                 break;
             }
             t += capacity * 2 * s * ds / q;
-            if (o.plumeHeightM > peak.plumeHeightM) peak = o;
-            EruptionClassifier.Style style = o.massRateKgPerS > 0 ? EruptionClassifier.style(o) : null;
-            if (style != null && style != last) {
-                phases.add(new Phase(style, t));
-                last = style;
-            }
+            at[m] = t;
         }
+        Sampled sampled = new Sampled(in, magma, env, pa);
+        VentOutput peak = now;
+        ArrayList<Phase> phases = new ArrayList<>();
+        EruptionClassifier.Style last = EruptionClassifier.style(now);
+        if (last != null) phases.add(new Phase(last, 0));
+        int prev = -1;
+        for (int k = 0; k < m; k = k + STRIDE < m || k == m - 1 ? k + STRIDE : m - 1) {
+            EruptionClassifier.Style here = sampled.style(k);
+            if (here != null && here != last) {
+                // the first sample after prev where the style is no longer the last one: bisected between the two solved
+                int lo = prev, hi = k;
+                while (hi - lo > 1) {
+                    int mid = (lo + hi) >>> 1;
+                    EruptionClassifier.Style s = sampled.style(mid);
+                    if (s != null && s != last) hi = mid;
+                    else lo = mid;
+                }
+                EruptionClassifier.Style first = sampled.style(hi);
+                phases.add(new Phase(first, at[hi]));
+                last = first;
+                if (first != here) {
+                    phases.add(new Phase(here, at[k]));
+                    last = here;
+                }
+            }
+            prev = k;
+            if (k == m - 1) break;
+        }
+        for (VentOutput o : sampled.solved()) if (o.plumeHeightM > peak.plumeHeightM) peak = o;
+        double t = m > 0 ? at[m - 1] : 0;
         String ends;
         Range remaining, volume;
         if (c.guidedStyle != null && Double.isInfinite(c.guidedTargetS)) {
@@ -340,6 +365,42 @@ public final class Forecast {
             volume = Range.factor(Math.max(0, capacity * (start - end) + recharge * t), factor);
         }
         return new Erupting(c.vent, remaining, volume, List.copyOf(phases), column(peak), lava(p, magma, now.lavaM3PerS(), 2 * c.radiusM, c.ventX, c.ventZ, domain), ends);
+    }
+
+    /**
+     * Decline samples between two whose columns were solved; a style change between them is found by
+     * bisection (numerical: a change and back within 8 of 128 samples is not seen; the peak column is the
+     * highest of those solved).
+     */
+    static final int STRIDE = 8;
+
+    /** The decline's samples, their outputs with the column solved only when asked for. */
+    private static final class Sampled {
+        final ConduitInput in;
+        final Magma magma;
+        final VentEnvironment env;
+        final double[] pa;
+        final VentOutput[] out;
+
+        Sampled(ConduitInput in, Magma magma, VentEnvironment env, double[] pa) {
+            this.in = in;
+            this.magma = magma;
+            this.env = env;
+            this.pa = pa;
+            this.out = new VentOutput[pa.length];
+        }
+
+        EruptionClassifier.Style style(int k) {
+            VentOutput o = out[k];
+            if (o == null) out[k] = o = Conduit.solve(in, magma, pa[k], env);
+            return o.massRateKgPerS > 0 ? EruptionClassifier.style(o) : null;
+        }
+
+        List<VentOutput> solved() {
+            ArrayList<VentOutput> list = new ArrayList<>();
+            for (VentOutput o : out) if (o != null) list.add(o);
+            return list;
+        }
     }
 
     /**
