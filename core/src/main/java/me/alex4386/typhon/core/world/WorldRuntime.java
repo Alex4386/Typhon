@@ -221,6 +221,7 @@ public final class WorldRuntime implements AutoCloseable {
             }
         });
         this.products = new me.alex4386.typhon.core.products.ProductsEngine(lava.deposits, me.alex4386.typhon.core.job.WorkerPool.shared());
+        plumbing.columns(products.lightning);
         heat.addSource(lava);
         // the ground's structure: what broke, and the lava rock the flows left
         water.stress(plumbing.stress);
@@ -671,10 +672,12 @@ public final class WorldRuntime implements AutoCloseable {
      * mod near one are also sent it. Call after {@link #tick}, under the world lock.
      */
     public void drainEffects(me.alex4386.typhon.core.geo.WorldEffect.Sink sink) {
-        geo.drainEffects((kind, x, y, z, intensity) -> {
+        me.alex4386.typhon.core.geo.WorldEffect.Sink both = (kind, x, y, z, intensity) -> {
             feed.effect(kind, x, y, z, intensity);
             sink.effect(kind, x, y, z, intensity);
-        });
+        };
+        geo.drainEffects(both);
+        products.lightning.drainEffects(both);
     }
 
     /**

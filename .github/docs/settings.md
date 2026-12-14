@@ -107,6 +107,12 @@ Every setting is looked up through four layers:
 | `column.entrainment` | 0.1 | ratio | live | volcano | How fast the eruption column draws in air at its edge, as a share of its rise speed (Morton, Taylor & Turner 1956). More air makes the column lighter and lower. |
 | `column.windEntrainment` | 0.5 | ratio | live | volcano | How fast the column draws in air from a cross wind, as a share of the wind (Bursik 2001; 0.3 to 1 in the literature). |
 | `column.umbrellaShape` | 0.2 | ratio | live | volcano | Shape factor of the umbrella cloud spreading at the column's neutral height (Suzuki & Koyaguchi 2009). |
+| `lightning.ventSparks` | 0.007 | 1/kg | live | volcano | Small sparks at the vent per kg of fragments it throws out (Augustine 2006, Thomas et al. 2010). Only shown. |
+| `lightning.flashes` | 6.6E-8 | 1/kg | live | volcano | Lightning flashes in the plume per kg of ash it carries up at a steady rate (fitted to Augustine 2006). Only shown, with thunder. |
+| `lightning.ground` | 3.3E-10 | 1/kg | live | volcano | Strikes to the ground per kg of ash at a steady rate (fitted to Kelud 2014, Hargie et al. 2019). |
+| `lightning.growthTime` | 4740 | s | live | volcano | How much more a growing plume flashes than a steady one (fitted to Kelud 2014, where the rate tripled while the plume grew). |
+| `lightning.riseTime` | 87 | s | live | volcano | How long the ash of an explosion takes to rise into the plume and charge it. |
+| `lightning.chargeLife` | 228 | s | live | volcano | How long the plume stays charged enough to flash after the vent stops feeding it. |
 | `gaia.siteAge` | 10000 | yr | live | world | The years of history a volcano that Gaia creates lives through before players meet it: a sprint in the background, through eruptions, which places no blocks. |
 | `world.blockWrites` | 800 | blocks/tick | live | world | The most blocks all of Typhon's engines together write to a world per tick. Lava flows get half, magma a quarter, and surface features and rock alteration an eighth each; a share nobody uses goes to the others. |
 | `scale.sheetDisplayThickness` | 1 | m | live | volcano | Real thickness from which a dike, a sill or a conduit is drawn as blocks, one block thick. Thinner sheets exist in the simulation only. |
@@ -116,6 +122,7 @@ Every setting is looked up through four layers:
 | `effects.burn` | 1 (on) | toggle | live | world | Whether ground above 120 °C sets players and mobs standing on it on fire. |
 | `effects.gasDamage` | 1 (on) | toggle | live | world | Whether volcanic gas near the ground makes players and mobs sick (nausea) and hurts them (poison). |
 | `effects.spawnSuppression` | 1 (on) | toggle | live | world | Whether mobs stop spawning on ground above 50 °C or in gas that makes them sick. |
+| `effects.lightningStrikes` | 1 (on) | toggle | live | world | Whether volcanic lightning strikes the ground for real: it sets fires and hits lightning rods. Off: the strikes are only shown. |
 | `effects.copperDose` | 360000 | ppm·s | live | world | Acid gas that weathers copper by one stage: 100 ppm for an hour. A gameplay value. |
 | `effects.cookDose` | 3000 | K·s | live | world | Heat above 70 °C that cooks food dropped on hot ground: about what a furnace gives in its 10 seconds. A gameplay value. |
 | `effects.warmRock` | 60 | °C | live | world | Rock temperature from which a player nearby sees a heat shimmer and hears a low rumble. Above boiling the rock hisses. |

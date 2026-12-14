@@ -338,6 +338,30 @@ public final class Settings {
     public static final Setting COLUMN_UMBRELLA_SHAPE = column("umbrellaShape", 0.01, 2, 0.2, "ratio",
             "Shape factor of the umbrella cloud's spreading at its neutral height");
 
+    /*
+     * Volcanic lightning (products/Lightning). All of them are calibrations, flagged in the thresholds table:
+     * the full texts of Hargie et al. 2019 and Behnke & McNutt 2014 were not to be had, so only the
+     * abstract figures of Kelud 2014 and the full text of Thomas et al. 2010 (Augustine 2006) went in.
+     */
+    /** Vent discharges per kg of fragments leaving the vent: Augustine 2006, 10⁴/s at about 1.4e6 kg/s (Thomas et al. 2010). */
+    public static final Setting LIGHTNING_VENT_SPARKS = lightning("ventSparks", 0, 1, 7e-3, "1/kg",
+            "Small sparks at the vent per kg of fragments the vent throws out");
+    /** Plume flashes per kg of ash the plume takes up, at a steady rate: Augustine 2006 (Thomas et al. 2010). */
+    public static final Setting LIGHTNING_FLASHES = lightning("flashes", 0, 1e-3, 6.6e-8, "1/kg",
+            "Lightning flashes in the plume per kg of ash it carries up, at a steady eruption rate");
+    /** Ground strikes per kg of ash at a steady rate: Kelud 2014, under 2 a minute at about 1e8 kg/s (Hargie et al. 2019, abstract). */
+    public static final Setting LIGHTNING_GROUND = lightning("ground", 0, 1e-3, 3.3e-10, "1/kg",
+            "Cloud-to-ground strikes per kg of ash the plume carries up, at a steady eruption rate");
+    /** How much a growing plume adds: Kelud's peak of about 6 a minute while it grew for 30–40 min (Hargie et al. 2019, abstract). */
+    public static final Setting LIGHTNING_GROWTH = lightning("growthTime", 0, 1e6, 4740, "s",
+            "How strongly a plume that is still growing flashes more than a steady one");
+    /** How long ash takes to rise into the plume and charge it: Augustine's near-vent lightning began 25–300 s after each onset (Thomas et al. 2010). */
+    public static final Setting LIGHTNING_RISE_TIME = lightning("riseTime", 1, 1e5, 87, "s",
+            "How long the ash of an explosion takes to rise into the plume and charge it");
+    /** How long charged ash stays over the vent: Augustine's plume lightning lasted 11.4 min after its explosion (Thomas et al. 2010). */
+    public static final Setting LIGHTNING_CHARGE_LIFE = lightning("chargeLife", 1, 1e5, 228, "s",
+            "How long the ash over a vent stays charged enough to flash once the vent stops feeding it");
+
     /** History a Gaia site is run through before players meet it: a boundary condition. */
     public static final Setting GAIA_SITE_AGE = register(Setting.number("gaia.siteAge",
             Apply.LIVE, Scope.WORLD, 0, 1e9, 10_000, "yr",
@@ -373,6 +397,9 @@ public final class Settings {
 
     public static final Setting EFFECTS_GAS_DAMAGE = register(Setting.toggle("effects.gasDamage",
             Scope.WORLD, true, "Whether volcanic gas sickens and hurts players and mobs"));
+
+    public static final Setting EFFECTS_LIGHTNING_STRIKES = register(Setting.toggle("effects.lightningStrikes",
+            Scope.WORLD, true, "Whether volcanic lightning strikes the ground for real: fires, lightning rods, charged creepers"));
 
     public static final Setting EFFECTS_SPAWN_SUPPRESSION = register(Setting.toggle("effects.spawnSuppression",
             Scope.WORLD, true, "Whether mobs stay away from hot or gassy ground when they spawn"));
@@ -458,6 +485,10 @@ public final class Settings {
 
     private static Setting column(String name, double min, double max, double builtIn, String unit, String description) {
         return register(Setting.number("column." + name, Apply.LIVE, Scope.VOLCANO, min, max, builtIn, unit, description));
+    }
+
+    private static Setting lightning(String name, double min, double max, double builtIn, String unit, String description) {
+        return register(Setting.number("lightning." + name, Apply.LIVE, Scope.VOLCANO, min, max, builtIn, unit, description));
     }
 
     private static Setting clast(String name, double min, double max, double builtIn, String unit, String description) {

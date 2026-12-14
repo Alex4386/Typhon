@@ -2,7 +2,7 @@ package me.alex4386.typhon.core.geo;
 
 /**
  * Something a host shows or plays at a place without changing a block there: particles, a sound.
- * {@link Geothermal} makes them for what is near a player; a host draws them its own way, on a
+ * {@link Geothermal} makes them for what is near a player, the products' lightning wherever a plume is charged; a host draws them its own way, on a
  * thread that owns the place.
  */
 public enum WorldEffect {
@@ -21,7 +21,24 @@ public enum WorldEffect {
      * weathers the copper standing there by one stage. x and z: the lowest corner of the cell;
      * y: its ground; intensity: the side of the cell in blocks.
      */
-    COPPER;
+    COPPER,
+    /**
+     * Vent discharges: 10–100 m sparks in the mouth of an exploding vent (Thomas et al. 2010). x, y, z:
+     * the vent's top; intensity: the number of discharges since the last tick. Visual only.
+     */
+    VENT_SPARKS,
+    /**
+     * A lightning flash inside an eruption column or its umbrella, or near-vent lightning: a bolt that
+     * changes nothing (a packet bolt) and its thunder. x, y, z: where in the plume; intensity: the
+     * flashes it stands for (more than 1 where a tick's flashes were merged).
+     */
+    FLASH,
+    /**
+     * A cloud-to-ground strike under the charged plume: a real strike that sets fires and hits lightning
+     * rods (when {@code effects.lightningStrikes} is on). x, z: the column; y: the vent's top (the host
+     * strikes the highest block there, or a rod or mob by its own rules); intensity: the strikes it stands for.
+     */
+    STRIKE;
 
     /** Where a host takes the effects from ({@link Geothermal#drainEffects}). */
     public interface Sink {

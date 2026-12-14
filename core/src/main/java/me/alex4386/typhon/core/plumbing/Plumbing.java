@@ -2596,6 +2596,8 @@ public final class Plumbing {
         me.alex4386.typhon.core.physics.Column.Result col = out.column;
         c.umbrellaAgeS = col != null && col.buoyant() ? c.umbrellaAgeS + eruptingS : 0;
         // the column's share above the tropopause leaves the surface fields: the upper gas layer's (D25)
+        world.columns.step(uid, c.vent, c.ventX, c.ventY + 1, c.ventZ, out,
+                col != null ? col.umbrellaRadiusM(c.umbrellaAgeS, config.umbrellaShape) : 0, dtS, domain.scale, settings);
         double up = col != null && out.ashKgPerS > 0 ? col.stratosphereShare() : 0, stay = 1 - up;
         if (up > 0) {
             double ventM = col.air().ventM, s = dtS * up;

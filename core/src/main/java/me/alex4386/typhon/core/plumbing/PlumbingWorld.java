@@ -51,6 +51,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     me.alex4386.typhon.core.atmos.Atmosphere atmosphere;
     /** Where columns leave mass above the tropopause (the upper gas layer, P24); none until one is set. */
     ColumnInjection injection = ColumnInjection.NONE;
+    /** Who follows the steps of erupting columns (the lightning); none until one is set. */
+    ColumnListener columns = ColumnListener.NONE;
     private final WorldService service;
     private IntSupplier bottomY = () -> -64;
     private StandingWater standing = (x, z) -> 0;
@@ -75,6 +77,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** Where eruption columns leave the mass they carry above the tropopause. */
     public void injection(ColumnInjection injection) {
         this.injection = injection == null ? ColumnInjection.NONE : injection;
+    }
+
+    /** Who follows each step of an erupting vent's column. */
+    public void columns(ColumnListener columns) {
+        this.columns = columns == null ? ColumnListener.NONE : columns;
     }
 
     /** The world's clock (s), NaN before the first step. */

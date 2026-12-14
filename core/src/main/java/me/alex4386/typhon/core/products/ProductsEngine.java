@@ -36,6 +36,8 @@ public final class ProductsEngine implements Engine {
     public final DepositLedger ledger;
     public final ApplyQueue applies = new ApplyQueue();
     public final Solvers solvers;
+    /** Volcanic lightning: the column phase's work (P2). */
+    public final Lightning lightning = new Lightning();
     /** Work units each phase counted in the last step. */
     private final long[] lastUnits = new long[PHASES];
 
@@ -43,6 +45,7 @@ public final class ProductsEngine implements Engine {
     public ProductsEngine(DepositLedger ledger, Executor workers) {
         this.ledger = ledger;
         this.solvers = new Solvers(workers);
+        phases[COLUMN] = lightning;
     }
 
     /** Sets the work of the column, bombs or tephra phase. */
