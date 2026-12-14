@@ -25,6 +25,7 @@ import me.alex4386.typhon.core.water.Groundwater;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 
 /**
  * Volcanic gas in one world, in two places.
@@ -450,6 +451,7 @@ public final class GasField implements Engine, SurfaceModel.Listener {
                 GasPatch p = stepPatches[stepAt];
                 stepPatches[stepAt++] = null;
                 if (!p.active || p.layerEmpty()) continue;
+                refreshElevations(p, layerBudget);
                 sweep(p, stepDt, stepForwards);
                 layerBudget.work(1 + ((p.maxX - p.minX + 1) * (p.maxZ - p.minZ + 1) >> 6));
             }
@@ -586,21 +588,80 @@ public final class GasField implements Engine, SurfaceModel.Listener {
     /** Uses the world's terrain model for the ground the gas drifts down. */
     public void terrain(me.alex4386.typhon.core.terrain.Terrain terrain) {
         this.terrain = terrain;
-        for (GasPatch p : patches.values()) p.elevStale = true;
+        for (GasPatch p : patches.values()) groundChanged(p);
     }
 
-    private void elevations(GasPatch p) {
-        if (p.elev == null) p.elev = new float[p.cells];
-        for (int c = 0; c < p.cells; c++) {
-            double y = terrain.knownY(p.x(c), p.z(c));
-            p.elev[c] = y == y ? (float) p.domain.scale.elevationM(y) : Float.NaN;
+    /** An elevation not worked out yet. */
+    private static final float UNSET = Float.NEGATIVE_INFINITY;
+    /** Columns a refresh of the elevations does between two looks at the budget. */
+    private static final int REFRESH_CHUNK = 256;
+
+    private void groundChanged(GasPatch p) {
+        p.elevStale = p.elevAgain = true;
+    }
+
+    /** The ground elevation of a cell (m), worked out on first use; NaN where the floor is only estimated. */
+    private float elev(GasPatch p, int c) {
+        float[] e = p.elev;
+        if (e == null) {
+            p.elev = e = new float[p.cells];
+            Arrays.fill(e, UNSET);
+            p.elevStale = p.elevAgain = false;
+            p.elevAt = 0;
         }
-        p.elevStale = false;
+        float v = e[c];
+        if (v == UNSET) e[c] = v = elevation(p, c);
+        return v;
+    }
+
+    private float elevation(GasPatch p, int c) {
+        double y = terrain.knownY(p.x(c), p.z(c));
+        return y == y ? (float) p.domain.scale.elevationM(y) : Float.NaN;
+    }
+
+    /**
+     * Brings a patch's elevations up to the ground after it changed, a piece at a time while the budget lasts (at least one piece
+     * a call), going on where it stopped: the columns near the gas are worked out again, the others forgotten (worked out on
+     * first use). Until the pass ends the gas drifts over the ground as the columns not yet reached were last seen.
+     */
+    private void refreshElevations(GasPatch p, StepBudget budget) {
+        if (!p.elevStale) return;
+        float[] e = p.elev;
+        if (e == null) {
+            p.elevStale = p.elevAgain = false;
+            p.elevAt = 0;
+            return;
+        }
+        if (p.elevAt == 0) p.elevAgain = false;
+        int n = p.n, x0 = p.minX - 1, x1 = p.maxX + 1, z0 = p.minZ - 1, z1 = p.maxZ + 1;
+        int c = p.elevAt;
+        do {
+            int end = Math.min(p.cells, c + REFRESH_CHUNK), worked = 0;
+            for (; c < end; c++) {
+                if (e[c] == UNSET) continue;
+                int ix = c % n, iz = c / n;
+                if (ix < x0 || ix > x1 || iz < z0 || iz > z1) {
+                    e[c] = UNSET;
+                } else {
+                    e[c] = elevation(p, c);
+                    worked++;
+                }
+            }
+            // the cost of a terrain read (up to four surface-model lookups) is guessed at an eighth of a unit; the budget checks
+            // the guess against its clock
+            budget.work(1 + (worked >> 3));
+        } while (c < p.cells && !budget.spent());
+        if (c < p.cells) {
+            p.elevAt = c;
+            return;
+        }
+        p.elevAt = 0;
+        // changed again during the pass: one more pass for the columns already done
+        p.elevStale = p.elevAgain;
     }
 
     /** One pass over the cells of a patch that may hold gas: spreading, drift, entrainment, dose. */
     private void sweep(GasPatch p, double dt, boolean forwards) {
-        if (p.elevStale) elevations(p);
         int n = p.n;
         double[][] layer = p.layer;
         double volume = p.areaM2 * heightM, vs = p.domain.scale.volumeScale();
@@ -685,7 +746,12 @@ public final class GasField implements Engine, SurfaceModel.Listener {
             if (nb == null) return;
         }
         if (nb.shift != p.shift || nb.areaM2 != p.areaM2) return; // two geometries: the layer does not cross (rare, and said in the design)
-        if (nb.elevStale) elevations(nb);
+        if (nb.elevStale && !nb.active && nb.elev != null) {
+            // no pass of its own refreshes a patch at rest: its elevations are worked out afresh on first use
+            nb.elev = null;
+            nb.elevStale = nb.elevAgain = false;
+            nb.elevAt = 0;
+        }
         nb.layer();
         boolean before = nb.layerEmpty();
         if ((d & 1) != 0) face(p, c, nb, other, dt, volume, vs);
@@ -709,7 +775,7 @@ public final class GasField implements Engine, SurfaceModel.Listener {
         // D × (ΔC / dx) × (H × dx × volume scale) × dt, in kg, as a share of a cell's volume
         double spread = Math.min(0.25, diffusivity * heightM * vs * dt / volume);
         double drift = 0;
-        float ea = pa.elev[a], eb = pb.elev[b];
+        float ea = elev(pa, a), eb = elev(pb, b);
         boolean down = ea > eb; // a is the upper cell; false also where a floor is only estimated
         if (ea == ea && eb == eb && ea != eb) {
             double u0 = down ? a0 : b0, u1 = down ? a1 : b1, u2 = down ? a2 : b2;
@@ -798,7 +864,7 @@ public final class GasField implements Engine, SurfaceModel.Listener {
     public void surfaceChanged(int x, int z, int oldTopY, int topY) {
         if (patches.isEmpty()) return;
         GasPatch p = patches.get(key(x, z));
-        if (p != null) p.elevStale = true;
+        if (p != null) groundChanged(p);
     }
 
     @Override

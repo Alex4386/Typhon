@@ -40,9 +40,16 @@ public final class GasPatch {
     final IntArrayList rising = new IntArrayList();
     /** Cells that may hold gas in the layer: inclusive; empty when minX > maxX. */
     int minX = Integer.MAX_VALUE, maxX = -1, minZ = Integer.MAX_VALUE, maxZ = -1;
-    /** Ground elevation per column (m); NaN where the floor was never observed. Null until the layer is first stepped. */
+    /**
+     * Ground elevation per column (m); NaN where the floor was never observed, -infinity where not worked out yet (read on first
+     * use). Null until the layer is first stepped.
+     */
     float[] elev;
-    boolean elevStale = true, fed, dirty, active;
+    /** Where a refresh of {@link #elev} after the ground changed has got to. */
+    int elevAt;
+    /** Whether the ground changed since {@link #elev} was worked out; whether it changed again during the refresh under way. */
+    boolean elevStale = true, elevAgain;
+    boolean fed, dirty, active;
     /** What is published of each column: the hazard level and the dose. */
     byte[] level;
     float[] acidPublished;
@@ -72,7 +79,8 @@ public final class GasPatch {
         flux = null;
         level = null;
         rising.clear();
-        elevStale = true;
+        elevStale = elevAgain = false;
+        elevAt = 0;
         densest = 0;
         clearLayer();
     }
