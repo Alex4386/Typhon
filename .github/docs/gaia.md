@@ -37,6 +37,9 @@ changes it; field state (heat, magma, reservoirs) is never reset by a change.
   to keep the conduit molten. There is no eruption timer.
 - **Style.** Lava, bombs, ash and pyroclastic flows follow from the magma, the conduit and any
   water over the vent; the style is named from what the eruption does.
+- **Lightning.** Ash columns charge up. Sparks crackle at the vent, flashes and thunder fill the
+  plume, and now and then lightning strikes the ground under it. Strikes start fires and hit
+  lightning rods (`effects.lightningStrikes`). Lava fountains with little ash stay quiet.
 - **Flank vents.** A dike that comes up away from the main vent opens a vent there, as a fissure
   along the dike. Narrow parts of the fissure freeze first, until one crater is left. When the vent
   freezes shut and no reservoir lies under it, the vent is removed; its lava stays.

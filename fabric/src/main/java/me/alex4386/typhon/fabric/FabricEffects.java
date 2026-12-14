@@ -9,6 +9,7 @@ import me.alex4386.typhon.core.geo.EffectRules;
 import me.alex4386.typhon.core.geo.WorldEffect;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.world.WorldRuntime;
+import me.alex4386.typhon.fabric.mixin.ServerLevelLightningInvoker;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.BlockParticleOption;
@@ -23,6 +24,9 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
@@ -204,7 +208,37 @@ public final class FabricEffects {
                         cx, cy + 2.5, cz, (int) (2 + 10 * near), 2, 0.2, 2, 0);
             }
             case COPPER -> oxidize(level, x, y, z, Math.max(1, (int) intensity));
+            case VENT_SPARKS -> level.sendParticles(ParticleTypes.ELECTRIC_SPARK, cx, cy + 1, cz, sparks(intensity), 1.5, 1.5, 1.5, 0.4);
+            case FLASH -> bolt(level, cx, Math.clamp(y, level.getMinY(), level.getMaxY() + 64), cz, true);
+            case STRIKE -> strike(level, x, z);
         }
+    }
+
+    /** Particles a tick's vent discharges are drawn with: a few for a few, more for thousands (presentation). */
+    static int sparks(float discharges) {
+        return (int) Math.clamp(4 * Math.log10(1 + discharges), 1, 32);
+    }
+
+    /** A vanilla lightning bolt: every client draws it and plays its thunder; a visual one changes nothing. */
+    private static void bolt(ServerLevel level, double x, double y, double z, boolean visualOnly) {
+        if (level.getChunkSource().getChunkNow((int) Math.floor(x) >> 4, (int) Math.floor(z) >> 4) == null) return;
+        LightningBolt bolt = EntityTypes.LIGHTNING_BOLT.create(level, EntitySpawnReason.EVENT);
+        if (bolt == null) return;
+        bolt.snapTo(x, y, z);
+        bolt.setVisualOnly(visualOnly);
+        level.addFreshEntity(bolt);
+    }
+
+    /**
+     * A strike under the plume: a real one where {@code effects.lightningStrikes} is on, landing by
+     * vanilla's rules (a rod, a mob in the open, the highest block); only shown where it is off.
+     */
+    private static void strike(ServerLevel level, int x, int z) {
+        if (level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null) return;
+        WorldRuntime runtime = runtime(level);
+        BlockPos at = ((ServerLevelLightningInvoker) level).typhon$findLightningTargetAround(new BlockPos(x, level.getMinY(), z));
+        boolean real = runtime != null && runtime.settings.enabled(Settings.EFFECTS_LIGHTNING_STRIKES);
+        bolt(level, at.getX() + 0.5, at.getY(), at.getZ() + 0.5, !real);
     }
 
     /** One stage of weathering for the copper standing on the ground of a column of cells. */

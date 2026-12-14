@@ -962,6 +962,41 @@ public class TyphonGameTest {
      * /typhon, /volcano and /vol, with nothing else; and a guided start through it is the core's.
      */
     /** Every block id of the core's palette is a block of this game, and each placed entry reads back as the palette says. */
+    /**
+     * Volcanic lightning on the host: a strike under a plume is a vanilla bolt that lands by vanilla's
+     * rules (here on a lightning rod), and an in-plume flash is a bolt high in the air. Every client,
+     * with the mod or without, gets vanilla bolts.
+     */
+    @GameTest
+    public void volcanicLightningLandsByVanillasRules(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonMod.dimension(level).runtime();
+        // a rod draws a strike only as the top block of its column (vanilla's rule)
+        BlockPos base = helper.absolutePos(new BlockPos(1, 1, 1));
+        BlockPos rod = new BlockPos(base.getX(), level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, base.getX(), base.getZ()), base.getZ());
+        level.setBlock(rod, Blocks.LIGHTNING_ROD.asList().getFirst().defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_ALL);
+        // other tests' eruptions flash nearby: only bolts in the rod's own column count
+        java.util.function.Supplier<java.util.List<net.minecraft.world.entity.LightningBolt>> ours = () -> level.getEntitiesOfClass(
+                net.minecraft.world.entity.LightningBolt.class, new net.minecraft.world.phys.AABB(rod).inflate(0.5, 400, 0.5),
+                b -> b.tickCount == 0);
+        try {
+            runtime.settings.set(Settings.EFFECTS_LIGHTNING_STRIKES, 1);
+            FabricEffects.show(level, me.alex4386.typhon.core.geo.WorldEffect.STRIKE, rod.getX() + 3, rod.getY(), rod.getZ() + 2, 1);
+            java.util.List<net.minecraft.world.entity.LightningBolt> bolts = ours.get();
+            helper.assertTrue(bolts.size() == 1 && bolts.getFirst().getY() < rod.getY() + 3,
+                    "the strike 3 blocks off lands on the rod at " + rod + ": " + bolts.stream().map(b -> b.blockPosition()).toList());
+            bolts.forEach(net.minecraft.world.entity.Entity::discard);
+            FabricEffects.show(level, me.alex4386.typhon.core.geo.WorldEffect.FLASH, rod.getX(), rod.getY() + 120, rod.getZ(), 1);
+            bolts = ours.get();
+            helper.assertTrue(bolts.size() == 1 && bolts.getFirst().getY() > rod.getY() + 100, "a flash is a bolt high in the plume: " + bolts);
+            bolts.forEach(net.minecraft.world.entity.Entity::discard);
+        } finally {
+            runtime.settings.set(Settings.EFFECTS_LIGHTNING_STRIKES, 1);
+            level.setBlock(rod, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_ALL);
+        }
+        helper.succeed();
+    }
+
     @GameTest
     public void thePalettesBlocksExist(GameTestHelper helper) {
         for (me.alex4386.typhon.core.platform.Palette.Entry e : me.alex4386.typhon.core.platform.Palette.entries()) {

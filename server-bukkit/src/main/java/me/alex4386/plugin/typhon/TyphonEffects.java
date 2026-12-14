@@ -265,7 +265,31 @@ public final class TyphonEffects implements Listener {
                         Material.STONE.createBlockData());
             }
             case COPPER -> oxidize(world, x, y, z, Math.max(1, (int) intensity));
+            case VENT_SPARKS -> world.spawnParticle(Particle.ELECTRIC_SPARK, at.clone().add(0, 1, 0), sparks(intensity), 1.5, 1.5, 1.5, 0.4);
+            case FLASH -> world.strikeLightningEffect(new Location(world, x + 0.5, skyY(world, y), z + 0.5));
+            case STRIKE -> strike(world, x, z);
         }
+    }
+
+    /** Particles a tick's vent discharges are drawn with: a few for a few, more for thousands (presentation). */
+    static int sparks(float discharges) {
+        return (int) Math.clamp(4 * Math.log10(1 + discharges), 1, 32);
+    }
+
+    /** A flash high in a plume is drawn no higher than a client renders a bolt from. */
+    private static double skyY(World world, int y) {
+        return Math.clamp(y, world.getMinHeight(), world.getMaxHeight() + 64);
+    }
+
+    /**
+     * A strike under the plume: a real one where {@code effects.lightningStrikes} is on, landing by
+     * vanilla's rules (a rod, a mob in the open, the highest block); only shown where it is off.
+     */
+    private static void strike(World world, int x, int z) {
+        SettingsLayer settings = settings(world);
+        Location at = me.alex4386.plugin.typhon.nms.LightningTargets.target(world, x, z);
+        if (settings != null && settings.enabled(Settings.EFFECTS_LIGHTNING_STRIKES)) world.strikeLightning(at);
+        else world.strikeLightningEffect(at);
     }
 
     /** One stage of weathering for the copper standing on the ground of a column of cells. */
