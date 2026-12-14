@@ -2027,6 +2027,17 @@ Everything not derived. Material properties and published law coefficients are n
 | `scale.ashDisplayThickness` 0.1 m shown as the first block of a column | `DepositLedger.book` (products P7, D5) | presentation, setting | a few centimetres of ash are visible in the world; the true thickness is kept in the ledger |
 | the tephra phase gives half its budget to the fall and half to the booking into chunks | `ProductsEngine.TEPHRA_FALL_SHARE` (products P7) | performance | estimate to tune against the tick guard |
 | a chunk that closes while it is booked keeps its job until it opens; at world close the rest goes back to the raster spread over the chunk | `AshDeposits.close` (products P7) | storage | where in the chunk is lost, the mass is not |
+| a coarse eruption's product split is the mean of 4 outputs at the midpoints of its decline; duration from the harmonic mean rate | `CoarseSprint.SPLIT_SAMPLES` (products P8) | numerical | estimate; more samples cost sprint time |
+| one air (wind, temperature) for a whole coarse sprint, taken at its first eruption | `CoarseSprint.ventAir` (products P8) | closure | no wind climatology |
+| an aged eruption's launch sizes come from its opening output; its umbrella radius at half its duration | `AgedProducts.of` (products P8) | closure | estimate |
+| lava shield radius: the largest of the cooling-limited length, 0.715 (g Q³/3ν)^(1/8) t^(1/2) and half a block; profile (1 − r²/R²)^(1/3) | `Edifice.HUPPERT_FLUX`, `Edifice.profile` (products P8) | published, **verify** | Huppert 1982 J. Fluid Mech. 121 (not read; in `REQUESTS.md`) |
+| a shield is summed at 4 × 4 points per cell and is uniform over a chunk when booked | `Edifice.SUB` (products P8) | numerical | the raster's finest cell is a chunk |
+| aged lava is booked as dense rock (no vesicles) at air temperature, as are aged bombs and ash | `AshDeposits.lava`, `BombField.aged` (products P8) | closure | old deposits are cold; vesicularity not modelled |
+| aged bombs roll at most 1024 hops; aged welded spatter is laid loose and slumps | `BombField.AGED_MAX_HOPS` (products P8) | numerical cap, closure | a hot pile has had time to slump; 32 hops left pillars at the vent |
+| aged clots that coalesce join the eruption's lava shield | `BombField.takeCoalesced`, `Edifice` (products P8) | closure | estimate |
+| a bomb launch with no pattern key flies with the heaviest launch that has one; none, the clasts lie at the vent | `BombField.aged` (products P8) | closure | estimate |
+| a bomb pass rest under 1e-9 of its mass is booked as deposited | `BombField.ROUNDING` (products P8) | numerical | ends endless passes on rounding rests |
+| the edifice gets a quarter of the apply phase | `ProductsEngine.EDIFICE_SHARE` (products P8) | performance | estimate to tune against the tick guard |
 | `WALL_PROBE` 4 blocks; cavity extent looked at up to 8 blocks each way | thin-wall check (S4) | performance | bounds the walk per dug block; a thicker septum is not checked |
 | hot rock (peak ≥ 300 °C) at half its tensile strength | thin-wall check (S4) | chosen | strength falls with temperature; one step because the field keeps one grade |
 | rank jitter 0.05 | which blocks of a cell are drawn (S4) | presentation | large enough to break ties of the interpolation, too small to reorder a real gradient |

@@ -2,7 +2,7 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 to P7 are built (see
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 to P8 are built (see
 their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
@@ -103,7 +103,7 @@ The research was written at `a81a3c0`. Corrections, checked at `bd60e593`:
 - **Deformation.** `Deformation.shear` and the point tensile source use `Okada85`;
   `Deformation.dike` still uses its own shortcut (the 4× horizontal error).
 - **Aged eruptions.** `Plumbing.AgedEruption(atS, volumeM3, style)`. `CoarseSprint` solves its
-  conduits with `VentEnvironment.DRY`.
+  conduits with `VentEnvironment.DRY`. (Changed by P8.)
 - **Halogens.** Cl lives in `Magma.Metals.clWt`, with the ore metals: mixed by volume, partitioned
   in `MantleMelting` and `Segregation`, saved in the plumbing JSON. No `magma.*` node sets it.
   `GasSpecies` has H2O, CO2, SO2, H2S only.
@@ -1836,6 +1836,61 @@ As built, 2026-12-15:
 - Decisions: research "Edifice from aged eruptions"; feeds G10 previews of geometric goals.
 - S8 leftover: the sprint benchmark (17 s against 10 s) grows with this work; measure.
 
+As built, 2026-12-15:
+
+- The record: `Plumbing.AgedEruption` holds the time, volume, style, vent name and block, silica, the
+  mass of lava, bombs, column ash, PDC and the wet share, the water over the vent, the highest column
+  top, the duration and whether it came from a sprint. Saved as a flat JSON array.
+  - Live eruptions and exact sprints sum their vent output each step into `ConduitState` and book
+    the record when the eruption ends.
+  - `CoarseSprint` solves with the site's real `VentEnvironment` (water over the vent, aquifer
+    inflow, air). The air is taken once, at the sprint's first eruption.
+  - A coarse eruption's split is the mean of four outputs, at the midpoints of four equal pressure
+    steps of its decline. Its duration is the erupted mass over the harmonic mean of the four rates.
+    The style comes from the mean shares.
+- What to build: each sprint eruption keeps an `AgedProducts` (magma temperature and density, the
+  opening output's launch sizes and rates, the umbrella radius at half the duration, and the tephra
+  release weights per kg). It is saved until the edifice takes it.
+- Pacing: `Plumbing` hands one aged eruption at a time to `products/Edifice` (the `AgedListener`),
+  when the vent's bombs and tephra are idle. So phases never merge, and the order is kept.
+- Bombs: `BombField.aged` launches the recorded bomb mass through the bomb patterns. Nothing is
+  drawn, nothing is hit, deposits are booked at air temperature. Welded spatter is laid loose and
+  slumps to repose. Clots that coalesce join the eruption's lava.
+- Column ash: `Tephra.aged` opens a closed phase with the recorded mass and weights; it falls, sums
+  off-thread and is booked by `AshDeposits` like live ash.
+- Lava: a shield around the vent.
+  - Radius: the largest of the cooling-limited length (`Forecast.lavaLengthM`), the Huppert 1982
+    constant-flux spread on flat ground, 0.715 (g Q³ / 3ν)^(1/8) t^(1/2), and half a block.
+  - Profile (1 − r²/R²)^(1/3), summed at 4 × 4 points per cell and normalised so the raster holds
+    the mass.
+  - Laid in the apply phase (a quarter of it) into new lava channels of `ash.ground` (version 3).
+    `AshDeposits` books it, first in a column, as dense rock of the lava's kind. Unloaded chunks
+    wait in the raster, as tephra does.
+- PDC mass is recorded and counted, not built (P11).
+- Books: handed = bombs + ash + lava + PDC + ash without a column summary; bombs launched = landed;
+  lava handed + clots = laid.
+- Costs (`PlumbingEdificeTest`, 10 ky site, this desktop): the coarse sprint about 9.5 s; bomb
+  patterns 21 to 38 s for about 1 000 patterns, booking about 6 s, ledger about 2 s on the world
+  thread; tephra sums about 50 s (140 ms each) on workers.
+- `SprintBenchmark`: 9.85 s against 10 s (was about 17 s at S8, 8.4 s before this step). The real
+  environment changes the declines: 359 eruptions, 2.29e9 m³ (was 361, 2.93e9 m³).
+- Tick guard: passes. Its gaia scenario first had 5 to 7 ms ticks while saving the products queue;
+  the record and products were made flat JSON arrays. Runs failed now and then on other scenarios
+  (lava save, sprint write, steam-blast ejecta, strombolian bombs); reruns passed.
+- Deviations:
+  - One air (wind, temperature) for a whole sprint; no wind climatology.
+  - Every aged deposit lands now, one eruption after another; no layering by age beyond that order.
+  - The shield is axisymmetric and ignores slope direction, roofs and slumping; lava is dense rock,
+    no vesicles.
+  - Sizes come from the opening output; the umbrella is taken at half the duration.
+  - PDC mass is not built.
+  - Huppert 1982 is not read (in `REQUESTS.md`); 0.715 and the profile are flagged.
+  - Products still in flight at world close are lost (the books say so).
+  - The 10 ky test books chunks every 64 build steps to keep the test short.
+- Tests: `PlumbingEdificeTest` (a 10 ky site builds an edifice, highest at the vent, and every book
+  closes through the ledger; two runs build the same; a vent under 30 m of water records wet
+  eruptions and lava kinds under water; the record and the queue survive a save).
+
 ### P9: ash-fog biomes, airborne-ash effects, respiratory protection
 
 - Goal: players see and feel ash in the air.
@@ -2185,7 +2240,7 @@ As built, 2026-12-15:
 - **Sprint cost** (S8 step 6): `SprintBenchmark` about 17 s against 10 s. Affects G10 previews and
   P8.
 - **Aged eruptions are dry and build nothing** (`subsurface-design.md` open points, S8 step 6):
-  P8.
+  done in P8.
 - **Scarps to blocks** (S8 step 2) and the `Deformation.dike` 4× defect: P20.
 - **Per-column alteration weakness** for flank collapse (S8 step 5): P22.
 - **Steam-blast ejecta** instead of the direct apron write (S8 step 5): P5.
