@@ -24,6 +24,8 @@ dependencies {
     implementation(project(":core"))
     // remote access for the web app (/typhon web): WebRTC and Connect, shared with the other hosts
     implementation(project(":remote"))
+    // the server internals: virtual display entities through the vendored FancySitula
+    implementation(project(":paper-nms"))
     implementation("com.googlecode.json-simple:json-simple:1.1")
     implementation("org.jetbrains:annotations:21.0.1")
 
@@ -97,11 +99,14 @@ tasks.shadowJar {
     dependencies { exclude(dependency("org.slf4j:.*")) }
     // another plugin may carry another protobuf
     relocate("com.google.protobuf", "me.alex4386.typhon.libs.protobuf")
+    // the vendored FancySitula: FancyHolograms and FancyNpcs carry their own copies
+    relocate("de.oliver.fancysitula", "me.alex4386.typhon.libs.fancysitula")
     // drop unused classes of the libraries, but keep the remote side whole: protobuf reaches its
     // classes by reflection, and libdatachannel's native code calls back into its classes
     minimize {
         exclude(project(":core"))
         exclude(project(":remote"))
+        exclude(project(":paper-nms"))
         exclude(dependency("com.google.protobuf:.*"))
         exclude(dependency("tel.schich:.*"))
     }

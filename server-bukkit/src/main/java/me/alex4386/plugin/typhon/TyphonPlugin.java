@@ -132,6 +132,7 @@ public final class TyphonPlugin extends JavaPlugin {
 
         visualChannel = new TyphonVisualChannel();
         visualChannel.initialize();
+        TyphonDisplays.initialize();
 
         // remote access for the web app: off unless web.enabled; idle until /typhon web answers an offer
         PaperRemote.start(plugin.getConfig());
@@ -199,6 +200,7 @@ public final class TyphonPlugin extends JavaPlugin {
             TyphonWork.shutdown();
             vbl.shutdown();
             visualChannel.shutdown();
+            TyphonDisplays.shutdown();
             events.shutdown();
             VolcanoBombs.unregisterBombGlowTeams();
         } finally {

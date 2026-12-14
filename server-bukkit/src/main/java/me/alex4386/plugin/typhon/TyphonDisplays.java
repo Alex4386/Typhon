@@ -1,0 +1,117 @@
+package me.alex4386.plugin.typhon;
+
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import me.alex4386.plugin.typhon.nms.FancyDisplays;
+import me.alex4386.typhon.core.display.DisplayViewer;
+import me.alex4386.typhon.core.display.VirtualDisplay;
+import me.alex4386.typhon.core.visual.VisualProtocol;
+import me.alex4386.typhon.core.world.WorldRuntime;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.World;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * The core's virtual displays on Paper: every player is reported to their world's {@code Displays}
+ * once a tick, on the player's own thread (their region on Folia), and is handed what the planner
+ * queued for them, as FancySitula packets ({@link FancyDisplays}). A client with the mod (it said
+ * hello, or listens on {@link VisualProtocol#CHANNEL}) gets none.
+ */
+public final class TyphonDisplays implements Listener {
+    /** The Minecraft version the vendored FancySitula impl is built for: on any other, no displays are sent. */
+    static final String BUILT_FOR = "26.3";
+
+    private static final Map<UUID, ScheduledTask> tasks = new ConcurrentHashMap<>();
+    /** The world each player was last reported to. */
+    private static final Map<UUID, UUID> worlds = new ConcurrentHashMap<>();
+    private static final Map<UUID, VirtualDisplay.Out> outs = new ConcurrentHashMap<>();
+    private static volatile boolean enabled;
+    private static TyphonDisplays listener;
+
+    public static void initialize() {
+        enabled = BUILT_FOR.equals(Bukkit.getMinecraftVersion());
+        if (!enabled) {
+            TyphonPlugin.plugin.getLogger().warning("Display entities (bombs and the like for players without the mod) are off: they are built for "
+                    + BUILT_FOR + ", this server runs " + Bukkit.getMinecraftVersion() + ".");
+            return;
+        }
+        listener = new TyphonDisplays();
+        Bukkit.getPluginManager().registerEvents(listener, TyphonPlugin.plugin);
+        for (Player p : Bukkit.getOnlinePlayers()) start(p);
+    }
+
+    public static void shutdown() {
+        if (listener != null) HandlerList.unregisterAll(listener);
+        listener = null;
+        for (ScheduledTask t : tasks.values()) t.cancel();
+        tasks.clear();
+        worlds.clear();
+        outs.clear();
+    }
+
+    /** A world's runtime is open: its displays get ids from this server. */
+    static void attach(World world, WorldRuntime runtime) {
+        if (BUILT_FOR.equals(Bukkit.getMinecraftVersion())) runtime.displays.host(FancyDisplays.host(world), FancyDisplays.costs());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onJoin(PlayerJoinEvent event) {
+        start(event.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onQuit(PlayerQuitEvent event) {
+        UUID id = event.getPlayer().getUniqueId();
+        ScheduledTask task = tasks.remove(id);
+        if (task != null) task.cancel();
+        leave(id);
+        outs.remove(id);
+    }
+
+    private static void start(Player player) {
+        UUID id = player.getUniqueId();
+        if (tasks.containsKey(id)) return;
+        ScheduledTask task = player.getScheduler().runAtFixedRate(TyphonPlugin.plugin, t -> update(player), () -> {
+            tasks.remove(id);
+            leave(id);
+        }, 1, 1);
+        if (task != null) tasks.put(id, task);
+    }
+
+    /** The player is no longer reported to the world they were in; their client dropped its entities. */
+    private static void leave(UUID id) {
+        UUID was = worlds.remove(id);
+        World w = was == null ? null : Bukkit.getWorld(was);
+        WorldRuntime r = w == null ? null : TyphonWorlds.opened(w);
+        if (r != null) r.displays.leave(id);
+    }
+
+    /** On the player's thread, once a tick. */
+    private static void update(Player player) {
+        if (!enabled) return;
+        UUID id = player.getUniqueId(), now = player.getWorld().getUID();
+        UUID was = worlds.get(id);
+        if (was != null && !was.equals(now)) leave(id);
+        WorldRuntime r = TyphonWorlds.opened(player.getWorld());
+        if (r == null) return; // no runtime opened: no displays there
+        worlds.put(id, now);
+        DisplayViewer v = r.displays.viewer(id);
+        Location eye = player.getEyeLocation();
+        v.at(eye.getX(), eye.getY(), eye.getZ(), eye.getYaw(), eye.getPitch(), player.getClientViewDistance() * 16);
+        boolean mod = (TyphonPlugin.visualChannel != null && TyphonPlugin.visualChannel.version(player) > 0)
+                || player.getListeningPluginChannels().contains(VisualProtocol.CHANNEL);
+        v.mod(mod);
+        r.displays.seen(v);
+        r.displays.drain(id, outs.computeIfAbsent(id, k -> FancyDisplays.out(player)));
+    }
+}

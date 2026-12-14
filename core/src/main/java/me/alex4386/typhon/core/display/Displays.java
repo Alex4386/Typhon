@@ -42,7 +42,7 @@ public final class Displays {
      * Measured in the Fabric game test {@code virtualDisplaysReachAVanillaClientAndNotAModClient}
      * with the game's own packet codec, frame length included, for a block display.
      */
-    public static final VirtualDisplay.Costs TELEPORT_COSTS = new VirtualDisplay.Costs(160, 88, 68, 3, 4);
+    public static final VirtualDisplay.Costs TELEPORT_COSTS = new VirtualDisplay.Costs(151, 95, 66, 3, 2);
 
     /**
      * Ticks after a player is first seen before they are planned for: a Fabric client registers its

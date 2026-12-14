@@ -154,6 +154,7 @@ public final class TyphonWorlds implements Listener {
             throw new IllegalStateException("Typhon cannot read its files of world " + world.getName(), e);
         }
         runtime.feed.extras(TyphonVisualChannel::extras);
+        TyphonDisplays.attach(world, runtime);
         atmosphere(world, runtime);
         worlds.put(world.getUID(), runtime);
         Location spawn = world.getSpawnLocation();
