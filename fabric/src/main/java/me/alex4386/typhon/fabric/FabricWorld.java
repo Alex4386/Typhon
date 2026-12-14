@@ -156,7 +156,7 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
     /** The kind of every block state met so far. Server thread only, as everything of a HostWorld. */
     private static final IdentityHashMap<BlockState, BlockKind> KINDS = new IdentityHashMap<>();
 
-    private static BlockKind kind(BlockState state) {
+    static BlockKind kind(BlockState state) {
         BlockKind kind = KINDS.get(state);
         if (kind == null) KINDS.put(state, kind = classify(state));
         return kind;
@@ -401,6 +401,16 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
                     level.sendParticles(net.minecraft.core.particles.ParticleTypes.CLOUD, pos.getX() + 0.5, pos.getY() + 0.7, pos.getZ() + 0.5,
                             4, 0.25, 0.2, 0.25, 0.02);
                 }
+                continue;
+            }
+            if (op == Alteration.COLLAPSE) {
+                // a roof that its load broke: only a block a player placed
+                if (built(pos.getX(), pos.getY(), pos.getZ()) && there.getDestroySpeed(level, pos) >= 0) level.destroyBlock(pos.immutable(), true);
+                continue;
+            }
+            if (op == Alteration.CROP_LOSS) {
+                // a crop buried past what it survives: the plant goes, the farmland stays
+                if (there.is(BlockTags.CROPS)) level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
                 continue;
             }
             if (there.isAir() || !there.getFluidState().isEmpty() && there.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock) continue;

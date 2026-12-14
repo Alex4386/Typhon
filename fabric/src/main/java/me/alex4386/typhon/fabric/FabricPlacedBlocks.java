@@ -80,7 +80,10 @@ public final class FabricPlacedBlocks {
         }
         BlockState state = chunk.getBlockState(new net.minecraft.core.BlockPos(x, top, z));
         String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-        in.runtime().bombTargets.roof(x, z, top, me.alex4386.typhon.core.products.BombImpact.cladding(id), state.ignitedByLava());
+        // a roof that spans: what is under it is no ground (products plan P7, the load it carries)
+        boolean spans = !me.alex4386.typhon.core.platform.HostWorld.ground(FabricWorld.kind(chunk.getBlockState(new net.minecraft.core.BlockPos(x, top - 1, z))));
+        in.runtime().bombTargets.roof(x, z, top, me.alex4386.typhon.core.products.BombImpact.cladding(id), state.ignitedByLava(),
+                me.alex4386.typhon.core.products.BombImpact.pitched(id), spans);
     }
 
     /** Tells the bomb targets every marked column of a chunk that loaded. */

@@ -405,6 +405,22 @@ public final class TyphonHost implements Host {
                     }
                     continue;
                 }
+                if (op == Alteration.COLLAPSE) {
+                    // a roof that its load broke: only a block a player placed
+                    if (TyphonPlacedBlocks.get(world, xs[i], ys[i], zs[i]) && TyphonBlocks.canModifyBlock(block.getLocation())) {
+                        TyphonPlacedBlocks.set(block, false);
+                        world.playSound(block.getLocation().add(0.5, 0.5, 0.5), org.bukkit.Sound.BLOCK_WOOD_BREAK, org.bukkit.SoundCategory.BLOCKS, 1, 0.7f);
+                        block.breakNaturally();
+                        TyphonWorlds.changed(block);
+                    }
+                    continue;
+                }
+                if (op == Alteration.CROP_LOSS) {
+                    // a crop buried past what it survives: the plant goes, the farmland stays
+                    if (Tag.CROPS.isTagged(there) && TyphonBlocks.canModifyBlock(block.getLocation())
+                            && TyphonBlocks.setBlockTypeFromCore(block, Material.AIR, false)) TyphonWorlds.changed(block);
+                    continue;
+                }
                 if (there.isAir() || block.isLiquid()) continue;
                 if (TyphonHost.kind(there) == BlockKind.VEGETATION) {
                     if (!TyphonBlocks.canModifyBlock(block.getLocation())) continue;

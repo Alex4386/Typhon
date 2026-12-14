@@ -109,7 +109,11 @@ public final class TyphonPlacedBlocks implements Listener {
             return;
         }
         org.bukkit.Material type = world.getBlockAt(x, top, z).getType();
-        runtime.bombTargets.roof(x, z, top, me.alex4386.typhon.core.products.BombImpact.cladding(type.getKey().toString()), type.isBurnable());
+        String id = type.getKey().toString();
+        // a roof that spans: what is under it is no ground (products plan P7, the load it carries)
+        boolean spans = !me.alex4386.typhon.core.platform.HostWorld.ground(TyphonHost.kind(world.getBlockAt(x, top - 1, z).getType()));
+        runtime.bombTargets.roof(x, z, top, me.alex4386.typhon.core.products.BombImpact.cladding(id), type.isBurnable(),
+                me.alex4386.typhon.core.products.BombImpact.pitched(id), spans);
     }
 
     /** Tells the bomb targets every marked column of a loaded chunk. The caller owns the chunk. */
