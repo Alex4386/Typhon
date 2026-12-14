@@ -910,7 +910,7 @@ public final class Plumbing {
         } else {
             GuidedFeed feed = new GuidedFeed(solution.magma(), budget);
             feed.overpressurePa = solution.overpressurePa();
-            feed.radiusM = solution.radiusM();
+            feed.radiusM = feed.plannedRadiusM = solution.radiusM();
             feed.lengthM = length;
             feed.crustDensityKgPerM3 = crust;
             feed.requested = style;
@@ -991,6 +991,10 @@ public final class Plumbing {
         ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config);
         double now = c.feed.overpressurePa();
         Decline decline = new Decline(in, m, env, Math.max(now, Decline.endPressure(in, m, env, now)));
+        if (c.feed instanceof GuidedFeed gf) {
+            gf.plannedRadiusM = c.radiusM; // sized again below at the radius of now
+            gf.replan = null;
+        }
         boolean indefinite = Double.isInfinite(durationS), transientStyle = StyleSolver.transientStyle(c.guidedStyle);
         String note = null;
         double recharge, remaining;
@@ -1058,6 +1062,42 @@ public final class Plumbing {
         c.eruptedAtStartM3 = budget.get(MagmaBudget.ERUPTED, MagmaBudget.VOLUME);
     }
 
+    /**
+     * Relative change of a guided conduit's radius at which its feed is sized again for what is left of
+     * its target (numerical: the flux goes about as r⁴, so a plan is then about 4 % off; each new plan
+     * starts from the radius of the moment).
+     */
+    static final double RADIUS_DRIFT = 0.01;
+
+    /**
+     * The plan of a guided eruption follows its conduit: the wall heat balance narrows or widens it, and
+     * the decline was planned at a fixed radius. Once the radius has moved by {@link #RADIUS_DRIFT} the
+     * feed's capacity is sized again, from its pressure now, for the time left. The decline is worked out
+     * a flow at a time within the plumbing's budget.
+     */
+    private void followRadius(ConduitState c, GuidedFeed feed, VentEnvironment env, java.util.function.BooleanSupplier stop) {
+        if (!c.system.erupting || c.repeats() || !Double.isFinite(c.guidedTargetS) || !(c.radiusM > 0)) {
+            feed.replan = null;
+            return;
+        }
+        if (!(feed.plannedRadiusM > 0)) feed.plannedRadiusM = c.radiusM;
+        if (feed.replan == null) {
+            if (Math.abs(c.radiusM - feed.plannedRadiusM) <= RADIUS_DRIFT * feed.plannedRadiusM) return;
+            ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config);
+            double now = feed.overpressurePa;
+            feed.replan = new Decline.Build(in, feed.magma, env, now);
+            feed.replanRadiusM = c.radiusM;
+        }
+        if (!feed.replan.step(stop)) return;
+        Decline decline = feed.replan.decline();
+        feed.replan = null;
+        feed.plannedRadiusM = feed.replanRadiusM;
+        double left = c.guidedTargetS - c.system.eruptionElapsedS;
+        if (!(left > 0)) return;
+        double capacity = decline.capacityFor(left, feed.rechargeM3PerS);
+        if (capacity > 0) feed.capacityM3PerPa = Math.max(1e-6, capacity);
+    }
+
     /** A guided eruption on a solved feed whose surroundings changed: solved again for its style, with what is left of its target. */
     private void resolve(ConduitState c, GuidedFeed feed, VentEnvironment env, ScaleDomain domain) {
         Resolved done = resolved(c, env);
@@ -1085,7 +1125,8 @@ public final class Plumbing {
         if (!(done.result() instanceof StyleSolver.StyleSolution s)) return;
         feed.magma = s.magma();
         feed.overpressurePa = s.overpressurePa();
-        feed.radiusM = c.radiusM = s.radiusM();
+        feed.radiusM = c.radiusM = feed.plannedRadiusM = s.radiusM();
+        feed.replan = null;
         double left = c.guidedTargetS - c.system.eruptionElapsedS;
         Decline decline = done.decline();
         if (Double.isInfinite(left)) {
@@ -2525,6 +2566,7 @@ public final class Plumbing {
                 if (c.feed instanceof GuidedFeed solved) {
                     if (!c.system.erupting) solved.recharge(dtS);
                     resolve(c, solved, env, domain);
+                    followRadius(c, solved, env, stop);
                 }
                 if (c.repeats()) c.quietS = 0; // the plug keeps the path; it is what closes the conduit between eruptions
                 c.system.begin(dtS, c);

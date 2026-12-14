@@ -31,26 +31,110 @@ public final class Decline {
      * @param startPa the overpressure the eruption starts at (Pa)
      */
     public Decline(ConduitInput in, Magma magma, VentEnvironment env, double startPa) {
-        this.in = in;
-        this.magma = magma;
-        this.env = env;
-        this.startPa = startPa;
-        this.endPa = endPressure(in, magma, env, startPa);
-        this.ds = Math.sqrt(Math.max(0, startPa - endPa)) / SAMPLES;
-        double least = Double.POSITIVE_INFINITY;
-        for (int i = 0; i < SAMPLES; i++) {
-            s[i] = (i + 0.5) * ds;
-            q[i] = flowM3PerS(endPa + s[i] * s[i]);
-            least = Math.min(least, q[i]);
+        this(new Build(in, magma, env, startPa).all());
+    }
+
+    private Decline(Build b) {
+        this.in = b.in;
+        this.magma = b.magma;
+        this.env = b.env;
+        this.startPa = b.startPa;
+        this.endPa = b.hi;
+        this.ds = b.ds;
+        System.arraycopy(b.s, 0, s, 0, SAMPLES);
+        System.arraycopy(b.q, 0, q, 0, SAMPLES);
+        this.startFlow = b.startFlow;
+        this.endFlow = Double.isFinite(b.least) ? b.least : 0;
+    }
+
+    /**
+     * A decline worked out a flow at a time ({@link #step}), so that it can be spread over steps within a
+     * budget: the end pressure's bisection, then the samples, then the start's flow. The same numbers as
+     * the constructor's.
+     */
+    public static final class Build {
+        private final ConduitInput in;
+        private final Magma magma;
+        private final VentEnvironment env;
+        private final double startPa;
+        private double lo, hi, ds, least = Double.POSITIVE_INFINITY, startFlow;
+        private final double[] s = new double[SAMPLES], q = new double[SAMPLES];
+        /** -1: the lowest pressure not tried yet; 0..59 the bisection; then the samples; then the start's flow. */
+        private int at = -1;
+        private Decline done;
+
+        public Build(ConduitInput in, Magma magma, VentEnvironment env, double startPa) {
+            this.in = in;
+            this.magma = magma;
+            this.env = env;
+            this.startPa = startPa;
+            this.lo = -in.crustDensityKgPerM3() * Magma.GRAVITY * in.lengthM();
+            this.hi = startPa;
         }
-        this.startFlow = flowM3PerS(startPa);
-        this.endFlow = Double.isFinite(least) ? least : 0;
+
+        /** Works until {@code stop} says so (one flow at least); true when the decline is done. */
+        public boolean step(java.util.function.BooleanSupplier stop) {
+            while (done == null) {
+                one();
+                if (done == null && stop.getAsBoolean()) return false;
+            }
+            return true;
+        }
+
+        private Build all() {
+            while (at <= BISECTIONS + SAMPLES) one();
+            return this;
+        }
+
+        /** The decline, once {@link #step} said it is done. */
+        public Decline decline() {
+            return done;
+        }
+
+        private void one() {
+            if (at == -1) {
+                if (flows(in, magma, env, lo)) {
+                    hi = lo;
+                    at = BISECTIONS;
+                } else {
+                    at = 0;
+                }
+                return;
+            }
+            if (at < BISECTIONS) {
+                double mid = 0.5 * (lo + hi);
+                if (flows(in, magma, env, mid)) hi = mid;
+                else lo = mid;
+                at++;
+                if (at == BISECTIONS) ds = Math.sqrt(Math.max(0, startPa - hi)) / SAMPLES;
+                return;
+            }
+            int i = at - BISECTIONS;
+            if (i == 0 && ds == 0) ds = Math.sqrt(Math.max(0, startPa - hi)) / SAMPLES;
+            if (i < SAMPLES) {
+                s[i] = (i + 0.5) * ds;
+                q[i] = flow(in, magma, env, hi + s[i] * s[i]);
+                least = Math.min(least, q[i]);
+                at++;
+                return;
+            }
+            startFlow = flow(in, magma, env, startPa);
+            at++;
+            done = new Decline(this);
+        }
+    }
+
+    /** Bisection steps of the end pressure. */
+    private static final int BISECTIONS = 60;
+
+    private static double flow(ConduitInput in, Magma magma, VentEnvironment env, double overpressurePa) {
+        VentOutput o = Conduit.flow(in, magma, overpressurePa, env);
+        return o.drainM3PerS > 0 && o.ascentSpeedMPerS >= in.freezingSpeedMPerS() ? o.drainM3PerS : 0;
     }
 
     /** Dense-rock flux through the conduit at an overpressure (m³/s); 0 where it would not stay open. */
     public double flowM3PerS(double overpressurePa) {
-        VentOutput o = Conduit.flow(in, magma, overpressurePa, env);
-        return o.drainM3PerS > 0 && o.ascentSpeedMPerS >= in.freezingSpeedMPerS() ? o.drainM3PerS : 0;
+        return flow(in, magma, env, overpressurePa);
     }
 
     /** The overpressure at which the eruption ends (Pa). */
@@ -117,7 +201,7 @@ public final class Decline {
     static double endPressure(ConduitInput in, Magma magma, VentEnvironment env, double startPa) {
         double lo = -in.crustDensityKgPerM3() * Magma.GRAVITY * in.lengthM(), hi = startPa;
         if (flows(in, magma, env, lo)) return lo;
-        for (int i = 0; i < 60; i++) {
+        for (int i = 0; i < BISECTIONS; i++) {
             double mid = 0.5 * (lo + hi);
             if (flows(in, magma, env, mid)) hi = mid;
             else lo = mid;

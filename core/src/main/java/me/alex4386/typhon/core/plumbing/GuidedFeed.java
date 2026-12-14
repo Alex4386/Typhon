@@ -27,6 +27,15 @@ public final class GuidedFeed implements MagmaFeed {
     /** Held recharge (m³/s): 0, the eruption rate for a steady state, or what brings a repeating feed back. */
     public double rechargeM3PerS;
     public double radiusM, lengthM, crustDensityKgPerM3;
+    /**
+     * The conduit radius the capacity was last sized at (m): the conduit narrows or widens by its wall
+     * heat, and the plan follows it. 0: not known (read back): taken as the radius on the next step.
+     * Not saved.
+     */
+    double plannedRadiusM;
+    /** A plan in work for the radius {@link #replanRadiusM}, or null. Not saved. */
+    Decline.Build replan;
+    double replanRadiusM;
     public boolean open = true;
     /** The style asked for; the classifier's answer is shown beside it. */
     public EruptionClassifier.Style requested;
