@@ -84,6 +84,59 @@ public class TestWorld implements HostWorld {
         set(x, y, z, kind);
     }
 
+    // ---- the record of placed blocks, as a host keeps it with each chunk ----
+
+    /** Each loaded chunk's record (Keys.column of the chunk), and the saved form of unloaded ones. */
+    public final Long2ObjectOpenHashMap<me.alex4386.typhon.core.platform.PlacedBlocks> builds = new Long2ObjectOpenHashMap<>();
+    public final Long2ObjectOpenHashMap<long[]> savedBuilds = new Long2ObjectOpenHashMap<>();
+    public int builtReads;
+
+    /** A player places a block: it is set and marked. */
+    public void build(int x, int y, int z, BlockKind kind) {
+        set(x, y, z, kind);
+        builds.computeIfAbsent(Keys.column(x >> 4, z >> 4), k -> new me.alex4386.typhon.core.platform.PlacedBlocks()).set(x, y, z, true);
+    }
+
+    /** A player breaks a block: air, and its mark cleared. */
+    public void breakBlock(int x, int y, int z) {
+        set(x, y, z, BlockKind.AIR);
+        unmark(x, y, z);
+    }
+
+    private void unmark(int x, int y, int z) {
+        var record = builds.get(Keys.column(x >> 4, z >> 4));
+        if (record != null) record.set(x, y, z, false);
+    }
+
+    /** The chunk unloads: its sections, and its record goes to the chunk's saved data. */
+    public void unloadChunk(int cx, int cz) {
+        for (int sy = (minY == UNKNOWN ? -4 : minY >> 4); sy < (maxY == UNKNOWN ? 20 : maxY >> 4); sy++) unload(cx, sy, cz);
+        var record = builds.remove(Keys.column(cx, cz));
+        if (record != null) savedBuilds.put(Keys.column(cx, cz), record.encode());
+    }
+
+    /** The chunk loads again, its record read back from its saved data. */
+    public void loadChunk(int cx, int cz) {
+        for (int sy = (minY == UNKNOWN ? -4 : minY >> 4); sy < (maxY == UNKNOWN ? 20 : maxY >> 4); sy++) load(cx, sy, cz);
+        long[] saved = savedBuilds.remove(Keys.column(cx, cz));
+        if (saved != null) builds.put(Keys.column(cx, cz), me.alex4386.typhon.core.platform.PlacedBlocks.decode(saved));
+    }
+
+    @Override
+    public boolean built(int x, int y, int z) {
+        if (!loaded(x >> 4, y >> 4, z >> 4)) return false;
+        var record = builds.get(Keys.column(x >> 4, z >> 4));
+        return record != null && record.get(x, y, z);
+    }
+
+    @Override
+    public boolean readBuilt(int sx, int sy, int sz, long[] mask) {
+        if (!loaded(sx, sy, sz)) return false;
+        builtReads++;
+        var record = builds.get(Keys.column(sx, sz));
+        return record != null && record.read(sy, mask);
+    }
+
     /** The axis each block was last placed with, where it was not {@link #AXIS_Y}. */
     public final java.util.Map<me.alex4386.typhon.core.platform.BlockPos, Byte> axes = new java.util.HashMap<>();
 
@@ -98,6 +151,7 @@ public class TestWorld implements HostWorld {
         for (int i = 0; i < n; i++) {
             if (modes[i] == MODE_CONVERT && !HostWorld.ground(kind(xs[i], ys[i], zs[i]))) continue;
             set(xs[i], ys[i], zs[i], kinds[i]);
+            unmark(xs[i], ys[i], zs[i]); // what core writes is no player's block
             axis(xs[i], ys[i], zs[i], axes == null ? AXIS_Y : axes[i]);
             var cls = me.alex4386.typhon.core.platform.Palette.silicaClass(silica, i);
             var at = new me.alex4386.typhon.core.platform.BlockPos(xs[i], ys[i], zs[i]);

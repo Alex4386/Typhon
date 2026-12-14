@@ -126,19 +126,39 @@ public interface HostWorld {
                     CLAY, ICE, SNOW, GABBRO, DIORITE, GRANITE, ORE, SULFUR, POTENT_SULFUR, CINNABAR, TUFF, HYALOCLASTITE,
                     DACITE, PILLOW, DOLERITE, MICRODIORITE, GRANODIORITE, MICROGRANITE, HORNFELS, QUARTZITE, MAGNETITE_ORE,
                     DEEPSLATE_MAGNETITE_ORE, SULFIDE_ORE, DEEPSLATE_SULFIDE_ORE, CHROMITE_ORE, DEEPSLATE_CHROMITE_ORE, COPPER_ORE,
-                    DEEPSLATE_COPPER_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE, MASSIVE_ORE, ARGILLIC, PUMICE, RED_SCORIA, DEBRIS -> true;
+                    DEEPSLATE_COPPER_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE, MASSIVE_ORE, ARGILLIC, PUMICE, RED_SCORIA, DEBRIS,
+                    BUILT -> true;
         };
     }
 
     /**
      * Whether block expression may replace this block: natural ground that nobody would miss. Not air,
-     * fluids, plants, block entities, unbreakable or protected blocks. Natural ore is ground like the
-     * rock around it. Only asked where {@link #open} is true. A host overrides it with what it knows
-     * of its blocks.
+     * fluids, plants, block entities, unbreakable, protected or {@link #built} blocks. Natural ore is
+     * ground like the rock around it. Only asked where {@link #open} is true. A host overrides it with
+     * what it knows of its blocks.
      */
     default boolean convertible(int x, int y, int z) {
         BlockKind kind = kind(x, y, z);
-        return ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW;
+        return ground(kind) && kind != BlockKind.ICE && kind != BlockKind.SNOW && kind != BlockKind.BUILT && !built(x, y, z);
+    }
+
+    /**
+     * Whether a player placed the block, from the host's record of placed blocks ({@link PlacedBlocks}).
+     * The host marks a block a player places and clears it when the block is broken or replaced, also
+     * by {@link #place}. Only asked in loaded sections, like {@link #kind}; anything else answers false
+     * and loads nothing. A host without a record answers false everywhere.
+     */
+    default boolean built(int x, int y, int z) {
+        return false;
+    }
+
+    /**
+     * The {@link #built} marks of one section: {@link PlacedBlocks#WORDS} longs, the bit of a block at
+     * {@link Keys#local}. Loads nothing: false, and {@code mask} untouched, if the section is not loaded,
+     * this thread may not touch it, or no block of it is marked.
+     */
+    default boolean readBuilt(int sectionX, int sectionY, int sectionZ, long[] mask) {
+        return false;
     }
 
     /**

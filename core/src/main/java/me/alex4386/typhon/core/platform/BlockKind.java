@@ -90,5 +90,12 @@ public enum BlockKind {
     /** Scoria oxidised while hot in air: red-brown, as cone rims and flow tops are. */
     RED_SCORIA,
     /** Lithic debris: the matrix of a debris avalanche. Its hummocks keep the kinds of the flank they came from. */
-    DEBRIS
+    DEBRIS,
+    // Products stage (G6): what players built.
+    /**
+     * Solid ground a player placed: masonry, bricks, stone, glass. Read only: a host never places it.
+     * The engines' world reports it where its host's record of placed blocks ({@link HostWorld#built})
+     * marks a block that is ground; placed blocks that are not ground (planks, torches) keep their kind.
+     */
+    BUILT
 }

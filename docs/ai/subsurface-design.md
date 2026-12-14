@@ -1899,6 +1899,7 @@ Everything not derived. Material properties and published law coefficients are n
 | write shares LAVA 43.75 %, MAGMA 18.75 %, FEATURE 12.5 %, ALTER 12.5 %, DEPOSIT 12.5 % of `world.blockWrites` (800) | `BlockWriter` (S4; DEPOSIT products G4) | performance | what is seen first gets most; a share nobody asks for goes to the others. DEPOSIT's eighth came half from LAVA, half from MAGMA (D11); estimates to tune against the tick guard |
 | `products` engine share 1; its phases column 0.1, bombs 0.25, tephra 0.25, apply 0.4 | `ProductsEngine` (products G4) | performance | estimates (D11) to tune against the tick guard |
 | `MAX_LAYERS` 8 per column; deeper layers merge by thickness | `DepositGround` (products G4) | storage | the mod draws the top of the stratigraphy; merging keeps the mass |
+| `BUILT` takes the ROCK row (density, conduction, permeability, Hoek–Brown) | `RockTable` (products G6) | chosen | a placed block keeps no material; player blocks are mostly stone, brick and concrete. The 1 m apparent scale for building damage comes with D6 |
 | `WALL_PROBE` 4 blocks; cavity extent looked at up to 8 blocks each way | thin-wall check (S4) | performance | bounds the walk per dug block; a thicker septum is not checked |
 | hot rock (peak ≥ 300 °C) at half its tensile strength | thin-wall check (S4) | chosen | strength falls with temperature; one step because the field keeps one grade |
 | rank jitter 0.05 | which blocks of a cell are drawn (S4) | presentation | large enough to break ties of the interpolation, too small to reorder a real gradient |

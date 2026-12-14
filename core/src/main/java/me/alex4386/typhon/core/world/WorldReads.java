@@ -167,6 +167,14 @@ public final class WorldReads {
         return t.state[i] == HostWorld.STATE_OPEN ? KINDS[t.kind[i]] : null;
     }
 
+    /**
+     * Whether a player placed the block ({@link HostWorld#built}): asked of the world, not cached. Only
+     * for loaded sections; anything else answers false and loads nothing.
+     */
+    public boolean built(int x, int y, int z) {
+        return world.built(x, y, z);
+    }
+
     /** Whether the column is cached, so that reading it costs no host call. */
     public boolean cached(int x, int z) {
         Tile t = tile(x >> 4, z >> 4);

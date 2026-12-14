@@ -27,17 +27,50 @@ public final class PaletteWorld implements HostWorld {
         return host;
     }
 
+    /** Ground by ordinal: what a built mark turns into {@link BlockKind#BUILT}. */
+    private static final boolean[] GROUND;
+    private static final byte BUILT = (byte) BlockKind.BUILT.ordinal();
+
+    static {
+        BlockKind[] kinds = BlockKind.values();
+        GROUND = new boolean[kinds.length];
+        for (BlockKind k : kinds) GROUND[k.ordinal()] = HostWorld.ground(k);
+    }
+
+    /** One section's built marks. Writer thread only, as everything here. */
+    private final long[] builtMask = new long[me.alex4386.typhon.core.platform.PlacedBlocks.WORDS];
+
+    /** The block's kind; ground a player placed ({@link HostWorld#built}) reads as {@link BlockKind#BUILT}. */
     @Override
     public BlockKind kind(int x, int y, int z) {
         BlockKind placed = cells.read(x, y, z, host);
-        return placed != null ? placed : host.kind(x, y, z);
+        BlockKind kind = placed != null ? placed : host.kind(x, y, z);
+        return GROUND[kind.ordinal()] && host.built(x, y, z) ? BlockKind.BUILT : kind;
     }
 
     @Override
     public boolean readSection(int sectionX, int sectionY, int sectionZ, byte[] kinds) {
         if (!host.readSection(sectionX, sectionY, sectionZ, kinds)) return false;
         cells.overlay(sectionX, sectionY, sectionZ, kinds, host);
+        if (host.readBuilt(sectionX, sectionY, sectionZ, builtMask)) {
+            for (int w = 0; w < builtMask.length; w++) {
+                for (long bits = builtMask[w]; bits != 0; bits &= bits - 1) {
+                    int i = w << 6 | Long.numberOfTrailingZeros(bits);
+                    if (GROUND[kinds[i]]) kinds[i] = BUILT;
+                }
+            }
+        }
         return true;
+    }
+
+    @Override
+    public boolean built(int x, int y, int z) {
+        return host.built(x, y, z);
+    }
+
+    @Override
+    public boolean readBuilt(int sectionX, int sectionY, int sectionZ, long[] mask) {
+        return host.readBuilt(sectionX, sectionY, sectionZ, mask);
     }
 
     /**
@@ -104,7 +137,7 @@ public final class PaletteWorld implements HostWorld {
 
     @Override
     public boolean convertible(int x, int y, int z) {
-        return host.convertible(x, y, z);
+        return !host.built(x, y, z) && host.convertible(x, y, z);
     }
 
     /**

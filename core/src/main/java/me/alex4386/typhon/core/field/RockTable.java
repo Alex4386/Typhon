@@ -58,8 +58,9 @@ public final class RockTable {
                 case RHYOLITE -> row(kind, 2450, 2.5, 850, -8, 0.05, 72, 0.5, 15);
                 case OBSIDIAN -> row(kind, 2400, 1.3, 840, -10, 0.01, 72, 0.3, 15);
                 // silica NaN: the world's rock.crustSilica and rock.deepCrustSilica
-                // ore at a mining grade is mostly the rock it sits in: the crust's row (flagged), as the world's own ore
-                case ROCK, ORE, MAGNETITE_ORE, DEEPSLATE_MAGNETITE_ORE, SULFIDE_ORE, DEEPSLATE_SULFIDE_ORE, CHROMITE_ORE,
+                // ore at a mining grade is mostly the rock it sits in: the crust's row (flagged), as the world's own ore.
+                // A built block keeps no material of its own (stone, brick, concrete, glass): the crust's row too (flag)
+                case ROCK, BUILT, ORE, MAGNETITE_ORE, DEEPSLATE_MAGNETITE_ORE, SULFIDE_ORE, DEEPSLATE_SULFIDE_ORE, CHROMITE_ORE,
                         DEEPSLATE_CHROMITE_ORE, COPPER_ORE, DEEPSLATE_COPPER_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE ->
                         row(kind, 2650, 2.5, 800, -8, 0.03, Double.NaN, 1.0, 15);
                 // massive ore: between massive pyrrhotite (about 4600 kg/m³) and magnetite (5150); conductivity and heat
@@ -259,8 +260,8 @@ public final class RockTable {
                 case GRANITE -> mass(kind, 170, 32, 75);
                 case DIORITE -> mass(kind, 170, 25, 75);
                 case GABBRO, DENSE_ROCK -> mass(kind, 200, 27, 75);
-                // the generic crust and the ore in it: gneiss (m_i 28)
-                case ROCK, ORE, MAGNETITE_ORE, DEEPSLATE_MAGNETITE_ORE, SULFIDE_ORE, DEEPSLATE_SULFIDE_ORE, CHROMITE_ORE,
+                // the generic crust and the ore in it: gneiss (m_i 28); a built block as the crust (flag)
+                case ROCK, BUILT, ORE, MAGNETITE_ORE, DEEPSLATE_MAGNETITE_ORE, SULFIDE_ORE, DEEPSLATE_SULFIDE_ORE, CHROMITE_ORE,
                         DEEPSLATE_CHROMITE_ORE, COPPER_ORE, DEEPSLATE_COPPER_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE -> mass(kind, 150, 28, 75);
                 case MASSIVE_ORE -> mass(kind, 150, 25, 75);
                 case HORNFELS -> mass(kind, 200, 19, 75);
