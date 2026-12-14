@@ -2,8 +2,8 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 are built (see their "As
-built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 are built (see their
+"As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
 It does not repeat the research. The models, sources and costs are in
@@ -984,6 +984,92 @@ code; budget; tests and acceptance; hosts; what it deletes; decisions.
   D3), the fixed wet split in `Conduit`.
 - Decisions: D1, D2, D3, D4, D25, D26.
 
+As built, 2026-12-14:
+
+- `physics/Column` (pure): a steady top-hat integral plume along its bent axis, RK4 in arc length.
+  State: mass flux, three momentum components, enthalpy flux, position. Air enters at
+  U_e = α|U − V·t| + β|V × t| and brings the wind's momentum and its enthalpy (Bursik 2001); the
+  enthalpy loses the potential energy (Woods 1988, eq. 3). Ash, magmatic vapour, air and any
+  liquid water, in thermal equilibrium, ideal gases at the air's pressure.
+- Collapse, H_b and H_t come out of the run. Partial collapse (D3): the buoyant column carries the
+  largest share of the source that stays buoyant at the same exit speed and temperature (a
+  bisection of short runs); the rest goes to `pdcKgPerS`. Onset at the top-hat limit, as the
+  Carazzo, Kaminski & Tait 2008 EGU abstract says (read); the far edge of the band is flagged.
+- Clasts the plume cannot carry to H_b (terminal velocity above its rise speed there, Carey &
+  Sparks 1986) fall back around the vent and are booked as lava and bombs like a fountain's
+  (`columnFallKgPerS`). This keeps basaltic fountains Hawaiian; fine ash stays in the column.
+  The column's sizes are the conduit's log-normal cut at the jet's carried size (`grainMaxM`), so
+  only clasts the jet lifted can fall back.
+- Wet source: external water takes the heat of ash and gas to boil, then as vapour (Koyaguchi &
+  Woods 1996). Collapse emerges between water/magma ratios 0.3 and 0.4 (test). The fixed wet split
+  in `Conduit` is gone: all water-fragmented magma goes up the column with its water.
+- The air: `Column.Air` tabulates the world's `Atmosphere` (G9, its input included) every 250 m
+  from the vent to 50 km. Tables of equal values are equal, so a vent is not solved again while its
+  air stays the same. It rides on `VentEnvironment.air`; `DRY` and tests use the ICAO standard
+  atmosphere, calm. `Plumbing.environment` builds it from `PlumbingWorld.atmosphere` (set by
+  `WorldRuntime`) and keeps it on `ConduitState.air`. The jet decompresses to the air's pressure at
+  the vent's height, not to 101 325 Pa.
+- `Conduit.solve` = `Conduit.flow` (the conduit, no column) + `Conduit.column` (the split).
+  `ManualHold` and `Decline` search with `flow`. `MagmaSystem` solves the column again after an
+  imposed flux rescales the rates. New `VentOutput` fields: `neutralHeightM`, `domeCollapseKgPerS`,
+  the column source (`columnKgPerS`, gas, water, speed, temperature, grain median), the fall-back,
+  and `column` (the `Column.Result`). `plumeHeightM` is H_t.
+- Umbrella: volume flux and N at H_b; R = (3λNq/2π)^{1/3} t^{2/3} with the age a conduit has fed it
+  (`ConduitState.umbrellaAgeS`), and the upwind stagnation reach. λ is `column.umbrellaShape`,
+  flagged **verify** (Costa et al. 2013 not read in full). The umbrella spans 2H_b − H_t to H_t
+  (flagged).
+- Stratosphere (D25): the umbrella's share above the tropopause is booked per step through
+  `PlumbingWorld.injection` (`ColumnInjection.Lofted`: vent, layer, ash and each gas). That share of
+  the gas no longer goes into the surface gas field. `ConduitState.loftedAshKg` keeps the total.
+- `StyleSolver` solves the conduit first and the column only where the target style can still
+  come out: the column changes neither the mass rate, the viscosity nor the water, so points ruled
+  out by those (`EruptionClassifier.possible`, the cause, the intensity) skip it. The answer is the
+  same; the solve is about 2.5 times faster than solving every point with its column.
+- `Forecast` solves the column again at the source scaled by the volume factor both ways; the
+  Mastin exponent is gone.
+- Settings (VOLCANO, live): `column.entrainment` 0.1, `column.windEntrainment` 0.5 (calibration),
+  `column.umbrellaShape` 0.2 (verify). Deleted: `conduit.collapseRichardson`, `clast.pdcFinesSize`.
+- Step: RK4 with the step at half the plume radius or a quarter of the length over which the mass
+  or the rise momentum would change by itself, whichever is shorter. The radius alone let the step
+  grow without bound where a jet stalls, and slow jets near collapse came out differently at
+  different steps; with the second limit they agree with steps four times shorter to within 0.5 %.
+- Cost (measured in `ColumnBenchmark`, see there): about 35 µs a buoyant column, 60 µs a Plinian one in wind and 0.14 ms
+  with the collapse bisection, after warm-up. Results are cached on 1 % buckets of the inputs
+  and the bucket values are what is solved, so a result never depends on the cache. The
+  conduit's sub-steps move the mass rate by about 1 % or less, so most of them hit the cache.
+- Protocol: `VisualProtocol.VERSION` 6 (G9 had already taken 5). The vent's plume record carries
+  H_t, H_b, jet radius, ash rate, collapse share, mixture temperature, umbrella radius and
+  thickness, the wind at H_b, the steam share and 16 centreline points (offset, height, radius).
+  Ash puffs left the protocol with the v0 clouds.
+- Mod: the particle column follows the centreline and its radius, with the umbrella as a disc at
+  H_b; white where steam dominates.
+- Paper: `VolcanoAsh.createAshPlume`, `createAshCloud`, `createPumiceCloud`, the cloud task,
+  `VolcanoAshCloudData`, the puffs, `Feed.ashPlume`, and the caldera's cloud plumes are deleted.
+  `fallAsh` went with them (it was only fed by the clouds; P7 had it). The legacy driver now owes
+  only flows; the column's ash is P6's.
+- Deviations:
+  - Vanilla display not built. The post-effect test-first experiment needs a vanilla 26.3 client
+    with the resource pack against the Paper test server; this machine has none (Prism is
+    blocked, see the live-test notes). Until it is run, vanilla players see no column. The
+    impostor fallback waits on that experiment's result, as D2 says.
+  - Mod display is particles along the solved centreline, not the raymarch pass.
+  - Fissures (D26): one axisymmetric plume per conduit, not a line source.
+  - Thermals for bursts and co-PDC plumes are not built: nothing makes a burst ash source or a
+    PDC lofting source yet (P17, P11). Both can call `Column.solve` with their source.
+  - No sedimentation along the column and no water phase change above the vent (flagged).
+  - `GuidedModeTest.aStartWithAStyleEndsByPhysicsAfterAboutTheTimeAskedFor` fails for 12 h
+    (about 14.4 h, against 15 %). With the new product split the style solver picks a 1 m conduit
+    for Hawaiian where it picked 2 m. The conduit's wall heat balance narrows it by about 7 % in
+    the first hours, and `Decline` plans with a fixed radius, so the eruption runs long. The test
+    was not loosened; the guided plan has to follow the radius (owner's call).
+- Tests: `ColumnTest` (Mastin 2009 band within a factor 1.5 for 1e4–1e8 kg/s; Degruyter &
+  Bonadonna 2012 with wind within a factor 3 in mass; collapse rising with mass rate at fixed gas;
+  the old Richardson closure as a direction reference; wet collapse past about a third; fall-back
+  of clots; stratosphere share; umbrella growth and upwind reach; cache independence; air table
+  equality), `ConduitColumnTest` (erupted = lava + dome + bombs + ash + pdc; column = ash +
+  collapse + fall-back; idempotent split; rescaling; vent height and wind), `VisualProtocolTest`
+  (v6 round trip), `EruptionDriverTest`.
+
 ### P2: volcanic lightning
 
 - Goal: flashes and ground strikes from the column.
@@ -1485,7 +1571,7 @@ code; budget; tests and acceptance; hosts; what it deletes; decisions.
 | `bombs.*` nodes, `Feed.bombs` | P3 |
 | `VolcanoBomb`, `VolcanoBombs` | P4 |
 | apron write in `Geothermal.crater` | P5 |
-| `VolcanoAsh.fallAsh` | P7 |
+| `VolcanoAsh.fallAsh` | P7 (deleted early, in P1) |
 | `VolcanoPyroclasticFlow`, `Feed.pdc`, `erupt flow` | P13 |
 | `conduit.waterAccess`, the explosivity shape | P14 |
 | `VolcanoVentSurtseyan` | P15 |
