@@ -105,7 +105,7 @@ Each host builds its read map from its placement map, first entry wins (`FabricW
 | OBSIDIAN | glass, by silica class | `obsidian` | — | On dry land by cooling rate (below). |
 | SCORIA | vesicular mafic clasts; clinker on a'a and flow tops; welded spatter | `blackstone`, stand-in | `typhon:scoria` | Products stage (vesicularity, thickness). Spatter is folded in. |
 | RED_SCORIA (new) | oxidised scoria | `blackstone`, stand-in | `typhon:red_scoria` | Not `netherrack`: it burns forever. |
-| PUMICE (new) | frothy silicic glass, loose | `white_concrete_powder`, stand-in | `typhon:pumice` | Loose tephra, bulk 400–1000 kg/m³ (verify). Never `calcite` (see below). As built (products G3): the row is about 350 kg/m³, from its porosity. Fallback reads as ASH. Stays powder in water as ash does. |
+| PUMICE (new) | frothy silicic glass, loose | `white_concrete_powder`, stand-in | `typhon:pumice` | Loose tephra, bulk 400–1000 kg/m³ (verify). Never `calcite` (see below). As built: the row is 700 kg/m³, the middle of that range; its porosity, about 0.70, follows from rhyolitic glass. Fallback reads as ASH. Stays powder in water as ash does. |
 
 TAS limits follow Le Bas et al. 1986 (J. Petrol. 27:745):
 - The dacite–rhyolite line runs from (77, 0) to (69, 8) in SiO2 against Na2O + K2O.
@@ -123,7 +123,7 @@ Calcite is never a stand-in for a volcanic product. It reads as carbonate: the p
 | ASH | loose fresh ash, falls | `black_`, `gray_` or `light_gray_concrete_powder` by silica class | `typhon:ash` (layered, falls) | One kind; silica from the deposit. Basaltic ash is black, rhyolitic light grey. Here the colour does follow the composition. Not a stand-in, as these ids read as ASH; the mod block still differs (layers). |
 | TUFF (new) | welded or pre-aged ash, ignimbrite | `tuff` | — | Natural tuff reads as TUFF. |
 | HYALOCLASTITE (new) | shattered glass quenched in water, any silica | `tuff`, stand-in | `typhon:hyaloclastite` | Takes over `LavaRheology:60`. Silica class per entry. Perlite is folded in. |
-| — | lapilli | by clast type | — | Pumice lapilli are PUMICE, scoria lapilli SCORIA, lithic lapilli `gravel` (GRAVEL). As built (products G3): `Palette.lapilli`; a juvenile clast is PUMICE where its magma is intermediate or felsic, SCORIA where mafic. |
+| — | lapilli | by clast type | — | Pumice lapilli are PUMICE, scoria lapilli SCORIA, lithic lapilli `gravel` (GRAVEL). As built: `Palette.lapilli`; a juvenile clast is PUMICE where it floats (melt density × (1 − porosity) below water's) and SCORIA where it sinks. A floating basaltic clast (reticulite) is written as pumice too. |
 | DEBRIS (new) | the matrix of a debris avalanche | `gravel`, stand-in | `typhon:debris` | Products decision 18. Hummocks keep the kinds of the flank they came from. Fallback reads as GRAVEL. |
 | CHARRED_WOOD (new, reserved) | wood charred where it stood by a pyroclastic flow | `coal_block`, stand-in | `typhon:charred_log` | Owner decision 10. Placed by the products stage; Paper's burnt trunks use its block now. Fallback reads as VEGETATION: it burns. |
 

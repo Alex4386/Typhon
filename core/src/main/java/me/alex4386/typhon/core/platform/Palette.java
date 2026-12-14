@@ -217,18 +217,25 @@ public final class Palette {
         return silica == null ? SilicaClass.NONE : CLASSES[silica[i]];
     }
 
+    /** Density of water (kg/m³): a clast lighter than it floats. */
+    public static final double WATER_DENSITY = 1000;
+
     /**
      * The kind a lapillus (a clast of 2 to 64 mm) is written as, by its type (owner decision 18 of the
-     * products stage): a juvenile clast is PUMICE where its magma is intermediate or felsic and SCORIA
-     * where it is mafic, by the definitions of the two kinds; a lithic clast, torn from the wall
-     * rock, is GRAVEL. Dense juvenile clasts and basaltic reticulite are not told apart (flag).
+     * products stage). A lithic clast, torn from the wall rock, is GRAVEL. A juvenile clast is PUMICE
+     * where it is lighter than water and floats, SCORIA where it sinks: pumice and scoria differ by
+     * vesicularity and clast density, not by a silica cut (USGS volcano glossary: pumice floats on
+     * water; reticulite, the most vesicular basaltic clast, is a basaltic pumice). The clast density
+     * is that of the melt with its vesicles: {@code meltDensity × (1 − porosity)}.
+     * Colour is not told apart: a floating basaltic clast is written as pumice (flag).
      *
-     * @param silica the class of the juvenile magma; not {@link SilicaClass#NONE} for a juvenile clast
+     * @param porosity the clast's vesicles by volume ({@code VentOutput.porosity})
+     * @param meltDensity the bubble-free density of its magma (kg/m³)
      */
-    public static BlockKind lapilli(boolean juvenile, SilicaClass silica) {
+    public static BlockKind lapilli(boolean juvenile, double porosity, double meltDensity) {
         if (!juvenile) return BlockKind.GRAVEL;
-        if (silica == SilicaClass.NONE) throw new IllegalArgumentException("a juvenile clast has its magma's class");
-        return silica == SilicaClass.MAFIC ? BlockKind.SCORIA : BlockKind.PUMICE;
+        if (!(porosity >= 0 && porosity < 1) || !(meltDensity > 0)) throw new IllegalArgumentException("a juvenile clast has a porosity and a melt");
+        return meltDensity * (1 - porosity) < WATER_DENSITY ? BlockKind.PUMICE : BlockKind.SCORIA;
     }
 
     /** Every placeable entry. */

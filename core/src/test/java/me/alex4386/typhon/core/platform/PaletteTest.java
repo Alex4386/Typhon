@@ -115,14 +115,17 @@ class PaletteTest {
         assertTrue(Palette.ids().size() < 128, "an id number fits a byte");
     }
 
-    /** Lapilli by clast type (products decision 18): pumice and scoria by the magma's class, lithic clasts gravel. */
+    /** Lapilli by clast type (products decision 18): a juvenile clast that floats is pumice, one that sinks scoria; lithic clasts gravel. */
     @Test
     void lapilliAreWrittenByClastType() {
-        assertEquals(BlockKind.SCORIA, Palette.lapilli(true, Palette.SilicaClass.MAFIC));
-        assertEquals(BlockKind.PUMICE, Palette.lapilli(true, Palette.SilicaClass.INTERMEDIATE));
-        assertEquals(BlockKind.PUMICE, Palette.lapilli(true, Palette.SilicaClass.FELSIC));
-        for (Palette.SilicaClass c : Palette.SilicaClass.values()) assertEquals(BlockKind.GRAVEL, Palette.lapilli(false, c));
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> Palette.lapilli(true, Palette.SilicaClass.NONE));
+        // Plinian dacite pumice: 75 % vesicles in a 2400 kg/m³ melt, 600 kg/m³
+        assertEquals(BlockKind.PUMICE, Palette.lapilli(true, 0.75, 2400));
+        // basaltic-andesite scoria of a cinder cone: 55 % vesicles in a 2650 kg/m³ melt, about 1200 kg/m³
+        assertEquals(BlockKind.SCORIA, Palette.lapilli(true, 0.55, 2650));
+        // reticulite, basaltic pumice: 95 % vesicles
+        assertEquals(BlockKind.PUMICE, Palette.lapilli(true, 0.95, 2750));
+        assertEquals(BlockKind.GRAVEL, Palette.lapilli(false, 0.9, 2400));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> Palette.lapilli(true, 1.2, 2400));
     }
 
     /** Pumice's row comes from its porosity: a clast lighter than water, a bed lighter still. */
@@ -130,6 +133,7 @@ class PaletteTest {
     void pumiceDensityFollowsFromItsPorosity() {
         double solid = RockTable.density(BlockKind.PUMICE) / (1 - RockTable.porosity(BlockKind.PUMICE));
         assertEquals(2350, solid, 1e-9, "bed density over solid fraction is the glass");
+        assertTrue(RockTable.density(BlockKind.PUMICE) >= 400, "within the 400-1000 kg/m³ of pumice beds (block-palette.md)");
         assertTrue(RockTable.density(BlockKind.PUMICE) < 1000, "pumice floats");
         assertTrue(RockTable.density(BlockKind.PUMICE) < RockTable.density(BlockKind.SCORIA));
         assertTrue(RockTable.density(BlockKind.DEBRIS) > RockTable.density(BlockKind.PUMICE));

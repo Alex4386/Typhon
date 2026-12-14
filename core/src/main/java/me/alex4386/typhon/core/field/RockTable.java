@@ -22,12 +22,10 @@ public final class RockTable {
             TENSILE_PA = new double[N];
     private static final boolean[] VOID = new boolean[N];
 
-    /** Rhyolitic glass, kg/m³ (verify). The pumice row's density and porosity follow from it and the two below. */
+    /** Rhyolitic glass, kg/m³ (verify). The pumice row's porosity follows from it and the bed density below. */
     static final double PUMICE_GLASS_DENSITY = 2350;
-    /** Vesicles in a pumice clast, by volume (Plinian pumice 0.70-0.85, Houghton & Wilson 1989, verify). */
-    static final double PUMICE_VESICULARITY = 0.75;
-    /** Clasts in a loose bed, by volume: loose random packing (flag). */
-    static final double PUMICE_PACKING = 0.6;
+    /** A pumice fall bed, kg/m³: the middle of the 400-1000 of block-palette.md (verify, flag). */
+    static final double PUMICE_BED_DENSITY = 700;
 
     private static void row(BlockKind kind, double density, double conductivity, double specificHeat, double log10K,
                             double porosity, double silica, double water, double tensileMPa) {
@@ -74,15 +72,13 @@ public final class RockTable {
                 case SEDIMENT -> row(kind, 2400, 2.5, 900, -6, 0.15, 66, 3.0, 5);
                 // red scoria is scoria whose iron oxidised while hot in air: the colour changes, the clasts do not (flag)
                 case SCORIA, RED_SCORIA -> row(kind, 1500, 0.5, 900, -3, 0.50, 50, 0.5, 1);
-                // Pumice: a bed of loose clasts. Density from porosity: glass of 2350 kg/m³ (rhyolitic, verify) at a
-                // clast vesicularity of 0.75 (Plinian pumice 0.70-0.85, Houghton & Wilson 1989, verify), packed at a
-                // solid fraction of 0.6 (loose random packing), so 2350 × 0.25 × 0.6 ≈ 350 kg/m³, and a porosity of
-                // 1 − 0.25 × 0.6 = 0.85: its vesicles are mostly connected (Klug & Cashman 1996, verify). Below the
-                // 400-1000 of block-palette.md, which is for poorly sorted beds (flag). Conductivity of a dry porous
-                // glass (verify), heat capacity and bound water of ash, a lapilli bed's permeability as scoria's.
-                // Silica 70: dacitic to rhyolitic, the commonest pumice; the block keeps no class (flag).
-                case PUMICE -> row(kind, PUMICE_GLASS_DENSITY * (1 - PUMICE_VESICULARITY) * PUMICE_PACKING, 0.2, 900, -3,
-                        1 - (1 - PUMICE_VESICULARITY) * PUMICE_PACKING, 70, 1.0, 0);
+                // Pumice: a fall bed of loose clasts and the ash between them, 400-1000 kg/m³ (block-palette.md, verify);
+                // the middle, 700, is taken (flag). Its porosity is what the glass (2350 kg/m³, rhyolitic, verify) leaves:
+                // 1 − 700/2350 ≈ 0.70, vesicles and the room between clasts together, mostly connected (Klug & Cashman
+                // 1996, verify). Conductivity of a dry porous glass (verify), heat capacity and bound water of ash, a lapilli
+                // bed's permeability as scoria's. Silica 70: dacitic to rhyolitic, the commonest pumice; the block keeps
+                // no class (flag).
+                case PUMICE -> row(kind, PUMICE_BED_DENSITY, 0.2, 900, -3, 1 - PUMICE_BED_DENSITY / PUMICE_GLASS_DENSITY, 70, 1.0, 0);
                 // Debris-avalanche matrix: poorly sorted, from clay to blocks. Bulk about 2000 kg/m³ and porosity 0.25
                 // (Glicken 1996, Mount St Helens, verify); a silty gravel's hydraulic conductivity, 1e-5 m/s (Freeze &
                 // Cherry 1979, verify); loose. Silica NaN: of the flank it came from, which the block does not keep (flag).

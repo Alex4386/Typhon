@@ -111,11 +111,8 @@ class PhaseModelTest {
                 assertEquals(0, RockTable.porosity(kind));
                 continue;
             }
-            // cinnabar is dense and has a low specific heat: what is compared is the heat a volume holds. A pumice bed is
-            // 85 % pores (products G3), lighter than water: for it the bound is on its solid, the glass between the pores.
-            double solid = kind == BlockKind.PUMICE ? 1 - RockTable.porosity(kind) : 1;
-            assertTrue(RockTable.density(kind) / solid > 500 && RockTable.conductivity(kind) > 0
-                    && RockTable.density(kind) / solid * RockTable.specificHeat(kind) > 5e5, kind + " has a row");
+            // cinnabar is dense and has a low specific heat: what is compared is the heat a volume holds
+            assertTrue(RockTable.density(kind) > 500 && RockTable.conductivity(kind) > 0 && RockTable.density(kind) * RockTable.specificHeat(kind) > 5e5, kind + " has a row");
             double silica = RockTable.silicaWt(kind, 66, 58);
             assertTrue(silica >= 45 && silica <= 80, kind + " has a silica content: " + silica);
             assertTrue(ground || kind == BlockKind.LAVA || kind == BlockKind.MOLTEN_CRUST, kind + " conducts, so it is ground or lava");
