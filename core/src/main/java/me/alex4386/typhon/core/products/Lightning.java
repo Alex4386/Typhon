@@ -19,50 +19,54 @@ import java.util.Map;
  * Volcanic lightning (products plan P2, owner decision D24): vent discharges, flashes in the plume and
  * strikes to the ground, from the ash the eruption column carries up.
  *
- * <p>Charge comes with the fragments (fracture and collision, Thomas et al. 2010; Cimarelli et al. 2022),
- * so every rate is tied to the ash. Two stores per vent:
- * <ul>
- * <li>A, the ash rising in the column (kg): dA/dt = Ṁ − A/t_r, with Ṁ the ash the buoyant column takes
- * up and t_r {@code lightning.riseTime};
- * <li>B, the charge of the plume, counted in kg of ash at the steady yield: dB/dt = S − B/t_c, fed at
- * S = (A + τ · max(0, dA/dt)) / t_r and cleared over t_c {@code lightning.chargeLife}. B is not a mass:
- * the growth term τ · dA/dt adds charge while the column grows (flag: a fit, see below).
- * </ul>
- * Flashes and strikes are owed at yield · B / t_c. That is yield · Ṁ at a steady eruption, more while the
- * plume grows (Kelud 2014: the rate rose in the first 30–40 min and fell below 2 strokes a minute once
- * the rate was steady; Hargie et al. 2019), and it goes on after the vent stops (Augustine 2006: near-vent
- * lightning 25–300 s after the onset, plume lightning for 11 min after the explosion; Thomas et al.
- * 2010). Both stores are integrated exactly over each step for a constant Ṁ, so a tick of any length owes
- * the same. Thunder and flashes come before strikes because strikes are some 200 times rarer, not by a rule.
+ * <p>Charge comes with the ash: fracture and collision of silicate particles charge them (Cimarelli et
+ * al. 2022; Smith et al. 2021: Sakurajima's plumes under 3 km, too warm for ice, flashed as their volume
+ * flux grew). So the plume is charged at a rate set by the ash rate Ṁ the buoyant column carries, the
+ * clasts under 2 mm of it ({@link #ASH_SIZE_M}; a fountain's lapilli do not count):
+ * F(Ṁ) = F₀ (Ṁ / 1e6 kg/s)^b flashes a minute once steady, F₀ {@code lightning.flashes} and b
+ * {@code lightning.flashExponent}. Both are fitted (flagged): F₀ to Augustine 2006 (about 408 flashes
+ * for a 3-min explosion at about 1.4e6 kg/s, Thomas et al. 2010), b through Hunga 2022 (2615 flashes a
+ * minute at 5e9 kg/s or more, Van Eaton et al. 2023). b is under 1 because large plumes make fewer, larger
+ * flashes per kg (Behnke &amp; Bruning 2014 at Redoubt; Hargie et al. 2019 at Kelud). Ice charging in
+ * the umbrella is not modelled.
  *
- * <p>Vent discharges follow the fragments leaving the vent without delay: they start with the explosion
- * (Thomas et al. 2010). A tick's discharges are one effect whose intensity is their number.
+ * <p>Two stores per vent, counted in the flashes they will give:
+ * <ul>
+ * <li>A, charge rising with the ash: dA/dt = F(Ṁ) − A/t_r, t_r {@code lightning.riseTime};
+ * <li>B, the charged plume: dB/dt = A/t_r − B/t_c, cleared by flashes over t_c {@code lightning.chargeLife}.
+ * </ul>
+ * Flashes are owed at B/t_c, strikes at {@code lightning.ground} of that. At a steady rate that is F(Ṁ);
+ * after the vent stops it goes on (Augustine 2006: near-vent lightning 25–300 s after the onset, plume
+ * lightning for 11 min after the explosion, Thomas et al. 2010; Redoubt 2009: flashes peaked about 5 min
+ * after a 3-min explosion ended, Behnke &amp; Bruning 2014). Nothing is lost: A + B is what a stopped
+ * vent still owes. Both stores are integrated exactly over each step for a constant Ṁ, so a tick of any
+ * length owes the same. Thunder and flashes come before strikes because strikes are some 300 times
+ * rarer, not by a rule.
+ *
+ * <p>Vent discharges are the near-vent mechanism: fragments charged as they break leave the vent and
+ * spark at once, from the explosion's onset (Thomas et al. 2010; Smith et al. 2021). They follow the
+ * fragments thrown out, without the stores. A tick's discharges are one effect whose intensity is their number.
  *
  * <p>Whole flashes and strikes fire when owed reaches 1. Where: a point of the column's axis by
  * {@link StateHash#unit}, spread over the plume's radius there, or over the umbrella at and above its
  * base. Strikes take that point's column; the host's own rules (highest block, lightning rods) choose
  * within it. No dice.
  *
- * <p>The growth term is a fit, flagged: τ was fitted to Kelud's rise over its first 30–40 min with an
- * assumed linear ramp of Ṁ, and at Augustine most of the fitted flashes come from it. A faster onset
- * owes more at once (a step to 1e8 kg/s owes some 150 strikes in its first five minutes); the max(0, ·)
- * keeps a waning column from taking charge away. Both wait for a charging model with a source.
- *
  * <p>Budget: O(1) per vent per tick, plus one hash per event. The effects of a tick are at most
  * {@link #MAX_EVENTS} per kind for the whole world, shared among the vents that owe whole events in
  * turn; what a vent owes beyond its share is merged into its effects, so nothing owed is dropped. A
- * vent whose charge has cleared hands its last fractions to the world's carry, which the next vent to
- * fire takes up.
- * The state is not saved: a world that reopens starts with uncharged plumes, as the umbrella's age does.
+ * stopped vent is let go once it cannot make a whole event of any kind any more: what its stores would
+ * still owe is owed at once and, with its fractions, goes to the world's carry, which the next vent to
+ * fire takes up. The state is not saved: a world that reopens starts with uncharged plumes, as the
+ * umbrella's age does.
  */
 public final class Lightning implements ColumnListener, ProductsEngine.Phase {
     /** Effects of one kind per world and tick at most; more are merged into these (presentation, not physics). */
     public static final int MAX_EVENTS = 16;
-    /**
-     * A vent is let go once what its stores would still owe is under this share of an event: its last
-     * fractions go to the world's carry (numerical: bounds the vents kept, drops nothing).
-     */
-    static final double SETTLE_EVENTS = 1e-3;
+    /** The ash rate {@code lightning.flashes} is given at (kg/s): a unit, not a threshold. */
+    public static final double REFERENCE_ASH_KG_PER_S = 1e6;
+    /** Volcanic ash is tephra under 2 mm (the grain-size class; Fisher 1961; White &amp; Houghton 2006): only it charges the plume (flagged). */
+    public static final double ASH_SIZE_M = 2e-3;
 
     /** Hash streams of a position. */
     private static final int ALONG = 0, RADIUS = 1, ANGLE = 2;
@@ -70,16 +74,17 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
     private static final class Vent {
         final long seed;
         int x, topY, z;
-        /** Ash rising in the column (A) and in the charged plume (B), kg. */
-        double risingKg, chargedKg;
-        /** Owed flashes and strikes, and the vent discharges of this tick. */
+        /** Charge rising with the ash (A) and in the plume (B), counted in the flashes they will give. */
+        double rising, charged;
+        /** Owed flashes, strikes and vent discharges. */
         double flashes, strikes, sparks;
         /** The calibrations as the vent's volcano had them at its last step. */
-        double flashYield, groundYield, growthS, riseS, lifeS;
+        double flashRate, exponent, groundShare, riseS, lifeS;
         /** The column last solved over the vent, its scale and umbrella: where events go after it stops too. */
         float[] centreline;
         double umbrellaRadiusM, umbrellaBaseM, metresPerBlock;
-        boolean fed;
+        /** Stepped by the plumbing this tick; given charge or discharges this tick; given neither in the tick last stepped. */
+        boolean fed, charging, idle;
         int events;
 
         Vent(long seed) {
@@ -89,8 +94,8 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
 
     private final Map<String, Vent> vents = new LinkedHashMap<>();
     private double lastClockS = Double.NaN;
-    /** Fractions of flashes and strikes owed by vents let go; the next vent to fire takes them up. */
-    private double carryFlashes, carryStrikes;
+    /** Fractions of flashes, strikes and vent discharges owed by vents let go; the next vent to fire takes them up. */
+    private double carryFlashes, carryStrikes, carrySparks;
     /** Turns of the per-tick share of effects among the vents. */
     private long turn;
 
@@ -118,9 +123,9 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
         v.x = x;
         v.topY = topY;
         v.z = z;
-        v.flashYield = settings.get(Settings.LIGHTNING_FLASHES);
-        v.groundYield = settings.get(Settings.LIGHTNING_GROUND);
-        v.growthS = settings.get(Settings.LIGHTNING_GROWTH);
+        v.flashRate = settings.get(Settings.LIGHTNING_FLASHES) / 60;
+        v.exponent = settings.get(Settings.LIGHTNING_FLASH_EXPONENT);
+        v.groundShare = settings.get(Settings.LIGHTNING_GROUND);
         v.riseS = settings.get(Settings.LIGHTNING_RISE_TIME);
         v.lifeS = settings.get(Settings.LIGHTNING_CHARGE_LIFE);
         Column.Result col = out.column;
@@ -130,35 +135,41 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
             v.umbrellaBaseM = col.buoyant() ? col.umbrellaBaseM() : Double.POSITIVE_INFINITY;
             v.metresPerBlock = scale.blocksToMetres(1);
         }
-        double ash = v.centreline == null ? 0 : Math.max(0, out.ashKgPerS);
-        charge(v, ash, dtS);
+        // the ash the buoyant column carries: the clasts under 2 mm of what went up, less the share that collapsed
+        double ash = 0;
+        if (v.centreline != null && col != null && out.ashKgPerS > 0) {
+            double solids = Math.max(0, out.columnKgPerS) * (1 - Math.clamp(out.exitGasFraction, 0, 1));
+            ash = Math.min(out.ashKgPerS, solids * (1 - col.collapseShare()) * col.source().finerShare(ASH_SIZE_M));
+        }
+        double perS = ash > 0 ? v.flashRate * Math.pow(ash / REFERENCE_ASH_KG_PER_S, v.exponent) : 0;
+        charge(v, perS, dtS);
         // the fragments the jet throws out: what the column carries up and what collapses from it
         double fragments = Math.max(0, out.columnKgPerS - out.columnFallKgPerS);
         double sparks = settings.get(Settings.LIGHTNING_VENT_SPARKS) * fragments * dtS;
         v.sparks += sparks;
         sparksTotal += sparks;
         v.fed = true;
+        v.charging |= perS > 0 || sparks > 0;
     }
 
-    /** Both stores of a vent fed at {@code ashKgPerS} for {@code dtS}, exactly; flashes and strikes owed for it. */
-    private void charge(Vent v, double ashKgPerS, double dtS) {
+    /** Both stores of a vent charged at {@code perS} flashes a second for {@code dtS}, exactly; flashes and strikes owed for it. */
+    private void charge(Vent v, double perS, double dtS) {
         double tr = v.riseS, tc = v.lifeS;
         if (Math.abs(tc - tr) < 1e-6 * tc) tc = tr * (1 + 1e-6); // the closed form below needs two different times
         double er = Math.exp(-dtS / tr), ec = Math.exp(-dtS / tc);
-        double m = ashKgPerS, a0 = v.risingKg, b0 = v.chargedKg;
-        // S(t) = Ṁ + k e^{-t/t_r}: dA/dt keeps its sign over the step
-        double d = m - a0 / tr;
-        double k = -d + v.growthS / tr * Math.max(0, d);
-        double fed = m * dtS + k * tr * (1 - er); // ∫S dt
+        double m = perS, a0 = v.rising, b0 = v.charged;
+        // what A hands to B: A/t_r = m + k e^{-t/t_r}
+        double k = a0 / tr - m;
+        double fed = m * dtS + k * tr * (1 - er); // ∫A/t_r dt
         double beta = k / (1 / tc - 1 / tr);
         double b1 = m * tc + (b0 - m * tc - beta) * ec + beta * er;
-        v.risingKg = m * tr + (a0 - m * tr) * er;
-        v.chargedKg = b1;
-        double source = Math.max(0, fed - (b1 - b0)); // ∫B/t_c dt: kg of ash, as at a steady rate
-        double f = v.flashYield * source, s = v.groundYield * source;
-        v.flashes += f;
+        v.rising = m * tr + (a0 - m * tr) * er;
+        v.charged = b1;
+        double cleared = Math.max(0, fed - (b1 - b0)); // ∫B/t_c dt; the max only catches round-off
+        double s = v.groundShare * cleared;
+        v.flashes += cleared;
         v.strikes += s;
-        flashesOwedTotal += f;
+        flashesOwedTotal += cleared;
         strikesOwedTotal += s;
     }
 
@@ -170,7 +181,12 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
         int firing = 0;
         for (Vent v : vents.values()) {
             if (!v.fed && dt > 0) charge(v, 0, dt); // a vent that did not erupt this tick: its charge only clears
-            v.fed = false;
+            v.idle = !v.charging;
+            v.fed = v.charging = false;
+            if (carrySparks > 0) {
+                v.sparks += carrySparks;
+                carrySparks = 0;
+            }
             if (v.centreline == null) continue;
             if (carryFlashes > 0 || carryStrikes > 0) {
                 v.flashes += carryFlashes;
@@ -200,18 +216,24 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
                     v.strikes = fire(v, WorldEffect.STRIKE, v.strikes, share, budget);
                 }
             }
-            double left = (v.risingKg * (1 + v.growthS / v.riseS) + v.chargedKg) * Math.max(v.flashYield, v.groundYield);
-            if (left < SETTLE_EVENTS && v.flashes < 1 && v.strikes < 1 && v.sparks < 1) {
-                // what is left would owe under a thousandth of an event: the vent goes, its fractions stay owed to the world;
-                // where they make a whole event with the carry, the vent stays to fire it
-                double f = v.flashes + carryFlashes, st = v.strikes + carryStrikes;
-                if (f >= 1 || st >= 1) {
+            double restFlashes = v.rising + v.charged, restStrikes = v.groundShare * restFlashes;
+            if (v.idle && v.flashes + restFlashes < 1 && v.strikes + restStrikes < 1 && v.sparks < 1) {
+                // a stopped vent that cannot make a whole event any more: what its plume will still owe is owed now,
+                // and with its fractions goes to the world's carry; where that makes a whole event, the vent stays to fire it
+                flashesOwedTotal += restFlashes;
+                strikesOwedTotal += restStrikes;
+                v.rising = v.charged = 0;
+                double f = v.flashes + restFlashes + carryFlashes, st = v.strikes + restStrikes + carryStrikes;
+                double sp = v.sparks + carrySparks;
+                if (sp >= 1 || v.centreline != null && (f >= 1 || st >= 1)) {
                     v.flashes = f;
                     v.strikes = st;
-                    carryFlashes = carryStrikes = 0;
+                    v.sparks = sp;
+                    carryFlashes = carryStrikes = carrySparks = 0;
                 } else {
                     carryFlashes = f;
                     carryStrikes = st;
+                    carrySparks = sp;
                     it.remove();
                 }
             }
@@ -221,6 +243,25 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
     /** Flashes and strikes owed by vents let go, not fired yet. */
     public double carried() {
         return carryFlashes + carryStrikes;
+    }
+
+    /** Vent discharges owed by vents let go, not fired yet. */
+    public double carriedSparks() {
+        return carrySparks;
+    }
+
+    /** Flashes owed so far and those the charged plumes still hold: the same for any tick length and any time a vent is let go. */
+    public double flashesOwed() {
+        double sum = flashesOwedTotal;
+        for (Vent v : vents.values()) sum += v.rising + v.charged;
+        return sum;
+    }
+
+    /** Strikes owed so far and those the charged plumes still hold. */
+    public double strikesOwed() {
+        double sum = strikesOwedTotal;
+        for (Vent v : vents.values()) sum += v.groundShare * (v.rising + v.charged);
+        return sum;
     }
 
     /** Fires the whole events owed of a kind, merged into at most {@code most} effects; returns what stays owed. */
@@ -289,9 +330,9 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
         return vents.size();
     }
 
-    /** Ash rising and charged over a vent (kg), 0 for none. */
-    public double chargedAshKg(long uid, String vent) {
+    /** Flashes the charge over a vent will still give, 0 for none. */
+    public double chargedFlashes(long uid, String vent) {
         Vent v = vents.get(uid + "/" + vent);
-        return v == null ? 0 : v.risingKg + v.chargedKg;
+        return v == null ? 0 : v.rising + v.charged;
     }
 }

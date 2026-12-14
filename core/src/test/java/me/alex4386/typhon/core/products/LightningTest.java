@@ -17,9 +17,9 @@ import java.util.List;
 import java.util.function.DoubleUnaryOperator;
 
 /**
- * Volcanic lightning against the two eruptions its calibrations come from (Kelud 2014, Hargie et al.
- * 2019; Augustine 2006, Thomas et al. 2010), Price &amp; Rind 1992 as an independent check, and its
- * rules: no column, no lightning; flashes before strikes; the same answer for any tick length; events
+ * Volcanic lightning against the eruptions its fits come from (Augustine 2006, Thomas et al. 2010; Hunga
+ * 2022, Van Eaton et al. 2023; Kelud 2014, Hargie et al. 2019), checks it was not fitted to (Kelud's
+ * whole eruption, Calbuco 2015 phase 1, Eyjafjallajökull 2010, Price &amp; Rind 1992), and its rules: no column, no lightning; flashes before strikes; the same answer for any tick length; events
  * under the plume; merging instead of dropping.
  */
 class LightningTest {
@@ -29,6 +29,10 @@ class LightningTest {
 
     /** A real Plinian column of 1e8 kg/s, 4 % gas, in calm standard air. */
     static final Column.Result PLINIAN = Column.solve(new Column.Source(0.96e8, 0.04e8, 0, 150, 1273.15, 1200, 1500, 0.1, 0.5, 5e-4, 2,
+            Double.POSITIVE_INFINITY, 1), Column.Air.STANDARD);
+
+    /** The same column with fine ash (median 50 µm): its tephra is all ash, as the fits take the observed eruptions' to be. */
+    static final Column.Result FINE = Column.solve(new Column.Source(0.96e8, 0.04e8, 0, 150, 1273.15, 1200, 1500, 0.1, 0.5, 5e-5, 2,
             Double.POSITIVE_INFINITY, 1), Column.Air.STANDARD);
 
     /** Each lightning's clock, carried from one run to the next. */
@@ -62,24 +66,75 @@ class LightningTest {
         return o;
     }
 
-    @Test
-    void keludStrikesRiseWhileThePlumeGrowsAndFallBelowTwoAMinuteOnceSteady() {
-        Lightning l = new Lightning();
-        double ramp = 2100, steady = 3600, peak = 1e8; // 30–40 min of intensification, then about an hour at 8e7–1e8 kg/s
-        DoubleUnaryOperator ash = t -> t < ramp ? peak * (t + TICK_S / 2) / ramp : peak;
-        double best = 0, last = 0, before = 0;
-        double window = 300;
-        for (double t = 0; t < ramp + steady; t += window) {
-            double from = t;
-            run(l, s -> ash.applyAsDouble(from + s), window, TICK_S, PLINIAN);
-            double perMin = (l.strikesOwedTotal - before) / (window / 60);
+    /** Strikes a minute in each {@code window}-second window of a run of {@code ashAt}, in order. */
+    private double[] strikesPerMinute(Lightning l, DoubleUnaryOperator ashAt, double seconds, double window, Column.Result col) {
+        int n = (int) Math.round(seconds / window);
+        double[] perMin = new double[n];
+        double before = l.strikesOwedTotal;
+        for (int w = 0; w < n; w++) {
+            double from = w * window;
+            run(l, s -> ashAt.applyAsDouble(from + s), window, TICK_S, col);
+            perMin[w] = (l.strikesOwedTotal - before) / (window / 60);
             before = l.strikesOwedTotal;
-            best = Math.max(best, perMin);
-            last = perMin;
         }
-        // Hargie et al. 2019: about 6 strokes a minute at the peak, under 2 a minute at the steady rate
-        assertTrue(best > 4 && best < 9, "peak " + best + " strikes/min");
-        assertTrue(last > 1 && last < 2.1, "steady " + last + " strikes/min");
+        return perMin;
+    }
+
+    @Test
+    void keludStrikesBelowTwoAMinuteAtItsSteadyRate() {
+        Lightning l = new Lightning();
+        // Hargie et al. 2019: about an hour at about 1e8 kg/s, strokes under 2 a minute once the rate held
+        double[] perMin = strikesPerMinute(l, t -> 1e8, 3 * 3600, 300, PLINIAN);
+        double last = perMin[perMin.length - 1];
+        assertTrue(last > 1 && last < 2, "steady " + last + " strikes/min");
+    }
+
+    @Test
+    void keludsWholeEruptionStrikesWithinAFactorThreeOfWwlln() {
+        Lightning l = new Lightning();
+        // Hargie et al. 2019: intensification 16:09-17:10, about 1e8 kg/s to 17:50, waning to 19:00 (umbrella growth)
+        double up = 61 * 60, held = 40 * 60, down = 70 * 60, peak = 1e8;
+        DoubleUnaryOperator ash = t -> t < up ? peak * (t + TICK_S / 2) / up
+                : t < up + held ? peak : t < up + held + down ? peak * (1 - (t - up - held + TICK_S / 2) / down) : 0;
+        run(l, ash, up + held + down + 3600, TICK_S, FINE);
+        // WWLLN located about 491 strokes, about two thirds of them to the ground; its efficiency for weak strokes is 10-30 %
+        double strikes = l.strikesOwedTotal;
+        assertTrue(strikes > 491 / 3.0 && strikes < 491 * 3.0, strikes + " strikes against 491 WWLLN strokes");
+        // the source's peak of the first 30-40 min is not made: without a sourced law for the rise, strikes only follow the rate
+        double[] perMin = strikesPerMinute(new Lightning(), ash, up + held, 300, FINE);
+        for (int w = 1; w < perMin.length; w++) assertTrue(perMin[w] >= perMin[w - 1] - 1e-9, "window " + w + ": " + perMin[w]);
+    }
+
+    @Test
+    void calbucoFirstPhaseStrikesWithinAFactorThreeOfWwlln() {
+        Lightning l = new Lightning();
+        // Van Eaton et al. 2016: phase 1 of 22 April 2015, 1 h 31 min at 6e6 kg/s (umbrella), 93 WWLLN strokes
+        run(l, t -> t < 91 * 60 ? 6e6 : 0, 91 * 60 + 3600, TICK_S, FINE);
+        assertTrue(l.strikesOwedTotal > 93 / 3.0 && l.strikesOwedTotal < 93 * 3.0, l.strikesOwedTotal + " strikes against 93");
+    }
+
+    @Test
+    void hungasPeakFlashRate() {
+        Lightning l = new Lightning();
+        // Van Eaton et al. 2023: 2615 flashes a minute at 5e9 kg/s or more (the exponent's fit point)
+        run(l, t -> 5e9, 3600, TICK_S, FINE);
+        double before = l.flashesOwedTotal;
+        run(l, t -> 5e9, 600, TICK_S, FINE);
+        assertEquals(2615, (l.flashesOwedTotal - before) / 10, 2615 * 0.02);
+    }
+
+    @Test
+    void eyjafjallajokullStrikesWithinAFactorThreeOfAtdnet() {
+        // Gudmundsson et al. 2012: 2.5e5 to 9e5 kg/s in the active spells of 5-17 May 2010; ATDnet's peak was 22 strikes
+        // an hour (Arason et al. 2011, in Woodhouse & Behnke 2014)
+        for (double rate : new double[] {2.5e5, 9e5}) {
+            Lightning l = new Lightning();
+            run(l, t -> rate, 3 * 3600, TICK_S, FINE);
+            double before = l.strikesOwedTotal;
+            run(l, t -> rate, 3600, TICK_S, FINE);
+            double perHour = l.strikesOwedTotal - before;
+            assertTrue(perHour > 22 / 3.0 && perHour < 22 * 3.0, perHour + " strikes an hour at " + rate + " kg/s");
+        }
     }
 
     @Test
@@ -151,8 +206,8 @@ class LightningTest {
         Lightning coarse = new Lightning(), fine = new Lightning();
         run(coarse, ash, 3600, TICK_S, PLINIAN);
         run(fine, ash, 3600, TICK_S / 4, PLINIAN);
-        assertEquals(coarse.flashesOwedTotal, fine.flashesOwedTotal, 1e-9 * coarse.flashesOwedTotal);
-        assertEquals(coarse.strikesOwedTotal, fine.strikesOwedTotal, 1e-9 * coarse.strikesOwedTotal);
+        assertEquals(coarse.flashesOwed(), fine.flashesOwed(), 1e-9 * coarse.flashesOwed());
+        assertEquals(coarse.strikesOwed(), fine.strikesOwed(), 1e-9 * coarse.strikesOwed());
     }
 
     @Test
@@ -199,7 +254,7 @@ class LightningTest {
     void manyVentsShareTheWorldsEffectsAndKeepWhatTheyOwe() {
         Lightning l = new Lightning();
         int vents = 40;
-        double[] fired = {0};
+        double[] fired = {0}, sparks = {0};
         int most = 0;
         for (int tick = 0; tick < 2000; tick++) {
             for (int v = 0; v < vents && tick < 300; v++)
@@ -207,7 +262,10 @@ class LightningTest {
             l.step((tick + 1) * TICK_S, StepBudget.unlimited());
             int[] count = {0};
             l.drainEffects((kind, x, y, z, intensity) -> {
-                if (kind == WorldEffect.VENT_SPARKS) return;
+                if (kind == WorldEffect.VENT_SPARKS) {
+                    sparks[0] += intensity;
+                    return;
+                }
                 fired[0] += intensity;
                 if (kind == WorldEffect.FLASH) count[0]++;
             });
@@ -220,5 +278,6 @@ class LightningTest {
         assertEquals(0, l.vents(), "the vents are let go once cleared");
         assertTrue(l.carried() < 2, "under one flash and one strike carried: " + l.carried());
         assertEquals(owed, fired[0] + l.carried(), 1e-6 * owed, "fired + carried = owed");
+        assertEquals(l.sparksTotal, sparks[0] + l.carriedSparks(), 1e-9 * l.sparksTotal, "vent discharges fired + carried = owed");
     }
 }

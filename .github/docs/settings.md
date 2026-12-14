@@ -108,9 +108,9 @@ Every setting is looked up through four layers:
 | `column.windEntrainment` | 0.5 | ratio | live | volcano | How fast the column draws in air from a cross wind, as a share of the wind (Bursik 2001; 0.3 to 1 in the literature). |
 | `column.umbrellaShape` | 0.2 | ratio | live | volcano | Shape factor of the umbrella cloud spreading at the column's neutral height (Suzuki & Koyaguchi 2009). |
 | `lightning.ventSparks` | 0.007 | 1/kg | live | volcano | Small sparks at the vent per kg of fragments it throws out (Augustine 2006, Thomas et al. 2010). Only shown. |
-| `lightning.flashes` | 6.6E-8 | 1/kg | live | volcano | Lightning flashes in the plume per kg of ash it carries up at a steady rate (fitted to Augustine 2006). Only shown, with thunder. |
-| `lightning.ground` | 3.3E-10 | 1/kg | live | volcano | Strikes to the ground per kg of ash at a steady rate (fitted to Kelud 2014, Hargie et al. 2019). |
-| `lightning.growthTime` | 4740 | s | live | volcano | How much more a growing plume flashes than a steady one (fitted to Kelud 2014, where the rate tripled while the plume grew). |
+| `lightning.flashes` | 119 | 1/min | live | volcano | Lightning flashes a minute in the plume of a steady eruption of 1e6 kg/s of ash (fitted to Augustine 2006). Only shown, with thunder. |
+| `lightning.flashExponent` | 0.362 | ratio | live | volcano | How the flash rate grows with the ash rate: the rate goes with the ash rate to this power. Under 1, a large plume flashes less per kg of ash (fitted through Hunga 2022). |
+| `lightning.ground` | 0.0031 | ratio | live | volcano | Share of the flashes that strike the ground (fitted to Kelud 2014, Hargie et al. 2019). |
 | `lightning.riseTime` | 87 | s | live | volcano | How long the ash of an explosion takes to rise into the plume and charge it. |
 | `lightning.chargeLife` | 228 | s | live | volcano | How long the plume stays charged enough to flash after the vent stops feeding it. |
 | `bombs.spreadAngle` | 30 | ° | live | volcano | Half-angle from the vertical of the cone bombs are thrown in. An estimate. |
@@ -190,8 +190,9 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `column.windEntrainment` | 0 to 2 |
 | `column.umbrellaShape` | 0.01 to 2 |
 | `lightning.ventSparks` | 0 to 1 |
-| `lightning.flashes`, `lightning.ground` | 0 to 0.001 |
-| `lightning.growthTime` | 0 to 1000000 |
+| `lightning.flashes` | 0 to 100000 |
+| `lightning.flashExponent` | 0 to 2 |
+| `lightning.ground` | 0 to 1 |
 | `lightning.riseTime`, `lightning.chargeLife` | 1 to 100000 |
 | `bombs.spreadAngle` | 0 to 89 |
 | `bombs.reposeAngle` | 10 to 60 |

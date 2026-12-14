@@ -339,22 +339,21 @@ public final class Settings {
             "Shape factor of the umbrella cloud's spreading at its neutral height");
 
     /*
-     * Volcanic lightning (products/Lightning). All of them are calibrations, flagged in the thresholds table:
-     * the full texts of Hargie et al. 2019 and Behnke & McNutt 2014 were not to be had, so only the
-     * abstract figures of Kelud 2014 and the full text of Thomas et al. 2010 (Augustine 2006) went in.
+     * Volcanic lightning (products/Lightning). All of them are fits or estimates, flagged in the thresholds table.
+     * The steady flash rate is F = flashes · (ash rate / 1e6 kg/s)^flashExponent a minute.
      */
     /** Vent discharges per kg of fragments leaving the vent: Augustine 2006, 10⁴/s at about 1.4e6 kg/s (Thomas et al. 2010). */
     public static final Setting LIGHTNING_VENT_SPARKS = lightning("ventSparks", 0, 1, 7e-3, "1/kg",
             "Small sparks at the vent per kg of fragments the vent throws out");
-    /** Plume flashes per kg of ash the plume takes up, at a steady rate: Augustine 2006 (Thomas et al. 2010). */
-    public static final Setting LIGHTNING_FLASHES = lightning("flashes", 0, 1e-3, 6.6e-8, "1/kg",
-            "Lightning flashes in the plume per kg of ash it carries up, at a steady eruption rate");
-    /** Ground strikes per kg of ash at a steady rate: Kelud 2014, under 2 a minute at about 1e8 kg/s (Hargie et al. 2019, abstract). */
-    public static final Setting LIGHTNING_GROUND = lightning("ground", 0, 1e-3, 3.3e-10, "1/kg",
-            "Cloud-to-ground strikes per kg of ash the plume carries up, at a steady eruption rate");
-    /** How much a growing plume adds: Kelud's peak of about 6 a minute while it grew for 30–40 min (Hargie et al. 2019, abstract). */
-    public static final Setting LIGHTNING_GROWTH = lightning("growthTime", 0, 1e6, 4740, "s",
-            "How strongly a plume that is still growing flashes more than a steady one");
+    /** Plume flashes a minute at a steady 1e6 kg/s of ash: Augustine 2006, about 408 flashes for 3 min at about 1.4e6 kg/s (Thomas et al. 2010). */
+    public static final Setting LIGHTNING_FLASHES = lightning("flashes", 0, 1e5, 119, "1/min",
+            "Lightning flashes a minute in the plume of a steady eruption of 1e6 kg/s of ash");
+    /** How the flash rate grows with the ash rate: through Augustine 2006 and Hunga 2022, 2615 a minute at 5e9 kg/s (Van Eaton et al. 2023). */
+    public static final Setting LIGHTNING_FLASH_EXPONENT = lightning("flashExponent", 0, 2, 0.362, "ratio",
+            "Power of the ash rate the flash rate grows with: under 1, large plumes flash less per kg of ash");
+    /** Ground strikes per flash: Kelud 2014, under 2 strokes a minute at a steady 1e8 kg/s (Hargie et al. 2019). */
+    public static final Setting LIGHTNING_GROUND = lightning("ground", 0, 1, 3.1e-3, "ratio",
+            "Share of the plume's flashes that strike the ground");
     /** How long ash takes to rise into the plume and charge it: Augustine's near-vent lightning began 25–300 s after each onset (Thomas et al. 2010). */
     public static final Setting LIGHTNING_RISE_TIME = lightning("riseTime", 1, 1e5, 87, "s",
             "How long the ash of an explosion takes to rise into the plume and charge it");

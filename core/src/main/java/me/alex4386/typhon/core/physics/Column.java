@@ -142,6 +142,14 @@ public final class Column {
             return all > 0 ? Math.min(1, finerThan(size) / all) : 1;
         }
 
+        /** Mass share of the source's clasts finer than d (m), from the log-normal sizes truncated at {@link #grainMaxM}; 1 without sizes. */
+        public double finerShare(double d) {
+            if (!(grainMedianM > 0) || !(grainSigmaPhi > 0)) return 1;
+            if (d >= grainMaxM) return 1;
+            double all = grainMaxM > 0 ? finerThan(grainMaxM) : 1;
+            return all > 0 ? Math.min(1, finerThan(d) / all) : 1;
+        }
+
         /** Mass share of the untruncated log-normal sizes finer than d. */
         private double finerThan(double d) {
             if (d == Double.POSITIVE_INFINITY) return 1;

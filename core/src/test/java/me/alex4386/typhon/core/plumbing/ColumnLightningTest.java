@@ -1,6 +1,5 @@
 package me.alex4386.typhon.core.plumbing;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -13,7 +12,7 @@ import org.junit.jupiter.api.Test;
 import java.util.EnumMap;
 import java.util.Map;
 
-/** The plumbing feeds the lightning from the columns it solves: a Plinian column storms, a Hawaiian fountain does not. */
+/** The plumbing feeds the lightning from the columns it solves: a Plinian column storms, a Hawaiian fountain hardly does. */
 class ColumnLightningTest {
     private static Map<WorldEffect, Double> erupt(Style style, double hours) {
         PlumbingRig rig = new PlumbingRig().crust(-1500).observe(40);
@@ -44,8 +43,11 @@ class ColumnLightningTest {
     }
 
     @Test
-    void aHawaiianFountainHardlyEverStrikes() {
-        Map<WorldEffect, Double> seen = erupt(Style.HAWAIIAN, 1);
-        assertEquals(0, seen.getOrDefault(WorldEffect.STRIKE, 0.0), "strikes " + seen);
+    void aHawaiianFountainStrikesFarLessThanAPlinianColumn() {
+        // a fountain's tephra is lapilli: about 1 % of it is ash under 2 mm, and the flash rate grows with the ash rate to
+        // the power 0.36, so a fountain lofting tens of kg/s of ash still flashes a few times a minute and may strike
+        Map<WorldEffect, Double> hawaiian = erupt(Style.HAWAIIAN, 1), plinian = erupt(Style.PLINIAN, 1);
+        for (WorldEffect kind : new WorldEffect[] {WorldEffect.FLASH, WorldEffect.STRIKE})
+            assertTrue(hawaiian.getOrDefault(kind, 0.0) < plinian.getOrDefault(kind, 0.0) / 10, kind + ": " + hawaiian + " against " + plinian);
     }
 }
