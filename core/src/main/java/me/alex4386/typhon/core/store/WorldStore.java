@@ -58,8 +58,13 @@ public final class WorldStore implements AutoCloseable {
                 io.setAside(file, e.getMessage() == null ? e.toString() : e.getMessage());
             }
         }
+        // layers no engine reads any more: their folders go, on the writer (no loader is kept for them)
+        for (String retired : RETIRED_LAYERS) io.delete(typhonDirectory.resolve("regions").resolve(retired));
         return new WorldStore(typhonDirectory, io, world == null ? new WorldFile() : world);
     }
+
+    /** Region layers that were replaced: {@code lava.ground} by {@code deposit.ground} (products G4). */
+    static final String[] RETIRED_LAYERS = {"lava.ground"};
 
     public Path directory() {
         return directory;
