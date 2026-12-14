@@ -530,15 +530,76 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
     /** What a clast is when it lands: its ductile molten share, the pile-up rate that keeps it molten, its mean temperature. */
     private static void landing(Plan p, int t, double d, double timeS, double speed, Key k, double airC) {
-        double crust = 2 * Math.sqrt(k.kappa * timeS);
+        double crust = crustM(k, timeS);
         double core = d > 2 * crust ? Math.pow(1 - 2 * crust / d, 3) : 0;
         double deborah = k.viscosity / G_INFINITY * speed / d;
         p.molten[t] = deborah < DEBORAH ? core : 0;
-        double left = d * d / (16 * k.kappa) - timeS;
+        double left = freezeS(k, d) - timeS;
         p.need[t] = d / Math.max(left, 1e-6);
         // the crust's mean is taken halfway between the core and the air (flag: a linear profile)
         p.temp[t] = airC + (k.temperatureC - airC) * (core + (1 - core) / 2);
     }
+
+    /** erf(1): the share of the excess temperature left at the crust's edge, 2√(κt) deep where the surface is held at the air's. */
+    private static final double CRUST_EDGE = DepositLedger.erf(1);
+
+    /**
+     * The excess temperature left (share of the start's) ξ = x / 2√(κt) under the surface of a
+     * semi-infinite solid losing heat at h, β = h√(κt)/k (Carslaw &amp; Jaeger 1959, §2.7):
+     * erf ξ + e^{2βξ + β²} erfc(ξ + β), written as erf ξ + e^{−ξ²} [e^{(ξ+β)²} erfc(ξ + β)] to stay finite.
+     */
+    static double excess(double xi, double beta) {
+        return DepositLedger.erf(xi) + Math.exp(-xi * xi) * BombFlight.surface(xi + beta);
+    }
+
+    /** β = h√(κt)/k of a clast after {@code timeS}; infinite where no surface loss is set (the surface at the air's). */
+    private static double beta(Key k, double timeS) {
+        double conductivity = k.kappa * k.density * k.heatCapacity;
+        if (!(conductivity > 0) || !(k.heatTransfer > 0)) return Double.POSITIVE_INFINITY;
+        return k.heatTransfer * Math.sqrt(k.kappa * timeS) / conductivity;
+    }
+
+    /**
+     * Crust of a clast after {@code timeS} of flight (m): the depth where the same surface-loss solution
+     * as its glow ({@link #surfaceC}) has lost the share 1 − erf(1) of the excess. Where the surface is
+     * held at the air's (h infinite) that is 2√(κt), the conduction limit; a finite h gives a thinner crust
+     * while the surface is still hot, none while the surface itself has lost less.
+     */
+    static double crustM(Key k, double timeS) {
+        if (!(timeS > 0) || !(k.kappa > 0)) return 0;
+        double root = Math.sqrt(k.kappa * timeS), b = beta(k, timeS);
+        if (b == Double.POSITIVE_INFINITY) return 2 * root;
+        if (excess(0, b) >= CRUST_EDGE) return 0;
+        double lo = 0, hi = 1; // the finite-h profile lies above erf ξ, so the edge is within ξ = 1
+        for (int i = 0; i < FREEZE_BISECTIONS; i++) {
+            double mid = 0.5 * (lo + hi);
+            if (excess(mid, b) < CRUST_EDGE) lo = mid;
+            else hi = mid;
+        }
+        return 2 * root * 0.5 * (lo + hi);
+    }
+
+    /** Time for the crust ({@link #crustM}) to reach a clast's middle (s): d² / 16κ where the surface is held at the air's. */
+    static double freezeS(Key k, double d) {
+        if (!(k.kappa > 0) || !(d > 0)) return Double.POSITIVE_INFINITY;
+        double limit = d * d / (16 * k.kappa);
+        if (beta(k, limit) == Double.POSITIVE_INFINITY) return limit;
+        double lo = limit, hi = limit;
+        // the crust is never ahead of the conduction limit: from there, out until the middle has lost its share
+        for (int i = 0; i < 64 && excess(d / (4 * Math.sqrt(k.kappa * hi)), beta(k, hi)) >= CRUST_EDGE; i++) {
+            lo = hi;
+            hi *= 2;
+        }
+        for (int i = 0; i < FREEZE_BISECTIONS; i++) {
+            double mid = Math.sqrt(lo * hi);
+            if (excess(d / (4 * Math.sqrt(k.kappa * mid)), beta(k, mid)) >= CRUST_EDGE) lo = mid;
+            else hi = mid;
+        }
+        return Math.sqrt(lo * hi);
+    }
+
+    /** Bisection steps of the crust's depth and freezing time: 2⁻³⁰ of the bracket (numerical). */
+    static final int FREEZE_BISECTIONS = 30;
 
     /** Surface temperature of a clast after {@code timeS} of flight (°C): a semi-infinite solid losing heat at h (Carslaw &amp; Jaeger 1959, §2.7). */
     static double surfaceC(Key k, double timeS, double airC) {
