@@ -493,7 +493,10 @@ public final class TyphonWorlds implements Listener {
             if (!TyphonMultithreading.isPaperMultithread) {
                 if (world.isChunkLoaded(x >> 4, z >> 4)) TyphonEffects.show(world, kind, x, y, z, intensity);
             } else {
-                Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, world, x >> 4, z >> 4, task -> TyphonEffects.show(world, kind, x, y, z, intensity));
+                // the region's thread may own an unloaded chunk too: nothing is loaded for an effect (a strike reads heightmaps)
+                Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, world, x >> 4, z >> 4, task -> {
+                    if (world.isChunkLoaded(x >> 4, z >> 4)) TyphonEffects.show(world, kind, x, y, z, intensity);
+                });
             }
         }
     }
