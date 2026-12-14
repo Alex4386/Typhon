@@ -715,6 +715,8 @@ receives lava, a neighbour's surface drops, or the terrain beside it changes. So
   by every field of the world; a field of another scale reads the residual as that share of a block.
   Version 3: with `baseY`, where the listed lava rock starts, for the column axis).
   Loaded on demand when lava comes near, unloaded when idle and clean.
+  The products stage replaced it with `deposit.ground`, the one deposit ledger of every product
+  (`deposit/DepositLedger`; see `docs/v1/products.md`, G4).
 - Field scalars (clock, debt, totals, sources) are in `volcano.json`.
 - Reconcile, per loaded section: a live or waiting cell is kept only if its floor is still the
   floor at `base` and the blocks it shows are still `LAVA` / `MOLTEN_CRUST` there; otherwise it is

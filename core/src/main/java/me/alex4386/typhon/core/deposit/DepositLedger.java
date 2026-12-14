@@ -1,0 +1,491 @@
+package me.alex4386.typhon.core.deposit;
+
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import me.alex4386.typhon.core.deposit.DepositGround.Column;
+import me.alex4386.typhon.core.deposit.DepositGround.Source;
+import me.alex4386.typhon.core.engine.BlockWriter;
+import me.alex4386.typhon.core.job.StepBudget;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.platform.Palette;
+import me.alex4386.typhon.core.store.LayerStore;
+import me.alex4386.typhon.core.store.WorldStore;
+import me.alex4386.typhon.core.world.WorldReads;
+
+/**
+ * The one deposit ledger of a world ({@code deposit.ground}): every product books here, by column,
+ * what it leaves on the ground. Lava books rock it has written itself ({@link #lavaFroze}); every
+ * other product books a thickness ({@link #book}), and the ledger raises a block each time the
+ * column's deposit thinner than a block passes a block's length. Those blocks are owed until the
+ * world's writer makes them ({@link #drain}, in the {@link BlockWriter#DEPOSIT} class); a write the
+ * world refuses stays owed and is tried again when its chunk loads or its column changes. Booking
+ * never needs the chunk loaded: catch-up on load is the same path.
+ *
+ * <p>Used under the world lock, from one thread at a time.
+ */
+public final class DepositLedger {
+    /** What the ledger needs of its world: the clock, the air, and how deposited rock cools. */
+    public interface Context {
+        double clockS();
+
+        double ambientC(int x, int z);
+
+        /** Thermal diffusivity of the ground (m²/s). */
+        double diffusivity();
+
+        /** Rock less warm than this over the air counts as cold (K). */
+        double coldRockK();
+    }
+
+    /** Told when a column's top moves: the floor block is now {@code topY}. */
+    public interface Listener {
+        void topMoved(int x, int z, int topY, boolean belowWater);
+    }
+
+    /** Says that a lookup met a section whose stored data cannot be used yet. */
+    public static final Column UNVERIFIED = new Column();
+
+    private final WorldReads reads;
+    private final Context context;
+    private final DepositGround layer;
+    final LayerStore<DepositGround.Region> ground;
+    private final java.util.ArrayList<Listener> listeners = new java.util.ArrayList<>();
+    /** The world's block writer; null: booked blocks stay owed (a ledger used on its own). */
+    public BlockWriter writer;
+    /** Sections whose stored ground could not be compared with the blocks while the engines stepped. */
+    private final LongOpenHashSet unverified = new LongOpenHashSet();
+    /** Columns that owe blocks, in the order they began to, and the Y of their entry's floor. */
+    private final LongLinkedOpenHashSet owing = new LongLinkedOpenHashSet();
+    private final Long2IntOpenHashMap owingTop = new Long2IntOpenHashMap();
+    /** Columns with a write queued and not answered yet. */
+    private final LongOpenHashSet inFlight = new LongOpenHashSet();
+    /** Columns whose write was refused, by chunk: tried again when it loads or the column changes. */
+    private final Long2ObjectOpenHashMap<LongArrayList> parked = new Long2ObjectOpenHashMap<>();
+    /** Deposit blocks written, and writes refused. */
+    public long blocksWritten, blocksRefused;
+    /** Deposit thickness booked (m, at the booking product's block length) since this object was made. */
+    public double bookedM;
+    /** Booked blocks lava covered before they were written: they stay in the layers, buried. */
+    public long buriedOwed;
+
+    /**
+     * @param store null: the ledger lives in memory
+     */
+    public DepositLedger(WorldReads reads, WorldStore store, Context context) {
+        this.reads = reads;
+        this.context = context;
+        this.layer = new DepositGround((g, x, z) -> {
+            double ambient = context.ambientC(x, z);
+            return temperatureC(g, ambient) - ambient >= context.coldRockK();
+        });
+        this.ground = store == null ? LayerStore.inMemory(layer) : store.layer(layer);
+    }
+
+    public void listen(Listener listener) {
+        listeners.add(listener);
+    }
+
+    /** What can hold a deposit up: anything solid that is not itself shown lava. */
+    public static boolean solid(BlockKind kind) {
+        return switch (kind) {
+            case AIR, WATER, LAVA, MOLTEN_CRUST, VEGETATION, OTHER, SULFUR_SPIKE, CHARRED_WOOD -> false;
+            case BASALT, ANDESITE, RHYOLITE, SCORIA, ASH, OBSIDIAN, ROCK, DENSE_ROCK, SEDIMENT, SOIL, SAND, GRAVEL,
+                    CLAY, ICE, SNOW, GABBRO, DIORITE, GRANITE, ORE, SULFUR, POTENT_SULFUR, CINNABAR, TUFF, HYALOCLASTITE,
+                    DACITE, PILLOW, DOLERITE, MICRODIORITE, GRANODIORITE, MICROGRANITE, HORNFELS, QUARTZITE, MAGNETITE_ORE,
+                    DEEPSLATE_MAGNETITE_ORE, SULFIDE_ORE, DEEPSLATE_SULFIDE_ORE, CHROMITE_ORE, DEEPSLATE_CHROMITE_ORE, COPPER_ORE,
+                    DEEPSLATE_COPPER_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE, MASSIVE_ORE, ARGILLIC, PUMICE, RED_SCORIA, DEBRIS -> true;
+        };
+    }
+
+    // ---- temperature ----
+
+    /** The temperature of a column's top deposit now (°C), with the ledger's diffusivity. */
+    public double temperatureC(Column g, double ambientC) {
+        return temperatureC(g.frozenC, g.slabM, g.frozenAtS, context.diffusivity(), ambientC);
+    }
+
+    /**
+     * A slab {@code slabM} thick that was {@code frozenC} at {@code atS}, cooling into the ground
+     * below: ambient + (frozenC − ambient)·erf(slab / (2√(κ t))) (Turcotte and Schubert 2002, 4.15).
+     */
+    public double temperatureC(double frozenC, double slabM, double atS, double diffusivity, double ambientC) {
+        double elapsed = context.clockS() - atS;
+        if (!(elapsed > 0)) return frozenC;
+        return ambientC + (frozenC - ambientC) * erf(slabM / (2 * Math.sqrt(diffusivity * elapsed)));
+    }
+
+    /** Abramowitz and Stegun 7.1.26, good to 1.5e-7. */
+    public static double erf(double x) {
+        if (x < 0) return -erf(-x);
+        if (x > 6) return 1;
+        double t = 1 / (1 + 0.3275911 * x);
+        double poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+        return 1 - poly * Math.exp(-x * x);
+    }
+
+    // ---- lookups ----
+
+    /**
+     * The entry of the column whose floor is at {@code floorY}: null if there is none,
+     * {@link #UNVERIFIED} if the stored data of that section cannot be used yet. An entry left from
+     * another floor height is dropped.
+     */
+    public Column at(int x, int floorY, int z) {
+        long regionKey = Keys.regionOf(x, floorY, z);
+        long section = Keys.sectionOf(x, floorY, z);
+        if (reads.deferred()) {
+            // the simulation step: the blocks are compared when the world is next served
+            if (!ground.verified(section)) {
+                unverified.add(section);
+                return UNVERIFIED;
+            }
+        } else if (!ground.verify(section, reads.world())) {
+            return UNVERIFIED;
+        }
+        DepositGround.Region region = ground.region(regionKey);
+        if (region.columns.isEmpty()) return null;
+        int local = DepositGround.local(x, z);
+        Column g = region.columns.get(local);
+        if (g == null) return null;
+        if (g.topY != floorY) {
+            region.columns.remove(local);
+            ground.markDirty(regionKey);
+            forget(x, z, g);
+            return null;
+        }
+        return g;
+    }
+
+    /** The entry of a column as it is stored, whatever its floor and whether it is verified; null if none. Never reads the world. */
+    public Column stored(int x, int floorY, int z) {
+        DepositGround.Region region = ground.ifLoaded(Keys.regionOf(x, floorY, z));
+        if (region == null) region = ground.region(Keys.regionOf(x, floorY, z));
+        return region.columns.get(DepositGround.local(x, z));
+    }
+
+    /** An entry leaves the ledger: counted, and its owed blocks forgotten. */
+    private void forget(int x, int z, Column g) {
+        layer.drop(g);
+        long col = Keys.column(x, z);
+        if (owing.remove(col)) owingTop.remove(col);
+        unpark(col);
+    }
+
+    /** Entries dropped and the thickness they listed (m), by reconciliation and by floors that moved. */
+    public double droppedM() {
+        return layer.droppedM;
+    }
+
+    public long droppedEntries() {
+        return layer.dropped;
+    }
+
+    // ---- verification ----
+
+    /** Compares stored sections that waited with the world, within the budget; {@code all} false: only those of {@code chunk}. */
+    public void verify(HostWorld world, boolean all, long chunk, StepBudget budget) {
+        if (unverified.isEmpty()) return;
+        for (LongIterator it = unverified.iterator(); it.hasNext() && !budget.spent(); ) {
+            long section = it.nextLong();
+            if (!all && Keys.column(Keys.sectionX(section), Keys.sectionZ(section)) != chunk) continue;
+            if (ground.verify(section, world)) it.remove();
+            budget.work(4);
+        }
+    }
+
+    public boolean hasUnverified() {
+        return !unverified.isEmpty();
+    }
+
+    /** Chunks where stored ground waits to be compared with the world. */
+    public void pendingChunks(java.util.function.LongConsumer chunkKeys) {
+        for (long section : unverified) chunkKeys.accept(Keys.column(Keys.sectionX(section), Keys.sectionZ(section)));
+    }
+
+    // ---- booking ----
+
+    /**
+     * Lava froze and its rock is in the world: {@code rock} blocks over the floor at {@code base}, and
+     * {@code residualM} more no block shows. An entry the floor block had carries on under it.
+     *
+     * @param veneerM what the column held over its floor block before the lava came (m at {@code blockM})
+     */
+    public void lavaFroze(int x, int z, int base, int rock, double residualM, double veneerM, double blockM, double frozenC, double slabM,
+            double frozenAtS, double heatedS, double silica, BlockKind kind, boolean belowWater) {
+        int topY = base + rock;
+        long oldKey = Keys.regionOf(x, base, z), newKey = Keys.regionOf(x, topY, z);
+        int local = DepositGround.local(x, z);
+        DepositGround.Region oldRegion = ground.region(oldKey);
+        Column under = oldRegion.columns.get(local);
+        boolean continues = under != null && under.topY == base;
+        if (under != null) {
+            oldRegion.columns.remove(local);
+            ground.markDirty(oldKey);
+            if (!continues) forget(x, z, under);
+        }
+        Column g;
+        if (continues) {
+            g = under;
+            if (g.owed > 0) {
+                // booked blocks the lava covered: listed in the layers, never shown
+                buriedOwed += g.owed;
+                g.owed = 0;
+                long col = Keys.column(x, z);
+                if (owing.remove(col)) owingTop.remove(col);
+                unpark(col);
+            }
+            g.rescale(blockM);
+        } else {
+            g = fresh(x, z, base, blockM);
+        }
+        DepositGround.Region region = ground.region(newKey);
+        Column there = region.columns.put(local, g);
+        if (there != null && there != g) forget(x, z, there);
+        g.topY = topY;
+        g.residualM = (float) residualM;
+        g.blockM = (float) blockM;
+        g.frozenC = (float) frozenC;
+        g.slabM = (float) slabM;
+        g.frozenAtS = frozenAtS;
+        g.heatedS = (float) heatedS;
+        g.silica = (float) silica;
+        g.lastAtS = frozenAtS;
+        g.belowWater = belowWater;
+        double thickness = Math.max(0, rock * blockM + residualM - veneerM);
+        g.push((float) thickness, kind, Source.LAVA, (float) silica, (float) frozenC, frozenAtS);
+        bookedM += thickness;
+        ground.markDirty(newKey);
+        moved(x, z, topY, belowWater);
+    }
+
+    private Column fresh(int x, int z, int floorY, double blockM) {
+        Column g = new Column();
+        g.topY = g.baseY = floorY;
+        g.blockM = (float) blockM;
+        BlockKind substrate = reads.cached(x, z) && reads.floorY(x, z, floorY) == floorY ? reads.surfaceKind(x, z) : null;
+        g.substrate = (byte) (substrate == null ? BlockKind.OTHER : substrate).ordinal();
+        return g;
+    }
+
+    /**
+     * A product left {@code thicknessM} of {@code kind} on the column whose floor is at {@code floorY}:
+     * listed at once, its blocks raised whenever the deposit no block shows passes a block's length.
+     * The chunk need not be loaded; the blocks are written when it is.
+     *
+     * @param blockM the depositing product's block length (m)
+     * @param tempC its temperature as it came to rest (°C)
+     * @param atS when, on the world's clock
+     * @param belowWater it settled through standing water to the floor
+     * @return blocks it raised
+     */
+    public int book(int x, int z, int floorY, double thicknessM, double blockM, BlockKind kind, Source source, double silicaWt,
+            double tempC, double atS, boolean belowWater) {
+        if (!(thicknessM > 0) || !(blockM > 0) || floorY == HostWorld.UNKNOWN) return 0;
+        long regionKey = Keys.regionOf(x, floorY, z);
+        int local = DepositGround.local(x, z);
+        DepositGround.Region region = ground.region(regionKey);
+        Column g = region.columns.get(local);
+        if (g != null && g.topY != floorY) {
+            region.columns.remove(local);
+            forget(x, z, g);
+            g = null;
+        }
+        if (g == null) region.columns.put(local, g = fresh(x, z, floorY, blockM));
+        bookedM += thicknessM;
+        // the column's own block length: what comes at another scale is the same share of a block
+        float th = (float) (thicknessM / blockM * g.blockM);
+        double ambient = context.ambientC(x, z);
+        double nowC = g.slabM > 0 ? temperatureC(g, ambient) : ambient;
+        // the warm top is this deposit over what was warm before, at their mean enthalpy
+        double slab = g.slabM + th;
+        g.frozenC = (float) ((tempC * th + nowC * g.slabM) / slab);
+        g.slabM = (float) slab;
+        g.frozenAtS = atS;
+        g.heatedS = 0;
+        g.silica = (float) silicaWt;
+        g.lastAtS = Math.max(g.lastAtS, atS);
+        g.belowWater = belowWater;
+        g.push(th, kind, source, (float) silicaWt, (float) tempC, atS);
+        g.residualM += th;
+        int raised = (int) Math.floor(g.residualM / g.blockM);
+        if (raised > 0) {
+            g.residualM -= raised * g.blockM;
+            if (g.residualM < 0) g.residualM = 0;
+            g.owed += raised;
+            long col = Keys.column(x, z);
+            if (!isParked(col) && owing.add(col)) owingTop.put(col, g.topY);
+        }
+        ground.markDirty(regionKey);
+        return raised;
+    }
+
+    // ---- writing the owed blocks ----
+
+    /** Columns that owe blocks, waiting or parked. */
+    public int owingColumns() {
+        int n = owing.size();
+        for (LongArrayList list : parked.values()) n += list.size();
+        return n;
+    }
+
+    /** Blocks owed in all columns. */
+    public long owedBlocks() {
+        long n = 0;
+        for (long col : owing) {
+            Column g = entry(col, owingTop.get(col));
+            if (g != null) n += g.owed;
+        }
+        for (LongArrayList list : parked.values()) {
+            for (int i = 0; i < list.size(); i++) {
+                Column g = entry(list.getLong(i), parkedTop.get(list.getLong(i)));
+                if (g != null) n += g.owed;
+            }
+        }
+        return n;
+    }
+
+    private final Long2IntOpenHashMap parkedTop = new Long2IntOpenHashMap();
+
+    private Column entry(long col, int topY) {
+        int x = Keys.columnX(col), z = Keys.columnZ(col);
+        DepositGround.Region region = ground.region(Keys.regionOf(x, topY, z));
+        Column g = region.columns.get(DepositGround.local(x, z));
+        return g != null && g.topY == topY ? g : null;
+    }
+
+    /**
+     * Queues the next owed block of as many columns as the writer's {@link BlockWriter#DEPOSIT}
+     * allowance and the budget let: one block per column at a time, lowest first, so a column's
+     * blocks go up in order. What the allowance does not reach is told to the writer as unmet.
+     */
+    public void drain(StepBudget budget) {
+        if (writer == null || owing.isEmpty()) return;
+        int allowance = writer.allowance(BlockWriter.DEPOSIT);
+        int unmet = 0;
+        LongArrayList done = null;
+        LongIterator it = owing.iterator();
+        while (it.hasNext()) {
+            long col = it.nextLong();
+            if (inFlight.contains(col)) continue;
+            if (allowance <= 0 || budget.spent()) {
+                unmet++;
+                continue;
+            }
+            Column g = entry(col, owingTop.get(col));
+            if (g == null || g.owed <= 0) {
+                if (done == null) done = new LongArrayList();
+                done.add(col);
+                continue;
+            }
+            int x = Keys.columnX(col), z = Keys.columnZ(col);
+            // the lowest owed block: its middle lies this deep under the top of the deposit
+            int i = g.layerAt(g.residualM + (g.owed - 0.5) * g.blockM);
+            BlockKind kind = i < 0 ? BlockKind.DEBRIS : g.kind(i);
+            Palette.SilicaClass silica = Palette.SilicaClass.of(i < 0 ? g.silica : g.silica(i));
+            writer.place(BlockWriter.DEPOSIT, x, g.topY + 1, z, kind, BlockWriter.MODE_COVER, HostWorld.AXIS_Y, silica);
+            inFlight.add(col);
+            allowance--;
+            budget.work(2);
+        }
+        if (done != null) for (int i = 0; i < done.size(); i++) {
+            owing.remove(done.getLong(i));
+            owingTop.remove(done.getLong(i));
+        }
+        if (unmet > 0) writer.unmet(BlockWriter.DEPOSIT, unmet);
+    }
+
+    /** The receipt of the {@link BlockWriter#DEPOSIT} class. */
+    public void receipt(int x, int y, int z, int kind, byte mode, boolean done) {
+        long col = Keys.column(x, z);
+        inFlight.remove(col);
+        Column g = entry(col, y - 1);
+        if (!done) {
+            blocksRefused++;
+            if (g == null || g.owed <= 0) return;
+            // still owed in the ledger: tried again when the chunk loads or the column changes
+            if (owing.remove(col)) owingTop.remove(col);
+            long chunk = Keys.column(x >> 4, z >> 4);
+            LongArrayList list = parked.get(chunk);
+            if (list == null) parked.put(chunk, list = new LongArrayList());
+            if (!parkedTop.containsKey(col)) list.add(col);
+            parkedTop.put(col, g.topY);
+            return;
+        }
+        blocksWritten++;
+        if (g == null || g.owed <= 0) return; // the entry went while the block was on its way: the block is the world's
+        long oldKey = Keys.regionOf(x, y - 1, z), newKey = Keys.regionOf(x, y, z);
+        if (oldKey != newKey) {
+            int local = DepositGround.local(x, z);
+            ground.region(oldKey).columns.remove(local);
+            ground.markDirty(oldKey);
+            Column there = ground.region(newKey).columns.put(local, g);
+            if (there != null && there != g) forget(x, z, there);
+        }
+        g.topY = y;
+        g.owed--;
+        ground.markDirty(newKey);
+        if (g.owed > 0) owingTop.put(col, y);
+        else if (owing.remove(col)) owingTop.remove(col);
+        if (reads.cached(x, z)) reads.update(x, z, y, Math.max(0, reads.water(x, z) - 1), BlockKind.values()[kind]);
+        moved(x, z, y, g.belowWater);
+    }
+
+    private boolean isParked(long col) {
+        return parkedTop.containsKey(col);
+    }
+
+    private void unpark(long col) {
+        if (!parkedTop.containsKey(col)) return;
+        parkedTop.remove(col);
+        long chunk = Keys.column(Keys.columnX(col) >> 4, Keys.columnZ(col) >> 4);
+        LongArrayList list = parked.get(chunk);
+        if (list == null) return;
+        list.rem(col);
+        if (list.isEmpty()) parked.remove(chunk);
+    }
+
+    /** A chunk loaded: its parked columns are tried again. */
+    public void columnLoaded(int cx, int cz) {
+        LongArrayList list = parked.remove(Keys.column(cx, cz));
+        if (list == null) return;
+        for (int i = 0; i < list.size(); i++) {
+            long col = list.getLong(i);
+            int top = parkedTop.remove(col);
+            if (owing.add(col)) owingTop.put(col, top);
+        }
+    }
+
+    /** A block changed by something else: a parked column there is tried again. */
+    public void blockChanged(int x, int y, int z) {
+        long col = Keys.column(x, z);
+        if (!parkedTop.containsKey(col)) return;
+        int top = parkedTop.get(col);
+        unpark(col);
+        if (owing.add(col)) owingTop.put(col, top);
+    }
+
+    private void moved(int x, int z, int topY, boolean belowWater) {
+        for (int i = 0; i < listeners.size(); i++) listeners.get(i).topMoved(x, z, topY, belowWater);
+    }
+
+    /** Marks the dirty regions of the store; called before a save. */
+    public void markDirty(long regionKey) {
+        ground.markDirty(regionKey);
+    }
+
+    /** The region store, for tests and tools. */
+    public LayerStore<DepositGround.Region> store() {
+        return ground;
+    }
+
+    /** The layer, for tests and tools. */
+    public DepositGround layer() {
+        return layer;
+    }
+}

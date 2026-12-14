@@ -5,7 +5,7 @@ import me.alex4386.typhon.core.job.StepBudget;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import me.alex4386.typhon.core.lava.LavaGround.Ground;
+import me.alex4386.typhon.core.deposit.DepositGround.Column;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.engine.BlockWriter;
 import me.alex4386.typhon.core.platform.BlockKind;
@@ -58,7 +58,7 @@ import java.util.PriorityQueue;
  *       floor. Nothing else stops lava: no timers, no dice.
  *   <li><b>Deposit</b>: by real volume. Frozen lava raises the column by the whole blocks it makes
  *       together with what earlier flows left there; the rest stays with the column in metres
- *       ({@code lava.ground}). Lava thinner than a block only turns the surface block into lava rock.
+ *       ({@code deposit.ground}). Lava thinner than a block only turns the surface block into lava rock.
  *   <li><b>Display</b>: molten lava thinner than {@code scale.lavaDisplayThickness} is drawn
  *       exaggerated, up to one block; from one block of real thickness on it is true to scale.
  * </ul>
@@ -128,6 +128,11 @@ public final class LavaField {
         double h, t, crust, silica, age;
         /** The ground the lava stands on: its temperature when the lava arrived (°C) and the warm rock's thickness (m). */
         double groundC, groundSlabM;
+        /**
+         * Volume fractions of crystals in the melt and of vesicles in the lava. Stored with the cell
+         * ({@code lava.cells}) and 0 until the dome step (P16) grows them.
+         */
+        float crystals, porosity;
         /** Air temperature over the column (°C); NaN until first asked of the world's lava. */
         double airC = Double.NaN;
         /** Heat this lava gave to the ground under it that the world's heat field has not been handed yet (J), and whether the cell is listed for that. */
@@ -147,7 +152,7 @@ public final class LavaField {
         double drive, shear;
         /** Blocks of rock this cell froze to; -1 while it is still part of the field. */
         int rock = -1;
-        /** Once frozen: what the column keeps ({@link Ground}), and the order it froze in. */
+        /** Once frozen: what the column keeps ({@link Column}), and the order it froze in. */
         double residual, frozenC, slabM, frozenAt;
         long seq;
         /** Position in the active list, or in the heap of sleeping cells. */
@@ -542,7 +547,7 @@ public final class LavaField {
     /**
      * Takes a solid cell out of the field as rock. With what earlier flows left on the column it makes
      * {@code floor((veneer + h) / block)} blocks; the rest stays with the column as its new veneer
-     * ({@link Ground#residualM}), written with the blocks.
+     * ({@link Column#residualM}), written with the blocks.
      */
     private void freeze(Cell cell) {
         double total = cell.above();
@@ -840,7 +845,7 @@ public final class LavaField {
             lookBase = lava.reads.floorY(x, z, hint);
             lookWater = lava.reads.water(x, z);
             lookBelow = null;
-            Ground g = lava.groundAt(x, lookBase, z);
+            Column g = lava.groundAt(x, lookBase, z);
             if (g == LavaWorld.UNVERIFIED) return UNREAD;
             if (g == null) {
                 lookVeneer = 0;
@@ -1228,7 +1233,7 @@ public final class LavaField {
      * <p>The surfaces are those the glass rule cools a block from: the top and the base of the lava
      * ({@link #rock}), and its sides, the first column along x or z that holds none of the lava at the
      * block's height: air or water there, or a wall of ground. Lava of a field, rock that waits to be
-     * written, and lava rock the ground table still lists (warm, {@link LavaGround}) are the body. As in
+     * written, and lava rock the ground table still lists (warm, {@code deposit.ground}) are the body. As in
      * the glass rule, the nearest face rules: the isotherms run parallel to it. A side only counts where
      * it is nearer than the top and the base, and where the columns between are known (cached); a
      * side that is not known leaves the block upright. A tie goes to Y, then to X before Z (flag: in a
@@ -1267,7 +1272,7 @@ public final class LavaField {
         if (!lava.reads.cached(x, z) || lava.reads.state(x, z) != HostWorld.STATE_OPEN) return UNTOLD;
         int floor = lava.reads.floorY(x, z, HostWorld.UNKNOWN);
         if (floor < y) return FACE; // air or water
-        Ground g = lava.groundAt(x, floor, z);
+        Column g = lava.groundAt(x, floor, z);
         if (g == LavaWorld.UNVERIFIED) return UNTOLD;
         return g != null && y > g.baseY ? BODY : FACE; // lava rock, or a wall of ground
     }
@@ -1463,7 +1468,7 @@ public final class LavaField {
 
     /**
      * What {@code volcano.json} keeps of the field: its clock, totals and sources. The cells are in the
-     * region layer {@code lava.cells}, the ground in {@code lava.ground}.
+     * region layer {@code lava.cells}, the ground in {@code deposit.ground}.
      */
     public JsonObject save() {
         JsonObject o = new JsonObject();

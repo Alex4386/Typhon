@@ -1,0 +1,269 @@
+package me.alex4386.typhon.core.deposit;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import me.alex4386.typhon.core.deposit.DepositGround.Column;
+import me.alex4386.typhon.core.deposit.DepositGround.Source;
+import me.alex4386.typhon.core.engine.BlockWriter;
+import me.alex4386.typhon.core.job.StepBudget;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.store.ByteSink;
+import me.alex4386.typhon.core.testing.TestWorld;
+import me.alex4386.typhon.core.world.WorldReads;
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+
+/** The one deposit ledger: booking by column, blocks raised by the residual rule, refused writes kept, catch-up on load. */
+class DepositLedgerTest {
+    /** A ledger over a test world, with the world's writer, as a runtime wires it. */
+    static final class Rig implements DepositLedger.Context {
+        final TestWorld world;
+        final WorldReads reads;
+        final DepositLedger ledger;
+        final BlockWriter writer = new BlockWriter();
+        final List<String> moves = new ArrayList<>();
+        double clock;
+
+        Rig(TestWorld world) {
+            this.world = world;
+            reads = new WorldReads(world);
+            ledger = new DepositLedger(reads, null, this);
+            ledger.writer = writer;
+            writer.receipt(BlockWriter.DEPOSIT, ledger::receipt);
+            ledger.listen((x, z, topY, wet) -> moves.add(x + "," + z + ":" + topY));
+        }
+
+        /** One tick: the owed blocks queued, then written. */
+        void tick() {
+            writer.newTick(800);
+            ledger.drain(StepBudget.unlimited());
+            writer.flushAll(world);
+            clock += 0.05;
+        }
+
+        @Override
+        public double clockS() {
+            return clock;
+        }
+
+        @Override
+        public double ambientC(int x, int z) {
+            return 15;
+        }
+
+        @Override
+        public double diffusivity() {
+            return 1e-6;
+        }
+
+        @Override
+        public double coldRockK() {
+            return 1;
+        }
+    }
+
+    private static TestWorld flat() {
+        TestWorld world = new TestWorld();
+        world.ground(0, 0, 47, 15, 40, 64);
+        return world;
+    }
+
+    @Test
+    void aDepositThinnerThanABlockRaisesNothingAndTheNextRaisesIt() {
+        Rig r = new Rig(flat());
+        assertEquals(64, r.reads.floorY(3, 4, 64), "the column is read: the ledger knows what it covers");
+        assertEquals(0, r.ledger.book(3, 4, 64, 0.6, 1, BlockKind.ASH, Source.TEPHRA, 60, 200, 0, false));
+        r.tick();
+        assertEquals(BlockKind.AIR, r.world.kind(3, 65, 4), "0.6 m: no block");
+        Column c = r.ledger.at(3, 64, 4);
+        assertEquals(0.6, c.residualM, 1e-6);
+        assertEquals(1, r.ledger.book(3, 4, 64, 0.6, 1, BlockKind.ASH, Source.TEPHRA, 60, 200, 1, false));
+        r.tick();
+        assertEquals(BlockKind.ASH, r.world.kind(3, 65, 4), "1.2 m: one block, 0.2 m over it");
+        assertEquals(65, r.ledger.stored(3, 64, 4).topY, "the entry moved up with the floor");
+        c = r.ledger.at(3, 65, 4);
+        assertNotNull(c);
+        assertEquals(0, c.owed);
+        assertEquals(64, c.baseY);
+        assertEquals(0.2, c.residualM, 1e-6);
+        assertEquals(1, c.layers(), "the same product is one bed");
+        assertEquals(1.2, c.thicknessM(0), 1e-6);
+        assertEquals(BlockKind.ROCK.ordinal(), c.substrate, "it covered the rock");
+        assertEquals(List.of("3,4:65"), r.moves, "the surface is told when the top moves");
+    }
+
+    @Test
+    void aThickDepositGoesUpABlockAtATimeAndTheBlocksFollowItsLayers() {
+        Rig r = new Rig(flat());
+        r.ledger.book(0, 0, 64, 2, 1, BlockKind.PUMICE, Source.TEPHRA, 72, 300, 0, false);
+        r.ledger.book(0, 0, 64, 1.5, 1, BlockKind.ASH, Source.TEPHRA, 72, 300, 1, false);
+        assertEquals(3, r.ledger.owedBlocks(), "3.5 m: three blocks owed");
+        for (int i = 0; i < 3; i++) r.tick();
+        assertEquals(BlockKind.PUMICE, r.world.kind(0, 65, 0));
+        assertEquals(BlockKind.PUMICE, r.world.kind(0, 66, 0));
+        assertEquals(BlockKind.ASH, r.world.kind(0, 67, 0), "pumice under, ash over: the order it fell in");
+        assertEquals(BlockKind.AIR, r.world.kind(0, 68, 0));
+        assertEquals(0, r.ledger.owedBlocks());
+    }
+
+    @Test
+    void aRefusedWriteStaysOwedAndIsMadeWhenTheChunkLoads() {
+        TestWorld world = flat();
+        world.unload(1, 4, 0);
+        Rig r = new Rig(world);
+        r.ledger.book(20, 3, 64, 2.5, 1, BlockKind.SCORIA, Source.BALLISTIC, 50, 900, 0, false);
+        for (int i = 0; i < 5; i++) r.tick();
+        assertEquals(BlockKind.AIR, world.kind(20, 65, 3));
+        assertEquals(2, r.ledger.owedBlocks(), "the ledger still owes them");
+        assertEquals(1, r.ledger.blocksRefused, "refused once, then left until the chunk loads: no retry every tick");
+        world.load(1, 4, 0);
+        r.ledger.columnLoaded(1, 0);
+        for (int i = 0; i < 2; i++) r.tick();
+        assertEquals(BlockKind.SCORIA, world.kind(20, 65, 3));
+        assertEquals(BlockKind.SCORIA, world.kind(20, 66, 3));
+        assertEquals(0, r.ledger.owedBlocks());
+    }
+
+    @Test
+    void aWriteRefusedByWhatStandsThereIsTriedAgainWhenTheColumnChanges() {
+        TestWorld world = flat();
+        world.set(5, 65, 5, BlockKind.OTHER);
+        Rig r = new Rig(world);
+        r.ledger.book(5, 5, 64, 1, 1, BlockKind.ASH, Source.TEPHRA, 60, 100, 0, false);
+        r.tick();
+        r.tick();
+        assertEquals(1, r.ledger.blocksRefused);
+        world.set(5, 65, 5, BlockKind.AIR);
+        r.ledger.blockChanged(5, 65, 5);
+        r.tick();
+        assertEquals(BlockKind.ASH, world.kind(5, 65, 5));
+    }
+
+    /** The same deposits, booked with the chunk loaded throughout or unloaded until after: the same world and ledger. */
+    @Test
+    void catchUpOnLoadEqualsAlwaysLoaded() throws IOException {
+        Rig always = new Rig(flat());
+        TestWorld late = flat();
+        for (int sy = 0; sy < 8; sy++) late.unload(2, sy, 0);
+        Rig later = new Rig(late);
+        for (Rig r : new Rig[] {always, later}) {
+            for (int step = 0; step < 40; step++) {
+                for (int x = 32; x < 40; x++) {
+                    double th = 0.07 + 0.01 * ((x + step) % 5);
+                    r.ledger.book(x, 7, top(r, x, 7), th, 1, step < 20 ? BlockKind.PUMICE : BlockKind.ASH,
+                            Source.TEPHRA, 70, 250, step, false);
+                }
+                r.tick();
+            }
+        }
+        for (int sy = 0; sy < 8; sy++) late.load(2, sy, 0);
+        later.ledger.columnLoaded(2, 0);
+        for (int i = 0; i < 10; i++) {
+            always.tick();
+            later.tick();
+        }
+        for (int x = 32; x < 40; x++) {
+            for (int y = 60; y < 70; y++) assertEquals(always.world.kind(x, y, 7), late.kind(x, y, 7), x + "," + y);
+        }
+        assertArrayEquals(bytes(always, 32, 7), bytes(later, 32, 7), "the ledgers are the same, byte for byte");
+        assertEquals(always.ledger.bookedM, later.ledger.bookedM);
+    }
+
+    /** The floor of the column's ledger entry, 64 where it has none: what a product books on. */
+    private static int top(Rig r, int x, int z) {
+        for (int y = 80; y >= 64; y--) {
+            Column c = r.ledger.stored(x, y, z);
+            if (c != null && c.topY == y) return y;
+        }
+        return 64;
+    }
+
+    private static byte[] bytes(Rig r, int x, int z) throws IOException {
+        ByteSink out = new ByteSink(1 << 12);
+        r.ledger.layer().write(r.ledger.store().region(Keys.regionOf(x, 64, z)), out);
+        return out.toByteArray();
+    }
+
+    @Test
+    void depositedThicknessIsConservedThroughMergesAndScales() {
+        Rig r = new Rig(flat());
+        double booked = 0;
+        BlockKind[] kinds = {BlockKind.ASH, BlockKind.PUMICE, BlockKind.SCORIA, BlockKind.DEBRIS, BlockKind.TUFF};
+        Source[] sources = Source.values();
+        for (int i = 0; i < 50; i++) {
+            double th = 0.05 + 0.013 * (i % 7);
+            // half of it booked by a product of half the block length: the same share of a block is twice the metres there
+            double blockM = i % 2 == 0 ? 1 : 0.5;
+            r.ledger.book(9, 9, top(r, 9, 9), th, blockM, kinds[i % kinds.length], sources[i % sources.length], 50 + i % 20, 400, i, false);
+            booked += th / blockM;
+            r.tick();
+        }
+        int top = top(r, 9, 9);
+        Column c = r.ledger.at(9, top, 9);
+        assertNotNull(c);
+        assertTrue(c.layers() <= DepositGround.MAX_LAYERS, c.layers() + " layers");
+        assertEquals(booked, c.totalM() / c.blockM, 1e-4, "every booked share of a block is in the layers");
+        assertEquals(booked, (top - 64) + c.residualM / c.blockM + c.owed, 1e-4, "and in the blocks, the owed blocks and the residual");
+    }
+
+    @Test
+    void theFormatRoundTripsAndRunsAreBitForBit() throws IOException {
+        byte[] first = null;
+        for (int run = 0; run < 2; run++) {
+            Rig r = new Rig(flat());
+            for (int i = 0; i < 30; i++) {
+                r.ledger.book(i % 6, 2, top(r, i % 6, 2), 0.37, 1, i % 3 == 0 ? BlockKind.ASH : BlockKind.PUMICE, Source.TEPHRA, 65, 300, i, i % 4 == 0);
+                r.tick();
+            }
+            Column c = r.ledger.stored(0, top(r, 0, 2), 2);
+            c.voidBaseY = 50;
+            c.voidTopY = 52;
+            c.underfillM = 0.25f;
+            c.solubleFKgPerM2 = 0.001f;
+            byte[] b = bytes(r, 0, 2);
+            if (first == null) first = b;
+            else assertArrayEquals(first, b, "the same bookings make the same ledger");
+            DepositGround.Region back = r.ledger.layer().read(Keys.regionOf(0, 64, 2), new DataInputStream(new ByteArrayInputStream(b)));
+            DepositGround.Region region = r.ledger.store().region(Keys.regionOf(0, 64, 2));
+            assertEquals(region.columns.keySet(), back.columns.keySet());
+            for (int local : region.columns.keySet())
+                assertArrayEquals(column(r, region.columns.get(local)), column(r, back.columns.get(local)), "what is read writes back the same");
+            Column read = back.columns.get(DepositGround.local(0, 2));
+            assertEquals(50, read.voidBaseY);
+            assertEquals(0.25f, read.underfillM);
+        }
+    }
+
+    private static byte[] column(Rig r, Column c) throws IOException {
+        DepositGround.Region one = new DepositGround.Region(0);
+        one.columns.put(0, c);
+        ByteSink out = new ByteSink(256);
+        r.ledger.layer().write(one, out);
+        return out.toByteArray();
+    }
+
+    @Test
+    void lavaRockUnderTephraIsListedUnderIt() {
+        Rig r = new Rig(flat());
+        r.world.fill(1, 1, 65, 66, BlockKind.BASALT);
+        r.ledger.lavaFroze(1, 1, 64, 2, 0.3, 0, 1, 1100, 2.3, 0, 600, 50, BlockKind.BASALT, false);
+        Column c = r.ledger.at(1, 66, 1);
+        assertTrue(c.lavaOnTop());
+        r.ledger.book(1, 1, 66, 0.4, 1, BlockKind.ASH, Source.TEPHRA, 65, 300, 10, false);
+        assertEquals(2, c.layers());
+        assertEquals(Source.TEPHRA, c.source(0));
+        assertEquals(Source.LAVA, c.source(1));
+        assertEquals(2.3, c.thicknessM(1), 1e-6, "two blocks and 0.3 m of lava");
+        assertEquals(0.7, c.residualM, 1e-6, "the ash lies on the lava's residual");
+        assertTrue(!c.lavaOnTop());
+    }
+}

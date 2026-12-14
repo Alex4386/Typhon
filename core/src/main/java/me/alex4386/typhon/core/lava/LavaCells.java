@@ -83,7 +83,7 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
 
     @Override
     public int version() {
-        return 2;
+        return 3;
     }
 
     @Override
@@ -147,6 +147,8 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
             out.writeDouble(c.groundSlabM);
             // a sleeping cell is cooled lazily: the time it has not been cooled over is part of its state
             out.writeDouble(c.rock >= 0 ? 0 : c.field != null ? c.field.uncooled(c) : c.uncooled);
+            out.writeFloat(c.crystals);
+            out.writeFloat(c.porosity);
             if (c.rock >= 0) {
                 out.writeDouble(c.residual);
                 out.writeDouble(c.frozenC);
@@ -192,6 +194,8 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
             c.groundC = in.readDouble();
             c.groundSlabM = in.readDouble();
             c.uncooled = in.readDouble();
+            c.crystals = in.readFloat();
+            c.porosity = in.readFloat();
             if (rock >= 0) {
                 c.residual = in.readDouble();
                 c.frozenC = in.readDouble();
@@ -203,7 +207,7 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
             }
             if (base >> Keys.REGION_SHIFT != Keys.regionY(regionKey)) throw new IOException("a cell outside its region");
             if (water < 0 || shown < 0 || rock < -1 || !(c.h >= 0) || !(c.crust >= 0) || !(c.veneer >= 0)
-                    || !(c.uncooled >= 0)
+                    || !(c.uncooled >= 0) || !(c.crystals >= 0 && c.crystals <= 1) || !(c.porosity >= 0 && c.porosity < 1)
                     || !Double.isFinite(c.h + c.t + c.crust + c.silica + c.age + c.groundC + c.groundSlabM + c.veneer + c.uncooled
                             + c.residual + c.frozenC + c.slabM + c.frozenAt))
                 throw new IOException("a cell that is not a number");

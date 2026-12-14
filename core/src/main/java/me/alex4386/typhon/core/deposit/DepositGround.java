@@ -1,0 +1,394 @@
+package me.alex4386.typhon.core.deposit;
+
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectIterator;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.platform.Keys;
+import me.alex4386.typhon.core.store.RegionLayer;
+
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
+import java.util.Arrays;
+
+/**
+ * The region layer {@code deposit.ground}: what each column keeps of everything that was deposited
+ * on it, lava rock and fallen, flowed or thrown material alike ({@link DepositLedger}). An entry
+ * describes the floor block at {@code topY} as it is in the world, plus {@link Column#owed} blocks
+ * that are booked over it and not written yet.
+ */
+public final class DepositGround implements RegionLayer<DepositGround.Region> {
+    /** What left a layer. */
+    public enum Source {
+        LAVA, TEPHRA, PDC, AVALANCHE, BALLISTIC;
+
+        private static final Source[] ALL = values();
+
+        static Source of(int ordinal) {
+            return ALL[ordinal];
+        }
+    }
+
+    /**
+     * Layers a column keeps apart; deeper ones merge into the deepest (thicknesses summed, composition
+     * and temperature by thickness). A storage bound, not physics: the mod draws the top of the
+     * stratigraphy (D10), and what is merged keeps its mass.
+     */
+    public static final int MAX_LAYERS = 8;
+    /** No Y: a field declared for a later step and not set. */
+    public static final int NO_Y = Integer.MIN_VALUE;
+
+    /**
+     * One column. Lengths are metres at {@link #blockM}, the block length of the product that
+     * deposited last: a product of another scale converts its thickness to a share of a block first.
+     *
+     * <ul>
+     * <li>{@code topY}: Y of the floor block the entry belongs to; the entry is void once the floor is elsewhere;
+     * <li>{@code baseY}: Y of the floor block the deposits under {@code topY} stand on: the blocks in
+     * (baseY, topY] are deposits, of this column's listed layers;
+     * <li>{@code residualM}: deposit on that block thinner than a block, so no block shows it;
+     * <li>{@code frozenC}, {@code slabM}, {@code frozenAtS}: the top deposit was a slab this thick at this
+     * temperature at this time on the world's clock; its temperature since is closed form;
+     * <li>{@code heatedS}: how long lava had been heating the ground when it froze (s);
+     * <li>{@code silica}: SiO2 of what was deposited last (wt%);
+     * <li>{@code lastAtS}: when something was last deposited (the age since then is what succession reads);
+     * <li>{@code substrate}: {@code BlockKind} ordinal of the ground the first listed deposit covered;
+     * <li>{@code belowWater}: the last deposit settled through standing water;
+     * <li>{@code owed}: blocks booked over {@code topY} that are not in the world yet;
+     * <li>{@code solubleFKgPerM2}: soluble fluoride on the surface (kg/m², filled by tephra, P7);
+     * <li>{@code voidBaseY}, {@code voidTopY}: a drained tube's void in the column (P18), {@link #NO_Y} for none;
+     * <li>{@code underfillM}: lava gone into voids under the column (m, P19);
+     * <li>the layers, top first: thickness (m), kind, source, silica (wt%), temperature at deposition (°C), time (s).
+     * </ul>
+     */
+    public static final class Column {
+        public int topY, baseY;
+        public float residualM, blockM = 1, frozenC, slabM, heatedS, silica;
+        public double frozenAtS, lastAtS;
+        public byte substrate = (byte) BlockKind.OTHER.ordinal();
+        public boolean belowWater;
+        public int owed;
+        public float solubleFKgPerM2;
+        public int voidBaseY = NO_Y, voidTopY = NO_Y;
+        public float underfillM;
+        int layers;
+        float[] thicknessM = new float[1], layerSilica = new float[1], layerC = new float[1];
+        byte[] kind = new byte[1], source = new byte[1];
+        double[] layerAtS = new double[1];
+
+        public int layers() {
+            return layers;
+        }
+
+        /** Layer {@code i}, top first. */
+        public float thicknessM(int i) {
+            return thicknessM[i];
+        }
+
+        public BlockKind kind(int i) {
+            return BlockKind.values()[kind[i]];
+        }
+
+        public Source source(int i) {
+            return Source.of(source[i]);
+        }
+
+        public float silica(int i) {
+            return layerSilica[i];
+        }
+
+        public float depositedC(int i) {
+            return layerC[i];
+        }
+
+        public double depositedAtS(int i) {
+            return layerAtS[i];
+        }
+
+        /** Thickness of all listed layers (m). */
+        public double totalM() {
+            double sum = 0;
+            for (int i = 0; i < layers; i++) sum += thicknessM[i];
+            return sum;
+        }
+
+        /** Whether the top listed layer is lava rock. */
+        public boolean lavaOnTop() {
+            return layers > 0 && source[0] == Source.LAVA.ordinal();
+        }
+
+        /**
+         * Adds a layer on top: into the top one where it is the same product (source, kind and
+         * silica class), else as a new one; past {@link #MAX_LAYERS} the two deepest merge.
+         */
+        void push(float th, BlockKind k, Source src, float silicaWt, float tempC, double atS) {
+            if (!(th > 0)) return;
+            if (layers > 0 && source[0] == src.ordinal() && kind[0] == k.ordinal()
+                    && me.alex4386.typhon.core.platform.Palette.SilicaClass.of(layerSilica[0]) == me.alex4386.typhon.core.platform.Palette.SilicaClass.of(silicaWt)) {
+                float sum = thicknessM[0] + th;
+                layerSilica[0] = (layerSilica[0] * thicknessM[0] + silicaWt * th) / sum;
+                layerC[0] = (layerC[0] * thicknessM[0] + tempC * th) / sum;
+                thicknessM[0] = sum;
+                layerAtS[0] = Math.max(layerAtS[0], atS);
+                return;
+            }
+            if (layers == MAX_LAYERS) {
+                int a = layers - 2, b = layers - 1;
+                merge(a, b);
+                layers--;
+            }
+            grow(layers + 1);
+            System.arraycopy(thicknessM, 0, thicknessM, 1, layers);
+            System.arraycopy(layerSilica, 0, layerSilica, 1, layers);
+            System.arraycopy(layerC, 0, layerC, 1, layers);
+            System.arraycopy(kind, 0, kind, 1, layers);
+            System.arraycopy(source, 0, source, 1, layers);
+            System.arraycopy(layerAtS, 0, layerAtS, 1, layers);
+            thicknessM[0] = th;
+            kind[0] = (byte) k.ordinal();
+            source[0] = (byte) src.ordinal();
+            layerSilica[0] = silicaWt;
+            layerC[0] = tempC;
+            layerAtS[0] = atS;
+            layers++;
+        }
+
+        /** Layer {@code b} (under {@code a}) merges into {@code a}, which keeps the kind and source of the thicker. */
+        private void merge(int a, int b) {
+            float sum = thicknessM[a] + thicknessM[b];
+            if (!(sum > 0)) sum = Float.MIN_VALUE;
+            if (thicknessM[b] > thicknessM[a]) {
+                kind[a] = kind[b];
+                source[a] = source[b];
+            }
+            layerSilica[a] = (layerSilica[a] * thicknessM[a] + layerSilica[b] * thicknessM[b]) / sum;
+            layerC[a] = (layerC[a] * thicknessM[a] + layerC[b] * thicknessM[b]) / sum;
+            layerAtS[a] = Math.max(layerAtS[a], layerAtS[b]);
+            thicknessM[a] = thicknessM[a] + thicknessM[b];
+        }
+
+        private void grow(int n) {
+            if (thicknessM.length >= n) return;
+            int size = Math.min(MAX_LAYERS, Math.max(n, thicknessM.length * 2));
+            thicknessM = Arrays.copyOf(thicknessM, size);
+            layerSilica = Arrays.copyOf(layerSilica, size);
+            layerC = Arrays.copyOf(layerC, size);
+            kind = Arrays.copyOf(kind, size);
+            source = Arrays.copyOf(source, size);
+            layerAtS = Arrays.copyOf(layerAtS, size);
+        }
+
+        /** The column's lengths change to another block length: each stays the same share of a block. */
+        void rescale(double toBlockM) {
+            if (!(toBlockM > 0) || toBlockM == blockM) return;
+            float f = (float) (toBlockM / blockM);
+            residualM *= f;
+            slabM *= f;
+            underfillM *= f;
+            for (int i = 0; i < layers; i++) thicknessM[i] *= f;
+            blockM = (float) toBlockM;
+        }
+
+        /**
+         * The listed layer at {@code depthM} under the top of the deposit (residual included), or the
+         * deepest where the depth is below all of them; −1 where there are none.
+         */
+        int layerAt(double depthM) {
+            double at = 0;
+            for (int i = 0; i < layers; i++) {
+                at += thicknessM[i];
+                if (depthM < at) return i;
+            }
+            return layers - 1;
+        }
+    }
+
+    public static final class Region {
+        final long key;
+        /** By {@link #local}. One entry per column and vertical region. */
+        public final Int2ObjectOpenHashMap<Column> columns = new Int2ObjectOpenHashMap<>();
+
+        Region(long key) {
+            this.key = key;
+        }
+    }
+
+    /** What a pruning save asks: whether an entry's rock is still warmer than cold rock. */
+    public interface Warmth {
+        boolean warm(Column column, int x, int z);
+    }
+
+    private final Warmth warmth;
+    /** Entries dropped by {@link #reconcile} because the blocks no longer matched, since this object was made. */
+    long dropped;
+    /** Deposit thickness (m) those entries listed: booked, and no longer in the ledger. */
+    double droppedM;
+
+    DepositGround(Warmth warmth) {
+        this.warmth = warmth;
+    }
+
+    public static int local(int x, int z) {
+        return (z & 255) << 8 | (x & 255);
+    }
+
+    @Override
+    public String id() {
+        return "deposit.ground";
+    }
+
+    @Override
+    public int version() {
+        return 1;
+    }
+
+    @Override
+    public Region empty(long regionKey) {
+        return new Region(regionKey);
+    }
+
+    @Override
+    public boolean isEmpty(Region region) {
+        return region.columns.isEmpty();
+    }
+
+    @Override
+    public void write(Region region, DataOutput out) throws IOException {
+        out.writeInt(region.columns.size());
+        for (Int2ObjectMap.Entry<Column> e : region.columns.int2ObjectEntrySet()) {
+            Column g = e.getValue();
+            out.writeShort(e.getIntKey());
+            out.writeInt(g.topY);
+            out.writeInt(g.baseY);
+            out.writeFloat(g.residualM);
+            out.writeFloat(g.blockM);
+            out.writeFloat(g.frozenC);
+            out.writeFloat(g.slabM);
+            out.writeDouble(g.frozenAtS);
+            out.writeFloat(g.heatedS);
+            out.writeFloat(g.silica);
+            out.writeDouble(g.lastAtS);
+            out.writeByte(g.substrate);
+            out.writeBoolean(g.belowWater);
+            out.writeInt(g.owed);
+            out.writeFloat(g.solubleFKgPerM2);
+            out.writeInt(g.voidBaseY);
+            out.writeInt(g.voidTopY);
+            out.writeFloat(g.underfillM);
+            out.writeByte(g.layers);
+            for (int i = 0; i < g.layers; i++) {
+                out.writeFloat(g.thicknessM[i]);
+                out.writeByte(g.kind[i]);
+                out.writeByte(g.source[i]);
+                out.writeFloat(g.layerSilica[i]);
+                out.writeFloat(g.layerC[i]);
+                out.writeDouble(g.layerAtS[i]);
+            }
+        }
+    }
+
+    private static final int KINDS = BlockKind.values().length, SOURCES = Source.values().length;
+
+    @Override
+    public Region read(long regionKey, DataInput in) throws IOException {
+        Region region = new Region(regionKey);
+        int n = in.readInt();
+        if (n < 0 || n > 1 << 16) throw new IOException(n + " columns in a region");
+        for (int i = 0; i < n; i++) {
+            int local = in.readUnsignedShort();
+            Column g = new Column();
+            g.topY = in.readInt();
+            g.baseY = in.readInt();
+            g.residualM = in.readFloat();
+            g.blockM = in.readFloat();
+            g.frozenC = in.readFloat();
+            g.slabM = in.readFloat();
+            g.frozenAtS = in.readDouble();
+            g.heatedS = in.readFloat();
+            g.silica = in.readFloat();
+            g.lastAtS = in.readDouble();
+            g.substrate = in.readByte();
+            g.belowWater = in.readBoolean();
+            g.owed = in.readInt();
+            g.solubleFKgPerM2 = in.readFloat();
+            g.voidBaseY = in.readInt();
+            g.voidTopY = in.readInt();
+            g.underfillM = in.readFloat();
+            int layers = in.readUnsignedByte();
+            if (layers > MAX_LAYERS) throw new IOException(layers + " layers in a column");
+            g.grow(Math.max(1, layers));
+            for (int l = 0; l < layers; l++) {
+                g.thicknessM[l] = in.readFloat();
+                g.kind[l] = in.readByte();
+                g.source[l] = in.readByte();
+                g.layerSilica[l] = in.readFloat();
+                g.layerC[l] = in.readFloat();
+                g.layerAtS[l] = in.readDouble();
+                if (g.kind[l] < 0 || g.kind[l] >= KINDS || g.source[l] < 0 || g.source[l] >= SOURCES || !(g.thicknessM[l] >= 0))
+                    throw new IOException("a layer that is not one");
+            }
+            g.layers = layers;
+            if (g.topY >> Keys.REGION_SHIFT != Keys.regionY(regionKey)) throw new IOException("a column outside its region");
+            if (g.baseY > g.topY) throw new IOException("deposits that end below their start");
+            if (g.substrate < 0 || g.substrate >= KINDS || g.owed < 0) throw new IOException("a column that is not one");
+            if (!(g.residualM >= 0) || !(g.blockM > 0) || !Float.isFinite(g.blockM) || !Float.isFinite(g.frozenC) || !(g.slabM >= 0)
+                    || !Double.isFinite(g.frozenAtS) || !(g.heatedS >= 0) || !Double.isFinite(g.lastAtS) || !(g.solubleFKgPerM2 >= 0)
+                    || !(g.underfillM >= 0))
+                throw new IOException("a column that is not a number");
+            region.columns.put(local, g);
+        }
+        return region;
+    }
+
+    /**
+     * Lava rock that is cold again, has nothing left over a block and nothing booked is not worth a
+     * line in the file. Entries that list other deposits stay: their age and substrate are read later.
+     */
+    @Override
+    public void beforeSave(Region region) {
+        int x0 = Keys.regionX(region.key) << Keys.REGION_SHIFT, z0 = Keys.regionZ(region.key) << Keys.REGION_SHIFT;
+        for (ObjectIterator<Int2ObjectMap.Entry<Column>> it = region.columns.int2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
+            Int2ObjectMap.Entry<Column> e = it.next();
+            Column g = e.getValue();
+            if (g.residualM != 0 || g.owed != 0 || !lavaOnly(g)) continue;
+            if (!warmth.warm(g, x0 + (e.getIntKey() & 255), z0 + (e.getIntKey() >> 8))) it.remove();
+        }
+    }
+
+    private static boolean lavaOnly(Column g) {
+        for (int i = 0; i < g.layers; i++) if (g.source[i] != Source.LAVA.ordinal()) return false;
+        return g.voidBaseY == NO_Y && g.underfillM == 0 && g.solubleFKgPerM2 == 0;
+    }
+
+    /** An entry stays only while its block is still solid ground with nothing solid standing on it. */
+    @Override
+    public boolean reconcile(Region region, long sectionKey, HostWorld world) {
+        if (region.columns.isEmpty()) return false;
+        int sx = Keys.sectionX(sectionKey), sy = Keys.sectionY(sectionKey), sz = Keys.sectionZ(sectionKey);
+        boolean any = false;
+        for (int dz = 0; dz < 16; dz++) {
+            for (int dx = 0; dx < 16; dx++) {
+                int x = (sx << 4) + dx, z = (sz << 4) + dz, local = local(x, z);
+                Column g = region.columns.get(local);
+                if (g == null || g.topY >> 4 != sy) continue;
+                boolean stands = DepositLedger.solid(world.kind(x, g.topY, z));
+                int above = g.topY + 1;
+                // what is over it can only be told where that section is loaded as well
+                if (stands && world.loaded(sx, above >> 4, sz)) stands = !DepositLedger.solid(world.kind(x, above, z));
+                if (stands) continue;
+                region.columns.remove(local);
+                drop(g);
+                any = true;
+            }
+        }
+        return any;
+    }
+
+    /** An entry leaves the ledger because the world no longer shows it. */
+    void drop(Column g) {
+        dropped++;
+        droppedM += g.totalM();
+    }
+}

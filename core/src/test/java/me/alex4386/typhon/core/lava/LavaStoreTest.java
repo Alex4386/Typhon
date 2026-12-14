@@ -10,7 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
-import me.alex4386.typhon.core.lava.LavaGround.Ground;
+import me.alex4386.typhon.core.deposit.DepositGround;
+import me.alex4386.typhon.core.deposit.DepositGround.Column;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.Keys;
 import me.alex4386.typhon.core.store.StoreIo;
@@ -107,7 +108,7 @@ class LavaStoreTest {
             crust = s.field.crustM(3, 0);
             assertTrue(before.cells() > 30 && thickness > 0, "a flow to save: " + before);
             assertTrue(RegionStoreTestFiles.any(dir, "lava.cells"), "the cells are in their region layer");
-            assertTrue(RegionStoreTestFiles.any(dir, "lava.ground"), "and the ground in its own");
+            assertTrue(RegionStoreTestFiles.any(dir, "deposit.ground"), "and the ground in the deposit ledger");
         }
         assertEquals(clock, 20.0 * MINUTE);
 
@@ -377,7 +378,7 @@ class LavaStoreTest {
             assertEquals(hot, s.lava.rockTemperatureC(0, 0), 1e-3);
             assertEquals(0, s.lava.residualM(1, 0), "dug out: the entry went with the block");
             assertEquals(0, s.lava.residualM(0, 1), "built on: what is the surface now is not lava rock");
-            assertEquals(2, s.lava.groundDropped);
+            assertEquals(2, s.lava.deposits.droppedEntries());
             s.lava.advance(world, 10 * 86400);
             assertTrue(s.lava.rockTemperatureC(0, 0) < hot, "and cools by the world's lava clock");
             s.save();
@@ -386,21 +387,21 @@ class LavaStoreTest {
         // pruning: cold rock with nothing left over a block is not kept, warm rock and leftovers are
         try (WorldStore store = WorldStore.open(dir, io)) {
             LavaWorld lava = new LavaWorld(new WorldReads(world), store);
-            LavaGround layer = new LavaGround(lava);
-            LavaGround.Region region = layer.empty(Keys.regionOf(0, 100, 0));
-            region.columns.put(LavaGround.local(1, 1), ground(100, 0, lava.clockS() - 1e13));
-            region.columns.put(LavaGround.local(2, 1), ground(100, 0, lava.clockS() - 60));
-            region.columns.put(LavaGround.local(3, 1), ground(100, 0.5f, lava.clockS() - 1e13));
+            DepositGround layer = lava.deposits.layer();
+            DepositGround.Region region = layer.empty(Keys.regionOf(0, 100, 0));
+            region.columns.put(DepositGround.local(1, 1), ground(100, 0, lava.clockS() - 1e13));
+            region.columns.put(DepositGround.local(2, 1), ground(100, 0, lava.clockS() - 60));
+            region.columns.put(DepositGround.local(3, 1), ground(100, 0.5f, lava.clockS() - 1e13));
             layer.beforeSave(region);
-            assertFalse(region.columns.containsKey(LavaGround.local(1, 1)), "cold and nothing left: pruned");
-            assertNotNull(region.columns.get(LavaGround.local(2, 1)), "still warm: kept");
-            assertNotNull(region.columns.get(LavaGround.local(3, 1)), "half a metre of rock no block shows: kept for ever");
+            assertFalse(region.columns.containsKey(DepositGround.local(1, 1)), "cold and nothing left: pruned");
+            assertNotNull(region.columns.get(DepositGround.local(2, 1)), "still warm: kept");
+            assertNotNull(region.columns.get(DepositGround.local(3, 1)), "half a metre of rock no block shows: kept for ever");
         }
         assertTrue(log.isEmpty(), log.toString());
     }
 
-    private static Ground ground(int topY, float residualM, double frozenAtS) {
-        Ground g = new Ground();
+    private static Column ground(int topY, float residualM, double frozenAtS) {
+        Column g = new Column();
         g.topY = topY;
         g.residualM = residualM;
         g.frozenC = 1000;

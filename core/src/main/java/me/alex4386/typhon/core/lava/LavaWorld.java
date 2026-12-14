@@ -7,7 +7,8 @@ import me.alex4386.typhon.core.lava.LavaCells.Pending;
 import me.alex4386.typhon.core.lava.LavaField.Cell;
 import me.alex4386.typhon.core.heat.HeatSink;
 import me.alex4386.typhon.core.heat.HeatSource;
-import me.alex4386.typhon.core.lava.LavaGround.Ground;
+import me.alex4386.typhon.core.deposit.DepositGround.Column;
+import me.alex4386.typhon.core.deposit.DepositLedger;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
@@ -28,8 +29,8 @@ import java.util.List;
  * <li>The column table: for each column that holds lava, its topmost cell, molten or frozen and not
  * yet written as rock. A column holds the lava of one field at a time, so "is this column taken" and
  * {@link #holds} are one lookup, whatever the number of fields.
- * <li>The ground table ({@code lava.ground}): what a column keeps of the lava that froze on it,
- * the thickness no block shows and how warm the rock still is.
+ * <li>The deposit ledger ({@code deposit.ground}, {@link DepositLedger}): what a column keeps of the
+ * lava that froze on it (and of every other product), the thickness no block shows and how warm the rock still is.
  * <li>The heat its lava gives to the ground: the lava's own half-space loss stays the only model of
  * that cooling, and the joules it takes are handed to the world's heat field ({@link HeatSource}),
  * so the energy is booked once.
@@ -52,7 +53,8 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
     public final LavaConfig rock = new LavaConfig();
 
     final Long2ObjectOpenHashMap<Cell> columns = new Long2ObjectOpenHashMap<>();
-    final LayerStore<LavaGround.Region> ground;
+    /** The world's deposit ledger: lava books its rock here, as every other product books what it leaves. */
+    public final DepositLedger deposits;
     final LayerStore<LavaCells.Region> cells;
     private final WorldStore store;
     private final ArrayList<LavaField> fields = new ArrayList<>();
@@ -98,7 +100,7 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
     private final it.unimi.dsi.fastutil.longs.LongOpenHashSet adoptChunks = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
 
     /** Since this object was made: ground entries and cells dropped because the blocks no longer matched, and cells of fields that do not exist. */
-    public long groundDropped, cellsDropped, orphansDropped;
+    public long cellsDropped, orphansDropped;
 
     /**
      * The block writer of the world's runtime, or null for a lava world used on its own. With a writer
@@ -118,8 +120,6 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
     public Written onWritten;
     /** Queued lava writes that were refused when their chunk was flushed: molten cells are drawn again, rock is lost. */
     public long refusedMolten, refusedRock;
-    /** Sections whose stored ground could not be compared with the blocks while the fields stepped: done when the world is next served. */
-    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet unverifiedGround = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
 
     /** The receipt of the lava class of the world's writer. */
     public void receipt(int x, int y, int z, int kind, byte mode, boolean done) {
@@ -147,7 +147,7 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
     }
 
     /** Says that a ground lookup met a section whose data cannot be used yet. */
-    static final Ground UNVERIFIED = new Ground();
+    static final Column UNVERIFIED = DepositLedger.UNVERIFIED;
 
     /** A world whose lava is kept in memory only. */
     public LavaWorld(WorldReads reads) {
@@ -155,20 +155,38 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
     }
 
     /**
-     * A world whose lava is kept in {@code store}: the layers {@code lava.cells} and {@code lava.ground}
+     * A world whose lava is kept in {@code store}: the layers {@code lava.cells} and {@code deposit.ground}
      * and the clock in world.json. Cells found on disk wait for their fields: register every field
      * ({@link #field}) before the first {@link #advance} or {@link LavaField#step}.
      */
     public LavaWorld(WorldReads reads, WorldStore store) {
         this.reads = reads;
         this.store = store;
-        LavaGround groundLayer = new LavaGround(this);
+        this.deposits = new DepositLedger(reads, store, new DepositLedger.Context() {
+            @Override
+            public double clockS() {
+                return clockS;
+            }
+
+            @Override
+            public double ambientC(int x, int z) {
+                return LavaWorld.this.ambientC(x, z);
+            }
+
+            @Override
+            public double diffusivity() {
+                return rock.groundConductivityWPerMK / rock.groundHeatCapacityJPerM3K;
+            }
+
+            @Override
+            public double coldRockK() {
+                return rock.coldRockK;
+            }
+        });
         LavaCells cellLayer = new LavaCells(this);
         if (store == null) {
-            ground = LayerStore.inMemory(groundLayer);
             cells = LayerStore.inMemory(cellLayer);
         } else {
-            ground = store.layer(groundLayer);
             cells = store.layer(cellLayer);
             clockS = store.world().clockS();
             // lava in flight is little and has to be found without knowing where it is: read it all now
@@ -419,7 +437,7 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
         if (cell != null) return cell.rock < 0 ? cell.t : temperatureC(cell.frozenC, cell.slabM, cell.frozenAt, rock, ambient);
         int floor = reads.floorY(x, z, HostWorld.UNKNOWN);
         if (floor == HostWorld.UNKNOWN) return ambient;
-        Ground g = groundAt(x, floor, z);
+        Column g = groundAt(x, floor, z);
         return g == null || g == UNVERIFIED ? ambient : temperatureC(g, ambient);
     }
 
@@ -432,22 +450,22 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
         if (cell != null) return cell.rock >= 0 ? cell.residual : cell.veneer;
         int floor = reads.floorY(x, z, HostWorld.UNKNOWN);
         if (floor == HostWorld.UNKNOWN) return 0;
-        Ground g = groundAt(x, floor, z);
+        Column g = groundAt(x, floor, z);
         return g == null || g == UNVERIFIED ? 0 : g.residualM;
     }
 
     /**
-     * The lava rock of a column as {@code lava.ground} lists it: the Y of its top block and of the floor
-     * block under it in {@code out}. 1 where there is lava rock, 0 where none is listed, −1 where the
-     * column is not cached or its stored ground not verified yet. Never reads the world.
+     * The lava rock of a column as the deposit ledger lists it: the Y of its top block and of the floor
+     * block under it in {@code out}. 1 where lava rock is the top listed deposit, 0 where none is,
+     * −1 where the column is not cached or its stored ground not verified yet. Never reads the world.
      */
     public int lavaRock(int x, int z, int[] out) {
         if (!reads.cached(x, z)) return -1;
         int floor = reads.floorY(x, z, HostWorld.UNKNOWN);
         if (floor == HostWorld.UNKNOWN) return -1;
-        Ground g = groundAt(x, floor, z);
+        Column g = groundAt(x, floor, z);
         if (g == UNVERIFIED) return -1;
-        if (g == null) return 0;
+        if (g == null || !g.lavaOnTop()) return 0;
         out[0] = g.topY;
         out[1] = g.baseY;
         return 1;
@@ -457,17 +475,10 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
 
     /** What can hold lava up: anything solid that is not itself shown lava. */
     static boolean ground(BlockKind kind) {
-        return switch (kind) {
-            case AIR, WATER, LAVA, MOLTEN_CRUST, VEGETATION, OTHER, SULFUR_SPIKE, CHARRED_WOOD -> false;
-            case BASALT, ANDESITE, RHYOLITE, SCORIA, ASH, OBSIDIAN, ROCK, DENSE_ROCK, SEDIMENT, SOIL, SAND, GRAVEL,
-                    CLAY, ICE, SNOW, GABBRO, DIORITE, GRANITE, ORE, SULFUR, POTENT_SULFUR, CINNABAR, TUFF, HYALOCLASTITE,
-                    DACITE, PILLOW, DOLERITE, MICRODIORITE, GRANODIORITE, MICROGRANITE, HORNFELS, QUARTZITE, MAGNETITE_ORE,
-                    DEEPSLATE_MAGNETITE_ORE, SULFIDE_ORE, DEEPSLATE_SULFIDE_ORE, CHROMITE_ORE, DEEPSLATE_CHROMITE_ORE, COPPER_ORE,
-                    DEEPSLATE_COPPER_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE, MASSIVE_ORE, ARGILLIC, PUMICE, RED_SCORIA, DEBRIS -> true;
-        };
+        return DepositLedger.solid(kind);
     }
 
-    double temperatureC(Ground g, double ambientC) {
+    double temperatureC(Column g, double ambientC) {
         return temperatureC(g.frozenC, g.slabM, g.frozenAtS, rock, ambientC);
     }
 
@@ -484,66 +495,22 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
 
     /** Abramowitz and Stegun 7.1.26, good to 1.5e-7. */
     static double erf(double x) {
-        if (x < 0) return -erf(-x);
-        if (x > 6) return 1;
-        double t = 1 / (1 + 0.3275911 * x);
-        double poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
-        return 1 - poly * Math.exp(-x * x);
+        return DepositLedger.erf(x);
     }
 
     /**
-     * The ground entry of the column whose floor is at {@code floorY}: null if there is none,
+     * The ledger entry of the column whose floor is at {@code floorY}: null if there is none,
      * {@link #UNVERIFIED} if the stored data of that section cannot be used yet. An entry left from
      * another floor height is dropped.
      */
-    Ground groundAt(int x, int floorY, int z) {
-        long regionKey = Keys.regionOf(x, floorY, z);
-        long section = Keys.sectionOf(x, floorY, z);
-        if (reads.deferred()) {
-            // the simulation step: the blocks are compared when the world is next served
-            if (!ground.verified(section)) {
-                unverifiedGround.add(section);
-                return UNVERIFIED;
-            }
-        } else if (!ground.verify(section, reads.world())) {
-            return UNVERIFIED;
-        }
-        LavaGround.Region region = ground.region(regionKey);
-        if (region.columns.isEmpty()) return null;
-        int local = LavaGround.local(x, z);
-        Ground g = region.columns.get(local);
-        if (g == null) return null;
-        if (g.topY != floorY) {
-            region.columns.remove(local);
-            ground.markDirty(regionKey);
-            groundDropped++;
-            return null;
-        }
-        return g;
+    Column groundAt(int x, int floorY, int z) {
+        return deposits.at(x, floorY, z);
     }
 
-    /** A frozen cell's rock is in the world: the column's ground is what it left. */
-    private void deposit(Cell cell) {
-        int topY = cell.base + cell.rock;
-        long oldKey = Keys.regionOf(cell.x, cell.base, cell.z), newKey = Keys.regionOf(cell.x, topY, cell.z);
-        int local = LavaGround.local(cell.x, cell.z);
-        Ground under = ground.region(oldKey).columns.get(local);
-        // lava rock that is still listed goes on down under this flow's
-        int baseY = under != null && under.topY == cell.base ? under.baseY : cell.base;
-        if (oldKey != newKey && ground.region(oldKey).columns.remove(local) != null) ground.markDirty(oldKey);
-        LavaGround.Region region = ground.region(newKey);
-        Ground g = region.columns.get(local);
-        if (g == null) region.columns.put(local, g = new Ground());
-        g.topY = topY;
-        g.baseY = baseY;
-        g.residualM = (float) cell.residual;
-        g.blockM = (float) cell.field.scale.metresPerBlock();
-        g.frozenC = (float) cell.frozenC;
-        g.slabM = (float) cell.slabM;
-        g.frozenAtS = cell.frozenAt;
-        g.heatedS = (float) cell.age;
-        g.silica = (float) cell.silica;
-        ground.markDirty(newKey);
+    /** A frozen cell's rock is in the world as {@code kind}: the column's ledger entry is what it left. */
+    private void deposit(Cell cell, BlockKind kind) {
+        deposits.lavaFroze(cell.x, cell.z, cell.base, cell.rock, cell.residual, cell.veneer, cell.field.scale.metresPerBlock(), cell.frozenC,
+                cell.slabM, cell.frozenAt, cell.age, cell.silica, kind, cell.water > cell.rock);
     }
 
     // ---- cells ----
@@ -561,7 +528,7 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
 
     /** A frozen cell was written to the world as {@code topKind} on top: it leaves the tables. */
     void written(Cell cell, BlockKind topKind) {
-        deposit(cell);
+        deposit(cell, topKind);
         reads.update(cell.x, cell.z, cell.base + cell.rock, Math.max(0, cell.water - cell.rock), topKind);
         release(cell);
         wakeAround(cell.x, cell.z);
@@ -714,7 +681,7 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
     public void adopt(HostWorld world, int chunkX, int chunkZ) {
         long chunk = Keys.column(chunkX, chunkZ);
         boolean loaded = adoptChunks.remove(chunk);
-        if (!loaded && unverifiedGround.isEmpty()) return;
+        if (!loaded && !deposits.hasUnverified()) return;
         verifyGround(world, false, chunk, me.alex4386.typhon.core.job.StepBudget.unlimited());
         if (pendingCells == 0) return;
         ArrayList<SectionRef> refs = new ArrayList<>();
@@ -727,20 +694,13 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
     /** Chunks where stored lava or stored frozen ground waits to be compared with the world. */
     public void pendingChunks(java.util.function.LongConsumer chunkKeys) {
         for (long chunk : adoptChunks) chunkKeys.accept(chunk);
-        for (long section : unverifiedGround) {
-            long chunk = Keys.column(Keys.sectionX(section), Keys.sectionZ(section));
+        deposits.pendingChunks(chunk -> {
             if (!adoptChunks.contains(chunk)) chunkKeys.accept(chunk);
-        }
+        });
     }
 
     private void verifyGround(HostWorld world, boolean all, long chunk, me.alex4386.typhon.core.job.StepBudget budget) {
-        if (unverifiedGround.isEmpty()) return;
-        for (var it = unverifiedGround.iterator(); it.hasNext() && !budget.spent(); ) {
-            long section = it.nextLong();
-            if (!all && Keys.column(Keys.sectionX(section), Keys.sectionZ(section)) != chunk) continue;
-            if (ground.verify(section, world)) it.remove();
-            budget.work(4);
-        }
+        deposits.verify(world, all, chunk, budget);
     }
 
     /**

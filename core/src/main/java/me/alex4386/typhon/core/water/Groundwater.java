@@ -65,7 +65,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         double airC(int x, int z);
     }
 
-    /** Lava rock in the world, as the lava field keeps it ({@code lava.ground}). */
+    /** Lava rock in the world, as the deposit ledger keeps it ({@code deposit.ground}). */
     @FunctionalInterface
     public interface Deposits {
         /**
@@ -824,7 +824,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     }
 
     /**
-     * The lava rock of a cell from {@code lava.ground}. The lava field forgets a flow once it is cold;
+     * The lava rock of a cell from {@code deposit.ground}. The lava field forgets a flow once it is cold;
      * the cell keeps it while the ground is not below its top (digging takes off what is gone; ash on
      * it buries it).
      */
