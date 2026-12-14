@@ -3,6 +3,7 @@ package me.alex4386.plugin.typhon;
 import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
+import me.alex4386.typhon.core.atmos.AtmosphereInput;
 import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.settings.SetResult;
 import me.alex4386.typhon.core.settings.Setting;
@@ -153,6 +154,7 @@ public final class TyphonWorlds implements Listener {
             throw new IllegalStateException("Typhon cannot read its files of world " + world.getName(), e);
         }
         runtime.feed.extras(TyphonVisualChannel::extras);
+        atmosphere(world, runtime);
         worlds.put(world.getUID(), runtime);
         Location spawn = world.getSpawnLocation();
         synchronized (runtime) {
@@ -577,6 +579,40 @@ public final class TyphonWorlds implements Listener {
             TyphonPlugin.plugin.saveConfig();
         }
         return result;
+    }
+
+    // ---- atmosphere input ----
+
+    /**
+     * The atmosphere input of a world: from the {@link AtmosphereInput.Provider} another plugin
+     * registered with Bukkit's services manager (the one of highest priority), or none.
+     */
+    private static void atmosphere(World world, WorldRuntime runtime) {
+        org.bukkit.plugin.RegisteredServiceProvider<AtmosphereInput.Provider> registration =
+                Bukkit.getServicesManager().getRegistration(AtmosphereInput.Provider.class);
+        AtmosphereInput input = registration == null ? null : registration.getProvider().input(world.getName());
+        synchronized (runtime) {
+            runtime.atmosphere.input(input);
+        }
+    }
+
+    /** A plugin registered or withdrew an atmosphere provider: every open world asks again. */
+    private static void atmosphereChanged(org.bukkit.plugin.RegisteredServiceProvider<?> registration) {
+        if (registration.getService() != AtmosphereInput.Provider.class) return;
+        for (World world : Bukkit.getWorlds()) {
+            WorldRuntime runtime = worlds.get(world.getUID());
+            if (runtime != null) atmosphere(world, runtime);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onServiceRegister(org.bukkit.event.server.ServiceRegisterEvent event) {
+        atmosphereChanged(event.getProvider());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onServiceUnregister(org.bukkit.event.server.ServiceUnregisterEvent event) {
+        atmosphereChanged(event.getProvider());
     }
 
     // ---- worlds ----

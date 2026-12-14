@@ -307,6 +307,15 @@ public final class TyphonHost implements Host {
             return true;
         }
 
+        /**
+         * The world's storm and thunder, read on the thread that ticks the worlds (Folia: the global
+         * region, which owns the weather). Bukkit has no rain level: the rain is full while it storms.
+         */
+        @Override
+        public me.alex4386.typhon.core.platform.Weather weather() {
+            return new me.alex4386.typhon.core.platform.Weather(world.hasStorm(), world.isThundering(), Double.NaN);
+        }
+
         @Override
         public me.alex4386.typhon.core.plumbing.TectonicClassifier.Sample terrain(int x, int z) {
             return TyphonTerrain.sample(world, x, z);
