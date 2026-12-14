@@ -2600,13 +2600,18 @@ public final class Plumbing {
                 col != null ? col.umbrellaRadiusM(c.umbrellaAgeS, config.umbrellaShape) : 0, dtS, domain.scale, settings);
         // the ballistic clasts land around the vent (products P3)
         world.bombs.step(uid, c, out, dtS, domain.scale, settings);
-        double up = col != null && out.ashKgPerS > 0 ? col.stratosphereShare() : 0, stay = 1 - up;
+        double up = col != null && out.ashKgPerS > 0 ? col.stratosphereShare() : 0;
+        // the gas the buoyant column carries: the column's own, less what collapses with the density currents; the gas of the
+        // lava, the bombs and the collapse stays in the surface field
+        double buoyantGas = up > 0 && out.gasKgPerS > 0
+                ? Math.clamp(out.columnGasKgPerS * (1 - col.collapseShare()) / out.gasKgPerS, 0, 1) : 0;
+        double gasUp = up * buoyantGas, stay = 1 - gasUp;
         if (up > 0) {
-            double ventM = col.air().ventM, s = dtS * up;
+            double ventM = col.air().ventM, s = dtS * up, g = dtS * gasUp;
             double base = ventM + Math.max(col.tropopauseM(), col.umbrellaBaseM());
             c.loftedAshKg += out.ashKgPerS * s;
             world.injection.inject(new ColumnInjection.Lofted(c.vent, c.ventX, c.ventZ, base, ventM + col.topM(), out.ashKgPerS * s,
-                    out.h2oKgPerS * s, out.co2KgPerS * s, out.so2KgPerS * s, out.h2sKgPerS * s, out.hclKgPerS * s, out.hfKgPerS * s));
+                    out.h2oKgPerS * g, out.co2KgPerS * g, out.so2KgPerS * g, out.h2sKgPerS * g, out.hclKgPerS * g, out.hfKgPerS * g));
         }
         if (world.gas != null) {
             world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.H2O, out.h2oKgPerS * dtS * stay, uid);
