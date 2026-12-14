@@ -2433,13 +2433,31 @@ public final class Plumbing {
 
     // ---- conduits ----
 
+    /** The volcano's conduit, clast and column coefficients as its settings say now. */
+    public ConduitConfig conduitConfig() {
+        return config;
+    }
+
     VentEnvironment environment(ConduitState c, ScaleDomain domain) {
         double water = world.waterDepthM(domain, c.ventX, c.ventZ), aquifer = 0;
         if (world.water != null) {
             double top = domain.scale.elevationM(c.ventY + 1);
             aquifer = Math.max(0, world.water.conduitInflowKgPerS(c.ventX, c.ventZ, top, top - c.lengthM, c.radiusM));
         }
-        return water > 0 || aquifer > 0 ? new VentEnvironment(water, aquifer) : VentEnvironment.DRY;
+        return new VentEnvironment(water, aquifer, air(c, domain));
+    }
+
+    /** The air over a conduit's vent: the world's atmosphere there, kept while nothing in it changed. */
+    private me.alex4386.typhon.core.physics.Column.Air air(ConduitState c, ScaleDomain domain) {
+        double ventM = domain.scale.elevationM(c.ventY + 1);
+        if (world.atmosphere == null) {
+            if (c.air == null || c.air.ventM != ventM) c.air = me.alex4386.typhon.core.physics.Column.Air.standard(ventM);
+            return c.air;
+        }
+        double clock = world.clockS();
+        c.air = me.alex4386.typhon.core.physics.Column.Air.of(c.air, world.atmosphere.column(c.ventX, c.ventZ), world.atmosphere.input(),
+                c.ventX, c.ventZ, ventM, clock == clock ? clock : 0);
+        return c.air;
     }
 
     /**
@@ -2574,11 +2592,23 @@ public final class Plumbing {
     /** Where an eruption's heat, gas and groundwater go: the conduit walls, the gas field over the vent, the aquifer. */
     private void products(ConduitState c, VentOutput out, double dtS, double eruptingS, VentEnvironment env, ScaleDomain domain) {
         if (silent) return; // a sprint places nothing in the world's surface fields
+        // the umbrella grows while a buoyant column feeds it
+        me.alex4386.typhon.core.physics.Column.Result col = out.column;
+        c.umbrellaAgeS = col != null && col.buoyant() ? c.umbrellaAgeS + eruptingS : 0;
+        // the column's share above the tropopause leaves the surface fields: the upper gas layer's (D25)
+        double up = col != null && out.ashKgPerS > 0 ? col.stratosphereShare() : 0, stay = 1 - up;
+        if (up > 0) {
+            double ventM = col.air().ventM, s = dtS * up;
+            double base = ventM + Math.max(col.tropopauseM(), col.umbrellaBaseM());
+            c.loftedAshKg += out.ashKgPerS * s;
+            world.injection.inject(new ColumnInjection.Lofted(c.vent, c.ventX, c.ventZ, base, ventM + col.topM(), out.ashKgPerS * s,
+                    out.h2oKgPerS * s, out.co2KgPerS * s, out.so2KgPerS * s, out.h2sKgPerS * s, out.hclKgPerS * s, out.hfKgPerS * s));
+        }
         if (world.gas != null) {
-            world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.H2O, out.h2oKgPerS * dtS, uid);
-            world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.CO2, out.co2KgPerS * dtS, uid);
-            world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.SO2, out.so2KgPerS * dtS, uid);
-            world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.H2S, out.h2sKgPerS * dtS, uid);
+            world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.H2O, out.h2oKgPerS * dtS * stay, uid);
+            world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.CO2, out.co2KgPerS * dtS * stay, uid);
+            world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.SO2, out.so2KgPerS * dtS * stay, uid);
+            world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.H2S, out.h2sKgPerS * dtS * stay, uid);
         }
         if (world.water != null && env.aquiferInflowKgPerS() > 0)
             world.water.withdrawKg(c.ventX, c.ventZ, env.aquiferInflowKgPerS() * eruptingS, WaterBudget.Use.CONDUIT);

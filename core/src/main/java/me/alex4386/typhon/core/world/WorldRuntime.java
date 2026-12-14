@@ -199,6 +199,7 @@ public final class WorldRuntime implements AutoCloseable {
         this.plumbing = new PlumbingWorld(heat, this::domainAt, domains, surface, water, gas, service, store);
         plumbing.bottomY(this::sourceY);
         plumbing.terrain(terrain);
+        plumbing.atmosphere(atmosphere);
         plumbing.standingWater((x, z) -> reads.cached(x, z) ? reads.water(x, z) : 0);
         heat.bottom(plumbing);
         this.lava = store == null ? new LavaWorld(reads) : new LavaWorld(reads, store);

@@ -302,8 +302,6 @@ public final class Settings {
             "Stress at which melt breaks like glass instead of flowing");
     public static final Setting CONDUIT_DOME_VISCOSITY = conduit("domeViscosity", 1, 1e20, 1e9, "Pa·s",
             "Lava viscosity at which it piles up as a dome instead of flowing away");
-    public static final Setting CONDUIT_COLLAPSE_RICHARDSON = conduit("collapseRichardson", 1e-6, 100, 0.03, "ratio",
-            "Source Richardson number at which half of an eruption column collapses");
     public static final Setting CONDUIT_FOUNTAIN_OPACITY_RATE = conduit("fountainOpacityRate", 1, 1e12, 1e5, "kg/s",
             "Mass rate at which a lava fountain shields its own interior from cooling");
     public static final Setting CONDUIT_WATER_ACCESS = conduit("waterAccess", 0, 1, 0.1, "fraction",
@@ -321,8 +319,6 @@ public final class Settings {
             "Spread of the log-normal fragment sizes");
     public static final Setting CLAST_BOMB_SIZE = clast("bombSize", 1e-3, 10, 0.064, "m",
             "Size above which a fragment is a bomb");
-    public static final Setting CLAST_PDC_FINES_SIZE = clast("pdcFinesSize", 1e-6, 1, 1e-3, "m",
-            "Fragments finer than this stay in a pyroclastic flow");
     public static final Setting CLAST_DENSITY = clast("density", 100, 4000, 1500, "kg/m³",
             "Density of the fragments");
     public static final Setting CLAST_DRAG = clast("drag", 0.01, 10, 1, "ratio",
@@ -331,6 +327,16 @@ public final class Settings {
             "Specific heat of the fragments");
     public static final Setting CLAST_HEAT_TRANSFER = clast("heatTransfer", 1, 1e5, 700, "W/m²/K",
             "Heat a flying fragment loses per area and kelvin");
+
+    /** Radial entrainment coefficient α of the eruption column (Morton, Taylor &amp; Turner 1956; about 0.1, Bursik 2001). */
+    public static final Setting COLUMN_ENTRAINMENT = column("entrainment", 0.01, 0.5, 0.1, "ratio",
+            "How fast the eruption column draws in air at its edge, as a share of its rise speed");
+    /** Cross-wind entrainment coefficient β (Bursik 2001; a calibration, 0.3 to 1 in the literature). */
+    public static final Setting COLUMN_WIND_ENTRAINMENT = column("windEntrainment", 0, 2, 0.5, "ratio",
+            "How fast the eruption column draws in air from a cross wind, as a share of the wind");
+    /** Shape factor λ of the umbrella cloud's spreading (Suzuki &amp; Koyaguchi 2009; Costa et al. 2013, flagged verify). */
+    public static final Setting COLUMN_UMBRELLA_SHAPE = column("umbrellaShape", 0.01, 2, 0.2, "ratio",
+            "Shape factor of the umbrella cloud's spreading at its neutral height");
 
     /** History a Gaia site is run through before players meet it: a boundary condition. */
     public static final Setting GAIA_SITE_AGE = register(Setting.number("gaia.siteAge",
@@ -448,6 +454,10 @@ public final class Settings {
 
     private static Setting conduit(String name, double min, double max, double builtIn, String unit, String description) {
         return register(Setting.number("conduit." + name, Apply.LIVE, Scope.VOLCANO, min, max, builtIn, unit, description));
+    }
+
+    private static Setting column(String name, double min, double max, double builtIn, String unit, String description) {
+        return register(Setting.number("column." + name, Apply.LIVE, Scope.VOLCANO, min, max, builtIn, unit, description));
     }
 
     private static Setting clast(String name, double min, double max, double builtIn, String unit, String description) {

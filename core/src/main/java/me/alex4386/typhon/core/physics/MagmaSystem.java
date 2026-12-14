@@ -111,7 +111,7 @@ public final class MagmaSystem {
                     classifier.reset();
                 }
                 dt = r.left;
-                if (now.drainM3PerS > 0) now.scaleRates(imposed / now.drainM3PerS);
+                if (now.drainM3PerS > 0) Conduit.column(now.scaleRates(imposed / now.drainM3PerS), env.air(), c);
                 feed.withdraw(imposed * dt, now);
                 eruptedM3 += imposed * dt;
                 eruptionElapsedS += dt;

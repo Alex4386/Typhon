@@ -139,7 +139,6 @@ public final class StyleSolver {
         if (cause == Cause.PHREATOMAGMATIC && !wet)
             return new Infeasible("no water reaches this vent", "standing water over the vent, or groundwater entering the conduit");
         Point best = null, nearest = null;
-        Style[] seen = new Style[1];
         double startMelt = 1 - Math.clamp(start.crystalFraction(), 0, 1);
         double[] silicas = at.fixedMagma() ? new double[] {start.silicaWt()} : SILICA;
         double[] waters = at.fixedMagma() ? new double[] {start.waterWt()} : WATER;
@@ -155,7 +154,7 @@ public final class StyleSolver {
                             p.melt = melt;
                             p.pressure = pressure * at.maxOverpressurePa();
                             p.radius = radius;
-                            evaluate(p, target, cause, intensityKgPerS, env, at, start, seen);
+                            evaluate(p, target, cause, intensityKgPerS, env, at, start);
                             if (p.score > Double.NEGATIVE_INFINITY && (best == null || p.score > best.score)) best = p;
                             if (p.out != null && (nearest == null || p.out.massRateKgPerS > nearest.out.massRateKgPerS)) nearest = p;
                         }
@@ -163,7 +162,11 @@ public final class StyleSolver {
                 }
             }
         }
-        if (best == null) return infeasible(target, cause, nearest, at);
+        if (best == null) {
+            // the strongest flow found, with its column, for the answer
+            if (nearest != null) Conduit.column(nearest.out, env.air(), at.config());
+            return infeasible(target, cause, nearest, at);
+        }
         // pattern search: each unknown in turn, the step halved when no neighbour is better
         double[] step = {2, 0.5, 0.08, 0.15, 0.3}; // silica wt%, water (relative), melt share, pressure (relative), radius (relative)
         for (int round = 0; round < 24; round++) {
@@ -178,7 +181,7 @@ public final class StyleSolver {
                         case 3 -> p.pressure = Math.clamp(p.pressure * (1 + sign * step[3]), 1e4, at.maxOverpressurePa());
                         default -> p.radius = Math.clamp(p.radius * (1 + sign * step[4]), 0.5, 100);
                     }
-                    evaluate(p, target, cause, intensityKgPerS, env, at, start, seen);
+                    evaluate(p, target, cause, intensityKgPerS, env, at, start);
                     if (p.score > best.score) {
                         best = p;
                         improved = true;
@@ -194,8 +197,7 @@ public final class StyleSolver {
     }
 
     /** Scores one configuration: its margin inside the target style, less a small price for leaving the start; −∞ outside the style or the box. */
-    private static void evaluate(Point p, Style target, Cause cause, double intensity, VentEnvironment env, Conditions at, Magma start,
-                                 Style[] seen) {
+    private static void evaluate(Point p, Style target, Cause cause, double intensity, VentEnvironment env, Conditions at, Magma start) {
         double lithostatic = at.config().atmosphericPressurePa + at.crustDensityKgPerM3() * Magma.GRAVITY * at.lengthM();
         double feedPressure = lithostatic + p.pressure;
         Magma m;
@@ -211,21 +213,22 @@ public final class StyleSolver {
             m = new Magma(p.silica, t, water, co2, start.sulfurWt(), 1 - p.melt, start.metals());
         }
         ConduitInput in = new ConduitInput(at.lengthM(), p.radius, at.crustDensityKgPerM3(), at.config());
-        VentOutput o = Conduit.solve(in, m, p.pressure, env);
+        // the conduit first; its column only where the style can still come out (the column splits the products,
+        // it changes neither the mass rate, the viscosity nor the water)
+        VentOutput o = Conduit.flow(in, m, p.pressure, env);
         if (!(o.massRateKgPerS > 0)) return;
         p.out = o;
         p.magma = m;
         // the radius has to be one the conduit's heat balance can hold open
         if (o.ascentSpeedMPerS < in.freezingSpeedMPerS()) return;
-        Style style = EruptionClassifier.style(o);
-        seen[0] = style;
-        if (style != target) return;
+        if (!EruptionClassifier.possible(target, o.exitViscosityPaS)) return;
         if (cause != null && (o.wetKgPerS >= 0.5 * o.massRateKgPerS ? Cause.PHREATOMAGMATIC : Cause.MAGMATIC) != cause) return;
+        if (intensity == intensity && Math.abs(Math.log10(o.massRateKgPerS / intensity)) > 0.5) return;
+        Conduit.column(o, env.air(), at.config());
+        if (EruptionClassifier.style(o) != target) return;
         double margin = EruptionClassifier.margin(o);
         if (intensity == intensity) {
-            double off = Math.abs(Math.log10(o.massRateKgPerS / intensity));
-            if (off > 0.5) return;
-            margin -= off;
+            margin -= Math.abs(Math.log10(o.massRateKgPerS / intensity));
         } else {
             // no intensity asked: inside the style's observed range, as near as the conduit allows (never refused for it);
             // within the range the configuration deepest inside the style wins

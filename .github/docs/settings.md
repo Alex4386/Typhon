@@ -92,7 +92,6 @@ Every setting is looked up through four layers:
 | `conduit.criticalGraetz` | 10 | ratio | live | volcano | Graetz number below which rising magma freezes in the conduit: the end of an eruption. |
 | `conduit.brittleStress` | 100000000 | Pa | live | volcano | Stress at which melt breaks like glass instead of flowing (Papale 1999): brittle fragmentation makes fine ash. |
 | `conduit.domeViscosity` | 1000000000 | Pa·s | live | volcano | Lava viscosity at which lava piles up as a dome instead of flowing away. |
-| `conduit.collapseRichardson` | 0.03 | ratio | live | volcano | Source Richardson number at which half of an eruption column collapses into pyroclastic flows (a lumped stand-in for Woods 1988). |
 | `conduit.fountainOpacityRate` | 100000 | kg/s | live | volcano | Mass rate at which a lava fountain shields its own interior from cooling. |
 | `conduit.waterAccess` | 0.1 | fraction | live | volcano | Share of the water flowing over a submerged vent's rim that mixes with the magma. |
 | `conduit.optimalWaterRatio` | 0.3 | kg/kg | live | volcano | Water to magma mass ratio of the most violent steam explosions (Sheridan & Wohletz 1983). |
@@ -101,11 +100,13 @@ Every setting is looked up through four layers:
 | `clast.fluidMedian` | 0.05 | m | live | volcano | Median size of fluid spatter. |
 | `clast.sigmaPhi` | 2 | phi | live | volcano | Spread of the log-normal fragment sizes. |
 | `clast.bombSize` | 0.064 | m | live | volcano | Size above which a fragment counts as a bomb. |
-| `clast.pdcFinesSize` | 0.001 | m | live | volcano | Fragments finer than this stay in a pyroclastic flow. |
 | `clast.density` | 1500 | kg/m³ | live | volcano | Density of the fragments; also what turns erupted mass into blocks owed to the world. |
 | `clast.drag` | 1 | ratio | live | volcano | Drag coefficient of a flying fragment. |
 | `clast.heatCapacity` | 1200 | J/kg/K | live | volcano | Specific heat of the fragments. |
 | `clast.heatTransfer` | 700 | W/m²/K | live | volcano | Heat a flying fragment loses per area and kelvin. |
+| `column.entrainment` | 0.1 | ratio | live | volcano | How fast the eruption column draws in air at its edge, as a share of its rise speed (Morton, Taylor & Turner 1956). More air makes the column lighter and lower. |
+| `column.windEntrainment` | 0.5 | ratio | live | volcano | How fast the column draws in air from a cross wind, as a share of the wind (Bursik 2001; 0.3 to 1 in the literature). |
+| `column.umbrellaShape` | 0.2 | ratio | live | volcano | Shape factor of the umbrella cloud spreading at the column's neutral height (Suzuki & Koyaguchi 2009). |
 | `gaia.siteAge` | 10000 | yr | live | world | The years of history a volcano that Gaia creates lives through before players meet it: a sprint in the background, through eruptions, which places no blocks. |
 | `world.blockWrites` | 800 | blocks/tick | live | world | The most blocks all of Typhon's engines together write to a world per tick. Lava flows get half, magma a quarter, and surface features and rock alteration an eighth each; a share nobody uses goes to the others. |
 | `scale.sheetDisplayThickness` | 1 | m | live | volcano | Real thickness from which a dike, a sill or a conduit is drawn as blocks, one block thick. Thinner sheets exist in the simulation only. |

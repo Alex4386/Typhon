@@ -47,6 +47,10 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     me.alex4386.typhon.core.terrain.Terrain terrain;
     final Groundwater water;
     final GasField gas;
+    /** The air eruption columns rise through: the world's, set by the runtime; until then the standard atmosphere. */
+    me.alex4386.typhon.core.atmos.Atmosphere atmosphere;
+    /** Where columns leave mass above the tropopause (the upper gas layer, P24); none until one is set. */
+    ColumnInjection injection = ColumnInjection.NONE;
     private final WorldService service;
     private IntSupplier bottomY = () -> -64;
     private StandingWater standing = (x, z) -> 0;
@@ -63,6 +67,21 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
      * @param gas where reservoirs and vents put their gas, or null
      * @param service where the crust column of a site is asked for, or null
      */
+    /** The world's atmosphere: eruption columns rise through it. */
+    public void atmosphere(me.alex4386.typhon.core.atmos.Atmosphere atmosphere) {
+        this.atmosphere = atmosphere;
+    }
+
+    /** Where eruption columns leave the mass they carry above the tropopause. */
+    public void injection(ColumnInjection injection) {
+        this.injection = injection == null ? ColumnInjection.NONE : injection;
+    }
+
+    /** The world's clock (s), NaN before the first step. */
+    double clockS() {
+        return clockS;
+    }
+
     public PlumbingWorld(HeatField heat, HeatField.DomainAt domainAt, Domains domains, SurfaceModel surface, Groundwater water, GasField gas,
                          WorldService service, WorldStore store) {
         this.heat = heat;

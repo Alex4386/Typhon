@@ -11,14 +11,28 @@ public final class Conduit {
     static final double HCL_MOLAR_MASS = 36.46, HF_MOLAR_MASS = 20.006, H2O_MOLAR_MASS = 18.015;
     static final double HCL_PER_CL = HCL_MOLAR_MASS / 35.45, HF_PER_F = HF_MOLAR_MASS / 18.998;
 
+    /**
+     * The conduit's flow and what it turns into at the surface, the eruption column included
+     * ({@link #column}): {@link #flow}, then the column under the vent's air.
+     */
     public static VentOutput solve(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
+        return column(flow(in, m, overpressurePa, env), env.air(), in.config());
+    }
+
+    /**
+     * The conduit's flow and its products without the column: rates, sizes and speeds are those of
+     * {@link #solve}; what goes up the column is in {@link VentOutput#columnKgPerS} and its split into ash
+     * and collapse is not made ({@link VentOutput#ashKgPerS} holds all of it). For searches that need
+     * only the flow (a pressure for a flux, where the flow stops).
+     */
+    public static VentOutput flow(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
         VentOutput o = new VentOutput();
         ConduitConfig c = in.config();
         double crust = in.crustDensityKgPerM3();
         double g = Magma.GRAVITY, r = in.radiusM(), length = in.lengthM(), area = Math.PI * r * r;
         if (!(r > 0 && length > 0)) return o;
         double waterDepth = Math.max(0, env.waterDepthM());
-        double ambient = c.atmosphericPressurePa + c.waterDensityKgPerM3 * g * waterDepth;
+        double ambient = env.air().pressurePa() + c.waterDensityKgPerM3 * g * waterDepth;
         double chamber = ambient + crust * g * length + overpressurePa;
         double rho = m.density(), rt = Magma.WATER_GAS_CONSTANT * m.temperatureK();
         double eta = m.viscosity(Math.min(m.waterWt(), Magma.waterSolubilityWt(chamber)));
@@ -58,7 +72,7 @@ public final class Conduit {
         double main = rising * (1 - segregated);
         double carriedGas = (retainedWt - dissolvedAtVent) / 100;
 
-        double lava = 0, dome = 0, bombs = 0, ash = 0, pdc = 0, jetSpeed = 0, bombSize = c.fluidClastMedianM;
+        double lava = 0, dome = 0, bombs = 0, column = 0, pdc = 0, jetSpeed = 0, bombSize = c.fluidClastMedianM;
         o.grainMedianM = c.fluidClastMedianM;
         o.grainSigmaPhi = c.clastSigmaPhi;
         o.exitGasFraction = carriedGas;
@@ -94,21 +108,16 @@ public final class Conduit {
             double carried = finerThan(c, carriedSize, median);
             o.grainMedianM = median;
             o.carriedSizeM = carriedSize;
-            double jetDensity = 1 / (carriedGas * rt / ambient + (1 - carriedGas) / rho);
-            double richardson = g * r * Math.max(0, jetDensity - c.airDensityKgPerM3)
-                    / (c.airDensityKgPerM3 * jetSpeed * jetSpeed);
-            double collapse = richardson * richardson
-                    / (richardson * richardson + c.collapseRichardson * c.collapseRichardson);
-            // A collapsing column sorts itself: fines run out as pyroclastic flows, the rest falls back.
-            pdc = main * collapse * Math.min(carried, finerThan(c, c.pdcFinesSizeM, median));
-            ash = main * (1 - collapse) * carried;
-            double fallback = main - pdc - ash;
+            // what the jet carries goes up the column; the column decides what of it collapses (Column)
+            column = main * carried;
+            double fallback = main - column;
             bombSize = Math.max(median, carriedSize);
             // Clasts landing still molten weld into lava; a dense fountain shields its interior from cooling.
             double flightTime = 2 * jetSpeed / g * Math.exp(-main / c.fountainOpacityRateKgPerS);
             double coolingTime = c.clastDensityKgPerM3 * c.clastHeatCapacityJPerKgK * bombSize
                     / (6 * c.clastHeatTransferWPerM2K);
             double molten = Math.exp(-flightTime / coolingTime);
+            o.fallMoltenShare = molten;
             lava = fallback * molten;
             bombs = fallback * (1 - molten);
         }
@@ -122,6 +131,7 @@ public final class Conduit {
         bombs += burst;
 
         double erupted = main + burst;
+        double columnGas = column > 0 ? main * carriedGas : 0, columnWater = 0, columnMedian = o.grainMedianM;
         double aquifer = Math.max(0, env.aquiferInflowKgPerS());
         if (waterDepth > 0 || aquifer > 0) {
             // Magma–water explosivity peaks at a water/magma ratio near 0.3 (Sheridan & Wohletz 1983)
@@ -136,14 +146,30 @@ public final class Conduit {
             dome *= dry;
             bombs *= dry;
             burst *= dry;
-            ash *= dry;
+            column *= dry;
+            columnGas *= dry;
             pdc *= dry;
-            double surge = erupted * wet * ratio / (ratio + 1); // wet fallout and base surges
-            pdc += surge;
-            ash += erupted * wet - surge;
+            // the magma the water fragmented goes up the column with that water and its own gas; the
+            // column's heat balance decides whether it rises or collapses (Koyaguchi & Woods 1996)
+            // water fragments melt brittly, by thermal shock, into fine ash (Wohletz 1983; flagged: the brittle ash median stands
+            // in for it); the column's median is the mass-weighted geometric mean of the two (a lumped mixture)
+            double magmatic = column;
+            column += erupted * wet;
+            columnMedian = Math.exp((magmatic * Math.log(columnMedian) + erupted * wet * Math.log(c.ashMedianM)) / column);
+            columnGas += erupted * wet * carriedGas;
+            columnWater = waterFlux * wet;
             o.wetKgPerS = erupted * wet;
             o.waterMagmaRatio = waterFlux / erupted;
         }
+        o.columnKgPerS = column;
+        o.columnGrainMedianM = columnMedian;
+        o.columnGasKgPerS = columnGas;
+        o.columnWaterKgPerS = columnWater;
+        o.columnTemperatureK = m.temperatureK();
+        // a magmatic jet leaves at its own speed; a steam-blast mixture at its sound speed √(n R T), choked at the
+        // vent (Woods & Bower 1995; flagged: the vent's real geometry is not modelled)
+        double mixtureGas = column > 0 ? (columnGas + columnWater) / (column + columnWater) : 0;
+        o.columnSpeedMPerS = jetSpeed > 0 ? jetSpeed : Math.sqrt(mixtureGas * Magma.WATER_GAS_CONSTANT * m.temperatureK());
 
         o.massRateKgPerS = erupted;
         o.lavaKgPerS = lava;
@@ -152,10 +178,9 @@ public final class Conduit {
         o.burstKgPerS = burst;
         o.bombDiameterM = bombSize;
         o.bombsPerS = bombs / (c.clastDensityKgPerM3 * Math.PI / 6 * bombSize * bombSize * bombSize);
-        o.ashKgPerS = ash;
+        o.ashKgPerS = column;
         o.pdcKgPerS = pdc;
-        // Plume height from the dense-rock volume rate: H = 2.00 V^0.241 km (Mastin et al. 2009).
-        o.plumeHeightM = ash > 0 ? 2000 * Math.pow(ash / rho, 0.241) : 0;
+        o.domeCollapseKgPerS = pdc;
         o.fountainHeightM = jetSpeed * jetSpeed / (2 * g);
         o.h2oKgPerS = slugGas + main * gasFraction;
         // CO2 is all but insoluble at the vent; sulfur leaves by its gas/melt partition into the gas that left.
@@ -183,6 +208,55 @@ public final class Conduit {
         o.drivingPressurePa = drive;
         o.drainM3PerS = erupted / rho;
         return o;
+    }
+
+    /**
+     * Solves the eruption column of an output under the air over its vent ({@link Column}) and splits
+     * what went up into ash (the buoyant column) and collapse (pyroclastic density currents). Sets the
+     * column's top and neutral heights. Call again after {@link VentOutput#scaleRates}.
+     */
+    public static VentOutput column(VentOutput o, Column.Air air, ConduitConfig c) {
+        // what an earlier split let fall back is taken out again, so that the split can be made again
+        fall(o, -o.columnFallKgPerS, c);
+        double up = o.columnKgPerS;
+        o.column = null;
+        o.plumeHeightM = o.neutralHeightM = 0;
+        o.pdcKgPerS = o.domeCollapseKgPerS;
+        o.ashKgPerS = 0;
+        if (!(up > Column.MIN_SOURCE_KG_PER_S)) {
+            o.pdcKgPerS += Math.max(0, up); // a trace too small to rise: it settles with the flows
+            return o;
+        }
+        double solids = up * (1 - Math.clamp(o.exitGasFraction, 0, 1));
+        Column.Result r = Column.solve(new Column.Source(solids, o.columnGasKgPerS, o.columnWaterKgPerS, o.columnSpeedMPerS, o.columnTemperatureK,
+                c.clastHeatCapacityJPerKgK, c.clastDensityKgPerM3, c.columnEntrainment, c.columnWindEntrainment, o.columnGrainMedianM,
+                o.grainSigmaPhi, o.carriedSizeM > 0 ? o.carriedSizeM : Double.POSITIVE_INFINITY, c.clastDragCoefficient), air);
+        if (r == null) {
+            // nothing drives it up: it slumps from the vent as a density current
+            o.pdcKgPerS += up;
+            return o;
+        }
+        o.column = r;
+        double falling = solids * r.fallShare();
+        fall(o, falling, c);
+        o.pdcKgPerS += up * r.collapseShare();
+        o.ashKgPerS = Math.max(0, up * (1 - r.collapseShare()) - falling);
+        o.plumeHeightM = r.topM();
+        o.neutralHeightM = r.neutralM();
+        return o;
+    }
+
+    /** Books clasts falling back from the column (kg/s; negative takes them out) as lava and bombs. */
+    private static void fall(VentOutput o, double kgPerS, ConduitConfig c) {
+        if (kgPerS == 0) return;
+        double molten = o.fallMoltenShare, d = o.bombDiameterM;
+        o.lavaKgPerS += kgPerS * molten;
+        o.bombKgPerS += kgPerS * (1 - molten);
+        if (d > 0) o.bombsPerS += kgPerS * (1 - molten) / (c.clastDensityKgPerM3 * Math.PI / 6 * d * d * d);
+        o.columnFallKgPerS += kgPerS;
+        // they leave with the jet: the bombs' launch speed is the jet's and the bursts' by mass, as before
+        double jet = o.bombKgPerS - o.burstKgPerS;
+        o.bombSpeedMPerS = o.bombKgPerS > 0 ? (jet * o.jetSpeedMPerS + o.burstKgPerS * o.burstSpeedMPerS) / o.bombKgPerS : 0;
     }
 
     /** Mean speed (m/s) under a pressure gradient (Pa/m): laminar (Poiseuille) plus turbulent wall friction. */

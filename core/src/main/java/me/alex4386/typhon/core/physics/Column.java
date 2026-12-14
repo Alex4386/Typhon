@@ -1,0 +1,622 @@
+package me.alex4386.typhon.core.physics;
+
+import me.alex4386.typhon.core.atmos.Atmosphere;
+import me.alex4386.typhon.core.atmos.AtmosphereInput;
+
+import java.util.Arrays;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * The eruption column over a vent: a one-dimensional steady integral plume (Morton, Taylor &amp; Turner
+ * 1956; Woods 1988), bent over by the wind (Bursik 2001). Pure: what goes in is a {@link Source} and the
+ * {@link Air} over the vent, what comes out is a {@link Result}.
+ *
+ * <p>Along the plume's axis it carries the mass flux Q = π ρ U r², the momentum flux (two horizontal
+ * components and the vertical one) and the enthalpy flux. Air comes in at the edge at the speed
+ * U_e = α |U − V·t| + β |V × t| (t the axis, V the wind; Bursik 2001); it brings the wind's momentum and
+ * its own enthalpy. Gravity acts on the density difference; the enthalpy loses the potential energy the
+ * mixture gains (Woods 1988, eq. 3; kinetic energy left out). The mixture is ash in thermal equilibrium
+ * with magmatic vapour and air, ideal gases, at the air's pressure.
+ *
+ * <p>What comes out of the equations, with no threshold of our own:
+ * <ul>
+ * <li>collapse: the jet's vertical momentum runs out while it is still denser than the air;
+ * <li>the neutral height H_b, where the rising plume becomes as dense as the air again; the umbrella
+ *     spreads there;
+ * <li>the top H_t, where the vertical momentum is spent above H_b.
+ * </ul>
+ *
+ * <p>Partial collapse (owner decision D3): laboratory jets split into a buoyant column and a collapsing
+ * fountain where the top-hat model says total collapse (Carazzo, Kaminski &amp; Tait 2008, EGU abstract
+ * EGU2008-A-05573: the top-hat limit is the last condition of a fully buoyant column, not the first of
+ * a fountain). Across that band the column here carries the largest share of the source it can keep
+ * buoyant (same exit speed and temperature, a smaller mass flux); the rest collapses. Flagged: the far
+ * edge of the band is not checked against the full text of Carazzo et al. 2008.
+ *
+ * <p>Water: external water mixes into the source and takes its heat, first to boil, then as vapour
+ * (Koyaguchi &amp; Woods 1996). A wet source is cooler and denser and collapses sooner; with enough water
+ * some stays liquid. No phase change of water further up (flagged: moist convection, Woods 1993).
+ *
+ * <p>Cost: about 200 to 500 RK4 steps; a collapsing source adds a bisection of short runs. Results are
+ * cached on quantised inputs, and the quantised inputs are what is solved, so a result never depends
+ * on what was solved before.
+ */
+public final class Column {
+    private Column() {}
+
+    /** Gravity (m/s²) and the gas constants of air and water vapour (J/kg/K). */
+    public static final double G = Magma.GRAVITY, R_AIR = Atmosphere.R_AIR, R_VAPOUR = Magma.WATER_GAS_CONSTANT;
+    /** Specific heat of dry air at constant pressure (J/kg/K). */
+    public static final double C_AIR = 1005;
+    /**
+     * Specific heat of water vapour (J/kg/K): 2.0 to 2.3 kJ/kg/K between 400 and 1300 K at one bar
+     * (steam tables); 2000 is the low end (flagged estimate, the ash's heat dominates the mixture).
+     */
+    public static final double C_VAPOUR = 2000;
+    /** Specific heat of liquid water (J/kg/K), its latent heat at boiling (J/kg), boiling point (K), density (kg/m³). */
+    public static final double C_WATER = 4186, LATENT_J_PER_KG = 2.26e6, BOILING_K = 373.15, WATER_DENSITY = 1000;
+    /** Points of the centreline a {@link Result} keeps (dx, dz, height, radius each). */
+    public static final int CENTRELINE = 16;
+    /** Bisection steps on the buoyant share: about 0.3 % in the logarithm of the share (numerical). */
+    static final int BISECTIONS = 12;
+    /** The smallest buoyant share looked for; below it the column collapses whole (numerical). */
+    static final double MIN_SHARE = 1e-6;
+    /**
+     * RK4 step: a share of the plume radius, and a share of the length over which the mass or the rise
+     * momentum would change by itself (the second keeps the step short where a jet stalls and its radius
+     * grows without bound); bounds in metres. Numerical.
+     */
+    static final double STEP_RADII = 0.5, STEP_CHANGE = 0.25, MAX_STEP_M = 250, MIN_STEP_M = 0.25;
+    static final int MAX_STEPS = 20_000;
+    /**
+     * Relative width of the quantisation buckets of the cache (1 %; numerical: a column's height moves by
+     * about a quarter of that), and the most results kept.
+     */
+    static final double BUCKET = 0.01;
+    static final int CACHE_SIZE = 4096;
+    /** Smallest source solved (kg/s): a gram a second; below it the arithmetic underflows (numerical). */
+    public static final double MIN_SOURCE_KG_PER_S = 1e-3;
+
+    private static final ConcurrentHashMap<Key, Result> CACHE = new ConcurrentHashMap<>();
+
+    /**
+     * What leaves the vent into the column.
+     *
+     * @param solidsKgPerS ash and lapilli (kg/s)
+     * @param gasKgPerS magmatic gas, taken as water vapour (kg/s)
+     * @param waterKgPerS external water mixed in at the vent (kg/s), liquid at the air's temperature
+     * @param speedMPerS exit speed, decompressed to the air's pressure (m/s)
+     * @param temperatureK of the magma (K)
+     * @param solidHeatCapacity of the clasts (J/kg/K)
+     * @param solidDensity of the clasts (kg/m³)
+     * @param entrainment α, radial entrainment (Morton et al. 1956)
+     * @param windEntrainment β, entrainment by the cross wind (Bursik 2001)
+     * @param grainMedianM median of the clasts' log-normal sizes (m)
+     * @param grainSigmaPhi their sorting (φ units)
+     * @param grainMaxM the largest clast the column gets (m): the jet's sieve truncates the sizes there;
+     *        infinite for none
+     * @param dragCoefficient of the clasts (Newton drag)
+     */
+    public record Source(double solidsKgPerS, double gasKgPerS, double waterKgPerS, double speedMPerS, double temperatureK,
+                         double solidHeatCapacity, double solidDensity, double entrainment, double windEntrainment,
+                         double grainMedianM, double grainSigmaPhi, double grainMaxM, double dragCoefficient) {
+        Source scaled(double k) {
+            return new Source(solidsKgPerS * k, gasKgPerS * k, waterKgPerS * k, speedMPerS, temperatureK, solidHeatCapacity, solidDensity,
+                    entrainment, windEntrainment, grainMedianM, grainSigmaPhi, grainMaxM, dragCoefficient);
+        }
+
+        Source withSolids(double kgPerS) {
+            return new Source(kgPerS, gasKgPerS, waterKgPerS, speedMPerS, temperatureK, solidHeatCapacity, solidDensity, entrainment,
+                    windEntrainment, grainMedianM, grainSigmaPhi, grainMaxM, dragCoefficient);
+        }
+
+        Source quantised() {
+            return new Source(q(solidsKgPerS), q(gasKgPerS), q(waterKgPerS), q(speedMPerS), Math.rint(temperatureK), solidHeatCapacity,
+                    solidDensity, entrainment, windEntrainment, q(grainMedianM), Math.rint(grainSigmaPhi * 100) / 100,
+                    grainMaxM == Double.POSITIVE_INFINITY ? grainMaxM : q(grainMaxM), dragCoefficient);
+        }
+
+        private static double q(double v) {
+            if (!(v > 0)) return 0;
+            return Math.exp(Math.rint(Math.log(v) / BUCKET) * BUCKET);
+        }
+
+        /**
+         * Mass share of the clasts the column can hold up at a rise speed w in air of density ρa: those whose
+         * terminal velocity √(4 ρs g d / (3 C_d ρa)) is below w (Newton drag), from the log-normal sizes
+         * truncated at {@link #grainMaxM}.
+         */
+        double supported(double w, double rhoA) {
+            if (!(grainMedianM > 0) || !(grainSigmaPhi > 0)) return 1;
+            double size = 3 * dragCoefficient * rhoA * w * w / (4 * solidDensity * G);
+            if (!(size > 0)) return 0;
+            if (size >= grainMaxM) return 1;
+            double all = grainMaxM > 0 ? finerThan(grainMaxM) : 1;
+            return all > 0 ? Math.min(1, finerThan(size) / all) : 1;
+        }
+
+        /** Mass share of the untruncated log-normal sizes finer than d. */
+        private double finerThan(double d) {
+            if (d == Double.POSITIVE_INFINITY) return 1;
+            double z = Math.log(d / grainMedianM) / Math.log(2) / grainSigmaPhi;
+            return 0.5 * (1 + erf(z / Math.sqrt(2)));
+        }
+    }
+
+    /** Abramowitz &amp; Stegun 7.1.26, |error| &lt; 1.5e-7. */
+    static double erf(double x) {
+        double t = 1 / (1 + 0.3275911 * Math.abs(x));
+        double y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+        return x >= 0 ? y : -y;
+    }
+
+    /**
+     * The column: what collapsed, how high it rose, its umbrella. Heights and offsets are metres from the
+     * vent; the centreline is {@link #CENTRELINE} points of (dx, dz, height, radius), from the vent to the top.
+     *
+     * @param collapseShare share of the source's mass that collapses into pyroclastic density currents
+     * @param fallShare share of the source's clasts the jet cannot lift into the buoyant column: they fall
+     *        back around the vent as a fountain's do
+     * @param topM H_t: highest the column reaches (the fountain's height where it all collapses)
+     * @param neutralM H_b: where the umbrella spreads (0 where nothing stays buoyant)
+     * @param neutralRadiusM the plume's radius at H_b
+     * @param umbrellaM3PerS volume flux into the umbrella
+     * @param buoyancyFrequency N of the air at H_b (1/s)
+     * @param windXMPerS,windZMPerS the wind at H_b, which carries the umbrella
+     * @param tropopauseM the tropopause above the vent
+     * @param stratosphereShare share of the umbrella's mass above the tropopause
+     * @param sourceRadiusM radius of the decompressed jet at the vent
+     * @param sourceTemperatureK of the mixture at the vent, after any external water took its heat
+     * @param liquidShare of the external water, the share left liquid at the vent
+     */
+    public record Result(Source source, Air air, double collapseShare, double fallShare, double topM, double neutralM, double neutralRadiusM,
+                         double umbrellaM3PerS, double buoyancyFrequency, double windXMPerS, double windZMPerS, double tropopauseM,
+                         double stratosphereShare, double sourceRadiusM, double sourceTemperatureK, double liquidShare, float[] centreline) {
+        /** Whether part of the column stays buoyant and spreads as an umbrella. */
+        public boolean buoyant() {
+            return neutralM > 0;
+        }
+
+        /** Bottom of the umbrella (m above the vent): as far below H_b as its top is above it (flagged estimate). */
+        public double umbrellaBaseM() {
+            return Math.max(0, 2 * neutralM - topM);
+        }
+
+        /** Thickness of the umbrella (m). */
+        public double umbrellaThicknessM() {
+            return buoyant() ? topM - umbrellaBaseM() : 0;
+        }
+
+        /**
+         * Radius of the umbrella after it has been fed for {@code ageS}: a buoyancy-driven intrusion fed at a
+         * constant rate, R = (3 λ N q / 2π)^{1/3} t^{2/3} (Woods &amp; Kienle 1994; Costa et al. 2013, λ
+         * <b>verify</b>), no smaller than the plume at H_b.
+         */
+        public double umbrellaRadiusM(double ageS, double lambda) {
+            if (!buoyant() || !(ageS > 0)) return buoyant() ? neutralRadiusM : 0;
+            double k = Math.cbrt(3 * lambda * buoyancyFrequency * umbrellaM3PerS / (2 * Math.PI));
+            return Math.max(neutralRadiusM, k * Math.pow(ageS, 2.0 / 3));
+        }
+
+        /**
+         * How far upwind the umbrella front gets (m): where its spreading speed dR/dt = (2/3) K t^{-1/3} falls
+         * to the wind at H_b; infinite in calm air.
+         */
+        public double upwindReachM(double lambda) {
+            if (!buoyant()) return 0;
+            double wind = Math.hypot(windXMPerS, windZMPerS);
+            double k = Math.cbrt(3 * lambda * buoyancyFrequency * umbrellaM3PerS / (2 * Math.PI));
+            if (!(wind > 0)) return Double.POSITIVE_INFINITY;
+            double t = Math.pow(2 * k / (3 * wind), 3);
+            return Math.max(neutralRadiusM, k * Math.pow(t, 2.0 / 3));
+        }
+    }
+
+    private record Key(Source source, Air air) {}
+
+    /** The column of a source under the air over its vent; null where nothing goes up. */
+    public static Result solve(Source source, Air air) {
+        if (source == null || air == null) return null;
+        Source s = source.quantised();
+        if (!(s.solidsKgPerS + s.gasKgPerS > MIN_SOURCE_KG_PER_S) || !(s.speedMPerS > 0)) return null;
+        Key key = new Key(s, air);
+        Result r = CACHE.get(key);
+        if (r != null) return r;
+        r = compute(s, air);
+        if (CACHE.size() >= CACHE_SIZE) CACHE.clear();
+        CACHE.put(key, r);
+        return r;
+    }
+
+    /** Solves without the cache (benchmarks and the cache-independence test). */
+    static Result uncached(Source source, Air air) {
+        Source s = source.quantised();
+        if (!(s.solidsKgPerS + s.gasKgPerS > 0) || !(s.speedMPerS > 0)) return null;
+        return compute(s, air);
+    }
+
+    /** The column of a source with its mass rates scaled by {@code k}: the forecast's range. */
+    public static Result rescaled(Result r, double k) {
+        return r == null ? null : solve(r.source.scaled(k), r.air);
+    }
+
+    private static Result compute(Source s, Air air) {
+        Run run = new Run(s, air, true);
+        double collapse = 0;
+        Source up = s;
+        if (run.collapsed) {
+            // partial collapse: the largest share of the source that stays buoyant at the same exit conditions
+            double lo = Math.log(MIN_SHARE), hi = 0;
+            if (!new Run(s.scaled(MIN_SHARE), air, false).buoyantSeen) return run.result(s, 1, 0);
+            for (int i = 0; i < BISECTIONS; i++) {
+                double mid = 0.5 * (lo + hi);
+                if (new Run(s.scaled(Math.exp(mid)), air, false).buoyantSeen) lo = mid;
+                else hi = mid;
+            }
+            double share = Math.exp(lo);
+            double r0 = run.r0;
+            up = s.scaled(share);
+            run = new Run(up, air, true);
+            run.r0 = r0; // the jet at the vent is the whole source's
+            collapse = 1 - share;
+        }
+        // Clasts the column cannot carry to its umbrella fall back around the vent: those falling faster than the plume
+        // rises at its neutral height (Carey & Sparks 1986: a clast leaves the column where its terminal velocity passes
+        // the rise speed; only what reaches H_b spreads with the umbrella). Where below H_b they leave, and so how far out
+        // they land, is not followed (flagged). Their heat leaves with them. One correction step (flagged: not iterated
+        // to a fixed point).
+        double held = run.neutralM > 0 ? up.supported(run.riseAt(run.neutralM), run.airAt(run.neutralM)) : 1;
+        if (held < 1 && up.solidsKgPerS > 0) {
+            double r0 = run.r0;
+            Run kept = new Run(up.withSolids(up.solidsKgPerS * held), air, true);
+            if (!kept.collapsed) {
+                kept.r0 = r0;
+                run = kept;
+            }
+        }
+        return run.result(s, collapse, (1 - collapse) * (1 - held));
+    }
+
+    /** One integration of the plume equations. */
+    private static final class Run {
+        final Air air;
+        final double alpha, beta;
+        /** Fixed fluxes (kg/s): solids, magmatic and boiled vapour, liquid water; their heat capacities (W/K per kg/s). */
+        final double solids, vapour, liquid, cs;
+        final double rhoS;
+        double t0, r0, liquidShare;
+        boolean collapsed, buoyantSeen;
+        /** Rise speed (m/s) and the air's density (kg/m³) at each point of the track. */
+        double[] trackW = new double[256], trackRho = new double[256];
+        double topM, neutralM = 0, neutralRadiusM, neutralQ, neutralBeta;
+        // the track, for the centreline
+        double[] track = new double[4 * 256];
+        int points;
+        final double[] amb = new double[5], ambRecord = new double[5];
+        final double[] y = new double[8], k1 = new double[8], k2 = new double[8], k3 = new double[8], k4 = new double[8], tmp = new double[8];
+        /** Mixture of the last derivative evaluation: density, radius. */
+        double beta0, radius;
+
+        Run(Source s, Air air, boolean full) {
+            this.air = air;
+            this.alpha = s.entrainment;
+            this.beta = s.windEntrainment;
+            this.cs = s.solidHeatCapacity;
+            this.rhoS = s.solidDensity;
+            air.at(0, amb);
+            double ta = amb[0], pa = amb[1], rhoA = amb[2];
+            // the external water takes its heat from the ash and gas (Koyaguchi & Woods 1996)
+            double hot = s.solidsKgPerS * cs + s.gasKgPerS * C_VAPOUR, w = s.waterKgPerS, tm = s.temperatureK, boiled, t;
+            double tw = Math.min(ta, BOILING_K);
+            if (!(w > 0)) {
+                t = tm;
+                boiled = 0;
+            } else {
+                t = (hot * tm - w * (C_WATER * (BOILING_K - tw) + LATENT_J_PER_KG - C_VAPOUR * BOILING_K)) / (hot + w * C_VAPOUR);
+                if (t >= BOILING_K) {
+                    boiled = w;
+                } else {
+                    double spare = hot * (tm - BOILING_K) - w * C_WATER * (BOILING_K - tw);
+                    if (spare >= 0) {
+                        t = BOILING_K;
+                        boiled = Math.min(w, spare / LATENT_J_PER_KG);
+                    } else {
+                        t = (hot * tm + w * C_WATER * tw) / (hot + w * C_WATER);
+                        boiled = 0;
+                    }
+                }
+            }
+            this.solids = s.solidsKgPerS;
+            this.vapour = s.gasKgPerS + boiled;
+            this.liquid = w - boiled;
+            this.liquidShare = w > 0 ? liquid / w : 0;
+            this.t0 = t;
+            double q = solids + vapour + liquid;
+            double rho = 1 / ((vapour * R_VAPOUR * t / pa + solids / rhoS + liquid / WATER_DENSITY) / q);
+            double u = s.speedMPerS;
+            r0 = Math.sqrt(q / (Math.PI * rho * u));
+            y[0] = q;
+            y[1] = 0;
+            y[2] = 0;
+            y[3] = q * u;
+            y[4] = (solids * cs + vapour * C_VAPOUR + liquid * C_WATER) * t;
+            y[5] = y[6] = y[7] = 0;
+            buoyantSeen = rho < rhoA;
+            if (!full && buoyantSeen) return;
+            integrate(full);
+        }
+
+        private void integrate(boolean full) {
+            record(full);
+            derivs(y, k1);
+            double lastExcess = amb[2] - beta0; // ρa − ρ
+            for (int n = 0; n < MAX_STEPS; n++) {
+                double ds = Math.min(STEP_RADII * radius, STEP_CHANGE * Math.min(y[0] / Math.abs(k1[0]), Math.abs(y[3] / k1[3])));
+                ds = ds == ds ? Math.clamp(ds, MIN_STEP_M, MAX_STEP_M) : MIN_STEP_M;
+                double hBefore = y[7], mvBefore = y[3];
+                rk4(ds);
+                derivs(y, k1); // the state's own mixture, for the checks and the next step
+                double excess = amb[2] - beta0;
+                if (excess > 0 && !buoyantSeen) {
+                    buoyantSeen = true;
+                    if (!full) return;
+                }
+                if (buoyantSeen && neutralM == 0 && lastExcess > 0 && excess <= 0) {
+                    double f = lastExcess / (lastExcess - excess);
+                    neutralM = hBefore + f * (y[7] - hBefore);
+                    neutralRadiusM = radius;
+                    neutralQ = y[0];
+                    neutralBeta = beta0;
+                }
+                lastExcess = excess;
+                if (full) record(true);
+                if (y[3] <= 0 && excess > 0 && neutralM == 0) {
+                    // a jet that turns buoyant as its momentum runs out goes on as a lazy plume: restarted at the speed its
+                    // buoyancy gives over its own radius, √(g' r) (numerical; only at the edge of the collapse band)
+                    y[3] = y[0] * Math.sqrt(G * excess / amb[2] * radius);
+                    derivs(y, k1);
+                    lastExcess = excess;
+                    continue;
+                }
+                if (y[3] <= 0) {
+                    double f = mvBefore / (mvBefore - y[3]);
+                    topM = hBefore + f * (y[7] - hBefore);
+                    collapsed = !buoyantSeen;
+                    return;
+                }
+                if (y[7] >= Air.TOP_M) break;
+            }
+            // still rising at the top of the table: the umbrella is taken to spread there
+            topM = y[7];
+            if (buoyantSeen && neutralM == 0) {
+                neutralM = topM;
+                neutralRadiusM = radius;
+                neutralQ = y[0];
+                neutralBeta = beta0;
+            }
+        }
+
+        /** One classical Runge–Kutta step; {@link #k1} already holds the derivative at the current state. */
+        private void rk4(double ds) {
+            for (int i = 0; i < 8; i++) tmp[i] = y[i] + 0.5 * ds * k1[i];
+            derivs(tmp, k2);
+            for (int i = 0; i < 8; i++) tmp[i] = y[i] + 0.5 * ds * k2[i];
+            derivs(tmp, k3);
+            for (int i = 0; i < 8; i++) tmp[i] = y[i] + ds * k3[i];
+            derivs(tmp, k4);
+            for (int i = 0; i < 8; i++) y[i] += ds / 6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
+        }
+
+        /** d/ds of the state: Q, Mx, Mz, Mv, E, x, z, h. Leaves the air in {@link #amb}, density and radius in fields. */
+        private void derivs(double[] s, double[] d) {
+            air.at(s[7], amb);
+            double ta = amb[0], pa = amb[1], rhoA = amb[2], vx = amb[3], vz = amb[4];
+            double q = s[0], a = Math.max(0, q - solids - vapour - liquid);
+            double heat = solids * cs + vapour * C_VAPOUR + liquid * C_WATER + a * C_AIR;
+            double t = s[4] / heat;
+            double gas = (vapour * R_VAPOUR + a * R_AIR) * t / pa;
+            double rho = q / (gas + solids / rhoS + liquid / WATER_DENSITY);
+            double m = Math.sqrt(s[1] * s[1] + s[2] * s[2] + s[3] * s[3]);
+            double u = m / q;
+            double r = Math.sqrt(q / (Math.PI * rho * u));
+            beta0 = rho;
+            radius = r;
+            double tx = s[1] / m, tz = s[2] / m, tv = s[3] / m;
+            double along = vx * tx + vz * tz;
+            double across = Math.sqrt(Math.max(0, vx * vx + vz * vz - along * along));
+            double ue = alpha * Math.abs(u - along) + beta * across;
+            double dq = 2 * Math.PI * r * rhoA * ue;
+            d[0] = dq;
+            d[1] = vx * dq;
+            d[2] = vz * dq;
+            d[3] = Math.PI * r * r * G * (rhoA - rho);
+            d[4] = C_AIR * ta * dq - q * G * tv;
+            d[5] = tx;
+            d[6] = tz;
+            d[7] = tv;
+        }
+
+        private void record(boolean full) {
+            if (!full) return;
+            if (4 * points + 4 > track.length) track = Arrays.copyOf(track, track.length * 2);
+            if (points + 1 > trackW.length) {
+                trackW = Arrays.copyOf(trackW, trackW.length * 2);
+                trackRho = Arrays.copyOf(trackRho, trackRho.length * 2);
+            }
+            track[4 * points] = y[5];
+            track[4 * points + 1] = y[6];
+            track[4 * points + 2] = y[7];
+            track[4 * points + 3] = points == 0 ? r0 : radius;
+            trackW[points] = y[3] / y[0];
+            air.at(y[7], ambRecord);
+            trackRho[points] = ambRecord[2];
+            points++;
+        }
+
+        /** Index and weight of the track around a height. */
+        private double trackAt(double h) {
+            int j = 0;
+            while (j + 1 < points && track[4 * (j + 1) + 2] < h) j++;
+            int k = Math.min(points - 1, j + 1);
+            double h0 = track[4 * j + 2], h1 = track[4 * k + 2];
+            return j + (h1 > h0 ? Math.clamp((h - h0) / (h1 - h0), 0, 1) : 0);
+        }
+
+        double riseAt(double h) {
+            double f = trackAt(h);
+            int j = (int) f, k = Math.min(points - 1, j + 1);
+            return trackW[j] + (f - j) * (trackW[k] - trackW[j]);
+        }
+
+        double airAt(double h) {
+            double f = trackAt(h);
+            int j = (int) f, k = Math.min(points - 1, j + 1);
+            return trackRho[j] + (f - j) * (trackRho[k] - trackRho[j]);
+        }
+
+        Result result(Source s, double collapseShare, double fallShare) {
+            float[] line = new float[4 * CENTRELINE];
+            double top = Math.max(topM, 0);
+            int j = 0;
+            for (int i = 0; i < CENTRELINE; i++) {
+                double h = top * i / (CENTRELINE - 1);
+                while (j + 1 < points && track[4 * (j + 1) + 2] < h) j++;
+                int k = Math.min(points - 1, j + 1);
+                double h0 = track[4 * j + 2], h1 = track[4 * k + 2];
+                double f = h1 > h0 ? Math.clamp((h - h0) / (h1 - h0), 0, 1) : 0;
+                for (int c = 0; c < 4; c++) line[4 * i + c] = (float) (track[4 * j + c] + f * (track[4 * k + c] - track[4 * j + c]));
+            }
+            double n = 0, wx = 0, wz = 0, q = 0, strato = 0;
+            double trop = air.tropopauseM - air.ventM;
+            if (neutralM > 0) {
+                n = air.buoyancyFrequency(neutralM);
+                air.at(neutralM, amb);
+                wx = amb[3];
+                wz = amb[4];
+                q = neutralQ / neutralBeta;
+                double base = Math.max(0, 2 * neutralM - top);
+                strato = top > base ? Math.clamp((top - Math.max(trop, base)) / (top - base), 0, 1) : 0;
+            } else {
+                collapseShare = 1;
+                fallShare = 0;
+            }
+            return new Result(s, air, collapseShare, fallShare, top, neutralM, neutralRadiusM, q, n, wx, wz, trop, strato, r0, t0, liquidShare, line);
+        }
+    }
+
+    /**
+     * The air over one vent, tabulated every {@link #SPACING_M} from the vent to {@link #TOP_M} above it
+     * from the world's {@link Atmosphere} (its own profile and any {@link AtmosphereInput}). Immutable; two
+     * tables of the same values are equal, so a vent whose air did not change is not solved again.
+     */
+    public static final class Air {
+        public static final double SPACING_M = 250, TOP_M = 50_000;
+        static final int LEVELS = (int) (TOP_M / SPACING_M) + 1;
+        /** The ICAO standard atmosphere, calm: 288.15 K at the datum, tropopause at 11 km (ICAO Doc 7488). */
+        public static final Atmosphere.Column ICAO = new Atmosphere.Column(288.15, 0, 11_000, 0, 0, 0, false, 0);
+        /** Standard calm air over a vent at the datum. */
+        public static final Air STANDARD = of(ICAO, null, 0, 0, 0, 0);
+
+        /** The vent above the datum and the tropopause above the datum (m). */
+        public final double ventM, tropopauseM;
+        private final double[] t, p, rho, wx, wz;
+        private final int hash;
+        private final Atmosphere.Column from;
+        private final boolean input;
+
+        private Air(double ventM, double tropopauseM, double[] t, double[] p, double[] rho, double[] wx, double[] wz,
+                    Atmosphere.Column from, boolean input) {
+            this.ventM = ventM;
+            this.tropopauseM = tropopauseM;
+            this.t = t;
+            this.p = p;
+            this.rho = rho;
+            this.wx = wx;
+            this.wz = wz;
+            this.from = from;
+            this.input = input;
+            int h = Double.hashCode(ventM);
+            h = 31 * h + Arrays.hashCode(t);
+            h = 31 * h + Arrays.hashCode(p);
+            h = 31 * h + Arrays.hashCode(wx);
+            h = 31 * h + Arrays.hashCode(wz);
+            this.hash = h;
+        }
+
+        /** Standard calm air over a vent {@code ventM} above the datum. */
+        public static Air standard(double ventM) {
+            return of(ICAO, null, 0, 0, ventM, 0);
+        }
+
+        /** The air of a column of the world over a vent at {@code ventM} above the datum. */
+        public static Air of(Atmosphere.Column column, AtmosphereInput input, int x, int z, double ventM, double timeS) {
+            double[] t = new double[LEVELS], p = new double[LEVELS], rho = new double[LEVELS], wx = new double[LEVELS], wz = new double[LEVELS];
+            Atmosphere.Sample s = new Atmosphere.Sample();
+            double tropopause = Double.NaN;
+            for (int i = 0; i < LEVELS; i++) {
+                Atmosphere.sample(column, input, x, z, ventM + i * SPACING_M, timeS, s);
+                if (i == 0) tropopause = s.tropopauseM;
+                t[i] = s.temperatureK;
+                p[i] = s.pressurePa;
+                rho[i] = s.densityKgPerM3;
+                wx[i] = s.windXMPerS;
+                wz[i] = s.windZMPerS;
+            }
+            return new Air(ventM, tropopause, t, p, rho, wx, wz, column, input != null);
+        }
+
+        /**
+         * {@code previous} where it was made from the same column and vent height with no input (nothing
+         * in it can have changed), else a new table.
+         */
+        public static Air of(Air previous, Atmosphere.Column column, AtmosphereInput input, int x, int z, double ventM, double timeS) {
+            if (previous != null && input == null && !previous.input && previous.ventM == ventM && column.equals(previous.from)) return previous;
+            return of(column, input, x, z, ventM, timeS);
+        }
+
+        /** Temperature, pressure, density and wind (x, z) at a height above the vent into out[0..4]. */
+        public void at(double h, double[] out) {
+            double f = Math.clamp(h, 0, TOP_M) / SPACING_M;
+            int i = Math.min(LEVELS - 2, (int) f);
+            double w = f - i;
+            out[0] = t[i] + w * (t[i + 1] - t[i]);
+            out[1] = p[i] + w * (p[i + 1] - p[i]);
+            out[2] = rho[i] + w * (rho[i + 1] - rho[i]);
+            out[3] = wx[i] + w * (wx[i + 1] - wx[i]);
+            out[4] = wz[i] + w * (wz[i + 1] - wz[i]);
+        }
+
+        /** Air pressure at the vent (Pa). */
+        public double pressurePa() {
+            return p[0];
+        }
+
+        /** Temperature of the air at a height above the vent (K). */
+        public double temperatureK(double h) {
+            double[] out = new double[5];
+            at(h, out);
+            return out[0];
+        }
+
+        /** Brunt–Väisälä frequency at a height above the vent: N² = g/T (dT/dz + g/c_p) (1/s). */
+        public double buoyancyFrequency(double h) {
+            double f = Math.clamp(h, 0, TOP_M) / SPACING_M;
+            int i = Math.min(LEVELS - 2, (int) f);
+            double dt = (t[i + 1] - t[i]) / SPACING_M, temp = t[i] + (f - i) * (t[i + 1] - t[i]);
+            return Math.sqrt(Math.max(0, G / temp * (dt + G / C_AIR)));
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof Air a)) return false;
+            return hash == a.hash && ventM == a.ventM && tropopauseM == a.tropopauseM && Arrays.equals(t, a.t) && Arrays.equals(p, a.p)
+                    && Arrays.equals(wx, a.wx) && Arrays.equals(wz, a.wz);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+    }
+}

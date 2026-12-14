@@ -49,7 +49,7 @@ public final class Decline {
 
     /** Dense-rock flux through the conduit at an overpressure (m³/s); 0 where it would not stay open. */
     public double flowM3PerS(double overpressurePa) {
-        VentOutput o = Conduit.solve(in, magma, overpressurePa, env);
+        VentOutput o = Conduit.flow(in, magma, overpressurePa, env);
         return o.drainM3PerS > 0 && o.ascentSpeedMPerS >= in.freezingSpeedMPerS() ? o.drainM3PerS : 0;
     }
 
@@ -126,7 +126,7 @@ public final class Decline {
     }
 
     private static boolean flows(ConduitInput in, Magma magma, VentEnvironment env, double pa) {
-        VentOutput o = Conduit.solve(in, magma, pa, env);
+        VentOutput o = Conduit.flow(in, magma, pa, env);
         return o.drainM3PerS > 0 && o.ascentSpeedMPerS >= in.freezingSpeedMPerS();
     }
 }

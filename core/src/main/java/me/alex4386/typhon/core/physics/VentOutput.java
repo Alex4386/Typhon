@@ -32,10 +32,29 @@ public final class VentOutput {
     public double fragmentationDepthM, porosity;
     /** Water still dissolved in the melt of the clasts or lava that leave (wt%). */
     public double residualWaterWt;
-    /** Ash carried up by the buoyant column (kg/s) and how high it rises above the vent (m). */
+    /** Ash carried up by the buoyant column (kg/s) and its top H_t above the vent (m; the fountain's top where it all collapses). */
     public double ashKgPerS, plumeHeightM;
-    /** Pyroclastic density currents: column collapse, dome collapse and wet base surges (kg/s). */
+    /** Where the umbrella spreads, H_b above the vent (m; 0 without a buoyant column). */
+    public double neutralHeightM;
+    /** Pyroclastic density currents: column collapse and dome collapse (kg/s). */
     public double pdcKgPerS;
+    /** The part of {@link #pdcKgPerS} from a collapsing dome (kg/s); the rest is column collapse. */
+    public double domeCollapseKgPerS;
+    /**
+     * What leaves the vent into the eruption column: magma (kg/s; split by {@link Column} into ash and
+     * collapse), the free gas and the external water that go with it (kg/s), its exit speed (m/s) and
+     * temperature (K).
+     */
+    public double columnKgPerS, columnGasKgPerS, columnWaterKgPerS, columnSpeedMPerS, columnTemperatureK;
+    /**
+     * Clasts of the column's source the jet could not lift into the buoyant column (kg/s): booked as lava
+     * and bombs, as a fountain's are, by {@link #fallMoltenShare} (the share landing molten).
+     */
+    public double columnFallKgPerS, fallMoltenShare;
+    /** Median clast of what goes up the column (m): the magma's fragments, finer where water fragmented part of it. */
+    public double columnGrainMedianM;
+    /** The column solved over the vent, or null (none, or not solved: {@link Conduit#flow}). */
+    public Column.Result column;
     /** Gas released at the vent (kg/s): the sum of the six species below. */
     public double gasKgPerS;
     /** Water vapour, carbon dioxide, sulfur dioxide and hydrogen sulfide released at the vent (kg/s). */
@@ -75,6 +94,11 @@ public final class VentOutput {
         burstsPerS *= factor;
         ashKgPerS *= factor;
         pdcKgPerS *= factor;
+        domeCollapseKgPerS *= factor;
+        columnKgPerS *= factor;
+        columnGasKgPerS *= factor;
+        columnWaterKgPerS *= factor;
+        columnFallKgPerS *= factor;
         gasKgPerS *= factor;
         h2oKgPerS *= factor;
         co2KgPerS *= factor;
@@ -103,6 +127,12 @@ public final class VentOutput {
             porosity = o.porosity;
             residualWaterWt = o.residualWaterWt;
             plumeHeightM = o.plumeHeightM;
+            neutralHeightM = o.neutralHeightM;
+            column = o.column;
+            columnSpeedMPerS = o.columnSpeedMPerS;
+            columnTemperatureK = o.columnTemperatureK;
+            fallMoltenShare = o.fallMoltenShare;
+            columnGrainMedianM = o.columnGrainMedianM;
             waterMagmaRatio = o.waterMagmaRatio;
             fountainHeightM = o.fountainHeightM;
             exitViscosityPaS = o.exitViscosityPaS;
@@ -119,6 +149,11 @@ public final class VentOutput {
         burstsPerS += weight * o.burstsPerS;
         ashKgPerS += weight * o.ashKgPerS;
         pdcKgPerS += weight * o.pdcKgPerS;
+        domeCollapseKgPerS += weight * o.domeCollapseKgPerS;
+        columnKgPerS += weight * o.columnKgPerS;
+        columnGasKgPerS += weight * o.columnGasKgPerS;
+        columnWaterKgPerS += weight * o.columnWaterKgPerS;
+        columnFallKgPerS += weight * o.columnFallKgPerS;
         gasKgPerS += weight * o.gasKgPerS;
         h2oKgPerS += weight * o.h2oKgPerS;
         co2KgPerS += weight * o.co2KgPerS;

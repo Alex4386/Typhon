@@ -111,6 +111,20 @@ public final class EruptionClassifier {
     }
 
     /**
+     * Whether an output of this viscosity at the vent can be named {@code style} at all, whatever its
+     * product shares: the rule above names fluid magma only Hawaiian, Strombolian or Plinian, and viscous
+     * magma only Vulcanian, Pelean, a dome or Plinian.
+     */
+    public static boolean possible(Style style, double viscosityPaS) {
+        boolean viscous = viscosityPaS >= VISCOUS_MAGMA_PA_S;
+        return switch (style) {
+            case HAWAIIAN, STROMBOLIAN -> !viscous;
+            case VULCANIAN, PELEAN, LAVA_DOME -> viscous;
+            case PLINIAN -> true;
+        };
+    }
+
+    /**
      * How far inside its style's region an output is, in normalised parameters (0 on a boundary): the
      * smallest relative distance to a threshold the rule above tested on the way to its answer.
      */

@@ -3,6 +3,7 @@ package me.alex4386.typhon.core.plumbing;
 import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.lava.LavaRheology;
+import me.alex4386.typhon.core.physics.Column;
 import me.alex4386.typhon.core.physics.Conduit;
 import me.alex4386.typhon.core.physics.ConduitInput;
 import me.alex4386.typhon.core.physics.EruptionClassifier;
@@ -33,14 +34,12 @@ import java.util.Locale;
  *
  * <p>Every figure is a range. Its width is what the reduced model is held to against the exact one
  * (step 6's acceptance test): volumes within a factor {@link Plumbing#COARSE_VOLUME_FACTOR}, and so the
- * times that fill or drain them. A column height follows the mass rate as Q^0.241 (Mastin et al. 2009),
- * so its range is that factor to the 0.241. A lava length is worked out at both ends of the flux range.
+ * times that fill or drain them. A column's top is solved again by the column model at both ends of the
+ * mass-rate range. A lava length is worked out at both ends of the flux range.
  */
 public final class Forecast {
     /** How far ahead the reduced model looks for the next eruption (years): the span {@code SprintBenchmark} holds it to (flagged). */
     public static final double HORIZON_YEARS = 10_000;
-    /** Exponent of the column height in the mass rate, H ∝ Q^0.241 (Mastin et al. 2009, eq. 1). */
-    static final double COLUMN_EXPONENT = 0.241;
     /**
      * Graetz number at which a cooling-limited lava flow stops, about 300 (Pinkerton &amp; Wilson 1994,
      * from Hawaiian and Etnean channel flows; verify). Not {@code conduit.criticalGraetz}: that is the
@@ -276,7 +275,7 @@ public final class Forecast {
                 flank ? place(dx, dz, off) : "the summit")
                 : flank ? String.format(Locale.ROOT, "a flank vent %.0f blocks %s of the main vent", off, compass(dx, dz)) : "the main vent";
         return new Next(Range.factor(m.doneS, factor), m.firstPulseS, Range.factor(m.nextVolumeM3, factor), EruptionClassifier.style(o),
-                column(o.plumeHeightM), lava(p, m.nextMagma, o.lavaM3PerS(), 2 * m.nextConduit.radiusM(), x, z, domain), x, z, flank, turned ? path[2] : Double.NaN, where);
+                column(o), lava(p, m.nextMagma, o.lavaM3PerS(), 2 * m.nextConduit.radiusM(), x, z, domain), x, z, flank, turned ? path[2] : Double.NaN, where);
     }
 
     private static Erupting erupting(Plumbing p, ConduitState c, ScaleDomain domain) {
@@ -288,7 +287,7 @@ public final class Forecast {
         VentOutput now = Conduit.solve(in, magma, c.overpressurePa(), env);
         if (c.manual != null) {
             return new Erupting(c.vent, new Range(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY), Range.NONE,
-                    List.of(new Phase(EruptionClassifier.style(now), 0)), column(now.plumeHeightM), lava(p, magma, now.lavaM3PerS(), 2 * c.radiusM, c.ventX, c.ventZ, domain),
+                    List.of(new Phase(EruptionClassifier.style(now), 0)), column(now), lava(p, magma, now.lavaM3PerS(), 2 * c.radiusM, c.ventX, c.ventZ, domain),
                     "nothing: a user holds it (manual) until stop");
         }
         double start = c.overpressurePa(), capacity = f.capacityM3PerPa();
@@ -298,7 +297,8 @@ public final class Forecast {
         double end = Math.min(start, d.endPa());
         // the styles on the way down, at the decline's own samples, from the top: t(P) = C ∫ dP / (Q − q)
         int n = Decline.SAMPLES;
-        double ds = Math.sqrt(Math.max(0, start - end)) / n, t = 0, peak = now.plumeHeightM;
+        double ds = Math.sqrt(Math.max(0, start - end)) / n, t = 0;
+        VentOutput peak = now;
         boolean endless = false;
         ArrayList<Phase> phases = new ArrayList<>();
         EruptionClassifier.Style last = EruptionClassifier.style(now);
@@ -312,7 +312,7 @@ public final class Forecast {
                 break;
             }
             t += capacity * 2 * s * ds / q;
-            peak = Math.max(peak, o.plumeHeightM);
+            if (o.plumeHeightM > peak.plumeHeightM) peak = o;
             EruptionClassifier.Style style = o.massRateKgPerS > 0 ? EruptionClassifier.style(o) : null;
             if (style != null && style != last) {
                 phases.add(new Phase(style, t));
@@ -342,9 +342,17 @@ public final class Forecast {
         return new Erupting(c.vent, remaining, volume, List.copyOf(phases), column(peak), lava(p, magma, now.lavaM3PerS(), 2 * c.radiusM, c.ventX, c.ventZ, domain), ends);
     }
 
-    private static Range column(double heightM) {
-        if (!(heightM > 0)) return new Range(0, 0, 0);
-        return Range.factor(heightM, Math.pow(Plumbing.COARSE_VOLUME_FACTOR, COLUMN_EXPONENT));
+    /**
+     * The column's top over the mass-rate range: the column model ({@link Column}) solved again at the
+     * output's source scaled down and up by the volume factor, under the same air; the lowest and highest
+     * tops bound it (a heavier source can collapse lower).
+     */
+    private static Range column(VentOutput o) {
+        if (o == null || o.column == null || !(o.plumeHeightM > 0)) return new Range(0, 0, 0);
+        double factor = Plumbing.COARSE_VOLUME_FACTOR;
+        Column.Result lo = Column.rescaled(o.column, 1 / factor), hi = Column.rescaled(o.column, factor);
+        double a = lo == null ? 0 : lo.topM(), b = hi == null ? 0 : hi.topM();
+        return new Range(Math.min(a, b), o.plumeHeightM, Math.max(Math.max(a, b), o.plumeHeightM));
     }
 
     /** The cooling-limited length of the lava (m) over the flux range, in a channel as wide as the vent; NaN without lava. */

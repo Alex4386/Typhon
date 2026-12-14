@@ -42,13 +42,17 @@ public final class ConduitConfig implements Cloneable {
     public double ashMedianM = 5e-4, fluidClastMedianM = 0.05;
     /** Spread of the log-normal clast sizes (phi units), and the size above which clasts are bombs (m). */
     public double clastSigmaPhi = 2, bombSizeM = 0.064;
-    /** Clasts finer than this stay in a pyroclastic flow (m). */
-    public double pdcFinesSizeM = 1e-3;
     public double clastDensityKgPerM3 = 1500, clastDragCoefficient = 1, clastHeatCapacityJPerKgK = 1200;
     /** Heat loss of a flying clast (W/m²/K), and the mass rate at which a fountain shields its interior (kg/s). */
     public double clastHeatTransferWPerM2K = 700, fountainOpacityRateKgPerS = 1e5;
-    /** Source Richardson number g r Δρ/(ρ_air u²) at which half the column collapses (lumped stand-in for Woods 1988). */
-    public double collapseRichardson = 0.03;
+
+    // --- eruption column (Column) ---
+    /** Radial entrainment coefficient α of the plume (Morton, Taylor & Turner 1956; Bursik 2001 about 0.1). */
+    public double columnEntrainment = 0.1;
+    /** Cross-wind entrainment coefficient β (Bursik 2001: about 0.5; calibration, 0.3 to 1 in the literature). */
+    public double columnWindEntrainment = 0.5;
+    /** Shape factor λ of the umbrella intrusion, R = (3λNq/2π)^{1/3} t^{2/3} (Suzuki & Koyaguchi 2009; Costa et al. 2013, verify). */
+    public double umbrellaShape = 0.2;
     /** Lava viscosity at which it piles up as a dome instead of flowing away (Pa·s). */
     public double domeViscosityPaS = 1e9;
 
@@ -90,7 +94,9 @@ public final class ConduitConfig implements Cloneable {
         criticalGraetz = layer.get(Settings.CONDUIT_CRITICAL_GRAETZ);
         brittleStressPa = layer.get(Settings.CONDUIT_BRITTLE_STRESS);
         domeViscosityPaS = layer.get(Settings.CONDUIT_DOME_VISCOSITY);
-        collapseRichardson = layer.get(Settings.CONDUIT_COLLAPSE_RICHARDSON);
+        columnEntrainment = layer.get(Settings.COLUMN_ENTRAINMENT);
+        columnWindEntrainment = layer.get(Settings.COLUMN_WIND_ENTRAINMENT);
+        umbrellaShape = layer.get(Settings.COLUMN_UMBRELLA_SHAPE);
         fountainOpacityRateKgPerS = layer.get(Settings.CONDUIT_FOUNTAIN_OPACITY_RATE);
         waterAccessCoefficient = layer.get(Settings.CONDUIT_WATER_ACCESS);
         optimalWaterRatio = layer.get(Settings.CONDUIT_OPTIMAL_WATER_RATIO);
@@ -99,7 +105,6 @@ public final class ConduitConfig implements Cloneable {
         fluidClastMedianM = layer.get(Settings.CLAST_FLUID_MEDIAN);
         clastSigmaPhi = layer.get(Settings.CLAST_SIGMA_PHI);
         bombSizeM = layer.get(Settings.CLAST_BOMB_SIZE);
-        pdcFinesSizeM = layer.get(Settings.CLAST_PDC_FINES_SIZE);
         clastDensityKgPerM3 = layer.get(Settings.CLAST_DENSITY);
         clastDragCoefficient = layer.get(Settings.CLAST_DRAG);
         clastHeatCapacityJPerKgK = layer.get(Settings.CLAST_HEAT_CAPACITY);

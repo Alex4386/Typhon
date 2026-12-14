@@ -1,0 +1,158 @@
+package me.alex4386.typhon.core.physics;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import me.alex4386.typhon.core.atmos.Atmosphere;
+import org.junit.jupiter.api.Test;
+
+class ColumnTest {
+    /** A dry Plinian-type source: q kg/s with gas mass fraction n, 150 m/s, 1000 °C, ash of 0.5 mm median (σφ 2). */
+    static Column.Source source(double q, double n, double water) {
+        return new Column.Source(q * (1 - n), q * n, water, 150, 1273.15, 1200, 1500, 0.1, 0.5, 5e-4, 2, Double.POSITIVE_INFINITY, 1);
+    }
+
+    static Column.Air windy(double jetMPerS) {
+        return Column.Air.of(new Atmosphere.Column(288.15, 0, 11_000, jetMPerS, 0, 0, false, 0), null, 0, 0, 0, 0);
+    }
+
+    @Test
+    void topsFallInTheMastinBandInCalmAir() {
+        // H = 2.00 V^0.241 km with V the dense-rock rate (Mastin et al. 2009, eq. 1; 2500 kg/m³). Their fit leaves about
+        // half the observed heights within a factor of 1.3 or so; the model is held to a factor of 1.5.
+        for (double n : new double[] {0.03, 0.05}) {
+            for (double q = 1e4; q <= 1e8; q *= 10) {
+                Column.Result r = Column.solve(source(q, n, 0), Column.Air.STANDARD);
+                double mastin = 2000 * Math.pow(q / 2500, 0.241);
+                assertEquals(0, r.collapseShare(), "q " + q);
+                assertTrue(r.topM() > mastin / 1.5 && r.topM() < mastin * 1.5, "q " + q + ": " + r.topM() + " against " + mastin);
+                assertTrue(r.neutralM() > 0.6 * r.topM() && r.neutralM() < r.topM(), "H_b about 0.7 H_t (Sparks 1986)");
+            }
+        }
+    }
+
+    @Test
+    void windBendsAndLowersTheColumnAsDegruyterAndBonadonnaHaveIt() {
+        // Degruyter & Bonadonna (2012), eq. 6: M = π ρa0/g' (2^{5/2} α² N̄³/z1⁴ H⁴ + β² N̄² v̄/6 H³), z1 = 2.8 (check only, flagged:
+        // constants as the paper gives them, not read in full here), g' = g (c0 θ0 − ca θa0)/(ca θa0).
+        Column.Air air = windy(20);
+        for (double q = 1e5; q <= 1e8; q *= 10) {
+            Column.Result calm = Column.solve(source(q, 0.03, 0), Column.Air.STANDARD);
+            Column.Result r = Column.solve(source(q, 0.03, 0), air);
+            float[] line = r.centreline();
+            assertTrue(r.topM() < calm.topM(), "a cross wind entrains more air");
+            assertTrue(line[line.length - 3] > 0 && Math.abs(line[line.length - 4]) < 1e-3, "bent downwind (south): wind from the north");
+            double h = r.topM(), nBar = 0, vBar = 0;
+            int samples = 100;
+            for (int i = 0; i < samples; i++) {
+                double z = (i + 0.5) / samples * h;
+                nBar += air.buoyancyFrequency(z) / samples;
+                vBar += 20 * Atmosphere.windShape(z, 11_000) / samples;
+            }
+            double g = 9.81 * (1200 * 1273.15 - 1004 * 288.15) / (1004 * 288.15), alpha = 0.1, beta = 0.5, z1 = 2.8;
+            double m = Math.PI * 1.225 / g * (Math.pow(2, 2.5) * alpha * alpha * Math.pow(nBar, 3) / Math.pow(z1, 4) * Math.pow(h, 4)
+                    + beta * beta * nBar * nBar * vBar / 6 * Math.pow(h, 3));
+            assertTrue(m > q / 3 && m < q * 3, "q " + q + ": D&B give " + m + " for the model's " + h + " m");
+        }
+    }
+
+    @Test
+    void collapseRisesWithMassRateAtFixedGas() {
+        double last = 0;
+        for (double q = 1e6; q <= 1e10; q *= 3) {
+            Column.Result r = Column.solve(source(q, 0.01, 0), Column.Air.STANDARD);
+            assertTrue(r.collapseShare() >= last - 1e-9, "q " + q + ": " + r.collapseShare() + " after " + last);
+            last = r.collapseShare();
+        }
+        assertTrue(last > 0.5, "a big gas-poor jet mostly collapses: " + last);
+        assertEquals(0, Column.solve(source(1e6, 0.01, 0), Column.Air.STANDARD).collapseShare(), "a small one rises whole");
+    }
+
+    @Test
+    void theOldRichardsonClosureSaysTheSameDirection() {
+        // conduit.collapseRichardson (0.03), kept only as a reference (D3): half collapse at Ri = 0.03 of the jet at the vent
+        double lastRi = 0, lastShare = 0;
+        for (double q = 1e7; q <= 1e10; q *= 3) {
+            Column.Result r = Column.solve(source(q, 0.01, 0), Column.Air.STANDARD);
+            double rho = 1 / (0.01 * 461.5 * 1273.15 / 101_325 + 0.99 / 1500), radius = r.sourceRadiusM();
+            double ri = 9.81 * radius * (rho - 1.225) / (1.225 * 150 * 150);
+            double lumped = ri * ri / (ri * ri + 0.03 * 0.03);
+            assertTrue(lumped >= lastRi && r.collapseShare() >= lastShare - 1e-9);
+            lastRi = lumped;
+            lastShare = r.collapseShare();
+        }
+    }
+
+    @Test
+    void aWetColumnCollapsesPastAboutAThirdWater() {
+        // Koyaguchi & Woods (1996): the water's heat of boiling makes the column dense; collapse past a water/magma ratio of about 0.3
+        assertEquals(0, Column.solve(source(1e6, 0.03, 0.2e6), Column.Air.STANDARD).collapseShare());
+        Column.Result wet = Column.solve(source(1e6, 0.03, 0.5e6), Column.Air.STANDARD);
+        assertTrue(wet.collapseShare() > 0.9, "collapse " + wet.collapseShare());
+        assertTrue(wet.sourceTemperatureK() <= Column.BOILING_K + 1e-9 && wet.liquidShare() > 0, "water left liquid at boiling");
+        double last = -1;
+        for (double ratio = 0; ratio <= 1; ratio += 0.05) {
+            double top = Column.solve(source(1e6, 0.03, 1e6 * ratio), Column.Air.STANDARD).sourceTemperatureK();
+            assertTrue(last < 0 || top <= last + 1e-9, "more water, cooler source");
+            last = top;
+        }
+    }
+
+    @Test
+    void cobblesAJetCannotLiftFallBackAndAshRises() {
+        Column.Result ash = Column.solve(source(1e6, 0.03, 0), Column.Air.STANDARD);
+        assertTrue(ash.fallShare() < 0.01, "fine ash is held up but for its coarsest tail: " + ash.fallShare());
+        Column.Source clots = new Column.Source(1e6 * 0.99, 1e6 * 0.01, 0, 100, 1473, 1200, 1500, 0.1, 0.5, 0.05, 2, Double.POSITIVE_INFINITY, 1);
+        Column.Result fountain = Column.solve(clots, Column.Air.STANDARD);
+        assertTrue(fountain.fallShare() > 0.2, "a basaltic fountain's clots fall back: " + fountain.fallShare());
+        assertTrue(fountain.fallShare() + fountain.collapseShare() <= 1 + 1e-12);
+        // the jet's sieve: a column that only got clasts finer than it can hold keeps them all
+        Column.Source sieved = new Column.Source(1e6 * 0.99, 1e6 * 0.01, 0, 100, 1473, 1200, 1500, 0.1, 0.5, 0.05, 2, 1e-3, 1);
+        assertEquals(0, Column.solve(sieved, Column.Air.STANDARD).fallShare(), 1e-12);
+        Column.Source coarser = new Column.Source(1e6 * 0.99, 1e6 * 0.01, 0, 100, 1473, 1200, 1500, 0.1, 0.5, 0.05, 2, 0.5, 1);
+        double share = Column.solve(coarser, Column.Air.STANDARD).fallShare();
+        assertTrue(share > 0 && share < fountain.fallShare(), "a truncated tail falls less: " + share);
+    }
+
+    @Test
+    void aPlinianColumnReachesTheStratosphereAndASmallOneDoesNot() {
+        Column.Result big = Column.solve(source(1e8, 0.04, 0), Column.Air.STANDARD);
+        assertTrue(big.stratosphereShare() > 0.5 && big.tropopauseM() == 11_000, "share " + big.stratosphereShare());
+        assertEquals(0, Column.solve(source(1e5, 0.04, 0), Column.Air.STANDARD).stratosphereShare());
+    }
+
+    @Test
+    void theUmbrellaGrowsAsTimeToTwoThirdsAndStallsUpwindInWind() {
+        Column.Result r = Column.solve(source(1e8, 0.04, 0), Column.Air.STANDARD);
+        double r1 = r.umbrellaRadiusM(1000, 0.2), r8 = r.umbrellaRadiusM(8000, 0.2);
+        assertEquals(4, r8 / r1, 1e-9);
+        assertTrue(r.umbrellaThicknessM() > 0 && r1 > r.neutralRadiusM());
+        assertEquals(Double.POSITIVE_INFINITY, r.upwindReachM(0.2));
+        double reach = Column.solve(source(1e8, 0.04, 0), windy(30)).upwindReachM(0.2);
+        assertTrue(reach > 1000 && reach < 1e6, "upwind reach " + reach);
+    }
+
+    @Test
+    void theResultIsTheSameWithOrWithoutTheCache() {
+        for (double q : new double[] {3e5, 2e9}) {
+            Column.Source s = source(q, 0.02, 0);
+            Column.Result a = Column.solve(s, windy(15)), b = Column.uncached(s, windy(15));
+            assertEquals(a.collapseShare(), b.collapseShare());
+            assertEquals(a.topM(), b.topM());
+            assertEquals(a.neutralM(), b.neutralM());
+            assertArrayEquals(a.centreline(), b.centreline());
+        }
+        assertNull(Column.solve(new Column.Source(0, 0, 0, 100, 1300, 1200, 1500, 0.1, 0.5, 5e-4, 2, Double.POSITIVE_INFINITY, 1), Column.Air.STANDARD));
+    }
+
+    @Test
+    void airTablesOfTheSameValuesAreEqualAndOneWithoutInputIsKept() {
+        Atmosphere.Column c = new Atmosphere.Column(290, 0.5, 12_000, 10, 1, 0, false, 0);
+        Column.Air a = Column.Air.of(c, null, 0, 0, 500, 0), b = Column.Air.of(c, null, 0, 0, 500, 0);
+        assertEquals(a, b);
+        assertEquals(a.hashCode(), b.hashCode());
+        assertSame(a, Column.Air.of(a, c, null, 0, 0, 500, 7));
+        assertNotEquals(a, Column.Air.of(c, null, 0, 0, 600, 0));
+        assertEquals(101_325, Column.Air.STANDARD.pressurePa(), 1e-6);
+        assertEquals(0.0107, Column.Air.STANDARD.buoyancyFrequency(1000), 3e-4, "standard troposphere: N about 0.0107 /s");
+    }
+}
