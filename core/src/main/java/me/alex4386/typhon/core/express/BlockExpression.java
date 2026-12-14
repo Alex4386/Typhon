@@ -1630,7 +1630,8 @@ public final class BlockExpression implements Engine {
         if (o.magma == null) bind(o, cells.section(o.key));
         if (o.inFlight == 0) reconcile(o);
         if (o.probes != null && !o.probes.isEmpty()) {
-            for (int i = 0; i < o.probes.size(); i++) {
+            boolean on = settings.get(Settings.EFFECTS_BREACH) != 0;
+            for (int i = 0; on && i < o.probes.size(); i++) {
                 long p = o.probes.getLong(i);
                 int x = CavityFlow.x(p), y = CavityFlow.y(p), z = CavityFlow.z(p);
                 if (o.kinds[Keys.local(x, y, z)] == AIR) wallCheck(o, x, y, z);
@@ -1765,7 +1766,9 @@ public final class BlockExpression implements Engine {
         if (sections.isEmpty()) return;
         Open o = sections.get(Keys.sectionOf(x, y, z));
         if (o == null) return; // one lookup: the block is nowhere near magma
-        if (o.nearBody && breachOn) {
+        // kept whether or not breaches are on now: the setting is read when the section is read, which may be before this
+        // engine steps again (it does not step during a save in pieces)
+        if (o.nearBody) {
             if (o.probes == null) o.probes = new LongArrayList();
             o.probes.add(CavityFlow.pack(x, y, z));
         }

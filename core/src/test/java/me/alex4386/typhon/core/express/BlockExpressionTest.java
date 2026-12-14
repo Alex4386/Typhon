@@ -416,6 +416,20 @@ class BlockExpressionTest {
         }
     }
 
+    @Test
+    void aBlockDugJustAfterTheBreachIsTurnedOnIsChecked() throws IOException {
+        try (ExpressRig rig = new ExpressRig()) {
+            rig.runtime.settings.set(Settings.EFFECTS_BREACH, 0);
+            body(rig);
+            rig.settle();
+            // dug before the engine steps again (as in a save in pieces, when it does not step): the setting is read when it counts
+            rig.runtime.settings.set(Settings.EFFECTS_BREACH, 1);
+            rig.set(X1 + 2, 18, 0, BlockKind.AIR);
+            rig.settle();
+            assertEquals(1, rig.express().wallChecks, "the block that was dug is checked");
+        }
+    }
+
     /** The analytic answer for a septum of {@code blocks} blocks east of the body, behind a cavity one block wide. */
     private static boolean fails(ExpressRig rig, int blocks, int y) {
         double[] feed = new double[5];
