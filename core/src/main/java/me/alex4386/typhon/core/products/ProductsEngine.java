@@ -1,0 +1,113 @@
+package me.alex4386.typhon.core.products;
+
+import me.alex4386.typhon.core.deposit.DepositLedger;
+import me.alex4386.typhon.core.engine.BlockWriter;
+import me.alex4386.typhon.core.engine.Engine;
+import me.alex4386.typhon.core.engine.EngineStats;
+import me.alex4386.typhon.core.job.StepBudget;
+
+import java.util.concurrent.Executor;
+
+/**
+ * The {@code products} engine of a world: what eruptions throw, fall and flow, and the deposits they
+ * leave. It runs after the lava engine and before the heat field, so a deposit warms the ground the
+ * tick it lands. Its share of the world's slice is split between four phases (products plan, D11):
+ * the eruption column, bombs, tephra, and applying (solver results come back, the ledger's owed
+ * blocks are queued in the writer's {@link BlockWriter#DEPOSIT} class). What a phase leaves rolls on
+ * to the next. The phases of the column, bombs and tephra are set by their steps (P1, P3, P6).
+ *
+ * <p>Never touches the world: deposits are booked in the {@link DepositLedger}, blocks queued in the writer.
+ */
+public final class ProductsEngine implements Engine {
+    /** Phases, in the order they step. */
+    public static final int COLUMN = 0, BOMBS = 1, TEPHRA = 2, APPLY = 3, PHASES = 4;
+    public static final String[] NAMES = {"column", "bombs", "tephra", "apply"};
+    /** Share of the engine's budget per phase: estimates (D11) to tune against the tick guard. */
+    public static final double[] SHARE = {0.1, 0.25, 0.25, 0.4};
+
+    /** One phase's work in a tick. */
+    @FunctionalInterface
+    public interface Phase {
+        /** Does what is due at {@code clockS} within the budget; what is left stays due. */
+        void step(double clockS, StepBudget budget);
+    }
+
+    private final Phase[] phases = new Phase[PHASES - 1];
+    public final DepositLedger ledger;
+    public final ApplyQueue applies = new ApplyQueue();
+    public final Solvers solvers;
+    /** Work units each phase counted in the last step. */
+    private final long[] lastUnits = new long[PHASES];
+
+    /** @param workers where the solvers compute ({@code WorkerPool.shared()}) */
+    public ProductsEngine(DepositLedger ledger, Executor workers) {
+        this.ledger = ledger;
+        this.solvers = new Solvers(workers);
+    }
+
+    /** Sets the work of the column, bombs or tephra phase. */
+    public void phase(int phase, Phase work) {
+        if (phase < 0 || phase >= APPLY) throw new IllegalArgumentException("no phase " + phase);
+        phases[phase] = work;
+    }
+
+    @Override
+    public String id() {
+        return "products";
+    }
+
+    @Override
+    public void step(double clockS, StepBudget budget) {
+        double left = 1;
+        for (int p = 0; p < PHASES; p++) {
+            double share = SHARE[p];
+            boolean any = p == APPLY || phases[p] != null;
+            if (!any) {
+                lastUnits[p] = 0;
+                left -= share;
+                continue;
+            }
+            StepBudget part = budget.part(share / left);
+            left -= share;
+            if (p == APPLY) {
+                solvers.step(part, applies);
+                applies.drain(part);
+                ledger.drain(part);
+            } else {
+                phases[p].step(clockS, part);
+            }
+            lastUnits[p] = part.units();
+            budget.work((int) Math.min(Integer.MAX_VALUE, part.units()));
+        }
+    }
+
+    /** Work units a phase counted in the last step. */
+    public long lastUnits(int phase) {
+        return lastUnits[phase];
+    }
+
+    @Override
+    public void blockChanged(int x, int y, int z) {
+        ledger.blockChanged(x, y, z);
+    }
+
+    @Override
+    public void sectionObserved(long sectionKey, byte[] kinds4096) {}
+
+    @Override
+    public void sectionUnloaded(long sectionKey) {}
+
+    @Override
+    public void beforeSave() {}
+
+    @Override
+    public EngineStats stats() {
+        return new EngineStats(0, 0, applies.size() + solvers.inFlight(), 0, 0, 0, ledger.blocksWritten, ledger.owingColumns());
+    }
+
+    /** The world closes: solvers in flight are dropped, results not applied are lost with the session. */
+    public void close() {
+        solvers.cancel();
+        applies.clear();
+    }
+}

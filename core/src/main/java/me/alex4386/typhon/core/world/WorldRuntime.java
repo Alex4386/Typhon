@@ -101,6 +101,8 @@ public final class WorldRuntime implements AutoCloseable {
     public final Geothermal geo;
     /** The magma: resolved cells, reservoirs, deformation, and the plumbing of each volcano. */
     public final PlumbingWorld plumbing;
+    /** What eruptions throw, fall and flow, and the deposit ledger they book into ({@code lava.deposits}). */
+    public final me.alex4386.typhon.core.products.ProductsEngine products;
     public final Fields fields;
     /** The inspect tool: sessions, pins and what each inspecting player is shown. */
     public final Inspector inspect;
@@ -189,6 +191,11 @@ public final class WorldRuntime implements AutoCloseable {
         lava.writer = writes;
         lava.view = view;
         writes.receipt(BlockWriter.LAVA, lava::receipt);
+        // the one deposit ledger: lava books its rock there, every other product what it leaves
+        lava.deposits.writer = writes;
+        writes.receipt(BlockWriter.DEPOSIT, lava.deposits::receipt);
+        lava.deposits.listen((x, z, topY, belowWater) -> surface.observe(x, z, topY, belowWater));
+        this.products = new me.alex4386.typhon.core.products.ProductsEngine(lava.deposits, me.alex4386.typhon.core.job.WorkerPool.shared());
         heat.addSource(lava);
         // the ground's structure: what broke, and the lava rock the flows left
         water.stress(plumbing.stress);
@@ -207,6 +214,8 @@ public final class WorldRuntime implements AutoCloseable {
         engines.add(plumbing, 0.25);
         // after the plumbing: what erupts this tick flows this tick; before the heat field, which the flows warm
         engines.add(new LavaEngine(lava), 1);
+        // after the lava, before the heat field: a deposit warms the ground the tick it lands (share: an estimate, D11)
+        engines.add(products, 1);
         engines.add(heat, 1);
         engines.add(water, 0.5);
         engines.add(gas, 0.25);
@@ -711,6 +720,7 @@ public final class WorldRuntime implements AutoCloseable {
             if (store != null) store.columnLoaded(cx, cz, min >> Keys.SECTION_SHIFT, (max - 1) >> Keys.SECTION_SHIFT, world);
         }
         lava.columnLoaded(cx, cz);
+        lava.deposits.columnLoaded(cx, cz);
         service.chunkLoaded(cx, cz); // only a flag: nothing is read in the load path
     }
 
@@ -723,6 +733,7 @@ public final class WorldRuntime implements AutoCloseable {
         cells.sectionLoaded(sx, sy, sz);
         if (store != null) store.sectionLoaded(Keys.section(sx, sy, sz), world);
         lava.columnLoaded(sx, sz);
+        lava.deposits.columnLoaded(sx, sz);
         service.chunkLoaded(sx, sz);
     }
 
@@ -914,6 +925,7 @@ public final class WorldRuntime implements AutoCloseable {
         save();
         closed = true;
         jobs.clear();
+        products.close();
         if (store != null) store.close();
         for (WorldVolcano volcano : new ArrayList<>(volcanoes.values())) volcano.settings.detach();
         settings.detach();
