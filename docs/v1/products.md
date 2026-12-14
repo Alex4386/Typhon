@@ -2,7 +2,7 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 to P5 are built (see
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 to P6 are built (see
 their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
@@ -1652,6 +1652,97 @@ Review fixes, 2026-12-14 (P1 to P5):
 - Hosts: none (P7 writes, P9 shows).
 - Deletes: nothing yet.
 - Decisions: D1, D11, D12, D29.
+
+As built, 2026-12-15:
+
+- `physics/TephraFall` (pure) is the kernel. 15 one-φ bins (−6 to +8) and one class of aggregates.
+  - Settling: Stokes, intermediate and Newton regimes at Re 6 and 500 (Bonadonna et al. 1998, as
+    Tephra2's code has them). Air density, temperature (Sutherland viscosity) and wind come from
+    the column's air table, every 250 m.
+  - Clast density: pumice (1 − porosity) ρ_melt at φ ≤ −1, the melt's at φ ≥ 7, linear between
+    (Tephra2's thresholds). Porosity and melt density are the conduit's.
+  - Each class falls from each release height through the layers and drifts with each layer's
+    wind. On the ground it is a Gaussian with σ² = σ₀² + (4/5) C t^{5/2} (Suzuki's power law,
+    Tephra2's C 0.04).
+- The release comes from P1's column. The column carries all its ash to H_b (it drops what it
+  cannot carry as fall-back), so the release is the umbrella: evenly from its base to H_t, centred
+  where the bent plume reaches H_b, as wide as the umbrella (σ₀ = R/2), R no more than the upwind
+  reach. This replaces Tephra2's fitted diffusion coefficient, fall-time threshold and beta profile
+  (the fitted coefficient also stands for gravitational spreading, Magill et al. 2015, read).
+- Sizes: the conduit's log-normal, cut at the jet's sieve, of which the finest share the column
+  lifts (1 − fall-back).
+- Aggregation: the plume's spare water at H_b is its magmatic and external water plus the
+  entrained air's vapour (vent humidity), less saturation (Bolton 1980). With 0.15 kg of it per kg
+  of fine ash, 95 % of the fine ash aggregates; linear below. Flagged **verify** (Van Eaton et al.
+  2012, 2015; Costa et al. 2010 not read).
+- Fluoride (D29): the buoyant plume's HF sits on the grains by surface area, up to 1e-5 kg per m²
+  of geometric surface (estimate).
+- `products/Tephra` is the tephra phase of the products engine and the plumbing's new
+  `TephraListener`.
+  - Phases per vent close at a 10 % change of H_t, a new air table, or 600 s.
+  - A closed phase is a pure snapshot. Its sum runs through `Solvers` on `WorkerPool.shared()`.
+  - The sum integrates each Gaussian exactly over the raster (products of erf differences), so the
+    raster holds exactly the mass inside the domain (±50 km). What falls outside is lofted.
+  - Each class lands at once, at the middle of its window (the phase shifted by its mean fall time);
+    until then it is airborne.
+  - `airborneKgPerM3(x, z)`: deposition rate over settling speed, C_k = Ṁ_k / v_s,k, over each
+    airborne class's window.
+- Determinism: layers land in order of landing time, held back while a phase still open or
+  unsummed could land earlier; sums are taken up in the order the phases closed. Which layers merge
+  depends only on that order. Runs with a direct executor and a 4-thread pool give the same raster
+  bit for bit (test).
+- Backlog: a vent keeps at most 2 closed phases waiting (more merge, mass-weighted, the wind too)
+  and 4 airborne layers per class (more merge into its latest). Merging under a worker backlog
+  depends on the workers' speed (flagged).
+- `products/AshRaster` and `products/AshGround`: the adaptive raster, tiles of 64 blocks with 16-block
+  cells (640 m and 160 m at 10 m a block). A Gaussian as wide as a tile goes per tile, a narrower one
+  per cell. `ash.ground` is a region layer (region y 0, saved). Stored regions are 2048 blocks
+  (32 × 32 tiles), not 256, and only the channels a tile uses are written: hundreds of small
+  regions made saves and the opening of a world stall. Per cell: mass per class, silica ×
+  mass, wet mass (fell in rain, or aggregated with water), soluble F, clast volume. Thickness is the
+  reader's: volume over packing and its cell area (mass, not thickness, since scales may differ).
+- Column ash above the tropopause no longer goes to the upper gas layer's hook: `ColumnInjection.Lofted`
+  lost its ash and `ConduitState.loftedAshKg` is gone. All the ash falls; what leaves the domain is
+  lofted.
+- Books: erupted = landed + into water + lofted + airborne (`Tephra.eruptedKg` and the rest); the
+  raster holds landed + into water.
+- Cost (`TephraBenchmark`, this desktop, 2 h runs): a sum takes about 20 ms (3e6 kg/s, 10 km column)
+  to 170 ms (3e8 kg/s, 26 km) on a worker. Landing costs 0.3–0.9 µs a tile on the world thread, in
+  the tephra share. Raster about 5.5 MB after 2 h (the plan's 1.6 MB estimate assumed coarse cells
+  only).
+- World thread work is budgeted: the landing order (one loaded check a tile), landing, and adding
+  merged layers into an older one go a tile at a time within the step's budget.
+- Tick guard: new scenario "plinian tephra" (guided Plinian start, 1200 ticks). The guard passes.
+  One earlier run failed on a strombolian scenario with the overrun in the column solve, not in
+  tephra code; the rerun passed.
+- Field benchmarks:
+  - Tephra2 reference case: Colima 1913, the Tephra2 repository's example (its best-fit
+    configuration and wind, its 59 field points). Built from the kernel with Tephra2's own release
+    and diffusion laws: 36 of the 40 loads over 50 kg/m² within a factor 2, RMSE 90 kg/m² against a
+    mean of 163. The distal traces do not fit, as a fit by RMSE leaves them. Tephra2 itself was not
+    run here.
+  - Pyle 1989: ln T is linear in √A from a tenth to a thousandth of the thickest cell, r² 0.97 to
+    0.999 at 3e6–3e8 kg/s. Half-distances 1.3–3.2 km; not compared with Pyle's values (paper not
+    read).
+- Deviations:
+  - Tephra2's coarse linear-diffusion law and fall-time threshold are replaced by the umbrella's
+    width (above).
+  - The bi-Gaussian TGSD (Costa, Pioli & Bonadonna 2016) is not built: one log-normal.
+  - Ground is the vent's level for the fall; terrain heights are not used.
+  - Rain and humidity are read at the vent, not per cell.
+  - Aloft concentration is not built; only the ground-level one. Phases not yet summed add no
+    concentration.
+  - Plume residence is not used for fluoride; the adsorbed F is not taken off the lofted HF.
+  - Airborne layers and open phases are not saved: what is in the air when the world closes is lost.
+  - "Cells near loaded chunks first" orders tiles within a layer; layers still land one after another.
+  - Unread full texts (listed in the papers' REQUESTS.md): Bonadonna et al. 2005 and 1998, Pyle 1989,
+    Costa et al. 2016 and 2010, Van Eaton et al. 2012 and 2015, Suzuki 1983. Their values stay
+    flagged in the thresholds table.
+- Tests: `TephraFallTest` (settling, sizes, densities, aggregation, saturation, the Colima case),
+  `AshRasterTest` (exact integration, domain edge, refinement, region round trip),
+  `PlumbingTephraTest` (books close during and after a Plinian run; same raster with 1 and 4 workers;
+  a 6 h run with stalled workers stays bounded and keeps its mass; Pyle thinning at three rates),
+  `TephraBenchmark`.
 
 ### P7: tephra block writes, roof load, fluoride
 
