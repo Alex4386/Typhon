@@ -19,7 +19,8 @@ import java.io.IOException;
  *
  * <p>The channels from {@link #BOOK_MASS} on hold what landed and is not booked into the deposit ledger
  * yet (P7, {@link AshDeposits}): its mass, ash and lapilli volume, lapilli mass, wet mass, fluoride and
- * silica × mass. A cell is one chunk (16 blocks), so a chunk takes its share when it is open, and a chunk
+ * silica × mass; and the lava of the edifice built from eruptions that ran inside sprints (P8, {@link Edifice}):
+ * its mass, dense volume and silica × mass. A cell is one chunk (16 blocks), so a chunk takes its share when it is open, and a chunk
  * that is not open keeps it until it loads: the catch-up on load.
  *
  * <p>Mass, not thickness: vents of different scales may share a cell. A deposit's thickness is its
@@ -33,10 +34,11 @@ import java.io.IOException;
 public final class AshGround implements RegionLayer<AshGround.Region> {
     /** Channels after the size classes: silica × mass, wet mass, soluble fluoride, clast volume. */
     public static final int SILICA = TephraFall.CLASSES, WET = SILICA + 1, FLUORIDE = WET + 1, VOLUME = FLUORIDE + 1;
-    /** Landed and not booked into the ledger yet: mass, ash and lapilli clast volume, lapilli mass, wet mass, fluoride, silica × mass. */
+    /** Landed and not booked into the ledger yet: mass, ash and lapilli clast volume, lapilli mass, wet mass, fluoride, silica × mass; lava mass, volume, silica × mass. */
     public static final int BOOK_MASS = VOLUME + 1, BOOK_ASH_VOLUME = BOOK_MASS + 1, BOOK_LAPILLI_VOLUME = BOOK_ASH_VOLUME + 1,
             BOOK_LAPILLI_MASS = BOOK_LAPILLI_VOLUME + 1, BOOK_WET = BOOK_LAPILLI_MASS + 1, BOOK_FLUORIDE = BOOK_WET + 1, BOOK_SILICA = BOOK_FLUORIDE + 1,
-            BOOKS = BOOK_SILICA - BOOK_MASS + 1, CHANNELS = BOOK_SILICA + 1;
+            BOOK_LAVA_MASS = BOOK_SILICA + 1, BOOK_LAVA_VOLUME = BOOK_LAVA_MASS + 1, BOOK_LAVA_SILICA = BOOK_LAVA_VOLUME + 1,
+            BOOKS = BOOK_LAVA_SILICA - BOOK_MASS + 1, CHANNELS = BOOK_LAVA_SILICA + 1;
     /** Blocks per stored region's side, as a shift; tiles per side and per region. */
     static final int SHIFT = 11, SIDE_BLOCKS = 1 << SHIFT, TILES_PER_SIDE = 1 << SHIFT - AshRaster.TILE_SHIFT, TILES = TILES_PER_SIDE * TILES_PER_SIDE;
 
@@ -110,12 +112,14 @@ public final class AshGround implements RegionLayer<AshGround.Region> {
         return (cz & AshRaster.SIDE - 1) * AshRaster.SIDE + (cx & AshRaster.SIDE - 1);
     }
 
-    /** What a chunk has to book (kg) without reading the disk: −1 while its region is not in memory (its read is started). */
+    /** What a chunk has to book (kg: tephra and lava) without reading the disk: −1 while its region is not in memory (its read is started). */
     public double toBook(int cx, int cz) {
         int tx = cx >> AshRaster.TILE_SHIFT - AshRaster.CELL_SHIFT, tz = cz >> AshRaster.TILE_SHIFT - AshRaster.CELL_SHIFT;
         if (!ready(tx, tz)) return -1;
         AshRaster.Tile t = tile(tx, tz);
-        return t == null ? 0 : t.cell(BOOK_MASS, cellOfChunk(cx, cz));
+        if (t == null) return 0;
+        int c = cellOfChunk(cx, cz);
+        return t.cell(BOOK_MASS, c) + t.cell(BOOK_LAVA_MASS, c);
     }
 
     /** Tephra in a chunk's cell (kg), or −1 while its region is not in memory. */
@@ -184,7 +188,7 @@ public final class AshGround implements RegionLayer<AshGround.Region> {
 
     @Override
     public int version() {
-        return 2;
+        return 3;
     }
 
     @Override

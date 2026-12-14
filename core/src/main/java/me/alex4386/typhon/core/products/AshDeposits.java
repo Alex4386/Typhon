@@ -151,6 +151,8 @@ public final class AshDeposits {
      */
     public double bookedKg, roofKg, fallingKg, shedKg, fallenKg;
     public long cropsLost, collapses, chunksBooked;
+    /** The edifice's lava booked (kg, and its dense volume, m³), and the tephra booked on the ground (bulk m³), since this was made. */
+    public double lavaKg, lavaM3, bookedM3;
 
     private record Fallen(int roofY, double ashM, double lapilliM, double kg, double fluorideKg, double silica, double metresPerBlock,
                           BlockKind lapilliKind) {}
@@ -316,6 +318,9 @@ public final class AshDeposits {
     private void column(Job j, int x, int z, int floor, StepBudget budget) {
         double[] v = j.v;
         budget.work(2);
+        // the edifice's lava first (P8): it lies under what fell on it
+        double lavaKg = v[AshGround.BOOK_LAVA_MASS - AshGround.BOOK_MASS] / COLUMNS;
+        if (lavaKg > 0) lava(j, x, z, floor, lavaKg);
         double mass = v[AshGround.BOOK_MASS - AshGround.BOOK_MASS] / COLUMNS;
         long roof = world.roof(x, z);
         boolean onRoof = roof != BombTargets.NO_ROOF
@@ -343,6 +348,24 @@ public final class AshDeposits {
         }
         double lapTan = Math.tan(Math.toRadians(lapKind == BlockKind.PUMICE ? REPOSE_WET_PUMICE_DEG : REPOSE_WET_SCORIA_DEG));
         loose(x, z, floor, mpb, ashM, lapM, mass, wet, fluorideKg, silica, lapKind, lapTan, budget);
+    }
+
+    /**
+     * Lava of the edifice built from eruptions that ran inside sprints (products plan P8) on a column: its share of the
+     * chunk's dense volume as rock of its silica (pillow lava under water, {@link me.alex4386.typhon.core.lava.LavaRheology#rock}),
+     * cold: it froze long ago. Lava is no loose deposit: it does not slump, and a roof does not hold it (flag).
+     */
+    private void lava(Job j, int x, int z, int floor, double kg) {
+        double[] v = j.v;
+        double mpb = world.metresPerBlock(x, z);
+        if (!(mpb > 0)) mpb = world.metresPerBlock(j.cx << 4, j.cz << 4);
+        double m3 = v[AshGround.BOOK_LAVA_VOLUME - AshGround.BOOK_MASS] / COLUMNS;
+        double silica = v[AshGround.BOOK_LAVA_SILICA - AshGround.BOOK_MASS] / COLUMNS / kg;
+        boolean water = world.waterBlocks(x, z) > 0;
+        BlockKind kind = me.alex4386.typhon.core.lava.LavaRheology.rock(silica, water, 0, 0);
+        ledger.book(x, z, floor, m3 / area(mpb), mpb, kind, DepositGround.Source.LAVA, silica, world.airC(x, z), world.clockS(), water);
+        lavaKg += kg;
+        lavaM3 += m3;
     }
 
     /**
@@ -413,6 +436,7 @@ public final class AshDeposits {
         if (ashM > 0) ledger.book(x, z, floor, ashM, mpb, BlockKind.ASH, DepositGround.Source.TEPHRA, silica, air, now, water, display);
         ledger.fluoride(x, z, floor, fluorideKg / area(mpb), mpb);
         bookedKg += kg;
+        bookedM3 += (ashM + lapM) * area(mpb);
         double after = before + ashM + lapM;
         if (!water && before < CROP_LOSS_M && after >= CROP_LOSS_M) {
             writer.alter(BlockWriter.ALTER, x, floor + 1, z, Alteration.CROP_LOSS.ordinal());

@@ -351,6 +351,34 @@ public final class WorldRuntime implements AutoCloseable {
                     }
                 }));
         writes.receipt(BlockWriter.ALTER, products.deposits()::receipt);
+        // the edifice of eruptions that ran inside sprints, built through the same kernels (products P8)
+        products.edifice(new me.alex4386.typhon.core.products.Edifice(products.tephra().ground(), products.bombs(), products.tephra(),
+                new me.alex4386.typhon.core.products.Edifice.World() {
+                    @Override
+                    public double clockS() {
+                        return lava.clockS();
+                    }
+
+                    @Override
+                    public me.alex4386.typhon.core.physics.Column.Air air(int x, int ventY, int z) {
+                        ScaleDomain domain = domainAt(x, z);
+                        double ventM = domain == null ? 0 : domain.scale.elevationM(ventY + 1);
+                        double clock = lava.clockS();
+                        return me.alex4386.typhon.core.physics.Column.Air.of(atmosphere.column(x, z), atmosphere.input(), x, z, ventM, clock == clock ? clock : 0);
+                    }
+
+                    @Override
+                    public double airC(int x, int z) {
+                        return WorldRuntime.this.airC(x, z);
+                    }
+
+                    @Override
+                    public double sinSlope(int x, int z) {
+                        double s = terrain.sinDescent(x, z, me.alex4386.typhon.core.plumbing.Forecast.SLOPE_BLOCKS);
+                        return s == s ? s : 0;
+                    }
+                }));
+        plumbing.aged(products.edifice());
         heat.addSource(lava);
         // the ground's structure: what broke, and the lava rock the flows left
         water.stress(plumbing.stress);

@@ -121,14 +121,23 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     public static final double BUCKET = 0.02;
     /** Share of the bombs phase the event tier may take first (estimate, like the phase shares of D11; what it leaves rolls on). */
     static final double HIT_SHARE = 0.25;
+    /** Relative rest of a pass taken as the shares' rounding (numerical, not physics). */
+    static final double ROUNDING = 1e-9;
     /** Most cells a loose deposit rolls over before it stays (bounds the work; flag). */
     static final int MAX_HOPS = 32;
+    /**
+     * Most cells a loose deposit of an eruption of a sprint rolls over (bounds the work; flag): an edifice's cone is
+     * hundreds of cells wide, and a deposit stopped short of its rest would stand far steeper than its angle of repose.
+     */
+    static final int AGED_MAX_HOPS = 1024;
 
     private final DepositLedger ledger;
     private final World world;
 
     /** Books since this was made (kg): launched, deposited (all, and the part under water), splashed into lava. */
     public double launchedKg, depositedKg, underwaterKg, splashedKg;
+    /** Of the deposited, the ductile clots that welded where they landed (spatter), kg. */
+    public double weldedKg;
     /** Patterns worked out, trajectories flown, passes finished and columns booked since this was made. */
     public long patterns, trajectories, passes, columnsBooked;
     /** The most memory one pattern held (bytes, about), for the benchmark: a plan in work holds as much again. */
@@ -299,6 +308,9 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         /** Hit areas at the apparent scale (D6, {@code bombs.apparentHitArea}). */
         boolean apparent = true;
         boolean fed;
+        /** The vent of an eruption of a sprint (P8): not drawn, hits nothing, splashes nothing; booked at {@link #bookC}, of {@link #silicaWt}. */
+        boolean aged;
+        double bookC, silicaWt = Double.NaN, coalescedKg;
         // the display tier: the vent's clock and clast heat, bombs owed to the display per launch and size, bombs drawn
         double secondsPerTick, heatTransfer, heatCapacity;
         final double[][] owed = new double[LAUNCHES][SIZES];
@@ -363,7 +375,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             }
             v.waitingS[l] += dtS;
             if (!(kg[l] > 0)) continue;
-            Key key = key(l, c, out, v, settings);
+            Key key = key(l, c.ventX, c.ventY + 1, c.ventZ, c.radiusM, c.air(), out, out.column != null ? out.column.sourceRadiusM() : Double.NaN,
+                    out.column != null ? out.column.fallShare() : Double.NaN, v, settings);
             if (key != null) v.want[l] = key;
             v.waitingKg[l] += kg[l] * dtS;
             v.hitKg[l] += kg[l] * dtS;
@@ -371,19 +384,102 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         launchedKg += total * dtS;
     }
 
+    /**
+     * The bombs of an eruption that ran inside a sprint (products plan P8): {@code out}'s launches over {@code dtS}
+     * land by the same patterns as a live vent's, but nothing is drawn or hit, nothing splashes into a lava field, and
+     * the deposits are booked at {@code bookC} (they cooled long ago); their kind is still what their landing made them.
+     */
+    public void aged(long uid, String vent, int x, int topY, int z, double silicaWt, double bookC, VentOutput out, double radiusM,
+                     double sourceRadiusM, double fallShare, Column.Air air, double dtS, GeoScale scale, SettingsLayer settings) {
+        if (!(dtS > 0)) return;
+        String id = uid + "/" + vent;
+        Vent v = vents.get(id);
+        if (v == null) vents.put(id, v = new Vent(uid, vent));
+        v.fed = true;
+        v.aged = true;
+        v.bookC = bookC;
+        v.silicaWt = silicaWt;
+        v.magma = null;
+        double burst = Math.max(0, out.burstKgPerS);
+        double fall = Math.max(0, out.columnFallKgPerS * (1 - out.fallMoltenShare));
+        double jet = Math.max(0, out.bombKgPerS - burst - fall);
+        double[] kg = {jet, fall, burst};
+        v.x = x;
+        v.topY = topY;
+        v.z = z;
+        v.metresPerBlock = scale.metresPerBlock();
+        v.areaM2 = scale.columnAreaM2();
+        v.bulkDensity = settings.get(Settings.CLAST_DENSITY) * settings.get(Settings.BOMBS_PACKING);
+        v.reposeTan = Math.tan(Math.toRadians(settings.get(Settings.BOMBS_REPOSE_ANGLE)));
+        v.secondsPerTick = settings.get(Settings.SCALE_TIME);
+        v.heatTransfer = settings.get(Settings.CLAST_HEAT_TRANSFER);
+        v.heatCapacity = settings.get(Settings.CLAST_HEAT_CAPACITY);
+        v.srcX = new int[] {x};
+        v.srcZ = new int[] {z};
+        v.srcShare = new double[] {1};
+        Key[] keys = new Key[STEADY];
+        int flying = -1;
+        for (int l = 0; l < STEADY; l++) {
+            v.lastKgPerS[l] = 0; // nothing is drawn
+            if (!(kg[l] > 0)) continue;
+            keys[l] = key(l, x, topY, z, radiusM, air, out, sourceRadiusM, fallShare, v, settings);
+            if (keys[l] != null && (flying < 0 || kg[l] > kg[flying])) flying = l;
+        }
+        double thrown = 0, dropped = 0;
+        for (int l = 0; l < STEADY; l++) {
+            if (!(kg[l] > 0)) continue;
+            // a launch that cannot fly (no column to fall back from) goes with the launch that carries most (flag)
+            int to = keys[l] != null ? l : flying;
+            if (to < 0) {
+                dropped += kg[l] * dtS;
+                continue;
+            }
+            v.want[to] = keys[to];
+            v.waitingS[to] = Math.max(v.waitingS[to], dtS);
+            v.waitingKg[to] += kg[l] * dtS;
+            thrown += kg[l] * dtS;
+        }
+        if (dropped > 0) {
+            // nothing can fly: the clasts fall back into the vent and pile there (flag)
+            deposit(v, x, z, dropped, bookC, silicaWt, world.clockS(), true, StepBudget.unlimited());
+            thrown += dropped;
+        }
+        launchedKg += thrown;
+        agedKg += thrown;
+    }
+
+    /** Bombs of sprints handed over (kg). */
+    public double agedKg;
+
+    /** Takes the clots of a vent of sprints that coalesced into lava since last asked (kg): the edifice lays them as lava. */
+    public double takeCoalesced(long uid, String vent) {
+        Vent v = vents.get(uid + "/" + vent);
+        if (v == null) return 0;
+        double kg = v.coalescedKg;
+        v.coalescedKg = 0;
+        return kg;
+    }
+
+    /** Whether a vent has nothing waiting, in flight or being worked out: the next eruption of a sprint may go. */
+    public boolean idle(long uid, String vent) {
+        Vent v = vents.get(uid + "/" + vent);
+        return v == null || v.idle() && v.coalescedKg == 0;
+    }
+
     /** The quantised launch of one kind out of a vent's output; null where it cannot fly. */
-    private static Key key(int launch, ConduitState c, VentOutput out, Vent v, SettingsLayer settings) {
-        Column.Air air = c.air() != null ? c.air() : Column.Air.STANDARD;
+    private static Key key(int launch, int ventX, int topY, int ventZ, double radiusM, Column.Air ventAir, VentOutput out, double sourceRadiusM,
+                           double fallShare, Vent v, SettingsLayer settings) {
+        Column.Air air = ventAir != null ? ventAir : Column.Air.STANDARD;
         double ventPa = air.pressurePa();
         double tempK = out.exitTemperatureK > 0 ? out.exitTemperatureK : v.magma != null ? v.magma.temperatureK() : 1400;
         double rt = Magma.WATER_GAS_CONSTANT * tempK;
         // what drags a clast up is the gas with the fine fragments it carries: a dusty gas n⁻¹ times as dense as the gas alone
         // (the pseudo-gas of Wilson 1980 and Woods 1995; flag: all fragments counted as carried); taken as the gas's R T × n
         double dusty = rt * Math.clamp(out.exitGasFraction, 1e-3, 1);
-        double r = Math.max(c.radiusM, 0.01);
+        double r = Math.max(radiusM, 0.01);
         double median, sigma, min = 0, max = Double.POSITIVE_INFINITY, length = 0, gasStart = 0, gasVent, startPa = ventPa, rd;
         double porosity = Math.clamp(out.porosity, 0, 0.99);
-        double rJet = out.column != null && out.column.sourceRadiusM() > 0 ? out.column.sourceRadiusM() : r;
+        double rJet = sourceRadiusM > 0 ? sourceRadiusM : r;
         switch (launch) {
             case JET, FALL -> {
                 // the gas drags the clasts up from the fragmentation level; at least over the vent's own width (flag)
@@ -397,10 +493,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                     min = out.carriedSizeM;
                     gasVent = out.jetSpeedMPerS;
                 } else {
-                    if (out.column == null) return null;
+                    if (!(fallShare == fallShare)) return null;
                     median = out.columnGrainMedianM;
                     max = out.carriedSizeM > 0 ? out.carriedSizeM : Double.POSITIVE_INFINITY;
-                    min = coarsest(median, sigma, max, out.column.fallShare());
+                    min = coarsest(median, sigma, max, fallShare);
                     gasVent = out.columnSpeedMPerS;
                 }
             }
@@ -417,7 +513,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         }
         if (!(median > 0) || !(sigma > 0) || !(gasVent > 0)) return null;
         double spread = Math.toRadians(settings.get(Settings.BOMBS_SPREAD_ANGLE));
-        return new Key(launch, c.ventX, c.ventY + 1, c.ventZ, v.metresPerBlock, q(median), Math.rint(sigma * 100) / 100, q(min), q(max),
+        return new Key(launch, ventX, topY, ventZ, v.metresPerBlock, q(median), Math.rint(sigma * 100) / 100, q(min), q(max),
                 q(settings.get(Settings.CLAST_DENSITY)), q(settings.get(Settings.CLAST_DRAG)), q(length), q(gasStart), q(gasVent), q(startPa),
                 q(ventPa), q(launch == BURST ? rt : dusty), q(rd), spread, q(settings.get(Settings.CONDUIT_THERMAL_DIFFUSIVITY)), q(out.exitViscosityPaS),
                 Math.rint(tempK - 273.15), q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air);
@@ -837,16 +933,25 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             pass.cursor++;
             if (kg > 0) {
                 double molten = kg * pt.molten[e];
-                double silica = pass.magma != null ? pass.magma.silicaWt() : 50;
+                double silica = pass.magma != null ? pass.magma.silicaWt() : v.silicaWt == v.silicaWt ? v.silicaWt : 50;
                 double temp = pt.temperatureC[e];
                 double cold = kg - molten;
                 if (molten > 0) {
                     // the ductile clots of this pass piled up at this rate (m/s): faster than they freeze through, they flow as one
                     double rate = molten / (v.bulkDensity * v.areaM2 * pass.seconds);
-                    boolean flows = rate >= pt.need[e] && pass.magma != null
-                            && world.splash(v.uid, v.name, x, z, molten / pass.magma.density(), pass.magma);
-                    if (flows) splashedKg += molten;
-                    else deposit(v, x, z, molten, temp, silica, clockS, false, budget);
+                    // the clots of an eruption of a sprint join its lava, which the edifice lays ({@link #takeCoalesced})
+                    boolean flows = rate >= pt.need[e] && (v.aged || pass.magma != null
+                            && world.splash(v.uid, v.name, x, z, molten / pass.magma.density(), pass.magma));
+                    if (flows) {
+                        splashedKg += molten;
+                        if (v.aged) v.coalescedKg += molten;
+                    }
+                    else {
+                        weldedKg += molten;
+                        // spatter of a sprint's eruption stands no steeper than loose clasts: over the years a pile above its
+                        // angle of repose slumps (flag: no strength of welded spatter is modelled)
+                        deposit(v, x, z, molten, temp, silica, clockS, v.aged, budget);
+                    }
                 }
                 if (cold > 0) deposit(v, x, z, cold, temp, silica, clockS, true, budget);
                 pass.bookedKg += kg;
@@ -856,8 +961,14 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             if (budget.spent()) break;
         }
         if (pass.cursor >= length) {
-            // what the shares' rounding left goes with the next pass: nothing is lost
-            v.waitingKg[l] += pass.kg - pass.bookedKg;
+            // what the shares' rounding left goes with the next pass: nothing is lost. A rest within rounding of the pass's mass is
+            // booked with it (the deposit it would add is below a float's precision), or passes of a vanishing rest would follow forever
+            double rest = pass.kg - pass.bookedKg;
+            if (Math.abs(rest) <= ROUNDING * pass.kg) {
+                depositedKg += rest;
+                rest = 0;
+            }
+            v.waitingKg[l] += rest;
             v.pass[l] = null;
             passes++;
         }
@@ -867,7 +978,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     private void deposit(Vent v, int x, int z, double kg, double tempC, double silica, double clockS, boolean loose, StepBudget budget) {
         double th = kg / (v.bulkDensity * v.areaM2);
         double mpb = v.metresPerBlock;
-        for (int hop = 0; loose && hop < MAX_HOPS; hop++) {
+        int hops = v.aged ? AGED_MAX_HOPS : MAX_HOPS;
+        for (int hop = 0; loose && hop < hops; hop++) {
             double here = heightM(x, z, mpb);
             if (here != here) break;
             int bx = 0, bz = 0;
@@ -908,7 +1020,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         boolean wet = world.waterBlocks(x, z) > 0;
         BlockKind kind = v.kind != null ? v.kind : !wet && tempC >= OXIDISE_C ? BlockKind.RED_SCORIA : BlockKind.SCORIA;
         if (floor == HostWorld.UNKNOWN) floor = v.topY - 1; // flag: unknown ground is taken at the vent's level
-        ledger.book(x, z, floor, th, v.metresPerBlock, kind, DepositGround.Source.BALLISTIC, silica, tempC, clockS, wet);
+        ledger.book(x, z, floor, th, v.metresPerBlock, kind, DepositGround.Source.BALLISTIC, silica, v.aged ? v.bookC : tempC, clockS, wet);
         if (v.crater != null) {
             LongArrayList held = craterHolds.get(v.crater.longValue());
             if (held != null) {

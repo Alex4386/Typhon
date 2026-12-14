@@ -86,11 +86,27 @@ public final class ProductsEngine implements Engine {
     public void deposits(AshDeposits deposits) {
         this.deposits = deposits;
         if (tephra != null) tephra.landing(deposits::landed);
+        if (edifice != null) edifice.deposits(deposits);
     }
 
     /** The tephra's deposits, or null. */
     public AshDeposits deposits() {
         return deposits;
+    }
+
+    /** Share of the apply phase the edifice may take first (P8): an estimate, like the phase shares of D11. */
+    public static final double EDIFICE_SHARE = 0.25;
+    /** The edifice of eruptions that ran inside sprints (P8); null until the world sets it. */
+    private Edifice edifice;
+
+    /** Sets the edifice: it lays its shields in the apply phase. */
+    public void edifice(Edifice edifice) {
+        this.edifice = edifice;
+        if (edifice != null && deposits != null) edifice.deposits(deposits);
+    }
+
+    public Edifice edifice() {
+        return edifice;
     }
 
     /** The tephra phases, or null. */
@@ -123,6 +139,11 @@ public final class ProductsEngine implements Engine {
             StepBudget part = budget.part(share / left);
             left -= share;
             if (p == APPLY) {
+                if (edifice != null) {
+                    StepBudget e = part.part(EDIFICE_SHARE);
+                    edifice.step(clockS, e);
+                    part.work((int) Math.min(Integer.MAX_VALUE, e.units()));
+                }
                 solvers.step(part, applies);
                 applies.drain(part);
                 ledger.drain(part);

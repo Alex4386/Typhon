@@ -357,19 +357,30 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         o.massKg += mass;
         eruptedKg += mass;
         phaseKg += mass;
+        weigh(o.weighted, mass, col, out, c.magma().silicaWt(), umbrellaRadiusM, settings);
+        // water the plume cannot hold as vapour at its umbrella: aggregation's water (flagged: no phase change is followed up the column)
+        o.condensateKg += condensateKgPerS(col, out, world.humidity(c.ventX, c.ventZ)) * dtS;
+        // the plume's HF: the buoyant column's share of the vent's gas
+        double buoyantGas = out.gasKgPerS > 0 ? Math.clamp(out.columnGasKgPerS * (1 - col.collapseShare()) / out.gasKgPerS, 0, 1) : 0;
+        o.fluorideKg += out.hfKgPerS * buoyantGas * F_PER_HF * dtS;
+        if (world.rainMPerS(c.ventX, c.ventZ) > 0) o.rainKg += mass;
+    }
+
+    /** Adds a column's release, weighted by {@code mass}, to the sums {@code w} ({@code W_*}). */
+    static void weigh(double[] w, double mass, Column.Result col, VentOutput out, double silicaWt, double umbrellaRadiusM, SettingsLayer settings) {
+        double top = col.topM();
         // the sizes: the conduit's log-normal cut at the jet's sieve, of which the column lifts the finest share to its umbrella
         Column.Source s = col.source();
         double held = 1 - col.collapseShare() < 1e-12 ? 0 : Math.clamp(1 - col.fallShare() / (1 - col.collapseShare()), 0, 1);
         double phi50 = s.grainMedianM() > 0 ? -Math.log(s.grainMedianM() * 1e3) / Math.log(2) : 0;
         double phiMax = s.grainMaxM() > 0 && s.grainMaxM() < Double.POSITIVE_INFINITY ? -Math.log(s.grainMaxM() * 1e3) / Math.log(2) : NO_CUT_PHI;
-        double[] w = o.weighted;
         w[W_PHI50] += mass * phi50;
         w[W_SIGMA] += mass * s.grainSigmaPhi();
         w[W_PHI_MAX] += mass * Math.max(NO_CUT_PHI, phiMax);
         w[W_HELD] += mass * held;
         w[W_MELT] += mass * (out.magmaDensityKgPerM3 > 0 ? out.magmaDensityKgPerM3 : s.solidDensity());
         w[W_POROSITY] += mass * Math.clamp(out.porosity, 0, 1);
-        w[W_SILICA] += mass * c.magma().silicaWt();
+        w[W_SILICA] += mass * silicaWt;
         // the release: the umbrella, from its base to the column's top, centred where the bent plume reaches H_b
         boolean buoyant = col.buoyant();
         double hb = buoyant ? col.neutralM() : top;
@@ -382,12 +393,52 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         double radius = buoyant ? Math.min(Math.max(umbrellaRadiusM, col.neutralRadiusM()), col.upwindReachM(settings.get(Settings.COLUMN_UMBRELLA_SHAPE)))
                 : centre[2];
         w[W_RADIUS] += mass * radius;
-        // water the plume cannot hold as vapour at its umbrella: aggregation's water (flagged: no phase change is followed up the column)
-        o.condensateKg += condensateKgPerS(col, out, world.humidity(c.ventX, c.ventZ)) * dtS;
-        // the plume's HF: the buoyant column's share of the vent's gas
+    }
+
+    /**
+     * An eruption's column as the phases weigh it, per kg of its ash: the {@code W_*} values, then the condensate and
+     * the fluoride per kg (products plan P8: kept with the record of an eruption of a sprint, released by {@link #aged}).
+     */
+    @Override
+    public double[] summary(int x, int z, double silicaWt, VentOutput out, double umbrellaRadiusM, SettingsLayer settings) {
+        Column.Result col = out.column;
+        if (col == null || !(out.ashKgPerS > 0)) return null;
+        double[] w = new double[WEIGHTS + 2];
+        weigh(w, 1, col, out, silicaWt, umbrellaRadiusM, settings);
+        w[WEIGHTS] = condensateKgPerS(col, out, world.humidity(x, z)) / out.ashKgPerS;
         double buoyantGas = out.gasKgPerS > 0 ? Math.clamp(out.columnGasKgPerS * (1 - col.collapseShare()) / out.gasKgPerS, 0, 1) : 0;
-        o.fluorideKg += out.hfKgPerS * buoyantGas * F_PER_HF * dtS;
-        if (world.rainMPerS(c.ventX, c.ventZ) > 0) o.rainKg += mass;
+        w[WEIGHTS + 1] = out.hfKgPerS * buoyantGas * F_PER_HF / out.ashKgPerS;
+        return w;
+    }
+
+    /**
+     * The ash of an eruption that ran inside a sprint (products plan P8): one closed phase of {@code massKg}, released
+     * as {@code perKg} ({@link #summary}) says, over the eruption's duration up to now, through the air over the vent now.
+     */
+    public void aged(long uid, String vent, int x, int z, double metresPerBlock, double durationS, double massKg, double[] perKg, Column.Air air) {
+        if (!(massKg > 0) || perKg == null || perKg.length != WEIGHTS + 2) return;
+        VentKey key = new VentKey(uid, vent);
+        Open o = open.get(key);
+        if (o != null) close(o);
+        double now = world.clockS();
+        double[] w = new double[WEIGHTS];
+        for (int i = 0; i < WEIGHTS; i++) w[i] = perKg[i] * massKg;
+        double rain = world.rainMPerS(x, z) > 0 ? massKg : 0;
+        Input in = new Input(nextSeq++, key, x, z, metresPerBlock, now - Math.max(durationS, 0), now, massKg, w, perKg[WEIGHTS] * massKg,
+                perKg[WEIGHTS + 1] * massKg, rain, TephraFall.Air.of(air, 0));
+        eruptedKg += massKg;
+        phaseKg += massKg;
+        waiting.computeIfAbsent(key, k -> new ArrayDeque<>()).addLast(in);
+        unsummed.put(in.seq, in.startS);
+        phases++;
+        peakWaiting = Math.max(peakWaiting, waiting());
+    }
+
+    /** Whether a vent has no phase open, waiting or being summed: the next eruption of a sprint may go (it merges with none). */
+    public boolean idle(long uid, String vent) {
+        VentKey key = new VentKey(uid, vent);
+        ArrayDeque<Input> q = waiting.get(key);
+        return !open.containsKey(key) && (q == null || q.isEmpty()) && !solvers.busy(key);
     }
 
     /** The centreline's offset from the vent at a height (m) and its radius there: {dx, dz, r}. */
