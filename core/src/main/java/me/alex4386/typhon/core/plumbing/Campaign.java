@@ -233,6 +233,8 @@ public final class Campaign {
     double collapseM3 = -1;
     /** The highest ground seen near the vent (block Y; NaN before it is read) and the farthest lava (m). */
     double summitY = Double.NaN, lavaM;
+    /** The highest top the ledger reported near the vent before the summit was first read: the read may not have it. */
+    private double movedTop = Double.NaN;
     boolean reached;
     Status status = Status.RUNNING;
     String note = "";
@@ -305,7 +307,12 @@ public final class Campaign {
         if (status != Status.RUNNING || ventXZ == null) return;
         int dx = x - ventXZ[0], dz = z - ventXZ[1];
         if (dx * dx + dz * dz <= Plumbing.MAIN_VENT_BLOCKS * Plumbing.MAIN_VENT_BLOCKS) {
-            if (summitY == summitY && topY > summitY) summitY = topY; // before the first read the read takes it (the surface model has it already)
+            // before the first read it is kept for the read: the surface model holds one column in four, and may not have it
+            if (summitY == summitY) {
+                if (topY > summitY) summitY = topY;
+            } else if (!(movedTop >= topY)) {
+                movedTop = topY;
+            }
             check = true;
         } else if (goal.kind == GoalKind.SHIELD || goal.kind == GoalKind.REACH) {
             check = true;
@@ -489,7 +496,11 @@ public final class Campaign {
     }
 
     private double summit(Host host, boolean read) {
-        if (read && summitY != summitY) summitY = host.summitY(vent, Plumbing.MAIN_VENT_BLOCKS);
+        if (read && summitY != summitY) {
+            summitY = host.summitY(vent, Plumbing.MAIN_VENT_BLOCKS);
+            if (movedTop == movedTop && !(summitY >= movedTop)) summitY = movedTop;
+            movedTop = Double.NaN;
+        }
         return summitY == summitY ? summitY : Double.NEGATIVE_INFINITY;
     }
 

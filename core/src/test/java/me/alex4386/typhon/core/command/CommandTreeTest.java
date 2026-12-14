@@ -366,6 +366,37 @@ class CommandTreeTest {
         assertFalse(run(console, "volcano Etna start").ok(), "dynamics: start opens on a reservoir, and there is none");
     }
 
+    /**
+     * A height goal through the real wiring: the summit read from the surface model, then raised by
+     * the runtime's ledger listener, both in block Y; a goal at the world's top limit is refused.
+     */
+    @Test
+    void aHeightGoalReadsTheSummitTheLedgerRaises() {
+        run(console, "typhon create Etna manual at 0 100 0 w");
+        WorldVolcano v = host.runtime.volcano("Etna");
+        assertTrue(run(console, "volcano Etna mode guided").ok());
+        int maxY = host.runtime.world.maxY();
+        assertFalse(run(console, "volcano Etna campaign start height:" + maxY + " hawaiian/indefinite").ok(), "no block is ever at the top limit");
+        Reply start = run(console, "volcano Etna campaign start height:" + (maxY - 1) + " hawaiian/indefinite");
+        assertTrue(start.ok(), start.lines().toString());
+        me.alex4386.typhon.core.plumbing.Campaign c = v.plumbing.campaign();
+        for (int i = 0; i < 20; i++) host.runtime.tick(1);
+        // where the surface model has not seen the ground the summit is not known yet; deposits near the vent tell it: one on
+        // a column the surface model keeps (one in four, the cell's middle), one on a column it does not
+        for (int[] at : new int[][] {{6, 2}, {5, 0}})
+            host.runtime.lava.deposits.book(at[0], at[1], 100, 1.2, 1, me.alex4386.typhon.core.platform.BlockKind.ASH,
+                    me.alex4386.typhon.core.deposit.DepositGround.Source.TEPHRA, 60, 100, 0, false);
+        for (int i = 0; i < 2000 && (host.runtime.lava.deposits.owedBlocks() > 0 || !(c.summitY() >= 101)); i++) {
+            host.runtime.tick(1);
+            host.runtime.serveAll(); // the host writes the queued blocks
+        }
+        assertEquals(me.alex4386.typhon.core.platform.BlockKind.ASH, host.runtime.world.kind(5, 101, 0));
+        assertEquals(me.alex4386.typhon.core.platform.BlockKind.ASH, host.runtime.world.kind(6, 101, 2));
+        assertEquals(101, c.summitY(), "one block of ash on the ground at Y 100: the summit is the Y of that block");
+        assertEquals(c.summitY(), v.summitY("main", me.alex4386.typhon.core.plumbing.Plumbing.MAIN_VENT_BLOCKS), "the ledger and the surface model agree");
+        assertEquals(me.alex4386.typhon.core.plumbing.Campaign.Status.RUNNING, c.status());
+    }
+
     @Test
     void aCampaignIsStartedWatchedRetargetedAndCancelled() {
         run(console, "typhon create Etna manual at 0 100 0 w");

@@ -19,10 +19,12 @@ so make the basin about `2/3` of the total height: `200 * 2/3 = 133`, so up to `
 3. `/volcano <name> campaign start height:197 hawaiian/indefinite`  
    Hawaiian eruptions until the summit is at Y `197`.
 
-## Building the andesite top of the volcano
-For the top, erupt Vulcanian eruptions until `y=264`, with reposes between them:
+## Building the top of the volcano
+A real stratovolcano's top is lava flows with ash and bombs between them. Typhon does not build
+ground from ash and bombs yet: only lava raises the summit, so a Vulcanian phase never reaches a
+height goal. For now, build the top with lava phases and reposes between them:
 
-1. `/volcano <name> campaign start height:264 vulcanian/2h repose/1d vulcanian/2h repose/1d vulcanian/indefinite`
+1. `/volcano <name> campaign start height:264 hawaiian/12h repose/1d hawaiian/12h repose/1d hawaiian/indefinite`
 
 `/volcano <name> campaign` shows how far it got; `/volcano <name> campaign cancel` stops planning.
 

@@ -10,10 +10,10 @@ Campaigns work in guided and manual mode. In dynamics mode physics decides the e
 
 ## Use
 ```
-/volcano <v> campaign start [vent] <goal> [phases...]
+/volcano <v> campaign start [vent] <goal> [phases]
 /volcano <v> campaign                 progress
-/volcano <v> campaign preview [vent] [goal] [phases...]
-/volcano <v> campaign retarget <goal> [phases...]
+/volcano <v> campaign preview [vent] [goal] [phases]
+/volcano <v> campaign retarget <goal> [phases]
 /volcano <v> campaign cancel
 ```
 
@@ -35,6 +35,9 @@ Permission: `typhon.volcano.campaign`.
 | `reach:<x>,<z>` | the vent's lava reaches that column |
 | `none` | the plan runs to its end |
 
+For now only lava raises the ground: ash and bombs do not build it yet. A `height` or `island`
+goal needs eruptions that pour lava. A height at or above the world's top limit is refused.
+
 ## Phases
 Phases are separated by spaces and run in order.
 
@@ -47,9 +50,9 @@ Phases are separated by spaces and run in order.
 
 Durations are written as in other commands: `90m`, `6h`, `3d`, `2y`, `12000t`.
 
-Example: two Hawaiian episodes a day apart, then Strombolian activity, until the summit is at Y 200:
+Example: Hawaiian episodes a day apart until the summit is at Y 200:
 ```
-/volcano Etna campaign start height:200 hawaiian/12h repose/1d hawaiian/12h strombolian/indefinite
+/volcano Etna campaign start height:200 hawaiian/12h repose/1d hawaiian/12h repose/1d hawaiian/indefinite
 ```
 
 ## Preview

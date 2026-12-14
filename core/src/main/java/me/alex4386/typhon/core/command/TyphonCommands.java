@@ -693,12 +693,12 @@ public final class TyphonCommands {
         Node campaign = Node.literal("campaign").help("a goal and a plan of eruptions and reposes at a vent; alone: its progress")
                 .perm("typhon.volcano.campaign").run(this::campaignStatus).then(
                         Node.literal("start").help("start a campaign: a goal, and phases (default: one until the goal)")
-                                .args(Arg.vent("vent").opt(), Arg.word("goal").as(GOAL_SHAPE), Arg.text("plan").as(PLAN_SHAPE).opt()).run(this::campaignStart),
+                                .args(Arg.vent("vent").opt(), Arg.word("goal").as(GOAL_SHAPE), Arg.text("phases").as(PLAN_SHAPE).opt()).run(this::campaignStart),
                         Node.literal("status").help("the goal, the phase it is in, and how far it got").run(this::campaignStatus),
                         Node.literal("preview").help("what a plan (or the running campaign's) would erupt, without changing the volcano")
-                                .args(Arg.vent("vent").opt(), Arg.word("goal").as(GOAL_SHAPE).opt(), Arg.text("plan").as(PLAN_SHAPE).opt()).run(this::campaignPreview),
-                        Node.literal("retarget").help("a new goal, and a new plan from now if one is given")
-                                .args(Arg.word("goal").as(GOAL_SHAPE), Arg.text("plan").as(PLAN_SHAPE).opt()).run(this::campaignRetarget),
+                                .args(Arg.vent("vent").opt(), Arg.word("goal").as(GOAL_SHAPE).opt(), Arg.text("phases").as(PLAN_SHAPE).opt()).run(this::campaignPreview),
+                        Node.literal("retarget").help("a new goal, and new phases from now if any are given")
+                                .args(Arg.word("goal").as(GOAL_SHAPE), Arg.text("phases").as(PLAN_SHAPE).opt()).run(this::campaignRetarget),
                         Node.literal("cancel").help("stop the campaign; a running eruption goes on").run(this::campaignCancel));
         Node forecast = Node.literal("forecast").help("what the volcano is expected to do: an estimate of the reduced model, every figure a range")
                 .perm("typhon.volcano.forecast").args(Arg.vent("vent").opt()).run(this::forecast);
@@ -1155,11 +1155,17 @@ public final class TyphonCommands {
 
     /** The goal and the phases of a command; without phases, one eruption of the mode's kind until the goal. */
     private static Campaign.Goal campaignGoal(WorldVolcano v, String text) throws CommandException {
+        Campaign.Goal goal;
         try {
-            return Campaign.Goal.parse(text, v.settings.get(Settings.SCALE_TIME));
+            goal = Campaign.Goal.parse(text, v.settings.get(Settings.SCALE_TIME));
         } catch (IllegalArgumentException e) {
             throw new CommandException(e.getMessage());
         }
+        // the summit is the Y of a block: one at the world's top limit or above it is never there
+        int maxY = v.world.world.maxY();
+        if (goal.kind() == Campaign.GoalKind.HEIGHT && maxY != me.alex4386.typhon.core.platform.HostWorld.UNKNOWN && goal.value() >= maxY)
+            throw new CommandException("The highest block of this world is at Y " + (maxY - 1) + ": height:" + (int) goal.value() + " is never reached.");
+        return goal;
     }
 
     private static List<Campaign.Phase> campaignPlan(WorldVolcano v, String vent, String text) throws CommandException {
@@ -1197,7 +1203,7 @@ public final class TyphonCommands {
         Campaign c;
         synchronized (v.world) {
             Campaign.Goal goal = campaignGoal(v, a.word("goal"));
-            List<Campaign.Phase> phases = campaignPlan(v, vent, a.word("plan"));
+            List<Campaign.Phase> phases = campaignPlan(v, vent, a.word("phases"));
             boolean open = false;
             for (Campaign.Phase ph : phases) open |= ph.durationS() != ph.durationS() && ph.kind() == Campaign.PhaseKind.MANUAL || Double.isInfinite(ph.durationS());
             if (open && goal.kind() == Campaign.GoalKind.NONE) throw new CommandException("a phase that runs until the goal needs a goal");
@@ -1256,7 +1262,7 @@ public final class TyphonCommands {
             if (a.has("goal")) {
                 vent = ventOf(a);
                 goal = campaignGoal(v, a.word("goal"));
-                phases = campaignPlan(v, vent, a.word("plan"));
+                phases = campaignPlan(v, vent, a.word("phases"));
             } else {
                 if (running == null || running.status() != Campaign.Status.RUNNING)
                     throw new CommandException(v.name() + " runs no campaign: give a goal and a plan to preview");
@@ -1278,7 +1284,7 @@ public final class TyphonCommands {
             c = v.plumbing.campaign();
             if (c == null || c.status() != Campaign.Status.RUNNING) throw new CommandException(v.name() + " runs no campaign: /volcano " + v.name() + " campaign start");
             Campaign.Goal goal = campaignGoal(v, a.word("goal"));
-            List<Campaign.Phase> phases = a.has("plan") ? campaignPlan(v, c.vent, a.word("plan")) : null;
+            List<Campaign.Phase> phases = a.has("phases") ? campaignPlan(v, c.vent, a.word("phases")) : null;
             c.retarget(v.plumbing, goal, phases);
         }
         host.changed(v);

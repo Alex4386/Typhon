@@ -119,10 +119,10 @@ background over the next ticks; until it is done the reply says so, and you ask 
 | `/volcano <volcano> sprint status` | how far the sprint is. | `typhon.volcano.sprint` |
 | `/volcano <volcano> sprint cancel` | stop the sprint. | `typhon.volcano.sprint` |
 | `/volcano <volcano> campaign` | a goal and a plan of eruptions and reposes at a vent; alone: its progress. | `typhon.volcano.campaign` |
-| `/volcano <volcano> campaign start [vent] <goal> [plan]` | start a campaign: a goal, and phases (default: one until the goal). | `typhon.volcano.campaign` |
+| `/volcano <volcano> campaign start [vent] <goal> [phases]` | start a campaign: a goal, and phases (default: one until the goal). | `typhon.volcano.campaign` |
 | `/volcano <volcano> campaign status` | the goal, the phase it is in, and how far it got. | `typhon.volcano.campaign` |
-| `/volcano <volcano> campaign preview [vent] [goal] [plan]` | what a plan (or the running campaign's) would erupt, without changing the volcano. | `typhon.volcano.campaign` |
-| `/volcano <volcano> campaign retarget <goal> [plan]` | a new goal, and a new plan from now if one is given. | `typhon.volcano.campaign` |
+| `/volcano <volcano> campaign preview [vent] [goal] [phases]` | what a plan (or the running campaign's) would erupt, without changing the volcano. | `typhon.volcano.campaign` |
+| `/volcano <volcano> campaign retarget <goal> [phases]` | a new goal, and new phases from now if any are given. | `typhon.volcano.campaign` |
 | `/volcano <volcano> campaign cancel` | stop the campaign; a running eruption goes on. | `typhon.volcano.campaign` |
 | `/volcano <volcano> forecast [vent]` | what the volcano is expected to do: an estimate of the reduced model, every figure a range. | `typhon.volcano.forecast` |
 | `/volcano <volcano> hold` | constraints you impose on the plumbing; alone: the list. | `typhon.volcano.hold` |
