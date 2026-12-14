@@ -45,7 +45,7 @@ class ColumnLightningTest {
     @Test
     void aHawaiianFountainStrikesFarLessThanAPlinianColumn() {
         // a fountain's tephra is lapilli: about 1 % of it is ash under 2 mm, and the flash rate grows with the ash rate to
-        // the power 0.36, so a fountain lofting tens of kg/s of ash still flashes a few times a minute and may strike
+        // the power 0.35, so a fountain lofting tens of kg/s of ash still flashes a few times a minute and may strike
         Map<WorldEffect, Double> hawaiian = erupt(Style.HAWAIIAN, 1), plinian = erupt(Style.PLINIAN, 1);
         for (WorldEffect kind : new WorldEffect[] {WorldEffect.FLASH, WorldEffect.STRIKE})
             assertTrue(hawaiian.getOrDefault(kind, 0.0) < plinian.getOrDefault(kind, 0.0) / 10, kind + ": " + hawaiian + " against " + plinian);

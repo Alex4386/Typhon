@@ -109,8 +109,9 @@ Every setting is looked up through four layers:
 | `column.umbrellaShape` | 0.2 | ratio | live | volcano | Shape factor of the umbrella cloud spreading at the column's neutral height (Suzuki & Koyaguchi 2009). |
 | `lightning.ventSparks` | 0.007 | 1/kg | live | volcano | Small sparks at the vent per kg of fragments it throws out (Augustine 2006, Thomas et al. 2010). Only shown. |
 | `lightning.flashes` | 119 | 1/min | live | volcano | Lightning flashes a minute in the plume of a steady eruption of 1e6 kg/s of ash (fitted to Augustine 2006). Only shown, with thunder. |
-| `lightning.flashExponent` | 0.362 | ratio | live | volcano | How the flash rate grows with the ash rate: the rate goes with the ash rate to this power. Under 1, a large plume flashes less per kg of ash (fitted through Hunga 2022). |
-| `lightning.ground` | 0.0031 | ratio | live | volcano | Share of the flashes that strike the ground (fitted to Kelud 2014, Hargie et al. 2019). |
+| `lightning.flashExponent` | 0.351 | ratio | live | volcano | How the flash rate grows with the ash rate: the rate goes with the ash rate to this power. Under 1, a large plume flashes less per kg of ash (fitted through Hunga 2022). |
+| `lightning.ground` | 0.0033 | ratio | live | volcano | Share of the flashes that strike the ground (fitted to Kelud 2014, Hargie et al. 2019). |
+| `lightning.iceShare` | 0.01 | ratio | live | volcano | Share of the water a column carries above the −20 °C level that charges the plume as ice crystals, as in thunderstorms (Deierling et al. 2008). |
 | `lightning.riseTime` | 87 | s | live | volcano | How long the ash of an explosion takes to rise into the plume and charge it. |
 | `lightning.chargeLife` | 228 | s | live | volcano | How long the plume stays charged enough to flash after the vent stops feeding it. |
 | `bombs.spreadAngle` | 30 | ° | live | volcano | Half-angle from the vertical of the cone bombs are thrown in. An estimate. |
@@ -205,7 +206,7 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `lightning.ventSparks` | 0 to 1 |
 | `lightning.flashes` | 0 to 100000 |
 | `lightning.flashExponent` | 0 to 2 |
-| `lightning.ground` | 0 to 1 |
+| `lightning.ground`, `lightning.iceShare` | 0 to 1 |
 | `lightning.riseTime`, `lightning.chargeLife` | 1 to 100000 |
 | `bombs.spreadAngle` | 0 to 89 |
 | `bombs.reposeAngle` | 10 to 60 |

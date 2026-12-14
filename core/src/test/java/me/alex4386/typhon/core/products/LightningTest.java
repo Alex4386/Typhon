@@ -19,8 +19,10 @@ import java.util.function.DoubleUnaryOperator;
 /**
  * Volcanic lightning against the eruptions its fits come from (Augustine 2006, Thomas et al. 2010; Hunga
  * 2022, Van Eaton et al. 2023; Kelud 2014, Hargie et al. 2019), checks it was not fitted to (Kelud's
- * whole eruption, Calbuco 2015 phase 1, Eyjafjallajökull 2010, Price &amp; Rind 1992), and its rules: no column, no lightning; flashes before strikes; the same answer for any tick length; events
- * under the plume; merging instead of dropping.
+ * whole eruption, Calbuco 2015 phase 1, Eyjafjallajökull 2010, Redoubt 2009 after Behnke et al. 2012, Price &amp;
+ * Rind 1992), ice charging (Deierling et al. 2008) only with the column's top in the ice, and its rules: no column,
+ * no lightning; flashes before strikes; the same answer for any tick length; events under the plume; merging
+ * instead of dropping.
  */
 class LightningTest {
     static final GeoScale SCALE = new GeoScale(10, 40, 63, 1);
@@ -34,6 +36,9 @@ class LightningTest {
     /** The same column with fine ash (median 50 µm): its tephra is all ash, as the fits take the observed eruptions' to be. */
     static final Column.Result FINE = Column.solve(new Column.Source(0.96e8, 0.04e8, 0, 150, 1273.15, 1200, 1500, 0.1, 0.5, 5e-5, 2,
             Double.POSITIVE_INFINITY, 1), Column.Air.STANDARD);
+
+    /** Gas per kg of solids in the test columns (4 % of the mixture). */
+    static final double GAS_PER_SOLIDS = 0.04 / 0.96;
 
     /** Each lightning's clock, carried from one run to the next. */
     private final java.util.Map<Lightning, double[]> clocks = new java.util.IdentityHashMap<>();
@@ -60,6 +65,7 @@ class LightningTest {
         VentOutput o = new VentOutput();
         o.ashKgPerS = ashKgPerS;
         o.columnKgPerS = ashKgPerS;
+        o.columnGasKgPerS = ashKgPerS * GAS_PER_SOLIDS; // the test columns' 4 % gas, carried up with the solids
         o.massRateKgPerS = ashKgPerS;
         o.column = col;
         o.plumeHeightM = col == null ? 0 : col.topM();
@@ -116,7 +122,7 @@ class LightningTest {
     @Test
     void hungasPeakFlashRate() {
         Lightning l = new Lightning();
-        // Van Eaton et al. 2023: 2615 flashes a minute at 5e9 kg/s or more (the exponent's fit point)
+        // Van Eaton et al. 2023: 2615 flashes a minute at 5e9 kg/s or more (the exponent's fit point, ash and ice together)
         run(l, t -> 5e9, 3600, TICK_S, FINE);
         double before = l.flashesOwedTotal;
         run(l, t -> 5e9, 600, TICK_S, FINE);
@@ -156,13 +162,95 @@ class LightningTest {
         assertEquals(0, l.vents(), "nothing charged is left after an hour");
     }
 
+    /** Steady flashes a minute of a vent at {@code ash} kg/s, after three hours. */
+    private double steadyFlashesPerMinute(Lightning l, double ash, Column.Result col) {
+        run(l, t -> ash, 3 * 3600, TICK_S, col);
+        double before = l.flashesOwedTotal;
+        run(l, t -> ash, 600, TICK_S, col);
+        return (l.flashesOwedTotal - before) / 10;
+    }
+
+    @Test
+    void redoubtsLargestExplosionsFlashLikeSupercells() {
+        // Behnke et al. 2012: clouds of the largest explosions reached 10-19 km, their flash rates at least twice the
+        // 100-150 a minute of 28 March, comparable to supercells. 19 km asl is 16.4 km over the vent (500 m under the
+        // 3.1 km summit): 6.2e3 m3/s DRE by Mastin et al. 2009, 1.55e7 kg/s at 2500 kg/m3
+        double vent = 16.4, dre = Math.pow(vent / 2.0, 1 / 0.241), rate = dre * 2500;
+        Lightning l = new Lightning();
+        run(l, t -> rate, 600, TICK_S, PLINIAN);
+        double before = l.flashesOwedTotal;
+        run(l, t -> rate, 600, TICK_S, PLINIAN);
+        double perMin = (l.flashesOwedTotal - before) / 10;
+        assertTrue(perMin >= 200 && perMin < 3 * 300, perMin + " flashes/min at " + rate + " kg/s");
+    }
+
+    @Test
+    void redoubtsGroundStrikesAgreeWithTheBlmNetwork() {
+        // Behnke et al. 2012: the 40-min storm of 28 March flashed 100-150 times a minute; BLM located 12 ground strikes
+        Lightning l = new Lightning();
+        double ash = 1.34e6; // about 125 flashes a minute in this column
+        double perMin = steadyFlashesPerMinute(l, ash, PLINIAN);
+        assertTrue(perMin > 100 && perMin < 150, perMin + " flashes/min");
+        double before = l.strikesOwedTotal;
+        run(l, t -> ash, 40 * 60, TICK_S, PLINIAN);
+        double strikes = l.strikesOwedTotal - before;
+        assertTrue(strikes > 12 / 3.0 && strikes < 12 * 3.0, strikes + " strikes in 40 min against 12");
+    }
+
+    @Test
+    void aGrowingDomeMakesNoLightning() {
+        // Behnke et al. 2012: Redoubt's dome extrusion after 4 April had no lightning
+        Lightning l = new Lightning();
+        for (int i = 0; i < 1000; i++) {
+            VentOutput o = new VentOutput();
+            o.domeKgPerS = o.massRateKgPerS = 1e4;
+            l.step(1, "main", 0, 100, 0, o, 0, TICK_S, SCALE, settings);
+            l.step((i + 1) * TICK_S, StepBudget.unlimited());
+        }
+        assertEquals(0, l.flashesOwedTotal + l.strikesOwedTotal + l.sparksTotal);
+    }
+
+    @Test
+    void iceChargesOnlyAColumnWhoseTopIsInTheIce() {
+        // the same ash and water: the Plinian column's top is far above the -20 C level, a small column's is not
+        Column.Result low = Column.solve(new Column.Source(960, 40, 0, 50, 1273.15, 1200, 1500, 0.1, 0.5, 5e-5, 2,
+                Double.POSITIVE_INFINITY, 1), Column.Air.STANDARD);
+        assertTrue(low.air().temperatureK(low.topM()) > Lightning.ICE_TOP_K, "top " + low.topM());
+        double ash = 1e3;
+        double dry = withoutWater(low, ash), wet = steadyFlashesPerMinute(new Lightning(), ash, low);
+        assertEquals(dry, wet, 1e-9 * dry, "no ice under the -20 C level");
+        double dryHigh = withoutWater(FINE, ash), wetHigh = steadyFlashesPerMinute(new Lightning(), ash, FINE);
+        assertTrue(wetHigh > dryHigh, wetHigh + " against " + dryHigh);
+    }
+
+    @Test
+    void eyjafjallajokullsIceChargingIsWeak() {
+        // Woodhouse & Behnke 2014: silicate charging dominated; ice, if any, had a weak influence
+        double ash = 9e5, all = steadyFlashesPerMinute(new Lightning(), ash, FINE), dry = withoutWater(FINE, ash);
+        assertTrue(all - dry < 0.01 * all, (all - dry) + " ice flashes of " + all);
+    }
+
+    /** Steady flashes a minute of a column at {@code ash} kg/s carrying no water. */
+    private double withoutWater(Column.Result col, double ash) {
+        Lightning l = new Lightning();
+        double[] clock = {0};
+        double before = 0;
+        int ticks = (int) Math.round((3 * 3600 + 600) / TICK_S), mark = (int) Math.round(3 * 3600 / TICK_S);
+        for (int i = 0; i < ticks; i++) {
+            if (i == mark) before = l.flashesOwedTotal;
+            VentOutput o = out(ash, col);
+            o.columnGasKgPerS = 0;
+            l.step(1, "main", 0, 100, 0, o, 20_000, TICK_S, SCALE, settings);
+            clock[0] += TICK_S;
+            l.step(clock[0], StepBudget.unlimited());
+            l.drainEffects((kind, x, y, z, intensity) -> {});
+        }
+        return (l.flashesOwedTotal - before) / 10;
+    }
+
     @Test
     void steadyKeludFlashRateAgreesWithPriceAndRindWithinAFactorOfThree() {
-        Lightning l = new Lightning();
-        run(l, t -> 1e8, 3 * 3600, TICK_S, PLINIAN);
-        double before = l.flashesOwedTotal;
-        run(l, t -> 1e8, 600, TICK_S, PLINIAN);
-        double perMin = (l.flashesOwedTotal - before) / 10;
+        double perMin = steadyFlashesPerMinute(new Lightning(), 1e8, PLINIAN);
         double h = PLINIAN.topM() / 1000;
         double priceRind = 3.44e-5 * Math.pow(h, 4.9);
         assertTrue(perMin > priceRind / 3 && perMin < priceRind * 3, perMin + " flashes/min against " + priceRind + " at " + h + " km");

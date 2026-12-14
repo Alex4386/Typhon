@@ -340,7 +340,8 @@ public final class Settings {
 
     /*
      * Volcanic lightning (products/Lightning). All of them are fits or estimates, flagged in the thresholds table.
-     * The steady flash rate is F = flashes · (ash rate / 1e6 kg/s)^flashExponent a minute.
+     * The steady flash rate is F = flashes · (ash rate / 1e6 kg/s)^flashExponent a minute, plus the ice flashes of
+     * the water the column carries above the −20 °C level (Deierling et al. 2008).
      */
     /** Vent discharges per kg of fragments leaving the vent: Augustine 2006, 10⁴/s at about 1.4e6 kg/s (Thomas et al. 2010). */
     public static final Setting LIGHTNING_VENT_SPARKS = lightning("ventSparks", 0, 1, 7e-3, "1/kg",
@@ -348,11 +349,18 @@ public final class Settings {
     /** Plume flashes a minute at a steady 1e6 kg/s of ash: Augustine 2006, about 408 flashes for 3 min at about 1.4e6 kg/s (Thomas et al. 2010). */
     public static final Setting LIGHTNING_FLASHES = lightning("flashes", 0, 1e5, 119, "1/min",
             "Lightning flashes a minute in the plume of a steady eruption of 1e6 kg/s of ash");
-    /** How the flash rate grows with the ash rate: through Augustine 2006 and Hunga 2022, 2615 a minute at 5e9 kg/s (Van Eaton et al. 2023). */
-    public static final Setting LIGHTNING_FLASH_EXPONENT = lightning("flashExponent", 0, 2, 0.362, "ratio",
+    /** How the flash rate grows with the ash rate: through Augustine 2006 and Hunga 2022, 2615 a minute at 5e9 kg/s with its ice flashes (Van Eaton et al. 2023). */
+    public static final Setting LIGHTNING_FLASH_EXPONENT = lightning("flashExponent", 0, 2, 0.351, "ratio",
             "Power of the ash rate the flash rate grows with: under 1, large plumes flash less per kg of ash");
-    /** Ground strikes per flash: Kelud 2014, under 2 strokes a minute at a steady 1e8 kg/s (Hargie et al. 2019). */
-    public static final Setting LIGHTNING_GROUND = lightning("ground", 0, 1, 3.1e-3, "ratio",
+    /**
+     * Share of the water a column carries into the ice that counts as Deierling et al. 2008's ice-crystal flux estimate:
+     * their estimate is 1 to 2 orders below a model's updraft ice flux; the column's water is more than its crystal flux
+     * (graupel, vapour left over), so the 2-order end (flagged).
+     */
+    public static final Setting LIGHTNING_ICE_SHARE = lightning("iceShare", 0, 1, 0.01, "ratio",
+            "Share of the water a column carries above the -20 C level that charges the plume as ice crystals");
+    /** Ground strikes per flash: Kelud 2014, under 2 strokes a minute at a steady 1e8 kg/s (Hargie et al. 2019); Redoubt's 12 in 40 min of 100-150 flashes a minute is a check (Behnke et al. 2012). */
+    public static final Setting LIGHTNING_GROUND = lightning("ground", 0, 1, 3.3e-3, "ratio",
             "Share of the plume's flashes that strike the ground");
     /** How long ash takes to rise into the plume and charge it: Augustine's near-vent lightning began 25–300 s after each onset (Thomas et al. 2010). */
     public static final Setting LIGHTNING_RISE_TIME = lightning("riseTime", 1, 1e5, 87, "s",

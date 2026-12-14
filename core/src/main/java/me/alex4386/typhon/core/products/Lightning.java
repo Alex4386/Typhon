@@ -26,9 +26,20 @@ import java.util.Map;
  * F(Ṁ) = F₀ (Ṁ / 1e6 kg/s)^b flashes a minute once steady, F₀ {@code lightning.flashes} and b
  * {@code lightning.flashExponent}. Both are fitted (flagged): F₀ to Augustine 2006 (about 408 flashes
  * for a 3-min explosion at about 1.4e6 kg/s, Thomas et al. 2010), b through Hunga 2022 (2615 flashes a
- * minute at 5e9 kg/s or more, Van Eaton et al. 2023). b is under 1 because large plumes make fewer, larger
- * flashes per kg (Behnke &amp; Bruning 2014 at Redoubt; Hargie et al. 2019 at Kelud). Ice charging in
- * the umbrella is not modelled.
+ * minute at 5e9 kg/s or more, Van Eaton et al. 2023, less the ice flashes below). b is under 1 because large
+ * plumes make fewer, larger flashes per kg (Behnke &amp; Bruning 2014 at Redoubt; Hargie et al. 2019 at Kelud).
+ * This is the plume phase of Behnke et al. 2012: charge carried up with the ash and sorted by size as it falls.
+ *
+ * <p>Ice charging adds to it where the column carries water into the mixed-phase cloud: collisions of graupel and
+ * ice crystals in supercooled water, as in thunderstorms. Deierling et al. 2008 found total flashes linear in the
+ * upward flux of ice crystals out of the charging zone, f = 1.18e-4 F_i − 14.8 a minute (F_i in kg/s, their
+ * divergence estimate, which their own model check puts 1 to 2 orders below the true flux). Here F_i is
+ * {@code lightning.iceShare} (0.01, the 2-order end: the column's water is more than its crystal flux) of the
+ * water the buoyant column carries (its vapour and external water, all taken to freeze), counted only where
+ * the column's top is colder than −20 °C (the top of Deierling's charging zone lies at
+ * −15 to −30 °C; Woodhouse &amp; Behnke 2014 saw substantial ice and more lightning at Eyjafjallajökull with the top
+ * below −20 °C). The intercept is left out: the flux hypothesis has none, and a negative one would be a threshold
+ * no plume data sets. Both mechanisms charge the same stores.
  *
  * <p>Two stores per vent, counted in the flashes they will give:
  * <ul>
@@ -43,8 +54,9 @@ import java.util.Map;
  * length owes the same. Thunder and flashes come before strikes because strikes are some 300 times
  * rarer, not by a rule.
  *
- * <p>Vent discharges are the near-vent mechanism: fragments charged as they break leave the vent and
- * spark at once, from the explosion's onset (Thomas et al. 2010; Smith et al. 2021). They follow the
+ * <p>Vent discharges are the near-vent mechanism, the explosive phase of Behnke et al. 2012: fragments charged
+ * as they break leave the vent and spark at once, from the explosion's onset (Thomas et al. 2010; Smith et al.
+ * 2021). They follow the
  * fragments thrown out, without the stores. A tick's discharges are one effect whose intensity is their number.
  *
  * <p>Whole flashes and strikes fire when owed reaches 1. Where: a point of the column's axis by
@@ -67,6 +79,10 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
     public static final double REFERENCE_ASH_KG_PER_S = 1e6;
     /** Volcanic ash is tephra under 2 mm (the grain-size class; Fisher 1961; White &amp; Houghton 2006): only it charges the plume (flagged). */
     public static final double ASH_SIZE_M = 2e-3;
+    /** Flashes a minute per kg/s of ice crystals leaving the charging zone, their estimate (Deierling et al. 2008, linear fit, r 0.93). */
+    public static final double ICE_FLASHES_PER_MIN_PER_KG_S = 1.18e-4;
+    /** Air at the column's top at or below −20 °C: the mixed-phase charging zone lies within the column (flagged). */
+    public static final double ICE_TOP_K = 253.15;
 
     /** Hash streams of a position. */
     private static final int ALONG = 0, RADIUS = 1, ANGLE = 2;
@@ -79,7 +95,10 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
         /** Owed flashes, strikes and vent discharges. */
         double flashes, strikes, sparks;
         /** The calibrations as the vent's volcano had them at its last step. */
-        double flashRate, exponent, groundShare, riseS, lifeS;
+        double flashRate, exponent, groundShare, riseS, lifeS, iceShare;
+        /** The column the ice test was last made for, and whether its top is in the ice. */
+        Column.Result iceColumn;
+        boolean iceTop;
         /** The column last solved over the vent, its scale and umbrella: where events go after it stops too. */
         float[] centreline;
         double umbrellaRadiusM, umbrellaBaseM, metresPerBlock;
@@ -128,6 +147,7 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
         v.groundShare = settings.get(Settings.LIGHTNING_GROUND);
         v.riseS = settings.get(Settings.LIGHTNING_RISE_TIME);
         v.lifeS = settings.get(Settings.LIGHTNING_CHARGE_LIFE);
+        v.iceShare = settings.get(Settings.LIGHTNING_ICE_SHARE);
         Column.Result col = out.column;
         if (col != null && col.topM() > 0 && out.ashKgPerS > 0) {
             v.centreline = col.centreline();
@@ -142,6 +162,17 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
             ash = Math.min(out.ashKgPerS, solids * (1 - col.collapseShare()) * col.source().finerShare(ASH_SIZE_M));
         }
         double perS = ash > 0 ? v.flashRate * Math.pow(ash / REFERENCE_ASH_KG_PER_S, v.exponent) : 0;
+        // ice charging: the water the buoyant column carries up, frozen where its top is above the −20 °C level
+        if (col != null && col.topM() > 0) {
+            if (col != v.iceColumn) {
+                v.iceColumn = col;
+                v.iceTop = col.air().temperatureK(col.topM()) <= ICE_TOP_K;
+            }
+            if (v.iceTop) {
+                double water = (Math.max(0, out.columnGasKgPerS) + Math.max(0, out.columnWaterKgPerS)) * (1 - col.collapseShare());
+                perS += ICE_FLASHES_PER_MIN_PER_KG_S / 60 * v.iceShare * water;
+            }
+        }
         charge(v, perS, dtS);
         // the fragments the jet throws out: what the column carries up and what collapses from it
         double fragments = Math.max(0, out.columnKgPerS - out.columnFallKgPerS);
