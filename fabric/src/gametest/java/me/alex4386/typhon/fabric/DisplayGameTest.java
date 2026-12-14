@@ -174,7 +174,6 @@ public class DisplayGameTest {
         Capture plainLink = new Capture();
         ServerPlayer plain = player(level, plainLink, "display-vanilla");
         ServerPlayer mod = helper.makeMockServerPlayerInLevel();
-        double bytesPerTick = runtime.settings.get(Settings.VISUAL_BYTES_PER_TICK);
         try {
             for (ServerPlayer p : new ServerPlayer[] {plain, mod}) {
                 p.teleportTo(level, origin.getX() + 0.5, origin.getY() + 2, origin.getZ() + 0.5, Set.of(), 0, 0, true);
@@ -240,7 +239,12 @@ public class DisplayGameTest {
             helper.assertTrue(near(fabric.spawn(), polymerSpawn) && near(fabric.data(), polymerData) && near(fabric.move(), polymerMove) && near(fabric.remove() + fabric.removeId(), polymerRemove),
                     "Polymer's costs are what its packets weigh: " + fabric + " against " + polymerSpawn + "/" + polymerData + "/" + polymerMove + "/" + polymerRemove);
 
-            // a load of 200 bombs in flight: what the vanilla client is sent stays within visual.bytesPerTick
+            // a load of 200 bombs in flight, under a visual.bytesPerTick below what it asks for (about 1450 B/tick at the
+            // default): what the vanilla client is sent stays within the setting, and the rest waits
+            double limit = 1024;
+            // a global setting: set on the global layer, and checked that it took
+            helper.assertTrue(runtime.settings.parent().set(Settings.VISUAL_BYTES_PER_TICK, limit).applied(), "the limit is set");
+            helper.assertTrue(runtime.settings.get(Settings.VISUAL_BYTES_PER_TICK) == limit, "and the world reads it");
             plainLink.sent.clear();
             runtime.displays.test(200, origin.getX() + 0.5, origin.getY() + 2, origin.getZ() + 0.5, runtime.tickCount() + 400);
             long bytesBefore = runtime.displays.find(plain.getUUID()).bytes();
@@ -251,16 +255,19 @@ public class DisplayGameTest {
             double wire = (double) load.bytes / ticks, costed = (double) (runtime.displays.find(plain.getUUID()).bytes() - bytesBefore) / ticks;
             LOGGER.info("Display load of 200 bombs: {} B/tick on the wire ({} as costed), {} spawns, {} data, {} moves, {} removes; limit {} B/tick; "
                     + "mean bytes spawn {} data {} move {} remove {}",
-                    Math.round(wire), Math.round(costed), load.spawns.size(), load.datas.size(), load.moves.size(), load.removes.size(), bytesPerTick,
+                    Math.round(wire), Math.round(costed), load.spawns.size(), load.datas.size(), load.moves.size(), load.removes.size(), limit,
                     load.mean(server, load.spawns), load.mean(server, load.datas), load.mean(server, load.moves), load.mean(server, load.removes));
             // the same records as the Paper plugin sends them (a teleport per keyframe)
             double asPaper = (load.spawns.size() * (double) paperSpawn + load.datas.size() * (double) paperData + load.moves.size() * (double) paperMove
                     + load.removes.size() * (double) paperRemove) / ticks;
             LOGGER.info("The same records from the Paper plugin: {} B/tick", Math.round(asPaper));
-            helper.assertTrue(costed <= bytesPerTick * 1.01 + (fabric.spawn() + fabric.move()) / (double) ticks, "the planner keeps to the setting: " + costed);
-            helper.assertTrue(wire <= bytesPerTick * 1.25, "and so does the wire, within the costs' error: " + wire);
+            // at the default the load costs about 1400 B/tick: here the limit is what bounds it, so it is filled
+            helper.assertTrue(costed >= limit * 0.9, "the load fills the limit: " + costed);
+            helper.assertTrue(costed <= limit * 1.01 + (fabric.spawn() + fabric.move()) / (double) ticks, "the planner keeps to the setting: " + costed);
+            helper.assertTrue(wire <= limit * 1.25, "and so does the wire, within the costs' error: " + wire);
             helper.assertTrue(runtime.displays.find(mod.getUUID()).bytes() == 0, "the mod client still gets nothing");
         } finally {
+            runtime.settings.parent().set(Settings.VISUAL_BYTES_PER_TICK, Settings.INHERIT);
             runtime.displays.test(0, 0, 0, 0, 0);
             for (ServerPlayer p : new ServerPlayer[] {plain, mod}) {
                 FabricInspect.quit(p);
@@ -272,9 +279,15 @@ public class DisplayGameTest {
         helper.succeed();
     }
 
+    /**
+     * One tick of the world, without a wall-time limit: the other game tests run in the same server at the
+     * same time, and on a busy machine the planner's slice may not reach this test's player in the tick the
+     * assertions look at. What is tested here is what a client is sent; the planner's time budget is tested in
+     * core ({@code DisplaysTest}), and the byte limit still holds here.
+     */
     private static void step(MinecraftServer server, WorldRuntime runtime) {
         FabricDisplays.report(server);
-        runtime.tick(1);
+        runtime.tick(1, Long.MAX_VALUE);
         FabricDisplays.drain(server);
     }
 
