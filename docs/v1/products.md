@@ -2,8 +2,8 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G6 are built (see their
-"As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G6, G8 and G9 are built (see
+their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
 It does not repeat the research. The models, sources and costs are in
@@ -634,6 +634,21 @@ Goal: rain and thunder per world for the atmosphere input (D27).
 Tests: a fake host's weather reaches core; Fabric game test toggles weather. Deletes: nothing.
 Decisions: D27. Also unblocks the rain half of the S5 host-effects pass (not this stage).
 
+As built, 2026-12-14:
+
+- `platform/Weather` is a record: raining, thundering, and the rain level (NaN where the host has
+  none). `level()` is the rain level, or 1 while it rains on such a host.
+- `HostWorld.weather()` defaults to `Weather.CLEAR`. `PaletteWorld` passes it through.
+- `WorldRuntime.tick` asks for it once at the start of each tick and keeps it (`weather()`).
+  The thread that ticks is the one hosts read weather on: the server thread on Fabric, the main
+  thread on Paper, the global region on Folia (which owns the weather).
+- Paper: `World.hasStorm` and `isThundering`; Bukkit has no rain level, so it is NaN.
+- Fabric: `isRaining`, `isThundering` and `getRainLevel(1)` of the `ServerLevel`.
+- Tests: `AtmosphereTest` checks that a fake host's weather reaches the runtime once per tick and
+  not before. The Fabric game test `theLevelsWeatherAndAnAtmosphereModReachTheAir` sets the
+  level's rain and thunder, ticks, and sees them in core and in the air; then clears them.
+- No settings were added.
+
 ### G9: atmosphere input (G-atmos)
 
 Goal: one interface for wind, rain and pressure, with a custom-input API (D1, D27).
@@ -662,6 +677,59 @@ Goal: one interface for wind, rain and pressure, with a custom-input API (D1, D2
 Budget: profile evaluation is closed form, O(1). Tests: the standard atmosphere at sea level and
 11 km; wind profile shape; a registered input overrides; storm raises wind. Hosts: weather from G8,
 the registration on both. Deletes: nothing. Decisions: D1, D27.
+
+As built, 2026-12-14:
+
+- `atmos/Atmosphere` is per world (`WorldRuntime.atmosphere`). `sample(x, z, heightM, timeS, out)`
+  fills an `Atmosphere.Sample`: wind (towards +x and +z), temperature, pressure, density, relative
+  humidity, rain (m/s at the ground), thunder and the tropopause height. Height is metres above the
+  datum.
+- `column(x, z)` reads the surface model, settings and weather under the world lock and gives an
+  immutable `Column`. Workers sample a column on any thread with the static `sample(column, input,
+  ...)`. About 200 ns per sample (`pow` and `exp`).
+- The profile:
+  - temperature from `SurfaceModel.climateC` at the datum (15 °C where no biome was seen), 6.5 K/km
+    to the tropopause, isothermal above;
+  - pressure from 101 325 Pa at the datum by the hydrostatic law on that profile; density by the
+    ideal gas law, R = 287.053 J/kg/K (ICAO);
+  - wind from `atmosphere.windDirection`, linear from calm at the datum to `atmosphere.windSpeed`
+    at the tropopause, then linear back to calm at twice its height (flagged **verify**: the
+    research gives no shape above the tropopause, and the full texts were not read);
+  - wind × (1 + 0.25 rain level + 0.25 while thundering), flagged;
+  - rain while vanilla rains: the column's yearly precipitation (downfall × `water.rainMax`)
+    divided by the share of time vanilla rains, 18 000 / 114 000 from `ServerLevel`'s
+    `RAIN_DURATION` and `RAIN_DELAY`, times the rain level. Over a year of vanilla weather the
+    biome gets its yearly rain. Flagged (D27). No rain above the tropopause;
+  - humidity: the biome downfall, saturated at full rain, 0 above the tropopause (flagged).
+- Settings (WORLD, live): `atmosphere.tropopause` 11 000 m (ICAO), `atmosphere.windSpeed` 20 m/s
+  (estimate, flagged), `atmosphere.windDirection` 270° (mid-latitude westerlies).
+- `AtmosphereInput` overwrites the fields it knows on a filled sample; the rest keep Typhon's
+  values. One per world (`atmosphere.input(...)`). Called on any thread: it must be thread-safe
+  and touch no world. Registration: `AtmosphereInput.Provider` gives the input of a world by name.
+  - Paper: a Bukkit service of that type (the one of highest priority); asked when a world opens
+    and again on `ServiceRegisterEvent` and `ServiceUnregisterEvent`.
+  - Fabric: the `typhon:atmosphere` entrypoint; the first provider that gives an input wins.
+- Inspect `WIND` layer: wind at the block's height and where it comes from, the jet at the
+  tropopause, air temperature, pressure, humidity, rain and thunder. Bar and overlay: wind speed.
+  Ten new `InspectSample` slots; `VisualProtocol.VERSION` 5.
+- Deviations:
+  - The tropopause does not follow the climate (about 16 km in the tropics, 8 km near the poles).
+    Settings derive only from the world's geometry, not from columns. It is a world setting.
+  - The wind is calm at the datum. Near-ground wind for gas drift is not part of this step.
+  - Nothing reads the atmosphere yet but the inspect tool. P1 is its first user.
+- Tests: `AtmosphereTest` covers:
+  - the ICAO values at 0, 11 and 20 km, and the column's climate at the datum;
+  - the wind shape, direction and its following the tropopause;
+  - stronger wind and rain in rain and thunder, rain from the biome's yearly statistics;
+  - an input that overrides some fields and keeps the rest;
+  - bit-for-bit samples;
+  - the runtime's weather and the inspect line, the same through the wire slots;
+  - a benchmark (`:core:timing`).
+
+  `CommandTreeTest` takes `inspect layer wind`. The Fabric game test registers a test mod through
+  the entrypoint and sees its wind. Both game-test runs pass. The vanilla-compatibility run failed
+  once of three on the gas booking check of `theGroundIsReadInBulkAndHeated`, which reads nothing
+  of this step.
 
 ### G10: campaign framework (G-campaign)
 
