@@ -1174,14 +1174,16 @@ As built, 2026-12-14:
   an erupting vent (`ColumnListener`, set by `WorldRuntime` on `PlumbingWorld.columns`); never in a
   sprint.
 - Model, per vent (since 2026-12-15; see the charging model below): a steady flash rate
-  F = F₀ (Ṁ_ash / 1e6 kg/s)^b feeds two stores counted in flashes: A rising, dA/dt = F − A/t_r;
+  F = F₀ (Ṁ_ash / 1e6 kg/s)^b, plus the ice flashes of the column's water (re-check below), feeds two stores counted in flashes: A rising, dA/dt = F − A/t_r;
   B the charged plume, dB/dt = A/t_r − B/t_c. Flashes are owed at B/t_c, strikes at a share of that.
   Ṁ_ash is the ash under 2 mm the buoyant column carries, so no column or no ash means no lightning.
   Integrated exactly per step for a constant Ṁ; any tick length owes the same (test).
 - Fits (all flagged in the thresholds table):
   - F₀ 119 a minute: Augustine 28 Jan 2006, about 408 flashes for a 3-min explosion at about 1.4e6 kg/s;
-  - b 0.362: through Augustine and Hunga 2022, 2615 flashes a minute at 5e9 kg/s or more;
-  - ground 3.1e-3 of the flashes: Kelud steady, under 2 strokes a minute at about 1e8 kg/s;
+  - b 0.351 (0.362 before the re-check): through Augustine and Hunga 2022, 2615 flashes a minute at 5e9 kg/s
+    or more, its ice flashes included;
+  - ground 3.3e-3 of the flashes (3.1e-3 before): Kelud steady, under 2 strokes a minute at about 1e8 kg/s;
+  - ice share 0.01 of the column's water (re-check below);
   - t_r 87 s and t_c 228 s from Augustine's timings;
   - vent discharges 7e-3/kg of fragments: up to 10⁴ a second at Augustine.
 - Checks that are not fits (tests): Augustine 1.2 strikes (the BLM network saw 1–2); Kelud's whole
@@ -1229,12 +1231,13 @@ Charging model, 2026-12-15 (owner decision: as sourced as possible):
   (Redoubt, ICAE preprint), Cimarelli et al. 2022 (review), Prata et al. 2020 (Anak Krakatau).
 - Not to be had (publisher blocks, no open copy): Thomas et al. 2007, Behnke & McNutt 2014, Behnke
   et al. 2013, McNutt & Williams 2010, Cimarelli et al. 2014, Gaudin & Cimarelli 2019, Méndez Harper
-  & Dufek 2016, Aplin et al. 2014, Deierling et al. 2008. None of their numbers is used.
+  & Dufek 2016, Aplin et al. 2014, Deierling et al. 2008. None of their numbers is used. (Deierling et al.
+  2008 and the Eos summary of Behnke et al. 2013 came later; see the re-check below.)
 - What the sources give:
   - No law of charge per kg of ash by grain size or collision rate exists for plumes. The lab studies
     give trends (fines and overpressure raise discharges), not a rate.
   - Ice charging needs the plume above the −20 °C level with condensed water (Bogoslof, Hunga,
-    Eyjafjallajökull ATDnet). The column does not track water above the vent, so it is not modelled.
+    Eyjafjallajökull ATDnet). Not modelled at first; added with the re-check below.
   - Flashes per kg fall with eruption size. The steady rate is a power law of the ash rate, fitted
     through Augustine and Hunga (b 0.36). Ground strikes are a share of the flashes, fitted to Kelud.
     Augustine, Kelud, Calbuco and Eyjafjallajökull's ATDnet strikes all fall within a factor 3.
@@ -1256,6 +1259,50 @@ Charging model, 2026-12-15 (owner decision: as sourced as possible):
 - Fixes from the review: a stopped vent is let go only once it cannot make a whole event of any kind;
   what its stores still hold is owed at once and goes with its fractions, vent discharges included,
   to the world's carry. The 1e-3 cut (`SETTLE_EVENTS`) is gone.
+
+Re-check against new full texts, 2026-12-15:
+
+- Read in full (D39): Behnke et al. 2012 (Eos, Redoubt 2009), Deierling et al. 2008 (ice flux), Woodhouse &
+  Behnke 2014 (Eyjafjallajökull, open copy on PMC); the Cimarelli et al. 2014 EGU abstract (the Geology paper is
+  still not here). Behnke et al. 2013 (JVGR) stays out of reach; the Eos summary stands in for it.
+- Two phases (Behnke et al. 2012):
+  - Explosive phase: near-continuous small discharges at the vent from the onset, fracture charging in the
+    conduit. In the model: the vent discharges, unchanged.
+  - Plume phase: larger, intermittent discharges drifting downwind, charge sorted by size as in thunderstorms,
+    ice possibly helping in wet plumes above 10 km. In the model: the two stores, now charged by ash and ice.
+- Ice charging, new: flashes = 1.18e-4 a minute per kg/s of ice crystals (Deierling et al. 2008, linear fit to
+  their crystal-flux estimate, r 0.93).
+  - The crystal flux is `lightning.iceShare` of the water the buoyant column carries (magmatic gas and external
+    water, all frozen). Their estimate is 1 to 2 orders below a model's updraft ice flux; the column's water is
+    more than its crystal flux, so 0.01 (flagged).
+  - Only where the air at the column's top is at or below −20 °C (`Lightning.ICE_TOP_K`, flagged): the top of the
+    charging zone lies at −15 to −30 °C (Deierling); Woodhouse & Behnke saw substantial ice and more lightning
+    with the top below −20 °C.
+  - The fit's intercept (−14.8 a minute) is left out: the flux hypothesis has none, and a threshold set by
+    thunderstorms is not one for plumes.
+  - Hunga's fit point now includes the ice flashes of its water (about 240 of 2615 a minute in the test), so b
+    was refitted (0.351) and the ground share with it (3.3e-3, Kelud unchanged).
+- Redoubt checks (tests): a column topping out at 19 km asl (1.55e7 kg/s by Mastin et al. 2009) flashes 200–900
+  a minute (at least twice 100–150, comparable to supercells); the ground share gives 4–36 strikes in 40 min of
+  100–150 flashes a minute (BLM saw 12); a growing dome makes no lightning.
+- Eyjafjallajökull's ice charging is under 1 % of its flashes, as Woodhouse & Behnke found ice weak there.
+- Not fixed: too many flashes in steady columns. The data do not allow one law of the ash rate:
+  - Eyjafjallajökull's LMA counted at most 67 discharges an hour (discharges of 10 or more sources) at up to
+    9e5 kg/s, and its LMA rates did not follow the mass flux at all (Woodhouse & Behnke 2014). Augustine, a
+    3-min explosion at about 1.4e6 kg/s, flashed some 136 a minute. Redoubt's small explosions made fewer than
+    10 discharges in under 10 min.
+  - What differs is the impulsive explosion against the sustained column, not the ash rate. The model has no
+    input for that until P17 brings Vulcanian explosions (plug overpressure).
+  - Ice does not close the gap: at Augustine's or Eyjafjallajökull's rates the column's water gives under one
+    flash a minute.
+  - A law fitted to steady columns instead (through Eyjafjallajökull and Hunga, the ground share refitted to
+    Kelud) misses Augustine about 100 times and Calbuco's and Eyjafjallajökull's ground strikes 6–13 times
+    (estimate by hand). The fit through Augustine keeps those within a factor 3, so it stays.
+  - The ground share is not one number either: Redoubt (12 to ground of about 5000) and Augustine give about
+    0.3 %, Eyjafjallajökull's ATDnet (22 an hour) against its LMA (67 an hour) about a third. A share that
+    depends on the plume's depth (Price & Rind 1993, not read) could explain it.
+- Deviations added: the column carries no ambient moisture and has no microphysics, so all its water counts as
+  frozen, and a dry air column means a plume entraining humid air gets no ice from it.
 
 ### P3: bomb launcher, mass tier and deposits
 

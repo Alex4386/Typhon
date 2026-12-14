@@ -259,8 +259,11 @@ Built with the column (step 8), not with tephra.
   while the plume intensified and fell below 2 per minute once the rate was steady (Hargie et
   al. 2019). Flashes per kg fall with eruption size (Augustine 2006 to Hunga 2022). Ice in
   mature plumes adds charging (Cimarelli et al. 2022; Van Eaton et al. 2020, 2023). As built
-  (2026-12-15): a power law of the ash rate fitted to these data, flagged; the rise and ice
-  charging are not modelled (products.md P2, "Charging model").
+  (2026-12-15): a power law of the ash rate fitted to these data, flagged, plus ice charging from
+  the column's water (Deierling et al. 2008); the rise is not modelled (products.md P2, "Charging
+  model" and its re-check).
+- Two phases (Behnke et al. 2012, Redoubt): an explosive phase of small vent discharges from the
+  onset (fracture charging), then a plume phase of larger discharges drifting downwind.
 - Price & Rind 1992 (F = 3.44e-5·H^4.9 flashes per minute, H the cloud-top height in km) is
   a thunderstorm law. Use it only as a fallback calibration, with H the plume top, and say so.
 - Flashes accumulate as "owed" and fire at 1. The position is chosen by the hash inside the
