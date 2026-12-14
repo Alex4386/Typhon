@@ -97,6 +97,18 @@ public final class StepBudget {
         untilSample = interval;
     }
 
+    /**
+     * A budget of {@code fraction} of what is left of this one, for one part of a step: time for a
+     * budget of time, units for a budget of units, unlimited for an unlimited one. The part's work is
+     * not counted here: add it with {@link #work}{@code (part.units())} when the part is done.
+     */
+    public StepBudget part(double fraction) {
+        double f = Math.clamp(fraction, 0, 1);
+        if (unitLimit != Long.MAX_VALUE) return ofUnits((long) Math.ceil(Math.max(0, unitLimit - units) * f));
+        if (deadline == Long.MAX_VALUE) return unlimited();
+        return new StepBudget((long) (remainingNanos() * f));
+    }
+
     /** Work units counted since the last {@link #reset}. */
     public long units() {
         return units;

@@ -40,23 +40,26 @@ class BlockWriterTest {
         // a large eruption: every class wants more than there is
         for (int cls = 0; cls < BlockWriter.CLASSES; cls++) w.unmet(cls, 10_000);
         w.newTick(800);
-        assertEquals(400, w.allowance(BlockWriter.LAVA));
-        assertEquals(200, w.allowance(BlockWriter.MAGMA));
+        assertEquals(350, w.allowance(BlockWriter.LAVA));
+        assertEquals(150, w.allowance(BlockWriter.MAGMA));
         assertEquals(100, w.allowance(BlockWriter.FEATURE));
         assertEquals(100, w.allowance(BlockWriter.ALTER));
+        assertEquals(100, w.allowance(BlockWriter.DEPOSIT));
         // whatever the order the engines run in
         queue(w, BlockWriter.ALTER, w.allowance(BlockWriter.ALTER));
         queue(w, BlockWriter.MAGMA, w.allowance(BlockWriter.MAGMA));
         queue(w, BlockWriter.LAVA, w.allowance(BlockWriter.LAVA));
         queue(w, BlockWriter.FEATURE, w.allowance(BlockWriter.FEATURE));
+        queue(w, BlockWriter.DEPOSIT, w.allowance(BlockWriter.DEPOSIT));
         assertEquals(800, w.queuedThisTick());
         for (int cls = 0; cls < BlockWriter.CLASSES; cls++) assertEquals(0, w.allowance(cls));
-        assertEquals(400, w.queuedThisTick(BlockWriter.LAVA));
-        assertEquals(200, w.queuedThisTick(BlockWriter.MAGMA));
+        assertEquals(350, w.queuedThisTick(BlockWriter.LAVA));
+        assertEquals(150, w.queuedThisTick(BlockWriter.MAGMA));
+        assertEquals(100, w.queuedThisTick(BlockWriter.DEPOSIT));
 
         // the next tick they are asked for by what they queued, not by a new note: the shares stand
         w.newTick(800);
-        assertEquals(400, w.allowance(BlockWriter.LAVA));
+        assertEquals(350, w.allowance(BlockWriter.LAVA));
         // a class that stops asking gives its share up from the tick after
         queue(w, BlockWriter.MAGMA, 200);
         w.unmet(BlockWriter.MAGMA, 5000);
@@ -81,6 +84,23 @@ class BlockWriterTest {
         w.newTick(0);
         assertEquals(0, w.allowance(BlockWriter.ALTER));
         assertEquals(0, w.allowance(BlockWriter.LAVA), "world.blockWrites 0 stops every write");
+    }
+
+    @Test
+    void aDepositCoversAirOrWaterAndNothingElse() {
+        TestWorld world = new TestWorld();
+        world.ground(0, 0, 15, 15, 60, 64);
+        world.set(1, 65, 0, BlockKind.WATER);
+        world.set(2, 65, 0, BlockKind.OTHER);
+        BlockWriter w = new BlockWriter();
+        List<String> receipts = new ArrayList<>();
+        w.receipt(BlockWriter.DEPOSIT, (x, y, z, kind, mode, done) -> receipts.add(x + ":" + (done ? "written" : "refused")));
+        w.newTick(800);
+        for (int x = 0; x < 3; x++) w.place(BlockWriter.DEPOSIT, x, 65, 0, BlockKind.ASH, BlockWriter.MODE_COVER);
+        w.flush(0, 0, world);
+        assertEquals(List.of("0:written", "1:written", "2:refused"), receipts);
+        assertEquals(BlockKind.ASH, world.kind(1, 65, 0), "settled under the water");
+        assertEquals(BlockKind.OTHER, world.kind(2, 65, 0), "a chest stays");
     }
 
     @Test

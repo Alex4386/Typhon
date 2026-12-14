@@ -1821,7 +1821,7 @@ Everything not derived. Material properties and published law coefficients are n
 | pore pressure at the critical pressure above 374 °C; 0 above the water table | `PorePressure` (S8) | limit / closure | the boiling line ends at the critical point; steam above the table is taken as open to the air |
 | lava rubble the scoria row, the interior the dolerite row (1e-9 m/s) plus 1e-8 m/s of cooling joints, rubble a third of the thickness (half on top, half at the base), every flow aa | `GroundStructure` (S8) | calibration | Freeze & Cherry (1979) table 2.2 (joints: the low end of fractured igneous rock); Saar & Manga (1999); Macdonald (1953) for the clinker share (verify). The top clinker takes in the rain, as young flows do |
 | a flow's edge: a neighbouring water cell without lava rock up to its base | `Groundwater.edges` (S8) | resolution | the edge at the size of a cell |
-| a flow the lava field forgot stays in its water cell while the ground is not below its top | `Groundwater.lava` (S8) | closure | `lava.ground` drops cold entries; the rock is still there |
+| a flow the lava field forgot stays in its water cell while the ground is not below its top | `Groundwater.lava` (S8) | closure | `deposit.ground` drops cold lava entries; the rock is still there |
 | conduit breccia 1e-4 m/s over the conduit's length, at most 2 km below the vent, cells within its radius | `GroundStructure`, `Plumbing.breccia` (S8) | calibration / limit | top of Freeze & Cherry's (1979) range for fractured igneous rock (verify); maar-diatreme roots end at about 2 km (Lorenz 1986; White & Ross 2011, verify); no decay with depth inside that span (flag) |
 | one fracture per failed cell, spaced by the cell's width along its normal | `Groundwater.project` (S8) | closure | the cubic law k = w³/12s as the tensor k(I − nnᵀ) (Snow 1969) |
 | aperture: shear slip × tan 5°, plus the tensile opening while in tension (nothing of it once closed); slip and opening kept apart | `GroundStructure.apertureM` (S8) | calibration / closure | Barton & Choubey (1977) dilation at JRC 10, JCS 100 MPa, σn′ 10 MPa (verify); a mated crack's tens of µm add less than stone's own K |
@@ -1896,7 +1896,9 @@ Everything not derived. Material properties and published law coefficients are n
 | `RockTable` rows of ROCK, DENSE_ROCK, SAND; all SiO2 and H2O columns | materials (S1) | chosen | the hephaestus table has no generic crust; neighbours' values |
 | `MAX_CHANGE_PER_SUBSTEP` 0.01 | `MagmaSystem` | numerical | existing |
 | cell shift `s`, smooth basalt as gabbro (S4: blackstone is `SCORIA`) | expression | display | block resolution, like `scale.lavaDisplayThickness` |
-| write shares LAVA 50 %, MAGMA 25 %, FEATURE 12.5 %, ALTER 12.5 % of `world.blockWrites` (800) | `BlockWriter` (S4) | performance | what is seen first gets most; a share nobody asks for goes to the others |
+| write shares LAVA 43.75 %, MAGMA 18.75 %, FEATURE 12.5 %, ALTER 12.5 %, DEPOSIT 12.5 % of `world.blockWrites` (800) | `BlockWriter` (S4; DEPOSIT products G4) | performance | what is seen first gets most; a share nobody asks for goes to the others. DEPOSIT's eighth came half from LAVA, half from MAGMA (D11); estimates to tune against the tick guard |
+| `products` engine share 1; its phases column 0.1, bombs 0.25, tephra 0.25, apply 0.4 | `ProductsEngine` (products G4) | performance | estimates (D11) to tune against the tick guard |
+| `MAX_LAYERS` 8 per column; deeper layers merge by thickness | `DepositGround` (products G4) | storage | the mod draws the top of the stratigraphy; merging keeps the mass |
 | `WALL_PROBE` 4 blocks; cavity extent looked at up to 8 blocks each way | thin-wall check (S4) | performance | bounds the walk per dug block; a thicker septum is not checked |
 | hot rock (peak ≥ 300 °C) at half its tensile strength | thin-wall check (S4) | chosen | strength falls with temperature; one step because the field keeps one grade |
 | rank jitter 0.05 | which blocks of a cell are drawn (S4) | presentation | large enough to break ties of the interpolation, too small to reorder a real gradient |
@@ -2008,8 +2010,8 @@ feature stage for features, the baked bit for alterations, the lava field's own 
 write for a section that is not open is simply not made; the cell is counted in
 `EngineStats.cellsAwaitingLoad` and is queued again by the ordinary desired-against-shown
 comparison when the section is observed. Nothing unbounded is held for unloaded chunks and nothing
-goes stale. Each class has a guaranteed share of `world.blockWrites` — LAVA 50 %, MAGMA 25 %,
-FEATURE 12.5 %, ALTER 12.5 % (flagged, performance) — and what a class leaves unused goes to the
+goes stale. Each class has a guaranteed share of `world.blockWrites` — LAVA 43.75 %, MAGMA 18.75 %,
+FEATURE 12.5 %, ALTER 12.5 %, DEPOSIT 12.5 % (flagged, performance; DEPOSIT added by the products stage) — and what a class leaves unused goes to the
 others in class order, so a large eruption cannot starve chamber expression or features, and lava
 gets everything when it is alone. `LavaField.sync` is rerouted through it (its own 500-block cap is
 deleted), so there is one world-wide budget. Engines ask `allowance` before building writes. Per-tick work that is not heap-driven is limited to

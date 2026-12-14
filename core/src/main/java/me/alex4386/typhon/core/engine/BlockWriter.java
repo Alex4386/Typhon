@@ -26,11 +26,14 @@ import java.util.function.LongConsumer;
  * Used under the world lock.
  */
 public final class BlockWriter {
-    /** Write classes. */
-    public static final int LAVA = 0, MAGMA = 1, FEATURE = 2, ALTER = 3, CLASSES = 4;
-    public static final String[] NAMES = {"lava", "magma", "feature", "alter"};
-    /** Guaranteed share of {@code world.blockWrites} per class. */
-    public static final double[] SHARE = {0.5, 0.25, 0.125, 0.125};
+    /** Write classes. DEPOSIT: what the products leave on the ground ({@code deposit.DepositLedger}). */
+    public static final int LAVA = 0, MAGMA = 1, FEATURE = 2, ALTER = 3, DEPOSIT = 4, CLASSES = 5;
+    public static final String[] NAMES = {"lava", "magma", "feature", "alter", "deposit"};
+    /**
+     * Guaranteed share of {@code world.blockWrites} per class. DEPOSIT's eighth was taken half from
+     * LAVA and half from MAGMA (products plan, D11); all are estimates to tune against the tick guard.
+     */
+    public static final double[] SHARE = {0.4375, 0.1875, 0.125, 0.125, 0.125};
 
     /**
      * Modes beyond those of {@link HostWorld#place}; the host sees {@link HostWorld#MODE_PLACE} for
@@ -50,6 +53,8 @@ public final class BlockWriter {
     public static final byte MODE_SPIKE = 22;
     /** Air or {@link HostWorld#convertible} ground: a block of a pool, dug the first time and refilled after that. */
     public static final byte MODE_POOL = 23;
+    /** Air or water: a deposit that settles on the floor, in the open or under standing water. */
+    public static final byte MODE_COVER = 24;
 
     /** Told of every queued write once its chunk was flushed. Called on the flushing thread, under the world lock. */
     public interface Receipt {
@@ -308,6 +313,10 @@ public final class BlockWriter {
                         }
                         case MODE_DRY -> ok = world.kind(x, y, z) == BlockKind.WATER;
                         case MODE_POOL -> ok = world.kind(x, y, z) == BlockKind.AIR || world.convertible(x, y, z);
+                        case MODE_COVER -> {
+                            BlockKind there = world.kind(x, y, z);
+                            ok = there == BlockKind.AIR || there == BlockKind.WATER;
+                        }
                         default -> {}
                     }
                 }
