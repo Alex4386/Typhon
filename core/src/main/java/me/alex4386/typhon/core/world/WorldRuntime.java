@@ -105,6 +105,8 @@ public final class WorldRuntime implements AutoCloseable {
     public final me.alex4386.typhon.core.products.ProductsEngine products;
     /** The one terrain model: heights, slopes, flow directions, contributing areas and basins that flowing products read. */
     public final me.alex4386.typhon.core.terrain.Terrain terrain;
+    /** The air: wind, temperature, pressure, rain and thunder that products read; another mod's input registers here. */
+    public final me.alex4386.typhon.core.atmos.Atmosphere atmosphere;
     public final Fields fields;
     /** The inspect tool: sessions, pins and what each inspecting player is shown. */
     public final Inspector inspect;
@@ -157,6 +159,7 @@ public final class WorldRuntime implements AutoCloseable {
         terrain.sources((x, z) -> reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN,
                 world::generatorHeight, (x, z) -> datumY(x, z));
         surface.listen(terrain);
+        this.atmosphere = new me.alex4386.typhon.core.atmos.Atmosphere(surface, settings, this::weather);
         this.heat = new HeatField(surface, domains, this::domainAt, settings, store, service);
         // the melt-source level is the bottom of the generated world; not the observed lava level, which a
         // world without natural lava has none of (and a lava flow near the first vent would be taken for it)

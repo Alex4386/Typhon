@@ -30,6 +30,7 @@ The tool never breaks a block. Every action has a command too (see below).
 | `lava` | thickness, temperature, crust | lava temperature |
 | `magma` | silica, temperature, crystals, reservoir, ground movement, forecast | crystals against the lock-up fraction |
 | `stress` | load on the rock against its strength, the plane it breaks on, slip and damage | load against strength |
+| `wind` | wind at the block's height and where it comes from, the wind at the tropopause, air temperature, pressure, humidity, rain and thunder | wind speed |
 
 Without the mod you see the line above the hotbar, a boss bar, and dust around the block and your
 pins. With the Fabric mod you see a panel with every layer at once and your pins with their recent

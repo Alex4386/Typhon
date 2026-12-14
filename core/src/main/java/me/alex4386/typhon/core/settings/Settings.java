@@ -181,6 +181,23 @@ public final class Settings {
             Apply.LIVE, Scope.WORLD, 0.01, 1_000_000, 100, "m",
             "Length of water-filled rock that removes all but 1/e of the sulfur dioxide passing through"));
 
+    // ---- atmosphere --------------------------------------------------------------------------------
+
+    /** Height of the tropopause above the datum: the ICAO standard atmosphere's 11 km. */
+    public static final Setting ATMOSPHERE_TROPOPAUSE = register(Setting.number("atmosphere.tropopause",
+            Apply.LIVE, Scope.WORLD, 1000, 50_000, 11_000, "m",
+            "Height above the datum where the air stops getting colder and the wind is strongest"));
+
+    /** Wind at the tropopause, where the profile peaks (estimate, flagged). */
+    public static final Setting ATMOSPHERE_WIND_SPEED = register(Setting.number("atmosphere.windSpeed",
+            Apply.LIVE, Scope.WORLD, 0, 200, 20, "m/s",
+            "Wind speed at the tropopause, the strongest wind of the profile"));
+
+    /** Where the wind comes from, clockwise from north: the westerlies of the middle latitudes. */
+    public static final Setting ATMOSPHERE_WIND_DIRECTION = register(Setting.number("atmosphere.windDirection",
+            Apply.LIVE, Scope.WORLD, 0, 360, 270, "deg",
+            "Direction the wind blows from, clockwise from north (270: from the west)"));
+
     /** The shallow depth whose temperature and wetness the surface shows. */
     public static final Setting GEO_RESERVOIR_DEPTH = register(Setting.number("geo.reservoirDepth",
             Apply.LIVE, Scope.WORLD, 0.1, 1000, 10, "m",

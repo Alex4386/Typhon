@@ -15,7 +15,9 @@ public enum InspectLayer {
     LAVA,
     MAGMA,
     /** The volcano's stress field: load over strength, the plane, slip and damage. */
-    STRESS;
+    STRESS,
+    /** The air at the block: wind, the jet at the tropopause, temperature, pressure, rain. */
+    WIND;
 
     private static final InspectLayer[] VALUES = values();
 
@@ -48,13 +50,14 @@ public enum InspectLayer {
             case LAVA -> "m";
             case MAGMA -> "magma";
             case STRESS -> "of strength";
+            case WIND -> "m/s";
         };
     }
 
     /**
      * The layer's primary value at a sample: temperature (°C) for the overview and heat; depth of
      * the water table (m); the worst gas as a share of its damage limit; lava thickness (m); the
-     * magma fraction of the cell; the rock's load over its strength.
+     * magma fraction of the cell; the rock's load over its strength; the wind speed (m/s).
      */
     public double value(InspectSample s) {
         return switch (this) {
@@ -64,6 +67,7 @@ public enum InspectLayer {
             case LAVA -> s.f.lavaThicknessM;
             case MAGMA -> s.f.magmaFraction;
             case STRESS -> s.stressRatio;
+            case WIND -> s.windMPerS;
         };
     }
 
@@ -80,6 +84,7 @@ public enum InspectLayer {
             case WATER -> (int) Math.clamp(Math.round(255 - value * 4), 0, 255); // shallow water bright, 64 m and deeper dark
             case GAS, MAGMA, STRESS -> me.alex4386.typhon.core.visual.VisualProtocol.fractionByte(value);
             case LAVA -> (int) Math.clamp(Math.round(value * 16), 0, 255);
+            case WIND -> (int) Math.clamp(Math.round(value * 4), 0, 255); // a quarter m/s per step, 64 m/s and more bright
         };
     }
 
@@ -91,6 +96,7 @@ public enum InspectLayer {
             case WATER -> Math.clamp(1 - value / 64, 0, 1);
             case GAS, MAGMA, STRESS -> Math.clamp(value, 0, 1);
             case LAVA -> Math.clamp(value / 8, 0, 1);
+            case WIND -> Math.clamp(value / 50, 0, 1);
         };
     }
 }

@@ -53,6 +53,7 @@ public final class Inspector {
     private final VisualFeed feed;
     private final Map<UUID, InspectSession> sessions = new ConcurrentHashMap<>();
     private final InspectSample pinSample = new InspectSample();
+    private final me.alex4386.typhon.core.atmos.Atmosphere.Sample air = new me.alex4386.typhon.core.atmos.Atmosphere.Sample();
     private long tick, updates;
     /** Views and messages built since the inspector was made, and the cost of the last update (ns). */
     public long views, messages, lastUpdateNanos;
@@ -274,6 +275,7 @@ public final class Inspector {
         out.lockUp = p == null ? Double.NaN : p.lockUp();
         out.alert = p == null ? -1 : p.alert().ordinal();
         stress(x, y, z, out);
+        air(x, y, z, out);
         forecast(p, out);
         out.probeDepth = 0;
         out.probeM = 0;
@@ -290,6 +292,36 @@ public final class Inspector {
         out.stressSlipM = load == null ? Double.NaN : load.shearSlipM();
         out.stressOpeningM = load == null ? Double.NaN : load.openingM();
         out.stressDamage = load == null ? 0 : load.damage();
+    }
+
+    /** The wind layer of a sample: the air at the block's height, and the wind at the tropopause above it. */
+    private void air(int x, int y, int z, InspectSample out) {
+        double height = heightM(x, y, z);
+        out.heightM = height;
+        if (!(height == height)) {
+            out.windMPerS = out.windFromRad = out.jetMPerS = out.tropopauseM = out.airC = out.airPa = out.humidity = out.rainMPerS = out.thunder = Double.NaN;
+            return;
+        }
+        var atmosphere = runtime.atmosphere;
+        var column = atmosphere.column(x, z);
+        var input = atmosphere.input();
+        me.alex4386.typhon.core.atmos.Atmosphere.sample(column, input, x, z, height, runtime.clockS(), air);
+        out.windMPerS = air.windSpeed();
+        out.windFromRad = air.windFromRad();
+        out.airC = air.temperatureK - me.alex4386.typhon.core.atmos.Atmosphere.KELVIN;
+        out.airPa = air.pressurePa;
+        out.humidity = air.humidity;
+        out.rainMPerS = air.rainMPerS;
+        out.thunder = air.thundering ? 1 : 0;
+        out.tropopauseM = air.tropopauseM;
+        me.alex4386.typhon.core.atmos.Atmosphere.sample(column, input, x, z, out.tropopauseM, runtime.clockS(), air);
+        out.jetMPerS = air.windSpeed();
+    }
+
+    /** Height of a block above the datum (m) by the scale of its place; NaN where the world has none. */
+    private double heightM(int x, int y, int z) {
+        var domain = runtime.domainAt(x, z);
+        return domain == null ? Double.NaN : domain.scale.elevationM(y);
     }
 
     /** The one-line forecast of the volcano, as a state and a window from now ({@link Plumbing#forecast} keeps it until its inputs change). */
@@ -453,6 +485,13 @@ public final class Inspector {
                         fields.ppm(GasSpecies.H2S, x, y, z));
                 case LAVA -> fields.lavaThicknessM(x, z);
                 case MAGMA -> fields.magmaFraction(x, y, z);
+                case WIND -> {
+                    double height = heightM(x, y, z);
+                    if (!(height == height)) yield Double.NaN;
+                    me.alex4386.typhon.core.atmos.Atmosphere.sample(runtime.atmosphere.column(x, z), runtime.atmosphere.input(), x, z, height,
+                            runtime.clockS(), air);
+                    yield air.windSpeed();
+                }
                 case STRESS -> {
                     long key = stressKey(x, y, z);
                     Double known = o.stressed.get(key);
@@ -546,6 +585,9 @@ public final class Inspector {
             case STRESS -> s.stressRatio == s.stressRatio
                     ? new Bar(f("Stress %.0f %% of strength", Math.min(s.stressRatio, 9.99) * 100), Math.clamp(s.stressRatio, 0, 1), InspectView.YELLOW)
                     : new Bar("No stress field here", 0, InspectView.YELLOW);
+            case WIND -> s.windMPerS == s.windMPerS
+                    ? new Bar(f("Wind %.1f m/s%s", s.windMPerS, from(s)), layer.fraction(s.windMPerS), InspectView.WHITE)
+                    : new Bar("Wind: no scale is set in this world", 0, InspectView.WHITE);
         };
     }
 
@@ -593,6 +635,7 @@ public final class Inspector {
             case LAVA -> "Lava";
             case MAGMA -> "Magma";
             case STRESS -> "Stress";
+            case WIND -> "Wind";
         };
     }
 
@@ -628,7 +671,17 @@ public final class Inspector {
                     Math.toDegrees(s.stressDipRad), s.stressDamage > 0
                             ? f(" | failed %d times, slip %.3g m, opening %.3g m", s.stressDamage, s.stressSlipM, s.stressOpeningM) : " | intact")
                     : "Stress: no rock of a volcano's stress field here";
+            case WIND -> s.windMPerS == s.windMPerS
+                    ? f("Wind %.1f m/s%s at %.0f m | jet %.0f m/s at %.1f km | air %.0f C, %.0f hPa, humidity %.0f %% | %s",
+                    s.windMPerS, from(s), s.heightM, s.jetMPerS, s.tropopauseM / 1000, s.airC, s.airPa / 100, s.humidity * 100,
+                    s.rainMPerS > 0 ? f("rain %.2f mm/h%s", s.rainMPerS * 3.6e6, s.thunder > 0 ? ", thunder" : "") : s.thunder > 0 ? "thunder" : "no rain")
+                    : "Wind: no scale is set in this world";
         };
+    }
+
+    /** Where a sample's wind comes from, as " from 270 deg", or "" in calm air. */
+    private static String from(InspectSample s) {
+        return s.windFromRad == s.windFromRad && s.windMPerS > 0 ? f(" from %.0f deg", Math.toDegrees(s.windFromRad)) : "";
     }
 
     /** The one-line forecast of a sample's volcano, from its state and window (an estimate of the reduced model). */
@@ -680,6 +733,7 @@ public final class Inspector {
             case LAVA -> f("lava %.2f m", v);
             case MAGMA -> f("magma %.2f", v);
             case STRESS -> f("%.2f of strength", v);
+            case WIND -> f("wind %.1f m/s", v);
         };
     }
 

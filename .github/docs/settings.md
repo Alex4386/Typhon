@@ -53,7 +53,7 @@ Every setting is looked up through four layers:
 | `rock.crustSilica` | 66 | wt% | live | world | SiO2 of ordinary stone: upper continental crust. It sets where stone starts to melt. |
 | `rock.deepCrustSilica` | 58 | wt% | live | world | SiO2 of deepslate: a more mafic lower crust. |
 | `water.initialDepth` | 20 | m | live | world | How far under the ground the water table lies before it has been simulated. Under permeable ground the table starts near the datum instead, however high the terrain is. |
-| `water.rainMax` | 2 | m/yr | live | world | Precipitation of a biome whose downfall is 1. A biome with downfall 0.5 gets half. 2 m/yr is a wet temperate climate. Rain is what refills the groundwater. |
+| `water.rainMax` | 2 | m/yr | live | world | Precipitation of a biome whose downfall is 1. A biome with downfall 0.5 gets half. 2 m/yr is a wet temperate climate. Rain is what refills the groundwater. The year's precipitation falls while it rains in the game, so it also sets how hard it rains then. |
 | `water.weatheredDepth` | 50 | m | live | world | Down to this depth the surface block decides how permeable the ground is (sand and gravel let water through, clay does not). Below it the ground is treated as ordinary crust, which gets tighter with depth. Lava flows, rock broken by quakes, old conduits and frozen dikes change this where they are. |
 | `water.scanSectionsPerTick` | 4 | sections | live | world | The most 16-block sections Typhon reads from the world per tick to find flooded caves, lava pockets and rock kinds. Once a chunk is being read, the rest of what is asked of it is read in the same tick. One read costs about 0.1 ms. |
 | `water.minBodyCells` | 4 | cells | live | world | The smallest patch of surface water that holds the water table at its level, counted in cells of 4 × 4 blocks. A bucket of water or a puddle does not count; a pond does. |
@@ -61,6 +61,9 @@ Every setting is looked up through four layers:
 | `gas.eddyDiffusivity` | 5 | m²/s | live | world | How fast gas spreads sideways in calm air. |
 | `gas.entrainment` | 0.01 | m/s | live | world | How fast the gas layer mixes into the air above it. With the default layer height, gas that is no longer fed thins to a third in about 17 minutes. |
 | `gas.scrubLength` | 100 | m | live | world | Sulfur dioxide that rises through this much water-filled rock is reduced to about a third (1/e). The sulfur stays in the ground. |
+| `atmosphere.tropopause` | 11000 | m | live | world | Height above the datum where the air stops getting colder (6.5 °C per km below it, as in the ICAO standard atmosphere) and where the wind is strongest. 11 km is the standard atmosphere's; it is about 16 km in the tropics and 8 km near the poles. |
+| `atmosphere.windSpeed` | 20 | m/s | live | world | Wind at the tropopause. The wind rises evenly from calm at the datum to this speed and dies away above it. It is stronger while it rains and thunders. 20 m/s is an estimate of an ordinary day at middle latitudes; jet streams reach 50 m/s and more. It carries ash clouds and tephra downwind. |
+| `atmosphere.windDirection` | 270 | deg | live | world | Where the wind comes from, clockwise from north: 0 north, 90 east, 180 south, 270 west. The default is the westerly wind of the middle latitudes. |
 | `geo.reservoirDepth` | 10 | m | live | world | The depth of the shallow ground whose wetness the surface shows. The ground counts as half wet when the water table is at this depth. |
 | `plumbing.supply` | 0.05 | m³/s | live | volcano | Magma entering the deep source of a volcano in dynamics mode. A boundary condition of the site, like the composition of that magma: 0.01 to 0.3 m³/s covers most arc and hotspot volcanoes, and Gaia gives each site its own value. 0 = no source: nothing new forms and what is there freezes. A volcano in manual mode is never supplied. |
 | `plumbing.sourceVolume` | 10000000000 | m³ | live | volcano | Elastic volume of the deep source region. It cannot be observed; with the supply it sets how much magma one pulse carries (volume × compressibility × the pressure the source's wall breaks at) and how long the source takes to fill again. |
@@ -175,6 +178,9 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `gas.eddyDiffusivity` | 0 to 10000 |
 | `gas.entrainment` | 0 to 100 |
 | `gas.scrubLength` | 0.01 to 1000000 |
+| `atmosphere.tropopause` | 1000 to 50000 |
+| `atmosphere.windSpeed` | 0 to 200 |
+| `atmosphere.windDirection` | 0 to 360 |
 | `geo.reservoirDepth` | 0.1 to 1000 |
 | `world.blockWrites` | 0 to 1000000. `0` stops every block write: the simulation runs on and the world catches up when it is raised. |
 | `scale.sheetDisplayThickness` | 0.001 to 10000 |

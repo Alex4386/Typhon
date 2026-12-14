@@ -38,6 +38,14 @@ public final class InspectSample {
     /** Forecast states on the wire. */
     public static final int FORECAST_NONE = 0, FORECAST_NEXT = 1, FORECAST_ERUPTING = 2, FORECAST_NO_SUPPLY = 3, FORECAST_FALLING = 4,
             FORECAST_LOCKED = 5, FORECAST_HELD = 6, FORECAST_BEYOND = 7, FORECAST_SPRINTING = 8, FORECAST_COMPUTING = 9;
+    /**
+     * The air at the point ({@code atmos.Atmosphere}): wind speed (m/s) and where it comes from (rad,
+     * clockwise from north), the wind at the tropopause and its height above the datum (m), the
+     * point's height above the datum (m), temperature (°C), pressure (Pa), relative humidity, rain
+     * (m/s) and thunder (1 or 0). NaN where the world has no scale.
+     */
+    public double windMPerS = Double.NaN, windFromRad = Double.NaN, jetMPerS = Double.NaN, tropopauseM = Double.NaN, heightM = Double.NaN,
+            airC = Double.NaN, airPa = Double.NaN, humidity = Double.NaN, rainMPerS = Double.NaN, thunder = Double.NaN;
     /** Blocks the sample lies below the looked-at block, and the same in metres. */
     public int probeDepth;
     public double probeM;
@@ -47,14 +55,16 @@ public final class InspectSample {
             SATURATION = 9, STEAM = 10, BOILING = 11, LAVA_THICKNESS = 12, LAVA_TEMPERATURE = 13, LAVA_CRUST = 14, MAGMA = 15,
             CRYSTALS = 16, SILICA = 17, OVERPRESSURE = 18, FAILURE = 19, CHAMBER_C = 20, CHAMBER_CRYSTALS = 21, LOCK_UP = 22,
             ALERT = 23, FEATURE = 24, EAST = 25, NORTH = 26, UP = 27, PROBE_M = 28, MAGMA_FLAGS = 29, STRESS = 30, STRIKE = 31, DIP = 32,
-            SLIP = 33, OPENING = 34, DAMAGE = 35, FORECAST = 36, FORECAST_LOW = 37, FORECAST_HIGH = 38, SLOTS = 39;
+            SLIP = 33, OPENING = 34, DAMAGE = 35, FORECAST = 36, FORECAST_LOW = 37, FORECAST_HIGH = 38, WIND = 39, WIND_FROM = 40,
+            JET = 41, TROPOPAUSE = 42, HEIGHT = 43, AIR_C = 44, AIR_PA = 45, HUMIDITY = 46, RAIN = 47, THUNDER = 48, SLOTS = 49;
 
     /** Names of the slots, by id: the keys of the inspect object in a reply's data. */
     public static final String[] SLOT_NAMES = {"temperatureC", "peakC", "climateC", "backgroundC", "co2Ppm", "so2Ppm", "h2sPpm", "sulfurKgPerM2",
             "tableDepthM", "saturation", "steamKgPerM2S", "boilingC", "lavaThicknessM", "lavaTemperatureC", "lavaCrustM", "magmaFraction",
             "crystalFraction", "silicaWt", "chamberOverpressurePa", "chamberFailurePa", "chamberC", "chamberCrystals", "lockUp", "alert",
             "feature", "eastM", "northM", "upM", "probeM", "magmaFlags", "stressRatio", "stressStrikeRad", "stressDipRad", "stressSlipM", "stressOpeningM",
-            "stressDamage", "forecast", "forecastLowS", "forecastHighS"};
+            "stressDamage", "forecast", "forecastLowS", "forecastHighS", "windMPerS", "windFromRad", "jetMPerS", "tropopauseM", "heightM", "airC",
+            "airPa", "humidity", "rainMPerS", "thunder"};
 
     /** The values by slot id. */
     public float[] slots() {
@@ -98,6 +108,16 @@ public final class InspectSample {
         v[FORECAST] = forecast;
         v[FORECAST_LOW] = (float) forecastLowS;
         v[FORECAST_HIGH] = (float) forecastHighS;
+        v[WIND] = (float) windMPerS;
+        v[WIND_FROM] = (float) windFromRad;
+        v[JET] = (float) jetMPerS;
+        v[TROPOPAUSE] = (float) tropopauseM;
+        v[HEIGHT] = (float) heightM;
+        v[AIR_C] = (float) airC;
+        v[AIR_PA] = (float) airPa;
+        v[HUMIDITY] = (float) humidity;
+        v[RAIN] = (float) rainMPerS;
+        v[THUNDER] = (float) thunder;
         return v;
     }
 
@@ -151,6 +171,16 @@ public final class InspectSample {
         forecast = state == state ? (int) state : FORECAST_NONE;
         forecastLowS = at(v, FORECAST_LOW);
         forecastHighS = at(v, FORECAST_HIGH);
+        windMPerS = at(v, WIND);
+        windFromRad = at(v, WIND_FROM);
+        jetMPerS = at(v, JET);
+        tropopauseM = at(v, TROPOPAUSE);
+        heightM = at(v, HEIGHT);
+        airC = at(v, AIR_C);
+        airPa = at(v, AIR_PA);
+        humidity = at(v, HUMIDITY);
+        rainMPerS = at(v, RAIN);
+        thunder = at(v, THUNDER);
         this.probeDepth = probeDepth;
         this.volcano = volcano;
         this.reservoirId = reservoirId;

@@ -441,6 +441,8 @@ class CommandTreeTest {
         assertEquals(me.alex4386.typhon.core.inspect.InspectLayer.MAGMA, inspect.find(alex.player()).layer);
         assertTrue(run(alex, "typhon inspect layer stress").ok());
         assertEquals(me.alex4386.typhon.core.inspect.InspectLayer.STRESS, inspect.find(alex.player()).layer);
+        assertTrue(run(alex, "typhon inspect layer wind").ok());
+        assertEquals(me.alex4386.typhon.core.inspect.InspectLayer.WIND, inspect.find(alex.player()).layer);
         assertFalse(run(alex, "typhon inspect layer seismic").ok(), "a layer that does not exist is not offered");
         assertTrue(run(alex, "typhon inspect depth 23").ok());
         assertEquals(23, inspect.find(alex.player()).probeDepth);
