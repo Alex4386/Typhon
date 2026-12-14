@@ -279,6 +279,57 @@ public class DisplayGameTest {
         helper.succeed();
     }
 
+    @GameTest
+    public void aDrawnBombIsADisplayForAVanillaClientAndALaunchRecordForAModClient(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        WorldRuntime runtime = TyphonMod.dimension(level).runtime();
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        Capture plainLink = new Capture();
+        ServerPlayer plain = player(level, plainLink, "bomb-vanilla");
+        ServerPlayer mod = helper.makeMockServerPlayerInLevel();
+        try {
+            for (ServerPlayer p : new ServerPlayer[] {plain, mod}) {
+                p.teleportTo(level, origin.getX() + 0.5, origin.getY() + 2, origin.getZ() - 8.5, Set.of(), 0, 0, true);
+            }
+            FabricInspect.hello(mod, VisualProtocol.VERSION);
+            for (long t = 0; t < Displays.JOIN_GRACE_TICKS; t++) step(server, runtime);
+            plainLink.sent.clear();
+            // a 0.5 m clast thrown at 20 m/s, 20° from the vertical, in calm standard air: a flight of about 4 s
+            me.alex4386.typhon.core.physics.Column.Air air = me.alex4386.typhon.core.physics.Column.Air.STANDARD;
+            double mpb = 1, secondsPerTick = 0.1;
+            me.alex4386.typhon.core.products.Launcher.Flight f = new me.alex4386.typhon.core.products.Launcher.Flight();
+            float[] path = me.alex4386.typhon.core.products.BombFlight.path(0.5, 2000, 1, 20, Math.toRadians(20), 0, air::at, 0,
+                    me.alex4386.typhon.core.products.Launcher.Ground.FLAT, secondsPerTick, f);
+            helper.assertTrue(path != null && f.landed, "the clast lands");
+            int ticks = me.alex4386.typhon.core.products.BombFlight.ticks(path);
+            var launch = new me.alex4386.typhon.core.products.BombLaunch(1, "main", origin.getX(), origin.getY() + 1, origin.getZ(), mpb, 0.5, 2000,
+                    1, 20, Math.toRadians(20), 0, 0, 1100, 1.0, f.yM, secondsPerTick, air, path, 50, runtime.tickCount());
+            long heldBefore = runtime.bombDisplay.held;
+            runtime.bombDisplay.launch(launch);
+            helper.assertTrue(runtime.bombDisplay.held == heldBefore + 1, "the landing column waits for the drawn bomb");
+            step(server, runtime);
+            helper.assertTrue(FabricDisplays.shownCount(plain.getUUID()) == 1, "the vanilla client has the bomb");
+            helper.assertTrue(FabricDisplays.shownCount(mod.getUUID()) == 0, "the mod client has no display");
+            for (int k = 0; k < ticks + 4; k++) step(server, runtime);
+            Sorted seen = new Sorted();
+            for (Packet<?> p : plainLink.sent) seen.add(server, p, i -> seen.ids.set.contains(i));
+            helper.assertTrue(seen.spawns.size() == 1, "spawned once: " + seen.spawns.size());
+            helper.assertTrue(seen.datas.size() >= 1, "it cooled: its look changed");
+            helper.assertTrue(seen.removes.size() == 1, "and it went when it landed");
+            helper.assertTrue(FabricDisplays.shownCount(plain.getUUID()) == 0, "gone");
+            me.alex4386.typhon.core.visual.Viewer m = runtime.feed.find(mod.getUUID());
+            helper.assertTrue(m != null && m.bytes(VisualProtocol.BOMBS) > 0, "the mod client was sent the launch record");
+        } finally {
+            for (ServerPlayer p : new ServerPlayer[] {plain, mod}) {
+                FabricInspect.quit(p);
+                FabricDisplays.quit(p);
+                server.getPlayerList().remove(p);
+            }
+        }
+        helper.succeed();
+    }
+
     /**
      * One tick of the world, without a wall-time limit: the other game tests run in the same server at the
      * same time, and on a busy machine the planner's slice may not reach this test's player in the tick the
@@ -287,8 +338,10 @@ public class DisplayGameTest {
      */
     private static void step(MinecraftServer server, WorldRuntime runtime) {
         FabricDisplays.report(server);
+        FabricInspect.report(server);
         runtime.tick(1, Long.MAX_VALUE);
         FabricDisplays.drain(server);
+        FabricInspect.drain(server);
     }
 
     /** Within 15 % (ids and coordinates change the size of a varint by a byte or two). */

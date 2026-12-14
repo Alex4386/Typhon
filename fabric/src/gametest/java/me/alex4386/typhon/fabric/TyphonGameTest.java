@@ -121,6 +121,13 @@ public class TyphonGameTest {
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         VisualPayload.CODEC.encode(buf, new VisualPayload(visual));
         helper.assertTrue(VisualProtocol.decode(VisualPayload.CODEC.decode(buf).data()).equals(visual), "payload round trip");
+        me.alex4386.typhon.core.visual.BombsState bombs = new me.alex4386.typhon.core.visual.BombsState(
+                java.util.List.of(new me.alex4386.typhon.core.visual.BombsState.Air(10, new float[] {1.2f, 2, -1, 1.1f, 3, -1.5f})),
+                java.util.List.of(new me.alex4386.typhon.core.visual.BombsState.Launch(x, 70, z, 2, 0.3f, 1500, 1, 60, 0.2f, 1.5f, 8, -3, 1100, 4,
+                        0.3f, 0.5f, 1, 0)));
+        FriendlyByteBuf bombBuf = new FriendlyByteBuf(Unpooled.buffer());
+        VisualPayload.CODEC.encode(bombBuf, new VisualPayload(bombs));
+        helper.assertTrue(VisualProtocol.decode(VisualPayload.CODEC.decode(bombBuf).data()).equals(bombs), "bomb launch round trip");
 
         // the settings command: the time scale is the volcano's own setting, live, and says where it comes from
         helper.assertTrue(volcano.settings.resolve(Settings.SCALE_TIME).inherited(), "inherited until it is set");

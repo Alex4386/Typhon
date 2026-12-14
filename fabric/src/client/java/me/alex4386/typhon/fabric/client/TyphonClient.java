@@ -1,5 +1,6 @@
 package me.alex4386.typhon.fabric.client;
 
+import me.alex4386.typhon.core.visual.BombsState;
 import me.alex4386.typhon.core.visual.EffectsState;
 import me.alex4386.typhon.core.visual.FeaturesState;
 import me.alex4386.typhon.core.visual.GasState;
@@ -44,9 +45,9 @@ import java.util.Random;
  * the Typhon plugin; all three speak {@link VisualProtocol}.
  *
  * Drawn so far: the eruption column (along its solved centreline, with its umbrella) and the lava fountain, as
- * particles, the inspect panel
+ * particles, the bombs ({@link ClientBombs}), the inspect panel
  * ({@link InspectHud}), and the mod's blocks in place of a server's stand-ins ({@link ClientPalette}).
- * Not drawn: pyroclastic flows, bombs and lava cells, and the subsurface streams (plumbing, magma cells, heat slices, gas), the features and the effects, although
+ * Not drawn: pyroclastic flows and lava cells, and the subsurface streams (plumbing, magma cells, heat slices, gas), the features and the effects, although
  * they are received and kept ({@link #subsurface}) for the screens and renderers of later stages.
  */
 public final class TyphonClient implements ClientModInitializer {
@@ -95,6 +96,7 @@ public final class TyphonClient implements ClientModInitializer {
             parts.clear();
             InspectHud.clear();
             ClientPalette.clear();
+            ClientBombs.clear();
             serverSoftware = null;
             helloPending = false;
         });
@@ -126,6 +128,9 @@ public final class TyphonClient implements ClientModInitializer {
                 case FeaturesState f -> features = f;
                 case EffectsState e -> effects = e;
                 case PaletteSection p -> ClientPalette.received(Minecraft.getInstance().level, p);
+                case BombsState b -> {
+                    if (config.render) ClientBombs.received(Minecraft.getInstance().level, b);
+                }
                 default -> {} // nothing else is sent to a client
             }
         } catch (IOException e) {
@@ -151,6 +156,7 @@ public final class TyphonClient implements ClientModInitializer {
         InspectHud.clear();
         ClientPalette.clear(); // the new level's chunks arrive fresh, and the server sends its sections again
         parts.clear(); // a stream the old dimension's viewer did not finish never will
+        ClientBombs.clear();
         stateLevel = level;
     }
 
@@ -169,6 +175,7 @@ public final class TyphonClient implements ClientModInitializer {
         ticks++;
         InspectHud.keys(ticks);
         volcanoes.values().removeIf(received -> ticks - received.atTick() > STALE_TICKS);
+        ClientBombs.tick(level);
         if (!config.render) return;
 
         double reach = client.options.getEffectiveRenderDistance() * 16.0;
@@ -243,7 +250,7 @@ public final class TyphonClient implements ClientModInitializer {
         if (!config.debugOverlay || client.player == null || client.getDebugOverlay().showDebugScreen()) return;
         int y = 4;
         graphics.text(client.font, "Typhon: server " + (serverSoftware == null ? "has not answered" : serverSoftware)
-                + ", " + volcanoes.size() + " volcano(es), " + ClientPalette.overlay.size() + " palette section(s), "
+                + ", " + volcanoes.size() + " volcano(es), " + ClientBombs.count() + " bomb(s), " + ClientPalette.overlay.size() + " palette section(s), "
                 + ClientPalette.swaps + " block(s) swapped", 4, y, 0xFFFFFFFF, true);
         for (Received received : volcanoes.values()) {
             for (VentVisual vent : received.visual().vents()) {
