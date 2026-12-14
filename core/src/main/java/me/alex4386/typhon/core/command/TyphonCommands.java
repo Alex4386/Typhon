@@ -12,6 +12,8 @@ import me.alex4386.typhon.core.command.HostActions.Verb;
 import me.alex4386.typhon.core.field.FieldSample;
 import me.alex4386.typhon.core.gas.GasHazard;
 import me.alex4386.typhon.core.physics.EruptionClassifier;
+import me.alex4386.typhon.core.plumbing.Campaign;
+import me.alex4386.typhon.core.plumbing.CampaignPreview;
 import me.alex4386.typhon.core.plumbing.ConduitState;
 import me.alex4386.typhon.core.plumbing.ControlMode;
 import me.alex4386.typhon.core.plumbing.Plumbing;
@@ -643,9 +645,6 @@ public final class TyphonCommands {
                 Node.literal("goto").help("teleport yourself or a player to it or its summit").perm("typhon.volcano.goto").needs(Verb.TELEPORT)
                         .args(Arg.choice("summit", "summit").opt(), Arg.player("player").opt()).run(hostVerb(Verb.TELEPORT, "goto")),
                 Node.literal("cool").help("freeze this vent's lava").perm("typhon.volcano.cool").needs(Verb.COOL).run(hostVerb(Verb.COOL, "vent")),
-                Node.literal("build").help("the cone builder: off, or build up to a height").perm("typhon.volcano.vent.build").needs(Verb.BUILD)
-                        .args(Arg.choice("action", "off", "height").opt(), Arg.integer("y", -30_000_000, 30_000_000).opt())
-                        .run(hostVerb(Verb.BUILD, "status")),
                 Node.literal("remove").help("remove this vent").perm("typhon.volcano.vent.remove").run(this::removeVent),
                 Node.literal("erupt").help("manual products of the host's engines").perm("typhon.volcano.vent.erupt").then(
                         Node.literal("dome").help("lava dome: start, stop, or explode it").needs(Verb.DOME)
@@ -691,6 +690,16 @@ public final class TyphonCommands {
                 .args(Arg.number("years", 0.001, 1e9), Arg.choice("through", "through").opt(), Arg.choice("exact", "exact").opt()).run(this::sprint).then(
                         Node.literal("status").help("how far the sprint is").run(this::sprintStatus),
                         Node.literal("cancel").help("stop the sprint").run(this::sprintCancel));
+        Node campaign = Node.literal("campaign").help("a goal and a plan of eruptions and reposes at a vent; alone: its progress")
+                .perm("typhon.volcano.campaign").run(this::campaignStatus).then(
+                        Node.literal("start").help("start a campaign: a goal, and phases (default: one until the goal)")
+                                .args(Arg.vent("vent").opt(), Arg.word("goal").as(GOAL_SHAPE), Arg.text("plan").as(PLAN_SHAPE).opt()).run(this::campaignStart),
+                        Node.literal("status").help("the goal, the phase it is in, and how far it got").run(this::campaignStatus),
+                        Node.literal("preview").help("what a plan (or the running campaign's) would erupt, without changing the volcano")
+                                .args(Arg.vent("vent").opt(), Arg.word("goal").as(GOAL_SHAPE).opt(), Arg.text("plan").as(PLAN_SHAPE).opt()).run(this::campaignPreview),
+                        Node.literal("retarget").help("a new goal, and a new plan from now if one is given")
+                                .args(Arg.word("goal").as(GOAL_SHAPE), Arg.text("plan").as(PLAN_SHAPE).opt()).run(this::campaignRetarget),
+                        Node.literal("cancel").help("stop the campaign; a running eruption goes on").run(this::campaignCancel));
         Node forecast = Node.literal("forecast").help("what the volcano is expected to do: an estimate of the reduced model, every figure a range")
                 .perm("typhon.volcano.forecast").args(Arg.vent("vent").opt()).run(this::forecast);
         Node intrude = Node.literal("intrude").help("place one magma pulse by hand").perm("typhon.volcano.intrude").then(
@@ -715,6 +724,7 @@ public final class TyphonCommands {
                 vents,
                 plumbing,
                 sprint,
+                campaign,
                 forecast,
                 hold,
                 intrude,
@@ -1136,6 +1146,155 @@ public final class TyphonCommands {
                 ? ", through eruptions (they are recorded; no blocks are placed)" : "; it stops when a dike reaches the surface, and that eruption runs live");
         if (!exact) b.line(COARSE_NOTE);
         return b.put("coarse", !exact).build();
+    }
+
+    // ---- campaigns ----
+
+    private static final String GOAL_SHAPE = "goal";
+    private static final String PLAN_SHAPE = "phases...";
+
+    /** The goal and the phases of a command; without phases, one eruption of the mode's kind until the goal. */
+    private static Campaign.Goal campaignGoal(WorldVolcano v, String text) throws CommandException {
+        try {
+            return Campaign.Goal.parse(text, v.settings.get(Settings.SCALE_TIME));
+        } catch (IllegalArgumentException e) {
+            throw new CommandException(e.getMessage());
+        }
+    }
+
+    private static List<Campaign.Phase> campaignPlan(WorldVolcano v, String vent, String text) throws CommandException {
+        List<Campaign.Phase> phases = new ArrayList<>();
+        double tick = v.settings.get(Settings.SCALE_TIME);
+        try {
+            if (text != null) for (String t : text.trim().split("\\s+")) if (!t.isEmpty()) phases.add(Campaign.Phase.parse(t, tick));
+        } catch (IllegalArgumentException e) {
+            throw new CommandException(e.getMessage());
+        }
+        ControlMode mode = v.mode();
+        if (mode == ControlMode.DYNAMICS)
+            throw new CommandException(v.name() + " is in dynamics mode: physics decides its eruptions. A campaign plans them in guided or manual mode (/volcano "
+                    + v.name() + " mode guided|manual)");
+        if (phases.isEmpty()) {
+            if (mode == ControlMode.MANUAL) phases.add(new Campaign.Phase(Campaign.PhaseKind.MANUAL, null, Double.NaN, Double.NaN, Double.POSITIVE_INFINITY));
+            else {
+                EruptionClassifier.Style style = v.ventStyle(vent);
+                if (style == null) throw new CommandException("name the phases, or set the vent's eruption.style for one guided eruption until the goal");
+                phases.add(new Campaign.Phase(Campaign.PhaseKind.GUIDED, style, Double.NaN, Double.NaN, Double.POSITIVE_INFINITY));
+            }
+        }
+        for (Campaign.Phase ph : phases) {
+            if (ph.kind() == Campaign.PhaseKind.GUIDED && mode != ControlMode.GUIDED)
+                throw new CommandException("a phase with a style belongs to guided mode; " + v.name() + " is in " + low(mode) + " mode");
+            if (ph.kind() == Campaign.PhaseKind.MANUAL && mode != ControlMode.MANUAL)
+                throw new CommandException("a manual phase belongs to manual mode; " + v.name() + " is in " + low(mode) + " mode");
+        }
+        return phases;
+    }
+
+    private Reply campaignStart(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        String vent = ventOf(a);
+        Campaign c;
+        synchronized (v.world) {
+            Campaign.Goal goal = campaignGoal(v, a.word("goal"));
+            List<Campaign.Phase> phases = campaignPlan(v, vent, a.word("plan"));
+            boolean open = false;
+            for (Campaign.Phase ph : phases) open |= ph.durationS() != ph.durationS() && ph.kind() == Campaign.PhaseKind.MANUAL || Double.isInfinite(ph.durationS());
+            if (open && goal.kind() == Campaign.GoalKind.NONE) throw new CommandException("a phase that runs until the goal needs a goal");
+            c = new Campaign(vent, goal, phases);
+            v.plumbing.campaign(c);
+        }
+        host.changed(v);
+        Reply.Builder b = Reply.of().line("Campaign at vent %s of %s: %s.", vent, v.name(), c.goal().text());
+        b.line("Plan: " + planText(c.phases()) + ". The first phase opens in the next tick; physics runs each one.");
+        return b.put("campaign", campaignJson(v, c)).build();
+    }
+
+    private static String planText(List<Campaign.Phase> phases) {
+        List<String> out = new ArrayList<>();
+        for (Campaign.Phase ph : phases) out.add(ph.text());
+        return String.join(", ", out);
+    }
+
+    private Reply campaignStatus(Sender s, Args a) {
+        WorldVolcano v = a.get("volcano");
+        synchronized (v.world) {
+            Campaign c = v.plumbing.campaign();
+            if (c == null) return Reply.of().line("%s has no campaign.", v.name()).put("campaign", (String) null).build();
+            Reply.Builder b = Reply.of().line("Campaign at vent %s: %s, %s%s.", c.vent, c.goal().text(), low(c.status()), c.note().isEmpty() ? "" : " (" + c.note() + ")");
+            Campaign.Phase ph = c.phases().get(c.index());
+            String state = c.status() != Campaign.Status.RUNNING ? "last phase" : c.solving() ? "being solved" : c.opened() ? "running" : "waiting to open";
+            b.line("Phase %d of %d: %s, %s.", c.index() + 1, c.phases().size(), ph.text(), state);
+            ConduitState running = v.plumbing.conduit(c.vent);
+            b.line("So far: %.3g m3 erupted, %s of eruption%s%s%s.", c.eruptedM3(v.plumbing), Durations.text(c.eruptionS(running)),
+                    c.vei() >= 0 ? ", VEI " + c.vei() : "", c.summitY() == c.summitY() ? f(", summit Y %.0f", c.summitY()) : "",
+                    c.lavaM() > 0 ? f(", lava %.0f m out", c.lavaM()) : "");
+            return b.put("campaign", campaignJson(v, c)).build();
+        }
+    }
+
+    private static JsonObject campaignJson(WorldVolcano v, Campaign c) {
+        JsonObject o = new JsonObject();
+        o.addProperty("vent", c.vent);
+        o.addProperty("goal", c.goal().text());
+        o.addProperty("status", low(c.status()));
+        o.addProperty("phase", c.index());
+        o.addProperty("phases", planText(c.phases()));
+        o.addProperty("eruptedM3", c.eruptedM3(v.plumbing));
+        o.addProperty("note", c.note());
+        return o;
+    }
+
+    private Reply campaignPreview(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        CampaignPreview job;
+        synchronized (v.world) {
+            Campaign running = v.plumbing.campaign();
+            String vent;
+            Campaign.Goal goal;
+            List<Campaign.Phase> phases;
+            if (a.has("goal")) {
+                vent = ventOf(a);
+                goal = campaignGoal(v, a.word("goal"));
+                phases = campaignPlan(v, vent, a.word("plan"));
+            } else {
+                if (running == null || running.status() != Campaign.Status.RUNNING)
+                    throw new CommandException(v.name() + " runs no campaign: give a goal and a plan to preview");
+                vent = running.vent;
+                goal = running.goal();
+                phases = running.phases().subList(running.index(), running.phases().size());
+            }
+            job = new CampaignPreview(v.plumbing, v, vent, goal, phases);
+        }
+        report(s, v.world.jobs.submit(job), r -> "Typhon: preview of the campaign at " + v.name() + ":\n" + String.join("\n", r.lines()));
+        return Reply.of().line("Working out what the plan erupts (solved on a worker, reposes on the coarse model); you are told when it is done.")
+                .line(COARSE_NOTE).build();
+    }
+
+    private Reply campaignRetarget(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        Campaign c;
+        synchronized (v.world) {
+            c = v.plumbing.campaign();
+            if (c == null || c.status() != Campaign.Status.RUNNING) throw new CommandException(v.name() + " runs no campaign: /volcano " + v.name() + " campaign start");
+            Campaign.Goal goal = campaignGoal(v, a.word("goal"));
+            List<Campaign.Phase> phases = a.has("plan") ? campaignPlan(v, c.vent, a.word("plan")) : null;
+            c.retarget(v.plumbing, goal, phases);
+        }
+        host.changed(v);
+        return Reply.of().line("The campaign at %s now aims at %s; plan: %s.", c.vent, c.goal().text(), planText(c.phases()))
+                .put("campaign", campaignJson(v, c)).build();
+    }
+
+    private Reply campaignCancel(Sender s, Args a) throws CommandException {
+        WorldVolcano v = a.get("volcano");
+        synchronized (v.world) {
+            Campaign c = v.plumbing.campaign();
+            if (c == null || c.status() != Campaign.Status.RUNNING) throw new CommandException(v.name() + " runs no campaign");
+            c.cancel(v.plumbing);
+        }
+        host.changed(v);
+        return Reply.of().line("The campaign of %s is cancelled; an eruption running at its vent goes on until it ends or you stop it.", v.name()).build();
     }
 
     private Reply forecast(Sender s, Args a) throws CommandException {

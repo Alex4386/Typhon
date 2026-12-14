@@ -102,7 +102,6 @@ background over the next ticks; until it is done the reply says so, and you ask 
 | `/volcano <volcano> vent <vent> main` | make it the main vent. | `typhon.volcano.vent.main` |
 | `/volcano <volcano> vent <vent> goto [summit] [player]` | teleport yourself or a player to it or its summit. | `typhon.volcano.goto` |
 | `/volcano <volcano> vent <vent> cool` | freeze this vent's lava. | `typhon.volcano.cool` |
-| `/volcano <volcano> vent <vent> build [off\|height] [y]` | the cone builder: off, or build up to a height. Paper plugin only. | `typhon.volcano.vent.build` |
 | `/volcano <volcano> vent <vent> remove` | remove this vent. | `typhon.volcano.vent.remove` |
 | `/volcano <volcano> vent <vent> erupt dome <start\|stop\|explode>` | lava dome: start, stop, or explode it. Paper plugin only. | `typhon.volcano.vent.erupt` |
 | `/volcano <volcano> vent <vent> erupt flow [count] [full] [at <x> <y> <z> [world]]` | a pyroclastic flow (at your position, or the summit). Paper plugin only. | `typhon.volcano.vent.erupt` |
@@ -119,6 +118,12 @@ background over the next ticks; until it is done the reply says so, and you ask 
 | `/volcano <volcano> sprint <years> [through] [exact]` | run the slow system ahead (coarse unless exact); stops at the first eruption unless through. | `typhon.volcano.sprint` |
 | `/volcano <volcano> sprint status` | how far the sprint is. | `typhon.volcano.sprint` |
 | `/volcano <volcano> sprint cancel` | stop the sprint. | `typhon.volcano.sprint` |
+| `/volcano <volcano> campaign` | a goal and a plan of eruptions and reposes at a vent; alone: its progress. | `typhon.volcano.campaign` |
+| `/volcano <volcano> campaign start [vent] <goal> [plan]` | start a campaign: a goal, and phases (default: one until the goal). | `typhon.volcano.campaign` |
+| `/volcano <volcano> campaign status` | the goal, the phase it is in, and how far it got. | `typhon.volcano.campaign` |
+| `/volcano <volcano> campaign preview [vent] [goal] [plan]` | what a plan (or the running campaign's) would erupt, without changing the volcano. | `typhon.volcano.campaign` |
+| `/volcano <volcano> campaign retarget <goal> [plan]` | a new goal, and a new plan from now if one is given. | `typhon.volcano.campaign` |
+| `/volcano <volcano> campaign cancel` | stop the campaign; a running eruption goes on. | `typhon.volcano.campaign` |
 | `/volcano <volcano> forecast [vent]` | what the volcano is expected to do: an estimate of the reduced model, every figure a range. | `typhon.volcano.forecast` |
 | `/volcano <volcano> hold` | constraints you impose on the plumbing; alone: the list. | `typhon.volcano.hold` |
 | `/volcano <volcano> hold dikes [on\|off]` | no new dike leaves the volcano's bodies. | `typhon.volcano.hold` |

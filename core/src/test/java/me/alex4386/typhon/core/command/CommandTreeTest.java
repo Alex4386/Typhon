@@ -160,14 +160,16 @@ class CommandTreeTest {
                 "/volcano <volcano> vent", "/volcano <volcano> vent add", "/volcano <volcano> vent <vent>", "/volcano <volcano> vent <vent> help",
                 "/volcano <volcano> vent <vent> set", "/volcano <volcano> vent <vent> style", "/volcano <volcano> vent <vent> extend",
                 "/volcano <volcano> vent <vent> main", "/volcano <volcano> vent <vent> goto", "/volcano <volcano> vent <vent> cool",
-                "/volcano <volcano> vent <vent> build", "/volcano <volcano> vent <vent> remove", "/volcano <volcano> vent <vent> erupt",
+                "/volcano <volcano> vent <vent> remove", "/volcano <volcano> vent <vent> erupt",
                 "/volcano <volcano> vent <vent> erupt dome", "/volcano <volcano> vent <vent> erupt flow",
                 "/volcano <volcano> vent <vent> erupt collapse", "/volcano <volcano> vent <vent> erupt slide",
                 "/volcano <volcano> vent <vent> erupt quake",
                 "/volcano <volcano> plumbing", "/volcano <volcano> plumbing chamber", "/volcano <volcano> plumbing dikes",
                 "/volcano <volcano> plumbing conduit", "/volcano <volcano> plumbing gas", "/volcano <volcano> plumbing unrest",
                 "/volcano <volcano> plumbing freeze", "/volcano <volcano> sprint", "/volcano <volcano> sprint status",
-                "/volcano <volcano> sprint cancel", "/volcano <volcano> forecast", "/volcano <volcano> hold", "/volcano <volcano> hold dikes", "/volcano <volcano> hold conduit",
+                "/volcano <volcano> sprint cancel", "/volcano <volcano> campaign", "/volcano <volcano> campaign start",
+                "/volcano <volcano> campaign status", "/volcano <volcano> campaign preview", "/volcano <volcano> campaign retarget",
+                "/volcano <volcano> campaign cancel", "/volcano <volcano> forecast", "/volcano <volcano> hold", "/volcano <volcano> hold dikes", "/volcano <volcano> hold conduit",
                 "/volcano <volcano> hold pressure", "/volcano <volcano> hold state", "/volcano <volcano> hold clear",
                 "/volcano <volcano> intrude", "/volcano <volcano> intrude dike", "/volcano <volcano> intrude sill",
                 "/volcano <volcano> recover", "/volcano <volcano> goto", "/volcano <volcano> cool", "/volcano <volcano> rename",
@@ -362,6 +364,48 @@ class CommandTreeTest {
         assertTrue(run(console, "volcano Etna mode dynamics").ok());
         assertNull(v.plumbing.conduit("main"), "a solved feed has no physical source in dynamics mode");
         assertFalse(run(console, "volcano Etna start").ok(), "dynamics: start opens on a reservoir, and there is none");
+    }
+
+    @Test
+    void aCampaignIsStartedWatchedRetargetedAndCancelled() {
+        run(console, "typhon create Etna manual at 0 100 0 w");
+        WorldVolcano v = host.runtime.volcano("Etna");
+        assertFalse(run(console, "volcano Etna campaign start height:150 hawaiian/6h").ok(), "a style is for guided mode");
+        assertFalse(run(console, "volcano Etna campaign start tall").ok(), "no such goal");
+        assertTrue(run(console, "volcano Etna mode guided").ok());
+        assertFalse(run(console, "volcano Etna campaign start height:150").ok(), "no style named and none set on the vent");
+        assertFalse(run(console, "volcano Etna campaign start none hawaiian/indefinite").ok(), "an eruption until the goal needs a goal");
+        Reply start = run(console, "volcano Etna campaign start main volume:1e12 hawaiian/6h repose/1d strombolian");
+        assertTrue(start.ok(), start.lines().toString());
+        assertNotNull(v.plumbing.campaign());
+        for (int i = 0; i < 200_000 && v.plumbing.conduit("main") == null; i++) host.runtime.tick(1);
+        assertNotNull(v.plumbing.conduit("main"), "the first phase opened in a tick of the world");
+        Reply status = run(console, "volcano Etna campaign");
+        assertTrue(String.join("\n", status.lines()).contains("Phase 1 of 3: hawaiian/6.0h"), status.lines().toString());
+        Reply retarget = run(console, "volcano Etna campaign retarget vei:2");
+        assertTrue(retarget.ok(), retarget.lines().toString());
+        assertTrue(retarget.lines().get(0).contains("VEI 2"), retarget.lines().toString());
+        List<String> told = new ArrayList<>();
+        Sender telling = new Sender() {
+            public String name() { return "console"; }
+            public boolean has(Permission permission) { return true; }
+            public UUID player() { return null; }
+            public String world() { return null; }
+            public double x() { return Double.NaN; }
+            public double y() { return Double.NaN; }
+            public double z() { return Double.NaN; }
+            public float yaw() { return 0; }
+            public int[] lookTarget(int reach) { return null; }
+            @Override public void tell(String line) { told.add(line); }
+        };
+        String before = v.plumbing.toJson().toString();
+        assertTrue(run(telling, "volcano Etna campaign preview").ok());
+        for (int i = 0; i < 200_000 && told.isEmpty(); i++) host.runtime.tick(0);
+        assertTrue(String.join("\n", told).contains("Goal an eruption of VEI 2"), told.toString());
+        assertEquals(before, v.plumbing.toJson().toString(), "a preview changes nothing");
+        assertTrue(run(console, "volcano Etna campaign cancel").ok());
+        assertEquals(me.alex4386.typhon.core.plumbing.Campaign.Status.CANCELLED, v.plumbing.campaign().status());
+        assertFalse(run(console, "volcano Etna campaign cancel").ok(), "nothing left to cancel");
     }
 
     @Test
