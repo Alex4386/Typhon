@@ -2,7 +2,7 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 and G3 are built (see their
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1, G2 and G3 are built (see their
 "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
@@ -243,6 +243,50 @@ Not here: ash-surface F (P6, P7), HF and HCl as gas species (P19 adds `HCL` and 
 `GasSpecies`; P24 uses them). Budget: none. Tests: mixing and partition keep the F mass; the JSON
 round trip; the nodes in settings.md and the commands doc; a basalt's HF rate is below its HCl
 rate. Hosts: none. Deletes: nothing. Decisions: D29.
+
+As built, 2026-12-14:
+
+- `Magma.Metals` has `fWt` after `clWt`. Mixing, `withCellMetals`, `withFo2`, `finite` and the
+  plumbing JSON carry it. `withHalogens(cl, f)` replaces both.
+- Defaults (all flagged, verify):
+  - `Metals.BASALT`: F 0.02 wt%, inside the 100–300 ppm of MORB (Saal et al. 2002).
+  - `TectonicSetting.fPpm`: primitive mantle 25 ppm (McDonough & Sun 1995); arcs 100 ppm, so
+    about 0.05 wt% in the primary melt (Straub & Layne 2003).
+  - The crust a body melts: F 570 and 557 ppm, lower and upper (Rudnick & Gao 2003).
+- `MantleMelting`: F is incompatible like Cl (D taken as 0; flag). It goes through `batch` and
+  both `fractionate` forms.
+- Fluid/melt partitions live in `Magma`: `CL_FLUID_PARTITION` 10 (moved from `Partition`) and
+  `F_FLUID_PARTITION` 0.3. `Partition.FLUID_CL` and `FLUID_F` point at them, so the conduit and
+  the pools use one value each.
+- `Segregation`: the fluid at a pool's roof takes F by its partition, beside Cl. `MetalPhase` has
+  `fKg`, so the fluid, the erupted share and the books carry it. `ore.cells` writes it too
+  (`magma.cells` version 7).
+- `PlumbingWorld.cumulate`: F stays in the pool, as Cl does (flag).
+- Degassing: `Magma.exsolvedHalogens` gives the Cl and F in the gas at the vent, by a closed batch
+  partition into the H2O and CO2 that left: share = x D / (1 + x (D − 1)).
+  `VentOutput.hclKgPerS` and `hfKgPerS` are those masses as HCl and HF. `gasKgPerS` now sums six
+  species. The gas report (`/volcano <v> gas`) shows them.
+- Nodes: `source.chlorine`, `source.fluorine` (volcano) and `magma.chlorine`, `magma.fluorine`
+  (vent), 0–2 wt%. Until set, the source nodes show what the mantle melt carries.
+  - A set value is kept on the site (`Site.chlorineWt`, `fluorineWt`, NaN while unset) and
+    applied each time the supply's metals are computed again. It is saved under the site's
+    `halogens`.
+  - A vent's own Cl or F replaces only that halogen in its magma. Unset, the vent takes the
+    supply's metals exactly.
+- Deviations:
+  - The sulfur partition in `Magma.exsolved` uses `S_tot − S_melt` for the gas. That is not the
+    gas share and goes negative for D below 1, so the halogens use the exact form. Sulfur is left
+    as it was.
+  - The halogens do not get a row in `MagmaBudget`. The fluid phase books what leaves the pools,
+    and the vent rates are part of the erupted mass, which is booked already.
+  - The nodes are documented in `.github/docs/volcano/config_nodes.md`, where the other magma
+    nodes are. They are nodes, not settings, so `settings.md` has no new row.
+- Tests: `MagmaMetalsTest` (F mixes by volume, JSON, the ore cell layer),
+  `MantleMeltingTest` (F incompatible through melting and the hot zone),
+  `SegregationTest.theFluidTakesLittleFluorine` and the Cl and F columns in the conservation tests,
+  `MagmaSystemTest.aBasaltGivesLessHfThanHcl`, and
+  `CommandTreeTest.chlorineAndFluorineAreTunableLikeTheOtherMagmaInputs` (nodes, recompute, save).
+- No budget: nothing new runs per tick. No host changed.
 
 ### G3: palette kinds
 
