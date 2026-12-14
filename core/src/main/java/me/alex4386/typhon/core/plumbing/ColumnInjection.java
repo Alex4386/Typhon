@@ -12,9 +12,10 @@ public interface ColumnInjection {
      *
      * @param vent the vent's name; x, z its block column
      * @param baseM,topM the layer it went into, metres above the datum (the umbrella above the tropopause)
-     * @param ashKg tephra; the gases follow in kg
+     * The gases in kg. The ash is not here: all of it falls as tephra (products P6), and what the fall
+     * carries past the tephra raster's domain is booked there.
      */
-    record Lofted(String vent, int x, int z, double baseM, double topM, double ashKg, double h2oKg, double co2Kg, double so2Kg,
+    record Lofted(String vent, int x, int z, double baseM, double topM, double h2oKg, double co2Kg, double so2Kg,
                   double h2sKg, double hclKg, double hfKg) {}
 
     void inject(Lofted lofted);

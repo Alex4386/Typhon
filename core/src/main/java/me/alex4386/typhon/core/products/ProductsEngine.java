@@ -40,6 +40,8 @@ public final class ProductsEngine implements Engine {
     public final Lightning lightning = new Lightning();
     /** Ballistic bombs: the bombs phase's work (P3); null until the world sets one. */
     private BombField bombs;
+    /** Tephra fall: the tephra phase's work (P6); null until the world sets one. */
+    private Tephra tephra;
     /** Work units each phase counted in the last step. */
     private final long[] lastUnits = new long[PHASES];
 
@@ -59,6 +61,17 @@ public final class ProductsEngine implements Engine {
     /** The bomb field, or null. */
     public BombField bombs() {
         return bombs;
+    }
+
+    /** Sets the tephra phases: the tephra phase's work. */
+    public void tephra(Tephra tephra) {
+        this.tephra = tephra;
+        phase(TEPHRA, tephra);
+    }
+
+    /** The tephra phases, or null. */
+    public Tephra tephra() {
+        return tephra;
     }
 
     /** Sets the work of the column, bombs or tephra phase. */

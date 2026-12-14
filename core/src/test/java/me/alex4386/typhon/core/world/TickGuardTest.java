@@ -406,6 +406,19 @@ class TickGuardTest {
             save(g, runtime);
             close(g, runtime);
         });
+        scenarios.put("plinian tephra", (g, world, io) -> {
+            WorldRuntime runtime = open(g, world, io);
+            WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+            g.ticks(runtime, 20);
+            // the guided solve is a command's, not a tick's: only the ticks of the eruption are judged here
+            v.startGuided(v.mainVent().name(), me.alex4386.typhon.core.physics.EruptionClassifier.Style.PLINIAN, Double.NaN, 3600);
+            g.ticks(runtime, 1200);
+            me.alex4386.typhon.core.products.Tephra t = runtime.products.tephra();
+            System.out.printf("plinian tephra: %.3g kg erupted, %.3g landed, %d sums, %d tiles landed%n", t.eruptedKg, t.landedKg, t.sums,
+                    t.tilesLanded);
+            save(g, runtime);
+            close(g, runtime);
+        });
         scenarios.put("strombolian bombs drawn", (g, world, io) -> {
             WorldRuntime runtime = open(g, world, io);
             WorldVolcano v = create(g, runtime, "Etna", 0, 0);

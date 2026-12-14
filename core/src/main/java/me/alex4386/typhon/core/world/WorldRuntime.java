@@ -256,6 +256,42 @@ public final class WorldRuntime implements AutoCloseable {
             }
         }));
         plumbing.bombs(products.bombs());
+        // the column's ash falls through the world's air onto the ash raster (products P6)
+        products.tephra(new me.alex4386.typhon.core.products.Tephra(new me.alex4386.typhon.core.products.AshGround(store), products.solvers,
+                new me.alex4386.typhon.core.products.Tephra.World() {
+                    private final me.alex4386.typhon.core.atmos.Atmosphere.Sample sample = new me.alex4386.typhon.core.atmos.Atmosphere.Sample();
+
+                    @Override
+                    public double clockS() {
+                        return lava.clockS();
+                    }
+
+                    @Override
+                    public double humidity(int x, int z) {
+                        return atmosphere.sample(x, z, 0, lava.clockS(), sample).humidity;
+                    }
+
+                    @Override
+                    public double rainMPerS(int x, int z) {
+                        return atmosphere.sample(x, z, 0, lava.clockS(), sample).rainMPerS;
+                    }
+
+                    @Override
+                    public boolean known(int x, int z) {
+                        return !surface.onDisk(x, z);
+                    }
+
+                    @Override
+                    public boolean wet(int x, int z) {
+                        return surface.wet(x, z);
+                    }
+
+                    @Override
+                    public boolean loaded(int x, int z) {
+                        return reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN;
+                    }
+                }));
+        plumbing.tephra(products.tephra());
         heat.addSource(lava);
         // the ground's structure: what broke, and the lava rock the flows left
         water.stress(plumbing.stress);

@@ -70,8 +70,6 @@ public final class ConduitState implements MagmaFeed {
      * (not saved: an umbrella that was spreading when the world closed starts again).
      */
     public double umbrellaAgeS;
-    /** What this conduit's columns put above the tropopause so far (kg of tephra), for the books. */
-    public double loftedAshKg;
     /**
      * A guided eruption's targets: the style asked for (null: none), the mass rate asked for (NaN: the
      * solver's choice), and the duration it is sized for, counted like {@code system.eruptionElapsedS}

@@ -1,0 +1,706 @@
+package me.alex4386.typhon.core.products;
+
+import me.alex4386.typhon.core.job.Jobs;
+import me.alex4386.typhon.core.job.StepBudget;
+import me.alex4386.typhon.core.physics.Column;
+import me.alex4386.typhon.core.physics.TephraFall;
+import me.alex4386.typhon.core.physics.VentOutput;
+import me.alex4386.typhon.core.plumbing.ConduitState;
+import me.alex4386.typhon.core.plumbing.TephraListener;
+import me.alex4386.typhon.core.settings.GeoScale;
+import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.settings.SettingsLayer;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.TreeMap;
+
+/**
+ * Tephra fall (products plan P6): the column's ash, in release phases per vent, summed off the tick into
+ * the world's {@link AshGround} raster.
+ *
+ * <p>Phases: each step of an erupting vent adds its ash to the vent's open phase. A phase closes when the
+ * column's top moves by {@link #HEIGHT_CHANGE} from where it began, when the air over the vent changes
+ * (wind, weather), or after {@link #PHASE_S} (flagged choices of the plan). A closed phase is a pure
+ * snapshot ({@link Input}). Its sum ({@link #compute}) runs on a worker ({@link Solvers}): the column's
+ * sizes and densities, aggregation of the fine ash by the plume's spare water, the fall of each class
+ * from the umbrella through the air ({@link TephraFall}), integrated over the adaptive raster of the
+ * domain ({@link AshRaster}). What falls past the domain ({@link #DOMAIN_M}) is booked as lofted.
+ *
+ * <p>Landing: each class of a phase lands at once, at the middle of its window (the phase's span shifted
+ * by the class's mean fall time); until then it is airborne, and its concentration at the ground is the
+ * deposition rate over the settling speed ({@link #airborneKgPerM3}). Layers land in the order of their
+ * landing times. A layer lands only once no phase still open or unsummed could land before it, and sums
+ * are taken up in the order the phases closed: the raster is the same whatever the workers' speed.
+ *
+ * <p>Backlogs are bounded by merging, never by skipping: a vent keeps at most {@link #MAX_WAITING} closed
+ * phases waiting for its solver (more merge: masses summed, heights, wind and the rest mass-weighted),
+ * and at most {@link #MAX_PENDING} airborne layers per size class (more merge into its latest: mass
+ * summed, landing time mass-weighted). Which phases merge depends on how far the workers are behind; a
+ * run whose workers keep up merges nothing and repeats bit for bit.
+ *
+ * <p>Books: erupted = landed + into water + lofted + airborne ({@link #eruptedKg} and the rest).
+ *
+ * <p>Used on the world's thread only, but for {@link #compute}, which is pure.
+ */
+public final class Tephra implements TephraListener, ProductsEngine.Phase {
+    /** What the phases read of the world. */
+    public interface World {
+        /** The world's clock (s). */
+        double clockS();
+
+        /** Relative humidity of the air at the ground of a column now, 0 to 1. */
+        double humidity(int x, int z);
+
+        /** Rain reaching the ground of a column now (m/s). */
+        double rainMPerS(int x, int z);
+
+        /** Whether what is known of a column's surface can be read now without waiting for the disk. */
+        boolean known(int x, int z);
+
+        /** Whether water stands on a column, as last observed. */
+        boolean wet(int x, int z);
+
+        /** Whether a block column's chunk is loaded: tiles there land first. */
+        boolean loaded(int x, int z);
+    }
+
+    /** Longest a release phase lasts (s): the plan's "about 10 min of simulated time" (flagged choice). */
+    public static final double PHASE_S = 600;
+    /** Change of the column's top that closes a phase: the plan's 10 % (flagged choice). */
+    public static final double HEIGHT_CHANGE = 0.1;
+    /**
+     * Half-width of the square around a vent the raster covers (m): the plan's 50 km domain (estimate). What
+     * falls outside is carried away for good, as far as the world's deposits are concerned: booked as lofted.
+     */
+    public static final double DOMAIN_M = 50_000;
+    /** Closed phases a vent keeps waiting for its solver, and airborne layers per vent and class, before merging (storage bounds, flag). */
+    public static final int MAX_WAITING = 2, MAX_PENDING = 4;
+    /**
+     * Soluble fluoride an ash surface holds at most (kg per m² of geometric surface): an estimate (flagged).
+     * Fresh ash leaches up to about 1000–2000 mg F per kg (Hekla 1970, Óskarsson 1980, not read) on fine ash
+     * of about 1 m²/g measured area, about ten times its geometric area: about 1e-6 kg/m² measured, 1e-5
+     * geometric. Ash takes the plume's HF up to that (D29: magma F, gas:ash ratio, grain surface area).
+     */
+    public static final double FLUORIDE_KG_PER_M2 = 1e-5;
+    /** Fluorine's share of HF's mass. */
+    static final double F_PER_HF = 18.998 / 20.006;
+    /** Coarsest cut a column without a sieve stands for (φ; about 1 km: no cut). */
+    static final double NO_CUT_PHI = -20;
+
+    record VentKey(long uid, String vent) {}
+
+    /** Mass-weighted values of a phase, as sums of mass × value. */
+    static final int W_PHI50 = 0, W_SIGMA = 1, W_PHI_MAX = 2, W_HELD = 3, W_MELT = 4, W_POROSITY = 5, W_SILICA = 6, W_BASE = 7, W_TOP = 8,
+            W_CX = 9, W_CZ = 10, W_RADIUS = 11, WEIGHTS = 12;
+
+    /**
+     * A closed phase: what its sum needs, immutable once closed.
+     *
+     * @param seq the order phases closed in
+     * @param massKg tephra released
+     * @param weighted sums of mass × value ({@code W_*})
+     * @param condensateKg water the plume could not hold as vapour at its umbrella
+     * @param fluorideKg fluorine in the plume's HF
+     * @param rainKg of the mass, what fell while it rained at the vent
+     */
+    record Input(long seq, VentKey vent, int ventX, int ventZ, double metresPerBlock, double startS, double endS, double massKg, double[] weighted,
+                 double condensateKg, double fluorideKg, double rainKg, TephraFall.Air air) {
+        double w(int i) {
+            return massKg > 0 ? weighted[i] / massKg : 0;
+        }
+
+        /** This phase and the next of the same vent as one (the plan's merge of waiting phases). */
+        Input merge(Input b) {
+            double[] w = new double[WEIGHTS];
+            for (int i = 0; i < WEIGHTS; i++) w[i] = weighted[i] + b.weighted[i];
+            return new Input(seq, vent, ventX, ventZ, metresPerBlock, startS, b.endS, massKg + b.massKg, w, condensateKg + b.condensateKg,
+                    fluorideKg + b.fluorideKg, rainKg + b.rainKg, TephraFall.Air.merge(air, massKg, b.air, b.massKg));
+        }
+    }
+
+    /** A vent's phase while steps add to it. */
+    static final class Open {
+        final VentKey key;
+        final int ventX, ventZ;
+        final double metresPerBlock, startS, topRefM;
+        final Column.Air columnAir;
+        final TephraFall.Air air;
+        double endS, massKg, condensateKg, fluorideKg, rainKg;
+        final double[] weighted = new double[WEIGHTS];
+
+        Open(VentKey key, int ventX, int ventZ, double metresPerBlock, double startS, double topRefM, Column.Air columnAir) {
+            this.key = key;
+            this.ventX = ventX;
+            this.ventZ = ventZ;
+            this.metresPerBlock = metresPerBlock;
+            this.startS = startS;
+            this.topRefM = topRefM;
+            this.columnAir = columnAir;
+            this.air = TephraFall.Air.of(columnAir, 0);
+        }
+    }
+
+    /** One size class of one (or several merged) phases, airborne until it lands. */
+    static final class Layer {
+        final VentKey vent;
+        final int cls;
+        final long seq;
+        final AshRaster raster;
+        final double metresPerBlock;
+        double massKg, landS, startS, endS, groundSpeed, silicaWt, wetShare, fluoridePerKg, volumePerKg;
+        /** Tiles in landing order and how many have landed; while the order is being made, the tiles looked at so far. */
+        long[] order;
+        int next, scanned;
+        long[] scanKeys;
+        it.unimi.dsi.fastutil.longs.LongArrayList near, far;
+        /** Rasters merged in that are still being added to this one, a tile at a time (each loses a tile as it is added). */
+        final ArrayDeque<AshRaster> absorbing = new ArrayDeque<>();
+        long[] absorbKeys;
+        int absorbNext;
+
+        Layer(VentKey vent, int cls, long seq, AshRaster raster, double metresPerBlock) {
+            this.vent = vent;
+            this.cls = cls;
+            this.seq = seq;
+            this.raster = raster;
+            this.metresPerBlock = metresPerBlock;
+        }
+
+        /**
+         * Takes {@code b} in: the rest mass-weighted and the window spanning both now; its raster is added a tile
+         * at a time within the budget ({@link #absorb}), before this layer lands.
+         */
+        void merge(Layer b) {
+            absorbing.addLast(b.raster);
+            absorbing.addAll(b.absorbing);
+            double m = massKg + b.massKg, fa = m > 0 ? massKg / m : 0.5, fb = 1 - fa;
+            landS = fa * landS + fb * b.landS;
+            startS = Math.min(startS, b.startS);
+            endS = Math.max(endS, b.endS);
+            groundSpeed = fa * groundSpeed + fb * b.groundSpeed;
+            silicaWt = fa * silicaWt + fb * b.silicaWt;
+            wetShare = fa * wetShare + fb * b.wetShare;
+            fluoridePerKg = fa * fluoridePerKg + fb * b.fluoridePerKg;
+            volumePerKg = fa * volumePerKg + fb * b.volumePerKg;
+            massKg = m;
+        }
+
+        /** Adds the merged rasters within the budget; true once none is left. */
+        boolean absorb(StepBudget budget) {
+            while (!absorbing.isEmpty()) {
+                AshRaster from = absorbing.peekFirst();
+                if (absorbKeys == null) {
+                    absorbKeys = from.keys();
+                    absorbNext = 0;
+                }
+                while (absorbNext < absorbKeys.length) {
+                    if (budget.spent()) return false;
+                    long key = absorbKeys[absorbNext++];
+                    raster.add(key, from.remove(key));
+                    budget.work(4);
+                }
+                absorbing.pollFirst();
+                absorbKeys = null;
+            }
+            return true;
+        }
+
+        /** Mass in the cell holding block column x, z, the rasters still being added included. */
+        double cell(int x, int z) {
+            double m = raster.cell(0, x, z);
+            for (AshRaster a : absorbing) m += a.cell(0, x, z);
+            return m;
+        }
+    }
+
+    /** A phase's sum: its layers and what fell past the domain. */
+    static final class Result implements ApplyQueue.Result {
+        final Input input;
+        final Layer[] layers;
+        final double beyondKg;
+        final boolean failed;
+        /** Wall time of the sum (ns): the benchmark's; never read by the simulation. */
+        long nanos;
+        Tephra into;
+
+        Result(Input input, Layer[] layers, double beyondKg, boolean failed) {
+            this.input = input;
+            this.layers = layers;
+            this.beyondKg = beyondKg;
+            this.failed = failed;
+        }
+
+        @Override
+        public Object source() {
+            return input.vent;
+        }
+
+        @Override
+        public ApplyQueue.Result merge(ApplyQueue.Result later) {
+            return new Batch(this, later);
+        }
+
+        @Override
+        public boolean apply(StepBudget budget) {
+            into.arrived.put(input.seq, this);
+            budget.work(1);
+            return true;
+        }
+    }
+
+    /** Two results of a vent that waited in the apply queue together: handed over as they are. */
+    record Batch(ApplyQueue.Result a, ApplyQueue.Result b) implements ApplyQueue.Result {
+        @Override
+        public Object source() {
+            return a.source();
+        }
+
+        @Override
+        public ApplyQueue.Result merge(ApplyQueue.Result later) {
+            return new Batch(this, later);
+        }
+
+        @Override
+        public boolean apply(StepBudget budget) {
+            a.apply(budget);
+            b.apply(budget);
+            return true;
+        }
+    }
+
+    private final AshGround ground;
+    private final Solvers solvers;
+    private final World world;
+    private final LinkedHashMap<VentKey, Open> open = new LinkedHashMap<>();
+    private final LinkedHashMap<VentKey, ArrayDeque<Input>> waiting = new LinkedHashMap<>();
+    /** Closed phases not taken up yet, by seq: their start (s). */
+    private final TreeMap<Long, Double> unsummed = new TreeMap<>();
+    /** Sums come back, waiting their turn. */
+    private final HashMap<Long, Result> arrived = new HashMap<>();
+    private final PriorityQueue<Layer> pending = new PriorityQueue<>(
+            Comparator.<Layer>comparingDouble(l -> l.landS).thenComparingLong(l -> l.seq).thenComparingInt(l -> l.cls));
+    private Layer current;
+    private long nextSeq;
+    /** Layers with merged rasters still to add, in the order they merged. */
+    private final java.util.LinkedHashSet<Layer> absorbing = new java.util.LinkedHashSet<>();
+
+    /** Books since this was made (kg): erupted into phases, landed on land and into standing water, carried past the domain. */
+    public double eruptedKg, landedKg, intoWaterKg, loftedKg;
+    /** In phases not summed yet, and airborne in summed layers (kg). */
+    public double phaseKg, pendingKg;
+    /** Phases closed, merged while waiting, sums taken up, layers merged, sums that failed, tiles landed. */
+    public long phases, phasesMerged, sums, layersMerged, failures, tilesLanded;
+    /** The most closed phases waiting at once, and the most layers airborne at once. */
+    public int peakWaiting, peakPending;
+    /** Wall time of the sums on the workers (ns), for the benchmark; never read by the simulation. */
+    public long sumNanos;
+
+    public Tephra(AshGround ground, Solvers solvers, World world) {
+        this.ground = ground;
+        this.solvers = solvers;
+        this.world = world;
+    }
+
+    public AshGround ground() {
+        return ground;
+    }
+
+    /** Tephra not on the ground yet (kg): in phases and airborne. */
+    public double airborneKg() {
+        return phaseKg + pendingKg;
+    }
+
+    /** Closed phases waiting for a solver, now. */
+    public int waiting() {
+        int n = 0;
+        for (ArrayDeque<Input> q : waiting.values()) n += q.size();
+        return n;
+    }
+
+    /** Airborne layers now. */
+    public int pending() {
+        return pending.size() + (current == null ? 0 : 1);
+    }
+
+    /** Whether anything is still to fall or to be summed. */
+    public boolean busy() {
+        return !open.isEmpty() || !unsummed.isEmpty() || current != null || !pending.isEmpty();
+    }
+
+    // ---- steps of the vents ----
+
+    @Override
+    public void step(long uid, ConduitState c, VentOutput out, double umbrellaRadiusM, double dtS, GeoScale scale, SettingsLayer settings) {
+        Column.Result col = out.column;
+        if (col == null || !(out.ashKgPerS > 0) || !(dtS > 0)) return;
+        double now = world.clockS(), mass = out.ashKgPerS * dtS;
+        VentKey key = new VentKey(uid, c.vent);
+        Open o = open.get(key);
+        double top = col.topM();
+        if (o != null && (Math.abs(top - o.topRefM) > HEIGHT_CHANGE * o.topRefM || !col.air().equals(o.columnAir) || o.ventX != c.ventX
+                || o.ventZ != c.ventZ || o.metresPerBlock != scale.metresPerBlock())) {
+            close(o);
+            o = null;
+        }
+        if (o == null) {
+            o = new Open(key, c.ventX, c.ventZ, scale.metresPerBlock(), now - dtS, top, col.air());
+            open.put(key, o);
+        }
+        o.endS = now;
+        o.massKg += mass;
+        eruptedKg += mass;
+        phaseKg += mass;
+        // the sizes: the conduit's log-normal cut at the jet's sieve, of which the column lifts the finest share to its umbrella
+        Column.Source s = col.source();
+        double held = 1 - col.collapseShare() < 1e-12 ? 0 : Math.clamp(1 - col.fallShare() / (1 - col.collapseShare()), 0, 1);
+        double phi50 = s.grainMedianM() > 0 ? -Math.log(s.grainMedianM() * 1e3) / Math.log(2) : 0;
+        double phiMax = s.grainMaxM() > 0 && s.grainMaxM() < Double.POSITIVE_INFINITY ? -Math.log(s.grainMaxM() * 1e3) / Math.log(2) : NO_CUT_PHI;
+        double[] w = o.weighted;
+        w[W_PHI50] += mass * phi50;
+        w[W_SIGMA] += mass * s.grainSigmaPhi();
+        w[W_PHI_MAX] += mass * Math.max(NO_CUT_PHI, phiMax);
+        w[W_HELD] += mass * held;
+        w[W_MELT] += mass * (out.magmaDensityKgPerM3 > 0 ? out.magmaDensityKgPerM3 : s.solidDensity());
+        w[W_POROSITY] += mass * Math.clamp(out.porosity, 0, 1);
+        w[W_SILICA] += mass * c.magma().silicaWt();
+        // the release: the umbrella, from its base to the column's top, centred where the bent plume reaches H_b
+        boolean buoyant = col.buoyant();
+        double hb = buoyant ? col.neutralM() : top;
+        w[W_BASE] += mass * (buoyant ? col.umbrellaBaseM() : 0);
+        w[W_TOP] += mass * top;
+        double[] centre = centreline(col, hb);
+        w[W_CX] += mass * centre[0];
+        w[W_CZ] += mass * centre[1];
+        // its width: the umbrella as far as it spreads against the wind; the plume's own radius where there is none
+        double radius = buoyant ? Math.min(Math.max(umbrellaRadiusM, col.neutralRadiusM()), col.upwindReachM(settings.get(Settings.COLUMN_UMBRELLA_SHAPE)))
+                : centre[2];
+        w[W_RADIUS] += mass * radius;
+        // water the plume cannot hold as vapour at its umbrella: aggregation's water (flagged: no phase change is followed up the column)
+        o.condensateKg += condensateKgPerS(col, out, world.humidity(c.ventX, c.ventZ)) * dtS;
+        // the plume's HF: the buoyant column's share of the vent's gas
+        double buoyantGas = out.gasKgPerS > 0 ? Math.clamp(out.columnGasKgPerS * (1 - col.collapseShare()) / out.gasKgPerS, 0, 1) : 0;
+        o.fluorideKg += out.hfKgPerS * buoyantGas * F_PER_HF * dtS;
+        if (world.rainMPerS(c.ventX, c.ventZ) > 0) o.rainKg += mass;
+    }
+
+    /** The centreline's offset from the vent at a height (m) and its radius there: {dx, dz, r}. */
+    static double[] centreline(Column.Result col, double heightM) {
+        float[] cl = col.centreline();
+        int n = cl.length / 4;
+        if (n == 0) return new double[] {0, 0, col.sourceRadiusM()};
+        for (int i = 1; i < n; i++) {
+            double h0 = cl[4 * (i - 1) + 2], h1 = cl[4 * i + 2];
+            if (h1 >= heightM) {
+                double f = h1 > h0 ? Math.clamp((heightM - h0) / (h1 - h0), 0, 1) : 1;
+                return new double[] {cl[4 * (i - 1)] + f * (cl[4 * i] - cl[4 * (i - 1)]), cl[4 * (i - 1) + 1] + f * (cl[4 * i + 1] - cl[4 * (i - 1) + 1]),
+                        cl[4 * (i - 1) + 3] + f * (cl[4 * i + 3] - cl[4 * (i - 1) + 3])};
+            }
+        }
+        return new double[] {cl[4 * (n - 1)], cl[4 * (n - 1) + 1], cl[4 * (n - 1) + 3]};
+    }
+
+    /**
+     * Water the plume carries to its umbrella beyond what its gas holds as vapour there (kg/s): the magmatic
+     * water and any external water of the buoyant column, plus the vapour of the air it entrained (taken at
+     * the vent's humidity, flagged), less saturation (Bolton 1980) at the umbrella's temperature and
+     * pressure. The umbrella's mass flux is its volume flux at the air's density.
+     */
+    static double condensateKgPerS(Column.Result col, VentOutput out, double humidity) {
+        if (!col.buoyant()) return 0;
+        double up = 1 - col.collapseShare();
+        double h2oShare = out.gasKgPerS > 0 ? Math.clamp(out.h2oKgPerS / out.gasKgPerS, 0, 1) : 1;
+        double water = (out.columnGasKgPerS * h2oShare + out.columnWaterKgPerS) * up;
+        double otherGas = out.columnGasKgPerS * (1 - h2oShare) * up;
+        double[] at = new double[5], vent = new double[5];
+        col.air().at(col.neutralM(), at);
+        col.air().at(0, vent);
+        double plume = at[2] * col.umbrellaM3PerS();
+        double air = Math.max(0, plume - out.ashKgPerS - water - otherGas);
+        double entrainedVapour = air * Math.clamp(humidity, 0, 1) * TephraFall.saturationSpecificHumidity(vent[0], vent[1]);
+        double capacity = TephraFall.saturationSpecificHumidity(at[0], at[1]) * (air + water + otherGas);
+        return Math.max(0, water + entrainedVapour - capacity);
+    }
+
+    private void close(Open o) {
+        open.remove(o.key);
+        if (!(o.massKg > 0)) return;
+        Input in = new Input(nextSeq++, o.key, o.ventX, o.ventZ, o.metresPerBlock, o.startS, o.endS, o.massKg, o.weighted.clone(),
+                o.condensateKg, o.fluorideKg, o.rainKg, o.air);
+        waiting.computeIfAbsent(o.key, k -> new ArrayDeque<>()).addLast(in);
+        unsummed.put(in.seq, in.startS);
+        phases++;
+        peakWaiting = Math.max(peakWaiting, waiting());
+    }
+
+    // ---- the engine's step ----
+
+    @Override
+    public void step(double clockS, StepBudget budget) {
+        // phases that have run their time close
+        for (Iterator<Open> it = new ArrayList<>(open.values()).iterator(); it.hasNext(); ) {
+            Open o = it.next();
+            if (clockS - o.startS >= PHASE_S) close(o);
+        }
+        // each vent's oldest waiting phase goes to a worker; the backlog behind it merges
+        for (Map.Entry<VentKey, ArrayDeque<Input>> e : waiting.entrySet()) {
+            ArrayDeque<Input> q = e.getValue();
+            while (q.size() > MAX_WAITING) {
+                Input a = q.pollFirst(), b = q.pollFirst();
+                unsummed.remove(b.seq);
+                q.addFirst(a.merge(b));
+                phasesMerged++;
+            }
+            if (q.isEmpty() || solvers.busy(e.getKey())) continue;
+            Input in = q.pollFirst();
+            solvers.submit(e.getKey(), Jobs.done(in), x -> {
+                Result r = compute(x);
+                r.into = this;
+                return r;
+            });
+        }
+        waiting.values().removeIf(ArrayDeque::isEmpty);
+        // sums are taken up in the order their phases closed; layers land in the order of their landing
+        while (!budget.spent()) {
+            double gate = gate();
+            Layer head = current != null ? current : pending.peek();
+            if (head != null && head.landS <= clockS && head.landS < gate) {
+                if (current == null) current = pending.poll();
+                if (!land(current, budget)) break; // waits for the disk
+                current = null;
+                continue;
+            }
+            Map.Entry<Long, Double> first = unsummed.firstEntry();
+            if (first != null && arrived.containsKey(first.getKey())) {
+                unsummed.pollFirstEntry();
+                takeUp(arrived.remove(first.getKey()), budget);
+                continue;
+            }
+            break;
+        }
+        // merged rasters are added with what is left, so that the merge frees their memory
+        for (Iterator<Layer> it = absorbing.iterator(); it.hasNext() && !budget.spent(); ) {
+            if (it.next().absorb(budget)) it.remove();
+        }
+    }
+
+    /** No layer may land at or after this time (s): a phase still open or not summed may land something then. */
+    private double gate() {
+        double g = Double.POSITIVE_INFINITY;
+        for (Open o : open.values()) g = Math.min(g, o.startS);
+        for (double s : unsummed.values()) g = Math.min(g, s);
+        return g;
+    }
+
+    /** A phase's sum comes in: its layers go airborne, merging into the vent's latest of a class past the bound. */
+    private void takeUp(Result r, StepBudget budget) {
+        sums++;
+        sumNanos += r.nanos;
+        phaseKg -= r.input.massKg;
+        loftedKg += r.beyondKg;
+        if (r.failed) failures++;
+        double start = r.input.startS;
+        for (Layer l : r.layers) {
+            if (l == null) continue;
+            pendingKg += l.massKg;
+            // the layers of this vent and class that cannot have landed yet: only those count, whatever the clock
+            Layer latest = null;
+            int count = 0;
+            for (Layer p : pending) {
+                if (p.cls != l.cls || !p.vent.equals(l.vent) || p.landS < start) continue;
+                count++;
+                if (latest == null || p.landS > latest.landS || p.landS == latest.landS && p.seq > latest.seq) latest = p;
+            }
+            if (count >= MAX_PENDING && latest != null) {
+                pending.remove(latest);
+                latest.merge(l);
+                pending.add(latest);
+                absorbing.add(latest);
+                layersMerged++;
+            } else {
+                pending.add(l);
+            }
+        }
+        peakPending = Math.max(peakPending, pending());
+        budget.work(1);
+    }
+
+    /** Lands a layer's tiles within the budget; true once all have landed, false while one waits for the disk or the budget. */
+    private boolean land(Layer l, StepBudget budget) {
+        if (!l.absorb(budget)) return false;
+        absorbing.remove(l);
+        if (!order(l, budget)) return false;
+        while (l.next < l.order.length) {
+            if (budget.spent()) return false;
+            long key = l.order[l.next];
+            int tx = AshRaster.tileX(key), tz = AshRaster.tileZ(key);
+            int x0 = tx << AshRaster.TILE_SHIFT, z0 = tz << AshRaster.TILE_SHIFT;
+            if (!ground.ready(tx, tz) || !world.known(x0, z0)) return false;
+            AshRaster.Tile from = l.raster.tile(key), to = ground.tileForWrite(tx, tz);
+            addInto(to, from.coarse[0], l, true, 0);
+            if (from.cells != null) for (int c = 0; c < AshRaster.CELLS; c++) addInto(to, from.cells[c], l, false, c);
+            for (int c = 0; c < AshRaster.CELLS; c++) {
+                double m = from.cell(0, c);
+                if (m == 0) continue;
+                int x = x0 + (c % AshRaster.SIDE << AshRaster.CELL_SHIFT) + AshRaster.CELL / 2, z = z0 + (c / AshRaster.SIDE << AshRaster.CELL_SHIFT) + AshRaster.CELL / 2;
+                if (world.wet(x, z)) intoWaterKg += m;
+                else landedKg += m;
+                pendingKg -= m;
+            }
+            l.next++;
+            tilesLanded++;
+            budget.work(AshRaster.CELLS);
+        }
+        return true;
+    }
+
+    private static void addInto(AshRaster.Tile to, double m, Layer l, boolean coarse, int cell) {
+        if (m == 0) return;
+        double[] t;
+        int i;
+        if (coarse) {
+            t = to.coarse;
+            i = 0;
+        } else {
+            t = to.cells(AshGround.CHANNELS);
+            i = cell;
+        }
+        int n = coarse ? 1 : AshRaster.CELLS;
+        t[l.cls * n + i] += m;
+        t[AshGround.SILICA * n + i] += m * l.silicaWt;
+        t[AshGround.WET * n + i] += m * l.wetShare;
+        t[AshGround.FLUORIDE * n + i] += m * l.fluoridePerKg;
+        t[AshGround.VOLUME * n + i] += m * l.volumePerKg;
+    }
+
+    /**
+     * Puts a layer's tiles in landing order within the budget: those whose middle chunk is loaded first, each
+     * group in the raster's order (the values do not depend on the order). True once the order is made.
+     */
+    private boolean order(Layer l, StepBudget budget) {
+        if (l.order != null) return true;
+        if (l.near == null) {
+            l.near = new it.unimi.dsi.fastutil.longs.LongArrayList();
+            l.far = new it.unimi.dsi.fastutil.longs.LongArrayList();
+            l.scanKeys = l.raster.keys();
+            l.scanned = 0;
+        }
+        long[] keys = l.scanKeys;
+        while (l.scanned < keys.length) {
+            if (budget.spent()) return false;
+            long k = keys[l.scanned++];
+            int x = (AshRaster.tileX(k) << AshRaster.TILE_SHIFT) + AshRaster.TILE / 2, z = (AshRaster.tileZ(k) << AshRaster.TILE_SHIFT) + AshRaster.TILE / 2;
+            (world.loaded(x, z) ? l.near : l.far).add(k);
+            budget.work(1);
+        }
+        l.near.addAll(l.far);
+        l.order = l.near.toLongArray();
+        l.near = l.far = null;
+        l.scanKeys = null;
+        return true;
+    }
+
+    // ---- what the world reads ----
+
+    /**
+     * Ash in the air near the ground over a block column now (kg/m³): for each airborne class falling here,
+     * its deposition rate over its settling speed, C_k = Ṁ_k / v_s,k (products plan P6). The phases not
+     * summed yet add nothing.
+     */
+    public double airborneKgPerM3(int x, int z) {
+        double now = world.clockS(), sum = 0;
+        for (Layer l : pending) sum += airborne(l, x, z, now);
+        if (current != null) sum += airborne(current, x, z, now);
+        return sum;
+    }
+
+    private static double airborne(Layer l, int x, int z, double now) {
+        double t0 = l.startS, t1 = l.endS;
+        if (now < t0 || now > t1 || !(l.groundSpeed > 0)) return 0;
+        double m = l.cell(x, z);
+        if (m == 0) return 0;
+        double side = AshRaster.CELL * l.metresPerBlock;
+        return m / (side * side) / Math.max(1, t1 - t0) / l.groundSpeed;
+    }
+
+    // ---- the sum, on a worker ----
+
+    /** A phase's sum: pure, reads only the phase. A sum that fails books its mass as carried away rather than hold every later layer back. */
+    static Result compute(Input in) {
+        long t0 = System.nanoTime();
+        Result r;
+        try {
+            r = sum(in);
+        } catch (RuntimeException failure) {
+            r = new Result(in, new Layer[0], in.massKg, true);
+        }
+        r.nanos = System.nanoTime() - t0;
+        return r;
+    }
+
+    static Result sum(Input in) {
+        double mass = in.massKg;
+        double[] share = TephraFall.sizes(Math.exp(-in.w(W_PHI50) * Math.log(2)) * 1e-3, in.w(W_SIGMA),
+                in.w(W_PHI_MAX) <= NO_CUT_PHI ? Double.POSITIVE_INFINITY : Math.exp(-in.w(W_PHI_MAX) * Math.log(2)) * 1e-3, in.w(W_HELD));
+        double fine = 0;
+        for (int b = TephraFall.FINE_BIN; b < TephraFall.BINS; b++) fine += share[b];
+        double aggregated = TephraFall.aggregatedShare(in.condensateKg, mass * fine);
+        TephraFall.aggregate(share, aggregated);
+        double[] rho = TephraFall.densities(in.w(W_MELT), in.w(W_POROSITY));
+        double radius = in.w(W_RADIUS);
+        // a disc of radius R spread evenly has the variance R²/4 per axis
+        TephraFall.Release release = new TephraFall.Release(mass, share, rho, in.w(W_BASE), in.w(W_TOP), in.w(W_CX), in.w(W_CZ), radius * radius / 4);
+        TephraFall.Fall[] falls = TephraFall.falls(release, in.air);
+        TephraFall.Puff[] puffs = TephraFall.puffs(release, falls);
+        // the fluoride: the plume's HF on the grains' surfaces, by area, up to what a surface holds
+        double[] area = new double[TephraFall.CLASSES];
+        double totalArea = 0;
+        for (int k = 0; k < TephraFall.CLASSES; k++) {
+            area[k] = 6 / (rho[k] * TephraFall.diameterM(k));
+            totalArea += mass * share[k] * area[k];
+        }
+        double adsorbed = Math.min(in.fluorideKg, FLUORIDE_KG_PER_M2 * totalArea);
+        // the domain, in tiles
+        double mpb = in.metresPerBlock;
+        int reach = (int) Math.ceil(DOMAIN_M / mpb);
+        int tx0 = Math.floorDiv(in.ventX - reach, AshRaster.TILE), tx1 = Math.floorDiv(in.ventX + reach, AshRaster.TILE);
+        int tz0 = Math.floorDiv(in.ventZ - reach, AshRaster.TILE), tz1 = Math.floorDiv(in.ventZ + reach, AshRaster.TILE);
+        AshRaster.Scratch scratch = new AshRaster.Scratch();
+        Layer[] layers = new Layer[TephraFall.CLASSES];
+        double[] fallMass = new double[TephraFall.CLASSES];
+        double added = 0;
+        for (TephraFall.Puff p : puffs) {
+            int k = p.cls();
+            Layer l = layers[k];
+            if (l == null) layers[k] = l = new Layer(in.vent, k, in.seq, new AshRaster(1), mpb);
+            double a = l.raster.gaussian(0, p.massKg(), in.ventX + 0.5 + p.xM() / mpb, in.ventZ + 0.5 + p.zM() / mpb, Math.sqrt(p.sigma2M2()) / mpb,
+                    tx0, tz0, tx1, tz1, scratch);
+            l.massKg += a;
+            added += a;
+            fallMass[k] += p.massKg() * p.fallS();
+        }
+        double rainShare = mass > 0 ? Math.clamp(in.rainKg / mass, 0, 1) : 0;
+        for (int k = 0; k < TephraFall.CLASSES; k++) {
+            Layer l = layers[k];
+            if (l == null) continue;
+            double classKg = mass * share[k];
+            double fall = classKg > 0 ? fallMass[k] / classKg : 0;
+            l.startS = in.startS + fall;
+            l.endS = in.endS + fall;
+            l.landS = 0.5 * (l.startS + l.endS);
+            l.groundSpeed = falls[k].groundSpeed();
+            l.silicaWt = in.w(W_SILICA);
+            l.wetShare = k == TephraFall.AGGREGATES && in.condensateKg > 0 ? 1 : rainShare;
+            l.fluoridePerKg = totalArea > 0 ? adsorbed * area[k] / totalArea : 0;
+            l.volumePerKg = 1 / rho[k];
+            if (!(l.massKg > 0)) layers[k] = null;
+        }
+        return new Result(in, layers, mass - added, false);
+    }
+}
