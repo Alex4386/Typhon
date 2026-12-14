@@ -54,8 +54,54 @@ public final class Plumbing {
     /** What a conduit a user opens draws on. */
     public enum FeedChoice { MANUAL, RESERVOIR }
 
-    /** An eruption that ran inside a sprint: no block was placed for it. */
-    public record AgedEruption(double atS, double volumeM3, EruptionClassifier.Style style) {}
+    /**
+     * The record of an eruption (products plan P8): when it ended in the volcano's age (s), the dense volume
+     * it erupted (m³), its style from its product shares, its vent's name and block, its silica (wt%), what it
+     * erupted by product (kg: lava and dome, bombs, column ash, density currents), of that what external water
+     * fragmented (kg), the water over its vent (m), its highest column (m over the vent), how long it erupted
+     * (s), and whether it ran inside a sprint (its products are built from this record, {@link AgedProducts})
+     * or live (its products were placed as it ran).
+     */
+    public record AgedEruption(double atS, double volumeM3, EruptionClassifier.Style style, String vent, int x, int y, int z, double silicaWt,
+                               double lavaKg, double bombKg, double ashKg, double pdcKg, double wetKg, double waterDepthM, double columnTopM,
+                               double durationS, boolean sprint) {
+        /** All it erupted (kg). */
+        public double massKg() {
+            return lavaKg + bombKg + ashKg + pdcKg;
+        }
+    }
+
+    /**
+     * A record as a flat array (saves write hundreds of them): style, vent, x, y, z, then the numbers in the record's
+     * order from atS, and whether it ran in a sprint.
+     */
+    static JsonArray agedJson(AgedEruption e) {
+        JsonArray a = new JsonArray();
+        a.add(e.style == null ? "" : e.style.name());
+        a.add(e.vent);
+        a.add(e.x);
+        a.add(e.y);
+        a.add(e.z);
+        for (double v : new double[] {e.atS, e.volumeM3, e.silicaWt, e.lavaKg, e.bombKg, e.ashKg, e.pdcKg, e.wetKg, e.waterDepthM, e.columnTopM,
+                e.durationS}) a.add(v);
+        a.add(e.sprint);
+        return a;
+    }
+
+    static AgedEruption agedOf(JsonElement el) throws IOException {
+        if (!el.isJsonArray() || el.getAsJsonArray().size() != 17) throw new IOException("an aged eruption that is not a record of 17 values");
+        JsonArray a = el.getAsJsonArray();
+        try {
+            String style = a.get(0).getAsString();
+            EruptionClassifier.Style st = style.isEmpty() ? null : EruptionClassifier.Style.valueOf(style);
+            double[] v = new double[11];
+            for (int i = 0; i < 11; i++) v[i] = a.get(5 + i).getAsDouble();
+            return new AgedEruption(v[0], v[1], st, a.get(1).getAsString(), a.get(2).getAsInt(), a.get(3).getAsInt(), a.get(4).getAsInt(), v[2], v[3],
+                    v[4], v[5], v[6], v[7], v[8], v[9], v[10], a.get(16).getAsBoolean());
+        } catch (IllegalArgumentException | UnsupportedOperationException | IllegalStateException x) {
+            throw new IOException("an aged eruption this version cannot read: " + x.getMessage());
+        }
+    }
 
     /** What a vent did since it was last asked about: the mean output over {@code seconds} of the world's clock. */
     public record Poll(EruptionDriver.Tick tick, double seconds) {}
@@ -122,6 +168,8 @@ public final class Plumbing {
     private final ArrayList<ConduitState> conduits = new ArrayList<>();
     private final ArrayDeque<PlumbingEvent> events = new ArrayDeque<>();
     private final ArrayList<AgedEruption> aged = new ArrayList<>();
+    /** Eruptions of sprints whose products the edifice has not taken yet ({@link AgedListener}), oldest first. */
+    private final ArrayDeque<AgedProducts> agedBuild = new ArrayDeque<>();
     private final HashSet<String> endedUnpolled = new HashSet<>();
     /** The magma of the pulses a user intrudes, and the flux the next manual {@code open} holds (m³/s; 0: see {@link ManualHold}). */
     public Magma manualMagma;
@@ -1524,6 +1572,7 @@ public final class Plumbing {
             if (aged.size() >= MAX_AGED) aged.remove(0);
             aged.add(e);
         }
+        agedBuild.addAll(c.products);
         ageS += c.doneS;
         if (c.doneS > 0) deliveredMeanM3PerS = c.deliveredM3 / c.doneS;
         sillsOpened += c.sills;
@@ -2080,6 +2129,7 @@ public final class Plumbing {
 
     /** The part of a step before the conduits: null while the live model waits. */
     private ConduitStep beginStep(double dtWorldS, ScaleDomain domain, StepBudget work) {
+        handOverAged(domain, work);
         if (coarseExcessM3 != 0) placeCoarseExcess(domain);
         if (writingBack()) {
             // a coarse sprint writes its column back within the budget, whether its sprint goes on or was ended; the live model waits
@@ -2488,6 +2538,25 @@ public final class Plumbing {
         return new VentEnvironment(water, aquifer, air(c, domain));
     }
 
+    /**
+     * The surroundings of a vent at a block that has no conduit state (the coarse sprint's): the water standing over it,
+     * the aquifer a conduit of that length and radius crosses, and the air ({@code air}, or the world's there now if null).
+     */
+    VentEnvironment environmentAt(int x, int ventY, int z, double lengthM, double radiusM, me.alex4386.typhon.core.physics.Column.Air air,
+                                  ScaleDomain domain) {
+        double top = domain.scale.elevationM(ventY + 1), aquifer = 0;
+        if (world.water != null) aquifer = Math.max(0, world.water.conduitInflowKgPerS(x, z, top, top - lengthM, radiusM));
+        return new VentEnvironment(world.waterDepthM(domain, x, z), aquifer, air != null ? air : airAt(x, ventY, z, domain));
+    }
+
+    /** The air over a vent block now: the world's atmosphere there, or the standard one. */
+    me.alex4386.typhon.core.physics.Column.Air airAt(int x, int ventY, int z, ScaleDomain domain) {
+        double ventM = domain.scale.elevationM(ventY + 1);
+        if (world.atmosphere == null) return me.alex4386.typhon.core.physics.Column.Air.standard(ventM);
+        double clock = world.clockS();
+        return me.alex4386.typhon.core.physics.Column.Air.of(world.atmosphere.column(x, z), world.atmosphere.input(), x, z, ventM, clock == clock ? clock : 0);
+    }
+
     /** The air over a conduit's vent: the world's atmosphere there, kept while nothing in it changed. */
     private me.alex4386.typhon.core.physics.Column.Air air(ConduitState c, ScaleDomain domain) {
         double ventM = domain.scale.elevationM(c.ventY + 1);
@@ -2586,7 +2655,8 @@ public final class Plumbing {
                 c.pollStarted = true;
                 event(new PlumbingEvent.EruptionStarted(c.vent));
             }
-            if (r.ended()) ended(c);
+            if (r.eruptingS() > 0) c.record(r.vent(), dtS, r.eruptingS());
+            if (r.ended()) ended(c, env, domain);
             double erupting = r.eruptingS();
             if (erupting > 0) {
                 c.quietS = 0;
@@ -2620,15 +2690,55 @@ public final class Plumbing {
     private static final int CONDUIT_SUBSTEP_WORK = 8;
 
     private void ended(ConduitState c) {
+        ScaleDomain domain = domainOf.get();
+        ended(c, c.solvedFor, domain);
+    }
+
+    private void ended(ConduitState c, VentEnvironment env, ScaleDomain domain) {
         c.pollEnded = true;
         if (c.guidedStyle != null && !c.repeats() && !Double.isInfinite(c.guidedTargetS) && c.feed instanceof Reservoir r) {
             r.heldSupplyM3PerS = 0; // the duration target's recharge ends with its eruption
         }
         event(new PlumbingEvent.EruptionEnded(c.vent));
         if (campaign != null) campaign.eruptionEnded(c);
-        if (!silent) return;
+        // the record: live eruptions placed their products as they ran; those of a sprint are built from it
+        Magma m = c.magma();
+        double silica = m != null ? m.silicaWt() : Double.NaN;
+        AgedEruption e = new AgedEruption(ageS, c.system.eruptedM3, c.system.classifier.style(), c.vent, c.ventX, c.ventY, c.ventZ, silica,
+                c.recLavaKg, c.recBombKg, c.recAshKg, c.recPdcKg, c.recWetKg, env != null ? env.waterDepthM() : 0, c.recTopM, c.recS, silent);
+        VentOutput peak = c.recPeak != null ? c.recPeak : c.lastOutput;
+        c.clearRecord();
         if (aged.size() >= MAX_AGED) aged.remove(0);
-        aged.add(new AgedEruption(ageS, c.system.eruptedM3, c.system.classifier.style()));
+        aged.add(e);
+        if (!silent || peak == null || domain == null) return;
+        double umbrellaM = peak.column != null && peak.column.buoyant()
+                ? peak.column.umbrellaRadiusM(e.durationS() / 2, config.umbrellaShape) : 0;
+        double[] tephra = e.ashKg() > 0 ? world.tephra.summary(c.ventX, c.ventZ, silica, peak, umbrellaM, settings) : null;
+        agedBuild.addLast(AgedProducts.of(e, peak, c.radiusM, m != null ? m.temperatureC() : Double.NaN,
+                m != null ? m.density() : peak.magmaDensityKgPerM3, tephra));
+    }
+
+    /**
+     * Hands the eruptions of sprints to the edifice ({@link AgedListener}), each when it is ready for the next,
+     * within the step budget. Their products are built from the record, not as they ran.
+     */
+    private void handOverAged(ScaleDomain domain, StepBudget work) {
+        if (domain == null) return;
+        while (!agedBuild.isEmpty() && world.aged.ready(uid)) {
+            world.aged.build(uid, agedBuild.pollFirst(), domain.scale, settings);
+            work.work(4);
+            if (work.spent()) break;
+        }
+    }
+
+    /** Hands over what the edifice is ready for now (tests). */
+    void buildAged(StepBudget work) {
+        handOverAged(domainOf.get(), work);
+    }
+
+    /** Eruptions of sprints waiting for the edifice to take their products. */
+    public int agedToBuild() {
+        return agedBuild.size();
     }
 
     /** Where an eruption's heat, gas and groundwater go: the conduit walls, the gas field over the vent, the aquifer. */
@@ -3492,14 +3602,11 @@ public final class Plumbing {
         sprint.add("queued", queued);
         o.add("sprint", sprint);
         list = new JsonArray();
-        for (AgedEruption e : aged) {
-            JsonObject a = new JsonObject();
-            a.addProperty("atS", e.atS);
-            a.addProperty("volumeM3", e.volumeM3);
-            a.addProperty("style", e.style.name());
-            list.add(a);
-        }
+        for (AgedEruption e : aged) list.add(agedJson(e));
         o.add("aged", list);
+        list = new JsonArray();
+        for (AgedProducts b : agedBuild) list.add(b.toJson());
+        o.add("building", list);
         JsonObject state = new JsonObject();
         state.addProperty("ageS", ageS);
         state.addProperty("nextSheet", nextSheet);
@@ -3539,7 +3646,7 @@ public final class Plumbing {
     /** Sets the plumbing to what {@link #toJson} wrote. Strict: a missing or unknown key fails the load. */
     public void load(JsonObject o) throws IOException {
         ArrayList<String> keys = new ArrayList<>(List.of("site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "holds", "budget",
-                "sprint", "aged", "state"));
+                "sprint", "aged", "building", "state"));
         if (o.has("leftover")) keys.add("leftover");
         if (o.has("campaign")) keys.add("campaign");
         Json.keys(o, "plumbing", keys.toArray(String[]::new));
@@ -3664,15 +3771,9 @@ public final class Plumbing {
             else if (!queued.isEmpty()) throw new IOException("sprint: \"queued\" is not a sprint");
         }
         aged.clear();
-        for (JsonElement e : Json.array(o, "aged")) {
-            JsonObject a = object(e);
-            Json.keys(a, "aged eruption", "atS", "volumeM3", "style");
-            try {
-                aged.add(new AgedEruption(Json.number(a, "atS"), Json.number(a, "volumeM3"), EruptionClassifier.Style.valueOf(Json.string(a, "style"))));
-            } catch (IllegalArgumentException x) {
-                throw new IOException("a style this version does not know");
-            }
-        }
+        for (JsonElement e : Json.array(o, "aged")) aged.add(agedOf(e));
+        agedBuild.clear();
+        for (JsonElement e : Json.array(o, "building")) agedBuild.addLast(AgedProducts.fromJson(e));
         JsonObject state = Json.object(o, "state");
         Json.keys(state, "plumbing state", "ageS", "nextSheet", "flankCount", "dikeCapHits", "deliveredMeanM3PerS", "everHeld", "quakesPerDay",
                 "meanQuakesPerDay", "failures", "coarseExcessM3", "coarseExcessTopM", "coarseExcessMagma");

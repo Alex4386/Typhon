@@ -128,6 +128,15 @@ final class CoarseSprint {
     /** What the column held over its background when it was read (J): {@link #columnJ}. */
     double startJ;
     final ArrayList<Plumbing.AgedEruption> eruptions = new ArrayList<>();
+    /** What the eruptions' products are built from, in the order of {@link #eruptions} (products plan P8). */
+    final ArrayList<AgedProducts> products = new ArrayList<>();
+    /** The air over the site's vent, read at the first eruption: one air for the whole sprint (flag: no climate of winds). */
+    private me.alex4386.typhon.core.physics.Column.Air ventAir;
+    /**
+     * Pressures an eruption's decline is sampled at for its product split and duration (a numerical resolution, flagged):
+     * a feed's volume leaves evenly in pressure, so the midpoints of equal pressure steps each stand for an equal volume.
+     */
+    static final int SPLIT_SAMPLES = 4;
     /** The lowest base and the highest tip (m) of the dikes that rose on the site's axis. */
     double traceBaseM = Double.NaN, traceTipM = Double.NaN;
     long pulses, sills;
@@ -292,14 +301,11 @@ final class CoarseSprint {
         o.add("bodyMagma", Plumbing.magma(body.magma));
         o.add("bodyTopM", maybe(body.topM));
         JsonArray list = new JsonArray();
-        for (Plumbing.AgedEruption e : eruptions) {
-            JsonObject a = new JsonObject();
-            a.addProperty("atS", e.atS());
-            a.addProperty("volumeM3", e.volumeM3());
-            a.addProperty("style", e.style().name());
-            list.add(a);
-        }
+        for (Plumbing.AgedEruption e : eruptions) list.add(Plumbing.agedJson(e));
         o.add("eruptions", list);
+        list = new JsonArray();
+        for (AgedProducts b : products) list.add(b.toJson());
+        o.add("products", list);
         o.addProperty("deliveredM3", deliveredM3);
         o.addProperty("pulses", pulses);
         o.addProperty("sills", sills);
@@ -312,7 +318,7 @@ final class CoarseSprint {
     private static final String[] WRITING_KEYS = {"targetS", "through", "ageAtStartS", "doneS", "atEruption", "bottomY", "layers", "rings", "width", "x0",
             "z0", "span", "bg", "t", "m", "pluton", "silica", "water", "co2", "sulfur", "startM3", "law", "writeLayer", "writeRing", "writtenTop", "writtenJ",
             "writeTakenJ", "sourceStoredM3", "budget", "deliveredJ", "takenJ", "bottomInJ", "lostJ", "materialJ", "startJ", "bodyExcessM3", "bodyMagma",
-            "bodyTopM", "eruptions", "deliveredM3", "pulses", "sills", "lastSillM", "traceBaseM", "traceTipM"};
+            "bodyTopM", "eruptions", "products", "deliveredM3", "pulses", "sills", "lastSillM", "traceBaseM", "traceTipM"};
 
     private double[] array(String key) {
         return switch (key) {
@@ -345,11 +351,11 @@ final class CoarseSprint {
     }
 
     /** NaN as null: JSON has no NaN. */
-    private static JsonElement maybe(double v) {
+    static JsonElement maybe(double v) {
         return v == v ? new JsonPrimitive(v) : JsonNull.INSTANCE;
     }
 
-    private static double maybe(JsonObject o, String key) throws IOException {
+    static double maybe(JsonObject o, String key) throws IOException {
         JsonElement e = o.get(key);
         return e == null || e.isJsonNull() ? Double.NaN : Json.number(o, key);
     }
@@ -438,16 +444,8 @@ final class CoarseSprint {
         bodyExcessM3 = Json.number(o, "bodyExcessM3");
         body.magma = Plumbing.magma(Json.object(o, "bodyMagma"));
         body.topM = maybe(o, "bodyTopM");
-        for (JsonElement e : Json.array(o, "eruptions")) {
-            if (!e.isJsonObject()) throw new IOException("coarse write-back: an eruption that is not an object");
-            JsonObject a = e.getAsJsonObject();
-            Json.keys(a, "aged eruption", "atS", "volumeM3", "style");
-            try {
-                eruptions.add(new Plumbing.AgedEruption(Json.number(a, "atS"), Json.number(a, "volumeM3"), EruptionClassifier.Style.valueOf(Json.string(a, "style"))));
-            } catch (IllegalArgumentException x) {
-                throw new IOException("a style this version does not know");
-            }
-        }
+        for (JsonElement e : Json.array(o, "eruptions")) eruptions.add(Plumbing.agedOf(e));
+        for (JsonElement e : Json.array(o, "products")) products.add(AgedProducts.fromJson(e));
         deliveredM3 = Json.number(o, "deliveredM3");
         pulses = Json.integer(o, "pulses");
         sills = Json.integer(o, "sills");
@@ -1467,23 +1465,27 @@ final class CoarseSprint {
         double surface = crust.surfaceM(), length = Math.max(1, surface - baseM);
         double radius = ConduitState.fissureRadiusM(Math.max(opening, 1e-3), Math.max(1, breadth));
         ConduitInput in = new ConduitInput(length, radius, crust.meanDensity(baseM, surface), p.config);
+        // the vent's real surroundings: the water over the site, the aquifer the conduit crosses, the air
+        int ventY = (int) Math.floor(domain.scale.yAtElevation(surface)) - 1;
+        if (ventAir == null) ventAir = p.airAt(p.site.x, ventY, p.site.z, domain);
+        VentEnvironment env = p.environmentAt(p.site.x, ventY, p.site.z, length, radius, ventAir, domain);
         if (!through) {
             take(source, -volume);
             // what it would do, for the forecast: the same decline the through branch runs, on the feed as it stands
-            double start = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa(), end = Math.min(start, new Decline(in, magma, VentEnvironment.DRY, start).endPa());
+            double start = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa(), end = Math.min(start, new Decline(in, magma, env, start).endPa());
             nextConduit = in;
             nextMagma = magma;
             nextStartPa = start;
             nextBaseM = baseM;
             nextFromSource = source;
-            nextOutput = Conduit.solve(in, magma, start, VentEnvironment.DRY);
+            nextOutput = Conduit.solve(in, magma, start, env);
             nextVolumeM3 = source ? Math.max(0, (start - end) * sourceCapacity) : Math.max(0, bodyExcessAt(start) - bodyExcessAt(end));
             finished = true;
             atEruption = true;
             return;
         }
         double start = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa();
-        Decline decline = new Decline(in, magma, VentEnvironment.DRY, start);
+        Decline decline = new Decline(in, magma, env, start);
         double end = Math.min(start, decline.endPa()), erupted;
         if (source) {
             erupted = Math.max(0, sourceStoredM3 - end * sourceCapacity);
@@ -1502,8 +1504,61 @@ final class CoarseSprint {
             double out = -bodyExcessM3, joules = withdraw(out);
             budget.energy(MagmaBudget.ERUPTED, joules - (out - Math.max(0, -bodyExcessM3)) * budget.law.applyAsDouble(magma));
         }
-        eruptions.add(new Plumbing.AgedEruption(ageAtStartS + doneS, erupted, EruptionClassifier.style(Conduit.solve(in, magma, start, VentEnvironment.DRY))));
+        record(in, magma, env, start, end, erupted, ventY, radius);
         deposit(volume, magma, base, tipLayer, breadth / 2, true);
+    }
+
+    /**
+     * Records an eruption of the sprint and what its products are built from (products plan P8). Its product split and
+     * duration come from the decline sampled at {@link #SPLIT_SAMPLES} pressures: each sample stands for an equal share
+     * of the volume, its products in the shares of its output, over the time that volume takes at its flux. The
+     * opening's output (the highest flux) stands for the sizes and speeds of the bombs and the column.
+     */
+    private void record(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double endPa, double erupted, int ventY, double radius) {
+        me.alex4386.typhon.core.physics.VentOutput rep = Conduit.solve(in, magma, startPa, env);
+        double lava = 0, dome = 0, bomb = 0, burst = 0, ash = 0, pdc = 0, wet = 0, perVolumeS = 0, top = rep.plumeHeightM;
+        int n = 0;
+        for (int k = 0; k < SPLIT_SAMPLES; k++) {
+            double pa = endPa + (k + 0.5) / SPLIT_SAMPLES * (startPa - endPa);
+            me.alex4386.typhon.core.physics.VentOutput o = startPa > endPa ? Conduit.solve(in, magma, pa, env) : rep;
+            double m = o.massRateKgPerS;
+            if (!(m > 0)) continue;
+            lava += o.lavaKgPerS / m;
+            dome += o.domeKgPerS / m;
+            bomb += o.bombKgPerS / m;
+            burst += o.burstKgPerS / m;
+            ash += o.ashKgPerS / m;
+            pdc += o.pdcKgPerS / m;
+            wet += o.wetKgPerS / m;
+            double q = o.drainM3PerS > 0 ? o.drainM3PerS : m / magma.density();
+            perVolumeS += 1 / q;
+            top = Math.max(top, o.plumeHeightM);
+            n++;
+        }
+        if (n == 0) {
+            // no sample flowed: the opening's output stands for it all
+            double m = Math.max(rep.massRateKgPerS, 1e-30);
+            lava = rep.lavaKgPerS / m;
+            dome = rep.domeKgPerS / m;
+            bomb = rep.bombKgPerS / m;
+            burst = rep.burstKgPerS / m;
+            ash = rep.ashKgPerS / m;
+            pdc = rep.pdcKgPerS / m;
+            wet = rep.wetKgPerS / m;
+            perVolumeS = rep.drainM3PerS > 0 ? 1 / rep.drainM3PerS : 0;
+            n = 1;
+        }
+        double sum = lava + dome + bomb + ash + pdc, mass = erupted * magma.density();
+        double f = sum > 0 ? mass / sum : 0;
+        double durationS = erupted / n * perVolumeS;
+        EruptionClassifier.Style style = EruptionClassifier.style(sum, lava, dome, bomb, burst, ash, pdc, rep.exitViscosityPaS, top);
+        if (style == null) style = EruptionClassifier.style(rep);
+        Plumbing.AgedEruption e = new Plumbing.AgedEruption(ageAtStartS + doneS, erupted, style, "main", p.site.x, ventY, p.site.z, magma.silicaWt(),
+                (lava + dome) * f, bomb * f, ash * f, pdc * f, wet * f, env.waterDepthM(), top, durationS, true);
+        eruptions.add(e);
+        double umbrellaM = rep.column != null && rep.column.buoyant() ? rep.column.umbrellaRadiusM(durationS / 2, p.config.umbrellaShape) : 0;
+        double[] tephra = e.ashKg() > 0 ? p.world.tephra.summary(p.site.x, p.site.z, magma.silicaWt(), rep, umbrellaM, p.settings) : null;
+        products.add(AgedProducts.of(e, rep, radius, magma.temperatureC(), magma.density(), tephra));
     }
 
     /** The elastic excess at which the body stands at an overpressure (m³); the body's own excess is left as it was. */

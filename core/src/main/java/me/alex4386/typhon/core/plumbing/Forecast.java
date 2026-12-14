@@ -51,7 +51,7 @@ public final class Forecast {
     /** Tracked cells read for the stressed zones, and zones listed: a cost bound and a display choice (flagged). */
     static final int ZONE_CANDIDATES = 64, ZONES = 3;
     /** Horizontal distance from the slope sample (blocks): one load cell of the stress field (a resolution choice). */
-    static final int SLOPE_BLOCKS = 1 << Deformation.CELL_SHIFT;
+    public static final int SLOPE_BLOCKS = 1 << Deformation.CELL_SHIFT;
 
     /** A figure and the range it lies in. */
     public record Range(double low, double mid, double high) {

@@ -56,6 +56,33 @@ public final class ConduitState implements MagmaFeed {
     final VentOutput pollOut = new VentOutput();
     double pollS;
     boolean pollStarted, pollEnded;
+    /**
+     * The record of the eruption under way (products plan P8): what it erupted by product since it began (kg: lava and
+     * dome, bombs, column ash, density currents, and of all that what external water fragmented), over how long it
+     * erupted (s), and its highest column (m over the vent).
+     */
+    double recLavaKg, recBombKg, recAshKg, recPdcKg, recWetKg, recS, recTopM;
+    /** The output of the eruption's highest flux: its sizes and speeds stand for it. Not saved: after a load, the next step's. */
+    VentOutput recPeak;
+
+    /** Adds a step's output to the record of the eruption under way: rates averaged over {@code dtS}, of which it erupted {@code eruptingS}. */
+    void record(VentOutput out, double dtS, double eruptingS) {
+        if (!(out.massRateKgPerS > 0) || !(dtS > 0)) return;
+        recLavaKg += (out.lavaKgPerS + out.domeKgPerS) * dtS;
+        recBombKg += out.bombKgPerS * dtS;
+        recAshKg += out.ashKgPerS * dtS;
+        recPdcKg += out.pdcKgPerS * dtS;
+        recWetKg += out.wetKgPerS * dtS;
+        recS += eruptingS;
+        recTopM = Math.max(recTopM, out.plumeHeightM);
+        if (recPeak == null || out.massRateKgPerS > recPeak.massRateKgPerS) recPeak = out;
+    }
+
+    void clearRecord() {
+        recLavaKg = recBombKg = recAshKg = recPdcKg = recWetKg = recS = recTopM = 0;
+        recPeak = null;
+    }
+
     /** The last step's output, for dumps. */
     public VentOutput lastOutput = new VentOutput();
     /** The air over the vent as last tabulated (not saved: made again from the world's atmosphere). */
@@ -459,11 +486,14 @@ public final class ConduitState implements MagmaFeed {
         com.google.gson.JsonArray list = new com.google.gson.JsonArray();
         for (Segment s : segments) list.add(s.toJson());
         o.add("segments", list);
+        com.google.gson.JsonArray rec = new com.google.gson.JsonArray();
+        for (double v : new double[] {recLavaKg, recBombKg, recAshKg, recPdcKg, recWetKg, recS, recTopM}) rec.add(v);
+        o.add("record", rec);
         return o;
     }
 
     static final String[] KEYS = {"vent", "x", "y", "z", "feed", "dike", "lengthM", "radiusM", "quietS", "crustDensityKgPerM3", "wallC", "closed",
-            "held", "erupting", "eruptionElapsedS", "eruptionM3", "eruptedM3", "manual", "guided", "strikeRad", "segments"};
+            "held", "erupting", "eruptionElapsedS", "eruptionM3", "eruptedM3", "manual", "guided", "strikeRad", "segments", "record"};
 
     void read(JsonObject o) throws IOException {
         dikeId = Json.int32(o, "dike");
@@ -479,6 +509,15 @@ public final class ConduitState implements MagmaFeed {
         system.eruptedM3 = Json.number(o, "eruptionM3");
         eruptedM3 = Json.number(o, "eruptedM3");
         strikeRad = Json.number(o, "strikeRad");
+        com.google.gson.JsonArray rec = Json.array(o, "record");
+        if (rec.size() != 7) throw new IOException("an eruption record of " + rec.size() + " values");
+        recLavaKg = rec.get(0).getAsDouble();
+        recBombKg = rec.get(1).getAsDouble();
+        recAshKg = rec.get(2).getAsDouble();
+        recPdcKg = rec.get(3).getAsDouble();
+        recWetKg = rec.get(4).getAsDouble();
+        recS = rec.get(5).getAsDouble();
+        recTopM = rec.get(6).getAsDouble();
         segments.clear();
         for (com.google.gson.JsonElement e : Json.array(o, "segments")) {
             if (!e.isJsonObject()) throw new IOException("a segment is not an object");

@@ -57,6 +57,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     BombListener bombs = BombListener.NONE;
     /** Who takes the tephra of erupting columns (the tephra phases); none until one is set. */
     TephraListener tephra = TephraListener.NONE;
+    /** Who builds the products of eruptions that ran inside sprints (the edifice, P8); none until one is set. */
+    AgedListener aged = AgedListener.NONE;
     private final WorldService service;
     private IntSupplier bottomY = () -> -64;
     private StandingWater standing = (x, z) -> 0;
@@ -96,6 +98,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** Who takes the tephra of each step of an erupting vent's column. */
     public void tephra(TephraListener tephra) {
         this.tephra = tephra == null ? TephraListener.NONE : tephra;
+    }
+
+    /** Who builds the products of eruptions that ran inside sprints. */
+    public void aged(AgedListener aged) {
+        this.aged = aged == null ? AgedListener.NONE : aged;
     }
 
     /** The world's clock (s), NaN before the first step. */

@@ -19,5 +19,15 @@ public interface TephraListener {
      */
     void step(long uid, ConduitState conduit, VentOutput out, double umbrellaRadiusM, double dtS, GeoScale scale, SettingsLayer settings);
 
+    /**
+     * The release of a column as the phases weigh it, per kg of its ash (products plan P8: the record of an eruption
+     * that ran inside a sprint keeps it, to be released later); null where there is nothing to release.
+     *
+     * @param x the vent's block, for the air's humidity there
+     */
+    default double[] summary(int x, int z, double silicaWt, VentOutput out, double umbrellaRadiusM, SettingsLayer settings) {
+        return null;
+    }
+
     TephraListener NONE = (uid, conduit, out, umbrellaRadiusM, dtS, scale, settings) -> {};
 }
