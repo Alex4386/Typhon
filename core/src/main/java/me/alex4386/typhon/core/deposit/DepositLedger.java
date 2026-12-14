@@ -184,6 +184,7 @@ public final class DepositLedger {
         long col = Keys.column(x, z);
         owing.remove(col);
         owingTop.remove(col);
+        waiting.remove(col);
         unpark(col);
     }
 
@@ -379,7 +380,7 @@ public final class DepositLedger {
             return;
         }
         owingTop.put(col, topY);
-        if (!inFlight.contains(col)) owing.add(col);
+        if (!inFlight.contains(col) && !waiting.contains(col)) owing.add(col);
     }
 
     // ---- writing the owed blocks ----
@@ -424,29 +425,30 @@ public final class DepositLedger {
      */
     public void drain(StepBudget budget) {
         if (!toResume.isEmpty()) ground.takeRead(toResume, key -> false, this::resume, budget);
-        if (writer == null || owing.isEmpty()) return;
-        int allowance = writer.allowance(BlockWriter.DEPOSIT);
-        double now = holds.isEmpty() ? 0 : context.clockS();
+        if (writer == null) return;
+        double now = holds.isEmpty() && waiting.isEmpty() ? 0 : context.clockS();
         if (holds.size() > holdsPruneAt) {
-            holds.long2DoubleEntrySet().removeIf(e -> e.getDoubleValue() <= now);
+            holds.long2DoubleEntrySet().removeIf(e -> e.getDoubleValue() <= now && !waiting.contains(e.getLongKey()));
             holdsPruneAt = 2 * holds.size() + 256;
         }
-        // a held column is passed over this call and goes to the back of the queue after it
-        heldNow.clear();
-        // one column is served in every call, even with a budget the engines before took: owed blocks always get on
-        boolean first = true;
-        while (allowance > 0 && !owing.isEmpty() && (first || !budget.spent())) {
-            first = false;
+        release(now, budget);
+        if (owing.isEmpty()) return;
+        int allowance = writer.allowance(BlockWriter.DEPOSIT);
+        // one column is served in every call, even with a budget the engines before took: owed blocks always get on. A held
+        // column met on the way leaves the queue until its time: it is looked at once per hold, not on every call
+        boolean served = false;
+        while (allowance > 0 && !owing.isEmpty() && (!served || !budget.spent())) {
             long col = owing.removeFirstLong();
             budget.work(1);
             if (!holds.isEmpty() && holds.containsKey(col)) {
-                if (now < holds.get(col)) {
-                    heldNow.add(col);
-                    first = true;
+                double until = holds.get(col);
+                if (now < until) {
+                    waitFor(col, until);
                     continue;
                 }
                 holds.remove(col);
             }
+            served = true;
             Column g = entry(col, owingTop.get(col));
             if (g == null || g.owed <= 0) {
                 owingTop.remove(col);
@@ -462,11 +464,36 @@ public final class DepositLedger {
             allowance--;
             budget.work(1);
         }
-        for (int i = 0; i < heldNow.size(); i++) owing.add(heldNow.getLong(i));
-        if (!owing.isEmpty()) writer.unmet(BlockWriter.DEPOSIT, owing.size() - heldNow.size());
+        if (!owing.isEmpty()) writer.unmet(BlockWriter.DEPOSIT, owing.size());
     }
 
-    private final LongArrayList heldNow = new LongArrayList();
+    /** A held column out of the queue until its time. */
+    private record Waiting(double untilS, long col) {}
+
+    /** Held columns out of the queue, by when they may be written; and which columns those are (a stale entry is skipped). */
+    private final java.util.PriorityQueue<Waiting> waitQueue = new java.util.PriorityQueue<>(java.util.Comparator.comparingDouble(Waiting::untilS));
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet waiting = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
+    private void waitFor(long col, double untilS) {
+        waiting.add(col);
+        waitQueue.add(new Waiting(untilS, col));
+    }
+
+    /** Held columns whose time came go back to the queue, as far as the budget lets (the rest on the next call). */
+    private void release(double now, StepBudget budget) {
+        while (!waitQueue.isEmpty() && waitQueue.peek().untilS() <= now && !budget.spent()) {
+            long col = waitQueue.poll().col();
+            budget.work(1);
+            if (!waiting.remove(col)) continue; // forgotten meanwhile
+            double until = holds.get(col);
+            if (until > now) {
+                waitFor(col, until); // held again meanwhile
+                continue;
+            }
+            holds.remove(col);
+            if (owingTop.containsKey(col) && !inFlight.contains(col)) owing.add(col);
+        }
+    }
 
     /** Columns whose next block write waits until a time on the world's clock (s): a drawn bomb is still on its way there. */
     private final it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap holds = new it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap();
