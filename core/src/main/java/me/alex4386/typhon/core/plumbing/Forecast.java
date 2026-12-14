@@ -350,7 +350,7 @@ public final class Forecast {
     /** The cooling-limited length of the lava (m) over the flux range, in a channel as wide as the vent; NaN without lava. */
     private static Range lava(Plumbing p, Magma magma, double fluxM3PerS, double ventWidthM, int x, int z, ScaleDomain domain) {
         if (magma == null || !(fluxM3PerS > 0)) return Range.NONE;
-        double slope = slope(p, x, z, domain), factor = Plumbing.COARSE_VOLUME_FACTOR;
+        double slope = slope(p, x, z), factor = Plumbing.COARSE_VOLUME_FACTOR;
         double eta = LavaRheology.viscosityPaS(magma.temperatureC(), magma.silicaWt()), rho = magma.density();
         return new Range(lavaLengthM(fluxM3PerS / factor, eta, rho, slope, ventWidthM), lavaLengthM(fluxM3PerS, eta, rho, slope, ventWidthM),
                 lavaLengthM(fluxM3PerS * factor, eta, rho, slope, ventWidthM));
@@ -372,20 +372,10 @@ public final class Forecast {
         return u * de * de / (LAVA_DIFFUSIVITY * LAVA_CRITICAL_GRAETZ);
     }
 
-    /** Sine of the steepest descent from a column over {@link #SLOPE_BLOCKS}, on the ground as seen. */
-    static double slope(Plumbing p, int x, int z, ScaleDomain domain) {
-        double here = p.world.surfaceM(domain, x, z);
-        if (!(here == here)) return 0;
-        double block = domain.scale.horizontalMetresPerBlock(), best = 0;
-        for (int i = 0; i < 8; i++) {
-            double a = i * Math.PI / 4;
-            int bx = x + (int) Math.round(SLOPE_BLOCKS * Math.cos(a)), bz = z + (int) Math.round(SLOPE_BLOCKS * Math.sin(a));
-            double there = p.world.surfaceM(domain, bx, bz);
-            if (!(there == there)) continue;
-            double run = Math.hypot(bx - x, bz - z) * block, drop = here - there;
-            if (drop > 0) best = Math.max(best, drop / Math.hypot(run, drop));
-        }
-        return best;
+    /** Sine of the steepest descent from a column over {@link #SLOPE_BLOCKS}, on the ground as the terrain model knows it; 0 where it does not. */
+    static double slope(Plumbing p, int x, int z) {
+        double s = p.world.terrain.sinDescent(x, z, SLOPE_BLOCKS);
+        return s == s ? s : 0;
     }
 
     /** The tracked cells closest to failure, as load over strength now, grouped by where they are around the main vent: at once. */

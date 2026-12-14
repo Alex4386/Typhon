@@ -68,6 +68,8 @@ public final class GasField implements Engine, SurfaceModel.Listener {
     private static final int N = GasPatch.N;
 
     private final SurfaceModel surface;
+    /** The ground the dense gas drifts down: the world's terrain model, set by the runtime; until then one over the surface model alone. */
+    private me.alex4386.typhon.core.terrain.Terrain terrain;
     private final Domains domains;
     private final HeatField.DomainAt domainAt;
     private final SettingsLayer settings;
@@ -96,6 +98,7 @@ public final class GasField implements Engine, SurfaceModel.Listener {
     public GasField(SurfaceModel surface, Domains domains, HeatField.DomainAt domainAt, SettingsLayer settings, Groundwater water,
                     HeatField heat, WorldStore store) {
         this.surface = surface;
+        this.terrain = new me.alex4386.typhon.core.terrain.Terrain(surface);
         this.domains = domains;
         this.domainAt = domainAt;
         this.settings = settings;
@@ -580,12 +583,17 @@ public final class GasField implements Engine, SurfaceModel.Listener {
         p.layer()[s][c] += kg * perVolume;
     }
 
+    /** Uses the world's terrain model for the ground the gas drifts down. */
+    public void terrain(me.alex4386.typhon.core.terrain.Terrain terrain) {
+        this.terrain = terrain;
+        for (GasPatch p : patches.values()) p.elevStale = true;
+    }
+
     private void elevations(GasPatch p) {
         if (p.elev == null) p.elev = new float[p.cells];
-        int datum = p.domain.scale.datumY();
         for (int c = 0; c < p.cells; c++) {
-            int x = p.x(c), z = p.z(c);
-            p.elev[c] = surface.observed(x, z) ? (float) p.domain.scale.elevationM(surface.topY(x, z, datum) + 1) : Float.NaN;
+            double y = terrain.knownY(p.x(c), p.z(c));
+            p.elev[c] = y == y ? (float) p.domain.scale.elevationM(y) : Float.NaN;
         }
         p.elevStale = false;
     }

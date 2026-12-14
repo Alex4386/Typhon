@@ -103,6 +103,8 @@ public final class WorldRuntime implements AutoCloseable {
     public final PlumbingWorld plumbing;
     /** What eruptions throw, fall and flow, and the deposit ledger they book into ({@code lava.deposits}). */
     public final me.alex4386.typhon.core.products.ProductsEngine products;
+    /** The one terrain model: heights, slopes, flow directions, contributing areas and basins that flowing products read. */
+    public final me.alex4386.typhon.core.terrain.Terrain terrain;
     public final Fields fields;
     /** The inspect tool: sessions, pins and what each inspecting player is shown. */
     public final Inspector inspect;
@@ -149,6 +151,10 @@ public final class WorldRuntime implements AutoCloseable {
         this.reads = new WorldReads(world);
         this.surface = new SurfaceModel(store);
         this.service = new WorldService(reads, surface, engines, writes);
+        this.terrain = new me.alex4386.typhon.core.terrain.Terrain(surface);
+        terrain.sources((x, z) -> reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN,
+                world::generatorHeight, (x, z) -> datumY(x, z));
+        surface.listen(terrain);
         this.heat = new HeatField(surface, domains, this::domainAt, settings, store, service);
         // the melt-source level is the bottom of the generated world; not the observed lava level, which a
         // world without natural lava has none of (and a lava flow near the first vent would be taken for it)
@@ -161,12 +167,14 @@ public final class WorldRuntime implements AutoCloseable {
         water.view(view);
         reads.observe((x, z, floorY, standing, kind) -> {
             surface.observe(x, z, floorY, standing > 0);
+            terrain.floor(x, z, floorY);
             water.observed(x, z, floorY, standing, kind);
         });
         this.caves = new CaveObserver(water, surface, service, reads, settings);
         caves.range(world::minY, world::maxY, () -> profile().lavaLevelObserved() ? profile().lavaLevelY() : HostWorld.UNKNOWN);
         this.gas = new GasField(surface, domains, this::domainAt, settings, water, heat, store);
         gas.view(view);
+        gas.terrain(terrain);
         // what the gas leaves in the ground: sulfur that seals its pores, acid that turns it to clay
         water.gas(new Groundwater.Gas() {
             @Override
@@ -183,6 +191,7 @@ public final class WorldRuntime implements AutoCloseable {
         // the observer first: what it learns of a flooded cave holds the heads the same tick
         this.plumbing = new PlumbingWorld(heat, this::domainAt, domains, surface, water, gas, service, store);
         plumbing.bottomY(this::sourceY);
+        plumbing.terrain(terrain);
         plumbing.standingWater((x, z) -> reads.cached(x, z) ? reads.water(x, z) : 0);
         heat.bottom(plumbing);
         this.lava = store == null ? new LavaWorld(reads) : new LavaWorld(reads, store);
@@ -194,7 +203,10 @@ public final class WorldRuntime implements AutoCloseable {
         // the one deposit ledger: lava books its rock there, every other product what it leaves
         lava.deposits.writer = writes;
         writes.receipt(BlockWriter.DEPOSIT, lava.deposits::receipt);
-        lava.deposits.listen((x, z, topY, belowWater) -> surface.observe(x, z, topY, belowWater));
+        lava.deposits.listen((x, z, topY, belowWater) -> {
+            surface.observe(x, z, topY, belowWater);
+            terrain.floor(x, z, topY);
+        });
         this.products = new me.alex4386.typhon.core.products.ProductsEngine(lava.deposits, me.alex4386.typhon.core.job.WorkerPool.shared());
         heat.addSource(lava);
         // the ground's structure: what broke, and the lava rock the flows left
@@ -217,6 +229,8 @@ public final class WorldRuntime implements AutoCloseable {
         // after the lava, before the heat field: a deposit warms the ground the tick it lands (share: an estimate, D11)
         engines.add(products, 1);
         engines.add(heat, 1);
+        // after what changes the ground (lava, deposits), before the gas that drifts down it (share: an estimate, products plan G5)
+        engines.add(terrain, me.alex4386.typhon.core.terrain.Terrain.SHARE);
         engines.add(water, 0.5);
         engines.add(gas, 0.25);
         // after the fields it names its cells from
@@ -614,9 +628,13 @@ public final class WorldRuntime implements AutoCloseable {
 
     /** Top solid block of a column as the surface model has it (the world's datum where nothing is known). */
     public int surfaceY(int x, int z) {
+        return surface.topY(x, z, datumY(x, z));
+    }
+
+    /** The datum of the geometry a column is in, else the world's. */
+    private int datumY(int x, int z) {
         ScaleDomain domain = domainAt(x, z);
-        int datum = domain != null ? domain.scale.datumY() : (int) settings.getOrNaN(Settings.SCALE_DATUM_Y);
-        return surface.topY(x, z, datum);
+        return domain != null ? domain.scale.datumY() : (int) settings.getOrNaN(Settings.SCALE_DATUM_Y);
     }
 
     /**

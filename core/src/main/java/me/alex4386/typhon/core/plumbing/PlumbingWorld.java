@@ -43,6 +43,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     public final me.alex4386.typhon.core.stress.StressCells stress;
     final ReservoirFinder finder;
     final SurfaceModel surface;
+    /** The ground as the terrain model has it: the world's one, set by the runtime; until then one over the surface model alone. */
+    me.alex4386.typhon.core.terrain.Terrain terrain;
     final Groundwater water;
     final GasField gas;
     private final WorldService service;
@@ -65,6 +67,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
                          WorldService service, WorldStore store) {
         this.heat = heat;
         this.surface = surface;
+        this.terrain = new me.alex4386.typhon.core.terrain.Terrain(surface);
         this.water = water;
         this.gas = gas;
         this.service = service;
@@ -107,6 +110,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         };
         marksStale = cells.sectionCount() > 0;
         if (cells.sectionCount() > 0) cells.membershipChanged = true; // reservoirs are found again from the cells
+    }
+
+    /** Uses the world's terrain model for the ground's slope. */
+    public void terrain(me.alex4386.typhon.core.terrain.Terrain terrain) {
+        this.terrain = terrain;
     }
 
     public void bottomY(IntSupplier bottomY) {
@@ -202,17 +210,6 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** The highest block magma may be put into at a column: the ground where it was seen, else no limit the field does not set itself. */
     int topY(ScaleDomain domain, int x, int z) {
         return surface.observed(x, z) ? surface.topY(x, z, domain.scale.datumY()) : Keys.MAX_VERTICAL;
-    }
-
-    /** Slope of the ground at a column (rise per metre run, along x and z) from observed columns one field cell apart; 0 where they were not seen. */
-    void slope(ScaleDomain domain, int x, int z, double[] out) {
-        out[0] = out[1] = 0;
-        int step = Math.max(8, 1 << domain.grid.shift);
-        double run = 2 * step * domain.scale.horizontalMetresPerBlock();
-        if (surface.observed(x - step, z) && surface.observed(x + step, z))
-            out[0] = (surfaceM(domain, x + step, z) - surfaceM(domain, x - step, z)) / run;
-        if (surface.observed(x, z - step) && surface.observed(x, z + step))
-            out[1] = (surfaceM(domain, x, z + step) - surfaceM(domain, x, z - step)) / run;
     }
 
     double waterDepthM(ScaleDomain domain, int x, int z) {
