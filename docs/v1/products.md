@@ -120,7 +120,7 @@ The research was written at `a81a3c0`. Corrections, checked at `bd60e593`:
 - **Legacy nodes left** (`command/ConfigNodes`): `bombs.baseY`, `bombs.count.*`,
   `bombs.interval`, `bombs.power.*`, `bombs.radius.*`, `explosion.size`, `explosion.damageSize`,
   `recovery.enabled|soilChance|treeChance`, `slide.angle`. `bombs.maxDistance` is already gone.
-- **Legacy verbs left** (`command/TyphonCommands`): `vent build`, `erupt dome|flow|collapse|slide`.
+- **Legacy verbs left** (`command/TyphonCommands`): `erupt dome|flow|collapse|slide` (`vent build` went in G10).
 - **Succession settings.** `speed.succession` exists with default 100; D38 says 10.
   `world.biomeChanges` (WORLD, default off) exists.
 - **No NMS module and no Paper datapack.** Paper has no paperweight module yet; FancySitula's
@@ -828,6 +828,79 @@ Hosts: none beyond commands (core command tree). Deletes: `VolcanoVentBuilder`,
 `VolcanoVentBuilderType`, the `vent build` verb (`Verb.BUILD`) and its `PaperActions` handler.
 Decisions: D33. S8 leftover: the sprint benchmark's 17 s against 10 s matters for previews; the
 preview is a job, so it does not block, but a faster sprint is wanted.
+
+As built, 2026-12-14:
+
+- `plumbing/Campaign`: vent, goal, phases, the phase it is in and its books. One per volcano
+  (`Plumbing.campaign()`), saved in the plumbing's file under `campaign`. A start replaces a
+  running one.
+  - Goals: `HEIGHT`, `ISLAND`, `SHIELD` (lava run, m), `CALDERA` (roof collapse volume),
+    `VOLUME`, `VEI`, `DURATION`, `REACH`, `NONE`.
+  - Phases: `GUIDED` (style, intensity, duration or indefinite), `MANUAL` (flux, duration or until
+    the goal), `REPOSE` (duration).
+- `Campaign.Host` is what the campaign reads and opens through; `WorldVolcano` implements it. The
+  plumbing holds it in `campaignHost` (not saved). With no host the campaign waits.
+- Running:
+  - `Campaign.step` runs at the start of `Plumbing.step`, between steps, never inside one. It waits
+    while a coarse sprint or its write-back runs.
+  - A guided phase is planned with `planGuided` on the plumbing's thread, solved on the worker
+    pool, and applied in a later step. Where the volcano changed under the plan it is planned again
+    (3 tries).
+  - A manual phase opens through `openManual(vent, flux)`.
+  - A phase waits while another eruption runs at the vent. The first phase adopts a running
+    eruption of its kind (and style).
+  - A guided phase ends on `EruptionEnded` (not for the repeats of a repeating style). A manual
+    phase ends at its duration on the eruption clock. A repose ends after its time on the
+    plumbing's clock (`ageS`), so a sprint runs a repose.
+- Goal reached: a guided eruption wanes (`Plumbing.wane`: held recharge 0, no repeat, target now)
+  and its feed declines by its own physics. A manual eruption is closed. Status `DONE`.
+- Goal reads:
+  - every step, numbers the plumbing keeps: erupted volume (budget `ERUPTED` since the start),
+    eruption time, VEI of the running eruption (`EruptionClassifier.vei`), roof collapses;
+  - the summit: read once from the surface model over the disc of `MAIN_VENT_BLOCKS`, then kept
+    as the highest top the deposit ledger reports in that disc (`WorldRuntime`'s ledger listener
+    calls `Campaign.topMoved`);
+  - lava run and reach: read from the vent's `LavaField` only when the ground moved.
+- `plumbing/CampaignPreview`, a `ResumableJob` on the world's jobs:
+  - each guided phase is planned and solved as a start would be: flux × duration is its volume,
+    its steady output over that time its VEI;
+  - a manual phase is its flux × duration;
+  - the reposes together on `CoarseSprint` with `take = false`, through: supply into the bodies
+    and the eruptions it finds;
+  - geometric goals are said to be volume only.
+- Command `/volcano <v> campaign [start|status|preview|retarget|cancel]`, permission
+  `typhon.volcano.campaign`. Without phases, one eruption until the goal (the vent's
+  `eruption.style` in guided mode, its `lava.supply` in manual mode). Refused in dynamics mode.
+- Deleted: `VolcanoVentBuilder`, `VolcanoVentBuilderType`, `Verb.BUILD`, the `vent build` node,
+  its `PaperActions` handler, and the check in `VolcanoAutoStart.step` that skipped the step while
+  the builder ran. User docs: `volcano/builder.md` is now `volcano/campaign.md`; the two
+  stratovolcano tips use campaigns.
+- Deviations:
+  - The tick a guided phase opens in depends on the wall time of its solve on the worker, as for a
+    guided start by command. With the solve awaited the run is the same bit for bit (test).
+  - The preview solves every phase on the volcano as it is now, not as the phases before leave it.
+    `CoarseSprint` runs dynamics; in guided and manual mode the dikes are held, so the eruptions
+    it finds would not come.
+  - A manual phase has no physical end; the campaign stops it, as its user would.
+  - The summit only rises in the campaign's books: ground taken away near the vent does not lower
+    it.
+  - A coarse sprint does not run planned eruptions; the campaign waits for it.
+  - `Plumbing.requestStyle` and the sync `styleOnReservoir` are still there: tests use them.
+- Tests: `CampaignTest`:
+  - a one-phase campaign stops at its height, the eruption wanes and ends by physics, the books
+    close, the summit is read once;
+  - a two-eruption plan with a 6 h repose runs both;
+  - retarget to a goal already passed ends it; retarget to a new plan wanes the old eruption;
+    cancel leaves the eruption;
+  - a preview leaves the plumbing's JSON as it was, runs over several budgeted steps, and says
+    "volume only" for a height goal;
+  - a save while the first start is solved, and one in the repose, both resume;
+  - the lava is read only when the ground moved;
+  - the same plan twice gives the same plumbing, bit for bit;
+  - goals and phases parse.
+
+  `CommandTreeTest` starts, watches, retargets, previews and cancels a campaign by command.
+  Paper's tests pass. No host code beyond the deletions, so no game test.
 
 ## Products
 
