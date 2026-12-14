@@ -2,7 +2,7 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G9 are built (see their "As
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 are built (see their "As
 built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
@@ -263,7 +263,11 @@ As built, 2026-12-14:
   (`magma.cells` version 7).
 - `PlumbingWorld.cumulate`: F stays in the pool, as Cl does (flag).
 - Degassing: `Magma.exsolvedHalogens` gives the Cl and F in the gas at the vent, by a closed batch
-  partition into the H2O and CO2 that left: share = x D / (1 + x (D − 1)).
+  partition into the H2O and CO2 that left: share = x D / (x D + 1 − x − φ). After review: the
+  crystals (φ) hold no Cl or F, so the share is between the gas and the melt alone; φ is by volume
+  and taken as by mass (flag). Sulfur in `exsolved` still counts the crystals as melt.
+  - After review: the hydrogen of HCl and HF comes from the water that left (half an H2O each), and
+    the oxygen of that water stays in the melt (flag), so `gasKgPerS` holds no mass twice.
   `VentOutput.hclKgPerS` and `hfKgPerS` are those masses as HCl and HF. `gasKgPerS` now sums six
   species. The gas report (`/volcano <v> gas`) shows them.
 - Nodes: `source.chlorine`, `source.fluorine` (volcano) and `magma.chlorine`, `magma.fluorine`
@@ -316,14 +320,20 @@ As built, 2026-12-14:
     `gravel` as `GRAVEL`, as the hosts already read it. Both had to be named for the read map test.
   - Pumice has one entry for every class. A class it is placed with is kept in the store, as for
     any kind; the mod block keeps none.
-- Lapilli: `Palette.lapilli(juvenile, silica)`. Juvenile clasts are `PUMICE` where intermediate or
-  felsic, `SCORIA` where mafic, by the kinds' definitions; lithic clasts `GRAVEL`. Vesicularity is
-  not used: dense juvenile clasts and basaltic reticulite are not told apart (flag).
+- Lapilli: `Palette.lapilli(juvenile, porosity, meltDensity)`. A juvenile clast is `PUMICE` where
+  it floats (melt density × (1 − porosity) below 1000 kg/m³) and `SCORIA` where it sinks; lithic
+  clasts are `GRAVEL`. Changed after review: the first version cut by silica class and wrote
+  basaltic-andesite scoria as pumice.
+  - Flag: colour is not told apart, so a floating basaltic clast (reticulite) is pumice.
+  - Flag: the conduit gives every fragmented clast the one fragmentation porosity (0.75). Clasts
+    of fluid basaltic fountains outgas to lower vesicularity, which is not modelled yet; P1 and P3
+    have to pass a clast porosity that is.
 - `RockTable`:
   - `RED_SCORIA` shares the `SCORIA` row: oxidation changes the colour, not the clasts (flag).
-  - `PUMICE` from porosity: glass 2350 kg/m³, clast vesicularity 0.75 (Houghton & Wilson 1989),
-    packing 0.6, so about 350 kg/m³ and porosity 0.85 (all verify, flagged in the code). This is
-    below the 400–1000 kg/m³ in `block-palette.md`, which fits poorly sorted beds. Silica 70.
+  - `PUMICE`: a bed of 700 kg/m³, the middle of the 400–1000 kg/m³ in `block-palette.md`, and
+    porosity 1 − 700/2350 ≈ 0.70 from rhyolitic glass (verify, flagged in the code). Silica 70.
+    Changed after review: the first row, 350 kg/m³ from one clast vesicularity and a packing, was
+    below that range.
   - `DEBRIS`: 2000 kg/m³, porosity 0.25 (Glicken 1996, verify), 1e-5 m/s, loose; silica of the
     crust, as the block does not keep its flank's.
 - Alteration: red scoria takes contact and acid rock as scoria does; pumice is argillised as ash
@@ -342,9 +352,9 @@ As built, 2026-12-14:
   (the entry the guards look for), the Fabric game test `ourPumiceStaysPowderInWater`, and the
   existing palette game tests, which now cover the three kinds in both runs.
   - Paper has no live test of the guard; it is the same code path as ash's.
-  - `PhaseModelTest.everyBlockKindIsClassified` asked every rock for a bulk density above
-    500 kg/m³. A pumice bed is lighter than water, so for `PUMICE` alone the bound is now on its solid
-    (bulk over 1 − porosity). For the owner to check: this changes a test.
+  - `PhaseModelTest.everyBlockKindIsClassified` asks every rock for a bulk density above
+    500 kg/m³. The first version loosened that bound for `PUMICE`; the review undid it, and the
+    700 kg/m³ row passes the original test.
   - The vanilla-compatibility game test run failed once in `theGroundIsReadInBulkAndHeated` (magma
     mass booked) and passed on the next run, unchanged. Not touched here.
 - No settings and no budget: nothing here runs per tick.
@@ -402,9 +412,16 @@ As built, 2026-12-14:
   go through it.
   - `lavaFroze` books lava rock the lava wrote itself.
   - `book` takes a thickness on a known floor. Another block length is converted as a share of a
-    block. The top slab's temperature is the thickness-weighted mean with what was warm.
+    block. The warm top keeps the heat over the air of the new deposit and of what was warm, by
+    ρ c, in the thickness of the hotter one at its temperature (`warmSlab`; changed after review).
   - The residual rule raises `owed` blocks. `drain` queues one per column at a time, lowest first,
-    as `BlockWriter.MODE_COVER` (air or water) in the `DEPOSIT` class.
+    as `BlockWriter.MODE_COVER` in the `DEPOSIT` class. Cover goes into air, water, or a thin
+    cover the host says a deposit buries (`HostWorld.buriable`: grass, flowers, a snow layer; not
+    trunks or built blocks).
+  - After review: a column with a write on its way leaves the queue until the answer, and `drain`
+    stops when the allowance or the budget is gone. Its work is the columns it serves.
+  - After review: a region with owed blocks stays in memory and is listed active at a save. After
+    a restart the ledger reads those regions back within its budget and queues their columns.
   - The block's kind is the layer at its middle depth.
   - A refused write stays owed. The column is parked and tried again when its chunk loads
     (`WorldRuntime.chunkLoaded`) or a block of it changes (the engine's `blockChanged`).
@@ -426,10 +443,11 @@ As built, 2026-12-14:
 - Deviations:
   - `LavaWorld.lavaRock` (what groundwater reads) reports lava rock only where lava is the top
     layer. Tephra over a flow hides it from groundwater until groundwater reads the layers.
-  - Booked blocks that lava covers before they are written stay in the layers and are never
-    shown (`buriedOwed`).
-  - Cold lava-only entries are still pruned on save. Entries with other deposits are kept, for
-    succession (P25).
+  - Booked blocks that lava covers before they are written stay owed and are written on top of
+    the lava's rock, so the blocks hold every booked metre (changed after review; the first
+    version dropped them as `buriedOwed`). The layers keep the order things fell in.
+  - Nothing is pruned on save any more: every entry's layers are the stratigraphy (D10). The disk
+    grows with the area deposits cover.
   - `book` needs the floor Y. G5's elevation source gives it where the column is not read.
   - Entries the world no longer matches are dropped. Their thickness is counted (`droppedM`) so
     the books still close.
@@ -437,10 +455,16 @@ As built, 2026-12-14:
     source until applied.
 - Tests: `DepositLedgerTest` (residual rule, layer order of blocks, refusal and reload, a write
   refused by what stands there, catch-up equals always loaded, conservation through merges and
-  scales, format round trip and bit-for-bit runs, lava under tephra), `ProductsEngineTest` (queue
+  scales, format round trip and bit-for-bit runs, lava under tephra; after review: thin cover
+  buried, lava over owed blocks, owed blocks after a restart, drain work), `ProductsEngineTest` (queue
   bound and mass over 20 000 ticks, solvers never block, phase split, engine order),
   `BlockWriterTest` (shares, `MODE_COVER`), and all `lava` tests on the new ledger.
 - No settings were added.
+- Tick guard, run 2026-12-14 after the review fixes (G4 to G10 in, `:core:timing`): passed. The
+  `products` engine's worst step was 0.043 ms and `terrain`'s under that, in every scenario, far
+  below their 2 ms ceiling. The overruns it printed are the known ones of "Still unbudgeted" in
+  `docs/ai/subsurface-design.md` (world open, gas, plumbing tail, serve after open). The shares
+  stay estimates; nothing here needed re-tuning yet, as no product books blocks.
 
 ### G5: terrain gradient and flow routing (G-terrain)
 
@@ -521,7 +545,11 @@ As built, 2026-12-14:
   - D∞ on a flat of the filled ground takes the D8 direction (Tarboton uses Garbrecht & Martz).
   - Slopes are in blocks: below the datum the underground scale is not applied.
   - The ledger's `book` still needs its floor Y from the caller.
-  - Tiles are never dropped while the world is open.
+  - Tiles are never dropped while the world is open, and the generator heights (a `short[4096]`
+    per 256-block area) are kept too. Open after review: dropping a tile changes where water leaves
+    the model, so its neighbours' areas change; eviction comes with the first `require` user
+    (P11), with a release of what a product no longer needs. A round also copies `pending` in one
+    unbudgeted pass.
 - Cost (`TerrainBenchmark`, this desktop): building 64 tiles from exact floors 2.5 s (39 ms a tile,
   in budgeted pieces); one column raised or lowered 1.2 ms mean, 5 ms worst, 383 columns worked;
   a wall across 512 columns 108 ms, 146 000 columns worked.
@@ -690,6 +718,23 @@ As built, 2026-12-14:
   (its groundwater booking) and passed on the two reruns: the known flaky test, not touched here.
 - Settings: `display.keyframeTicks`, `display.nearBlocks`; `visual.bytesPerTick` now also limits
   display entities.
+- After review:
+  - `DisplayViewer.drain` picks its records under the viewer's lock and calls the host after
+    releasing it, so packet building never holds up the planner.
+  - Displays with an end tick expire from a queue by time, not by a scan of all of them.
+  - The game test's load now runs under `visual.bytesPerTick` 1024, below what it asks for, so the
+    limit binds (it fills it: 1024 B/tick as costed, 1070 on the wire).
+  - For the owner to check: the game test steps the world without a wall-time limit
+    (`runtime.tick(1, Long.MAX_VALUE)`). With the time budget, the vanilla-compat run failed "the
+    vanilla client has the display" every time after the G3 review change shifted the load of the
+    tests running beside it: the planner's slice did not reach the test's player in that tick. The
+    planner's time budget is tested in core (`DisplaysTest`).
+  - Not changed: the inspector, the displays and the jobs each keep a floor of an eighth of the
+    slice, so a slice the engines used up can be overrun by 3/8. A shared floor (1/24 each, or one
+    deadline) starved the display planner in the game tests. Flag: re-tune with the tick guard.
+  - Not done: a Paper test of `FancyDisplays` and `TyphonDisplays`, and of `TyphonPlacedBlocks`,
+    the pumice powder guard and `TyphonTerrain.height`. The Paper module has no server to run them
+    in; they wait for the live Paper test setup.
 
 ### G8: live weather in `HostWorld`
 
@@ -885,7 +930,13 @@ As built, 2026-12-14:
   - The summit only rises in the campaign's books: ground taken away near the vent does not lower
     it.
   - A coarse sprint does not run planned eruptions; the campaign waits for it.
-  - `Plumbing.requestStyle` and the sync `styleOnReservoir` are still there: tests use them.
+  - `Plumbing.requestStyle` and the sync `styleOnReservoir` are still there: tests use them. The
+    plan expected G10 to let them go; that path is dead outside tests.
+  - The plan asked for goal checks on events, not per tick. The numbers the plumbing keeps
+    (erupted volume, eruption time, VEI, collapses) are compared every `Plumbing` step: each is a
+    field read, cheaper than an event. Only the summit and the lava are read on events.
+  - A height goal at or above the world's top limit is refused by the command: the summit is the Y
+    of a block, so it is never there (added after review).
 - Tests: `CampaignTest`:
   - a one-phase campaign stops at its height, the eruption wanes and ends by physics, the books
     close, the summit is read once;

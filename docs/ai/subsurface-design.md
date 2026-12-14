@@ -1742,7 +1742,7 @@ Everything not derived. Material properties and published law coefficients are n
 |---|---|---|---|
 | crystal fraction 0.5 (`plumbing.lockUp`) | reservoir membership, lava vs magma block | rheological | Marsh 1981: a crystal mush stops behaving as a liquid near 50–60 %; a sharp limit stands in for a steep viscosity rise. Setting. |
 | `m ≥ 0.5` | a cell counts as magma for reservoirs | numerical | majority rule of a mixed cell |
-| Ra > 1e3 for mixing | reservoir convection | physical criterion | onset of convection in an enclosed body; order of magnitude only |
+| Ra > 1708 for mixing, with α 5e-5 /K, κ 1e-6 m²/s and ΔT = the cells' spread, at least 1 K (`MIN_DRIVING_K`) | `ReservoirFinder.convects`: reservoir convection and `CoarseSprint` pools | physical criterion, one closure | 1708 is the onset between rigid boundaries (Chandrasekhar 1961); α and κ of silicate melt (Lange & Carmichael 1990, Spera 2000, *(verify)*). The cells' spread stands in for the ΔT that drives it, and misses the cold boundary layer under the roof that a body in cooler rock always has: 1 K is taken as its least (flag). Without it a uniform body stopped settling and outgassing, and a game test's breach no longer extruded |
 | Nu cap 200, Ra_c 40 | hydrothermal convection | 40 is the Lapwood value; 200 bounds the explicit step | the cap is numerical |
 | 2 × tensile strength (intact rock; flagged, see the next table row on the rock mass) | dike nucleation | physical criterion | hoop stress at a pressurised cavity (Tait et al. 1989) |
 | `plumbing.sourceVolume` 1e10 m³ | melt source | unobservable | sets the pulse size and, with the supply, the repose (`V_s β_s ΔP_c / Q`, printed in dumps); nothing in a Minecraft world constrains it. The parameter with the most influence in this table |
@@ -1897,6 +1897,19 @@ Everything not derived. Material properties and published law coefficients are n
 | `MAX_CHANGE_PER_SUBSTEP` 0.01 | `MagmaSystem` | numerical | existing |
 | cell shift `s`, smooth basalt as gabbro (S4: blackstone is `SCORIA`) | expression | display | block resolution, like `scale.lavaDisplayThickness` |
 | write shares LAVA 43.75 %, MAGMA 18.75 %, FEATURE 12.5 %, ALTER 12.5 %, DEPOSIT 12.5 % of `world.blockWrites` (800) | `BlockWriter` (S4; DEPOSIT products G4) | performance | what is seen first gets most; a share nobody asks for goes to the others. DEPOSIT's eighth came half from LAVA, half from MAGMA (D11); estimates to tune against the tick guard |
+| conduit columns of sheets are radial: kept upright | `BlockExpression.sheetAxis` (products G1) | closure | a conduit's joints face its walls all round; one block axis cannot show that |
+| exit temperature = the magma's | `Conduit` (products G1) | closure | the conduit is lumped; cooling by gas expansion is not modelled (P1 may need it) |
+| `Metals.BASALT` F 0.02 wt% | `Magma.Metals` (products G2) | default, **verify** | inside the 100–300 ppm of MORB (Saal et al. 2002); nodes `source.fluorine`, `magma.fluorine` set it per site |
+| `F_FLUID_PARTITION` 0.3, `CL_FLUID_PARTITION` 10 | `Magma` (products G2) | uncertain coefficients, **verify** | inside 0.1–1 for F (Webster 1990; Carroll & Webster 1994) and 5–100 for Cl (Webster 1992; Shinohara 1989); to check against Aiuppa et al. 2009 |
+| Cl and F partition between gas and melt only; crystal fraction by volume taken as by mass | `Magma.exsolvedHalogens` (products G2) | closure | both are incompatible; crystals are about a tenth denser than the melt |
+| F perfectly incompatible (D = 0) in mantle melting | `MantleMelting` (products G2) | closure | as Cl; real D for F is small but not zero |
+| F stays in the pool at cumulate | `PlumbingWorld.cumulate` (products G2) | closure | as Cl: crystals take neither |
+| pumice glass 2350 kg/m³; pumice bed 700 kg/m³, so porosity ≈ 0.70 | `RockTable` (products G3) | material, **verify** | rhyolitic glass; the bed is the middle of the 400–1000 kg/m³ of pumice fall beds (`block-palette.md`) |
+| a juvenile lapillus is `PUMICE` below water's density (1000 kg/m³), else `SCORIA` | `Palette.lapilli` (products G3) | physical criterion | pumice floats, scoria sinks (USGS volcano glossary); colour is not told apart, so a floating basaltic clast is pumice (flag) |
+| `RED_SCORIA` shares the `SCORIA` row | `RockTable` (products G3) | closure | oxidation changes the colour, not the clasts |
+| a display's join grace 20 ticks | `Displays` (products G7) | presentation | a Fabric client says hello shortly after joining |
+| view cone: 70° field of view on a 16:9 window (55° to the corners) | `Displays` (products G7) | presentation | vanilla's default field of view; the window shape is assumed |
+| keyframe period grows with √(distance / near), at most 59 ticks | `Displays` (products G7) | presentation | keeps the chord error g·T²/8 at the angle it has at the near distance; 59 is the setting's upper bound |
 | `products` engine share 1; its phases column 0.1, bombs 0.25, tephra 0.25, apply 0.4 | `ProductsEngine` (products G4) | performance | estimates (D11) to tune against the tick guard |
 | `MAX_LAYERS` 8 per column; deeper layers merge by thickness | `DepositGround` (products G4) | storage | the mod draws the top of the stratigraphy; merging keeps the mass |
 | `terrain` engine share 0.1; a generator height counted as 20 work units | `Terrain` (products G5) | performance | estimates to tune against the tick guard; a noise column takes tens of microseconds |
@@ -2437,7 +2450,7 @@ are in the right column; a line without one uses its parent's.
 /volcano <v> vent <vent> main                      make it the main vent (was switch)                 typhon.volcano.vent.main
 /volcano <v> vent <vent> goto [summit] [player]    teleport yourself or a player                      typhon.volcano.goto
 /volcano <v> vent <vent> cool                      freeze this vent's lava (was quickcool)            typhon.volcano.cool
-/volcano <v> vent <vent> build [off|height <y>]    builder (was builder y_threshold)                  typhon.volcano.vent.build
+/volcano <v> campaign start [vent] <goal> [phases]   a goal and a plan of eruptions (replaced vent build, products G10)   typhon.volcano.campaign
 /volcano <v> vent <vent> remove                                                                       typhon.volcano.vent.remove
 /volcano <v> vent <vent> erupt dome <start|stop|explode>          manual products (Paper engines)     typhon.volcano.vent.erupt
 /volcano <v> vent <vent> erupt flow [count] [full] [at …]         pyroclastic flow (was pyroclast)
@@ -2629,7 +2642,7 @@ Command renames:
 | `lavadome` (no argument: statistics) | part of `vent <vent>` |
 | `lavadome <…>`, `pyroclast`, `caldera [r] [d] [oceanY]`/`start`/`clear`, `landslide start|setAngle|config|clear`, `tremor` | `vent <vent> erupt dome <…>`, `erupt flow`, `erupt collapse <start|status|cancel>`, `erupt slide <start|status|cancel>` + `slide.angle`, `erupt quake` |
 | `switch` | `vent <vent> main` |
-| `builder` | `vent <vent> build` |
+| `builder` | `campaign start [vent] height:<y> [phases]` (products G10) |
 | `genesis` | derived readout in `vent <vent>` (see the notes of 7.2) |
 | `updaterate`, `shutdown`, `reload`, `save`, `debug`, `reset`, `near` (per volcano) | removed (`/typhon near` remains; saving follows the world save) |
 | `/typhon status <v>`, `/typhon delete <v>` (Fabric) | `/volcano <v>`, `/volcano <v> delete` |
