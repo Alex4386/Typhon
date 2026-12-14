@@ -84,6 +84,69 @@ class ColumnTest {
         assertTrue(partial.topM() < whole.topM(), partial.topM() + " against " + whole.topM());
     }
 
+    /**
+     * A vent of Neri, Di Muro &amp; Rosi (2002, JVGR 115, read), first set (Table 1): pressure-balanced, 600 m wide,
+     * 4e8 kg/s, 1123 K, water mass fraction n; the speed from mass conservation at one bar, as theirs (A1 133 m/s at
+     * 1.8 wt%). Clasts: 30 and 500 µm, half each, 2400 and 1000 kg/m³ (mean density by volume).
+     */
+    static Column.Source neriSet1(double n) {
+        double rhoS = 1 / (0.5 / 2400 + 0.5 / 1000), rho = 1 / (n * 461.5 * 1123 / 101_325 + (1 - n) / rhoS);
+        double u = 4e8 / (rho * Math.PI * 300 * 300);
+        return new Column.Source(4e8 * (1 - n), 4e8 * n, 0, u, 1123, 1100, rhoS, 0.1, 0.5, Math.sqrt(30e-6 * 500e-6), 2,
+                Double.POSITIVE_INFINITY, 1);
+    }
+
+    /** Share of the source's mass in the plume above the fountain: neither collapsed nor fallen back. */
+    static double plume(Column.Result r) {
+        return 1 - r.collapseShare() - r.fallShare();
+    }
+
+    @Test
+    void collapsingColumnsOfNeriEtAlKeepAFewPercentInThePlumeAboveTheFountain() {
+        // Neri et al. 2002: run A1 (1.8 wt%) collapses at about 1 km; 95 % of the 500 µm clasts end in the current. Coarse clasts
+        // reach no phoenix column, so the plume above the fountain takes at most about 5 %; they give "up to about 10 wt%".
+        // Neri et al. 2003 (JGR 108, read): 3e8 kg/s, 500 m vent, 1.8 wt%, 1100 K, 141 m/s; collapse at about 1.2 km and
+        // 2-3 wt% in the plume above the fountain. Their convective shares (10-35 wt%) add the phoenix column and the thermals
+        // over the currents: those are lofted from the currents (products P11), not split off by the column.
+        Column.Result a1 = Column.solve(neriSet1(0.018), Column.Air.STANDARD);
+        assertTrue(a1.collapseShare() > 0 && plume(a1) > 0.02 && plume(a1) < 0.10, "A1 plume " + plume(a1));
+        assertTrue(a1.collapseM() > 500 && a1.collapseM() < 2000, "A1 collapses at " + a1.collapseM());
+        double rhoS = 1 / (0.5 / 2400 + 0.5 / 1000);
+        Column.Source pf = new Column.Source(3e8 * 0.982, 3e8 * 0.018, 0, 141, 1100, 1100, rhoS, 0.1, 0.5, 1e-4, 2, Double.POSITIVE_INFINITY, 1);
+        Column.Result pf1 = Column.solve(pf, Column.Air.STANDARD);
+        assertTrue(plume(pf1) > 0.01 && plume(pf1) < 0.10, "PF plume " + plume(pf1));
+        assertTrue(pf1.collapseM() > 600 && pf1.collapseM() < 2400, "PF collapses at " + pf1.collapseM());
+        // D1 (3.0 wt%) is fully buoyant after a brief start-up collapse that a steady model has not
+        assertEquals(0, Column.solve(neriSet1(0.030), Column.Air.STANDARD).collapseShare());
+    }
+
+    @Test
+    void theTransitionOfNeriEtAlSpansAboutHalfAPercentOfWater() {
+        // Neri et al. 2002, first set: from collapsing (A1, 1.8 wt%, about 5 % above the fountain) to fully buoyant (D1, 3.0 wt%);
+        // full collapse to fully convective over about 0.5 wt% (B1 to D1), 1.5 wt% in the second set; Di Muro et al. 2004: no
+        // sharp threshold. Transitional run C1 (2.8 wt%): about 30 % of the coarse clasts above the fountain, collapse at about
+        // 3 km; Di Muro et al.: fountains of the transitional regime collapse from 2 to 5 km.
+        double last = 1, fromA1 = Double.NaN, lastPartial = Double.NaN, firstBuoyant = Double.NaN;
+        Column.Result edge = null;
+        for (double n = 0.010; n <= 0.040 + 1e-9; n += 0.0005) {
+            Column.Result r = Column.solve(neriSet1(n), Column.Air.STANDARD);
+            assertTrue(r.collapseShare() <= last + 1e-9, "more water, less collapse: " + n);
+            last = r.collapseShare();
+            if (r.collapseShare() > 0 && plume(r) <= 0.05) fromA1 = n;
+            if (r.collapseShare() > 0) {
+                lastPartial = n;
+                edge = r;
+            } else if (Double.isNaN(firstBuoyant)) {
+                firstBuoyant = n;
+            }
+        }
+        assertNotNull(edge);
+        double width = firstBuoyant - fromA1;
+        assertTrue(width >= 0.004 && width <= 0.015, "transition " + fromA1 + " to " + firstBuoyant);
+        assertTrue(plume(edge) > 0.15 && plume(edge) < 0.5, "at the edge " + plume(edge) + " at " + lastPartial);
+        assertTrue(edge.collapseM() > 2000 && edge.collapseM() < 5000, "edge collapses at " + edge.collapseM());
+    }
+
     @Test
     void theOldRichardsonClosureSaysTheSameDirection() {
         // conduit.collapseRichardson (0.03), kept only as a reference (D3): half collapse at Ri = 0.03 of the jet at the vent

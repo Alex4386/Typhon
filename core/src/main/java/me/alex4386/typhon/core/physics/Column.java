@@ -38,7 +38,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * edge is where no ring of the jet is buoyant; the share in between comes out of the jet. The share
  * jumps at the near edge (over 0.9 of the magma of a dry jet with 1 % gas collapses there), as Carazzo,
  * Kaminski &amp; Tait (2015, abstract: the intensity of collapse "always exceeds 40 %") report. Flagged: the 2015 scaling itself
- * and the papers' band edges could not be read in full (see products.md P1).
+ * could not be read in full (see products.md P1).
+ *
+ * <p>Checked against the multiphase runs of Neri, Di Muro &amp; Rosi (2002) and Neri et al. (2003), read in full (vent
+ * conditions in {@code ColumnTest}): a collapsing column keeps 2 to 10 % above its fountain, which collapses at about
+ * 1 km; at the band's far side about a fifth rises, from a fountain 2.5 to 3 km high; from collapsing to fully buoyant
+ * takes about 0.5 wt% of magma water, as their first set. Their convective shares (10 to 35 % collapsing, 40 to 70 %
+ * transitional) also count the phoenix column and thermals lofted from the currents, which are not the column's. The
+ * band sits about 0.6 wt% of water lower than theirs (flagged: entrainment of the jet, see products.md P1).
  *
  * <p>Water: external water mixes into the source and takes its heat, first to boil, then as vapour
  * (Koyaguchi &amp; Woods 1996). A wet source is cooler and denser and collapses sooner; with enough water
@@ -194,11 +201,12 @@ public final class Column {
      * @param sourceTemperatureK of the mixture at the vent, after any external water took its heat
      * @param liquidShare of the external water, the share left liquid at the vent
      * @param centrelineSpeed the mean speed along the axis (m/s) at each point of the centreline
+     * @param collapseM height of the collapsing fountain: where the jet stalls (0 where nothing collapses)
      */
     public record Result(Source source, Air air, double collapseShare, double fallShare, double topM, double neutralM, double neutralRadiusM,
                          double umbrellaM3PerS, double buoyancyFrequency, double windXMPerS, double windZMPerS, double tropopauseM,
                          double stratosphereShare, double sourceRadiusM, double sourceTemperatureK, double liquidShare, float[] centreline,
-                         float[] centrelineSpeed) {
+                         float[] centrelineSpeed, double collapseM) {
         /** Whether part of the column stays buoyant and spreads as an umbrella. */
         public boolean buoyant() {
             return neutralM > 0;
@@ -337,7 +345,7 @@ public final class Column {
         double[] trackW = new double[256], trackRho = new double[256];
         /** Mean speed along the axis (m/s) at each point of the track. */
         double[] trackU = new double[256];
-        double topM, neutralM = 0, neutralRadiusM, neutralQ, neutralBeta;
+        double topM, stallM, neutralM = 0, neutralRadiusM, neutralQ, neutralBeta;
         // the track, for the centreline
         double[] track = new double[4 * 256];
         int points;
@@ -514,6 +522,7 @@ public final class Column {
             double rhoW = (magmaW + airW) / (gasW + b * solids / rhoS + b * liquid / WATER_DENSITY);
             if (!(rhoW < rhoA)) return false;
             collapseShare = 1 - b;
+            stallM = h;
             double qOld = q, rStall = rBefore; // the jet's radius before it stalled: at the stall itself it grows without bound
             solids = b * solids - lost;
             vapour *= b;
@@ -643,7 +652,9 @@ public final class Column {
                 collapseShare = 1;
                 fallShare = 0;
             }
-            return new Result(s, air, collapseShare, fallShare, top, neutralM, neutralRadiusM, q, n, wx, wz, trop, strato, r0, t0, liquidShare, line, speed);
+            double fountain = collapseShare >= 1 ? top : collapseShare > 0 ? stallM : 0;
+            return new Result(s, air, collapseShare, fallShare, top, neutralM, neutralRadiusM, q, n, wx, wz, trop, strato, r0, t0, liquidShare, line, speed,
+                    fountain);
         }
     }
 

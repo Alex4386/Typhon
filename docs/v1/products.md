@@ -999,7 +999,31 @@ As built, 2026-12-14:
   enthalpy. The rings lighter than the air rise on from the stall height as a plume, with their
   air and heat; the rest goes to `pdcKgPerS`. Where no ring is buoyant the column collapses whole.
   So the band's far edge and the share across it come out of the jet; `MIN_SHARE` and the
-  bisection are gone.
+  bisection are gone. `Column.Result.collapseM` is the fountain's height: the stall height, or
+  H_t where the column collapses whole.
+- Partial collapse checked against the full texts of Neri, Di Muro & Rosi 2002 (JVGR 115),
+  Neri et al. 2003 (JGR 108) and Di Muro, Neri & Rosi 2004 (GRL 31), re-fit 2026-12-15. Test
+  cases are their pressure-balanced vents (Neri 2002 Table 1; Neri 2003 PF runs). The column
+  splits off only the plume above the fountain. Their convective share also counts the phoenix
+  column and the thermals over the currents (P11), so the column is compared with the coarse
+  clasts, which those do not lift.
+
+  | Case | Theirs | Model |
+  |---|---|---|
+  | A1, 1.8 wt%: above the fountain | about 5 % (95 % of 500 µm in the current), "up to 10 wt%" | 5.6 % |
+  | A1: collapse height | about 1 km | 1.15 km |
+  | Neri 2003 PF: above the fountain, collapse height | 2–3 wt%, about 1.2 km | 8.6 %, 1.4 km |
+  | C1, 2.8 wt% (transitional): above the fountain, collapse height | about 30 % (70 % of 500 µm in the current), about 3 km | buoyant |
+  | far side of the model's band (2.25 wt%) | — | 19 %, 2.7 km |
+  | D1, 3.0 wt% | fully buoyant after a start-up collapse | buoyant |
+  | collapsing to buoyant | about 0.5 wt% water (set 1), 1.5 wt% (set 2) | about 0.5 wt% (1.8 to 2.3) |
+
+  The shape of the band matches set 1: a few percent above the fountain while collapsing, a
+  fifth to a third at the far side from a fountain about 3 km high, then fully buoyant. The
+  model's band sits about 0.6 wt% of water lower (B1 and C1 come out buoyant). That is the
+  column's entrainment, not the split: α 0.07 moves the band up by about 0.2 wt%, and a jet's
+  zone of flow establishment is not modelled. Flagged; the papers on jet entrainment are listed
+  in the papers' REQUESTS.md. Nothing was changed in the split.
 - Clasts the plume cannot carry to H_b (terminal velocity above its rise speed there, Carey &
   Sparks 1986) fall back around the vent and are booked as lava and bombs like a fountain's
   (`columnFallKgPerS`). This keeps basaltic fountains Hawaiian; fine ash stays in the column.
@@ -1068,21 +1092,28 @@ As built, 2026-12-14:
     for Hawaiian where it picked 2 m. The conduit's wall heat balance narrows it by about 7 % in
     the first hours, and `Decline` plans with a fixed radius, so the eruption runs long. The test
     was not loosened. Fixed in the P1–P5 review: the plan now follows the radius (see there).
-  - Partial collapse is not D3's interpolation: the papers that give the band and the share
-    across it could not be read in full. Carazzo, Kaminski & Tait 2015 (EPSL 411, the intensity
-    of collapse), Michaud-Dubuy et al. 2018, Carazzo et al. 2008 (JVGR 178), Neri et al. 2002 and
-    Di Muro et al. 2004 are behind bot walls from this machine (HAL's Anubis, Wiley, Elsevier,
-    Pisa's repository). The split above is built instead; it is flagged until those are read.
+  - Partial collapse is not D3's interpolation. Carazzo, Kaminski & Tait 2015 (EPSL 411, the
+    intensity of collapse), Michaud-Dubuy et al. 2018 and Carazzo et al. 2008 (JVGR 178) are
+    still unread (bot walls, Elsevier). Neri et al. 2002, 2003 and Di Muro et al. 2004 are now
+    read and the split agrees with them, but for where the band sits (above).
   - What the split gives (dry, 1 % gas): no collapse up to about 2e8 kg/s, then 0.94 of the
     magma collapses, rising towards 0.99 at 2e10 kg/s; the plume of the margins is lower than
     the whole column just below the limit. The share jumps at the onset, as the 2015 abstract
-    says ("always exceeds 40 %"). Neri et al. 2002 (abstract) put 10–30 % of a collapsing
-    column's mass in its plume; the split keeps 1–10 %. Dry columns never collapse whole; wet
+    says ("always exceeds 40 %") and as Neri et al. 2002 find between C1 and D1. Their 10–35 %
+    convective share of a collapsing column includes the phoenix column; the split keeps
+    1–10 %, as their plume above the fountain (2–10 %). Dry columns never collapse whole; wet
     ones do, past a water/magma ratio of 0.35–0.40.
+  - The early transitional regime of Di Muro et al. 2004 (95 % convective, fountain about 5 km,
+    slow dilute currents) is not a steady state here: their share counts what the currents loft,
+    and the column's steady jet is either at the band's far side or buoyant.
+  - Neri et al. 2002's second set (127 m vent, 28–76 bar, in a crater) is not a test case: the
+    jet's state at the crater's rim is not given, and the crater is not modelled (P14).
 - Tests: `ColumnTest` (Mastin 2009 band within a factor 1.5 for 1e4–1e8 kg/s; Degruyter &
   Bonadonna 2012 with wind within a factor 3 in mass; collapse rising with mass rate at fixed gas;
   past the top-hat limit more than 40 % collapses, the margins spread an umbrella and the plume
-  is lower than the whole column's;
+  is lower than the whole column's; Neri et al. 2002 run A1 and Neri et al. 2003 PF: 1–10 % above
+  the fountain, collapse at 0.5–2.4 km; across Neri's first set the band spans 0.4–1.5 wt% of
+  water, its far side keeps 15–50 % above a fountain 2–5 km high; D1 buoyant;
   the old Richardson closure as a direction reference; wet collapse past about a third; fall-back
   of clots; stratosphere share; umbrella growth and upwind reach; cache independence; air table
   equality), `ConduitColumnTest` (erupted = lava + dome + bombs + ash + pdc; column = ash +
