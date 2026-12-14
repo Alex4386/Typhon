@@ -991,10 +991,15 @@ As built, 2026-12-14:
   U_e = α|U − V·t| + β|V × t| and brings the wind's momentum and its enthalpy (Bursik 2001); the
   enthalpy loses the potential energy (Woods 1988, eq. 3). Ash, magmatic vapour, air and any
   liquid water, in thermal equilibrium, ideal gases at the air's pressure.
-- Collapse, H_b and H_t come out of the run. Partial collapse (D3): the buoyant column carries the
-  largest share of the source that stays buoyant at the same exit speed and temperature (a
-  bisection of short runs); the rest goes to `pdcKgPerS`. Onset at the top-hat limit, as the
-  Carazzo, Kaminski & Tait 2008 EGU abstract says (read); the far edge of the band is flagged.
+- Collapse, H_b and H_t come out of the run. Partial collapse (D3, rebuilt 2026-12-15): onset at
+  the top-hat limit, as the Carazzo, Kaminski & Tait 2008 EGU abstract says (read). Where the
+  top-hat jet stalls denser than the air, it is read with Gaussian profiles. The magma's share
+  across the jet is 1.1 times as wide as its mass flux (van Reeuwijk et al. 2016, read), with an
+  unmixed core where the mean needs one. Each ring is magma and entrained air mixed at constant
+  enthalpy. The rings lighter than the air rise on from the stall height as a plume, with their
+  air and heat; the rest goes to `pdcKgPerS`. Where no ring is buoyant the column collapses whole.
+  So the band's far edge and the share across it come out of the jet; `MIN_SHARE` and the
+  bisection are gone.
 - Clasts the plume cannot carry to H_b (terminal velocity above its rise speed there, Carey &
   Sparks 1986) fall back around the vent and are booked as lava and bombs like a fountain's
   (`columnFallKgPerS`). This keeps basaltic fountains Hawaiian; fine ash stays in the column.
@@ -1033,8 +1038,8 @@ As built, 2026-12-14:
   or the rise momentum would change by itself, whichever is shorter. The radius alone let the step
   grow without bound where a jet stalls, and slow jets near collapse came out differently at
   different steps; with the second limit they agree with steps four times shorter to within 0.5 %.
-- Cost (measured in `ColumnBenchmark`, see there): about 35 µs a buoyant column, 60 µs a Plinian one in wind and 0.14 ms
-  with the collapse bisection, after warm-up. Results are cached on 1 % buckets of the inputs
+- Cost (measured in `ColumnBenchmark`, see there): about 40 µs a buoyant column, 65–75 µs a Plinian one in wind,
+  55–60 µs a partial collapse (173 µs with the old bisection) and 8–9 µs a wet total collapse, after warm-up. Results are cached on 1 % buckets of the inputs
   and the bucket values are what is solved, so a result never depends on the cache. The
   conduit's sub-steps move the mass rate by about 1 % or less, so most of them hit the cache.
 - Protocol: `VisualProtocol.VERSION` 6 (G9 had already taken 5). The vent's plume record carries
@@ -1062,13 +1067,21 @@ As built, 2026-12-14:
     for Hawaiian where it picked 2 m. The conduit's wall heat balance narrows it by about 7 % in
     the first hours, and `Decline` plans with a fixed radius, so the eruption runs long. The test
     was not loosened. Fixed in the P1–P5 review: the plan now follows the radius (see there).
-  - Partial collapse does not interpolate across the Carazzo band as D3 asks. The column keeps the
-    largest share of the source that stays buoyant at the same exit speed and temperature. A
-    narrower jet always has a lower Richardson number, so total collapse happens only below
-    `Column.MIN_SHARE` (1e-6), which is in effect the band's far edge. Neither the split nor that
-    edge has a source; both are flagged.
+  - Partial collapse is not D3's interpolation: the papers that give the band and the share
+    across it could not be read in full. Carazzo, Kaminski & Tait 2015 (EPSL 411, the intensity
+    of collapse), Michaud-Dubuy et al. 2018, Carazzo et al. 2008 (JVGR 178), Neri et al. 2002 and
+    Di Muro et al. 2004 are behind bot walls from this machine (HAL's Anubis, Wiley, Elsevier,
+    Pisa's repository). The split above is built instead; it is flagged until those are read.
+  - What the split gives (dry, 1 % gas): no collapse up to about 2e8 kg/s, then 0.94 of the
+    magma collapses, rising towards 0.99 at 2e10 kg/s; the plume of the margins is lower than
+    the whole column just below the limit. The share jumps at the onset, as the 2015 abstract
+    says ("always exceeds 40 %"). Neri et al. 2002 (abstract) put 10–30 % of a collapsing
+    column's mass in its plume; the split keeps 1–10 %. Dry columns never collapse whole; wet
+    ones do, past a water/magma ratio of 0.35–0.40.
 - Tests: `ColumnTest` (Mastin 2009 band within a factor 1.5 for 1e4–1e8 kg/s; Degruyter &
   Bonadonna 2012 with wind within a factor 3 in mass; collapse rising with mass rate at fixed gas;
+  past the top-hat limit more than 40 % collapses, the margins spread an umbrella and the plume
+  is lower than the whole column's;
   the old Richardson closure as a direction reference; wet collapse past about a third; fall-back
   of clots; stratosphere share; umbrella growth and upwind reach; cache independence; air table
   equality), `ConduitColumnTest` (erupted = lava + dome + bombs + ash + pdc; column = ash +

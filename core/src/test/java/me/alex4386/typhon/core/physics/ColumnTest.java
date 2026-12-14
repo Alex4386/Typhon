@@ -68,6 +68,23 @@ class ColumnTest {
     }
 
     @Test
+    void pastTheTopHatLimitTheMarginsRiseAndMostOfTheMagmaCollapses() {
+        // Carazzo, Kaminski & Tait (2015, abstract): in the partial-collapse regime the collapsing share always exceeds 40 %.
+        // Trolese et al. (2019): collapse lowers the plume, by up to about 45 % at 1e8 kg/s against partial collapse.
+        Column.Result whole = null, partial = null;
+        for (double q = 1e8; q <= 1e10 && partial == null; q *= 1.5) {
+            Column.Result r = Column.solve(source(q, 0.01, 0), Column.Air.STANDARD);
+            if (r.collapseShare() == 0) whole = r;
+            else partial = r;
+        }
+        assertNotNull(whole);
+        assertNotNull(partial);
+        assertTrue(partial.collapseShare() > 0.4 && partial.collapseShare() < 1, "share " + partial.collapseShare());
+        assertTrue(partial.buoyant() && partial.neutralM() < partial.topM(), "the margins spread an umbrella");
+        assertTrue(partial.topM() < whole.topM(), partial.topM() + " against " + whole.topM());
+    }
+
+    @Test
     void theOldRichardsonClosureSaysTheSameDirection() {
         // conduit.collapseRichardson (0.03), kept only as a reference (D3): half collapse at Ri = 0.03 of the jet at the vent
         double lastRi = 0, lastShare = 0;

@@ -29,18 +29,22 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>Partial collapse (owner decision D3): laboratory jets split into a buoyant column and a collapsing
  * fountain where the top-hat model says total collapse (Carazzo, Kaminski &amp; Tait 2008, EGU abstract
  * EGU2008-A-05573: the top-hat limit is the last condition of a fully buoyant column, not the first of
- * a fountain). D3 asks to interpolate across that band. What is built instead: the column carries the
- * largest share of the source it can keep buoyant (same exit speed and temperature, a smaller mass
- * flux); the rest collapses. A narrower jet always has a lower Richardson number, so some share nearly
- * always stays buoyant, and the column collapses whole only below {@link #MIN_SHARE}. Flagged: the
- * split at the same exit conditions has no source, and {@link #MIN_SHARE} is in effect the band's far
- * edge; neither is checked against the full text of Carazzo et al. 2008.
+ * a fountain). Where the top-hat jet stalls while denser than the air, the jet is read with Gaussian
+ * profiles instead of the top hat: the magma's share across the jet is wider than its mass flux by
+ * {@link #JET_SCALAR_WIDTH}. The mixed margins, where air took enough of the magma's heat, are lighter
+ * than the air; the less mixed core is not (Trolese et al. 2019: "the less mixed, dense part of the
+ * column collapses"). The magma in the buoyant margins goes on as a plume from the stall height with
+ * the air it mixed with; the rest collapses. So the band's near edge is the top-hat limit and its far
+ * edge is where no ring of the jet is buoyant; the share in between comes out of the jet. The share
+ * jumps at the near edge (over 0.9 of the magma of a dry jet with 1 % gas collapses there), as Carazzo,
+ * Kaminski &amp; Tait (2015, abstract: the intensity of collapse "always exceeds 40 %") report. Flagged: the 2015 scaling itself
+ * and the papers' band edges could not be read in full (see products.md P1).
  *
  * <p>Water: external water mixes into the source and takes its heat, first to boil, then as vapour
  * (Koyaguchi &amp; Woods 1996). A wet source is cooler and denser and collapses sooner; with enough water
  * some stays liquid. No phase change of water further up (flagged: moist convection, Woods 1993).
  *
- * <p>Cost: about 200 to 500 RK4 steps; a collapsing source adds a bisection of short runs. Results are
+ * <p>Cost: about 200 to 500 RK4 steps; a partial collapse adds one closed-form split. Results are
  * cached on quantised inputs, and the quantised inputs are what is solved, so a result never depends
  * on what was solved before.
  */
@@ -60,14 +64,13 @@ public final class Column {
     public static final double C_WATER = 4186, LATENT_J_PER_KG = 2.26e6, BOILING_K = 373.15, WATER_DENSITY = 1000;
     /** Points of the centreline a {@link Result} keeps (dx, dz, height, radius each). */
     public static final int CENTRELINE = 16;
-    /** Bisection steps on the buoyant share: about 0.3 % in the logarithm of the share (numerical). */
-    static final int BISECTIONS = 12;
     /**
-     * The smallest buoyant share looked for; below it the column collapses whole. Chosen as a numerical
-     * floor, but it acts as the far edge of the partial-collapse band (flag: a physical threshold without
-     * a source; see the class note).
+     * Width of a jet's scalar (here the magma's mass fraction) over the width of its velocity, both
+     * Gaussian: λ about 1.1 in a round jet (van Reeuwijk et al. 2016, DNS, read: "for jets, we observe
+     * that λ ≈ 1.1"; experiments agree the scalar is the wider). The mass flux is given the velocity's
+     * width (flagged: the density's change across the jet is left out).
      */
-    static final double MIN_SHARE = 1e-6;
+    static final double JET_SCALAR_WIDTH = 1.1;
     /**
      * RK4 step: a share of the plume radius, and a share of the length over which the mass or the rise
      * momentum would change by itself (the second keeps the step short where a jet stalls and its radius
@@ -256,35 +259,18 @@ public final class Column {
     }
 
     private static Result compute(Source s, Air air) {
-        Run run = new Run(s, air, true);
-        double collapse = 0;
-        Source up = s;
-        if (run.collapsed) {
-            // partial collapse: the largest share of the source that stays buoyant at the same exit conditions
-            double lo = Math.log(MIN_SHARE), hi = 0;
-            if (!new Run(s.scaled(MIN_SHARE), air, false).buoyantSeen) return run.result(s, 1, 0);
-            for (int i = 0; i < BISECTIONS; i++) {
-                double mid = 0.5 * (lo + hi);
-                if (new Run(s.scaled(Math.exp(mid)), air, false).buoyantSeen) lo = mid;
-                else hi = mid;
-            }
-            double share = Math.exp(lo);
-            double r0 = run.r0;
-            up = s.scaled(share);
-            run = new Run(up, air, true);
-            run.r0 = r0; // the jet at the vent is the whole source's
-            collapse = 1 - share;
-        }
+        Run run = new Run(s, air, 1);
+        double collapse = run.collapseShare;
         // Clasts the column cannot carry to its umbrella fall back around the vent: those falling faster than the plume
         // rises at its neutral height (Carey & Sparks 1986: a clast leaves the column where its terminal velocity passes
         // the rise speed; only what reaches H_b spreads with the umbrella). Where below H_b they leave, and so how far out
         // they land, is not followed (flagged). Their heat leaves with them. One correction step (flagged: not iterated
-        // to a fixed point).
-        double held = run.neutralM > 0 ? up.supported(run.riseAt(run.neutralM), run.airAt(run.neutralM)) : 1;
-        if (held < 1 && up.solidsKgPerS > 0) {
+        // to a fixed point). A whole column loses them at the vent, a partly collapsing one where its margins rise.
+        double held = run.neutralM > 0 ? s.supported(run.riseAt(run.neutralM), run.airAt(run.neutralM)) : 1;
+        if (held < 1 && s.solidsKgPerS > 0) {
             double r0 = run.r0;
-            Run kept = new Run(up.withSolids(up.solidsKgPerS * held), air, true);
-            if (!kept.collapsed) {
+            Run kept = collapse > 0 ? new Run(s, air, held) : new Run(s.withSolids(s.solidsKgPerS * held), air, 1);
+            if (kept.neutralM > 0 && kept.collapseShare == collapse) {
                 kept.r0 = r0;
                 run = kept;
             }
@@ -296,11 +282,14 @@ public final class Column {
     private static final class Run {
         final Air air;
         final double alpha, beta;
-        /** Fixed fluxes (kg/s): solids, magmatic and boiled vapour, liquid water; their heat capacities (W/K per kg/s). */
-        final double solids, vapour, liquid, cs;
-        final double rhoS;
+        /** Fixed fluxes (kg/s): solids, magmatic and boiled vapour, liquid water; the margins' share of them after a partial collapse. */
+        double solids, vapour, liquid;
+        /** Heat capacity of the clasts (J/kg/K), their density, the share of the margins' clasts the plume keeps. */
+        final double cs, rhoS, held;
         double t0, r0, liquidShare;
-        boolean collapsed, buoyantSeen;
+        /** Share of the source's magma that collapses: 0 for a whole column, 1 for a fountain. */
+        double collapseShare;
+        boolean buoyantSeen;
         /** Rise speed (m/s) and the air's density (kg/m³) at each point of the track. */
         double[] trackW = new double[256], trackRho = new double[256];
         double topM, neutralM = 0, neutralRadiusM, neutralQ, neutralBeta;
@@ -309,15 +298,16 @@ public final class Column {
         int points;
         final double[] amb = new double[5], ambRecord = new double[5];
         final double[] y = new double[8], k1 = new double[8], k2 = new double[8], k3 = new double[8], k4 = new double[8], tmp = new double[8];
-        /** Mixture of the last derivative evaluation: density, radius. */
-        double beta0, radius;
+        /** Mixture of the last derivative evaluation: density, radius; the radius before the last step. */
+        double beta0, radius, rBefore;
 
-        Run(Source s, Air air, boolean full) {
+        Run(Source s, Air air, double held) {
             this.air = air;
             this.alpha = s.entrainment;
             this.beta = s.windEntrainment;
             this.cs = s.solidHeatCapacity;
             this.rhoS = s.solidDensity;
+            this.held = held;
             air.at(0, amb);
             double ta = amb[0], pa = amb[1], rhoA = amb[2];
             // the external water takes its heat from the ash and gas (Koyaguchi & Woods 1996)
@@ -357,25 +347,22 @@ public final class Column {
             y[4] = (solids * cs + vapour * C_VAPOUR + liquid * C_WATER) * t;
             y[5] = y[6] = y[7] = 0;
             buoyantSeen = rho < rhoA;
-            if (!full && buoyantSeen) return;
-            integrate(full);
+            integrate();
         }
 
-        private void integrate(boolean full) {
-            record(full);
+        private void integrate() {
+            record();
             derivs(y, k1);
             double lastExcess = amb[2] - beta0; // ρa − ρ
             for (int n = 0; n < MAX_STEPS; n++) {
                 double ds = Math.min(STEP_RADII * radius, STEP_CHANGE * Math.min(y[0] / Math.abs(k1[0]), Math.abs(y[3] / k1[3])));
                 ds = ds == ds ? Math.clamp(ds, MIN_STEP_M, MAX_STEP_M) : MIN_STEP_M;
                 double hBefore = y[7], mvBefore = y[3];
+                rBefore = radius;
                 rk4(ds);
                 derivs(y, k1); // the state's own mixture, for the checks and the next step
                 double excess = amb[2] - beta0;
-                if (excess > 0 && !buoyantSeen) {
-                    buoyantSeen = true;
-                    if (!full) return;
-                }
+                if (excess > 0 && !buoyantSeen) buoyantSeen = true;
                 if (buoyantSeen && neutralM == 0 && lastExcess > 0 && excess <= 0) {
                     double f = lastExcess / (lastExcess - excess);
                     neutralM = hBefore + f * (y[7] - hBefore);
@@ -384,7 +371,7 @@ public final class Column {
                     neutralBeta = beta0;
                 }
                 lastExcess = excess;
-                if (full) record(true);
+                record();
                 if (y[3] <= 0 && excess > 0 && neutralM == 0) {
                     // a jet that turns buoyant as its momentum runs out goes on as a lazy plume: restarted at the speed its
                     // buoyancy gives over its own radius, √(g' r) (numerical; only at the edge of the collapse band)
@@ -393,10 +380,14 @@ public final class Column {
                     lastExcess = excess;
                     continue;
                 }
+                if (y[3] <= 0 && !buoyantSeen && collapseShare == 0 && margins()) {
+                    lastExcess = amb[2] - beta0;
+                    continue;
+                }
                 if (y[3] <= 0) {
                     double f = mvBefore / (mvBefore - y[3]);
                     topM = hBefore + f * (y[7] - hBefore);
-                    collapsed = !buoyantSeen;
+                    if (!buoyantSeen) collapseShare = 1;
                     return;
                 }
                 if (y[7] >= Air.TOP_M) break;
@@ -409,6 +400,96 @@ public final class Column {
                 neutralQ = y[0];
                 neutralBeta = beta0;
             }
+        }
+
+        /**
+         * The jet has stalled denser than the air. Read across it with Gaussian profiles: the mass flux
+         * through the ring at η = r²/b² goes as e^{−η}, the magma's mass fraction as ξ = ξ_c e^{−η/λ²},
+         * capped at 1 (an unmixed core) and set so that the flux-weighted mean is the top hat's. Each ring
+         * is magma and entrained air mixed at constant enthalpy, so its temperature and density follow
+         * from ξ alone; it is buoyant where its specific volume exceeds the air's, a quadratic in ξ. The
+         * buoyant range of ξ that carries the most magma goes on as a plume from here with its air and
+         * heat; its magma share is the column's, the rest collapses. False where no ring is buoyant.
+         */
+        private boolean margins() {
+            double q = y[0], qm = solids + vapour + liquid, airFlux = q - qm;
+            if (!(airFlux > 0) || !(qm > 0)) return false;
+            double h = y[7], ta, pa = amb[1], rhoA = amb[2];
+            // the magma's specific heat and enthalpy (its potential energy spent), the entrained air's from the rest
+            double hm = solids * cs + vapour * C_VAPOUR + liquid * C_WATER, cm = hm / qm;
+            double enM = cm * t0 - G * h, enA = (y[4] - qm * enM) / airFlux;
+            double gasM = vapour * R_VAPOUR / qm, condM = (solids / rhoS + liquid / WATER_DENSITY) / qm;
+            // ρa (a h + pa w ξ c) − pa c > 0 with a, h, c linear in ξ
+            double a0 = R_AIR, a1 = gasM - R_AIR, h0 = enA, h1 = enM - enA, c0 = C_AIR, c1 = cm - C_AIR;
+            double f2 = rhoA * (a1 * h1 + pa * condM * c1);
+            double f1 = rhoA * (a0 * h1 + a1 * h0 + pa * condM * c0) - pa * c1;
+            double f0 = rhoA * a0 * h0 - pa * c0;
+            // the profile: the core is unmixed out to η0, then ξ = ξc e^{−η/λ²}
+            double lam2 = JET_SCALAR_WIDTH * JET_SCALAR_WIDTH, k = 1 + 1 / lam2, mean = qm / q;
+            double eta0 = mean > lam2 / (1 + lam2) ? -Math.log((1 - mean) * (1 + lam2)) : 0;
+            double xic = eta0 > 0 ? Math.exp(eta0 / lam2) : mean * k, top = Math.min(1, xic);
+            // the ranges of ξ in (0, top] between the roots of f
+            double[] cuts = new double[4];
+            int n = 0;
+            cuts[n++] = 0;
+            if (f2 != 0) {
+                double disc = f1 * f1 - 4 * f2 * f0;
+                if (disc > 0) {
+                    double sq = Math.sqrt(disc), r1 = (-f1 - sq) / (2 * f2), r2 = (-f1 + sq) / (2 * f2);
+                    if (r1 > r2) { double t = r1; r1 = r2; r2 = t; }
+                    if (r1 > 0 && r1 < top) cuts[n++] = r1;
+                    if (r2 > 0 && r2 < top) cuts[n++] = r2;
+                }
+            } else if (f1 != 0) {
+                double r = -f0 / f1;
+                if (r > 0 && r < top) cuts[n++] = r;
+            }
+            cuts[n++] = top;
+            double bestMagma = 0, bestAir = 0;
+            for (int i = 0; i + 1 < n; i++) {
+                double lo = cuts[i], hi = cuts[i + 1], mid = 0.5 * (lo + hi);
+                if (!(f2 * mid * mid + f1 * mid + f0 > 0)) continue;
+                double etaLo = lo > 0 ? lam2 * Math.log(xic / lo) : Double.POSITIVE_INFINITY;
+                double etaHi = hi >= top ? 0 : lam2 * Math.log(xic / hi);
+                double magma = magmaWithin(etaLo, eta0, xic, k) - magmaWithin(etaHi, eta0, xic, k);
+                double all = -Math.expm1(-etaLo) + Math.expm1(-etaHi);
+                if (magma > bestMagma) {
+                    bestMagma = magma;
+                    bestAir = all - magma;
+                }
+            }
+            double b = bestMagma / mean;
+            if (!(b > 0)) return false;
+            b = Math.min(1, b);
+            // the margins: their magma and air, mixed; the clasts the plume cannot keep leave with their heat
+            double airW = bestAir * q, magmaW = b * qm;
+            double heatW = magmaW * cm + airW * C_AIR, enW = magmaW * enM + airW * enA, tw = enW / heatW;
+            double lost = b * solids * (1 - held);
+            double gasW = (b * vapour * R_VAPOUR + airW * R_AIR) * tw / pa;
+            double rhoW = (magmaW + airW) / (gasW + b * solids / rhoS + b * liquid / WATER_DENSITY);
+            if (!(rhoW < rhoA)) return false;
+            collapseShare = 1 - b;
+            double qOld = q, rStall = rBefore; // the jet's radius before it stalled: at the stall itself it grows without bound
+            solids = b * solids - lost;
+            vapour *= b;
+            liquid *= b;
+            y[0] = magmaW - lost + airW;
+            y[1] *= y[0] / qOld;
+            y[2] *= y[0] / qOld;
+            // the margins go on as a lazy plume at the speed their buoyancy gives over the jet's radius (numerical, as below)
+            y[3] = y[0] * Math.sqrt(G * (rhoA - rhoW) / rhoA * rStall);
+            y[4] = enW - lost * cs * tw;
+            buoyantSeen = true;
+            derivs(y, k1);
+            return true;
+        }
+
+        /** Share of the mass flux in magma from the axis out to η, for the profile of {@link #margins}. */
+        private static double magmaWithin(double eta, double eta0, double xic, double k) {
+            if (eta <= eta0) return -Math.expm1(-eta);
+            double core = -Math.expm1(-eta0);
+            double outer = eta == Double.POSITIVE_INFINITY ? Math.exp(-k * eta0) : Math.exp(-k * eta0) - Math.exp(-k * eta);
+            return core + xic / k * outer;
         }
 
         /** One classical Runge–Kutta step; {@link #k1} already holds the derivative at the current state. */
@@ -451,8 +532,7 @@ public final class Column {
             d[7] = tv;
         }
 
-        private void record(boolean full) {
-            if (!full) return;
+        private void record() {
             if (4 * points + 4 > track.length) track = Arrays.copyOf(track, track.length * 2);
             if (points + 1 > trackW.length) {
                 trackW = Arrays.copyOf(trackW, trackW.length * 2);
