@@ -99,6 +99,9 @@ public final class TyphonCommands {
                         .args(Arg.volcano("volcano"), Arg.word("file").opt()).run(this::debugDump),
                 Node.literal("cell").help("everything the fields hold for one block (default: the one you look at)")
                         .args(Arg.position()).run(this::debugCell),
+                Node.literal("displays").help("display entities: players, bytes each is sent; a test load of bombs where you stand")
+                        .args(Arg.choice("action", "test", "stop").opt(), Arg.integer("count", 1, 10_000).opt(),
+                                Arg.integer("seconds", 1, 3600).opt(), Arg.world("world").opt()).run(this::debugDisplays),
                 Node.literal("map").help("re-render a volcano on the web map").needs(Verb.MAP)
                         .args(Arg.volcano("volcano")).run(hostVerb(Verb.MAP, "render")));
         Node inspect = Node.literal("inspect").help("the inspect tool: live values of the block you look at").perm("typhon.inspect")
@@ -490,6 +493,22 @@ public final class TyphonCommands {
         for (var st : stats) {
             lines.add(String.format(java.util.Locale.ROOT, "  %-18s steps %d  ended %d  mean %.3f ms  worst %.3f ms", st.name(), st.steps(), st.finished(),
                     st.meanMillis(), st.worstNanos() / 1e6));
+        }
+    }
+
+    private Reply debugDisplays(Sender s, Args a) throws CommandException {
+        WorldRuntime r = worldOf(s, a);
+        String action = a.has("action") ? a.word("action") : "";
+        synchronized (r) {
+            if (action.equals("test")) {
+                if (s.player() == null) throw new CommandException("a test load is thrown where you stand: run it as a player");
+                int count = (int) a.number("count", 100);
+                int seconds = (int) a.number("seconds", 30);
+                r.displays.test(count, s.x(), s.y(), s.z(), r.tickCount() + 20L * seconds);
+                return Reply.of().line("Throwing " + count + " test bombs from here for " + seconds + " s; /typhon debug displays shows what each player is sent.").build();
+            }
+            if (action.equals("stop")) r.displays.test(0, 0, 0, 0, 0);
+            return Reply.of().line("Displays of " + r.name() + ":").lines(r.displays.report()).build();
         }
     }
 

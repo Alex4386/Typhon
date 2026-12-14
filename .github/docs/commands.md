@@ -81,6 +81,7 @@ background over the next ticks; until it is done the reply says so, and you ask 
 | `/typhon debug section <heat\|water\|gas\|magma> <x1> <z1> <x2> <z2> [world] [file]` | cross-section of a layer along a line, written to a file. | `typhon.debug` |
 | `/typhon debug dump <volcano> [file]` | a volcano's whole plumbing as JSON, written to a file. | `typhon.debug` |
 | `/typhon debug cell [at <x> <y> <z> [world]]` | everything the fields hold for one block (default: the one you look at). | `typhon.debug` |
+| `/typhon debug displays [test\|stop] [count] [seconds] [world]` | display entities: players, bytes each is sent; a test load of bombs where you stand. | `typhon.debug` |
 | `/typhon debug map <volcano>` | re-render a volcano on the web map. Paper plugin only. | `typhon.debug` |
 | `/volcano` | volcanoes; same as /typhon list. | `typhon.list` (everyone) |
 | `/volcano <volcano>` | a volcano: mode, alert, vents, reservoirs, holds, sprint. | `typhon.volcano.info` (everyone) |

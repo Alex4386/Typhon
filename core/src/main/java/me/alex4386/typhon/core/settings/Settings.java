@@ -397,7 +397,26 @@ public final class Settings {
 
     public static final Setting VISUAL_BYTES_PER_TICK = register(Setting.number("visual.bytesPerTick",
             Apply.LIVE, Scope.GLOBAL, 256, 1 << 20, 4096, "bytes",
-            "Bytes of visual and inspect data a player with the mod is sent per tick at most, on average"));
+            "Bytes of visual and inspect data, or of display entities for a player without the mod, a player is sent per tick at most, on average"));
+
+    // ---- virtual displays ------------------------------------------------------------------------
+
+    /**
+     * Ticks between two keyframes of a moving display in full detail. A display moves in straight
+     * chords between keyframes; on a ballistic path the chord misses the arc by g·T²/8 at most: 5 cm at
+     * 4 ticks (0.2 s) for real gravity (community-frameworks, "Flight animation").
+     */
+    public static final Setting DISPLAY_KEYFRAME_TICKS = register(Setting.number("display.keyframeTicks",
+            Apply.LIVE, Scope.GLOBAL, 1, 59, 4, "ticks",
+            "Ticks between two keyframes of a moving display shown in full detail"));
+
+    /**
+     * Within this distance a display is shown in full detail, whether the player looks at it or not
+     * (a presentation choice, flagged: a one-block display there still spans about 1/32 rad, 1.8°).
+     */
+    public static final Setting DISPLAY_NEAR_BLOCKS = register(Setting.number("display.nearBlocks",
+            Apply.LIVE, Scope.GLOBAL, 1, 1024, 32, "blocks",
+            "Distance within which every display is shown in full detail"));
 
     private Settings() {}
 

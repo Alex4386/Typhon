@@ -120,7 +120,9 @@ Every setting is looked up through four layers:
 | `effects.warmRock` | 60 | °C | live | world | Rock temperature from which a player nearby sees a heat shimmer and hears a low rumble. Above boiling the rock hisses. |
 | `effects.magmaCueRange` | 12 | blocks | live | world | How near magma a player has to be, through rock, to hear it rumble and see dust fall. 0 = never. |
 | `inspect.updateTicks` | 5 | ticks | live | global | Server ticks between two updates of the inspect tool. |
-| `visual.bytesPerTick` | 4096 | bytes | live | global | Bytes of eruption, inspect and underground data a player with the mod is sent per tick, on average. |
+| `visual.bytesPerTick` | 4096 | bytes | live | global | Bytes a player is sent per tick, on average: eruption, inspect and underground data with the mod, display entities (bombs and the like) without it. |
+| `display.keyframeTicks` | 4 | ticks | live | global | A player without the mod sees a flying bomb move in straight steps between keyframes. At 4 ticks a step misses the real arc by about 5 cm. Shorter steps cost more bandwidth. |
+| `display.nearBlocks` | 32 | blocks | live | global | Display entities this close are shown in full detail, as are those in view or heading for the player. Others are shown in longer steps, and under the bandwidth limit they wait. |
 
 There is one physical clock per world, running at `scale.time`. A speed multiplier scales the coefficients of its own process (for `speed.heatConduction`, the conductivity of rock), never the elapsed time, so two multipliers never compound. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
 
@@ -186,6 +188,8 @@ Typhon never assumes a world height or a lava level. It reads the world's lowest
 | `scale.sheetDisplayThickness` | 0.001 to 10000 |
 | `inspect.updateTicks` | 1 to 1200 |
 | `visual.bytesPerTick` | 256 to 1048576 |
+| `display.keyframeTicks` | 1 to 59 |
+| `display.nearBlocks` | 1 to 1024 |
 | `scale.sulfurDisplayThickness` | 0.0001 to 1000 |
 | `effects.copperDose` | 1 to 1e12 |
 | `effects.cookDose` | 1 to 1000000000 |

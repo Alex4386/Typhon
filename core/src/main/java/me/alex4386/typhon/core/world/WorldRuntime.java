@@ -112,6 +112,8 @@ public final class WorldRuntime implements AutoCloseable {
     public final Inspector inspect;
     /** What each player is sent over the visual channel, and the inspect view of players without the mod. */
     public final me.alex4386.typhon.core.visual.VisualFeed feed;
+    /** Virtual display entities and what each player without the mod is sent of them. */
+    public final me.alex4386.typhon.core.display.Displays displays;
     public final Diagnostics diagnostics;
     /**
      * The world's own jobs: passes over its simulation too large for one tick (reports, ...), run at
@@ -250,6 +252,7 @@ public final class WorldRuntime implements AutoCloseable {
         fields.magma(plumbing.cells, plumbing.deformation);
         fields.features(geo);
         this.feed = new me.alex4386.typhon.core.visual.VisualFeed(this);
+        this.displays = new me.alex4386.typhon.core.display.Displays(settings);
         this.inspect = new Inspector(this, fields, feed);
         if (store != null) clockS = store.world().clockS();
         lava.clock(clockS);
@@ -622,6 +625,9 @@ public final class WorldRuntime implements AutoCloseable {
         long left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
         inspect.tick(tickCount, budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
         feed.tick(tickCount);
+        // like the inspect tool: what the engines left of the slice, and at least an eighth of it (no work without displays)
+        left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
+        displays.tick(tickCount, budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
         if (jobs.pending() > 0) {
             left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
             jobs.run(budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
