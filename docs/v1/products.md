@@ -2,8 +2,8 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G6, G8 and G9 are built (see
-their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G9 are built (see their "As
+built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
 It does not repeat the research. The models, sources and costs are in
@@ -621,6 +621,75 @@ Goal: packet-only display entities on vanilla clients (community-frameworks deci
 Budget: packets are sent from the player's thread (region thread on Folia). Tests: a display
 spawns, moves and goes away for a vanilla client on both hosts; bandwidth stays under the setting.
 Deletes: nothing yet. Decisions: D4.
+
+As built, 2026-12-14:
+
+- Core, package `display/`:
+  - `VirtualDisplay`: the host's id counter and a per-player `Out` (spawn, data, move, remove).
+    `Costs` are the wire bytes of each record, so the budget counts real bytes.
+  - `DisplayLook` (block or item, transform, brightness, range) and `DisplayMotion` (position,
+    velocity, constant acceleration at a tick). A look change is a data update; a motion change is
+    not.
+  - `Displays` per world (`WorldRuntime.displays`): producers add, re-look, move, give a hazard
+    point, remove, or give an end tick. The planner runs after the visual feed with what the engines
+    left of the slice (at least an eighth), round robin over players, at least one a tick.
+  - Each player has one waiting record per display (`DisplayViewer`). A newer keyframe replaces the
+    waiting one; a removal cancels an unsent spawn. Removals go first and together.
+- Foveated priority (D4):
+  - Full detail: within `display.nearBlocks` (32), inside the view cone, or inside the display's
+    hazard radius. Keyframes every `display.keyframeTicks` (4), sent to where the motion puts the
+    display one period on, so the client arrives with the server.
+  - Lower detail: the period grows with √(distance / near), up to 59 ticks. This keeps the chord
+    error g·T²/8 at the angle it has at the near distance.
+  - Under the budget: a lower-detail display is not spawned while the player's backlog is over one
+    keyframe period of `visual.bytesPerTick`. It is planned again next tick.
+  - View cone: vanilla's default 70° field of view on a 16:9 window (55° to the corners).
+- Constants flagged: the join grace of 20 ticks (a Fabric client says hello after joining), the
+  near distance and the keyframe period (presentation settings), the 16:9 window.
+- Clients with the mod (hello, or listening on `typhon:visual`) get no display entities.
+- Paper: new module `paper-nms` (paperweight-userdev 2.0.0-beta.24, dev bundle 26.3.build.273).
+  - It holds the vendored, trimmed FancySitula (commit `6ff6b72c`): display entities, the five
+    packets, their 26.3 impl. Changes: our logger (`System.Logger`), no static id counter, no Unsafe
+    helpers, factories cut to one version, spawn as one bundle. MIT text in
+    `paper-nms/FANCYSITULA-LICENSE` and `THIRD-PARTY-NOTICES.txt`; relocated in the plugin jar.
+  - `FancyDisplays` maps looks to entity data; ids from `Bukkit.getUnsafe().nextEntityId(world)`;
+    a keyframe is a teleport. `TyphonDisplays` reports every player on their own scheduler (region
+    thread on Folia) and drains there. It is off on any Minecraft version other than 26.3.
+  - Paperweight's setup patches the server jar with Paperclip, which fails under the OpenJ9 JIT on
+    this machine. A one-time setup run with
+    `OPENJ9_JAVA_OPTIONS='-Xjit:exclude={paperclip/libs/org/apache/commons/compress/compressors/bzip2/*}'`
+    works; the result is cached.
+- Fabric: polymer-virtual-entity and polymer-common 0.18.8+26.3, jar-in-jar. `FabricDisplays`
+  gives each (player, display) its own `ElementHolder` on a `ManualAttachment` at the last keyframe,
+  watched by that player only. Polymer picks the ids, bundles the spawn and sends a relative move or
+  a position sync.
+- `/typhon debug displays [test|stop] [count] [seconds]` shows players, bytes a tick per player
+  (over 100 ticks, and the peak), records and the backlog. `test` throws a load of bombs where the
+  sender stands, for measuring on a live server.
+- Measured (game test `virtualDisplaysReachAVanillaClientAndNotAModClient`, the game's codec, frame
+  included, ids from the server counter):
+
+  | record | Polymer (Fabric) | FancySitula (Paper) |
+  |---|---|---|
+  | spawn bundle | 112 B | 151 B |
+  | data update | 17 B (changed fields) | 95 B (all fields) |
+  | keyframe | 11 B (relative move) | 66 B (teleport) |
+  | remove, one id | 5 B | 5 B |
+
+  A load of 200 bombs within 32 blocks of one player: 1452 B/tick on the wire on Fabric
+  (29 KB/s; the planner counted 1380). The same records from Paper would be about 4.5 KB/tick, over
+  the 4096 default, so there the budget holds back the far ones. The research estimated 15 and
+  80 KB/s for 300 bombs; this agrees.
+- Not done: a run on the live Paper server with a real client. No client could be driven here;
+  `/typhon debug displays test` is the tool for it. Relative moves on Paper wait for that number
+  (owner decision Q11).
+- Tests: `DisplaysTest` (lifecycle, keyframes, standing displays, mod clients, join grace, range,
+  priority, budget and backlog, determinism, round robin, end ticks and the test load, centring),
+  `DisplaysBenchmark` (300 displays, 50 players: about 1.3 ms a tick unbudgeted), and the Fabric game
+  test above in both runs. `theGroundIsReadInBulkAndHeated` failed once in the vanilla-compat run
+  (its groundwater booking) and passed on the two reruns: the known flaky test, not touched here.
+- Settings: `display.keyframeTicks`, `display.nearBlocks`; `visual.bytesPerTick` now also limits
+  display entities.
 
 ### G8: live weather in `HostWorld`
 
