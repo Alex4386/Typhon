@@ -292,6 +292,65 @@ public final class WorldRuntime implements AutoCloseable {
                     }
                 }));
         plumbing.tephra(products.tephra());
+        // what lands becomes deposits and roof loads in the open chunks, the rest when they load (products P7)
+        products.deposits(new me.alex4386.typhon.core.products.AshDeposits(products.tephra().ground(), lava.deposits, writes,
+                new me.alex4386.typhon.core.products.AshDeposits.World() {
+                    private final me.alex4386.typhon.core.atmos.Atmosphere.Sample sample = new me.alex4386.typhon.core.atmos.Atmosphere.Sample();
+
+                    @Override
+                    public double clockS() {
+                        return lava.clockS();
+                    }
+
+                    @Override
+                    public int floorY(int x, int z) {
+                        if (!reads.cached(x, z)) {
+                            reads.request(x, z, HostWorld.UNKNOWN);
+                            return HostWorld.UNKNOWN;
+                        }
+                        if (reads.state(x, z) == HostWorld.STATE_OPEN) return reads.floorY(x, z, HostWorld.UNKNOWN);
+                        return me.alex4386.typhon.core.products.AshDeposits.NO_FLOOR;
+                    }
+
+                    @Override
+                    public int knownFloorY(int x, int z) {
+                        if (reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN) return reads.floorY(x, z, HostWorld.UNKNOWN);
+                        double y = terrain.knownY(x, z);
+                        return y == y ? (int) Math.floor(y) - 1 : HostWorld.UNKNOWN;
+                    }
+
+                    @Override
+                    public int waterBlocks(int x, int z) {
+                        return reads.cached(x, z) ? reads.water(x, z) : 0;
+                    }
+
+                    @Override
+                    public double metresPerBlock(int x, int z) {
+                        ScaleDomain domain = domainAt(x, z);
+                        return domain == null ? Double.NaN : domain.scale.metresPerBlock();
+                    }
+
+                    @Override
+                    public double rainMPerS(int x, int z) {
+                        return atmosphere.sample(x, z, 0, lava.clockS(), sample).rainMPerS;
+                    }
+
+                    @Override
+                    public double airC(int x, int z) {
+                        return WorldRuntime.this.airC(x, z);
+                    }
+
+                    @Override
+                    public long roof(int x, int z) {
+                        return bombTargets.roofAt(x, z);
+                    }
+
+                    @Override
+                    public double displayM() {
+                        return settings.get(Settings.SCALE_ASH_DISPLAY_THICKNESS);
+                    }
+                }));
+        writes.receipt(BlockWriter.ALTER, products.deposits()::receipt);
         heat.addSource(lava);
         // the ground's structure: what broke, and the lava rock the flows left
         water.stress(plumbing.stress);
@@ -876,6 +935,7 @@ public final class WorldRuntime implements AutoCloseable {
         }
         lava.columnLoaded(cx, cz);
         lava.deposits.columnLoaded(cx, cz);
+        products.deposits().chunkLoaded(cx, cz);
         service.chunkLoaded(cx, cz); // only a flag: nothing is read in the load path
     }
 
@@ -889,11 +949,13 @@ public final class WorldRuntime implements AutoCloseable {
         if (store != null) store.sectionLoaded(Keys.section(sx, sy, sz), world);
         lava.columnLoaded(sx, sz);
         lava.deposits.columnLoaded(sx, sz);
+        products.deposits().chunkLoaded(sx, sz);
         service.chunkLoaded(sx, sz);
     }
 
     public void chunkUnloaded(int cx, int cz) {
         reads.chunkUnloaded(cx, cz);
+        products.deposits().chunkUnloaded(cx, cz);
         cells.columnUnloaded(cx, cz);
         int min = world.minY(), max = world.maxY();
         if (min != HostWorld.UNKNOWN && max != HostWorld.UNKNOWN)
@@ -1077,6 +1139,8 @@ public final class WorldRuntime implements AutoCloseable {
         // write was still queued would otherwise be missing from the world when it opens again.
         // A section this thread may not touch refuses its writes, and the receipts say so.
         writes.flushAll(world);
+        // tephra being booked into chunks goes back to the raster, which is saved
+        products.deposits().close();
         save();
         closed = true;
         jobs.clear();

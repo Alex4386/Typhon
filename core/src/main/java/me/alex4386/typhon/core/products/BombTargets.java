@@ -35,13 +35,26 @@ public final class BombTargets {
     private double[] px = new double[0], py = new double[0], pz = new double[0];
     private boolean[] sheltered = new boolean[0];
 
-    private static long pack(int y, BombImpact.Cladding cladding, boolean burns) {
-        return (long) y << 32 | (long) cladding.ordinal() << 1 | (burns ? 1 : 0);
+    /** What {@link #roofAt} answers for a column without a roof. */
+    public static final long NO_ROOF = Long.MIN_VALUE;
+    private static final long PITCHED = 1L << 16, SPANS = 1L << 17;
+
+    private static long pack(int y, BombImpact.Cladding cladding, boolean burns, boolean pitched, boolean spans) {
+        return (long) y << 32 | (spans ? SPANS : 0) | (pitched ? PITCHED : 0) | (long) cladding.ordinal() << 1 | (burns ? 1 : 0);
     }
 
-    /** The top block a player placed in a column: its Y, cladding and whether it burns. */
-    public synchronized void roof(int x, int z, int y, BombImpact.Cladding cladding, boolean burns) {
-        long chunk = Keys.column(x >> 4, z >> 4), key = Keys.column(x, z), value = pack(y, cladding, burns);
+    /** The top block a player placed in a column: its Y, cladding and whether it burns; flat, and over open space. */
+    public void roof(int x, int z, int y, BombImpact.Cladding cladding, boolean burns) {
+        roof(x, z, y, cladding, burns, false, true);
+    }
+
+    /**
+     * The top block a player placed in a column: its Y, cladding, whether it burns, whether it is pitched (stairs:
+     * 45°, products plan P7, the shedding of tephra by pitch), and whether it spans open space (the block under it
+     * is not ground, so it is a roof that carries what lies on it).
+     */
+    public synchronized void roof(int x, int z, int y, BombImpact.Cladding cladding, boolean burns, boolean pitched, boolean spans) {
+        long chunk = Keys.column(x >> 4, z >> 4), key = Keys.column(x, z), value = pack(y, cladding, burns, pitched, spans);
         Long2LongOpenHashMap columns = chunks.get(chunk);
         if (columns == null) chunks.put(chunk, columns = new Long2LongOpenHashMap());
         if (columns.containsKey(key) && columns.get(key) == value) return;
@@ -71,6 +84,31 @@ public final class BombTargets {
 
     public synchronized int roofCount() {
         return roofCount;
+    }
+
+    /** The roof of a column as reported ({@link #roofY} and the rest read it), or {@link #NO_ROOF}. */
+    public synchronized long roofAt(int x, int z) {
+        Long2LongOpenHashMap columns = chunks.get(Keys.column(x >> 4, z >> 4));
+        if (columns == null) return NO_ROOF;
+        long key = Keys.column(x, z);
+        return columns.containsKey(key) ? columns.get(key) : NO_ROOF;
+    }
+
+    public static int roofY(long roof) {
+        return (int) (roof >> 32);
+    }
+
+    public static BombImpact.Cladding cladding(long roof) {
+        return BombImpact.Cladding.of((int) (roof >>> 1 & 0x7fff));
+    }
+
+    /** Pitch of a roof (°): stairs 45, anything else flat. */
+    public static double pitchDeg(long roof) {
+        return (roof & PITCHED) != 0 ? 45 : 0;
+    }
+
+    public static boolean spans(long roof) {
+        return (roof & SPANS) != 0;
     }
 
     /** Whether a column has a roof now. */

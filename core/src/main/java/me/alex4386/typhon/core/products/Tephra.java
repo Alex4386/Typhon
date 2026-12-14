@@ -555,6 +555,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
             }
             l.next++;
             tilesLanded++;
+            if (landing != null) landing.landed(tx, tz);
             budget.work(AshRaster.CELLS);
         }
         return true;
@@ -577,6 +578,37 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         t[AshGround.WET * n + i] += m * l.wetShare;
         t[AshGround.FLUORIDE * n + i] += m * l.fluoridePerKg;
         t[AshGround.VOLUME * n + i] += m * l.volumePerKg;
+        // what the ledger has yet to take (P7): ash below 2 mm, lapilli from 2 mm on
+        double lapilli = lapilliShare(l.cls);
+        t[AshGround.BOOK_MASS * n + i] += m;
+        t[AshGround.BOOK_ASH_VOLUME * n + i] += m * (1 - lapilli) * l.volumePerKg;
+        t[AshGround.BOOK_LAPILLI_VOLUME * n + i] += m * lapilli * l.volumePerKg;
+        t[AshGround.BOOK_LAPILLI_MASS * n + i] += m * lapilli;
+        t[AshGround.BOOK_WET * n + i] += m * l.wetShare;
+        t[AshGround.BOOK_FLUORIDE * n + i] += m * l.fluoridePerKg;
+        t[AshGround.BOOK_SILICA * n + i] += m * l.silicaWt;
+    }
+
+    /**
+     * Share of a class that is lapilli, 2 mm and coarser (φ ≤ −1): whole bins centred at φ −2 and coarser, half of
+     * the bin centred at 2 mm (it spans φ −1.5 to −0.5), none of the finer bins or the aggregates (about 0.5 mm).
+     */
+    static double lapilliShare(int cls) {
+        if (cls == TephraFall.AGGREGATES) return 0;
+        double phi = TephraFall.phi(cls);
+        return phi <= -2 ? 1 : phi == -1 ? 0.5 : 0;
+    }
+
+    /** Told which tile landed, so the chunks there that are open book their share (P7). */
+    @FunctionalInterface
+    public interface Landing {
+        void landed(int tx, int tz);
+    }
+
+    private Landing landing;
+
+    public void landing(Landing landing) {
+        this.landing = landing;
     }
 
     /**

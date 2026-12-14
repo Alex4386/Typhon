@@ -10,7 +10,14 @@ import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.physics.EruptionClassifier.Style;
 import me.alex4386.typhon.core.physics.TephraFall;
 import me.alex4386.typhon.core.platform.Weather;
+import me.alex4386.typhon.core.deposit.DepositLedger;
+import me.alex4386.typhon.core.engine.BlockWriter;
+import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.products.AshDeposits;
 import me.alex4386.typhon.core.products.AshGround;
+import me.alex4386.typhon.core.products.BombTargets;
+import me.alex4386.typhon.core.testing.TestWorld;
+import me.alex4386.typhon.core.world.WorldReads;
 import me.alex4386.typhon.core.products.AshRaster;
 import me.alex4386.typhon.core.products.ApplyQueue;
 import me.alex4386.typhon.core.products.Solvers;
@@ -64,6 +71,16 @@ class PlumbingTephraTest {
             }
             queue.drain(StepBudget.unlimited());
             tephra.step(clock, StepBudget.unlimited());
+            if (books != null) books.step();
+        }
+
+        Books books;
+
+        /** Books what lands into a ledger over a flat world whose chunks {@code -n..n-1} are open. */
+        Books book(int n) {
+            books = new Books(this, n);
+            tephra.landing(books.deposits::landed);
+            return books;
         }
 
         void erupt(Style style, double hours, Runnable eachTick) {
@@ -136,6 +153,122 @@ class PlumbingTephraTest {
         public boolean loaded(int x, int z) {
             return Math.abs(x) < 256 && Math.abs(z) < 256;
         }
+    }
+
+    /** The deposits of a run: a flat world at 10 m a block, a ledger, and the chunks around the vent open. */
+    static class Books implements DepositLedger.Context {
+        final Run run;
+        final TestWorld world = new TestWorld();
+        final WorldReads reads = new WorldReads(world);
+        final DepositLedger ledger = new DepositLedger(reads, null, this);
+        final BlockWriter writer = new BlockWriter();
+        final AshDeposits deposits;
+
+        Books(Run run, int n) {
+            this.run = run;
+            world.ground(-16 * n, -16 * n, 16 * n - 1, 16 * n - 1, 60, 64);
+            ledger.writer = writer;
+            writer.receipt(BlockWriter.DEPOSIT, ledger::receipt);
+            deposits = new AshDeposits(run.ground, ledger, writer, new AshDeposits.World() {
+                @Override
+                public double clockS() {
+                    return run.clock;
+                }
+
+                @Override
+                public int floorY(int x, int z) {
+                    int f = reads.floorY(x, z, HostWorld.UNKNOWN);
+                    return reads.state(x, z) == HostWorld.STATE_OPEN ? f : AshDeposits.NO_FLOOR;
+                }
+
+                @Override
+                public int knownFloorY(int x, int z) {
+                    return floorY(x, z);
+                }
+
+                @Override
+                public int waterBlocks(int x, int z) {
+                    return 0;
+                }
+
+                @Override
+                public double metresPerBlock(int x, int z) {
+                    return 10;
+                }
+
+                @Override
+                public double rainMPerS(int x, int z) {
+                    return 0;
+                }
+
+                @Override
+                public double airC(int x, int z) {
+                    return 15;
+                }
+
+                @Override
+                public long roof(int x, int z) {
+                    return BombTargets.NO_ROOF;
+                }
+
+                @Override
+                public double displayM() {
+                    return 0.1;
+                }
+            });
+            writer.receipt(BlockWriter.ALTER, deposits::receipt);
+            for (int cx = -n; cx < n; cx++) for (int cz = -n; cz < n; cz++) deposits.chunkLoaded(cx, cz);
+        }
+
+        void step() {
+            writer.newTick(1_000_000);
+            deposits.step(StepBudget.unlimited());
+            ledger.drain(StepBudget.unlimited());
+            writer.flushAll(world);
+        }
+
+        /** Landed = booked into the ledger + kept on roofs + falling from them + still in the raster to book. */
+        void assertBooksClose() {
+            Tephra t = run.tephra;
+            double waiting = run.ground.total(AshGround.BOOK_MASS);
+            assertEquals(t.landedKg + t.intoWaterKg, deposits.bookedKg + deposits.roofKg + deposits.fallingKg + waiting,
+                    1e-9 * t.eruptedKg, "landed = booked + on roofs + falling + waiting in the raster");
+            assertEquals(0, deposits.due(), "every open chunk is booked");
+        }
+
+        @Override
+        public double clockS() {
+            return run.clock;
+        }
+
+        @Override
+        public double ambientC(int x, int z) {
+            return 15;
+        }
+
+        @Override
+        public double diffusivity() {
+            return 1e-6;
+        }
+    }
+
+    @Test
+    void whatLandsIsBookedIntoTheLedgerAndTheBooksStillClose() {
+        double[] booked = new double[2];
+        for (int i = 0; i < 2; i++) {
+            Run run = new Run(Runnable::run, 20);
+            Books books = run.book(4);
+            run.erupt(Style.PLINIAN, 1, () -> {});
+            run.settle(() -> {});
+            run.assertBooksClose();
+            books.assertBooksClose();
+            assertTrue(books.deposits.bookedKg > 0, "the open chunks booked tephra");
+            assertTrue(run.ground.total(AshGround.BOOK_MASS) > 0, "the closed ones wait");
+            booked[i] = books.deposits.bookedKg;
+            System.out.printf("booked %.4g kg in %d chunks; %.4g kg waits in the raster%n", books.deposits.bookedKg,
+                    books.deposits.chunksBooked, run.ground.total(AshGround.BOOK_MASS));
+        }
+        assertEquals(booked[0], booked[1], "the same run books the same");
     }
 
     /** A worker that runs what it is given only when told: a backlog on purpose. */

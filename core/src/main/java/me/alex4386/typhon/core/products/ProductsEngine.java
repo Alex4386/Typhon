@@ -63,10 +63,34 @@ public final class ProductsEngine implements Engine {
         return bombs;
     }
 
+    /**
+     * Share of the tephra phase the fall takes first (sums, landing); the deposits ({@link AshDeposits}) have what it
+     * leaves. An estimate, like the phase shares of D11.
+     */
+    public static final double TEPHRA_FALL_SHARE = 0.5;
+    /** The tephra's deposits and loads (P7); null until the world sets them. */
+    private AshDeposits deposits;
+
     /** Sets the tephra phases: the tephra phase's work. */
     public void tephra(Tephra tephra) {
         this.tephra = tephra;
-        phase(TEPHRA, tephra);
+        phase(TEPHRA, (clockS, budget) -> {
+            StepBudget fall = budget.part(deposits == null ? 1 : TEPHRA_FALL_SHARE);
+            tephra.step(clockS, fall);
+            budget.work((int) Math.min(Integer.MAX_VALUE, fall.units()));
+            if (deposits != null) deposits.step(budget);
+        });
+    }
+
+    /** Sets the tephra's deposits (P7): they take what lands from the tephra's raster. */
+    public void deposits(AshDeposits deposits) {
+        this.deposits = deposits;
+        if (tephra != null) tephra.landing(deposits::landed);
+    }
+
+    /** The tephra's deposits, or null. */
+    public AshDeposits deposits() {
+        return deposits;
     }
 
     /** The tephra phases, or null. */

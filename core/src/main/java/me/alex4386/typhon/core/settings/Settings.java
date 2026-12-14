@@ -64,6 +64,15 @@ public final class Settings {
             "scale.lavaDisplayThickness", Apply.LIVE, Scope.VOLCANO, 0.01, 1000, 2.5, "m",
             "Real thickness of molten lava that is shown as one block"));
 
+    /**
+     * Real thickness of fallen tephra that is shown as one block (decision D5, products plan P7): a display
+     * scale, like the lava's. Thinner ash is only drawn (the mod; the ash-fog biome, P9). An estimate of what reads
+     * well: 0.1 m, about where weak roofs begin to fail under wet ash (Spence et al. 2005).
+     */
+    public static final Setting SCALE_ASH_DISPLAY_THICKNESS = register(Setting.number("scale.ashDisplayThickness",
+            Apply.LIVE, Scope.WORLD, 1e-4, 1000, 0.1, "m",
+            "Real thickness of fallen ash and lapilli that is shown as one block"));
+
     /** Physical seconds per server tick. */
     public static final Setting SCALE_TIME = register(Setting.number("scale.time",
             Apply.LIVE, Scope.VOLCANO, 0.001, 1_000_000, 3.6, "s/tick",

@@ -37,6 +37,7 @@ Every setting is looked up through four layers:
 | `scale.meltSourceDepth` | auto: `scale.underground × (scale.datumY − lava level)` | m | pinned | world | The real depth that the lava at the bottom of the world stands for, measured from the datum: where the deep source of every volcano of the world lies. It follows from the underground scale and the height of the world (a vanilla overworld: 40 × 117 = 4680 m; a height-extended world is deeper). Set it only to give a world a fixed depth instead; `scale.underground` is then derived from it. |
 | `scale.underground` | auto: 40, or `scale.meltSourceDepth / (scale.datumY − lava level)` where that depth is set | m/block | pinned | volcano | Real metres per block of depth below the datum. 40 m per block in every world puts the bottom of a vanilla overworld (sea level 63, lava at Y −54) about 4.7 km down, the depth of a shallow crustal reservoir, and keeps one block of rock the same thickness whatever the world's height. |
 | `scale.lavaDisplayThickness` | 2.5 | m | live | volcano | The real thickness of molten lava that is shown as one full block. Real basalt flows are 1 to 5 m thick; at 10 m per block they would never be visible without this. It changes what is shown, not how much rock is left behind. |
+| `scale.ashDisplayThickness` | 0.1 | m | live | world | Real thickness of fallen ash and lapilli that is shown as one block. The first block shows once the ash is this thick, the next ones each time it grows by a block's length. Thinner ash shows no block, but it is kept and counted. It changes what is shown, not how much ash lies there or what it weighs on roofs. |
 | `scale.time` | 3.6 | s/tick | live | volcano | Physical seconds per server tick. 3.6 makes one Minecraft day one real day (72 times real time); 0.05 is real time. |
 | `scale.volume` | 1 | × | pinned | volcano | Real m³ per m³ of block space. 1 is physical; above 1 the same eruption builds a smaller edifice. |
 | `speed.heatConduction` | 1 | × | live | volcano | Physical. Scales the conductivity of rock in the heat field and nothing else, so on its own it changes how fast intrusions freeze against their supply. |
@@ -175,6 +176,7 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `scale.meltSourceDepth` | 1 to 1000000 |
 | `scale.underground` | 0.01 to 100000 |
 | `scale.lavaDisplayThickness` | 0.01 to 1000 |
+| `scale.ashDisplayThickness` | 0.0001 to 1000 |
 | `scale.time` | 0.001 to 1000000 |
 | `scale.volume` | 0.000001 to 1000000 |
 | `speed.*` | 0 to 1000000000 |

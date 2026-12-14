@@ -31,7 +31,14 @@ public enum Alteration {
     /** As {@link #CONTACT_AUREOLE}, hot enough through the block to recrystallise quartz: sandstone becomes quartzite. */
     CONTACT_INNER,
     /** Acid gas turned most of the rock to clay: rock becomes argillic rock (AlterationTable#product). */
-    ARGILLIZE;
+    ARGILLIZE,
+    /**
+     * The load on a player's roof passed what it carries (products plan P7): the block a player placed there
+     * breaks. Only a block a player placed: the host leaves anything else.
+     */
+    COLLAPSE,
+    /** Tephra on a crop past what it survives (products plan P7): the crop plant goes; its farmland stays. Nothing else. */
+    CROP_LOSS;
 
     private static final Alteration[] VALUES = values();
 

@@ -137,6 +137,11 @@ public final class BombImpact {
         return apparent ? 1 : metresPerBlock * metresPerBlock;
     }
 
+    /** Whether a block is a pitched roof, by its id: stairs, 45°. Hosts ask it as they record a player's block. */
+    public static boolean pitched(String blockId) {
+        return blockId != null && blockId.endsWith("_stairs");
+    }
+
     /** The cladding a block stands for, by its id ("minecraft:glass_pane"). Hosts ask it as they record a player's block. */
     public static Cladding cladding(String blockId) {
         String id = blockId.toLowerCase(Locale.ROOT);

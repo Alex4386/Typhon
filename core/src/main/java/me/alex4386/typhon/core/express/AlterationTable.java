@@ -37,7 +37,7 @@ public final class AlterationTable {
         return switch (op) {
             case BAKE, KILL_TREE -> Plants.KILL;
             case CONTACT, CONTACT_AUREOLE, CONTACT_INNER, BURN_TREE -> Plants.REMOVE;
-            case OXIDIZE, SCORCH, KILL_PLANT, MELT_SNOW, EVAPORATE, ARGILLIZE -> Plants.KEEP;
+            case OXIDIZE, SCORCH, KILL_PLANT, MELT_SNOW, EVAPORATE, ARGILLIZE, COLLAPSE, CROP_LOSS -> Plants.KEEP;
         };
     }
 
@@ -49,7 +49,7 @@ public final class AlterationTable {
     public static boolean herbs(Alteration op) {
         return switch (op) {
             case BAKE, CONTACT, CONTACT_AUREOLE, CONTACT_INNER, KILL_PLANT, KILL_TREE, BURN_TREE -> true;
-            case OXIDIZE, SCORCH, MELT_SNOW, EVAPORATE, ARGILLIZE -> false;
+            case OXIDIZE, SCORCH, MELT_SNOW, EVAPORATE, ARGILLIZE, COLLAPSE, CROP_LOSS -> false;
         };
     }
 
@@ -152,7 +152,7 @@ public final class AlterationTable {
             case SCORCH -> scorch(name);
             case MELT_SNOW -> melt(name);
             case EVAPORATE -> name.equals("water") ? "air" : null;
-            case KILL_PLANT, KILL_TREE, BURN_TREE, ARGILLIZE -> null;
+            case KILL_PLANT, KILL_TREE, BURN_TREE, ARGILLIZE, COLLAPSE, CROP_LOSS -> null;
         };
         return to == null ? null : NS + to;
     }

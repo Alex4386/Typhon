@@ -59,4 +59,37 @@ class TephraBenchmark {
         }
         report.write();
     }
+
+    /**
+     * What booking costs on the world thread (products plan P7): the tephra of a Plinian run taken from the raster
+     * into the ledger, column by column, with the ledger's block writes, over 16 × 16 open chunks.
+     */
+    @Test
+    void bookingIntoChunks() throws IOException {
+        BenchmarkReport report = new BenchmarkReport("TephraBenchmark-booking", String.format("%-10s %8s %12s %12s %12s", "rate kg/s",
+                "bookings", "booked kg", "µs/booking", "booking ms"));
+        for (int pass = 0; pass < 2; pass++) {
+            for (double rate : new double[] {3e6, 3e8}) {
+                long[] nanos = {0};
+                PlumbingTephraTest.Run run = new PlumbingTephraTest.Run(Runnable::run, 15);
+                PlumbingTephraTest.Books books = new PlumbingTephraTest.Books(run, 8) {
+                    @Override
+                    void step() {
+                        long t0 = System.nanoTime();
+                        super.step();
+                        nanos[0] += System.nanoTime() - t0;
+                    }
+                };
+                run.books = books;
+                run.tephra.landing(books.deposits::landed);
+                run.erupt(Style.PLINIAN, rate, 2, () -> {});
+                run.settle(() -> {});
+                books.assertBooksClose();
+                double perChunk = nanos[0] / 1e3 / Math.max(1, books.deposits.chunksBooked);
+                if (pass == 1) report.row("%-10.0e %8d %12.4g %12.1f %12.1f", rate, books.deposits.chunksBooked, books.deposits.bookedKg, perChunk,
+                        nanos[0] / 1e6);
+            }
+        }
+        report.write();
+    }
 }

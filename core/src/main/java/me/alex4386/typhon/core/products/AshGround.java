@@ -15,8 +15,12 @@ import java.io.IOException;
  * The region layer {@code ash.ground}: the tephra that fell on the world, as an {@link AshRaster} of
  * {@link #CHANNELS} channels per cell (products plan P6). Per cell: the mass of each size class (kg), and
  * with it the silica (kg·wt%, so the mass-weighted silica is {@code SILICA / mass}), the mass that fell
- * wet (kg), the soluble fluoride on it (kg) and the clasts' own volume (m³). The block writes, roof loads
- * and the ash fog read it (P7, P9); this step only fills it.
+ * wet (kg), the soluble fluoride on it (kg) and the clasts' own volume (m³). The ash fog reads it (P9).
+ *
+ * <p>The channels from {@link #BOOK_MASS} on hold what landed and is not booked into the deposit ledger
+ * yet (P7, {@link AshDeposits}): its mass, ash and lapilli volume, lapilli mass, wet mass, fluoride and
+ * silica × mass. A cell is one chunk (16 blocks), so a chunk takes its share when it is open, and a chunk
+ * that is not open keeps it until it loads: the catch-up on load.
  *
  * <p>Mass, not thickness: vents of different scales may share a cell. A deposit's thickness is its
  * clast volume over the packing and the cell's area at the reader's scale.
@@ -28,7 +32,11 @@ import java.io.IOException;
  */
 public final class AshGround implements RegionLayer<AshGround.Region> {
     /** Channels after the size classes: silica × mass, wet mass, soluble fluoride, clast volume. */
-    public static final int SILICA = TephraFall.CLASSES, WET = SILICA + 1, FLUORIDE = WET + 1, VOLUME = FLUORIDE + 1, CHANNELS = VOLUME + 1;
+    public static final int SILICA = TephraFall.CLASSES, WET = SILICA + 1, FLUORIDE = WET + 1, VOLUME = FLUORIDE + 1;
+    /** Landed and not booked into the ledger yet: mass, ash and lapilli clast volume, lapilli mass, wet mass, fluoride, silica × mass. */
+    public static final int BOOK_MASS = VOLUME + 1, BOOK_ASH_VOLUME = BOOK_MASS + 1, BOOK_LAPILLI_VOLUME = BOOK_ASH_VOLUME + 1,
+            BOOK_LAPILLI_MASS = BOOK_LAPILLI_VOLUME + 1, BOOK_WET = BOOK_LAPILLI_MASS + 1, BOOK_FLUORIDE = BOOK_WET + 1, BOOK_SILICA = BOOK_FLUORIDE + 1,
+            BOOKS = BOOK_SILICA - BOOK_MASS + 1, CHANNELS = BOOK_SILICA + 1;
     /** Blocks per stored region's side, as a shift; tiles per side and per region. */
     static final int SHIFT = 11, SIDE_BLOCKS = 1 << SHIFT, TILES_PER_SIDE = 1 << SHIFT - AshRaster.TILE_SHIFT, TILES = TILES_PER_SIDE * TILES_PER_SIDE;
 
@@ -97,6 +105,61 @@ public final class AshGround implements RegionLayer<AshGround.Region> {
         return sum;
     }
 
+    /** The cell index in its tile of the chunk {@code cx, cz} (a cell is a chunk). */
+    static int cellOfChunk(int cx, int cz) {
+        return (cz & AshRaster.SIDE - 1) * AshRaster.SIDE + (cx & AshRaster.SIDE - 1);
+    }
+
+    /** What a chunk has to book (kg) without reading the disk: −1 while its region is not in memory (its read is started). */
+    public double toBook(int cx, int cz) {
+        int tx = cx >> AshRaster.TILE_SHIFT - AshRaster.CELL_SHIFT, tz = cz >> AshRaster.TILE_SHIFT - AshRaster.CELL_SHIFT;
+        if (!ready(tx, tz)) return -1;
+        AshRaster.Tile t = tile(tx, tz);
+        return t == null ? 0 : t.cell(BOOK_MASS, cellOfChunk(cx, cz));
+    }
+
+    /** Tephra in a chunk's cell (kg), or −1 while its region is not in memory. */
+    public double massOfChunk(int cx, int cz) {
+        int tx = cx >> AshRaster.TILE_SHIFT - AshRaster.CELL_SHIFT, tz = cz >> AshRaster.TILE_SHIFT - AshRaster.CELL_SHIFT;
+        if (!ready(tx, tz)) return -1;
+        return massKg(cx << AshRaster.CELL_SHIFT, cz << AshRaster.CELL_SHIFT);
+    }
+
+    /**
+     * Takes what a chunk has to book into {@code out} ({@link #BOOKS} values from {@link #BOOK_MASS} on) and clears
+     * it. The tile's coarse share is spread over its cells first, so the other chunks keep theirs. Ask
+     * {@link #toBook} first: the region must be in memory.
+     */
+    public void takeBooking(int cx, int cz, double[] out) {
+        int tx = cx >> AshRaster.TILE_SHIFT - AshRaster.CELL_SHIFT, tz = cz >> AshRaster.TILE_SHIFT - AshRaster.CELL_SHIFT;
+        AshRaster.Tile t = tile(tx, tz);
+        java.util.Arrays.fill(out, 0);
+        if (t == null) return;
+        tileForWrite(tx, tz);
+        double[] cells = t.cells(CHANNELS);
+        int c = cellOfChunk(cx, cz);
+        for (int i = 0; i < BOOKS; i++) {
+            int ch = BOOK_MASS + i;
+            double coarse = t.coarse[ch];
+            if (coarse != 0) {
+                for (int k = 0; k < AshRaster.CELLS; k++) cells[ch * AshRaster.CELLS + k] += coarse / AshRaster.CELLS;
+                t.coarse[ch] = 0;
+            }
+            out[i] = cells[ch * AshRaster.CELLS + c];
+            cells[ch * AshRaster.CELLS + c] = 0;
+        }
+    }
+
+    /** Gives back {@code share} of a taking a chunk could not book (it closed meanwhile): it books it when it opens again. */
+    public void giveBack(int cx, int cz, double[] taken, double share) {
+        if (!(share > 0)) return;
+        int tx = cx >> AshRaster.TILE_SHIFT - AshRaster.CELL_SHIFT, tz = cz >> AshRaster.TILE_SHIFT - AshRaster.CELL_SHIFT;
+        AshRaster.Tile t = tileForWrite(tx, tz);
+        double[] cells = t.cells(CHANNELS);
+        int c = cellOfChunk(cx, cz);
+        for (int i = 0; i < BOOKS; i++) cells[(BOOK_MASS + i) * AshRaster.CELLS + c] += taken[i] * share;
+    }
+
     /** Sum of a channel over the regions written in this session that are in memory (tests and books). */
     public double total(int channel) {
         double sum = 0;
@@ -121,7 +184,7 @@ public final class AshGround implements RegionLayer<AshGround.Region> {
 
     @Override
     public int version() {
-        return 1;
+        return 2;
     }
 
     @Override
