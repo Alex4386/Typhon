@@ -206,8 +206,6 @@ public class VolcanoAutoStart {
     private record Polled(String conduit, EruptionDriver.Tick tick, double seconds, Magma magma, boolean erupting) {}
 
     public void step() {
-        if (volcano.mainVent.builder.isRunning()) return;
-
         Plumbing plumbing = plumbing();
         GeoScale scale = getScale();
         List<Polled> polled = new ArrayList<>();

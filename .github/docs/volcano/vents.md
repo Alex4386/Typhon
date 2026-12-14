@@ -64,6 +64,6 @@ No command sets it, and it can change as a reservoir forms or dies.
 | `/volcano <v> vent <vent> extend <duration\|indefinite>` | Change how long a guided eruption runs. |
 | `/volcano <v> vent <vent> goto [summit] [player]` | Teleport to the vent or its summit. |
 | `/volcano <v> vent <vent> cool` | Freeze this vent's lava. |
-| `/volcano <v> vent <vent> build [off\|height <y>]` | The [builder](./builder.md). |
+| `/volcano <v> campaign start [vent] <goal> [phases...]` | A [campaign](./campaign.md) at the vent. |
 
 All commands are listed in [Commands](../commands.md).

@@ -35,7 +35,7 @@ Typhon simulates volcanic activity based on real geological processes, trying to
 * **[Caldera Formation](caldera.md)**: Large volcanic crater formation
 * **[Lateral Blasts](lateral_blast.md)**: Directed explosive eruptions
 * **[Ecological Succession](succession.md)**: Vegetation recovery on volcanic terrain
-* **[Volcano Building](builder.md)**: Automated volcano construction
+* **[Campaigns](campaign.md)**: A goal and a plan of eruptions
 
 ## Quickstart Guides
 * [Create and Erupt Your First Volcano](./tips/volcano-quickstart.md)
@@ -45,7 +45,7 @@ Typhon simulates volcanic activity based on real geological processes, trying to
 ## Detailed Documentation
 - [Volcanic Ash](ash.md)
 - [Volcanic Bombs](bombs.md)
-- [Volcano Building](builder.md)
+- [Campaigns](campaign.md)
 - [Caldera Formation](caldera.md)
 - [Configuration Options](config_nodes.md)
 - [Eruption Mechanics](eruption.md)

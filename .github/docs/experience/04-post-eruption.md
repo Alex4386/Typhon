@@ -376,7 +376,7 @@ You've now experienced the complete volcanic cycle:
 
 **For more advanced features:**
 - [Multiple Vents](../volcano/vents.md) - Create complex volcanic systems
-- [Volcano Builder](../volcano/builder.md) - Automatically construct realistic volcanoes
+- [Campaigns](../volcano/campaign.md) - Build a volcano to a goal with a plan of eruptions
 - [Lateral Blast](../volcano/lateral_blast.md) - Catastrophic sideways eruptions
 - [Caldera Formation](../volcano/caldera.md) - Massive collapse events
 - [Configuration](../volcano/config_nodes.md) - Fine-tune all parameters

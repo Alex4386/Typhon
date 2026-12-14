@@ -78,7 +78,6 @@ public class VolcanoVent {
     public VolcanoLandslide landslide = new VolcanoLandslide(this);
 
     public VolcanoVentSurtseyan surtseyan = new VolcanoVentSurtseyan(this);
-    public VolcanoVentBuilder builder = new VolcanoVentBuilder(this);
 
     public boolean enableSuccession = true;
     public double successionProbability = 0.05;
@@ -223,7 +222,6 @@ public class VolcanoVent {
         tremor.initialize();
         bombs.initialize();
         landslide.initialize();
-        builder.initialize();
 
         volcano.logger.log(VolcanoLogClass.VENT, "Started" + " up vent " + name);
     }
@@ -246,7 +244,6 @@ public class VolcanoVent {
 
         bombs.shutdown();
         landslide.shutdown();
-        builder.shutdown();
 
         volcano.logger.log(VolcanoLogClass.VENT, "Shutted down vent " + name);
     }

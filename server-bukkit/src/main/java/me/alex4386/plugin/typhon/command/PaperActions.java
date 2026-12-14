@@ -11,7 +11,6 @@ import me.alex4386.plugin.typhon.volcano.Volcano;
 import me.alex4386.plugin.typhon.volcano.ash.VolcanoPyroclasticFlow;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
-import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentBuilderType;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentType;
 import me.alex4386.typhon.core.command.Arg;
 import me.alex4386.typhon.core.command.Args;
@@ -44,7 +43,7 @@ import java.util.Locale;
 
 /**
  * What the Paper plugin does for the core's commands: its worlds and global settings, its volcano
- * objects around the core's, the plugin's own engines (bombs, flows, caldera, landslide, builder,
+ * objects around the core's, the plugin's own engines (bombs, flows, caldera, landslide,
  * recovery), Gaia, the answers of /typhon web and the inspect line. The manual triggers of the engines
  * ({@code erupt ...}) are the legacy ones, kept as they were until the products stage replaces them.
  */
@@ -324,7 +323,6 @@ public final class PaperActions implements CommandHost {
             case COLLAPSE -> collapse(args);
             case SLIDE -> slide(sender, args);
             case QUAKE -> quake(args);
-            case BUILD -> build(args);
             case RECOVER_TOOL -> recoverTool(sender, args);
             case RECOVER -> recover(sender, args);
             case WEB -> web(sender, args);
@@ -464,26 +462,6 @@ public final class PaperActions implements CommandHost {
         Block at = TyphonUtils.getHighestRocklikes(vent.location.getBlock());
         vent.tremor.quake(new SeismicEvent(at.getX(), at.getY(), at.getZ(), magnitude));
         return Reply.of().line("A magnitude %.1f quake under vent %s.", magnitude, vent.getName() == null ? "main" : vent.getName()).build();
-    }
-
-    private Reply build(Args args) throws CommandException {
-        VolcanoVent vent = vent(args);
-        String action = args.word("action");
-        if ("off".equals(action)) {
-            vent.builder.setEnabled(false);
-            return Reply.of().line("The builder is off.").build();
-        }
-        if ("height".equals(action)) {
-            if (!args.has("y")) throw new CommandException("give the height: build height <y>");
-            vent.builder.setType(VolcanoVentBuilderType.Y_THRESHOLD);
-            vent.builder.setArguments(new String[] {Integer.toString(args.get("y"))});
-            vent.builder.setEnabled(true);
-            return Reply.of().line("The builder erupts until the summit reaches Y %d.", (int) args.get("y")).build();
-        }
-        Reply.Builder b = Reply.of().line("Builder: %s, %s.", vent.builder.getType() == null ? "not set" : vent.builder.getType().getName(),
-                vent.builder.isRunning() ? "on" : "off");
-        if (vent.builder.getArgumentMap() != null) vent.builder.getArgumentMap().forEach((k, value) -> b.line("  %s = %s", k, value));
-        return b.build();
     }
 
     private Reply recoverTool(Sender sender, Args args) throws CommandException {

@@ -1,47 +1,30 @@
 [<  Return to Typhon Docs](/DOCS.md)  
-[<< Return to Builder Docs](../builder.md)  
+[<< Return to Campaign Docs](../campaign.md)  
 
 # Build a Stratovolcano
-Stratovolcano is a type of volcano that is built by alternating layers of lava flows, ash, and other volcanic debris.
+A stratovolcano is built of alternating layers of lava flows, ash and other volcanic debris.
 
-In Typhon Plugin, you can build a stratovolcano by using the builder feature., which allows automatically stop erupting when the y-level of the volcano reaches the threshold.  
+In Typhon you can build one with a [campaign](../campaign.md): it erupts until the summit reaches
+a height, then lets the eruption end.
 
 ## Building the shield basin of the volcano
-Suppose you want to create a volcano with a height of `200` (`y=264`) from the `y=64`.  
+Suppose you want a volcano `200` blocks high (`y=264`) from `y=64`.
 
-Due to hawaiian eruption having fluid lava, the slope of the hawaiian eruption is likely to be `1/3`.
+Hawaiian lava is fluid and builds gentle slopes. Most of the basin is hidden later under the cone,
+so make the basin about `2/3` of the total height: `200 * 2/3 = 133`, so up to `y=197`.
 
-Usually the basin of the volcano have `1/2` of the total height., and considering the part of the basin will be hidden by the cone on the top, the height of the basin should be `2/3` of the total height.
-
-Thus, the height of the basin should be `200 * 2/3 = 133`., so the y-level of the basin should be `133 + 64 = 197`.
-
-1. `/volcano <name> vent main set vent.shape crater`  
+1. `/volcano <name> mode guided`
+2. `/volcano <name> vent main set vent.shape crater`  
    A crater vent for the basin.
-2. `/volcano <name> vent main set eruption.style hawaiian`
-   Ask for Hawaiian eruptions for the basin (guided mode).
-3. `/volcano <name> vent main build height 197`  
-   Build up to Y `197` for the basin.
-4. `/volcano <name> start`
-   Start the eruption.
-
-The volcano will automatically stop erupting when the y-level of the volcano reaches the threshold., Now you can build the cone on top of the basin.
+3. `/volcano <name> campaign start height:197 hawaiian/indefinite`  
+   Hawaiian eruptions until the summit is at Y `197`.
 
 ## Building the andesite top of the volcano
-For the andesite top, the y_threshold should be `64 + 200 = 264`.
+For the top, erupt Vulcanian eruptions until `y=264`, with reposes between them:
 
-1. `/volcano <name> vent main set eruption.style vulcanian`  
-   Ask for Vulcanian eruptions for the andesite top.
-2. `/volcano <name> vent main build height 264`
-    Build up to Y `264` for the andesite top.
-3. `/volcano <name> start`
-    Start the eruption.
+1. `/volcano <name> campaign start height:264 vulcanian/2h repose/1d vulcanian/2h repose/1d vulcanian/indefinite`
 
-
-## Disabling the builder
-To disable the builder, you need to run the following command:
-```
-/volcano <name> vent main build off
-```
+`/volcano <name> campaign` shows how far it got; `/volcano <name> campaign cancel` stops planning.
 
 # Other Tips
 - [Building a Stratovolcano that reaches the sky](./build_stratovolcano_sky.md)
