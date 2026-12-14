@@ -117,14 +117,19 @@ public final class BombImpact {
     }
 
     /**
-     * The area a player presents to clasts falling at {@code sinFromVertical} (m²): the body's top and
-     * side projections; at world scale the hitbox's at the block length.
+     * The ground area over which a clast falling at {@code sinFromVertical} hits a player (m²): the
+     * body's top plus its side, seen through the ground. The clasts n per m² of ground are a flux
+     * through a horizontal plane; through the body's side, a vertical plane, the same clasts are
+     * n tan θ per m². So the hits are n (A_top + A_side tan θ). At world scale the hitbox's areas at the
+     * block length. A clast moving flat never crosses the ground: 0 there.
      */
     public static double playerAreaM2(double sinFromVertical, boolean apparent, double metresPerBlock) {
         double s = Math.clamp(sinFromVertical, 0, 1), c = Math.sqrt(1 - s * s);
-        if (apparent) return BODY_TOP_M2 * c + BODY_SIDE_M2 * s;
+        if (!(c > 0)) return 0;
+        double tan = s / c;
+        if (apparent) return BODY_TOP_M2 + BODY_SIDE_M2 * tan;
         double w = HITBOX_WIDTH * metresPerBlock, h = HITBOX_HEIGHT * metresPerBlock;
-        return w * w * c + w * h * s;
+        return w * w + w * h * tan;
     }
 
     /** The area of a built block's top face a clast can hit (m²): 1 m² at the apparent scale (D6), else the block's face. */

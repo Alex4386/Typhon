@@ -52,7 +52,10 @@ class BombImpactTest {
         assertEquals(1, BombImpact.roofAreaM2(true, 10));
         assertEquals(100, BombImpact.roofAreaM2(false, 10));
         assertEquals(BombImpact.BODY_TOP_M2, BombImpact.playerAreaM2(0, true, 10), 1e-12, "from above: the shoulders");
-        assertEquals(BombImpact.BODY_SIDE_M2, BombImpact.playerAreaM2(1, true, 10), 1e-12, "from the side: the body");
+        double sin45 = Math.sqrt(0.5);
+        assertEquals(BombImpact.BODY_TOP_M2 + BombImpact.BODY_SIDE_M2, BombImpact.playerAreaM2(sin45, true, 10), 1e-12,
+                "at 45°: the side takes as many clasts per m² as the ground (tan θ = 1)");
+        assertEquals(0, BombImpact.playerAreaM2(1, true, 10), "a clast moving flat never comes down");
         assertEquals(36, BombImpact.playerAreaM2(0, false, 10), 1e-9, "the hitbox's top at 10 m a block");
         assertEquals(10, BombImpact.damageHp(100), 1e-12, "a heart per 20 J");
     }
