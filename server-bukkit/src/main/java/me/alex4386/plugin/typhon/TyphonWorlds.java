@@ -112,6 +112,7 @@ public final class TyphonWorlds implements Listener {
         taskId = -1;
         TyphonEffects.shutdown();
         TyphonPlacedBlocks.shutdown();
+        TyphonTerrain.forget(null);
         if (listener != null) HandlerList.unregisterAll(listener);
         listener = null;
         for (UUID id : new ArrayList<>(worlds.keySet())) {
@@ -644,6 +645,7 @@ public final class TyphonWorlds implements Listener {
         serving.remove(event.getWorld().getUID());
         TyphonHost.forget(event.getWorld());
         TyphonInspect.worldUnloaded(event.getWorld().getUID());
+        TyphonTerrain.forget(event.getWorld().getUID());
         if (runtime == null) return;
         for (Volcano volcano : volcanoesOf(runtime)) {
             volcano.shutdown(false);

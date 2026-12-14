@@ -80,6 +80,12 @@ final class TyphonTerrain {
         }
     }
 
+    /** Drops what was kept of a world's generator: the world unloaded, or the plugin stops. Null: every world. */
+    static void forget(java.util.UUID world) {
+        if (world == null) HEIGHTS.clear();
+        else HEIGHTS.remove(world);
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static Height resolveHeight(World world) {
         try {
