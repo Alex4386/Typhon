@@ -29,7 +29,7 @@ import java.util.List;
  * the live objects that file describes. Made by {@link WorldRuntime#create} or read by
  * {@link WorldRuntime#open}; used from the runtime's thread.
  */
-public final class WorldVolcano {
+public final class WorldVolcano implements me.alex4386.typhon.core.plumbing.Campaign.Host {
     public final WorldRuntime world;
     /** uid, name, vent and {@code enabled}; the other sections are written from the live objects at each save. */
     public final VolcanoRecord record;
@@ -75,6 +75,7 @@ public final class WorldVolcano {
         p.onFlank = this::flank;
         p.onFocused = this::focused;
         p.onDead = this::dead;
+        p.campaignHost = this;
         return p;
     }
 
@@ -339,14 +340,7 @@ public final class WorldVolcano {
      * the vent's {@code lava.supply}, as much comes in from below as erupts, until {@code stop}.
      */
     public ConduitState openManual(String vent) {
-        Vent v = vent(vent);
-        if (v == null) return null;
-        double flux = plumbing.manualFluxM3PerS;
-        plumbing.manualFluxM3PerS = ventFlux(vent);
-        ConduitState c = plumbing.open(vent, v.x(), ventFloor(v), v.z(), Plumbing.FeedChoice.MANUAL);
-        plumbing.manualFluxM3PerS = flux;
-        if (c != null && c.manual != null) c.manual.keepStyle = ventKeepStyle(vent);
-        return c;
+        return openManual(vent, Double.NaN);
     }
 
     /** Why {@link #openManual} or {@link #openReservoir} would open nothing at a vent, or null. */
@@ -362,6 +356,7 @@ public final class WorldVolcano {
     }
 
     /** What a guided start at a vent solves for (see {@link Plumbing#planGuided}); the solve may then run on a worker. */
+    @Override
     public Plumbing.GuidedPlan planGuided(String vent, me.alex4386.typhon.core.physics.EruptionClassifier.Style style, double intensityKgPerS,
                                           double durationS) {
         Vent v = vent(vent);
@@ -369,6 +364,7 @@ public final class WorldVolcano {
     }
 
     /** Applies a solved guided start (see {@link Plumbing#applyGuided}); null when the volcano changed under the plan. */
+    @Override
     public Plumbing.GuidedStart applyGuided(String vent, Plumbing.GuidedPlan plan, Plumbing.GuidedSolve solved) {
         Plumbing.GuidedStart start = plumbing.applyGuided(plan, solved);
         if (start != null && start.conduit() != null && start.conduit().feed() instanceof me.alex4386.typhon.core.plumbing.GuidedFeed guided)
@@ -384,6 +380,64 @@ public final class WorldVolcano {
         if (start.conduit() != null && start.conduit().feed() instanceof me.alex4386.typhon.core.plumbing.GuidedFeed guided)
             guided.keepStyle = ventKeepStyle(vent);
         return start;
+    }
+
+    // ---- what a campaign reads and opens through ----
+
+    @Override
+    public ConduitState openManual(String vent, double fluxM3PerS) {
+        Vent v = vent(vent);
+        if (v == null) return null;
+        double flux = plumbing.manualFluxM3PerS;
+        plumbing.manualFluxM3PerS = fluxM3PerS == fluxM3PerS ? fluxM3PerS : ventFlux(vent);
+        ConduitState c = plumbing.open(vent, v.x(), ventFloor(v), v.z(), Plumbing.FeedChoice.MANUAL);
+        plumbing.manualFluxM3PerS = flux;
+        if (c != null && c.manual != null) c.manual.keepStyle = ventKeepStyle(vent);
+        return c;
+    }
+
+    @Override
+    public String whyNotOpen(String vent) {
+        return whyNotOpen(vent, Plumbing.FeedChoice.MANUAL);
+    }
+
+    @Override
+    public int[] ventXZ(String vent) {
+        Vent v = vent(vent);
+        return v == null ? null : new int[] {v.x(), v.z()};
+    }
+
+    /** The surface model's tops over the disc: a map lookup each, read once when a campaign starts; deposits keep it after that. */
+    @Override
+    public double summitY(String vent, int radius) {
+        Vent v = vent(vent);
+        if (v == null) return Double.NaN;
+        int best = Integer.MIN_VALUE;
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                if (dx * dx + dz * dz > radius * radius) continue;
+                best = Math.max(best, world.surface.topY(v.x() + dx, v.z() + dz, Integer.MIN_VALUE));
+            }
+        }
+        return best == Integer.MIN_VALUE ? Double.NaN : best;
+    }
+
+    @Override
+    public double lavaLengthM(String vent) {
+        LavaField field = lava(vent);
+        return field == null ? 0 : field.stats().lengthM();
+    }
+
+    @Override
+    public boolean lavaAt(String vent, int x, int z) {
+        LavaField field = lava(vent);
+        if (field != null && field.thicknessM(x, z) > 0) return true;
+        return world.lava.lavaRock(x, z, new int[2]) == 1;
+    }
+
+    @Override
+    public int seaLevel() {
+        return world.world.seaLevel();
     }
 
     /**

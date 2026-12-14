@@ -128,6 +128,10 @@ public final class Plumbing {
     public double manualFluxM3PerS;
     /** Hold: no new dike leaves this volcano's bodies. */
     public boolean holdDikes;
+    /** The campaign at one of the vents, or null; saved with the plumbing. */
+    private Campaign campaign;
+    /** What the campaign reads of the world and opens through; null where the plumbing has no world (the campaign waits). */
+    public Campaign.Host campaignHost;
     private int nextSheet = 1, flankCount;
     /** Times a dike was due and the cap on molten dikes (or the hold) kept the pressure in the body instead. */
     public long dikeCapHits;
@@ -352,6 +356,12 @@ public final class Plumbing {
             }
         }
         events.add(e);
+    }
+
+    /** A roof collapse is told to the campaign before it is queued (the host may drain it first). */
+    private void collapsed(PlumbingEvent.RoofCollapse e) {
+        if (campaign != null) campaign.collapsed(e.volumeM3());
+        event(e);
     }
 
     /**
@@ -1012,6 +1022,40 @@ public final class Plumbing {
         else if (c.feed instanceof Reservoir r) r.heldSupplyM3PerS = recharge;
         c.guidedTargetS = indefinite ? Double.POSITIVE_INFINITY : c.system.eruptionElapsedS + durationS;
         return new Extension(true, remaining, recharge, note);
+    }
+
+    /**
+     * Lets a running guided eruption end by physics: its held recharge is taken away, it does not
+     * repeat, and its target is now. The feed's pressure then falls along its own decline until the
+     * conduit carries no more; nothing is cut off. False where no guided eruption runs at the vent.
+     */
+    public boolean wane(String vent) {
+        ConduitState c = conduit(vent);
+        if (c == null || c.guidedStyle == null) return false;
+        c.guidedPlugPa = Double.NaN;
+        c.guidedTargetS = c.system.eruptionElapsedS;
+        if (c.feed instanceof GuidedFeed solved) solved.rechargeM3PerS = 0;
+        else if (c.feed instanceof Reservoir r) r.heldSupplyM3PerS = 0;
+        return true;
+    }
+
+    // ---- campaigns ----
+
+    /** The campaign, or null. */
+    public Campaign campaign() {
+        return campaign;
+    }
+
+    /**
+     * Starts a campaign at a vent, in place of any other; its books start now. The first phase opens
+     * in the next step.
+     */
+    public void campaign(Campaign c) {
+        if (campaign != null && campaign.status() == Campaign.Status.RUNNING) campaign.cancel(this);
+        campaign = c;
+        if (c == null) return;
+        c.startS = ageS;
+        c.eruptedAtStartM3 = budget.get(MagmaBudget.ERUPTED, MagmaBudget.VOLUME);
     }
 
     /** A guided eruption on a solved feed whose surroundings changed: solved again for its style, with what is left of its target. */
@@ -1972,6 +2016,9 @@ public final class Plumbing {
         ScaleDomain domain = domainOf.get();
         readSettings();
         ensureSource();
+        // between steps, never inside one: the campaign opens and ends conduits as a user would. A coarse sprint runs no planned
+        // eruption: the campaign waits for it, and a repose it ran through is over when it ends
+        if (conduitStep == null && campaign != null && !(sprinting && !sprintExact) && !writingBack()) campaign.step(this, campaignHost);
         // a step whose conduits were cut goes on (PlumbingWorld takes it on before a new step)
         if (conduitStep == null && (conduitStep = beginStep(dtWorldS, domain, work)) == null) return;
         finishStep(domain, work);
@@ -2518,6 +2565,7 @@ public final class Plumbing {
             r.heldSupplyM3PerS = 0; // the duration target's recharge ends with its eruption
         }
         event(new PlumbingEvent.EruptionEnded(c.vent));
+        if (campaign != null) campaign.eruptionEnded(c);
         if (!silent) return;
         if (aged.size() >= MAX_AGED) aged.remove(0);
         aged.add(new AgedEruption(ageS, c.system.eruptedM3, c.system.classifier.style()));
@@ -2687,7 +2735,7 @@ public final class Plumbing {
                 // what an eruption took beyond the elastic store came out of the top of the body
                 if (p <= -settings.get(Settings.ROCK_ROOF_STRENGTH) && !r.collapsed) {
                     r.collapsed = true;
-                    event(new PlumbingEvent.RoofCollapse(r.id, r.withdrawnM3));
+                    collapsed(new PlumbingEvent.RoofCollapse(r.id, r.withdrawnM3));
                 }
                 double take = world.cells.remove(r.roofX, r.roofY, r.roofZ, -r.excessM3);
                 r.excessM3 += take;
@@ -3402,14 +3450,18 @@ public final class Plumbing {
             left.addProperty("freezing", freezing != null);
             o.add("leftover", left);
         }
+        if (campaign != null) o.add("campaign", campaign.toJson());
         return o;
     }
 
     /** Sets the plumbing to what {@link #toJson} wrote. Strict: a missing or unknown key fails the load. */
     public void load(JsonObject o) throws IOException {
-        if (o.has("leftover")) Json.keys(o, "plumbing", "site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "holds", "budget", "sprint", "aged",
-                "state", "leftover");
-        else Json.keys(o, "plumbing", "site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "holds", "budget", "sprint", "aged", "state");
+        ArrayList<String> keys = new ArrayList<>(List.of("site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "holds", "budget",
+                "sprint", "aged", "state"));
+        if (o.has("leftover")) keys.add("leftover");
+        if (o.has("campaign")) keys.add("campaign");
+        Json.keys(o, "plumbing", keys.toArray(String[]::new));
+        campaign = o.has("campaign") ? Campaign.load(Json.object(o, "campaign")) : null;
         handing.clear();
         freezing = null;
         if (o.has("leftover")) {

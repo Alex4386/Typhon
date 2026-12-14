@@ -213,6 +213,11 @@ public final class WorldRuntime implements AutoCloseable {
         lava.deposits.listen((x, z, topY, belowWater) -> {
             surface.observe(x, z, topY, belowWater);
             terrain.floor(x, z, topY);
+            // a campaign reads its goal when the ground moves near its vent, not on every tick
+            for (WorldVolcano v : volcanoes.values()) {
+                me.alex4386.typhon.core.plumbing.Campaign c = v.plumbing.campaign();
+                if (c != null) c.topMoved(x, z, topY, v.ventXZ(c.vent));
+            }
         });
         this.products = new me.alex4386.typhon.core.products.ProductsEngine(lava.deposits, me.alex4386.typhon.core.job.WorkerPool.shared());
         heat.addSource(lava);
