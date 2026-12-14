@@ -263,11 +263,13 @@ public final class TyphonMod implements ModInitializer {
             FabricPaletteConversion.loaded(level, chunk.getPos());
             Dimension in = dimensions.get(level);
             if (in != null) in.runtime().chunkLoaded(chunk.getPos().x(), chunk.getPos().z());
+            if (in != null) FabricPlacedBlocks.roofs(chunk);
         });
         ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
             FabricPaletteConversion.unloaded(level, chunk.getPos());
             Dimension in = dimensions.get(level);
             if (in != null) in.runtime().chunkUnloaded(chunk.getPos().x(), chunk.getPos().z());
+            if (in != null) in.runtime().bombTargets.chunkUnloaded(chunk.getPos().x(), chunk.getPos().z());
         });
         ServerTickEvents.END_SERVER_TICK.register(TyphonMod::tick);
         ServerLifecycleEvents.SERVER_STARTING.register(running -> server = running);
@@ -307,6 +309,7 @@ public final class TyphonMod implements ModInitializer {
                 steam(in);
                 ServerLevel level = in.level();
                 in.runtime().drainEffects((kind, x, y, z, intensity) -> FabricEffects.show(level, kind, x, y, z, intensity));
+                in.runtime().drainHits(hit -> FabricBombHits.apply(level, hit));
                 in.world().resendBiomes();
             }
             if (server.getTickCount() % 20 == 0) FabricEffects.second(server);
@@ -351,6 +354,9 @@ public final class TyphonMod implements ModInitializer {
     }
 
     private static int[] viewerX = new int[8], viewerY = new int[8], viewerZ = new int[8];
+    private static java.util.UUID[] playerIds = new java.util.UUID[0];
+    private static double[] playerX = new double[0], playerY = new double[0], playerZ = new double[0];
+    private static boolean[] sheltered = new boolean[0];
 
     /** Where the dimension's players are: block expression writes what is nearest to one first, and the geothermal effects are made around them. */
     private static void viewers(Dimension in) {
@@ -360,13 +366,30 @@ public final class TyphonMod implements ModInitializer {
             viewerY = new int[viewerX.length];
             viewerZ = new int[viewerX.length];
         }
+        if (playerIds.length < viewerX.length) {
+            playerIds = new java.util.UUID[viewerX.length];
+            playerX = new double[viewerX.length];
+            playerY = new double[viewerX.length];
+            playerZ = new double[viewerX.length];
+            sheltered = new boolean[viewerX.length];
+        }
         int n = 0;
         for (ServerPlayer player : players) {
             viewerX[n] = player.getBlockX();
             viewerY[n] = player.getBlockY();
-            viewerZ[n++] = player.getBlockZ();
+            viewerZ[n] = player.getBlockZ();
+            playerIds[n] = player.getUUID();
+            playerX[n] = player.getX();
+            playerY[n] = player.getY();
+            playerZ[n] = player.getZ();
+            // something solid over the head: the roof takes the bombs; creative players and spectators are not aimed at
+            sheltered[n] = player.isCreative() || player.isSpectator()
+                    || in.level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, player.getBlockX(), player.getBlockZ())
+                    > player.getBlockY() + 2;
+            n++;
         }
         in.runtime().viewers(n, viewerX, viewerY, viewerZ);
+        in.runtime().bombTargets.players(n, playerIds, playerX, playerY, playerZ, sheltered);
     }
 
     /** Water that magma boiled off: a puff of steam and a hiss where each block was. */

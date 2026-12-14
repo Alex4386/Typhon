@@ -179,6 +179,7 @@ public final class TyphonEffects implements Listener {
     }
 
     private static void around(Player player) {
+        if (TyphonMultithreading.isPaperMultithread) TyphonBombHits.SHELTERED.put(player.getUniqueId(), TyphonBombHits.sheltered(player));
         World world = player.getWorld();
         FieldView view = view(world);
         SettingsLayer settings = settings(world);

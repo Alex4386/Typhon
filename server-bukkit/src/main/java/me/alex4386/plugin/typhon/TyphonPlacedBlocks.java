@@ -23,6 +23,7 @@ import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.event.world.WorldUnloadEvent;
 import org.bukkit.persistence.PersistentDataContainer;
@@ -40,6 +41,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * burn, an explosion, a fade or an entity that takes the block clears it, and a piston moves it.
  * Typhon's own writes clear it in {@link TyphonHost}. Each chunk's record is read from its container
  * once while the chunk is loaded and written back on every change.
+ *
+ * <p>The top marked block of each column of a loaded chunk is told to the world's bomb targets
+ * (products plan P5): as a mark changes, as the chunk loads, and the chunk is forgotten as it unloads.
  */
 public final class TyphonPlacedBlocks implements Listener {
     private static NamespacedKey KEY;
@@ -92,6 +96,29 @@ public final class TyphonPlacedBlocks implements Listener {
         PersistentDataContainer data = world.getChunkAt(cx, cz).getPersistentDataContainer();
         if (record.isEmpty()) data.remove(KEY);
         else data.set(KEY, PersistentDataType.LONG_ARRAY, record.encode());
+        roof(world, record, block.getX(), block.getZ());
+    }
+
+    /** Tells the world's bomb targets the top marked block of a column, or that it has none. The caller owns the chunk. */
+    private static void roof(World world, PlacedBlocks record, int x, int z) {
+        me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonWorlds.opened(world);
+        if (runtime == null) return;
+        int top = record.topY(x, z);
+        if (top == Integer.MIN_VALUE) {
+            runtime.bombTargets.clearRoof(x, z);
+            return;
+        }
+        org.bukkit.Material type = world.getBlockAt(x, top, z).getType();
+        runtime.bombTargets.roof(x, z, top, me.alex4386.typhon.core.products.BombImpact.cladding(type.getKey().toString()), type.isBurnable());
+    }
+
+    /** Tells the bomb targets every marked column of a loaded chunk. The caller owns the chunk. */
+    static void roofs(Chunk chunk) {
+        if (KEY == null || !chunk.getPersistentDataContainer().has(KEY, PersistentDataType.LONG_ARRAY)) return;
+        World world = chunk.getWorld();
+        int x0 = chunk.getX() << 4, z0 = chunk.getZ() << 4;
+        PlacedBlocks record = record(world, chunk.getX(), chunk.getZ());
+        record.forEachColumn((lx, lz) -> roof(world, record, x0 + lx, z0 + lz));
     }
 
     // ---- players' places ----
@@ -165,10 +192,17 @@ public final class TyphonPlacedBlocks implements Listener {
     // ---- chunks and worlds go ----
 
     @EventHandler(priority = EventPriority.MONITOR)
+    public void onChunkLoad(ChunkLoadEvent event) {
+        roofs(event.getChunk());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
     public void onChunkUnload(ChunkUnloadEvent event) {
         Map<Long, PlacedBlocks> ofWorld = RECORDS.get(event.getWorld().getUID());
         Chunk chunk = event.getChunk();
         if (ofWorld != null) ofWorld.remove(Keys.column(chunk.getX(), chunk.getZ()));
+        me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonWorlds.opened(event.getWorld());
+        if (runtime != null) runtime.bombTargets.chunkUnloaded(chunk.getX(), chunk.getZ());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

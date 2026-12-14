@@ -62,6 +62,33 @@ public final class FabricPlacedBlocks {
         if (record == null || !record.set(x, y, z, placed)) return;
         if (record.isEmpty()) chunk.removeAttached(TYPE);
         else chunk.markUnsaved();
+        roof(chunk, record, x, z);
+    }
+
+    /**
+     * Tells the dimension's bomb targets (products plan P5) the top marked block of a column, or that it
+     * has none: its cladding by its id, and whether lava would light it.
+     */
+    private static void roof(LevelChunk chunk, PlacedBlocks record, int x, int z) {
+        if (!(chunk.getLevel() instanceof net.minecraft.server.level.ServerLevel level)) return;
+        TyphonMod.Dimension in = TyphonMod.opened(level);
+        if (in == null) return;
+        int top = record.topY(x, z);
+        if (top == Integer.MIN_VALUE) {
+            in.runtime().bombTargets.clearRoof(x, z);
+            return;
+        }
+        BlockState state = chunk.getBlockState(new net.minecraft.core.BlockPos(x, top, z));
+        String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+        in.runtime().bombTargets.roof(x, z, top, me.alex4386.typhon.core.products.BombImpact.cladding(id), state.ignitedByLava());
+    }
+
+    /** Tells the bomb targets every marked column of a chunk that loaded. */
+    static void roofs(LevelChunk chunk) {
+        PlacedBlocks record = chunk.getAttached(TYPE);
+        if (record == null) return;
+        int x0 = chunk.getPos().getMinBlockX(), z0 = chunk.getPos().getMinBlockZ();
+        record.forEachColumn((lx, lz) -> roof(chunk, record, x0 + lx, z0 + lz));
     }
 
     /**

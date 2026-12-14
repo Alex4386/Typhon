@@ -4,6 +4,7 @@ import me.alex4386.typhon.core.driver.EruptionDriver;
 import me.alex4386.typhon.core.lava.LavaField;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.products.BombHit;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.settings.Resolved;
 import me.alex4386.typhon.core.settings.Settings;
@@ -1445,6 +1446,53 @@ public class TyphonGameTest {
         helper.setBlock(3, 2, 1, Blocks.AIR);
         helper.setBlock(3, 1, 1, Blocks.AIR);
         helper.assertTrue(!world.built(door.getX(), door.getY(), door.getZ()), "a block set to air by anything clears its mark");
+        helper.succeed();
+    }
+
+    /**
+     * Products P5: a player's blocks are told to the bomb targets as they are placed, and a bomb hit core
+     * fired breaks a roof (its mark goes with it), lights one that burns, and hurts and sets alight a
+     * player in the open; natural ground is never touched.
+     */
+    @GameTest
+    public void aBombHitBreaksAPlayersRoofSetsFireAndHurts(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonMod.dimension(level).runtime();
+        for (int x = 0; x <= 4; x++) helper.setBlock(x, 0, 1, Blocks.STONE);
+        net.minecraft.world.entity.player.Player builder = helper.makeMockPlayer(net.minecraft.world.level.GameType.CREATIVE);
+        BlockPos glass = helper.absolutePos(new BlockPos(1, 1, 1)), planks = helper.absolutePos(new BlockPos(3, 1, 1));
+        // the test area's frame stands above it: open the sky over both columns, as over a house
+        for (BlockPos column : new BlockPos[] {glass, planks}) {
+            int sky = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, column.getX(), column.getZ());
+            for (int y = column.getY(); y < sky; y++) level.setBlockAndUpdate(column.atY(y), Blocks.AIR.defaultBlockState());
+        }
+        int before = runtime.bombTargets.roofCount();
+        placeAbove(level, builder, net.minecraft.world.item.Items.GLASS, glass.below());
+        placeAbove(level, builder, net.minecraft.world.item.Items.OAK_PLANKS, planks.below());
+        helper.assertTrue(runtime.bombTargets.roofCount() == before + 2, "both roofs are told to the bomb targets: " + runtime.bombTargets.roofCount());
+
+        net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunkAt(glass);
+        helper.assertTrue(FabricPlacedBlocks.get(chunk, glass.getX(), glass.getY(), glass.getZ()), "the glass is marked a player's");
+        int top = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, glass.getX(), glass.getZ()) - 1;
+        helper.assertTrue(top == glass.getY(), "the glass is the top of its column: " + top + " vs " + glass.getY());
+
+        // a hit core fired: the glass breaks and its mark goes, the planks catch fire, and natural ground is never touched
+        FabricBombHits.apply(level, new BombHit(null, glass.getX(), glass.getY(), glass.getZ(), 1, 50, true, false, 0));
+        helper.assertBlockNotPresent(Blocks.GLASS, new BlockPos(1, 1, 1));
+        helper.assertTrue(runtime.bombTargets.roofCount() == before + 1, "the broken roof is forgotten");
+        FabricBombHits.apply(level, new BombHit(null, planks.getX(), planks.getY(), planks.getZ(), 1, 50, false, true, 0));
+        helper.assertBlockPresent(Blocks.OAK_PLANKS, new BlockPos(3, 1, 1));
+        helper.assertTrue(level.getBlockState(planks.above()).is(Blocks.FIRE), "a hot clast lit the planks");
+        BlockPos ground = helper.absolutePos(new BlockPos(0, 0, 1));
+        FabricBombHits.apply(level, new BombHit(null, ground.getX(), ground.getY(), ground.getZ(), 1, 1e6, true, true, 0));
+        helper.assertBlockPresent(Blocks.STONE, new BlockPos(0, 0, 1));
+
+        // someone in the open: hurt by the clast's energy and set alight
+        net.minecraft.world.entity.player.Player walker = helper.makeMockPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        float health = walker.getHealth();
+        FabricBombHits.hurt(level, walker, new BombHit(walker.getUUID(), 0, 0, 0, 1, 60, false, true, 6));
+        helper.assertTrue(walker.getHealth() < health, "hurt: " + walker.getHealth() + " of " + health);
+        helper.assertTrue(walker.getRemainingFireTicks() > 0, "on fire");
         helper.succeed();
     }
 

@@ -158,6 +158,8 @@ public final class TyphonWorlds implements Listener {
         TyphonDisplays.attach(world, runtime);
         atmosphere(world, runtime);
         worlds.put(world.getUID(), runtime);
+        // the players' blocks of the chunks already loaded (Folia: each region's chunks tell theirs as they load)
+        if (!TyphonMultithreading.isPaperMultithread) for (org.bukkit.Chunk chunk : world.getLoadedChunks()) TyphonPlacedBlocks.roofs(chunk);
         Location spawn = world.getSpawnLocation();
         synchronized (runtime) {
             runtime.observeLavaLevel(spawn.getBlockX(), spawn.getBlockZ());
@@ -320,6 +322,7 @@ public final class TyphonWorlds implements Listener {
                     runtime.express.steam.clear();
                 }
                 effects = drainEffects(runtime);
+                if (world != null) TyphonBombHits.drain(world, runtime);
                 if (!TyphonMultithreading.isPaperMultithread || world == null) {
                     if (world != null && steam != null) steam(world, steam);
                     if (world != null) showEffects(world, effects);
@@ -495,7 +498,11 @@ public final class TyphonWorlds implements Listener {
         }
     }
 
-    /** Where the world's players are: block expression writes what is nearest to one first. */
+    private static UUID[] playerIds = new UUID[0];
+    private static double[] playerX = new double[0], playerY = new double[0], playerZ = new double[0];
+    private static boolean[] sheltered = new boolean[0];
+
+    /** Where the world's players are: block expression writes what is nearest to one first, and bombs aim at those in the open. */
     private static void viewers(World world, WorldRuntime runtime) {
         List<org.bukkit.entity.Player> players = world.getPlayers();
         int n = 0;
@@ -504,14 +511,30 @@ public final class TyphonWorlds implements Listener {
             viewerY = new int[viewerX.length];
             viewerZ = new int[viewerX.length];
         }
+        if (playerIds.length < viewerX.length) {
+            playerIds = new UUID[viewerX.length];
+            playerX = new double[viewerX.length];
+            playerY = new double[viewerX.length];
+            playerZ = new double[viewerX.length];
+            sheltered = new boolean[viewerX.length];
+        }
         for (org.bukkit.entity.Player player : players) {
             if (n == viewerX.length) break;
             Location at = player.getLocation();
             viewerX[n] = at.getBlockX();
             viewerY[n] = at.getBlockY();
-            viewerZ[n++] = at.getBlockZ();
+            viewerZ[n] = at.getBlockZ();
+            playerIds[n] = player.getUniqueId();
+            playerX[n] = at.getX();
+            playerY[n] = at.getY();
+            playerZ[n] = at.getZ();
+            // something solid over the head: the roof takes the bombs (Folia: as the player's thread last saw it)
+            sheltered[n] = TyphonMultithreading.isPaperMultithread ? TyphonBombHits.SHELTERED.getOrDefault(player.getUniqueId(), true)
+                    : TyphonBombHits.sheltered(player);
+            n++;
         }
         runtime.viewers(n, viewerX, viewerY, viewerZ);
+        runtime.bombTargets.players(n, playerIds, playerX, playerY, playerZ, sheltered);
     }
 
     /** Water that magma boiled off: a puff of steam where each block was, by the thread that owns the place. */
@@ -661,6 +684,7 @@ public final class TyphonWorlds implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
         TyphonInspect.stop(event.getPlayer());
+        TyphonBombHits.SHELTERED.remove(event.getPlayer().getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
