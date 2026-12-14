@@ -2,8 +2,8 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 are built (see their
-"As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 and P2 are built (see
+their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
 It does not repeat the research. The models, sources and costs are in
@@ -1085,6 +1085,56 @@ As built, 2026-12-14:
   Thunder and flashes come first.
 - Deletes: nothing (v0 had none).
 - Decisions: D24.
+
+As built, 2026-12-14:
+
+- `products/Lightning` is the products engine's column phase. The plumbing calls it once per step of
+  an erupting vent (`ColumnListener`, set by `WorldRuntime` on `PlumbingWorld.columns`); never in a
+  sprint.
+- Model, per vent, in kg of ash: A rising, dA/dt = Ṁ − A/t_r; B the charged plume,
+  dB/dt = (A + τ·max(0, dA/dt))/t_r − B/t_c. Flashes and strikes are owed at yield · B/t_c. Ṁ is the
+  ash the buoyant column carries (`ashKgPerS`), so no column or no ash means no lightning.
+  Integrated exactly per step for a constant Ṁ; any tick length owes the same (test).
+- Fits (all flagged in the thresholds table):
+  - ground 3.3e-10/kg: Kelud steady, under 2 strokes a minute at about 1e8 kg/s;
+  - τ 4740 s: Kelud's peak at about three times the steady rate after 30–40 min;
+  - flashes 6.6e-8/kg: Augustine 28 Jan 2006, about 408 flashes for a 3-min explosion;
+  - t_r 87 s and t_c 228 s from Augustine's timings;
+  - vent discharges 7e-3/kg of fragments: up to 10⁴ a second at Augustine.
+- Checks that are not fits: an Augustine-sized explosion gives 2 ground strikes (the BLM network saw
+  1–2); Kelud's steady flash rate is within a factor 3 of Price & Rind 1992 at the solved top.
+- Flashes come before strikes because strikes are about 200 times rarer, not by a rule (test).
+- Positions: `StateHash.unit` picks a centreline point, then a point within the plume's radius there,
+  or the umbrella's at and above its base. Strikes keep the column; the host picks the block.
+- Effects: new `WorldEffect` kinds `VENT_SPARKS`, `FLASH`, `STRIKE`, drained with the geothermal ones.
+  More than 16 events of a kind per vent and tick are merged into 16 that stand for several.
+- Hosts:
+  - Paper: flashes are `strikeLightningEffect`; strikes are `strikeLightning` at the target vanilla's
+    `ServerLevel.findLightningTargetAround` gives (rod, mob in the open, highest block), through
+    `paper-nms` `LightningTargets`. Sparks are `ELECTRIC_SPARK` particles.
+  - Fabric: a `LightningBolt`, visual-only for flashes; strikes land through an invoker on the same
+    vanilla method. Game test `volcanicLightningLandsByVanillasRules` (strike on a rod, flash high up)
+    passes in both modes.
+  - Both skip events in unloaded chunks.
+- Setting `effects.lightningStrikes` (WORLD, on): off, strikes are only shown.
+  Settings `lightning.*` (VOLCANO, live) hold the fits.
+- Protocol unchanged: vanilla bolts reach every client; the mod draws nothing of its own yet.
+- Cost: `LightningBenchmark`, about 2 µs a vent a tick (64 vents at 1e8 kg/s, feed and step), plus one hash
+  per event. `TickGuardTest` passes.
+- Tests: `LightningTest` (Kelud, Augustine, Price & Rind check, no column, flashes first,
+  determinism and tick independence, events under the plume, merging), `ColumnLightningTest`
+  (a guided Plinian eruption storms, a Hawaiian one does not strike).
+- Mass: lightning moves no mass, so the books are unchanged.
+- Deviations:
+  - Hargie et al. 2019 and Behnke & McNutt 2014 full texts could not be fetched (publisher and
+    repository blocks). Their values come from the Hargie abstract and press quotes and stay
+    **verify**. Behnke & McNutt is not used. Thomas et al. 2010 (USGS PP 1769 ch. 25) was read in full.
+  - The rate law is linear in the ash rate. It may overshoot for the largest eruptions (Hunga Tonga
+    2022 peaked near 2600 flashes a minute); not checked.
+  - The state is not saved; a reopened world starts with uncharged plumes (as the umbrella's age).
+  - Strikes spread over the umbrella centred on the axis; its downwind drift is not followed.
+  - On Folia a strike drawn to a rod in another region runs on the column's region.
+  - The v0 thunder on PDC steps (`VolcanoPyroclasticFlow`) stays until P13 deletes the PDC.
 
 ### P3: bomb launcher, mass tier and deposits
 
