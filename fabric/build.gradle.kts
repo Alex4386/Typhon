@@ -79,6 +79,12 @@ dependencies {
     "clientCompileOnly"("com.terraformersmc:modmenu:21.0.2") { isTransitive = false }
 }
 
+// unit tests of the client's classes that need neither the game nor a GPU (ColumnBlock)
+sourceSets.named("test") {
+    compileClasspath += sourceSets["client"].output
+    runtimeClasspath += sourceSets["client"].output
+}
+
 tasks.processResources {
     val version = project.version
     inputs.property("version", version)

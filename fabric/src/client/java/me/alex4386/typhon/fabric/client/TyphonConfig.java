@@ -22,6 +22,12 @@ public final class TyphonConfig {
     public boolean render = true;
     /** Particles spawned per tick for each plume and each fountain. */
     public int plumeParticlesPerTick = 16;
+    /** Draw eruption columns as a raymarched volume; off, as particles. */
+    public boolean columnRaymarch = true;
+    /** March the columns at half the screen's resolution and filter them up (cheaper, softer edges). */
+    public boolean columnHalfResolution = false;
+    /** Steps of each column ray ({@link ColumnRenderer#STEP_CHOICES}). */
+    public int columnSteps = 48;
     /** Show the received state as text on the HUD. */
     public boolean debugOverlay = false;
 
@@ -37,6 +43,7 @@ public final class TyphonConfig {
         if (config == null) config = new TyphonConfig();
         // a hand-edited file must not be able to freeze the client
         config.plumeParticlesPerTick = Math.clamp(config.plumeParticlesPerTick, 0, PARTICLE_BUDGETS[PARTICLE_BUDGETS.length - 1]);
+        config.columnSteps = Math.clamp(config.columnSteps, 1, ColumnRenderer.STEP_CHOICES[ColumnRenderer.STEP_CHOICES.length - 1]);
         return config;
     }
 

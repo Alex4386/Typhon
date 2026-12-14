@@ -44,8 +44,8 @@ import java.util.Random;
  * from it. The server is the integrated one, a Fabric server with this mod, or a Paper server with
  * the Typhon plugin; all three speak {@link VisualProtocol}.
  *
- * Drawn so far: the eruption column (along its solved centreline, with its umbrella) and the lava fountain, as
- * particles, the bombs ({@link ClientBombs}), the inspect panel
+ * Drawn so far: the eruption column and its umbrella as a raymarched volume ({@link ColumnRenderer}; as particles
+ * along the solved centreline where that pass is off), the lava fountain as particles, the bombs ({@link ClientBombs}), the inspect panel
  * ({@link InspectHud}), and the mod's blocks in place of a server's stand-ins ({@link ClientPalette}).
  * Not drawn: pyroclastic flows and lava cells, and the subsurface streams (plumbing, magma cells, heat slices, gas), the features and the effects, although
  * they are received and kept ({@link #subsurface}) for the screens and renderers of later stages.
@@ -105,6 +105,7 @@ public final class TyphonClient implements ClientModInitializer {
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(TyphonMod.MOD_ID, "debug"), TyphonClient::debugOverlay);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(TyphonMod.MOD_ID, "inspect"), InspectHud::draw);
         InspectHud.registerKeys();
+        ColumnRenderer.register();
     }
 
     private static void onMessage(VisualPayload payload) {
@@ -160,7 +161,18 @@ public final class TyphonClient implements ClientModInitializer {
         stateLevel = level;
     }
 
+    /**
+     * Dev check without a world (environment TYPHON_COLUMN_SHADER_CHECK=1): once the resources have loaded, compile
+     * the column pipelines, log the result and quit.
+     */
+    private static boolean shaderCheck = "1".equals(System.getenv("TYPHON_COLUMN_SHADER_CHECK"));
+
     private static void tick(Minecraft client) {
+        if (shaderCheck && client.isGameLoadFinished()) {
+            shaderCheck = false;
+            TyphonMod.LOGGER.info("Typhon column shader check: {}", ColumnRenderer.precompile() ? "compiled" : "FAILED");
+            client.stop();
+        }
         if (helloPending && client.getConnection() != null) {
             // One tick after joining, not in the join event: a Paper server only sends on channels the client has
             // registered, and Fabric sends that registration right after the join event. A server without Typhon
@@ -179,11 +191,12 @@ public final class TyphonClient implements ClientModInitializer {
         if (!config.render) return;
 
         double reach = client.options.getEffectiveRenderDistance() * 16.0;
+        boolean volume = ColumnRenderer.drawing();
         for (Received received : volcanoes.values()) {
             for (VentVisual vent : received.visual().vents()) {
                 double dx = vent.x() - client.player.getX(), dz = vent.z() - client.player.getZ();
                 if (dx * dx + dz * dz > reach * reach) continue;
-                if (vent.plume() != null) plume(level, vent, vent.plume());
+                if (vent.plume() != null && !volume) plume(level, vent, vent.plume());
                 if (vent.fountain() != null) {
                     column(level, ParticleTypes.FLAME, vent, vent.fountain().height(), vent.craterRadius(), 0, 0.1);
                 }
@@ -192,9 +205,9 @@ public final class TyphonClient implements ClientModInitializer {
     }
 
     /**
-     * shortcut: the column as particles along the centreline the server solved, as wide as the plume is there,
-     * and the umbrella as a disc at the neutral height; steam-rich columns white, ash grey. Replace with the
-     * raymarched volume pass (products plan P1, mod display).
+     * The fallback where {@link ColumnRenderer} is off or cannot run: the column as particles along the centreline
+     * the server solved, as wide as the plume is there, and the umbrella as a disc at the neutral height; steam-rich
+     * columns white, ash grey. Limited to the render distance.
      */
     private static void plume(ClientLevel level, VentVisual vent, VentVisual.Plume plume) {
         List<VentVisual.PlumePoint> line = plume.centreline();

@@ -26,9 +26,16 @@ public final class TyphonConfigScreen extends Screen {
                         config.plumeParticlesPerTick).withValues(TyphonConfig.PARTICLE_BUDGETS)
                 .create(x, y + 24, 200, 20, Component.literal("Plume particles"),
                         (button, value) -> config.plumeParticlesPerTick = value));
-        addRenderableWidget(CycleButton.onOffBuilder(config.debugOverlay).create(x, y + 48, 200, 20,
+        addRenderableWidget(CycleButton.onOffBuilder(config.columnRaymarch).create(x, y + 48, 200, 20,
+                Component.literal("Volumetric columns"), (button, value) -> config.columnRaymarch = value));
+        addRenderableWidget(CycleButton.onOffBuilder(config.columnHalfResolution).create(x, y + 72, 200, 20,
+                Component.literal("Columns at half resolution"), (button, value) -> config.columnHalfResolution = value));
+        addRenderableWidget(CycleButton.<Integer>builder(value -> Component.literal(value + " steps"), config.columnSteps)
+                .withValues(ColumnRenderer.STEP_CHOICES)
+                .create(x, y + 96, 200, 20, Component.literal("Column ray"), (button, value) -> config.columnSteps = value));
+        addRenderableWidget(CycleButton.onOffBuilder(config.debugOverlay).create(x, y + 120, 200, 20,
                 Component.literal("Debug overlay"), (button, value) -> config.debugOverlay = value));
-        addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> onClose()).bounds(x, y + 84, 200, 20).build());
+        addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> onClose()).bounds(x, y + 156, 200, 20).build());
     }
 
     @Override
