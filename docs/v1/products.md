@@ -2,7 +2,7 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 to P3 are built (see
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 to P4 are built (see
 their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
@@ -1256,6 +1256,75 @@ As built, 2026-12-14:
   Correct the sag numbers in `community-frameworks.md`.
 - Deletes: Paper `VolcanoBomb`, `VolcanoBombs`.
 - Decisions: D4.
+
+As built, 2026-12-14:
+
+- Which bombs are drawn (`BombField.show`, first in the bombs phase, within its budget; its work is
+  bounded by `display.bombsPerTick`, and booking that waits goes on the next tick):
+  - Each launch and size owes the display its real clasts as they are thrown: ṁ / (S·m) a second
+    for the S equal-mass sizes of the pattern.
+  - Past `display.bombsPerTick` (3 per vent and tick) all are thinned alike, so the drawn ones stay
+    a fair sample by number. What the budget leaves owing is kept up to one tick's worth.
+  - Angle, azimuth and fissure column come from the R3 low-discrepancy sequence (Roberts 2018), as
+    the mass tier spreads its mass. No dice.
+  - Nothing is drawn while no player is in the world (`BombDisplay.wanted`).
+- Each drawn bomb is flown once on the server with the same `Launcher.fly` (a `Track` records its
+  steps) and sampled at every display tick (`BombFlight.path`).
+- Display time (D4, `display.bombTimeScale`, 0.1): a display tick stands for
+  min(`scale.time`, 0.05 s / 0.1) of flight. Never faster than the world clock. Strombolian flights
+  in the test rig take 0.5 to 1.4 s on screen. The physics stays on the world clock.
+- Glow: the surface temperature of a semi-infinite solid with surface loss h = `clast.heatTransfer`
+  (Carslaw & Jaeger 1959, §2.7). The bomb glows while its surface is over the Draper point, 525 °C.
+- Vanilla clients (`BombDisplay`): one virtual `block_display` per bomb through G7's `Displays`.
+  - `DisplayMotion` takes a path (one point a tick); keyframes are taken from it.
+  - `magma_block` at brightness 15 while it glows, then the vent's `SCORIA` stand-in: one data
+    update at the tick it cools. The display goes the tick after it lands.
+  - Size: one block per metre of clast, like players; `display.bombTrueSize` draws world scale.
+  - Range: as far as the bomb spans a pixel of a 1080-line screen at 70°.
+- Mod clients: protocol v7 adds `BOMBS(14)`, the launch records (64 B each) with the air tables
+  they fly through (density and wind at 250 m levels past the apex). `VisualFeed.bomb` collects a
+  tick's launches and sends each player with the mod those landing or starting within their range.
+  The mod flies each record with `BombFlight.path` and draws a client-only block display moved every
+  tick (`ClientBombs`, two mixin invokers for the display setters), with a smoke trail while hot.
+- Landing block (D4): with `display.bombLandingWait` on, the column a drawn bomb lands on holds its
+  next block write until the bomb is seen landing (`DepositLedger.hold`). The deposit is booked at
+  once; only the write waits.
+- Protocol v7 also drops the vent record's bomb list (Paper's falling-block bombs).
+- Deleted on Paper: the `volcano/bomb` package (`VolcanoBomb`, `VolcanoBombs`, `VolcanoBombListener`,
+  `VolcanoBombsDefault`), the vent's `bombs` and its save entry, `baseY` (the v0 users take the vent's
+  mean height), `isBombAffected`, the bomb log classes. Manual explosions (`VolcanoExplosion`) no
+  longer throw bombs or "sentient" bombs at players; the caldera's ejecta leave as flows only; the
+  Surtseyan bomb burst is gone. Those engines go in P15, P17 and P21.
+- Settings (GLOBAL, live): `display.bombTimeScale` 0.1, `display.bombsPerTick` 3,
+  `display.bombTrueSize` off, `display.bombLandingWait` on.
+- Cost (`BombBenchmark.drawnBombCost`, this desktop): 80 to 110 µs a drawn bomb (one trajectory and
+  its samples), 240 to 320 µs a tick for a Strombolian vent at 3 bombs a tick. Within the bombs
+  phase's budget; the plan's 2 µs estimate assumed a much coarser flight.
+- Tick guard: new scenario "strombolian bombs drawn" (a player without the mod and one with it,
+  40 blocks off, looking at the vent; both drains timed). In it the `products` engine's worst step
+  was 0.94 ms (mean 0.24) against 2 ms; the drains 0.05 and 0.02 ms.
+  - Three runs: two passed. One failed in P3's "strombolian bombs" scenario (no players, so no
+    drawing): 5 to 7 ms stalls caught in `BombField.finish`, which allocates a new pattern's arrays
+    in one piece. The baseline passed once. Flag: make `finish` budgeted, or reuse its arrays.
+- Tests: `PlumbingBombDisplayTest` (a few drawn, flights of about a second, the physics bit for bit
+  the same with and without drawing, two runs the same, the mod's flight from the record lands
+  within 1 % of the server's, drawn bombs land on booked columns), `DepositLedgerTest` (a held column),
+  `VisualProtocolTest` (BOMBS round trip, 64 B a record, truncation), Fabric: BOMBS payload round
+  trip, and `DisplayGameTest.aDrawnBombIsADisplayForAVanillaClientAndALaunchRecordForAModClient`.
+- Fabric game tests: 26 pass in both modes. One mod-mode run failed
+  `magmaIsDrawnHeldBreachesAndSurvivesAReload` ("a dug breach extrudes"); the rerun passed. Not
+  touched here.
+- Deviations:
+  - One block display per bomb, not 1 to 4; no shapes, spin, tumble or squash on landing (the mass
+    tier has no shape classes yet). The mod draws a block display, not Blockbench models.
+  - "Every event-tier bomb shown" waits for P5's event tier.
+  - No hazard point is given to a drawn bomb: those landing near a player are within
+    `display.nearBlocks` and shown in full detail anyway.
+  - The mod flies over flat ground at the landing height; the server's terrain is not sent.
+  - Launch records are not resent: a mod client that joins mid-flight sees the next bombs only.
+  - The flight is sampled linearly between Runge–Kutta steps (steps under 0.5 s).
+  - Nothing tried on a live Paper server or with a real client: the client mixins and `ClientBombs`
+    are compiled, not run.
 
 ### P5: bomb event tier and steam-blast ejecta
 

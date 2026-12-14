@@ -252,7 +252,13 @@ A display cannot draw a parabola from one packet: its position and transform int
 Chord keyframes:
 - Set teleport duration to T in the spawn data, T about 4 to 5 ticks near players, up to 10 far away.
 - Every T ticks send the position the simulation predicts for t+T. The client then arrives with the server instead of one segment late.
-- Sag error is g·T²/8: about 5 cm at T=4, 8 cm at T=5, 20 cm at T=8.
+- Sag error is g′·T²/8, with g′ the gravity the display shows in blocks per tick².
+  - Corrected 2026-12-14 (products P4): bombs are not drawn in real time. g′ = g·s²/m, with s the
+    physical seconds a display tick stands for and m the metres per block.
+  - At the defaults (s = 0.5 s from `display.bombTimeScale` 0.1, m = 10) g′ is 0.25 blocks/tick²:
+    about 0.5 blocks at T=4, 2 blocks at T=8. A 1 s flight arcs about 12 blocks high, so the chord
+    stays within a few percent of the arc.
+  - The 5 cm at T=4 above was real gravity at real time and 1 m per block.
 - Tumble: rotation with interpolation duration T, restarted each keyframe, steps under 180 degrees.
 - Despawn many bombs with one remove packet.
 
