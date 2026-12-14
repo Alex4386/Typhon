@@ -2,8 +2,8 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G4 and G6 are built (see
-their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G6 are built (see their
+"As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
 It does not repeat the research. The models, sources and costs are in
@@ -475,6 +475,68 @@ valley equals the upslope area; a filled pit spills at its lowest rim; an increm
 a full recompute; a snapshot taken before a change is unchanged after. Benchmark per update.
 Hosts: `generatorHeight` on Paper and Fabric. Deletes: the three private slope routines once their
 users move. Decisions: owner addition of 2026-12-12.
+
+As built, 2026-12-14:
+
+- `terrain/Terrain` is the model and the engine `terrain`, share 0.1 (estimate), after `heat`
+  and before `water` and `gas` (products stays right before heat). `WorldRuntime.terrain` holds it.
+- Heights, per block column, best first:
+  - `EXACT`: a floor the world reads hold (the runtime passes `WorldReads` cached floors), every
+    floor the reads store, and the deposit ledger's new tops;
+  - `OBSERVED`: the surface model, bilinear between its 4-block cell centres;
+  - `GENERATOR`: `HostWorld.generatorHeight`, asked once per surface-model cell and kept;
+  - `ESTIMATE`: the surface model's estimate.
+
+  An exact height stays until the column is seen again. A surface observation works out the
+  columns around its cell again. Heights are in blocks (floor Y + 1).
+- Tiles are 64 × 64 columns, built only where a user calls `require`; the edge of the held tiles
+  is where water leaves. Each tile holds height, source, filled height, flat distance, D8, D∞
+  angle, slope, aspect, area (columns) and basin (the outlet's column key).
+- Derived values are functions of the heights alone, so incremental equals full, bit for bit:
+  - filled height: minimax to an outlet (priority-flood without ε);
+  - flats: breadth-first steps to the nearest column with a lower neighbour or at the edge;
+  - D8: steepest drop on the filled ground, lowest direction on a tie, else one step down the flat.
+- A round of updates (resumable, budgeted, on copies of the tiles, published at once):
+  1. the changed columns and their old D8 upstream lose their filled height;
+  2. a priority-flood refills them from the columns around; lower levels push on outward;
+  3. flats near a change are measured again;
+  4. directions, slope and aspect are worked out near a change;
+  5. area is recomputed down the old and new paths of every column whose receiver moved, donors
+     first; labels are recomputed up from them.
+- `snapshot()` copies the map of tile references; tiles are never written once published.
+- Queries: `TerrainView` (`filledY`, `slope`, `aspect`, `d8`, `dinf`, `area`, `basin`,
+  `depression`, `spill`, `receiver`); live point queries on `Terrain` (`surfaceY`, `knownY`,
+  `gradient` and `sinSlope` by Horn at a spacing, `sinDescent`). `TerrainMath.dinfShare` splits a
+  D∞ flow between its two neighbours.
+- Users moved: `Forecast`'s steepest descent is `Terrain.sinDescent`; `GasField` reads its drift
+  elevations from `knownY`. `PlumbingWorld.slope` had no caller and is gone. Each of them makes a
+  terrain over the surface model alone until the runtime gives the world's.
+- Hosts: Fabric `ChunkGenerator.getBaseHeight` with `OCEAN_FLOOR_WG`; Paper the same through a
+  reflective adapter in `TyphonTerrain` (as the climate noise is read), not an NMS module. A void
+  world gives `UNKNOWN`.
+- Deviations:
+  - Nothing calls `require` yet: the first users (P11 and on) ask for their area. Until then the
+    engine only answers point queries.
+  - Routing runs on the ground under water too; sea and lakes are not outlets.
+  - D∞ on a flat of the filled ground takes the D8 direction (Tarboton uses Garbrecht & Martz).
+  - Slopes are in blocks: below the datum the underground scale is not applied.
+  - The ledger's `book` still needs its floor Y from the caller.
+  - Tiles are never dropped while the world is open.
+- Cost (`TerrainBenchmark`, this desktop): building 64 tiles from exact floors 2.5 s (39 ms a tile,
+  in budgeted pieces); one column raised or lowered 1.2 ms mean, 5 ms worst, 383 columns worked;
+  a wall across 512 columns 108 ms, 146 000 columns worked.
+- Tests: `TerrainTest` covers:
+  - a plane (Horn, aspect, D8, D∞ exact), a cone (all directions outward, descent from the
+    summit), a V valley (area equals the upslope area), a pit (filled to its notch, spill there);
+  - incremental against a full reference and against a fresh build, bit for bit, over tile
+    additions, dams, cuts, pits and their removal;
+  - unit budgets giving the same model, never more than a step over;
+  - a snapshot unchanged by a round;
+  - generator, observed and exact sources.
+
+  The Fabric game test `theGeneratorGivesTheGroundWhereNothingIsLoaded` checks the generator's floor
+  loads nothing and becomes the model's height.
+- No settings were added.
 
 ### G6: `BUILT` and the placed-block record
 
