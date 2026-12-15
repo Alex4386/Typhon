@@ -2542,6 +2542,69 @@ As built, 2026-12-15 (P10a, P10c and P10d committed; P10b not):
 - Deletes: nothing yet.
 - Decisions: D7, D11, D12.
 
+Plan revised 2026-12-15 against the code at `24046547` (P10b still in the working tree).
+
+- Papers: none of the cited full texts could be read for this revision (D39).
+  - Kelfoun 2009, Kelfoun 2011 and Kelfoun et al. 2017 (the Merapi two-layer runs, the obvious
+    benchmark) have HAL copies, but HAL answers with a bot check.
+  - Quane & Russell 2005, Hayashi & Self 1992, Widiwijayanti et al. 2009 are Springer or Wiley.
+  - Ogburn & Calder 2017 (Frontiers, open) could not be fetched in this session.
+  - All are in `REQUESTS.md`. Every value below from them stays **verify** until read.
+- The stress as written is not a stress. ρu²/ξ with ξ in m/s² has units of kg/m². The Voellmy
+  form with ξ in m/s² is T = T₀ + ρ g u²/ξ. Which form and which values Kelfoun uses is
+  **verify**; the code takes whatever the papers print, not this guess.
+- Grid. `Terrain` (G5) holds heights per block column, in 64 × 64 tiles, only where a user calls
+  `require`. The dense layer runs on cells of 4 × 4 blocks (40 m at the default scale; the cell
+  length in metres comes from `GeoScale`). Before a flow is solved, its square is required and
+  the solver waits for `Terrain.settled()`; heights then come from `Terrain.snapshot()` at no
+  copy cost. Deposits the ledger owes but has not written are not in the terrain yet; the
+  snapshot adds them from the ledger.
+- Sources, from the code:
+  - `VentOutput.pdcKgPerS` is column collapse plus `domeCollapseKgPerS`, Conduit's dome-collapse
+    shortcut. P11 takes both. P16 replaces the shortcut (D13); P11 must not depend on it.
+  - The rate is magma with its free gas. The current takes the solids,
+    pdc × (1 − `exitGasFraction`) for the column-collapse part. The gas of the collapse already
+    stays in the surface gas field (`Plumbing`, where the tephra listener is called).
+  - A collapsing fountain falls from `Column.Result.collapseM`. It enters the grid around the
+    vent at √(2 g H). The ring it lands on is a flagged choice.
+  - Wet base surges are dilute: they go to P12 and P14, not here.
+- Release phases, like the tephra's (P6). A vent's collapse mass gathers in an open phase. The
+  phase closes when the source rate or collapse height moves by `Tephra.HEIGHT_CHANGE`, or after
+  `Tephra.PHASE_S` (both flagged already). A closed phase is one flow: a pure input solved on a
+  worker through `Solvers` (one in flight per vent; later phases merge while they wait).
+  - So a continuous collapse is a train of flows over a changing ground, each seeing the deposits
+    of the one before.
+  - The plumbing calls a new listener, like `TephraListener`, once per erupting step; never in a
+    sprint.
+- Aged eruptions. `Edifice` (P8) books each record's `pdcKg` as "unbuilt": "P11 builds them from
+  the record". P11 does: the record's collapse mass runs as phases of the same length through the
+  same solver, one eruption at a time, like its ash.
+- Deposit. Where the flow stops (its stress beats its driving), its thickness is the deposit.
+  - Kind: `TUFF` where it welds (Quane & Russell 2005, **verify**). Otherwise lapilli by clast
+    density as `AshDeposits` decides it (`PUMICE` lighter than water, else `SCORIA`), and ash
+    by silica. A welding threshold by temperature alone is a flag: welding also needs load and
+    time.
+  - Booked with `Source.PDC` and its temperature. The ledger's slab and hot list then give
+    radiant heat (P29) with no new code.
+  - Under standing water it is booked `belowWater`. The shore split is P12.
+- Heat. Today no deposit feeds `HeatField`: `addSurfaceHeat` has no caller. P11 is its first. The
+  deposit's sensible heat above the air goes in as the deposit is booked. The ledger's slab keeps
+  its own surface estimate for radiance, so the two cool apart (flag). `Geothermal` reads the
+  heat field, so fumaroles over a hot wet deposit can emerge.
+- Budget. Bookkeeping of the phases runs in the listener call. Snapshots and results go through
+  `Solvers` and `ApplyQueue`, in the apply share. No new share. Results are applied at each cell's
+  arrival time; where the worker came back late, at once. Small flows on the slice are not built
+  unless a benchmark shows they are needed: one path is simpler.
+- Tests.
+  - Merapi 2010 and Unzen 1991 runouts depend on their valleys. The repository has no real
+    elevation model, so a fair runout check needs one. Until the owner decides, the tests use
+    synthetic ground: an incline (stopping thickness against T₀ / (ρ g sin θ)), a cone, a
+    channelled cone.
+  - H/L against volume and area ∝ V^{2/3}: the observed bands from the papers once read
+    (**verify** until then).
+  - Mass: collapsed solids = deposited + under water + left the domain + still flowing.
+  - Bit for bit, whatever the workers' speed.
+
 ### P12: PDC dilute layer
 
 - Goal: the surge that overtops ridges and lofts.
