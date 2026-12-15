@@ -1185,7 +1185,7 @@ Mod display, as built 2026-12-15:
 - Data: protocol v8 adds the ash concentration of the top-hat plume at each centreline point
   (ash flux over π r² u; `Column.Result` keeps the axial speed u) and the plume's extinction per
   kg of ash, 3 Q_ext / (2 ρ d32), with d32 the Sauter diameter of the source's log-normal sizes cut
-  at the largest carried clast (Hatch & Choate). Q_ext = 2 is flagged. The shader uses the
+  at the largest carried clast (Hatch & Choate). Q_ext = 2 (Lock 1995; see the P9 re-fit). The shader uses the
   top-hat's Gaussian equal (half its width squared, twice its centre value); the umbrella is a lens
   of the record's radius and thickness, at the concentration the axis has at H_b.
 - `ColumnBlock` packs a column's std140 block (unit-tested in `fabric/src/test`, no GPU).
@@ -2040,7 +2040,8 @@ As built, 2026-12-15:
 
 - Goal: players see and feel ash in the air.
 - Physics: visibility from airborne concentration (P6); mild irritation above the WHO 2021 PM10
-  24-hour guideline (45 µg/m³; IVHHN levels **verify**); no damage from ash (D30).
+  24-hour guideline (45 µg/m³) or Montserrat's hourly mask level (100 µg/m³, Horwell & Baxter
+  2006); no damage from ash (D30).
 - Data and code: 3–4 ash-fog levels as biomes in a built-in datapack (Fabric generated data; a new
   Paper datapack). Custom biomes are tinted from their own colours; an option turns painting off
   for them, or a biome allow/deny list (D31).
@@ -2058,7 +2059,7 @@ As built, 2026-12-15:
 
 - Air near the ground: `Tephra.air` gives, per block column, the airborne mass, its PM10 part and
   its extinction, from the layers still falling: C = m / (area · duration · v_s) per class.
-  - Extinction σ = 3 Q C / (2 ρ d) with Q = 2 (flagged); visibility is the WMO MOR, ln 20 / σ.
+  - Extinction σ = 3 Q C / (2 ρ d) with Q = 2; visibility is the WMO MOR, ln 20 / σ.
   - PM10 share of a one-φ bin: the part finer than 10 µm aerodynamic, d √(ρ/1000) (φ 7.3 for glass).
   - Inhalable share: the EN 481 convention, none past 100 µm aerodynamic. Only it loads a dust mask.
 - `products/AshAir` samples chunks around viewers (up to 32 chunks, nearest rings first) and the
@@ -2085,8 +2086,9 @@ As built, 2026-12-15:
 - Gas in ppm: `GasField` also publishes CO2, SO2 and H2S ppm per column when one moves by more
   than 2 % or 0.1 ppm, so hosts can dose masks.
 - Breathing (`products/Breathing`), each second per player, on the host:
-  - An exponential 24-hour mean of the inhaled PM10. Over the WHO 2021 guideline (45 µg/m³) the
-    player gets weakness for two seconds. No damage.
+  - Exponential 24-hour and 1-hour means of the inhaled PM10. Over the WHO 2021 guideline
+    (45 µg/m³, day) or Montserrat's mask level (100 µg/m³, hour) the player gets weakness for two
+    seconds. No damage.
   - Dust mask: assigned protection factor 10 (OSHA), particles only. It wears by the held mass,
     95 % of the inhalable ash it filters, against an N95 loading of 200 mg at 30 L/min. Breaks at
     full wear. Blows to the wearer do not wear a mask (`damage_on_hurt` off).
@@ -2118,11 +2120,40 @@ As built, 2026-12-15:
   - HCl and HF are in the filter formula but not in the gas field, so they never wear a filter.
     Their breakthrough time is taken as SO2's (flagged).
   - Doses live while the player is online; they are not saved.
-  - No IVHHN levels; Horwell and Baxter 2006 is in `REQUESTS.md`. Q = 2 (Bohren and Huffman) and
-    EN 14387 are there too; the EN times come from manufacturers' documents.
+  - EN 14387 is in `REQUESTS.md`; the EN times come from manufacturers' documents.
   - Mod clients get the same biome packets; no mod rendering of the fog.
   - No Paper option to skip the built-in datapack.
   - The irritation is shown as weakness (presentation).
+
+Re-fit of the ash in the air, 2026-12-15, after reading Horwell & Baxter 2006, Lock 1995 and
+Gasteiger et al. 2011 in full:
+
+- Q_ext = 2 is now sourced. Lock 1995: a large sphere takes out about twice its cross-section,
+  half by the rays it deflects, half by diffraction at its edge; the value oscillates about 2 with
+  size. The finest class here (φ 8, 4 µm) has a size parameter of about 23. `AshAir.Q_EXT` is
+  now the column's `Column.EXTINCTION_EFFICIENCY`, one constant for both.
+- σ = 3 Q C / (2 ρ d) is Gasteiger et al. 2011 eq. 11 for spheres. Check on their Munich ash of
+  17 April 2010 (r_eff 1.19 µm, 2600 kg/m³):
+  - η = M / σ comes out at 2.06 g/m², inside their 0.87–2.32 g/m², above their median 1.45.
+  - The gap is their q_ext of 2.48 (that size is near the first extinction peak) and their
+    spheroids' shape factor ξ³ 0.87. With both, eq. 11 gives their 1.45.
+  - Their peak, 0.75 /km, would hold 1.55 mg/m³ here; they retrieved 1.1 (0.65–1.8).
+  - So the visibility is about right for distal ash, and somewhat long for fine, irregular ash.
+- PM10 levels (Horwell & Baxter 2006, Table 5, Montserrat's 1-hour alert levels after Searl et
+  al. 2002): under 50 µg/m³ low, 51–100 raised, 101–300 very high (masks should be worn), over
+  300 alert.
+  - `Breathing` keeps a 1-hour mean of the inhaled PM10 beside the day's. Over 100 µg/m³ it
+    irritates (`MASKS_PM10_1H`), the level at which everyone is asked to wear a mask. The WHO's
+    day guideline stays (owner's choice).
+  - Before this, heavy ash took hours to irritate: 300 µg/m³ needed about 4 hours of the day's
+    mean. Now Mt Spurr's hourly 3000 µg/m³ irritates within 3 minutes. A gas mask (factor 50)
+    keeps the same air clear for about 33 hours, until the day's mean passes 45.
+  - Using "very high" as the onset is a chosen reading of the levels; the authors say the
+    studies do not yet support ash-specific limits.
+  - Not used: the respirable share of fallout (0.6–17 % by volume under 4 µm, Table 1) and
+    crystalline silica. Ash here does no chronic harm (D30).
+- Tests: `AshAirTest.massPerExtinctionFallsInTheRangeRetrievedOverMunich`,
+  `BreathingTest.anHourAboveTheMaskLevelIrritatesUnlessAMaskIsWorn`.
 
 Review fixes, 2026-12-15 (P6 to P9):
 

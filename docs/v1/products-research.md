@@ -338,6 +338,9 @@ fall does not hurt people" misread it. Proposal: concentration-driven effects on
 - Eye and airway irritation above sourced PM10 levels. WHO 2021 sets the 24-hour PM10
   guideline at 45 µg/m³; heavy ash fall reaches mg/m³ (**verify** values from IVHHN).
 - No direct damage. Owner question 30.
+- Re-fit 2026-12-15 (Horwell & Baxter 2006, Lock 1995, Gasteiger 2011 read): irritation also above
+  Montserrat's hourly mask level, 100 µg/m³ PM10; Q_ext = 2 sourced and checked against the
+  Munich ash retrieval. See products.md P9.
 
 Clasts big enough to matter (lapilli and up) use the per-clast energy rule from
 `punishing-hazards.md:162`: below about 3 cm nothing breaks; larger lapilli break glass. The

@@ -9,7 +9,7 @@ import me.alex4386.typhon.core.gas.GasHazard;
 import me.alex4386.typhon.core.products.Breathing.Respirator;
 import org.junit.jupiter.api.Test;
 
-/** Ash irritates above the WHO guideline; masks cut the dose and wear with it (products plan P9, D30). */
+/** Ash irritates above the WHO guideline or Montserrat's hourly mask level; masks cut the dose and wear with it (products plan P9, D30). */
 class BreathingTest {
     static final float[] NO_GAS = {0, 0, 0};
 
@@ -28,17 +28,39 @@ class BreathingTest {
 
     @Test
     void ashAboveTheWhoGuidelineIrritatesAndAMaskKeepsItBelow() {
-        FieldView.Air ash = new FieldView.Air(2, 2e-6f, 2e-7f, 2e-6f, 500); // 2 mg/m³, all inhalable, of it 200 µg/m³ PM10
+        FieldView.Air ash = new FieldView.Air(2, 2e-6f, 8e-8f, 2e-6f, 500); // 2 mg/m³, all inhalable, of it 80 µg/m³ PM10
         Breathing.Dose bare = new Breathing.Dose(), masked = new Breathing.Dose();
         double[] c1 = {0}, c2 = {0}, w1 = {0, 0}, w2 = {0, 0};
         Breathing.breathe(bare, 0, ash, NO_GAS, Respirator.NONE, false);
         Breathing.breathe(masked, 0, ash, NO_GAS, Respirator.DUST_MASK, false);
-        assertFalse(breathe(bare, c1, 1, ash, NO_GAS, Respirator.NONE, w1).irritated(), "an hour's mean stays under a day's guideline");
-        assertTrue(breathe(bare, c1, 23, ash, NO_GAS, Respirator.NONE, w1).irritated(), "a day of 200 µg/m³ PM10 irritates");
+        assertFalse(breathe(bare, c1, 1, ash, NO_GAS, Respirator.NONE, w1).irritated(), "80 µg/m³ is a 'raised' hour, and a day's mean is still low");
+        assertTrue(breathe(bare, c1, 23, ash, NO_GAS, Respirator.NONE, w1).irritated(), "a day of 80 µg/m³ PM10 passes the WHO's 45");
         assertFalse(breathe(masked, c2, 24, ash, NO_GAS, Respirator.DUST_MASK, w2).irritated(), "a dust mask's factor of 10 keeps it under 45");
         assertEquals(bare.pm10Mean / 10, masked.pm10Mean, 1e-3 * bare.pm10Mean, "the mask cuts the dose tenfold");
         // 2 mg/m³ at 30 L/min, 95 % held, over 200 mg: 24 h use 0.41 of the mask
         assertEquals(2e-6 * 5e-4 * 86_400 * 0.95 / 2e-4, w2[0], 1e-6);
+    }
+
+    @Test
+    void anHourAboveTheMaskLevelIrritatesUnlessAMaskIsWorn() {
+        // Mt Spurr 1992: hourly PM10 reached 3000 µg/m³ in Anchorage (Horwell & Baxter 2006)
+        FieldView.Air spurr = new FieldView.Air(3, 3e-6f, 3e-6f, 3e-6f, 300);
+        Breathing.Dose bare = new Breathing.Dose(), masked = new Breathing.Dose();
+        double[] c1 = {0}, c2 = {0}, w1 = {0, 0}, w2 = {0, 0};
+        Breathing.breathe(bare, 0, spurr, NO_GAS, Respirator.NONE, false);
+        Breathing.breathe(masked, 0, spurr, NO_GAS, Respirator.GAS_MASK, false);
+        // an hour's mean passes 100 µg/m³ after −ln(1 − 0.1/3) h, about 2 min
+        assertFalse(breathe(bare, c1, 1 / 60.0, spurr, NO_GAS, Respirator.NONE, w1).irritated(), "not in the first minute");
+        assertTrue(breathe(bare, c1, 2 / 60.0, spurr, NO_GAS, Respirator.NONE, w1).irritated(), "within three minutes");
+        assertTrue(bare.pm10Mean < Breathing.WHO_PM10_24H * 3, "long before the day's mean would say so");
+        // a full face mask cuts it fiftyfold, to 60 µg/m³: under the hourly level; the day's mean passes 45 after 33 h
+        assertFalse(breathe(masked, c2, 30, spurr, NO_GAS, Respirator.GAS_MASK, w2).irritated(), "the mask keeps 30 hours clear");
+        assertTrue(breathe(masked, c2, 6, spurr, NO_GAS, Respirator.GAS_MASK, w2).irritated(), "a day and a half of it does not stay clear");
+        // under the level an hour is clear
+        Breathing.Dose low = new Breathing.Dose();
+        FieldView.Air raised = new FieldView.Air(1, 9e-8f, 9e-8f, 9e-8f, 5000);
+        Breathing.breathe(low, 0, raised, NO_GAS, Respirator.NONE, false);
+        assertFalse(breathe(low, new double[] {0}, 1, raised, NO_GAS, Respirator.NONE, new double[] {0, 0}).irritated(), "90 µg/m³ for an hour");
     }
 
     @Test

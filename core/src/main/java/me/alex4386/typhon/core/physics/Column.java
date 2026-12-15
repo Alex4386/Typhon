@@ -73,7 +73,13 @@ public final class Column {
     public static final double C_WATER = 4186, LATENT_J_PER_KG = 2.26e6, BOILING_K = 373.15, WATER_DENSITY = 1000;
     /** Points of the centreline a {@link Result} keeps (dx, dz, height, radius each). */
     public static final int CENTRELINE = 16;
-    /** Extinction efficiency of ash grains much larger than the light's wavelength (the extinction paradox; flagged). */
+    /**
+     * Extinction efficiency of ash grains much larger than the light's wavelength: about 2, half from the rays that
+     * strike the grain, half from diffraction at its edge (Lock 1995, J. Opt. Soc. Am. A 12, 929, read; the large-x
+     * limit of Mie theory). Q_ext oscillates about 2 with size. Retrieved Eyjafjallajökull ash of effective radius
+     * 1.2 µm had 2.48 at 532 nm, near the first peak (Gasteiger et al. 2011, ACP 11, 2209, read): finer than any
+     * class here.
+     */
     public static final double EXTINCTION_EFFICIENCY = 2;
     /**
      * Width of a jet's scalar (here the magma's mass fraction) over the width of its velocity, both
@@ -292,8 +298,8 @@ public final class Column {
 
         /**
          * Visible-light extinction per kg of the column's ash (m²/kg): (3/2) Q_ext / (ρ d32), with
-         * Q_ext = 2, the large-particle limit (van de Hulst 1957; Bohren &amp; Huffman 1983; flagged:
-         * textbook, not fetched), ρ the clasts' density and d32 the Sauter diameter of the source's
+         * Q_ext = 2, the large-particle limit ({@link #EXTINCTION_EFFICIENCY}; Gasteiger et al. 2011 eq. 11
+         * for spheres), ρ the clasts' density and d32 the Sauter diameter of the source's
          * log-normal sizes by mass, cut at the largest clast the column gets:
          * d32 = d50 e^{-σ²/2} Φ(a) / Φ(a + σ), σ = σφ ln 2, a = ln(d_max / d50) / σ
          * (Hatch &amp; Choate 1929, the uncut case; the cut follows from the same moments). The

@@ -430,9 +430,9 @@ public final class Settings {
     public static final Setting EFFECTS_GAS_DAMAGE = register(Setting.toggle("effects.gasDamage",
             Scope.WORLD, true, "Whether volcanic gas sickens and hurts players and mobs"));
 
-    /** Ash irritates above the WHO's PM10 guideline and does no damage (decision D30, products P9). */
+    /** Ash irritates above the WHO's daily PM10 guideline or the hourly mask level and does no damage (decision D30, products P9). */
     public static final Setting EFFECTS_ASH_IRRITATION = register(Setting.toggle("effects.ashIrritation",
-            Scope.WORLD, true, "Whether players breathing ash above the WHO's 24-hour PM10 guideline are irritated (weakness, no damage)"));
+            Scope.WORLD, true, "Whether players breathing ash above the WHO's 24-hour PM10 guideline or the 1-hour mask level (100 µg/m³) are irritated (weakness, no damage)"));
 
     /** The ash-fog biomes (products P9): a display of the ash in the air, sent by packet only. */
     public static final Setting ASH_FOG = register(Setting.toggle("ash.fog",

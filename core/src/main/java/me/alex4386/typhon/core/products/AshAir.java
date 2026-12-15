@@ -3,6 +3,7 @@ package me.alex4386.typhon.core.products;
 import me.alex4386.typhon.core.display.DisplayViewer;
 import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.job.StepBudget;
+import me.alex4386.typhon.core.physics.Column;
 import me.alex4386.typhon.core.physics.TephraFall;
 import me.alex4386.typhon.core.platform.Keys;
 
@@ -52,11 +53,12 @@ public final class AshAir {
     }
 
     /**
-     * Extinction efficiency of grains much larger than the wavelength: 2, the geometric-optics limit (the
-     * "extinction paradox"; Bohren &amp; Huffman 1983, van de Hulst 1957; flagged <b>verify</b>, not read). Ash of
-     * φ 8 (4 µm) has a size parameter π d / λ of about 23 at 550 nm.
+     * Extinction efficiency of grains much larger than the wavelength: 2 ({@link Column#EXTINCTION_EFFICIENCY}; Lock
+     * 1995, read). The finest class, φ 8 (4 µm), has a size parameter π d / λ of about 23 at 550 nm, where Q_ext
+     * oscillates about 2 (Lock 1995); a one-φ class spans more than two of the oscillations. Retrieved distal ash of
+     * 1.2 µm effective radius had 2.48 (Gasteiger et al. 2011, read), finer than the classes here.
      */
-    public static final double Q_EXT = 2;
+    public static final double Q_EXT = Column.EXTINCTION_EFFICIENCY;
     /** ln(1/0.05): the WMO's 5 % threshold of the meteorological optical range (WMO-No. 8, eq. 9.6). */
     public static final double MOR_LN = Math.log(20);
     /** φ of 10 µm: −log2(0.01 mm). */
@@ -75,7 +77,10 @@ public final class AshAir {
     public static final float[] FOG_END_BLOCKS = {128, 48, 16, 6};
     public static final int LEVELS = FOG_END_BLOCKS.length;
 
-    /** Extinction coefficient (1/m) of grains of diameter d (m) and density ρ (kg/m³) at C kg/m³. */
+    /**
+     * Extinction coefficient (1/m) of grains of diameter d (m) and density ρ (kg/m³) at C kg/m³: 3 Q C / (2 ρ d),
+     * Gasteiger et al. 2011 eq. 11 for spheres (ξ_vc = 1, r_eff = d / 2).
+     */
     public static double extinctionPerM(double kgPerM3, double diameterM, double density) {
         if (!(kgPerM3 > 0) || !(diameterM > 0) || !(density > 0)) return 0;
         return 3 * Q_EXT * kgPerM3 / (2 * density * diameterM);
