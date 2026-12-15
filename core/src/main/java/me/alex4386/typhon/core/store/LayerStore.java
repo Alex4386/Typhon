@@ -271,6 +271,15 @@ public final class LayerStore<R> {
         return parse.done || parse.failure != null;
     }
 
+    /**
+     * Whether {@link #region} would hand the region over now without the disk and without parsing a file: it is in
+     * memory, or it surely has no file and is made empty. Reads nothing.
+     */
+    public boolean inMemoryOrEmpty(long regionKey) {
+        return io == null || regions.containsKey(regionKey) || surelyNoFile(regionKey) && !inFlight.containsKey(regionKey)
+                && !reading.containsKey(regionKey) && !parsing.containsKey(regionKey);
+    }
+
     /** The region, read from disk on first use; an empty one if there is no (readable) file. Never null. */
     public R region(long regionKey) {
         return entry(regionKey).region;

@@ -208,6 +208,19 @@ public final class AshDeposits {
         if (!collapsing.containsKey(col)) return;
         int floor = collapsing.remove(col);
         if (!done) return; // closed or protected: the load stays, and is looked at again
+        if (!ledger.ready(x, floor, z)) {
+            collapsed.put(col, new int[] {y, floor}); // its region is being read: taken in a step
+            return;
+        }
+        collapsed(x, y, z, floor);
+    }
+
+    /** Collapses applied whose deposit region was not in memory: the roof's y and the floor, by column. */
+    private final Long2ObjectOpenHashMap<int[]> collapsed = new Long2ObjectOpenHashMap<>();
+
+    /** A collapse applied: what lay on the roof falls in, to be booked on the floor under it. */
+    private void collapsed(int x, int y, int z, int floor) {
+        long col = Keys.column(x, z);
         DepositGround.Column e = ledger.stored(x, floor, z);
         if (e == null || e.topY != floor) return;
         double mpb = world.metresPerBlock(x, z);
@@ -304,14 +317,40 @@ public final class AshDeposits {
                 return false;
             }
             if (floor == NO_FLOOR) {
+                if (!ground.ready(j.cx >> TILE_CHUNKS, j.cz >> TILE_CHUNKS)) return false; // the raster's region went idle: read again first
                 ground.giveBack(j.cx, j.cz, j.v, 1.0 / COLUMNS);
                 j.next++;
                 continue;
+            }
+            if (!near(x, z, floor)) {
+                // the deposit regions it may book into are being read off the thread: the job goes on when they are in
+                budget.work(1);
+                return false;
             }
             column(j, x, z, floor, budget);
             j.next++;
         }
         return true;
+    }
+
+    /** Chunks per raster tile side, as a shift. */
+    private static final int TILE_CHUNKS = AshRaster.TILE_SHIFT - AshRaster.CELL_SHIFT;
+    /** How far from its column a column's tephra may book: its hops, then the reach for ground beside a roof and its hops. */
+    static final int REACH = MAX_HOPS + 1 + SHED_REACH + MAX_HOPS;
+
+    /**
+     * Whether the deposit regions a column's tephra may book into are in memory: the column's, and those within
+     * {@link #REACH} of it at its floor's height and {@code REACH} below (asked for if not; read off the world's thread).
+     * Beyond that a hop treats a column whose region is not in memory as unknown ground ({@link #heightM}).
+     */
+    private boolean near(int x, int z, int floor) {
+        boolean ready = ledger.ready(x, floor, z);
+        for (int y : new int[] {floor, floor - REACH}) {
+            for (int dz = -REACH; dz <= REACH; dz += REACH) {
+                for (int dx = -REACH; dx <= REACH; dx += REACH) ready &= ledger.ready(x + dx, y, z + dz);
+            }
+        }
+        return ready;
     }
 
     /** One column's share of a chunk's taking: on its roof, or on the ground (moving down while it stands too steep). */
@@ -394,6 +433,7 @@ public final class AshDeposits {
                     int f = world.knownFloorY(x + dx, z + dz);
                     if (f == HostWorld.UNKNOWN) continue;
                     double h = heightM(x + dx, z + dz, f, mpb);
+                    if (h != h) continue;
                     double run = (dx != 0 && dz != 0 ? Math.sqrt(2) : 1) * mpb;
                     double slope = (here + th - h) / run;
                     // what may stay here stands at the angle of repose above every neighbour
@@ -419,7 +459,7 @@ public final class AshDeposits {
 
     /** Height of a column's top (m): its floor, the blocks the ledger owes there and what no block shows. */
     private double heightM(int x, int z, int floor, double mpb) {
-        if (floor == HostWorld.UNKNOWN) return Double.NaN;
+        if (floor == HostWorld.UNKNOWN || !ledger.ready(x, floor, z)) return Double.NaN; // unknown, or its region is being read
         DepositGround.Column g = ledger.stored(x, floor, z);
         double extra = g != null && g.topY == floor ? g.owed * mpb + g.residualM / g.blockM * mpb : 0;
         return (floor + 1) * mpb + extra;
@@ -508,8 +548,9 @@ public final class AshDeposits {
                 for (int dx = -r; dx <= r; dx++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
                     budget.work(1);
-                    if (world.roof(x + dx, z + dz) == BombTargets.NO_ROOF && world.knownFloorY(x + dx, z + dz) != HostWorld.UNKNOWN)
-                        return Keys.column(x + dx, z + dz);
+                    if (world.roof(x + dx, z + dz) != BombTargets.NO_ROOF) continue;
+                    int f = world.knownFloorY(x + dx, z + dz);
+                    if (f != HostWorld.UNKNOWN && ledger.ready(x + dx, f, z + dz)) return Keys.column(x + dx, z + dz);
                 }
             }
         }
@@ -556,6 +597,7 @@ public final class AshDeposits {
                 drop(col);
                 continue;
             }
+            if (!ledger.ready(x, floor, z)) continue; // its region went idle and is being read: looked at next time
             DepositGround.Column e = ledger.stored(x, floor, z);
             if (e == null || e.topY != floor || !(e.roofKgPerM2 > 0)) {
                 drop(col);
@@ -605,6 +647,14 @@ public final class AshDeposits {
 
     /** What fell in with a roof is booked on the floor under it once the reads hold that floor. */
     private void fall(StepBudget budget) {
+        for (var it = collapsed.long2ObjectEntrySet().fastIterator(); it.hasNext() && !budget.spent(); ) {
+            var entry = it.next();
+            int x = Keys.columnX(entry.getLongKey()), z = Keys.columnZ(entry.getLongKey()), y = entry.getValue()[0], floor = entry.getValue()[1];
+            budget.work(1);
+            if (!ledger.ready(x, floor, z)) continue;
+            it.remove();
+            collapsed(x, y, z, floor);
+        }
         if (fallen.isEmpty()) return;
         for (var it = fallen.long2ObjectEntrySet().fastIterator(); it.hasNext() && !budget.spent(); ) {
             var entry = it.next();
@@ -613,7 +663,7 @@ public final class AshDeposits {
             budget.work(4);
             Fallen f = entry.getValue();
             int floor = world.knownFloorY(x, z);
-            if (floor == HostWorld.UNKNOWN || floor >= f.roofY) continue;
+            if (floor == HostWorld.UNKNOWN || floor >= f.roofY || !ledger.ready(x, floor, z)) continue;
             it.remove();
             fallingKg -= f.kg;
             fallenKg += f.kg;
@@ -626,7 +676,7 @@ public final class AshDeposits {
         long col = Keys.column(x, z);
         if (!loadFloor.containsKey(col)) return Double.NaN;
         int floor = loadFloor.get(col);
-        DepositGround.Column e = ledger.stored(x, floor, z);
+        DepositGround.Column e = ledger.storedIfLoaded(x, floor, z);
         return e == null || e.topY != floor ? Double.NaN : loadPa(e);
     }
 

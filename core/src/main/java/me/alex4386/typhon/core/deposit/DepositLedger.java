@@ -178,6 +178,42 @@ public final class DepositLedger {
         return region.columns.get(DepositGround.local(x, z));
     }
 
+    /**
+     * Whether the region holding a block can be taken now without waiting for the disk (a region read already is parsed
+     * when it is taken); if not, its read is started off
+     * the world's thread ({@link LayerStore#request}) and {@link #drain} takes it up within its budget. Engines that book
+     * into regions nobody preloaded ask this first.
+     */
+    public boolean ready(int x, int y, int z) {
+        long key = Keys.regionOf(x, y, z);
+        // in memory, surely without a file, or read off the thread already: taken without waiting for the disk
+        if (ground.inMemoryOrEmpty(key) || ground.request(key)) return true;
+        // taken up by {@link #drain} once read, parsed within its budget: a read asked for is never left holding its slot
+        if (wantedKeys.add(key)) wanted.enqueue(key);
+        return false;
+    }
+
+    /** Regions {@link #ready} asked for, to be taken up when read; the same as a set. */
+    private final LongArrayFIFOQueue wanted = new LongArrayFIFOQueue();
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet wantedKeys = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
+    private void takeWanted(StepBudget budget) {
+        ground.takeRead(wanted, key -> {
+            boolean held = ground.ifLoaded(key) != null;
+            if (held) wantedKeys.remove(key);
+            return held;
+        }, key -> {
+            ground.region(key);
+            wantedKeys.remove(key);
+        }, budget);
+    }
+
+    /** {@link #stored}, but null where the region is not in memory: reads nothing. */
+    public Column storedIfLoaded(int x, int floorY, int z) {
+        DepositGround.Region region = ground.ifLoaded(Keys.regionOf(x, floorY, z));
+        return region == null ? null : region.columns.get(DepositGround.local(x, z));
+    }
+
     /** An entry leaves the ledger: counted, and its owed blocks forgotten. */
     private void forget(int x, int z, Column g) {
         layer.drop(g);
@@ -475,6 +511,7 @@ public final class DepositLedger {
      */
     public void drain(StepBudget budget) {
         if (!toResume.isEmpty()) ground.takeRead(toResume, key -> false, this::resume, budget);
+        if (!wanted.isEmpty()) takeWanted(budget);
         if (writer == null) return;
         double now = holds.isEmpty() && waiting.isEmpty() ? 0 : context.clockS();
         if (holds.size() > holdsPruneAt) {

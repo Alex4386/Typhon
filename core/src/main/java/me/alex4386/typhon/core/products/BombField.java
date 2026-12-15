@@ -9,7 +9,6 @@ import me.alex4386.typhon.core.physics.Column;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.platform.BlockKind;
-import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.plumbing.BombListener;
 import me.alex4386.typhon.core.plumbing.ConduitState;
 import me.alex4386.typhon.core.settings.GeoScale;
@@ -18,6 +17,7 @@ import me.alex4386.typhon.core.settings.SettingsLayer;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.ArrayDeque;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -322,7 +322,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             this.name = name;
         }
 
+        /** Deposits still rolling down to their rest, or waiting for their deposit region: booked before anything else of the vent. */
+        final ArrayDeque<Roll> rolls = new ArrayDeque<>();
+
         boolean idle() {
+            if (!rolls.isEmpty()) return false;
             for (int l = 0; l < LAUNCHES; l++) if (waitingKg[l] > 0 || pass[l] != null || plan[l] != null || hitKg[l] > 0) return false;
             return true;
         }
@@ -440,8 +444,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             thrown += kg[l] * dtS;
         }
         if (dropped > 0) {
-            // nothing can fly: the clasts fall back into the vent and pile there (flag)
-            deposit(v, x, z, dropped, bookC, silicaWt, world.clockS(), true, StepBudget.unlimited());
+            // nothing can fly: the clasts fall back into the vent and pile there (flag); booked in the bombs phase, within its budget
+            v.rolls.addLast(new Roll(x, z, dropped, dropped / (v.bulkDensity * v.areaM2), bookC, silicaWt, world.clockS(), true));
             thrown += dropped;
         }
         launchedKg += thrown;
@@ -914,6 +918,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
     /** Books what a launch has landed: a pass over its pattern at a time, within the budget. */
     private void book(Vent v, int l, double clockS, StepBudget budget) {
+        if (!rolls(v, budget)) return;
         Pass pass = v.pass[l];
         if (pass == null) {
             Pattern pattern = v.pattern[l];
@@ -958,7 +963,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 columnsBooked++;
             }
             budget.work(1);
-            if (budget.spent()) break;
+            if (budget.spent() || !v.rolls.isEmpty()) break;
         }
         if (pass.cursor >= length) {
             // what the shares' rounding left goes with the next pass: nothing is lost. A rest within rounding of the pass's mass is
@@ -974,23 +979,74 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         }
     }
 
-    /** Books a deposit of {@code kg} at a column; a loose one rolls down where it would stand steeper than its angle of repose. */
+    /** A deposit on its way to rest: where it is, what is left of it, and how many cells it has rolled over. */
+    static final class Roll {
+        int x, z, hop;
+        double kg, th;
+        final double tempC, silica, clockS;
+        final boolean loose;
+
+        Roll(int x, int z, double kg, double th, double tempC, double silica, double clockS, boolean loose) {
+            this.x = x;
+            this.z = z;
+            this.kg = kg;
+            this.th = th;
+            this.tempC = tempC;
+            this.silica = silica;
+            this.clockS = clockS;
+            this.loose = loose;
+        }
+    }
+
+    /** Rolls a vent's waiting deposits on within the budget; true once none is left. */
+    private boolean rolls(Vent v, StepBudget budget) {
+        while (!v.rolls.isEmpty()) {
+            if (!roll(v, v.rolls.peekFirst(), budget)) return false;
+            v.rolls.pollFirst();
+        }
+        return true;
+    }
+
+    /** Mass of the deposits rolling or waiting for their region (kg). */
+    private double rollingKg(Vent v) {
+        double kg = 0;
+        for (Roll r : v.rolls) kg += r.kg;
+        return kg;
+    }
+
+    /**
+     * Books a deposit of {@code kg} at a column; a loose one rolls down where it would stand steeper than its angle of repose.
+     * One that cannot finish now (its region is being read, or an eruption of a sprint's long roll runs out of budget) waits
+     * with the vent and goes on from where it stopped.
+     */
     private void deposit(Vent v, int x, int z, double kg, double tempC, double silica, double clockS, boolean loose, StepBudget budget) {
-        double th = kg / (v.bulkDensity * v.areaM2);
+        Roll r = new Roll(x, z, kg, kg / (v.bulkDensity * v.areaM2), tempC, silica, clockS, loose);
+        if (!v.rolls.isEmpty() || !roll(v, r, budget)) v.rolls.addLast(r);
+    }
+
+    /**
+     * Rolls a deposit on to its rest and books it; false while it waits (its column's deposit region is being read off the
+     * thread, or, for an eruption of a sprint, the budget ran out). A neighbour whose region is not in memory is unknown
+     * ground, and its read is asked for.
+     */
+    private boolean roll(Vent v, Roll r, StepBudget budget) {
         double mpb = v.metresPerBlock;
         int hops = v.aged ? AGED_MAX_HOPS : MAX_HOPS;
-        for (int hop = 0; loose && hop < hops; hop++) {
-            double here = heightM(x, z, mpb);
+        for (; r.loose && r.hop < hops; r.hop++) {
+            if (v.aged && r.hop > 0 && budget.spent()) return false;
+            double y = world.surfaceY(r.x, r.z);
+            if (!ledger.ready(r.x, floor(v, y), r.z)) return false;
+            double here = heightM(r.x, r.z, y, mpb);
             if (here != here) break;
             int bx = 0, bz = 0;
             double best = 0, bestRun = 0, bestH = 0;
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dz = -1; dz <= 1; dz++) {
                     if (dx == 0 && dz == 0) continue;
-                    double h = heightM(x + dx, z + dz, mpb);
+                    double h = heightM(r.x + dx, r.z + dz, world.surfaceY(r.x + dx, r.z + dz), mpb);
                     if (h != h) continue;
                     double run = (dx != 0 && dz != 0 ? Math.sqrt(2) : 1) * mpb;
-                    double slope = (here + th - h) / run;
+                    double slope = (here + r.th - h) / run;
                     if (slope > best) {
                         best = slope;
                         bx = dx;
@@ -1000,26 +1056,35 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                     }
                 }
             }
+            // one unit a hop (flag): the tick guard measured about 6 µs a hop with its booking, more than a unit; a time budget
+            // reads the clock by itself, and an aged roll stops between hops when it is spent
             budget.work(1);
             if (best <= v.reposeTan) break;
             // what can stay here at the angle of repose stays; the rest rolls on
-            double keep = Math.clamp(bestH + v.reposeTan * bestRun - here, 0, th);
-            if (keep > 0) put(v, x, z, keep, tempC, silica, clockS, kg * keep / th);
-            kg -= kg * keep / th;
-            th -= keep;
-            x += bx;
-            z += bz;
+            double keep = Math.clamp(bestH + v.reposeTan * bestRun - here, 0, r.th);
+            if (keep > 0) put(v, r.x, r.z, y, keep, r.tempC, r.silica, r.clockS, r.kg * keep / r.th);
+            r.kg -= r.kg * keep / r.th;
+            r.th -= keep;
+            r.x += bx;
+            r.z += bz;
         }
-        put(v, x, z, th, tempC, silica, clockS, kg);
+        double y = world.surfaceY(r.x, r.z);
+        if (!ledger.ready(r.x, floor(v, y), r.z)) return false;
+        put(v, r.x, r.z, y, r.th, r.tempC, r.silica, r.clockS, r.kg);
+        return true;
     }
 
-    private void put(Vent v, int x, int z, double th, double tempC, double silica, double clockS, double kg) {
+    /** The block a deposit books on, below a column's surface {@code y}; unknown ground is taken at the vent's level (flag). */
+    private static int floor(Vent v, double y) {
+        return y == y ? (int) Math.floor(y) - 1 : v.topY - 1;
+    }
+
+    /** Books a deposit on a column whose surface is {@code y} (read by the caller, whose region check it went with). */
+    private void put(Vent v, int x, int z, double y, double th, double tempC, double silica, double clockS, double kg) {
         if (!(th > 0)) return;
-        double y = world.surfaceY(x, z);
-        int floor = y == y ? (int) Math.floor(y) - 1 : HostWorld.UNKNOWN;
+        int floor = floor(v, y);
         boolean wet = world.waterBlocks(x, z) > 0;
         BlockKind kind = v.kind != null ? v.kind : !wet && tempC >= OXIDISE_C ? BlockKind.RED_SCORIA : BlockKind.SCORIA;
-        if (floor == HostWorld.UNKNOWN) floor = v.topY - 1; // flag: unknown ground is taken at the vent's level
         ledger.book(x, z, floor, th, v.metresPerBlock, kind, DepositGround.Source.BALLISTIC, silica, v.aged ? v.bookC : tempC, clockS, wet);
         if (v.crater != null) {
             LongArrayList held = craterHolds.get(v.crater.longValue());
@@ -1033,10 +1098,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     }
 
     /** Height of a column's top (m): the ground, the blocks the ledger owes there and what no block shows yet. */
-    private double heightM(int x, int z, double mpb) {
-        double y = world.surfaceY(x, z);
+    private double heightM(int x, int z, double y, double mpb) {
         if (y != y) return Double.NaN;
         int floor = (int) Math.floor(y) - 1;
+        if (!ledger.ready(x, floor, z)) return Double.NaN; // its region is being read: unknown ground for now
         DepositGround.Column g = ledger.stored(x, floor, z);
         double extra = g != null && g.topY == floor ? g.owed * mpb + g.residualM / g.blockM * mpb : 0;
         return y * mpb + extra;
@@ -1442,7 +1507,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
     // ---- readouts ----
 
-    /** Mass launched and not booked yet (kg): waiting for a pattern or a pass, or in a pass. */
+    /** Mass launched and not booked yet (kg): waiting for a pattern or a pass, in a pass, or rolling to its rest. */
     public double airborneKg() {
         double kg = 0;
         for (Vent v : vents.values()) {
@@ -1450,6 +1515,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 kg += v.waitingKg[l];
                 if (v.pass[l] != null) kg += v.pass[l].kg - v.pass[l].bookedKg;
             }
+            kg += rollingKg(v);
         }
         return kg;
     }
