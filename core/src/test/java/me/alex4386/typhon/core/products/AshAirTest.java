@@ -19,6 +19,20 @@ class AshAirTest {
     }
 
     @Test
+    void massPerExtinctionFallsInTheRangeRetrievedOverMunich() {
+        // Gasteiger et al. 2011: Eyjafjallajökull ash, 17 April 2010, η = M / α = 1.45 g/m² (0.87 to 2.32) at
+        // r_eff 1.19 µm and 2600 kg/m³. Spheres of that size with Q 2: η = (4/3) ρ r_eff / Q = 2.06 g/m².
+        double eta = 1e-6 / AshAir.extinctionPerM(1e-6, 2 * 1.19e-6, 2600) * 1e3; // g/m²
+        assertEquals(4.0 / 3 * 2600 * 1.19e-6 / 2 * 1e3, eta, 1e-9);
+        assertTrue(eta > 0.87 && eta < 2.32, "η " + eta);
+        // their mean q_ext 2.48 and shape factor ξ³ 0.87 give their median back from eq. 11
+        assertEquals(1.45, eta * 2 / 2.48 * 0.87, 0.03);
+        // their peak extinction, 0.75 /km, held 1.1 mg/m³ (0.65 to 1.8); here it would take 1.55 mg/m³
+        double peakKgPerM3 = 0.75e-3 / AshAir.extinctionPerM(1, 2 * 1.19e-6, 2600);
+        assertTrue(peakKgPerM3 > 0.65e-6 && peakKgPerM3 < 1.8e-6, "peak " + peakKgPerM3);
+    }
+
+    @Test
     void pm10IsTheFinePartOfEachClassByAerodynamicDiameter() {
         // at unit density aerodynamic and geometric diameters agree: the cut is at φ 6.64
         int phi6 = 6 - TephraFall.PHI_MIN, phi7 = 7 - TephraFall.PHI_MIN, phi8 = 8 - TephraFall.PHI_MIN;
@@ -43,7 +57,7 @@ class AshAirTest {
         double fine = AshAir.inhalableShare(phi8, 2500);
         assertTrue(fine > 0.8 && fine < 0.9, "fine ash: " + fine);
         assertEquals(0, AshAir.inhalableShare(phi0, 2500), "1 mm grains are not breathed in");
-        assertEquals(0, AshAir.inhalableShare(TephraFall.AGGREGATES, TephraFall.AGGREGATE_DENSITY), "nor are 0.5 mm aggregates");
+        assertEquals(0, AshAir.inhalableShare(TephraFall.AGGREGATES, TephraFall.aggregateDensity(TephraFall.CRITICAL_LIQUID)), "nor are 0.5 mm aggregates");
         for (int k = 1; k < TephraFall.BINS; k++) assertTrue(AshAir.inhalableShare(k - 1, 2500) <= AshAir.inhalableShare(k, 2500), "finer is more inhalable");
     }
 

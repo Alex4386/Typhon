@@ -48,8 +48,9 @@ public final class Edifice implements AgedListener, ProductsEngine.Phase {
     public static final String VENT = "aged";
     /**
      * Front of an axisymmetric viscous gravity current fed at a constant flux Q: r = 0.715 (g Q³ / 3ν)^{1/8} t^{1/2}
-     * (Huppert 1982, J. Fluid Mech. 121, 43–58; flagged verify: full text not read). Lava on flat ground, where the
-     * cooling-limited length of {@link Forecast#lavaLengthM} is 0, spreads this far while it erupts.
+     * (Huppert 1982, J. Fluid Mech. 121, 43–58, eq. 3.6; silicone oil into air gave 0.69). Lava on flat ground, where
+     * the cooling-limited length of {@link Forecast#lavaLengthM} is 0, spreads this far while it erupts. The same value
+     * comes out of {@link #FLUX_SHAPE}'s volume integral, (2π ∫ zψ dz)^{−3/8}.
      */
     public static final double HUPPERT_FLUX = 0.715;
     /**
@@ -158,13 +159,88 @@ public final class Edifice implements AgedListener, ProductsEngine.Phase {
     }
 
     /**
-     * The shield's profile at a distance r from the vent (relative thickness): the similarity shape of an axisymmetric
-     * viscous current, (1 − r²/R²)^{1/3} (Huppert 1982, flagged verify), out to the radius R the lava reached. Many
-     * eruptions of different reach stack into a shield (flag: flows go down the steepest slope, not evenly round the vent).
+     * The shield's profile at a distance r from the vent (relative thickness): the similarity shape ψ(r/R) of an
+     * axisymmetric viscous current fed at a constant flux (Huppert 1982, eq. 2.25 with α = 1, Fig. 4), out to the radius
+     * R the lava reached. It is thickest at the vent, where it is fed. Many eruptions of different reach stack into a
+     * shield (flag: flows go down the steepest slope, not evenly round the vent).
      */
     static double profile(double r, double radius) {
-        double u = r / radius;
-        return u >= 1 ? 0 : Math.cbrt(1 - u * u);
+        return FLUX_SHAPE.psi(r / radius);
+    }
+
+    /** Huppert's constant-flux shape, integrated once. */
+    static final FluxShape FLUX_SHAPE = new FluxShape(1024);
+
+    /**
+     * The similarity shape ψ(z), z = r/R, of an axisymmetric viscous gravity current fed at a constant flux (Huppert
+     * 1982, eq. 2.25 with α = 1). Lubrication flow, ∂h/∂t = (g/3ν) r⁻¹ ∂/∂r (r h³ ∂h/∂r), with h steady at a fixed z
+     * and R ∝ t^{1/2}, gives (z ψ³ ψ′)′ + ½ z² ψ′ = 0 with ψ(1) = 0. Integrated from the front with no flux there:
+     * z ψ³ ψ′ = −½ z² ψ − M, M(z) = ∫_z^1 s ψ ds. The ODE has no closed form; it is solved here in w = ψ⁴, from the
+     * front's first term ψ = (3(1 − z)/2)^{1/3} (Huppert's eq. 2.27), inward by RK4 on a grid of z. The factor ½ only
+     * scales ψ, and the shield is normalised to its mass. Near the vent, where the lava is fed, ψ⁴ grows as −4M ln z.
+     */
+    static final class FluxShape {
+        private final double[] w;
+        /** 2π M(0) = 2π ∫_0^1 z ψ dz: the volume integral that fixes the front's constant, (2π M(0))^{−3/8}. */
+        final double volume;
+        private final double massNearVent;
+
+        FluxShape(int n) {
+            w = new double[n + 1];
+            double[] m = new double[n + 1];
+            double start = 1e-6, z = 1 - start;
+            double wz = Math.pow(1.5 * start, 4.0 / 3), mz = 0.75 * Math.cbrt(1.5) * Math.pow(start, 4.0 / 3);
+            for (int i = n - 1; i >= 1; i--) {
+                int sub = 16;
+                double h = ((double) i / n - z) / sub;
+                for (int k = 0; k < sub; k++) {
+                    double w1 = dw(z, wz, mz), m1 = dm(z, wz);
+                    double w2 = dw(z + h / 2, wz + h / 2 * w1, mz + h / 2 * m1), m2 = dm(z + h / 2, wz + h / 2 * w1);
+                    double w3 = dw(z + h / 2, wz + h / 2 * w2, mz + h / 2 * m2), m3 = dm(z + h / 2, wz + h / 2 * w2);
+                    double w4 = dw(z + h, wz + h * w3, mz + h * m3), m4 = dm(z + h, wz + h * w3);
+                    wz += h / 6 * (w1 + 2 * w2 + 2 * w3 + w4);
+                    mz += h / 6 * (m1 + 2 * m2 + 2 * m3 + m4);
+                    z += h;
+                }
+                w[i] = wz;
+                m[i] = mz;
+            }
+            // inside the first grid point the flux term rules: ψ⁴ = w₁ + 4 M₁ ln(z₁/z), and ∫ zψ dz there is a small rest
+            massNearVent = m[1];
+            double inner = 0, z1 = 1.0 / n;
+            for (int k = 0; k < 64; k++) {
+                double zk = (k + 0.5) / 64 * z1;
+                inner += zk * Math.sqrt(Math.sqrt(w[1] + 4 * m[1] * Math.log(z1 / zk))) * z1 / 64;
+            }
+            volume = 2 * Math.PI * (m[1] + inner);
+        }
+
+        private static double dw(double z, double w, double m) {
+            return -2 * (z * Math.sqrt(Math.sqrt(Math.max(w, 0))) + 2 * m / z);
+        }
+
+        private static double dm(double z, double w) {
+            return -z * Math.sqrt(Math.sqrt(Math.max(w, 0)));
+        }
+
+        /** ψ at z = r/R: 0 at and beyond the front; at the vent itself, the value a millionth of R out. */
+        double psi(double z) {
+            if (!(z < 1)) return 0;
+            int n = w.length - 1;
+            double x = z * n;
+            if (x >= n - 1) {
+                // the last cell: the front's first term, joined to the grid's last point
+                double edge = Math.sqrt(Math.sqrt(w[n - 1]));
+                return edge * Math.cbrt((1 - z) * n);
+            }
+            if (x >= 1) {
+                int i = (int) x;
+                double f = x - i;
+                return Math.sqrt(Math.sqrt(w[i] + (w[i + 1] - w[i]) * f));
+            }
+            double zz = Math.max(z, 1e-6), z1 = 1.0 / n;
+            return Math.sqrt(Math.sqrt(w[1] + 4 * massNearVent * Math.log(z1 / zz)));
+        }
     }
 
     /** Lava still to be laid on the raster (kg): in shields and clots waiting for their volcano's shield. */

@@ -337,9 +337,6 @@ public final class Settings {
     public static final Setting CLAST_HEAT_TRANSFER = clast("heatTransfer", 1, 1e5, 700, "W/m²/K",
             "Heat a flying fragment loses per area and kelvin");
 
-    /** Radial entrainment coefficient α of the eruption column (Morton, Taylor &amp; Turner 1956; about 0.1, Bursik 2001). */
-    public static final Setting COLUMN_ENTRAINMENT = column("entrainment", 0.01, 0.5, 0.1, "ratio",
-            "How fast the eruption column draws in air at its edge, as a share of its rise speed");
     /** Cross-wind entrainment coefficient β (Bursik 2001; a calibration, 0.3 to 1 in the literature). */
     public static final Setting COLUMN_WIND_ENTRAINMENT = column("windEntrainment", 0, 2, 0.5, "ratio",
             "How fast the eruption column draws in air from a cross wind, as a share of the wind");
@@ -433,9 +430,9 @@ public final class Settings {
     public static final Setting EFFECTS_GAS_DAMAGE = register(Setting.toggle("effects.gasDamage",
             Scope.WORLD, true, "Whether volcanic gas sickens and hurts players and mobs"));
 
-    /** Ash irritates above the WHO's PM10 guideline and does no damage (decision D30, products P9). */
+    /** Ash irritates above the WHO's daily PM10 guideline or the hourly mask level and does no damage (decision D30, products P9). */
     public static final Setting EFFECTS_ASH_IRRITATION = register(Setting.toggle("effects.ashIrritation",
-            Scope.WORLD, true, "Whether players breathing ash above the WHO's 24-hour PM10 guideline are irritated (weakness, no damage)"));
+            Scope.WORLD, true, "Whether players breathing ash above the WHO's 24-hour PM10 guideline or the 1-hour mask level (100 µg/m³) are irritated (weakness, no damage)"));
 
     /** Radiant heat burns players and mobs (products P29). A gameplay switch under P27. */
     public static final Setting EFFECTS_RADIANT_HARM = register(Setting.toggle("effects.radiantHarm",

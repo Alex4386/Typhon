@@ -209,7 +209,8 @@ Products must not depend on loaded chunks (v0-parity: "bombs inert in unvisited 
 **Model.** 1-D steady integral plume (Morton, Taylor & Turner 1956; Woods 1988; Sparks et al.
 1997), with wind entrainment U_e = α|u − V cosφ| + β|V sinφ| (Bursik 2001; α ≈ 0.1,
 β ≈ 0.5). Collapse, neutral-buoyancy height H_b and top height H_t all come out of the
-equations, so the Richardson shortcut goes.
+equations, so the Richardson shortcut goes. Re-fit 2026-12-15: α is no longer a constant; it
+follows the local Richardson number (Kaminski et al. 2005; Carazzo et al. 2008). See P1.
 
 - Partial collapse needs a closure across the Carazzo et al. 2008 regime band (flagged).
 - Wet columns: put `wetKgPerS` and water enthalpy into the source; collapse past a
@@ -298,6 +299,12 @@ model, not 3D grid". Ash3d and FALL3D are too costly.
   2015). Use the Costa et al. 2010 aggregation model (**verify**) in place of the fixed
   Cornell et al. 1983 fractions. Wet and co-PDC plumes then give more aggregates.
 - Checks: Pyle 1989 exponential thinning; a Tephra2 reference case.
+- Re-fit 2026-12-15 (Bonadonna 2005 and 1998, Costa 2016 read): settling takes the slowest of the
+  three laws, continuous where they meet; the diffusion law and the single log-normal stay. See
+  products.md P6.
+- Re-fit 2026-12-15 (Costa 2010, Van Eaton 2012 and 2015 read): aggregation takes each size by
+  Van Eaton et al. 2012's coefficients at the aggregates' liquid water, from 15 wt%; the 95 % and
+  the 63 µm cut are gone. See products.md P6.
 
 **Airborne concentration.** Tephra2 integrates over height and gives only ground load. The
 ash fog, visibility, the inspect tool and PDC suffocation need concentration where a player
@@ -331,6 +338,9 @@ fall does not hurt people" misread it. Proposal: concentration-driven effects on
 - Eye and airway irritation above sourced PM10 levels. WHO 2021 sets the 24-hour PM10
   guideline at 45 µg/m³; heavy ash fall reaches mg/m³ (**verify** values from IVHHN).
 - No direct damage. Owner question 30.
+- Re-fit 2026-12-15 (Horwell & Baxter 2006, Lock 1995, Gasteiger 2011 read): irritation also above
+  Montserrat's hourly mask level, 100 µg/m³ PM10; Q_ext = 2 sourced and checked against the
+  Munich ash retrieval. See products.md P9.
 
 Clasts big enough to matter (lapilli and up) use the per-clast energy rule from
 `punishing-hazards.md:162`: below about 3 cm nothing breaks; larger lapilli break glass. The
@@ -812,6 +822,8 @@ anything. New volcanoes stay flat.
 - Build the edifice from that record through the deposit ledger with the bomb and tephra
   kernels, right after they exist (step 13), not at the end.
 - It goes through the same writer and catch-up, so it costs nothing extra on unloaded land.
+- Re-fit 2026-12-15 (Huppert 1982 read): the lava shield takes the constant-flux shape that goes
+  with its 0.715 front, in place of the fixed-volume (1 − r²/R²)^(1/3). See products.md P8.
 
 ## Sound
 

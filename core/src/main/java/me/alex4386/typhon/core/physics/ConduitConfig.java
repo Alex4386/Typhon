@@ -47,8 +47,6 @@ public final class ConduitConfig implements Cloneable {
     public double clastHeatTransferWPerM2K = 700, fountainOpacityRateKgPerS = 1e5;
 
     // --- eruption column (Column) ---
-    /** Radial entrainment coefficient α of the plume (Morton, Taylor & Turner 1956; Bursik 2001 about 0.1). */
-    public double columnEntrainment = 0.1;
     /** Cross-wind entrainment coefficient β (Bursik 2001: about 0.5; calibration, 0.3 to 1 in the literature). */
     public double columnWindEntrainment = 0.5;
     /** Shape factor λ of the umbrella intrusion, R = (3λNq/2π)^{1/3} t^{2/3} (Suzuki & Koyaguchi 2009; Costa et al. 2013, verify). */
@@ -94,7 +92,6 @@ public final class ConduitConfig implements Cloneable {
         criticalGraetz = layer.get(Settings.CONDUIT_CRITICAL_GRAETZ);
         brittleStressPa = layer.get(Settings.CONDUIT_BRITTLE_STRESS);
         domeViscosityPaS = layer.get(Settings.CONDUIT_DOME_VISCOSITY);
-        columnEntrainment = layer.get(Settings.COLUMN_ENTRAINMENT);
         columnWindEntrainment = layer.get(Settings.COLUMN_WIND_ENTRAINMENT);
         umbrellaShape = layer.get(Settings.COLUMN_UMBRELLA_SHAPE);
         fountainOpacityRateKgPerS = layer.get(Settings.CONDUIT_FOUNTAIN_OPACITY_RATE);

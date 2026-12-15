@@ -808,8 +808,10 @@ As built, 2026-12-14:
   - pressure from 101 325 Pa at the datum by the hydrostatic law on that profile; density by the
     ideal gas law, R = 287.053 J/kg/K (ICAO);
   - wind from `atmosphere.windDirection`, linear from calm at the datum to `atmosphere.windSpeed`
-    at the tropopause, then linear back to calm at twice its height (flagged **verify**: the
-    research gives no shape above the tropopause, and the full texts were not read);
+    at the tropopause, then linear back to calm at twice its height. The linear fall is the form
+    of Bonadonna & Phillips's wind model as Bonadonna et al. 2005 (read, Table 2 note) describe it
+    (verify sweep, 2026-12-15). Its slope stays flagged **verify**: Bonadonna & Phillips 2003 and
+    Carey & Sparks 1986 were not read;
   - wind × (1 + 0.25 rain level + 0.25 while thundering), flagged;
   - rain while vanilla rains: the column's yearly precipitation (downfall × `water.rainMax`)
     divided by the share of time vanilla rains, 18 000 / 114 000 from `ServerLevel`'s
@@ -964,7 +966,8 @@ code; budget; tests and acceptance; hosts; what it deletes; decisions.
 - Goal: a column model that decides collapse, neutral height and top; replaces the Richardson
   shortcut and Mastin-on-carried-ash.
 - Physics: research "Eruption column and plume". 1-D steady integral plume (Morton, Taylor &
-  Turner 1956; Woods 1988), wind entrainment (Bursik 2001), partial collapse interpolated across
+  Turner 1956; Woods 1988), wind entrainment (Bursik 2001), radial entrainment that follows the
+  local Richardson number (Kaminski et al. 2005; Carazzo et al. 2008), partial collapse interpolated across
   the Carazzo et al. 2008 band (D3, flagged), wet source with `wetKgPerS` and water enthalpy
   (Koyaguchi & Woods 1996), umbrella spreading (Costa et al. 2013, **verify**), thermals for
   bursts, co-PDC plumes. Mass above the tropopause booked for P24 (D25 injection hook). Fissures:
@@ -988,9 +991,9 @@ code; budget; tests and acceptance; hosts; what it deletes; decisions.
 As built, 2026-12-14:
 
 - `physics/Column` (pure): a steady top-hat integral plume along its bent axis, RK4 in arc length.
-  State: mass flux, three momentum components, enthalpy flux, position. Air enters at
-  U_e = α|U − V·t| + β|V × t| and brings the wind's momentum and its enthalpy (Bursik 2001); the
-  enthalpy loses the potential energy (Woods 1988, eq. 3). Ash, magmatic vapour, air and any
+  State: mass flux, three momentum components, enthalpy flux, position, arc length. Air enters at
+  U_e = α_e|U − V·t| + β|V × t| and brings the wind's momentum and its enthalpy (Bursik 2001); the
+  enthalpy loses the potential energy (Woods 1988, eq. 3). α_e: see "Entrainment" below. Ash, magmatic vapour, air and any
   liquid water, in thermal equilibrium, ideal gases at the air's pressure.
 - Collapse, H_b and H_t come out of the run. Partial collapse (D3, rebuilt 2026-12-15): onset at
   the top-hat limit, as the Carazzo, Kaminski & Tait 2008 EGU abstract says (read). Where the
@@ -1009,22 +1012,80 @@ As built, 2026-12-14:
   column and the thermals over the currents (P11), so the column is compared with the coarse
   clasts, which those do not lift.
 
-  | Case | Theirs | Model |
-  |---|---|---|
-  | A1, 1.8 wt%: above the fountain | about 5 % (95 % of 500 µm in the current), "up to 10 wt%" | 5.6 % |
-  | A1: collapse height | about 1 km | 1.15 km |
-  | Neri 2003 PF: above the fountain, collapse height | 2–3 wt%, about 1.2 km | 8.6 %, 1.4 km |
-  | C1, 2.8 wt% (transitional): above the fountain, collapse height | about 30 % (70 % of 500 µm in the current), about 3 km | buoyant |
-  | far side of the model's band (2.25 wt%) | — | 19 %, 2.7 km |
-  | D1, 3.0 wt% | fully buoyant after a start-up collapse | buoyant |
-  | collapsing to buoyant | about 0.5 wt% water (set 1), 1.5 wt% (set 2) | about 0.5 wt% (1.8 to 2.3) |
+  | Case | Theirs | α 0.1 (before) | variable α_e (now) |
+  |---|---|---|---|
+  | A1, 1.8 wt%: above the fountain | about 5 % (95 % of 500 µm in the current), "up to 10 wt%" | 5.6 % | 0 (whole collapse) |
+  | A1: collapse height | about 1 km | 1.15 km | 1.0 km |
+  | Neri 2003 PF: above the fountain, collapse height | 2–3 wt%, about 1.2 km | 8.6 %, 1.4 km | 0, 1.14 km |
+  | B1, 2.5 wt% (collapsing) | about 10 % of 500 µm above the fountain | buoyant | 0.7 %, 2.0 km |
+  | C1, 2.8 wt% (transitional): above the fountain, collapse height | about 30 % (70 % of 500 µm in the current), about 3 km | buoyant | 4.3 %, 3.0 km |
+  | D1, 3.0 wt% | fully buoyant after a start-up collapse | buoyant | 14 %, 5.1 km (the band's far side) |
+  | fully buoyant from | between 2.8 and 3.0 wt% | 2.3 wt% | 3.05 wt% |
+  | collapsing to buoyant | about 0.5 wt% water (set 1), 1.5 wt% (set 2) | about 0.5 wt% (1.8 to 2.3) | about 0.85 wt% (2.2 to 3.05) |
 
-  The shape of the band matches set 1: a few percent above the fountain while collapsing, a
-  fifth to a third at the far side from a fountain about 3 km high, then fully buoyant. The
-  model's band sits about 0.6 wt% of water lower (B1 and C1 come out buoyant). That is the
-  column's entrainment, not the split: α 0.07 moves the band up by about 0.2 wt%, and a jet's
-  zone of flow establishment is not modelled. Flagged; the papers on jet entrainment are listed
-  in the papers' REQUESTS.md. Nothing was changed in the split.
+  With α 0.1 the band sat about 0.6 wt% of water too low. The re-fit below (variable
+  entrainment) moves it to within about 0.1 wt% of theirs. Nothing was changed in the split.
+- Entrainment (re-fit d3-entrainment, 2026-12-15). Read in full: Kaminski, Tait & Carazzo 2005
+  (JFM 526), Carazzo, Kaminski & Tait 2008 (JVGR 178 and JGR 113). The constant α 0.1 is gone.
+  - Law: α_e = C/2 + (1 − 1/A) Ri + (R/2) d ln A/dz, with Ri = g′R/W² and g′ = g(ρa − ρ)/ρa
+    (Kaminski et al. 2005 eq. 3.33; JVGR eq. 9). C = 0.135. `Column.entrainment`.
+  - A where the column is denser than the air: the pure jet's. 1.1 at the vent (the JVGR fit to
+    the lab collapse threshold), a cubic with dA/dz = 0 there, joined at z/D = 10 to
+    A = 2.45 − 1.05 e^{−0.00465 z/D} (JVGR eq. 12, JGR eq. 13). z is the arc length, D the
+    decompressed jet's diameter at the vent.
+  - A where it is buoyant: 1.42, the pure plume's far-field value (JGR eq. 14), held constant
+    (closure, flagged **chosen**). Eq. 14 is printed as 1.42 − 4.42 e^{−0.2188 z/D}: in the PDF's
+    text both signs are the glyph every other minus in the paper uses (verify sweep, 2026-12-15).
+    - So the near part is real: A is 0.92 at z/D = 10, and the cubic from Ap(0) = 1.33 dips to
+      about 0.83 at z/D ≈ 8. That is a pure plume's profiles developing from a source with no
+      momentum.
+    - It is not used. The column's buoyant part grows out of a jet whose profiles have already
+      developed (A ≥ 1.1 and rising), not from a pure plume's source.
+    - The earlier comparison with JVGR's 1.08–1.80 was wrong: those are jet values.
+    - Far from the vent the two agree: eq. 14 gives 1.36 at z/D = 20 and 1.41 at 30.
+  - JGR's forced-plume rule (eq. 17) is not used: Fischer's length needs a buoyant
+    source, and a volcanic jet leaves the vent dense. α_e stays continuous where the buoyancy
+    changes sign, because the Ri term is zero there.
+  - W is the rise speed: in a bent plume, buoyancy works on the rise only (closure). The cross
+    wind keeps its own β term.
+  - α_e is never below 0 (flagged). The law has no floor; the lab range is Ri ≥ −0.11. Past
+    Ri ≈ −0.75 it would go negative, and the column has no detrainment.
+  - Values: a neutral jet 0.0675 (0.07 measured); Mount St Helens at the vent, Ri ≈ −0.3,
+    about 0.04 (JVGR needs a constant 0.035 there); a pure plume in uniform air 0.128 (0.12–0.16
+    measured).
+- Collapse onset after the re-fit (top-hat limit; free decompression U = 138 √n m/s, 1200 K,
+  clasts 1500 kg/m³):
+
+  | Gas, wt% | variable α_e, kg/s | α 0.1, kg/s |
+  |---|---|---|
+  | 1.0 | 2.0e7 | 1.3e8 |
+  | 2.0 | 1.9e8 | 1.2e9 |
+  | 2.3 | 3.0e8 | 1.9e9 |
+  | 2.7 | 5.4e8 | 3.5e9 |
+  | 3.0 | 8.4e8 | 5.6e9 |
+  | 4.0 | 2.6e9 | 2.0e10 |
+
+  - α 0.1 put the onset 6 to 8 times too high (JVGR: at least ten times for theirs).
+  - Mount St Helens, 18 May 1980 (2.3 wt%): the column collapsed at 2.5–5e8 kg/s (JVGR). The
+    model's onset, 3.0e8, falls in that band (test).
+  - Against the JVGR field tables: every collapse phase is past the onset (Krakatau 1883 just
+    at it). Most Plinian columns are below it. Exceptions: Tambora F4 (2.0 wt%, 3.6e8) and
+    Campi Flegrei V3 (2.2 wt%, 3.6e8) come out partly collapsing, about 1.5–2 times past the
+    onset. Masaya, Nevado del Ruiz and Santa Maria sit at the onset, within the 33 % error of
+    their mass rates. JVGR notes Santa Maria may have erupted from a flared conduit.
+  - Heights: within 0.8–1.05 of Mastin et al. 2009 for 1e4–1e8 kg/s. At 1e8 kg/s the top is
+    20.6 km, against 24.1 km with α 0.1, so a given height needs about 1.9 times the mass rate
+    (JGR: about 2 against α 0.09).
+- Deviations of the re-fit:
+  - A1 and Neri 2003 PF now collapse whole: at the vent Ri ≈ −1.3, so α_e = 0, the jet mixes no
+    air and has no buoyant margins. Theirs keep 2–10 % above the fountain. The far side of the
+    band keeps about 14 %, theirs about 30 %. Kaminski et al. 2005: partial collapse is unsteady,
+    and the top-hat model does not hold there. The fountain heights match.
+  - `LightningTest.steadyKeludFlashRateAgreesWithPriceAndRindWithinAFactorOfThree` fails: the
+    flash rate is unchanged, but the solved top of 1e8 kg/s fell from about 24 to 20.8 km, and
+    Price & Rind goes as h^4.9 (5.7 times now, 2.9 before). Not loosened; open.
+  - Test sources at 150 m/s with 3–4 wt% and 1e8 kg/s are now past the onset. The Mastin, wind
+    and lightning tests use free decompression (138 √n) instead.
 - Clasts the plume cannot carry to H_b (terminal velocity above its rise speed there, Carey &
   Sparks 1986) fall back around the vent and are booked as lava and bombs like a fountain's
   (`columnFallKgPerS`). This keeps basaltic fountains Hawaiian; fine ash stays in the column.
@@ -1057,8 +1118,9 @@ As built, 2026-12-14:
   same; the solve is about 2.5 times faster than solving every point with its column.
 - `Forecast` solves the column again at the source scaled by the volume factor both ways; the
   Mastin exponent is gone.
-- Settings (VOLCANO, live): `column.entrainment` 0.1, `column.windEntrainment` 0.5 (calibration),
-  `column.umbrellaShape` 0.2 (verify). Deleted: `conduit.collapseRichardson`, `clast.pdcFinesSize`.
+- Settings (VOLCANO, live): `column.windEntrainment` 0.5 (calibration), `column.umbrellaShape` 0.2
+  (verify). Deleted: `conduit.collapseRichardson`, `clast.pdcFinesSize`, and in the re-fit
+  `column.entrainment` (the law has no free α).
 - Step: RK4 with the step at half the plume radius or a quarter of the length over which the mass
   or the rise momentum would change by itself, whichever is shorter. The radius alone let the step
   grow without bound where a jet stalls, and slow jets near collapse came out differently at
@@ -1094,16 +1156,15 @@ As built, 2026-12-14:
     the first hours, and `Decline` plans with a fixed radius, so the eruption runs long. The test
     was not loosened. Fixed in the P1–P5 review: the plan now follows the radius (see there).
   - Partial collapse is not D3's interpolation. Carazzo, Kaminski & Tait 2015 (EPSL 411, the
-    intensity of collapse), Michaud-Dubuy et al. 2018 and Carazzo et al. 2008 (JVGR 178) are
-    still unread (bot walls, Elsevier). Neri et al. 2002, 2003 and Di Muro et al. 2004 are now
-    read and the split agrees with them, but for where the band sits (above).
-  - What the split gives (dry, 1 % gas): no collapse up to about 2e8 kg/s, then 0.94 of the
-    magma collapses, rising towards 0.99 at 2e10 kg/s; the plume of the margins is lower than
-    the whole column just below the limit. The share jumps at the onset, as the 2015 abstract
-    says ("always exceeds 40 %") and as Neri et al. 2002 find between C1 and D1. Their 10–35 %
-    convective share of a collapsing column includes the phoenix column; the split keeps
-    1–10 %, as their plume above the fountain (2–10 %). Dry columns never collapse whole; wet
-    ones do, past a water/magma ratio of 0.35–0.40.
+    intensity of collapse) and Michaud-Dubuy et al. 2018 are still unread (bot walls, Elsevier).
+    Neri et al. 2002, 2003, Di Muro et al. 2004, Kaminski et al. 2005 and Carazzo et al. 2008
+    (JVGR 178, JGR 113) are read; see "Entrainment" below for where the split now sits.
+  - What the split gives (dry, 1 % gas, 150 m/s), after the entrainment re-fit: no collapse up to
+    about 3e7 kg/s (2e8 with α 0.1), then 0.9 of the magma collapses, rising to 0.999 at 1e8
+    kg/s; from about 1.4e8 kg/s the jet entrains nothing and the whole column collapses. The share
+    still jumps at the onset, as the 2015 abstract says ("always exceeds 40 %") and as Neri et al.
+    2002 find between C1 and D1. Dry columns now do collapse whole (with α 0.1 they never did);
+    wet ones still do past a water/magma ratio of 0.35–0.40.
   - The early transitional regime of Di Muro et al. 2004 (95 % convective, fountain about 5 km,
     slow dilute currents) is not a steady state here: their share counts what the currents loft,
     and the column's steady jet is either at the band's far side or buoyant.
@@ -1112,9 +1173,11 @@ As built, 2026-12-14:
 - Tests: `ColumnTest` (Mastin 2009 band within a factor 1.5 for 1e4–1e8 kg/s; Degruyter &
   Bonadonna 2012 with wind within a factor 3 in mass; collapse rising with mass rate at fixed gas;
   past the top-hat limit more than 40 % collapses, the margins spread an umbrella and the plume
-  is lower than the whole column's; Neri et al. 2002 run A1 and Neri et al. 2003 PF: 1–10 % above
-  the fountain, collapse at 0.5–2.4 km; across Neri's first set the band spans 0.4–1.5 wt% of
-  water, its far side keeps 15–50 % above a fountain 2–5 km high; D1 buoyant;
+  is lower than the whole column's; Neri et al. 2002 run A1 and Neri et al. 2003 PF: under 10 %
+  above the fountain, collapse at 0.5–2.4 km; C1 partly collapsing from 2–4.5 km; across Neri's
+  first set the band spans 0.4–1.5 wt% of water and ends at 2.8–3.3 wt%, its far side keeps
+  10–50 % above a fountain 3–6 km high; Mount St Helens 1980 onset at 2–6e8 kg/s; the
+  entrainment law's jet, dense-jet and plume values;
   the old Richardson closure as a direction reference; wet collapse past about a third; fall-back
   of clots; stratosphere share; umbrella growth and upwind reach; cache independence; air table
   equality), `ConduitColumnTest` (erupted = lava + dome + bombs + ash + pdc; column = ash +
@@ -1131,7 +1194,7 @@ Mod display, as built 2026-12-15:
 - Data: protocol v8 adds the ash concentration of the top-hat plume at each centreline point
   (ash flux over π r² u; `Column.Result` keeps the axial speed u) and the plume's extinction per
   kg of ash, 3 Q_ext / (2 ρ d32), with d32 the Sauter diameter of the source's log-normal sizes cut
-  at the largest carried clast (Hatch & Choate). Q_ext = 2 is flagged. The shader uses the
+  at the largest carried clast (Hatch & Choate). Q_ext = 2 (Lock 1995; see the P9 re-fit). The shader uses the
   top-hat's Gaussian equal (half its width squared, twice its centre value); the umbrella is a lens
   of the record's radius and thickness, at the concentration the axis has at H_b.
 - `ColumnBlock` packs a column's std140 block (unit-tested in `fabric/src/test`, no GPU).
@@ -1636,8 +1699,8 @@ Review fixes, 2026-12-14 (P1 to P5):
 - Physics: research "Tephra fall and ash deposit". Tephra2-style advection-diffusion (Suzuki
   1983; Bonadonna et al. 2005), Suzuki release profile, bi-Gaussian TGSD (Costa, Pioli &
   Bonadonna 2016), settling (Bonadonna et al. 1998; Ganser 1993 or Bagheri & Bonadonna 2016),
-  clast density from porosity, aggregation by liquid water (Costa et al. 2010, **verify**; Van
-  Eaton et al. 2012, 2015). Airborne concentration near the ground C_k = Ṁ_k / v_s,k; aloft with
+  clast density from porosity, aggregation by liquid water (Costa et al. 2010; Van Eaton et al.
+  2012, 2015; read in the re-fit below). Airborne concentration near the ground C_k = Ṁ_k / v_s,k; aloft with
   the vertical structure kept. Ash-surface fluoride from magma F (G2), gas:ash ratio, grain surface
   area and plume residence (D29).
 - Data and code: `products/Tephra`: release phases per vent, closed on a 10 % height change, a wind
@@ -1657,14 +1720,14 @@ Review fixes, 2026-12-14 (P1 to P5):
 As built, 2026-12-15:
 
 - `physics/TephraFall` (pure) is the kernel. 15 one-φ bins (−6 to +8) and one class of aggregates.
-  - Settling: Stokes, intermediate and Newton regimes at Re 6 and 500 (Bonadonna et al. 1998, as
-    Tephra2's code has them). Air density, temperature (Sutherland viscosity) and wind come from
+  - Settling: the slowest of the Stokes, intermediate and Newton laws (Bonadonna et al. 1998 eqs.
+    1–3). They meet at Re 5.76 and 541, so the velocity is continuous (see the re-fit below). Air density, temperature (Sutherland viscosity) and wind come from
     the column's air table, every 250 m.
   - Clast density: pumice (1 − porosity) ρ_melt at φ ≤ −1, the melt's at φ ≥ 7, linear between
     (Tephra2's thresholds). Porosity and melt density are the conduit's.
   - Each class falls from each release height through the layers and drifts with each layer's
-    wind. On the ground it is a Gaussian with σ² = σ₀² + (4/5) C t^{5/2} (Suzuki's power law,
-    Tephra2's C 0.04).
+    wind. On the ground it is a Gaussian with σ² = σ₀² + (4/5) C t^{5/2} per axis (Suzuki's power
+    law, C 0.04; Tephra2's code's convention, see the re-fit below).
 - The release comes from P1's column. The column carries all its ash to H_b (it drops what it
   cannot carry as fall-back), so the release is the umbrella: evenly from its base to H_t, centred
   where the bent plume reaches H_b, as wide as the umbrella (σ₀ = R/2), R no more than the upwind
@@ -1673,9 +1736,9 @@ As built, 2026-12-15:
 - Sizes: the conduit's log-normal, cut at the jet's sieve, of which the finest share the column
   lifts (1 − fall-back).
 - Aggregation: the plume's spare water at H_b is its magmatic and external water plus the
-  entrained air's vapour (vent humidity), less saturation (Bolton 1980). With 0.15 kg of it per kg
-  of fine ash, 95 % of the fine ash aggregates; linear below. Flagged **verify** (Van Eaton et al.
-  2012, 2015; Costa et al. 2010 not read).
+  entrained air's vapour (vent humidity), less saturation (Bolton 1980). Each size takes its
+  aggregation coefficient's share at the aggregates' liquid water (see the re-fit of aggregation
+  below).
 - Fluoride (D29): the buoyant plume's HF sits on the grains by surface area, up to 1e-5 kg per m²
   of geometric surface (estimate).
 - `products/Tephra` is the tephra phase of the products engine and the plumbing's new
@@ -1722,9 +1785,11 @@ As built, 2026-12-15:
     and diffusion laws: 36 of the 40 loads over 50 kg/m² within a factor 2, RMSE 90 kg/m² against a
     mean of 163. The distal traces do not fit, as a fit by RMSE leaves them. Tephra2 itself was not
     run here.
-  - Pyle 1989: ln T is linear in √A from a tenth to a thousandth of the thickest cell, r² 0.97 to
-    0.999 at 3e6–3e8 kg/s. Half-distances 1.3–3.2 km; not compared with Pyle's values (paper not
-    read).
+  - Pyle 1989: ln T is linear in √A from a tenth to a thousandth of the thickest cell, r² 0.98 to
+    0.995 at 3e6–3e8 kg/s. Half-distances 1.4–3.2 km for columns of 10–24 km; not compared with
+    Pyle's values (paper not read). Bonadonna et al. 1998 Table 1 gives proximal half-distances of
+    3.1 km (Hudson, 18 km column) and 5.4 km (Quizapu, 28.5 km): ours are of that order, somewhat
+    smaller.
 - Deviations:
   - Tephra2's coarse linear-diffusion law and fall-time threshold are replaced by the umbrella's
     width (above).
@@ -1736,10 +1801,88 @@ As built, 2026-12-15:
   - Plume residence is not used for fluoride; the adsorbed F is not taken off the lofted HF.
   - Airborne layers and open phases are not saved: what is in the air when the world closes is lost.
   - "Cells near loaded chunks first" orders tiles within a layer; layers still land one after another.
-  - Unread full texts (listed in the papers' REQUESTS.md): Bonadonna et al. 2005 and 1998, Pyle 1989,
-    Costa et al. 2016 and 2010, Van Eaton et al. 2012 and 2015, Suzuki 1983. Their values stay
-    flagged in the thresholds table.
-- Tests: `TephraFallTest` (settling, sizes, densities, aggregation, saturation, the Colima case),
+  - Unread full texts (listed in the papers' REQUESTS.md): Pyle 1989, Suzuki 1983, Bonadonna &
+    Phillips 2003. Their values stay flagged in the thresholds table. Bonadonna et al. 2005 and 1998
+    and Costa et al. 2016 were read in the re-fit below.
+- Re-fit of the transport (2026-12-15, after reading Bonadonna et al. 2005 and 1998, Costa, Pioli &
+  Bonadonna 2016, and Tephra2's `tephra2_calc.c`):
+  - Settling regimes. The paper's bounds are Re 0.4 and 500. Switching at 0.4 makes the velocity
+    jump 2.4-fold (the intermediate law over Stokes is (5.76 / Re)^{1/3}). Tephra2's code switches
+    at 6 and 500. Now each size takes the slowest of the three laws: they meet at Re 5.76 and 541,
+    no threshold is set, and the velocity rises smoothly with size. Newton holds from about 1 mm
+    at sea level and 3–10 mm at 40 km, as in the 1998 Fig. 2 (test). Below Re 5.76 Stokes is
+    used, where the paper uses the intermediate law from Re 0.4 (30–60 µm at sea level).
+  - Diffusion laws. The paper writes 4 K (t + t₀) and 1.6 C (t + t₀)^{5/2} into a Gaussian
+    exp(−r²/2σ²). Tephra2's code puts the same terms into exp(−r²/S): a variance of 2 K t per axis,
+    Fick's. The code's convention is kept, (4/5) C t^{5/2} per axis; the fits used it. No change.
+  - Linear law and fall-time threshold: still not used. The fitted K is 1–10 m²/s (Kaharoa,
+    Ruapehu), so short falls spread little beyond their source, which the umbrella width gives
+    here. The paper calls the threshold "not well defined based on theory".
+  - Diffusion times t₀ (plume radius 0.34 z): not used; the source width is the umbrella's.
+  - Densities: the paper only cites Bonadonna & Phillips 2003; the φ −1 and 7 thresholds stay
+    Tephra2's code's (**verify**).
+  - Total grain size: one log-normal, σφ 2, kept. It sits in Costa's coarse sorting σ₁ of
+    1.4–4.4 φ (their eq. 8 gives 2.0 at a 19 km column). Bonadonna et al. 2005 used σφ 2.5 and
+    Mdφ −0.8 to 4. The fine population is not built: Costa's eqs. 8–12 take the column height,
+    which is an outcome here; the sign of b_p in eq. 12 is ambiguous in the copy read (**verify**);
+    and they tie the second population to separate processes (co-PDC elutriation, comminution,
+    water, lithics), which should emerge rather than be preset.
+  - Results: Colima 1913 unchanged (RMSE 90 kg/m², 36 of 40 within a factor 2). Pyle thinning
+    unchanged to the third digit.
+- Re-fit of aggregation (2026-12-15, after reading Costa, Folch & Macedonio 2010, Van Eaton et al.
+  2012 as chapter 4 of the thesis (the journal copy is closed), and Van Eaton et al. 2015 with its
+  SI):
+  - Before: 95 % of the ash finer than 63 µm aggregated with 0.15 kg of water per kg of it, linear
+    below; aggregates 0.5 mm and 1000 kg/m³. None of it read.
+  - Size selection. Each bin now takes min(1, C_f) of its mass (Van Eaton et al. 2015 eq. 1, F = 1).
+    C_f is Van Eaton et al. 2012's aggregation coefficient (Appendix G), by half-φ size and by the
+    liquid water in the aggregates. It is averaged over the bin in φ and interpolated between the
+    liquid columns.
+    - At 15–25 wt% everything finer than 63 µm goes whole.
+    - The 250 µm bin takes 44–64 %, the 1 mm bin 9–38 %.
+    - Nothing coarser than 2.8 mm is taken.
+    - The 63 µm cut is gone.
+  - Water. The plume's spare water first brings ash to the critical liquid, 15 wt% (Van Eaton et
+    al. 2012's 10–15 wt%, the top taken; **chosen**).
+    - With less water, only a share F of the ash is wetted: what the water covers at that
+      content. This is the mass balance; there is no fitted slope.
+    - With more water, all the ash takes part. The aggregates hold all of it, so the liquid share x
+      solves x / (1 − x) × (the ash taken at x) = water. Wetter aggregates take coarser grains.
+    - x stops at 25 wt%: the slurry limit, where the coefficients end. More water stays in the
+      plume.
+    - wt% is water over the wet mass. The thesis gives the liquid as "the average wt.% water in
+      the system" (Fig. 4.10). Van Eaton et al. 2015 count the same way: their 16.5 + 3 wt% of
+      water is a share of the whole erupted mix (Suppl. Table 4, the rows add to 100), taken from
+      the aggregates' minimum of 17 wt%. Checked in the verify sweep, 2026-12-15.
+  - Density. Dry 0.83 + 0.02 x g/cm³ (x in wt%; Van Eaton et al. 2012 Fig. 4.14).
+    - In the air the pores carry the water, ρ_dry / (1 − x) (Costa et al. 2010 eq. 29): 1330 kg/m³
+      at 15 wt%, 1770 at 25 wt%.
+    - Redoubt's frozen aggregates of 17–29 wt% averaged 1600 kg/m³.
+    - Clast volume and surface per kg of ash use the dry density.
+  - Diameter: 0.5 mm kept. It is now sourced: Redoubt's mass median of whole aggregates is 0.52 mm
+    (SI Tables 2–3).
+  - Redoubt 2009 event 5 (SI Table 3, test) at 17.5 wt%:
+    - Ash finer than 250 µm: 93 % taken, theirs 92.5 %. That reads their 4.14 % as a share of the
+      total mass; the text says "> 95 %".
+    - The whole release: 61 % aggregated, theirs 56 %.
+    - By row: 0.125–0.25 mm 77 % (theirs 75 %); 0.5–1 mm 25 % (18 %); 1–2 mm 11 % (5 %).
+    - The 0.25–0.5 mm row takes 44 % against their 20 %. The lab coefficients take more of the
+      medium ash than Redoubt did.
+  - Not built, with reasons:
+    - Costa et al. 2010's kernels and sticking efficiency (Stokes number, eq. 8). Their simplified
+      model needs the aggregate's size and fractal dimension from data anyway (step 11). It gives
+      timescales of 12–20 s at 0.1 kg/m³ of ash, shorter where denser. So aggregation is taken as
+      complete within a release.
+    - Their liquid window: they expect less wet aggregation above 1e7 kg/s, where a parcel crosses
+      6–10 km in about 40 s. Redoubt still took about 95 % of its fine ash at 1.5e7 kg/s, by
+      recycling through the updraft (Van Eaton et al. 2015). Not followed: the column has no phase
+      change (P1).
+    - Ice alone: Van Eaton et al. 2012's ice held only a monolayer of ash. Condensate is counted as
+      liquid; mixed-phase aggregates scavenge as liquid ones.
+    - Dry, electrostatic clusters: neither paper gives a model for them.
+    - Aggregate size growing with water: Fig. 4.10 gives no coefficients, and lab sizes are mm–cm.
+- Tests: `TephraFallTest` (settling and its hand-overs, sizes, densities, aggregation coefficients and
+  water, Redoubt 2009, aggregate densities, saturation, the Colima case),
   `AshRasterTest` (exact integration, domain edge, refinement, region round trip),
   `PlumbingTephraTest` (books close during and after a Plinian run; same raster with 1 and 4 workers;
   a 6 h run with stalled workers stays bounded and keeps its mass; Pyle thinning at three rates),
@@ -1750,7 +1893,8 @@ As built, 2026-12-15:
 - Goal: the raster becomes blocks and loads.
 - Physics: lapilli by type (G3); loose ash beyond repose moves downhill along G5; roof load ρgh
   against 2.0/3.0/4.5/7.0 kPa (Spence et al. 2005), shedding by pitch (Osman 2023); crop and
-  pasture burial by thickness (Craig et al. 2016, 2021, **verify**).
+  pasture burial by thickness (Craig et al. 2016, 2021). Craig et al. 2021 was read for the build
+  (crop loss at 0.1 m, an estimate from its figures; see below); Craig et al. 2016 was not.
 - Data and code: deposits through G4 (`ASH` by silica below 2 mm via G1, `PUMICE`, `SCORIA`,
   `GRAVEL`); in water, settle to the bottom; `COLLAPSE` alteration for roofs that fail; soluble F
   per area in the ledger (no livestock effect, D29). Display thickness per world
@@ -1862,8 +2006,8 @@ As built, 2026-12-15:
 - Lava: a shield around the vent.
   - Radius: the largest of the cooling-limited length (`Forecast.lavaLengthM`), the Huppert 1982
     constant-flux spread on flat ground, 0.715 (g Q³ / 3ν)^(1/8) t^(1/2), and half a block.
-  - Profile (1 − r²/R²)^(1/3), summed at 4 × 4 points per cell and normalised so the raster holds
-    the mass.
+  - Profile: Huppert's constant-flux similarity shape ψ(r/R) (eq. 2.25 with α = 1), summed at
+    4 × 4 points per cell and normalised so the raster holds the mass.
   - Laid in the apply phase (a quarter of it) into new lava channels of `ash.ground` (version 3).
     `AshDeposits` books it, first in a column, as dense rock of the lava's kind. Unloaded chunks
     wait in the raster, as tephra does.
@@ -1885,18 +2029,32 @@ As built, 2026-12-15:
     no vesicles.
   - Sizes come from the opening output; the umbrella is taken at half the duration.
   - PDC mass is not built.
-  - Huppert 1982 is not read (in `REQUESTS.md`); 0.715 and the profile are flagged.
+  - The shield is one eruption's current at its end; cooling and the crust do not change its shape.
   - Products still in flight at world close are lost (the books say so).
   - The 10 ky test books chunks every 64 build steps to keep the test short.
 - Tests: `PlumbingEdificeTest` (a 10 ky site builds an edifice, highest at the vent, and every book
   closes through the ledger; two runs build the same; a vent under 30 m of water records wet
   eruptions and lava kinds under water; the record and the queue survive a save).
+- Re-fit of the shield's shape (2026-12-15, after reading Huppert 1982 in full).
+  - The front, 0.715 (g Q³ / 3ν)^(1/8) t^(1/2), is eq. 3.6 (constant flux, α = 1). His silicone-oil
+    runs gave 0.69; salt water into fresh water (Didden & Maxworthy) agrees on the eq. 4.1 form.
+  - The profile was (1 − r²/R²)^(1/3), Pattle's fixed-volume shape (α = 0). That did not match
+    the front. It is now the constant-flux shape: eq. 2.25 with α = 1,
+    (z ψ³ ψ′)′ + ½ z² ψ′ = 0, ψ(1) = 0. It has no closed form.
+  - `Edifice.FluxShape` solves it once, by RK4 in ψ⁴ from the front's first term
+    (3(1 − z)/2)^(1/3) (eq. 2.27) inward, on 1024 points. Inside the first point it follows the
+    vent's log law, ψ⁴ ∝ −ln z.
+  - Check: 2π ∫ zψ dz of the solved shape gives the front constant 0.7150, Huppert's 0.715.
+  - Effect: more of the lava lies near the vent. ψ(0.1)/ψ(0.9) is 2.5, against 1.7 for the old
+    shape.
+  - `EdificeTest`: the constant, the front, the joins of the grid, the √t spread.
 
 ### P9: ash-fog biomes, airborne-ash effects, respiratory protection
 
 - Goal: players see and feel ash in the air.
 - Physics: visibility from airborne concentration (P6); mild irritation above the WHO 2021 PM10
-  24-hour guideline (45 µg/m³; IVHHN levels **verify**); no damage from ash (D30).
+  24-hour guideline (45 µg/m³) or Montserrat's hourly mask level (100 µg/m³, Horwell & Baxter
+  2006); no damage from ash (D30).
 - Data and code: 3–4 ash-fog levels as biomes in a built-in datapack (Fabric generated data; a new
   Paper datapack). Custom biomes are tinted from their own colours; an option turns painting off
   for them, or a biome allow/deny list (D31).
@@ -1914,7 +2072,7 @@ As built, 2026-12-15:
 
 - Air near the ground: `Tephra.air` gives, per block column, the airborne mass, its PM10 part and
   its extinction, from the layers still falling: C = m / (area · duration · v_s) per class.
-  - Extinction σ = 3 Q C / (2 ρ d) with Q = 2 (flagged); visibility is the WMO MOR, ln 20 / σ.
+  - Extinction σ = 3 Q C / (2 ρ d) with Q = 2; visibility is the WMO MOR, ln 20 / σ.
   - PM10 share of a one-φ bin: the part finer than 10 µm aerodynamic, d √(ρ/1000) (φ 7.3 for glass).
   - Inhalable share: the EN 481 convention, none past 100 µm aerodynamic. Only it loads a dust mask.
 - `products/AshAir` samples chunks around viewers (up to 32 chunks, nearest rings first) and the
@@ -1941,8 +2099,9 @@ As built, 2026-12-15:
 - Gas in ppm: `GasField` also publishes CO2, SO2 and H2S ppm per column when one moves by more
   than 2 % or 0.1 ppm, so hosts can dose masks.
 - Breathing (`products/Breathing`), each second per player, on the host:
-  - An exponential 24-hour mean of the inhaled PM10. Over the WHO 2021 guideline (45 µg/m³) the
-    player gets weakness for two seconds. No damage.
+  - Exponential 24-hour and 1-hour means of the inhaled PM10. Over the WHO 2021 guideline
+    (45 µg/m³, day) or Montserrat's mask level (100 µg/m³, hour) the player gets weakness for two
+    seconds. No damage.
   - Dust mask: assigned protection factor 10 (OSHA), particles only. It wears by the held mass,
     95 % of the inhalable ash it filters, against an N95 loading of 200 mg at 30 L/min. Breaks at
     full wear. Blows to the wearer do not wear a mask (`damage_on_hurt` off).
@@ -1974,11 +2133,40 @@ As built, 2026-12-15:
   - HCl and HF are in the filter formula but not in the gas field, so they never wear a filter.
     Their breakthrough time is taken as SO2's (flagged).
   - Doses live while the player is online; they are not saved.
-  - No IVHHN levels; Horwell and Baxter 2006 is in `REQUESTS.md`. Q = 2 (Bohren and Huffman) and
-    EN 14387 are there too; the EN times come from manufacturers' documents.
+  - EN 14387 is in `REQUESTS.md`; the EN times come from manufacturers' documents.
   - Mod clients get the same biome packets; no mod rendering of the fog.
   - No Paper option to skip the built-in datapack.
   - The irritation is shown as weakness (presentation).
+
+Re-fit of the ash in the air, 2026-12-15, after reading Horwell & Baxter 2006, Lock 1995 and
+Gasteiger et al. 2011 in full:
+
+- Q_ext = 2 is now sourced. Lock 1995: a large sphere takes out about twice its cross-section,
+  half by the rays it deflects, half by diffraction at its edge; the value oscillates about 2 with
+  size. The finest class here (φ 8, 4 µm) has a size parameter of about 23. `AshAir.Q_EXT` is
+  now the column's `Column.EXTINCTION_EFFICIENCY`, one constant for both.
+- σ = 3 Q C / (2 ρ d) is Gasteiger et al. 2011 eq. 11 for spheres. Check on their Munich ash of
+  17 April 2010 (r_eff 1.19 µm, 2600 kg/m³):
+  - η = M / σ comes out at 2.06 g/m², inside their 0.87–2.32 g/m², above their median 1.45.
+  - The gap is their q_ext of 2.48 (that size is near the first extinction peak) and their
+    spheroids' shape factor ξ³ 0.87. With both, eq. 11 gives their 1.45.
+  - Their peak, 0.75 /km, would hold 1.55 mg/m³ here; they retrieved 1.1 (0.65–1.8).
+  - So the visibility is about right for distal ash, and somewhat long for fine, irregular ash.
+- PM10 levels (Horwell & Baxter 2006, Table 5, Montserrat's 1-hour alert levels after Searl et
+  al. 2002): under 50 µg/m³ low, 51–100 raised, 101–300 very high (masks should be worn), over
+  300 alert.
+  - `Breathing` keeps a 1-hour mean of the inhaled PM10 beside the day's. Over 100 µg/m³ it
+    irritates (`MASKS_PM10_1H`), the level at which everyone is asked to wear a mask. The WHO's
+    day guideline stays (owner's choice).
+  - Before this, heavy ash took hours to irritate: 300 µg/m³ needed about 4 hours of the day's
+    mean. Now Mt Spurr's hourly 3000 µg/m³ irritates within 3 minutes. A gas mask (factor 50)
+    keeps the same air clear for about 33 hours, until the day's mean passes 45.
+  - Using "very high" as the onset is a chosen reading of the levels; the authors say the
+    studies do not yet support ash-specific limits.
+  - Not used: the respirable share of fallout (0.6–17 % by volume under 4 µm, Table 1) and
+    crystalline silica. Ash here does no chronic harm (D30).
+- Tests: `AshAirTest.massPerExtinctionFallsInTheRangeRetrievedOverMunich`,
+  `BreathingTest.anHourAboveTheMaskLevelIrritatesUnlessAMaskIsWorn`.
 
 Review fixes, 2026-12-15 (P6 to P9):
 

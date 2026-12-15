@@ -5,7 +5,8 @@ import me.alex4386.typhon.core.gas.GasHazard;
 
 /**
  * What a player breathes in ash and volcanic gas, and what a respirator takes out of it (products plan P9,
- * decision D30). Ash does no damage: above the WHO's PM10 guideline it irritates. Gas keeps its
+ * decision D30). Ash does no damage: above the WHO's daily PM10 guideline, or above the hourly level at which
+ * Montserrat's ash alerts ask everyone to wear a mask, it irritates. Gas keeps its
  * {@link GasHazard} levels, on what gets through the mask. Pure: the hosts keep a {@link Dose} per player and
  * the wear on the item.
  *
@@ -45,6 +46,17 @@ public final class Breathing {
     public static final double WHO_PM10_24H = 45e-9;
     /** The guideline's averaging time (s): a day. */
     public static final double AVERAGING_S = 86_400;
+    /**
+     * Hourly PM10 (kg/m³) above which Montserrat's ash alert says masks should be worn: 100 µg/m³, the top of
+     * "raised" (51–100, masks at hand for those with past effects) and the start of "very high" (101–300) and
+     * "alert" (over 300). Horwell &amp; Baxter 2006, Bull. Volcanol. 69, Table 5, after Searl et al. 2002 (read).
+     * The levels come from the UK 24-hour PM10 standard of 50 µg/m³ and the US crystalline-silica limit; the
+     * authors say the studies do not yet support ash-specific limits. Used on what the player breathes in, so a
+     * mask that cuts it below the level keeps them clear, as the alert intends.
+     */
+    public static final double MASKS_PM10_1H = 100e-9;
+    /** The alert levels' averaging time (s): an hour. */
+    public static final double HOUR_S = 3600;
     /** Breathing rate the filters are rated at (m³/s): EN 14387's test flow, 30 L/min. */
     public static final double BREATHING_M3_PER_S = 30e-3 / 60;
     /** Particle mass a dust mask takes (kg): the 200 mg of 42 CFR 84.174's loading test. */
@@ -73,16 +85,18 @@ public final class Breathing {
         return Respirator.NONE;
     }
 
-    /** One player's running dose: the 24-hour mean of the PM10 they breathed in. Kept by the host. */
+    /** One player's running dose: the 24-hour and the 1-hour mean of the PM10 they breathed in. Kept by the host. */
     public static final class Dose {
         /** Exponential running mean over {@link #AVERAGING_S} of the inhaled PM10 (kg/m³). */
         public double pm10Mean;
+        /** Exponential running mean over {@link #HOUR_S} of the inhaled PM10 (kg/m³). */
+        public double pm10HourMean;
         double lastClockS = Double.NaN;
     }
 
     /**
-     * What a stretch of breathing did. {@code irritated}: the running mean of inhaled PM10 is above the WHO
-     * guideline. {@code gasLevel}: the {@link GasHazard} level of the gas that got through. {@code dustWear},
+     * What a stretch of breathing did. {@code irritated}: the day's running mean of inhaled PM10 is above the WHO
+     * guideline, or the hour's above {@link #MASKS_PM10_1H}. {@code gasLevel}: the {@link GasHazard} level of the gas that got through. {@code dustWear},
      * {@code filterWear}: the share of the dust mask's or the gas cartridge's life used in it (add it to the item's).
      */
     public record Result(boolean irritated, int gasLevel, double dustWear, double filterWear) {}
@@ -98,11 +112,13 @@ public final class Breathing {
         double particleFactor = respirator.particleFactor;
         double inhaled = air.pm10KgPerM3() / particleFactor;
         dose.pm10Mean += (inhaled - dose.pm10Mean) * (1 - Math.exp(-dt / AVERAGING_S));
+        dose.pm10HourMean += (inhaled - dose.pm10HourMean) * (1 - Math.exp(-dt / HOUR_S));
         double gasFactor = spent ? 1 : respirator.gasFactor;
         int level = GasHazard.level(ppm[0], ppm[1] / gasFactor, ppm[2] / gasFactor);
         double dustWear = respirator == Respirator.DUST_MASK ? dustWear(air.inhalableKgPerM3(), dt) : 0;
         double filterWear = respirator == Respirator.GAS_MASK && !spent ? filterWear(ppm[1], ppm[2], 0, 0, dt) : 0;
-        return new Result(dose.pm10Mean > WHO_PM10_24H, level, dustWear, filterWear);
+        boolean irritated = dose.pm10Mean > WHO_PM10_24H || dose.pm10HourMean > MASKS_PM10_1H;
+        return new Result(irritated, level, dustWear, filterWear);
     }
 
     /**

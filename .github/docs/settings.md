@@ -105,7 +105,6 @@ Every setting is looked up through four layers:
 | `clast.drag` | 1 | ratio | live | volcano | Drag coefficient of a flying fragment. |
 | `clast.heatCapacity` | 1200 | J/kg/K | live | volcano | Specific heat of the fragments. |
 | `clast.heatTransfer` | 700 | W/m²/K | live | volcano | Heat a flying fragment loses per area and kelvin. |
-| `column.entrainment` | 0.1 | ratio | live | volcano | How fast the eruption column draws in air at its edge, as a share of its rise speed (Morton, Taylor & Turner 1956). More air makes the column lighter and lower. |
 | `column.windEntrainment` | 0.5 | ratio | live | volcano | How fast the column draws in air from a cross wind, as a share of the wind (Bursik 2001; 0.3 to 1 in the literature). |
 | `column.umbrellaShape` | 0.2 | ratio | live | volcano | Shape factor of the umbrella cloud spreading at the column's neutral height (Suzuki & Koyaguchi 2009). |
 | `lightning.ventSparks` | 0.007 | 1/kg | live | volcano | Small sparks at the vent per kg of fragments it throws out (Augustine 2006, Thomas et al. 2010). Only shown. |
@@ -128,7 +127,7 @@ Every setting is looked up through four layers:
 | `effects.burn` | 1 (on) | toggle | live | world | Whether ground above 120 °C sets players and mobs standing on it on fire. |
 | `effects.gasDamage` | 1 (on) | toggle | live | world | Whether volcanic gas near the ground makes players and mobs sick (nausea) and hurts them (poison). |
 | `effects.spawnSuppression` | 1 (on) | toggle | live | world | Whether mobs stop spawning on ground above 50 °C or in gas that makes them sick. |
-| `effects.ashIrritation` | 1 (on) | toggle | live | world | Whether ash in the air irritates players: when what they breathed over the last day averages above the WHO's PM10 guideline (45 µg/m³), they get weakness. Ash never does damage. A dust mask or a gas mask cuts what they breathe. |
+| `effects.ashIrritation` | 1 (on) | toggle | live | world | Whether ash in the air irritates players: when what they breathed averages above the WHO's PM10 guideline over the last day (45 µg/m³), or above 100 µg/m³ over the last hour (the level at which volcano ash alerts ask everyone to wear a mask), they get weakness. Ash never does damage. A dust mask or a gas mask cuts what they breathe. |
 | `effects.radiantHarm` | 1 (on) | toggle | live | world | Whether heat radiated by lava, lava fountains and hot fresh deposits burns players and mobs. Armour cuts it, Fire Resistance and fire-immune mobs are safe. A player hears a hiss as the heat becomes dangerous. |
 | `effects.radiantIgnition` | 1 (on) | toggle | live | world | Whether heat radiated by lava, lava fountains and hot fresh deposits sets wood and plants alight. Wood can catch fire by itself in strong heat, and in weaker heat when a fire or a lit campfire is next to it. Leaves, grass and flowers only catch fire with a flame next to them. Needs fire spread on (the fire spread game rule). |
 | `ash.fog` | 1 (on) | toggle | live | world | Whether players see the ash in the air as grey fog. The fog is a biome sent to players only; nothing is changed in the world. The thicker the ash, the shorter the fog. |
@@ -207,7 +206,6 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `stress.regionalDifferential` | 0 to 1e9 |
 | `unrest.seismicEfficiency` | 0 to 1 |
 | `conduit.*`, `clast.*` | the ranges listed by `/volcano <v> set <key>` |
-| `column.entrainment` | 0.01 to 0.5 |
 | `column.windEntrainment` | 0 to 2 |
 | `column.umbrellaShape` | 0.01 to 2 |
 | `lightning.ventSparks` | 0 to 1 |

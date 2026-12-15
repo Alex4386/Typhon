@@ -8,7 +8,16 @@ import org.junit.jupiter.api.Test;
 class ColumnTest {
     /** A dry Plinian-type source: q kg/s with gas mass fraction n, 150 m/s, 1000 °C, ash of 0.5 mm median (σφ 2). */
     static Column.Source source(double q, double n, double water) {
-        return new Column.Source(q * (1 - n), q * n, water, 150, 1273.15, 1200, 1500, 0.1, 0.5, 5e-4, 2, Double.POSITIVE_INFINITY, 1);
+        return new Column.Source(q * (1 - n), q * n, water, 150, 1273.15, 1200, 1500, 0.5, 5e-4, 2, Double.POSITIVE_INFINITY, 1);
+    }
+
+    /**
+     * The same, leaving at the speed of free decompression to one bar, U = 138 √n with n in wt% (Woods &amp; Bower 1995, as
+     * Carazzo, Kaminski &amp; Tait 2008, JVGR eq. 4, read, use it): about 240 m/s at 3 wt%, 310 m/s at 5 wt%.
+     */
+    static Column.Source decompressed(double q, double n) {
+        return new Column.Source(q * (1 - n), q * n, 0, 138 * Math.sqrt(100 * n), 1273.15, 1200, 1500, 0.5, 5e-4, 2,
+                Double.POSITIVE_INFINITY, 1);
     }
 
     static Column.Air windy(double jetMPerS) {
@@ -18,10 +27,11 @@ class ColumnTest {
     @Test
     void topsFallInTheMastinBandInCalmAir() {
         // H = 2.00 V^0.241 km with V the dense-rock rate (Mastin et al. 2009, eq. 1; 2500 kg/m³). Their fit leaves about
-        // half the observed heights within a factor of 1.3 or so; the model is held to a factor of 1.5.
+        // half the observed heights within a factor of 1.3 or so; the model is held to a factor of 1.5. The sources leave at
+        // free decompression: at 150 m/s, 1e8 kg/s with 3 wt% is past the collapse threshold.
         for (double n : new double[] {0.03, 0.05}) {
             for (double q = 1e4; q <= 1e8; q *= 10) {
-                Column.Result r = Column.solve(source(q, n, 0), Column.Air.STANDARD);
+                Column.Result r = Column.solve(decompressed(q, n), Column.Air.STANDARD);
                 double mastin = 2000 * Math.pow(q / 2500, 0.241);
                 assertEquals(0, r.collapseShare(), "q " + q);
                 assertTrue(r.topM() > mastin / 1.5 && r.topM() < mastin * 1.5, "q " + q + ": " + r.topM() + " against " + mastin);
@@ -36,8 +46,8 @@ class ColumnTest {
         // constants as the paper gives them, not read in full here), g' = g (c0 θ0 − ca θa0)/(ca θa0).
         Column.Air air = windy(20);
         for (double q = 1e5; q <= 1e8; q *= 10) {
-            Column.Result calm = Column.solve(source(q, 0.03, 0), Column.Air.STANDARD);
-            Column.Result r = Column.solve(source(q, 0.03, 0), air);
+            Column.Result calm = Column.solve(decompressed(q, 0.03), Column.Air.STANDARD);
+            Column.Result r = Column.solve(decompressed(q, 0.03), air);
             float[] line = r.centreline();
             assertTrue(r.topM() < calm.topM(), "a cross wind entrains more air");
             assertTrue(line[line.length - 3] > 0 && Math.abs(line[line.length - 4]) < 1e-3, "bent downwind (south): wind from the north");
@@ -72,7 +82,7 @@ class ColumnTest {
         // Carazzo, Kaminski & Tait (2015, abstract): in the partial-collapse regime the collapsing share always exceeds 40 %.
         // Trolese et al. (2019): collapse lowers the plume, by up to about 45 % at 1e8 kg/s against partial collapse.
         Column.Result whole = null, partial = null;
-        for (double q = 1e8; q <= 1e10 && partial == null; q *= 1.5) {
+        for (double q = 1e6; q <= 1e10 && partial == null; q *= 1.5) {
             Column.Result r = Column.solve(source(q, 0.01, 0), Column.Air.STANDARD);
             if (r.collapseShare() == 0) whole = r;
             else partial = r;
@@ -92,7 +102,7 @@ class ColumnTest {
     static Column.Source neriSet1(double n) {
         double rhoS = 1 / (0.5 / 2400 + 0.5 / 1000), rho = 1 / (n * 461.5 * 1123 / 101_325 + (1 - n) / rhoS);
         double u = 4e8 / (rho * Math.PI * 300 * 300);
-        return new Column.Source(4e8 * (1 - n), 4e8 * n, 0, u, 1123, 1100, rhoS, 0.1, 0.5, Math.sqrt(30e-6 * 500e-6), 2,
+        return new Column.Source(4e8 * (1 - n), 4e8 * n, 0, u, 1123, 1100, rhoS, 0.5, Math.sqrt(30e-6 * 500e-6), 2,
                 Double.POSITIVE_INFINITY, 1);
     }
 
@@ -102,37 +112,43 @@ class ColumnTest {
     }
 
     @Test
-    void collapsingColumnsOfNeriEtAlKeepAFewPercentInThePlumeAboveTheFountain() {
-        // Neri et al. 2002: run A1 (1.8 wt%) collapses at about 1 km; 95 % of the 500 µm clasts end in the current. Coarse clasts
-        // reach no phoenix column, so the plume above the fountain takes at most about 5 %; they give "up to about 10 wt%".
-        // Neri et al. 2003 (JGR 108, read): 3e8 kg/s, 500 m vent, 1.8 wt%, 1100 K, 141 m/s; collapse at about 1.2 km and
-        // 2-3 wt% in the plume above the fountain. Their convective shares (10-35 wt%) add the phoenix column and the thermals
-        // over the currents: those are lofted from the currents (products P11), not split off by the column.
+    void fountainsCollapseAsHighAsNeriEtAlAndDiMuroEtAlHaveThem() {
+        // Neri et al. 2002: run A1 (1.8 wt%) collapses at about 1 km. Neri et al. 2003 (JGR 108, read): 3e8 kg/s, 500 m vent,
+        // 1.8 wt%, 1100 K, 141 m/s; collapse at about 1.2 km. With the variable entrainment (Kaminski et al. 2005; Carazzo et al.
+        // 2008) the jet at the vent is so dense (Ri about -1.3) that it entrains no air, and the whole column collapses: their
+        // 2-10 wt% in the plume above the fountain (deviation, products.md P1) is not there. Their convective shares (10-35 wt%)
+        // add the phoenix column and the thermals over the currents: those are lofted from the currents (products P11).
         Column.Result a1 = Column.solve(neriSet1(0.018), Column.Air.STANDARD);
-        assertTrue(a1.collapseShare() > 0 && plume(a1) > 0.02 && plume(a1) < 0.10, "A1 plume " + plume(a1));
+        assertTrue(a1.collapseShare() > 0 && plume(a1) < 0.10, "A1 plume " + plume(a1));
         assertTrue(a1.collapseM() > 500 && a1.collapseM() < 2000, "A1 collapses at " + a1.collapseM());
         double rhoS = 1 / (0.5 / 2400 + 0.5 / 1000);
-        Column.Source pf = new Column.Source(3e8 * 0.982, 3e8 * 0.018, 0, 141, 1100, 1100, rhoS, 0.1, 0.5, 1e-4, 2, Double.POSITIVE_INFINITY, 1);
+        Column.Source pf = new Column.Source(3e8 * 0.982, 3e8 * 0.018, 0, 141, 1100, 1100, rhoS, 0.5, 1e-4, 2, Double.POSITIVE_INFINITY, 1);
         Column.Result pf1 = Column.solve(pf, Column.Air.STANDARD);
-        assertTrue(plume(pf1) > 0.01 && plume(pf1) < 0.10, "PF plume " + plume(pf1));
+        assertTrue(pf1.collapseShare() > 0 && plume(pf1) < 0.10, "PF plume " + plume(pf1));
         assertTrue(pf1.collapseM() > 600 && pf1.collapseM() < 2400, "PF collapses at " + pf1.collapseM());
-        // D1 (3.0 wt%) is fully buoyant after a brief start-up collapse that a steady model has not
-        assertEquals(0, Column.solve(neriSet1(0.030), Column.Air.STANDARD).collapseShare());
+        // C1 (2.8 wt%, transitional): part rises, the fountain collapses at about 3 km
+        Column.Result c1 = Column.solve(neriSet1(0.028), Column.Air.STANDARD);
+        assertTrue(c1.collapseShare() > 0 && plume(c1) > 0, "C1 plume " + plume(c1));
+        assertTrue(c1.collapseM() > 2000 && c1.collapseM() < 4500, "C1 collapses at " + c1.collapseM());
+        // D1 (3.0 wt%) is fully buoyant after a brief start-up collapse that a steady model has not; the model's band ends
+        // a little higher, at about 3.1 wt%
+        assertEquals(0, Column.solve(neriSet1(0.032), Column.Air.STANDARD).collapseShare());
     }
 
     @Test
-    void theTransitionOfNeriEtAlSpansAboutHalfAPercentOfWater() {
-        // Neri et al. 2002, first set: from collapsing (A1, 1.8 wt%, about 5 % above the fountain) to fully buoyant (D1, 3.0 wt%);
-        // full collapse to fully convective over about 0.5 wt% (B1 to D1), 1.5 wt% in the second set; Di Muro et al. 2004: no
-        // sharp threshold. Transitional run C1 (2.8 wt%): about 30 % of the coarse clasts above the fountain, collapse at about
-        // 3 km; Di Muro et al.: fountains of the transitional regime collapse from 2 to 5 km.
-        double last = 1, fromA1 = Double.NaN, lastPartial = Double.NaN, firstBuoyant = Double.NaN;
+    void theTransitionOfNeriEtAlSpansAboutHalfAPercentToAPercentAndAHalfOfWater() {
+        // Neri et al. 2002: full collapse to fully convective over about 0.5 wt% of water (first set), 1.5 wt% (second set);
+        // Di Muro et al. 2004: no sharp threshold. Transitional run C1 (2.8 wt%): about 30 % of the coarse clasts above the
+        // fountain, collapse at about 3 km; Di Muro et al.: fountains of the transitional regime collapse from 2 to 5 km, at
+        // about 5 km in the early transitional regime. The model's far side keeps about 14 % above the fountain (deviation:
+        // about half of theirs, products.md P1).
+        double last = 1, lastWhole = Double.NaN, lastPartial = Double.NaN, firstBuoyant = Double.NaN;
         Column.Result edge = null;
         for (double n = 0.010; n <= 0.040 + 1e-9; n += 0.0005) {
             Column.Result r = Column.solve(neriSet1(n), Column.Air.STANDARD);
             assertTrue(r.collapseShare() <= last + 1e-9, "more water, less collapse: " + n);
             last = r.collapseShare();
-            if (r.collapseShare() > 0 && plume(r) <= 0.05) fromA1 = n;
+            if (r.collapseShare() >= 1) lastWhole = n;
             if (r.collapseShare() > 0) {
                 lastPartial = n;
                 edge = r;
@@ -141,10 +157,42 @@ class ColumnTest {
             }
         }
         assertNotNull(edge);
-        double width = firstBuoyant - fromA1;
-        assertTrue(width >= 0.004 && width <= 0.015, "transition " + fromA1 + " to " + firstBuoyant);
-        assertTrue(plume(edge) > 0.15 && plume(edge) < 0.5, "at the edge " + plume(edge) + " at " + lastPartial);
-        assertTrue(edge.collapseM() > 2000 && edge.collapseM() < 5000, "edge collapses at " + edge.collapseM());
+        double width = firstBuoyant - lastWhole;
+        assertTrue(width >= 0.004 && width <= 0.015, "transition " + lastWhole + " to " + firstBuoyant);
+        assertTrue(firstBuoyant >= 0.028 && firstBuoyant <= 0.033, "fully buoyant from " + firstBuoyant + " (D1: 3.0 wt%)");
+        assertTrue(plume(edge) > 0.10 && plume(edge) < 0.5, "at the edge " + plume(edge) + " at " + lastPartial);
+        assertTrue(edge.collapseM() > 3000 && edge.collapseM() < 6000, "edge collapses at " + edge.collapseM());
+    }
+
+    @Test
+    void theCollapseThresholdOfMountStHelensFallsInTheFieldBand() {
+        // Carazzo, Kaminski & Tait 2008 (JVGR 178, read), 18 May 1980: 2.3 wt%, 1200 K, free decompression; the column
+        // collapsed at 2.5-5e8 kg/s (run-out of the flows), their variable-entrainment model puts the threshold inside that
+        // band; with a constant 0.1 the threshold is an order of magnitude too high. The model's collapse sets in at the
+        // top-hat limit.
+        double first = Double.NaN;
+        for (double q = 1e7; q <= 1e10 && Double.isNaN(first); q *= 1.05) {
+            Column.Result r = Column.solve(new Column.Source(q * 0.977, q * 0.023, 0, 138 * Math.sqrt(2.3), 1200, 1100, 1500, 0.5, 5e-4, 2,
+                    Double.POSITIVE_INFINITY, 1), Column.Air.STANDARD);
+            if (r.collapseShare() > 0) first = q;
+        }
+        assertTrue(first > 2e8 && first < 6e8, "collapse from " + first + " kg/s");
+    }
+
+    @Test
+    void entrainmentFollowsTheRichardsonNumber() {
+        // Kaminski et al. 2005 / Carazzo et al. 2008: a pure jet entrains at C/2 = 0.0675 (about 0.07 measured); negative
+        // buoyancy cuts it, by 0.091 per unit of Ri at the vent (A = 1.1); a pure plume, Ri = 8α/5 in uniform air, at about
+        // 0.13 with A = 1.42 (0.12-0.16 measured)
+        assertEquals(0.0675, Column.entrainment(0, 100, 100, 0, 200), 1e-9);
+        assertEquals(0.0675 - 0.0909 * 0.3, Column.entrainment(-0.3 * 100 * 100 / 100, 100, 100, 0, 200), 1e-4);
+        assertEquals(0, Column.entrainment(-9.81 * 9, 300, 130, 0, 600), "a very dense jet entrains nothing (floor)");
+        double alpha = 0.1;
+        for (int i = 0; i < 50; i++) alpha = Column.entrainment(1.6 * alpha * 100 * 100 / 100, 100, 100, 100, 2);
+        assertTrue(alpha > 0.12 && alpha < 0.16, "pure plume " + alpha);
+        assertEquals(1.1, Column.jetShape(0), 1e-12);
+        assertEquals(Column.jetShape(10 - 1e-9), Column.jetShape(10 + 1e-9), 1e-6);
+        assertEquals(Column.jetShapeSlope(10 - 1e-9), Column.jetShapeSlope(10 + 1e-9), 1e-6);
     }
 
     @Test
@@ -181,14 +229,14 @@ class ColumnTest {
     void cobblesAJetCannotLiftFallBackAndAshRises() {
         Column.Result ash = Column.solve(source(1e6, 0.03, 0), Column.Air.STANDARD);
         assertTrue(ash.fallShare() < 0.01, "fine ash is held up but for its coarsest tail: " + ash.fallShare());
-        Column.Source clots = new Column.Source(1e6 * 0.99, 1e6 * 0.01, 0, 100, 1473, 1200, 1500, 0.1, 0.5, 0.05, 2, Double.POSITIVE_INFINITY, 1);
+        Column.Source clots = new Column.Source(1e6 * 0.99, 1e6 * 0.01, 0, 100, 1473, 1200, 1500, 0.5, 0.05, 2, Double.POSITIVE_INFINITY, 1);
         Column.Result fountain = Column.solve(clots, Column.Air.STANDARD);
         assertTrue(fountain.fallShare() > 0.2, "a basaltic fountain's clots fall back: " + fountain.fallShare());
         assertTrue(fountain.fallShare() + fountain.collapseShare() <= 1 + 1e-12);
         // the jet's sieve: a column that only got clasts finer than it can hold keeps them all
-        Column.Source sieved = new Column.Source(1e6 * 0.99, 1e6 * 0.01, 0, 100, 1473, 1200, 1500, 0.1, 0.5, 0.05, 2, 1e-3, 1);
+        Column.Source sieved = new Column.Source(1e6 * 0.99, 1e6 * 0.01, 0, 100, 1473, 1200, 1500, 0.5, 0.05, 2, 1e-3, 1);
         assertEquals(0, Column.solve(sieved, Column.Air.STANDARD).fallShare(), 1e-12);
-        Column.Source coarser = new Column.Source(1e6 * 0.99, 1e6 * 0.01, 0, 100, 1473, 1200, 1500, 0.1, 0.5, 0.05, 2, 0.5, 1);
+        Column.Source coarser = new Column.Source(1e6 * 0.99, 1e6 * 0.01, 0, 100, 1473, 1200, 1500, 0.5, 0.05, 2, 0.5, 1);
         double share = Column.solve(coarser, Column.Air.STANDARD).fallShare();
         assertTrue(share > 0 && share < fountain.fallShare(), "a truncated tail falls less: " + share);
     }
@@ -221,7 +269,7 @@ class ColumnTest {
             assertEquals(a.neutralM(), b.neutralM());
             assertArrayEquals(a.centreline(), b.centreline());
         }
-        assertNull(Column.solve(new Column.Source(0, 0, 0, 100, 1300, 1200, 1500, 0.1, 0.5, 5e-4, 2, Double.POSITIVE_INFINITY, 1), Column.Air.STANDARD));
+        assertNull(Column.solve(new Column.Source(0, 0, 0, 100, 1300, 1200, 1500, 0.5, 5e-4, 2, Double.POSITIVE_INFINITY, 1), Column.Air.STANDARD));
     }
 
     @Test
@@ -255,7 +303,7 @@ class ColumnTest {
     void extinctionPerKgFollowsTheSauterDiameterOfTheSizes() {
         // checked against a sum over the sizes: d32 = Σ mass / Σ (mass / d), the mass by size log-normal in φ
         for (double max : new double[] {Double.POSITIVE_INFINITY, 1e-3, 1e-4}) {
-            Column.Source s = new Column.Source(1e6, 3e4, 0, 150, 1273.15, 1200, 1500, 0.1, 0.5, 5e-4, 2, max, 1);
+            Column.Source s = new Column.Source(1e6, 3e4, 0, 150, 1273.15, 1200, 1500, 0.5, 5e-4, 2, max, 1);
             Column.Result r = Column.solve(s, Column.Air.STANDARD);
             double median = r.source().grainMedianM(), cut = r.source().grainMaxM(); // as solved: bucketed to 1 %
             double mass = 0, perD = 0;

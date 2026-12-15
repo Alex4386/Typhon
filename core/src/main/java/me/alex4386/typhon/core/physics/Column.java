@@ -13,9 +13,11 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>Along the plume's axis it carries the mass flux Q = π ρ U r², the momentum flux (two horizontal
  * components and the vertical one) and the enthalpy flux. Air comes in at the edge at the speed
- * U_e = α |U − V·t| + β |V × t| (t the axis, V the wind; Bursik 2001); it brings the wind's momentum and
- * its own enthalpy. Gravity acts on the density difference; the enthalpy loses the potential energy the
- * mixture gains (Woods 1988, eq. 3; kinetic energy left out). The mixture is ash in thermal equilibrium
+ * U_e = α_e |U − V·t| + β |V × t| (t the axis, V the wind; Bursik 2001); it brings the wind's momentum and
+ * its own enthalpy. α_e is not a constant: it follows the local Richardson number (Kaminski, Tait &amp; Carazzo
+ * 2005; Carazzo, Kaminski &amp; Tait 2008, see {@link #entrainment}). A dense jet at the vent entrains less than a
+ * neutral jet (about 0.07), a buoyant plume more (about 0.13). Gravity acts on the density difference; the
+ * enthalpy loses the potential energy the mixture gains (Woods 1988, eq. 3; kinetic energy left out). The mixture is ash in thermal equilibrium
  * with magmatic vapour and air, ideal gases, at the air's pressure.
  *
  * <p>What comes out of the equations, with no threshold of our own:
@@ -41,11 +43,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * could not be read in full (see products.md P1).
  *
  * <p>Checked against the multiphase runs of Neri, Di Muro &amp; Rosi (2002) and Neri et al. (2003), read in full (vent
- * conditions in {@code ColumnTest}): a collapsing column keeps 2 to 10 % above its fountain, which collapses at about
- * 1 km; at the band's far side about a fifth rises, from a fountain 2.5 to 3 km high; from collapsing to fully buoyant
- * takes about 0.5 wt% of magma water, as their first set. Their convective shares (10 to 35 % collapsing, 40 to 70 %
- * transitional) also count the phoenix column and thermals lofted from the currents, which are not the column's. The
- * band sits about 0.6 wt% of water lower than theirs (flagged: entrainment of the jet, see products.md P1).
+ * conditions in {@code ColumnTest}). The fountains collapse as high as theirs: about 1 km while collapsing, 3 km in the
+ * transitional run, 5 km at the band's far side. The column is fully buoyant from about 3.1 wt% of water (their D1:
+ * 3.0). Less rises above the fountain: nothing while collapsing (theirs 2 to 10 %), about 14 % at the far side (theirs
+ * about 30 %). Their convective shares also count the phoenix column and thermals lofted from the currents, which are
+ * not the column's. The onset for Mount St Helens 1980 falls in the field band of Carazzo et al. 2008. See products.md P1.
  *
  * <p>Water: external water mixes into the source and takes its heat, first to boil, then as vapour
  * (Koyaguchi &amp; Woods 1996). A wet source is cooler and denser and collapses sooner; with enough water
@@ -71,7 +73,13 @@ public final class Column {
     public static final double C_WATER = 4186, LATENT_J_PER_KG = 2.26e6, BOILING_K = 373.15, WATER_DENSITY = 1000;
     /** Points of the centreline a {@link Result} keeps (dx, dz, height, radius each). */
     public static final int CENTRELINE = 16;
-    /** Extinction efficiency of ash grains much larger than the light's wavelength (the extinction paradox; flagged). */
+    /**
+     * Extinction efficiency of ash grains much larger than the light's wavelength: about 2, half from the rays that
+     * strike the grain, half from diffraction at its edge (Lock 1995, J. Opt. Soc. Am. A 12, 929, read; the large-x
+     * limit of Mie theory). Q_ext oscillates about 2 with size. Retrieved Eyjafjallajökull ash of effective radius
+     * 1.2 µm had 2.48 at 532 nm, near the first peak (Gasteiger et al. 2011, ACP 11, 2209, read): finer than any
+     * class here.
+     */
     public static final double EXTINCTION_EFFICIENCY = 2;
     /**
      * Width of a jet's scalar (here the magma's mass fraction) over the width of its velocity, both
@@ -80,6 +88,77 @@ public final class Column {
      * width (flagged: the density's change across the jet is left out).
      */
     static final double JET_SCALAR_WIDTH = 1.1;
+    /**
+     * C of the entrainment law: the share of the mean flow's kinetic-energy flux that the turbulent stress spends on
+     * entrainment, constant at 0.135 (Carazzo, Kaminski &amp; Tait 2008, JVGR 178 and JGR 113, read; from Carazzo et al.
+     * 2006). Kaminski et al. 2005 (read) found 0.12 ± 0.02 over eight plume studies. A pure jet entrains at C/2.
+     */
+    static final double ENTRAINMENT_C = 0.135;
+    /**
+     * A at the vent (λ 0.65, dA/dz 0 there): the fit of Carazzo et al. 2008 (JVGR, read, fig. 3b) to the collapse
+     * threshold of the laboratory jets with reversing buoyancy of Kaminski et al. 2005 (read).
+     */
+    static final double JET_SHAPE_AT_VENT = 1.1;
+    /**
+     * A of a pure jet beyond ten diameters, A = 2.45 − 1.05 e^{−0.00465 z/D} (Carazzo et al. 2008, JGR eq. 13, from
+     * Carazzo et al. 2006), and the cubic that joins it from {@link #JET_SHAPE_AT_VENT} with A and dA/dz continuous at
+     * z/D = 10 and dA/dz = 0 at the vent (JVGR eq. 12): A = a + c s² + d s³.
+     */
+    static final double JET_SHAPE_FAR = 2.45, JET_SHAPE_DROP = 1.05, JET_SHAPE_RATE = 0.00465, JET_SHAPE_NEAR = 10;
+    private static final double SHAPE_C, SHAPE_D;
+    /**
+     * A of a buoyant plume: the pure plume's far-field value, A = 1.42 − 4.42 e^{−0.2188 z/D} → 1.42 (Carazzo et al.
+     * 2008, JGR eq. 14, from Carazzo et al. 2006). The equation is printed with both minus signs (checked in the
+     * PDF's text: the same glyph as every other minus in the paper), so A is 0.92 at z/D = 10, and the cubic from
+     * Ap(0) = 1.33 dips to about 0.83 at z/D ≈ 8: a pure plume's profiles developing from a source with no momentum.
+     * Taken constant (closure, flagged chosen): the column's buoyant part grows out of a jet whose profiles have
+     * already developed (A ≥ 1.1 and rising), not from a pure plume's source, so the near part does not apply.
+     */
+    static final double PLUME_SHAPE = 1.42;
+
+    static {
+        double s = JET_SHAPE_NEAR, a = JET_SHAPE_FAR - JET_SHAPE_DROP * Math.exp(-JET_SHAPE_RATE * s);
+        double slope = JET_SHAPE_DROP * JET_SHAPE_RATE * Math.exp(-JET_SHAPE_RATE * s);
+        // a0 + c s² + d s³ = a, 2 c s + 3 d s² = slope
+        SHAPE_D = (slope * s - 2 * (a - JET_SHAPE_AT_VENT)) / (s * s * s);
+        SHAPE_C = (a - JET_SHAPE_AT_VENT - SHAPE_D * s * s * s) / (s * s);
+    }
+
+    /** A of the jet at s = z/D (Carazzo et al. 2008). */
+    static double jetShape(double s) {
+        if (s >= JET_SHAPE_NEAR) return JET_SHAPE_FAR - JET_SHAPE_DROP * Math.exp(-JET_SHAPE_RATE * s);
+        s = Math.max(0, s);
+        return JET_SHAPE_AT_VENT + (SHAPE_C + SHAPE_D * s) * s * s;
+    }
+
+    /** dA/ds of the jet at s = z/D. */
+    static double jetShapeSlope(double s) {
+        if (s >= JET_SHAPE_NEAR) return JET_SHAPE_DROP * JET_SHAPE_RATE * Math.exp(-JET_SHAPE_RATE * s);
+        s = Math.max(0, s);
+        return (2 * SHAPE_C + 3 * SHAPE_D * s) * s;
+    }
+
+    /**
+     * The top-hat entrainment coefficient α_e = C/2 + (1 − 1/A) Ri + (R/2) d ln A/dz (Kaminski, Tait &amp; Carazzo 2005,
+     * eq. 3.33; Carazzo et al. 2008, JVGR eq. 9), with Ri = g′R/W² the local Richardson number, g′ = g (ρa − ρ)/ρa.
+     * Negative buoyancy cuts the entrainment of the jet at the vent below the pure jet's C/2 ≈ 0.07; a buoyant plume's
+     * rises to about 0.13 (a pure plume's Ri is 8α/5; 0.12 to 0.16 measured). Never below 0: the law has no floor of its own, and the column has
+     * no detrainment (flagged). W is the rise speed: in a bent plume, buoyancy works on the rise only.
+     *
+     * @param reducedGravity g′ (m/s²), positive where the mixture is lighter than the air
+     * @param radiusM top-hat radius R
+     * @param riseMPerS W
+     * @param s distance along the axis over the vent's diameter
+     * @param diameterM the vent's diameter (m)
+     */
+    static double entrainment(double reducedGravity, double radiusM, double riseMPerS, double s, double diameterM) {
+        boolean buoyant = reducedGravity > 0;
+        double a = buoyant ? PLUME_SHAPE : jetShape(s), drift = buoyant ? 0 : radiusM / 2 * jetShapeSlope(s) / (a * diameterM);
+        double w2 = riseMPerS * riseMPerS;
+        double ri = w2 > 0 ? reducedGravity * radiusM / w2 : buoyant ? Double.POSITIVE_INFINITY : Double.NEGATIVE_INFINITY;
+        double alpha = ENTRAINMENT_C / 2 + (1 - 1 / a) * ri + drift;
+        return alpha > 0 ? alpha : 0;
+    }
     /**
      * RK4 step: a share of the plume radius, and a share of the length over which the mass or the rise
      * momentum would change by itself (the second keeps the step short where a jet stalls and its radius
@@ -108,7 +187,6 @@ public final class Column {
      * @param temperatureK of the magma (K)
      * @param solidHeatCapacity of the clasts (J/kg/K)
      * @param solidDensity of the clasts (kg/m³)
-     * @param entrainment α, radial entrainment (Morton et al. 1956)
      * @param windEntrainment β, entrainment by the cross wind (Bursik 2001)
      * @param grainMedianM median of the clasts' log-normal sizes (m)
      * @param grainSigmaPhi their sorting (φ units)
@@ -117,21 +195,21 @@ public final class Column {
      * @param dragCoefficient of the clasts (Newton drag)
      */
     public record Source(double solidsKgPerS, double gasKgPerS, double waterKgPerS, double speedMPerS, double temperatureK,
-                         double solidHeatCapacity, double solidDensity, double entrainment, double windEntrainment,
+                         double solidHeatCapacity, double solidDensity, double windEntrainment,
                          double grainMedianM, double grainSigmaPhi, double grainMaxM, double dragCoefficient) {
         Source scaled(double k) {
             return new Source(solidsKgPerS * k, gasKgPerS * k, waterKgPerS * k, speedMPerS, temperatureK, solidHeatCapacity, solidDensity,
-                    entrainment, windEntrainment, grainMedianM, grainSigmaPhi, grainMaxM, dragCoefficient);
+                    windEntrainment, grainMedianM, grainSigmaPhi, grainMaxM, dragCoefficient);
         }
 
         Source withSolids(double kgPerS) {
-            return new Source(kgPerS, gasKgPerS, waterKgPerS, speedMPerS, temperatureK, solidHeatCapacity, solidDensity, entrainment,
+            return new Source(kgPerS, gasKgPerS, waterKgPerS, speedMPerS, temperatureK, solidHeatCapacity, solidDensity,
                     windEntrainment, grainMedianM, grainSigmaPhi, grainMaxM, dragCoefficient);
         }
 
         Source quantised() {
             return new Source(q(solidsKgPerS), q(gasKgPerS), q(waterKgPerS), q(speedMPerS), Math.rint(temperatureK), solidHeatCapacity,
-                    solidDensity, entrainment, windEntrainment, q(grainMedianM), Math.rint(grainSigmaPhi * 100) / 100,
+                    solidDensity, windEntrainment, q(grainMedianM), Math.rint(grainSigmaPhi * 100) / 100,
                     grainMaxM == Double.POSITIVE_INFINITY ? grainMaxM : q(grainMaxM), dragCoefficient);
         }
 
@@ -223,8 +301,8 @@ public final class Column {
 
         /**
          * Visible-light extinction per kg of the column's ash (m²/kg): (3/2) Q_ext / (ρ d32), with
-         * Q_ext = 2, the large-particle limit (van de Hulst 1957; Bohren &amp; Huffman 1983; flagged:
-         * textbook, not fetched), ρ the clasts' density and d32 the Sauter diameter of the source's
+         * Q_ext = 2, the large-particle limit ({@link #EXTINCTION_EFFICIENCY}; Gasteiger et al. 2011 eq. 11
+         * for spheres), ρ the clasts' density and d32 the Sauter diameter of the source's
          * log-normal sizes by mass, cut at the largest clast the column gets:
          * d32 = d50 e^{-σ²/2} Φ(a) / Φ(a + σ), σ = σφ ln 2, a = ln(d_max / d50) / σ
          * (Hatch &amp; Choate 1929, the uncut case; the cut follows from the same moments). The
@@ -332,7 +410,9 @@ public final class Column {
     /** One integration of the plume equations. */
     private static final class Run {
         final Air air;
-        final double alpha, beta;
+        final double beta;
+        /** Diameter of the decompressed jet at the vent (m): the length the profiles' drift is measured in. */
+        final double diameter;
         /** Fixed fluxes (kg/s): solids, magmatic and boiled vapour, liquid water; the margins' share of them after a partial collapse. */
         double solids, vapour, liquid;
         /** Heat capacity of the clasts (J/kg/K), their density, the share of the margins' clasts the plume keeps. */
@@ -350,13 +430,12 @@ public final class Column {
         double[] track = new double[4 * 256];
         int points;
         final double[] amb = new double[5], ambRecord = new double[5];
-        final double[] y = new double[8], k1 = new double[8], k2 = new double[8], k3 = new double[8], k4 = new double[8], tmp = new double[8];
+        final double[] y = new double[9], k1 = new double[9], k2 = new double[9], k3 = new double[9], k4 = new double[9], tmp = new double[9];
         /** Mixture of the last derivative evaluation: density, radius; the radius before the last step. */
         double beta0, radius, rBefore;
 
         Run(Source s, Air air, double held) {
             this.air = air;
-            this.alpha = s.entrainment;
             this.beta = s.windEntrainment;
             this.cs = s.solidHeatCapacity;
             this.rhoS = s.solidDensity;
@@ -393,12 +472,13 @@ public final class Column {
             double rho = 1 / ((vapour * R_VAPOUR * t / pa + solids / rhoS + liquid / WATER_DENSITY) / q);
             double u = s.speedMPerS;
             r0 = Math.sqrt(q / (Math.PI * rho * u));
+            diameter = 2 * r0;
             y[0] = q;
             y[1] = 0;
             y[2] = 0;
             y[3] = q * u;
             y[4] = (solids * cs + vapour * C_VAPOUR + liquid * C_WATER) * t;
-            y[5] = y[6] = y[7] = 0;
+            y[5] = y[6] = y[7] = y[8] = 0;
             buoyantSeen = rho < rhoA;
             integrate();
         }
@@ -548,16 +628,16 @@ public final class Column {
 
         /** One classical Runge–Kutta step; {@link #k1} already holds the derivative at the current state. */
         private void rk4(double ds) {
-            for (int i = 0; i < 8; i++) tmp[i] = y[i] + 0.5 * ds * k1[i];
+            for (int i = 0; i < 9; i++) tmp[i] = y[i] + 0.5 * ds * k1[i];
             derivs(tmp, k2);
-            for (int i = 0; i < 8; i++) tmp[i] = y[i] + 0.5 * ds * k2[i];
+            for (int i = 0; i < 9; i++) tmp[i] = y[i] + 0.5 * ds * k2[i];
             derivs(tmp, k3);
-            for (int i = 0; i < 8; i++) tmp[i] = y[i] + ds * k3[i];
+            for (int i = 0; i < 9; i++) tmp[i] = y[i] + ds * k3[i];
             derivs(tmp, k4);
-            for (int i = 0; i < 8; i++) y[i] += ds / 6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
+            for (int i = 0; i < 9; i++) y[i] += ds / 6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
         }
 
-        /** d/ds of the state: Q, Mx, Mz, Mv, E, x, z, h. Leaves the air in {@link #amb}, density and radius in fields. */
+        /** d/ds of the state: Q, Mx, Mz, Mv, E, x, z, h, s (the arc length). Leaves the air in {@link #amb}, density and radius in fields. */
         private void derivs(double[] s, double[] d) {
             air.at(s[7], amb);
             double ta = amb[0], pa = amb[1], rhoA = amb[2], vx = amb[3], vz = amb[4];
@@ -574,7 +654,7 @@ public final class Column {
             double tx = s[1] / m, tz = s[2] / m, tv = s[3] / m;
             double along = vx * tx + vz * tz;
             double across = Math.sqrt(Math.max(0, vx * vx + vz * vz - along * along));
-            double ue = alpha * Math.abs(u - along) + beta * across;
+            double ue = entrainment(G * (rhoA - rho) / rhoA, r, s[3] / q, s[8] / diameter, diameter) * Math.abs(u - along) + beta * across;
             double dq = 2 * Math.PI * r * rhoA * ue;
             d[0] = dq;
             d[1] = vx * dq;
@@ -584,6 +664,7 @@ public final class Column {
             d[5] = tx;
             d[6] = tz;
             d[7] = tv;
+            d[8] = 1;
         }
 
         private void record() {

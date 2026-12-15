@@ -5,7 +5,7 @@ import java.util.Arrays;
 
 /**
  * Tephra fall from an eruption column: an analytic advection-diffusion sum of the Tephra2 type (Suzuki
- * 1983; Bonadonna et al. 2005, as Tephra2's source code has it). Pure: no world, no clock, no dice.
+ * 1983; Bonadonna et al. 2005, read, and Tephra2's source code, read). Pure: no world, no clock, no dice.
  *
  * <p>The mass is split into {@link #BINS} grain-size classes one φ wide, centred on φ = −6 to +8
  * (φ = −log2 of the size in mm), plus one class of {@link #AGGREGATES aggregates} of fine ash. Each class
@@ -17,14 +17,19 @@ import java.util.Arrays;
  * </pre>
  * with X, Z the source plus the drift summed over the fall, and σ² = σ₀² + (4/5) C t^{5/2}: the
  * source's own width σ₀ (the plume or umbrella it falls from) plus the atmospheric spreading over the
- * fall time t (Suzuki 1983's power law, Tephra2's "fine particle" law, eddy constant C =
- * {@link #EDDY_C}).
+ * fall time t (Suzuki 1983's power law, Bonadonna et al. 2005 eq. 8, eddy constant C = {@link #EDDY_C}).
  *
- * <p>Tephra2 adds a linear diffusion law with a fitted diffusion coefficient for coarse clasts and a
- * fitted fall-time threshold between the two laws, and widens the source by diffusion times of the
- * column's height. Its fitted coefficient also stands for the plume's gravitational spreading (Magill
- * et al. 2015). Here the plume and umbrella are solved ({@link Column}), so their width is the source
- * width, and the fitted coefficient and threshold are not needed. The Tephra2 form can still be built
+ * <p>Bonadonna et al. 2005 write that law as 1.6 C t^{5/2} and its linear partner as 4 K t (eqs. 6, 8) in
+ * a Gaussian exp(−r²/(2σ²)) (eq. 5); Tephra2's code puts the same 4 K t into exp(−r²/(4 K t)), a
+ * variance of 2 K t per axis, which is Fick's. The code's convention is kept (per axis: 2 K t, and
+ * (4/5) C t^{5/2}); it is the one the published fits (Colima, Kaharoa, Ruapehu) were made with.
+ *
+ * <p>Tephra2 adds the linear law with a fitted coefficient K for falls shorter than a fitted fall-time
+ * threshold, and widens the source by diffusion times of the column's height (eqs. 6–9). The fits put
+ * K at 1 to 10 m²/s for Ruapehu and Kaharoa (Table 1), so short falls spread by little more than the
+ * source; here the plume and umbrella are solved ({@link Column}), their width is the source width, and
+ * the power law added to it stays small for short falls. So neither K nor the threshold (which the
+ * paper says is "not well defined based on theory") is needed. The Tephra2 form can still be built
  * from the same pieces ({@link Puff} takes any σ²): the reference test does.
  */
 public final class TephraFall {
@@ -34,42 +39,58 @@ public final class TephraFall {
     public static final int PHI_MIN = -6, BINS = 15;
     /** The class of aggregated fine ash, and the number of classes. */
     public static final int AGGREGATES = BINS, CLASSES = BINS + 1;
-    /** First bin of fine ash: φ 4 (63 µm) and finer aggregate (Van Eaton et al. 2012). */
+    /** First bin of fine ash: φ 4 (63 µm) and finer. */
     public static final int FINE_BIN = 4 - PHI_MIN;
     /** Standard gravity (m/s²). */
     public static final double G = 9.80665;
     /**
      * Eddy constant of the power-law spreading σ² = (4/5) C t^{5/2} (m²/s^{5/2} as Tephra2 uses it):
-     * Suzuki 1983, Tephra2's {@code EDDY_CONST} 0.04 (flagged <b>verify</b>: Suzuki 1983 and Bonadonna et
-     * al. 2005 not read in full; the value is Tephra2's default and the Colima case's).
+     * 0.04, Suzuki 1983's value as Bonadonna et al. 2005 (read) quote it, Tephra2's default and the Colima
+     * case's (flagged <b>verify</b>: Suzuki 1983 not read).
      */
     public static final double EDDY_C = 0.04;
     /**
      * Grain sizes at and coarser than which clasts have the pumice's density, and at and finer than which
-     * the dense glass's; linear in φ between (Bonadonna &amp; Phillips 2003 as Tephra2 has it: thresholds
-     * −1 and 7; flagged <b>verify</b>).
+     * the dense glass's; linear in φ between (Bonadonna &amp; Phillips 2003 as Bonadonna et al. 2005, read,
+     * describe it, between the densities of centimetric pumice and lithics; the thresholds −1 and 7 are
+     * Tephra2's code's; flagged <b>verify</b>: Bonadonna &amp; Phillips 2003 not read).
      */
     public static final double PUMICE_PHI = -1, LITHIC_PHI = 7;
     /**
-     * Aggregates of wet fine ash: diameter (m) and density (kg/m³). Estimates (flagged): accretionary
-     * pellets and ash clusters are about 0.1–1 mm across and less dense than the glass (Van Eaton et al.
-     * 2012, Costa et al. 2010 not read in full).
+     * Diameter of the aggregates (m): the mass median of the whole aggregates of Redoubt 2009 event 5, about
+     * 0.5 mm (Van Eaton et al. 2015 Suppl. Tables 2–3, read: 84 % of the deposit's mass in the 0.5 mm isopleth;
+     * GSD2's median 0.52 mm).
      */
-    public static final double AGGREGATE_DIAMETER_M = 5e-4, AGGREGATE_DENSITY = 1000;
+    public static final double AGGREGATE_DIAMETER_M = 5e-4;
     /**
-     * Most of the fine ash that aggregates where the plume has liquid water to spare, and the water per
-     * kg of fine ash it needs for that: about 95 % at Redoubt 2009 (Van Eaton et al. 2015), well-formed
-     * pellets at about 15 wt% water (Van Eaton et al. 2012). Linear between dry and that much water
-     * (flagged <b>verify</b>: both papers and Costa et al. 2010's model not read in full).
+     * Liquid water (mass share of the wet aggregate) at which wet ash turns into aggregates: Van Eaton et al.
+     * 2012's critical 10–15 wt% (thesis ch. 4, read: above it most of the ash converts within seconds to tens
+     * of seconds), Schumacher &amp; Schmincke 1995's 14–15 wt% for well-formed aggregates as they cite it. The
+     * top of the band is taken (flagged <b>chosen</b>). wt% is a share of the wet mass: the thesis's "average wt.%
+     * water in the system", and Van Eaton et al. 2015 Suppl. Table 4 (read) counts its water as a share of the
+     * whole erupted mix.
      */
-    public static final double AGGREGATED_MAX = 0.95, WATER_PER_FINE_ASH = 0.15;
+    public static final double CRITICAL_LIQUID = 0.15;
+    /** Liquid share past which aggregates slurry and lose their structure: 20–25 wt% (Van Eaton et al. 2012); the coefficients end there. */
+    public static final double SLURRY_LIQUID = 0.25;
+    /** Liquid shares (mass) of the columns of {@link #COEFFICIENTS}: the middles of 0–10, 10–15, 15–20 and 20–25 wt%. */
+    private static final double[] LIQUID_COLUMNS = {0.05, 0.125, 0.175, 0.225};
+    /** φ of the first row of {@link #COEFFICIENTS}; rows go coarser in half-φ steps to φ −1. */
+    private static final double COEFFICIENT_PHI = 10;
+    /**
+     * Aggregation coefficients: mass share in the aggregates over that in the parent ash, per half-φ size, by
+     * liquid water in the aggregates (Van Eaton et al. 2012, thesis Appendix G, read; Liquid-1 runs at
+     * 18 °C). Rows φ 10 (1 µm) to −1 (2 mm), columns {@link #LIQUID_COLUMNS}. Coarser than 2 mm: 0.
+     */
+    private static final double[][] COEFFICIENTS = {
+            {1.03, 1.21, 1.19, 1.02}, {1.23, 1.18, 1.22, 1.02}, {1.30, 1.17, 1.23, 1.02}, {1.31, 1.15, 1.21, 1.01},
+            {1.31, 1.13, 1.18, 1.00}, {1.31, 1.11, 1.16, 1.02}, {1.30, 1.11, 1.15, 1.05}, {1.28, 1.13, 1.15, 1.07},
+            {1.25, 1.15, 1.15, 1.09}, {1.21, 1.16, 1.15, 1.16}, {1.13, 1.16, 1.13, 1.16}, {1.02, 1.13, 1.11, 1.20},
+            {0.90, 1.12, 1.11, 1.08}, {0.72, 1.01, 1.07, 1.11}, {0.68, 0.90, 1.02, 1.05}, {0.60, 0.71, 0.89, 0.94},
+            {0.10, 0.27, 0.52, 0.61}, {0, 0, 0.35, 0.40}, {0, 0, 0.33, 0.37}, {0, 0, 0.21, 0.12},
+            {0, 0, 0.20, 0.70}, {0, 0, 0.14, 0}, {0, 0, 0, 0}};
     /** Height of the air's layers (m): the column's air table's spacing. */
     public static final double LEVEL_M = Column.Air.SPACING_M;
-    /**
-     * Settling regimes by Reynolds number (Bonadonna et al. 1998 as Tephra2's source has them: Stokes
-     * below 6, intermediate below 500, Newton above; flagged <b>verify</b>, the paper not read).
-     */
-    static final double RE_INTERMEDIATE = 6, RE_TURBULENT = 500;
 
     /** φ of a bin's centre. */
     public static double phi(int bin) {
@@ -87,24 +108,29 @@ public final class TephraFall {
     }
 
     /**
-     * Terminal velocity of a sphere (m/s): Stokes drag, then the intermediate law
-     * v = d (4 g² ρ² / (225 μ ρa))^{1/3} where the Reynolds number passes 6, then Newton's
-     * v = √(3.1 ρ g d / ρa) where it passes 500 (Bonadonna et al. 1998; Kunii &amp; Levenspiel 1969).
+     * Terminal velocity of a sphere (m/s): the slowest of Stokes's v = ρ g d² / (18 μ), the intermediate
+     * law v = d (4 g² ρ² / (225 μ ρa))^{1/3} and Newton's v = √(3.1 ρ g d / ρa) (Bonadonna et al. 1998 eqs.
+     * 1–3, read; Kunii &amp; Levenspiel 1969).
+     *
+     * <p>Each law holds in its own regime and overestimates outside it, so the slowest is the one that
+     * holds. The laws meet at a Stokes Reynolds number of 5.76 and an intermediate one of 541: those are
+     * the switches, and the velocity is continuous across them. Tephra2's code switches at 6 and 500,
+     * next to these. Bonadonna et al. 1998 name Re 0.4 and 500 as the regimes' bounds; switching at 0.4
+     * would make the velocity jump 2.4-fold there (eq. 3 over eq. 2 is (5.76 / Re)^{1/3}).
      */
     public static double settlingMPerS(double d, double density, double airDensity, double viscosity) {
-        double v = density * G * d * d / (18 * viscosity);
-        if (d * airDensity * v / viscosity >= RE_INTERMEDIATE) {
-            v = d * Math.cbrt(4 * G * G * density * density / (225 * viscosity * airDensity));
-            if (d * airDensity * v / viscosity >= RE_TURBULENT) v = Math.sqrt(3.1 * density * G * d / airDensity);
-        }
-        return v;
+        double stokes = density * G * d * d / (18 * viscosity);
+        double intermediate = d * Math.cbrt(4 * G * G * density * density / (225 * viscosity * airDensity));
+        double newton = Math.sqrt(3.1 * density * G * d / airDensity);
+        return Math.min(stokes, Math.min(intermediate, newton));
     }
 
     /**
      * Density of each class (kg/m³): the pumice's (1 − porosity) ρ_melt at and above {@link #PUMICE_PHI},
-     * the bubble-free melt's at and below {@link #LITHIC_PHI}, linear in φ between; aggregates their own.
+     * the bubble-free melt's at and below {@link #LITHIC_PHI}, linear in φ between; aggregates theirs wet, with
+     * {@code liquid} water ({@link #aggregateDensity}; at {@link #CRITICAL_LIQUID} where none formed).
      */
-    public static double[] densities(double meltDensity, double porosity) {
+    public static double[] densities(double meltDensity, double porosity, double liquid) {
         double[] rho = new double[CLASSES];
         double pumice = meltDensity * (1 - Math.clamp(porosity, 0, 1));
         for (int b = 0; b < BINS; b++) {
@@ -112,8 +138,27 @@ public final class TephraFall {
             double w = Math.clamp((p - PUMICE_PHI) / (LITHIC_PHI - PUMICE_PHI), 0, 1);
             rho[b] = pumice + w * (meltDensity - pumice);
         }
-        rho[AGGREGATES] = AGGREGATE_DENSITY;
+        rho[AGGREGATES] = aggregateDensity(liquid > 0 ? liquid : CRITICAL_LIQUID);
         return rho;
+    }
+
+    /**
+     * Dry density of aggregates (kg/m³) formed with {@code liquid} water (mass share): ρ = 0.02 x + 0.83 g/cm³,
+     * x in wt% (Van Eaton et al. 2012 Fig. 4.14, read: the Liquid-1 aggregates' linear fit, r² 0.39). 1.13 g/cm³
+     * at 15 wt%; Mix-2's melting-ice aggregates were 0.7–1.6, mean 1.3.
+     */
+    public static double aggregateDryDensity(double liquid) {
+        return 830 + 2000 * Math.clamp(liquid, 0, SLURRY_LIQUID);
+    }
+
+    /**
+     * Density of aggregates in the air (kg/m³): the dry one with the water in the pores, ρ_dry / (1 − x) (Costa
+     * et al. 2010 eq. 29, read, with water as the pore fluid). 1330 kg/m³ at 15 wt%, 1770 at 25 wt%; Redoubt's
+     * frozen aggregates of 17–29 wt% water averaged 1600 (Van Eaton et al. 2015 Suppl. Table 4, read).
+     */
+    public static double aggregateDensity(double liquid) {
+        double x = Math.clamp(liquid, 0, SLURRY_LIQUID);
+        return aggregateDryDensity(x) / (1 - x);
     }
 
     /**
@@ -149,23 +194,84 @@ public final class TephraFall {
     }
 
     /**
-     * Share of the fine ash ({@link #FINE_BIN} and finer) that aggregates, from the liquid water the plume
-     * has to spare (kg) for that fine ash (kg): see {@link #AGGREGATED_MAX}.
+     * Share of a bin's mass that aggregates where every grain meets wet ash of {@code liquid} water (mass share):
+     * the aggregation coefficient C_f, at most 1 (Van Eaton et al. 2015 eq. 1, read, with F = 1: a class with
+     * C_f ≥ 1 goes whole, one below keeps 1 − C_f). C_f is {@link #COEFFICIENTS} averaged evenly in φ over the
+     * bin, linear between rows and between liquid columns, held at the end columns.
      */
-    public static double aggregatedShare(double condensateKg, double fineAshKg) {
-        if (!(condensateKg > 0) || !(fineAshKg > 0)) return 0;
-        return AGGREGATED_MAX * Math.min(1, condensateKg / (WATER_PER_FINE_ASH * fineAshKg));
+    public static double aggregatedShare(int bin, double liquid) {
+        double c = phi(bin);
+        return (coefficient(c - 0.5, liquid) + 2 * coefficient(c, liquid) + coefficient(c + 0.5, liquid)) / 4;
     }
 
-    /** Moves the given share of each fine bin into the aggregates' class, in place; returns the shares. */
-    public static double[] aggregate(double[] share, double aggregated) {
-        if (!(aggregated > 0)) return share;
-        for (int b = FINE_BIN; b < BINS; b++) {
-            double moved = share[b] * aggregated;
+    private static double coefficient(double phi, double liquid) {
+        double row = (COEFFICIENT_PHI - phi) * 2;
+        int last = COEFFICIENTS.length - 1;
+        if (row > last) return 0;
+        row = Math.max(row, 0);
+        int i = Math.min((int) row, last - 1);
+        double f = row - i;
+        return Math.min(1, (1 - f) * column(COEFFICIENTS[i], liquid) + f * column(COEFFICIENTS[i + 1], liquid));
+    }
+
+    private static double column(double[] row, double liquid) {
+        if (liquid <= LIQUID_COLUMNS[0]) return row[0];
+        for (int j = 1; j < LIQUID_COLUMNS.length; j++) {
+            if (liquid <= LIQUID_COLUMNS[j]) {
+                double f = (liquid - LIQUID_COLUMNS[j - 1]) / (LIQUID_COLUMNS[j] - LIQUID_COLUMNS[j - 1]);
+                return (1 - f) * row[j - 1] + f * row[j];
+            }
+        }
+        return row[row.length - 1];
+    }
+
+    /** Share of a release's mass ({@code share} by bin) that aggregates at {@code liquid} water if all of it is wet. */
+    static double selected(double[] share, double liquid) {
+        double s = 0;
+        for (int b = 0; b < BINS; b++) s += share[b] * aggregatedShare(b, liquid);
+        return s;
+    }
+
+    /**
+     * Aggregates a release ({@code share} by class, {@code ashKg} of ash) with the plume's spare water
+     * ({@code waterKg}), in place; returns the liquid share of the aggregates (0 where none formed).
+     *
+     * <p>Water too little to bring every grain the coefficients take to {@link #CRITICAL_LIQUID} wets only a share
+     * F of the ash to it (the mass balance; F is Van Eaton et al. 2015's share of the erupted mass taking part,
+     * eq. 1). With more, every grain takes part and the aggregates hold it all, x / (1 − x) of their ash, up to
+     * {@link #SLURRY_LIQUID}; more water than that stays in the plume. The coefficients then follow x: wetter
+     * aggregates take coarser grains (Van Eaton et al. 2012).
+     *
+     * <p>Wet aggregation only (Costa et al. 2010, read): dry, electrostatic clusters are not built, nor ice
+     * alone, which held only a monolayer of ash (Van Eaton et al. 2012). Aggregation is taken as complete within
+     * the release: Costa et al. 2010 give 12–20 s at 0.1 kg/m³ of ash (shorter where denser), and Redoubt took
+     * about 95 % of its fine ash at 1.5e7 kg/s (Van Eaton et al. 2015).
+     */
+    public static double aggregate(double[] share, double ashKg, double waterKg) {
+        if (!(waterKg > 0) || !(ashKg > 0)) return 0;
+        double atCritical = selected(share, CRITICAL_LIQUID) * ashKg;
+        if (!(atCritical > 0)) return 0;
+        double liquid = CRITICAL_LIQUID, wetted = 1;
+        double need = CRITICAL_LIQUID / (1 - CRITICAL_LIQUID) * atCritical;
+        if (waterKg <= need) {
+            wetted = waterKg / need;
+        } else if (waterKg >= SLURRY_LIQUID / (1 - SLURRY_LIQUID) * selected(share, SLURRY_LIQUID) * ashKg) {
+            liquid = SLURRY_LIQUID;
+        } else {
+            double lo = CRITICAL_LIQUID, hi = SLURRY_LIQUID;
+            for (int i = 0; i < 30; i++) {
+                double mid = 0.5 * (lo + hi);
+                if (mid / (1 - mid) * selected(share, mid) * ashKg < waterKg) lo = mid;
+                else hi = mid;
+            }
+            liquid = 0.5 * (lo + hi);
+        }
+        for (int b = 0; b < BINS; b++) {
+            double moved = share[b] * wetted * aggregatedShare(b, liquid);
             share[b] -= moved;
             share[AGGREGATES] += moved;
         }
-        return share;
+        return liquid;
     }
 
     /**
