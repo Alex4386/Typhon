@@ -281,6 +281,12 @@ public final class PaperActions implements CommandHost {
                 return node.key() + " is not simulated on this host";
             }
         }
+        if (!vent.isMainVent() && (node.key().equals("vent.shape") || node.key().startsWith("vent.fissure."))) {
+            // the core lays a conduit a user or guided mode opens at the vent along its line (products P10); its main vent is a crater
+            synchronized (v.world) {
+                v.reshapeVent(vent.name, vent.getType() == VolcanoVentType.FISSURE ? "fissure" : "crater", vent.fissureAngle, vent.fissureLength);
+            }
+        }
         volcano.trySave(true);
         return null;
     }

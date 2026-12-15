@@ -157,6 +157,22 @@ public final class Plumbing {
     public Consumer<PlumbingEvent.FissureFocused> onFocused = e -> {};
     /** Told of a conduit physics opened that is gone (frozen shut, or its body or dike is gone): the vent name. */
     public Consumer<String> onDead = vent -> {};
+    /**
+     * The line a vent opens along, by its name: its record's fissure, or null for a crater. A conduit a
+     * user or guided mode opens there is laid out as segments along it ({@link #fissure(ConduitState, Line, double, double, ScaleDomain)}).
+     */
+    public java.util.function.Function<String, Line> ventLine = vent -> null;
+
+    /**
+     * The line of a fissure vent: its length (blocks) and strike, along (cos, sin) in (x, z), as a
+     * dike's. A vent record's angle a is along (sin a, cos a): the strike is π/2 − a.
+     */
+    public record Line(double lengthBlocks, double strikeRad) {
+        /** The line of a vent record, or null for a crater or a fissure of one block. */
+        public static Line of(String shape, int lengthBlocks, double angleRad) {
+            return "fissure".equals(shape) && lengthBlocks > 1 ? new Line(lengthBlocks, Math.PI / 2 - angleRad) : null;
+        }
+    }
 
     final Site site;
     final MagmaBudget budget = new MagmaBudget();
@@ -469,6 +485,8 @@ public final class Plumbing {
         c.lengthM = Math.max(1, surfaceM - body.topM());
         c.crustDensityKgPerM3 = site.crust.meanDensity(surfaceM - c.lengthM, surfaceM);
         c.wallC = world.heat.backgroundC(x, (int) Math.floor(domain.scale.yAtElevation(surfaceM - c.lengthM / 2)), z);
+        Line line = ventLine.apply(vent);
+        if (line != null) fissure(c, line, surfaceM - c.lengthM / 2, choice == FeedChoice.MANUAL ? manualFluxM3PerS : Double.NaN, domain);
         if (choice == FeedChoice.MANUAL) {
             c.manual = new ManualHold();
             c.manual.fluxM3PerS = manualFluxM3PerS;
@@ -556,7 +574,7 @@ public final class Plumbing {
         if (solved != null && solved.result() instanceof StyleSolver.StyleSolution s && m.requested != null && m.keepStyle) {
             // the style solved again on a worker for these surroundings
             m.fluxM3PerS = s.fluxM3PerS();
-            c.radiusM = s.radiusM();
+            c.size(s.radiusM(), s.fluxM3PerS());
             c.holds = solved.holds();
             solveManual(c, env);
         }
@@ -661,7 +679,7 @@ public final class Plumbing {
         if (result instanceof StyleSolver.StyleSolution s) {
             c.manual.fluxM3PerS = s.fluxM3PerS();
             c.manual.requested = target;
-            c.radiusM = s.radiusM();
+            c.size(s.radiusM(), s.fluxM3PerS());
             c.solvedFor = env;
             c.holds = null;
             solveManual(c, env);
@@ -779,7 +797,7 @@ public final class Plumbing {
             if (result instanceof StyleSolver.StyleSolution s) {
                 c.manual.fluxM3PerS = s.fluxM3PerS();
                 c.manual.requested = plan.style;
-                c.radiusM = s.radiusM();
+                c.size(s.radiusM(), s.fluxM3PerS());
                 c.solvedFor = plan.env;
                 c.holds = null;
                 solveManual(c, plan.env);
@@ -792,7 +810,7 @@ public final class Plumbing {
                 + " is held by the manual eruption at vent " + manual.vent, "that eruption stopped"), false);
         if (c == null || c.feedId != under.id) c = open(plan.vent, plan.x, plan.y, plan.z, FeedChoice.RESERVOIR);
         if (c == null) return new ReservoirStyle(under.id, result, false);
-        c.radiusM = solution.radiusM();
+        c.size(solution.radiusM(), solution.fluxM3PerS());
         c.held = true;
         holdPressure(under.id, solution.overpressurePa());
         return new ReservoirStyle(under.id, result, true);
@@ -1026,6 +1044,8 @@ public final class Plumbing {
         }
         c.crustDensityKgPerM3 = crust;
         c.wallC = world.heat.backgroundC(x, (int) Math.floor(domain.scale.yAtElevation(surfaceM - length / 2)), z);
+        Line line = ventLine.apply(vent);
+        if (line != null) fissure(c, line, surfaceM - length / 2, solution.fluxM3PerS(), domain);
         c.guidedStyle = style;
         c.guidedIntensityKgPerS = intensityKgPerS;
         c.guidedTargetS = indefinite ? Double.POSITIVE_INFINITY : target;
@@ -1208,7 +1228,8 @@ public final class Plumbing {
         if (!(done.result() instanceof StyleSolver.StyleSolution s)) return;
         feed.magma = s.magma();
         feed.overpressurePa = s.overpressurePa();
-        feed.radiusM = c.radiusM = feed.plannedRadiusM = s.radiusM();
+        feed.radiusM = feed.plannedRadiusM = s.radiusM();
+        c.size(s.radiusM(), s.fluxM3PerS());
         feed.replan = null;
         c.holds = done.holds();
         c.solvedFor = env;
@@ -3479,12 +3500,43 @@ public final class Plumbing {
     }
 
     /**
-     * A fissure froze down to its last segment: the vent is a crater there. A flank vent moves to
-     * that segment's column; the main vent stays where it is.
+     * Lays out the fissure of a vent a user or guided mode opens along its record's line, as a dike's
+     * ({@link #fissure(ConduitState, Dike, double, int, ScaleDomain)}): an odd count of segments of about
+     * one heat cell over the line's length, centred on the vent, opening as an elliptical crack,
+     * w = w_max √(1 − (2s/b)²) (Sneddon 1946; Pollard 1987), each with the wall rock of its own column.
+     * w_max is what gives the segments the conductance of the pipe the conduit has now (the user's, or
+     * the one the style solver chose): Σ l w³ / 12 = π r⁴ / 8, summed over the segments as laid out.
+     *
+     * The magma in a slot cools as it rises, and a cooler magma is stiffer: where the flow it is
+     * opened for is known, the widths are sized with the split of that flow ({@link ConduitState#size(double, double)}).
+     *
+     * @param midM elevation halfway down the conduit (m), where the wall rock is read
+     * @param fluxM3PerS the flow it is opened for (m³/s), or NaN for none known (as hot as it came)
+     */
+    void fissure(ConduitState c, Line line, double midM, double fluxM3PerS, ScaleDomain domain) {
+        double block = domain.scale.horizontalMetresPerBlock(), extent = Math.max(block, line.lengthBlocks() * block);
+        int count = 2 * (int) Math.floor(extent / (2 * domain.grid.dxM())) + 1;
+        double length = extent / count, cos = Math.cos(line.strikeRad()), sin = Math.sin(line.strikeRad());
+        int mid = (int) Math.floor(domain.scale.yAtElevation(midM));
+        double radius = c.radiusM;
+        c.strikeRad = line.strikeRad();
+        c.segments.clear();
+        for (int i = 0; i < count; i++) {
+            double s = -extent / 2 + (i + 0.5) * length, f = s / (extent / 2);
+            double x = c.ventX + 0.5 + s * cos / block, z = c.ventZ + 0.5 + s * sin / block;
+            c.segments.add(new Segment(x, z, length, world.heat.backgroundC((int) Math.floor(x), mid, (int) Math.floor(z)), Math.sqrt(1 - f * f)));
+        }
+        c.size(radius, fluxM3PerS);
+    }
+
+    /**
+     * A fissure froze down to its last segment: the vent is a crater there. A flank vent a dike opened
+     * moves to that segment's column; the main vent, and a vent a user or guided mode opened as a
+     * fissure, stay where their record is.
      */
     private void focus(ConduitState c, ScaleDomain domain) {
         Segment last = c.segments.get(0);
-        if (!c.vent.equals(mainVent)) {
+        if (!c.vent.equals(mainVent) && c.dikeId != 0) {
             world.mark(c, domain, false);
             c.ventX = last.blockX();
             c.ventZ = last.blockZ();

@@ -122,8 +122,9 @@ public final class ConduitState implements MagmaFeed {
     final me.alex4386.typhon.core.physics.Column.Deferred columns =
             new me.alex4386.typhon.core.physics.Column.Deferred(me.alex4386.typhon.core.job.WorkerPool.shared());
     /**
-     * A fissure a dike opened: its segments along the strike, widest flow first to freeze last; empty
-     * for a pipe (a conduit a user opened, a guided eruption, a breakout). While there are segments,
+     * A fissure: its segments along the strike, widest flow first to freeze last. A dike lays them out
+     * where it opened the surface; a user or guided mode along a fissure vent's line. Empty for a pipe
+     * (a crater vent, a breakout). While there are segments,
      * {@link #radiusM} is the pipe that carries the same flow under the same pressure gradient.
      */
     final ArrayList<Segment> segments = new ArrayList<>();
@@ -214,6 +215,8 @@ public final class ConduitState implements MagmaFeed {
     static final double SLOT_NUSSELT = 7.54, SLOT_LEVEQUE_LOCAL = 1.233, SLOT_LEVEQUE_MEAN = 1.849;
     /** Passes of the flow split: each segment's viscosity follows the flow it gets, which follows the viscosity. */
     private static final int SPLIT_PASSES = 4;
+    /** Passes of sizing a fissure for a flow: its widths follow the split, which follows the widths. */
+    private static final int SIZE_PASSES = 8;
 
     /** The segments of a fissure, along its strike; empty for a pipe. */
     public List<Segment> segments() {
@@ -235,6 +238,20 @@ public final class ConduitState implements MagmaFeed {
     void fitRadius() {
         if (segments.isEmpty()) return;
         radiusM = Math.pow(2 * conductance() / (3 * Math.PI), 0.25);
+    }
+
+    /**
+     * Sets the pipe the conduit carries as, {@code r}: a fissure's segments widen or narrow alike, by
+     * the cube root of the conductance asked for over theirs (π r⁴ / 8 = Σ l w³ (η / η_i) / 12), so
+     * the flow under a pressure gradient is that pipe's and the split between them stays as it was.
+     */
+    void size(double r) {
+        double sum = conductance();
+        if (!segments.isEmpty() && sum > 0 && r > 0) {
+            double k = Math.cbrt(1.5 * Math.PI * r * r * r * r / sum);
+            for (Segment s : segments) s.widthM *= k;
+        }
+        radiusM = r;
     }
 
     /**
@@ -288,8 +305,33 @@ public final class ConduitState implements MagmaFeed {
         Magma m = feed.magma();
         if (m == null || segments.isEmpty() || !(dtS > 0)) return false;
         int before = segments.size(), n = segments.size();
+        double rho = m.density(), since = Math.max(1, system.eruptionElapsedS);
+        double[] top = split(m, fluxM3PerS);
+        double[] rate = new double[n];
+        for (int i = 0; i < n; i++) {
+            Segment s = segments.get(i);
+            rate[i] = 2 * (top[i] - planeWallLossWPerM2(s, since)) / (rho * (PhaseModel.LATENT_HEAT_J_PER_KG + MagmaBudget.MAGMA_SPECIFIC_HEAT
+                    * Math.max(1, m.temperatureC() - s.wallC)));
+        }
+        for (int i = n - 1; i >= 0; i--) {
+            if (held && rate[i] < 0) continue;
+            Segment s = segments.get(i);
+            s.widthM = Math.max(0, s.widthM + rate[i] * dtS);
+            if (!(s.widthM > 0)) segments.remove(i);
+        }
+        if (segments.isEmpty()) radiusM = 0;
+        else fitRadius();
+        return before > 1 && segments.size() == 1;
+    }
+
+    /**
+     * The split of {@code fluxM3PerS} between the segments (see {@link #flow}): sets each segment's
+     * fluidity, and returns the heat its flow gives the wall at its top (W/m²).
+     */
+    private double[] split(Magma m, double fluxM3PerS) {
+        int n = segments.size();
         double solidus = PhaseModel.solidusC(m.silicaWt(), m.waterWt()), superheat = Math.max(0, m.temperatureC() - solidus);
-        double rho = m.density(), length = Math.max(1, lengthM), since = Math.max(1, system.eruptionElapsedS);
+        double rho = m.density(), length = Math.max(1, lengthM);
         double eta = m.viscosity(m.waterWt());
         double[] top = new double[n];
         for (int pass = 0; pass < SPLIT_PASSES; pass++) {
@@ -317,21 +359,24 @@ public final class ConduitState implements MagmaFeed {
             }
             for (int i = 0; i < n; i++) segments.get(i).fluidity = fluidity[i];
         }
-        double[] rate = new double[n];
-        for (int i = 0; i < n; i++) {
-            Segment s = segments.get(i);
-            rate[i] = 2 * (top[i] - planeWallLossWPerM2(s, since)) / (rho * (PhaseModel.LATENT_HEAT_J_PER_KG + MagmaBudget.MAGMA_SPECIFIC_HEAT
-                    * Math.max(1, m.temperatureC() - s.wallC)));
+        return top;
+    }
+
+    /**
+     * Sets the pipe the conduit carries as for a flow it is sized for: as {@link #size(double)}, with
+     * each segment's magma cooled as that flow cools it ({@link #flow}'s split, solved again with the
+     * widths, a few passes). The segments then carry that flow under the pipe's pressure gradient.
+     */
+    void size(double r, double fluxM3PerS) {
+        Magma m = feed == null ? null : feed.magma();
+        if (m == null || segments.isEmpty() || !(fluxM3PerS > 0)) {
+            size(r);
+            return;
         }
-        for (int i = n - 1; i >= 0; i--) {
-            if (held && rate[i] < 0) continue;
-            Segment s = segments.get(i);
-            s.widthM = Math.max(0, s.widthM + rate[i] * dtS);
-            if (!(s.widthM > 0)) segments.remove(i);
+        for (int pass = 0; pass < SIZE_PASSES; pass++) {
+            split(m, fluxM3PerS);
+            size(r);
         }
-        if (segments.isEmpty()) radiusM = 0;
-        else fitRadius();
-        return before > 1 && segments.size() == 1;
     }
 
     /** Heat conducted into a segment's plane wall per area (W/m²) a time after flow began: k ΔT / √(π κ t). */

@@ -3,7 +3,7 @@
 # Products stage: plan
 
 Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P10 and P29 are
-built (see their "As built"), except P10b, which is not committed yet; of P11 only P11a. The note
+built (see their "As built"); of P11 only P11a. The note
 stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
@@ -2452,7 +2452,7 @@ P10d, curtain of fire per fissure segment (done 2026-12-15):
   `LavaField.add` → `sourceAt`, a linear search over the field's sources, so a fountain's many splash
   columns cost O(n²). Not this step's engine; left to the owner. Not finished in either mode.
 
-As built, 2026-12-15 (P10a, P10c and P10d committed; P10b not):
+As built, 2026-12-15 (P10a, P10c and P10d; P10b committed 2026-12-16):
 
 - P10a (`fbd3446b`), fall-back onto the launcher with shielding:
   - `physics/FountainShield` (pure): `obscuringDepthM` (Λ, Wilson & Head 1981 eq. 64 over their
@@ -2465,14 +2465,27 @@ As built, 2026-12-15 (P10a, P10c and P10d committed; P10b not):
   - `BombField`: a fountain's pattern key carries its quantised Λ; a path deeper than Λ under the
     envelope does not cool in flight (`shieldDepthM`, `work`).
   - Paper (`VolcanoLavaFlow`): a vent's lava field is made once its conduit erupts, so splashes land.
-- P10b, fissure layout for a vent a user or guided mode opens: **not committed**. It sits in the
-  working tree (`Plumbing.Line`, `Plumbing.ventLine`, `Plumbing.fissure(…, Line, …)`,
-  `ConduitState.size`, `WorldVolcano.reshapeVent`, Paper's `PaperActions` for `vent.shape` and
-  `vent.fissure.*`, `GuidedFissureTest` with the rampart and pile-up-rate tests). Its two
-  thresholds rows are in the working tree too. Until it is committed, a guided or manual fissure
-  is still a pipe, and the plan's tests "rampart along the strike" and "clastogenic share rises with
-  accumulation rate" for such a fissure are not in the build. `PlumbingBombsTest` covers the
-  second for a central vent.
+- P10b, fissure layout for a vent a user or guided mode opens (committed 2026-12-16):
+  - `Plumbing.Line` (a vent record's length and strike; a fissure of one block is a crater) and
+    `Plumbing.ventLine`, set by `WorldVolcano` from the vent records.
+  - `Plumbing.fissure(…, Line, …)` lays the segments as a dike's fissure, centred on the vent.
+    `ConduitState.size` sizes their widths to the conductance of the pipe the style solver or the
+    user gave, with the magma cooled as the flow it opens for cools it (8 passes).
+  - Every place that set `radiusM` from a style solution now calls `size`.
+  - A fissure a user or guided mode opened stays at its record when it freezes down to one segment;
+    only a dike's flank vent moves.
+  - `WorldVolcano.reshapeVent`; Paper's `PaperActions` calls it for `vent.shape` and `vent.fissure.*`
+    on a vent that is not the main one. Fabric reads the vent records as they are.
+  - Tests (`GuidedFissureTest`): guided Hawaiian and manual starts lay the segments along the line
+    with the pipe's conductance; a crater stays a pipe; save and load; the clastogenic share rises
+    with the rate per length (0.000 at 5 kg s⁻¹ m⁻¹, 0.004 at 500). All pass, with `FissureTest`
+    and `PlumbingControlTest`. The class took 805 s.
+  - Not finished: `aFissureFountainBuildsARampartAlongItsStrike` (2 km, 3e5 kg/s, 1 h) was still
+    in its eruption loop after about 50 minutes and was stopped. Each launcher pass books every
+    pattern entry once per segment (about 51 segments here), and each booking solves the hot
+    list's expiry (`DepositLedger.hot`). Left to the owner: the test's size, or the booking cost.
+  - `GuidedModeTest.anIndefiniteEruptionIsASteadyStateUntilStopped` fails as it did after P10a
+    (1.20e7 against 1.16e7); a crater vent does not reach the P10b code.
 - P10c (`246c47bf`), Pele's hair and tears: `Conduit.GLASS_MAX_M`, `Conduit.HAIR_MIN_VISCOSITY_PA_S`,
   `VentOutput.glassKgPerS`, `hairKgPerS`, `columnGlassKgPerS`; `Tephra.glassPerKg` and its glass
   books; `AshGround` channels `GLASS`, `HAIR` (format 4); the ledger's `glassKgPerM2`,

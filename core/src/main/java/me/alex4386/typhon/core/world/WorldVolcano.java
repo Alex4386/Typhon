@@ -75,6 +75,10 @@ public final class WorldVolcano implements me.alex4386.typhon.core.plumbing.Camp
         p.onFlank = this::flank;
         p.onFocused = this::focused;
         p.onDead = this::dead;
+        p.ventLine = name -> {
+            Vent v = vent(name);
+            return v == null ? null : Plumbing.Line.of(v.shape(), v.length(), v.angleRad());
+        };
         p.campaignHost = this;
         return p;
     }
@@ -162,6 +166,23 @@ public final class WorldVolcano implements me.alex4386.typhon.core.plumbing.Camp
         if (vent(name) != null) throw new IllegalArgumentException("vent \"" + name + "\" exists already");
         record.vents.add(new VolcanoRecord.Vent(name, x, y, z, shape, angleRad, length, VolcanoRecord.Vent.USER));
         return vent(name);
+    }
+
+    /**
+     * Changes the shape of a vent that is not the main one (the main vent is a crater): a conduit a user
+     * or guided mode opens there next is laid out along it. One that is open keeps its own.
+     *
+     * @throws IllegalArgumentException for the main vent or an unknown name
+     */
+    public void reshapeVent(String name, String shape, double angleRad, int length) {
+        if (name.equals(record.ventName)) throw new IllegalArgumentException("the main vent is a crater");
+        for (int i = 0; i < record.vents.size(); i++) {
+            VolcanoRecord.Vent v = record.vents.get(i);
+            if (!v.name().equals(name)) continue;
+            record.vents.set(i, new VolcanoRecord.Vent(name, v.x(), v.y(), v.z(), shape, angleRad, length, v.origin()));
+            return;
+        }
+        throw new IllegalArgumentException("there is no vent \"" + name + "\"");
     }
 
     /**
