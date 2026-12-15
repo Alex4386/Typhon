@@ -229,7 +229,7 @@ public final class Conduit {
         }
         double solids = up * (1 - Math.clamp(o.exitGasFraction, 0, 1));
         Column.Result r = Column.solve(new Column.Source(solids, o.columnGasKgPerS, o.columnWaterKgPerS, o.columnSpeedMPerS, o.columnTemperatureK,
-                c.clastHeatCapacityJPerKgK, c.clastDensityKgPerM3, c.columnEntrainment, c.columnWindEntrainment, o.columnGrainMedianM,
+                c.clastHeatCapacityJPerKgK, c.clastDensityKgPerM3, c.columnWindEntrainment, o.columnGrainMedianM,
                 o.grainSigmaPhi, o.carriedSizeM > 0 ? o.carriedSizeM : Double.POSITIVE_INFINITY, c.clastDragCoefficient), air);
         if (r == null) {
             // nothing drives it up: it slumps from the vent as a density current

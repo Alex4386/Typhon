@@ -964,7 +964,8 @@ code; budget; tests and acceptance; hosts; what it deletes; decisions.
 - Goal: a column model that decides collapse, neutral height and top; replaces the Richardson
   shortcut and Mastin-on-carried-ash.
 - Physics: research "Eruption column and plume". 1-D steady integral plume (Morton, Taylor &
-  Turner 1956; Woods 1988), wind entrainment (Bursik 2001), partial collapse interpolated across
+  Turner 1956; Woods 1988), wind entrainment (Bursik 2001), radial entrainment that follows the
+  local Richardson number (Kaminski et al. 2005; Carazzo et al. 2008), partial collapse interpolated across
   the Carazzo et al. 2008 band (D3, flagged), wet source with `wetKgPerS` and water enthalpy
   (Koyaguchi & Woods 1996), umbrella spreading (Costa et al. 2013, **verify**), thermals for
   bursts, co-PDC plumes. Mass above the tropopause booked for P24 (D25 injection hook). Fissures:
@@ -988,9 +989,9 @@ code; budget; tests and acceptance; hosts; what it deletes; decisions.
 As built, 2026-12-14:
 
 - `physics/Column` (pure): a steady top-hat integral plume along its bent axis, RK4 in arc length.
-  State: mass flux, three momentum components, enthalpy flux, position. Air enters at
-  U_e = α|U − V·t| + β|V × t| and brings the wind's momentum and its enthalpy (Bursik 2001); the
-  enthalpy loses the potential energy (Woods 1988, eq. 3). Ash, magmatic vapour, air and any
+  State: mass flux, three momentum components, enthalpy flux, position, arc length. Air enters at
+  U_e = α_e|U − V·t| + β|V × t| and brings the wind's momentum and its enthalpy (Bursik 2001); the
+  enthalpy loses the potential energy (Woods 1988, eq. 3). α_e: see "Entrainment" below. Ash, magmatic vapour, air and any
   liquid water, in thermal equilibrium, ideal gases at the air's pressure.
 - Collapse, H_b and H_t come out of the run. Partial collapse (D3, rebuilt 2026-12-15): onset at
   the top-hat limit, as the Carazzo, Kaminski & Tait 2008 EGU abstract says (read). Where the
@@ -1009,22 +1010,73 @@ As built, 2026-12-14:
   column and the thermals over the currents (P11), so the column is compared with the coarse
   clasts, which those do not lift.
 
-  | Case | Theirs | Model |
-  |---|---|---|
-  | A1, 1.8 wt%: above the fountain | about 5 % (95 % of 500 µm in the current), "up to 10 wt%" | 5.6 % |
-  | A1: collapse height | about 1 km | 1.15 km |
-  | Neri 2003 PF: above the fountain, collapse height | 2–3 wt%, about 1.2 km | 8.6 %, 1.4 km |
-  | C1, 2.8 wt% (transitional): above the fountain, collapse height | about 30 % (70 % of 500 µm in the current), about 3 km | buoyant |
-  | far side of the model's band (2.25 wt%) | — | 19 %, 2.7 km |
-  | D1, 3.0 wt% | fully buoyant after a start-up collapse | buoyant |
-  | collapsing to buoyant | about 0.5 wt% water (set 1), 1.5 wt% (set 2) | about 0.5 wt% (1.8 to 2.3) |
+  | Case | Theirs | α 0.1 (before) | variable α_e (now) |
+  |---|---|---|---|
+  | A1, 1.8 wt%: above the fountain | about 5 % (95 % of 500 µm in the current), "up to 10 wt%" | 5.6 % | 0 (whole collapse) |
+  | A1: collapse height | about 1 km | 1.15 km | 1.0 km |
+  | Neri 2003 PF: above the fountain, collapse height | 2–3 wt%, about 1.2 km | 8.6 %, 1.4 km | 0, 1.14 km |
+  | B1, 2.5 wt% (collapsing) | about 10 % of 500 µm above the fountain | buoyant | 0.7 %, 2.0 km |
+  | C1, 2.8 wt% (transitional): above the fountain, collapse height | about 30 % (70 % of 500 µm in the current), about 3 km | buoyant | 4.3 %, 3.0 km |
+  | D1, 3.0 wt% | fully buoyant after a start-up collapse | buoyant | 14 %, 5.1 km (the band's far side) |
+  | fully buoyant from | between 2.8 and 3.0 wt% | 2.3 wt% | 3.05 wt% |
+  | collapsing to buoyant | about 0.5 wt% water (set 1), 1.5 wt% (set 2) | about 0.5 wt% (1.8 to 2.3) | about 0.85 wt% (2.2 to 3.05) |
 
-  The shape of the band matches set 1: a few percent above the fountain while collapsing, a
-  fifth to a third at the far side from a fountain about 3 km high, then fully buoyant. The
-  model's band sits about 0.6 wt% of water lower (B1 and C1 come out buoyant). That is the
-  column's entrainment, not the split: α 0.07 moves the band up by about 0.2 wt%, and a jet's
-  zone of flow establishment is not modelled. Flagged; the papers on jet entrainment are listed
-  in the papers' REQUESTS.md. Nothing was changed in the split.
+  With α 0.1 the band sat about 0.6 wt% of water too low. The re-fit below (variable
+  entrainment) moves it to within about 0.1 wt% of theirs. Nothing was changed in the split.
+- Entrainment (re-fit d3-entrainment, 2026-12-15). Read in full: Kaminski, Tait & Carazzo 2005
+  (JFM 526), Carazzo, Kaminski & Tait 2008 (JVGR 178 and JGR 113). The constant α 0.1 is gone.
+  - Law: α_e = C/2 + (1 − 1/A) Ri + (R/2) d ln A/dz, with Ri = g′R/W² and g′ = g(ρa − ρ)/ρa
+    (Kaminski et al. 2005 eq. 3.33; JVGR eq. 9). C = 0.135. `Column.entrainment`.
+  - A where the column is denser than the air: the pure jet's. 1.1 at the vent (the JVGR fit to
+    the lab collapse threshold), a cubic with dA/dz = 0 there, joined at z/D = 10 to
+    A = 2.45 − 1.05 e^{−0.00465 z/D} (JVGR eq. 12, JGR eq. 13). z is the arc length, D the
+    decompressed jet's diameter at the vent.
+  - A where it is buoyant: 1.42, the pure plume's far-field value (JGR eq. 14), held constant
+    (flagged, **verify**). Eq. 14's near part, as extracted, gives A ≈ 0.92 at z/D = 10, below
+    the 1.08–1.80 that JVGR gives for A; the PDF's equation could not be rendered here to check
+    the sign. JGR's forced-plume rule (eq. 17) is not used: Fischer's length needs a buoyant
+    source, and a volcanic jet leaves the vent dense. α_e stays continuous where the buoyancy
+    changes sign, because the Ri term is zero there.
+  - W is the rise speed: in a bent plume, buoyancy works on the rise only (closure). The cross
+    wind keeps its own β term.
+  - α_e is never below 0 (flagged). The law has no floor; the lab range is Ri ≥ −0.11. Past
+    Ri ≈ −0.75 it would go negative, and the column has no detrainment.
+  - Values: a neutral jet 0.0675 (0.07 measured); Mount St Helens at the vent, Ri ≈ −0.3,
+    about 0.04 (JVGR needs a constant 0.035 there); a pure plume in uniform air 0.128 (0.12–0.16
+    measured).
+- Collapse onset after the re-fit (top-hat limit; free decompression U = 138 √n m/s, 1200 K,
+  clasts 1500 kg/m³):
+
+  | Gas, wt% | variable α_e, kg/s | α 0.1, kg/s |
+  |---|---|---|
+  | 1.0 | 2.0e7 | 1.3e8 |
+  | 2.0 | 1.9e8 | 1.2e9 |
+  | 2.3 | 3.0e8 | 1.9e9 |
+  | 2.7 | 5.4e8 | 3.5e9 |
+  | 3.0 | 8.4e8 | 5.6e9 |
+  | 4.0 | 2.6e9 | 2.0e10 |
+
+  - α 0.1 put the onset 6 to 8 times too high (JVGR: at least ten times for theirs).
+  - Mount St Helens, 18 May 1980 (2.3 wt%): the column collapsed at 2.5–5e8 kg/s (JVGR). The
+    model's onset, 3.0e8, falls in that band (test).
+  - Against the JVGR field tables: every collapse phase is past the onset (Krakatau 1883 just
+    at it). Most Plinian columns are below it. Exceptions: Tambora F4 (2.0 wt%, 3.6e8) and
+    Campi Flegrei V3 (2.2 wt%, 3.6e8) come out partly collapsing, about 1.5–2 times past the
+    onset. Masaya, Nevado del Ruiz and Santa Maria sit at the onset, within the 33 % error of
+    their mass rates. JVGR notes Santa Maria may have erupted from a flared conduit.
+  - Heights: within 0.8–1.05 of Mastin et al. 2009 for 1e4–1e8 kg/s. At 1e8 kg/s the top is
+    20.6 km, against 24.1 km with α 0.1, so a given height needs about 1.9 times the mass rate
+    (JGR: about 2 against α 0.09).
+- Deviations of the re-fit:
+  - A1 and Neri 2003 PF now collapse whole: at the vent Ri ≈ −1.3, so α_e = 0, the jet mixes no
+    air and has no buoyant margins. Theirs keep 2–10 % above the fountain. The far side of the
+    band keeps about 14 %, theirs about 30 %. Kaminski et al. 2005: partial collapse is unsteady,
+    and the top-hat model does not hold there. The fountain heights match.
+  - `LightningTest.steadyKeludFlashRateAgreesWithPriceAndRindWithinAFactorOfThree` fails: the
+    flash rate is unchanged, but the solved top of 1e8 kg/s fell from about 24 to 20.8 km, and
+    Price & Rind goes as h^4.9 (5.7 times now, 2.9 before). Not loosened; open.
+  - Test sources at 150 m/s with 3–4 wt% and 1e8 kg/s are now past the onset. The Mastin, wind
+    and lightning tests use free decompression (138 √n) instead.
 - Clasts the plume cannot carry to H_b (terminal velocity above its rise speed there, Carey &
   Sparks 1986) fall back around the vent and are booked as lava and bombs like a fountain's
   (`columnFallKgPerS`). This keeps basaltic fountains Hawaiian; fine ash stays in the column.
@@ -1057,8 +1109,9 @@ As built, 2026-12-14:
   same; the solve is about 2.5 times faster than solving every point with its column.
 - `Forecast` solves the column again at the source scaled by the volume factor both ways; the
   Mastin exponent is gone.
-- Settings (VOLCANO, live): `column.entrainment` 0.1, `column.windEntrainment` 0.5 (calibration),
-  `column.umbrellaShape` 0.2 (verify). Deleted: `conduit.collapseRichardson`, `clast.pdcFinesSize`.
+- Settings (VOLCANO, live): `column.windEntrainment` 0.5 (calibration), `column.umbrellaShape` 0.2
+  (verify). Deleted: `conduit.collapseRichardson`, `clast.pdcFinesSize`, and in the re-fit
+  `column.entrainment` (the law has no free α).
 - Step: RK4 with the step at half the plume radius or a quarter of the length over which the mass
   or the rise momentum would change by itself, whichever is shorter. The radius alone let the step
   grow without bound where a jet stalls, and slow jets near collapse came out differently at
@@ -1094,16 +1147,15 @@ As built, 2026-12-14:
     the first hours, and `Decline` plans with a fixed radius, so the eruption runs long. The test
     was not loosened. Fixed in the P1–P5 review: the plan now follows the radius (see there).
   - Partial collapse is not D3's interpolation. Carazzo, Kaminski & Tait 2015 (EPSL 411, the
-    intensity of collapse), Michaud-Dubuy et al. 2018 and Carazzo et al. 2008 (JVGR 178) are
-    still unread (bot walls, Elsevier). Neri et al. 2002, 2003 and Di Muro et al. 2004 are now
-    read and the split agrees with them, but for where the band sits (above).
-  - What the split gives (dry, 1 % gas): no collapse up to about 2e8 kg/s, then 0.94 of the
-    magma collapses, rising towards 0.99 at 2e10 kg/s; the plume of the margins is lower than
-    the whole column just below the limit. The share jumps at the onset, as the 2015 abstract
-    says ("always exceeds 40 %") and as Neri et al. 2002 find between C1 and D1. Their 10–35 %
-    convective share of a collapsing column includes the phoenix column; the split keeps
-    1–10 %, as their plume above the fountain (2–10 %). Dry columns never collapse whole; wet
-    ones do, past a water/magma ratio of 0.35–0.40.
+    intensity of collapse) and Michaud-Dubuy et al. 2018 are still unread (bot walls, Elsevier).
+    Neri et al. 2002, 2003, Di Muro et al. 2004, Kaminski et al. 2005 and Carazzo et al. 2008
+    (JVGR 178, JGR 113) are read; see "Entrainment" below for where the split now sits.
+  - What the split gives (dry, 1 % gas, 150 m/s), after the entrainment re-fit: no collapse up to
+    about 3e7 kg/s (2e8 with α 0.1), then 0.9 of the magma collapses, rising to 0.999 at 1e8
+    kg/s; from about 1.4e8 kg/s the jet entrains nothing and the whole column collapses. The share
+    still jumps at the onset, as the 2015 abstract says ("always exceeds 40 %") and as Neri et al.
+    2002 find between C1 and D1. Dry columns now do collapse whole (with α 0.1 they never did);
+    wet ones still do past a water/magma ratio of 0.35–0.40.
   - The early transitional regime of Di Muro et al. 2004 (95 % convective, fountain about 5 km,
     slow dilute currents) is not a steady state here: their share counts what the currents loft,
     and the column's steady jet is either at the band's far side or buoyant.
@@ -1112,9 +1164,11 @@ As built, 2026-12-14:
 - Tests: `ColumnTest` (Mastin 2009 band within a factor 1.5 for 1e4–1e8 kg/s; Degruyter &
   Bonadonna 2012 with wind within a factor 3 in mass; collapse rising with mass rate at fixed gas;
   past the top-hat limit more than 40 % collapses, the margins spread an umbrella and the plume
-  is lower than the whole column's; Neri et al. 2002 run A1 and Neri et al. 2003 PF: 1–10 % above
-  the fountain, collapse at 0.5–2.4 km; across Neri's first set the band spans 0.4–1.5 wt% of
-  water, its far side keeps 15–50 % above a fountain 2–5 km high; D1 buoyant;
+  is lower than the whole column's; Neri et al. 2002 run A1 and Neri et al. 2003 PF: under 10 %
+  above the fountain, collapse at 0.5–2.4 km; C1 partly collapsing from 2–4.5 km; across Neri's
+  first set the band spans 0.4–1.5 wt% of water and ends at 2.8–3.3 wt%, its far side keeps
+  10–50 % above a fountain 3–6 km high; Mount St Helens 1980 onset at 2–6e8 kg/s; the
+  entrainment law's jet, dense-jet and plume values;
   the old Richardson closure as a direction reference; wet collapse past about a third; fall-back
   of clots; stratosphere share; umbrella growth and upwind reach; cache independence; air table
   equality), `ConduitColumnTest` (erupted = lava + dome + bombs + ash + pdc; column = ash +

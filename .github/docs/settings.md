@@ -105,7 +105,6 @@ Every setting is looked up through four layers:
 | `clast.drag` | 1 | ratio | live | volcano | Drag coefficient of a flying fragment. |
 | `clast.heatCapacity` | 1200 | J/kg/K | live | volcano | Specific heat of the fragments. |
 | `clast.heatTransfer` | 700 | W/m²/K | live | volcano | Heat a flying fragment loses per area and kelvin. |
-| `column.entrainment` | 0.1 | ratio | live | volcano | How fast the eruption column draws in air at its edge, as a share of its rise speed (Morton, Taylor & Turner 1956). More air makes the column lighter and lower. |
 | `column.windEntrainment` | 0.5 | ratio | live | volcano | How fast the column draws in air from a cross wind, as a share of the wind (Bursik 2001; 0.3 to 1 in the literature). |
 | `column.umbrellaShape` | 0.2 | ratio | live | volcano | Shape factor of the umbrella cloud spreading at the column's neutral height (Suzuki & Koyaguchi 2009). |
 | `lightning.ventSparks` | 0.007 | 1/kg | live | volcano | Small sparks at the vent per kg of fragments it throws out (Augustine 2006, Thomas et al. 2010). Only shown. |
@@ -205,7 +204,6 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `stress.regionalDifferential` | 0 to 1e9 |
 | `unrest.seismicEfficiency` | 0 to 1 |
 | `conduit.*`, `clast.*` | the ranges listed by `/volcano <v> set <key>` |
-| `column.entrainment` | 0.01 to 0.5 |
 | `column.windEntrainment` | 0 to 2 |
 | `column.umbrellaShape` | 0.01 to 2 |
 | `lightning.ventSparks` | 0 to 1 |

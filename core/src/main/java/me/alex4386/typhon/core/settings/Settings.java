@@ -337,9 +337,6 @@ public final class Settings {
     public static final Setting CLAST_HEAT_TRANSFER = clast("heatTransfer", 1, 1e5, 700, "W/m²/K",
             "Heat a flying fragment loses per area and kelvin");
 
-    /** Radial entrainment coefficient α of the eruption column (Morton, Taylor &amp; Turner 1956; about 0.1, Bursik 2001). */
-    public static final Setting COLUMN_ENTRAINMENT = column("entrainment", 0.01, 0.5, 0.1, "ratio",
-            "How fast the eruption column draws in air at its edge, as a share of its rise speed");
     /** Cross-wind entrainment coefficient β (Bursik 2001; a calibration, 0.3 to 1 in the literature). */
     public static final Setting COLUMN_WIND_ENTRAINMENT = column("windEntrainment", 0, 2, 0.5, "ratio",
             "How fast the eruption column draws in air from a cross wind, as a share of the wind");

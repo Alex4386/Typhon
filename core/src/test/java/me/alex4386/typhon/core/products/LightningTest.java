@@ -29,12 +29,12 @@ class LightningTest {
     static final double TICK_S = 3.6;
     private final SettingsLayer settings = new SettingsLayer(SettingsLayer.Level.GLOBAL, "test", null, WorldProfile.NONE);
 
-    /** A real Plinian column of 1e8 kg/s, 4 % gas, in calm standard air. */
-    static final Column.Result PLINIAN = Column.solve(new Column.Source(0.96e8, 0.04e8, 0, 150, 1273.15, 1200, 1500, 0.1, 0.5, 5e-4, 2,
+    /** A real Plinian column of 1e8 kg/s, 4 % gas, in calm standard air, at free decompression (138 √4 m/s, Woods &amp; Bower 1995). */
+    static final Column.Result PLINIAN = Column.solve(new Column.Source(0.96e8, 0.04e8, 0, 276, 1273.15, 1200, 1500, 0.5, 5e-4, 2,
             Double.POSITIVE_INFINITY, 1), Column.Air.STANDARD);
 
     /** The same column with fine ash (median 50 µm): its tephra is all ash, as the fits take the observed eruptions' to be. */
-    static final Column.Result FINE = Column.solve(new Column.Source(0.96e8, 0.04e8, 0, 150, 1273.15, 1200, 1500, 0.1, 0.5, 5e-5, 2,
+    static final Column.Result FINE = Column.solve(new Column.Source(0.96e8, 0.04e8, 0, 276, 1273.15, 1200, 1500, 0.5, 5e-5, 2,
             Double.POSITIVE_INFINITY, 1), Column.Air.STANDARD);
 
     /** Gas per kg of solids in the test columns (4 % of the mixture). */
@@ -213,7 +213,7 @@ class LightningTest {
     @Test
     void iceChargesOnlyAColumnWhoseTopIsInTheIce() {
         // the same ash and water: the Plinian column's top is far above the -20 C level, a small column's is not
-        Column.Result low = Column.solve(new Column.Source(960, 40, 0, 50, 1273.15, 1200, 1500, 0.1, 0.5, 5e-5, 2,
+        Column.Result low = Column.solve(new Column.Source(960, 40, 0, 50, 1273.15, 1200, 1500, 0.5, 5e-5, 2,
                 Double.POSITIVE_INFINITY, 1), Column.Air.STANDARD);
         assertTrue(low.air().temperatureK(low.topM()) > Lightning.ICE_TOP_K, "top " + low.topM());
         double ash = 1e3;

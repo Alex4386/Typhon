@@ -209,7 +209,8 @@ Products must not depend on loaded chunks (v0-parity: "bombs inert in unvisited 
 **Model.** 1-D steady integral plume (Morton, Taylor & Turner 1956; Woods 1988; Sparks et al.
 1997), with wind entrainment U_e = α|u − V cosφ| + β|V sinφ| (Bursik 2001; α ≈ 0.1,
 β ≈ 0.5). Collapse, neutral-buoyancy height H_b and top height H_t all come out of the
-equations, so the Richardson shortcut goes.
+equations, so the Richardson shortcut goes. Re-fit 2026-12-15: α is no longer a constant; it
+follows the local Richardson number (Kaminski et al. 2005; Carazzo et al. 2008). See P1.
 
 - Partial collapse needs a closure across the Carazzo et al. 2008 regime band (flagged).
 - Wet columns: put `wetKgPerS` and water enthalpy into the source; collapse past a
