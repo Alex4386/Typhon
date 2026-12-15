@@ -1739,6 +1739,16 @@ As built, 2026-12-15:
   entrained air's vapour (vent humidity), less saturation (Bolton 1980). Each size takes its
   aggregation coefficient's share at the aggregates' liquid water (see the re-fit of aggregation
   below).
+  - Fixed after R5: only liquid water wets aggregates. The spare water is now taken at H_b, or,
+    where the air at H_b is colder than −20 °C, at the −20 °C isotherm below it. Colder, liquid
+    water is sparse and growth is dry (Van Eaton et al. 2015, Discussion); ice alone holds a
+    monolayer (Van Eaton et al. 2012, Hail-1). What condenses above the isotherm is not counted.
+  - There the plume's mass flux is its volume flux (π r² u on the centreline) at the air's density,
+    and its temperature is the air's. The plume is lighter and warmer, so this is an upper bound.
+    Flag. The −20 °C line is a step, not a ramp through the mixed phase. Flag.
+  - Test: the 1e8 kg/s dry column (H_b 14.9 km, −56 °C) has 0.084 kg of liquid per kg of ash at
+    5.4 km, against 0.175 of all its spare water at H_b. Most of it is the entrained air's vapour,
+    taken at the vent's humidity (flagged above).
 - Fluoride (D29): the buoyant plume's HF sits on the grains by surface area, up to 1e-5 kg per m²
   of geometric surface (estimate).
 - `products/Tephra` is the tephra phase of the products engine and the plumbing's new

@@ -107,6 +107,12 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
     static final double F_PER_HF = 18.998 / 20.006;
     /** Coarsest cut a column without a sieve stands for (φ; about 1 km: no cut). */
     static final double NO_CUT_PHI = -20;
+    /**
+     * Air temperature (K) above which the plume's condensate is liquid and grows aggregates wet: −20 °C. Colder,
+     * liquid water is sparse and growth is dry (Van Eaton et al. 2015, Discussion, read); ice alone holds only a
+     * monolayer of ash (Van Eaton et al. 2012, Hail-1, read). A step at that isotherm (flagged).
+     */
+    static final double WET_GROWTH_K = 273.15 - 20;
 
     record VentKey(long uid, String vent) {}
 
@@ -382,7 +388,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         double[] w = new double[WEIGHTS];
         weigh(w, mass, col, out, c.magma().silicaWt(), umbrellaRadiusM, settings);
         for (int i = 0; i < WEIGHTS; i++) o.weighted[i] += w[i];
-        // water the plume cannot hold as vapour at its umbrella: aggregation's water (flagged: no phase change is followed up the column)
+        // liquid water the plume cannot hold as vapour where its condensate is still liquid: aggregation's water
         double condensate = condensateKgPerS(col, out, world.humidity(c.ventX, c.ventZ)) * dtS;
         o.condensateKg += condensate;
         // the plume's HF meets this step's ash: the grains take it up to what their surfaces hold; it leaves the gas
@@ -517,25 +523,65 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
     }
 
     /**
-     * Water the plume carries to its umbrella beyond what its gas holds as vapour there (kg/s): the magmatic
-     * water and any external water of the buoyant column, plus the vapour of the air it entrained (taken at
-     * the vent's humidity, flagged), less saturation (Bolton 1980) at the umbrella's temperature and
-     * pressure. The umbrella's mass flux is its volume flux at the air's density. The column's gas is water
-     * ({@link VentOutput#buoyantGasShare}); the vent's other species go up in the water's share.
+     * Liquid water the plume carries beyond what its gas holds as vapour (kg/s): the water that wets aggregates.
+     * The magmatic water and any external water of the buoyant column, plus the vapour of the air it entrained
+     * (taken at the vent's humidity, flagged), less saturation (Bolton 1980), taken at the highest level where
+     * that water is still liquid: H_b, or below it the {@link #WET_GROWTH_K} isotherm of the air. What condenses
+     * above that freezes and grows no wet aggregates. The plume's mass flux there is its volume flux at the
+     * air's density and its temperature the air's (both flagged: the plume below H_b is lighter and warmer, so
+     * this is an upper bound). The column's gas is water ({@link VentOutput#buoyantGasShare}); the vent's other
+     * species go up in the water's share.
      */
     static double condensateKgPerS(Column.Result col, VentOutput out, double humidity) {
         if (!col.buoyant()) return 0;
+        double level = wetLevelM(col);
+        if (!(level > 0)) return 0;
         double up = 1 - col.collapseShare();
         double water = (out.columnGasKgPerS + out.columnWaterKgPerS) * up;
         double otherGas = Math.max(0, out.gasKgPerS - out.h2oKgPerS) * out.buoyantGasShare();
         double[] at = new double[5], vent = new double[5];
-        col.air().at(col.neutralM(), at);
+        col.air().at(level, at);
         col.air().at(0, vent);
-        double plume = at[2] * col.umbrellaM3PerS();
+        double plume = at[2] * (level < col.neutralM() ? volumeFluxM3PerS(col, level) : col.umbrellaM3PerS());
         double air = Math.max(0, plume - out.ashSolidsKgPerS() - water - otherGas);
         double entrainedVapour = air * Math.clamp(humidity, 0, 1) * TephraFall.saturationSpecificHumidity(vent[0], vent[1]);
         double capacity = TephraFall.saturationSpecificHumidity(at[0], at[1]) * (air + water + otherGas);
         return Math.max(0, water + entrainedVapour - capacity);
+    }
+
+    /**
+     * Highest level (m over the vent) at which the plume's condensate is liquid: H_b where the air there is
+     * warmer than {@link #WET_GROWTH_K}, else the lowest height where the air falls to it (0 where the vent's
+     * air is already colder). The air table is linear between its levels, so the crossing is solved in its level.
+     */
+    static double wetLevelM(Column.Result col) {
+        double hb = col.neutralM();
+        Column.Air air = col.air();
+        double below = air.temperatureK(0);
+        if (!(below > WET_GROWTH_K)) return 0;
+        for (double h = 0; h < hb; ) {
+            double next = Math.min(hb, h + Column.Air.SPACING_M), t = air.temperatureK(next);
+            if (!(t > WET_GROWTH_K)) return h + (next - h) * (below - WET_GROWTH_K) / (below - t);
+            h = next;
+            below = t;
+        }
+        return hb;
+    }
+
+    /** Volume flux of the plume (m³/s) at a height on its centreline: π r² u, linear between the points. */
+    static double volumeFluxM3PerS(Column.Result col, double heightM) {
+        float[] cl = col.centreline();
+        float[] u = col.centrelineSpeed();
+        int n = cl.length / 4;
+        if (n == 0 || u == null || u.length < n) return col.umbrellaM3PerS();
+        double previous = Math.PI * cl[3] * cl[3] * u[0];
+        if (heightM <= cl[2]) return previous;
+        for (int i = 1; i < n; i++) {
+            double q = Math.PI * cl[4 * i + 3] * cl[4 * i + 3] * u[i], h0 = cl[4 * (i - 1) + 2], h1 = cl[4 * i + 2];
+            if (h1 >= heightM) return h1 > h0 ? previous + (q - previous) * (heightM - h0) / (h1 - h0) : q;
+            previous = q;
+        }
+        return previous;
     }
 
     private void close(Open o) {
