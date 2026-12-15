@@ -46,9 +46,30 @@ public final class FabricPlacedBlocks {
         if (placing > 0) placing--;
     }
 
-    /** A placement that never returned (it threw) does not mark what comes after it: once per tick. */
+    /**
+     * Columns beside a marked block that changed, whose glass is told again once the game has updated its neighbours'
+     * shapes (a pane joins or leaves them after the change this hears of): by level, as {@code Keys.column}.
+     */
+    private static final java.util.Map<net.minecraft.server.level.ServerLevel, it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet> REFRESH =
+            new java.util.IdentityHashMap<>();
+
+    /**
+     * A placement that never returned (it threw) does not mark what comes after it: once per tick. The columns waiting
+     * for their glass to be told again are told, those of loaded chunks.
+     */
     static void tickEnds() {
         placing = 0;
+        if (REFRESH.isEmpty()) return;
+        for (var e : REFRESH.entrySet()) {
+            net.minecraft.server.level.ServerLevel level = e.getKey();
+            for (long key : e.getValue()) {
+                int x = me.alex4386.typhon.core.platform.Keys.columnX(key), z = me.alex4386.typhon.core.platform.Keys.columnZ(key);
+                LevelChunk chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+                PlacedBlocks record = chunk != null ? chunk.getAttached(TYPE) : null;
+                if (record != null) glass(chunk, record, x, z);
+            }
+        }
+        REFRESH.clear();
     }
 
     public static boolean get(LevelChunk chunk, int x, int y, int z) {
@@ -67,11 +88,14 @@ public final class FabricPlacedBlocks {
         if (record.isEmpty()) chunk.removeAttached(TYPE);
         else chunk.markUnsaved();
         roof(chunk, record, x, z);
-        // a pane joins or leaves its neighbours: their faces change (only those of this chunk)
-        if ((x & 15) < 15) glass(chunk, record, x + 1, z);
-        if ((x & 15) > 0) glass(chunk, record, x - 1, z);
-        if ((z & 15) < 15) glass(chunk, record, x, z + 1);
-        if ((z & 15) > 0) glass(chunk, record, x, z - 1);
+        // a pane joins or leaves its neighbours: their faces change, once the game has updated their shapes (after this)
+        if (chunk.getLevel() instanceof net.minecraft.server.level.ServerLevel level) {
+            var refresh = REFRESH.computeIfAbsent(level, k -> new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet());
+            refresh.add(me.alex4386.typhon.core.platform.Keys.column(x + 1, z));
+            refresh.add(me.alex4386.typhon.core.platform.Keys.column(x - 1, z));
+            refresh.add(me.alex4386.typhon.core.platform.Keys.column(x, z + 1));
+            refresh.add(me.alex4386.typhon.core.platform.Keys.column(x, z - 1));
+        }
     }
 
     /**

@@ -99,12 +99,23 @@ public final class TyphonPlacedBlocks implements Listener {
         if (record.isEmpty()) data.remove(KEY);
         else data.set(KEY, PersistentDataType.LONG_ARRAY, record.encode());
         roof(world, record, block.getX(), block.getZ());
-        // a pane joins or leaves its neighbours: their faces change (only those of this chunk, which this thread owns)
+        // a pane joins or leaves its neighbours: their faces change once the game has updated their shapes, after the events
+        // this hears of; told on the next tick, by the thread that owns each neighbour's chunk
         int x = block.getX(), z = block.getZ();
-        if ((x & 15) < 15) glass(world, record, x + 1, z);
-        if ((x & 15) > 0) glass(world, record, x - 1, z);
-        if ((z & 15) < 15) glass(world, record, x, z + 1);
-        if ((z & 15) > 0) glass(world, record, x, z - 1);
+        glassLater(world, x + 1, z);
+        glassLater(world, x - 1, z);
+        glassLater(world, x, z + 1);
+        glassLater(world, x, z - 1);
+    }
+
+    /** Tells the windows a column's marked glass on the next tick, on the thread that owns its chunk, if it is loaded then. */
+    private static void glassLater(World world, int x, int z) {
+        int cx = x >> 4, cz = z >> 4;
+        Runnable task = () -> {
+            if (world.isChunkLoaded(cx, cz)) glass(world, record(world, cx, cz), x, z);
+        };
+        if (TyphonMultithreading.isPaperMultithread) Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, world, cx, cz, t -> task.run());
+        else Bukkit.getScheduler().runTask(TyphonPlugin.plugin, task);
     }
 
     /**
