@@ -228,4 +228,70 @@ class MagmaSystemTest {
         valve[0] = false;
         assertTrue(s.step(3600, held, VentEnvironment.DRY).ended(), "it ends when the user closes it");
     }
+
+    /**
+     * Columns solved on a worker give the history solved in place: a sub-step whose column is missing is
+     * dropped and taken again once it is there. Magmas no other test uses, so that the columns are not cached yet.
+     */
+    @Test
+    void columnsSolvedOnAWorkerGiveTheSameHistory() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger handed = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            java.util.concurrent.Executor worker = task -> {
+                handed.incrementAndGet();
+                pool.execute(task);
+            };
+            Magma dacite = new Magma(68.3, 905, 4.3, 0.01);
+            compare(() -> feed(dacite, 19, 2.1e7), worker);
+            int free = handed.get();
+            assertTrue(free > 0, "columns were handed to the worker");
+            // an imposed flux solves a second column per sub-step, at the imposed rates
+            compare(() -> {
+                ElasticFeed f = new ElasticFeed(new Magma(66.7, 915, 4.1, 0.01), 1e9, 1e-10, 1e8) {
+                    @Override
+                    public double imposedFluxM3PerS() {
+                        return 2.3e3;
+                    }
+                };
+                f.conduitLengthM = 5000;
+                f.conduitRadiusM = 17;
+                f.crustDensityKgPerM3 = 2700;
+                f.overpressurePa = 1.6e7;
+                f.open = true;
+                return f;
+            }, worker);
+            assertTrue(handed.get() > free, "the imposed run's columns were handed to the worker");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static void compare(java.util.function.Supplier<ElasticFeed> make, java.util.concurrent.Executor worker) throws Exception {
+        ElasticFeed deferredFeed = make.get(), inPlaceFeed = make.get();
+        MagmaSystem deferred = new MagmaSystem(new ConduitConfig()), inPlace = new MagmaSystem(new ConduitConfig());
+        Column.Deferred columns = new Column.Deferred(worker);
+        for (int i = 0; i < 48; i++) {
+            deferred.begin(1800, deferredFeed);
+            MagmaSystem.Step a;
+            int tries = 0;
+            while ((a = deferred.advance(deferredFeed, VentEnvironment.DRY, null, columns)) == null) {
+                assertTrue(++tries < 100_000, "the worker hands the columns back");
+                while (columns.waiting()) Thread.sleep(1);
+            }
+            MagmaSystem.Step b = inPlace.step(1800, inPlaceFeed, VentEnvironment.DRY);
+            assertEquals(b.started(), a.started());
+            assertEquals(b.ended(), a.ended());
+            assertEquals(b.eruptingS(), a.eruptingS());
+            assertEquals(b.vent().massRateKgPerS, a.vent().massRateKgPerS);
+            assertEquals(b.vent().ashKgPerS, a.vent().ashKgPerS);
+            assertEquals(b.vent().pdcKgPerS, a.vent().pdcKgPerS);
+            assertEquals(b.vent().plumeHeightM, a.vent().plumeHeightM);
+            assertEquals(inPlaceFeed.overpressurePa, deferredFeed.overpressurePa);
+            assertEquals(inPlaceFeed.withdrawnM3, deferredFeed.withdrawnM3);
+        }
+        assertTrue(inPlace.eruptedM3 > 0, "it erupted");
+        assertEquals(inPlace.eruptedM3, deferred.eruptedM3);
+        assertEquals(inPlace.classifier.style(), deferred.classifier.style());
+    }
 }

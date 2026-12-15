@@ -4,7 +4,10 @@ import me.alex4386.typhon.core.atmos.Atmosphere;
 import me.alex4386.typhon.core.atmos.AtmosphereInput;
 
 import java.util.Arrays;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.function.Supplier;
 
 /**
  * The eruption column over a vent: a one-dimensional steady integral plume (Morton, Taylor &amp; Turner
@@ -371,10 +374,96 @@ public final class Column {
         Key key = new Key(s, air);
         Result r = CACHE.get(key);
         if (r != null) return r;
+        Deferred deferred = DEFERRED.get();
+        if (deferred != null) {
+            r = deferred.ready.get(key);
+            if (r != null) return r;
+            if (!deferred.failed.contains(key)) {
+                deferred.miss(key);
+                return null;
+            }
+        }
         r = compute(s, air);
+        keep(key, r);
+        return r;
+    }
+
+    private static void keep(Key key, Result r) {
         if (CACHE.size() >= CACHE_SIZE) CACHE.clear();
         CACHE.put(key, r);
-        return r;
+    }
+
+    private static final ThreadLocal<Deferred> DEFERRED = new ThreadLocal<>();
+
+    /**
+     * Columns for a thread that must not solve one (the world thread; a column takes milliseconds). Inside
+     * {@link #run}, a column that is not in the cache is not solved where it is asked for: it is handed to the
+     * executor, {@link #solve} returns null for it, and {@link #missed} tells the caller to drop what it
+     * worked out and ask again once {@link #waiting} is false. The column is then here. The same quantised
+     * inputs are solved as in place, so the results do not change; only when they are ready does.
+     * A column whose solve failed on the executor is solved in place, so that the failure shows where it
+     * was asked for.
+     */
+    public static final class Deferred {
+        private final Executor executor;
+        private final ConcurrentHashMap<Key, Result> ready = new ConcurrentHashMap<>();
+        private final Set<Key> pending = ConcurrentHashMap.newKeySet(), failed = ConcurrentHashMap.newKeySet();
+        private boolean missed;
+
+        public Deferred(Executor executor) {
+            this.executor = executor;
+        }
+
+        /** Runs {@code work} on this thread with the columns deferred; {@link #missed} says whether one was missing. */
+        public <T> T run(Supplier<T> work) {
+            Deferred outer = DEFERRED.get();
+            missed = false;
+            DEFERRED.set(this);
+            try {
+                return work.get();
+            } finally {
+                if (outer == null) DEFERRED.remove();
+                else DEFERRED.set(outer);
+            }
+        }
+
+        /** Whether the last {@link #run} asked for a column that was not ready (its result is to be dropped). */
+        public boolean missed() {
+            return missed;
+        }
+
+        /** Whether a column asked for is still being solved. */
+        public boolean waiting() {
+            return !pending.isEmpty();
+        }
+
+        /** Forgets the columns handed back (they stay in the shared cache while it keeps them). */
+        public void clear() {
+            ready.clear();
+            failed.clear();
+        }
+
+        private void miss(Key key) {
+            missed = true;
+            if (!pending.add(key)) return;
+            try {
+                executor.execute(() -> {
+                    try {
+                        Result r = compute(key.source(), key.air());
+                        ready.put(key, r);
+                        keep(key, r);
+                    } catch (RuntimeException | Error e) {
+                        failed.add(key);
+                    } finally {
+                        pending.remove(key);
+                    }
+                });
+            } catch (RuntimeException e) {
+                // the executor takes no work (shut down): solved in place on the next try
+                failed.add(key);
+                pending.remove(key);
+            }
+        }
     }
 
     /** Solves without the cache (benchmarks and the cache-independence test). */

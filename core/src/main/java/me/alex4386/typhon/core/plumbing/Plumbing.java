@@ -2622,6 +2622,9 @@ public final class Plumbing {
             work.work(CONDUIT_SUBSTEP_WORK);
             return work.spent();
         };
+        // under a budget of time a column is solved on a worker and the step waits for it; without one (a save, a
+        // test, a budget of units) it is solved here, so that the step ends where it is asked to
+        boolean columns = work.timed();
         for (int i = 0; i < conduits.size(); i++) {
             ConduitState c = conduits.get(i);
             if (conduitsDone.contains(c)) continue;
@@ -2629,7 +2632,7 @@ public final class Plumbing {
             VentEnvironment env;
             if (step.at == c) {
                 env = step.env;
-                r = c.system.advance(c, env, stop);
+                r = c.system.advance(c, env, stop, columns ? c.columns : null);
             } else {
                 if (c.feedId > 0) c.feed = world.finder.byId(c.feedId);
                 if (c.feed == null) {
@@ -2649,7 +2652,7 @@ public final class Plumbing {
                 }
                 if (c.repeats()) c.quietS = 0; // the plug keeps the path; it is what closes the conduit between eruptions
                 c.system.begin(dtS, c);
-                r = c.system.advance(c, env, stop);
+                r = c.system.advance(c, env, stop, columns ? c.columns : null);
             }
             if (r == null) {
                 step.at = c;

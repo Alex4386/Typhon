@@ -85,6 +85,15 @@ public final class MagmaSystem {
      * @return the step's results once it is finished, else null
      */
     public Step advance(MagmaFeed feed, VentEnvironment env, BooleanSupplier stop) {
+        return advance(feed, env, stop, null);
+    }
+
+    /**
+     * As {@link #advance(MagmaFeed, VentEnvironment, BooleanSupplier)}, with the eruption columns solved
+     * through {@code columns} (null: in place): a sub-step whose column is not solved yet is not taken,
+     * and null is returned until it is, without a sub-step. The sub-steps and so the history are the same.
+     */
+    public Step advance(MagmaFeed feed, VentEnvironment env, BooleanSupplier stop, Column.Deferred columns) {
         Run r = run;
         ConduitConfig c = config;
         double dtS = r.dtS, imposed = r.imposed;
@@ -96,8 +105,15 @@ public final class MagmaSystem {
             if (!first && stop != null && stop.getAsBoolean()) return null;
             first = false;
             ConduitInput in = new ConduitInput(feed.conduitLengthM(), feed.conduitRadiusM(), feed.meanCrustDensityKgPerM3(), c);
-            Magma magma = feed.magma();
-            VentOutput now = feed.open() && magma != null ? Conduit.solve(in, magma, feed.overpressurePa(), env) : null;
+            VentOutput now;
+            if (columns == null) {
+                now = solve(in, feed, env, imposed, isImposed);
+            } else {
+                // nothing is changed before the sub-step's columns are all there
+                if (columns.waiting()) return null;
+                now = columns.run(() -> solve(in, feed, env, imposed, isImposed));
+                if (columns.missed()) return null;
+            }
             if (isImposed) {
                 // an imposed-flux boundary: the conduit carries what the user set until the user closes it
                 if (now == null || !(imposed > 0)) {
@@ -111,7 +127,6 @@ public final class MagmaSystem {
                     classifier.reset();
                 }
                 dt = r.left;
-                if (now.drainM3PerS > 0) Conduit.column(now.scaleRates(imposed / now.drainM3PerS), env.air(), c);
                 feed.withdraw(imposed * dt, now);
                 eruptedM3 += imposed * dt;
                 eruptionElapsedS += dt;
@@ -154,8 +169,21 @@ public final class MagmaSystem {
             vent.add(now, dt / dtS);
         }
         run = null;
+        if (columns != null) columns.clear();
         double tremor = c.seismicEfficiency * vent.drainM3PerS * vent.drivingPressurePa;
         // quakes (stress.Seismicity), uplift and the gas that leaks between eruptions are the plumbing's (Deformation, outgassing)
         return new Step(vent, new Unrest(0, 0, tremor, 0, vent.gasKgPerS), r.started, r.ended, r.eruptingS);
+    }
+
+    /**
+     * The conduit's output for the feed now, its column included; null where the conduit is shut or empty. An
+     * imposed flux scales the rates to it and solves the column again.
+     */
+    private VentOutput solve(ConduitInput in, MagmaFeed feed, VentEnvironment env, double imposed, boolean isImposed) {
+        Magma magma = feed.magma();
+        if (!feed.open() || magma == null) return null;
+        VentOutput now = Conduit.solve(in, magma, feed.overpressurePa(), env);
+        if (isImposed && imposed > 0 && now.drainM3PerS > 0) Conduit.column(now.scaleRates(imposed / now.drainM3PerS), env.air(), config);
+        return now;
     }
 }

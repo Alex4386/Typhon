@@ -1130,6 +1130,13 @@ As built, 2026-12-14:
   55–60 µs a partial collapse (173 µs with the old bisection) and 8–9 µs a wet total collapse, after warm-up. Results are cached on 1 % buckets of the inputs
   and the bucket values are what is solved, so a result never depends on the cache. The
   conduit's sub-steps move the mass rate by about 1 % or less, so most of them hit the cache.
+- World thread: a miss still cost 8–9 ms there in the TickGuard "plinian tephra" scenario (cold
+  code, a collapsing jet). Under a budget of time the plumbing does not solve a missing column
+  itself. `Column.Deferred` hands it to `WorkerPool.shared()`. The sub-step is dropped and taken
+  again on a later tick, once the column is there.
+  - The conduit's history stays the same (`MagmaSystemTest`).
+  - A step that waits ends later, so the products get longer steps.
+  - Saves, tests and budgets of units still solve in place.
 - Protocol: `VisualProtocol.VERSION` 6 (G9 had already taken 5). The vent's plume record carries
   H_t, H_b, jet radius, ash rate, collapse share, mixture temperature, umbrella radius and
   thickness, the wind at H_b, the steam share and 16 centreline points (offset, height, radius).

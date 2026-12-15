@@ -114,6 +114,9 @@ public final class ConduitState implements MagmaFeed {
     /** A style solved again on a worker for the surroundings {@code resolvingFor}; taken on the volcano's thread when done. Not saved. */
     java.util.concurrent.CompletableFuture<Plumbing.Resolved> resolving;
     VentEnvironment resolvingFor;
+    /** The eruption columns of this conduit's steps on the volcano's thread, solved on a worker (a column takes milliseconds). Not saved. */
+    final me.alex4386.typhon.core.physics.Column.Deferred columns =
+            new me.alex4386.typhon.core.physics.Column.Deferred(me.alex4386.typhon.core.job.WorkerPool.shared());
     /**
      * A fissure a dike opened: its segments along the strike, widest flow first to freeze last; empty
      * for a pipe (a conduit a user opened, a guided eruption, a breakout). While there are segments,
