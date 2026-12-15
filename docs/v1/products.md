@@ -68,6 +68,7 @@ Products:
 26. P26: lahars and subglacial eruptions.
 27. P27: gamification layer.
 28. P28: eruption sounds and BlueMap markers.
+29. P29: radiant heat from lava, fountains and hot deposits (owner request of 2026-12-15).
 
 The research's build order maps onto this: its steps 1–7 are G1, G3, G4, G6, G7, G9 and G8; its
 steps 8–35 are P1–P28 in the same order. G2, G5 and G10 are the owner's additions. The research's
@@ -2334,6 +2335,10 @@ Full build and tick guard, 2026-12-15:
 - Tests: k = 0 bit-identical to the untilted run.
 - Also fix stale text: `punishing-hazards.md` "Tilt" (`kB`, `hitMemoryDays`), `v0-parity.md`
   sentient bombs line, rods as counterplay (true with P2's host strikes).
+- Gameplay switches (owner, 2026-12-15). They are on by default and sit outside
+  `punishing.enabled`; off, the world runs bit-identical to a world without them:
+  - `effects.radiantHarm`: radiant heat burns players and mobs (P29).
+  - `effects.radiantIgnition`: radiant heat sets wood and plants alight (P29).
 - Decisions: D17.
 
 ### P28: eruption sounds and BlueMap markers
@@ -2344,6 +2349,299 @@ Full build and tick guard, 2026-12-15:
 - BlueMap markers (D35): bomb reach, PDC energy line, ash isopachs; core makes the data, the host
   draws it, only with BlueMap; the web visualiser uses the same data.
 - Decisions: D35.
+
+### P29: radiant heat
+
+Owner request, 2026-12-15: radiant heat from lava, switchable off as a gameplay option, on by
+default. Design written 2026-12-15; nothing built yet.
+
+Research: `typhon-papers/RadiantHeat-lava-radiance-summary.md`,
+`RadiantHeat-thresholds-summary.md`, `RadiantHeat-originals-notes.md`, `Flynn1992-thesis-notes.md`
+and the notes they cite. "Chosen" below means a gameplay or modelling value with no source; each
+goes into the thresholds table (`subsurface-design.md` 2.12) in the commit that adds it.
+
+#### Received flux
+
+- q = F · τ · σ · [ε_c f_c T_c⁴ + ε_h (1 − f_c) T_h⁴], minus the ambient term σ T_a⁴
+  (Harris et al. 1998; Harris & Rowland 2001; HSE RR1196 eq. 107 and 112).
+- F: view factor from the receiving element to each hot patch (Howell catalog).
+  - Near: B-3 (element parallel to a rectangle, by corner superposition), facing the lava plane.
+  - Far: E · A · cos θ_s · cos θ_r / (π d²), our algebra from B-12.
+  - Near means within 3 patch sides of the receiver. At 2.5 sides the far form is 5 % high
+    against B-12 (our calc; estimate).
+- τ: Wayne 1991 as quoted by HSE RR1196 (eqs. 104–106), path in real metres.
+  - τ = 1 below 10 m; the 1000 m value beyond 1 km (Johnson 1992).
+  - Air temperature and humidity from `Atmosphere.sample` (G9) at the receiver.
+  - Saturated vapour pressure by the Magnus formula: **verify** (not in our sources; WMO-No. 8
+    has an open copy to cite).
+- ε: 0.95 for crust and melt, `LavaConfig.emissivity` (Keszthelyi 1994; Harris & Rowland 2001).
+  Flynn's near-IR 0.995 differs by about 5 %; the 0.6 molten values are 7.5–12 µm band values only.
+
+#### Surface temperatures, from the state the engines hold
+
+No age curve. Flynn 1992 shows the crust temperature depends on the setting (lake crust under
+30 min mostly 220–275 °C; an inflating lobe 768 → 390 °C over 59 min; channel crust 2–6 s old
+about 970 °C). So each source takes its surface from its own state:
+
+- **Lava columns** (`LavaField` cells): the surface temperature where conduction through the crust
+  equals radiation plus convection. This is the Newton solve `LavaField.surfaceLoss` already does.
+  - It moves to a shared pure `heat/SurfaceBalance.surfaceC(conductance, coreC, airC, ε, h)`.
+    `LavaField` calls it; its results stay bit-identical.
+  - Conductance k/crust from the cell's crust. No crust: the surface is the core.
+  - A crust stirred back in (`shear`) stays thin, so a channel's surface comes out near the core
+    by itself.
+  - Our calc for a still basalt pond at 30 min (crust 4.4 cm by the Stefan growth,
+    k = 1 W/m K, h = 50 W/m² K): surface about 305 °C, exitance about 6 kW/m². Flynn's lake:
+    3.0–6.3 kW/m².
+  - Hot cracks (f_c < 1): `LavaField` holds no crack fraction. Cells radiate as crust only.
+    Flynn: the hot part is under 12 % of the power on lakes and lobes. Flag: low by up to 12 %.
+  - Under water: no radiance (water is opaque to it).
+  - Sleeping cells are read as of their last turn, never cooled by the read (see "Bit-identical").
+    Their crust is then at most 10 % thinner than now (`REST_SHARE`), so the surface reads a little
+    hot. Flag.
+- **Fountains and vents**: an erupting vent with `VentOutput.fountainHeightM > 0` is an upright
+  cylinder.
+  - Radius: the conduit's `radiusM`. Height: the fountain height. Surface: `exitTemperatureK`.
+  - Taken as opaque: an upper bound. The clot curtain's optical thickness is not in our sources
+    (**verify**). Cited fountain temperatures to test against: 1090–1150 °C (Flynn 1992, ch. 1).
+  - Split into segments one block high, each a far-field patch with projected area 2 r Δh sin θ.
+    Near a fountain (d < 2 r) this is an estimate; B-32 would be exact.
+- **Hot deposits** (bombs and spatter now, PDC deposits when P11 books them): the ledger's
+  per-column `frozenC`, `slabM`, `frozenAtS`.
+  - The surface sits where the half-space conduction k (T₀ − T_s) / √(π κ t) equals radiation plus
+    convection (Turcotte & Schubert 2002, half-space; the same `SurfaceBalance` solve).
+  - k = κ · ρc of the deposit's kind, from the ledger's `diffusivity` and `volumetricHeat`.
+  - Only for radiance. The ledger's own cooling model is not changed.
+  - The ledger keeps a list of hot columns: added when a deposit is booked hotter than the air,
+    dropped when its exitance falls below the floor below.
+- Not sources: warm ground of the heat field. `FieldView.groundC` is a 40 m cell value, not a
+  surface temperature; hot ground still burns by contact (`effects.burn`).
+
+#### Source set
+
+Core builds one coarse source set per world, `radiant/RadianceSources`, immutable once published
+(a volatile swap, as `FieldView`).
+
+- A `ResumableJob` on the world's scheduler (`WorldRuntime.jobs`) copies, in budgeted pieces:
+  - per molten cell: x, z, top y, core °C, crust, air °C, scale;
+  - per hot ledger column: x, z, top y, `frozenC`, `slabM`, `frozenAtS`, kind;
+  - per erupting vent: position, radius, fountain height, exit temperature.
+- A worker (`SnapshotJob`, `WorkerPool.shared()`) solves the surfaces and builds:
+  - **cells**: area, centre, normal (up), exitance E;
+  - **patches**: the `SurfaceModel` 4 × 4-block cells (40 m at the default scale), with summed
+    power P = Σ E A, the power-weighted centre, and the largest E inside;
+  - a grid of patches by chunk, with the total power per chunk, for the reach search.
+- Floor: a cell or column whose exitance is under q_floor = 0.16 kW/m² is left out.
+  - q_floor = a tenth of the no-harm level 1.6 kW/m² (LaChance 2009). **Chosen**.
+  - A planar receiver gets at most the largest E it sees (Σ F ≤ 1). So the cells left out cost
+    at most q_floor at any receiver.
+- One pass per real second at most, and only while either switch is on and a lava field, a hot
+  column or an erupting vent exists.
+
+#### Reach
+
+No fixed radius. A receiver sums patches ring by ring outward from its chunk:
+
+- The patches not yet summed give at most P_rest / (π r²), r the inner distance of the next ring
+  (far-field bound with cos = 1, τ = 1).
+- The search stops when that bound is under q_floor. So the flux left out is at most q_floor.
+- A receiver whose first bound (all power, nearest patch) is under q_floor costs one grid probe.
+- Example (our calc): one 10 m cell at 1000 °C has E = 141 kW/m², P = 14 MW. It reaches the no-harm
+  level 1.6 kW/m² at about 46 m with τ, the floor at about 135 m.
+
+#### Shielding
+
+- Each cell or patch is seen or not, along one ray from its centre to the receiver.
+  All or nothing per cell. **Chosen**.
+- Rays are traced block by block through a snapshot of the world reads' cached section kinds.
+  - The job copies the sections inside the reach of sources that have a receiver in reach.
+  - A section copy is kept and shared until the reads see it change.
+  - Opaque: every solid kind and water. See-through: AIR and VEGETATION. Plants do not shield;
+    a canopy would in part. **Chosen**.
+  - Where a section is not cached, the terrain heightfield (G5 `TerrainView.surfaceY`) stands in:
+    the ray is blocked where the ground is above it.
+- The receiver's own block: water there means no flux.
+
+#### Receivers
+
+- The host asks for the flux at a point: `RadiantField.request(key, x, y, z)`, thread-safe, from
+  any region thread.
+- Each world tick, if requests wait and no batch is in flight, a worker computes them against the
+  current source set and section snapshot. Results are published by key.
+- The host reads the result at its next look, one real second later. A missing result means none.
+- Positions in blocks become real metres by the source's `GeoScale`: horizontal metres per block,
+  `elevationM` for height. A ray across two scale domains uses the source's. **Chosen**.
+- An entity is a point at its bounding-box centre, at the world's scale (10 m per block at
+  default). A block is the centre of each face open to air.
+- Skin flux of an entity: the element on its hottest side.
+  - Computed as the larger of |Σ q_i ŝ_i| (exact when all sources lie on one side) and the
+    largest of the six axis-aligned faces Σ q_i max(0, n · ŝ_i).
+  - Never more than the largest E in view. **Chosen** receiver model.
+- A block face uses its own normal.
+
+#### Harm to players and mobs (`effects.radiantHarm`)
+
+Pure core class `radiant/RadiantHarm`, like `products/Breathing`. The host keeps one `Dose` per
+exposed entity and applies the `Result`.
+
+- Clock: the world's physical clock, as breathing (P9). The dose step is the clock delta between
+  looks. At the default `scale.time` 3.6 s/tick one real second is 72 s of exposure.
+  - One flux sample stands for that whole interval. Flag.
+  - Consequence (our calc): 20 m from a 10 m cell at 1000 °C, q ≈ 9 kW/m² with τ. That is
+    about 1350 TDU per real second: dead within two seconds.
+- Clothing: q_skin = q · Σ_part share / AF.
+  - AF = 1.82 + 0.875 t, t in mm (Raj 2007, eq. 2, civilian clothes 0.29–1.35 mm).
+    The task note gives this as Heus 2022; the notes place it in Raj 2007.
+  - Each armour piece counts as clothing 1.35 mm thick, AF 3.0, over a share of the body:
+    helmet 0.1, chest 0.4, legs 0.35, boots 0.15. Bare skin: AF 1. **Chosen** (no source maps
+    Minecraft armour).
+- Fire Resistance, and fire-immune mobs: no harm (vanilla meaning of fire). **Chosen**.
+- Mobs use the human values. No animal data exist (Cardoso 2025). **Chosen**.
+- Dose: V = Σ q_skin^(4/3) Δt in TDU ((kW/m²)^(4/3) s), counted only while q_skin > 1.6 kW/m²
+  (LaChance 2009: no harm at 1.6 even for long exposures).
+- Exposure ends at the first look with q_skin ≤ 1.6. V goes back to 0, the harm done stays.
+  No skin-cooling model. **Chosen**.
+- Stages at the mean doses of LaChance 2009 Table 5-3 (HSE CRR 129/1997):
+  - 105 TDU, first degree: no damage. Cue only.
+  - 290 TDU, second degree: weakness while exposed. **Chosen** mapping.
+  - 1000 TDU, third degree: weakness and slowness while exposed. **Chosen** mapping.
+- Damage: a deterministic median-person rule, no rolls. **Chosen** mapping.
+  - h(V) = min(1, P(V) / 0.5), with the Eisenberg 1975 death probit
+    Y = −14.9 + 2.56 ln V (eq. 6-12, read in the original) and P = Φ(Y − 5).
+  - Each look deals maxHealth · (h(V_after) − h(V_before)). Vanilla regeneration still heals.
+  - An entity at full health dies at Eisenberg's 50 % dose, 2380 TDU (HSE: 2000).
+  - Eisenberg, not Tsao & Perry (50 % at 1050): HSE's values lie between the two, closer to
+    Eisenberg (LaChance 2009). **Chosen**.
+- At 4 kW/m² (our calc): first degree after 16.5 s (pain within 15 s, Hoschke 1981 via IFV 2016);
+  second degree 46 s; third 157 s; death 375 s.
+- Cue at q_skin ≥ 2.5 kW/m² (NFPA 502 tenability, NAP 14562): a hiss and heat shimmer.
+  Presentation.
+- Damage type `typhon:radiant_heat`, in the built-in datapack (Fabric generated data, the Paper
+  copy from P9).
+  - Tags `minecraft:is_fire` (Fire Resistance and fire immunity block it) and
+    `minecraft:bypasses_armor` (armour is already in AF).
+  - Vanilla Fire Protection still cuts it as for any fire. **Chosen**, flagged.
+  - `message_id` "onFire", so vanilla clients have the death message.
+- Not used: the NFPA 502 time to burn t = 4 q^(−1.36) min. It is kept as a test check only:
+  the dose model must not be slower than it above 2.5 kW/m².
+
+#### Setting blocks alight (`effects.radiantIgnition`)
+
+Pure core class `radiant/RadiantIgnition`; bookkeeping in a world job; fire placed by the host.
+
+- Wood ("wood" = every burnable block that is not a fine fuel; wool, hay and carpets have no data
+  and count as wood. **Chosen**):
+  - with a flame present (piloted): from 13.4 kW/m² (Eisenberg 1975 eq. D-21, Lawson & Simms
+    averages);
+  - without (spontaneous): from 25.4 kW/m² (eq. D-22).
+  - Time, piloted: t = 130 ρ^0.73 / (q − 11.0)^1.82 s (Babrauskas 2001, RMS error 64 %).
+    ρ = 500 kg/m³ for every wood. **Chosen** (the fit covers 170–850).
+  - Time, spontaneous: the piloted time × (2.86 − 0.0172 q), q held at 70 above 70 kW/m²
+    (Babrauskas 2001, Shields data).
+  - Our calc: piloted 41 min at 13.4 kW/m², 222 s at 20; spontaneous 134 s at 30.
+  - Eisenberg's own time laws (D-24, D-25) are not used: their exponents and constants are
+    unreadable in the OCR, and they disagree with Babrauskas by an order of magnitude.
+    **verify** against the PDF, page 250.
+- Fine fuels (leaves, grass, needles, flowers, saplings, vines; tag `#typhon:fine_fuel`):
+  - never by radiation alone (Finney 2015: none up to about 80 kW/m²);
+  - with a flame present, from 20 kW/m², the lowest flux McAllister et al. 2012 tested. **verify**.
+  - Time: (0.3199 MC + 10.81) s at 50 kW/m² (McAllister 2012, lodgepole pine), scaled by 50 / q.
+    The scaling is read off their Fig. 4a (1/t linear in q); the constants are only in the figure.
+    **verify**.
+  - MC = 100 % for live fuel. **Chosen**.
+- Flame present: a fire, soul fire or lit campfire block within one block of the burning face.
+  **Chosen**. Held lava is not a flame: what lava touches it burns by contact already.
+- Candidates: in core, a budgeted job scans the cached section kinds in boxes around patches
+  whose largest E ≥ 13.4 kW/m².
+  - Box: the patch grown by its ignition reach √(P / (π · 13.4 kW/m²)).
+  - Surfaces under 13.4 kW/m² can light nothing (planar flux ≤ largest E), so these boxes are
+    small: a few blocks around open or thinly crusted lava.
+  - Kinds VEGETATION, CHARRED_WOOD, BUILT and OTHER, with a face open to AIR.
+- Bookkeeping: per candidate block, one progress per mode (wood piloted, wood spontaneous, fine
+  piloted).
+  - progress += Δt / t_ig(q) while q is at or above that mode's critical flux.
+    The cumulative fraction for a varying flux is **chosen**.
+  - Below the critical flux the progress goes back to 0. **Chosen**.
+  - At 1 the block is posted and its progress starts again.
+  - Kept in memory only; not saved. A restart loses minutes of heating. Flag.
+- Posting: a bounded queue `RadiantIgnition.Event(x, y, z, face, mode)`, drained by the host as
+  `BombHit`s are (`WorldRuntime.drainHits` pattern).
+- The host, on the thread that owns the block, places vanilla fire on the air block at the face if:
+  - the block is burnable (Paper `Material.isBurnable`, Fabric `BlockState.ignitedByLava`);
+  - its class fits the mode (fine fuel only for fine piloted);
+  - a flame is present for a piloted mode;
+  - the fire-tick game rule is on.
+- Vanilla fire spread does the rest, as after a lightning strike (`effects.lightningStrikes`).
+
+#### Bit-identical when off
+
+- Reading never changes the simulation. `LavaField` gets a read-only accessor that walks
+  the molten cells without `coolTo`. (`molten(x, z)` cools a sleeping cell first, and would change
+  its later steps.)
+- Both switches off: no source job, no requests, no candidate scan, no events.
+- Either off alone: that half does nothing; the other half's work is read-only or host-only.
+
+#### Budget
+
+- Source copy and candidate scan: `ResumableJob`s in what the engines leave of the 2 ms slice.
+  Our estimate: about 1 µs a cell or section.
+- Surface solves, patches and every ray: on `WorkerPool.shared()`.
+- Hosts: one map read per entity a second, and the damage call. The fire placements are a few per
+  block, once.
+- Bounds: requests are merged by key; the ignition queue is bounded by the candidate count.
+
+#### Hosts
+
+- Paper `TyphonEffects.look` and Fabric `FabricEffects.look` (once a second, around players):
+  - request the flux for each living entity;
+  - read the last result, run `RadiantHarm.expose`, deal damage with `typhon:radiant_heat`, and
+    add the stage effects.
+- Doses live in a map by UUID (Paper) or entity (Fabric). An entry is dropped when its exposure
+  ends, or when the entity is gone.
+- Ignition: Paper drains on the region scheduler at the block's chunk; Fabric on the server thread.
+- Datapack: damage type and `#typhon:fine_fuel`, one copy for both hosts.
+
+#### Settings
+
+| Key | Default | Meaning |
+|---|---|---|
+| `effects.radiantHarm` | on | Heat radiated by lava, fountains and hot deposits burns players and mobs. |
+| `effects.radiantIgnition` | on | That heat sets wood and plants alight. |
+
+Both WORLD, LIVE toggles, gameplay switches listed under P27.
+
+#### Tests
+
+- `SurfaceBalance`: `LavaField` results bit-identical before and after the move (the lava tests).
+- Flynn surface fluxes, the formula at F = τ = 1 and ε = 0.995, within 3 %:
+  - lobe rows of Table 4.1–4.2: 72 kW/m² at t = 0, 13 kW/m² at 52 and 59 min;
+  - lake stage 3: 3.0–6.3 kW/m²;
+  - lake fountains: about 25 kW/m²;
+  - channel: over 140 kW/m².
+- Flynn from state: a still pond in `LavaField` at 20–30 min gives 3.0–6.3 kW/m²; a channel cell
+  near a vent gives over 140 kW/m²; the pond stays under the lobe values at equal age (no inflation).
+- Distance falloff: one patch follows 1/d² in the far field; a coaxial disc of cells matches B-12
+  within 5 % at 2.5 radii; B-3 by corners equals the whole rectangle.
+- Wayne τ at 25 °C and 60 % RH: 0.84 at 10 m, 0.68 at 100 m, 0.47 at 1 km (±0.01).
+- Shielding: a wall of stone between source and receiver gives 0; leaves do not.
+- Reach: the flux left out by the ring search is under q_floor against a full sum.
+- Doses: no dose at 1.6 kW/m²; at 4 kW/m², 105 TDU at 16.5 s; h = 0.5 at 2380 TDU;
+  the 1 % dose 960 TDU (Eisenberg); AF 3.0 for full armour.
+- Ignition: no wood below 13.4 (piloted) or 25.4 (spontaneous); no fine fuel without a flame at
+  any flux; the time laws at 13.4, 20 and 30 kW/m²; progress under a stepped flux.
+- Toggles off: the same scenario with both switches off and on (no entities, no burnables) gives
+  equal lava, ledger and writer state hashes; with them off, no radiant work is counted.
+- `TickGuardTest`: a scenario "lava with radiant heat" with receivers and wood beside a flow;
+  no new overrun.
+- Fabric game test: a mob beside a lava pool takes `typhon:radiant_heat` damage; a plank beside it
+  burns; neither with the switches off.
+
+#### Still open
+
+- Hot-crack fraction of lava cells (would add up to 12 %; more in channels).
+- Fountain opacity; aa crust temperatures (all crust data here are pahoehoe or channels).
+- Eisenberg's wood time laws (PDF page 250) and a cited saturated-vapour formula.
+- Measured flux at a stated distance from lava: none found, so no end-to-end check at distance.
 
 ## Dependencies
 
@@ -2358,6 +2656,7 @@ Full build and tick guard, 2026-12-15:
 - P11 → P12 → P13. P16 → P17 (P17 needs P3 and P11 too).
 - P20 → P21. P22 → P23 (needs P11's runner and P17's blast wave).
 - P6 and G9 → P26.
+- P29 needs G4 (ledger), G5 (terrain view), G9 (humidity) and P9's built-in datapack.
 
 ## S8 and subsurface leftovers that touch this stage
 
