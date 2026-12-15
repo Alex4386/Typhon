@@ -48,6 +48,14 @@ public final class VentOutput {
     public double residualWaterWt;
     /** Ash carried up by the buoyant column (kg/s) and its top H_t above the vent (m; the fountain's top where it all collapses). */
     public double ashKgPerS, plumeHeightM;
+    /**
+     * Pele's hair and tears (kg/s): the fluid (not brittle) fragments finer than {@link Conduit#GLASS_MAX_M} that the
+     * buoyant column carries. A part of the ash's solids ({@link #ashSolidsKgPerS}), not added to it. {@link #hairKgPerS}
+     * of it is hair, where the exit viscosity is at or above {@link Conduit#HAIR_MIN_VISCOSITY_PA_S}; the rest is tears.
+     */
+    public double glassKgPerS, hairKgPerS;
+    /** The glass in what leaves the vent into the column (kg/s of solids), before the column splits it ({@link Conduit#column}). */
+    public double columnGlassKgPerS;
     /** Where the umbrella spreads, H_b above the vent (m; 0 without a buoyant column). */
     public double neutralHeightM;
     /** Pyroclastic density currents: column collapse and dome collapse (kg/s). */
@@ -137,6 +145,9 @@ public final class VentOutput {
         burstKgPerS *= factor;
         burstsPerS *= factor;
         ashKgPerS *= factor;
+        glassKgPerS *= factor;
+        hairKgPerS *= factor;
+        columnGlassKgPerS *= factor;
         pdcKgPerS *= factor;
         domeCollapseKgPerS *= factor;
         columnKgPerS *= factor;
@@ -194,6 +205,9 @@ public final class VentOutput {
         burstKgPerS += weight * o.burstKgPerS;
         burstsPerS += weight * o.burstsPerS;
         ashKgPerS += weight * o.ashKgPerS;
+        glassKgPerS += weight * o.glassKgPerS;
+        hairKgPerS += weight * o.hairKgPerS;
+        columnGlassKgPerS += weight * o.columnGlassKgPerS;
         pdcKgPerS += weight * o.pdcKgPerS;
         domeCollapseKgPerS += weight * o.domeCollapseKgPerS;
         columnKgPerS += weight * o.columnKgPerS;

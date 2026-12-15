@@ -3,6 +3,7 @@ package me.alex4386.typhon.core.products;
 import me.alex4386.typhon.core.job.Jobs;
 import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.physics.Column;
+import me.alex4386.typhon.core.physics.Conduit;
 import me.alex4386.typhon.core.physics.TephraFall;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.plumbing.ConduitState;
@@ -118,7 +119,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
 
     /** Mass-weighted values of a phase, as sums of mass × value. */
     static final int W_PHI50 = 0, W_SIGMA = 1, W_PHI_MAX = 2, W_HELD = 3, W_MELT = 4, W_POROSITY = 5, W_SILICA = 6, W_BASE = 7, W_TOP = 8,
-            W_CX = 9, W_CZ = 10, W_RADIUS = 11, WEIGHTS = 12;
+            W_CX = 9, W_CZ = 10, W_RADIUS = 11, W_GLASS = 12, W_HAIR = 13, WEIGHTS = 14;
 
     /**
      * A closed phase: what its sum needs, immutable once closed.
@@ -175,6 +176,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         final AshRaster raster;
         final double metresPerBlock;
         double massKg, landS, startS, endS, groundSpeed, silicaWt, wetShare, fluoridePerKg, volumePerKg;
+        /** Pele's hair and tears per kg of the layer, and of it the hair (kg/kg). */
+        double glassPerKg, hairPerKg;
         /** Tiles in landing order and how many have landed; while the order is being made, the tiles looked at so far. */
         long[] order;
         int next, scanned;
@@ -209,6 +212,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
             wetShare = fa * wetShare + fb * b.wetShare;
             fluoridePerKg = fa * fluoridePerKg + fb * b.fluoridePerKg;
             volumePerKg = fa * volumePerKg + fb * b.volumePerKg;
+            glassPerKg = fa * glassPerKg + fb * b.glassPerKg;
+            hairPerKg = fa * hairPerKg + fb * b.hairPerKg;
             massKg = m;
         }
 
@@ -245,6 +250,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         final Input input;
         final Layer[] layers;
         final double beyondKg;
+        /** Of {@link #beyondKg}, the glass. */
+        double beyondGlassKg;
         final boolean failed;
         /** Wall time of the sum (ns): the benchmark's; never read by the simulation. */
         long nanos;
@@ -317,6 +324,11 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
     public double eruptedKg, landedKg, intoWaterKg, loftedKg;
     /** In phases not summed yet, and airborne in summed layers (kg). */
     public double phaseKg, pendingKg;
+    /**
+     * The same books of the Pele's hair and tears in the tephra (kg): erupted, landed on land, into water, carried past the
+     * domain, in phases and airborne. They are part of the books above.
+     */
+    public double glassEruptedKg, glassLandedKg, glassIntoWaterKg, glassLoftedKg, glassPhaseKg, glassPendingKg;
     /** Phases closed, merged while waiting, sums taken up, layers merged, sums that failed, tiles landed. */
     public long phases, phasesMerged, sums, layersMerged, failures, tilesLanded;
     /** The most closed phases waiting at once, and the most layers airborne at once. */
@@ -337,6 +349,11 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
     /** Tephra not on the ground yet (kg): in phases and airborne. */
     public double airborneKg() {
         return phaseKg + pendingKg;
+    }
+
+    /** Pele's hair and tears not on the ground yet (kg): in phases and airborne. */
+    public double glassAirborneKg() {
+        return glassPhaseKg + glassPendingKg;
     }
 
     /** Closed phases waiting for a solver, now. */
@@ -388,6 +405,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         double[] w = new double[WEIGHTS];
         weigh(w, mass, col, out, c.magma().silicaWt(), umbrellaRadiusM, settings);
         for (int i = 0; i < WEIGHTS; i++) o.weighted[i] += w[i];
+        glassEruptedKg += w[W_GLASS];
+        glassPhaseKg += w[W_GLASS];
         // liquid water the plume cannot hold as vapour where its condensate is still liquid: aggregation's water
         double condensate = condensateKgPerS(col, out, world.humidity(c.ventX, c.ventZ)) * dtS;
         o.condensateKg += condensate;
@@ -413,9 +432,9 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
 
     /**
      * A release's classes: the mass share of each (the column's cut, then aggregation by the condensate), the
-     * density each falls with, and the liquid share of its aggregates.
+     * density each falls with, the liquid share of its aggregates, and the shares before aggregation ({@code sized}).
      */
-    record Classes(double[] share, double[] rho, double liquid) {
+    record Classes(double[] share, double[] rho, double liquid, double[] sized) {
         /** Clast volume per kg of ash (m³/kg): an aggregate's is its dry one, the water in it not being ash. */
         double volumePerKg(int k) {
             return k == TephraFall.AGGREGATES ? 1 / TephraFall.aggregateDryDensity(liquid > 0 ? liquid : TephraFall.CRITICAL_LIQUID) : 1 / rho[k];
@@ -427,8 +446,33 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         double phi50 = weighted[W_PHI50] / massKg, phiMax = weighted[W_PHI_MAX] / massKg;
         double[] share = TephraFall.sizes(Math.exp(-phi50 * Math.log(2)) * 1e-3, weighted[W_SIGMA] / massKg,
                 phiMax <= NO_CUT_PHI ? Double.POSITIVE_INFINITY : Math.exp(-phiMax * Math.log(2)) * 1e-3, weighted[W_HELD] / massKg);
+        double[] sized = share.clone();
         double liquid = TephraFall.aggregate(share, massKg, condensateKg);
-        return new Classes(share, TephraFall.densities(weighted[W_MELT] / massKg, weighted[W_POROSITY] / massKg, liquid), liquid);
+        return new Classes(share, TephraFall.densities(weighted[W_MELT] / massKg, weighted[W_POROSITY] / massKg, liquid), liquid, sized);
+    }
+
+    /**
+     * Pele's hair and tears per kg of each class of a release of {@code massKg} holding {@code glassKg} of it: the glass
+     * is the fluid fines ({@link VentOutput#glassKgPerS}), so it lies in the bins whose centre is finer than
+     * {@link Conduit#GLASS_MAX_M}, the same share of each by mass (the fluid and brittle fragments share one log-normal
+     * in {@link Conduit}), and goes into the aggregates with the share of each bin they took. Where those bins hold less
+     * than the glass (the column's and the conduit's sizes are binned apart), it is spread over every bin by mass.
+     */
+    static double[] glassPerKg(Classes c, double massKg, double glassKg) {
+        double[] perKg = new double[TephraFall.CLASSES];
+        if (!(massKg > 0) || !(glassKg > 0)) return perKg;
+        double fine = 0;
+        for (int b = 0; b < TephraFall.BINS; b++) if (TephraFall.diameterM(b) < Conduit.GLASS_MAX_M) fine += c.sized[b];
+        double whole = Math.min(1, glassKg / massKg), inFine = fine > 0 ? glassKg / (massKg * fine) : Double.POSITIVE_INFINITY;
+        double aggregated = 0;
+        for (int b = 0; b < TephraFall.BINS; b++) {
+            double g = inFine <= 1 ? (TephraFall.diameterM(b) < Conduit.GLASS_MAX_M ? inFine : 0) : whole;
+            perKg[b] = c.share[b] > 0 ? g : 0;
+            aggregated += Math.max(0, c.sized[b] - c.share[b]) * g;
+        }
+        double agg = c.share[TephraFall.AGGREGATES];
+        perKg[TephraFall.AGGREGATES] = agg > 0 ? Math.min(1, aggregated / agg) : 0;
+        return perKg;
     }
 
     /** Adds a column's release, weighted by {@code mass}, to the sums {@code w} ({@code W_*}). */
@@ -446,6 +490,10 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         w[W_MELT] += mass * (out.magmaDensityKgPerM3 > 0 ? out.magmaDensityKgPerM3 : s.solidDensity());
         w[W_POROSITY] += mass * Math.clamp(out.porosity, 0, 1);
         w[W_SILICA] += mass * silicaWt;
+        // the Pele's hair and tears in it: a part of the ash's solids, and of that the hair
+        double solids = out.ashSolidsKgPerS(), glass = solids > 0 ? Math.clamp(out.glassKgPerS / solids, 0, 1) : 0;
+        w[W_GLASS] += mass * glass;
+        w[W_HAIR] += mass * glass * (out.glassKgPerS > 0 ? Math.clamp(out.hairKgPerS / out.glassKgPerS, 0, 1) : 0);
         // the release: the umbrella, from its base to the column's top, centred where the bent plume reaches H_b
         boolean buoyant = col.buoyant();
         double hb = buoyant ? col.neutralM() : top;
@@ -493,6 +541,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
                 perKg[WEIGHTS + 1] * massKg, rain, TephraFall.Air.of(air, 0));
         eruptedKg += massKg;
         phaseKg += massKg;
+        glassEruptedKg += w[W_GLASS];
+        glassPhaseKg += w[W_GLASS];
         waiting.computeIfAbsent(key, k -> new ArrayDeque<>()).addLast(in);
         unsummed.put(in.seq, in.startS);
         phases++;
@@ -663,10 +713,13 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         sumNanos += r.nanos;
         phaseKg -= r.input.massKg;
         loftedKg += r.beyondKg;
+        glassPhaseKg -= r.input.weighted[W_GLASS];
+        glassLoftedKg += r.beyondGlassKg;
         if (r.failed) failures++;
         for (Layer l : r.layers) {
             if (l == null) continue;
             pendingKg += l.massKg;
+            glassPendingKg += l.massKg * l.glassPerKg;
             // every airborne layer of this vent and class counts, those already due too (their landing may wait for the disk or
             // the budget): the bound holds however far landing is behind
             Layer latest = null;
@@ -708,9 +761,15 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
                 double m = from.cell(0, c);
                 if (m == 0) continue;
                 int x = x0 + (c % AshRaster.SIDE << AshRaster.CELL_SHIFT) + AshRaster.CELL / 2, z = z0 + (c / AshRaster.SIDE << AshRaster.CELL_SHIFT) + AshRaster.CELL / 2;
-                if (world.wet(x, z)) intoWaterKg += m;
-                else landedKg += m;
+                if (world.wet(x, z)) {
+                    intoWaterKg += m;
+                    glassIntoWaterKg += m * l.glassPerKg;
+                } else {
+                    landedKg += m;
+                    glassLandedKg += m * l.glassPerKg;
+                }
                 pendingKg -= m;
+                glassPendingKg -= m * l.glassPerKg;
             }
             l.next++;
             tilesLanded++;
@@ -737,6 +796,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         t[AshGround.WET * n + i] += m * l.wetShare;
         t[AshGround.FLUORIDE * n + i] += m * l.fluoridePerKg;
         t[AshGround.VOLUME * n + i] += m * l.volumePerKg;
+        t[AshGround.GLASS * n + i] += m * l.glassPerKg;
+        t[AshGround.HAIR * n + i] += m * l.hairPerKg;
         // what the ledger has yet to take (P7): ash below 2 mm, lapilli from 2 mm on
         double lapilli = lapilliShare(l.cls);
         t[AshGround.BOOK_MASS * n + i] += m;
@@ -746,6 +807,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         t[AshGround.BOOK_WET * n + i] += m * l.wetShare;
         t[AshGround.BOOK_FLUORIDE * n + i] += m * l.fluoridePerKg;
         t[AshGround.BOOK_SILICA * n + i] += m * l.silicaWt;
+        t[AshGround.BOOK_GLASS * n + i] += m * l.glassPerKg;
+        t[AshGround.BOOK_HAIR * n + i] += m * l.hairPerKg;
     }
 
     /**
@@ -860,6 +923,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
             r = sum(in);
         } catch (RuntimeException failure) {
             r = new Result(in, new Layer[0], in.massKg, true);
+            r.beyondGlassKg = in.weighted[W_GLASS];
         }
         r.nanos = System.nanoTime() - t0;
         return r;
@@ -869,6 +933,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         double mass = in.massKg;
         Classes classes = classes(mass, in.weighted, in.condensateKg);
         double[] share = classes.share, rho = classes.rho;
+        double glassKg = in.weighted[W_GLASS], hairShare = glassKg > 0 ? Math.clamp(in.weighted[W_HAIR] / glassKg, 0, 1) : 0;
+        double[] glass = glassPerKg(classes, mass, glassKg);
         double radius = in.w(W_RADIUS);
         // a disc of radius R spread evenly has the variance R²/4 per axis
         TephraFall.Release release = new TephraFall.Release(mass, share, rho, in.w(W_BASE), in.w(W_TOP), in.w(W_CX), in.w(W_CZ), radius * radius / 4);
@@ -902,9 +968,12 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
             fallMass[k] += p.massKg() * p.fallS();
         }
         double rainShare = mass > 0 ? Math.clamp(in.rainKg / mass, 0, 1) : 0;
+        double glassAdded = 0;
         for (int k = 0; k < TephraFall.CLASSES; k++) {
             Layer l = layers[k];
             if (l == null) continue;
+            l.glassPerKg = glass[k];
+            l.hairPerKg = glass[k] * hairShare;
             double classKg = mass * share[k];
             double fall = classKg > 0 ? fallMass[k] / classKg : 0;
             l.startS = in.startS + fall;
@@ -916,7 +985,11 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
             l.fluoridePerKg = totalArea > 0 ? adsorbed * area[k] / totalArea : 0;
             l.volumePerKg = classes.volumePerKg(k);
             if (!(l.massKg > 0)) layers[k] = null;
+            else glassAdded += l.massKg * l.glassPerKg;
         }
-        return new Result(in, layers, mass - added, false);
+        Result r = new Result(in, layers, mass - added, false);
+        // the glass that fell past the domain: what the classes held less what their layers took (the books close by construction)
+        r.beyondGlassKg = glassKg - glassAdded;
+        return r;
     }
 }

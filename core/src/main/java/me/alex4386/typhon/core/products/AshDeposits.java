@@ -153,6 +153,8 @@ public final class AshDeposits {
     public long cropsLost, collapses, chunksBooked;
     /** The edifice's lava booked (kg, and its dense volume, m³), and the tephra booked on the ground (bulk m³), since this was made. */
     public double lavaKg, lavaM3, bookedM3;
+    /** The Pele's hair and tears booked into the ledger (kg), on the ground and on roofs, since this was made. */
+    public double glassBookedKg;
 
     private record Fallen(int roofY, double ashM, double lapilliM, double kg, double fluorideKg, double silica, double metresPerBlock,
                           BlockKind lapilliKind) {}
@@ -377,16 +379,17 @@ public final class AshDeposits {
         double lapM = v[AshGround.BOOK_LAPILLI_VOLUME - AshGround.BOOK_MASS] / COLUMNS / a / PACKING;
         double wet = Math.clamp(v[AshGround.BOOK_WET - AshGround.BOOK_MASS] / COLUMNS / mass, 0, 1);
         double fluorideKg = v[AshGround.BOOK_FLUORIDE - AshGround.BOOK_MASS] / COLUMNS;
+        double glassKg = v[AshGround.BOOK_GLASS - AshGround.BOOK_MASS] / COLUMNS, hairKg = v[AshGround.BOOK_HAIR - AshGround.BOOK_MASS] / COLUMNS;
         double silica = v[AshGround.BOOK_SILICA - AshGround.BOOK_MASS] / COLUMNS / mass;
         double lapVolume = v[AshGround.BOOK_LAPILLI_VOLUME - AshGround.BOOK_MASS];
         double lapDensity = lapVolume > 0 ? v[AshGround.BOOK_LAPILLI_MASS - AshGround.BOOK_MASS] / lapVolume : 0;
         BlockKind lapKind = lapDensity > 0 && lapDensity < WATER_DENSITY ? BlockKind.PUMICE : BlockKind.SCORIA;
         if (onRoof) {
-            roof(x, z, floor, roof, mpb, ashM, lapM, mass, lapMass, wet, fluorideKg, silica, lapKind, budget);
+            roof(x, z, floor, roof, mpb, ashM, lapM, mass, lapMass, wet, fluorideKg, glassKg, hairKg, silica, lapKind, budget);
             return;
         }
         double lapTan = Math.tan(Math.toRadians(lapKind == BlockKind.PUMICE ? REPOSE_WET_PUMICE_DEG : REPOSE_WET_SCORIA_DEG));
-        loose(x, z, floor, mpb, ashM, lapM, mass, wet, fluorideKg, silica, lapKind, lapTan, budget);
+        loose(x, z, floor, mpb, ashM, lapM, mass, wet, fluorideKg, glassKg, hairKg, silica, lapKind, lapTan, budget);
     }
 
     /**
@@ -412,8 +415,8 @@ public final class AshDeposits {
      * what can stay at that angle above every neighbour stays and the rest moves on down the steepest descent.
      * The angle is the dry one's and the wet one's, by tangent, weighted by the wet share; ash and lapilli by thickness.
      */
-    private void loose(int x, int z, int floor, double mpb, double ashM, double lapM, double kg, double wet, double fluorideKg, double silica,
-            BlockKind lapKind, double lapWetTan, StepBudget budget) {
+    private void loose(int x, int z, int floor, double mpb, double ashM, double lapM, double kg, double wet, double fluorideKg, double glassKg,
+            double hairKg, double silica, BlockKind lapKind, double lapWetTan, StepBudget budget) {
         double th = ashM + lapM;
         if (!(th > 0)) return;
         double dryTan = Math.tan(Math.toRadians(REPOSE_DRY_DEG)), ashWetTan = Math.tan(Math.toRadians(REPOSE_WET_ASH_DEG));
@@ -448,13 +451,15 @@ public final class AshDeposits {
             budget.work(8);
             if (best <= tan) break;
             double keep = Math.clamp(room, 0, th);
-            if (keep > 0) put(x, z, floor, mpb, keep * (1 - lapShare), keep * lapShare, kg * keep / total, wet, fluorideKg * keep / total, silica, lapKind);
+            if (keep > 0) put(x, z, floor, mpb, keep * (1 - lapShare), keep * lapShare, kg * keep / total, wet, fluorideKg * keep / total,
+                    glassKg * keep / total, hairKg * keep / total, silica, lapKind);
             th -= keep;
             x += bx;
             z += bz;
             floor = world.knownFloorY(x, z);
         }
-        put(x, z, floor, mpb, th * (1 - lapShare), th * lapShare, kg * th / total, wet, fluorideKg * th / total, silica, lapKind);
+        put(x, z, floor, mpb, th * (1 - lapShare), th * lapShare, kg * th / total, wet, fluorideKg * th / total, glassKg * th / total,
+                hairKg * th / total, silica, lapKind);
     }
 
     /** Height of a column's top (m): its floor, the blocks the ledger owes there and what no block shows. */
@@ -465,9 +470,9 @@ public final class AshDeposits {
         return (floor + 1) * mpb + extra;
     }
 
-    /** Books tephra that came to rest at a column: lapilli, then ash; its fluoride; a crop that it buries past survival. */
-    private void put(int x, int z, int floor, double mpb, double ashM, double lapM, double kg, double wet, double fluorideKg, double silica,
-            BlockKind lapKind) {
+    /** Books tephra that came to rest at a column: lapilli, then ash; its fluoride and Pele's hair and tears; a crop that it buries past survival. */
+    private void put(int x, int z, int floor, double mpb, double ashM, double lapM, double kg, double wet, double fluorideKg, double glassKg,
+            double hairKg, double silica, BlockKind lapKind) {
         if (!(ashM + lapM > 0) || floor == HostWorld.UNKNOWN) return;
         boolean water = world.waterBlocks(x, z) > 0;
         double now = world.clockS(), air = world.airC(x, z), display = world.displayM();
@@ -475,6 +480,7 @@ public final class AshDeposits {
         if (lapM > 0) ledger.book(x, z, floor, lapM, mpb, lapKind, DepositGround.Source.TEPHRA, silica, air, now, water, display);
         if (ashM > 0) ledger.book(x, z, floor, ashM, mpb, BlockKind.ASH, DepositGround.Source.TEPHRA, silica, air, now, water, display);
         ledger.fluoride(x, z, floor, fluorideKg / area(mpb), mpb);
+        glass(x, z, floor, mpb, glassKg, hairKg);
         bookedKg += kg;
         bookedM3 += (ashM + lapM) * area(mpb);
         double after = before + ashM + lapM;
@@ -482,6 +488,13 @@ public final class AshDeposits {
             writer.alter(BlockWriter.ALTER, x, floor + 1, z, Alteration.CROP_LOSS.ordinal());
             cropsLost++;
         }
+    }
+
+    /** Books Pele's hair and tears on a column's entry (kg). */
+    private void glass(int x, int z, int floor, double mpb, double glassKg, double hairKg) {
+        if (!(glassKg > 0)) return;
+        ledger.glass(x, z, floor, glassKg / area(mpb), Math.max(0, hairKg) / area(mpb), mpb);
+        glassBookedKg += glassKg;
     }
 
     /** The tephra on top of a column, down to the first deposit of another product (true metres). */
@@ -500,7 +513,7 @@ public final class AshDeposits {
      * building; what stays is kept with the floor under the roof, with the water of a wet fall in its pores.
      */
     private void roof(int x, int z, int floor, long roof, double mpb, double ashM, double lapM, double kg, double lapKg, double wet,
-            double fluorideKg, double silica, BlockKind lapKind, StepBudget budget) {
+            double fluorideKg, double glassKg, double hairKg, double silica, BlockKind lapKind, StepBudget budget) {
         DepositGround.Column e = ledger.entryAt(x, z, floor, mpb);
         double pitch = BombTargets.pitchDeg(roof);
         // ash: the dry curve, and the thin wet one (under 20 cm) by the wet share
@@ -514,6 +527,9 @@ public final class AshDeposits {
         e.roofLapilliM += (float) (lapM * keepLap);
         e.roofKgPerM2 += (float) (keptKg / a);
         e.roofFKgPerM2 += (float) (keptFluoride / a);
+        // the glass is fine ash: it stays as the ash does, and is booked on the floor under the roof at once (flag)
+        double keptGlass = glassKg * keepAsh, keptHair = hairKg * keepAsh;
+        glass(x, z, floor, mpb, keptGlass, keptHair);
         // a fall in rain or of wet aggregates comes saturated (Macedonio & Costa 2012's upper limit)
         e.roofWaterKgPerM2 += (float) (wet * (ashM * keepAsh + lapM * keepLap) * (1 - PACKING) * WATER_DENSITY);
         if (keptKg > 0) roofKg += keptKg;
@@ -528,12 +544,14 @@ public final class AshDeposits {
                 e.roofLapilliM += (float) shedLap;
                 e.roofKgPerM2 += (float) (shedKgHere / a);
                 e.roofFKgPerM2 += (float) ((fluorideKg - keptFluoride) / a);
+                glass(x, z, floor, mpb, glassKg - keptGlass, hairKg - keptHair);
                 roofKg += shedKgHere;
             } else {
                 int bx = Keys.columnX(beside), bz = Keys.columnZ(beside);
                 shedKg += shedKgHere;
                 double lapTan = Math.tan(Math.toRadians(lapKind == BlockKind.PUMICE ? REPOSE_WET_PUMICE_DEG : REPOSE_WET_SCORIA_DEG));
-                loose(bx, bz, world.knownFloorY(bx, bz), mpb, shedAsh, shedLap, shedKgHere, wet, fluorideKg - keptFluoride, silica, lapKind, lapTan, budget);
+                loose(bx, bz, world.knownFloorY(bx, bz), mpb, shedAsh, shedLap, shedKgHere, wet, fluorideKg - keptFluoride, glassKg - keptGlass,
+                        hairKg - keptHair, silica, lapKind, lapTan, budget);
             }
         }
         ledger.markDirty(Keys.regionOf(x, floor, z));
@@ -667,7 +685,8 @@ public final class AshDeposits {
             it.remove();
             fallingKg -= f.kg;
             fallenKg += f.kg;
-            put(x, z, floor, f.metresPerBlock, f.ashM, f.lapilliM, f.kg, 1, f.fluorideKg, f.silica, f.lapilliKind);
+            // its glass was booked on this floor when it landed on the roof
+            put(x, z, floor, f.metresPerBlock, f.ashM, f.lapilliM, f.kg, 1, f.fluorideKg, 0, 0, f.silica, f.lapilliKind);
         }
     }
 

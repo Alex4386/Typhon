@@ -2395,6 +2395,35 @@ P10a, fountain shielding and fall-back onto the launcher (done 2026-12-15):
   pipe, faster than the slot's. Askja per metre of slot gives 290–580 m; one pipe carrying its
   whole 4.5e6 kg/s (500 m of fissure) gave 620–1010 m. Left for the P10 fissure steps.
 
+P10c, Pele's hair and tears (done 2026-12-15):
+
+- `Conduit.flow`: the glass is the fluid share 1/(1 + b) of the fragments (Papale split) finer than
+  `Conduit.GLASS_MAX_M` (300 µm, Duffield et al. 1977, read) and than the jet's carried size, less the
+  gas it carries. Water-fragmented magma adds none. `Conduit.column` puts it in the buoyant share
+  (the fall-back is the coarsest) and caps it at the ash's solids. It is hair where the exit viscosity
+  is at or above `Conduit.HAIR_MIN_VISCOSITY_PA_S` (100 Pa s, Isard 1971 as Duffield cites it,
+  **verify**), else tears.
+- `VentOutput`: `glassKgPerS`, `hairKgPerS` (parts of the ash, not added), and `columnGlassKgPerS`
+  (the source's, so the column split can be made again). The mass books are unchanged.
+- `Tephra`: phases weigh the glass and hair (`W_GLASS`, `W_HAIR`; sprint records carry them through
+  `summary`). A sum spreads the glass evenly by mass over the bins whose centre is finer than 300 µm, and
+  into the aggregates with the share of each bin they took (`glassPerKg`). It settles as the ash grain
+  of its bin: filament drag is not modelled. Books: `glassEruptedKg` = landed + into water + lofted +
+  airborne.
+- `AshGround`: channels `GLASS`, `HAIR` and `BOOK_GLASS`, `BOOK_HAIR` (34 channels; the masks are
+  longs now, format 4). `AshDeposits` carries the glass with the tephra it lies in, as the fluoride, and
+  the ledger tags each column with `glassKgPerM2` and `hairKgPerM2` (`deposit.ground` format 3).
+- Vanilla: it is ash, no new block. Display left to P10d (no particle tag yet).
+- Deviation from the plan: the fluid fragments are sized about their own median
+  (`clast.fluidMedian`) with the fragments' sorting, not the mixed `grainMedianM`. The mixed median
+  lends the fluid share the brittle ash's fine sizes: a solved Plinian rhyolite came out 2–3 % glass.
+  Now it is under 1e-5 of its ash, against about 2e-4 for a basalt fountain.
+- Found: a guided Hawaiian of 3e5 kg/s for half an hour erupted 3.7e4 kg of glass in 2.7e7 kg of
+  ash.
+- Test harness fix: `PlumbingTephraTest`'s `knownFloorY` returned `NO_FLOOR` for columns outside the
+  open chunks, which the hosts never do. Loose tephra slid onto those columns at y = −2³¹ + 1 (about
+  2.5 % of what was booked in the new test).
+
 ### P11: PDC dense layer
 
 - Goal: column-collapse flows on terrain.

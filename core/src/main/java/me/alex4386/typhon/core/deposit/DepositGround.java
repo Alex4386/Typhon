@@ -59,6 +59,8 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
      * <li>{@code belowWater}: the last deposit settled through standing water;
      * <li>{@code owed}: blocks booked over {@code topY} that are not in the world yet;
      * <li>{@code solubleFKgPerM2}: soluble fluoride on the surface (kg/m², filled by tephra, P7);
+     * <li>{@code glassKgPerM2}, {@code hairKgPerM2}: Pele's hair and tears in the tephra that came to rest here, and of it
+     * the hair (kg/m², P10);
      * <li>{@code voidBaseY}, {@code voidTopY}: a drained tube's void in the column (P18), {@link #NO_Y} for none;
      * <li>{@code underfillM}: lava gone into voids under the column (m, P19);
      * <li>{@code roofAshM}, {@code roofLapilliM}, {@code roofKgPerM2}, {@code roofWaterKgPerM2}, {@code roofFKgPerM2}: tephra
@@ -75,6 +77,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         public boolean belowWater;
         public int owed;
         public float solubleFKgPerM2;
+        public float glassKgPerM2, hairKgPerM2;
         public int voidBaseY = NO_Y, voidTopY = NO_Y;
         public float underfillM;
         public float roofAshM, roofLapilliM, roofKgPerM2, roofWaterKgPerM2, roofFKgPerM2;
@@ -260,7 +263,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
 
     @Override
     public int version() {
-        return 2;
+        return 3;
     }
 
     @Override
@@ -295,6 +298,8 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         out.writeBoolean(g.belowWater);
         out.writeInt(g.owed);
         out.writeFloat(g.solubleFKgPerM2);
+        out.writeFloat(g.glassKgPerM2);
+        out.writeFloat(g.hairKgPerM2);
         out.writeInt(g.voidBaseY);
         out.writeInt(g.voidTopY);
         out.writeFloat(g.underfillM);
@@ -393,6 +398,8 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
             g.belowWater = in.readBoolean();
             g.owed = in.readInt();
             g.solubleFKgPerM2 = in.readFloat();
+            g.glassKgPerM2 = in.readFloat();
+            g.hairKgPerM2 = in.readFloat();
             g.voidBaseY = in.readInt();
             g.voidTopY = in.readInt();
             g.underfillM = in.readFloat();
@@ -420,6 +427,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
             if (g.substrate < 0 || g.substrate >= KINDS || g.owed < 0) throw new IOException("a column that is not one");
             if (!(g.residualM >= -g.blockM) || !(g.blockM > 0) || !Float.isFinite(g.blockM) || !Float.isFinite(g.frozenC) || !(g.slabM >= 0)
                     || !Double.isFinite(g.frozenAtS) || !(g.heatedS >= 0) || !Double.isFinite(g.lastAtS) || !(g.solubleFKgPerM2 >= 0)
+                    || !(g.glassKgPerM2 >= 0) || !(g.hairKgPerM2 >= 0)
                     || !(g.underfillM >= 0) || !(g.roofAshM >= 0) || !(g.roofLapilliM >= 0) || !(g.roofKgPerM2 >= 0)
                     || !(g.roofWaterKgPerM2 >= 0) || !(g.roofFKgPerM2 >= 0))
                 throw new IOException("a column that is not a number");

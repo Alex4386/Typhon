@@ -10,6 +10,17 @@ public final class Conduit {
     /** kg of HCl per kg of Cl, and of HF per kg of F (molar masses 36.46 / 35.45 and 20.01 / 19.00). */
     static final double HCL_MOLAR_MASS = 36.46, HF_MOLAR_MASS = 20.006, H2O_MOLAR_MASS = 18.015;
     static final double HCL_PER_CL = HCL_MOLAR_MASS / 35.45, HF_PER_F = HF_MOLAR_MASS / 18.998;
+    /**
+     * Coarsest Pele's hair (m): the 1–300 µm diameters Duffield, Gibson &amp; Heiken 1977 (read) give. The fluid
+     * fragments finer than this are the glass ({@link VentOutput#glassKgPerS}); a fixed cut (flagged).
+     */
+    public static final double GLASS_MAX_M = 300e-6;
+    /**
+     * Viscosity (Pa·s) at and above which fluid glass is drawn out as hair, below which its streamers break into
+     * tears: 10³ poise (Isard 1971 as Duffield et al. 1977 cite it; <b>verify</b>: Isard, Shimozuru 1994 and Moune
+     * et al. 2007 not read). A step at one viscosity (flagged): Kīlauea makes hair and tears together.
+     */
+    public static final double HAIR_MIN_VISCOSITY_PA_S = 100;
 
     /**
      * The conduit's flow and what it turns into at the surface, the eruption column included
@@ -72,7 +83,7 @@ public final class Conduit {
         double main = rising * (1 - segregated);
         double carriedGas = (retainedWt - dissolvedAtVent) / 100;
 
-        double lava = 0, dome = 0, bombs = 0, fountain = 0, column = 0, pdc = 0, jetSpeed = 0, bombSize = c.fluidClastMedianM;
+        double lava = 0, dome = 0, bombs = 0, fountain = 0, column = 0, pdc = 0, jetSpeed = 0, bombSize = c.fluidClastMedianM, glass = 0;
         o.grainMedianM = c.fluidClastMedianM;
         o.grainSigmaPhi = c.clastSigmaPhi;
         o.exitGasFraction = carriedGas;
@@ -108,6 +119,11 @@ public final class Conduit {
             double carried = finerThan(c, carriedSize, median);
             o.grainMedianM = median;
             o.carriedSizeM = carriedSize;
+            // Pele's hair and tears: the fluid (not brittle) share of the fragments, of it the clots finer than the coarsest
+            // hair, carried up the column with the rest (Duffield et al. 1977). The fluid clots are sized as the fluid
+            // population, about their own median with the fragments' sorting: the mixed median above would lend them the
+            // brittle ash's fine sizes. Flag: none of the glass is drawn from the fountain's clots in the air above the vent.
+            glass = main * (1 - brittle) * finerThan(c, Math.min(GLASS_MAX_M, carriedSize), c.fluidClastMedianM) * (1 - carriedGas);
             // what the jet carries goes up the column; the column decides what of it collapses (Column)
             column = main * carried;
             // the rest falls back as the fountain: all of it goes to the launcher (BombField), which lands each clot
@@ -155,6 +171,7 @@ public final class Conduit {
             fountain *= dry;
             burst *= dry;
             column *= dry;
+            glass *= dry; // water fragments melt brittly: no glass of its own
             columnGas *= dry;
             pdc *= dry;
             // the magma the water fragmented goes up the column with that water and its own gas; the
@@ -170,6 +187,7 @@ public final class Conduit {
             o.waterMagmaRatio = waterFlux / erupted;
         }
         o.columnKgPerS = column;
+        o.columnGlassKgPerS = glass;
         o.columnGrainMedianM = columnMedian;
         o.columnGasKgPerS = columnGas;
         o.columnWaterKgPerS = columnWater;
@@ -231,7 +249,7 @@ public final class Conduit {
         o.column = null;
         o.plumeHeightM = o.neutralHeightM = 0;
         o.pdcKgPerS = o.domeCollapseKgPerS;
-        o.ashKgPerS = 0;
+        o.ashKgPerS = o.glassKgPerS = o.hairKgPerS = 0;
         if (!(up > Column.MIN_SOURCE_KG_PER_S)) {
             o.pdcKgPerS += Math.max(0, up); // a trace too small to rise: it settles with the flows
             return o;
@@ -250,6 +268,9 @@ public final class Conduit {
         fall(o, falling, c);
         o.pdcKgPerS += up * r.collapseShare();
         o.ashKgPerS = Math.max(0, up * (1 - r.collapseShare()) - falling);
+        // the glass is among the finest of the column: it goes up in the buoyant share, and the fall-back (the coarsest) takes none
+        o.glassKgPerS = Math.min(o.ashSolidsKgPerS(), Math.max(0, o.columnGlassKgPerS) * (1 - r.collapseShare()));
+        o.hairKgPerS = o.exitViscosityPaS >= HAIR_MIN_VISCOSITY_PA_S ? o.glassKgPerS : 0;
         o.plumeHeightM = r.topM();
         o.neutralHeightM = r.neutralM();
         return o;

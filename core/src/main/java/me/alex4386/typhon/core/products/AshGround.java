@@ -15,11 +15,12 @@ import java.io.IOException;
  * The region layer {@code ash.ground}: the tephra that fell on the world, as an {@link AshRaster} of
  * {@link #CHANNELS} channels per cell (products plan P6). Per cell: the mass of each size class (kg), and
  * with it the silica (kg·wt%, so the mass-weighted silica is {@code SILICA / mass}), the mass that fell
- * wet (kg), the soluble fluoride on it (kg) and the clasts' own volume (m³). The ash fog reads it (P9).
+ * wet (kg), the soluble fluoride on it (kg), the clasts' own volume (m³), and the Pele's hair and tears in it (kg, the
+ * hair apart; P10). The ash fog reads it (P9).
  *
  * <p>The channels from {@link #BOOK_MASS} on hold what landed and is not booked into the deposit ledger
- * yet (P7, {@link AshDeposits}): its mass, ash and lapilli volume, lapilli mass, wet mass, fluoride and
- * silica × mass; and the lava of the edifice built from eruptions that ran inside sprints (P8, {@link Edifice}):
+ * yet (P7, {@link AshDeposits}): its mass, ash and lapilli volume, lapilli mass, wet mass, fluoride,
+ * silica × mass, glass and hair; and the lava of the edifice built from eruptions that ran inside sprints (P8, {@link Edifice}):
  * its mass, dense volume and silica × mass. A cell is one chunk (16 blocks), so a chunk takes its share when it is open, and a chunk
  * that is not open keeps it until it loads: the catch-up on load.
  *
@@ -32,12 +33,16 @@ import java.io.IOException;
  * are written. Used on the world's thread only.
  */
 public final class AshGround implements RegionLayer<AshGround.Region> {
-    /** Channels after the size classes: silica × mass, wet mass, soluble fluoride, clast volume. */
-    public static final int SILICA = TephraFall.CLASSES, WET = SILICA + 1, FLUORIDE = WET + 1, VOLUME = FLUORIDE + 1;
-    /** Landed and not booked into the ledger yet: mass, ash and lapilli clast volume, lapilli mass, wet mass, fluoride, silica × mass; lava mass, volume, silica × mass. */
-    public static final int BOOK_MASS = VOLUME + 1, BOOK_ASH_VOLUME = BOOK_MASS + 1, BOOK_LAPILLI_VOLUME = BOOK_ASH_VOLUME + 1,
+    /** Channels after the size classes: silica × mass, wet mass, soluble fluoride, clast volume, glass (Pele's hair and tears) and hair mass. */
+    public static final int SILICA = TephraFall.CLASSES, WET = SILICA + 1, FLUORIDE = WET + 1, VOLUME = FLUORIDE + 1, GLASS = VOLUME + 1,
+            HAIR = GLASS + 1;
+    /**
+     * Landed and not booked into the ledger yet: mass, ash and lapilli clast volume, lapilli mass, wet mass, fluoride, silica × mass,
+     * glass and hair mass; lava mass, volume, silica × mass.
+     */
+    public static final int BOOK_MASS = HAIR + 1, BOOK_ASH_VOLUME = BOOK_MASS + 1, BOOK_LAPILLI_VOLUME = BOOK_ASH_VOLUME + 1,
             BOOK_LAPILLI_MASS = BOOK_LAPILLI_VOLUME + 1, BOOK_WET = BOOK_LAPILLI_MASS + 1, BOOK_FLUORIDE = BOOK_WET + 1, BOOK_SILICA = BOOK_FLUORIDE + 1,
-            BOOK_LAVA_MASS = BOOK_SILICA + 1, BOOK_LAVA_VOLUME = BOOK_LAVA_MASS + 1, BOOK_LAVA_SILICA = BOOK_LAVA_VOLUME + 1,
+            BOOK_GLASS = BOOK_SILICA + 1, BOOK_HAIR = BOOK_GLASS + 1, BOOK_LAVA_MASS = BOOK_HAIR + 1, BOOK_LAVA_VOLUME = BOOK_LAVA_MASS + 1, BOOK_LAVA_SILICA = BOOK_LAVA_VOLUME + 1,
             BOOKS = BOOK_LAVA_SILICA - BOOK_MASS + 1, CHANNELS = BOOK_LAVA_SILICA + 1;
     /** Blocks per stored region's side, as a shift; tiles per side and per region. */
     static final int SHIFT = 11, SIDE_BLOCKS = 1 << SHIFT, TILES_PER_SIDE = 1 << SHIFT - AshRaster.TILE_SHIFT, TILES = TILES_PER_SIDE * TILES_PER_SIDE;
@@ -188,7 +193,7 @@ public final class AshGround implements RegionLayer<AshGround.Region> {
 
     @Override
     public int version() {
-        return 3;
+        return 4;
     }
 
     @Override
@@ -206,27 +211,27 @@ public final class AshGround implements RegionLayer<AshGround.Region> {
     public void write(Region r, DataOutput out) throws IOException {
         for (AshRaster.Tile t : r.tiles) {
             if (t == null) {
-                out.writeInt(0);
-                out.writeInt(0);
+                out.writeLong(0);
+                out.writeLong(0);
                 continue;
             }
             // which channels hold something, coarse and in the cells: the rest is not written
-            int coarse = 0, cells = 0;
+            long coarse = 0, cells = 0;
             for (int c = 0; c < CHANNELS; c++) {
-                if (t.coarse[c] != 0) coarse |= 1 << c;
+                if (t.coarse[c] != 0) coarse |= 1L << c;
                 if (t.cells == null) continue;
                 for (int i = 0; i < AshRaster.CELLS; i++) {
                     if (t.cells[c * AshRaster.CELLS + i] != 0) {
-                        cells |= 1 << c;
+                        cells |= 1L << c;
                         break;
                     }
                 }
             }
-            out.writeInt(coarse | 1 << 31); // the high bit: a tile, even an empty one
-            out.writeInt(cells);
-            for (int c = 0; c < CHANNELS; c++) if ((coarse & 1 << c) != 0) out.writeDouble(t.coarse[c]);
+            out.writeLong(coarse | 1L << 63); // the high bit: a tile, even an empty one
+            out.writeLong(cells);
+            for (int c = 0; c < CHANNELS; c++) if ((coarse & 1L << c) != 0) out.writeDouble(t.coarse[c]);
             for (int c = 0; c < CHANNELS; c++) {
-                if ((cells & 1 << c) == 0) continue;
+                if ((cells & 1L << c) == 0) continue;
                 for (int i = 0; i < AshRaster.CELLS; i++) out.writeDouble(t.cells[c * AshRaster.CELLS + i]);
             }
         }
@@ -263,18 +268,18 @@ public final class AshGround implements RegionLayer<AshGround.Region> {
         if (Keys.regionY(regionKey) != 0) throw new IOException("an ash region outside region y 0");
         Region r = new Region(regionKey);
         for (int i = 0; i < TILES; i++) {
-            int coarse = in.readInt(), cells = in.readInt();
+            long coarse = in.readLong(), cells = in.readLong();
             if (coarse == 0) {
                 if (cells != 0) throw new IOException("ash cells without a tile");
                 continue;
             }
-            if ((coarse & ~(1 << 31)) >>> CHANNELS != 0 || cells >>> CHANNELS != 0) throw new IOException("ash channels out of range");
+            if ((coarse & ~(1L << 63)) >>> CHANNELS != 0 || cells >>> CHANNELS != 0) throw new IOException("ash channels out of range");
             AshRaster.Tile t = new AshRaster.Tile(CHANNELS);
-            for (int c = 0; c < CHANNELS; c++) if ((coarse & 1 << c) != 0) t.coarse[c] = in.readDouble();
+            for (int c = 0; c < CHANNELS; c++) if ((coarse & 1L << c) != 0) t.coarse[c] = in.readDouble();
             if (cells != 0) {
                 double[] v = t.cells(CHANNELS);
                 for (int c = 0; c < CHANNELS; c++) {
-                    if ((cells & 1 << c) == 0) continue;
+                    if ((cells & 1L << c) == 0) continue;
                     for (int k = 0; k < AshRaster.CELLS; k++) v[c * AshRaster.CELLS + k] = in.readDouble();
                 }
             }

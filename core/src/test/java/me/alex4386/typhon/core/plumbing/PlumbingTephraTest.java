@@ -183,7 +183,9 @@ class PlumbingTephraTest {
 
                 @Override
                 public int knownFloorY(int x, int z) {
-                    return floorY(x, z);
+                    // as the hosts': a column that cannot be booked has no known floor (not NO_FLOOR, which is floorY's alone)
+                    int f = floorY(x, z);
+                    return f == AshDeposits.NO_FLOOR ? HostWorld.UNKNOWN : f;
                 }
 
                 @Override
@@ -269,6 +271,44 @@ class PlumbingTephraTest {
                     books.deposits.chunksBooked, run.ground.total(AshGround.BOOK_MASS));
         }
         assertEquals(booked[0], booked[1], "the same run books the same");
+    }
+
+    /**
+     * A Hawaiian fountain's Pele's hair and tears (products plan P10) fall with its ash: what came down is what erupted
+     * less what is airborne and what fell past the domain, the raster holds it apart, and the ledger tags it where it lies.
+     */
+    @Test
+    void aFountainsPelesHairFallsWithItsAshAndIsTaggedInTheLedger() {
+        Run run = new Run(Runnable::run, 15);
+        Books books = run.book(4);
+        run.erupt(Style.HAWAIIAN, 3e5, 0.5, () -> {});
+        Tephra t = run.tephra;
+        assertTrue(t.glassEruptedKg > 0 && t.glassEruptedKg < t.eruptedKg, "glass is a part of the ash: " + t.glassEruptedKg + " of " + t.eruptedKg);
+        assertEquals(t.glassEruptedKg, t.glassLandedKg + t.glassIntoWaterKg + t.glassLoftedKg + t.glassAirborneKg(), 1e-9 * t.glassEruptedKg,
+                "while it falls: erupted = landed + into water + lofted + airborne");
+        run.settle(books::step);
+        run.assertBooksClose();
+        books.assertBooksClose();
+        assertEquals(0, t.glassAirborneKg(), 1e-9 * t.glassEruptedKg, "all fell");
+        assertEquals(t.glassEruptedKg - t.glassLoftedKg, t.glassLandedKg + t.glassIntoWaterKg, 1e-9 * t.glassEruptedKg,
+                "deposited = erupted − lofted − airborne");
+        assertTrue(t.glassLandedKg > 0, "some came down");
+        assertEquals(t.glassLandedKg + t.glassIntoWaterKg, run.ground.total(AshGround.GLASS), 1e-9 * t.glassEruptedKg, "the raster holds it");
+        assertTrue(run.ground.total(AshGround.HAIR) <= run.ground.total(AshGround.GLASS) * (1 + 1e-12));
+        assertEquals(t.glassLandedKg, books.deposits.glassBookedKg + run.ground.total(AshGround.BOOK_GLASS), 1e-9 * t.glassEruptedKg,
+                "landed = booked + waiting in the raster");
+        assertTrue(books.deposits.glassBookedKg > 0, "the open chunks booked glass");
+        double tagged = 0;
+        for (int x = -64; x < 64; x++) {
+            for (int z = -64; z < 64; z++) {
+                int floor = books.reads.floorY(x, z, HostWorld.UNKNOWN);
+                var e = floor == HostWorld.UNKNOWN ? null : books.ledger.stored(x, floor, z);
+                if (e != null && e.topY == floor) tagged += e.glassKgPerM2 * 100; // 10 m blocks
+            }
+        }
+        assertEquals(books.deposits.glassBookedKg, tagged, 1e-3 * books.deposits.glassBookedKg, "the ledger tags the glass where it lies");
+        System.out.printf("glass: erupted %.4g kg of %.4g kg of ash, landed %.4g, lofted %.4g, booked %.4g%n", t.glassEruptedKg, t.eruptedKg,
+                t.glassLandedKg, t.glassLoftedKg, books.deposits.glassBookedKg);
     }
 
     /** A worker that runs what it is given only when told: a backlog on purpose. */

@@ -412,6 +412,14 @@ public final class DepositLedger {
         g.solubleFKgPerM2 += (float) kgPerM2;
     }
 
+    /** Pele's hair and tears (and of it the hair) that came to rest on the column whose floor is at {@code floorY} (kg/m²). */
+    public void glass(int x, int z, int floorY, double glassKgPerM2, double hairKgPerM2, double blockM) {
+        if (!(glassKgPerM2 > 0) || floorY == HostWorld.UNKNOWN) return;
+        Column g = entryAt(x, z, floorY, blockM);
+        g.glassKgPerM2 += (float) glassKgPerM2;
+        g.hairKgPerM2 += (float) Math.clamp(hairKgPerM2, 0, glassKgPerM2);
+    }
+
     /**
      * The entry of the column whose floor is at {@code floorY}, made if there is none (an entry left from another
      * floor is forgotten), and marked changed: for the fields a product keeps on it, such as the load on a roof
