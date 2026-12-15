@@ -429,6 +429,9 @@ class CommandTreeTest {
             public int[] lookTarget(int reach) { return null; }
             @Override public void tell(String line) { told.add(line); }
         };
+        // a timed tick can leave a conduit step waiting for its column on a worker (41bffc03): the step ends in
+        // a later tick, preview or not. Finish it first, so that the check sees only what the preview does.
+        host.runtime.tick(0, Long.MAX_VALUE);
         String before = v.plumbing.toJson().toString();
         assertTrue(run(telling, "volcano Etna campaign preview").ok());
         for (int i = 0; i < 200_000 && told.isEmpty(); i++) host.runtime.tick(0);
