@@ -3528,6 +3528,46 @@ Owner questions from P13c:
 - The room's comparison with Spence et al. 2007 Table 4 (about 0.95 of a dose for that pulse) is lower here (0.58)
   because the passage ends at once, without their ramp down.
 
+P13d as built (2026-12-16):
+
+- Deletes (own commit):
+  - Paper: `VolcanoPyroclasticFlow`, its list and triggers in `VolcanoAsh` (an empty shell is left), `PaperActions.flow`,
+    `erupt dome explode`, the landslide's flow, the explosion's flows (`runQueueComplete`), the caldera's eruption flows,
+    `fullPyroclasticFlowProbability`, the `feed.pdc()` trigger.
+  - The caldera waited for its excavated ejecta to leave as v0 flows. That gate is gone: it collapses a session every
+    erupt tick until P21 and P23.
+  - Core: `EruptionDriver.Feed`, `feed`, `Placed`, `takeOver` and the owed books. `volcano.json` has no `magma` section
+    any more (format 6, no migration). The plugin's `autoStart` drives lose their `books`.
+  - `Verb.FLOW`, `erupt flow`. Fabric had no FLOW handling.
+- New pure `products/pdc/PdcAir`: the surge's ash near the ground.
+  - During the passage: the Rouse profile's concentration at 1.62 m (eye height, D6).
+  - After it: the profile settles unchanged at w_t, clear once its top passes 1.62 m (one size, still air: flag).
+  - `AshAir` adds it to the tephra's air at each chunk's centre (`passages`). `FieldView` keeps the latest time a
+    surge may still hold ash, so the sampler runs while it does. `FieldView.Current` gains the surge's particle diameter.
+- New `products/pdc/PdcDisplay`, fed by `Pdc` as each cell is booked:
+  - Puffs: a light grey block display per 2 × 2 cells of a surge, 8 blocks wide, as high as hs, from the cell's arrival to
+    its end. At most `display.pdcPuffs` (128) at once.
+  - Smoke: new `WorldEffect.PDC_SMOKE` over cells where the dense layer moves near a player, once a 20-tick round.
+    Both hosts draw it as large smoke.
+  - Mod: new message `PDC` (15) with the cells being passed (x, z, floor, dense h and u, surge hs and ρs) and the
+    co-PDC plumes as columns. `VisualProtocol.VERSION` is 11. The vent's v0 `PdcFront` list is gone from the state.
+  - The mod draws the cells as particles and the co-PDC plumes with the column renderer (and its particle fallback).
+  - `display.pdcTimeScale` (0, world clock) slows the drawing only: a time t of a phase is drawn at start + k (t − start).
+- Tests:
+  - `PdcDisplayTest`: a puff at the arrival and gone at the end, only on the grid; never more than the cap; the planner's
+    byte budget (a tick's bytes a tick, one tick saved, one record over); the time scale; smoke; the mod's cells.
+  - `PdcAirTest`: the fog during the passage equals the profile at eye height; after it, less each step; clear when the
+    top has settled. At ρs 5, 20 m/s, hs 100 m, dp 0.1 mm: 4.98 kg/m³, 4 cm visibility, clear 734 s after the end.
+  - `VisualProtocolTest` and Fabric `volcanoIsCreatedEruptsIsSentAndSaved`: the `PDC` round trip. The remote module has no
+    visual protocol code, so it has no round trip.
+  - Fabric `aDensityCurrentsPuffsReachAVanillaClientAndNotAModClient`, both modes.
+  - `EruptionDriverTest` keeps only the alert and coefficient tests.
+
+Owner questions from P13d:
+
+- Should harm wait for the drawn front when `display.pdcTimeScale` slows the drawing, as `display.bombLandingWait` does for
+  bombs? Now it does not: effects and blocks stay on the physics clock.
+
 ### P14: phreatomagmatic landforms
 
 - Goal: maars, diatremes, tuff rings and tuff cones.

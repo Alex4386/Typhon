@@ -3,7 +3,6 @@ package me.alex4386.typhon.core.visual;
 import me.alex4386.typhon.core.physics.EruptionClassifier;
 import me.alex4386.typhon.core.visual.VentVisual.Fountain;
 import me.alex4386.typhon.core.visual.VentVisual.LavaCell;
-import me.alex4386.typhon.core.visual.VentVisual.PdcFront;
 import me.alex4386.typhon.core.visual.VentVisual.Plume;
 import me.alex4386.typhon.core.visual.VentVisual.PlumePoint;
 import me.alex4386.typhon.core.visual.VentVisual.UnrestVisual;
@@ -18,7 +17,7 @@ import java.util.List;
 
 /**
  * The bytes on the wire: a Bukkit plugin message on Paper, a custom payload on Fabric, same channel
- * and same content. Big-endian, as {@link java.io.DataOutput} writes. Version 7.
+ * and same content. Big-endian, as {@link java.io.DataOutput} writes. Version 11.
  *
  * <pre>
  * message          = u8 type, body
@@ -46,16 +45,17 @@ import java.util.List;
  * BOMBS(14)        = u8 n, air* = f32 metresPerBlock, u8 levels, f32[3 levels] density windX windZ,
  *                    u16 n, launch* = i32 x y z, u16 age, f32 diameter density drag speed polar azimuth reducedDrag
  *                                     landY temperature glowSeconds sizeBlocks secondsPerTick, u8 silicaClass, u8 air
+ * PDC(15)          = u8 cellBlocks, u16 n, cell* = i32 x z, i16 y, f32 denseHeight denseSpeed surgeHeight surgeDensity,
+ *                    u8 n, coPlume* = f64 x y z, plume                                to the client
  * vent             = utf name, f64 x y z, f32 craterRadius, u8 flags, i8 style (-1 none),
  *                    u8 alertLevel, f32 quakesPerDay upliftM gasFluxKgPerS,
- *                    [plume: f32 height neutralHeight baseRadius massRate collapseShare temperature
- *                            umbrellaRadius umbrellaThickness windX windZ steamShare
- *                            extinctionM2PerKg metresPerBlock,
- *                            u8 n, point* = f32 dx dy dz radius ashKgPerM3]     if flags & 2
+ *                    [plume]                                                        if flags & 2
  *                    [fountain: f32 height massRate temperature,
  *                               u8 n, segment* = f32 dx dz share halfLength strike] if flags & 4
- *                    u16 n, pdc*    = f32 dx dy dz radius temperature
  *                    i32 n, cell*   = i16 dx dy dz, u8 thickness*16, u8 temperature/8, u8 crust*255
+ * plume            = f32 height neutralHeight baseRadius massRate collapseShare temperature
+ *                        umbrellaRadius umbrellaThickness windX windZ steamShare extinctionM2PerKg metresPerBlock,
+ *                    u8 n, point* = f32 dx dy dz radius ashKgPerM3
  * flags            = 1 erupting | 2 plume | 4 fountain
  * cells            = (16 >> shift)² × 16
  * </pre>
@@ -69,20 +69,23 @@ import java.util.List;
 public final class VisualProtocol {
     /** Plugin-message channel / custom-payload id. */
     public static final String CHANNEL = "typhon:visual";
-    public static final int VERSION = 10;
+    public static final int VERSION = 11;
     /** The longest piece sent in one plugin message or payload; anything longer is split into PARTs. */
     public static final int PART_BYTES = 32 * 1024;
     /** The longest message a {@link Reassembler} puts together. */
     public static final int MAX_MESSAGE = 4 * 1024 * 1024;
     /** Most lava cells one vent of a state carries: those nearest the player it is built for. */
     public static final int MAX_LAVA_CELLS = 2048;
+    /** Most density-current cells one {@code PDC} message carries: those nearest the player it is built for. */
+    public static final int MAX_PDC_CELLS = 1024;
 
     public static final int HELLO = 1, STATE = 2, PART = 3, INSPECT = 4, INSPECT_CONTROL = 5, PLUMBING = 6, MAGMA_CELLS = 7,
-            HEAT_SLICE = 8, GAS = 9, FEATURES = 10, EFFECTS = 11, INSPECT_CELLS = 12, PALETTE = 13, BOMBS = 14;
+            HEAT_SLICE = 8, GAS = 9, FEATURES = 10, EFFECTS = 11, INSPECT_CELLS = 12, PALETTE = 13, BOMBS = 14, PDC = 15;
     /** Highest message type. */
-    public static final int TYPES = 14;
+    public static final int TYPES = 15;
     private static final int ERUPTING = 1, PLUME = 2, FOUNTAIN = 4;
-    private static final int POINT_BYTES = 20, SEGMENT_BYTES = 20, PDC_BYTES = 20, LAUNCH_BYTES = 12 + 2 + 12 * 4 + 2, CELL_BYTES = 6 + 3;
+    private static final int POINT_BYTES = 20, SEGMENT_BYTES = 20, PDC_CELL_BYTES = 4 + 4 + 2 + 16, PLUME_BYTES = 13 * 4 + 1,
+            CO_PLUME_BYTES = 24 + PLUME_BYTES, LAUNCH_BYTES = 12 + 2 + 12 * 4 + 2, CELL_BYTES = 6 + 3;
     private static final EruptionClassifier.Style[] STYLES = EruptionClassifier.Style.values();
 
     private VisualProtocol() {}
@@ -109,6 +112,7 @@ public final class VisualProtocol {
             case InspectCells c -> INSPECT_CELLS;
             case PaletteSection p -> PALETTE;
             case BombsState b -> BOMBS;
+            case PdcState p -> PDC;
         };
     }
 
@@ -324,6 +328,22 @@ public final class VisualProtocol {
                         out.writeByte(l.air());
                     }
                 }
+                case PdcState p -> {
+                    out.writeByte(p.cellBlocks());
+                    out.writeShort(count(p.cells()));
+                    for (PdcState.Cell c : p.cells()) {
+                        ints(out, c.x(), c.z());
+                        out.writeShort(c.y());
+                        floats(out, c.denseHeight(), c.denseSpeed(), c.surgeHeight(), c.surgeDensity());
+                    }
+                    byteCount(out, p.plumes().size());
+                    for (PdcState.CoPlume c : p.plumes()) {
+                        out.writeDouble(c.x());
+                        out.writeDouble(c.y());
+                        out.writeDouble(c.z());
+                        write(out, c.plume());
+                    }
+                }
                 case PaletteSection p -> {
                     out.writeLong(p.sectionKey());
                     out.writeByte(p.entries().size());
@@ -493,6 +513,19 @@ public final class VisualProtocol {
                 }
                 yield new BombsState(airs, launches);
             }
+            case PDC -> {
+                int side = in.readUnsignedByte();
+                if (side < 1) throw new IOException("cell side 0");
+                int n = length(in.readUnsignedShort(), PDC_CELL_BYTES, buffer);
+                if (n > MAX_PDC_CELLS) throw new IOException(n + " cells");
+                List<PdcState.Cell> cells = new ArrayList<>(n);
+                for (int i = 0; i < n; i++)
+                    cells.add(new PdcState.Cell(in.readInt(), in.readInt(), in.readShort(), in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat()));
+                n = length(in.readUnsignedByte(), CO_PLUME_BYTES, buffer);
+                List<PdcState.CoPlume> plumes = new ArrayList<>(n);
+                for (int i = 0; i < n; i++) plumes.add(new PdcState.CoPlume(in.readDouble(), in.readDouble(), in.readDouble(), readPlume(in, buffer)));
+                yield new PdcState(side, cells, plumes);
+            }
             default -> throw new IOException("unknown message type " + type);
         };
         if (type != HELLO && buffer.available() > 0) throw new IOException("trailing bytes"); // a later HELLO may carry more
@@ -534,21 +567,12 @@ public final class VisualProtocol {
         out.writeFloat(v.unrest().quakesPerDay());
         out.writeFloat(v.unrest().upliftM());
         out.writeFloat(v.unrest().gasFluxKgPerS());
-        Plume pl = v.plume();
-        if (pl != null) {
-            floats(out, pl.height(), pl.neutralHeight(), pl.baseRadius(), pl.massRateKgPerS(), pl.collapseShare(), pl.temperatureC(),
-                    pl.umbrellaRadius(), pl.umbrellaThickness(), pl.windX(), pl.windZ(), pl.steamShare(), pl.extinctionM2PerKg(),
-                    pl.metresPerBlock());
-            out.writeByte(pl.centreline().size());
-            for (PlumePoint p : pl.centreline()) floats(out, p.dx(), p.dy(), p.dz(), p.radius(), p.ashKgPerM3());
-        }
+        if (v.plume() != null) write(out, v.plume());
         if (v.fountain() != null) {
             floats(out, v.fountain().height(), v.fountain().massRateKgPerS(), v.fountain().temperatureC());
             out.writeByte(v.fountain().segments().size());
             for (VentVisual.CurtainSegment c : v.fountain().segments()) floats(out, c.dx(), c.dz(), c.share(), c.halfLength(), c.strike());
         }
-        out.writeShort(count(v.pdcs()));
-        for (PdcFront p : v.pdcs()) floats(out, p.dx(), p.dy(), p.dz(), p.radius(), p.temperatureC());
         out.writeInt(v.lava().size());
         for (LavaCell c : v.lava()) {
             out.writeShort(c.dx());
@@ -558,6 +582,23 @@ public final class VisualProtocol {
             out.writeByte(Math.round(c.temperatureC() / 8));
             out.writeByte(Math.round(c.crust() * 255));
         }
+    }
+
+    private static void write(DataOutputStream out, Plume pl) throws IOException {
+        floats(out, pl.height(), pl.neutralHeight(), pl.baseRadius(), pl.massRateKgPerS(), pl.collapseShare(), pl.temperatureC(),
+                pl.umbrellaRadius(), pl.umbrellaThickness(), pl.windX(), pl.windZ(), pl.steamShare(), pl.extinctionM2PerKg(),
+                pl.metresPerBlock());
+        out.writeByte(pl.centreline().size());
+        for (PlumePoint p : pl.centreline()) floats(out, p.dx(), p.dy(), p.dz(), p.radius(), p.ashKgPerM3());
+    }
+
+    private static Plume readPlume(DataInputStream in, ByteArrayInputStream buffer) throws IOException {
+        float[] f = new float[13];
+        for (int i = 0; i < f.length; i++) f[i] = in.readFloat();
+        int points = length(in.readUnsignedByte(), POINT_BYTES, buffer);
+        List<PlumePoint> line = new ArrayList<>(points);
+        for (int i = 0; i < points; i++) line.add(new PlumePoint(in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat()));
+        return new Plume(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12], line);
     }
 
     private static void floats(DataOutputStream out, float... values) throws IOException {
@@ -572,17 +613,7 @@ public final class VisualProtocol {
         int style = in.readByte();
         if (style < -1 || style >= STYLES.length) throw new IOException("unknown style " + style);
         UnrestVisual unrest = new UnrestVisual(in.readUnsignedByte(), in.readFloat(), in.readFloat(), in.readFloat());
-        Plume plume = null;
-        if ((flags & PLUME) != 0) {
-            float[] f = new float[13];
-            for (int i = 0; i < f.length; i++) f[i] = in.readFloat();
-            int points = length(in.readUnsignedByte(), POINT_BYTES, buffer);
-            List<PlumePoint> line = new ArrayList<>(points);
-            for (int i = 0; i < points; i++) {
-                line.add(new PlumePoint(in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat()));
-            }
-            plume = new Plume(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12], line);
-        }
+        Plume plume = (flags & PLUME) != 0 ? readPlume(in, buffer) : null;
         Fountain fountain = null;
         if ((flags & FOUNTAIN) != 0) {
             float height = in.readFloat(), rate = in.readFloat(), temperature = in.readFloat();
@@ -594,17 +625,14 @@ public final class VisualProtocol {
         }
 
         // a count is checked against the bytes left before anything is allocated for it
-        int n = length(in.readUnsignedShort(), PDC_BYTES, buffer);
-        List<PdcFront> pdcs = new ArrayList<>(n);
-        for (int i = 0; i < n; i++) pdcs.add(new PdcFront(in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat()));
-        n = length(in.readInt(), CELL_BYTES, buffer);
+        int n = length(in.readInt(), CELL_BYTES, buffer);
         List<LavaCell> lava = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
             lava.add(new LavaCell(in.readShort(), in.readShort(), in.readShort(), in.readUnsignedByte() / 16f,
                     in.readUnsignedByte() * 8f, in.readUnsignedByte() / 255f));
         }
         return new VentVisual(name, x, y, z, craterRadius, (flags & ERUPTING) != 0, style < 0 ? null : STYLES[style],
-                unrest, plume, fountain, pdcs, lava);
+                unrest, plume, fountain, lava);
     }
 
     private static int length(int count, int bytesEach, ByteArrayInputStream buffer) throws IOException {

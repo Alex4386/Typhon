@@ -383,6 +383,56 @@ public class DisplayGameTest {
         helper.succeed();
     }
 
+    @GameTest
+    public void aDensityCurrentsPuffsReachAVanillaClientAndNotAModClient(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        WorldRuntime runtime = TyphonMod.dimension(level).runtime();
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        Capture plainLink = new Capture();
+        ServerPlayer plain = player(level, plainLink, "pdc-vanilla");
+        ServerPlayer mod = helper.makeMockServerPlayerInLevel();
+        // its own drawer on the world's displays (products P13d), fed one passage by hand
+        me.alex4386.typhon.core.products.pdc.PdcDisplay draw = new me.alex4386.typhon.core.products.pdc.PdcDisplay(runtime.displays, runtime.settings);
+        try {
+            for (ServerPlayer p : new ServerPlayer[] {plain, mod}) {
+                p.teleportTo(level, origin.getX() + 0.5, origin.getY() + 2, origin.getZ() - 20.5, Set.of(), 0, 0, true);
+            }
+            FabricInspect.hello(mod, VisualProtocol.VERSION);
+            for (long t = 0; t < Displays.JOIN_GRACE_TICKS; t++) step(server, runtime);
+            plainLink.sent.clear();
+            // a surge 100 m deep over a cell on the puffs' grid, arriving now and passing for a minute of the world clock
+            double now = runtime.clockS();
+            int b = me.alex4386.typhon.core.products.pdc.PdcDisplay.STRIDE * me.alex4386.typhon.core.products.pdc.DenseLayer.BLOCKS_PER_CELL;
+            int x = Math.floorDiv(origin.getX(), b) * b, z = Math.floorDiv(origin.getZ(), b) * b;
+            me.alex4386.typhon.core.field.FieldView.Current surge = new me.alex4386.typhon.core.field.FieldView.Current(Double.NaN, Double.NaN, 0, 0,
+                    0, 0, 0, 0, now, now + 60, 5, 20, 100, 20, 0, 0.4f, 0.6f, 2200, 0.3f, 600, 1e-4f);
+            draw.passage(now, x, z, origin.getY(), 10, surge, now);
+            draw.tick(now, runtime.tickCount());
+            step(server, runtime);
+            helper.assertTrue(draw.puffs() == 1, "one puff at the arrival");
+            helper.assertTrue(FabricDisplays.shownCount(plain.getUUID()) == 1, "the vanilla client has the puff: "
+                    + FabricDisplays.shownCount(plain.getUUID()));
+            helper.assertTrue(FabricDisplays.shownCount(mod.getUUID()) == 0, "the mod client has none: it draws the cells itself");
+            helper.assertTrue(runtime.displays.find(mod.getUUID()).bytes() == 0, "and is sent no entity");
+            Sorted seen = new Sorted();
+            for (Packet<?> p : plainLink.sent) seen.add(server, p, i -> seen.ids.set.contains(i));
+            helper.assertTrue(seen.spawns.size() == 1, "spawned as one block display: " + seen.spawns.size());
+            // the passage ends: the puff goes
+            draw.tick(now + 60, runtime.tickCount());
+            step(server, runtime);
+            helper.assertTrue(draw.puffs() == 0 && FabricDisplays.shownCount(plain.getUUID()) == 0, "gone at the end of the passage");
+        } finally {
+            draw.clear();
+            for (ServerPlayer p : new ServerPlayer[] {plain, mod}) {
+                FabricInspect.quit(p);
+                FabricDisplays.quit(p);
+                server.getPlayerList().remove(p);
+            }
+        }
+        helper.succeed();
+    }
+
     /**
      * One tick of the world, without a wall-time limit: the other game tests run in the same server at the
      * same time, and on a busy machine the planner's slice may not reach this test's player in the tick the

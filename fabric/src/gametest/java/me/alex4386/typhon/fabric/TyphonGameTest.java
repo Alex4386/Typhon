@@ -126,12 +126,11 @@ public class TyphonGameTest {
         VentVisual rift = new VentVisual("rift", main.x(), main.y(), main.z(), 1, true, null, main.unrest(), null,
                 new VentVisual.Fountain(40, 3e6f, 1150, java.util.List.of(new VentVisual.CurtainSegment(-8, -6, 0.25f, 5, 0.6435f),
                         new VentVisual.CurtainSegment(0, 0, 0.5f, 5, 0.6435f), new VentVisual.CurtainSegment(8, 6, 0.25f, 5, 0.6435f))),
-                java.util.List.of(), java.util.List.of());
+                java.util.List.of());
         VolcanoVisual curtain = new VolcanoVisual(visual.volcano(), visual.tick(), java.util.List.of(rift));
         FriendlyByteBuf curtainBuf = new FriendlyByteBuf(Unpooled.buffer());
         VisualPayload.CODEC.encode(curtainBuf, new VisualPayload(curtain));
-        helper.assertTrue(VisualProtocol.VERSION == 10 && VisualProtocol.decode(VisualPayload.CODEC.decode(curtainBuf).data()).equals(curtain),
-                "fissure fountain round trip");
+        helper.assertTrue(VisualProtocol.decode(VisualPayload.CODEC.decode(curtainBuf).data()).equals(curtain), "fissure fountain round trip");
         me.alex4386.typhon.core.visual.BombsState bombs = new me.alex4386.typhon.core.visual.BombsState(
                 java.util.List.of(new me.alex4386.typhon.core.visual.BombsState.Air(10, new float[] {1.2f, 2, -1, 1.1f, 3, -1.5f})),
                 java.util.List.of(new me.alex4386.typhon.core.visual.BombsState.Launch(x, 70, z, 2, 0.3f, 1500, 1, 60, 0.2f, 1.5f, 8, -3, 1100, 4,
@@ -139,6 +138,14 @@ public class TyphonGameTest {
         FriendlyByteBuf bombBuf = new FriendlyByteBuf(Unpooled.buffer());
         VisualPayload.CODEC.encode(bombBuf, new VisualPayload(bombs));
         helper.assertTrue(VisualProtocol.decode(VisualPayload.CODEC.decode(bombBuf).data()).equals(bombs), "bomb launch round trip");
+        // density currents near a player and a co-PDC plume (protocol 11, products P13d)
+        me.alex4386.typhon.core.visual.PdcState pdc = new me.alex4386.typhon.core.visual.PdcState(4, java.util.List.of(
+                new me.alex4386.typhon.core.visual.PdcState.Cell(x, z, 70, 2.5f, 30, 12, 4.5f), new me.alex4386.typhon.core.visual.PdcState.Cell(x + 4, z, 70, 0, 0, 8, 1)),
+                main.plume() == null ? java.util.List.of() : java.util.List.of(new me.alex4386.typhon.core.visual.PdcState.CoPlume(x + 40.5, 72, z + 0.5, main.plume())));
+        FriendlyByteBuf pdcBuf = new FriendlyByteBuf(Unpooled.buffer());
+        VisualPayload.CODEC.encode(pdcBuf, new VisualPayload(pdc));
+        helper.assertTrue(VisualProtocol.VERSION == 11 && VisualProtocol.decode(VisualPayload.CODEC.decode(pdcBuf).data()).equals(pdc),
+                "density current round trip");
 
         // the settings command: the time scale is the volcano's own setting, live, and says where it comes from
         helper.assertTrue(volcano.settings.resolve(Settings.SCALE_TIME).inherited(), "inherited until it is set");

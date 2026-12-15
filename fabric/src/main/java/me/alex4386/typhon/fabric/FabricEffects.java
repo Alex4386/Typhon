@@ -474,7 +474,17 @@ public final class FabricEffects {
             case VENT_SPARKS -> level.sendParticles(ParticleTypes.ELECTRIC_SPARK, cx, cy + 1, cz, sparks(intensity), 1.5, 1.5, 1.5, 0.4);
             case FLASH -> bolt(level, cx, Math.clamp(y, level.getMinY(), level.getMaxY() + 64), cz, true);
             case STRIKE -> strike(level, x, z);
+            case PDC_SMOKE -> {
+                // dark smoke over the cell the dense layer runs through
+                double half = Math.max(0.5, intensity / 2);
+                level.sendParticles(ParticleTypes.LARGE_SMOKE, x + half, y + 1.5, z + half, smokeCount(intensity), half, 0.6, half, 0.03);
+            }
         }
+    }
+
+    /** Smoke particles over a cell of a dense layer: a few per block of its side (presentation). */
+    static int smokeCount(float sideBlocks) {
+        return (int) Math.clamp(2 * sideBlocks, 2, 32);
     }
 
     /** Particles a tick's vent discharges are drawn with: a few for a few, more for thousands (presentation). */

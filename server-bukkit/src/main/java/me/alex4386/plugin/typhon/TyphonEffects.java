@@ -667,7 +667,17 @@ public final class TyphonEffects implements Listener {
             case VENT_SPARKS -> world.spawnParticle(Particle.ELECTRIC_SPARK, at.clone().add(0, 1, 0), sparks(intensity), 1.5, 1.5, 1.5, 0.4);
             case FLASH -> world.strikeLightningEffect(new Location(world, x + 0.5, skyY(world, y), z + 0.5));
             case STRIKE -> strike(world, x, z);
+            case PDC_SMOKE -> {
+                // dark smoke over the cell the dense layer runs through
+                double half = Math.max(0.5, intensity / 2);
+                world.spawnParticle(Particle.LARGE_SMOKE, new Location(world, x + half, y + 1.5, z + half), smokeCount(intensity), half, 0.6, half, 0.03);
+            }
         }
+    }
+
+    /** Smoke particles over a cell of a dense layer: a few per block of its side (presentation). */
+    static int smokeCount(float sideBlocks) {
+        return (int) Math.clamp(2 * sideBlocks, 2, 32);
     }
 
     /** Particles a tick's vent discharges are drawn with: a few for a few, more for thousands (presentation). */

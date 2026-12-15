@@ -85,7 +85,7 @@ public class PdcHarmGameTest {
             // a dense layer at 600 °C over the player's cell from now on, 5 m deep, flowing toward +x: they are buried in it
             double clock = runtime.clockS();
             FieldView.Current surge = new FieldView.Current(clock, clock + 1e5, 1, 5, 1000, 1, 0, 600, Double.NaN, Double.NaN, 0, 0, 0, 0, 0, 0, 0, 2200,
-                    0, 0);
+                    0, 0, 0);
             synchronized (runtime) {
                 runtime.view().passage(origin.getX(), origin.getZ(), surge);
                 runtime.view().publish();

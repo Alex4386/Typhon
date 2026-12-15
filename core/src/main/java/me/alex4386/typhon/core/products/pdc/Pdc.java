@@ -89,7 +89,8 @@ import java.util.TreeMap;
  * not released yet is in its phases.
  *
  * <p>Passages (products plan P13a): as a cell is booked, its passage (each layer's arrival and end, its state at its
- * pressure peak) is published to the {@link FieldView} ({@link #view}), where the effects read it on any thread.
+ * pressure peak) is published to the {@link FieldView} ({@link #view}), where the effects read it on any thread, and
+ * handed to the {@link PdcDisplay} ({@link #display}, products plan P13d) with the co-PDC plumes.
  *
  * <p>Trees and wood (products plan P13b): as each block column of a cell with a published passage is booked, the
  * alterations of the passage are queued for the {@link BlockWriter#ALTER} class ({@link #writer}), on the block over the
@@ -496,6 +497,14 @@ public final class Pdc implements PdcListener {
         this.solvers = solvers;
         this.ledger = ledger;
         this.world = world;
+    }
+
+    /** Where each booked cell's passage and each co-PDC plume is drawn (products plan P13d); null: nowhere. */
+    private PdcDisplay display;
+
+    /** Draws each booked cell's passage and each co-PDC plume with {@code display} (products plan P13d). */
+    public void display(PdcDisplay display) {
+        this.display = display;
     }
 
     /** Publishes each booked cell's passage to {@code view} (products plan P13a), for the effects on any thread. */
@@ -928,6 +937,8 @@ public final class Pdc implements PdcListener {
         // live phase stays open
         if (r.plume != null) lastPlume = r.plume;
         if (tephra != null && r.plume != null) tephra.lofted(in.vent.uid(), in.vent.vent(), r.plume);
+        if (display != null && r.plume != null)
+            display.plume(r.plume, world.surfaceY((int) Math.floor(r.plume.x()), (int) Math.floor(r.plume.z())), world.clockS());
         leftKg += left;
         unsettledKg += flowing;
         pendingKg += r.landKg + r.waterKg;
@@ -1112,9 +1123,11 @@ public final class Pdc implements PdcListener {
      * {@link DenseLayer#INUNDATED_M} thick (the scheme's fringe, booked at the solver's end) is not published.
      */
     private void publish(Result r, int cell, Current c) {
-        if (view == null || c == null) return;
+        if (c == null) return;
         int b = DenseLayer.BLOCKS_PER_CELL, nx = r.square.nx;
-        view.passage(r.square.originX + (cell % nx) * b, r.square.originZ + (cell / nx) * b, c);
+        int x = r.square.originX + (cell % nx) * b, z = r.square.originZ + (cell / nx) * b;
+        if (view != null) view.passage(x, z, c);
+        if (display != null) display.passage(r.input.startS, x, z, floorAt(r, x + b / 2, z + b / 2), r.input.scale.metresPerBlock(), c, world.clockS());
     }
 
     /** A cell's passage as published ({@link #publish}), or null where neither layer reached it. */
@@ -1133,7 +1146,7 @@ public final class Pdc implements PdcListener {
         return new Current(start + da, start + f.passageEndS()[cell], (float) Math.hypot(dx, dz), f.peakThicknessM()[cell], (float) in.bulkDensity(), dx, dz,
                 (float) in.w(W_TEMP), start + sa, start + f.surgePassageEndS()[cell], surged ? rhoS : 0, surged ? (float) Math.hypot(sx, sz) : 0,
                 surged ? f.surgePeakThicknessM()[cell] : 0, sx, sz, surged ? (float) DiluteLayer.settlingSpeed(rhoP, rhoS, dp, cd) : 0, (float) rhoG,
-                (float) rhoP, (float) a2, (float) surgeC(in));
+                (float) rhoP, (float) a2, (float) surgeC(in), dp);
     }
 
     /**

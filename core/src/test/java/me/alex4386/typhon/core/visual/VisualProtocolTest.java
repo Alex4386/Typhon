@@ -18,27 +18,25 @@ class VisualProtocolTest {
                         List.of(new PlumePoint(0, 0, 0, 12.5f, 4.5f), new PlumePoint(3.5f, 1100, -1.25f, 140, 0.03f),
                                 new PlumePoint(80, 2310.5f, -40, 600, 1.5e-3f))),
                 new Fountain(40, 1e5f, 1150),
-                List.of(new PdcFront(60, -35, 10, 7, 600)),
                 List.of(new LavaCell(-200, -31, 45, 2.5f, 1096, 0.4f), new LavaCell(32767, -32768, 0, 0, 0, 1)));
         VentVisual quiet = new VentVisual("fiss_1", 0, 64, 0, 3, false, null, new UnrestVisual(0, 1, 0, 0),
-                null, null, List.of(), List.of());
+                null, null, List.of());
         // a fissure's curtain of fire, one piece per segment along the strike
         VentVisual curtain = new VentVisual("rift", -3.5, 70, 8.5, 1, true, EruptionClassifier.Style.HAWAIIAN, new UnrestVisual(2, 30, 0.1f, 2e3f),
                 null, new Fountain(55.5f, 4.5e6f, 1160, List.of(new CurtainSegment(-16, -12, 0.2f, 10, 0.6435f),
                         new CurtainSegment(0, 0, 0.6f, 10, 0.6435f), new CurtainSegment(16, 12, 0.2f, 10, 0.6435f))),
-                List.of(), List.of());
+                List.of());
         return new VolcanoVisual("Kīlauea", 123456789012L, List.of(erupting, quiet, curtain));
     }
 
     @Test
-    void aFissureFountainCarriesItsSegmentsAtVersion10() throws IOException {
-        assertEquals(10, VisualProtocol.VERSION);
+    void aFissureFountainCarriesItsSegments() throws IOException {
         VentVisual rift = sample().vents().get(2);
         VentVisual back = ((VolcanoVisual) VisualProtocol.decode(VisualProtocol.encode(new VolcanoVisual("v", 0, List.of(rift))))).vents().get(0);
         assertEquals(rift.fountain(), back.fountain());
         assertEquals(3, back.fountain().segments().size());
         assertEquals(0.6f, back.fountain().segments().get(1).share());
-        // a pipe's fountain has none, and costs one byte more than at version 9
+        // a pipe's fountain has none
         VentVisual pipe = sample().vents().get(0);
         assertTrue(((VolcanoVisual) VisualProtocol.decode(VisualProtocol.encode(new VolcanoVisual("v", 0, List.of(pipe))))).vents().get(0)
                 .fountain().segments().isEmpty());
@@ -109,8 +107,7 @@ class VisualProtocolTest {
     @Test
     void aStateOverTheMessageLimitIsRefused() {
         List<LavaCell> cells = java.util.Collections.nCopies(VisualProtocol.MAX_MESSAGE / 9 + 1, new LavaCell(0, 0, 0, 1, 1000, 0));
-        VentVisual vent = new VentVisual("main", 0, 64, 0, 3, true, null, new UnrestVisual(0, 0, 0, 0), null, null,
-                List.of(), cells);
+        VentVisual vent = new VentVisual("main", 0, 64, 0, 3, true, null, new UnrestVisual(0, 0, 0, 0), null, null, cells);
         assertThrows(IllegalArgumentException.class, () -> VisualProtocol.encode(new VolcanoVisual("v", 0, List.of(vent))));
     }
 
@@ -160,7 +157,36 @@ class VisualProtocolTest {
                 new GasState(42L, 4, 3, 5, 2, 2, four.clone(), four.clone(), four.clone(), four.clone()),
                 new FeaturesState(List.of(new FeaturesState.Feature(5, 3, 1, 70, -2), new FeaturesState.Feature(1, 0, -9, 64, 9))),
                 new EffectsState(List.of(new EffectsState.Effect(1, 4, 66, 4, 0.003f))),
-                new InspectCells(-16, 20, 42, 5, 3, overlay));
+                new InspectCells(-16, 20, 42, 5, 3, overlay),
+                pdc());
+    }
+
+    /** Density currents near a player: a cell with both layers, one with only the surge, one plume (products P13d). */
+    static PdcState pdc() {
+        Plume plume = sample().vents().get(0).plume();
+        return new PdcState(4, List.of(new PdcState.Cell(1234564, -7654324, 181, 2.5f, 31.5f, 12, 4.75f),
+                new PdcState.Cell(-8, 12, -64, 0, 0, 6.5f, 0.9f)), List.of(new PdcState.CoPlume(1234600.5, 190, -7654300.25, plume)));
+    }
+
+    @Test
+    void densityCurrentsSurviveTheWireAtVersion11() throws IOException {
+        assertEquals(11, VisualProtocol.VERSION);
+        PdcState pdc = pdc();
+        byte[] bytes = VisualProtocol.encode(pdc);
+        assertEquals(VisualProtocol.PDC, bytes[0]);
+        assertEquals(pdc, VisualProtocol.decode(bytes));
+        assertArrayEquals(bytes, VisualProtocol.encode(VisualProtocol.decode(bytes)));
+        assertEquals(new PdcState(4, List.of(), List.of()), VisualProtocol.decode(VisualProtocol.encode(new PdcState(4, List.of(), List.of()))));
+        // a cell is 26 bytes on the wire
+        byte[] one = VisualProtocol.encode(new PdcState(4, List.of(pdc.cells().get(0)), List.of()));
+        byte[] none = VisualProtocol.encode(new PdcState(4, List.of(), List.of()));
+        assertEquals(26, one.length - none.length);
+        for (int length = 0; length < bytes.length; length++) {
+            byte[] cut = Arrays.copyOf(bytes, length);
+            assertThrows(IOException.class, () -> VisualProtocol.decode(cut));
+        }
+        assertThrows(IllegalArgumentException.class, () -> new PdcState(4, java.util.Collections.nCopies(VisualProtocol.MAX_PDC_CELLS + 1,
+                pdc.cells().get(1)), List.of()));
     }
 
     @Test
@@ -196,8 +222,7 @@ class VisualProtocolTest {
     private static VolcanoVisual big() {
         List<LavaCell> cells = new java.util.ArrayList<>();
         for (int i = 0; i < 3 * 1024 * 1024 / 9; i++) cells.add(new LavaCell(i % 1000 - 500, i % 61 - 30, i / 1000 % 1000 - 500, 1, 1000, 0.5f));
-        VentVisual vent = new VentVisual("main", 0, 64, 0, 3, true, null, new UnrestVisual(0, 0, 0, 0), null, null,
-                List.of(), cells);
+        VentVisual vent = new VentVisual("main", 0, 64, 0, 3, true, null, new UnrestVisual(0, 0, 0, 0), null, null, cells);
         return new VolcanoVisual("big", 7, List.of(vent));
     }
 

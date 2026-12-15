@@ -66,8 +66,8 @@ public final class VisualFeed {
     }
 
     /**
-     * What a host adds to a vent's state from engines only it has (the Paper plugin's ash and
-     * flows, its crater). Called under the world lock while a state is built.
+     * What a host adds to a vent's state from engines only it has (the Paper plugin's style and
+     * crater). Called under the world lock while a state is built.
      */
     public interface Extras {
         void vent(WorldVolcano volcano, WorldVolcano.Vent vent, VentExtras out);
@@ -83,14 +83,12 @@ public final class VisualFeed {
         /** Null: the core's. */
         public Boolean erupting;
         public EruptionClassifier.Style style;
-        public final List<VentVisual.PdcFront> pdcs = new ArrayList<>();
 
         void clear() {
             craterRadius = Float.NaN;
             alertLevel = -1;
             erupting = null;
             style = null;
-            pdcs.clear();
         }
     }
 
@@ -348,6 +346,7 @@ public final class VisualFeed {
                 int phase = (int) (tick + (v.id.hashCode() & 0x7fff));
                 double range = v.viewBlocks() + MARGIN_BLOCKS;
                 if (phase % STATE_TICKS == 0) states(v, range);
+                if (phase % STATE_TICKS == 0) pdc(v, range);
                 if (phase % PALETTE_TICKS == 0) palette(v, range);
                 if (effectCount > 0) effects(v, range);
                 if (!bombLaunches.isEmpty()) bombs(v, range);
@@ -371,22 +370,49 @@ public final class VisualFeed {
 
     /** A vent's column as the wire carries it: blocks from the vent's top, the umbrella as old as its feeding. */
     static VentVisual.Plume plume(VentOutput out, ConduitState c, Plumbing plumbing, GeoScale scale) {
-        me.alex4386.typhon.core.physics.Column.Result col = out.column;
+        return plume(out.column, out.ashKgPerS, out.columnGasKgPerS, out.columnWaterKgPerS, c.umbrellaAgeS, plumbing.conduitConfig().umbrellaShape,
+                scale.horizontalMetresPerBlock());
+    }
+
+    /**
+     * A solved column as the wire carries it: blocks from its source, the umbrella {@code umbrellaAgeS} old with spreading
+     * shape λ; the gas and the external water it carries (kg/s) give its steam share.
+     */
+    public static VentVisual.Plume plume(me.alex4386.typhon.core.physics.Column.Result col, double ashKgPerS, double gasKgPerS, double waterKgPerS,
+            double umbrellaAgeS, double lambda, double metresPerBlock) {
         float[] line = col.centreline();
         List<VentVisual.PlumePoint> points = new ArrayList<>(line.length / 4);
         for (int i = 0; i < line.length; i += 4) {
-            points.add(new VentVisual.PlumePoint((float) scale.metresToBlocks(line[i]), (float) scale.metresToBlocks(line[i + 2]),
-                    (float) scale.metresToBlocks(line[i + 1]), (float) scale.metresToBlocks(line[i + 3]),
-                    (float) col.ashKgPerM3(i / 4, out.ashKgPerS)));
+            points.add(new VentVisual.PlumePoint((float) (line[i] / metresPerBlock), (float) (line[i + 2] / metresPerBlock),
+                    (float) (line[i + 1] / metresPerBlock), (float) (line[i + 3] / metresPerBlock), (float) col.ashKgPerM3(i / 4, ashKgPerS)));
         }
-        double lambda = plumbing.conduitConfig().umbrellaShape;
-        double gas = out.columnGasKgPerS + out.columnWaterKgPerS;
-        return new VentVisual.Plume((float) scale.metresToBlocks(col.topM()), (float) scale.metresToBlocks(col.neutralM()),
-                (float) scale.metresToBlocks(col.sourceRadiusM()), (float) out.ashKgPerS, (float) col.collapseShare(),
-                (float) (col.sourceTemperatureK() - 273.15), (float) scale.metresToBlocks(col.umbrellaRadiusM(c.umbrellaAgeS, lambda)),
-                (float) scale.metresToBlocks(col.umbrellaThicknessM()), (float) scale.metresToBlocks(col.windXMPerS()),
-                (float) scale.metresToBlocks(col.windZMPerS()), (float) (gas > 0 ? out.columnWaterKgPerS / gas : 0),
-                (float) col.extinctionM2PerKg(), (float) scale.horizontalMetresPerBlock(), points);
+        double gas = gasKgPerS + waterKgPerS;
+        return new VentVisual.Plume((float) (col.topM() / metresPerBlock), (float) (col.neutralM() / metresPerBlock),
+                (float) (col.sourceRadiusM() / metresPerBlock), (float) ashKgPerS, (float) col.collapseShare(),
+                (float) (col.sourceTemperatureK() - 273.15), (float) (col.umbrellaRadiusM(umbrellaAgeS, lambda) / metresPerBlock),
+                (float) (col.umbrellaThicknessM() / metresPerBlock), (float) (col.windXMPerS() / metresPerBlock),
+                (float) (col.windZMPerS() / metresPerBlock), (float) (gas > 0 ? waterKgPerS / gas : 0),
+                (float) col.extinctionM2PerKg(), (float) metresPerBlock, points);
+    }
+
+    /**
+     * The density currents being drawn near a player (products P13d), with the states: sent when they changed; once
+     * nothing is drawn near them, one empty message clears what they had.
+     */
+    private void pdc(Viewer v, double range) {
+        me.alex4386.typhon.core.products.pdc.PdcDisplay display = runtime.pdcDisplay;
+        PdcState state = display == null ? null : display.state(v.x(), v.z(), range, runtime.clockS());
+        long key = key(VisualProtocol.PDC, 0);
+        if (state == null) {
+            if (!v.sent.containsKey(key)) return;
+            state = new PdcState(me.alex4386.typhon.core.products.pdc.DenseLayer.BLOCKS_PER_CELL, List.of(), List.of());
+            byte[] bytes = VisualProtocol.encode(state);
+            v.sent.remove(key);
+            queuedBytes[VisualProtocol.PDC] += bytes.length;
+            v.queue(key, STATE * 100_000, bytes);
+            return;
+        }
+        queueChanged(v, STATE, 0, 0, state);
     }
 
     private void states(Viewer v, double range) {
@@ -435,7 +461,7 @@ public final class VisualFeed {
                     Float.isNaN(extra.craterRadius) ? radius : extra.craterRadius, erupting, style,
                     new VentVisual.UnrestVisual(extra.alertLevel >= 0 ? extra.alertLevel : alert, (float) unrest.quakesPerDay(),
                             (float) unrest.upliftM(), (float) unrest.gasFluxKgPerS()),
-                    plume, fountain, List.copyOf(extra.pdcs), cells));
+                    plume, fountain, cells));
         }
         return new VolcanoVisual(volcano.name(), tick, vents);
     }

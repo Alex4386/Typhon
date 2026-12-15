@@ -39,6 +39,10 @@ import java.util.Collection;
  * {@link #FOG_END_BLOCKS} distance. A chunk gets the level whose end is the shortest that is still no shorter
  * than its visibility in blocks (the world's metres per block): the fog shown never hides more than the ash does.
  *
+ * <p>Density currents (products plan P13d): where a surge passed the cell at a chunk's centre, the ash it holds or
+ * leaves near the ground ({@code pdc.PdcAir}) is added to the tephra's, while the passages are published
+ * ({@link #passages}).
+ *
  * <p>Chunks within each player's view are sampled round robin within the products engine's budget, the
  * round's chunks found as it goes; a chunk whose ash is gone is cleared. On the world thread.
  */
@@ -150,11 +154,23 @@ public final class AshAir {
     private boolean inRound;
     /** Chunks sampled since this was made. */
     public long sampled;
+    /** The world clock the passages of density currents are read at; null: they are not read. */
+    private java.util.function.DoubleSupplier clock;
 
     public AshAir(Tephra tephra, FieldView view, World world) {
         this.tephra = tephra;
         this.view = view;
         this.world = world;
+    }
+
+    /** Adds the ash density currents leave near the ground, read from the view's passages at this world clock (s). */
+    public void passages(java.util.function.DoubleSupplier clockS) {
+        this.clock = clockS;
+    }
+
+    /** Whether a published surge may still hold ash near the ground now. */
+    private boolean surgeAsh() {
+        return clock != null && view.passageAshUntilS() > clock.getAsDouble();
     }
 
     /**
@@ -187,7 +203,7 @@ public final class AshAir {
         inRound = true;
         viewer = ring = along = 0;
         int n = 0;
-        if (tephra.inAir() > 0) {
+        if (tephra.inAir() > 0 || surgeAsh()) {
             Collection<DisplayViewer> viewers = world.viewers();
             if (roundX.length < viewers.size()) {
                 roundX = new int[viewers.size()];
@@ -241,6 +257,7 @@ public final class AshAir {
     private void sample(int cx, int cz) {
         int x = (cx << 4) + 8, z = (cz << 4) + 8;
         tephra.air(x, z, sample);
+        if (clock != null) me.alex4386.typhon.core.products.pdc.PdcAir.add(view.passage(x, z), clock.getAsDouble(), sample);
         sampled++;
         long key = Keys.column(cx, cz);
         if (!(sample[Tephra.AIR_KG] > 0)) {

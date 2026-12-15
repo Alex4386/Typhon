@@ -16,10 +16,9 @@ import java.util.List;
  */
 public record VentVisual(String name, double x, double y, double z, float craterRadius, boolean erupting,
         EruptionClassifier.Style style, UnrestVisual unrest, Plume plume, Fountain fountain,
-        List<PdcFront> pdcs, List<LavaCell> lava) {
+        List<LavaCell> lava) {
 
     public VentVisual {
-        pdcs = List.copyOf(pdcs);
         lava = List.copyOf(lava);
     }
 
@@ -86,9 +85,6 @@ public record VentVisual(String name, double x, double y, double z, float crater
      * @param strike direction of the strike: along (cos, sin) in (x, z) (radians)
      */
     public record CurtainSegment(float dx, float dz, float share, float halfLength, float strike) {}
-
-    /** The head of a pyroclastic density current. */
-    public record PdcFront(float dx, float dy, float dz, float radius, float temperatureC) {}
 
     /**
      * One column of the lava field. The values are snapped to what the wire carries (9 bytes a cell).

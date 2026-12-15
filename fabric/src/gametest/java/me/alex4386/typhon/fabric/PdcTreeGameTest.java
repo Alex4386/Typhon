@@ -26,7 +26,7 @@ public class PdcTreeGameTest {
 
     /** A dense layer passing a cell: its speed (m/s), 30 m deep, 1000 kg/m³, flowing toward +x, at 400 °C. */
     private static FieldView.Current dense(double speed) {
-        return new FieldView.Current(0, 10, (float) speed, 30, 1000, (float) speed, 0, 400, Double.NaN, Double.NaN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        return new FieldView.Current(0, 10, (float) speed, 30, 1000, (float) speed, 0, 400, Double.NaN, Double.NaN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     }
 
     private static void publish(WorldRuntime runtime, BlockPos at, FieldView.Current c) {

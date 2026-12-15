@@ -132,6 +132,13 @@ public final class ColumnRenderer {
                 columns.add(new Column(vent, plume, dx * dx + dy * dy + dz * dz));
             }
         }
+        // the co-PDC plumes rising from density currents: columns like a vent's (products P13d)
+        for (VentVisual vent : TyphonClient.coPlumes()) {
+            VentVisual.Plume plume = vent.plume();
+            if (plume == null || plume.centreline().size() < 2) continue;
+            double dx = vent.x() - cx, dy = vent.y() - cy, dz = vent.z() - cz;
+            columns.add(new Column(vent, plume, dx * dx + dy * dy + dz * dz));
+        }
         if (columns.isEmpty()) return;
         columns.sort(Comparator.comparingDouble(Column::distanceSq));
         if (columns.size() > MAX_COLUMNS) columns = columns.subList(0, MAX_COLUMNS);

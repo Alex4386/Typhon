@@ -147,13 +147,13 @@ public final class FieldView {
      * <p>The dense layer at its pressure peak: speed u (m/s), thickness h (m), bulk density ρd (kg/m³), its vector
      * (m/s) and temperature (°C). The surge at its pressure peak, all from one solver step: density ρs (kg/m³), speed |v|
      * (m/s), thickness hs (m), its vector (m/s); its particles' settling speed w_t (m/s) at ρs, the gas density ρg and the
-     * particle density ρp (kg/m³), its drag a2 and temperature (°C). {@code products.pdc.Impact} turns these into
-     * loads.
+     * particle density ρp (kg/m³), its drag a2, temperature (°C) and particle diameter (m). {@code products.pdc.Impact}
+     * turns these into loads.
      */
     public record Current(double denseArrivalS, double denseEndS, float denseSpeed, float denseThicknessM, float denseDensity, float denseX,
                           float denseZ, float denseC, double surgeArrivalS, double surgeEndS, float surgeDensity, float surgeSpeed,
                           float surgeThicknessM, float surgeX, float surgeZ, float settlingMPerS, float gasDensity, float particleDensity,
-                          float surgeDrag, float surgeC) {
+                          float surgeDrag, float surgeC, float surgeDiameterM) {
         /** The earliest arrival of either layer (s), NaN where neither came. */
         public double arrivalS() {
             return denseArrivalS == denseArrivalS ? surgeArrivalS == surgeArrivalS ? Math.min(denseArrivalS, surgeArrivalS) : denseArrivalS
@@ -169,6 +169,16 @@ public final class FieldView {
     /** Density currents' passages per chunk, one per value ({@link #index}); null entries where none. As {@link #chunks}. */
     private volatile Long2ObjectOpenHashMap<Current[]> currents = new Long2ObjectOpenHashMap<>();
     private final Long2ObjectOpenHashMap<Current[]> currentsPending = new Long2ObjectOpenHashMap<>();
+
+    /**
+     * The latest world time (s) a published surge may still hold ash at the ground: its end, plus the time its top takes to
+     * settle there ({@code products.pdc.PdcAir#clearedS} at the ground). Callable from any thread.
+     */
+    private volatile double passageAshUntilS = Double.NEGATIVE_INFINITY;
+
+    public double passageAshUntilS() {
+        return passageAshUntilS;
+    }
 
     /** The last density current that passed the cell holding a column, or null. Callable from any thread. */
     public Current passage(int x, int z) {
@@ -191,6 +201,10 @@ public final class FieldView {
             currentsPending.put(key, cells = old == null ? new Current[VALUES] : old.clone());
         }
         cells[index(x, z)] = c;
+        if (c != null && c.surgeSpeed() > 0) {
+            double until = c.surgeEndS() + (c.settlingMPerS() > 0 ? c.surgeThicknessM() / c.settlingMPerS() : 0);
+            if (until > passageAshUntilS) passageAshUntilS = until;
+        }
     }
 
     /** Acid gas (SO2 and H2S) the ground of a column has taken (ppm·s). Callable from any thread. */

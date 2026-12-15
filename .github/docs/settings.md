@@ -147,6 +147,8 @@ Every setting is looked up through four layers:
 | `display.bombTrueSize` | 0 (off) | toggle | live | global | Off: a bomb is drawn one block per metre of its size, like players. On: at the world's scale, so mostly smaller than a block. |
 | `display.bombLandingWait` | 1 (on) | toggle | live | global | Whether the deposit block where a drawn bomb lands waits until the bomb is seen landing. |
 | `display.fountainPieces` | 16 | displays | live | global | Most glowing blocks a lava fountain is drawn with for players without the mod. A fissure's curtain of fire gets one per segment; a longer fissure has neighbouring segments merged to fit. 0 draws none. |
+| `display.pdcPuffs` | 128 | displays | live | global | Most grey puffs drawn at once for the ash clouds of pyroclastic density currents, for players without the mod. A puff stands where the cloud passes, as high as the cloud, and goes when it has passed. 0 draws none. |
+| `display.pdcTimeScale` | 0 | s/s | live | global | Slows down how pyroclastic density currents are drawn: screen seconds per physical second. Only the drawing is slowed; what a current buries, fells, breaks and burns happens at the world clock. 0 draws them at the world clock. |
 
 There is one physical clock per world, running at `scale.time`. A speed multiplier scales the coefficients of its own process (for `speed.heatConduction`, the conductivity of rock), never the elapsed time, so two multipliers never compound. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
 
@@ -241,6 +243,8 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `display.bombTimeScale` | 0 to 20 |
 | `display.bombsPerTick` | 0 to 64 |
 | `display.fountainPieces` | 0 to 64 |
+| `display.pdcPuffs` | 0 to 1024 |
+| `display.pdcTimeScale` | 0 to 20 |
 | `scale.sulfurDisplayThickness` | 0.0001 to 1000 |
 | `effects.treeSize` | `real`, `apparent`, `world` |
 | `effects.copperDose` | 1 to 1e12 |

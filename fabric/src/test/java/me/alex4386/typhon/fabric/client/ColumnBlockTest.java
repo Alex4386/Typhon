@@ -15,7 +15,7 @@ class ColumnBlockTest {
 
     static VentVisual vent(VentVisual.Plume plume) {
         return new VentVisual("main", 1000.5, 80, -2000.25, 10, true, null, new VentVisual.UnrestVisual(0, 0, 0, 0),
-                plume, null, List.of(), List.of());
+                plume, null, List.of());
     }
 
     /** A column 1600 blocks high bent 200 blocks east, ash thinning upwards, umbrella at H_b 1200. */

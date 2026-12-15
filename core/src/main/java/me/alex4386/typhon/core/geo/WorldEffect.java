@@ -2,7 +2,8 @@ package me.alex4386.typhon.core.geo;
 
 /**
  * Something a host shows or plays at a place without changing a block there: particles, a sound.
- * {@link Geothermal} makes them for what is near a player, the products' lightning wherever a plume is charged; a host draws them its own way, on a
+ * {@link Geothermal} makes them for what is near a player, the products' lightning wherever a plume is charged, the density
+ * currents' display where a dense layer moves near a player; a host draws them its own way, on a
  * thread that owns the place.
  */
 public enum WorldEffect {
@@ -38,7 +39,12 @@ public enum WorldEffect {
      * rods (when {@code effects.lightningStrikes} is on). x, z: the column; y: the vent's top (the host
      * strikes the highest block there, or a rod or mob by its own rules); intensity: the strikes it stands for.
      */
-    STRIKE;
+    STRIKE,
+    /**
+     * Smoke where the dense layer of a pyroclastic density current moves (products plan P13d). x and z: the lowest
+     * corner of the cell; y: its floor; intensity: the side of the cell in blocks. Visual only.
+     */
+    PDC_SMOKE;
 
     /** Where a host takes the effects from ({@link Geothermal#drainEffects}). */
     public interface Sink {

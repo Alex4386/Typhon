@@ -10,6 +10,7 @@ import me.alex4386.typhon.core.visual.InspectCells;
 import me.alex4386.typhon.core.visual.InspectState;
 import me.alex4386.typhon.core.visual.MagmaCellsState;
 import me.alex4386.typhon.core.visual.PaletteSection;
+import me.alex4386.typhon.core.visual.PdcState;
 import me.alex4386.typhon.core.visual.PlumbingState;
 import me.alex4386.typhon.core.visual.Reassembler;
 import me.alex4386.typhon.core.visual.VentVisual;
@@ -46,8 +47,9 @@ import java.util.Random;
  *
  * Drawn so far: the eruption column and its umbrella as a raymarched volume ({@link ColumnRenderer}; as particles
  * along the solved centreline where that pass is off), the lava fountain as particles, the bombs ({@link ClientBombs}), the inspect panel
- * ({@link InspectHud}), and the mod's blocks in place of a server's stand-ins ({@link ClientPalette}).
- * Not drawn: pyroclastic flows and lava cells, and the subsurface streams (plumbing, magma cells, heat slices, gas), the features and the effects, although
+ * ({@link InspectHud}), the mod's blocks in place of a server's stand-ins ({@link ClientPalette}), and density currents: their
+ * cells as particles, their co-PDC plumes as columns ({@link #pdc}).
+ * Not drawn: lava cells, and the subsurface streams (plumbing, magma cells, heat slices, gas), the features and the effects, although
  * they are received and kept ({@link #subsurface}) for the screens and renderers of later stages.
  */
 public final class TyphonClient implements ClientModInitializer {
@@ -75,6 +77,10 @@ public final class TyphonClient implements ClientModInitializer {
     public static final Map<Long, GasState> gas = new java.util.HashMap<>();
     public static FeaturesState features;
     public static EffectsState effects;
+    /** The density currents last sent ({@code PDC}), or null, and their co-PDC plumes as vents the column renderer draws. */
+    public static PdcState pdc;
+    private static List<VentVisual> coPlumes = List.of();
+    private static long pdcAt;
     private static final Reassembler parts = new Reassembler();
 
     private static boolean helloPending = false;
@@ -132,6 +138,16 @@ public final class TyphonClient implements ClientModInitializer {
                 case BombsState b -> {
                     if (config.render) ClientBombs.received(Minecraft.getInstance().level, b);
                 }
+                case PdcState p -> {
+                    boolean none = p.cells().isEmpty() && p.plumes().isEmpty();
+                    pdc = none ? null : p;
+                    pdcAt = ticks;
+                    java.util.ArrayList<VentVisual> vents = new java.util.ArrayList<>(p.plumes().size());
+                    for (PdcState.CoPlume c : p.plumes())
+                        vents.add(new VentVisual("co-pdc", c.x(), c.y(), c.z(), c.plume().baseRadius(), true, null,
+                                new VentVisual.UnrestVisual(0, 0, 0, 0), c.plume(), null, List.of()));
+                    coPlumes = List.copyOf(vents);
+                }
                 default -> {} // nothing else is sent to a client
             }
         } catch (IOException e) {
@@ -139,7 +155,7 @@ public final class TyphonClient implements ClientModInitializer {
         }
     }
 
-    /** Forgets the subsurface streams: another server or dimension. */
+    /** Forgets the subsurface streams and the density currents: another server or dimension. */
     private static void subsurface() {
         plumbing.clear();
         magma.clear();
@@ -147,6 +163,13 @@ public final class TyphonClient implements ClientModInitializer {
         gas.clear();
         features = null;
         effects = null;
+        pdc = null;
+        coPlumes = List.of();
+    }
+
+    /** The co-PDC plumes now, as vents: the column renderer and the particle fallback draw them as a vent's column. */
+    public static List<VentVisual> coPlumes() {
+        return coPlumes;
     }
 
     /** Drops what was kept for another dimension (or none): it is at that one's coordinates. */
@@ -187,6 +210,10 @@ public final class TyphonClient implements ClientModInitializer {
         ticks++;
         InspectHud.keys(ticks);
         volcanoes.values().removeIf(received -> ticks - received.atTick() > STALE_TICKS);
+        if (pdc != null && ticks - pdcAt > STALE_TICKS) {
+            pdc = null;
+            coPlumes = List.of();
+        }
         ClientBombs.tick(level);
         if (!config.render) return;
 
@@ -201,6 +228,31 @@ public final class TyphonClient implements ClientModInitializer {
                     if (vent.fountain().segments().isEmpty()) column(level, ParticleTypes.FLAME, vent, vent.fountain().height(), vent.craterRadius(), 0, 0.1);
                     else curtain(level, vent, vent.fountain());
                 }
+            }
+        }
+        if (!volume) for (VentVisual plume : coPlumes) plume(level, plume, plume.plume());
+        if (pdc != null) currents(level, pdc);
+    }
+
+    /**
+     * The cells a density current is passing, as particles spread over them: grey ash up to the surge's height, thicker
+     * where it is denser, and dark smoke low over the dense layer. {@code plumeParticlesPerTick} in all, shared by the cells.
+     */
+    private static void currents(ClientLevel level, PdcState state) {
+        List<PdcState.Cell> cells = state.cells();
+        if (cells.isEmpty()) return;
+        int side = state.cellBlocks();
+        for (int i = 0; i < config.plumeParticlesPerTick; i++) {
+            PdcState.Cell c = cells.get(RANDOM.nextInt(cells.size()));
+            double x = c.x() + RANDOM.nextDouble() * side, z = c.z() + RANDOM.nextDouble() * side;
+            if (c.denseHeight() > 0 && (c.surgeHeight() <= 0 || RANDOM.nextBoolean())) {
+                level.addAlwaysVisibleParticle(ParticleTypes.LARGE_SMOKE, true, x, c.y() + 1 + RANDOM.nextDouble() * Math.max(1, c.denseHeight()), z,
+                        0, 0.02, 0);
+            } else if (c.surgeHeight() > 0) {
+                // a denser surge is drawn more often: a share by its density against a kilogram per cubic metre (presentation)
+                if (RANDOM.nextDouble() > Math.min(1, c.surgeDensity())) continue;
+                level.addAlwaysVisibleParticle(ParticleTypes.CAMPFIRE_COSY_SMOKE, true, x, c.y() + 1 + RANDOM.nextDouble() * c.surgeHeight(), z,
+                        0, 0.01, 0);
             }
         }
     }

@@ -118,6 +118,8 @@ public final class WorldRuntime implements AutoCloseable {
     public final me.alex4386.typhon.core.products.BombDisplay bombDisplay;
     /** Lava fountains as glowing displays for players without the mod, a fissure's per segment (products P10d). */
     public final me.alex4386.typhon.core.products.FountainDisplay fountainDisplay;
+    /** Density currents for players without the mod and the mod's {@code PDC} messages (products P13d). */
+    public final me.alex4386.typhon.core.products.pdc.PdcDisplay pdcDisplay;
     /** What bombs hit besides the ground: the hosts report players' blocks and players here (products plan P5). */
     public final me.alex4386.typhon.core.products.BombTargets bombTargets = new me.alex4386.typhon.core.products.BombTargets();
     /** The glass players placed, as hosts report it (products P13c): what the density currents break. */
@@ -518,6 +520,8 @@ public final class WorldRuntime implements AutoCloseable {
         this.bombDisplay = new me.alex4386.typhon.core.products.BombDisplay(displays, feed, lava.deposits, settings, this::tickCount, lava::clockS);
         products.bombs().display(bombDisplay);
         this.fountainDisplay = new me.alex4386.typhon.core.products.FountainDisplay(displays, settings);
+        this.pdcDisplay = new me.alex4386.typhon.core.products.pdc.PdcDisplay(displays, settings);
+        products.pdc().display(pdcDisplay);
         products.bombs().targets(bombTargets);
         // the ash in the air where players are: fog levels and what they breathe (products P9)
         products.air(new me.alex4386.typhon.core.products.AshAir(products.tephra(), view, new me.alex4386.typhon.core.products.AshAir.World() {
@@ -532,6 +536,8 @@ public final class WorldRuntime implements AutoCloseable {
                 return domain != null ? domain.scale.metresPerBlock() : settings.get(Settings.SCALE_HORIZONTAL);
             }
         }));
+        // and what density currents leave in it (products P13d)
+        products.air().passages(lava::clockS);
         this.inspect = new Inspector(this, fields, feed);
         this.radiant = new me.alex4386.typhon.core.radiant.RadiantField(new RadiantWorld());
         // either switch on: the sources are copied; ignition's own work only while its switch is on
@@ -915,6 +921,7 @@ public final class WorldRuntime implements AutoCloseable {
         left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
         bombDisplay.tick(tickCount);
         fountainDisplays();
+        pdcDisplay.tick(lava.clockS(), tickCount);
         // before the world's jobs: a source pass it starts gets this tick's share
         radiant.tick();
         displays.tick(tickCount, budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
@@ -959,6 +966,7 @@ public final class WorldRuntime implements AutoCloseable {
         };
         geo.drainEffects(both);
         products.lightning.drainEffects(both);
+        pdcDisplay.drainEffects(both);
     }
 
     /**

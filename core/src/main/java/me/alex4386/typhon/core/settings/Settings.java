@@ -548,6 +548,24 @@ public final class Settings {
             Apply.LIVE, Scope.GLOBAL, 0, 64, 16, "displays",
             "Most display entities a lava fountain is drawn with; a fissure's segments are merged to fit (0: none drawn)"));
 
+    /**
+     * Most puffs standing for the surges of density currents at once, for players without the mod (products P13d): one
+     * grey block display per {@code PdcDisplay.STRIDE}² cells of a surge, from the cell's arrival to the end of its
+     * passage, as high as the surge. A presentation setting, flagged. 0 draws none.
+     */
+    public static final Setting DISPLAY_PDC_PUFFS = register(Setting.number("display.pdcPuffs",
+            Apply.LIVE, Scope.GLOBAL, 0, 1024, 128, "displays",
+            "Most display entities the surges of density currents are drawn with at once (0: none drawn)"));
+
+    /**
+     * Display time dilation of density currents (decision D4): screen seconds per physical second of a current, as
+     * {@code display.bombTimeScale}. Only the drawing is slowed: the deposits, the alterations and the harm stay on the
+     * world clock. Never faster than the world clock; 0 (the default) shows the world clock.
+     */
+    public static final Setting DISPLAY_PDC_TIME_SCALE = register(Setting.number("display.pdcTimeScale",
+            Apply.LIVE, Scope.GLOBAL, 0, 20, 0, "s/s",
+            "Screen seconds a density current is drawn over per physical second of it (0: the world clock)"));
+
     private Settings() {}
 
     /**
