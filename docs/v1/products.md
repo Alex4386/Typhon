@@ -2359,10 +2359,11 @@ Built so far:
 
 - R1, the pure physics (`heat/SurfaceBalance`, `radiant/Radiance`, `RadianceTest`).
 - R2, the source set, section store, reach, shielding and receiver flux (`radiant/RadianceSources`,
-  `RadiantSections`, `RadiantField` on `WorldRuntime.radiant`, `RadiantFieldTest`). It does nothing
-  in a running world yet: its gate is off until R3 and R4 wire the settings.
+  `RadiantSections`, `RadiantField` on `WorldRuntime.radiant`, `RadiantFieldTest`).
+- R3, harm to players and mobs (`radiant/RadiantHarm`, `RadiantHarmTest`, `effects.radiantHarm`, the
+  damage type, both hosts). The gate now follows `effects.radiantHarm`.
 
-No harm, ignition or settings yet.
+No ignition yet.
 
 Research: `typhon-papers/RadiantHeat-lava-radiance-summary.md`,
 `RadiantHeat-thresholds-summary.md`, `RadiantHeat-originals-notes.md`, `Flynn1992-thesis-notes.md`
@@ -2651,6 +2652,27 @@ exposed entity and applies the `Result`.
   only: the time to the first-degree dose (105 TDU) must not be longer than it over
   2.5–100 kW/m². NFPA's "burn" read as first degree is **chosen**. Against second degree
   (290 TDU) the dose model is slower at every flux (46 s against 36.5 s at 4 kW/m²).
+- Built in R3 (changed from or added to the design above):
+  - The gate on `RadiantField` is set in `WorldRuntime` to `effects.radiantHarm`; R4 adds the
+    other switch.
+  - A look asks for the flux at the entity's middle (feet + half its height), keyed by its entity
+    id, and reads the last answer. No answer yet means no reading and no step: the dose's clock is
+    not moved.
+  - A new `Dose` has no earlier look, so its first look adds nothing. The cue fires in that look;
+    the dose comes one look (one real second) later. In clock time the cue still does not lead.
+  - "Each armour piece" is any item worn in that slot (a pumpkin or a respirator counts).
+    **Chosen**.
+  - Fire immunity on Paper is read through `paper-nms` (`FireImmunity`): Paper's API has no call
+    for it.
+  - Stage effects last 40 ticks and are given again at each look while the stage holds.
+  - The cue is a fire-extinguish hiss and white smoke at the player, for players only.
+  - The damage type copies vanilla `on_fire`: effects "burning", exhaustion 0, scaling
+    "when_caused_by_living_non_player". Where the type is missing, vanilla `on_fire` is used.
+  - Paper keeps doses by world and UUID, Fabric by level and entity.
+  - Flag: each answer batch publishes only its own keys. On Folia, looks of players in different
+    regions can fall into different batches, so a look may find no answer and skip its step.
+  - Results (`RadiantHarmTest`): at 4 kW/m², first degree 16.5 s, second 45.7 s, third 157 s,
+    death 375 s.
 
 #### Setting blocks alight (`effects.radiantIgnition`)
 

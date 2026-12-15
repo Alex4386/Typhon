@@ -107,7 +107,8 @@ public final class RadiantField {
 
     /**
      * Whether either radiant switch is on ({@code effects.radiantHarm}, {@code effects.radiantIgnition}).
-     * False until R3 and R4 point it at the settings. Read on the world's thread.
+     * False here; {@code WorldRuntime} points it at {@code effects.radiantHarm} (R3; R4 adds the other).
+     * Read on the world's thread.
      */
     public volatile BooleanSupplier gate = () -> false;
     public final RadiantSections sections;

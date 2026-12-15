@@ -47,6 +47,7 @@ public final class TyphonDataGenerator implements DataGeneratorEntrypoint {
         pack.addProvider(Lang::new);
         pack.addProvider(Loot::new);
         pack.addProvider((FabricPackOutput output) -> new AshFogData(output));
+        pack.addProvider((FabricPackOutput output) -> new RadiantHeatData(output));
         Blocks blocks = pack.addProvider(Blocks::new);
         pack.addProvider((FabricPackOutput output, CompletableFuture<HolderLookup.Provider> registries) -> new ItemTagsOf(output, registries, blocks));
     }
@@ -206,6 +207,45 @@ public final class TyphonDataGenerator implements DataGeneratorEntrypoint {
             tag(ConventionalBlockTags.IRON_ORES, TyphonDataGenerator::ironOre);
             tag(ConventionalBlockTags.ORES_IN_GROUND_STONE, id -> ore(id) && !darkHost(id));
             tag(ConventionalBlockTags.ORES_IN_GROUND_DEEPSLATE, id -> ore(id) && darkHost(id));
+        }
+    }
+
+    /**
+     * The damage type of radiant heat (products P29), {@code typhon:radiant_heat}, and its vanilla tags:
+     * {@code minecraft:is_fire}, so that Fire Resistance and fire-immune mobs keep it off (and Fire
+     * Protection cuts it, flagged), and {@code minecraft:bypasses_armor}, since armour is already in the
+     * dose's clothing factor. Its message is vanilla's "onFire", so vanilla clients show the death.
+     */
+    private static final class RadiantHeatData implements net.minecraft.data.DataProvider {
+        private final FabricPackOutput output;
+
+        RadiantHeatData(FabricPackOutput output) {
+            this.output = output;
+        }
+
+        @Override
+        public String getName() {
+            return "Typhon radiant heat damage type";
+        }
+
+        @Override
+        public CompletableFuture<?> run(net.minecraft.data.CachedOutput cache) {
+            java.nio.file.Path data = output.getOutputFolder(net.minecraft.data.PackOutput.Target.DATA_PACK);
+            com.google.gson.JsonObject type = new com.google.gson.JsonObject();
+            type.addProperty("effects", "burning");
+            type.addProperty("exhaustion", 0.0);
+            type.addProperty("message_id", "onFire");
+            type.addProperty("scaling", "when_caused_by_living_non_player");
+            List<CompletableFuture<?>> all = new java.util.ArrayList<>();
+            all.add(net.minecraft.data.DataProvider.saveStable(cache, type, data.resolve("typhon/damage_type/radiant_heat.json")));
+            for (String tag : new String[] {"is_fire", "bypasses_armor"}) {
+                com.google.gson.JsonObject t = new com.google.gson.JsonObject();
+                com.google.gson.JsonArray values = new com.google.gson.JsonArray();
+                values.add("typhon:radiant_heat");
+                t.add("values", values);
+                all.add(net.minecraft.data.DataProvider.saveStable(cache, t, data.resolve("minecraft/tags/damage_type/" + tag + ".json")));
+            }
+            return CompletableFuture.allOf(all.toArray(CompletableFuture[]::new));
         }
     }
 

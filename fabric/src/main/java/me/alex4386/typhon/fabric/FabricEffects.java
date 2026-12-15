@@ -6,6 +6,8 @@ import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.gas.GasHazard;
 import me.alex4386.typhon.core.products.Breathing;
+import me.alex4386.typhon.core.radiant.RadiantField;
+import me.alex4386.typhon.core.radiant.RadiantHarm;
 import me.alex4386.typhon.core.geo.EffectRules;
 import me.alex4386.typhon.core.geo.WorldEffect;
 import me.alex4386.typhon.core.settings.Settings;
@@ -15,15 +17,21 @@ import me.alex4386.typhon.fabric.mixin.ServerLevelLightningInvoker;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageType;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
@@ -119,27 +127,32 @@ public final class FabricEffects {
 
     // ---- once a second ----
 
-    /** Around each player of a dimension Typhon runs in: burn, gas and cooking. */
+    /** Around each player of a dimension Typhon runs in: burn, gas, cooking and radiant heat. */
     static void second(MinecraftServer server) {
         SEEN.clear();
+        long pass = ++radiantPass;
         for (ServerLevel level : server.getAllLevels()) {
             WorldRuntime runtime = runtime(level);
-            if (runtime == null || level.players().isEmpty()) continue;
+            if (runtime == null) continue;
+            Map<Entity, RadiantHarm.Dose> radiant = pruneRadiant(level, runtime, pass);
+            if (level.players().isEmpty()) continue;
             FieldView view = runtime.view();
             boolean burn = runtime.settings.enabled(Settings.EFFECTS_BURN), gas = runtime.settings.enabled(Settings.EFFECTS_GAS_DAMAGE);
             boolean irritation = runtime.settings.enabled(Settings.EFFECTS_ASH_IRRITATION);
             double cookDose = runtime.settings.get(Settings.EFFECTS_COOK_DOSE);
             for (ServerPlayer player : level.players()) {
                 breathe(level, player, view, runtime.clockS(), gas, irritation);
-                look(level, player, view, burn, gas, cookDose);
+                look(level, player, view, burn, gas, cookDose, runtime, radiant);
                 for (Entity entity : level.getEntities(player, player.getBoundingBox().inflate(REACH, REACH / 2, REACH)))
-                    look(level, entity, view, burn, gas, cookDose);
+                    look(level, entity, view, burn, gas, cookDose, runtime, radiant);
             }
         }
     }
 
-    private static void look(ServerLevel level, Entity entity, FieldView view, boolean burn, boolean gas, double cookDose) {
+    private static void look(ServerLevel level, Entity entity, FieldView view, boolean burn, boolean gas, double cookDose,
+            WorldRuntime runtime, Map<Entity, RadiantHarm.Dose> radiant) {
         if (!SEEN.add(entity)) return;
+        if (radiant != null && entity instanceof LivingEntity living) radiant(level, living, runtime, radiant);
         int x = entity.getBlockX(), y = entity.getBlockY(), z = entity.getBlockZ();
         float groundC = view.groundC(x, z);
         int gasLevel = view.gasLevel(x, y, z);
@@ -160,17 +173,97 @@ public final class FabricEffects {
         if (gas && EffectRules.inGas(above) && !(living instanceof ServerPlayer)) breathe(level, living, GasHazard.effect(gasLevel));
     }
 
+    // ---- radiant heat (products P29) ----
+
+    private static final ResourceKey<DamageType> RADIANT_HEAT = ResourceKey.create(Registries.DAMAGE_TYPE,
+            Identifier.fromNamespaceAndPath(TyphonMod.MOD_ID, "radiant_heat"));
+    /** Doses of radiant heat by level and entity, kept while the entity is exposed. */
+    private static final Map<ServerLevel, Map<Entity, RadiantHarm.Dose>> RADIANT = new IdentityHashMap<>();
+    /** The once-a-second passes so far: a dose not looked at in the last two is dropped. */
+    private static long radiantPass;
+
+    /**
+     * The level's doses, or null where {@code effects.radiantHarm} is off (its doses then go). Doses not
+     * looked at in the last two passes go.
+     */
+    private static Map<Entity, RadiantHarm.Dose> pruneRadiant(ServerLevel level, WorldRuntime runtime, long pass) {
+        if (!runtime.settings.enabled(Settings.EFFECTS_RADIANT_HARM)) {
+            RADIANT.remove(level);
+            return null;
+        }
+        Map<Entity, RadiantHarm.Dose> doses = RADIANT.computeIfAbsent(level, k -> new IdentityHashMap<>());
+        doses.values().removeIf(d -> d.mark < pass - 2);
+        return doses;
+    }
+
+    /** An entity died or left its level: its dose there goes. */
+    static void forget(Entity entity, ServerLevel from) {
+        Map<Entity, RadiantHarm.Dose> doses = RADIANT.get(from);
+        if (doses != null) doses.remove(entity);
+    }
+
+    /**
+     * One look of radiant heat at a living thing: asks the field for the flux at its middle, reads the
+     * last answer, and applies the dose's cue, damage and stage effects ({@link RadiantHarm}). Fire
+     * Resistance, fire-immune mobs and creative or spectating players take none.
+     */
+    private static void radiant(ServerLevel level, LivingEntity living, WorldRuntime runtime, Map<Entity, RadiantHarm.Dose> doses) {
+        if (!living.isAlive() || living.fireImmune() || living.hasEffect(MobEffects.FIRE_RESISTANCE)
+                || living instanceof ServerPlayer p && (p.isCreative() || p.isSpectator())) {
+            doses.remove(living);
+            return;
+        }
+        long key = living.getId();
+        runtime.radiant.request(key, living.getX(), living.getY() + living.getBbHeight() / 2, living.getZ());
+        RadiantField.Flux flux = runtime.radiant.flux(key);
+        if (flux == null) return; // not answered yet: no reading, no step
+        double through = RadiantHarm.transmitted(!living.getItemBySlot(EquipmentSlot.HEAD).isEmpty(),
+                !living.getItemBySlot(EquipmentSlot.CHEST).isEmpty(), !living.getItemBySlot(EquipmentSlot.LEGS).isEmpty(),
+                !living.getItemBySlot(EquipmentSlot.FEET).isEmpty());
+        RadiantHarm.Dose dose = doses.get(living);
+        if (dose == null) {
+            if (!(flux.skinWPerM2() * through / 1000 > RadiantHarm.NO_HARM_KW)) return;
+            dose = new RadiantHarm.Dose();
+            doses.put(living, dose);
+        }
+        dose.mark = radiantPass;
+        RadiantHarm.Result r = RadiantHarm.expose(dose, runtime.clockS(), runtime.tickCount(), flux.skinWPerM2(), through);
+        if (!r.exposed()) {
+            doses.remove(living);
+            return;
+        }
+        if (r.cue() && living instanceof ServerPlayer player) {
+            // a hiss and heat shimmer: the heat is past what a person can stand for long (presentation)
+            level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.FIRE_EXTINGUISH, SoundSource.PLAYERS, 0.5f, 1.6f);
+            level.sendParticles(ParticleTypes.WHITE_SMOKE, player.getX(), player.getY() + player.getBbHeight() / 2, player.getZ(),
+                    8, 0.4, 0.6, 0.4, 0.01);
+        }
+        if (r.harm() > 0) living.hurtServer(level, radiantHeat(level), (float) (living.getMaxHealth() * r.harm()));
+        if (r.stage() >= RadiantHarm.SECOND) living.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 40, 0, true, true));
+        if (r.stage() >= RadiantHarm.THIRD) living.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 40, 0, true, true));
+    }
+
+    /** The mod's {@code typhon:radiant_heat}; vanilla's on-fire where its data is missing. */
+    private static DamageSource radiantHeat(ServerLevel level) {
+        var types = level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE);
+        return new DamageSource(types.get(RADIANT_HEAT).orElseGet(() -> types.getOrThrow(DamageTypes.ON_FIRE)));
+    }
+
+    // ---- breathing and respirators (products P9) ----
+
     /** Each player's running dose of ash, kept while they are online. */
     private static final Map<java.util.UUID, Breathing.Dose> DOSES = new java.util.HashMap<>();
 
-    /** The player left: their dose goes. */
+    /** The player left: their doses go. */
     static void quit(ServerPlayer player) {
         DOSES.remove(player.getUUID());
+        for (Map<Entity, RadiantHarm.Dose> doses : RADIANT.values()) doses.remove(player);
     }
 
     /** The server stopped: a dose's clock is its world's, and the next world (single player) has its own. */
     static void clear() {
         DOSES.clear();
+        RADIANT.clear();
     }
 
     /**

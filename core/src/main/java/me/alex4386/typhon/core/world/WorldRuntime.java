@@ -434,6 +434,8 @@ public final class WorldRuntime implements AutoCloseable {
         }));
         this.inspect = new Inspector(this, fields, feed);
         this.radiant = new me.alex4386.typhon.core.radiant.RadiantField(new RadiantWorld());
+        // R4 adds effects.radiantIgnition: either switch on
+        radiant.gate = () -> settings.enabled(Settings.EFFECTS_RADIANT_HARM);
         engines.observe(radiant.sections);
         if (store != null) clockS = store.world().clockS();
         lava.clock(clockS);

@@ -244,6 +244,14 @@ public final class TyphonMod implements ModInitializer {
             FabricRemote.left(handler.player.getUUID());
         });
         FabricInspect.register();
+        // radiant heat (products P29): a dose ends with its entity's life or its level
+        net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (entity.level() instanceof ServerLevel level) FabricEffects.forget(entity, level);
+        });
+        net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register(
+                (player, from, to) -> FabricEffects.forget(player, from));
+        net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents.AFTER_ENTITY_CHANGE_LEVEL.register(
+                (original, moved, from, to) -> FabricEffects.forget(original, from));
 
         // A dimension's runtime lives as long as its level: opened when it loads, saved whenever the
         // server saves (never on a timer of our own), closed when it unloads.

@@ -13,9 +13,9 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * What the jar carries for products step P9: the paper-plugin.yml that names the bootstrapper, and the built-in
- * datapack it discovers (the ash-fog biomes and the vanilla respirator recipes the build copies from the Fabric
- * data generator). A missing piece would only show as an error at server start. The bootstrap itself and the
+ * What the jar carries for products steps P9 and P29: the paper-plugin.yml that names the bootstrapper, and the
+ * built-in datapack it discovers (the ash-fog biomes, the vanilla respirator recipes and the radiant-heat damage
+ * type with its vanilla tags, which the build copies from the Fabric data generator). A missing piece would only show as an error at server start. The bootstrap itself and the
  * breathing on players need a live server: they are not tested here.
  */
 class BuiltInDatapackTest {
@@ -52,5 +52,15 @@ class BuiltInDatapackTest {
             assertTrue(recipe.contains("\"damage_on_hurt\": false"), "blows do not wear a mask");
         }
         assertNull(BuiltInDatapackTest.class.getResource("/typhon_datapack/data/typhon/recipe/dust_mask.json"), "the mod's own recipes stay out");
+    }
+
+    @Test
+    void theDatapackCarriesTheRadiantHeatDamageTypeAndItsVanillaTags() throws IOException {
+        String type = read("/typhon_datapack/data/typhon/damage_type/radiant_heat.json");
+        assertTrue(type.contains("\"message_id\": \"onFire\""), "vanilla clients have the death message");
+        for (String tag : new String[] {"is_fire", "bypasses_armor"}) {
+            String values = read("/typhon_datapack/data/minecraft/tags/damage_type/" + tag + ".json");
+            assertTrue(values.contains("\"typhon:radiant_heat\""), tag);
+        }
     }
 }

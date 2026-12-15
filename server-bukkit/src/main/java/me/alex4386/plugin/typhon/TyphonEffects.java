@@ -8,6 +8,8 @@ import me.alex4386.typhon.core.gas.GasHazard;
 import me.alex4386.typhon.core.geo.EffectRules;
 import me.alex4386.typhon.core.geo.WorldEffect;
 import me.alex4386.typhon.core.products.Breathing;
+import me.alex4386.typhon.core.radiant.RadiantField;
+import me.alex4386.typhon.core.radiant.RadiantHarm;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.world.WorldRuntime;
@@ -23,6 +25,9 @@ import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.SoundCategory;
 import org.bukkit.World;
+import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.damage.DamageSource;
+import org.bukkit.damage.DamageType;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
@@ -33,6 +38,8 @@ import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockFormEvent;
 import org.bukkit.event.entity.CreatureSpawnEvent;
+import org.bukkit.event.entity.EntityDeathEvent;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataContainer;
@@ -58,7 +65,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * <li>a water or powder-snow bucket emptied where the ground boils water boils away;
  * <li>no mob spawns on ground above 50 °C or in gas at the nausea level;
  * <li>once a second, around each player: entities on hot ground catch fire, living things in the gas
- * are sickened or hurt, and food dropped on hot ground takes a heat dose until it is cooked.
+ * are sickened or hurt, food dropped on hot ground takes a heat dose until it is cooked, and living
+ * things take the dose of the heat radiated at them ({@link RadiantHarm}, {@code effects.radiantHarm}).
  * </ul>
  */
 public final class TyphonEffects implements Listener {
@@ -169,8 +177,11 @@ public final class TyphonEffects implements Listener {
 
     private static void second() {
         seen.clear();
+        long pass = ++radiantPass;
         for (World world : Bukkit.getWorlds()) {
-            if (TyphonWorlds.opened(world) == null) continue;
+            WorldRuntime opened = TyphonWorlds.opened(world);
+            if (opened == null) continue;
+            pruneRadiant(world, opened, pass);
             for (Player player : world.getPlayers()) {
                 // the entities near a player are the player's region's: looked at by its thread
                 if (TyphonMultithreading.isPaperMultithread) player.getScheduler().run(TyphonPlugin.plugin, task -> around(player), null);
@@ -189,12 +200,16 @@ public final class TyphonEffects implements Listener {
         double cookDose = settings.get(Settings.EFFECTS_COOK_DOSE);
         WorldRuntime runtime = TyphonWorlds.opened(world);
         if (runtime != null) breathe(player, view, runtime.clockS(), gas, settings.enabled(Settings.EFFECTS_ASH_IRRITATION));
-        look(player, view, burn, gas, cookDose);
-        for (Entity entity : player.getNearbyEntities(REACH, REACH / 2, REACH)) look(entity, view, burn, gas, cookDose);
+        Map<UUID, RadiantHarm.Dose> radiant = runtime != null && settings.enabled(Settings.EFFECTS_RADIANT_HARM)
+                ? radiantDoses.computeIfAbsent(world.getUID(), k -> new ConcurrentHashMap<>()) : null;
+        look(player, view, burn, gas, cookDose, runtime, radiant);
+        for (Entity entity : player.getNearbyEntities(REACH, REACH / 2, REACH)) look(entity, view, burn, gas, cookDose, runtime, radiant);
     }
 
-    private static void look(Entity entity, FieldView view, boolean burn, boolean gas, double cookDose) {
+    private static void look(Entity entity, FieldView view, boolean burn, boolean gas, double cookDose, WorldRuntime runtime,
+            Map<UUID, RadiantHarm.Dose> radiant) {
         if (!seen.add(entity.getUniqueId())) return;
+        if (radiant != null && entity instanceof LivingEntity living) radiant(living, runtime, radiant);
         Location at = entity.getLocation();
         int x = at.getBlockX(), y = at.getBlockY(), z = at.getBlockZ();
         float groundC = view.groundC(x, z);
@@ -215,6 +230,95 @@ public final class TyphonEffects implements Listener {
         if (gas && EffectRules.inGas(above) && !(living instanceof Player)) breathe(living, GasHazard.effect(gasLevel));
     }
 
+    // ---- radiant heat (products P29) ----
+
+    private static final NamespacedKey RADIANT_HEAT = NamespacedKey.fromString("typhon:radiant_heat");
+    /** Doses of radiant heat by world and entity, kept while the entity is exposed. */
+    private static final Map<UUID, Map<UUID, RadiantHarm.Dose>> radiantDoses = new ConcurrentHashMap<>();
+    /** The once-a-second passes so far: a dose not looked at in the last two is dropped. */
+    private static volatile long radiantPass;
+
+    /** The switch is off: the world's doses go. Otherwise doses not looked at in the last two passes go. */
+    private static void pruneRadiant(World world, WorldRuntime runtime, long pass) {
+        if (!runtime.settings.enabled(Settings.EFFECTS_RADIANT_HARM)) {
+            radiantDoses.remove(world.getUID());
+            return;
+        }
+        Map<UUID, RadiantHarm.Dose> doses = radiantDoses.get(world.getUID());
+        if (doses != null) doses.values().removeIf(d -> d.mark < pass - 2);
+    }
+
+    /** The entity died: its dose goes. */
+    @EventHandler
+    public void onDeath(EntityDeathEvent event) {
+        for (Map<UUID, RadiantHarm.Dose> doses : radiantDoses.values()) doses.remove(event.getEntity().getUniqueId());
+    }
+
+    /** A player changed world: the dose of the old one goes. */
+    @EventHandler
+    public void onChangedWorld(PlayerChangedWorldEvent event) {
+        Map<UUID, RadiantHarm.Dose> doses = radiantDoses.get(event.getFrom().getUID());
+        if (doses != null) doses.remove(event.getPlayer().getUniqueId());
+    }
+
+    /**
+     * One look of radiant heat at a living thing: asks the field for the flux at its middle, reads the
+     * last answer, and applies the dose's cue, damage and stage effects ({@link RadiantHarm}). Fire
+     * Resistance, fire-immune mobs and creative or spectating players take none. On the entity's thread.
+     */
+    private static void radiant(LivingEntity living, WorldRuntime runtime, Map<UUID, RadiantHarm.Dose> doses) {
+        UUID id = living.getUniqueId();
+        if (living.isDead() || living.hasPotionEffect(PotionEffectType.FIRE_RESISTANCE)
+                || me.alex4386.plugin.typhon.nms.FireImmunity.immune(living)
+                || living instanceof Player p && (p.getGameMode() == GameMode.CREATIVE || p.getGameMode() == GameMode.SPECTATOR)) {
+            doses.remove(id);
+            return;
+        }
+        long key = living.getEntityId();
+        Location at = living.getLocation();
+        runtime.radiant.request(key, at.getX(), at.getY() + living.getHeight() / 2, at.getZ());
+        RadiantField.Flux flux = runtime.radiant.flux(key);
+        if (flux == null) return; // not answered yet: no reading, no step
+        org.bukkit.inventory.EntityEquipment eq = living.getEquipment();
+        double through = eq == null ? 1 : RadiantHarm.transmitted(worn(eq.getHelmet()), worn(eq.getChestplate()),
+                worn(eq.getLeggings()), worn(eq.getBoots()));
+        RadiantHarm.Dose dose = doses.get(id);
+        if (dose == null) {
+            if (!(flux.skinWPerM2() * through / 1000 > RadiantHarm.NO_HARM_KW)) return;
+            dose = new RadiantHarm.Dose();
+            doses.put(id, dose);
+        }
+        dose.mark = radiantPass;
+        RadiantHarm.Result r = RadiantHarm.expose(dose, runtime.clockS(), runtime.tickCount(), flux.skinWPerM2(), through);
+        if (!r.exposed()) {
+            doses.remove(id);
+            return;
+        }
+        if (r.cue() && living instanceof Player player) {
+            // a hiss and heat shimmer: the heat is past what a person can stand for long (presentation)
+            player.playSound(at, Sound.BLOCK_FIRE_EXTINGUISH, SoundCategory.PLAYERS, 0.5f, 1.6f);
+            player.spawnParticle(Particle.WHITE_SMOKE, at.clone().add(0, living.getHeight() / 2, 0), 8, 0.4, 0.6, 0.4, 0.01);
+        }
+        if (r.harm() > 0) {
+            AttributeInstance max = living.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+            double health = max == null ? living.getHealth() : max.getValue();
+            living.damage(health * r.harm(), DamageSource.builder(radiantHeat()).build());
+        }
+        if (r.stage() >= RadiantHarm.SECOND) living.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 40, 0, true, true));
+        if (r.stage() >= RadiantHarm.THIRD) living.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 0, true, true));
+    }
+
+    private static boolean worn(ItemStack stack) {
+        return stack != null && !stack.isEmpty();
+    }
+
+    /** The built-in datapack's {@code typhon:radiant_heat}; vanilla's on-fire where the datapack is missing. */
+    private static DamageType radiantHeat() {
+        DamageType type = io.papermc.paper.registry.RegistryAccess.registryAccess()
+                .getRegistry(io.papermc.paper.registry.RegistryKey.DAMAGE_TYPE).get(RADIANT_HEAT);
+        return type != null ? type : DamageType.ON_FIRE;
+    }
+
     // ---- breathing and respirators (products P9) ----
 
     private static final NamespacedKey RESPIRATOR = NamespacedKey.fromString(Breathing.ITEM_KIND), WEAR = NamespacedKey.fromString(Breathing.ITEM_WEAR);
@@ -225,6 +329,7 @@ public final class TyphonEffects implements Listener {
     @EventHandler
     public void onQuit(org.bukkit.event.player.PlayerQuitEvent event) {
         doses.remove(event.getPlayer().getUniqueId());
+        for (Map<UUID, RadiantHarm.Dose> radiant : radiantDoses.values()) radiant.remove(event.getPlayer().getUniqueId());
     }
 
     /** What an item on the head is as a respirator: the datapack's recipes mark it in its persistent data. */

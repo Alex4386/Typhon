@@ -86,14 +86,19 @@ tasks.processResources {
     filesMatching("paper-plugin.yml") {
         filter { line -> if (line.trim() == "\${permissions}") permissions.readText().trimEnd() else line.replace("\${project.version}", version) }
     }
-    // the built-in datapack (products P9): the ash-fog biomes, their tags and the vanilla respirator recipes, as the
-    // Fabric mod's data generator writes them; Paper discovers it in the bootstrapper (TyphonBootstrap)
+    // the built-in datapack (products P9): the ash-fog biomes, their tags, the vanilla respirator recipes, the
+    // radiant-heat damage type and the block tags (products P29), as the Fabric mod's data generator writes them;
+    // Paper discovers it in the bootstrapper (TyphonBootstrap)
     val generated = rootProject.file("fabric/src/main/generated/data/typhon")
     inputs.dir(generated)
     from(generated) {
-        include("worldgen/biome/**", "tags/worldgen/biome/**", "recipe/vanilla/**")
+        include("worldgen/biome/**", "tags/worldgen/biome/**", "recipe/vanilla/**", "damage_type/**", "tags/block/**")
         into("typhon_datapack/data/typhon")
     }
+    // vanilla's damage-type tags the radiant-heat type joins (is_fire, bypasses_armor)
+    val vanillaDamageTags = rootProject.file("fabric/src/main/generated/data/minecraft/tags/damage_type")
+    inputs.dir(vanillaDamageTags)
+    from(vanillaDamageTags) { into("typhon_datapack/data/minecraft/tags/damage_type") }
     // the licences of the bundled libraries (libdatachannel-java, protobuf, ...)
     from(rootProject.file("THIRD-PARTY-NOTICES.txt")) { into("META-INF") }
 }
