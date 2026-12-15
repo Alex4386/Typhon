@@ -1739,7 +1739,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     }
 
     /** Inverse of the standard normal CDF (Acklam's rational approximation, relative error under 1.2e-9). */
-    static double inverseCdf(double p) {
+    public static double inverseCdf(double p) {
         if (p <= 0) return Double.NEGATIVE_INFINITY;
         if (p >= 1) return Double.POSITIVE_INFINITY;
         double[] a = {-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02, -3.066479806614716e+01,

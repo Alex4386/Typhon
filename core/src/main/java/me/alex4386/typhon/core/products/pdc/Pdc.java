@@ -64,10 +64,17 @@ import java.util.TreeMap;
  * the next is closed once the last is taken up and its cells before the next's start are booked, so each flow runs over
  * the deposits of the one before. {@link #idle} tells the edifice when the next record may go.
  *
- * <p>Books (kg of solids): collapsed = booked on land + booked under water + lofted by the surge (P12a; handed to the
- * tephra in P12c) + left the domain + still moving when the solver's time ran out + failed + rounded + in phases and
- * waiting cells ({@link #inFlightKg}). What settled from the surge is booked with the deposit it joined. Of an aged record, the
- * whole record counts as collapsed when it is handed over; what is not released yet is in its phases.
+ * <p>Sources (products plan P12b): the column's collapse enters the surge ({@link DiluteLayer}) on the ring at √(2 g H),
+ * as the collapsing core's mixture; the dense layer forms from it by sedimentation (Doyle et al. 2010). The dome-collapse
+ * shortcut enters the dense layer at rest (Kelfoun et al. 2017). The air over each cell is the vent's ({@link World#air}).
+ * What settled from the surge, traced through the dense layer, is booked as {@code ASH} by silica, on land and under
+ * water; the rest by the kinds below.
+ *
+ * <p>Books (kg of solids): collapsed = booked on land from the dense layer + booked on land from the surge + booked under
+ * water + lofted by the surge (held here; handed to the tephra in P12c) + left the domain + still moving when the solver's
+ * time ran out + failed + rounded + in phases and waiting cells ({@link #inFlightKg}). The surge's carried gas, air and
+ * liquid water are not in them. Of an aged record, the whole record counts as collapsed when it is handed over; what is
+ * not released yet is in its phases.
  *
  * <p>Used on the world's thread only, but for {@link #compute}, which is pure.
  */
@@ -106,6 +113,16 @@ public final class Pdc implements PdcListener {
 
         /** {@code scale.ashDisplayThickness} (m). */
         double displayM();
+
+        /** The air over a vent, as the column's ({@link Column.Air}); standard calm air where the world has no atmosphere. */
+        default Column.Air air(int x, int ventY, int z, GeoScale scale) {
+            return Column.Air.standard(scale.elevationM(ventY + 1));
+        }
+
+        /** Sea level as the host reports it (block y of the water's surface), or {@link HostWorld#UNKNOWN}. */
+        default int seaLevelY() {
+            return HostWorld.UNKNOWN;
+        }
     }
 
     /**
@@ -130,8 +147,17 @@ public final class Pdc implements PdcListener {
 
     record VentKey(long uid, String vent) {}
 
-    /** Mass-weighted values of a phase, as sums of mass × value. */
-    static final int W_HEIGHT = 0, W_TEMP = 1, W_DENSITY = 2, W_HEAT = 3, W_SILICA = 4, W_LAPILLI = 5, WEIGHTS = 6;
+    /**
+     * Mass-weighted values of a phase, as sums of mass × value. Per kg of the phase's solids: the collapse height (its
+     * column share, for the reach), temperature, clast density and heat capacity, silica, lapilli share; the share that
+     * comes from the column and enters the surge ({@code W_COLUMN}); the surge's mixture mass and volume per kg of solids
+     * ({@code W_SURGE_KG}, {@code W_SURGE_M3}); the column share times the collapse's temperature (°C) and height (m); the
+     * surge's particle diameter (m).
+     */
+    static final int W_HEIGHT = 0, W_TEMP = 1, W_DENSITY = 2, W_HEAT = 3, W_SILICA = 4, W_LAPILLI = 5, W_COLUMN = 6, W_SURGE_KG = 7,
+            W_SURGE_M3 = 8, W_SURGE_C = 9, W_SURGE_H = 10, W_FINE_M = 11, WEIGHTS = 12;
+    /** Clasts coarser than this are lapilli (m): 2 mm. */
+    static final double LAPILLI_M = 2e-3;
 
     /**
      * A closed phase.
@@ -139,9 +165,10 @@ public final class Pdc implements PdcListener {
      * @param seq the order phases closed in
      * @param massKg solids released
      * @param weighted sums of mass × value ({@code W_*})
+     * @param air the air over the vent its column was solved under, or null (none solved: the world's is taken)
      */
     record Input(long seq, VentKey vent, int ventX, int ventY, int ventZ, GeoScale scale, double startS, double endS, double massKg,
-                 double[] weighted) {
+                 double[] weighted, Column.Air air) {
         double w(int i) {
             return massKg > 0 ? weighted[i] / massKg : 0;
         }
@@ -149,7 +176,21 @@ public final class Pdc implements PdcListener {
         Input merge(Input b) {
             double[] w = new double[WEIGHTS];
             for (int i = 0; i < WEIGHTS; i++) w[i] = weighted[i] + b.weighted[i];
-            return new Input(seq, vent, ventX, ventY, ventZ, scale, startS, b.endS, massKg + b.massKg, w);
+            return new Input(seq, vent, ventX, ventY, ventZ, scale, startS, b.endS, massKg + b.massKg, w, b.air != null ? b.air : air);
+        }
+
+        /** Solids that enter the dense layer at rest (kg): the dome shortcut and a column collapse with no core solved. */
+        double denseKg() {
+            return massKg * Math.clamp(1 - w(W_COLUMN), 0, 1);
+        }
+
+        /**
+         * Height the dense layer's source falls from (m): the dome shortcut's 0 (it enters at rest, Kelfoun et al. 2017)
+         * and a column collapse's own where it has no core solved and enters the dense layer, mass-weighted over both.
+         */
+        double denseFallM() {
+            double dense = 1 - w(W_COLUMN);
+            return dense > 1e-12 ? Math.max(0, w(W_HEIGHT) - w(W_SURGE_H)) / dense : 0;
         }
 
         /** Bulk density of the current (kg/m³). */
@@ -166,6 +207,8 @@ public final class Pdc implements PdcListener {
         final double startS, rateRef, heightRef;
         double endS, massKg;
         final double[] weighted = new double[WEIGHTS];
+        /** The air of the last step's column, or null. */
+        Column.Air air;
 
         Open(VentKey key, int ventX, int ventY, int ventZ, GeoScale scale, double startS, double rateRef, double heightRef) {
             this.key = key;
@@ -226,8 +269,12 @@ public final class Pdc implements PdcListener {
         }
     }
 
-    /** What a phase's solver needs: the phase, its square, and the terrain it was taken over. */
-    record Snapshot(Input phase, Square square, TerrainView view, float[] ground, boolean[] water) {}
+    /**
+     * What a phase's solver needs: the phase, its square, the terrain it was taken over, the heights (m above the datum; a
+     * wet cell's is its water's surface), the standing water, the air's density over each cell and its pressure at the
+     * vent's cell (Pa).
+     */
+    record Snapshot(Input phase, Square square, TerrainView view, float[] ground, boolean[] water, float[] airDensity, double ventPressurePa) {}
 
     /** A phase's flow: the solver's result, its cells in booking order, and what the books need. */
     static final class Result implements ApplyQueue.Result {
@@ -329,8 +376,12 @@ public final class Pdc implements PdcListener {
             Comparator.<Booking>comparingDouble(Booking::atS).thenComparingLong(b -> b.r.input.seq));
     private long nextSeq;
 
-    /** Books since this was made (kg of solids): collapsed into phases; booked on land and under water; lofted by the surge; left the domain; still moving at the solver's limit. */
-    public double collapsedKg, bookedKg, underWaterKg, loftedKg, leftKg, unsettledKg;
+    /**
+     * Books since this was made (kg of solids): collapsed into phases; booked on land from the dense layer and from the
+     * surge (what settled from it, as ash); under water; lofted by the surge (held here until P12c hands it to the tephra:
+     * flag); left the domain; still moving at the solver's limit.
+     */
+    public double collapsedKg, bookedKg, surgeBookedKg, underWaterKg, loftedKg, leftKg, unsettledKg;
     /** Of the collapsed, what aged eruptions handed over (kg); the deposit booked on land and under water (m³ of bulk deposit). */
     public double agedKg, bookedM3;
     /** Phases whose solver failed (their mass), and the solvers' rounding of the deposit fields to floats (kg, either sign). */
@@ -390,8 +441,7 @@ public final class Pdc implements PdcListener {
         if (!(dtS > 0)) return;
         double[] w = perKg(out, config, c.magma().silicaWt());
         if (w == null) return;
-        add(uid, c.vent, c.ventX, c.ventY, c.ventZ, scale, dtS, out.pdcSolidsKgPerS(), w[W_HEIGHT], w[W_TEMP], w[W_DENSITY], w[W_HEAT], w[W_SILICA],
-                w[W_LAPILLI]);
+        add(uid, c.vent, c.ventX, c.ventY, c.ventZ, scale, dtS, out.pdcSolidsKgPerS(), w, out.column != null ? out.column.air() : null);
     }
 
     @Override
@@ -403,14 +453,20 @@ public final class Pdc implements PdcListener {
      * An output's collapse per kg of its solids ({@link VentOutput#pdcSolidsKgPerS}): the {@code W_*} values; null where
      * nothing collapses. The column's collapse falls from where the jet stalls; the dome shortcut slumps from the vent
      * (flag), so the height is the column's share of it.
+     *
+     * <p>Products plan P12b: the column's collapse enters the surge, as the collapsing core's mixture at the stall
+     * ({@link Column.Result#collapseDensity}, its temperature and its solids' share); the dense layer forms from it by
+     * sedimentation (Doyle et al. 2010). A column collapse with no core solved (no column, or a total collapse whose top
+     * was not reached) goes to the dense layer with the dome shortcut (flag).
      */
     static double[] perKg(VentOutput out, ConduitConfig config, double silicaWt) {
         double rate = out.pdcSolidsKgPerS();
         if (!(rate > 0)) return null;
-        double columnSolids = rate - Math.max(0, out.domeCollapseKgPerS);
+        double columnSolids = Math.max(0, rate - Math.max(0, out.domeCollapseKgPerS));
         Column.Result col = out.column;
         double[] w = new double[WEIGHTS];
-        w[W_HEIGHT] = col != null ? Math.max(0, col.collapseM()) * Math.max(0, columnSolids) / rate : 0;
+        double collapseM = col != null ? Math.max(0, col.collapseM()) : 0;
+        w[W_HEIGHT] = collapseM * columnSolids / rate;
         double tempK = out.columnTemperatureK > 0 ? out.columnTemperatureK : out.exitTemperatureK;
         w[W_TEMP] = tempK - 273.15;
         w[W_DENSITY] = config.clastDensityKgPerM3;
@@ -418,7 +474,29 @@ public final class Pdc implements PdcListener {
         w[W_SILICA] = silicaWt;
         double median = out.columnGrainMedianM > 0 ? out.columnGrainMedianM : out.grainMedianM;
         w[W_LAPILLI] = lapilliShare(median, out.grainSigmaPhi);
+        w[W_FINE_M] = fineMedianM(median, out.grainSigmaPhi);
+        if (col != null && columnSolids > 0 && col.collapseDensity() > 0 && col.collapseSolidsShare() > 0 && col.collapseTemperatureK() > 0) {
+            double share = columnSolids / rate, solids = Math.min(1, col.collapseSolidsShare());
+            w[W_COLUMN] = share;
+            w[W_SURGE_KG] = share / solids;
+            w[W_SURGE_M3] = share / (solids * col.collapseDensity());
+            w[W_SURGE_C] = share * (col.collapseTemperatureK() - 273.15);
+            w[W_SURGE_H] = share * collapseM;
+        }
         return w;
+    }
+
+    /**
+     * Median diameter (m) of the part of a log-normal size distribution finer than 2 mm, the surge's particles (flag:
+     * one size; Kelfoun et al. 2017 fitted Cd with their 0.25 mm). Where no sizes are known, that 0.25 mm
+     * ({@link DiluteLayer#FITTED_DIAMETER_M}); where nothing is finer than 2 mm, 2 mm.
+     */
+    static double fineMedianM(double medianM, double sigmaPhi) {
+        if (!(medianM > 0)) return DiluteLayer.FITTED_DIAMETER_M;
+        if (!(sigmaPhi > 0)) return Math.min(medianM, LAPILLI_M);
+        double finer = 0.5 * (1 + DepositLedger.erf(Math.log(LAPILLI_M / medianM) / Math.log(2) / sigmaPhi / Math.sqrt(2)));
+        if (!(finer > 1e-12)) return LAPILLI_M;
+        return Math.min(LAPILLI_M, medianM * Math.pow(2, sigmaPhi * me.alex4386.typhon.core.products.BombField.inverseCdf(finer / 2)));
     }
 
     /**
@@ -452,17 +530,37 @@ public final class Pdc implements PdcListener {
         double[] w = new double[WEIGHTS];
         for (int i = 0; i < WEIGHTS; i++) w[i] = a.perKg[i] * mass;
         // the phase's mass is already in phaseKg: queued as a closed phase, past the open ones
-        queue(new Input(nextSeq++, a.key, a.x, a.y, a.z, a.scale, s0, s1, mass, w));
+        queue(new Input(nextSeq++, a.key, a.x, a.y, a.z, a.scale, s0, s1, mass, w, null));
+    }
+
+    /**
+     * Adds a step's collapse that all goes to the dense layer (no surge source: a dome's collapse; tests).
+     *
+     * @param rateKgPerS solids collapsing
+     * @param heightM height they fall from (the phase's reach)
+     */
+    void add(long uid, String vent, int x, int y, int z, GeoScale scale, double dtS, double rateKgPerS, double heightM, double tempC,
+             double clastDensity, double heatCapacity, double silicaWt, double lapilli) {
+        double[] w = new double[WEIGHTS];
+        w[W_HEIGHT] = heightM;
+        w[W_TEMP] = tempC;
+        w[W_DENSITY] = clastDensity;
+        w[W_HEAT] = heatCapacity;
+        w[W_SILICA] = silicaWt;
+        w[W_LAPILLI] = lapilli;
+        w[W_FINE_M] = DiluteLayer.FITTED_DIAMETER_M;
+        add(uid, vent, x, y, z, scale, dtS, rateKgPerS, w, null);
     }
 
     /**
      * Adds a step's collapse to its vent's open phase, closing the phase first where the rate or the height moved too far.
      *
      * @param rateKgPerS solids collapsing
-     * @param heightM height they fall from
+     * @param perKg its {@code W_*} values per kg of solids
+     * @param air the air its column was solved under, or null
      */
-    void add(long uid, String vent, int x, int y, int z, GeoScale scale, double dtS, double rateKgPerS, double heightM, double tempC,
-             double clastDensity, double heatCapacity, double silicaWt, double lapilli) {
+    void add(long uid, String vent, int x, int y, int z, GeoScale scale, double dtS, double rateKgPerS, double[] perKg, Column.Air air) {
+        double heightM = perKg[W_HEIGHT];
         double now = world.clockS(), mass = rateKgPerS * dtS;
         VentKey key = new VentKey(uid, vent);
         Open o = open.get(key);
@@ -479,12 +577,8 @@ public final class Pdc implements PdcListener {
         o.massKg += mass;
         collapsedKg += mass;
         phaseKg += mass;
-        o.weighted[W_HEIGHT] += mass * heightM;
-        o.weighted[W_TEMP] += mass * tempC;
-        o.weighted[W_DENSITY] += mass * clastDensity;
-        o.weighted[W_HEAT] += mass * heatCapacity;
-        o.weighted[W_SILICA] += mass * silicaWt;
-        o.weighted[W_LAPILLI] += mass * lapilli;
+        for (int i = 0; i < WEIGHTS; i++) o.weighted[i] += mass * perKg[i];
+        if (air != null) o.air = air;
     }
 
     /** Closes every open phase now (tests). */
@@ -507,7 +601,7 @@ public final class Pdc implements PdcListener {
     private void close(Open o) {
         open.remove(o.key);
         if (!(o.massKg > 0)) return;
-        queue(new Input(nextSeq++, o.key, o.ventX, o.ventY, o.ventZ, o.scale, o.startS, o.endS, o.massKg, o.weighted.clone()));
+        queue(new Input(nextSeq++, o.key, o.ventX, o.ventY, o.ventZ, o.scale, o.startS, o.endS, o.massKg, o.weighted.clone(), o.air));
     }
 
     /** A closed phase waits for its vent's solver. */
@@ -609,17 +703,19 @@ public final class Pdc implements PdcListener {
             failedKg += in.massKg;
             return;
         }
+        // the books are of solids: the surge's carried gas, air and liquid water are taken out
         DenseLayer.Books b = r.flow.books();
-        loftedKg += b.loftedKg();
-        leftKg += b.leftKg();
-        unsettledKg += b.flowingKg();
+        double lofted = b.loftedKg() - b.carriedLoftedKg(), left = b.leftKg() - b.carriedLeftKg(), flowing = b.flowingKg() - b.carriedFlowingKg();
+        loftedKg += lofted;
+        leftKg += left;
+        unsettledKg += flowing;
         pendingKg += r.landKg + r.waterKg;
-        roundedKg += in.massKg - (b.loftedKg() + b.leftKg() + b.flowingKg() + r.landKg + r.waterKg);
+        roundedKg += in.massKg - (lofted + left + flowing + r.landKg + r.waterKg);
         DenseLayer.Event ev = r.flow.event();
-        if (ev.areaM2() > 0) {
+        if (ev.areaM2() > 0 || ev.surgeAreaM2() > 0) {
             started++;
             events.event(in.vent.uid(), new PlumbingEvent.PdcStarted(in.vent.vent(), in.ventX, in.ventY, in.ventZ, in.massKg, ev.runoutM(),
-                    ev.dropM(), ev.areaM2()));
+                    ev.dropM(), ev.areaM2(), ev.surgeAreaM2(), lofted));
         }
         if (r.order.length > 0) booking.add(new Booking(r));
     }
@@ -647,7 +743,11 @@ public final class Pdc implements PdcListener {
         Input in = r.input;
         int cell = r.order[k.next], b = DenseLayer.BLOCKS_PER_CELL, nx = r.square.nx;
         int x0 = r.square.originX + (cell % nx) * b, z0 = r.square.originZ + (cell / nx) * b;
-        double land = r.flow.depositM()[cell], water = r.flow.underWaterM()[cell];
+        // the part that settled from the surge is ash; the rest as P11 books it
+        double landAll = r.flow.depositM()[cell], waterAll = r.flow.underWaterM()[cell];
+        double landSurge = Math.clamp(r.flow.surgeDepositM()[cell], 0, Math.max(0, landAll));
+        double waterSurge = Math.clamp(r.flow.underWaterSurgeM()[cell], 0, Math.max(0, waterAll));
+        double land = landAll - landSurge, water = waterAll - waterSurge;
         double mpb = in.scale.metresPerBlock(), area = mpb * mpb, rho = in.bulkDensity();
         double tempC = in.w(W_TEMP), silica = in.w(W_SILICA), lapilli = Math.clamp(in.w(W_LAPILLI), 0, 1);
         BlockKind lapKind = in.w(W_DENSITY) < WATER_DENSITY ? BlockKind.PUMICE : BlockKind.SCORIA;
@@ -692,6 +792,25 @@ public final class Pdc implements PdcListener {
                 bookedM3 += water * area;
                 pendingKg -= kg;
             }
+            if (landSurge > 0) {
+                ledger.book(x, z, floor, landSurge, mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, tempC, atS, false, display);
+                double kg = landSurge * area * rho;
+                surgeBookedKg += kg;
+                bookedM3 += landSurge * area;
+                pendingKg -= kg;
+                double joules = kg * in.w(W_HEAT) * (tempC - world.airC(x, z));
+                if (joules > 0) {
+                    world.heat(x, z, joules);
+                    heatJ += joules;
+                }
+            }
+            if (waterSurge > 0) {
+                ledger.book(x, z, floor, waterSurge, mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, tempC, atS, true, display);
+                double kg = waterSurge * area * rho;
+                underWaterKg += kg;
+                bookedM3 += waterSurge * area;
+                pendingKg -= kg;
+            }
             k.column++;
             budget.work(4);
         }
@@ -700,13 +819,23 @@ public final class Pdc implements PdcListener {
 
     // ---- the snapshot, on the world's thread ----
 
-    /** Takes a phase's snapshot a cell at a time: heights over the terrain's view, the ledger's owed deposits, standing water. */
+    /**
+     * Takes a phase's snapshot a cell at a time: heights over the terrain's view, the ledger's owed deposits, standing
+     * water, and the air over the vent at each cell's height: the air the phase's column was solved under, or
+     * {@link World#air} where none was. A wet cell's height is the larger of its
+     * floor and the world's sea level (flag: the surface model holds no water level), the surface the surge runs over.
+     */
     private ResumableJob<Snapshot> snapshot(Input in) {
         Square s = square(in);
         TerrainView view = world.terrain();
         int n = s.nx * s.nz, b = DenseLayer.BLOCKS_PER_CELL;
-        float[] ground = new float[n];
+        float[] ground = new float[n], airDensity = new float[n];
         boolean[] water = new boolean[n];
+        // the column's own air where it was solved (no table to build here), else the world's
+        Column.Air air = in.air != null ? in.air : world.air(in.ventX, in.ventY, in.ventZ, in.scale);
+        int seaY = world.seaLevelY();
+        double seaM = seaY == HostWorld.UNKNOWN ? Double.NEGATIVE_INFINITY : in.scale.elevationM(seaY);
+        double[] sample = new double[5];
         return new ResumableJob<>() {
             int next;
 
@@ -735,8 +864,12 @@ public final class Pdc implements PdcListener {
                             if (world.wet(x, z)) wet++;
                         }
                     }
-                    ground[next] = (float) (sum / (b * b));
+                    double h = sum / (b * b);
                     water[next] = 2 * wet > b * b;
+                    if (water[next]) h = Math.max(h, seaM);
+                    ground[next] = (float) h;
+                    air.extended(ground[next] - air.ventM, sample);
+                    airDensity[next] = (float) sample[2];
                     next++;
                     budget.work(b * b);
                 }
@@ -745,12 +878,34 @@ public final class Pdc implements PdcListener {
 
             @Override
             public Snapshot result() {
-                return new Snapshot(in, s, view, ground, water);
+                int ci = Math.clamp(Math.floorDiv(in.ventX - s.originX, b), 0, s.nx - 1), ck = Math.clamp(Math.floorDiv(in.ventZ - s.originZ, b), 0, s.nz - 1);
+                air.extended(ground[ci + ck * s.nx] - air.ventM, sample);
+                return new Snapshot(in, s, view, ground, water, airDensity, sample[1]);
             }
         };
     }
 
     // ---- the flow, on a worker ----
+
+    /**
+     * A phase's surge (products plan P12b): its column collapse enters on the dense layer's ring at √(2 g H) from the
+     * collapse height (flag: the fountain's landing is not modelled, as P11's ring), as the collapsing core's mixture, its
+     * gas, air and liquid water carried ({@link DiluteLayer}). ρg is gas at the collapse's temperature and the air's pressure
+     * at the vent's cell (flag: thermal equilibrium, as Doyle et al. 2010). Particles: the clasts' density, the median of
+     * the sizes finer than 2 mm.
+     */
+    static DiluteLayer.Input surge(Snapshot s, double durationS) {
+        Input in = s.phase;
+        double column = in.w(W_COLUMN), kg = in.w(W_SURGE_KG), m3 = in.w(W_SURGE_M3);
+        boolean on = column > 0 && kg > 0 && m3 > 0;
+        double tempC = on ? in.w(W_SURGE_C) / column : in.w(W_TEMP);
+        double rhoG = DiluteLayer.gasDensity(tempC, s.ventPressurePa);
+        double rate = on ? in.massKg * kg / durationS : 0, density = on ? kg / m3 : 0;
+        double speed = on ? DenseLayer.entrySpeed(in.w(W_SURGE_H) / column) : 0;
+        double carried = on ? Math.clamp(1 - column / kg, 0, 1) : 0;
+        double dp = in.w(W_FINE_M) > 0 ? in.w(W_FINE_M) : DiluteLayer.FITTED_DIAMETER_M;
+        return new DiluteLayer.Input(s.airDensity, rhoG, rate, density, speed, in.w(W_DENSITY), dp, DiluteLayer.Params.MERAPI_26_OCTOBER, carried);
+    }
 
     /** A phase's flow: pure, reads only the snapshot. A solver that fails books its phase as failed rather than hold every later one back. */
     static Result compute(Snapshot s) {
@@ -760,8 +915,9 @@ public final class Pdc implements PdcListener {
             double duration = Math.max(in.endS - in.startS, 1e-9);
             double cx = (in.ventX + 0.5 - s.square.originX) * in.scale.metresPerBlock(), cz = (in.ventZ + 0.5 - s.square.originZ) * in.scale.metresPerBlock();
             DenseLayer.Input din = new DenseLayer.Input(s.square.nx, s.square.nz, cellM, s.square.originX, s.square.originZ, s.ground, s.water,
-                    in.massKg / duration, duration, cx, cz, DenseLayer.ringRadiusM(cellM), DenseLayer.entrySpeed(in.w(W_HEIGHT)), in.bulkDensity(),
-                    in.w(W_TEMP), in.w(W_DENSITY), in.w(W_SILICA), DenseLayer.RETARDING_STRESS_PA, DenseLayer.VELOCITY_COEFF, duration + MAX_FLOW_S);
+                    in.denseKg() / duration, duration, cx, cz, DenseLayer.ringRadiusM(cellM), DenseLayer.entrySpeed(in.denseFallM()), in.bulkDensity(),
+                    in.w(W_TEMP), in.w(W_DENSITY),
+                    in.w(W_SILICA), DenseLayer.RETARDING_STRESS_PA, DenseLayer.VELOCITY_COEFF, duration + MAX_FLOW_S, surge(s, duration));
             DenseLayer.Result flow = DenseLayer.solve(din);
             float[] dep = flow.depositM(), under = flow.underWaterM();
             double cellArea = cellM * cellM, rho = in.bulkDensity(), land = 0, water = 0;

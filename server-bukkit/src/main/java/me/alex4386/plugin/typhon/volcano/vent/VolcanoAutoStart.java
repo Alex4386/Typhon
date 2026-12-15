@@ -219,7 +219,8 @@ public class VolcanoAutoStart {
                 else if (event instanceof PlumbingEvent.FissureFocused focus) focused.add(focus);
                 else if (event instanceof PlumbingEvent.VentRetired gone) retired.add(gone.vent());
                 else if (event instanceof PlumbingEvent.PdcStarted pdc) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
-                        "Pyroclastic density current from vent %s: %.3g t, %.0f m runout", pdc.vent(), pdc.massKg() / 1000, pdc.runoutM()));
+                        "Pyroclastic density current from vent %s: %.3g t, %.0f m runout, surge over %.2f km², %.3g t lofted", pdc.vent(),
+                        pdc.massKg() / 1000, pdc.runoutM(), pdc.surgeAreaM2() / 1e6, pdc.loftedKg() / 1000));
                 else if (event instanceof PlumbingEvent.SprintEnded sprint) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
                         "Sprint ended after %.0f years%s", sprint.yearsDone(), sprint.atEruption() ? ": a dike reached the surface" : ""));
             });

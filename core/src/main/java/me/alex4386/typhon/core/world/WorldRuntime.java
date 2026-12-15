@@ -413,6 +413,22 @@ public final class WorldRuntime implements AutoCloseable {
                     public double displayM() {
                         return settings.get(Settings.SCALE_ASH_DISPLAY_THICKNESS);
                     }
+
+                    /** The last table made: kept while nothing in it changed (aged phases ask again and again at one vent). */
+                    me.alex4386.typhon.core.physics.Column.Air lastAir;
+
+                    @Override
+                    public me.alex4386.typhon.core.physics.Column.Air air(int x, int ventY, int z, me.alex4386.typhon.core.settings.GeoScale scale) {
+                        double clock = lava.clockS();
+                        lastAir = me.alex4386.typhon.core.physics.Column.Air.of(lastAir, atmosphere.column(x, z), atmosphere.input(), x, z,
+                                scale.elevationM(ventY + 1), clock == clock ? clock : 0);
+                        return lastAir;
+                    }
+
+                    @Override
+                    public int seaLevelY() {
+                        return world.seaLevel();
+                    }
                 }));
         plumbing.pdc(products.pdc());
         // the edifice of eruptions that ran inside sprints, built through the same kernels (products P8)

@@ -125,7 +125,9 @@ class EdificePdcTest {
         assertEquals(p.phases, p.flows);
         run.rig.assertBooksClose();
         assertEquals(0, p.inFlightKg(), 1e-9 * PDC_KG, "nothing left in flight");
-        assertTrue(p.bookedKg > 0.5 * PDC_KG, "most of it rests on the cone and around it: " + p.bookedKg);
+        // on the ground: the dense layer's own and what settled from the surge it made (products P12b split the book)
+        assertTrue(p.bookedKg + p.surgeBookedKg > 0.5 * PDC_KG, "most of it rests on the cone and around it: " + p.bookedKg + " dense, "
+                + p.surgeBookedKg + " from the surge");
         // the ledger lists the deposit as PDC, booked within the eruption's time
         List<String> layers = run.layers();
         assertFalse(layers.isEmpty(), "deposit columns around the vent");
@@ -163,6 +165,7 @@ class EdificePdcTest {
         assertTrue(b.rig.pdc.flows == a.rig.pdc.flows && a.rig.pdc.flows > 1);
         assertEquals(a.layers(), b.layers(), "the ledger's PDC layers bit for bit");
         assertEquals(a.rig.pdc.bookedKg, b.rig.pdc.bookedKg, 0);
+        assertEquals(a.rig.pdc.surgeBookedKg, b.rig.pdc.surgeBookedKg, 0);
         assertEquals(a.rig.pdc.heatJ, b.rig.pdc.heatJ, 0);
         Run c = new Run(Runnable::run);
         c.build();

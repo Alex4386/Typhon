@@ -285,11 +285,15 @@ public final class Column {
      * @param liquidShare of the external water, the share left liquid at the vent
      * @param centrelineSpeed the mean speed along the axis (m/s) at each point of the centreline
      * @param collapseM height of the collapsing fountain: where the jet stalls (0 where nothing collapses)
+     * @param collapseDensity density of the collapsing mixture where the jet stalls (kg/m³; 0 where nothing collapses): the
+     *        core left when the buoyant margins go on (products plan P12b), or the whole jet at its top in a total collapse
+     * @param collapseTemperatureK its temperature (K; 0 where nothing collapses)
+     * @param collapseSolidsShare the clasts' share of its mass; the rest is magmatic vapour, entrained air and liquid water
      */
     public record Result(Source source, Air air, double collapseShare, double fallShare, double topM, double neutralM, double neutralRadiusM,
                          double umbrellaM3PerS, double buoyancyFrequency, double windXMPerS, double windZMPerS, double tropopauseM,
                          double stratosphereShare, double sourceRadiusM, double sourceTemperatureK, double liquidShare, float[] centreline,
-                         float[] centrelineSpeed, double collapseM) {
+                         float[] centrelineSpeed, double collapseM, double collapseDensity, double collapseTemperatureK, double collapseSolidsShare) {
         /** Whether part of the column stays buoyant and spreads as an umbrella. */
         public boolean buoyant() {
             return neutralM > 0;
@@ -517,6 +521,8 @@ public final class Column {
         /** Mean speed along the axis (m/s) at each point of the track. */
         double[] trackU = new double[256];
         double topM, stallM, neutralM = 0, neutralRadiusM, neutralQ, neutralBeta;
+        /** The collapsing core at the stall of a partial collapse, and the whole jet at its top: density, temperature, solids' share. */
+        double coreRho, coreT, coreSolids, topRho, topT, topSolids;
         // the track, for the centreline
         double[] track = new double[4 * 256];
         int points;
@@ -611,6 +617,11 @@ public final class Column {
                 if (y[3] <= 0) {
                     double f = mvBefore / (mvBefore - y[3]);
                     topM = hBefore + f * (y[7] - hBefore);
+                    // the whole jet where it stalls: its mixture at the end of the step the stall lies in
+                    double entrained = Math.max(0, y[0] - solids - vapour - liquid);
+                    topRho = beta0;
+                    topT = y[4] / (solids * cs + vapour * C_VAPOUR + liquid * C_WATER + entrained * C_AIR);
+                    topSolids = y[0] > 0 ? solids / y[0] : 0;
                     if (!buoyantSeen) collapseShare = 1;
                     return;
                 }
@@ -692,6 +703,15 @@ public final class Column {
             double gasW = (b * vapour * R_VAPOUR + airW * R_AIR) * tw / pa;
             double rhoW = (magmaW + airW) / (gasW + b * solids / rhoS + b * liquid / WATER_DENSITY);
             if (!(rhoW < rhoA)) return false;
+            // the core that collapses: the rest of the magma and of the air, mixed at constant enthalpy as the margins are
+            double magmaC = qm - magmaW, airC = Math.max(0, airFlux - airW), heatC = magmaC * cm + airC * C_AIR;
+            if (magmaC > 0 && heatC > 0) {
+                double tc = (qm * enM + airFlux * enA - enW) / heatC;
+                double volC = ((1 - b) * vapour * R_VAPOUR + airC * R_AIR) * tc / pa + (1 - b) * solids / rhoS + (1 - b) * liquid / WATER_DENSITY;
+                coreT = tc;
+                coreRho = (magmaC + airC) / volC;
+                coreSolids = (1 - b) * solids / (magmaC + airC);
+            }
             collapseShare = 1 - b;
             stallM = h;
             double qOld = q, rStall = rBefore; // the jet's radius before it stalled: at the stall itself it grows without bound
@@ -825,8 +845,11 @@ public final class Column {
                 fallShare = 0;
             }
             double fountain = collapseShare >= 1 ? top : collapseShare > 0 ? stallM : 0;
+            boolean whole = collapseShare >= 1, part = !whole && collapseShare > 0;
+            double rhoC = whole ? topRho : part ? coreRho : 0, tC = whole ? topT : part ? coreT : 0;
+            double solidsC = whole ? topSolids : part ? coreSolids : 0;
             return new Result(s, air, collapseShare, fallShare, top, neutralM, neutralRadiusM, q, n, wx, wz, trop, strato, r0, t0, liquidShare, line, speed,
-                    fountain);
+                    fountain, rhoC, tC, solidsC);
         }
     }
 
@@ -910,6 +933,25 @@ public final class Column {
             out[2] = rho[i] + w * (rho[i + 1] - rho[i]);
             out[3] = wx[i] + w * (wx[i + 1] - wx[i]);
             out[4] = wz[i] + w * (wz[i + 1] - wz[i]);
+        }
+
+        /**
+         * Temperature, pressure and density (out[0..2]; out[3..4] the wind where {@code h ≥ 0}) at a height above the vent,
+         * below the vent too: there the lowest
+         * layer's lapse rate goes on down and the air is hydrostatic, p = p₀ (T/T₀)^{g/(R Γ)} (isothermal where Γ is 0).
+         * Flagged: the world's air below a vent is not tabulated (products plan P12b, a density current's air over ground
+         * lower than its vent).
+         */
+        public void extended(double h, double[] out) {
+            if (h >= 0) {
+                at(h, out);
+                return;
+            }
+            double t0 = t[0], lapse = -(t[1] - t[0]) / SPACING_M, temp = t0 - lapse * h;
+            double ratio = Math.abs(lapse) > 1e-9 ? Math.pow(temp / t0, G / (R_AIR * lapse)) : Math.exp(-G * h / (R_AIR * t0));
+            out[0] = temp;
+            out[1] = p[0] * ratio;
+            out[2] = rho[0] * ratio * t0 / temp; // ρ = p / (R T), continuous with the table at the vent
         }
 
         /** Air pressure at the vent (Pa). */

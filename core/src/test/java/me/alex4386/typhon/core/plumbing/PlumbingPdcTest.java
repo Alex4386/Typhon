@@ -104,9 +104,9 @@ class PlumbingPdcTest {
         void assertBooksClose() {
             Pdc p = pdc;
             assertTrue(p.collapsedKg > 0, "the column collapsed");
-            double sum = p.bookedKg + p.underWaterKg + p.loftedKg + p.leftKg + p.unsettledKg + p.failedKg + p.roundedKg + p.inFlightKg();
+            double sum = p.bookedKg + p.surgeBookedKg + p.underWaterKg + p.loftedKg + p.leftKg + p.unsettledKg + p.failedKg + p.roundedKg + p.inFlightKg();
             assertEquals(p.collapsedKg, sum, 1e-9 * p.collapsedKg,
-                    "collapsed = booked + under water + lofted + left + unsettled + failed + rounded + in flight");
+                    "collapsed = booked dense + booked surge + under water + lofted + left + unsettled + failed + rounded + in flight");
             assertTrue(Math.abs(p.roundedKg) < 1e-5 * p.collapsedKg, "rounding of the float fields: " + p.roundedKg);
         }
 
@@ -219,7 +219,9 @@ class PlumbingPdcTest {
         run.assertBooksClose();
         Pdc p = run.pdc;
         assertEquals(0, p.inFlightKg(), 1e-9 * p.collapsedKg, "all booked");
-        assertTrue(p.bookedKg > 0.5 * p.collapsedKg, "most of it rests on the ground: " + p.bookedKg + " of " + p.collapsedKg);
+        // on the ground: the dense layer's own and what settled from the surge (products P12b split the book)
+        assertTrue(p.bookedKg + p.surgeBookedKg > 0.5 * p.collapsedKg, "most of it rests on the ground: " + p.bookedKg + " dense and " + p.surgeBookedKg
+                + " from the surge, " + p.loftedKg + " lofted, " + p.leftKg + " left, of " + p.collapsedKg);
         assertTrue(p.started > 0 && run.started.size() == p.started, "the flows were told: " + run.started.size());
         assertEquals("main", run.started.get(0).vent());
         assertTrue(run.heatJ > 0 && run.heatJ == p.heatJ, "the deposit's heat went to the ground");
@@ -235,9 +237,114 @@ class PlumbingPdcTest {
             }
         }
         assertTrue(columns > 0 && nearM > 0, "PDC deposit within 400 m of the vent: " + columns + " columns, " + nearM + " m");
-        System.out.printf("collapsed %.4g kg in %d phases (%d merged), booked %.4g, left %.4g, unsettled %.4g, rounded %.3g; %d cells, %d flows started, "
-                + "first runout %.0f m; %.3g J; %d blocks owed, %d written%n", p.collapsedKg, p.phases, p.phasesMerged, p.bookedKg, p.leftKg, p.unsettledKg,
-                p.roundedKg, p.cellsBooked, p.started, run.started.get(0).runoutM(), p.heatJ, run.ledger.owedBlocks(), run.ledger.blocksWritten);
+        System.out.printf("collapsed %.4g kg in %d phases (%d merged), booked %.4g dense and %.4g from the surge, lofted %.4g, left %.4g, unsettled %.4g, "
+                + "rounded %.3g; %d cells, %d flows started, first runout %.0f m, surge over %.3g m²; %.3g J; %d blocks owed, %d written%n", p.collapsedKg,
+                p.phases, p.phasesMerged, p.bookedKg, p.surgeBookedKg, p.loftedKg, p.leftKg, p.unsettledKg, p.roundedKg, p.cellsBooked, p.started,
+                run.started.get(0).runoutM(), run.started.get(0).surgeAreaM2(), p.heatJ, run.ledger.owedBlocks(), run.ledger.blocksWritten);
+    }
+
+    /** A feed that holds still: the conduit only names the vent and its magma for the phases. */
+    static final class Still implements MagmaFeed {
+        final me.alex4386.typhon.core.physics.Magma magma = Plumbing.defaultSupply();
+
+        @Override public me.alex4386.typhon.core.physics.Magma magma() { return magma; }
+        @Override public double overpressurePa() { return 0; }
+        @Override public void overpressurePa(double pa) {}
+        @Override public double capacityM3PerPa() { return 1; }
+        @Override public double inflowM3PerS() { return 0; }
+        @Override public double conduitLengthM() { return 3000; }
+        @Override public double conduitRadiusM() { return 10; }
+        @Override public double meanCrustDensityKgPerM3() { return 2700; }
+        @Override public boolean open() { return true; }
+        @Override public void withdraw(double m3, me.alex4386.typhon.core.physics.VentOutput out) {}
+    }
+
+    /**
+     * The first column past the top-hat limit, the way {@code ColumnTest} finds it: 1 wt% gas, 150 m/s, 1000 °C, ash of
+     * 0.5 mm (σφ 2), over the vent's standard air. Its margins rise and its core collapses.
+     */
+    static me.alex4386.typhon.core.physics.VentOutput partialCollapse() {
+        me.alex4386.typhon.core.physics.Column.Air air = me.alex4386.typhon.core.physics.Column.Air.standard(PlumbingRig.SCALE.elevationM(PlumbingRig.VENT_Y + 1));
+        for (double q = 1e6; q <= 1e10; q *= 1.5) {
+            me.alex4386.typhon.core.physics.Column.Result r = me.alex4386.typhon.core.physics.Column.solve(new me.alex4386.typhon.core.physics.Column.Source(
+                    q * 0.99, q * 0.01, 0, 150, 1273.15, 1200, 1500, 0.5, 5e-4, 2, Double.POSITIVE_INFINITY, 1), air);
+            if (r == null || !(r.collapseShare() > 0)) continue;
+            me.alex4386.typhon.core.physics.VentOutput out = new me.alex4386.typhon.core.physics.VentOutput();
+            out.columnKgPerS = q;
+            out.column = r;
+            out.exitGasFraction = 0.01;
+            out.pdcKgPerS = q * r.collapseShare();
+            out.columnTemperatureK = 1273.15;
+            out.exitTemperatureK = 1273.15;
+            out.columnGrainMedianM = 5e-4;
+            out.grainMedianM = 5e-4;
+            out.grainSigmaPhi = 2;
+            return out;
+        }
+        throw new AssertionError("no partial collapse");
+    }
+
+    /** Feeds {@code out} to the phases as the plumbing would, for {@code steps} steps, then runs the clock on until all is booked. */
+    static void feed(Run run, me.alex4386.typhon.core.physics.VentOutput out, int steps) {
+        me.alex4386.typhon.core.physics.ConduitConfig config = new me.alex4386.typhon.core.physics.ConduitConfig();
+        ConduitState c = new ConduitState("main", 0, PlumbingRig.VENT_Y, 0, ConduitState.SOURCE, new Still(), config);
+        for (int i = 0; i < steps; i++) {
+            run.clock += DT;
+            run.pdc.step(PlumbingRig.UID, c, out, config, DT, PlumbingRig.SCALE);
+            run.step();
+        }
+        run.settle(() -> {});
+    }
+
+    /** Farthest block column from the vent with a PDC layer of a kind, and the most of it in any column there. */
+    static double farthest(Run run, me.alex4386.typhon.core.platform.BlockKind kind) {
+        double far = 0;
+        for (int x = -HALF; x < HALF; x++) {
+            for (int z = -HALF; z < HALF; z++) {
+                DepositGround.Column g = entry(run, x, z);
+                if (g == null) continue;
+                for (int l = 0; l < g.layers(); l++) if (g.source(l) == DepositGround.Source.PDC && g.kind(l) == kind) far = Math.max(far, Math.hypot(x, z));
+            }
+        }
+        return far;
+    }
+
+    @Test
+    void aPartlyCollapsingPlinianColumnBooksSurgeAshBeyondTheDomeShortcutsDenseDeposit() {
+        // products P12b: the column's collapse enters the surge, the dense layer forms from it by sedimentation (Doyle et al.
+        // 2010) and what settled from the surge is booked as ash; the dome shortcut enters the dense layer at rest (Kelfoun
+        // et al. 2017) and books a dense deposit near the vent
+        me.alex4386.typhon.core.physics.VentOutput column = partialCollapse();
+        assertTrue(column.column.collapseShare() < 1 && column.column.buoyant(), "the margins rise: " + column.column.collapseShare());
+        Run surge = new Run(Runnable::run);
+        feed(surge, column, 2);
+        surge.assertBooksClose();
+        Pdc p = surge.pdc;
+        assertEquals(0, p.inFlightKg(), 1e-9 * p.collapsedKg, "all booked");
+        assertTrue(p.surgeBookedKg > 0, "the surge's sediment was booked");
+        double ashFar = farthest(surge, me.alex4386.typhon.core.platform.BlockKind.ASH);
+
+        // the same solids as a dome's collapse
+        me.alex4386.typhon.core.physics.VentOutput dome = new me.alex4386.typhon.core.physics.VentOutput();
+        dome.pdcKgPerS = column.pdcSolidsKgPerS();
+        dome.domeCollapseKgPerS = dome.pdcKgPerS;
+        dome.exitTemperatureK = 1273.15;
+        dome.grainMedianM = 5e-4;
+        dome.grainSigmaPhi = 2;
+        Run dense = new Run(Runnable::run);
+        feed(dense, dome, 2);
+        dense.assertBooksClose();
+        assertEquals(p.collapsedKg, dense.pdc.collapsedKg, 1e-9 * p.collapsedKg, "the same solids");
+        assertTrue(dense.pdc.bookedKg > 0, "the dome shortcut books a dense deposit");
+        double denseFar = 0;
+        for (me.alex4386.typhon.core.platform.BlockKind k : me.alex4386.typhon.core.platform.BlockKind.values()) denseFar = Math.max(denseFar, farthest(dense, k));
+        assertTrue(denseFar > 0 && denseFar < 200, "near the vent: " + denseFar + " blocks");
+        assertTrue(ashFar > denseFar, "surge ash at " + ashFar + " blocks, beyond the dense deposit's edge at " + denseFar);
+        System.out.printf("partial collapse %.3f of %.3g kg/s at %.0f m, %.2f kg/m³, %.0f K, solids %.3f: %.4g kg collapsed, booked %.4g dense and %.4g "
+                        + "from the surge, %.4g under water, %.4g lofted, %.4g left, %.4g unsettled; surge ash to %.0f blocks; the dome's deposit to %.0f "
+                        + "blocks (%.4g booked dense, %.4g from its surge)%n", column.column.collapseShare(), column.columnKgPerS, column.column.collapseM(),
+                column.column.collapseDensity(), column.column.collapseTemperatureK(), column.column.collapseSolidsShare(), p.collapsedKg, p.bookedKg,
+                p.surgeBookedKg, p.underWaterKg, p.loftedKg, p.leftKg, p.unsettledKg, ashFar, denseFar, dense.pdc.bookedKg, dense.pdc.surgeBookedKg);
     }
 
     /** A worker that sleeps before it runs what it is given: results come back later than the tick that asked. */
@@ -268,6 +375,8 @@ class PlumbingPdcTest {
         assertEquals(fast.pdc.phasesMerged, slow.pdc.phasesMerged);
         assertEquals(fast.pdc.collapsedKg, slow.pdc.collapsedKg);
         assertEquals(fast.pdc.bookedKg, slow.pdc.bookedKg);
+        assertEquals(fast.pdc.surgeBookedKg, slow.pdc.surgeBookedKg);
+        assertEquals(fast.pdc.loftedKg, slow.pdc.loftedKg);
         assertEquals(fast.pdc.leftKg, slow.pdc.leftKg);
         assertEquals(fast.pdc.unsettledKg, slow.pdc.unsettledKg);
         assertEquals(fast.pdc.cellsBooked, slow.pdc.cellsBooked);

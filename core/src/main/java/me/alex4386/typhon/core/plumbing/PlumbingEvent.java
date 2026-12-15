@@ -42,9 +42,12 @@ public sealed interface PlumbingEvent {
      * @param massKg solids the phase released
      * @param runoutM farthest the flow covered at least 10 cm deep, from the vent
      * @param dropM ground drop from the vent to that cell
-     * @param areaM2 ground it covered at least 10 cm deep
+     * @param areaM2 ground its dense layer covered at least 10 cm deep
+     * @param surgeAreaM2 what its surge covered at least 10 cm deep, over water too
+     * @param loftedKg solids the surge lofted where it turned lighter than the air
      */
-    record PdcStarted(String vent, int x, int y, int z, double massKg, double runoutM, double dropM, double areaM2) implements PlumbingEvent {}
+    record PdcStarted(String vent, int x, int y, int z, double massKg, double runoutM, double dropM, double areaM2, double surgeAreaM2,
+                      double loftedKg) implements PlumbingEvent {}
 
     /** A sprint ended: it ran its years, or stopped because a dike reached the surface. */
     record SprintEnded(double yearsDone, boolean atEruption) implements PlumbingEvent {}

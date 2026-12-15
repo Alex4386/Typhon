@@ -113,7 +113,7 @@ class PdcApplyTest {
         }
 
         void assertBooksClose() {
-            double sum = pdc.bookedKg + pdc.underWaterKg + pdc.loftedKg + pdc.leftKg + pdc.unsettledKg + pdc.failedKg + pdc.roundedKg + pdc.inFlightKg();
+            double sum = pdc.bookedKg + pdc.surgeBookedKg + pdc.underWaterKg + pdc.loftedKg + pdc.leftKg + pdc.unsettledKg + pdc.failedKg + pdc.roundedKg + pdc.inFlightKg();
             assertEquals(pdc.collapsedKg, sum, 1e-9 * pdc.collapsedKg, "collapsed = booked + .. + in flight");
         }
     }
@@ -146,20 +146,22 @@ class PdcApplyTest {
         double pendingBefore = rig.pdc.pendingKg;
         // the phase began at 0: what arrived in its first minute is booked at once, the rest as the clock reaches it
         long booked = rig.pdc.cellsBooked;
-        double lastBooked = rig.pdc.bookedKg;
+        double lastBooked = rig.pdc.bookedKg + rig.pdc.surgeBookedKg;
         int steps = 0;
         while (rig.pdc.busy() && steps++ < 10_000) {
             rig.clock += 1;
             rig.step();
-            assertTrue(rig.pdc.bookedKg >= lastBooked);
-            lastBooked = rig.pdc.bookedKg;
+            assertTrue(rig.pdc.bookedKg + rig.pdc.surgeBookedKg >= lastBooked);
+            lastBooked = rig.pdc.bookedKg + rig.pdc.surgeBookedKg;
             rig.assertBooksClose();
         }
         assertTrue(rig.pdc.cellsBooked > booked, "later cells were booked as the clock went on: " + before + " then " + rig.pdc.cellsBooked);
         assertTrue(steps > 1, "the booking took more than one step: " + steps);
         assertEquals(0, rig.pdc.pendingKg, 1e-9 * pendingBefore, "all booked");
         assertTrue(rig.heatJ > 0 && rig.heatJ == rig.pdc.heatJ, "the hot deposit warmed the ground");
-        assertTrue(rig.pdc.bookedKg > 0.5 * rig.pdc.collapsedKg, "most of it rests on the cone and around it: " + rig.pdc.bookedKg);
+        // on the ground: the dense layer's own and what settled from the surge it made (products P12b split the book)
+        assertTrue(rig.pdc.bookedKg + rig.pdc.surgeBookedKg > 0.5 * rig.pdc.collapsedKg, "most of it rests on the cone and around it: "
+                + rig.pdc.bookedKg + " dense, " + rig.pdc.surgeBookedKg + " from the surge");
         System.out.printf("collapsed %.4g kg, booked %.4g, left %.4g, unsettled %.4g; %d cells in %d steps%n", rig.pdc.collapsedKg, rig.pdc.bookedKg,
                 rig.pdc.leftKg, rig.pdc.unsettledKg, rig.pdc.cellsBooked, steps);
     }
@@ -236,6 +238,7 @@ class PdcApplyTest {
         assertEquals(rig.pdc.phases - rig.pdc.phasesMerged, rig.pdc.flows, "one flow per phase left after merging");
         assertEquals(0, rig.pdc.inFlightKg(), 1e-9 * fed);
         rig.assertBooksClose();
-        assertTrue(rig.pdc.bookedKg + rig.pdc.loftedKg + rig.pdc.leftKg + rig.pdc.unsettledKg > 0.99 * fed, "the merged phases kept their mass");
+        assertTrue(rig.pdc.bookedKg + rig.pdc.surgeBookedKg + rig.pdc.loftedKg + rig.pdc.leftKg + rig.pdc.unsettledKg > 0.99 * fed,
+                "the merged phases kept their mass");
     }
 }

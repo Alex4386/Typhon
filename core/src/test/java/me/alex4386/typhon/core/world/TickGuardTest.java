@@ -446,8 +446,9 @@ class TickGuardTest {
             v.startGuided(v.mainVent().name(), me.alex4386.typhon.core.physics.EruptionClassifier.Style.PELEAN, 1e6, 3600);
             g.ticks(runtime, 6000);
             me.alex4386.typhon.core.products.pdc.Pdc p = runtime.products.pdc();
-            System.out.printf("column collapse: %.3g kg collapsed, %.3g booked, %.3g in flight, %d phases, %d merged, %d flows, %d cells booked%n",
-                    p.collapsedKg, p.bookedKg, p.inFlightKg(), p.phases, p.phasesMerged, p.flows, p.cellsBooked);
+            System.out.printf("column collapse: %.3g kg collapsed, %.3g booked dense, %.3g from the surge, %.3g lofted, %.3g in flight, %d phases, %d merged, "
+                    + "%d flows, %d cells booked%n", p.collapsedKg, p.bookedKg, p.surgeBookedKg, p.loftedKg, p.inFlightKg(), p.phases, p.phasesMerged, p.flows,
+                    p.cellsBooked);
             save(g, runtime);
             close(g, runtime);
         });

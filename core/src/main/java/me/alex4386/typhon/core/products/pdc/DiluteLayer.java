@@ -23,6 +23,11 @@ import me.alex4386.typhon.core.physics.Magma;
  * </ul>
  * Isothermal, no air entrainment, as both papers (flag). One particle size.
  *
+ * <p>Carried mass (products plan P12b): of a source's mass, the share that is not clasts (the collapsing column's magmatic
+ * vapour, entrained air and liquid water) is traced as it moves. It never settles: settling takes only clasts, so a cell
+ * keeps at least its carried mass. It leaves by lift-off, by the domain's edge, or is still aloft when time runs out. The
+ * liquid water is carried, not settled or boiled (flag).
+ *
  * <p>Numerics: the dense layer's first-order Rusanov scheme on {@code (hs, ρs hs, ρs hs v)}. Settling is integrated
  * exactly over a step at the step's settling speed, so the density never falls below {@code ρg}; the drag is implicit
  * and never reverses the motion.
@@ -105,13 +110,21 @@ public final class DiluteLayer {
      * @param entrySpeedMPerS its speed at entry, outward from the ring's centre
      * @param particleDensity ρp (kg/m³)
      * @param particleDiameterM dp (m)
+     * @param sourceCarriedShare share of the source's mass that is not clasts and never settles (0 to 1)
      */
     public record Input(float[] airDensity, double gasDensity, double sourceKgPerS, double sourceDensity, double entrySpeedMPerS,
-                        double particleDensity, double particleDiameterM, Params params) {
+                        double particleDensity, double particleDiameterM, Params params, double sourceCarriedShare) {
         public Input {
             if (airDensity == null || !(gasDensity >= 0) || !(sourceKgPerS >= 0) || !(entrySpeedMPerS >= 0) || !(particleDensity > 0)
-                    || !(particleDiameterM > 0) || params == null || (sourceKgPerS > 0 && !(sourceDensity > 0)))
+                    || !(particleDiameterM > 0) || params == null || (sourceKgPerS > 0 && !(sourceDensity > 0))
+                    || !(sourceCarriedShare >= 0 && sourceCarriedShare <= 1))
                 throw new IllegalArgumentException("bad surge input");
+        }
+
+        /** A source of clasts only: nothing carried. */
+        public Input(float[] airDensity, double gasDensity, double sourceKgPerS, double sourceDensity, double entrySpeedMPerS,
+                     double particleDensity, double particleDiameterM, Params params) {
+            this(airDensity, gasDensity, sourceKgPerS, sourceDensity, entrySpeedMPerS, particleDensity, particleDiameterM, params, 0);
         }
     }
 
@@ -120,9 +133,11 @@ public final class DiluteLayer {
     final int nx, nz, n;
     final double dx;
     final Input in;
-    /** Thickness (m), mass per area ρs hs (kg/m²), momentum per area (kg m⁻¹ s⁻¹). */
-    final double[] hs, m, px, pz;
-    private final double[] dhs, dm, dpx, dpz;
+    /** Thickness (m), mass per area ρs hs (kg/m²), momentum per area (kg m⁻¹ s⁻¹), carried mass per area (kg/m²). */
+    final double[] hs, m, px, pz, g;
+    private final double[] dhs, dm, dpx, dpz, dg;
+    /** Carried mass that left the domain (kg). */
+    double carriedLeftKg;
     /** Slope of the ground plus the dense layer: sin α per axis, cos α of the steepest. */
     private final double[] sx, sz, cosA;
     private final double a2, a3, rhoM, cd, rhoG, rhoP, dp;
@@ -138,10 +153,12 @@ public final class DiluteLayer {
         m = new double[n];
         px = new double[n];
         pz = new double[n];
+        g = new double[n];
         dhs = new double[n];
         dm = new double[n];
         dpx = new double[n];
         dpz = new double[n];
+        dg = new double[n];
         sx = new double[n];
         sz = new double[n];
         cosA = new double[n];
@@ -202,6 +219,7 @@ public final class DiluteLayer {
         java.util.Arrays.fill(dm, 0);
         java.util.Arrays.fill(dpx, 0);
         java.util.Arrays.fill(dpz, 0);
+        java.util.Arrays.fill(dg, 0);
         double left = 0;
         double[] fl = new double[4], fr = new double[4];
         // x faces, west edge to east edge
@@ -232,13 +250,14 @@ public final class DiluteLayer {
             m[c] += r * dm[c];
             px[c] += r * dpx[c];
             pz[c] += r * dpz[c];
+            g[c] += r * dg[c];
         }
         return left;
     }
 
     /** One face's Rusanov flux along the normal {@code pn} (tangent {@code pt}); returns the mass that left by it (kg). */
     private double face(int lc, int rc, double[] pn, double[] pt, double[] dpn, double[] dpt, double dt, double[] fl, double[] fr) {
-        double fh, fm, fn, ft, left = 0;
+        double fh, fm, fn, ft, fg, left = 0;
         if (lc >= 0 && rc >= 0) {
             boolean le = hs[lc] == 0 && m[lc] == 0, re = hs[rc] == 0 && m[rc] == 0;
             if (le && re) return 0;
@@ -249,6 +268,7 @@ public final class DiluteLayer {
             fm = 0.5 * (fl[1] + fr[1]) - 0.5 * a * (m[rc] - m[lc]);
             fn = 0.5 * (fl[2] + fr[2]) - 0.5 * a * (pn[rc] - pn[lc]);
             ft = 0.5 * (fl[3] + fr[3]) - 0.5 * a * (pt[rc] - pt[lc]);
+            fg = 0.5 * (fl[1] * carried(lc) + fr[1] * carried(rc)) - 0.5 * a * (g[rc] - g[lc]);
         } else {
             int c = lc >= 0 ? lc : rc;
             if (hs[c] == 0 && m[c] == 0) return 0;
@@ -259,12 +279,15 @@ public final class DiluteLayer {
                 fm = fl[1];
                 fn = fl[2];
                 ft = fl[3];
+                fg = fm * carried(c);
                 left = Math.abs(fm) * dt * dx;
+                carriedLeftKg += Math.abs(fg) * dt * dx;
             } else {
                 fh = 0;
                 fm = 0;
                 fn = pressure(c); // a wall: the pressure only
                 ft = 0;
+                fg = 0;
             }
         }
         if (lc >= 0) {
@@ -272,14 +295,21 @@ public final class DiluteLayer {
             dm[lc] -= fm;
             dpn[lc] -= fn;
             dpt[lc] -= ft;
+            dg[lc] -= fg;
         }
         if (rc >= 0) {
             dhs[rc] += fh;
             dm[rc] += fm;
             dpn[rc] += fn;
             dpt[rc] += ft;
+            dg[rc] += fg;
         }
         return left;
+    }
+
+    /** The carried share of a cell's mass, for the flux of the carried mass. */
+    private double carried(int c) {
+        return m[c] > 0 ? g[c] / m[c] : 0;
     }
 
     /** Physical flux along a face's normal: thickness, mass, normal momentum (with the pressure), tangential momentum. */
@@ -311,10 +341,11 @@ public final class DiluteLayer {
         return (hs[c] < DenseLayer.MIN_FLOWING_M ? 0 : Math.abs(qn / m[c])) + wave(c);
     }
 
-    /** Adds a source over {@code dt}: mass {@code kgPerM2} per area at {@code density}, moving at (vx, vz). */
-    void add(int c, double kgPerM2, double density, double vx, double vz) {
+    /** Adds a source over {@code dt}: mass {@code kgPerM2} per area at {@code density}, moving at (vx, vz), {@code carried} of it no clasts. */
+    void add(int c, double kgPerM2, double density, double vx, double vz, double carried) {
         hs[c] += kgPerM2 / density;
         m[c] += kgPerM2;
+        g[c] += kgPerM2 * carried;
         px[c] += kgPerM2 * vx;
         pz[c] += kgPerM2 * vz;
     }
@@ -343,7 +374,8 @@ public final class DiluteLayer {
         if (hsc > 0 && mc > rhoG * hsc) {
             double w = settlingSpeed(rhoP, mc / hsc, dp, cd);
             // d(ρs − ρg)/dt = −(ρs − ρg) w / hs over the step, at the step's w
-            double kg = (mc - rhoG * hsc) * -Math.expm1(-w * dt / hsc);
+            // only clasts settle: never below the carried mass
+            double kg = Math.min((mc - rhoG * hsc) * -Math.expm1(-w * dt / hsc), mc - g[c]);
             if (kg > 0) {
                 double vx = px[c] / mc, vz = pz[c] / mc;
                 m[c] = mc - kg;
@@ -386,6 +418,7 @@ public final class DiluteLayer {
         m[c] = 0;
         px[c] = 0;
         pz[c] = 0;
+        g[c] = 0;
         return mass;
     }
 }

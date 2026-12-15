@@ -33,7 +33,8 @@ import java.util.Arrays;
  *
  * <p>Books (kg of the current's mass: the dense layer's bulk and the surge's {@code ρs hs}, Kelfoun 2017 eqs. 6, 12, 19):
  * in = deposited from the dense layer + deposited from the surge + under water + lofted + left the domain + still
- * flowing (either layer).
+ * flowing (either layer). Of these, the surge's carried mass ({@link DiluteLayer}: not clasts) is booked apart too; it is
+ * in, lofted, left or flowing, never deposited.
  */
 public final class DenseLayer {
     private DenseLayer() {}
@@ -145,15 +146,19 @@ public final class DenseLayer {
                 DiluteLayer.Params.MERAPI_26_OCTOBER);
     }
 
-    /** One flow's record: deposited volume (m³), runout L and drop H (m) from the ring's centre, H/L, inundated area (m²). */
-    public record Event(double volumeM3, double runoutM, double dropM, double hOverL, double areaM2) {}
+    /**
+     * One flow's record: deposited volume (m³), runout L and drop H (m) from the ring's centre, H/L, inundated area (m²) of
+     * the dense layer on land; the area (m²) the surge covered at least {@link #INUNDATED_M} deep, over water too.
+     */
+    public record Event(double volumeM3, double runoutM, double dropM, double hOverL, double areaM2, double surgeAreaM2) {}
 
     /**
      * Mass books (kg): in; deposited from the dense layer and from the surge (the traced part of what rests); under
-     * water; lofted; left the domain; still flowing in either layer when time ran out.
+     * water; lofted; left the domain; still flowing in either layer when time ran out. The surge's carried mass (no clasts)
+     * apart: in, lofted, left, and still aloft; each is also in the matching total.
      */
     public record Books(double inKg, double depositedKg, double surgeDepositedKg, double underWaterKg, double loftedKg, double leftKg,
-                        double flowingKg) {
+                        double flowingKg, double carriedInKg, double carriedLoftedKg, double carriedLeftKg, double carriedFlowingKg) {
         /** in − (deposited + surge-deposited + under water + lofted + left + flowing). */
         public double imbalanceKg() {
             return inKg - (depositedKg + surgeDepositedKg + underWaterKg + loftedKg + leftKg + flowingKg);
@@ -164,7 +169,8 @@ public final class DenseLayer {
      * Per cell, by index: deposit thickness (m) and its temperature (NaN where none); peak dynamic pressure ½ ρ u²
      * (Pa), peak temperature (NaN where never inundated), flow vector (m/s) at the peak, arrival time (s after
      * the phase began, NaN where never inundated); on a water cell, the thickness at the current's bulk density of
-     * what entered it ({@code underWaterM}) and its arrival is when the first of it did. Water cells count for
+     * what entered it ({@code underWaterM}), of that the part that settled from the surge ({@code underWaterSurgeM}), and
+     * its arrival is when the first of it did. Water cells count for
      * neither the peaks nor the {@link Event}.
      *
      * <p>The surge, per cell where it was at least {@link #INUNDATED_M} thick: peak dynamic pressure ½ ρs v² (Pa), its
@@ -178,7 +184,7 @@ public final class DenseLayer {
     public record Result(float[] depositM, float[] depositC, float[] peakPressurePa, float[] peakC, float[] flowX,
                          float[] flowZ, float[] arrivalS, float[] underWaterM, float[] surgeDepositM, float[] surgePressurePa,
                          float[] surgeX, float[] surgeZ, float[] surgeDensity, float[] surgeThicknessM, float[] surgeArrivalS,
-                         float[] loftedKg, float[] loftedS, Event event, Books books, double endS, long substeps) {}
+                         float[] loftedKg, float[] loftedS, float[] underWaterSurgeM, Event event, Books books, double endS, long substeps) {}
 
     /** Solves one phase until the flow has stopped or {@link Input#maxS} has passed. */
     public static Result solve(Input in) {
@@ -241,11 +247,11 @@ public final class DenseLayer {
         boolean[] rest = new boolean[n];
         float[] peakP = new float[n], peakC = new float[n], flowX = new float[n], flowZ = new float[n], arrival = new float[n];
         float[] sPeakP = new float[n], sX = new float[n], sZ = new float[n], sRho = new float[n], sH = new float[n], sArrival = new float[n];
-        double[] under = new double[n], lofted = new double[n], loftedT = new double[n];
+        double[] under = new double[n], underSurge = new double[n], lofted = new double[n], loftedT = new double[n];
         Arrays.fill(peakC, Float.NaN);
         Arrays.fill(arrival, Float.NaN);
         Arrays.fill(sArrival, Float.NaN);
-        double inKg = 0, underKg = 0, leftKg = 0, loftedKg = 0;
+        double inKg = 0, underKg = 0, leftKg = 0, loftedKg = 0, carriedInKg = 0, carriedLoftedKg = 0;
         double t = 0;
         long steps = 0;
         // a step never outruns a layer as deep as a cell is long (numerical bound for a still, filling source)
@@ -408,8 +414,10 @@ public final class DenseLayer {
                         inKg += rho * area * add;
                     }
                     if (kg > 0) {
-                        surge.add(c, kg, sin.sourceDensity(), sin.entrySpeedMPerS() * ringEx[s], sin.entrySpeedMPerS() * ringEz[s]);
+                        surge.add(c, kg, sin.sourceDensity(), sin.entrySpeedMPerS() * ringEx[s], sin.entrySpeedMPerS() * ringEz[s],
+                                sin.sourceCarriedShare());
                         inKg += area * kg;
+                        carriedInKg += area * kg * sin.sourceCarriedShare();
                     }
                 }
             }
@@ -421,6 +429,7 @@ public final class DenseLayer {
                 if (surge.hs[c] == 0 && surge.m[c] == 0) continue;
                 surge.drag(c, dt);
                 if (surge.lifts(c)) {
+                    carriedLoftedKg += surge.g[c] * area;
                     double kg = surge.remove(c) * area;
                     lofted[c] += kg;
                     loftedT[c] += kg * t;
@@ -449,6 +458,7 @@ public final class DenseLayer {
                     if (hc != 0) {
                         underKg += rho * area * hc;
                         under[c] += hc;
+                        underSurge[c] += tr[c];
                         if (Float.isNaN(arrival[c])) arrival[c] = (float) t;
                         h[c] = 0;
                     }
@@ -495,10 +505,12 @@ public final class DenseLayer {
         float[] depM = new float[n], depC = new float[n], surgeM = new float[n], loftKg = new float[n], loftS = new float[n];
         Arrays.fill(depC, Float.NaN);
         Arrays.fill(loftS, Float.NaN);
-        double depKg = 0, surgeDepKg = 0, flowKg = 0, depVol = 0;
-        float[] underM = new float[n];
+        double depKg = 0, surgeDepKg = 0, flowKg = 0, depVol = 0, carriedFlowKg = 0;
+        float[] underM = new float[n], underSurgeM = new float[n];
         for (int c = 0; c < n; c++) {
             underM[c] = (float) under[c];
+            underSurgeM[c] = (float) underSurge[c];
+            carriedFlowKg += surge.g[c] * area;
             if (lofted[c] != 0) {
                 loftKg[c] = (float) lofted[c];
                 loftS[c] = (float) (loftedT[c] / lofted[c]);
@@ -524,7 +536,8 @@ public final class DenseLayer {
         int ck = Math.min(nz - 1, Math.max(0, (int) Math.floor(in.centreZM / dx)));
         double zc = in.ground[ci + ck * nx];
         double runout = 0, drop = 0;
-        int wet = 0;
+        int wet = 0, surged = 0;
+        for (int c = 0; c < n; c++) if (!Float.isNaN(sArrival[c])) surged++;
         for (int k = 0; k < nz; k++)
             for (int i = 0; i < nx; i++) {
                 int c = i + k * nx;
@@ -536,9 +549,10 @@ public final class DenseLayer {
                     drop = zc - in.ground[c];
                 }
             }
-        Event event = new Event(depVol, runout, drop, runout > 0 ? drop / runout : Double.NaN, wet * area);
+        Event event = new Event(depVol, runout, drop, runout > 0 ? drop / runout : Double.NaN, wet * area, surged * area);
         return new Result(depM, depC, peakP, peakC, flowX, flowZ, arrival, underM, surgeM, sPeakP, sX, sZ, sRho, sH, sArrival, loftKg, loftS,
-                event, new Books(inKg, depKg, surgeDepKg, underKg, loftedKg, leftKg, flowKg), t, steps);
+                underSurgeM, event, new Books(inKg, depKg, surgeDepKg, underKg, loftedKg, leftKg, flowKg, carriedInKg, carriedLoftedKg,
+                surge.carriedLeftKg, carriedFlowKg), t, steps);
     }
 
     /** The traced share of a cell's thickness, for the flux of the trace. */

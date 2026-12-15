@@ -2972,6 +2972,31 @@ Owner questions from P12a:
 - `PdcApplyTest`, `PlumbingPdcTest`, `EdificePdcTest` and `PlumbingEdificeTest` gained lofted in their books sums.
   The first three pass; `PlumbingEdificeTest` was not run.
 
+P12b as built (2026-12-16):
+
+- `Column.Result` gains the collapsing mixture at the stall: `collapseDensity`, `collapseTemperatureK` and
+  `collapseSolidsShare`. For a partial collapse it is the core left by the margins; for a total one, the whole jet where
+  it stalls. Neri A1: 9.7 kg/m³, 1114 K; C1: 4.3 kg/m³, 1091 K.
+- `Pdc.perKg` weighs the column's share, the surge's mass and volume per kg of solids, the collapse's temperature and
+  height, and dp (the median finer than 2 mm). `Pdc.compute` sends the column part to the surge on the ring at
+  √(2 g H); the dome shortcut enters the dense layer at rest. A column collapse with no core solved stays in the dense
+  layer, as in P11.
+- The surge carries the core's gas, air and liquid water as a traced mass that never settles (`DiluteLayer.g`). The
+  `Pdc` books stay in solids: `DenseLayer.Books` gains the carried in, lofted, left and still aloft.
+- Snapshot: the air of the phase's column (else `Pdc.World.air`), ρa per cell (hydrostatic below the vent,
+  `Column.Air.extended`), ρg at the collapse's temperature and the vent cell's pressure. A wet cell's height is
+  max(floor, sea level).
+- Booking: the traced part is `ASH`, on land and under water (`DenseLayer.Result.underWaterSurgeM`). `Pdc` gains
+  `surgeBookedKg`; `bookedKg` is the dense layer's own. `PdcStarted` gains the surge's area and the lofted solids;
+  Paper and Fabric print them.
+- Tests: `ColumnTest` (two new), `PlumbingPdcTest` (a partial Plinian-type collapse books surge ash to 358 blocks, the
+  same solids as a dome collapse rest within 27), `PdcApplyTest`, `EdificePdcTest`, `PlumbingEdificeTest`,
+  `ConduitColumnTest`, `ForecastTest`, `DiluteLayerTest` pass. `DenseLayerTest` fails the same three checks as after P12a.
+- Books sums in the tests gained `surgeBookedKg`. The "most of it rests on the ground" checks now count both booked
+  parts: the dense part of a column collapse is the traced one.
+- Tick guard "column collapse" still fails, as it did at P12a: the terrain engine (12–25 ms) and close (6.7 ms). The
+  products engine's worst step was 5.2 and 1.7 ms in the two runs after the air fix (P12a: 2.7 ms).
+
 ### P13: PDC effects and display
 
 - Goal: what a PDC does to trees, buildings and entities.

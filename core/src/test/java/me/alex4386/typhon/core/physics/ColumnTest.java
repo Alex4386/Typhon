@@ -136,6 +136,39 @@ class ColumnTest {
     }
 
     @Test
+    void theCollapsingMixtureIsDenserThanTheAirAtTheStallAndCoolerThanTheVent() {
+        // products plan P12b: the collapse's mixture, where it stalls, feeds the surge. It falls because it is denser than
+        // the air there; it took in air, so it is cooler than the vent and hotter than the air. A whole column's is 0.
+        double[] amb = new double[5];
+        Column.Result a1 = Column.solve(neriSet1(0.018), Column.Air.STANDARD), c1 = Column.solve(neriSet1(0.028), Column.Air.STANDARD);
+        for (Column.Result r : new Column.Result[] {a1, c1}) {
+            Column.Air.STANDARD.at(r.collapseM(), amb);
+            assertTrue(r.collapseDensity() > amb[2], "denser than the air at " + r.collapseM() + ": " + r.collapseDensity());
+            assertTrue(r.collapseTemperatureK() > amb[0] && r.collapseTemperatureK() < 1123, "temperature " + r.collapseTemperatureK());
+            assertTrue(r.collapseSolidsShare() > 0 && r.collapseSolidsShare() < 1, "solids " + r.collapseSolidsShare());
+            System.out.printf("collapse %.2f at %.0f m: %.3f kg/m³, %.0f K, solids %.3f%n", r.collapseShare(), r.collapseM(), r.collapseDensity(),
+                    r.collapseTemperatureK(), r.collapseSolidsShare());
+        }
+        assertTrue(a1.collapseShare() < 1 || a1.collapseTemperatureK() > 0, "a total collapse keeps its top's mixture");
+        assertTrue(c1.collapseShare() > 0 && c1.collapseShare() < 1, "C1 collapses in part");
+        Column.Result whole = Column.solve(neriSet1(0.032), Column.Air.STANDARD);
+        assertEquals(0, whole.collapseDensity());
+        assertEquals(0, whole.collapseTemperatureK());
+    }
+
+    @Test
+    void theAirBelowAVentGoesOnHydrostatically() {
+        // the standard atmosphere's table starts at the vent; below it the lowest layer's lapse rate goes on down
+        Column.Air high = Column.Air.standard(1000);
+        double[] below = new double[5], datum = new double[5];
+        high.extended(-1000, below);
+        Column.Air.STANDARD.at(0, datum);
+        assertEquals(datum[0], below[0], 0.1, "temperature at the datum");
+        assertEquals(datum[1], below[1], 0.002 * datum[1], "pressure at the datum");
+        assertEquals(datum[2], below[2], 0.002 * datum[2], "density at the datum");
+    }
+
+    @Test
     void theTransitionOfNeriEtAlSpansAboutHalfAPercentToAPercentAndAHalfOfWater() {
         // Neri et al. 2002: full collapse to fully convective over about 0.5 wt% of water (first set), 1.5 wt% (second set);
         // Di Muro et al. 2004: no sharp threshold. Transitional run C1 (2.8 wt%): about 30 % of the coarse clasts above the
