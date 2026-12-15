@@ -8,6 +8,7 @@ import com.google.gson.JsonObject;
 import me.alex4386.typhon.core.deposit.DepositGround.Column;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.engine.BlockWriter;
+import me.alex4386.typhon.core.heat.SurfaceBalance;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.BlockPos;
 import me.alex4386.typhon.core.platform.HostWorld;
@@ -771,15 +772,8 @@ public final class LavaField {
         double radiation = config.emissivity * STEFAN_BOLTZMANN, convection = config.convectionWPerM2K;
         double air4 = air * air * air * air;
         if (crust <= 0) return radiation * (core * core * core * core - air4) + convection * (core - air);
-        // Surface temperature where conduction equals radiation plus convection; Newton from the core
-        // side converges from above, the balance being concave.
-        double surface = core;
-        for (int i = 0; i < 6; i++) {
-            double cubed = surface * surface * surface;
-            double balance = conductance * (core - surface) - radiation * (cubed * surface - air4)
-                    - convection * (surface - air);
-            surface += balance / (conductance + 4 * radiation * cubed + convection);
-        }
+        // Surface temperature where conduction equals radiation plus convection.
+        double surface = SurfaceBalance.surfaceK(conductance, core, air, radiation, convection);
         return conductance * (core - surface);
     }
 

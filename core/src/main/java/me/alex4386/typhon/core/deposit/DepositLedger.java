@@ -124,7 +124,11 @@ public final class DepositLedger {
      * ground under it is taken as warm as the deposit, and the cooling into it is left out (flag).
      */
     public double temperatureC(double frozenC, double slabM, double atS, double diffusivity, double ambientC) {
-        double elapsed = context.clockS() - atS;
+        return slabTemperatureC(frozenC, slabM, context.clockS() - atS, diffusivity, ambientC);
+    }
+
+    /** {@link #temperatureC(double, double, double, double, double)} {@code elapsed} seconds after the deposit was {@code frozenC}. */
+    public static double slabTemperatureC(double frozenC, double slabM, double elapsed, double diffusivity, double ambientC) {
         if (!(elapsed > 0)) return frozenC;
         return ambientC + (frozenC - ambientC) * erf(slabM / (2 * Math.sqrt(diffusivity * elapsed)));
     }
@@ -440,7 +444,7 @@ public final class DepositLedger {
     }
 
     /** ρ c of a deposit's kind (J/m³/K), from the rock table. */
-    private static double volumetricHeat(BlockKind kind) {
+    static double volumetricHeat(BlockKind kind) {
         return me.alex4386.typhon.core.field.RockTable.density(kind) * me.alex4386.typhon.core.field.RockTable.specificHeat(kind);
     }
 

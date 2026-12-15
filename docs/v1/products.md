@@ -2353,7 +2353,10 @@ Full build and tick guard, 2026-12-15:
 ### P29: radiant heat
 
 Owner request, 2026-12-15: radiant heat from lava, switchable off as a gameplay option, on by
-default. Design written 2026-12-15, revised the same day after review; nothing built yet.
+default. Design written 2026-12-15, revised the same day after review.
+
+Built so far: R1, the pure physics (`heat/SurfaceBalance`, `radiant/Radiance`, `RadianceTest`).
+No source set, receivers, harm, ignition or settings yet.
 
 Research: `typhon-papers/RadiantHeat-lava-radiance-summary.md`,
 `RadiantHeat-thresholds-summary.md`, `RadiantHeat-originals-notes.md`, `Flynn1992-thesis-notes.md`
@@ -2376,8 +2379,12 @@ goes into the thresholds table (`subsurface-design.md` 2.12) in the commit that 
   - A face that points away from the lava plane, or lies below the lava top for an upward
     surface, gets 0.
   - Far: E · A · cos θ_s · cos θ_r / (π d²), our algebra from B-12.
-  - Near means within 3 patch sides of the receiver. At 2.5 sides the far form is 5 % high
-    against B-12 for one patch (our calc; estimate).
+  - Near means within 3 patch sides of the receiver. At 2.5 sides the far form is r²/h² high
+    against B-12 for one patch of equal area: 5.1 % of the B-12 value, 4.9 % of the far value
+    (our calc; estimate).
+  - An upward face gets 0 from a lava top above it and from one below it (it faces away).
+    Downward faces above the top take B-3; side faces above the top take B-4 over the part of the
+    top in front of them.
   - Only the tops of lava columns radiate. The side of a flow front is not a source. Flag: low
     beside a standing front.
 - τ: Wayne 1991 as quoted by HSE RR1196 (eqs. 104–106), path in real metres.
@@ -2415,6 +2422,9 @@ about 970 °C). So each source takes its surface from its own state:
       3.0–6.3 kW/m².
     - 20 min, crust 3.6 cm: surface about 335 °C, about 7.4 kW/m². Above Flynn's range: the
       model crust runs hotter than the measured 220–275 °C. Known gap; not tuned.
+    - `LavaField` itself (R1 test, a 5 m deep pond in a pit, air 20 °C): 20 min, crust 3.7 cm,
+      surface 330 °C, 7.1 kW/m²; 30 min, crust 4.7 cm, surface 289 °C, 5.4 kW/m². A channel cell
+      one block from a 5 m³/s vent: crust 0.2 mm, 188 kW/m².
   - Hot cracks (f_c < 1): `LavaField` holds no crack fraction. Cells radiate as crust only.
     Flynn: the hot part is under 12 % of the power on lakes and lobes. Flag: low by up to 12 %.
   - Under water: no radiance (water is opaque to it).
@@ -2436,7 +2446,12 @@ about 970 °C). So each source takes its surface from its own state:
     k (T₀ − T_s) / √(π κ t) equals radiation plus convection (Turcotte & Schubert 2002; the same
     `SurfaceBalance` solve). The half-space for the radiating boundary is **chosen**.
   - After that the slab no longer holds the heat a half-space would supply. The surface is then
-    the ledger's own slab temperature (`DepositLedger.temperatureC`).
+    the ledger's own slab temperature (`DepositLedger.slabTemperatureC`, the form behind
+    `temperatureC`), but never above the half-space surface.
+  - Changed in R1: the ledger's slab temperature is the deposit's base, its warmest part. Taken
+    alone at the switch it made the surface jump up (a 2 cm slab at 1100 °C: from about 445 °C to
+    about 850 °C at 160 s). Both are upper bounds of the surface, so the lower one is kept, and the
+    surface never warms as the deposit cools.
   - κ is the ledger's one ground diffusivity (`context.diffusivity()`); ρc is the deposit kind's
     (`volumetricHeat(kind)`, made visible to the package). k = κ ρc mixes the two. Flag.
   - Only for radiance. The ledger's own cooling model is not changed.
@@ -2709,7 +2724,9 @@ Both WORLD, LIVE toggles, gameplay switches listed under P27.
 
 - `SurfaceBalance`: `LavaField` results bit-identical before and after the move (the lava tests).
 - Flynn surface fluxes, gross exitance from the formula alone (F = τ = 1, ε = 0.995), within 3 %:
-  - lobe rows of Table 4.1–4.2: 72 kW/m² at t = 0, 13 kW/m² at 52 and 59 min;
+  - lobe rows of Table 4.1–4.2: 72 kW/m² at t = 0, 13 kW/m² at 52 and 59 min (at 59 min
+    Table 4.2's hot part is about a fifth above what Table 4.1's Ah gives; the formula gives
+    12.9 kW/m² against the table's 13.3);
   - lake stage 3: 3.0–6.3 kW/m²;
   - lake fountains: about 25 kW/m²;
   - channel: over 140 kW/m².
@@ -2718,15 +2735,16 @@ Both WORLD, LIVE toggles, gameplay switches listed under P27.
   about 7.4, the known gap). A channel cell near a vent gives over 140 kW/m². The pond stays under
   the lobe values at equal age (no inflation).
 - Distance falloff:
-  - one patch follows 1/d² in the far field, and is within 5 % of B-12 at 2.5 patch sides;
+  - one patch follows 1/d² in the far field, and at 2.5 patch sides B-12 is within 5 % of the far
+    value (5.1 % the other way round, see "Received flux");
   - a disc of many small cells, each beyond the near switch, summed in the far form, matches B-12;
   - B-3 and B-4 by corners equal the whole rectangle;
   - a vertical face beside a lava cell gets the B-4 flux; a face below the lava top facing up
     gets 0.
 - Wayne τ at 25 °C and 60 % RH: 0.84 at 10 m, 0.68 at 100 m, 0.47 at 1 km (±0.01); RH = 0 gives a
   finite τ (X(H2O) = 1); air outside 253–313 K is clamped.
-- Deposits: a thin slab leaves the half-space once √(π κ t) passes slabM; a hot column is pruned at
-  its expiry with both switches off.
+- Deposits: a thin slab leaves the half-space once √(π κ t) passes slabM, and its surface never
+  warms across the switch; a hot column is pruned at its expiry with both switches off.
 - Shielding: a wall of stone gives 0; a plank wall gives 0; lava over a hot column hides it.
 - Section store: a block placed in a copied section drops the copy; the cap holds under many
   receivers.
