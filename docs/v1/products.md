@@ -1958,6 +1958,11 @@ As built, 2026-12-15:
   - `AshAirTest`, `BreathingTest`, `BiomePaintTest`.
   - `AshFogGameTest`, both modes: every overworld biome has its variants; a vanilla client gets the
     fog and its real biomes back; a dust mask from its recipe wears by its held mass.
+- Tick guard: did not pass in five runs. The overruns were in the sprint save, serve, water, heat,
+  plumbing and block expression, often with the watcher thread stalled too. The commit before P9 also
+  failed a forced rerun (steam-blast ejecta did not land).
+  - One P9 cost was found and fixed: the gas ppm array had doubled every view chunk copy. It is now
+    kept only where gas has been. After that, "strombolian bombs drawn" had 0 or 1 overruns (6 before).
 - Deviations:
   - Only air in the lowest layer counts; ash aloft does not darken the fog.
   - Only vanilla biomes have tinted variants; other biomes get the plain grey one. Tinting from a
