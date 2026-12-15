@@ -230,6 +230,7 @@ public final class TyphonMod implements ModInitializer {
         // before anything reads the palette's blocks: FabricWorld maps the mod's blocks once
         TyphonBlocks.register();
         FabricAsh.register();
+        TyphonItems.register();
         FabricPlacedBlocks.register();
         PayloadTypeRegistry.serverboundPlay().register(VisualPayload.TYPE, VisualPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(VisualPayload.TYPE, VisualPayload.CODEC);
@@ -238,6 +239,8 @@ public final class TyphonMod implements ModInitializer {
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             FabricInspect.quit(handler.player);
             FabricDisplays.quit(handler.player);
+            FabricAshFog.quit(handler.player);
+            FabricEffects.quit(handler.player);
             FabricRemote.left(handler.player.getUUID());
         });
         FabricInspect.register();
@@ -256,6 +259,7 @@ public final class TyphonMod implements ModInitializer {
             FabricTremor.clear(); // the players it held are gone with the server
             FabricInspect.clear();
             FabricDisplays.clear();
+            FabricAshFog.clear();
             if (io != null) io.close();
             io = null;
         });
@@ -316,6 +320,7 @@ public final class TyphonMod implements ModInitializer {
             FabricTremor.tick();
             FabricInspect.drain(server);
             FabricDisplays.drain(server);
+            FabricAshFog.paint(server);
         }
         // the mod's own queued work takes what the worlds left of the same budget
         long tickNanos = (long) (SETTINGS.get(Settings.BUDGET_TICK_MILLIS) * 1e6);

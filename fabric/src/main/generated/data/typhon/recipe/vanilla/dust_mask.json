@@ -1,0 +1,43 @@
+{
+  "fabric:load_conditions": [
+    {
+      "condition": "fabric:not",
+      "value": {
+        "condition": "fabric:registry_contains",
+        "registry": "minecraft:item",
+        "values": [
+          "typhon:dust_mask"
+        ]
+      }
+    }
+  ],
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:paper",
+    "minecraft:paper",
+    "minecraft:string"
+  ],
+  "result": {
+    "components": {
+      "minecraft:custom_data": {
+        "PublicBukkitValues": {
+          "typhon:respirator": "dust_mask"
+        }
+      },
+      "minecraft:custom_model_data": {
+        "strings": [
+          "typhon:dust_mask"
+        ]
+      },
+      "minecraft:damage": 0,
+      "minecraft:equippable": {
+        "slot": "head"
+      },
+      "minecraft:item_name": "Dust mask",
+      "minecraft:max_damage": 200,
+      "minecraft:max_stack_size": 1
+    },
+    "id": "minecraft:paper"
+  }
+}

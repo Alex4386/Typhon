@@ -46,6 +46,7 @@ public final class TyphonDataGenerator implements DataGeneratorEntrypoint {
         pack.addProvider(Models::new);
         pack.addProvider(Lang::new);
         pack.addProvider(Loot::new);
+        pack.addProvider((FabricPackOutput output) -> new AshFogData(output));
         Blocks blocks = pack.addProvider(Blocks::new);
         pack.addProvider((FabricPackOutput output, CompletableFuture<HolderLookup.Provider> registries) -> new ItemTagsOf(output, registries, blocks));
     }
@@ -114,7 +115,9 @@ public final class TyphonDataGenerator implements DataGeneratorEntrypoint {
 
         @Override
         public void generateItemModels(ItemModelGenerators generators) {
-            // block items take their block's model
+            // block items take their block's model; the respirators are flat items
+            generators.generateFlatItem(me.alex4386.typhon.fabric.TyphonItems.dustMask, net.minecraft.client.data.models.model.ModelTemplates.FLAT_ITEM);
+            generators.generateFlatItem(me.alex4386.typhon.fabric.TyphonItems.gasMask, net.minecraft.client.data.models.model.ModelTemplates.FLAT_ITEM);
         }
     }
 
@@ -126,6 +129,8 @@ public final class TyphonDataGenerator implements DataGeneratorEntrypoint {
         @Override
         public void generateTranslations(HolderLookup.Provider registries, TranslationBuilder builder) {
             for (Map.Entry<String, Block> e : all().entrySet()) builder.add(e.getValue(), name(path(e.getKey())));
+            builder.add(me.alex4386.typhon.fabric.TyphonItems.dustMask, "Dust Mask");
+            builder.add(me.alex4386.typhon.fabric.TyphonItems.gasMask, "Gas Mask");
             builder.add("key.category.typhon.inspect", "Typhon inspect");
             builder.add("key.typhon.inspect.layer", "Next inspect layer");
             builder.add("key.typhon.inspect.pin", "Pin the block looked at");

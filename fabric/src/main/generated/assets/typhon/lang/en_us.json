@@ -23,6 +23,8 @@
   "block.typhon.rhyolite": "Rhyolite",
   "block.typhon.scoria": "Scoria",
   "block.typhon.sulfide_ore": "Sulfide Ore",
+  "item.typhon.dust_mask": "Dust Mask",
+  "item.typhon.gas_mask": "Gas Mask",
   "key.category.typhon.inspect": "Typhon inspect",
   "key.typhon.inspect.deeper": "Probe one block deeper",
   "key.typhon.inspect.layer": "Next inspect layer",

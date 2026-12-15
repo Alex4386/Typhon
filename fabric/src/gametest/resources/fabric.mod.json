@@ -5,7 +5,7 @@
   "name": "Typhon game tests",
   "environment": "*",
   "entrypoints": {
-    "fabric-gametest": ["me.alex4386.typhon.fabric.TyphonGameTest", "me.alex4386.typhon.fabric.DisplayGameTest"],
+    "fabric-gametest": ["me.alex4386.typhon.fabric.TyphonGameTest", "me.alex4386.typhon.fabric.DisplayGameTest", "me.alex4386.typhon.fabric.AshFogGameTest"],
     "typhon:atmosphere": ["me.alex4386.typhon.fabric.TestAtmosphere"]
   }
 }

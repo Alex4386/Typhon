@@ -1,0 +1,42 @@
+{
+  "fabric:load_conditions": [
+    {
+      "condition": "fabric:not",
+      "value": {
+        "condition": "fabric:registry_contains",
+        "registry": "minecraft:item",
+        "values": [
+          "typhon:dust_mask"
+        ]
+      }
+    }
+  ],
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    "minecraft:leather_helmet",
+    "minecraft:glass_pane",
+    "minecraft:charcoal",
+    "minecraft:charcoal",
+    "minecraft:iron_ingot"
+  ],
+  "result": {
+    "components": {
+      "minecraft:attribute_modifiers": [],
+      "minecraft:custom_data": {
+        "PublicBukkitValues": {
+          "typhon:respirator": "gas_mask"
+        }
+      },
+      "minecraft:custom_model_data": {
+        "strings": [
+          "typhon:gas_mask"
+        ]
+      },
+      "minecraft:damage": 0,
+      "minecraft:item_name": "Gas mask",
+      "minecraft:max_damage": 1000
+    },
+    "id": "minecraft:leather_helmet"
+  }
+}

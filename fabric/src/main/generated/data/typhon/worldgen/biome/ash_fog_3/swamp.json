@@ -1,0 +1,56 @@
+{
+  "attributes": {
+    "minecraft:audio/background_music": {
+      "default": {
+        "max_delay": 24000,
+        "min_delay": 12000,
+        "sound": "minecraft:music.overworld.swamp"
+      }
+    },
+    "minecraft:visual/ambient_particles": {
+      "argument": [
+        {
+          "particle": {
+            "type": "minecraft:white_ash"
+          },
+          "probability": 0.08
+        }
+      ],
+      "modifier": "append"
+    },
+    "minecraft:visual/cloud_fog_end_distance": {
+      "argument": 16.0,
+      "modifier": "minimum"
+    },
+    "minecraft:visual/fog_color": "#8c8a85",
+    "minecraft:visual/fog_end_distance": {
+      "argument": 16.0,
+      "modifier": "minimum"
+    },
+    "minecraft:visual/fog_start_distance": {
+      "argument": 0.0,
+      "modifier": "minimum"
+    },
+    "minecraft:visual/sky_color": "#88909d",
+    "minecraft:visual/sky_fog_end_distance": {
+      "argument": 16.0,
+      "modifier": "minimum"
+    },
+    "minecraft:visual/water_fog_color": "#232317",
+    "minecraft:visual/water_fog_end_distance": {
+      "argument": 0.85,
+      "modifier": "multiply"
+    }
+  },
+  "carvers": [],
+  "downfall": 0.9,
+  "effects": {
+    "dry_foliage_color": "#867769",
+    "foliage_color": "#80816a",
+    "grass_color": "#80816a",
+    "water_color": "#617b64"
+  },
+  "features": [],
+  "has_precipitation": true,
+  "temperature": 0.8
+}

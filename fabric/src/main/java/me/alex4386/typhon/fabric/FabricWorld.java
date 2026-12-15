@@ -533,6 +533,7 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
             if (chunk.getLevel() != level) continue;
             mine.add(chunk);
             it.remove();
+            FabricAshFog.realBiomesSent(level, chunk.getPos().x(), chunk.getPos().z());
         }
         if (!mine.isEmpty()) level.getChunkSource().chunkMap.resendBiomesForChunks(mine);
     }

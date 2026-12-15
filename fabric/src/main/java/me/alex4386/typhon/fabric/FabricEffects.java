@@ -5,6 +5,7 @@ import me.alex4386.typhon.core.express.AlterationTable;
 import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.gas.GasHazard;
+import me.alex4386.typhon.core.products.Breathing;
 import me.alex4386.typhon.core.geo.EffectRules;
 import me.alex4386.typhon.core.geo.WorldEffect;
 import me.alex4386.typhon.core.settings.Settings;
@@ -126,8 +127,10 @@ public final class FabricEffects {
             if (runtime == null || level.players().isEmpty()) continue;
             FieldView view = runtime.view();
             boolean burn = runtime.settings.enabled(Settings.EFFECTS_BURN), gas = runtime.settings.enabled(Settings.EFFECTS_GAS_DAMAGE);
+            boolean irritation = runtime.settings.enabled(Settings.EFFECTS_ASH_IRRITATION);
             double cookDose = runtime.settings.get(Settings.EFFECTS_COOK_DOSE);
             for (ServerPlayer player : level.players()) {
+                breathe(level, player, view, runtime.clockS(), gas, irritation);
                 look(level, player, view, burn, gas, cookDose);
                 for (Entity entity : level.getEntities(player, player.getBoundingBox().inflate(REACH, REACH / 2, REACH)))
                     look(level, entity, view, burn, gas, cookDose);
@@ -153,7 +156,39 @@ public final class FabricEffects {
             if (ticks > 0 && !living.fireImmune() && !living.hasEffect(MobEffects.FIRE_RESISTANCE))
                 living.setRemainingFireTicks(Math.max(living.getRemainingFireTicks(), ticks));
         }
-        if (gas && EffectRules.inGas(above)) breathe(level, living, GasHazard.effect(gasLevel));
+        // players breathe through what they wear (breathe(ServerPlayer)), once a second like this
+        if (gas && EffectRules.inGas(above) && !(living instanceof ServerPlayer)) breathe(level, living, GasHazard.effect(gasLevel));
+    }
+
+    /** Each player's running dose of ash, kept while they are online. */
+    private static final Map<java.util.UUID, Breathing.Dose> DOSES = new java.util.HashMap<>();
+
+    /** The player left: their dose goes. */
+    static void quit(ServerPlayer player) {
+        DOSES.remove(player.getUUID());
+    }
+
+    /**
+     * One second of a player breathing ash and gas through what they wear on their head ({@link Breathing}): the
+     * gas that gets through sickens and hurts as for mobs, ash above the WHO guideline weakens (no damage), and the
+     * respirator wears. Creative and spectating players breathe nothing.
+     */
+    private static void breathe(ServerLevel level, ServerPlayer player, FieldView view, double clockS, boolean gas, boolean irritation) {
+        if (player.isCreative() || player.isSpectator() || !player.isAlive()) return;
+        int x = player.getBlockX(), y = player.getBlockY(), z = player.getBlockZ();
+        boolean outside = EffectRules.inGas(aboveSurface(level, x, y, z));
+        FieldView.Air air = outside ? view.air(x >> 4, z >> 4) : FieldView.Air.NONE;
+        float[] ppm = new float[3];
+        if (outside) view.gasPpm(x, z, ppm);
+        ItemStack head = player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD);
+        Breathing.Respirator kind = TyphonItems.respirator(head);
+        boolean spent = kind == Breathing.Respirator.GAS_MASK && TyphonItems.wear(head) >= 1;
+        Breathing.Result r = Breathing.breathe(DOSES.computeIfAbsent(player.getUUID(), k -> new Breathing.Dose()), clockS, air, ppm, kind, spent);
+        if (kind == Breathing.Respirator.DUST_MASK) TyphonItems.wear(level, player, head, kind, r.dustWear());
+        else if (kind == Breathing.Respirator.GAS_MASK) TyphonItems.wear(level, player, head, kind, r.filterWear());
+        if (gas && outside) breathe(level, player, GasHazard.effect(r.gasLevel()));
+        // mild irritation (decision D30): weakness while the day's mean is over the guideline, never damage
+        if (irritation && r.irritated()) player.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 40, 0, true, true));
     }
 
     /** One second of breathing the gas: nausea, then poison; what poison does not touch (the undead) takes the damage itself. */
