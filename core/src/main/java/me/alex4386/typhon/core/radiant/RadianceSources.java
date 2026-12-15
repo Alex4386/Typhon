@@ -70,6 +70,8 @@ public final class RadianceSources {
     /** Net exitance (W/m²), radiating area (m²; the lateral area of a fountain segment), segment radius and height (m). */
     final double[] e, area, radiusM, heightM;
     final int[] scale;
+    /** Whether a fountain segment is the top one of its vent: its upper end is open and radiates as a disc. */
+    final boolean[] cap;
     final GeoScale[] scales;
 
     // ---- the three levels: patches (0), chunks (1), coarse cells (2) ----
@@ -77,7 +79,10 @@ public final class RadianceSources {
     final double[][] x0 = new double[3][], x1 = new double[3][], z0 = new double[3][], z1 = new double[3][], power = new double[3][];
     /** Children of chunks (patch indices) and of coarse cells (chunk indices). */
     final int[][][] children = new int[3][][];
-    /** Per patch: first element and count, power of its tops alone, power-weighted centre, highest top, largest E, scale. */
+    /**
+     * Per patch: first element and count, power of its tops alone, the power-weighted centre of its tops
+     * (of its segments when it has no tops), highest top, largest E, scale.
+     */
     final int[] first, count, patchScale;
     final double[] planarPower, cx, cy, cz, topY, maxE;
     final double totalPower;
@@ -93,6 +98,7 @@ public final class RadianceSources {
         double[] x = new double[n], y = new double[n], z = new double[n], ee = new double[n], a = new double[n], r = new double[n],
                 h = new double[n];
         int[] s = new int[n];
+        boolean[] c0 = new boolean[n];
         int m = 0;
         for (Copy.Cell c : copy.cells) {
             double air = c.airC + Radiance.ZERO_C;
@@ -139,6 +145,11 @@ public final class RadianceSources {
                 r[m] = v.radiusM;
                 h[m] = dh;
                 a[m] = 2 * Math.PI * v.radiusM * dh;
+                if (i == segments - 1) {
+                    // the open upper end: a disc of the fountain's radius
+                    c0[m] = true;
+                    a[m] += Math.PI * v.radiusM * v.radiusM;
+                }
                 s[m++] = si;
             }
         }
@@ -177,6 +188,7 @@ public final class RadianceSources {
         radiusM = new double[m];
         heightM = new double[m];
         scale = new int[m];
+        cap = new boolean[m];
         for (int i = 0; i < m; i++) {
             int j = at[patchOfElement[i]]++;
             type[j] = t[i];
@@ -188,6 +200,7 @@ public final class RadianceSources {
             radiusM[j] = r[i];
             heightM[j] = h[i];
             scale[j] = s[i];
+            cap[j] = c0[i];
         }
         patchScale = new int[patches];
         planarPower = new double[patches];
@@ -200,7 +213,7 @@ public final class RadianceSources {
                 pp = new double[patches];
         double total = 0;
         for (int p = 0; p < patches; p++) {
-            double sum = 0, sx = 0, sy = 0, sz = 0, top = Double.NaN, most = 0, planar = 0;
+            double sum = 0, sx = 0, sy = 0, sz = 0, top = Double.NaN, most = 0, planar = 0, tx = 0, ty = 0, tz = 0;
             double bx0 = Double.POSITIVE_INFINITY, bx1 = Double.NEGATIVE_INFINITY, bz0 = Double.POSITIVE_INFINITY, bz1 = Double.NEGATIVE_INFINITY;
             for (int j = first[p]; j < first[p] + count[p]; j++) {
                 double w = e[j] * area[j];
@@ -216,15 +229,19 @@ public final class RadianceSources {
                 bz1 = Math.max(bz1, ez[j] + half);
                 if (type[j] != SEGMENT) {
                     planar += w;
+                    tx += w * ex[j];
+                    ty += w * ey[j];
+                    tz += w * ez[j];
                     top = top == top ? Math.max(top, ey[j]) : ey[j];
                 }
             }
             patchScale[p] = scale[first[p]];
             pp[p] = sum;
             planarPower[p] = planar;
-            cx[p] = sx / sum;
-            cy[p] = sy / sum;
-            cz[p] = sz / sum;
+            // the far form stands the tops alone at this centre: fountain segments, high above them, must not pull it up
+            cx[p] = planar > 0 ? tx / planar : sx / sum;
+            cy[p] = planar > 0 ? ty / planar : sy / sum;
+            cz[p] = planar > 0 ? tz / planar : sz / sum;
             topY[p] = top;
             maxE[p] = most;
             px0[p] = bx0;

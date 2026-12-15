@@ -2639,6 +2639,10 @@ about 970 °C). So each source takes its surface from its own state:
     area 2 r Δh sin θ. Near a fountain (d < 2 r) this is an estimate; B-32 would be exact.
   - R2 test: a 47 m fountain of radius 5 m at 1100 °C gives 191 W/m² at 300 m, 0.5 % under the
     far field of the whole cylinder (192 W/m²).
+  - Fixed after R5: a receiver within the radius counts as inside the clot column only within a
+    segment's height. Above the fountain it sees the side walls not at all, and the open top as a
+    disc of radius r (taken as the square of the same area, B-3 and B-4). The top segment's area
+    includes that disc. Test: 300 m over the 47 m fountain gives 32 W/m², the coaxial disc (B-12).
 - **Hot deposits** (bombs and spatter now, PDC deposits when P11 books them): the ledger's
   per-column `frozenC`, `slabM`, `frozenAtS`.
   - While √(π κ t) < slabM, the surface sits where the half-space conduction
@@ -2680,7 +2684,9 @@ Core builds one coarse source set per world, `radiant/RadianceSources`, immutabl
 - A worker (`SnapshotJob`, `WorkerPool.shared()`) solves the surfaces and builds:
   - **cells**: area, centre, normal (up), exitance E;
   - **patches**: the `SurfaceModel` 4 × 4-block cells (40 m at the default scale), with summed
-    power P = Σ E A, the power-weighted centre, and the largest E inside;
+    power P = Σ E A, the power-weighted centre of its tops, and the largest E inside;
+  - fixed after R5: the centre was weighted by the fountain segments too. A tall fountain lifted it
+    far over the lava, and the far form put the tops there. Segments are always taken one by one;
   - a two-level power grid: per chunk, and per 8 × 8 chunks, each with its total power and its
     occupied patches.
 - Floor: a cell or column whose exitance is under q_floor = 0.16 kW/m² is left out.

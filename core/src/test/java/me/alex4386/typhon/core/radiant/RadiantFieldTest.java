@@ -276,6 +276,61 @@ class RadiantFieldTest {
     }
 
     @Test
+    void aReceiverOverTheFountainSeesOnlyItsOpenTop() {
+        RadianceSources.Copy copy = new RadianceSources.Copy();
+        double radius = 5, height = 47, exitK = 1373;
+        copy.vents.add(new RadianceSources.Copy.Vent(0, 100, 0, radius, height, exitK, AIR_C, SCALE));
+        RadianceSources src = RadianceSources.build(copy);
+        double e = Radiance.netExitance(copy.surface.emissivity, exitK, AIR_C + Radiance.ZERO_C);
+        RadiantField.Tracer tracer = new RadiantField.Tracer(src, new Long2ObjectOpenHashMap<>(), null, true);
+        double top = SCALE.elevationM(100) + height;
+        for (double above : new double[] {2, 20, 300}) {
+            RadiantField.Flux flux = tracer.at(0.5, SCALE.yAtElevation(top + above), 0.5, AIR_C, HUMIDITY);
+            // the open top end-on: a coaxial disc of radius r (B-12), here taken as a square of the same area
+            double expected = e * Radiance.coaxialDisc(above, radius) * Radiance.transmissivity(above, AIR_C, HUMIDITY);
+            System.out.printf("%.0f m over the fountain: %.1f W/m² down, %.1f skin (disc %.1f)%n", above, flux.facesWPerM2()[3],
+                    flux.skinWPerM2(), expected);
+            assertEquals(expected, flux.facesWPerM2()[3], 0.05 * expected, above + " m over the top");
+            assertEquals(0, flux.facesWPerM2()[2], "the up face looks away");
+            assertTrue(flux.skinWPerM2() < 1.05 * expected, "skin " + above + " m over the top");
+        }
+        // inside the clot column, at its middle height, it is all around
+        RadiantField.Flux inside = tracer.at(0.5, SCALE.yAtElevation(SCALE.elevationM(100) + height / 2), 0.5, AIR_C, HUMIDITY);
+        for (double face : inside.facesWPerM2()) assertEquals(e, face, 1e-9 * e);
+    }
+
+    @Test
+    void aFountainDoesNotLiftTheCentreOfItsPatchsTops() {
+        LavaConfig config = new LavaConfig();
+        RadianceSources.Copy tops = new RadianceSources.Copy(), vent = new RadianceSources.Copy(), both = new RadianceSources.Copy();
+        for (int x = 0; x < 4; x++)
+            for (int z = 0; z < 4; z++) {
+                RadianceSources.Copy.Cell c = new RadianceSources.Copy.Cell(x, z, 100, 1100, 0.01, AIR_C, SCALE, config);
+                tops.cells.add(c);
+                both.cells.add(c);
+            }
+        RadianceSources.Copy.Vent fountain = new RadianceSources.Copy.Vent(1, 100, 1, 5, 300, 1373, AIR_C, SCALE);
+        vent.vents.add(fountain);
+        both.vents.add(fountain);
+        RadianceSources s = RadianceSources.build(both);
+        assertEquals(1, s.patches());
+        assertEquals(100, s.cy[0], 1e-9, "the centre of the tops, not of the fountain");
+        // 200 m off and 50 m over the pool: the tops in the far form, and the fountain, add up
+        double[] at = {41.5, SCALE.yAtElevation(SCALE.elevationM(100) + 50), 1.5};
+        double[] faces = new double[6];
+        for (RadianceSources set : new RadianceSources[] {RadianceSources.build(tops), RadianceSources.build(vent)}) {
+            RadiantField.Flux f = new RadiantField.Tracer(set, new Long2ObjectOpenHashMap<>(), null, true).at(at[0], at[1], at[2], AIR_C,
+                    HUMIDITY);
+            for (int k = 0; k < 6; k++) faces[k] += f.facesWPerM2()[k];
+        }
+        RadiantField.Flux f = new RadiantField.Tracer(s, new Long2ObjectOpenHashMap<>(), null, true).at(at[0], at[1], at[2], AIR_C, HUMIDITY);
+        System.out.printf("pool and fountain 200 m off: -x %.1f, down %.1f W/m² (apart %.1f, %.1f)%n", f.facesWPerM2()[1], f.facesWPerM2()[3],
+                faces[1], faces[3]);
+        assertTrue(faces[3] > 0, "the down face sees the pool");
+        for (int k = 0; k < 6; k++) assertEquals(faces[k], f.facesWPerM2()[k], 0.01 * faces[k] + 1e-9, "face " + k);
+    }
+
+    @Test
     void aDepositColumnIsPrunedAtItsExpiryWithTheSwitchesOff() {
         Rig rig = flat();
         rig.on = false;

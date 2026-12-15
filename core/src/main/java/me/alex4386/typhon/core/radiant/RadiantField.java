@@ -1041,29 +1041,46 @@ public final class RadiantField {
 
         /**
          * A fountain segment: an upright opaque cylinder of radius r and height Δh, seen in the far form with
-         * its projected area 2 r Δh sin θ (θ from its axis). Near the fountain (d < 2 r) an estimate.
+         * its projected area 2 r Δh sin θ (θ from its axis). Near the fountain (d < 2 r) an estimate. The top
+         * segment's open upper end is a disc of radius r, taken as the square of the same area (B-3, B-4).
+         * A receiver inside the cylinder's radius sees no side wall; inside the segment's height as well, it
+         * is in the clot column.
          */
         private void segment(int j) {
             GeoScale scale = src.scales[src.scale[j]];
-            double bm = scale.metresPerBlock();
+            double bm = scale.metresPerBlock(), r = src.radiusM[j], half = src.heightM[j] / 2;
             double dx = (px - src.ex[j]) * bm, dy = scale.elevationM(py) - scale.elevationM(src.ey[j]), dz = (pz - src.ez[j]) * bm;
             double d2 = dx * dx + dy * dy + dz * dz, d = Math.sqrt(d2), across = Math.hypot(dx, dz);
-            if (!(across > src.radiusM[j])) {
+            boolean beside = across > r;
+            if (!beside && !(Math.abs(dy) > half)) {
                 // inside the clot column: every face sees it
                 if (!open(src.ex[j], src.ey[j], src.ez[j])) return;
                 for (int k = 0; k < 6; k++) faces[k] = Math.max(faces[k], src.e[j]);
                 most = Math.max(most, src.e[j]);
                 return;
             }
-            double projected = 2 * src.radiusM[j] * src.heightM[j] * across / d;
             double[] f = new double[6];
             boolean any = false;
-            for (int k = 0; k < 6; k++) {
-                double cos = -(NX[k] * dx + NY[k] * dy + NZ[k] * dz) / d;
-                any |= (f[k] = cos > 0 ? projected * cos / (Math.PI * d2) : 0) > 0;
+            if (beside) {
+                double projected = 2 * r * src.heightM[j] * across / d;
+                for (int k = 0; k < 6; k++) {
+                    double cos = -(NX[k] * dx + NY[k] * dy + NZ[k] * dz) / d;
+                    any |= (f[k] = cos > 0 ? projected * cos / (Math.PI * d2) : 0) > 0;
+                }
+                if (any && open(src.ex[j], src.ey[j], src.ez[j])) {
+                    double tau = Radiance.transmissivity(d, airC, humidity);
+                    for (int k = 0; k < 6; k++) faces[k] += src.e[j] * f[k] * tau;
+                    most = Math.max(most, src.e[j]);
+                }
             }
-            if (!any || !open(src.ex[j], src.ey[j], src.ez[j])) return;
-            double tau = Radiance.transmissivity(d, airC, humidity);
+            double above = dy - half;
+            if (!src.cap[j] || !(above > 0)) return;
+            double side = r * Math.sqrt(Math.PI), x0 = -dx - side / 2, z0 = -dz - side / 2;
+            any = false;
+            for (int k = 0; k < 6; k++) any |= (f[k] = Radiance.toTop(NX[k], NY[k], NZ[k], x0, x0 + side, z0, z0 + side, above)) > 0;
+            double capY = src.ey[j] + half / bm;
+            if (!any || !open(src.ex[j], capY + RAY_LIFT, src.ez[j])) return;
+            double tau = Radiance.transmissivity(Math.sqrt(across * across + above * above), airC, humidity);
             for (int k = 0; k < 6; k++) faces[k] += src.e[j] * f[k] * tau;
             most = Math.max(most, src.e[j]);
         }
