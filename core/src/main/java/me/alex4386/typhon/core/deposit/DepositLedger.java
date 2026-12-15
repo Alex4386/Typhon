@@ -233,7 +233,7 @@ public final class DepositLedger {
         layer.drop(g);
         long col = Keys.column(x, z);
         HotColumn h = hot.get(col);
-        if (h != null && h.column == g) hot.remove(col);
+        if (h != null && h.column == g) unlistHot(col);
         owing.remove(col);
         owingTop.remove(col);
         waiting.remove(col);
@@ -497,8 +497,11 @@ public final class DepositLedger {
         final Column column;
         final int x, z;
         final double volumetricHeat, expiryS;
+        /** Order of listing: breaks ties in expiry, so that the set tells entries apart. */
+        final long seq;
 
-        HotColumn(Column column, int x, int z, double volumetricHeat, double expiryS) {
+        HotColumn(Column column, int x, int z, double volumetricHeat, double expiryS, long seq) {
+            this.seq = seq;
             this.column = column;
             this.x = x;
             this.z = z;
@@ -513,9 +516,20 @@ public final class DepositLedger {
         public double frozenC, slabM, frozenAtS, volumetricHeat, expiryS;
     }
 
-    /** Hot columns by column key, and by expiry (an entry replaced or forgotten since is skipped). Memory only: never saved. */
+    /**
+     * Hot columns by column key, and the same entries by expiry. An entry replaced or forgotten leaves both,
+     * so they hold one entry per hot column. Memory only: never saved.
+     */
     private final Long2ObjectOpenHashMap<HotColumn> hot = new Long2ObjectOpenHashMap<>();
-    private final java.util.PriorityQueue<HotColumn> hotExpiry = new java.util.PriorityQueue<>(java.util.Comparator.comparingDouble(h -> h.expiryS));
+    private final java.util.TreeSet<HotColumn> hotExpiry = new java.util.TreeSet<>(
+            java.util.Comparator.<HotColumn>comparingDouble(h -> h.expiryS).thenComparingLong(h -> h.seq));
+    private long hotSeq;
+
+    /** Takes a column off the hot list, from both the map and the expiry order. */
+    private void unlistHot(long col) {
+        HotColumn h = hot.remove(col);
+        if (h != null) hotExpiry.remove(h);
+    }
 
     /**
      * A deposit was booked on a column: if it is hotter than the air it is listed until its exitance
@@ -525,7 +539,7 @@ public final class DepositLedger {
         long col = Keys.column(x, z);
         double ambient = context.ambientC(x, z);
         if (!(g.frozenC > ambient) || !(g.slabM > 0)) {
-            hot.remove(col);
+            unlistHot(col);
             return;
         }
         me.alex4386.typhon.core.lava.LavaConfig surface = context.surface();
@@ -533,10 +547,11 @@ public final class DepositLedger {
         double expiry = g.frozenAtS + me.alex4386.typhon.core.radiant.Radiance.depositExpiryS(g.frozenC, g.slabM, context.diffusivity(), rhoC,
                 ambient, surface.emissivity, surface.convectionWPerM2K, me.alex4386.typhon.core.radiant.Radiance.Q_FLOOR);
         if (!(expiry > context.clockS())) {
-            hot.remove(col);
+            unlistHot(col);
             return;
         }
-        HotColumn h = new HotColumn(g, x, z, rhoC, expiry);
+        unlistHot(col);
+        HotColumn h = new HotColumn(g, x, z, rhoC, expiry, hotSeq++);
         hot.put(col, h);
         hotExpiry.add(h);
     }
@@ -545,8 +560,8 @@ public final class DepositLedger {
     public void pruneHot() {
         if (hotExpiry.isEmpty()) return;
         double now = context.clockS();
-        while (!hotExpiry.isEmpty() && hotExpiry.peek().expiryS <= now) {
-            HotColumn h = hotExpiry.poll();
+        while (!hotExpiry.isEmpty() && hotExpiry.first().expiryS <= now) {
+            HotColumn h = hotExpiry.pollFirst();
             long col = Keys.column(h.x, h.z);
             if (hot.get(col) == h) hot.remove(col);
         }
@@ -555,6 +570,11 @@ public final class DepositLedger {
     /** Columns listed hot now. */
     public int hotColumns() {
         return hot.size();
+    }
+
+    /** Entries in the expiry order: always {@link #hotColumns()}. For tests. */
+    int hotExpiryEntries() {
+        return hotExpiry.size();
     }
 
     /** The keys of the hot columns now: a copy, for a cursor over several ticks; {@link #readHot} skips those gone since. */

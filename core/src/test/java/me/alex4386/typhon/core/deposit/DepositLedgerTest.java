@@ -77,6 +77,22 @@ class DepositLedgerTest {
     }
 
     @Test
+    void theHotExpiryOrderHoldsOneEntryPerHotColumn() {
+        Rig rig = new Rig(flat());
+        // hot bookings again and again on the same columns: each replaces the column's entry
+        for (int n = 0; n < 50; n++) {
+            for (int x = 0; x < 4; x++) rig.ledger.book(x, 0, 47, 0.2, 1, BlockKind.SCORIA, Source.BALLISTIC, 50, 1100, rig.clock, false);
+            rig.tick();
+        }
+        assertEquals(4, rig.ledger.hotColumns());
+        assertEquals(4, rig.ledger.hotExpiryEntries());
+        // a cold booking takes its column off both
+        rig.ledger.book(0, 0, 47, 0.2, 1, BlockKind.SCORIA, Source.BALLISTIC, 50, 10, rig.clock, false);
+        assertEquals(3, rig.ledger.hotColumns());
+        assertEquals(3, rig.ledger.hotExpiryEntries());
+    }
+
+    @Test
     void aHeldColumnWritesItsBlockWhenTheHoldEndsAndOthersGoOn() {
         Rig r = new Rig(flat());
         r.reads.floorY(3, 4, 64);

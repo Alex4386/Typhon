@@ -2666,6 +2666,9 @@ about 970 °C). So each source takes its surface from its own state:
     current floor.
   - Built in R2: the ρc kept with a hot column is that of the kind booked last. Its expiry is
     solved by `Radiance.depositExpiryS`; the ledger prunes in `drain` (`pruneHot`).
+  - Fixed after R5: the expiry order was a queue that kept replaced and forgotten entries until
+    their expiry, which for a thick slab never comes in play. It is now a sorted set; an entry
+    replaced, forgotten or cooled leaves it, so it holds one entry per hot column.
 - Not sources: warm ground of the heat field. `FieldView.groundC` is a 40 m cell value, not a
   surface temperature; hot ground still burns by contact (`effects.burn`).
 
