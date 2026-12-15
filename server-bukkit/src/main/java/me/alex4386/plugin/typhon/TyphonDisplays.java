@@ -87,6 +87,19 @@ public final class TyphonDisplays implements Listener {
         painters.remove(id);
     }
 
+    /** Vanilla sent a chunk to a player (it came into view): with its real biomes, so the fog painted there is gone. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onChunkSent(io.papermc.paper.event.packet.PlayerChunkLoadEvent event) {
+        BiomePaint paint = painters.get(event.getPlayer().getUniqueId());
+        if (paint != null) paint.forgetLater(event.getChunk().getX(), event.getChunk().getZ());
+    }
+
+    /** A chunk's real biomes went to the players that see it ({@link TyphonHost}'s refresh): their painting there is gone. Any thread. */
+    static void realBiomesSent(World world, int chunkX, int chunkZ) {
+        UUID in = world.getUID();
+        for (Map.Entry<UUID, BiomePaint> e : painters.entrySet()) if (in.equals(worlds.get(e.getKey()))) e.getValue().forgetLater(chunkX, chunkZ);
+    }
+
     private static void start(Player player) {
         UUID id = player.getUniqueId();
         if (tasks.containsKey(id)) return;

@@ -260,6 +260,7 @@ public final class TyphonMod implements ModInitializer {
             FabricInspect.clear();
             FabricDisplays.clear();
             FabricAshFog.clear();
+            FabricEffects.clear();
             if (io != null) io.close();
             io = null;
         });

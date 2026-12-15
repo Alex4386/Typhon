@@ -168,6 +168,11 @@ public final class FabricEffects {
         DOSES.remove(player.getUUID());
     }
 
+    /** The server stopped: a dose's clock is its world's, and the next world (single player) has its own. */
+    static void clear() {
+        DOSES.clear();
+    }
+
     /**
      * One second of a player breathing ash and gas through what they wear on their head ({@link Breathing}): the
      * gas that gets through sickens and hurts as for mobs, ash above the WHO guideline weakens (no damage), and the

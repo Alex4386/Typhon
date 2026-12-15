@@ -131,7 +131,8 @@ public final class WorldRuntime implements AutoCloseable {
     /** Share of a tick's time slice that serving the world's reads may take on top of it, and the least it gets (ns). */
     private static final double SERVICE_SHARE = 0.25;
     private static final long SERVICE_MIN_NANOS = 100_000;
-    private double clockS;
+    /** Written by the world's thread, read by the hosts' (a player's region thread on Folia): volatile. */
+    private volatile double clockS;
     private long tickCount, sliceNanos;
     private ScaleDomain worldDomain;
     private long worldDomainTried = -1;
@@ -1182,6 +1183,11 @@ public final class WorldRuntime implements AutoCloseable {
         writes.flushAll(world);
         // tephra being booked into chunks goes back to the raster, which is saved
         products.deposits().close();
+        // the ash in the air leaves the view: nothing reads a closed world's fog or breath
+        if (products.air() != null) {
+            products.air().close();
+            view.publish();
+        }
         save();
         closed = true;
         jobs.clear();

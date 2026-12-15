@@ -191,7 +191,10 @@ public final class TyphonHost implements Host {
         if (!BIOMES_CHANGED.add(key)) return;
         TyphonScheduler.runDelayed(world.getChunkAt(chunkX, chunkZ), () -> {
             BIOMES_CHANGED.remove(key);
-            if (world.isChunkLoaded(chunkX, chunkZ)) world.refreshChunk(chunkX, chunkZ);
+            if (world.isChunkLoaded(chunkX, chunkZ)) {
+                world.refreshChunk(chunkX, chunkZ);
+                TyphonDisplays.realBiomesSent(world, chunkX, chunkZ); // the ash fog painted there is gone on the clients
+            }
         }, 1);
     }
 

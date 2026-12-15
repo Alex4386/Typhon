@@ -95,6 +95,12 @@ public final class FabricAshFog {
         for (Map.Entry<UUID, BiomePaint> e : painters.entrySet()) if (levels.get(e.getKey()) == level) e.getValue().forget(cx, cz);
     }
 
+    /** Vanilla sent a chunk to a player (it came into their view): with its real biomes, so their painting there is gone. */
+    public static void chunkSent(ServerPlayer player, int cx, int cz) {
+        BiomePaint paint = painters.get(player.getUUID());
+        if (paint != null) paint.forget(cx, cz);
+    }
+
     /** What the player has painted, for tests. */
     public static BiomePaint painter(UUID player) {
         return painters.get(player);
