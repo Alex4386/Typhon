@@ -45,6 +45,30 @@ class PdcApplyTest {
             pdc.add(UID, "main", 0, 100, 0, SCALE, seconds, rateKgPerS, 50, 800, 1500, 1200, 60, 0.3);
         }
 
+        /** {@link #step} with the booking held to {@code units} of work a call, so that it spans several steps; the snapshots are not held. */
+        void step(long units) {
+            pdc.step(clock, StepBudget.ofUnits(units));
+            for (int i = 0; i < 3; i++) solvers.step(StepBudget.unlimited(), queue);
+            queue.drain(StepBudget.unlimited());
+            pdc.step(clock, StepBudget.ofUnits(units));
+        }
+
+        /** The PDC layers the ledger lists around the vent: per column, each layer's kind, thickness, temperature and time. */
+        List<String> layers() {
+            List<String> out = new ArrayList<>();
+            for (int x = -200; x < 200; x++) {
+                for (int z = -200; z < 200; z++) {
+                    var g = ledger.stored(x, (int) Math.floor(surfaceY(x, z)) - 1, z);
+                    if (g == null) continue;
+                    StringBuilder b = new StringBuilder(x + "," + z);
+                    for (int l = 0; l < g.layers(); l++)
+                        b.append('|').append(g.kind(l)).append(' ').append(Float.floatToIntBits(g.thicknessM(l))).append(' ').append(Double.doubleToLongBits(g.depositedAtS(l)));
+                    out.add(b.toString());
+                }
+            }
+            return out;
+        }
+
         void step() {
             pdc.step(clock, StepBudget.unlimited());
             // the snapshot, then the result of a worker that ran at once
@@ -276,5 +300,41 @@ class PdcApplyTest {
         double expected = cp * (rig.pdc.bookedKg * (phaseC - air) + rig.pdc.surgeBookedKg * (surgeC - air));
         assertEquals(expected, rig.heatJ, 1e-9 * expected, "the dense layer's deposit at the phase's temperature, the surge's at its own");
         rig.assertBooksClose();
+    }
+
+    /** Two live phases of one vent, with the engines held to {@code units} a step and the worker released every {@code every} steps. */
+    static Rig livePhases(long units, int every) {
+        Stalled stalled = new Stalled();
+        Rig rig = new Rig(stalled);
+        int steps = 0;
+        // two phases of a strong collapse: the first's flow still books cells near the vent when the second closes
+        for (int i = 0; i < 40; i++) {
+            rig.collapse(3e6, 30);
+            if (steps++ % every == 0) stalled.release();
+            rig.step(units);
+        }
+        rig.pdc.flush();
+        for (int i = 0; i < 200_000 && rig.pdc.busy(); i++) {
+            rig.clock += 30;
+            if (steps++ % every == 0) stalled.release();
+            rig.step(units);
+        }
+        assertTrue(!rig.pdc.busy());
+        return rig;
+    }
+
+    @Test
+    void livePhasesRunOverTheSameGroundWhateverTheWorkers() {
+        Rig a = livePhases(Long.MAX_VALUE / 4, 1);
+        Rig b = livePhases(300, 7);
+        Rig c = livePhases(300, 45); // the first flow comes back after the second phase closed
+        assertTrue(a.pdc.flows >= 2 && b.pdc.flows == a.pdc.flows && c.pdc.flows == a.pdc.flows, "flows " + a.pdc.flows + ", " + b.pdc.flows + ", " + c.pdc.flows);
+        List<String> layers = a.layers();
+        assertTrue(!layers.isEmpty());
+        assertEquals(layers, b.layers(), "the ledger's layers bit for bit, a slow worker and a tight budget");
+        assertEquals(layers, c.layers(), "and another");
+        assertEquals(a.pdc.bookedKg, b.pdc.bookedKg, 0);
+        assertEquals(a.pdc.surgeBookedKg, b.pdc.surgeBookedKg, 0);
+        assertEquals(a.pdc.heatJ, c.pdc.heatJ, 0);
     }
 }

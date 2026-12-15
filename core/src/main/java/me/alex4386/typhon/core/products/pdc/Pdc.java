@@ -50,7 +50,10 @@ import java.util.TreeMap;
  * Heights are the terrain's tiles where it holds them, else what {@link World#surfaceY} works out from the observed
  * surface; the phase does not wait for the terrain (flag: a round over a reach of a hundred tiles did not finish in
  * 6000 ticks of the tick guard, and only heights are read). Phases closed while one solves merge, past
- * {@link Tephra#MAX_WAITING}; none is dropped.
+ * {@link Tephra#MAX_WAITING}; none is dropped. A snapshot starts only once every phase closed before it is taken up
+ * and every cell that may be booked before it is ({@link #groundSettled}), so that a flow runs over the same deposits
+ * whatever the workers' speed and the budget (flag: deposits of other products and the glass booked meanwhile are not
+ * held back).
  *
  * <p>Results are taken up in the order their phases closed. A cell's deposit is booked when the world's clock reaches
  * its arrival ({@code startS} of its phase + the solver's arrival), at once where that is past, and only once no phase
@@ -836,7 +839,7 @@ public final class Pdc implements PdcListener {
                 require(m);
                 phasesMerged++;
             }
-            if (q.isEmpty() || solvers.busy(e.getKey())) continue;
+            if (q.isEmpty() || solvers.busy(e.getKey()) || !groundSettled(q.peekFirst())) continue;
             Input in = q.pollFirst();
             solvers.submit(e.getKey(), snapshot(in), s -> {
                 Result r = compute(s);
@@ -907,6 +910,19 @@ public final class Pdc implements PdcListener {
         alterations.enqueue(y);
         alterations.enqueue(z);
         alterations.enqueue(op.ordinal());
+    }
+
+    /**
+     * Whether a phase's snapshot may start: every phase that closed before it is taken up, and every cell that may be booked
+     * before the {@link #gate} is (none is booked past it while the phase is unsolved). The ground it runs over is then the
+     * same whatever the workers' speed and the budget the snapshot and the booking get: the deposits of the cells that
+     * arrived before the earliest phase still open or unsolved, its own start at the latest.
+     */
+    private boolean groundSettled(Input in) {
+        Map.Entry<Long, Double> first = unsolved.firstEntry();
+        if (first != null && first.getKey() < in.seq) return false;
+        Booking next = booking.peek();
+        return next == null || next.atS() >= gate();
     }
 
     /** No cell may be booked at or after this time (s): a phase still open or unsolved may book something then. */
