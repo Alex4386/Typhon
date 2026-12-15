@@ -71,7 +71,7 @@ import java.util.TreeMap;
  * water; the rest by the kinds below.
  *
  * <p>Books (kg of solids): collapsed = booked on land from the dense layer + booked on land from the surge + booked under
- * water + lofted by the surge (held here; handed to the tephra in P12c) + left the domain + still moving when the solver's
+ * water + lofted by the surge (handed to the tephra as co-PDC plumes, P12c) + left the domain + still moving when the solver's
  * time ran out + failed + rounded + in phases and waiting cells ({@link #inFlightKg}). The surge's carried gas, air and
  * liquid water are not in them. Of an aged record, the whole record counts as collapsed when it is handed over; what is
  * not released yet is in its phases.
@@ -152,10 +152,16 @@ public final class Pdc implements PdcListener {
      * column share, for the reach), temperature, clast density and heat capacity, silica, lapilli share; the share that
      * comes from the column and enters the surge ({@code W_COLUMN}); the surge's mixture mass and volume per kg of solids
      * ({@code W_SURGE_KG}, {@code W_SURGE_M3}); the column share times the collapse's temperature (°C) and height (m); the
-     * surge's particle diameter (m).
+     * surge's particle diameter (m). For the co-PDC plume (products plan P12c): the column share times the entrained air and
+     * the liquid water in the collapsing core per kg of its solids ({@code W_SURGE_AIR}, {@code W_SURGE_LIQUID}; the rest of
+     * what the surge carries is magmatic vapour), and the column's cross-wind entrainment β, the clasts' drag coefficient and
+     * the umbrella's shape λ.
      */
     static final int W_HEIGHT = 0, W_TEMP = 1, W_DENSITY = 2, W_HEAT = 3, W_SILICA = 4, W_LAPILLI = 5, W_COLUMN = 6, W_SURGE_KG = 7,
-            W_SURGE_M3 = 8, W_SURGE_C = 9, W_SURGE_H = 10, W_FINE_M = 11, WEIGHTS = 12;
+            W_SURGE_M3 = 8, W_SURGE_C = 9, W_SURGE_H = 10, W_FINE_M = 11, W_SURGE_AIR = 12, W_SURGE_LIQUID = 13, W_BETA = 14, W_DRAG = 15,
+            W_LAMBDA = 16, WEIGHTS = 17;
+    /** The column's constants where a phase is given none (the tests' dense-only phases): the defaults. */
+    private static final ConduitConfig DEFAULTS = new ConduitConfig();
     /** Clasts coarser than this are lapilli (m): 2 mm. */
     static final double LAPILLI_M = 2e-3;
 
@@ -272,9 +278,10 @@ public final class Pdc implements PdcListener {
     /**
      * What a phase's solver needs: the phase, its square, the terrain it was taken over, the heights (m above the datum; a
      * wet cell's is its water's surface), the standing water, the air's density over each cell and its pressure at the
-     * vent's cell (Pa).
+     * vent's cell (Pa), and the air over the vent the co-PDC plume rises through.
      */
-    record Snapshot(Input phase, Square square, TerrainView view, float[] ground, boolean[] water, float[] airDensity, double ventPressurePa) {}
+    record Snapshot(Input phase, Square square, TerrainView view, float[] ground, boolean[] water, float[] airDensity, double ventPressurePa,
+                    Column.Air air) {}
 
     /** A phase's flow: the solver's result, its cells in booking order, and what the books need. */
     static final class Result implements ApplyQueue.Result {
@@ -287,6 +294,8 @@ public final class Pdc implements PdcListener {
         /** Mass of the deposit fields as booked (kg): on land and under water, from the float fields. */
         final double landKg, waterKg;
         final boolean failed;
+        /** What the surge lofted, for the tephra (products plan P12c); null where it lofted no clasts. */
+        Tephra.Lofted plume;
         Pdc into;
 
         Result(Input input, Square square, TerrainView view, DenseLayer.Result flow, int[] order, double landKg, double waterKg, boolean failed) {
@@ -362,6 +371,8 @@ public final class Pdc implements PdcListener {
     private final DepositLedger ledger;
     private final World world;
     private Events events = (uid, e) -> {};
+    /** Where the surge's lofted clasts go as co-PDC plumes (products plan P12c); null: they are only booked as lofted. */
+    private Tephra tephra;
     private final LinkedHashMap<VentKey, Open> open = new LinkedHashMap<>();
     private final LinkedHashMap<VentKey, ArrayDeque<Input>> waiting = new LinkedHashMap<>();
     /** Closed phases not taken up yet, by seq: their start (s). */
@@ -378,8 +389,8 @@ public final class Pdc implements PdcListener {
 
     /**
      * Books since this was made (kg of solids): collapsed into phases; booked on land from the dense layer and from the
-     * surge (what settled from it, as ash); under water; lofted by the surge (held here until P12c hands it to the tephra:
-     * flag); left the domain; still moving at the solver's limit.
+     * surge (what settled from it, as ash); under water; lofted by the surge (handed to the tephra as co-PDC plumes where one
+     * is linked, {@link #tephra}: products plan P12c); left the domain; still moving at the solver's limit.
      */
     public double collapsedKg, bookedKg, surgeBookedKg, underWaterKg, loftedKg, leftKg, unsettledKg;
     /** Of the collapsed, what aged eruptions handed over (kg); the deposit booked on land and under water (m³ of bulk deposit). */
@@ -394,6 +405,8 @@ public final class Pdc implements PdcListener {
     public double heatJ;
     /** The most closed phases waiting at once. */
     public int peakWaiting;
+    /** The last co-PDC plume taken up, or null. */
+    private Tephra.Lofted lastPlume;
 
     public Pdc(Solvers solvers, DepositLedger ledger, World world) {
         this.solvers = solvers;
@@ -404,6 +417,28 @@ public final class Pdc implements PdcListener {
     @Override
     public void events(Events events) {
         this.events = events == null ? (uid, e) -> {} : events;
+    }
+
+    /**
+     * Hands what the surges loft to {@code tephra} as co-PDC plumes (products plan P12c), and holds its landing back while a
+     * phase that may still loft is unsolved ({@link #loftGate}), so that its raster does not depend on the workers' speed.
+     */
+    public void tephra(Tephra tephra) {
+        this.tephra = tephra;
+        if (tephra != null) tephra.upstream(this::loftGate);
+    }
+
+    /**
+     * No co-PDC plume handed on later can start before this (s): the earliest start of a phase still open, unsolved or not
+     * released. A phase's plume starts when its first surge lofts, at or after the phase's start.
+     */
+    public double loftGate() {
+        return gate();
+    }
+
+    /** The last co-PDC plume taken up (products plan P12c), or null. */
+    public Tephra.Lofted lastPlume() {
+        return lastPlume;
     }
 
     /** Collapse not booked yet (kg): in phases and in cells waiting for their time. */
@@ -475,6 +510,9 @@ public final class Pdc implements PdcListener {
         double median = out.columnGrainMedianM > 0 ? out.columnGrainMedianM : out.grainMedianM;
         w[W_LAPILLI] = lapilliShare(median, out.grainSigmaPhi);
         w[W_FINE_M] = fineMedianM(median, out.grainSigmaPhi);
+        w[W_BETA] = config.columnWindEntrainment;
+        w[W_DRAG] = config.clastDragCoefficient;
+        w[W_LAMBDA] = config.umbrellaShape;
         if (col != null && columnSolids > 0 && col.collapseDensity() > 0 && col.collapseSolidsShare() > 0 && col.collapseTemperatureK() > 0) {
             double share = columnSolids / rate, solids = Math.min(1, col.collapseSolidsShare());
             w[W_COLUMN] = share;
@@ -482,6 +520,14 @@ public final class Pdc implements PdcListener {
             w[W_SURGE_M3] = share / (solids * col.collapseDensity());
             w[W_SURGE_C] = share * (col.collapseTemperatureK() - 273.15);
             w[W_SURGE_H] = share * collapseM;
+            // what the core carries per kg of its clasts: the magma's volatiles in the source's ratio (the vent's liquid water
+            // stays liquid in the column), the rest the air it took in
+            Column.Source src = col.source();
+            double perSolid = src.solidsKgPerS() > 0 ? 1 / src.solidsKgPerS() : 0;
+            double volatiles = (src.gasKgPerS() + src.waterKgPerS()) * perSolid, liquid = src.waterKgPerS() * Math.clamp(col.liquidShare(), 0, 1) * perSolid;
+            double carried = Math.max(0, 1 / solids - 1);
+            w[W_SURGE_AIR] = share * Math.max(0, carried - volatiles);
+            w[W_SURGE_LIQUID] = share * Math.min(liquid, carried);
         }
         return w;
     }
@@ -549,6 +595,9 @@ public final class Pdc implements PdcListener {
         w[W_SILICA] = silicaWt;
         w[W_LAPILLI] = lapilli;
         w[W_FINE_M] = DiluteLayer.FITTED_DIAMETER_M;
+        w[W_BETA] = DEFAULTS.columnWindEntrainment;
+        w[W_DRAG] = DEFAULTS.clastDragCoefficient;
+        w[W_LAMBDA] = DEFAULTS.umbrellaShape;
         add(uid, vent, x, y, z, scale, dtS, rateKgPerS, w, null);
     }
 
@@ -707,6 +756,10 @@ public final class Pdc implements PdcListener {
         DenseLayer.Books b = r.flow.books();
         double lofted = b.loftedKg() - b.carriedLoftedKg(), left = b.leftKg() - b.carriedLeftKg(), flowing = b.flowingKg() - b.carriedFlowingKg();
         loftedKg += lofted;
+        // the lofted clasts rise as a co-PDC plume and fall as tephra (products plan P12c): its own key per vent, so the vent's
+        // live phase stays open
+        if (r.plume != null) lastPlume = r.plume;
+        if (tephra != null && r.plume != null) tephra.lofted(in.vent.uid(), in.vent.vent(), r.plume);
         leftKg += left;
         unsettledKg += flowing;
         pendingKg += r.landKg + r.waterKg;
@@ -880,7 +933,7 @@ public final class Pdc implements PdcListener {
             public Snapshot result() {
                 int ci = Math.clamp(Math.floorDiv(in.ventX - s.originX, b), 0, s.nx - 1), ck = Math.clamp(Math.floorDiv(in.ventZ - s.originZ, b), 0, s.nz - 1);
                 air.extended(ground[ci + ck * s.nx] - air.ventM, sample);
-                return new Snapshot(in, s, view, ground, water, airDensity, sample[1]);
+                return new Snapshot(in, s, view, ground, water, airDensity, sample[1], air);
             }
         };
     }
@@ -898,13 +951,49 @@ public final class Pdc implements PdcListener {
         Input in = s.phase;
         double column = in.w(W_COLUMN), kg = in.w(W_SURGE_KG), m3 = in.w(W_SURGE_M3);
         boolean on = column > 0 && kg > 0 && m3 > 0;
-        double tempC = on ? in.w(W_SURGE_C) / column : in.w(W_TEMP);
+        double tempC = surgeC(in);
         double rhoG = DiluteLayer.gasDensity(tempC, s.ventPressurePa);
         double rate = on ? in.massKg * kg / durationS : 0, density = on ? kg / m3 : 0;
         double speed = on ? DenseLayer.entrySpeed(in.w(W_SURGE_H) / column) : 0;
         double carried = on ? Math.clamp(1 - column / kg, 0, 1) : 0;
         double dp = in.w(W_FINE_M) > 0 ? in.w(W_FINE_M) : DiluteLayer.FITTED_DIAMETER_M;
         return new DiluteLayer.Input(s.airDensity, rhoG, rate, density, speed, in.w(W_DENSITY), dp, DiluteLayer.Params.MERAPI_26_OCTOBER, carried);
+    }
+
+    /** The surge's temperature (°C): the collapsing core's where the column feeds it, else the phase's (isothermal, as the surge). */
+    static double surgeC(Input in) {
+        double column = in.w(W_COLUMN);
+        boolean on = column > 0 && in.w(W_SURGE_KG) > 0 && in.w(W_SURGE_M3) > 0;
+        return on ? in.w(W_SURGE_C) / column : in.w(W_TEMP);
+    }
+
+    /**
+     * A phase's co-PDC plume (products plan P12c): what its surge lofted, as a {@link Column} source over the cells it left
+     * from. Its clasts, and the air, magmatic vapour and liquid water it carried in the collapsing core's ratio, each at its
+     * mean rate over the span it lofted in; the surge's temperature (isothermal); one size, the surge's dp; the speed the
+     * lofted volume's flux over the footprint's area (flag), so that the source's radius is about the footprint's. The air
+     * is the vent's, the plume's base taken at the vent (flag). Null where no clasts lofted. The plume is solved here, on the
+     * worker; where it cannot be (a trace below {@link Column#MIN_SOURCE_KG_PER_S}), the tephra releases it at the ground.
+     */
+    static Tephra.Lofted coPlume(Snapshot s, DenseLayer.Lofting l) {
+        Input in = s.phase;
+        double solids = l.solidsKg();
+        if (!(solids > 0) || !(l.areaM2() > 0)) return null;
+        double span = Math.max(l.endS() - l.startS(), 1e-9), mpb = in.scale.metresPerBlock();
+        double carriedPerKg = in.w(W_SURGE_KG) - in.w(W_COLUMN);
+        double airShare = carriedPerKg > 0 ? Math.clamp(in.w(W_SURGE_AIR) / carriedPerKg, 0, 1) : 0;
+        double liquidShare = carriedPerKg > 0 ? Math.clamp(in.w(W_SURGE_LIQUID) / carriedPerKg, 0, 1 - airShare) : 0;
+        double carried = Math.max(0, l.carriedKg());
+        double air = carried * airShare / span, liquid = carried * liquidShare / span, vapour = Math.max(0, carried / span - air - liquid);
+        double speed = l.volumeM3() / span / l.areaM2();
+        double dp = in.w(W_FINE_M) > 0 ? in.w(W_FINE_M) : DiluteLayer.FITTED_DIAMETER_M;
+        double tempK = surgeC(in) + 273.15;
+        Column.Source source = new Column.Source(solids / span, vapour, liquid, speed, tempK, in.w(W_HEAT), in.w(W_DENSITY), in.w(W_BETA), dp, 0,
+                Double.POSITIVE_INFINITY, in.w(W_DRAG) > 0 ? in.w(W_DRAG) : DEFAULTS.clastDragCoefficient, air);
+        Column.Result col = s.air != null && speed > 0 ? Column.solve(source, s.air) : null;
+        double x = s.square.originX + l.centreXM() / mpb, z = s.square.originZ + l.centreZM() / mpb;
+        return new Tephra.Lofted(x, z, mpb, in.startS + l.startS(), in.startS + l.endS(), solids, col, vapour, liquid, in.w(W_DENSITY), in.w(W_SILICA),
+                dp, Math.sqrt(l.areaM2() / Math.PI), in.w(W_LAMBDA) > 0 ? in.w(W_LAMBDA) : DEFAULTS.umbrellaShape, s.air);
     }
 
     /** A phase's flow: pure, reads only the snapshot. A solver that fails books its phase as failed rather than hold every later one back. */
@@ -930,6 +1019,7 @@ public final class Pdc implements PdcListener {
             int[] order = new int[count];
             for (int c = 0, i = 0; c < dep.length; c++) if (dep[c] > 0 || under[c] > 0) order[i++] = c;
             Result shell = new Result(in, s.square, s.view, flow, order, land, water, false);
+            shell.plume = coPlume(s, flow.lofting());
             // by arrival, then index: a stable order whatever the sort
             long[] keys = new long[count];
             for (int i = 0; i < count; i++) {

@@ -166,6 +166,16 @@ public final class DenseLayer {
     }
 
     /**
+     * What the surge lofted, as one source for a co-PDC plume (products plan P12c): the clasts (kg) and the carried mass
+     * (kg) that lifted off, the volume they filled (m³, the surge's thickness over the cell when it lifted), the clasts'
+     * mass-weighted centre (m from the grid's corner, as {@link Input#centreXM}), the area of the cells that lofted (m²),
+     * and the span over which they did (s after the phase began: from the start of the first step that lofted to the end
+     * of the last; NaN where nothing lofted).
+     */
+    public record Lofting(double solidsKg, double carriedKg, double volumeM3, double centreXM, double centreZM, double areaM2, double startS,
+                          double endS) {}
+
+    /**
      * Per cell, by index: deposit thickness (m) and its temperature (NaN where none); peak dynamic pressure ½ ρ u²
      * (Pa), peak temperature (NaN where never inundated), flow vector (m/s) at the peak, arrival time (s after
      * the phase began, NaN where never inundated); on a water cell, the thickness at the current's bulk density of
@@ -184,7 +194,8 @@ public final class DenseLayer {
     public record Result(float[] depositM, float[] depositC, float[] peakPressurePa, float[] peakC, float[] flowX,
                          float[] flowZ, float[] arrivalS, float[] underWaterM, float[] surgeDepositM, float[] surgePressurePa,
                          float[] surgeX, float[] surgeZ, float[] surgeDensity, float[] surgeThicknessM, float[] surgeArrivalS,
-                         float[] loftedKg, float[] loftedS, float[] underWaterSurgeM, Event event, Books books, double endS, long substeps) {}
+                         float[] loftedKg, float[] loftedS, float[] underWaterSurgeM, Event event, Books books, Lofting lofting, double endS,
+                         long substeps) {}
 
     /** Solves one phase until the flow has stopped or {@link Input#maxS} has passed. */
     public static Result solve(Input in) {
@@ -247,7 +258,8 @@ public final class DenseLayer {
         boolean[] rest = new boolean[n];
         float[] peakP = new float[n], peakC = new float[n], flowX = new float[n], flowZ = new float[n], arrival = new float[n];
         float[] sPeakP = new float[n], sX = new float[n], sZ = new float[n], sRho = new float[n], sH = new float[n], sArrival = new float[n];
-        double[] under = new double[n], underSurge = new double[n], lofted = new double[n], loftedT = new double[n];
+        double[] under = new double[n], underSurge = new double[n], lofted = new double[n], loftedT = new double[n], loftedSolids = new double[n];
+        double loftedM3 = 0, loftStartS = Double.NaN, loftEndS = Double.NaN;
         Arrays.fill(peakC, Float.NaN);
         Arrays.fill(arrival, Float.NaN);
         Arrays.fill(sArrival, Float.NaN);
@@ -429,11 +441,16 @@ public final class DenseLayer {
                 if (surge.hs[c] == 0 && surge.m[c] == 0) continue;
                 surge.drag(c, dt);
                 if (surge.lifts(c)) {
-                    carriedLoftedKg += surge.g[c] * area;
+                    double carried = surge.g[c] * area;
+                    carriedLoftedKg += carried;
+                    loftedM3 += Math.max(0, surge.hs[c]) * area;
                     double kg = surge.remove(c) * area;
                     lofted[c] += kg;
                     loftedT[c] += kg * t;
                     loftedKg += kg;
+                    loftedSolids[c] += kg - carried;
+                    if (Double.isNaN(loftStartS)) loftStartS = t - dt;
+                    loftEndS = t;
                     continue;
                 }
                 double hsc = surge.hs[c];
@@ -550,9 +567,30 @@ public final class DenseLayer {
                 }
             }
         Event event = new Event(depVol, runout, drop, runout > 0 ? drop / runout : Double.NaN, wet * area, surged * area);
+        // the lofted clasts' centre and the cells they left from, for the co-PDC plume
+        double loftSolidsKg = 0, loftX = 0, loftZ = 0, loftAll = 0, loftAllX = 0, loftAllZ = 0;
+        int loftCells = 0;
+        for (int k = 0; k < nz; k++) {
+            for (int i = 0; i < nx; i++) {
+                int c = i + k * nx;
+                if (!(lofted[c] > 0)) continue;
+                loftCells++;
+                double sKg = Math.max(0, loftedSolids[c]), cx = (i + 0.5) * dx, cz = (k + 0.5) * dx;
+                loftSolidsKg += sKg;
+                loftX += sKg * cx;
+                loftZ += sKg * cz;
+                loftAll += lofted[c];
+                loftAllX += lofted[c] * cx;
+                loftAllZ += lofted[c] * cz;
+            }
+        }
+        // weighted by the clasts; by the whole mixture where it carried none
+        Lofting lofting = new Lofting(loftedKg - carriedLoftedKg, carriedLoftedKg, loftedM3,
+                loftSolidsKg > 0 ? loftX / loftSolidsKg : loftAll > 0 ? loftAllX / loftAll : Double.NaN,
+                loftSolidsKg > 0 ? loftZ / loftSolidsKg : loftAll > 0 ? loftAllZ / loftAll : Double.NaN, loftCells * area, loftStartS, loftEndS);
         return new Result(depM, depC, peakP, peakC, flowX, flowZ, arrival, underM, surgeM, sPeakP, sX, sZ, sRho, sH, sArrival, loftKg, loftS,
                 underSurgeM, event, new Books(inKg, depKg, surgeDepKg, underKg, loftedKg, leftKg, flowKg, carriedInKg, carriedLoftedKg,
-                surge.carriedLeftKg, carriedFlowKg), t, steps);
+                surge.carriedLeftKg, carriedFlowKg), lofting, t, steps);
     }
 
     /** The traced share of a cell's thickness, for the flux of the trace. */

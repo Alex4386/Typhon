@@ -81,6 +81,8 @@ public final class ProductsEngine implements Engine {
     /** Sets the tephra phases: the tephra phase's work. */
     public void tephra(Tephra tephra) {
         this.tephra = tephra;
+        // the density currents' lofted clasts fall as tephra (products P12c)
+        if (pdc != null && tephra != null) pdc.tephra(tephra);
         phase(TEPHRA, (clockS, budget) -> {
             StepBudget fall = budget.part(deposits == null ? 1 : TEPHRA_FALL_SHARE);
             tephra.step(clockS, fall);
@@ -143,6 +145,7 @@ public final class ProductsEngine implements Engine {
     public void pdc(me.alex4386.typhon.core.products.pdc.Pdc pdc) {
         this.pdc = pdc;
         if (edifice != null) edifice.pdc(pdc);
+        if (pdc != null && tephra != null) pdc.tephra(tephra);
     }
 
     public me.alex4386.typhon.core.products.pdc.Pdc pdc() {

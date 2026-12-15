@@ -115,7 +115,30 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
      */
     static final double WET_GROWTH_K = 273.15 - 20;
 
-    record VentKey(long uid, String vent) {}
+    /** A vent's phases: its column's, or its density currents' co-PDC plumes ({@code coPdc}), which never merge with the column's. */
+    record VentKey(long uid, String vent, boolean coPdc) {
+        VentKey(long uid, String vent) {
+            this(uid, vent, false);
+        }
+    }
+
+    /**
+     * What a density current's surge lofted (products plan P12c), as {@link #lofted} takes it.
+     *
+     * @param x,z the lofted clasts' mass-weighted centre (blocks, continuous)
+     * @param startS,endS the span it lofted in (world clock, s)
+     * @param massKg the clasts lofted
+     * @param column the co-PDC plume solved over the footprint, or null where none could be (released at the ground)
+     * @param vapourKgPerS,liquidKgPerS the magmatic vapour and liquid water the plume's source carried (for aggregation)
+     * @param clastDensity the clasts' density (kg/m³)
+     * @param diameterM the surge's one particle size (m)
+     * @param footprintRadiusM radius of a disc of the area that lofted (m)
+     * @param umbrellaShape λ of the umbrella's spreading
+     * @param air the air over the vent the plume rose through
+     */
+    public record Lofted(double x, double z, double metresPerBlock, double startS, double endS, double massKg, Column.Result column,
+                         double vapourKgPerS, double liquidKgPerS, double clastDensity, double silicaWt, double diameterM, double footprintRadiusM,
+                         double umbrellaShape, Column.Air air) {}
 
     /** Mass-weighted values of a phase, as sums of mass × value. */
     static final int W_PHI50 = 0, W_SIGMA = 1, W_PHI_MAX = 2, W_HELD = 3, W_MELT = 4, W_POROSITY = 5, W_SILICA = 6, W_BASE = 7, W_TOP = 8,
@@ -322,6 +345,11 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
 
     /** Books since this was made (kg): erupted into phases, landed on land and into standing water, carried past the domain. */
     public double eruptedKg, landedKg, intoWaterKg, loftedKg;
+    /** Of the erupted, what density currents lofted as co-PDC plumes ({@link #lofted}), and how many plumes (products plan P12c). */
+    public double coPdcKg;
+    public long coPdcPlumes;
+    /** No layer lands at or after this time: a co-PDC plume may still come from a density current not solved yet ({@link #upstream}). */
+    private java.util.function.DoubleSupplier upstream = () -> Double.POSITIVE_INFINITY;
     /** In phases not summed yet, and airborne in summed layers (kg). */
     public double phaseKg, pendingKg;
     /**
@@ -344,6 +372,14 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
 
     public AshGround ground() {
         return ground;
+    }
+
+    /**
+     * Sets what may still hand on a co-PDC plume: no layer lands at or after the time it gives (s), so the raster does not
+     * depend on when the density currents' solvers finish ({@code Pdc#loftGate}).
+     */
+    public void upstream(java.util.function.DoubleSupplier gate) {
+        this.upstream = gate == null ? () -> Double.POSITIVE_INFINITY : gate;
     }
 
     /** Tephra not on the ground yet (kg): in phases and airborne. */
@@ -403,7 +439,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         eruptedKg += mass;
         phaseKg += mass;
         double[] w = new double[WEIGHTS];
-        weigh(w, mass, col, out, c.magma().silicaWt(), umbrellaRadiusM, settings);
+        weigh(w, mass, col, out, c.magma().silicaWt(), umbrellaRadiusM, settings.get(Settings.COLUMN_UMBRELLA_SHAPE));
         for (int i = 0; i < WEIGHTS; i++) o.weighted[i] += w[i];
         glassEruptedKg += w[W_GLASS];
         glassPhaseKg += w[W_GLASS];
@@ -475,8 +511,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         return perKg;
     }
 
-    /** Adds a column's release, weighted by {@code mass}, to the sums {@code w} ({@code W_*}). */
-    static void weigh(double[] w, double mass, Column.Result col, VentOutput out, double silicaWt, double umbrellaRadiusM, SettingsLayer settings) {
+    /** Adds a column's release, weighted by {@code mass}, to the sums {@code w} ({@code W_*}); λ the umbrella's shape. */
+    static void weigh(double[] w, double mass, Column.Result col, VentOutput out, double silicaWt, double umbrellaRadiusM, double umbrellaShape) {
         double top = col.topM();
         // the sizes: the conduit's log-normal cut at the jet's sieve, of which the column lifts the finest share to its umbrella
         Column.Source s = col.source();
@@ -503,8 +539,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         w[W_CX] += mass * centre[0];
         w[W_CZ] += mass * centre[1];
         // its width: the umbrella as far as it spreads against the wind; the plume's own radius where there is none
-        double radius = buoyant ? Math.min(Math.max(umbrellaRadiusM, col.neutralRadiusM()), col.upwindReachM(settings.get(Settings.COLUMN_UMBRELLA_SHAPE)))
-                : centre[2];
+        double radius = buoyant ? Math.min(Math.max(umbrellaRadiusM, col.neutralRadiusM()), col.upwindReachM(umbrellaShape)) : centre[2];
         w[W_RADIUS] += mass * radius;
     }
 
@@ -518,7 +553,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         double ash = out.ashSolidsKgPerS();
         if (col == null || !(ash > 0)) return null;
         double[] w = new double[WEIGHTS + 2];
-        weigh(w, 1, col, out, silicaWt, umbrellaRadiusM, settings);
+        weigh(w, 1, col, out, silicaWt, umbrellaRadiusM, settings.get(Settings.COLUMN_UMBRELLA_SHAPE));
         w[WEIGHTS] = condensateKgPerS(col, out, world.humidity(x, z)) / ash;
         w[WEIGHTS + 1] = fluorideTakenKg(1, w, w[WEIGHTS], out.hfKgPerS * out.buoyantGasShare() * F_PER_HF / ash);
         return w;
@@ -547,6 +582,61 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         unsummed.put(in.seq, in.startS);
         phases++;
         peakWaiting = Math.max(peakWaiting, waiting());
+    }
+
+    /**
+     * A density current's lofted clasts (products plan P12c): one closed phase under the vent's co-PDC key, so the vent's
+     * open phase stays open and the two never merge. Weighed as a column's release ({@link #weigh}) from its plume and a
+     * made-up output of its rates: its sizes are the surge's one, its clasts' density with no pores, its water the plume's
+     * own for aggregation; no glass and no fluoride (the collapse's gas stays where the density current left it). The
+     * umbrella is as old as half the span. Where no plume was solved, it is released at the ground over the footprint.
+     */
+    public void lofted(long uid, String vent, Lofted l) {
+        if (l == null || !(l.massKg() > 0)) return;
+        VentKey key = new VentKey(uid, vent, true);
+        double mass = l.massKg(), span = Math.max(l.endS() - l.startS(), 1e-9), mpb = l.metresPerBlock();
+        int x = (int) Math.floor(l.x()), z = (int) Math.floor(l.z());
+        double[] w = new double[WEIGHTS];
+        Column.Result col = l.column();
+        double condensate = 0;
+        if (col != null) {
+            VentOutput out = new VentOutput();
+            out.ashKgPerS = mass / span;
+            out.magmaDensityKgPerM3 = l.clastDensity();
+            out.columnGasKgPerS = out.gasKgPerS = out.h2oKgPerS = Math.max(0, l.vapourKgPerS());
+            out.columnWaterKgPerS = Math.max(0, l.liquidKgPerS());
+            out.column = col;
+            weigh(w, mass, col, out, l.silicaWt(), col.umbrellaRadiusM(span / 2, l.umbrellaShape()), l.umbrellaShape());
+            condensate = condensateKgPerS(col, out, world.humidity(x, z)) * span;
+        } else {
+            double phi = l.diameterM() > 0 ? -Math.log(l.diameterM() * 1e3) / Math.log(2) : 0;
+            w[W_PHI50] = mass * phi;
+            w[W_PHI_MAX] = mass * NO_CUT_PHI;
+            w[W_HELD] = mass;
+            w[W_MELT] = mass * l.clastDensity();
+            w[W_SILICA] = mass * l.silicaWt();
+            w[W_RADIUS] = mass * l.footprintRadiusM();
+        }
+        // the centre's place within its block
+        w[W_CX] += mass * (l.x() - x - 0.5) * mpb;
+        w[W_CZ] += mass * (l.z() - z - 0.5) * mpb;
+        double rain = world.rainMPerS(x, z) > 0 ? mass : 0;
+        Column.Air air = col != null ? col.air() : l.air();
+        TephraFall.Air fallAir = air != null ? TephraFall.Air.of(air, 0) : TephraFall.Air.of(Column.Air.STANDARD, 0);
+        Input in = new Input(nextSeq++, key, x, z, mpb, l.startS(), l.endS(), mass, w, condensate, 0, rain, fallAir);
+        eruptedKg += mass;
+        phaseKg += mass;
+        coPdcKg += mass;
+        coPdcPlumes++;
+        waiting.computeIfAbsent(key, k -> new ArrayDeque<>()).addLast(in);
+        unsummed.put(in.seq, in.startS);
+        phases++;
+        peakWaiting = Math.max(peakWaiting, waiting());
+    }
+
+    /** Whether a vent's column has a phase open now (its co-PDC plumes never do: each is closed as it comes). */
+    public boolean phaseOpen(long uid, String vent) {
+        return open.containsKey(new VentKey(uid, vent));
     }
 
     /** Whether a vent has no phase open, waiting or being summed: the next eruption of a sprint may go (it merges with none). */
@@ -701,7 +791,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
 
     /** No layer may land at or after this time (s): a phase still open or not summed may land something then. */
     private double gate() {
-        double g = Double.POSITIVE_INFINITY;
+        double g = upstream.getAsDouble();
         for (Open o : open.values()) g = Math.min(g, o.startS);
         for (double s : unsummed.values()) g = Math.min(g, s);
         return g;

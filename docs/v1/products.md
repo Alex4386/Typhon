@@ -2997,6 +2997,39 @@ P12b as built (2026-12-16):
 - Tick guard "column collapse" still fails, as it did at P12a: the terrain engine (12–25 ms) and close (6.7 ms). The
   products engine's worst step was 5.2 and 1.7 ms in the two runs after the air fix (P12a: 2.7 ms).
 
+P12c as built (2026-12-16):
+
+- `DenseLayer.Result` gains `Lofting`: the clasts and the carried mass that lifted off, the volume they filled, the
+  clasts' centre, the area of the cells that lofted and the span (first lofting step to last).
+- `Pdc.compute` makes the co-PDC plume on the worker (`Pdc.coPlume`): `Column.solve` on a lazy source over the
+  footprint. Rates are the lofted parts over the span; speed is the lofted volume flux over the footprint's area, so the
+  source radius is about √(area / π). Air is the phase's `Column.Air` (now in the snapshot); the plume's base is taken at
+  the vent. Temperature is the surge's, the size the surge's dp (σφ 0).
+- What the surge carried is split as the collapsing core holds it (`Pdc.perKg`: `W_SURGE_AIR`, `W_SURGE_LIQUID`). The
+  air goes into the plume as air: `Column.Source` gains `airKgPerS` (0 for a vent; bit for bit the same columns there).
+- `Pdc.takeUp` hands the plume to `Tephra.lofted` under the vent's co-PDC key (`Tephra.VentKey.coPdc`). It is one
+  closed phase per flow, weighed by `Tephra.weigh` from a made-up `VentOutput`, so fall, aggregation and raster are the
+  column's. `Tephra.weigh` takes λ instead of the settings. No glass, no fluoride; the collapse's gas stays where P11
+  put it.
+- Books: `Pdc.loftedKg` = `Tephra.coPdcKg`; `Tephra.eruptedKg` includes it.
+- Order: `Tephra` lands no layer at or after `Pdc.loftGate()` (the earliest unsolved density-current phase), linked in
+  `ProductsEngine`. So the raster does not depend on when the density currents' workers finish.
+- `PdcCoPlumeTest` (new; a 22.5 min partial collapse on `PlumbingPdcTest`'s ground):
+  - passes: lofted 6.64e9 kg in 3 plumes, handed exactly; both books close; the vent's column phase stays open each
+    time a plume comes; deposits and raster bit for bit with a worker released every third step.
+  - fails, as a reference: the last plume (2.2e6 kg/s of clasts over a 3.1 km radius at 0.065 m/s, 1252 K) has
+    H_b 4.7 km and top 6.6 km; 8.2 Q^{1/4} gives 10.8 km for Q 3.05e12 W. H_b / that = 0.43, outside the stated factor
+    of 2 (top / that 0.61). Not tuned (owner question below).
+- No new settings. No host changes: `PdcStarted` already reports the lofted mass.
+
+Owner questions from P12c:
+
+- The 8.2 Q^{1/4} band. Wilson et al. 1978 (not read) fitted columns from vents. This source is 3 km wide and rises a
+  few km, so it is not a point source. Whether the band should hold for co-PDC plumes needs Woods & Wohletz 1991 (not
+  read). The check stays as stated and fails.
+- The plume's centre sat about 950 m off the vent, on the diagonal, though the ground near the vent is flat. The
+  phase's square reaches past the 256-block flat test ground, so the terrain beyond it may differ. Not looked into.
+
 ### P13: PDC effects and display
 
 - Goal: what a PDC does to trees, buildings and entities.

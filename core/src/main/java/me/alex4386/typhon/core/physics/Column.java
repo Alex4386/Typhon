@@ -198,24 +198,34 @@ public final class Column {
      * @param grainMaxM the largest clast the column gets (m): the jet's sieve truncates the sizes there;
      *        infinite for none
      * @param dragCoefficient of the clasts (Newton drag)
+     * @param airKgPerS air already in the mixture at the source (kg/s), at its temperature: a vent's jet has none; a
+     *        co-PDC plume carries the air its current took in (products plan P12c). It counts as entrained air from there.
      */
     public record Source(double solidsKgPerS, double gasKgPerS, double waterKgPerS, double speedMPerS, double temperatureK,
                          double solidHeatCapacity, double solidDensity, double windEntrainment,
-                         double grainMedianM, double grainSigmaPhi, double grainMaxM, double dragCoefficient) {
+                         double grainMedianM, double grainSigmaPhi, double grainMaxM, double dragCoefficient, double airKgPerS) {
+        /** A vent's source: no air in it yet. */
+        public Source(double solidsKgPerS, double gasKgPerS, double waterKgPerS, double speedMPerS, double temperatureK,
+                      double solidHeatCapacity, double solidDensity, double windEntrainment,
+                      double grainMedianM, double grainSigmaPhi, double grainMaxM, double dragCoefficient) {
+            this(solidsKgPerS, gasKgPerS, waterKgPerS, speedMPerS, temperatureK, solidHeatCapacity, solidDensity, windEntrainment, grainMedianM,
+                    grainSigmaPhi, grainMaxM, dragCoefficient, 0);
+        }
+
         Source scaled(double k) {
             return new Source(solidsKgPerS * k, gasKgPerS * k, waterKgPerS * k, speedMPerS, temperatureK, solidHeatCapacity, solidDensity,
-                    windEntrainment, grainMedianM, grainSigmaPhi, grainMaxM, dragCoefficient);
+                    windEntrainment, grainMedianM, grainSigmaPhi, grainMaxM, dragCoefficient, airKgPerS * k);
         }
 
         Source withSolids(double kgPerS) {
             return new Source(kgPerS, gasKgPerS, waterKgPerS, speedMPerS, temperatureK, solidHeatCapacity, solidDensity,
-                    windEntrainment, grainMedianM, grainSigmaPhi, grainMaxM, dragCoefficient);
+                    windEntrainment, grainMedianM, grainSigmaPhi, grainMaxM, dragCoefficient, airKgPerS);
         }
 
         Source quantised() {
             return new Source(q(solidsKgPerS), q(gasKgPerS), q(waterKgPerS), q(speedMPerS), Math.rint(temperatureK), solidHeatCapacity,
                     solidDensity, windEntrainment, q(grainMedianM), Math.rint(grainSigmaPhi * 100) / 100,
-                    grainMaxM == Double.POSITIVE_INFINITY ? grainMaxM : q(grainMaxM), dragCoefficient);
+                    grainMaxM == Double.POSITIVE_INFINITY ? grainMaxM : q(grainMaxM), dragCoefficient, q(airKgPerS));
         }
 
         private static double q(double v) {
@@ -540,7 +550,9 @@ public final class Column {
             air.at(0, amb);
             double ta = amb[0], pa = amb[1], rhoA = amb[2];
             // the external water takes its heat from the ash and gas (Koyaguchi & Woods 1996)
-            double hot = s.solidsKgPerS * cs + s.gasKgPerS * C_VAPOUR, w = s.waterKgPerS, tm = s.temperatureK, boiled, t;
+            // the source's own air (a co-PDC plume's) is at the mixture's temperature and counts as entrained air from here
+            double air0 = s.airKgPerS;
+            double hot = s.solidsKgPerS * cs + s.gasKgPerS * C_VAPOUR + air0 * C_AIR, w = s.waterKgPerS, tm = s.temperatureK, boiled, t;
             double tw = Math.min(ta, BOILING_K);
             if (!(w > 0)) {
                 t = tm;
@@ -565,8 +577,8 @@ public final class Column {
             this.liquid = w - boiled;
             this.liquidShare = w > 0 ? liquid / w : 0;
             this.t0 = t;
-            double q = solids + vapour + liquid;
-            double rho = 1 / ((vapour * R_VAPOUR * t / pa + solids / rhoS + liquid / WATER_DENSITY) / q);
+            double q = solids + vapour + liquid + air0;
+            double rho = 1 / ((vapour * R_VAPOUR * t / pa + air0 * R_AIR * t / pa + solids / rhoS + liquid / WATER_DENSITY) / q);
             double u = s.speedMPerS;
             r0 = Math.sqrt(q / (Math.PI * rho * u));
             diameter = 2 * r0;
@@ -574,7 +586,7 @@ public final class Column {
             y[1] = 0;
             y[2] = 0;
             y[3] = q * u;
-            y[4] = (solids * cs + vapour * C_VAPOUR + liquid * C_WATER) * t;
+            y[4] = (solids * cs + vapour * C_VAPOUR + liquid * C_WATER + air0 * C_AIR) * t;
             y[5] = y[6] = y[7] = y[8] = 0;
             buoyantSeen = rho < rhoA;
             integrate();
