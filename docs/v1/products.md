@@ -2,7 +2,7 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P11 and P29 are
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P12 and P29 are
 built (see their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in
 progress.
 
@@ -3069,6 +3069,109 @@ Owner questions from P12d:
   the critical rate. Dufek et al. find blasts need clasts under about 1–5 mm, and none at 1 cm in their survey. A lag of
   ξ m_p (about 1 s for a 1 cm pumice, 17 min for 10 cm) on the dense layer's clasts would bring that dependence in, but ξ
   was measured only for 5–15 mm pumice at 500 °C. Not done; the owner decides.
+
+As built, 2026-12-16 (P12 as a whole):
+
+- P12a (`ea15cc4d`), the coupled solver (pure):
+  - new `products/pdc/DiluteLayer`: the surge's state per cell, Rusanov fluxes, implicit drag, exchange
+    (`entrainmentFlux`, `settlingSpeed`, `settlingFlux`, `exchange`), lift-off (`lifts`), `gasDensity`,
+    `Params.MERAPI_26_OCTOBER`.
+  - `DenseLayer.solve` steps both layers in one loop. `DenseLayer.Input` gains `DiluteLayer.Input`;
+    `Result` gains the surge's peaks, arrival, lofted and the surge-derived deposit; `Books` gains
+    surge-deposited and lofted. ζ (`VELOCITY_COEFF`) 0 → 0.01.
+- P12b (`039e89b6`), sources and booking in the world:
+  - `Column.Result.collapseDensity`, `collapseTemperatureK`, `collapseSolidsShare` (`Column.Run.margins`).
+  - `Pdc.perKg`, `Pdc.surge`: the column part enters the surge, the dome shortcut the dense layer at
+    rest. `Pdc.surgeBookedKg`; the traced part booked as `ASH`.
+  - Snapshot: the phase's air (`Pdc.World.air`, `Column.Air.extended`), ρa per cell, ρg, sea level
+    (`Pdc.World.seaLevelY`). `WorldRuntime` wires both.
+  - `PlumbingEvent.PdcStarted` gains the surge's area and the lofted solids. Fabric (`TyphonMod`) and
+    Paper (`VolcanoAutoStart`) print them.
+- P12c (`45907350`), co-PDC plumes:
+  - `DenseLayer.Lofting`; `Pdc.coPlume` solves a `Column` on the worker; `Column.Source.airKgPerS`.
+  - `Pdc.takeUp` hands the plume to `Tephra.lofted` under `Tephra.VentKey.coPdc`; `Tephra.coPdcKg`.
+  - `Pdc.loftGate` and `Tephra.upstream`, linked in `ProductsEngine`, keep the raster independent of
+    the workers' speed.
+- P12d (`199c41c6`), shore steam and littoral blasts:
+  - new `products/pdc/Littoral` (`steamPerKg`, `criticalRate`, `Shore`); `DenseLayer.Result.steam`.
+  - `Pdc.World.steam` lets H₂O out through `GasField.injectSurface` (`WorldRuntime`); `Pdc.waterHeatJ`.
+  - `PlumbingEvent.LittoralBlast`: Fabric announces it, Paper logs it.
+- Settings: none added or deleted. `.github/docs/settings.md` is unchanged; `SettingsDocTest` not run.
+- Hosts: only the two events' messages. No display or effects (P13). Vanilla clients see the
+  deposits as blocks. The surge's per-cell peaks (pressure, density, vector, arrival) are in
+  `DenseLayer.Result`; nothing reads them yet (P13).
+
+Thresholds:
+
+- Every flagged value of P12a to P12d has its row in `subsurface-design.md` 2.12. Checked by
+  grepping the P12 diff for `flag`, `verify` and `static final`.
+- This note added the last ones:
+  - the edge of a phase's square: outward flow leaves, booked as left; else a wall (both layers).
+    P11a had no row for it.
+  - P11b's under-water row: the heat now goes to steam and the water (P12d), not "not booked".
+- `Pdc.add`'s vesicular share of 1 is a test helper's, not a world value; no row.
+
+Tick guard, "column collapse" (Pelean, 1e6 kg/s, 6000 ticks), run 2026-12-16 at `199c41c6`:
+
+- Failed, as at P12a and P12b. Overruns past ceiling + 2 ms tolerance:
+  - `terrain` 4 steps, up to 29.1 ms (`Terrain.Round.prepareTiles`, `LongSet.grow`).
+  - `products` 2 steps, 10.8 and 5.3 ms. The traces of those ticks are in `BombField.cell` and
+    `Tephra.Layer.absorb`, not in `Pdc`.
+  - `water` once, 5.5 ms. `tick` 10 times, up to 29.8 ms. `close` 3.5 ms (ceiling 2).
+  - 58 GC pauses fell in judged ticks.
+- `products` mean 0.20 ms a tick (P11: 0.27).
+- Books: 3.54e8 kg collapsed, 0 booked dense, 4.2e7 from the surge, 3.6e5 lofted, 3.1e8 still in
+  flight; 129 phases, 125 merged, 1 flow, 101 cells booked.
+- None of the overruns is in an engine P12 touched (terrain, water, bombs, tephra layers). Not
+  fixed here; reported.
+
+Cost:
+
+- 47 ns per cell-substep on P11a's cone run (P12a), against P11a's 14 ns: 3.4 times.
+- Within the plan's 3–5 times estimate.
+
+Core tests:
+
+- Added: `DiluteLayerTest` (8), `LittoralTest`, `PdcCoPlumeTest`, two in `ColumnTest`.
+- Extended: `PlumbingPdcTest` (surge ash, shore steam and blast), and the books sums of
+  `PdcApplyTest`, `EdificePdcTest`, `PlumbingEdificeTest`. `TickGuardTest` prints the new books.
+- Failing as last run, left as stated for the owner:
+  - `DenseLayerTest`, 3 of 6 (P12a's owner question).
+  - `PdcCoPlumeTest`, the 8.2 Q^{1/4} reference (ratio 0.43; P12c's owner question).
+- All others listed in P12a to P12d pass as last run.
+
+Deviations from the plan:
+
+- `DenseLayerTest` does not pass unchanged (the plan asked for it).
+- The co-PDC plume misses the 8.2 Q^{1/4} band.
+- Eq. 27 of Dufek et al. 2007 is put back with ρg from eqs. 21–22; γ 1.4 is chosen.
+- The steam rate has no floating time, so it does not depend on clast size (P12d's question).
+- The phase's air is reused while nothing in it changed (a new table cost 1.5 ms of a tick).
+- The plume's base is at the vent; the water's temperature is the air's over the vent.
+
+Papers:
+
+- Read in full: Kelfoun 2017, Kelfoun et al. 2017, Doyle et al. 2010, Dufek et al. 2007.
+  In part: Doyle et al. 2011. Notes for each in `typhon-papers`.
+- Still in `REQUESTS.md`: Woods & Wohletz 1991, Bursik & Woods 1996, Andrews 2014, Woods, Bursik &
+  Kurbatov 1998, Wilson et al. 1978; from P11 Kelfoun 2011, Kelfoun et al. 2009, Quane & Russell
+  2005, Hayashi & Self 1992, Widiwijayanti et al. 2009.
+- Sparks 1976 and Druitt 1998 are used only as Doyle et al. 2010 cite them; not requested.
+
+Open owner questions:
+
+- T₀ / ρd. Kelfoun's fits use ρd 1600 kg/m³; ours is half the clast density. A pumice flow (ρd 250)
+  yields as if T₀ were about 6 times Merapi's.
+- Cd 32. A fit far above a single grain's 0.47–2; Doyle et al. use 1. Only dp / Cd acts, and our dp
+  is the phase's, not the fit's 0.25 mm.
+- One parameter set. The 26 October set is used; the 5 November set (a2 0.3, a3 6.6e-4, Cd 25,
+  ρm 8, T₀ 2.5 kPa) fits the other day. The paper knows no physical cause for the difference.
+- Sea level as the water surface. A wet cell's height is max(floor, sea level); a lake above sea
+  level keeps its floor. The surface model holds no water level.
+- Dynamic pressure for P13. Kelfoun et al. 2017 found the depth-averaged ½ ρs v² about 1 kPa where
+  damage says 15 kPa. P13 must not read the surge's peak pressure as damage pressure as it is.
+- Still open from the substeps: `DenseLayerTest` (P12a), the 8.2 Q^{1/4} band (P12c), the steam's
+  floating time (P12d).
 
 ### P13: PDC effects and display
 
