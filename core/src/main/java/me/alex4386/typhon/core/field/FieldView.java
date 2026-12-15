@@ -13,7 +13,8 @@ import java.util.Arrays;
  * <p>Held per chunk, one value per {@link SurfaceModel#CELL} × CELL block columns: the temperature
  * of the ground (the shallow temperature the groundwater works out where heat lies under a column,
  * else the heat field's top cell), the gas hazard level of the air next to the ground and
- * the acid gas dose the ground has taken.
+ * the acid gas dose the ground has taken. The last density current's passage ({@link #passage}) is held at the
+ * same cells, which are the density currents' cells too.
  *
  * <p>{@link #holds} is held per 16³ section, one bit per block and layer: the blocks the lava
  * fields, block expression and (later) geothermal features put in the world as lava and keep
@@ -136,6 +137,60 @@ public final class FieldView {
         Air next = a == null || a.equals(Air.NONE) ? null : a;
         if (java.util.Objects.equals(now, next)) return;
         airPending.put(key, next);
+    }
+
+    /**
+     * A density current's passage over one cell of {@link SurfaceModel#CELL}² columns (products plan P13a), as
+     * {@code products.pdc.Pdc} booked it. Times are on the world clock (s); NaN where that layer never reached the cell.
+     * Never changed once published.
+     *
+     * <p>The dense layer at its pressure peak: speed u (m/s), thickness h (m), bulk density ρd (kg/m³), its vector
+     * (m/s) and temperature (°C). The surge at its pressure peak, all from one solver step: density ρs (kg/m³), speed |v|
+     * (m/s), thickness hs (m), its vector (m/s); its particles' settling speed w_t (m/s) at ρs, the gas density ρg and the
+     * particle density ρp (kg/m³), its drag a2 and temperature (°C). {@code products.pdc.Impact} turns these into
+     * loads.
+     */
+    public record Current(double denseArrivalS, double denseEndS, float denseSpeed, float denseThicknessM, float denseDensity, float denseX,
+                          float denseZ, float denseC, double surgeArrivalS, double surgeEndS, float surgeDensity, float surgeSpeed,
+                          float surgeThicknessM, float surgeX, float surgeZ, float settlingMPerS, float gasDensity, float particleDensity,
+                          float surgeDrag, float surgeC) {
+        /** The earliest arrival of either layer (s), NaN where neither came. */
+        public double arrivalS() {
+            return denseArrivalS == denseArrivalS ? surgeArrivalS == surgeArrivalS ? Math.min(denseArrivalS, surgeArrivalS) : denseArrivalS
+                    : surgeArrivalS;
+        }
+
+        /** The latest end of either layer's passage (s), NaN where neither came. */
+        public double endS() {
+            return denseEndS == denseEndS ? surgeEndS == surgeEndS ? Math.max(denseEndS, surgeEndS) : denseEndS : surgeEndS;
+        }
+    }
+
+    /** Density currents' passages per chunk, one per value ({@link #index}); null entries where none. As {@link #chunks}. */
+    private volatile Long2ObjectOpenHashMap<Current[]> currents = new Long2ObjectOpenHashMap<>();
+    private final Long2ObjectOpenHashMap<Current[]> currentsPending = new Long2ObjectOpenHashMap<>();
+
+    /** The last density current that passed the cell holding a column, or null. Callable from any thread. */
+    public Current passage(int x, int z) {
+        Current[] cells = currents.get(Keys.column(x >> 4, z >> 4));
+        return cells == null ? null : cells[index(x, z)];
+    }
+
+    /** Chunks with a density current's passage published. */
+    public int passageChunks() {
+        return currents.size();
+    }
+
+    /** Sets the passage at the cell holding a column for the next publish; null clears it. A later passage replaces an earlier. Writer only. */
+    public void passage(int x, int z, Current c) {
+        long key = Keys.column(x >> 4, z >> 4);
+        Current[] cells = currentsPending.get(key);
+        if (cells == null) {
+            Current[] old = currents.get(key);
+            if (old == null ? c == null : old[index(x, z)] == c) return;
+            currentsPending.put(key, cells = old == null ? new Current[VALUES] : old.clone());
+        }
+        cells[index(x, z)] = c;
     }
 
     /** Acid gas (SO2 and H2S) the ground of a column has taken (ppm·s). Callable from any thread. */
@@ -326,6 +381,17 @@ public final class FieldView {
     /** Swaps in what changed since the last call: a copy of the chunk table with the new chunks. Costs nothing when nothing changed. */
     public void publish() {
         publishHeld();
+        if (!currentsPending.isEmpty()) {
+            Long2ObjectOpenHashMap<Current[]> next = currents.clone();
+            for (var entry : currentsPending.long2ObjectEntrySet()) {
+                boolean any = false;
+                for (Current c : entry.getValue()) any |= c != null;
+                if (any) next.put(entry.getLongKey(), entry.getValue());
+                else next.remove(entry.getLongKey());
+            }
+            currentsPending.clear();
+            currents = next;
+        }
         if (!airPending.isEmpty()) {
             Long2ObjectOpenHashMap<Air> next = air.clone();
             for (var entry : airPending.long2ObjectEntrySet()) {

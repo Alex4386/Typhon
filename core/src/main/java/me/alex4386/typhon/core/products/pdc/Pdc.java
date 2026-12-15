@@ -2,6 +2,8 @@ package me.alex4386.typhon.core.products.pdc;
 
 import me.alex4386.typhon.core.deposit.DepositGround;
 import me.alex4386.typhon.core.deposit.DepositLedger;
+import me.alex4386.typhon.core.field.FieldView;
+import me.alex4386.typhon.core.field.FieldView.Current;
 import me.alex4386.typhon.core.job.ResumableJob;
 import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.physics.Column;
@@ -81,6 +83,9 @@ import java.util.TreeMap;
  * time ran out + failed + rounded + in phases and waiting cells ({@link #inFlightKg}). The surge's carried gas, air and
  * liquid water are not in them. Of an aged record, the whole record counts as collapsed when it is handed over; what is
  * not released yet is in its phases.
+ *
+ * <p>Passages (products plan P13a): as a cell is booked, its passage (each layer's arrival and end, its state at its
+ * pressure peak) is published to the {@link FieldView} ({@link #view}), where the effects read it on any thread.
  *
  * <p>Used on the world's thread only, but for {@link #compute}, which is pure.
  */
@@ -312,6 +317,8 @@ public final class Pdc implements PdcListener {
         /** Steam per kg at the shore (products plan P12d); null where none. The water's temperature (°C). */
         Littoral.Shore shore;
         double waterC;
+        /** The surge's inputs the solver ran with, for the published passages (products plan P13a); null where it failed. */
+        DiluteLayer.Input surge;
         /** Littoral blasts by the cell whose booking raises them (products plan P12d). */
         Map<Integer, PlumbingEvent.LittoralBlast> blasts = Map.of();
         Pdc into;
@@ -431,11 +438,18 @@ public final class Pdc implements PdcListener {
     public int peakWaiting;
     /** The last co-PDC plume taken up, or null. */
     private Tephra.Lofted lastPlume;
+    /** Where each booked cell's passage is published (products plan P13a); null: nowhere. */
+    private FieldView view;
 
     public Pdc(Solvers solvers, DepositLedger ledger, World world) {
         this.solvers = solvers;
         this.ledger = ledger;
         this.world = world;
+    }
+
+    /** Publishes each booked cell's passage to {@code view} (products plan P13a), for the effects on any thread. */
+    public void view(FieldView view) {
+        this.view = view;
     }
 
     @Override
@@ -809,6 +823,7 @@ public final class Pdc implements PdcListener {
             double at = head.atS();
             if (at > clockS || at >= gate) return;
             if (!bookCell(head, at, budget)) return;
+            publish(head.r, head.r.order[head.next]);
             PlumbingEvent.LittoralBlast blast = head.r.blasts.get(head.r.order[head.next]);
             if (blast != null) {
                 littoralBlasts++;
@@ -902,6 +917,38 @@ public final class Pdc implements PdcListener {
             budget.work(4);
         }
         return true;
+    }
+
+    /**
+     * Publishes a booked cell's passage to the view (products plan P13a): each layer's arrival and end on the world clock,
+     * its state at its pressure peak, and what {@link Impact} needs of the surge. A cell where neither layer was ever
+     * {@link DenseLayer#INUNDATED_M} thick (the scheme's fringe, booked at the solver's end) is not published.
+     */
+    private void publish(Result r, int cell) {
+        if (view == null) return;
+        Current c = current(r, cell);
+        if (c == null) return;
+        int b = DenseLayer.BLOCKS_PER_CELL, nx = r.square.nx;
+        view.passage(r.square.originX + (cell % nx) * b, r.square.originZ + (cell / nx) * b, c);
+    }
+
+    /** A cell's passage as published ({@link #publish}), or null where neither layer reached it. */
+    static Current current(Result r, int cell) {
+        DenseLayer.Result f = r.flow;
+        Input in = r.input;
+        float da = f.arrivalS()[cell], sa = f.surgeArrivalS()[cell];
+        if (Float.isNaN(da) && Float.isNaN(sa)) return null;
+        double start = in.startS;
+        DiluteLayer.Input s = r.surge;
+        float rhoS = f.surgePeakDensity()[cell], dp = (float) (s != null ? s.particleDiameterM() : DiluteLayer.FITTED_DIAMETER_M);
+        double rhoP = in.w(W_DENSITY), cd = s != null ? s.params().settlingDrag() : DiluteLayer.SETTLING_DRAG;
+        double a2 = s != null ? s.params().surgeDrag() : DiluteLayer.SURGE_DRAG, rhoG = s != null ? s.gasDensity() : 0;
+        float sx = f.surgeX()[cell], sz = f.surgeZ()[cell], dx = f.flowX()[cell], dz = f.flowZ()[cell];
+        boolean surged = !Float.isNaN(sa);
+        return new Current(start + da, start + f.passageEndS()[cell], (float) Math.hypot(dx, dz), f.peakThicknessM()[cell], (float) in.bulkDensity(), dx, dz,
+                (float) in.w(W_TEMP), start + sa, start + f.surgePassageEndS()[cell], surged ? rhoS : 0, surged ? (float) Math.hypot(sx, sz) : 0,
+                surged ? f.surgePeakThicknessM()[cell] : 0, sx, sz, surged ? (float) DiluteLayer.settlingSpeed(rhoP, rhoS, dp, cd) : 0, (float) rhoG,
+                (float) rhoP, (float) a2, (float) surgeC(in));
     }
 
     /**
@@ -1129,6 +1176,7 @@ public final class Pdc implements PdcListener {
             Result shell = new Result(in, s.square, s.view, flow, order, land, water, false);
             shell.plume = coPlume(s, flow.lofting());
             shell.shore = din.shore();
+            shell.surge = din.surge();
             shell.waterC = s.waterC;
             shell.blasts = blasts(s, flow);
             // by arrival, then index: a stable order whatever the sort

@@ -199,14 +199,27 @@ public final class DenseLayer {
      * (kg) and its mass-weighted time (s; NaN where none). {@code surgeDepositM}: the part of {@code depositM} that
      * settled from the surge.
      *
+     * <p>Passage and the state at the peak (products plan P13a), per cell:
+     * <ul>
+     * <li>{@code passageEndS}: the last solver time the dense layer was at least {@link #INUNDATED_M} thick and moving,
+     *     or its arrival where it came to rest at once (NaN where never inundated). A layer at rest is a deposit, not a
+     *     current, so it does not extend the passage (flag). On a water cell, the last time any of it entered.</li>
+     * <li>{@code peakThicknessM}: the dense layer's thickness at its pressure peak, the step its vector was taken.</li>
+     * <li>{@code surgePassageEndS}: the last solver time the surge was at least {@link #INUNDATED_M} thick (NaN where
+     *     never).</li>
+     * <li>{@code surgePeakDensity}, {@code surgePeakThicknessM}: ρs and hs at the surge's pressure peak, the same step
+     *     as its vector. {@code surgeDensity} and {@code surgeThicknessM} stay the separate peaks.</li>
+     * </ul>
+     *
      * @param endS when the solver stopped (s)
      * @param substeps time steps taken
      */
     public record Result(float[] depositM, float[] depositC, float[] peakPressurePa, float[] peakC, float[] flowX,
                          float[] flowZ, float[] arrivalS, float[] underWaterM, float[] surgeDepositM, float[] surgePressurePa,
                          float[] surgeX, float[] surgeZ, float[] surgeDensity, float[] surgeThicknessM, float[] surgeArrivalS,
-                         float[] loftedKg, float[] loftedS, float[] underWaterSurgeM, Event event, Books books, Lofting lofting, Steam steam,
-                         double endS, long substeps) {}
+                         float[] loftedKg, float[] loftedS, float[] underWaterSurgeM, float[] passageEndS, float[] peakThicknessM,
+                         float[] surgePassageEndS, float[] surgePeakDensity, float[] surgePeakThicknessM, Event event, Books books,
+                         Lofting lofting, Steam steam, double endS, long substeps) {}
 
     /**
      * Steam at the shore (products plan P12d), per water cell, from the solver steps in which the dense layer entered it: the
@@ -285,9 +298,12 @@ public final class DenseLayer {
         float[] sPeakP = new float[n], sX = new float[n], sZ = new float[n], sRho = new float[n], sH = new float[n], sArrival = new float[n];
         double[] under = new double[n], underSurge = new double[n], lofted = new double[n], loftedT = new double[n], loftedSolids = new double[n];
         double loftedM3 = 0, loftStartS = Double.NaN, loftEndS = Double.NaN;
+        float[] passEnd = new float[n], peakH = new float[n], sPassEnd = new float[n], sRhoAt = new float[n], sHAt = new float[n];
         Arrays.fill(peakC, Float.NaN);
         Arrays.fill(arrival, Float.NaN);
         Arrays.fill(sArrival, Float.NaN);
+        Arrays.fill(passEnd, Float.NaN);
+        Arrays.fill(sPassEnd, Float.NaN);
         final Littoral.Shore shore = in.shore != null && in.shore.steams() ? in.shore : null;
         float[] stPeak = null, stRatio = null, blastS = null, blastRate = null, blastCrit = null, blastH = null;
         if (shore != null) {
@@ -492,15 +508,19 @@ public final class DenseLayer {
                 double hsc = surge.hs[c];
                 if (hsc >= INUNDATED_M) {
                     double ms = surge.m[c], rs = ms / hsc;
-                    if (Float.isNaN(sArrival[c])) sArrival[c] = (float) t;
+                    boolean first = Float.isNaN(sArrival[c]);
+                    if (first) sArrival[c] = (float) t;
+                    sPassEnd[c] = (float) t;
                     if (rs > sRho[c]) sRho[c] = (float) rs;
                     if (hsc > sH[c]) sH[c] = (float) hsc;
                     double vx = surge.px[c] / ms, vz = surge.pz[c] / ms;
                     double p = 0.5 * rs * (vx * vx + vz * vz);
-                    if (p > sPeakP[c]) {
+                    if (p > sPeakP[c] || first) {
                         sPeakP[c] = (float) p;
                         sX[c] = (float) vx;
                         sZ[c] = (float) vz;
+                        sRhoAt[c] = (float) rs;
+                        sHAt[c] = (float) hsc;
                     }
                 }
             }
@@ -535,6 +555,7 @@ public final class DenseLayer {
                         under[c] += hc;
                         underSurge[c] += tr[c];
                         if (Float.isNaN(arrival[c])) arrival[c] = (float) t;
+                        passEnd[c] = (float) t;
                         h[c] = 0;
                     }
                     qx[c] = 0;
@@ -564,13 +585,17 @@ public final class DenseLayer {
                     if (Float.isNaN(arrival[c])) {
                         arrival[c] = (float) t;
                         peakC[c] = (float) in.temperatureC;
+                        passEnd[c] = (float) t;
+                        peakH[c] = (float) hc;
                     }
+                    if (qx[c] != 0 || qz[c] != 0) passEnd[c] = (float) t;
                     double ux = qx[c] / hc, uz = qz[c] / hc;
                     double p = 0.5 * rho * (ux * ux + uz * uz);
                     if (p > peakP[c]) {
                         peakP[c] = (float) p;
                         flowX[c] = (float) ux;
                         flowZ[c] = (float) uz;
+                        peakH[c] = (float) hc;
                     }
                 }
             }
@@ -647,7 +672,7 @@ public final class DenseLayer {
                 loftSolidsKg > 0 ? loftX / loftSolidsKg : loftAll > 0 ? loftAllX / loftAll : Double.NaN,
                 loftSolidsKg > 0 ? loftZ / loftSolidsKg : loftAll > 0 ? loftAllZ / loftAll : Double.NaN, loftCells * area, loftStartS, loftEndS);
         return new Result(depM, depC, peakP, peakC, flowX, flowZ, arrival, underM, surgeM, sPeakP, sX, sZ, sRho, sH, sArrival, loftKg, loftS,
-                underSurgeM, event, new Books(inKg, depKg, surgeDepKg, underKg, loftedKg, leftKg, flowKg, carriedInKg, carriedLoftedKg,
+                underSurgeM, passEnd, peakH, sPassEnd, sRhoAt, sHAt, event, new Books(inKg, depKg, surgeDepKg, underKg, loftedKg, leftKg, flowKg, carriedInKg, carriedLoftedKg,
                 surge.carriedLeftKg, carriedFlowKg), lofting,
                 shore != null ? new Steam(stPeak, stRatio, blastS, blastRate, blastCrit, blastH) : null, t, steps);
     }

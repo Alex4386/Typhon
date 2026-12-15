@@ -3384,6 +3384,47 @@ Steps, each committed on its own:
    - Fabric game tests.
 5. P13e, the "As built" note and the last thresholds rows.
 
+P13a as built (2026-12-16):
+
+- `DenseLayer.Result` gains, per cell:
+  - `passageEndS` and `surgePassageEndS`, the end of each layer's passage. The dense layer counts only while it is
+    10 cm deep and moving: a layer at rest is a deposit (flag).
+  - `peakThicknessM`, the dense layer's h at its pressure peak.
+  - `surgePeakDensity` and `surgePeakThicknessM`, ρs and hs at the surge's pressure peak, the same step as its
+    vector. The old separate peaks stay.
+- New pure `products/pdc/Impact`:
+  - `dense(ρd, u, h)`: uniform ½ ρd u² up to h.
+  - `surge(...)`: the profile of Dellino et al. 2021 (eqs. 3, 4, 7, 10). u* = √a2 |v| for Pn; U scaled so its mean
+    over hs is |v|; C0 so the mean of ρmix is ρs. ks 0.1 m, y0 1 cm.
+  - Per profile: pressure and ash at a height, the mean load on a face, ∫ P dy and ∫ P y dy over 0..z. The integrals
+    are taken in u = ln(y / (H − y)), 64 panels of 8-point Gauss–Legendre.
+- `FieldView.Current`, read by `FieldView.passage(x, z)` from any thread. `Pdc` publishes it as each cell is booked:
+  both layers' arrival and end on the world clock, the dense u, h, ρd, vector and temperature, the surge's ρs, |v|,
+  hs, vector, w_t, ρg, ρp, a2 and temperature. Fringe cells (never 10 cm deep) are not published. `WorldRuntime`
+  links the view.
+- Tests:
+  - `ImpactTest`: the means equal ρs and |v| to 1e-6 against a separate quadrature, and so do the loads. The dense
+    load is uniform; its moment is P z² / 2. Kaliadem is printed. Pompeii fails (below).
+  - `PlumbingPdcTest` checks the published passages: 12363 of 12649 booked cells (partial collapse) and 81 of 81
+    (dome shortcut), arrival before end and before booking. All pass.
+  - `DiluteLayerTest` and `PdcApplyTest` pass. `DenseLayerTest` fails the same three checks as after P12a.
+
+Owner questions from P13a:
+
+- The profile does not raise the ground pressure the way Kelfoun et al. 2017 expect.
+  - Kaliadem (ρs 5, hs 100 m, |v| 20 m/s, a2 0.3, Cd 25): 22 Pa at the ground, 0.44 kPa over 0–2 m, 0.67 kPa over
+    0–10 m, peak 1.1 kPa at 75 m. Damage says 15 kPa (Jenkins et al. 2013, **verify**).
+  - Cause: Pn is 0.06 with u* = √0.3 × 20 m/s, so the density is nearly uniform. The log law puts the slow air at the
+    ground.
+- Pompeii fails "under 1 kPa over the lowest 10 m": 2.7 kPa at |v| 30 m/s (1.8 at 20, 3.6 at 40).
+  - The inputs Dellino et al. 2021 do not print are taken: H = 0.23 m / 0.001 = 230 m, the mean velocity, and the
+    model's a2 0.05. C at 2 m is 7e-3; they find under 1e-3 in the first few metres.
+  - Not tuned; the test stays failing.
+- The anchor lets C0 pass packing for a slow surge: 11.6 at |v| 0.5 m/s (Pn 4.9), a ground density of 28 t/m³.
+  Capping C0 would break the mean. Which should give: the mean, or a cap from the dense layer's packing?
+- u* from a2 and the mean of the log law disagree about fivefold, so the log law gives only the shape. The other
+  choice is u* from the mean, with Pn from that u*.
+
 ### P14: phreatomagmatic landforms
 
 - Goal: maars, diatremes, tuff rings and tuff cones.

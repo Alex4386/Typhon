@@ -43,6 +43,8 @@ class PlumbingPdcTest {
         final Solvers solvers;
         final ApplyQueue queue = new ApplyQueue();
         final Pdc pdc;
+        /** Where the booked cells' passages are published (products P13a). */
+        final me.alex4386.typhon.core.field.FieldView view = new me.alex4386.typhon.core.field.FieldView();
         final List<PlumbingEvent.PdcStarted> started = new ArrayList<>();
         final List<PlumbingEvent.LittoralBlast> blasts = new ArrayList<>();
         double clock, heatJ, steamKg;
@@ -56,6 +58,7 @@ class PlumbingPdcTest {
             writer.receipt(BlockWriter.DEPOSIT, ledger::receipt);
             solvers = new Solvers(workers);
             pdc = new Pdc(solvers, ledger, this);
+            pdc.view(view);
             rig.world.pdc(pdc);
         }
 
@@ -76,6 +79,7 @@ class PlumbingPdcTest {
             writer.newTick(1_000_000);
             ledger.drain(StepBudget.unlimited());
             writer.flushAll(world);
+            view.publish();
             rig.plumbing.drainEvents(e -> {
                 if (e instanceof PlumbingEvent.PdcStarted s) started.add(s);
                 if (e instanceof PlumbingEvent.LittoralBlast b) blasts.add(b);
@@ -307,6 +311,38 @@ class PlumbingPdcTest {
         run.settle(() -> {});
     }
 
+    /**
+     * The passages published at the booked cells (products P13a): at every cell whose columns hold a PDC layer, a
+     * published passage has arrival &lt;= end, came no later than the layer was booked, and carries the surge's state
+     * where the surge came. Returns the cells with a passage; fringe cells (never 10 cm deep) have none.
+     */
+    static int assertPublished(Run run) {
+        int cells = 0, booked = 0, b = me.alex4386.typhon.core.products.pdc.DenseLayer.BLOCKS_PER_CELL;
+        for (int x = -HALF; x < HALF; x += b) {
+            for (int z = -HALF; z < HALF; z += b) {
+                DepositGround.Column g = entry(run, x, z);
+                if (g == null) continue;
+                // the last booking published the passage, or left an earlier one where its own cell was fringe
+                double last = Double.NEGATIVE_INFINITY;
+                for (int l = 0; l < g.layers(); l++) if (g.source(l) == DepositGround.Source.PDC) last = Math.max(last, g.depositedAtS(l));
+                if (last == Double.NEGATIVE_INFINITY) continue;
+                booked++;
+                me.alex4386.typhon.core.field.FieldView.Current c = run.view.passage(x, z);
+                if (c == null) continue;
+                cells++;
+                assertTrue(c.arrivalS() <= c.endS(), "arrival before the end at " + x + "," + z + ": " + c);
+                assertTrue(c.arrivalS() <= last + 1e-6, "arrived by the time it was booked at " + x + "," + z + ": " + c + ", booked " + last);
+                assertTrue(!(c.surgeArrivalS() == c.surgeArrivalS()) || c.surgeArrivalS() <= c.surgeEndS() && c.surgeThicknessM() >= 0.1f
+                        && c.surgeDensity() > 0, "the surge's state at " + x + "," + z + ": " + c);
+                assertTrue(!(c.denseArrivalS() == c.denseArrivalS()) || c.denseArrivalS() <= c.denseEndS(), "the dense layer's at " + x + "," + z + ": " + c);
+                assertEquals(c, run.view.passage(x + b - 1, z + b - 1), "one passage per cell");
+            }
+        }
+        assertTrue(cells > 0, "passages published at " + cells + " of " + booked + " booked cells");
+        System.out.printf("passages published at %d of %d booked cells in %d chunks%n", cells, booked, run.view.passageChunks());
+        return cells;
+    }
+
     /** Farthest block column from the vent with a PDC layer of a kind, and the most of it in any column there. */
     static double farthest(Run run, me.alex4386.typhon.core.platform.BlockKind kind) {
         double far = 0;
@@ -334,6 +370,7 @@ class PlumbingPdcTest {
         assertEquals(0, p.inFlightKg(), 1e-9 * p.collapsedKg, "all booked");
         assertTrue(p.surgeBookedKg > 0, "the surge's sediment was booked");
         double ashFar = farthest(surge, me.alex4386.typhon.core.platform.BlockKind.ASH);
+        assertPublished(surge);
 
         // the same solids as a dome's collapse
         me.alex4386.typhon.core.physics.VentOutput dome = new me.alex4386.typhon.core.physics.VentOutput();
@@ -347,6 +384,7 @@ class PlumbingPdcTest {
         dense.assertBooksClose();
         assertEquals(p.collapsedKg, dense.pdc.collapsedKg, 1e-9 * p.collapsedKg, "the same solids");
         assertTrue(dense.pdc.bookedKg > 0, "the dome shortcut books a dense deposit");
+        assertPublished(dense);
         double denseFar = 0;
         for (me.alex4386.typhon.core.platform.BlockKind k : me.alex4386.typhon.core.platform.BlockKind.values()) denseFar = Math.max(denseFar, farthest(dense, k));
         assertTrue(denseFar > 0 && denseFar < 200, "near the vent: " + denseFar + " blocks");
