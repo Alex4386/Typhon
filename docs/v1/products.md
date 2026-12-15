@@ -1083,7 +1083,8 @@ As built, 2026-12-14:
     and the top-hat model does not hold there. The fountain heights match.
   - `LightningTest.steadyKeludFlashRateAgreesWithPriceAndRindWithinAFactorOfThree` fails: the
     flash rate is unchanged, but the solved top of 1e8 kg/s fell from about 24 to 20.8 km, and
-    Price & Rind goes as h^4.9 (5.7 times now, 2.9 before). Not loosened; open.
+    Price & Rind goes as h^4.9 (5.7 times now, 2.9 before). Not loosened; the column is right in
+    Kelud's air, the check is an owner decision (P2, "Kelud column height and the Price & Rind check").
   - Test sources at 150 m/s with 3–4 wt% and 1e8 kg/s are now past the onset. The Mastin, wind
     and lightning tests use free decompression (138 √n) instead.
 - Clasts the plume cannot carry to H_b (terminal velocity above its rise speed there, Carey &
@@ -1253,7 +1254,8 @@ As built, 2026-12-14:
 - Checks that are not fits (tests): Augustine 1.2 strikes (the BLM network saw 1–2); Kelud's whole
   eruption about 270 strikes against 491 WWLLN strokes; Calbuco 2015 phase 1 about 64 against 93;
   Eyjafjallajökull 2010 13–21 an hour against ATDnet's peak of 22; Kelud's steady flash rate within a
-  factor 3 of Price & Rind 1992 at the solved top (2.9 times it).
+  factor 3 of Price & Rind 1992 at the solved top (2.9 times it at first; 5.7 times since the entrainment
+  re-fit, failing; see "Kelud column height and the Price & Rind check").
 - Flashes come before strikes because strikes are about 300 times rarer, not by a rule (test).
 - Positions: `StateHash.unit` picks a centreline point, then a point within the plume's radius there,
   or the umbrella's at and above its base. Strikes keep the column; the host picks the block.
@@ -1367,6 +1369,45 @@ Re-check against new full texts, 2026-12-15:
     depends on the plume's depth (Price & Rind 1993, not read) could explain it.
 - Deviations added: the column carries no ambient moisture and has no microphysics, so all its water counts as
   frozen, and a dry air column means a plume entraining humid air gets no ice from it.
+
+Kelud column height and the Price & Rind check, 2026-12-15 (open, owner decision):
+
+- `LightningTest.steadyKeludFlashRateAgreesWithPriceAndRindWithinAFactorOfThree` fails since the entrainment
+  re-fit (P1): 570 flashes a minute against Price & Rind's 99 at the solved top of 20.8 km (5.7 times; the
+  limit is 3).
+- What moved: the column, not the lightning. The flash rate depends only on the ash rate and is unchanged
+  (593 before, 570 now). The top of 1e8 kg/s fell from about 24 to 20.8 km, and Price & Rind goes as h^4.9.
+- Observed Kelud (Mastin & Van Eaton 2020, read in full; CALIOP heights from Kristiansen et al. 2015):
+  - umbrella top 18–19 km asl, overshooting top at least 26 km asl; their model input 25 km asl;
+  - 0.6–1.3e8 kg/s (0.8–1.0e8 on average, Hargie et al. 2019).
+- The test's column is not Kelud's: it is 1e8 kg/s from sea level in the ICAO standard air (mid-latitude,
+  tropopause 11 km). Kelud is tropical, its vent about 1.7 km asl.
+- The same source in tropical air (300 K at sea level, tropopause 16.5 km; an assumed profile, not a
+  Kelud sounding) over a vent at 1.73 km, solved with the current `Column` (probe, not kept):
+
+  | Ṁ (kg/s) | top, km asl | neutral height, km asl |
+  |---|---|---|
+  | 0.6e8 | 23.3 | 18.1 |
+  | 1e8 | 25.2 | 19.1 |
+  | 1.3e8 | 26.3 | 19.7 |
+
+  The top and the neutral height match the observed overshoot and umbrella. So the column is right; the
+  physics is not changed.
+- Price & Rind at Kelud's heights, against the model's 570 a minute:
+  - at the observed top of 26 km: 295 (1.9 times, within 3);
+  - at the tropical solved top, 25.2 km asl: 254 (2.2 times); 23.5 km above the vent: 179 (3.2 times);
+  - at the umbrella top of 19 km: 63 (9 times).
+- Why the check is not a fair benchmark:
+  - Price & Rind 1992 is a thunderstorm law (products-research.md, "Volcanic lightning"). Its paper is not
+    to be had (REQUESTS.md); whether H is above ground or sea level, and the range of cloud tops it was
+    fitted to, are **verify**.
+  - At h^4.9 a factor 3 is ±25 % in height. Kelud's own heights (umbrella 19 km, overshoot 26 km) span a
+    factor 4.7 in the law, so the pass depends on which height and which air the test takes.
+  - Price & Rind 1993 (ground share against cloud depth) is not available either.
+- Owner decision, the test is left as it is:
+  - give the test Kelud's air and vent height (passes at the top asl, fails by a little above the vent);
+  - take the observed top (26 km) instead of the solved one;
+  - or drop the check, as Price & Rind is a thunderstorm law and not a field benchmark for plumes.
 
 ### P3: bomb launcher, mass tier and deposits
 
