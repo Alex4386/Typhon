@@ -43,7 +43,7 @@ class AshAirTest {
         double fine = AshAir.inhalableShare(phi8, 2500);
         assertTrue(fine > 0.8 && fine < 0.9, "fine ash: " + fine);
         assertEquals(0, AshAir.inhalableShare(phi0, 2500), "1 mm grains are not breathed in");
-        assertEquals(0, AshAir.inhalableShare(TephraFall.AGGREGATES, TephraFall.AGGREGATE_DENSITY), "nor are 0.5 mm aggregates");
+        assertEquals(0, AshAir.inhalableShare(TephraFall.AGGREGATES, TephraFall.aggregateDensity(TephraFall.CRITICAL_LIQUID)), "nor are 0.5 mm aggregates");
         for (int k = 1; k < TephraFall.BINS; k++) assertTrue(AshAir.inhalableShare(k - 1, 2500) <= AshAir.inhalableShare(k, 2500), "finer is more inhalable");
     }
 

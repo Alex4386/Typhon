@@ -29,7 +29,7 @@ import java.util.TreeMap;
  * column's top moves by {@link #HEIGHT_CHANGE} from where it began, when the air over the vent changes
  * (wind, weather), or after {@link #PHASE_S} (flagged choices of the plan). A closed phase is a pure
  * snapshot ({@link Input}). Its sum ({@link #compute}) runs on a worker ({@link Solvers}): the column's
- * sizes and densities, aggregation of the fine ash by the plume's spare water, the fall of each class
+ * sizes and densities, aggregation of the ash by the plume's spare water, the fall of each class
  * from the umbrella through the air ({@link TephraFall}), integrated over the adaptive raster of the
  * domain ({@link AshRaster}). What falls past the domain ({@link #DOMAIN_M}, at most {@link #MAX_REACH_TILES}) is
  * booked as lofted. The tephra is the ash's solids ({@link VentOutput#ashSolidsKgPerS}); the fluoride the grains take
@@ -399,25 +399,30 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
      */
     static double fluorideTakenKg(double massKg, double[] weighted, double condensateKg, double fluorineKg) {
         if (!(massKg > 0) || !(fluorineKg > 0)) return 0;
-        double[] share = shares(massKg, weighted, condensateKg), rho = densities(massKg, weighted);
+        Classes c = classes(massKg, weighted, condensateKg);
         double area = 0;
-        for (int k = 0; k < TephraFall.CLASSES; k++) area += massKg * share[k] * 6 / (rho[k] * TephraFall.diameterM(k));
+        for (int k = 0; k < TephraFall.CLASSES; k++) area += massKg * c.share[k] * 6 * c.volumePerKg(k) / TephraFall.diameterM(k);
         return Math.min(fluorineKg, FLUORIDE_KG_PER_M2 * area);
     }
 
-    /** The mass share of each class of a release (sums of mass × value {@code weighted}): the column's cut, then aggregation. */
-    static double[] shares(double massKg, double[] weighted, double condensateKg) {
+    /**
+     * A release's classes: the mass share of each (the column's cut, then aggregation by the condensate), the
+     * density each falls with, and the liquid share of its aggregates.
+     */
+    record Classes(double[] share, double[] rho, double liquid) {
+        /** Clast volume per kg of ash (m³/kg): an aggregate's is its dry one, the water in it not being ash. */
+        double volumePerKg(int k) {
+            return k == TephraFall.AGGREGATES ? 1 / TephraFall.aggregateDryDensity(liquid > 0 ? liquid : TephraFall.CRITICAL_LIQUID) : 1 / rho[k];
+        }
+    }
+
+    /** The classes of a release (sums of mass × value {@code weighted}). */
+    static Classes classes(double massKg, double[] weighted, double condensateKg) {
         double phi50 = weighted[W_PHI50] / massKg, phiMax = weighted[W_PHI_MAX] / massKg;
         double[] share = TephraFall.sizes(Math.exp(-phi50 * Math.log(2)) * 1e-3, weighted[W_SIGMA] / massKg,
                 phiMax <= NO_CUT_PHI ? Double.POSITIVE_INFINITY : Math.exp(-phiMax * Math.log(2)) * 1e-3, weighted[W_HELD] / massKg);
-        double fine = 0;
-        for (int b = TephraFall.FINE_BIN; b < TephraFall.BINS; b++) fine += share[b];
-        return TephraFall.aggregate(share, TephraFall.aggregatedShare(condensateKg, massKg * fine));
-    }
-
-    /** The density of each class of a release (kg/m³). */
-    static double[] densities(double massKg, double[] weighted) {
-        return TephraFall.densities(weighted[W_MELT] / massKg, weighted[W_POROSITY] / massKg);
+        double liquid = TephraFall.aggregate(share, massKg, condensateKg);
+        return new Classes(share, TephraFall.densities(weighted[W_MELT] / massKg, weighted[W_POROSITY] / massKg, liquid), liquid);
     }
 
     /** Adds a column's release, weighted by {@code mass}, to the sums {@code w} ({@code W_*}). */
@@ -816,7 +821,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
 
     static Result sum(Input in) {
         double mass = in.massKg;
-        double[] share = shares(mass, in.weighted, in.condensateKg), rho = densities(mass, in.weighted);
+        Classes classes = classes(mass, in.weighted, in.condensateKg);
+        double[] share = classes.share, rho = classes.rho;
         double radius = in.w(W_RADIUS);
         // a disc of radius R spread evenly has the variance R²/4 per axis
         TephraFall.Release release = new TephraFall.Release(mass, share, rho, in.w(W_BASE), in.w(W_TOP), in.w(W_CX), in.w(W_CZ), radius * radius / 4);
@@ -826,7 +832,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         double[] area = new double[TephraFall.CLASSES];
         double totalArea = 0;
         for (int k = 0; k < TephraFall.CLASSES; k++) {
-            area[k] = 6 / (rho[k] * TephraFall.diameterM(k));
+            area[k] = 6 * classes.volumePerKg(k) / TephraFall.diameterM(k);
             totalArea += mass * share[k] * area[k];
         }
         double adsorbed = in.fluorideKg;
@@ -862,7 +868,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
             l.silicaWt = in.w(W_SILICA);
             l.wetShare = k == TephraFall.AGGREGATES && in.condensateKg > 0 ? 1 : rainShare;
             l.fluoridePerKg = totalArea > 0 ? adsorbed * area[k] / totalArea : 0;
-            l.volumePerKg = 1 / rho[k];
+            l.volumePerKg = classes.volumePerKg(k);
             if (!(l.massKg > 0)) layers[k] = null;
         }
         return new Result(in, layers, mass - added, false);

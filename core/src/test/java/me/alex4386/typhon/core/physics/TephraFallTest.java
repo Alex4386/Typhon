@@ -88,7 +88,7 @@ class TephraFallTest {
 
     @Test
     void densityRunsFromPumiceToGlass() {
-        double[] rho = TephraFall.densities(2400, 0.75);
+        double[] rho = TephraFall.densities(2400, 0.75, 0);
         assertEquals(600, rho[0], 1e-9);
         assertEquals(600, rho[-1 - TephraFall.PHI_MIN], 1e-9);
         assertEquals(2400, rho[7 - TephraFall.PHI_MIN], 1e-9);
@@ -96,15 +96,80 @@ class TephraFallTest {
     }
 
     @Test
+    void aggregationCoefficientsFollowVanEaton2012() {
+        int phi8 = 8 - TephraFall.PHI_MIN, phi4 = TephraFall.FINE_BIN, phi2 = 2 - TephraFall.PHI_MIN, phi0 = -TephraFall.PHI_MIN;
+        for (double x : new double[] {0.15, 0.175, 0.25}) {
+            for (int b = phi4; b < TephraFall.BINS; b++) assertEquals(1, TephraFall.aggregatedShare(b, x), 1e-12, "fine ash goes whole at " + x);
+            assertEquals(0, TephraFall.aggregatedShare(-3 - TephraFall.PHI_MIN, x), "4–11 mm lapilli are never taken");
+        }
+        // Appendix G at 15–20 wt%, φ 2 bin (1.5 to 2.5): rows 0.35, 0.52, 0.89 averaged 1:2:1
+        assertEquals((0.35 + 2 * 0.52 + 0.89) / 4, TephraFall.aggregatedShare(phi2, 0.175), 1e-12);
+        assertEquals(1, TephraFall.aggregatedShare(phi8, 0.175), 1e-12);
+        assertTrue(TephraFall.aggregatedShare(phi2, 0.125) < TephraFall.aggregatedShare(phi2, 0.225), "wetter aggregates take coarser grains");
+        assertTrue(TephraFall.aggregatedShare(phi0, 0.125) == 0 && TephraFall.aggregatedShare(phi0, 0.175) > 0, "mm grains only above 15 wt%");
+    }
+
+    @Test
     void wetPlumesAggregateTheirFineAsh() {
-        assertEquals(0, TephraFall.aggregatedShare(0, 1e6));
-        assertEquals(TephraFall.AGGREGATED_MAX, TephraFall.aggregatedShare(1e6, 1e6), 1e-12);
-        double[] s = TephraFall.sizes(3e-5, 2, Double.POSITIVE_INFINITY, 1);
-        double fine = 0;
-        for (int b = TephraFall.FINE_BIN; b < TephraFall.BINS; b++) fine += s[b];
-        TephraFall.aggregate(s, 0.5);
-        assertEquals(0.5 * fine, s[TephraFall.AGGREGATES], 1e-12);
+        double[] s = TephraFall.sizes(2e-4, 2.5, Double.POSITIVE_INFINITY, 1);
+        double[] dry = s.clone();
+        assertEquals(0, TephraFall.aggregate(s, 1e6, 0));
+        assertEquals(0, s[TephraFall.AGGREGATES]);
+        // a release of the critical water's worth makes aggregates of exactly that much water
+        double selected = 0;
+        for (int b = 0; b < TephraFall.BINS; b++) selected += s[b] * TephraFall.aggregatedShare(b, TephraFall.CRITICAL_LIQUID);
+        double need = TephraFall.CRITICAL_LIQUID / (1 - TephraFall.CRITICAL_LIQUID) * selected * 1e6;
+        assertEquals(TephraFall.CRITICAL_LIQUID, TephraFall.aggregate(s, 1e6, need), 1e-12);
+        assertEquals(selected, s[TephraFall.AGGREGATES], 1e-12);
         assertEquals(1, Arrays.stream(s).sum(), 1e-12);
+        // half that water wets half as much ash to the same content
+        double[] half = dry.clone();
+        assertEquals(TephraFall.CRITICAL_LIQUID, TephraFall.aggregate(half, 1e6, need / 2), 1e-12);
+        assertEquals(selected / 2, half[TephraFall.AGGREGATES], 1e-12);
+        // more water: wetter aggregates that hold all of it, until they slurry
+        double[] wet = dry.clone();
+        double x = TephraFall.aggregate(wet, 1e6, 2 * need);
+        assertTrue(x > TephraFall.CRITICAL_LIQUID && x < TephraFall.SLURRY_LIQUID, "liquid " + x);
+        assertEquals(2 * need, x / (1 - x) * wet[TephraFall.AGGREGATES] * 1e6, 1e-3 * need);
+        assertEquals(TephraFall.SLURRY_LIQUID, TephraFall.aggregate(dry.clone(), 1e6, 1e6));
+    }
+
+    @Test
+    void redoubtTakesItsFineAsh() {
+        // Redoubt 2009 event 5 (Van Eaton et al. 2015 Suppl. Table 3): GSD3 by whole-φ row (a row spans from its
+        // size to twice it), and the share of each row left as single particles after aggregation (GSD4)
+        double[] phi = {10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, -1, -2, -3, -4, -5};
+        double[] gsd3 = {2.24, 1.15, 1.93, 4.01, 7.67, 10.08, 11.54, 16.26, 11.20, 13.96, 10.82, 2.55, 3.06, 2.67, 0.83, 0.04};
+        double[] left = {0, 0, 0, 0, 0, 0, 0, 4.14, 8.95, 11.42, 10.27, 2.55, 3.06, 2.67, 0.83, 0.04};
+        // their aggregates held 17–29 wt% water; at 17.5 wt% the coefficients give, per row (its centre's bin
+        // share averaged with its neighbours'), a taken share near theirs
+        double fineThem = 0, fineUs = 0, fine = 0;
+        for (int i = 0; i < phi.length; i++) {
+            double centre = phi[i] - 0.5;
+            int lo = (int) Math.floor(centre) - TephraFall.PHI_MIN, hi = lo + 1;
+            double us = 0.5 * (share(lo, 0.175) + share(hi, 0.175));
+            double them = gsd3[i] > 0 ? 1 - left[i] / gsd3[i] : 0;
+            assertEquals(them, us, 0.25, "row φ " + phi[i] + ": " + us + " vs " + them);
+            if (phi[i] >= 3) {
+                fine += gsd3[i];
+                fineThem += gsd3[i] - left[i];
+                fineUs += gsd3[i] * us;
+            }
+        }
+        assertTrue(fineUs / fine >= 0.9 && fineThem / fine >= 0.9, "fine ash (< 250 µm) taken: " + fineUs / fine + " vs " + fineThem / fine);
+    }
+
+    private static double share(int bin, double liquid) {
+        return bin < 0 ? 0 : TephraFall.aggregatedShare(Math.min(bin, TephraFall.BINS - 1), liquid);
+    }
+
+    @Test
+    void aggregatesAreWetAndLight() {
+        assertEquals(1130, TephraFall.aggregateDryDensity(0.15), 1e-9);
+        assertEquals(1130 / 0.85, TephraFall.aggregateDensity(0.15), 1e-9);
+        // Redoubt's frozen aggregates: 1600 kg/m³ at 17–29 wt% water
+        assertTrue(TephraFall.aggregateDensity(0.17) < 1600 && TephraFall.aggregateDensity(0.25) > 1600);
+        assertEquals(TephraFall.aggregateDensity(TephraFall.CRITICAL_LIQUID), TephraFall.densities(2400, 0.7, 0)[TephraFall.AGGREGATES], 1e-9);
     }
 
     @Test

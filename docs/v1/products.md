@@ -1690,8 +1690,8 @@ Review fixes, 2026-12-14 (P1 to P5):
 - Physics: research "Tephra fall and ash deposit". Tephra2-style advection-diffusion (Suzuki
   1983; Bonadonna et al. 2005), Suzuki release profile, bi-Gaussian TGSD (Costa, Pioli &
   Bonadonna 2016), settling (Bonadonna et al. 1998; Ganser 1993 or Bagheri & Bonadonna 2016),
-  clast density from porosity, aggregation by liquid water (Costa et al. 2010, **verify**; Van
-  Eaton et al. 2012, 2015). Airborne concentration near the ground C_k = Ṁ_k / v_s,k; aloft with
+  clast density from porosity, aggregation by liquid water (Costa et al. 2010; Van Eaton et al.
+  2012, 2015; read in the re-fit below). Airborne concentration near the ground C_k = Ṁ_k / v_s,k; aloft with
   the vertical structure kept. Ash-surface fluoride from magma F (G2), gas:ash ratio, grain surface
   area and plume residence (D29).
 - Data and code: `products/Tephra`: release phases per vent, closed on a 10 % height change, a wind
@@ -1727,9 +1727,9 @@ As built, 2026-12-15:
 - Sizes: the conduit's log-normal, cut at the jet's sieve, of which the finest share the column
   lifts (1 − fall-back).
 - Aggregation: the plume's spare water at H_b is its magmatic and external water plus the
-  entrained air's vapour (vent humidity), less saturation (Bolton 1980). With 0.15 kg of it per kg
-  of fine ash, 95 % of the fine ash aggregates; linear below. Flagged **verify** (Van Eaton et al.
-  2012, 2015; Costa et al. 2010 not read).
+  entrained air's vapour (vent humidity), less saturation (Bolton 1980). Each size takes its
+  aggregation coefficient's share at the aggregates' liquid water (see the re-fit of aggregation
+  below).
 - Fluoride (D29): the buoyant plume's HF sits on the grains by surface area, up to 1e-5 kg per m²
   of geometric surface (estimate).
 - `products/Tephra` is the tephra phase of the products engine and the plumbing's new
@@ -1820,8 +1820,57 @@ As built, 2026-12-15:
     water, lithics), which should emerge rather than be preset.
   - Results: Colima 1913 unchanged (RMSE 90 kg/m², 36 of 40 within a factor 2). Pyle thinning
     unchanged to the third digit.
-- Tests: `TephraFallTest` (settling and its hand-overs, sizes, densities, aggregation, saturation, the
-  Colima case),
+- Re-fit of aggregation (2026-12-15, after reading Costa, Folch & Macedonio 2010, Van Eaton et al.
+  2012 as chapter 4 of the thesis (the journal copy is closed), and Van Eaton et al. 2015 with its
+  SI):
+  - Before: 95 % of the ash finer than 63 µm aggregated with 0.15 kg of water per kg of it, linear
+    below; aggregates 0.5 mm and 1000 kg/m³. None of it read.
+  - Size selection. Each bin now takes min(1, C_f) of its mass (Van Eaton et al. 2015 eq. 1, F = 1).
+    C_f is Van Eaton et al. 2012's aggregation coefficient (Appendix G), by half-φ size and by the
+    liquid water in the aggregates. It is averaged over the bin in φ and interpolated between the
+    liquid columns.
+    - At 15–25 wt% everything finer than 63 µm goes whole.
+    - The 250 µm bin takes 44–64 %, the 1 mm bin 9–38 %.
+    - Nothing coarser than 2.8 mm is taken.
+    - The 63 µm cut is gone.
+  - Water. The plume's spare water first brings ash to the critical liquid, 15 wt% (Van Eaton et
+    al. 2012's 10–15 wt%, the top taken; **chosen**).
+    - With less water, only a share F of the ash is wetted: what the water covers at that
+      content. This is the mass balance; there is no fitted slope.
+    - With more water, all the ash takes part. The aggregates hold all of it, so the liquid share x
+      solves x / (1 − x) × (the ash taken at x) = water. Wetter aggregates take coarser grains.
+    - x stops at 25 wt%: the slurry limit, where the coefficients end. More water stays in the
+      plume.
+    - wt% is read as water over the wet mass; the thesis does not say (**verify**).
+  - Density. Dry 0.83 + 0.02 x g/cm³ (x in wt%; Van Eaton et al. 2012 Fig. 4.14).
+    - In the air the pores carry the water, ρ_dry / (1 − x) (Costa et al. 2010 eq. 29): 1330 kg/m³
+      at 15 wt%, 1770 at 25 wt%.
+    - Redoubt's frozen aggregates of 17–29 wt% averaged 1600 kg/m³.
+    - Clast volume and surface per kg of ash use the dry density.
+  - Diameter: 0.5 mm kept. It is now sourced: Redoubt's mass median of whole aggregates is 0.52 mm
+    (SI Tables 2–3).
+  - Redoubt 2009 event 5 (SI Table 3, test) at 17.5 wt%:
+    - Ash finer than 250 µm: 93 % taken, theirs 92.5 %. That reads their 4.14 % as a share of the
+      total mass; the text says "> 95 %".
+    - The whole release: 61 % aggregated, theirs 56 %.
+    - By row: 0.125–0.25 mm 77 % (theirs 75 %); 0.5–1 mm 25 % (18 %); 1–2 mm 11 % (5 %).
+    - The 0.25–0.5 mm row takes 44 % against their 20 %. The lab coefficients take more of the
+      medium ash than Redoubt did.
+  - Not built, with reasons:
+    - Costa et al. 2010's kernels and sticking efficiency (Stokes number, eq. 8). Their simplified
+      model needs the aggregate's size and fractal dimension from data anyway (step 11). It gives
+      timescales of 12–20 s at 0.1 kg/m³ of ash, shorter where denser. So aggregation is taken as
+      complete within a release.
+    - Their liquid window: they expect less wet aggregation above 1e7 kg/s, where a parcel crosses
+      6–10 km in about 40 s. Redoubt still took about 95 % of its fine ash at 1.5e7 kg/s, by
+      recycling through the updraft (Van Eaton et al. 2015). Not followed: the column has no phase
+      change (P1).
+    - Ice alone: Van Eaton et al. 2012's ice held only a monolayer of ash. Condensate is counted as
+      liquid; mixed-phase aggregates scavenge as liquid ones.
+    - Dry, electrostatic clusters: neither paper gives a model for them.
+    - Aggregate size growing with water: Fig. 4.10 gives no coefficients, and lab sizes are mm–cm.
+- Tests: `TephraFallTest` (settling and its hand-overs, sizes, densities, aggregation coefficients and
+  water, Redoubt 2009, aggregate densities, saturation, the Colima case),
   `AshRasterTest` (exact integration, domain edge, refinement, region round trip),
   `PlumbingTephraTest` (books close during and after a Plinian run; same raster with 1 and 4 workers;
   a 6 h run with stalled workers stays bounded and keeps its mass; Pyle thinning at three rates),
