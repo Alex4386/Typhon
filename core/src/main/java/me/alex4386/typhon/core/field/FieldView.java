@@ -26,8 +26,11 @@ public final class FieldView {
     /** What is published of one chunk. Never changed once published. */
     private static final class Chunk {
         final float[] ground = new float[VALUES], shallow = new float[VALUES], acid = new float[VALUES];
-        /** CO2, SO2 and H2S in the gas layer (ppm by volume), three per value. */
-        final float[] ppm = new float[3 * VALUES];
+        /**
+         * CO2, SO2 and H2S in the gas layer (ppm by volume), three per value; null until gas has been there,
+         * so the copies of chunks only warmed or cooled stay small.
+         */
+        float[] ppm;
         final byte[] gas = new byte[VALUES];
 
         Chunk() {
@@ -40,12 +43,12 @@ public final class FieldView {
             System.arraycopy(other.shallow, 0, shallow, 0, VALUES);
             System.arraycopy(other.acid, 0, acid, 0, VALUES);
             System.arraycopy(other.gas, 0, gas, 0, VALUES);
-            System.arraycopy(other.ppm, 0, ppm, 0, 3 * VALUES);
+            if (other.ppm != null) ppm = other.ppm.clone();
         }
 
         boolean empty() {
             for (int i = 0; i < VALUES; i++) if (ground[i] == ground[i] || shallow[i] == shallow[i] || acid[i] != 0 || gas[i] != 0) return false;
-            for (float v : ppm) if (v != 0) return false;
+            if (ppm != null) for (float v : ppm) if (v != 0) return false;
             return true;
         }
     }
@@ -89,7 +92,7 @@ public final class FieldView {
      */
     public void gasPpm(int x, int z, float[] out) {
         Chunk chunk = chunks.get(Keys.column(x >> 4, z >> 4));
-        if (chunk == null) {
+        if (chunk == null || chunk.ppm == null) {
             out[0] = out[1] = out[2] = 0;
             return;
         }
@@ -295,8 +298,11 @@ public final class FieldView {
     public void gasPpm(int x, int z, float co2, float so2, float h2s) {
         Chunk chunk = current(x, z);
         int i = 3 * index(x, z);
-        if (chunk != null ? chunk.ppm[i] == co2 && chunk.ppm[i + 1] == so2 && chunk.ppm[i + 2] == h2s : co2 == 0 && so2 == 0 && h2s == 0) return;
-        float[] ppm = edit(x, z).ppm;
+        float[] was = chunk == null ? null : chunk.ppm;
+        if (was != null ? was[i] == co2 && was[i + 1] == so2 && was[i + 2] == h2s : co2 == 0 && so2 == 0 && h2s == 0) return;
+        Chunk edited = edit(x, z);
+        if (edited.ppm == null) edited.ppm = new float[3 * VALUES];
+        float[] ppm = edited.ppm;
         ppm[i] = co2;
         ppm[i + 1] = so2;
         ppm[i + 2] = h2s;
