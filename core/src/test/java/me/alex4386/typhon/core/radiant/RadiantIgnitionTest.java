@@ -228,4 +228,41 @@ class RadiantIgnitionTest {
             assertEquals(3, e.face(), "its lower face");
         }
     }
+
+    @Test
+    void aLargePassIsBookedInBudgetedPiecesAndComesOutTheSame() {
+        int n = 100_000;
+        long[] blocks = new long[n];
+        double[] flux = new double[n];
+        byte[] faces = new byte[n];
+        for (int i = 0; i < n; i++) {
+            blocks[i] = RadiantField.pack(i % 300, 64 + i / 90_000, i / 300);
+            // a tenth over the piloted wood flux, the rest under every critical flux
+            flux[i] = i % 10 == 0 ? 30_000 : 5_000;
+        }
+        RadiantIgnition.Book whole = new RadiantIgnition.Book(16), pieces = new RadiantIgnition.Book(16);
+        whole.pass(0, n, blocks, flux, faces);
+        whole.pass(10, n, blocks, flux, faces);
+        pieces.pass(0, n, blocks, flux, faces);
+        RadiantIgnition.Book.Pass pass = pieces.begin(10, n, blocks, flux, faces);
+        int steps = 0;
+        while (!pass.step(me.alex4386.typhon.core.job.StepBudget.ofUnits(1000))) {
+            steps++;
+            assertTrue(pieces.passing());
+            // the progress so far stands until the pass is done
+            assertEquals(0, pieces.progress(blocks[0], RadiantIgnition.WOOD_PILOTED));
+        }
+        assertFalse(pieces.passing());
+        assertTrue(steps >= 99, "steps: " + steps);
+        assertEquals(n / 10, whole.tracked(), "only candidates at a critical flux are kept");
+        assertEquals(whole.tracked(), pieces.tracked());
+        for (int i = 0; i < n; i += 997)
+            for (int m = 0; m < RadiantIgnition.MODES; m++) assertEquals(whole.progress(blocks[i], m), pieces.progress(blocks[i], m));
+        // cleared under way, the pass does nothing more
+        RadiantIgnition.Book.Pass dropped = pieces.begin(20, n, blocks, flux, faces);
+        assertFalse(dropped.step(me.alex4386.typhon.core.job.StepBudget.ofUnits(10)));
+        pieces.clear();
+        assertTrue(dropped.step(me.alex4386.typhon.core.job.StepBudget.unlimited()));
+        assertEquals(0, pieces.tracked());
+    }
 }

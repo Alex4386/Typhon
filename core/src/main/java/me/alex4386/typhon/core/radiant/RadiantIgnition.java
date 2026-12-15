@@ -1,6 +1,8 @@
 package me.alex4386.typhon.core.radiant;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import me.alex4386.typhon.core.job.ResumableJob;
+import me.alex4386.typhon.core.job.StepBudget;
 
 import java.util.ArrayDeque;
 
@@ -46,6 +48,8 @@ public final class RadiantIgnition {
     public static final double FINE_Q0_KW = 0;
     /** Moisture of live fine fuel (% of dry mass). Chosen. */
     public static final double FINE_MOISTURE_PCT = 100;
+    /** The least critical flux of every mode (kW/m²): under it no mode advances. */
+    static final double LOWEST_CRITICAL_KW = Math.min(WOOD_PILOTED_KW, Math.min(WOOD_SPONTANEOUS_KW, FINE_PILOTED_KW));
     /** Events the queue holds; a block that does not fit stays at progress 1 and is posted next pass. Chosen. */
     public static final int QUEUE_CAP = 256;
 
@@ -126,6 +130,8 @@ public final class RadiantIgnition {
         private final int capacity;
         private Long2ObjectOpenHashMap<double[]> progress = new Long2ObjectOpenHashMap<>();
         private final ArrayDeque<Event> queue = new ArrayDeque<>();
+        /** The pass begun and not done, or null. */
+        private Pass running;
         /** The clock (s) of the last pass, NaN before the first. */
         private double lastClockS = Double.NaN;
         /** Since construction: passes, events posted, posts that did not fit. */
@@ -136,26 +142,95 @@ public final class RadiantIgnition {
         }
 
         /**
-         * One pass at {@code clockS}: candidate i is block {@code blocks[i]} (packed as
+         * One pass at {@code clockS}, in one go: candidate i is block {@code blocks[i]} (packed as
          * {@code RadiantField.pack}), its hottest open face {@code faces[i]} with {@code fluxW[i]} W/m².
-         * The step is the clock since the last pass; the first pass steps nothing.
+         * The step is the clock since the last pass; the first pass steps nothing. For tests and tools;
+         * the field books by {@link #begin} in budgeted pieces.
          */
         public void pass(double clockS, int n, long[] blocks, double[] fluxW, byte[] faces) {
+            Pass p = begin(clockS, n, blocks, fluxW, faces);
+            while (!p.step(StepBudget.unlimited())) {
+                // all of it
+            }
+        }
+
+        /**
+         * Starts a pass at {@code clockS} (see {@link #pass}), to be stepped on the world's thread. The
+         * progress so far is read until it is done, then replaced at once. A pass begun later, or
+         * {@link #clear}, drops it: its steps then do nothing.
+         */
+        public Pass begin(double clockS, int n, long[] blocks, double[] fluxW, byte[] faces) {
             double dt = lastClockS == lastClockS && clockS > lastClockS ? clockS - lastClockS : 0;
             lastClockS = clockS;
             passes++;
-            Long2ObjectOpenHashMap<double[]> next = new Long2ObjectOpenHashMap<>(Math.max(16, progress.size()));
-            for (int i = 0; i < n; i++) {
-                long block = blocks[i];
-                double q = fluxW[i] / 1000;
+            return running = new Pass(dt, n, blocks, fluxW, faces);
+        }
+
+        /** Whether a pass begun is not done yet. */
+        public boolean passing() {
+            return running != null;
+        }
+
+        /** One pass over the candidates, a candidate a work unit. */
+        public final class Pass implements ResumableJob<Void> {
+            private final double dt;
+            private final int n;
+            private final long[] blocks;
+            private final double[] fluxW;
+            private final byte[] faces;
+            private final Long2ObjectOpenHashMap<double[]> next = new Long2ObjectOpenHashMap<>(Math.max(16, progress.size()));
+            private int i;
+
+            Pass(double dt, int n, long[] blocks, double[] fluxW, byte[] faces) {
+                this.dt = dt;
+                this.n = n;
+                this.blocks = blocks;
+                this.fluxW = fluxW;
+                this.faces = faces;
+            }
+
+            @Override
+            public boolean step(StepBudget budget) {
+                if (running != this) return true;
+                while (i < n) {
+                    one(i++);
+                    budget.work(1);
+                    if (budget.spent()) break;
+                }
+                if (i < n) return false;
+                progress = next;
+                running = null;
+                return true;
+            }
+
+            @Override
+            public Void result() {
+                return null;
+            }
+
+            @Override
+            public String name() {
+                return "radiant ignition pass";
+            }
+
+            @Override
+            public void cancel() {
+                if (running == this) running = null;
+            }
+
+            private void one(int k) {
+                long block = blocks[k];
+                double q = fluxW[k] / 1000;
                 double[] p = progress.get(block);
+                // under every critical flux and nothing kept: nothing to step, nothing to keep
+                if (p == null && !(q >= LOWEST_CRITICAL_KW)) return;
                 if (p == null) p = new double[MODES];
                 boolean any = false;
                 for (int m = 0; m < MODES; m++) {
                     p[m] = advance(p[m], m, q, dt);
                     if (p[m] >= 1) {
                         if (queue.size() < capacity) {
-                            queue.add(new Event(RadiantField.unpackX(block), RadiantField.unpackY(block), RadiantField.unpackZ(block), faces[i], m));
+                            queue.add(new Event(RadiantField.unpackX(block), RadiantField.unpackY(block), RadiantField.unpackZ(block), faces[k], m));
                             posted++;
                             p[m] = 0;
                         } else {
@@ -168,7 +243,6 @@ public final class RadiantIgnition {
                 }
                 if (any) next.put(block, p);
             }
-            progress = next;
         }
 
         /** Hands at most {@code most} events to the host, oldest first; the rest wait. Returns how many went. */
@@ -188,12 +262,14 @@ public final class RadiantIgnition {
          * nothing (it may come long after this one). Events already posted stay.
          */
         public void idle() {
+            running = null;
             if (!progress.isEmpty()) progress = new Long2ObjectOpenHashMap<>();
             lastClockS = Double.NaN;
         }
 
-        /** Forgets every progress and event: turning the switch on again starts clean. */
+        /** Forgets every progress and event, and drops a pass under way: turning the switch on again starts clean. */
         public void clear() {
+            running = null;
             progress = new Long2ObjectOpenHashMap<>();
             queue.clear();
             lastClockS = Double.NaN;

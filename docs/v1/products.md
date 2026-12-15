@@ -2776,6 +2776,8 @@ Core keeps no section kinds (`WorldReads` holds one surface per column), so P29 
   heat field uses. The radiant job never calls `HostWorld.readSection` itself.
 - A copy is dropped on `WorldRuntime.blockChanged`, `sectionUnloaded` and `chunkUnloaded`, and
   asked for again while still wanted.
+  - Fixed after R5: `chunkUnloaded` scanned every copy held for each chunk. The copies are now
+    indexed by chunk column, so an unload costs that column's copies only.
 - Hard cap of 4096 sections (16 MB), least-recently-used eviction. **Chosen**.
 - Copies are immutable `byte[4096]`s, handed to the worker as they are.
 - Built in R2:
@@ -2999,6 +3001,14 @@ Pure core class `radiant/RadiantIgnition`; bookkeeping in a world job; fire plac
     thousands of sections.
   - `candidateFlux(x, y, z)` gives the flux on a block's hottest face as last booked, for tests and
     tools.
+- Fixed after R5:
+  - Booking a computation into the progress map ran in one go in `RadiantField.tick`, outside any
+    budget; beside a long flow edge that is about 1e5 candidates. It is now a `ResumableJob`
+    (`Book.begin`, a candidate a work unit). The old map is read until the pass is done. No scan
+    starts while a booking runs; switching off drops it.
+  - A candidate under every critical flux with no progress kept is skipped without an entry.
+  - A batch could publish its fluxes just after the switches went off. The generation check and
+    the publication now share a lock with `off`, which bumps the generation and drops the results.
 
 #### Bit-identical when off
 

@@ -141,6 +141,11 @@ public final class RadiantField {
     private volatile boolean batchInFlight;
     /** Bumped whenever the field is switched off: a batch of an older generation publishes nothing. */
     private volatile int generation;
+    /**
+     * Held while a batch checks its generation and publishes, and while {@link #off} bumps the generation
+     * and drops the results: a batch cannot publish after the switch went off.
+     */
+    private final Object publishing = new Object();
     private JobHandle<?> pass;
     /** The world-thread part of the batch in flight: merging, air and wanted sections, in budgeted pieces. */
     private JobHandle<?> prepare;
@@ -153,6 +158,8 @@ public final class RadiantField {
     /** Bumped whenever ignition is switched off: a scan or computation of an older generation is dropped. */
     private volatile int ignitionGeneration;
     private JobHandle<?> scan;
+    /** The booking of a finished computation into {@link #ignition}, in budgeted pieces on the world's thread. */
+    private JobHandle<?> booking;
     private volatile boolean computeInFlight;
     /** A finished computation, for the world thread to book. */
     private volatile Candidates computed;
@@ -290,7 +297,10 @@ public final class RadiantField {
     /** Both switches went off: everything is dropped, so that switching on starts clean. */
     private void off() {
         on = false;
-        generation++;
+        synchronized (publishing) {
+            generation++;
+            results = Map.of();
+        }
         if (pass != null) pass.cancel();
         pass = null;
         if (prepare != null && !prepare.isDone()) {
@@ -300,7 +310,6 @@ public final class RadiantField {
         }
         prepare = null;
         sources = RadianceSources.EMPTY;
-        results = Map.of();
         ignitionOff();
         sections.clear();
     }
@@ -313,6 +322,8 @@ public final class RadiantField {
         ignitionGeneration++;
         if (scan != null) scan.cancel();
         scan = null;
+        if (booking != null) booking.cancel();
+        booking = null;
         computed = null;
         booked = null;
         lastIgnitionTick = Long.MIN_VALUE / 2;
@@ -327,15 +338,19 @@ public final class RadiantField {
             return;
         }
         igniting = true;
+        if (booking != null && booking.isDone()) booking = null;
         Candidates done = computed;
-        if (done != null) {
+        if (done != null && booking == null) {
             computed = null;
             if (done.gen == ignitionGeneration) {
-                ignition.pass(done.clockS, done.n, done.blocks, done.fluxW, done.faces);
-                booked = done;
+                // booked in budgeted pieces: a pass may hold many candidates
+                booking = world.jobs().submit(ignition.begin(done.clockS, done.n, done.blocks, done.fluxW, done.faces).map(v -> {
+                    if (done.gen == ignitionGeneration) booked = done;
+                    return null;
+                }));
             }
         }
-        if (scan != null || computeInFlight || computed != null) return;
+        if (scan != null || booking != null || computeInFlight || computed != null) return;
         long tick = world.tickCount();
         if (tick - lastIgnitionTick < PASS_TICKS) return;
         RadianceSources src = sources;
@@ -898,8 +913,12 @@ public final class RadiantField {
                     world.workers().execute(this);
                     return;
                 }
-                if (gen == generation) {
-                    results = Collections.unmodifiableMap(out);
+                boolean published;
+                synchronized (publishing) {
+                    published = gen == generation;
+                    if (published) results = Collections.unmodifiableMap(out);
+                }
+                if (published) {
                     lastRaySteps = tracer.steps;
                     lastProbes = probes;
                     lastBatchNanos = System.nanoTime() - began;
