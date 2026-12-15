@@ -3563,6 +3563,16 @@ P13d as built (2026-12-16):
   - Fabric `aDensityCurrentsPuffsReachAVanillaClientAndNotAModClient`, both modes.
   - `EruptionDriverTest` keeps only the alert and coefficient tests.
 
+Tick guard, "column collapse" (Pelean, 1e6 kg/s, 6000 ticks), run 2026-12-16 at `4b4dba24`:
+
+- Failed, as at P12. Overruns past ceiling + 2 ms tolerance:
+  - `products` once, 11.6 ms. The slowest tick's trace is in `BombField.cell` (`Longs.ensure`), not in `Pdc` or
+    `PdcDisplay`.
+  - `terrain` 4 steps, up to 7.5 ms (`Terrain.Round`, `LongSet.grow`). `gas` 5.7 ms, `plumbing` 4.3 ms, `serve` 21.3 ms.
+  - `tick` 7 times, up to 12.5 ms (bombs, terrain, gas, a save's `DepositGround.keep`).
+  - The display engine is within its ceiling. The scenario books only 101 cells, so few passages are drawn.
+- None of these engines was touched in P13d. Not fixed here; reported.
+
 Owner questions from P13d:
 
 - Should harm wait for the drawn front when `display.pdcTimeScale` slows the drawing, as `display.bombLandingWait` does for
