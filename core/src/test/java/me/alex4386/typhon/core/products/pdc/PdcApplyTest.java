@@ -241,4 +241,40 @@ class PdcApplyTest {
         assertTrue(rig.pdc.bookedKg + rig.pdc.surgeBookedKg + rig.pdc.loftedKg + rig.pdc.leftKg + rig.pdc.unsettledKg > 0.99 * fed,
                 "the merged phases kept their mass");
     }
+
+    @Test
+    void theSurgesSedimentWarmsTheGroundAtTheSurgesTemperature() {
+        Rig rig = new Rig(Runnable::run);
+        // half the solids come from a column whose collapsing core cooled to 400 °C by the air it took in; the phase is at 1000 °C
+        double share = 0.5, solids = 0.05, cp = 1200, phaseC = 1000, surgeC = 400;
+        double[] w = new double[Pdc.WEIGHTS];
+        w[Pdc.W_HEIGHT] = 300;
+        w[Pdc.W_TEMP] = phaseC;
+        w[Pdc.W_DENSITY] = 1500;
+        w[Pdc.W_HEAT] = cp;
+        w[Pdc.W_SILICA] = 62;
+        w[Pdc.W_LAPILLI] = 0.3;
+        w[Pdc.W_FINE_M] = DiluteLayer.FITTED_DIAMETER_M;
+        w[Pdc.W_BETA] = 0.5;
+        w[Pdc.W_DRAG] = 1;
+        w[Pdc.W_LAMBDA] = 1;
+        w[Pdc.W_COLUMN] = share;
+        w[Pdc.W_SURGE_KG] = share / solids;
+        w[Pdc.W_SURGE_M3] = share / (solids * 3);
+        w[Pdc.W_SURGE_C] = share * surgeC;
+        w[Pdc.W_SURGE_H] = share * 300;
+        rig.clock += 60;
+        rig.pdc.add(UID, "main", 0, 100, 0, SCALE, 60, 2e6, w, null);
+        rig.pdc.flush();
+        for (int i = 0; i < 10_000 && (i == 0 || rig.pdc.busy()); i++) {
+            rig.clock += 5;
+            rig.step();
+        }
+        assertTrue(!rig.pdc.busy());
+        assertTrue(rig.pdc.surgeBookedKg > 0, "the surge's sediment rests on land: " + rig.pdc.bookedKg + " dense, " + rig.pdc.surgeBookedKg);
+        double air = rig.airC(0, 0);
+        double expected = cp * (rig.pdc.bookedKg * (phaseC - air) + rig.pdc.surgeBookedKg * (surgeC - air));
+        assertEquals(expected, rig.heatJ, 1e-9 * expected, "the dense layer's deposit at the phase's temperature, the surge's at its own");
+        rig.assertBooksClose();
+    }
 }

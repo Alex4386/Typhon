@@ -995,7 +995,9 @@ public final class Pdc implements PdcListener {
         // what the passage does to trees: the same for every column of the cell (products plan P13b)
         boolean ops = writer != null && k.passage != null;
         Alteration heatOp = ops ? TreeFall.heat(k.passage) : null;
-        boolean chars = ops && tempC >= TreeFall.CHARRING_C;
+        // the surge's sediment is at the surge's temperature (the collapsing core's, after the air it took in)
+        double surgeTempC = surgeC(in);
+        boolean chars = ops && tempC >= TreeFall.CHARRING_C, surgeChars = ops && surgeTempC >= TreeFall.CHARRING_C;
         while (k.column < b * b) {
             if (budget.spent()) return false;
             int x = x0 + k.column % b, z = z0 + k.column / b;
@@ -1009,7 +1011,7 @@ public final class Pdc implements PdcListener {
                 budget.work(1);
                 return false; // the region is being read off the thread
             }
-            int raisedLand = 0;
+            int raisedLand = 0, raisedSurge = 0;
             if (land > 0) {
                 if (tempC >= WELDING_C) {
                     raisedLand += ledger.book(x, z, floor, land, mpb, BlockKind.TUFF, DepositGround.Source.PDC, silica, tempC, atS, false, display);
@@ -1040,33 +1042,36 @@ public final class Pdc implements PdcListener {
                 quench(r, x, z, kg, tempC, r.shore != null ? r.shore.steamPerKg() : 0);
             }
             if (landSurge > 0) {
-                raisedLand += ledger.book(x, z, floor, landSurge, mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, tempC, atS, false, display);
+                raisedSurge = ledger.book(x, z, floor, landSurge, mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, surgeTempC, atS, false, display);
                 double kg = landSurge * area * rho;
                 surgeBookedKg += kg;
                 bookedM3 += landSurge * area;
                 pendingKg -= kg;
-                double joules = kg * in.w(W_HEAT) * (tempC - world.airC(x, z));
+                double joules = kg * in.w(W_HEAT) * (surgeTempC - world.airC(x, z));
                 if (joules > 0) {
                     world.heat(x, z, joules);
                     heatJ += joules;
                 }
             }
             if (waterSurge > 0) {
-                ledger.book(x, z, floor, waterSurge, mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, tempC, atS, true, display);
+                ledger.book(x, z, floor, waterSurge, mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, surgeTempC, atS, true, display);
                 double kg = waterSurge * area * rho;
                 underWaterKg += kg;
                 bookedM3 += waterSurge * area;
                 pendingKg -= kg;
-                quench(r, x, z, kg, surgeC(in), r.shore != null ? r.shore.tracedSteamPerKg() : 0);
+                quench(r, x, z, kg, surgeTempC, r.shore != null ? r.shore.tracedSteamPerKg() : 0);
             }
             if (ops) {
                 queueAlteration(x, floor + 1, z, Alteration.TOPPLE);
                 if (heatOp != null) queueAlteration(x, floor + 1, z, heatOp);
-                if (chars && raisedLand > 0 && !(water > 0 || waterSurge > 0)) {
-                    // the blocks this booking raised are the top ones the column owes over its floor
+                if ((chars && raisedLand > 0 || surgeChars && raisedSurge > 0) && !(water > 0 || waterSurge > 0)) {
+                    // the blocks this booking raised are the top ones the column owes over its floor: the dense layer's, then
+                    // the surge's sediment over them; each chars where its own deposit is hot enough
                     DepositGround.Column g = ledger.stored(x, floor, z);
-                    int top = g != null && g.topY == floor ? g.owed : raisedLand;
-                    for (int y = Math.max(1, top - raisedLand + 1); y <= top; y++) queueAlteration(x, floor + y, z, Alteration.CHAR);
+                    int top = g != null && g.topY == floor ? g.owed : raisedLand + raisedSurge;
+                    int denseTop = top - raisedSurge;
+                    if (chars) for (int y = Math.max(1, denseTop - raisedLand + 1); y <= denseTop; y++) queueAlteration(x, floor + y, z, Alteration.CHAR);
+                    if (surgeChars) for (int y = Math.max(1, denseTop + 1); y <= top; y++) queueAlteration(x, floor + y, z, Alteration.CHAR);
                 }
                 if (windows != null) wreck(r, k.passage, x, z, floor, mpb, tempC, atS);
             }
