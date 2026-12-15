@@ -7,7 +7,10 @@ package me.alex4386.typhon.core.physics;
 public final class DenseCurrent {
     private DenseCurrent() {}
 
-    /** Volume share of solids in the dense current: 0.5, a granular flow near loose packing. <b>verify</b>. */
+    /**
+     * Volume share of solids in the dense current: 0.5, as Doyle et al. 2010 (read) take for the basal flow, "consistent
+     * with field estimates" (Sparks 1976; Druitt 1998, not read). A closure.
+     */
     public static final double SOLIDS_FRACTION = 0.5;
     /**
      * ΔH/L of block-and-ash flows against volume: 0.11 V^−0.14, V in km³ (the global FlowDat regression of Ogburn &amp;

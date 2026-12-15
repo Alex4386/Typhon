@@ -3705,6 +3705,36 @@ Open owner questions:
   of c in the window shift and the room's ramp down (P13c); `DenseLayerTest` (P12a); the 8.2
   Q^{1/4} band (P12c).
 
+Review fixes after P13 (2026-12-16):
+
+- The surge's sediment on land is booked, and heats the ground, at the surge's temperature, as
+  under water. It chars only where that temperature passes `TreeFall.CHARRING_C`.
+- The record's collapse is saved with the conduit (`collapsed`): an eruption that collapsed
+  before a load still builds its density currents.
+- The push of a current is turned into blocks a tick at the world's clock (`scale.time`).
+- A phase's snapshot waits until every phase that closed before it is taken up and every cell
+  before the gate is booked. Flows no longer depend on the workers' speed or the budget.
+  Deposits of other products and glass booked meanwhile are still not held back (flag).
+- The ash dose takes the surge's mean concentration, the quantity Dellino et al. 2021's 0.001
+  is (the profile integrated over the flow's height).
+- The alteration queue keeps one entry a column, however many blocks char, and hands WRECK
+  over first.
+- Hosts: the room check reads no block in an unloaded chunk or another region, leaves are no
+  roof, and the checks share a budget a second (`ROOM_BUDGET_BLOCKS`, chosen) with an answer
+  kept for 5 s. The Paper tree probe reads only owned blocks. Panes' faces are told again on
+  the next tick, after the game updates their shapes, across chunk borders too. Paper's WRECK
+  drops nothing, as Fabric's: the glass is in the deposit.
+- The mod's PDC state is found by tiles, nearest first, and is sent again unchanged every
+  `PDC_REFRESH_TICKS`, before the mod drops it as stale.
+
+Owner question from the review:
+
+- The alteration queue is still unbounded. A large current books columns faster than the ALTER
+  share hands them over (about 100 a tick against up to a million columns a phase), so the
+  backlog grows while the collapse goes on. Options: hold the booking back (deposits lag), drop
+  ops on columns the host has no wood in (needs a host-side tree record), or give ALTER a larger
+  share. Not decided here.
+
 ### P14: phreatomagmatic landforms
 
 - Goal: maars, diatremes, tuff rings and tuff cones.
