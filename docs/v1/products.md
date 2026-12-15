@@ -2,8 +2,9 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10 and P1 to P8 are built (see
-their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in progress.
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P10 and P29 are
+built (see their "As built"), except P10b, which is not committed yet; nothing else yet. The note
+stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
 It does not repeat the research. The models, sources and costs are in
@@ -1504,8 +1505,11 @@ As built, 2026-12-14:
   - The landing record is per block column offset from the vent, not ring × sector.
   - The conduit's lumped molten split still decides how much of the fall-back is lava at once. Only
     what it books as bombs comes here. P10 (fountains) should move the rest onto the launcher.
+    Resolved by P10a: the fountain and column fall-back go whole to the launcher, which decides
+    where and how hot each clot lands; the conduit's hot share is only a naming estimate.
   - Mach-dependent C_d, spin and shape classes are not in the mass tier. C_d is `clast.drag`.
-  - The trajectories use the ground under the conduit's vent for every segment of a fissure.
+  - The trajectories use the ground under the conduit's vent for every segment of a fissure. Still
+    so after P10.
   - The ground of a pattern is read when it is worked out. A cone that grows changes landings only
     at the next recompute.
   - Bomb state is not saved: mass airborne when the world closes is lost (at most one pass).
@@ -2452,6 +2456,73 @@ P10d, curtain of fire per fissure segment (done 2026-12-15):
   `LavaField.add` → `sourceAt`, a linear search over the field's sources, so a fountain's many splash
   columns cost O(n²). Not this step's engine; left to the owner. Not finished in either mode.
 
+As built, 2026-12-15 (P10a, P10c and P10d committed; P10b not):
+
+- P10a (`fbd3446b`), fall-back onto the launcher with shielding:
+  - `physics/FountainShield` (pure): `obscuringDepthM` (Λ, Wilson & Head 1981 eq. 64 over their
+    cloud volume), `rangeM` (D = u²/g), `coreShare` (the envelope shrunk by Λ),
+    `depthUnderEnvelopeM` (how deep a path runs under the envelope).
+  - `VentOutput`: `lavaKgPerS` is effused lava only. `fountainKgPerS` and `columnFallKgPerS` go
+    whole to `BombField`'s JET and FALL launches. `fountainHotShare`, `fallHotShare` and
+    `hotFallKgPerS` are naming and forecast estimates, read by `EruptionClassifier`, `StyleSolver`,
+    `CoarseSprint`, `Forecast` and `AgedProducts`.
+  - `BombField`: a fountain's pattern key carries its quantised Λ; a path deeper than Λ under the
+    envelope does not cool in flight (`shieldDepthM`, `work`).
+  - Paper (`VolcanoLavaFlow`): a vent's lava field is made once its conduit erupts, so splashes land.
+- P10b, fissure layout for a vent a user or guided mode opens: **not committed**. It sits in the
+  working tree (`Plumbing.Line`, `Plumbing.ventLine`, `Plumbing.fissure(…, Line, …)`,
+  `ConduitState.size`, `WorldVolcano.reshapeVent`, Paper's `PaperActions` for `vent.shape` and
+  `vent.fissure.*`, `GuidedFissureTest` with the rampart and pile-up-rate tests). Its two
+  thresholds rows are in the working tree too. Until it is committed, a guided or manual fissure
+  is still a pipe, and the plan's tests "rampart along the strike" and "clastogenic share rises with
+  accumulation rate" for such a fissure are not in the build. `PlumbingBombsTest` covers the
+  second for a central vent.
+- P10c (`246c47bf`), Pele's hair and tears: `Conduit.GLASS_MAX_M`, `Conduit.HAIR_MIN_VISCOSITY_PA_S`,
+  `VentOutput.glassKgPerS`, `hairKgPerS`, `columnGlassKgPerS`; `Tephra.glassPerKg` and its glass
+  books; `AshGround` channels `GLASS`, `HAIR` (format 4); the ledger's `glassKgPerM2`,
+  `hairKgPerM2` (`deposit.ground` format 3).
+- P10d (`690a5fb0`), curtain of fire: `RadianceSources.Copy.Curtain`, `Radiance.polygon`,
+  `RadiantField.Tracer.curtain`, `WorldRuntime.RadiantWorld.curtains`;
+  `VentVisual.CurtainSegment` (visual protocol 10), `VisualFeed.curtain`; Fabric's flame particles
+  per segment (`TyphonClient`); `products/FountainDisplay` for vanilla clients on both hosts.
+- Settings: deleted `conduit.fountainOpacityRate`. Added `display.fountainPieces` (16, global,
+  live). `.github/docs/settings.md` has both.
+- Tick guard, "hawaiian fountain" (new in P10a; run 2026-12-15 at `690a5fb0` with the P10b work in
+  the tree, which a crater vent does not reach): passed. The `products` engine's worst step was
+  1.37 ms (mean 0.61 ms) against its 2 ms ceiling. One `water` step of 6.8 ms
+  (`Groundwater.unclaimed`), an outlier the guard allows; not this stage's engine.
+  - No booking pass finished in its 1200 ticks: of 1.5e9 kg thrown, 1.45e9 kg was still airborne
+    and nothing splashed. The largest pattern is 9.6 MB. Left to the owner (see P10a).
+  - "lava with radiant heat" fails on this machine with and without P10d (see P10d).
+- Fabric game tests: 33 in each mode now (P10d added
+  `DisplayGameTest.aCurtainOfFireIsOneGlowingDisplayPerSegmentForAVanillaClient` and a protocol 10
+  round trip in `TyphonGameTest`). No run has finished since P10a: the run after P10d stalled in
+  `DisplayGameTest`'s 200-bomb load on `LavaField.sourceAt` (see P10d).
+- Core tests: `FountainShieldTest`, `PlumbingBombsTest` (a Hawaiian fountain lands whole on the
+  launcher, books close, bit for bit, denser sends more to lava), `PelesHairTest`,
+  `TephraGlassTest`, `PlumbingTephraTest` (hair falls with its ash and is tagged in the ledger),
+  `RadiantFieldTest` and `RadianceTest` (curtain, polygon view factor), `FountainDisplayTest`,
+  `VisualFeedTest`, `VisualProtocolTest`. After P10a, `GuidedModeTest`'s
+  `anIndefiniteEruptionIsASteadyStateUntilStopped` failed; not run again for this note.
+- Deviations from the plan:
+  - All segments of a fissure share the conduit's one jet speed: the same launch pattern in
+    `BombField`, the same fountain height for every curtain. The integrator is one pipe of equal
+    conductance, whose exit speed is faster than a slot's (P10a's Askja check).
+  - Trajectories still use the ground under the conduit's vent for every segment (P3's deviation,
+    not resolved).
+  - Filament drag of hair is not modelled: glass settles as the ash grain of its bin.
+  - Eq. 67's factor 6.9 is read as a misprint, by their fig. 17b. Λ < D/10, F = 10 and G = 2 are
+    the authors' order-of-magnitude choices; the code uses no D/10 switch, the hot core shrinks
+    smoothly with Λ.
+  - The hot-share estimate for naming is the launcher's freeze-through criterion, not
+    exp(−flight / cooling) (P10a).
+  - The fluid fragments are sized about `clast.fluidMedian`, not the mixed median (P10c).
+  - With the default clots (5 cm) no observed fountain is optically thick: shielding shows only for
+    millimetre clots or rates near 1e8 kg/s.
+  - Head & Wilson 1989, Shimozuru 1994 and Moune et al. 2007 were not read (ScienceDirect and
+    Springer; in REQUESTS.md). Isard 1971 is known only as Duffield et al. 1977 cite it. The
+    100 Pa s hair/tears step stays **verify**.
+
 ### P11: PDC dense layer
 
 - Goal: column-collapse flows on terrain.
@@ -3372,8 +3443,8 @@ As built, 2026-12-15 (R5; numbers from `TickGuardTest`, `RadianceTest` and the g
 #### Still open
 
 - Hot-crack fraction of lava cells (would add up to 12 %; more in channels).
-- Fountain opacity and width; aa crust temperatures (all crust data here are pahoehoe or
-  channels).
+- Fountain opacity and width (a fissure's curtain is now its slot per segment, P10d); aa crust
+  temperatures (all crust data here are pahoehoe or channels).
 - Model pond crust hotter than Flynn's lake at 20 min.
 - Wayne τ for sources under about 1200 K.
 - Sides of flow fronts as sources; leaves and grass as partial shields.
