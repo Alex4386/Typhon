@@ -2364,6 +2364,8 @@ Built so far:
   damage type, both hosts). The gate now follows `effects.radiantHarm`.
 - R4, setting blocks alight (`radiant/RadiantIgnition`, the candidate scan in `RadiantField`,
   `RadiantIgnitionTest`, `RadiantToggleTest`, `effects.radiantIgnition`, `#typhon:fine_fuel`, both hosts).
+- R5, the tick guard scenario "lava with radiant heat", the Fabric game test `RadiantHeatGameTest`,
+  the cost measures on `RadiantField`, and the fixes they made necessary (see "As built" below).
 
 Research: `typhon-papers/RadiantHeat-lava-radiance-summary.md`,
 `RadiantHeat-thresholds-summary.md`, `RadiantHeat-originals-notes.md`, `Flynn1992-thesis-notes.md`
@@ -2509,6 +2511,12 @@ Core builds one coarse source set per world, `radiant/RadianceSources`, immutabl
   - Results of the test field (64 × 64 cells of 5 m, core 1100 °C, crust 1 cm, so E about
     26 kW/m²): 21 kW/m² 12.5 m above its middle; the reach left out at most 4 W/m² against the full
     sum, and a receiver beyond reach cost one probe.
+- Fixed in R5: a vent whose column is not open (lava stands on it) has no cached floor, and its
+  fountain was put at `HostWorld.UNKNOWN` + 1. Its candidate box was then 2³¹ blocks tall and the
+  scan ran out of memory. Such a vent's fountain now stands on the vent's own Y. Flag.
+- Flag (R5): every vent with `fountainHeightM` > 0 is a fountain, and that is v²/2g of the jet. A
+  Plinian jet thus radiates as an opaque cylinder kilometres high at the exit temperature. An upper
+  bound; a gas-thrust region is no clot curtain.
 
 #### Reach
 
@@ -2582,6 +2590,10 @@ Core keeps no section kinds (`WorldReads` holds one surface per column), so P29 
     submission, so other `SnapshotJob`s interleave in the pool.
   - Each batch publishes a fresh immutable map of its own keys, by volatile swap. A key not
     requested in the last batch has no result.
+- Built in R5: the batch's world-thread part (merging per block, the reach test, the air at each
+  receiver, the wanted sections, the store's copies) is a world job, "radiant batch", in budgeted
+  pieces: 1 work unit a receiver out of reach, 4 one in reach. Done in one go in `tick`, it took up
+  to 3.7 ms of one tick with 961 receivers. The batch counts as in flight from the job's start.
 - The host reads the result at its next look, one real second later. A missing result means none.
 - With both switches off, the pending requests are dropped.
 - Positions in blocks become real metres by the source's `GeoScale`: horizontal metres per block,
@@ -2769,6 +2781,17 @@ Pure core class `radiant/RadiantIgnition`; bookkeeping in a world job; fire plac
   - Papers read for D39: Babrauskas 2001 and McAllister et al. 2012 in full; Finney et al. 2015,
     main text; Eisenberg et al. 1975, pp. 248–251. McAllister's Fig. 4a could not be rendered here,
     so q0 stays at 0.
+- Built in R5 (changed from R4):
+  - The scan's setup (the boxes' sections, the wanted set, the store's copies, the air) runs in the
+    job's steps, not when the job is made. Made at once it took up to 3.3 ms of one tick beside a
+    large flow, and over 10 ms beside a Plinian jet.
+  - Each box's sections are collected in rings around its middle, a ring a step, inside the world's
+    height (`World.minY`, `maxY`). At most `RadiantSections.CAP` sections are wanted for
+    candidates: the far part of a box, and the boxes after it, are not scanned that pass (**chosen**,
+    flag). Before, a box was unbounded upwards and a Plinian jet's boxes asked for hundreds of
+    thousands of sections.
+  - `candidateFlux(x, y, z)` gives the flux on a block's hottest face as last booked, for tests and
+    tools.
 
 #### Bit-identical when off
 
@@ -2787,9 +2810,10 @@ Pure core class `radiant/RadiantIgnition`; bookkeeping in a world job; fire plac
 #### Budget
 
 - Source copy and candidate scan: `ResumableJob`s in what the engines leave of the 2 ms slice.
-  Our estimate: about 1 µs a cell or section; R5 measures it per cell and per pass against a
-  large flow. If a pass takes more than a few seconds, cells far from every receiver are copied
-  at the 4 × 4 patch level instead.
+  Our estimate was about 1 µs a cell or section. The rule was: if a pass takes more than a few
+  seconds, cells far from every receiver are copied at the 4 × 4 patch level instead.
+  - Measured in R5 (below, "As built"): 0.3–0.6 µs a copied element, a pass within 18–25 ticks.
+    No pass comes near a few seconds, so nothing is coarsened.
 - Surface solves, patches and every ray: on `WorkerPool.shared()`, in capped tasks.
   `WorkerPool.shared()` has one thread on a 4-core host, so a batch must never hold it for long.
 - Memory: the section store at most 4096 sections, 16 MB. Results hold only the last batch's
@@ -2866,6 +2890,54 @@ Both WORLD, LIVE toggles, gameplay switches listed under P27.
   source): the flux at a mob and at a plank face is asserted first; then the mob takes
   `typhon:radiant_heat` damage and the plank burns, piloted by a lit campfire within one block
   (campfires do not spread fire). Neither with the switches off.
+  - Built in R5: the lava runs in a channel three blocks wide, open at one end, so its crust is
+    stirred in. In a closed pit the still pool crusted so fast that the plank on its rim fell under
+    13.4 kW/m² before its ignition time was up: at the default 3.6 s a tick, and at 0.25 and 0.05
+    too (at 0.05 it fell from 44 to 22 kW/m² in 40 s). That is the physics, not a fault, but it lit
+    nothing to test.
+
+As built, 2026-12-15 (R5; numbers from `TickGuardTest`, `RadianceTest` and the game test):
+
+- Tick guard scenario "lava with radiant heat": 100 m³/s on the default site for 2400 ticks
+  (about 1100 molten cells, plus the hot columns of the spatter), 961 receivers asked for every
+  second within 45 blocks, 252 posts of wood and leaves on rings 8–40 blocks from the vent, both
+  switches on. Measured pass, after the JIT warm-up pass:
+  - no overrun of the scenario's own; the radiant field's own tick at most 0.43 ms (up to 1.1 ms
+    in other runs);
+  - source copy: at most 7644 elements, at most 3.0 ms of the world thread a pass (1.6 ms on
+    average), 0.34 µs an element on average, every pass within 18–25 ticks; the worker's build
+    2–21 ms;
+  - candidate scan: up to 2299 sections, 9–28 ms of the world thread spread over 58–142 ticks;
+  - worker: the longest single task 17–32 ms, the longest batch 795–875 ms (961 receivers, about
+    30 million ray steps). A task is capped by ray steps only, so the reach and the near view
+    factors of a receiver beside a large flow make a task longer than its rays. Flag.
+  - section store: at most 2299 held and wanted, cap 4096, none evicted (asserted every tick).
+- Fixes the scenario made necessary: the batch's world part and the scan's setup became budgeted
+  steps (they took 3.7 and 3.3 ms of one tick); the vent floor (out of memory); candidate sections
+  capped and in rings (with whole boxes as pieces, "plinian tephra" stalled up to 10.6 ms a tick
+  in the scan's setup).
+- Not radiant work, reported and not fixed: a save after this much lava and spatter took 10.7 ms
+  in `DepositGround.keep` (`beginSave` counts the owed columns of every region on the world's
+  thread). The scenario leaves its save out for that; "eruption with lava" judges a save with lava.
+  Other overruns seen in the full test in engines this step did not touch, one run each: a
+  `Plumbing.quake` tick of 14.5 ms ("steam blast ejecta"), `DepositLedger.book` and
+  `Tephra.absorb` ticks of 8–9 ms and a 7.9 ms serve ("strombolian bombs"), a 10.4 ms tick
+  ("save during sprint and reload"). Of the last three full runs, one failed on the 7.9 ms serve
+  only; the other two passed. Run alone, the scenario met the first use of `QuartzSolubility` (its
+  class initialiser, 12.9 ms in `Hydrothermal.face`) in the measured pass, which the other
+  scenarios' warm-up otherwise takes.
+- Flynn from state (`LavaField`, still basalt pond in a pit, core 1150 °C, air 20 °C, ε 0.95):
+  - 20 min: crust 3.68 cm, surface 330 °C, gross exitance 7.12 kW/m². Flynn's lake crust under
+    30 min: 220–275 °C, 3.0–6.3 kW/m². Known gap: the model crust is 55 °C above the top of that range at
+    20 min. Not tuned.
+  - 30 min: crust 4.66 cm, surface 289 °C, 5.38 kW/m², inside Flynn's range.
+  - A channel cell one block from a 5 m³/s vent after 10 min: crust 0.23 mm, 188 kW/m² (Flynn:
+    channel over 140).
+- Fabric game test (both modes): a pig on the rim gets 31 kW/m² on its skin, the plank's face to the
+  lava 43 kW/m²; the pig takes `typhon:radiant_heat` damage and the plank lights; with both
+  switches off the field answers nothing, the pig is unhurt and the plank does not burn.
+- Other gaps found: a still pool crusts fast enough at the default clock that wood on its rim does
+  not light (above); the fountain flag and the candidate cap (above).
 
 #### Still open
 
@@ -2878,6 +2950,8 @@ Both WORLD, LIVE toggles, gameplay switches listed under P27.
 - Eisenberg's wood time laws (PDF page 250), McAllister's Fig. 4a intercept and a cited
   saturated-vapour formula.
 - Measured flux at a stated distance from lava: none found, so no end-to-end check at distance.
+- Plinian jets counted as fountains; the far part of very large candidate boxes is not scanned.
+- A worker task's length beside a large flow (up to 32 ms) is set by more than its ray steps.
 
 ## Dependencies
 

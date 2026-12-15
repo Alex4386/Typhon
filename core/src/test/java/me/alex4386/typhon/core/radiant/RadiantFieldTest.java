@@ -116,6 +116,8 @@ class RadiantFieldTest {
             out[1] = HUMIDITY;
         }
 
+        @Override public int minY() { return host.minY(); }
+        @Override public int maxY() { return host.maxY(); }
         @Override public void requestSection(long sectionKey) { asked.add(sectionKey); }
         @Override public JobScheduler jobs() { return jobs; }
         @Override public Executor workers() { return Runnable::run; }

@@ -29,15 +29,17 @@ import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 
 /**
- * Radiant heat in one world (P29, steps R2 and R4): the source set, the receivers, what reaches them,
- * and the blocks it sets alight.
+ * Radiant heat in one world (P29, steps R2, R4 and R5): the source set, the receivers, what reaches
+ * them, and the blocks it sets alight. R5 measures what the work costs (the public {@code last…},
+ * {@code worst…} fields).
  *
  * <ul>
  *   <li><b>Sources</b>: a world job copies the molten lava cells, the ledger's hot columns and the
  *       erupting fountains in budgeted pieces, at most once per {@link #PASS_TICKS} ticks; a worker
  *       solves their surfaces and builds a {@link RadianceSources}, published by a volatile swap.
  *   <li><b>Receivers</b>: a host asks for the flux at a point from any thread ({@link #request}); each
- *       tick, if requests wait and no batch is in flight, a worker computes them against the current
+ *       tick, if requests wait and no batch is in flight, a world job merges them, samples the air and
+ *       collects their sections in budgeted pieces, and a worker then computes them against the current
  *       sources and section copies, in tasks of at most {@link #TASK_RAY_STEPS} ray steps. Each batch
  *       publishes a fresh map of its own keys ({@link #flux}).
  *   <li><b>Reach</b>: patches nearest first through the power grid, until the power not summed yet can
@@ -47,8 +49,9 @@ import java.util.function.BooleanSupplier;
  *       ({@link RadiantSections}), the terrain's heights elsewhere, open where neither is known.
  *   <li><b>Ignition</b> (R4, while {@link #ignitionGate} says yes): at most once per {@link #PASS_TICKS}
  *       ticks a world job scans the section copies in boxes around the patches whose largest E reaches
- *       {@link RadiantIgnition#WOOD_PILOTED_KW}, grown by √(P / (π · 13.4 kW/m²)); the boxes' sections
- *       are wanted by the store. Candidates are blocks of kind VEGETATION, CHARRED_WOOD, BUILT or OTHER
+ *       {@link RadiantIgnition#WOOD_PILOTED_KW}, grown by √(P / (π · 13.4 kW/m²)); the boxes' sections,
+ *       in rings around each box's middle, inside the world's height and at most
+ *       {@link RadiantSections#CAP} of them, are wanted by the store. Candidates are blocks of kind VEGETATION, CHARRED_WOOD, BUILT or OTHER
  *       with a face open to AIR. A worker computes the flux on each open face; the world thread then
  *       steps the {@link #ignition} book with the hottest face of each, and the host drains its events.
  * </ul>
@@ -81,6 +84,11 @@ public final class RadiantField {
 
         /** Air at a block: out[0] its temperature (°C), out[1] the relative humidity (0–1). */
         void air(int x, int y, int z, double[] out);
+
+        /** The lowest block Y of the world, and one past its highest ({@link HostWorld#minY}, {@link HostWorld#maxY}). */
+        int minY();
+
+        int maxY();
 
         /** Asks the world for a bulk read of a section ({@code WorldService.requestSection}). */
         void requestSection(long sectionKey);
@@ -134,6 +142,8 @@ public final class RadiantField {
     /** Bumped whenever the field is switched off: a batch of an older generation publishes nothing. */
     private volatile int generation;
     private JobHandle<?> pass;
+    /** The world-thread part of the batch in flight: merging, air and wanted sections, in budgeted pieces. */
+    private JobHandle<?> prepare;
     private long lastPassTick = Long.MIN_VALUE / 2;
     private boolean on;
     /** Since construction: source passes published, batches published, ray steps and grid probes of the last batch. */
@@ -149,6 +159,25 @@ public final class RadiantField {
     private long lastIgnitionTick = Long.MIN_VALUE / 2;
     /** Since construction: candidate scans started, sections and candidate faces scanned, candidates of the last scan. */
     public volatile long scans, sectionsScanned, facesComputed, lastCandidates;
+    /** The last candidate computation booked: what {@link #candidateFlux} reads. World thread. */
+    private Candidates booked;
+    // ---- costs (R5), measured as the work runs; read by tests and tools ----
+    /**
+     * Of the last source copy finished: the molten cells and hot columns it copied, the world thread's
+     * time in its steps (ns), and the ticks from its first step to its last. Of the last build: its time
+     * on the worker (ns).
+     */
+    public volatile long lastCopyElements, lastCopyNanos, lastCopyTicks, lastBuildNanos;
+    /** Of the last candidate scan finished: the world thread's time in its steps (ns) and the ticks it spanned. */
+    public volatile long lastScanNanos, lastScanTicks;
+    /**
+     * Since construction: the longest single worker task (a piece of a batch or of a candidate
+     * computation, capped by {@link #TASK_RAY_STEPS}) and the longest batch from its start to its
+     * publication (ns). Of the last batch published: that time. Measures only: a race may lose a sample.
+     */
+    public volatile long worstTaskNanos, worstBatchNanos, lastBatchNanos;
+    /** Since construction: the longest {@link #tick} on the world's thread (ns). */
+    public volatile long worstTickNanos;
 
     public RadiantField(World world) {
         this.world = world;
@@ -188,8 +217,23 @@ public final class RadiantField {
 
     /** Once per world tick, before the world's jobs run. */
     public void tick() {
+        long began = System.nanoTime();
+        try {
+            step();
+        } finally {
+            long took = System.nanoTime() - began;
+            if (took > worstTickNanos) worstTickNanos = took;
+        }
+    }
+
+    private void step() {
         if (pass != null && pass.isDone()) pass = null;
         if (scan != null && scan.isDone()) scan = null;
+        if (prepare != null && prepare.isDone()) {
+            // a preparation that failed or was cancelled hands nothing on: the next batch may start
+            if (!prepare.succeeded()) batchInFlight = false;
+            prepare = null;
+        }
         if (!gate.getAsBoolean()) {
             if (on) off();
             synchronized (pending) {
@@ -206,7 +250,12 @@ public final class RadiantField {
             lastPassTick = tick;
             int gen = generation;
             pass = world.jobs().submit(new SourceCopy().named("radiant sources")
-                    .then(c -> Jobs.offThread(world.workers(), () -> RadianceSources.build(c)))
+                    .then(c -> Jobs.offThread(world.workers(), () -> {
+                        long began = System.nanoTime();
+                        RadianceSources built = RadianceSources.build(c);
+                        lastBuildNanos = System.nanoTime() - began;
+                        return built;
+                    }))
                     .map(built -> {
                         publish(built, gen);
                         return null;
@@ -244,6 +293,12 @@ public final class RadiantField {
         generation++;
         if (pass != null) pass.cancel();
         pass = null;
+        if (prepare != null && !prepare.isDone()) {
+            // not handed to a worker yet: nothing else will say the batch is over
+            prepare.cancel();
+            batchInFlight = false;
+        }
+        prepare = null;
         sources = RadianceSources.EMPTY;
         results = Map.of();
         ignitionOff();
@@ -259,6 +314,7 @@ public final class RadiantField {
         if (scan != null) scan.cancel();
         scan = null;
         computed = null;
+        booked = null;
         lastIgnitionTick = Long.MIN_VALUE / 2;
         ignition.clear();
         sections.wantCandidates(new LongOpenHashSet());
@@ -274,7 +330,10 @@ public final class RadiantField {
         Candidates done = computed;
         if (done != null) {
             computed = null;
-            if (done.gen == ignitionGeneration) ignition.pass(done.clockS, done.n, done.blocks, done.fluxW, done.faces);
+            if (done.gen == ignitionGeneration) {
+                ignition.pass(done.clockS, done.n, done.blocks, done.fluxW, done.faces);
+                booked = done;
+            }
         }
         if (scan != null || computeInFlight || computed != null) return;
         long tick = world.tickCount();
@@ -291,7 +350,7 @@ public final class RadiantField {
         scans++;
         int gen = ignitionGeneration;
         scan = world.jobs().submit(new Scan(src, boxes, gen).named("radiant candidates").map(c -> {
-            startCompute(c);
+            if (c != null) startCompute(c); // null: switched off before its copies were taken
             return null;
         }));
     }
@@ -326,6 +385,21 @@ public final class RadiantField {
                     (int) Math.ceil(src.x1[0][p] + reach) - 1, (int) Math.floor(high + reach), (int) Math.ceil(src.z1[0][p] + reach) - 1});
         }
         return boxes;
+    }
+
+    /** The flux (W/m²) on a candidate's hottest open face, and that face (+x, −x, +y, −y, +z, −z as 0–5). */
+    public record CandidateFlux(double fluxW, int face) {}
+
+    /**
+     * The flux on the hottest open face of block (x, y, z) as the last booked candidate computation found
+     * it; null where the block was no candidate. World thread. For tests and tools: a linear search.
+     */
+    public CandidateFlux candidateFlux(int x, int y, int z) {
+        Candidates c = booked;
+        if (c == null) return null;
+        long block = pack(x, y, z);
+        for (int i = 0; i < c.n; i++) if (c.blocks[i] == block) return new CandidateFlux(c.fluxW[i], c.faces[i]);
+        return null;
     }
 
     /** Candidate blocks of one scan and, once computed, the flux on the hottest open face of each. */
@@ -370,44 +444,102 @@ public final class RadiantField {
      */
     private final class Scan implements ResumableJob<Candidates> {
         private final List<int[]> boxes;
-        private final Candidates out;
+        private final RadianceSources src;
+        private final int gen;
+        private final double clockS;
+        private Candidates out;
         private long[] keys;
-        /** Per section key: the boxes that overlap it. */
+        /** Every section of the boxes, and per section key the boxes that overlap it. */
+        private final LongOpenHashSet wanted = new LongOpenHashSet();
         private final Long2ObjectOpenHashMap<IntArrayList> overlapping = new Long2ObjectOpenHashMap<>();
         private final LongOpenHashSet seen = new LongOpenHashSet();
         private final LongArrayList blocks = new LongArrayList();
         private final ByteArrayList open = new ByteArrayList();
         private final IntArrayList boxOf = new IntArrayList();
-        private int at;
+        private final double[] air = new double[2];
+        /** The box being collected and its ring of sections, then the box whose air is sampled, then the section being scanned. */
+        private int box, ring, airBox, at;
+        private long nanos, firstTick = Long.MIN_VALUE;
 
+        /** Takes only what it is given: its sections, air and copies are collected in its steps. */
         Scan(RadianceSources src, List<int[]> boxes, int gen) {
             this.boxes = boxes;
-            LongOpenHashSet wanted = new LongOpenHashSet();
-            for (int b = 0; b < boxes.size(); b++) {
-                int[] box = boxes.get(b);
-                for (int sx = box[0] >> Keys.SECTION_SHIFT; sx <= box[3] >> Keys.SECTION_SHIFT; sx++)
-                    for (int sy = box[1] >> Keys.SECTION_SHIFT; sy <= box[4] >> Keys.SECTION_SHIFT; sy++)
-                        for (int sz = box[2] >> Keys.SECTION_SHIFT; sz <= box[5] >> Keys.SECTION_SHIFT; sz++) {
-                            long key = Keys.section(sx, sy, sz);
-                            wanted.add(key);
-                            overlapping.computeIfAbsent(key, k -> new IntArrayList()).add(b);
-                        }
-            }
-            sections.wantCandidates(wanted);
-            this.out = new Candidates(gen, world.clockS(), src, sections.snapshot(), world.terrain(), boxes.size());
-            double[] air = new double[2];
-            for (int b = 0; b < boxes.size(); b++) {
-                int[] box = boxes.get(b);
-                world.air((box[0] + box[3]) >> 1, (box[1] + box[4]) >> 1, (box[2] + box[5]) >> 1, air);
-                out.airC[b] = air[0];
-                out.humidity[b] = air[1];
-            }
-            keys = out.copies.isEmpty() ? new long[0] : wanted.toLongArray();
+            this.src = src;
+            this.gen = gen;
+            this.clockS = world.clockS();
         }
 
         @Override
         public boolean step(StepBudget budget) {
-            if (out.gen != ignitionGeneration) return true;
+            if (gen != ignitionGeneration) return true;
+            long began = System.nanoTime();
+            if (firstTick == Long.MIN_VALUE) firstTick = world.tickCount();
+            boolean finished = collect(budget) && scan(budget);
+            nanos += System.nanoTime() - began;
+            if (finished) {
+                lastScanNanos = nanos;
+                lastScanTicks = world.tickCount() - firstTick;
+            }
+            return finished;
+        }
+
+        /**
+         * The boxes' sections, each box in rings of sections around its middle, a ring at a time, inside
+         * the world's height; then the store's wanted set and copies, then the air a box at a time. At
+         * most {@link RadiantSections#CAP} sections are wanted for candidates (what the store can hold):
+         * the rest of a box, farthest from its middle, and the boxes after it are not scanned this pass.
+         */
+        private boolean collect(StepBudget budget) {
+            int lowS = world.minY() >> Keys.SECTION_SHIFT, highS = (world.maxY() - 1) >> Keys.SECTION_SHIFT;
+            while (box < boxes.size() && wanted.size() < RadiantSections.CAP) {
+                int b = box;
+                int[] bx = boxes.get(b);
+                int x0 = bx[0] >> Keys.SECTION_SHIFT, x1 = bx[3] >> Keys.SECTION_SHIFT, z0 = bx[2] >> Keys.SECTION_SHIFT,
+                        z1 = bx[5] >> Keys.SECTION_SHIFT;
+                int y0 = Math.max(lowS, bx[1] >> Keys.SECTION_SHIFT), y1 = Math.min(highS, bx[4] >> Keys.SECTION_SHIFT);
+                int cx = (x0 + x1) >> 1, cz = (z0 + z1) >> 1;
+                int last = Math.max(Math.max(cx - x0, x1 - cx), Math.max(cz - z0, z1 - cz));
+                int r = ring++, n = 0;
+                for (int dx = -r; dx <= r && wanted.size() < RadiantSections.CAP; dx++) {
+                    // the ring's perimeter: its two whole rows, and the two ends of the rows between
+                    int step = dx == -r || dx == r ? 1 : 2 * r;
+                    for (int dz = -r; dz <= r; dz += Math.max(1, step)) {
+                        int sx = cx + dx, sz = cz + dz;
+                        if (sx < x0 || sx > x1 || sz < z0 || sz > z1) continue;
+                        for (int sy = y0; sy <= y1; sy++) {
+                            long key = Keys.section(sx, sy, sz);
+                            wanted.add(key);
+                            overlapping.computeIfAbsent(key, k -> new IntArrayList()).add(b);
+                            n++;
+                        }
+                    }
+                }
+                if (r >= last) {
+                    box++;
+                    ring = 0;
+                }
+                budget.work(1 + n / 16);
+                if (budget.spent()) return false;
+            }
+            if (out == null) {
+                sections.wantCandidates(wanted);
+                out = new Candidates(gen, clockS, src, sections.snapshot(), world.terrain(), boxes.size());
+                keys = out.copies.isEmpty() ? new long[0] : wanted.toLongArray();
+                budget.work(1 + wanted.size() / 16);
+                if (budget.spent()) return false;
+            }
+            while (airBox < boxes.size()) {
+                int[] bx = boxes.get(airBox);
+                world.air((bx[0] + bx[3]) >> 1, (bx[1] + bx[4]) >> 1, (bx[2] + bx[5]) >> 1, air);
+                out.airC[airBox] = air[0];
+                out.humidity[airBox++] = air[1];
+                budget.work(1);
+                if (budget.spent()) return false;
+            }
+            return true;
+        }
+
+        private boolean scan(StepBudget budget) {
             while (at < keys.length) {
                 long key = keys[at++];
                 byte[] copy = out.copies.get(key);
@@ -489,6 +621,7 @@ public final class RadiantField {
 
         @Override
         public void run() {
+            long began = System.nanoTime();
             try {
                 long start = tracer.steps;
                 while (next < c.n && tracer.steps - start < TASK_RAY_STEPS) {
@@ -513,6 +646,7 @@ public final class RadiantField {
                     c.fluxW[i] = best;
                     c.faces[i] = (byte) face;
                 }
+                task(began);
                 if (next < c.n) {
                     world.workers().execute(this);
                     return;
@@ -526,6 +660,12 @@ public final class RadiantField {
         }
     }
 
+    /** Keeps the longest worker task (measure only). */
+    private void task(long startNanos) {
+        long took = System.nanoTime() - startNanos;
+        if (took > worstTaskNanos) worstTaskNanos = took;
+    }
+
     // ---- the source copy ----
 
     /** Copies the sources in budgeted pieces: the cells by a cursor over a copy of their keys, then the hot columns, then the vents. */
@@ -537,9 +677,25 @@ public final class RadiantField {
         private int phase, field, at;
         private long[] keys;
         private boolean done;
+        private long nanos, firstTick = Long.MIN_VALUE;
 
         @Override
         public boolean step(StepBudget budget) {
+            long began = System.nanoTime();
+            if (firstTick == Long.MIN_VALUE) firstTick = world.tickCount();
+            try {
+                return copy(budget);
+            } finally {
+                nanos += System.nanoTime() - began;
+                if (done) {
+                    lastCopyElements = copy.cells.size() + copy.columns.size();
+                    lastCopyNanos = nanos;
+                    lastCopyTicks = world.tickCount() - firstTick;
+                }
+            }
+        }
+
+        private boolean copy(StepBudget budget) {
             LavaWorld lava = world.lava();
             while (!done) {
                 switch (phase) {
@@ -616,6 +772,11 @@ public final class RadiantField {
     /** One block's receiver: its keys, the air at it. */
     private record Receiver(int x, int y, int z, double airC, double humidity, long[] keys) {}
 
+    /**
+     * Takes the requests waiting and starts a batch: a world job merges them per block, leaves out the
+     * receivers no source reaches, samples the air at the others and collects their sections, a piece at
+     * a time; then the store is told what is wanted and a worker gets the batch.
+     */
     private void startBatch() {
         Long2LongOpenHashMap taken;
         synchronized (pending) {
@@ -623,43 +784,79 @@ public final class RadiantField {
             taken = new Long2LongOpenHashMap(pending);
             pending.clear();
         }
-        // merged per block
-        Long2ObjectOpenHashMap<LongArrayList> byBlock = new Long2ObjectOpenHashMap<>();
-        for (var e : taken.long2LongEntrySet()) byBlock.computeIfAbsent(e.getLongValue(), b -> new LongArrayList()).add(e.getLongKey());
-        RadianceSources src = sources;
-        ArrayList<Receiver> receivers = new ArrayList<>();
-        HashMap<Long, Flux> none = new HashMap<>();
-        LongOpenHashSet wanted = new LongOpenHashSet();
-        double[] air = new double[2];
-        for (var e : byBlock.long2ObjectEntrySet()) {
-            long block = e.getLongKey();
-            int x = unpackX(block), y = unpackY(block), z = unpackZ(block);
-            long[] keys = e.getValue().toLongArray();
-            // a receiver no source can reach to the floor needs no rays, no sections and no air
-            if (!src.reaches(x + 0.5, z + 0.5)) {
-                for (long k : keys) none.put(k, Flux.NONE);
-                continue;
-            }
-            world.air(x, y, z, air);
-            receivers.add(new Receiver(x, y, z, air[0], air[1], keys));
-            int sx = x >> Keys.SECTION_SHIFT, sy = y >> Keys.SECTION_SHIFT, sz = z >> Keys.SECTION_SHIFT;
-            for (int dx = -SECTION_REACH; dx <= SECTION_REACH; dx++)
-                for (int dz = -SECTION_REACH; dz <= SECTION_REACH; dz++)
-                    for (int dy = -SECTION_REACH; dy <= SECTION_REACH; dy++) wanted.add(Keys.section(sx + dx, sy + dy, sz + dz));
-        }
-        sections.want(wanted);
-        if (receivers.isEmpty()) {
-            results = Collections.unmodifiableMap(none);
-            batches++;
-            return;
-        }
-        Batch batch = new Batch(src, sections.snapshot(), world.terrain(), receivers, none, generation);
         batchInFlight = true;
-        try {
-            world.workers().execute(batch);
-        } catch (RuntimeException e) {
-            batchInFlight = false;
-            throw e;
+        prepare = world.jobs().submit(new Prepare(taken, sources, generation).named("radiant batch"));
+    }
+
+    /** The world-thread part of a batch, in budgeted pieces (see {@link #startBatch}). */
+    private final class Prepare implements ResumableJob<Void> {
+        private final Long2LongOpenHashMap taken;
+        private final RadianceSources src;
+        private final int gen;
+        private final ArrayList<Receiver> receivers = new ArrayList<>();
+        private final HashMap<Long, Flux> none = new HashMap<>();
+        private final LongOpenHashSet wanted = new LongOpenHashSet();
+        private final double[] air = new double[2];
+        private Long2ObjectOpenHashMap<LongArrayList> byBlock;
+        private it.unimi.dsi.fastutil.objects.ObjectIterator<it.unimi.dsi.fastutil.longs.Long2ObjectMap.Entry<LongArrayList>> at;
+
+        Prepare(Long2LongOpenHashMap taken, RadianceSources src, int gen) {
+            this.taken = taken;
+            this.src = src;
+            this.gen = gen;
+        }
+
+        @Override
+        public boolean step(StepBudget budget) {
+            if (gen != generation) return true;
+            if (byBlock == null) {
+                // merged per block
+                byBlock = new Long2ObjectOpenHashMap<>();
+                for (var e : taken.long2LongEntrySet()) byBlock.computeIfAbsent(e.getLongValue(), b -> new LongArrayList()).add(e.getLongKey());
+                at = byBlock.long2ObjectEntrySet().fastIterator();
+                budget.work(1 + taken.size() / 64);
+                if (budget.spent()) return false;
+            }
+            while (at.hasNext()) {
+                var e = at.next();
+                long block = e.getLongKey();
+                int x = unpackX(block), y = unpackY(block), z = unpackZ(block);
+                long[] keys = e.getValue().toLongArray();
+                // a receiver no source can reach to the floor needs no rays, no sections and no air
+                if (!src.reaches(x + 0.5, z + 0.5)) {
+                    for (long k : keys) none.put(k, Flux.NONE);
+                    budget.work(1);
+                } else {
+                    world.air(x, y, z, air);
+                    receivers.add(new Receiver(x, y, z, air[0], air[1], keys));
+                    int sx = x >> Keys.SECTION_SHIFT, sy = y >> Keys.SECTION_SHIFT, sz = z >> Keys.SECTION_SHIFT;
+                    for (int dx = -SECTION_REACH; dx <= SECTION_REACH; dx++)
+                        for (int dz = -SECTION_REACH; dz <= SECTION_REACH; dz++)
+                            for (int dy = -SECTION_REACH; dy <= SECTION_REACH; dy++) wanted.add(Keys.section(sx + dx, sy + dy, sz + dz));
+                    budget.work(4);
+                }
+                if (budget.spent()) return false;
+            }
+            sections.want(wanted);
+            if (receivers.isEmpty()) {
+                results = Collections.unmodifiableMap(none);
+                batches++;
+                batchInFlight = false;
+                return true;
+            }
+            Batch batch = new Batch(src, sections.snapshot(), world.terrain(), receivers, none, gen);
+            try {
+                world.workers().execute(batch);
+            } catch (RuntimeException e) {
+                batchInFlight = false;
+                throw e;
+            }
+            return true;
+        }
+
+        @Override
+        public Void result() {
+            return null;
         }
     }
 
@@ -671,6 +868,7 @@ public final class RadiantField {
         private final int gen;
         private int next;
         private long probes;
+        private final long began = System.nanoTime();
 
         Batch(RadianceSources src, Long2ObjectOpenHashMap<byte[]> copies, TerrainView terrain, List<Receiver> receivers, HashMap<Long, Flux> out,
                 int gen) {
@@ -682,6 +880,7 @@ public final class RadiantField {
 
         @Override
         public void run() {
+            long taskBegan = System.nanoTime();
             try {
                 long start = tracer.steps;
                 while (next < receivers.size() && tracer.steps - start < TASK_RAY_STEPS) {
@@ -694,6 +893,7 @@ public final class RadiantField {
                     probes += flux.probes();
                     for (long k : r.keys) out.put(k, flux);
                 }
+                task(taskBegan);
                 if (next < receivers.size()) {
                     world.workers().execute(this);
                     return;
@@ -702,6 +902,8 @@ public final class RadiantField {
                     results = Collections.unmodifiableMap(out);
                     lastRaySteps = tracer.steps;
                     lastProbes = probes;
+                    lastBatchNanos = System.nanoTime() - began;
+                    if (lastBatchNanos > worstBatchNanos) worstBatchNanos = lastBatchNanos;
                     batches++;
                 }
                 batchInFlight = false;

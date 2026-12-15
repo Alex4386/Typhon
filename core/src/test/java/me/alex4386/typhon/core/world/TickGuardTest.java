@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * The simulation never stalls a server tick. A world is run as a host runs it, with the real
  * {@code budget.tickMillis} (2 ms), through the scenarios a server meets: the default site living,
- * an eruption with lava, an exact sprint, a coarse sprint with its write-back, a forecast, a new
+ * an eruption with lava, a large flow with radiant heat on receivers and wood beside it, an exact sprint, a coarse sprint with its write-back, a forecast, a new
  * volcano pre-aged as Gaia ages one, saves during a sprint, and a reload. The wall time of every
  * call the server thread makes into the runtime is recorded, and of every engine step inside a tick.
  *
@@ -73,6 +73,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * compiles a method it is interpreted, tens of times slower, and the first time a scenario runs
  * would measure the JVM's start, which a server pays once, not the budget. The measured pass runs the
  * same scenarios in fresh worlds.
+ *
+ * <p>The system property {@code typhon.tickguard.only} runs only the scenarios whose name contains it
+ * (for a forked test JVM, through {@code JAVA_TOOL_OPTIONS}).
  */
 @Tag("timing")
 class TickGuardTest {
@@ -555,6 +558,7 @@ class TickGuardTest {
             g.ticks(runtime, 100);
             close(g, runtime);
         });
+        scenarios.put("lava with radiant heat", this::radiantHeat);
         scenarios.put("save during sprint and reload", (g, world, io) -> {
             WorldRuntime runtime = open(g, world, io);
             WorldVolcano v = create(g, runtime, "Etna", 0, 0);
@@ -574,6 +578,104 @@ class TickGuardTest {
         });
     }
 
+    /** Effusion rate of the radiant scenario's flow (m³/s). */
+    static final double RADIANT_FLOW_M3_PER_S = 100;
+    /** Ticks the radiant scenario's flow runs for, after its vent opens. */
+    static final int RADIANT_TICKS = 2400;
+
+    /**
+     * Radiant heat (P29, step R5) beside a large effusive flow, both switches on: a receiver every three
+     * blocks within 45 of the vent asked for once a second (as a host looks at its entities), and posts of
+     * wood and leaves (all read as VEGETATION) on rings around the vent, so that the flow's edge meets
+     * some of them as it grows. The radiant work runs in the world's jobs and on the worker pool; this
+     * judges the calls the server makes, and reports what the work cost.
+     */
+    private void radiantHeat(Guard g, TestWorld world, StoreIo io) throws IOException {
+        int posts = 0;
+        for (int r = 8; r <= 40; r += 8) {
+            int n = (int) Math.round(2 * Math.PI * r / 3);
+            for (int i = 0; i < n; i++) {
+                int x = (int) Math.round(r * Math.cos(2 * Math.PI * i / n)), z = (int) Math.round(r * Math.sin(2 * Math.PI * i / n));
+                int top = world.surfaceY(x, z);
+                // a log, a plank and leaves above it, as a post or the corner of a hut
+                for (int y = top + 1; y <= top + 3; y++) world.set(x, y, z, me.alex4386.typhon.core.platform.BlockKind.VEGETATION);
+                posts++;
+            }
+        }
+        WorldRuntime runtime = open(g, world, io);
+        assertTrue(runtime.settings.enabled(Settings.EFFECTS_RADIANT_HARM) && runtime.settings.enabled(Settings.EFFECTS_RADIANT_IGNITION),
+                "both radiant switches are on by default");
+        WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+        g.ticks(runtime, 20);
+        g.time("open vent", g.budget, () -> v.openManual(v.mainVent().name()));
+        int vx = v.record.ventX, vz = v.record.ventZ;
+        LavaField field = v.lava("main", new LavaConfig(), vx, vz);
+        field.source(vx, vz, RADIANT_FLOW_M3_PER_S, BASALT);
+        me.alex4386.typhon.core.radiant.RadiantField radiant = runtime.radiant;
+        int[] rx = new int[31 * 31], rz = new int[rx.length];
+        int receivers = 0;
+        for (int dx = -45; dx <= 45; dx += 3)
+            for (int dz = -45; dz <= 45; dz += 3) {
+                rx[receivers] = vx + dx;
+                rz[receivers++] = vz + dz;
+            }
+        int n = receivers;
+        long[] ignitions = {0};
+        int mostHeld = 0, mostWanted = 0;
+        long mostCells = 0, worstCopyNanos = 0, worstCopyTicks = 0, worstBuildNanos = 0, worstScanNanos = 0, worstScanTicks = 0;
+        double worstCopyPerElement = 0;
+        long seenCopy = -1, seenScan = -1, copies = 0, copyNanos = 0, copyElements = 0;
+        for (int t = 0; t < RADIANT_TICKS; t++) {
+            if (t % 20 == 0) {
+                // a host's look: on its own threads in a host, timed here like a drain
+                g.run(g.name("radiant requests"), Math.max(g.budget / 4, 100_000), () -> {
+                    for (int i = 0; i < n; i++) radiant.request(i, rx[i] + 0.5, runtime.surfaceY(rx[i], rz[i]) + 1.4, rz[i] + 0.5);
+                });
+            }
+            g.tick(runtime);
+            g.run(g.name("ignition drain"), Math.max(g.budget / 4, 100_000), () -> runtime.drainIgnitions(e -> ignitions[0]++));
+            mostHeld = Math.max(mostHeld, radiant.sections.size());
+            mostWanted = Math.max(mostWanted, radiant.sections.wanted());
+            assertTrue(radiant.sections.size() <= me.alex4386.typhon.core.radiant.RadiantSections.CAP,
+                    "the section store holds at most its cap: " + radiant.sections.size());
+            if (radiant.lastCopyNanos != seenCopy) {
+                seenCopy = radiant.lastCopyNanos;
+                copies++;
+                copyNanos += radiant.lastCopyNanos;
+                copyElements += radiant.lastCopyElements;
+                mostCells = Math.max(mostCells, radiant.lastCopyElements);
+                worstCopyNanos = Math.max(worstCopyNanos, radiant.lastCopyNanos);
+                worstCopyTicks = Math.max(worstCopyTicks, radiant.lastCopyTicks);
+                if (radiant.lastCopyElements > 0)
+                    worstCopyPerElement = Math.max(worstCopyPerElement, (double) radiant.lastCopyNanos / radiant.lastCopyElements);
+            }
+            worstBuildNanos = Math.max(worstBuildNanos, radiant.lastBuildNanos);
+            if (radiant.lastScanNanos != seenScan) {
+                seenScan = radiant.lastScanNanos;
+                worstScanNanos = Math.max(worstScanNanos, radiant.lastScanNanos);
+                worstScanTicks = Math.max(worstScanTicks, radiant.lastScanTicks);
+            }
+        }
+        System.out.printf("%s: %d cells, %d posts of wood, %d receivers; %d source passes, %d batches, %d scans, %d candidates last, %d ignitions%n",
+                g.scenario, field.stats().cells(), posts, n, radiant.passes, radiant.batches, radiant.scans, radiant.lastCandidates, ignitions[0]);
+        System.out.printf("%s: source copy at most %d elements, %.3f ms of the world thread a pass, %.2f µs an element, over %d ticks; build %.3f ms%n",
+                g.scenario, mostCells, worstCopyNanos / 1e6, worstCopyPerElement / 1e3, worstCopyTicks, worstBuildNanos / 1e6);
+        System.out.printf("%s: source copy on average %.3f ms a pass, %.2f µs an element, over %d passes%n", g.scenario,
+                copies == 0 ? 0 : copyNanos / 1e6 / copies, copyElements == 0 ? 0 : (double) copyNanos / copyElements / 1e3, copies);
+        System.out.printf("%s: candidate scan at most %.3f ms over %d ticks; worst worker task %.3f ms, worst batch %.3f ms (last %.3f ms, %d ray steps)%n",
+                g.scenario, worstScanNanos / 1e6, worstScanTicks, radiant.worstTaskNanos / 1e6, radiant.worstBatchNanos / 1e6,
+                radiant.lastBatchNanos / 1e6, radiant.lastRaySteps);
+        System.out.printf("%s: the radiant field's own tick at most %.3f ms%n", g.scenario, radiant.worstTickNanos / 1e6);
+        System.out.printf("%s: sections held at most %d, wanted at most %d (cap %d), %d copied, %d evicted%n", g.scenario, mostHeld, mostWanted,
+                me.alex4386.typhon.core.radiant.RadiantSections.CAP, radiant.sections.copied, radiant.sections.evicted);
+        assertTrue(radiant.passes > 0 && radiant.batches > 0 && radiant.scans > 0, "the radiant work ran: " + radiant.passes + " passes, "
+                + radiant.batches + " batches, " + radiant.scans + " scans");
+        // No save here: a save after this much lava and spatter stalls in DepositGround.keep (beginSave counts
+        // the owed columns of every region on the world's thread), which is not radiant work. It is reported in
+        // products.md P29 "As built"; "eruption with lava" judges a save with lava.
+        close(g, runtime);
+    }
+
     @Test
     void noStepOfTheSimulationStallsATick() throws IOException {
         watcher = new Watcher();
@@ -586,6 +688,8 @@ class TickGuardTest {
 
     private void guard() throws IOException {
         // the warm-up pass: the JIT compiles what the scenarios run (see the class comment)
+        String only = System.getProperty("typhon.tickguard.only");
+        if (only != null && !only.isEmpty()) scenarios.keySet().removeIf(name -> !name.contains(only));
         for (Map.Entry<String, Scenario> e : scenarios.entrySet()) scenario(e.getKey(), false, e.getValue());
         BenchmarkReport report = new BenchmarkReport("TickGuard", String.format("%-30s %-24s %8s %10s %10s %10s %6s %6s", "scenario", "call", "count",
                 "worst ms", "mean ms", "ceiling", "over", "gc"));
