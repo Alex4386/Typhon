@@ -91,7 +91,9 @@ public final class Column {
     /**
      * C of the entrainment law: the share of the mean flow's kinetic-energy flux that the turbulent stress spends on
      * entrainment, constant at 0.135 (Carazzo, Kaminski &amp; Tait 2008, JVGR 178 and JGR 113, read; from Carazzo et al.
-     * 2006). Kaminski et al. 2005 (read) found 0.12 ± 0.02 over eight plume studies. A pure jet entrains at C/2.
+     * 2006). Kaminski et al. 2005 (read, Table 3) found 0.12 ± 0.02 from the four of their eight plume studies with
+     * turbulent-stress profiles (0.11, 0.10, 0.14, 0.14), one of them (Panchapakesan &amp; Lumley 1993) more an
+     * intermediate than a pure plume. A pure jet entrains at C/2.
      */
     static final double ENTRAINMENT_C = 0.135;
     /**
