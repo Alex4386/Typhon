@@ -111,6 +111,8 @@ public final class ConduitState implements MagmaFeed {
     public double guidedPlugPa = Double.NaN;
     /** The surroundings a requested style was last solved for. */
     VentEnvironment solvedFor;
+    /** The surroundings over which the configuration last solved for a requested style keeps it; null for none known. Not saved. */
+    me.alex4386.typhon.core.physics.StyleSolver.Holds holds;
     /** A style solved again on a worker for the surroundings {@code resolvingFor}; taken on the volcano's thread when done. Not saved. */
     java.util.concurrent.CompletableFuture<Plumbing.Resolved> resolving;
     VentEnvironment resolvingFor;

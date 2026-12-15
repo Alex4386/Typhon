@@ -133,6 +133,50 @@ class GuidedModeTest {
         assertEquals(0, rig.volumeGap(), 1e-6 * erupted(p));
     }
 
+    /**
+     * Groundwater floods a guided Plinian column, and its inflow then drifts a little every step, as an aquifer the
+     * conduit draws down does. The style re-solved on a worker for the inflow at its start still holds for the inflow
+     * when it is done: it takes effect, and the column is Plinian again.
+     */
+    @Test
+    void aSlowlyDriftingInflowStillLetsTheGuidedStyleHold() {
+        PlumbingRig rig = rig();
+        Plumbing p = rig.plumbing;
+        p.mode(ControlMode.GUIDED);
+        Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.PLINIAN, null, Double.NaN, 3600,
+                Plumbing.defaultSupply());
+        assertNotNull(start.conduit(), String.valueOf(start.solution()));
+        ConduitState c = start.conduit();
+        GuidedFeed feed = (GuidedFeed) c.feed;
+        // enough water to drown the solved column (past the range its start keeps Plinian over), rising by 1e-4 of it a second
+        double flood = 1.2 * c.holds.maxAquiferKgPerS();
+        assertTrue(Double.isFinite(flood) && flood > 0, String.valueOf(c.holds));
+        assertTrue(Style.PLINIAN != style(p, c, feed, new VentEnvironment(0, flood)), "the flood drowns the column as it was solved");
+        double[] clock = {0};
+        p.aquiferForTests = conduit -> flood * (1 + 1e-4 * clock[0]);
+        int solves = 0;
+        Magma before = feed.magma;
+        for (int i = 0; i < 20 && feed.magma == before; i++) {
+            rig.tick(1);
+            clock[0] += 1;
+            if (c.resolving != null) {
+                solves++;
+                c.resolving.join(); // done by the next step, when the inflow has moved on
+            }
+        }
+        assertNotSame(before, feed.magma, "the re-solve took effect after " + solves + " solves");
+        VentEnvironment now = p.environment(c, rig.domain);
+        assertTrue(now.aquiferInflowKgPerS() != c.resolvingFor.aquiferInflowKgPerS(), "the inflow it met had drifted");
+        assertTrue(c.holds.covers(now), c.holds + " for " + now);
+        assertEquals(Style.PLINIAN, style(p, c, feed, now), "Plinian again");
+        assertEquals(1, solves, "solved once, not over and over");
+    }
+
+    private static Style style(Plumbing p, ConduitState c, GuidedFeed feed, VentEnvironment env) {
+        return me.alex4386.typhon.core.physics.EruptionClassifier.style(Conduit.solve(
+                new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, p.conduitConfig()), feed.magma, feed.overpressurePa, env));
+    }
+
     @Test
     void anIndefiniteTransientStyleRepeats() {
         PlumbingRig rig = rig();

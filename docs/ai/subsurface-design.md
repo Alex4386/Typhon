@@ -686,6 +686,10 @@ Budgeted later the same day:
   read region are taken up a few per step; a section asked for before its turn is taken up then.
 - Style: a kept style is solved again on a worker, and so is `vent <x> style`. The conduit goes
   on as it is until the solve is back.
+- The worker also finds the range of aquifer inflow over which the solved configuration keeps the
+  style (`StyleSolver.holds`). A result is taken while the inflow is still in that range, and no
+  new check runs while it stays there. Before, the inflow had always drifted by the time a solve
+  was back, so a kept style never took effect.
 - Delete no longer saves the world; the next save writes it.
 - Create no longer saves the world either: it writes only the new `volcano.json`, on the store's
   writer (`WorldRuntime.writeVolcano`).
@@ -2186,6 +2190,7 @@ Everything not derived. Material properties and published law coefficients are n
 | a full deep source takes no supply while its dikes are held (mode or hold) | `Plumbing.sourceBlocked` (S6) | physical criterion | supply is driven by the pressure below; at the rupture limit with the roof sealed the back-pressure stops it. Replaces S3's unbounded build-up under a hold |
 | decline integral: 128 midpoint samples in √(P − P_end) | `Decline` (S6) | numerical | the flux falls like √ of the driving pressure at the end; matches the stepped integrator within 1 % in the test |
 | a guided start on a solved feed searches overpressures up to 300 MPa | `Plumbing.startGuided` (S6) | chosen bound | as `requestStyle`; a reservoir uses its own rupture limit |
+| a solved style stays valid while the aquifer inflow stays in the range its configuration keeps the style over; the range is searched on ln(inflow + peak-explosivity inflow) in steps doubling from the column's 1 % bucket, bisected to it, and open upwards once the water is past twice the optimum ratio and below 1 % of the mass rate; points between those checked are taken to keep the style; standing water and air are compared exactly | `StyleSolver.holds`, `Plumbing.resolved` | numerical (the column's own resolution) | the inflow drifts every step as the conduit draws the aquifer down, so an exact comparison dropped every re-solve. A style change narrower than the step between two checked points is not seen (flag). Water depth and air change in steps, not by a drift (flag: give them a range too if they ever drift) |
 | classifier thresholds, `Unrest` alert ratios | naming | existing | observe-only |
 
 ## 3. Grids, stepping, budgets, threading

@@ -557,28 +557,39 @@ public final class Plumbing {
             // the style solved again on a worker for these surroundings
             m.fluxM3PerS = s.fluxM3PerS();
             c.radiusM = s.radiusM();
+            c.holds = solved.holds();
             solveManual(c, env);
         }
         boolean moved = !env.equals(c.solvedFor);
         if (!moved && c.feed.magma().equals(m.solvedFor)) return;
         c.solvedFor = env;
-        if (moved && m.requested != null && m.keepStyle && c.resolving == null) {
+        // within the range the last solved configuration keeps its style over, the surroundings did not move it
+        if (moved && m.requested != null && m.keepStyle && c.resolving == null && (c.holds == null || !c.holds.covers(env))) {
             VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), c.feed.magma(), m.pressurePa, env);
             if (EruptionClassifier.style(now) != m.requested) {
                 boolean wet = env.waterDepthM() > 0 || env.aquiferInflowKgPerS() > 0;
                 EruptionClassifier.Style style = m.requested;
                 StyleSolver.Conditions conditions = new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config.copy(), ManualHold.MAX_OVERPRESSURE_PA, true);
                 Magma magma = c.feed.magma();
+                double length = c.lengthM, crust = c.crustDensityKgPerM3;
+                EruptionClassifier.Cause cause = wet ? EruptionClassifier.Cause.PHREATOMAGMATIC : EruptionClassifier.Cause.MAGMATIC;
                 // the solver runs on a worker: until it is done the conduit goes on as it is
-                resolveLater(c, env, () -> new Resolved(StyleSolver.solve(style, wet ? EruptionClassifier.Cause.PHREATOMAGMATIC : EruptionClassifier.Cause.MAGMATIC,
-                        Double.NaN, env, conditions, magma), null));
+                resolveLater(c, env, () -> {
+                    StyleSolver.Result r = StyleSolver.solve(style, cause, Double.NaN, env, conditions, magma);
+                    return new Resolved(r, null, r instanceof StyleSolver.StyleSolution s
+                            ? StyleSolver.holds(style, cause, new ConduitInput(length, s.radiusM(), crust, conditions.config()), s.magma(),
+                                    s.overpressurePa(), env) : null);
+                });
             }
         }
         solveManual(c, env);
     }
 
-    /** A style solved again on a worker, and the decline of what it chose where that was asked for (else null). */
-    record Resolved(StyleSolver.Result result, Decline decline) {}
+    /**
+     * A style solved again on a worker, the decline of what it chose where that was asked for (else null),
+     * and the surroundings over which what it chose keeps the style (null for no solution).
+     */
+    record Resolved(StyleSolver.Result result, Decline decline, StyleSolver.Holds holds) {}
 
     /**
      * Starts solving a conduit's style again on a worker, for the surroundings {@code env}. One at a time:
@@ -591,19 +602,22 @@ public final class Plumbing {
     }
 
     /**
-     * A style solved again on a worker that is done, if it was solved for the surroundings the conduit
-     * is in now; null otherwise (one solved for surroundings that changed again is dropped, and the
-     * conduit is checked again for the surroundings it is in now).
+     * A style solved again on a worker that is done, if what it chose still keeps the style in the
+     * surroundings the conduit is in now ({@link StyleSolver.Holds}: the aquifer inflow drifts a little
+     * every step while the solve runs); null otherwise (one the surroundings moved out of is dropped, and
+     * the conduit is checked again for the surroundings it is in now). A result with no solution is valid
+     * only for exactly the surroundings it was solved for.
      */
     private static Resolved resolved(ConduitState c, VentEnvironment env) {
         if (c.resolving == null || !c.resolving.isDone()) return null;
         java.util.concurrent.CompletableFuture<Resolved> done = c.resolving;
         c.resolving = null;
-        if (!env.equals(c.resolvingFor) || done.isCompletedExceptionally()) {
+        Resolved r = done.isCompletedExceptionally() ? null : done.join();
+        if (r == null || !(r.holds() != null ? r.holds().covers(env) : env.equals(c.resolvingFor))) {
             c.solvedFor = null;
             return null;
         }
-        return done.join();
+        return r;
     }
 
     /**
@@ -649,6 +663,7 @@ public final class Plumbing {
             c.manual.requested = target;
             c.radiusM = s.radiusM();
             c.solvedFor = env;
+            c.holds = null;
             solveManual(c, env);
         }
         return result;
@@ -766,6 +781,7 @@ public final class Plumbing {
                 c.manual.requested = plan.style;
                 c.radiusM = s.radiusM();
                 c.solvedFor = plan.env;
+                c.holds = null;
                 solveManual(c, plan.env);
             }
             return new ReservoirStyle(under.id, result, true);
@@ -875,8 +891,11 @@ public final class Plumbing {
         }
     }
 
-    /** What the solve of a {@link GuidedPlan} found: the solver's answer, and the decline of a solution (its samples of the conduit). */
-    public record GuidedSolve(StyleSolver.Result result, Decline decline) {}
+    /**
+     * What the solve of a {@link GuidedPlan} found: the solver's answer, the decline of a solution (its
+     * samples of the conduit), and the surroundings over which the solution keeps its style (null for none).
+     */
+    public record GuidedSolve(StyleSolver.Result result, Decline decline, StyleSolver.Holds holds) {}
 
     /** Takes what a guided start solves for (see {@link #startGuided}); on the plumbing's thread. */
     public GuidedPlan planGuided(String vent, int x, int y, int z, EruptionClassifier.Style style, EruptionClassifier.Cause cause,
@@ -907,9 +926,10 @@ public final class Plumbing {
     /** Solves a {@link GuidedPlan}: pure computation over the plan, safe on any thread. */
     public static GuidedSolve solveGuided(GuidedPlan plan) {
         StyleSolver.Result result = StyleSolver.solve(plan.style, plan.cause, plan.intensityKgPerS, plan.env, plan.conditions, plan.solveMagma);
-        if (!(result instanceof StyleSolver.StyleSolution solution)) return new GuidedSolve(result, null);
+        if (!(result instanceof StyleSolver.StyleSolution solution)) return new GuidedSolve(result, null, null);
         ConduitInput in = new ConduitInput(plan.length, solution.radiusM(), plan.crust, plan.conditions.config());
-        return new GuidedSolve(result, new Decline(in, solution.magma(), plan.env, solution.overpressurePa()));
+        return new GuidedSolve(result, new Decline(in, solution.magma(), plan.env, solution.overpressurePa()),
+                StyleSolver.holds(plan.style, plan.cause, in, solution.magma(), solution.overpressurePa(), plan.env));
     }
 
     /**
@@ -1011,6 +1031,7 @@ public final class Plumbing {
         c.guidedTargetS = indefinite ? Double.POSITIVE_INFINITY : target;
         if (repeats) c.guidedPlugPa = solution.overpressurePa();
         c.solvedFor = env;
+        c.holds = solved.holds();
         conduits.add(c);
         world.mark(c, domain, true);
         everHeld = true;
@@ -1160,6 +1181,8 @@ public final class Plumbing {
         if (done == null) {
             if (env.equals(c.solvedFor)) return;
             c.solvedFor = env;
+            // within the range the last solved configuration keeps its style over, the surroundings did not move it
+            if (c.holds != null && c.holds.covers(env)) return;
             // while a re-solve runs, the conduit is not checked again on this thread (its column costs milliseconds)
             if (c.resolving != null) return;
             if (!feed.keepStyle || feed.requested == null || !c.system.erupting) return;
@@ -1174,8 +1197,10 @@ public final class Plumbing {
             double length = c.lengthM, crust = c.crustDensityKgPerM3;
             resolveLater(c, env, () -> {
                 StyleSolver.Result r = StyleSolver.solve(style, null, intensity, env, conditions, magma);
-                return new Resolved(r, r instanceof StyleSolver.StyleSolution s
-                        ? new Decline(new ConduitInput(length, s.radiusM(), crust, copy), s.magma(), env, s.overpressurePa()) : null);
+                if (!(r instanceof StyleSolver.StyleSolution s)) return new Resolved(r, null, null);
+                ConduitInput in = new ConduitInput(length, s.radiusM(), crust, copy);
+                return new Resolved(r, new Decline(in, s.magma(), env, s.overpressurePa()),
+                        StyleSolver.holds(style, null, in, s.magma(), s.overpressurePa(), env));
             });
             return;
         }
@@ -1185,6 +1210,8 @@ public final class Plumbing {
         feed.overpressurePa = s.overpressurePa();
         feed.radiusM = c.radiusM = feed.plannedRadiusM = s.radiusM();
         feed.replan = null;
+        c.holds = done.holds();
+        c.solvedFor = env;
         double left = c.guidedTargetS - c.system.eruptionElapsedS;
         Decline decline = done.decline();
         if (Double.isInfinite(left)) {
@@ -2539,9 +2566,14 @@ public final class Plumbing {
         return config;
     }
 
+    /** The aquifer inflow of each conduit (kg/s) in place of the groundwater's, or null: for tests, which have no groundwater. */
+    java.util.function.ToDoubleFunction<ConduitState> aquiferForTests;
+
     VentEnvironment environment(ConduitState c, ScaleDomain domain) {
         double water = world.waterDepthM(domain, c.ventX, c.ventZ), aquifer = 0;
-        if (world.water != null) {
+        if (aquiferForTests != null) {
+            aquifer = Math.max(0, aquiferForTests.applyAsDouble(c));
+        } else if (world.water != null) {
             double top = domain.scale.elevationM(c.ventY + 1);
             aquifer = Math.max(0, world.water.conduitInflowKgPerS(c.ventX, c.ventZ, top, top - c.lengthM, c.radiusM));
         }

@@ -196,6 +196,87 @@ public final class StyleSolver {
         return new StyleSolution(best.magma, best.pressure, best.out.drainM3PerS, best.radius, best.margin, best.out, notes);
     }
 
+    /**
+     * The aquifer inflows over which a solved configuration keeps its outcome, the surroundings being
+     * otherwise those it was solved for: a result stays valid while the inflow it meets has moved less
+     * than what would change its style (or, where one was asked for, its cause). The water standing over
+     * the vent and the air are not given a range: they are compared exactly (they change in steps of a
+     * block or of the weather, not by a drift).
+     */
+    public record Holds(VentEnvironment env, double minAquiferKgPerS, double maxAquiferKgPerS) {
+        /** Whether the configuration keeps its outcome in the surroundings {@code now}. */
+        public boolean covers(VentEnvironment now) {
+            if (now == null || now.waterDepthM() != env.waterDepthM() || !now.air().equals(env.air())) return false;
+            double q = Math.max(0, now.aquiferInflowKgPerS());
+            return q >= minAquiferKgPerS && q <= maxAquiferKgPerS;
+        }
+    }
+
+    /**
+     * How far the aquifer inflow can move before a configuration solved for {@code target} in {@code env}
+     * gives another style. The inflow enters the forward model only as water mixed with the erupted magma,
+     * whose own rate it does not change; the scale it is measured on is the inflow of peak explosivity,
+     * the erupted mass rate times {@link ConduitConfig#optimalWaterRatio}. On x = ln(inflow + that scale)
+     * the range is widened in steps that double from {@link Column#BUCKET}, the relative resolution the
+     * column tells its inputs apart at, until the style changes, then bisected down to that resolution.
+     * Upwards it is open once the water is past its peak (ratio above twice the optimum, where the wet
+     * share and the water it carries up only fall) and both are below that resolution of the mass rate:
+     * more water no longer registers. Points between those checked are taken to keep the style (flagged:
+     * a change narrower than the step between them is not seen). Costs some tens of conduit and column
+     * solves: for a worker.
+     *
+     * @param cause the cause the configuration was solved for, or null for any
+     */
+    public static Holds holds(Style target, Cause cause, ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
+        double q0 = Math.max(0, env.aquiferInflowKgPerS());
+        VentOutput dry = Conduit.flow(in, m, overpressurePa, env);
+        double scale = dry.massRateKgPerS * in.config().optimalWaterRatio;
+        VentOutput at = Conduit.solve(in, m, overpressurePa, env);
+        if (!(scale > 0) || !keeps(at, target, cause)) return new Holds(env, q0, q0);
+        return new Holds(env, edge(-1, q0, scale, target, cause, in, m, overpressurePa, env),
+                edge(1, q0, scale, target, cause, in, m, overpressurePa, env));
+    }
+
+    private static boolean keeps(VentOutput o, Style target, Cause cause) {
+        if (EruptionClassifier.style(o) != target) return false;
+        return cause == null || (o.wetKgPerS >= 0.5 * o.massRateKgPerS ? Cause.PHREATOMAGMATIC : Cause.MAGMATIC) == cause;
+    }
+
+    /** The last inflow on one side of {@code q0} (sign −1 below, +1 above) at which the style holds; 0 or +∞ where it holds to the end. */
+    private static double edge(int sign, double q0, double scale, Style target, Cause cause, ConduitInput in, Magma m, double overpressurePa,
+                               VentEnvironment env) {
+        double x0 = Math.log(q0 + scale), floor = Math.log(scale), good = x0, bad = Double.NaN;
+        if (sign < 0 && q0 == 0) return 0;
+        // 2^k Column.BUCKET: past k = 60 the step exceeds any inflow a double holds (it is a guard, never reached)
+        for (int k = 0; k <= 60; k++) {
+            double x = x0 + sign * Column.BUCKET * Math.scalb(1.0, k);
+            if (sign < 0) x = Math.max(x, floor);
+            double q = Math.max(0, Math.exp(x) - scale);
+            VentOutput o = Conduit.solve(in, m, overpressurePa, new VentEnvironment(env.waterDepthM(), q, env.air()));
+            if (!keeps(o, target, cause)) {
+                bad = x;
+                break;
+            }
+            good = x;
+            if (sign < 0 && x == floor) return 0;
+            if (sign > 0 && o.waterMagmaRatio > 2 * in.config().optimalWaterRatio && o.wetKgPerS < Column.BUCKET * o.massRateKgPerS
+                    && o.columnWaterKgPerS < Column.BUCKET * o.massRateKgPerS) return Double.POSITIVE_INFINITY;
+        }
+        if (bad != bad) return side(sign, q0, good, scale);
+        while (Math.abs(bad - good) > Column.BUCKET) {
+            double x = 0.5 * (good + bad), q = Math.max(0, Math.exp(x) - scale);
+            if (keeps(Conduit.solve(in, m, overpressurePa, new VentEnvironment(env.waterDepthM(), q, env.air())), target, cause)) good = x;
+            else bad = x;
+        }
+        return side(sign, q0, good, scale);
+    }
+
+    /** The inflow at x on one side of q0, never across it by rounding. */
+    private static double side(int sign, double q0, double x, double scale) {
+        double q = Math.max(0, Math.exp(x) - scale);
+        return sign < 0 ? Math.min(q0, q) : Math.max(q0, q);
+    }
+
     /** Scores one configuration: its margin inside the target style, less a small price for leaving the start; −∞ outside the style or the box. */
     private static void evaluate(Point p, Style target, Cause cause, double intensity, VentEnvironment env, Conditions at, Magma start) {
         double lithostatic = at.config().atmosphericPressurePa + at.crustDensityKgPerM3() * Magma.GRAVITY * at.lengthM();

@@ -106,4 +106,30 @@ class StyleSolverTest {
             assertTrue(rate >= range[0] && rate <= range[1], target + " at " + rate + " kg/s, observed " + range[0] + " to " + range[1]);
         }
     }
+    /**
+     * The aquifer inflows a solved configuration keeps its style over: it holds where it was solved, and just past a finite edge
+     * (by more than the column's resolution) it no longer does.
+     */
+    @Test
+    void aSolutionKeepsItsStyleOverTheInflowsItsRangeSays() {
+        StyleSolver.StyleSolution s = (StyleSolver.StyleSolution) StyleSolver.solve(Style.PLINIAN, null, Double.NaN, VentEnvironment.DRY, OPEN, BASALT);
+        ConduitInput in = new ConduitInput(OPEN.lengthM(), s.radiusM(), OPEN.crustDensityKgPerM3(), OPEN.config());
+        StyleSolver.Holds holds = StyleSolver.holds(Style.PLINIAN, null, in, s.magma(), s.overpressurePa(), VentEnvironment.DRY);
+        assertTrue(holds.covers(VentEnvironment.DRY), holds.toString());
+        assertEquals(0, holds.minAquiferKgPerS());
+        double max = holds.maxAquiferKgPerS();
+        assertTrue(max > 0 && Double.isFinite(max), "enough groundwater drowns a Plinian column: " + holds);
+        // the edge in x = ln(inflow + scale), to the column's bucket: inside it the style holds, two buckets past it it does not
+        double scale = s.predicted().massRateKgPerS * OPEN.config().optimalWaterRatio;
+        for (double q : new double[] {max / 2, max}) {
+            VentEnvironment env = new VentEnvironment(0, q);
+            assertTrue(holds.covers(env));
+            assertEquals(Style.PLINIAN, EruptionClassifier.style(Conduit.solve(in, s.magma(), s.overpressurePa(), env)), "at " + q);
+        }
+        double past = (max + scale) * Math.exp(2 * Column.BUCKET) - scale;
+        VentEnvironment beyond = new VentEnvironment(0, past);
+        assertFalse(holds.covers(beyond));
+        assertTrue(Style.PLINIAN != EruptionClassifier.style(Conduit.solve(in, s.magma(), s.overpressurePa(), beyond)), "past the edge, at " + past);
+        assertFalse(holds.covers(new VentEnvironment(1, 0)), "standing water over the vent is not a drift: compared exactly");
+    }
 }
