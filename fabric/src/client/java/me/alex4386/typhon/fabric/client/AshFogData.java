@@ -194,13 +194,14 @@ final class AshFogData implements DataProvider {
         JsonObject dust = new JsonObject();
         dust.addProperty("minecraft:max_stack_size", 1);
         dust.addProperty("minecraft:max_damage", Breathing.DUST_MASK_DAMAGE);
-        dust.add("minecraft:equippable", equippable());
+        dust.add("minecraft:equippable", equippable(null, null));
         common(dust, "Dust mask", Breathing.KIND_DUST_MASK);
         all.add(DataProvider.saveStable(cache, conditioned(shapeless(List.of("minecraft:paper", "minecraft:paper", "minecraft:string"),
                 result("minecraft:paper", dust)), false), dir.resolve("vanilla/dust_mask.json")));
         JsonObject gas = new JsonObject();
         gas.addProperty("minecraft:max_damage", Breathing.GAS_MASK_DAMAGE);
         gas.add("minecraft:attribute_modifiers", new JsonArray());
+        gas.add("minecraft:equippable", equippable("minecraft:leather", "minecraft:item.armor.equip_leather"));
         common(gas, "Gas mask", Breathing.KIND_GAS_MASK);
         all.add(DataProvider.saveStable(cache, conditioned(shapeless(gasMaskIngredients(null), result("minecraft:leather_helmet", gas)), false),
                 dir.resolve("vanilla/gas_mask.json")));
@@ -218,9 +219,16 @@ final class AshFogData implements DataProvider {
         return list;
     }
 
-    private static JsonObject equippable() {
+    /**
+     * Worn on the head; blows to the wearer do not wear it: its damage shows the filter's wear only. A leather cap keeps
+     * its look and sound ({@code asset} and {@code sound} non-null).
+     */
+    private static JsonObject equippable(String asset, String sound) {
         JsonObject e = new JsonObject();
         e.addProperty("slot", "head");
+        if (asset != null) e.addProperty("asset_id", asset);
+        if (sound != null) e.addProperty("equip_sound", sound);
+        e.addProperty("damage_on_hurt", false);
         return e;
     }
 

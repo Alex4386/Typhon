@@ -34,6 +34,12 @@
         ]
       },
       "minecraft:damage": 0,
+      "minecraft:equippable": {
+        "asset_id": "minecraft:leather",
+        "damage_on_hurt": false,
+        "equip_sound": "minecraft:item.armor.equip_leather",
+        "slot": "head"
+      },
       "minecraft:item_name": "Gas mask",
       "minecraft:max_damage": 1000
     },

@@ -17,7 +17,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * The {@code permissions:} section of the Paper plugin's {@code plugin.yml}, generated from the
+ * The {@code permissions:} section of the Paper plugin's {@code paper-plugin.yml}, generated from the
  * command tree by the build: every node with who has it by default and its children, so that a
  * parent node grants what is under it, and {@code typhon.*} grants all.
  */

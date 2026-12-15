@@ -24,7 +24,8 @@ import net.minecraft.world.item.equipment.Equippable;
  * {@code typhon:gas_mask}, worn on the head. In vanilla-compatibility mode none is registered: the datapack's
  * recipes make the same respirators from vanilla items with item components, marked in their custom data
  * ({@link Breathing#ITEM_KIND}). Both kinds keep their wear in the custom data ({@link Breathing#ITEM_WEAR}) and
- * show it as damage. Server thread only.
+ * show it as damage; blows to the wearer do not wear them (the equippable's {@code damage_on_hurt} is off). Server
+ * thread only.
  */
 public final class TyphonItems {
     private TyphonItems() {}
@@ -45,7 +46,7 @@ public final class TyphonItems {
     private static Item item(String name, int damage) {
         ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, Identifier.fromNamespaceAndPath(TyphonMod.MOD_ID, name));
         return Registry.register(BuiltInRegistries.ITEM, key, new Item(new Item.Properties().setId(key).durability(damage)
-                .component(DataComponents.EQUIPPABLE, Equippable.builder(EquipmentSlot.HEAD).build())));
+                .component(DataComponents.EQUIPPABLE, Equippable.builder(EquipmentSlot.HEAD).setDamageOnHurt(false).build())));
     }
 
     /** What a stack on the head is as a respirator. */

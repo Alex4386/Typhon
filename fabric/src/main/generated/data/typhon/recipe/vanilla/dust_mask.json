@@ -32,6 +32,7 @@
       },
       "minecraft:damage": 0,
       "minecraft:equippable": {
+        "damage_on_hurt": false,
         "slot": "head"
       },
       "minecraft:item_name": "Dust mask",
