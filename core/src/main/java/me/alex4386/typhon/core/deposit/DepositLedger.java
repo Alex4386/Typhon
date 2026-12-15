@@ -41,7 +41,17 @@ public final class DepositLedger {
 
         /** Thermal diffusivity of the ground (m²/s). */
         double diffusivity();
+
+        /**
+         * The emissivity and convection a deposit's surface radiates and loses heat with: what the
+         * hot-column list solves its expiries by (radiant heat, P29). The lava's, where the world has lava.
+         */
+        default me.alex4386.typhon.core.lava.LavaConfig surface() {
+            return DEFAULT_SURFACE;
+        }
     }
+
+    private static final me.alex4386.typhon.core.lava.LavaConfig DEFAULT_SURFACE = new me.alex4386.typhon.core.lava.LavaConfig();
 
     /** Told when a column's top moves: the floor block is now {@code topY}. */
     public interface Listener {
@@ -222,6 +232,8 @@ public final class DepositLedger {
     private void forget(int x, int z, Column g) {
         layer.drop(g);
         long col = Keys.column(x, z);
+        HotColumn h = hot.get(col);
+        if (h != null && h.column == g) hot.remove(col);
         owing.remove(col);
         owingTop.remove(col);
         waiting.remove(col);
@@ -307,6 +319,7 @@ public final class DepositLedger {
         g.push((float) thickness, kind, Source.LAVA, (float) silica, (float) frozenC, frozenAtS);
         bookedM += thickness;
         dirty(newKey, region);
+        hot(x, z, g, kind);
         if (g.owed > 0) queue(Keys.column(x, z), topY);
         moved(x, z, topY, belowWater);
     }
@@ -380,6 +393,7 @@ public final class DepositLedger {
             raised++;
         }
         if (first >= g.blockM && g.residualM < 0) g.residualM = 0; // rounding
+        hot(x, z, g, kind);
         if (raised > 0) {
             g.owed += raised;
             queue(Keys.column(x, z), g.topY);
@@ -473,6 +487,97 @@ public final class DepositLedger {
         if (!inFlight.contains(col) && !waiting.contains(col)) owing.add(col);
     }
 
+    // ---- hot columns (radiant heat, P29) ----
+
+    /**
+     * A column whose top deposit still radiates at least {@link me.alex4386.typhon.core.radiant.Radiance#Q_FLOOR}:
+     * its entry, the ρc of the kind booked last, and the clock time it falls under that floor.
+     */
+    private static final class HotColumn {
+        final Column column;
+        final int x, z;
+        final double volumetricHeat, expiryS;
+
+        HotColumn(Column column, int x, int z, double volumetricHeat, double expiryS) {
+            this.column = column;
+            this.x = x;
+            this.z = z;
+            this.volumetricHeat = volumetricHeat;
+            this.expiryS = expiryS;
+        }
+    }
+
+    /** A hot column as {@link #readHot} found it. */
+    public static final class HotRead {
+        public int x, z, topY;
+        public double frozenC, slabM, frozenAtS, volumetricHeat, expiryS;
+    }
+
+    /** Hot columns by column key, and by expiry (an entry replaced or forgotten since is skipped). Memory only: never saved. */
+    private final Long2ObjectOpenHashMap<HotColumn> hot = new Long2ObjectOpenHashMap<>();
+    private final java.util.PriorityQueue<HotColumn> hotExpiry = new java.util.PriorityQueue<>(java.util.Comparator.comparingDouble(h -> h.expiryS));
+
+    /**
+     * A deposit was booked on a column: if it is hotter than the air it is listed until its exitance
+     * falls under the floor, a time solved once here ({@link me.alex4386.typhon.core.radiant.Radiance#depositExpiryS}).
+     */
+    private void hot(int x, int z, Column g, BlockKind kind) {
+        long col = Keys.column(x, z);
+        double ambient = context.ambientC(x, z);
+        if (!(g.frozenC > ambient) || !(g.slabM > 0)) {
+            hot.remove(col);
+            return;
+        }
+        me.alex4386.typhon.core.lava.LavaConfig surface = context.surface();
+        double rhoC = volumetricHeat(kind);
+        double expiry = g.frozenAtS + me.alex4386.typhon.core.radiant.Radiance.depositExpiryS(g.frozenC, g.slabM, context.diffusivity(), rhoC,
+                ambient, surface.emissivity, surface.convectionWPerM2K, me.alex4386.typhon.core.radiant.Radiance.Q_FLOOR);
+        if (!(expiry > context.clockS())) {
+            hot.remove(col);
+            return;
+        }
+        HotColumn h = new HotColumn(g, x, z, rhoC, expiry);
+        hot.put(col, h);
+        hotExpiry.add(h);
+    }
+
+    /** Drops the hot columns whose time is past: called by {@link #drain}, whether anything reads them or not. */
+    public void pruneHot() {
+        if (hotExpiry.isEmpty()) return;
+        double now = context.clockS();
+        while (!hotExpiry.isEmpty() && hotExpiry.peek().expiryS <= now) {
+            HotColumn h = hotExpiry.poll();
+            long col = Keys.column(h.x, h.z);
+            if (hot.get(col) == h) hot.remove(col);
+        }
+    }
+
+    /** Columns listed hot now. */
+    public int hotColumns() {
+        return hot.size();
+    }
+
+    /** The keys of the hot columns now: a copy, for a cursor over several ticks; {@link #readHot} skips those gone since. */
+    public long[] hotKeys() {
+        return hot.keySet().toLongArray();
+    }
+
+    /** A hot column's state, without changing anything; false if it is no longer listed. */
+    public boolean readHot(long col, HotRead out) {
+        HotColumn h = hot.get(col);
+        if (h == null) return false;
+        Column g = h.column;
+        out.x = h.x;
+        out.z = h.z;
+        out.topY = g.topY;
+        out.frozenC = g.frozenC;
+        out.slabM = g.slabM;
+        out.frozenAtS = g.frozenAtS;
+        out.volumetricHeat = h.volumetricHeat;
+        out.expiryS = h.expiryS;
+        return true;
+    }
+
     // ---- writing the owed blocks ----
 
     /** Columns that owe blocks, waiting or parked. */
@@ -514,6 +619,7 @@ public final class DepositLedger {
      * after a restart whose owed columns wait again.
      */
     public void drain(StepBudget budget) {
+        pruneHot();
         if (!toResume.isEmpty()) ground.takeRead(toResume, key -> false, this::resume, budget);
         if (!wanted.isEmpty()) takeWanted(budget);
         if (writer == null) return;

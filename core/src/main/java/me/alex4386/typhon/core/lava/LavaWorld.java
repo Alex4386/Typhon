@@ -177,6 +177,11 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
             public double diffusivity() {
                 return rock.groundConductivityWPerMK / rock.groundHeatCapacityJPerM3K;
             }
+
+            @Override
+            public LavaConfig surface() {
+                return rock;
+            }
         });
         LavaCells cellLayer = new LavaCells(this);
         if (store == null) {
@@ -403,6 +408,12 @@ public final class LavaWorld implements WorldReads.Listener, HeatSource {
     /** Whether any field holds lava on this column, molten or waiting to be written as rock. */
     public boolean taken(int x, int z) {
         return columns.containsKey(Keys.column(x, z));
+    }
+
+    /** Whether molten lava of any field stands on this column (not lava frozen and waiting to be written). */
+    public boolean moltenAt(int x, int z) {
+        Cell cell = columns.get(Keys.column(x, z));
+        return cell != null && cell.rock < 0;
     }
 
     /** The field whose lava is on this column, or null. */

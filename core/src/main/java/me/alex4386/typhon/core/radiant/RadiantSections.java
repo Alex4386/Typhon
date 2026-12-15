@@ -1,0 +1,130 @@
+package me.alex4386.typhon.core.radiant;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import me.alex4386.typhon.core.engine.EngineSet;
+import me.alex4386.typhon.core.platform.Keys;
+
+import java.util.function.LongConsumer;
+
+/**
+ * The block kinds of the sections around the receivers of radiant heat: what shields a receiver near
+ * it (P29). Core keeps no section kinds elsewhere ({@code WorldReads} holds one surface per column).
+ *
+ * <ul>
+ *   <li>Registered with the world's {@link EngineSet}: it sees every section the world serves and keeps
+ *       a copy only of those it wants ({@link #want}).
+ *   <li>Missing sections are asked for through the world's budgeted read queue
+ *       ({@code WorldService.requestSection}); never read here.
+ *   <li>A copy is dropped when a block in it changes, when it unloads and when its chunk unloads, and
+ *       asked for again while still wanted. The core's own writes (lava, deposits) do not drop it (flag).
+ *   <li>At most {@link #CAP} copies, the least recently wanted evicted first.
+ *   <li>Copies are immutable {@code byte[4096]}s of {@code BlockKind} ordinals at {@code Keys.local}:
+ *       a worker reads them as they are.
+ * </ul>
+ *
+ * Used under the world lock.
+ */
+public final class RadiantSections implements EngineSet.Observer {
+    /** Most copies kept: 4096 × 4 KiB = 16 MiB. Chosen. */
+    public static final int CAP = 4096;
+
+    private final LongConsumer request;
+    private final Long2ObjectLinkedOpenHashMap<byte[]> held = new Long2ObjectLinkedOpenHashMap<>();
+    private LongOpenHashSet wanted = new LongOpenHashSet();
+    /** Asked for and not served yet. */
+    private final LongOpenHashSet asked = new LongOpenHashSet();
+    /** Copies taken and evicted since construction. */
+    public long copied, evicted;
+
+    /** @param request asks the world for a bulk read of a section */
+    public RadiantSections(LongConsumer request) {
+        this.request = request;
+    }
+
+    /**
+     * The sections wanted from now on. Copies no longer wanted are dropped; wanted ones held are kept
+     * as the most recently wanted; the rest are asked for, while the copies held and asked for stay
+     * under {@link #CAP}.
+     */
+    public void want(LongOpenHashSet sections) {
+        wanted = sections;
+        for (var it = held.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
+            if (!sections.contains(it.next().getLongKey())) it.remove();
+        }
+        asked.retainAll(sections);
+        for (LongIterator it = sections.iterator(); it.hasNext(); ) {
+            long key = it.nextLong();
+            if (held.containsKey(key)) held.getAndMoveToLast(key);
+            else ask(key);
+        }
+    }
+
+    private void ask(long key) {
+        if (asked.contains(key) || held.size() + asked.size() >= CAP) return;
+        asked.add(key);
+        request.accept(key);
+    }
+
+    /** Wants nothing and holds nothing. */
+    public void clear() {
+        wanted = new LongOpenHashSet();
+        held.clear();
+        asked.clear();
+    }
+
+    @Override
+    public void sectionObserved(long sectionKey, byte[] kinds4096) {
+        if (!wanted.contains(sectionKey)) return;
+        asked.remove(sectionKey);
+        held.putAndMoveToLast(sectionKey, kinds4096.clone());
+        copied++;
+        while (held.size() > CAP) {
+            held.removeFirst();
+            evicted++;
+        }
+    }
+
+    @Override
+    public void blockChanged(int x, int y, int z) {
+        drop(Keys.sectionOf(x, y, z));
+    }
+
+    @Override
+    public void sectionUnloaded(long sectionKey) {
+        drop(sectionKey);
+    }
+
+    /** A chunk unloaded: every copy of its column of sections is dropped. */
+    public void chunkUnloaded(int chunkX, int chunkZ) {
+        if (held.isEmpty()) return;
+        LongOpenHashSet gone = new LongOpenHashSet();
+        for (LongIterator it = held.keySet().iterator(); it.hasNext(); ) {
+            long key = it.nextLong();
+            if (Keys.sectionX(key) == chunkX && Keys.sectionZ(key) == chunkZ) gone.add(key);
+        }
+        for (LongIterator it = gone.iterator(); it.hasNext(); ) drop(it.nextLong());
+    }
+
+    private void drop(long key) {
+        if (held.remove(key) == null) return;
+        asked.remove(key);
+        if (wanted.contains(key)) ask(key);
+    }
+
+    /** Copies held. */
+    public int size() {
+        return held.size();
+    }
+
+    public boolean holds(long sectionKey) {
+        return held.containsKey(sectionKey);
+    }
+
+    /** The copies held now, in a map of their own for a worker: the arrays are never written. */
+    public Long2ObjectOpenHashMap<byte[]> snapshot() {
+        return new Long2ObjectOpenHashMap<>(held);
+    }
+}

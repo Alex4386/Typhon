@@ -119,6 +119,8 @@ public final class WorldRuntime implements AutoCloseable {
     /** What bombs hit besides the ground: the hosts report players' blocks and players here (products plan P5). */
     public final me.alex4386.typhon.core.products.BombTargets bombTargets = new me.alex4386.typhon.core.products.BombTargets();
     public final Diagnostics diagnostics;
+    /** Radiant heat: the hot surfaces, the section copies around receivers, and the flux each receiver gets (products P29). */
+    public final me.alex4386.typhon.core.radiant.RadiantField radiant;
     /**
      * The world's own jobs: passes over its simulation too large for one tick (reports, ...), run at
      * the end of each {@link #tick} with what the engines and inspect left of the slice (at least an
@@ -431,6 +433,8 @@ public final class WorldRuntime implements AutoCloseable {
             }
         }));
         this.inspect = new Inspector(this, fields, feed);
+        this.radiant = new me.alex4386.typhon.core.radiant.RadiantField(new RadiantWorld());
+        engines.observe(radiant.sections);
         if (store != null) clockS = store.world().clockS();
         lava.clock(clockS);
     }
@@ -807,6 +811,8 @@ public final class WorldRuntime implements AutoCloseable {
         // the game tests, so they stay until the tick guard says how to re-tune them (flag).
         left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
         bombDisplay.tick(tickCount);
+        // before the world's jobs: a source pass it starts gets this tick's share
+        radiant.tick();
         displays.tick(tickCount, budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
         if (jobs.pending() > 0) {
             left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
@@ -997,6 +1003,7 @@ public final class WorldRuntime implements AutoCloseable {
 
     public void chunkUnloaded(int cx, int cz) {
         reads.chunkUnloaded(cx, cz);
+        radiant.sections.chunkUnloaded(cx, cz);
         products.deposits().chunkUnloaded(cx, cz);
         cells.columnUnloaded(cx, cz);
         int min = world.minY(), max = world.maxY();
@@ -1008,6 +1015,81 @@ public final class WorldRuntime implements AutoCloseable {
     public void sectionUnloaded(int sx, int sy, int sz) {
         reads.sectionUnloaded(sx, sy, sz);
         engines.sectionUnloaded(Keys.section(sx, sy, sz));
+    }
+
+    /** What the radiant field reads of this world, on its thread under its lock. */
+    private final class RadiantWorld implements me.alex4386.typhon.core.radiant.RadiantField.World {
+        private final me.alex4386.typhon.core.atmos.Atmosphere.Sample sample = new me.alex4386.typhon.core.atmos.Atmosphere.Sample();
+
+        @Override
+        public double clockS() {
+            return lava.clockS();
+        }
+
+        @Override
+        public long tickCount() {
+            return tickCount;
+        }
+
+        @Override
+        public LavaWorld lava() {
+            return lava;
+        }
+
+        @Override
+        public GeoScale scaleAt(int x, int z) {
+            ScaleDomain domain = domainAt(x, z);
+            return domain == null ? null : domain.scale;
+        }
+
+        @Override
+        public int floorY(int x, int z) {
+            return reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN ? reads.floorY(x, z, HostWorld.UNKNOWN) : HostWorld.UNKNOWN;
+        }
+
+        @Override
+        public void vents(me.alex4386.typhon.core.radiant.RadiantField.VentSink sink) {
+            for (WorldVolcano volcano : volcanoes.values()) {
+                for (WorldVolcano.Vent vent : volcano.vents()) {
+                    me.alex4386.typhon.core.plumbing.ConduitState c = volcano.plumbing.conduit(vent.name());
+                    if (c == null || !c.system.erupting || c.lastOutput == null || !(c.lastOutput.fountainHeightM > 0)) continue;
+                    double exitK = c.lastOutput.exitTemperatureK;
+                    if (!(exitK > 0)) exitK = (c.magma() != null ? c.magma() : volcano.plumbing.site().supply).temperatureK();
+                    sink.vent(vent.x(), volcano.ventFloor(vent) + 1, vent.z(), c.radiusM, c.lastOutput.fountainHeightM, exitK,
+                            airC(vent.x(), vent.z()), volcano.scale());
+                }
+            }
+        }
+
+        @Override
+        public me.alex4386.typhon.core.terrain.TerrainView terrain() {
+            return terrain.snapshot();
+        }
+
+        @Override
+        public void air(int x, int y, int z, double[] out) {
+            ScaleDomain domain = domainAt(x, z);
+            double heightM = domain == null ? 0 : domain.scale.elevationM(y);
+            double clock = lava.clockS();
+            atmosphere.sample(x, z, heightM, clock == clock ? clock : 0, sample);
+            out[0] = sample.temperatureK - 273.15;
+            out[1] = sample.humidity;
+        }
+
+        @Override
+        public void requestSection(long sectionKey) {
+            service.requestSection(sectionKey, 1);
+        }
+
+        @Override
+        public JobScheduler jobs() {
+            return jobs;
+        }
+
+        @Override
+        public java.util.concurrent.Executor workers() {
+            return me.alex4386.typhon.core.job.WorkerPool.shared();
+        }
     }
 
     // ---- saving ----

@@ -1391,6 +1391,80 @@ public final class LavaField {
         return i < active.size() ? active.get(i) : heap[i - active.size()];
     }
 
+    // --- read-only access (radiant heat, P29) ---
+
+    /** A molten column as {@link #readMolten} found it: never cooled by the read. */
+    public static final class MoltenRead {
+        public int x, z;
+        /** The floor block the lava stands on, and the Y of the top face of its highest shown block. */
+        public int base, topY;
+        /** Lava in the column, crust included (m); core (°C); crust (m); air over it (°C). */
+        public double h, coreC, crustM, airC;
+        /** The column stands under water. */
+        public boolean wet;
+    }
+
+    /**
+     * The column keys of this field's molten cells now: a copy, for a cursor that goes on over several
+     * ticks. Cells gone by the time a key is read are skipped by {@link #readMolten}.
+     */
+    public long[] moltenKeys() {
+        long[] keys = new long[liveCells];
+        for (int i = 0; i < liveCells; i++) {
+            Cell cell = molten(i);
+            keys[i] = Keys.column(cell.x, cell.z);
+        }
+        return keys;
+    }
+
+    /**
+     * The molten cell of a column as it stands, without cooling a sleeping one (unlike {@link #thicknessM}
+     * and the other readers): reading changes nothing, so a run that reads is bit-identical to one that
+     * does not. A sleeping cell reads as of its last turn. False if the column holds no molten lava of
+     * this field.
+     */
+    public boolean readMolten(long columnKey, MoltenRead out) {
+        Cell cell = lava.columns.get(columnKey);
+        if (cell == null || cell.field != this || cell.rock >= 0) return false;
+        out.x = cell.x;
+        out.z = cell.z;
+        out.base = cell.base;
+        out.topY = cell.base + 1 + cell.shown;
+        out.h = cell.h;
+        out.coreC = cell.t;
+        out.crustM = cell.crust;
+        out.airC = cell.airC == cell.airC ? cell.airC : lava.ambientC(cell.x, cell.z);
+        out.wet = underWater(cell);
+        return true;
+    }
+
+    /**
+     * A hash of the field's simulated state: its clock and totals and every molten cell's lava, heat,
+     * crust and cooling schedule. Two runs that did the same give the same hash; for tests that a reader
+     * changed nothing.
+     */
+    public long stateHash() {
+        long hash = 0x9E3779B97F4A7C15L;
+        hash = mix(hash, seconds, debt, eruptedM3, solidifiedM3, residualM3, groundLossJ, standingM);
+        hash = mix(hash, coolCalls, placedBlocks, liveCells, active.size());
+        for (int i = 0; i < liveCells; i++) {
+            Cell c = molten(i);
+            hash = mix(hash, c.x, c.z, c.asleep ? 1 : 0, c.due);
+            hash = mix(hash, c.h, c.t, c.crust, c.age, c.cooledAt, c.growth, c.cooling, c.airC, c.groundJ);
+        }
+        return hash;
+    }
+
+    private static long mix(long hash, double... values) {
+        for (double v : values) hash = (hash ^ Double.doubleToLongBits(v)) * 0x100000001B3L + 0x632BE59BD9B4E019L;
+        return hash;
+    }
+
+    private static long mix(long hash, long... values) {
+        for (long v : values) hash = (hash ^ v) * 0x100000001B3L + 0x632BE59BD9B4E019L;
+        return hash;
+    }
+
     // --- persistence ---
 
     /** The field's clock less the time a molten cell has been cooled up to: what a sleeping cell still owes (s). */

@@ -106,6 +106,39 @@ public final class Radiance {
         return Math.min(halfSpace, DepositLedger.slabTemperatureC(frozenC, slabM, elapsedS, diffusivity, airC) + ZERO_C);
     }
 
+    /**
+     * Net exitance under which a surface is left out of the source set (W/m²): a tenth of the no-harm
+     * level 1.6 kW/m² (LaChance et al. 2009, p. 7). Chosen. A planar receiver gets at most the largest
+     * exitance it sees, so what is left out costs at most this at any receiver.
+     */
+    public static final double Q_FLOOR = 160;
+
+    /**
+     * Seconds after it was laid that a deposit's net exitance falls under {@code floor}
+     * ({@link #depositSurfaceK}, at {@code emissivity} into air at {@code airC}): by bisection on the
+     * logarithm of the time, as the surface only cools. 0 for a deposit under the floor when laid;
+     * at most 1e13 s.
+     */
+    public static double depositExpiryS(double frozenC, double slabM, double diffusivity, double volumetricHeat, double airC,
+            double emissivity, double convection, double floor) {
+        double air = airC + ZERO_C;
+        if (!(netExitance(emissivity, frozenC + ZERO_C, air) >= floor)) return 0;
+        double lo = 1e-3, hi = 1;
+        while (hi < 1e13 && netExitance(emissivity, depositSurfaceK(frozenC, slabM, hi, diffusivity, volumetricHeat, airC, emissivity,
+                convection), air) >= floor) {
+            lo = hi;
+            hi *= 16;
+        }
+        if (hi >= 1e13) return 1e13;
+        for (int i = 0; i < 48; i++) {
+            double mid = Math.sqrt(lo * hi);
+            if (netExitance(emissivity, depositSurfaceK(frozenC, slabM, mid, diffusivity, volumetricHeat, airC, emissivity, convection),
+                    air) >= floor) lo = mid;
+            else hi = mid;
+        }
+        return hi;
+    }
+
     // ---- air ----
 
     /** Fit range of Wayne's transmissivity in air temperature (K) (Johnson 1992); outside it the air is clamped (chosen). */

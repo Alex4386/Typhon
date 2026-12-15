@@ -2355,8 +2355,14 @@ Full build and tick guard, 2026-12-15:
 Owner request, 2026-12-15: radiant heat from lava, switchable off as a gameplay option, on by
 default. Design written 2026-12-15, revised the same day after review.
 
-Built so far: R1, the pure physics (`heat/SurfaceBalance`, `radiant/Radiance`, `RadianceTest`).
-No source set, receivers, harm, ignition or settings yet.
+Built so far:
+
+- R1, the pure physics (`heat/SurfaceBalance`, `radiant/Radiance`, `RadianceTest`).
+- R2, the source set, section store, reach, shielding and receiver flux (`radiant/RadianceSources`,
+  `RadiantSections`, `RadiantField` on `WorldRuntime.radiant`, `RadiantFieldTest`). It does nothing
+  in a running world yet: its gate is off until R3 and R4 wire the settings.
+
+No harm, ignition or settings yet.
 
 Research: `typhon-papers/RadiantHeat-lava-radiance-summary.md`,
 `RadiantHeat-thresholds-summary.md`, `RadiantHeat-originals-notes.md`, `Flynn1992-thesis-notes.md`
@@ -2440,6 +2446,8 @@ about 970 °C). So each source takes its surface from its own state:
   - Cut into segments in metres, one block's height by the source's `GeoScale`, with a last
     partial segment so they add up to `fountainHeightM`. Each is a far-field patch with projected
     area 2 r Δh sin θ. Near a fountain (d < 2 r) this is an estimate; B-32 would be exact.
+  - R2 test: a 47 m fountain of radius 5 m at 1100 °C gives 191 W/m² at 300 m, 0.5 % under the
+    far field of the whole cylinder (192 W/m²).
 - **Hot deposits** (bombs and spatter now, PDC deposits when P11 books them): the ledger's
   per-column `frozenC`, `slabM`, `frozenAtS`.
   - While √(π κ t) < slabM, the surface sits where the half-space conduction
@@ -2461,6 +2469,8 @@ about 970 °C). So each source takes its surface from its own state:
     off. Memory only: not saved and not in the state hash.
   - A hot column is skipped while a molten `LavaField` cell covers it or its top is under the
     current floor.
+  - Built in R2: the ρc kept with a hot column is that of the kind booked last. Its expiry is
+    solved by `Radiance.depositExpiryS`; the ledger prunes in `drain` (`pruneHot`).
 - Not sources: warm ground of the heat field. `FieldView.groundC` is a 40 m cell value, not a
   surface temperature; hot ground still burns by contact (`effects.burn`).
 
@@ -2488,8 +2498,16 @@ Core builds one coarse source set per world, `radiant/RadianceSources`, immutabl
     at most q_floor at any receiver.
 - One pass per real second at most, and only while either switch is on and a lava field, a hot
   column or an erupting vent exists.
-- The switches reach the job through a public gate on `RadiantField` (a supplier given at
-  construction), which R3 and R4 point at the settings.
+- The switches reach the job through a public gate on `RadiantField`, which R3 and R4 point at the
+  settings.
+- Built in R2 (changed from the design above):
+  - The gate is one public `BooleanSupplier` field, "either switch on", false until R3 and R4.
+  - A lava top lies at the top face of the cell's highest shown block. The geometry is that of the
+    blocks, so lava drawn thicker than it is (`scale.lavaDisplayThickness`) radiates from its drawn
+    top. Flag.
+  - Results of the test field (64 × 64 cells of 5 m, core 1100 °C, crust 1 cm, so E about
+    26 kW/m²): 21 kW/m² 12.5 m above its middle; the reach left out at most 4 W/m² against the full
+    sum, and a receiver beyond reach cost one probe.
 
 #### Reach
 
@@ -2501,6 +2519,10 @@ No fixed radius. A receiver visits the occupied patches in order of distance:
   unvisited one (far-field bound with cos = 1, τ = 1).
 - The search stops when that bound is under q_floor. So the flux left out is at most q_floor.
 - A receiver whose first bound (all power, nearest patch) is under q_floor costs one probe.
+- Built in R2: distances in the bound are horizontal, to the boxes the nodes' elements cover, in
+  blocks times the least metres per block of any source. That is never longer than the real
+  distance, so the bound holds. A receiver whose first bound is under the floor gets no rays, no
+  sections and no air sample: its result is 0.
 - Example (our calc): one 10 m cell at 1000 °C has E = 141 kW/m², P = 14 MW. It reaches the no-harm
   level 1.6 kW/m² at about 46 m with τ, the floor at about 135 m.
 
@@ -2511,9 +2533,14 @@ No fixed radius. A receiver visits the occupied patches in order of distance:
   or patch. **Chosen**.
 - Rays are traced block by block through the radiant section store (below) near the receiver,
   and through a heightfield everywhere else:
-  - `TerrainView.heldY` where the terrain view holds the column, else `WorldReads`' floor for a
-    cached column;
-  - where neither exists, the ray counts as open. An upper bound. Flag.
+  - `TerrainView.heldY` of a terrain snapshot taken with the batch;
+  - where it does not hold the column, the ray counts as open. An upper bound. Flag.
+  - Changed in R2: the design also named `WorldReads`' floor. The rays run on a worker, and
+    `WorldReads` may only be read on the world's thread. The terrain model already takes its heights
+    from the cached floors (`Terrain.sources`), so the snapshot holds them.
+- Changed in R2: a far patch's ray starts at its power-weighted centre, raised to the highest top
+  in the patch. From the centre's own height it could start inside the lava block of a higher cell.
+  Fountain segments always take one ray each; they are few.
 - Opaque: every solid kind, water, LAVA and MOLTEN_CRUST, and VEGETATION.
   - Both hosts put every burnable block into VEGETATION (logs, planks, wool, doors), so it must
     shield. Leaves and grass shield too, where in truth a canopy would in part. **Chosen**.
@@ -2535,6 +2562,12 @@ Core keeps no section kinds (`WorldReads` holds one surface per column), so P29 
   asked for again while still wanted.
 - Hard cap of 4096 sections (16 MB), least-recently-used eviction. **Chosen**.
 - Copies are immutable `byte[4096]`s, handed to the worker as they are.
+- Built in R2:
+  - Each batch replaces the wanted set. Copies no longer wanted are dropped then.
+  - New sections are asked for only while the copies held and asked for stay under the cap.
+  - The core's own block writes (lava, deposits) do not drop a copy: `blockChanged` is for changes
+    by others. A copy near new lava shows the blocks as they were read. Flag.
+  - The store is an `EngineSet.Observer`, a new hook next to the engines.
 
 #### Receivers
 
@@ -2542,6 +2575,8 @@ Core keeps no section kinds (`WorldReads` holds one surface per column), so P29 
   any region thread. Requests in one block are merged into one.
 - Each world tick, if requests wait and no batch is in flight, a worker computes them against the
   current source set and section store.
+  - Built in R2: the air temperature and humidity at each receiver are sampled on the world's
+    thread when the batch starts.
   - A batch is split into tasks of at most a fixed number of ray steps (**chosen**), each its own
     submission, so other `SnapshotJob`s interleave in the pool.
   - Each batch publishes a fresh immutable map of its own keys, by volatile swap. A key not
@@ -2555,6 +2590,8 @@ Core keeps no section kinds (`WorldReads` holds one surface per column), so P29 
 - Skin flux of an entity: the element on its hottest side.
   - Computed as the larger of |Σ q_i ŝ_i| (exact when all sources lie on one side) and the
     largest of the six axis-aligned faces, each by its own view factor (B-3, B-4 or far).
+  - Built in R2: Σ q_i ŝ_i is the vector of the differences of opposite faces (+x − −x, and so on).
+    For a source in the far form this is q_i ŝ_i exactly.
   - Never more than the largest E in view. **Chosen** receiver model.
 - A block face uses its own normal.
 
@@ -2678,6 +2715,8 @@ Pure core class `radiant/RadiantIgnition`; bookkeeping in a world job; fire plac
   its later steps.)
 - Both switches off: no source job, no requests, no candidate scan, no events. The section store
   wants nothing.
+- Built in R2: `LavaField.readMolten` reads a cell without `coolTo`; `LavaField.stateHash` hashes
+  the field's state for these tests.
 - Either off alone: that half does nothing; the other half's work is read-only or host-only.
 - Turning a switch off clears its state, so turning it on starts clean:
   - `effects.radiantHarm` off: the hosts clear their dose maps;

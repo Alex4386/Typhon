@@ -20,6 +20,26 @@ public final class EngineSet {
      */
     static final double FLOOR = 0.25;
     private final ArrayList<Engine> engines = new ArrayList<>();
+    private final ArrayList<Observer> observers = new ArrayList<>();
+
+    /**
+     * Something that is not an engine but keeps copies of sections the world serves: told of the same
+     * reads, changes and unloads as the engines, after them. It never steps.
+     */
+    public interface Observer {
+        /** A block changed by something else than the core's own writes. */
+        void blockChanged(int x, int y, int z);
+
+        /** A bulk read was served ({@link Engine#sectionObserved}): the array is reused, copy what is kept. */
+        void sectionObserved(long sectionKey, byte[] kinds4096);
+
+        void sectionUnloaded(long sectionKey);
+    }
+
+    /** Registers an observer of the sections served and changed. */
+    public void observe(Observer observer) {
+        observers.add(observer);
+    }
     private double[] shares = new double[0];
     private long[] lastNanos = new long[0], avgNanos = new long[0];
     private final StepBudget budget = new StepBudget(0);
@@ -105,14 +125,17 @@ public final class EngineSet {
 
     public void blockChanged(int x, int y, int z) {
         for (int i = 0; i < engines.size(); i++) engines.get(i).blockChanged(x, y, z);
+        for (int i = 0; i < observers.size(); i++) observers.get(i).blockChanged(x, y, z);
     }
 
     public void sectionObserved(long sectionKey, byte[] kinds4096) {
         for (int i = 0; i < engines.size(); i++) engines.get(i).sectionObserved(sectionKey, kinds4096);
+        for (int i = 0; i < observers.size(); i++) observers.get(i).sectionObserved(sectionKey, kinds4096);
     }
 
     public void sectionUnloaded(long sectionKey) {
         for (int i = 0; i < engines.size(); i++) engines.get(i).sectionUnloaded(sectionKey);
+        for (int i = 0; i < observers.size(); i++) observers.get(i).sectionUnloaded(sectionKey);
     }
 
     public void beforeSave() {
