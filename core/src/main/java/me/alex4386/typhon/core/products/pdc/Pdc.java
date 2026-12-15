@@ -1,0 +1,661 @@
+package me.alex4386.typhon.core.products.pdc;
+
+import me.alex4386.typhon.core.deposit.DepositGround;
+import me.alex4386.typhon.core.deposit.DepositLedger;
+import me.alex4386.typhon.core.job.ResumableJob;
+import me.alex4386.typhon.core.job.StepBudget;
+import me.alex4386.typhon.core.physics.Column;
+import me.alex4386.typhon.core.physics.ConduitConfig;
+import me.alex4386.typhon.core.physics.VentOutput;
+import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.platform.HostWorld;
+import me.alex4386.typhon.core.plumbing.ConduitState;
+import me.alex4386.typhon.core.plumbing.PdcListener;
+import me.alex4386.typhon.core.plumbing.PlumbingEvent;
+import me.alex4386.typhon.core.products.ApplyQueue;
+import me.alex4386.typhon.core.products.Solvers;
+import me.alex4386.typhon.core.products.Tephra;
+import me.alex4386.typhon.core.settings.GeoScale;
+import me.alex4386.typhon.core.terrain.TerrainView;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.TreeMap;
+
+/**
+ * Dense pyroclastic density currents in the world (products plan P11): a vent's collapse, in release phases, solved off
+ * the tick by {@link DenseLayer} over the ground as the terrain model holds it, and booked into the deposit ledger and the
+ * heat field at each cell's arrival.
+ *
+ * <p>Phases, like the tephra's ({@link Tephra}): each erupting step adds its collapse solids to the vent's open phase.
+ * The column's collapse is {@code pdc − domeCollapse} with its gas taken out ({@link VentOutput#exitGasFraction}); the
+ * dome-collapse shortcut ({@link VentOutput#domeCollapseKgPerS}) is taken as solids. A phase closes when the rate or the
+ * collapse height moves by {@link Tephra#HEIGHT_CHANGE} from where it began, or after {@link Tephra#PHASE_S}.
+ *
+ * <p>A closed phase asks the terrain for its reach ({@link #reachBlocks}) and takes its snapshot in budgeted pieces
+ * through {@link Solvers} (one in flight per vent): the heights averaged over each cell of
+ * {@link DenseLayer#BLOCKS_PER_CELL}², the deposits the ledger owes and has not written yet, and the standing water.
+ * Heights are the terrain's tiles where it holds them, else what {@link World#surfaceY} works out from the observed
+ * surface; the phase does not wait for the terrain (flag: a round over a reach of a hundred tiles did not finish in
+ * 6000 ticks of the tick guard, and only heights are read). Phases closed while one solves merge, past
+ * {@link Tephra#MAX_WAITING}; none is dropped.
+ *
+ * <p>Results are taken up in the order their phases closed. A cell's deposit is booked when the world's clock reaches
+ * its arrival ({@code startS} of its phase + the solver's arrival), at once where that is past, and only once no phase
+ * still open or unsolved could book before it: the ledger gets the same layers in the same order whatever the workers'
+ * speed. Each block column of the cell takes the cell's thickness.
+ *
+ * <ul>
+ * <li>Kind: {@code TUFF} where the current is hotter than {@link #WELDING_C} on land; else lapilli as {@code PUMICE}
+ * lighter than water and {@code SCORIA} otherwise, and ash as {@code ASH} by silica, split by the share of the
+ * conduit's sizes coarser than 2 mm. Under water nothing welds (flag): it is quenched.</li>
+ * <li>Heat: on land the deposit's sensible heat above the air goes into {@code HeatField.addSurfaceHeat} as it is
+ * booked. Under water it would go to the water (steam, P12): not booked here (flag).</li>
+ * </ul>
+ *
+ * <p>Books (kg of solids): collapsed = booked on land + booked under water + left the domain + still moving when the
+ * solver's time ran out + failed + rounded + in phases and waiting cells ({@link #inFlightKg}).
+ *
+ * <p>Used on the world's thread only, but for {@link #compute}, which is pure.
+ */
+public final class Pdc implements PdcListener {
+    /** What the phases read and write of the world. */
+    public interface World {
+        double clockS();
+
+        /** Asks the terrain model for a rectangle of columns (inclusive). */
+        void require(int x0, int z0, int x1, int z1);
+
+
+        /** The terrain as it is now: immutable, read off the thread. */
+        TerrainView terrain();
+
+        /**
+         * Whether what the surface model knows around a rectangle (inclusive) is still on disk: its read is started,
+         * and asking for those columns now would wait for the disk.
+         */
+        boolean onDisk(int x0, int z0, int x1, int z1);
+
+        /** Top of the ground at a column (blocks) where the terrain's view does not hold it. */
+        double surfaceY(int x, int z);
+
+        /** Whether water stands on a column, as last observed. */
+        boolean wet(int x, int z);
+
+        /** The best known floor of a column now: the world reads' where they hold it, else the terrain's; UNKNOWN where only estimated. */
+        int floorY(int x, int z);
+
+        /** Air temperature over a column (°C). */
+        double airC(int x, int z);
+
+        /** Heat arriving on the surface of a column (J). */
+        void heat(int x, int z, double joules);
+
+        /** {@code scale.ashDisplayThickness} (m). */
+        double displayM();
+    }
+
+    /**
+     * Temperature above which a dense current's deposit welds into tuff (°C): the middle of the 600–750 °C the plan
+     * takes from Quane &amp; Russell 2005 (not read, <b>verify</b>). A flag: welding also needs load and time, and the
+     * current's temperature here is its vent temperature, with no cooling by the air it took in.
+     */
+    public static final double WELDING_C = 675;
+    /**
+     * ΔH/L of block-and-ash flows against volume: 0.11 V^−0.14, V in km³ (the global FlowDat regression of Ogburn &amp;
+     * Calder 2017, eq. 2, read).
+     */
+    public static final double MOBILITY_COEFF = 0.11, MOBILITY_EXPONENT = -0.14;
+    /**
+     * The reach is the energy line at this share of that ΔH/L (flag): the regression is a mean (R² 0.61) and its
+     * prediction band is not printed, so the square is made twice as long as the mean flow would run.
+     */
+    public static final double MOBILITY_MARGIN = 0.5;
+    /** Most blocks a phase's square reaches from the vent on each side (a work and storage bound, flagged): 8 terrain tiles. */
+    public static final int MAX_REACH_BLOCKS = 512;
+    /** Fewest blocks it reaches: the entry ring and a few cells around it (numerical). */
+    public static final int MIN_REACH_BLOCKS = 4 * DenseLayer.BLOCKS_PER_CELL;
+    /** Longest the solver follows a phase's flow after its source stops (s; a work bound, flagged): what still moves then is booked unsettled. */
+    public static final double MAX_FLOW_S = 3600;
+    /** Water density (kg/m³): lapilli lighter than it are pumice, as {@code AshDeposits} has it. */
+    static final double WATER_DENSITY = 1000;
+
+    record VentKey(long uid, String vent) {}
+
+    /** Mass-weighted values of a phase, as sums of mass × value. */
+    static final int W_HEIGHT = 0, W_TEMP = 1, W_DENSITY = 2, W_HEAT = 3, W_SILICA = 4, W_LAPILLI = 5, WEIGHTS = 6;
+
+    /**
+     * A closed phase.
+     *
+     * @param seq the order phases closed in
+     * @param massKg solids released
+     * @param weighted sums of mass × value ({@code W_*})
+     */
+    record Input(long seq, VentKey vent, int ventX, int ventY, int ventZ, GeoScale scale, double startS, double endS, double massKg,
+                 double[] weighted) {
+        double w(int i) {
+            return massKg > 0 ? weighted[i] / massKg : 0;
+        }
+
+        Input merge(Input b) {
+            double[] w = new double[WEIGHTS];
+            for (int i = 0; i < WEIGHTS; i++) w[i] = weighted[i] + b.weighted[i];
+            return new Input(seq, vent, ventX, ventY, ventZ, scale, startS, b.endS, massKg + b.massKg, w);
+        }
+
+        /** Bulk density of the current (kg/m³). */
+        double bulkDensity() {
+            return DenseLayer.bulkDensity(w(W_DENSITY));
+        }
+    }
+
+    /** A vent's phase while steps add to it. */
+    static final class Open {
+        final VentKey key;
+        final int ventX, ventY, ventZ;
+        final GeoScale scale;
+        final double startS, rateRef, heightRef;
+        double endS, massKg;
+        final double[] weighted = new double[WEIGHTS];
+
+        Open(VentKey key, int ventX, int ventY, int ventZ, GeoScale scale, double startS, double rateRef, double heightRef) {
+            this.key = key;
+            this.ventX = ventX;
+            this.ventY = ventY;
+            this.ventZ = ventZ;
+            this.scale = scale;
+            this.startS = startS;
+            this.rateRef = rateRef;
+            this.heightRef = heightRef;
+        }
+    }
+
+    /** A phase's square: its grid's corner block and its size in cells. */
+    record Square(int originX, int originZ, int nx, int nz) {
+        int x1() {
+            return originX + nx * DenseLayer.BLOCKS_PER_CELL - 1;
+        }
+
+        int z1() {
+            return originZ + nz * DenseLayer.BLOCKS_PER_CELL - 1;
+        }
+    }
+
+    /** What a phase's solver needs: the phase, its square, and the terrain it was taken over. */
+    record Snapshot(Input phase, Square square, TerrainView view, float[] ground, boolean[] water) {}
+
+    /** A phase's flow: the solver's result, its cells in booking order, and what the books need. */
+    static final class Result implements ApplyQueue.Result {
+        final Input input;
+        final Square square;
+        final TerrainView view;
+        final DenseLayer.Result flow;
+        /** Cells with something to book, by arrival then index. */
+        final int[] order;
+        /** Mass of the deposit fields as booked (kg): on land and under water, from the float fields. */
+        final double landKg, waterKg;
+        final boolean failed;
+        Pdc into;
+
+        Result(Input input, Square square, TerrainView view, DenseLayer.Result flow, int[] order, double landKg, double waterKg, boolean failed) {
+            this.input = input;
+            this.square = square;
+            this.view = view;
+            this.flow = flow;
+            this.order = order;
+            this.landKg = landKg;
+            this.waterKg = waterKg;
+            this.failed = failed;
+        }
+
+        @Override
+        public Object source() {
+            return input.vent;
+        }
+
+        @Override
+        public ApplyQueue.Result merge(ApplyQueue.Result later) {
+            return new Batch(this, later);
+        }
+
+        @Override
+        public boolean apply(StepBudget budget) {
+            into.arrived.put(input.seq, this);
+            budget.work(1);
+            return true;
+        }
+
+        /** World time a cell is booked at (s): its arrival, or the solver's end for a deposit thinner than the inundation filter. */
+        double atS(int cell) {
+            float a = flow.arrivalS()[cell];
+            return input.startS + (Float.isNaN(a) ? flow.endS() : a);
+        }
+    }
+
+    /** Two results of a vent that waited in the apply queue together: handed over as they are. */
+    record Batch(ApplyQueue.Result a, ApplyQueue.Result b) implements ApplyQueue.Result {
+        @Override
+        public Object source() {
+            return a.source();
+        }
+
+        @Override
+        public ApplyQueue.Result merge(ApplyQueue.Result later) {
+            return new Batch(this, later);
+        }
+
+        @Override
+        public boolean apply(StepBudget budget) {
+            a.apply(budget);
+            b.apply(budget);
+            return true;
+        }
+    }
+
+    /** A taken-up result whose cells are being booked. */
+    static final class Booking {
+        final Result r;
+        int next, column;
+
+        Booking(Result r) {
+            this.r = r;
+        }
+
+        double atS() {
+            return r.atS(r.order[next]);
+        }
+    }
+
+    private final Solvers solvers;
+    private final DepositLedger ledger;
+    private final World world;
+    private Events events = (uid, e) -> {};
+    private final LinkedHashMap<VentKey, Open> open = new LinkedHashMap<>();
+    private final LinkedHashMap<VentKey, ArrayDeque<Input>> waiting = new LinkedHashMap<>();
+    /** Closed phases not taken up yet, by seq: their start (s). */
+    private final TreeMap<Long, Double> unsolved = new TreeMap<>();
+    /** Results come back, waiting their turn. */
+    final HashMap<Long, Result> arrived = new HashMap<>();
+    private final PriorityQueue<Booking> booking = new PriorityQueue<>(
+            Comparator.<Booking>comparingDouble(Booking::atS).thenComparingLong(b -> b.r.input.seq));
+    private long nextSeq;
+
+    /** Books since this was made (kg of solids): collapsed into phases; booked on land and under water; left the domain; still moving at the solver's limit. */
+    public double collapsedKg, bookedKg, underWaterKg, leftKg, unsettledKg;
+    /** Phases whose solver failed (their mass), and the solvers' rounding of the deposit fields to floats (kg, either sign). */
+    public double failedKg, roundedKg;
+    /** In phases (open, waiting, solving, not taken up) and in cells not booked yet (kg). */
+    public double phaseKg, pendingKg;
+    /** Phases closed, merged while waiting, flows taken up, failures, cells booked, flows that started. */
+    public long phases, phasesMerged, flows, failures, cellsBooked, started;
+    /** Heat given to the ground (J). */
+    public double heatJ;
+    /** The most closed phases waiting at once. */
+    public int peakWaiting;
+
+    public Pdc(Solvers solvers, DepositLedger ledger, World world) {
+        this.solvers = solvers;
+        this.ledger = ledger;
+        this.world = world;
+    }
+
+    @Override
+    public void events(Events events) {
+        this.events = events == null ? (uid, e) -> {} : events;
+    }
+
+    /** Collapse not booked yet (kg): in phases and in cells waiting for their time. */
+    public double inFlightKg() {
+        return phaseKg + pendingKg;
+    }
+
+    /** Closed phases waiting for a solver now. */
+    public int waiting() {
+        int n = 0;
+        for (ArrayDeque<Input> q : waiting.values()) n += q.size();
+        return n;
+    }
+
+    /** Whether anything is still to be solved or booked. */
+    public boolean busy() {
+        return !open.isEmpty() || !unsolved.isEmpty() || !booking.isEmpty();
+    }
+
+    // ---- steps of the vents ----
+
+    @Override
+    public void step(long uid, ConduitState c, VentOutput out, ConduitConfig config, double dtS, GeoScale scale) {
+        if (!(dtS > 0)) return;
+        double dome = Math.max(0, out.domeCollapseKgPerS), columnPart = Math.max(0, out.pdcKgPerS - dome);
+        double columnSolids = columnPart * (1 - Math.clamp(out.exitGasFraction, 0, 1));
+        double rate = columnSolids + dome;
+        if (!(rate > 0)) return;
+        Column.Result col = out.column;
+        // the collapsing column falls from where the jet stalls; the dome shortcut slumps from the vent (flag)
+        double height = col != null ? Math.max(0, col.collapseM()) * columnSolids / rate : 0;
+        double tempK = out.columnTemperatureK > 0 ? out.columnTemperatureK : out.exitTemperatureK;
+        double median = out.columnGrainMedianM > 0 ? out.columnGrainMedianM : out.grainMedianM;
+        add(uid, c.vent, c.ventX, c.ventY, c.ventZ, scale, dtS, rate, height, tempK - 273.15, config.clastDensityKgPerM3,
+                config.clastHeatCapacityJPerKgK, c.magma().silicaWt(), lapilliShare(median, out.grainSigmaPhi));
+    }
+
+    /**
+     * Adds a step's collapse to its vent's open phase, closing the phase first where the rate or the height moved too far.
+     *
+     * @param rateKgPerS solids collapsing
+     * @param heightM height they fall from
+     */
+    void add(long uid, String vent, int x, int y, int z, GeoScale scale, double dtS, double rateKgPerS, double heightM, double tempC,
+             double clastDensity, double heatCapacity, double silicaWt, double lapilli) {
+        double now = world.clockS(), mass = rateKgPerS * dtS;
+        VentKey key = new VentKey(uid, vent);
+        Open o = open.get(key);
+        if (o != null && (Math.abs(rateKgPerS - o.rateRef) > Tephra.HEIGHT_CHANGE * o.rateRef
+                || Math.abs(heightM - o.heightRef) > Tephra.HEIGHT_CHANGE * o.heightRef || o.ventX != x || o.ventZ != z || !o.scale.equals(scale))) {
+            close(o);
+            o = null;
+        }
+        if (o == null) {
+            o = new Open(key, x, y, z, scale, now - dtS, rateKgPerS, heightM);
+            open.put(key, o);
+        }
+        o.endS = now;
+        o.massKg += mass;
+        collapsedKg += mass;
+        phaseKg += mass;
+        o.weighted[W_HEIGHT] += mass * heightM;
+        o.weighted[W_TEMP] += mass * tempC;
+        o.weighted[W_DENSITY] += mass * clastDensity;
+        o.weighted[W_HEAT] += mass * heatCapacity;
+        o.weighted[W_SILICA] += mass * silicaWt;
+        o.weighted[W_LAPILLI] += mass * lapilli;
+    }
+
+    /** Closes every open phase now (tests). */
+    void flush() {
+        for (Open o : new ArrayList<>(open.values())) close(o);
+    }
+
+    /**
+     * Mass share of a log-normal size distribution (median {@code medianM}, sorting {@code sigmaPhi} in φ) coarser than
+     * 2 mm (φ ≤ −1): Φ((−1 − φ₅₀) / σ). Where no sizes are known, all of it lapilli (flag: the coarse end).
+     */
+    static double lapilliShare(double medianM, double sigmaPhi) {
+        if (!(medianM > 0)) return 1;
+        double phi50 = -Math.log(medianM * 1e3) / Math.log(2);
+        if (!(sigmaPhi > 0)) return phi50 <= -1 ? 1 : 0;
+        double z = (-1 - phi50) / sigmaPhi;
+        return Math.clamp(0.5 * (1 + DepositLedger.erf(z / Math.sqrt(2))), 0, 1);
+    }
+
+    private void close(Open o) {
+        open.remove(o.key);
+        if (!(o.massKg > 0)) return;
+        Input in = new Input(nextSeq++, o.key, o.ventX, o.ventY, o.ventZ, o.scale, o.startS, o.endS, o.massKg, o.weighted.clone());
+        waiting.computeIfAbsent(o.key, k -> new ArrayDeque<>()).addLast(in);
+        unsolved.put(in.seq, in.startS);
+        require(in);
+        phases++;
+        peakWaiting = Math.max(peakWaiting, waiting());
+    }
+
+    /**
+     * Blocks a phase's square reaches from the vent: the energy line from the collapse height, L = (H_c + H_v) / μ, μ the
+     * ΔH/L of its volume ({@link #MOBILITY_COEFF}) times {@link #MOBILITY_MARGIN}; H_v the vent's height above the datum,
+     * the most the ground can drop before the sea (flag). Between {@link #MIN_REACH_BLOCKS} and {@link #MAX_REACH_BLOCKS}.
+     */
+    static int reachBlocks(Input in) {
+        double volumeKm3 = in.massKg / in.bulkDensity() / 1e9;
+        double mu = MOBILITY_MARGIN * MOBILITY_COEFF * Math.pow(Math.max(volumeKm3, 1e-12), MOBILITY_EXPONENT);
+        double drop = in.w(W_HEIGHT) + Math.max(0, in.scale.elevationM(in.ventY + 1));
+        double reachM = drop / mu;
+        double blocks = Math.ceil(reachM / in.scale.metresPerBlock());
+        return (int) Math.clamp(blocks, MIN_REACH_BLOCKS, MAX_REACH_BLOCKS);
+    }
+
+    /** A phase's square: the reach around the vent, on the global lattice of cells. */
+    static Square square(Input in) {
+        int reach = reachBlocks(in), b = DenseLayer.BLOCKS_PER_CELL;
+        int x0 = Math.floorDiv(in.ventX - reach, b) * b, z0 = Math.floorDiv(in.ventZ - reach, b) * b;
+        int x1 = Math.floorDiv(in.ventX + reach, b) * b + b - 1, z1 = Math.floorDiv(in.ventZ + reach, b) * b + b - 1;
+        return new Square(x0, z0, (x1 - x0 + 1) / b, (z1 - z0 + 1) / b);
+    }
+
+    private void require(Input in) {
+        Square s = square(in);
+        world.require(s.originX, s.originZ, s.x1(), s.z1());
+    }
+
+    // ---- the engine's step ----
+
+    /** Closes phases that ran their time, starts solvers, takes up flows and books the cells that are due, within the budget. */
+    public void step(double clockS, StepBudget budget) {
+        for (Open o : new ArrayList<>(open.values())) if (clockS - o.startS >= Tephra.PHASE_S) close(o);
+        for (Map.Entry<VentKey, ArrayDeque<Input>> e : waiting.entrySet()) {
+            ArrayDeque<Input> q = e.getValue();
+            while (q.size() > Tephra.MAX_WAITING) {
+                Input a = q.pollFirst(), b = q.pollFirst();
+                unsolved.remove(b.seq);
+                Input m = a.merge(b);
+                q.addFirst(m);
+                require(m);
+                phasesMerged++;
+            }
+            if (q.isEmpty() || solvers.busy(e.getKey())) continue;
+            Input in = q.pollFirst();
+            solvers.submit(e.getKey(), snapshot(in), s -> {
+                Result r = compute(s);
+                r.into = this;
+                return r;
+            });
+            budget.work(1);
+        }
+        waiting.values().removeIf(ArrayDeque::isEmpty);
+        // flows are taken up in the order their phases closed
+        for (Map.Entry<Long, Double> first; (first = unsolved.firstEntry()) != null && arrived.containsKey(first.getKey()); ) {
+            unsolved.pollFirstEntry();
+            takeUp(arrived.remove(first.getKey()));
+            budget.work(1);
+        }
+        book(clockS, budget);
+    }
+
+    /** No cell may be booked at or after this time (s): a phase still open or unsolved may book something then. */
+    private double gate() {
+        double g = Double.POSITIVE_INFINITY;
+        for (Open o : open.values()) g = Math.min(g, o.startS);
+        for (double s : unsolved.values()) g = Math.min(g, s);
+        return g;
+    }
+
+    private void takeUp(Result r) {
+        flows++;
+        Input in = r.input;
+        phaseKg -= in.massKg;
+        if (r.failed) {
+            failures++;
+            failedKg += in.massKg;
+            return;
+        }
+        DenseLayer.Books b = r.flow.books();
+        leftKg += b.leftKg();
+        unsettledKg += b.flowingKg();
+        pendingKg += r.landKg + r.waterKg;
+        roundedKg += in.massKg - (b.leftKg() + b.flowingKg() + r.landKg + r.waterKg);
+        DenseLayer.Event ev = r.flow.event();
+        if (ev.areaM2() > 0) {
+            started++;
+            events.event(in.vent.uid(), new PlumbingEvent.PdcStarted(in.vent.vent(), in.ventX, in.ventY, in.ventZ, in.massKg, ev.runoutM(),
+                    ev.dropM(), ev.areaM2()));
+        }
+        if (r.order.length > 0) booking.add(new Booking(r));
+    }
+
+    /** Books the cells whose time has come, in time order, within the budget; a column whose ledger region is still being read waits. */
+    private void book(double clockS, StepBudget budget) {
+        double gate = gate();
+        while (!budget.spent()) {
+            Booking head = booking.peek();
+            if (head == null) return;
+            double at = head.atS();
+            if (at > clockS || at >= gate) return;
+            if (!bookCell(head, at, budget)) return;
+            booking.poll();
+            head.next++;
+            head.column = 0;
+            cellsBooked++;
+            if (head.next < head.r.order.length) booking.add(head);
+        }
+    }
+
+    /** Books a cell's columns from where it stopped; true once all are booked. */
+    private boolean bookCell(Booking k, double atS, StepBudget budget) {
+        Result r = k.r;
+        Input in = r.input;
+        int cell = r.order[k.next], b = DenseLayer.BLOCKS_PER_CELL, nx = r.square.nx;
+        int x0 = r.square.originX + (cell % nx) * b, z0 = r.square.originZ + (cell / nx) * b;
+        double land = r.flow.depositM()[cell], water = r.flow.underWaterM()[cell];
+        double mpb = in.scale.metresPerBlock(), area = mpb * mpb, rho = in.bulkDensity();
+        double tempC = in.w(W_TEMP), silica = in.w(W_SILICA), lapilli = Math.clamp(in.w(W_LAPILLI), 0, 1);
+        BlockKind lapKind = in.w(W_DENSITY) < WATER_DENSITY ? BlockKind.PUMICE : BlockKind.SCORIA;
+        double display = world.displayM();
+        while (k.column < b * b) {
+            if (budget.spent()) return false;
+            int x = x0 + k.column % b, z = z0 + k.column / b;
+            int floor = world.floorY(x, z);
+            if (floor == HostWorld.UNKNOWN) {
+                double y = r.view.heldY(x, z);
+                if (!(y == y)) y = world.surfaceY(x, z);
+                floor = (int) Math.floor(y) - 1;
+            }
+            if (!ledger.ready(x, floor, z)) {
+                budget.work(1);
+                return false; // the region is being read off the thread
+            }
+            if (land > 0) {
+                if (tempC >= WELDING_C) {
+                    ledger.book(x, z, floor, land, mpb, BlockKind.TUFF, DepositGround.Source.PDC, silica, tempC, atS, false, display);
+                } else {
+                    if (lapilli > 0) ledger.book(x, z, floor, land * lapilli, mpb, lapKind, DepositGround.Source.PDC, silica, tempC, atS, false, display);
+                    if (lapilli < 1) ledger.book(x, z, floor, land * (1 - lapilli), mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, tempC, atS, false,
+                            display);
+                }
+                double kg = land * area * rho;
+                bookedKg += kg;
+                pendingKg -= kg;
+                double joules = kg * in.w(W_HEAT) * (tempC - world.airC(x, z));
+                if (joules > 0) {
+                    world.heat(x, z, joules);
+                    heatJ += joules;
+                }
+            }
+            if (water > 0) {
+                if (lapilli > 0) ledger.book(x, z, floor, water * lapilli, mpb, lapKind, DepositGround.Source.PDC, silica, tempC, atS, true, display);
+                if (lapilli < 1) ledger.book(x, z, floor, water * (1 - lapilli), mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, tempC, atS, true,
+                        display);
+                double kg = water * area * rho;
+                underWaterKg += kg;
+                pendingKg -= kg;
+            }
+            k.column++;
+            budget.work(4);
+        }
+        return true;
+    }
+
+    // ---- the snapshot, on the world's thread ----
+
+    /** Takes a phase's snapshot a cell at a time: heights over the terrain's view, the ledger's owed deposits, standing water. */
+    private ResumableJob<Snapshot> snapshot(Input in) {
+        Square s = square(in);
+        TerrainView view = world.terrain();
+        int n = s.nx * s.nz, b = DenseLayer.BLOCKS_PER_CELL;
+        float[] ground = new float[n];
+        boolean[] water = new boolean[n];
+        return new ResumableJob<>() {
+            int next;
+
+            @Override
+            public boolean step(StepBudget budget) {
+                while (next < n) {
+                    if (budget.spent()) return false;
+                    int x0 = s.originX + (next % s.nx) * b, z0 = s.originZ + (next / s.nx) * b;
+                    if (world.onDisk(x0, z0, x0 + b - 1, z0 + b - 1)) {
+                        budget.work(1);
+                        return false; // the read is started; the snapshot goes on when it is in
+                    }
+                    double sum = 0;
+                    int wet = 0;
+                    for (int dz = 0; dz < b; dz++) {
+                        for (int dx = 0; dx < b; dx++) {
+                            int x = x0 + dx, z = z0 + dz;
+                            double y = view.heldY(x, z);
+                            if (!(y == y)) y = world.surfaceY(x, z);
+                            int floor = (int) Math.floor(y) - 1;
+                            double m = in.scale.elevationM(y);
+                            // what the ledger owes over that floor and has not written: not in the terrain yet
+                            DepositGround.Column g = ledger.storedIfLoaded(x, floor, z);
+                            if (g != null && g.topY == floor && g.blockM > 0) m += (g.owed + Math.max(0, g.residualM) / g.blockM) * in.scale.metresPerBlock();
+                            sum += m;
+                            if (world.wet(x, z)) wet++;
+                        }
+                    }
+                    ground[next] = (float) (sum / (b * b));
+                    water[next] = 2 * wet > b * b;
+                    next++;
+                    budget.work(b * b);
+                }
+                return true;
+            }
+
+            @Override
+            public Snapshot result() {
+                return new Snapshot(in, s, view, ground, water);
+            }
+        };
+    }
+
+    // ---- the flow, on a worker ----
+
+    /** A phase's flow: pure, reads only the snapshot. A solver that fails books its phase as failed rather than hold every later one back. */
+    static Result compute(Snapshot s) {
+        Input in = s.phase;
+        try {
+            double cellM = DenseLayer.BLOCKS_PER_CELL * in.scale.metresPerBlock();
+            double duration = Math.max(in.endS - in.startS, 1e-9);
+            double cx = (in.ventX + 0.5 - s.square.originX) * in.scale.metresPerBlock(), cz = (in.ventZ + 0.5 - s.square.originZ) * in.scale.metresPerBlock();
+            DenseLayer.Input din = new DenseLayer.Input(s.square.nx, s.square.nz, cellM, s.square.originX, s.square.originZ, s.ground, s.water,
+                    in.massKg / duration, duration, cx, cz, DenseLayer.ringRadiusM(cellM), DenseLayer.entrySpeed(in.w(W_HEIGHT)), in.bulkDensity(),
+                    in.w(W_TEMP), in.w(W_DENSITY), in.w(W_SILICA), DenseLayer.RETARDING_STRESS_PA, DenseLayer.VELOCITY_COEFF, duration + MAX_FLOW_S);
+            DenseLayer.Result flow = DenseLayer.solve(din);
+            float[] dep = flow.depositM(), under = flow.underWaterM();
+            double cellArea = cellM * cellM, rho = in.bulkDensity(), land = 0, water = 0;
+            int count = 0;
+            for (int c = 0; c < dep.length; c++) {
+                if (dep[c] > 0 || under[c] > 0) count++;
+                if (dep[c] > 0) land += dep[c] * cellArea * rho;
+                if (under[c] > 0) water += under[c] * cellArea * rho;
+            }
+            int[] order = new int[count];
+            for (int c = 0, i = 0; c < dep.length; c++) if (dep[c] > 0 || under[c] > 0) order[i++] = c;
+            Result shell = new Result(in, s.square, s.view, flow, order, land, water, false);
+            // by arrival, then index: a stable order whatever the sort
+            long[] keys = new long[count];
+            for (int i = 0; i < count; i++) {
+                double t = shell.atS(order[i]) - in.startS;
+                keys[i] = ((long) Float.floatToIntBits((float) t) << 32) | order[i];
+            }
+            java.util.Arrays.sort(keys);
+            for (int i = 0; i < count; i++) order[i] = (int) keys[i];
+            return shell;
+        } catch (RuntimeException failure) {
+            return new Result(in, s.square, s.view, null, new int[0], 0, 0, true);
+        }
+    }
+}

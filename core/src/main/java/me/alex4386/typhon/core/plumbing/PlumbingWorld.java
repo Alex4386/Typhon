@@ -57,6 +57,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     BombListener bombs = BombListener.NONE;
     /** Who takes the tephra of erupting columns (the tephra phases); none until one is set. */
     TephraListener tephra = TephraListener.NONE;
+    /** Who takes the collapse of erupting vents (the density-current phases, P11); none until one is set. */
+    PdcListener pdc = PdcListener.NONE;
     /** Who builds the products of eruptions that ran inside sprints (the edifice, P8); none until one is set. */
     AgedListener aged = AgedListener.NONE;
     private final WorldService service;
@@ -98,6 +100,15 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** Who takes the tephra of each step of an erupting vent's column. */
     public void tephra(TephraListener tephra) {
         this.tephra = tephra == null ? TephraListener.NONE : tephra;
+    }
+
+    /** Who takes the collapse of each step of an erupting vent; its events go to the volcano they name. */
+    public void pdc(PdcListener pdc) {
+        this.pdc = pdc == null ? PdcListener.NONE : pdc;
+        this.pdc.events((uid, e) -> {
+            Plumbing p = owner(uid);
+            if (p != null) p.event(e);
+        });
     }
 
     /** Who builds the products of eruptions that ran inside sprints. */

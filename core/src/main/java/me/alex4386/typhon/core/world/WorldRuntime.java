@@ -356,6 +356,65 @@ public final class WorldRuntime implements AutoCloseable {
                     }
                 }));
         writes.receipt(BlockWriter.ALTER, products.deposits()::receipt);
+        // the collapse of erupting columns runs over the ground as dense density currents, off the tick (products P11)
+        products.pdc(new me.alex4386.typhon.core.products.pdc.Pdc(products.solvers, products.ledger,
+                new me.alex4386.typhon.core.products.pdc.Pdc.World() {
+                    @Override
+                    public double clockS() {
+                        return lava.clockS();
+                    }
+
+                    @Override
+                    public void require(int x0, int z0, int x1, int z1) {
+                        terrain.require(x0, z0, x1, z1);
+                    }
+
+                    @Override
+                    public me.alex4386.typhon.core.terrain.TerrainView terrain() {
+                        return terrain.snapshot();
+                    }
+
+                    @Override
+                    public boolean onDisk(int x0, int z0, int x1, int z1) {
+                        // the terrain's heights between cell centres reach one surface cell beyond the rectangle
+                        int c = me.alex4386.typhon.core.field.SurfaceModel.CELL;
+                        return surface.onDisk(x0 - c, z0 - c) | surface.onDisk(x1 + c, z0 - c) | surface.onDisk(x0 - c, z1 + c)
+                                | surface.onDisk(x1 + c, z1 + c);
+                    }
+
+                    @Override
+                    public double surfaceY(int x, int z) {
+                        return terrain.surfaceY(x, z);
+                    }
+
+                    @Override
+                    public boolean wet(int x, int z) {
+                        return surface.wet(x, z);
+                    }
+
+                    @Override
+                    public int floorY(int x, int z) {
+                        if (reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN) return reads.floorY(x, z, HostWorld.UNKNOWN);
+                        double y = terrain.knownY(x, z);
+                        return y == y ? (int) Math.floor(y) - 1 : HostWorld.UNKNOWN;
+                    }
+
+                    @Override
+                    public double airC(int x, int z) {
+                        return WorldRuntime.this.airC(x, z);
+                    }
+
+                    @Override
+                    public void heat(int x, int z, double joules) {
+                        heat.addSurfaceHeat(x, z, joules);
+                    }
+
+                    @Override
+                    public double displayM() {
+                        return settings.get(Settings.SCALE_ASH_DISPLAY_THICKNESS);
+                    }
+                }));
+        plumbing.pdc(products.pdc());
         // the edifice of eruptions that ran inside sprints, built through the same kernels (products P8)
         products.edifice(new me.alex4386.typhon.core.products.Edifice(products.tephra().ground(), products.bombs(), products.tephra(),
                 new me.alex4386.typhon.core.products.Edifice.World() {

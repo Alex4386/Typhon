@@ -3,7 +3,7 @@
 # Products stage: plan
 
 Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P10 and P29 are
-built (see their "As built"); of P11 only P11a. The note
+built (see their "As built"); of P11, P11a and P11b. The note
 stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
@@ -2648,6 +2648,51 @@ As built, 2026-12-15 (P11a):
   of 131 s. The per-face flux arrays are allocated; not optimised.
 - Not done here (P11b and later): the listener, phases, `Solvers` and `ApplyQueue`, deposit kinds,
   heat into `HeatField`, aged eruptions. T₀ may become a setting there.
+
+As built, 2026-12-16 (P11b):
+
+- `products/pdc/Pdc`, owned by `ProductsEngine` and stepped in its apply share after the apply
+  queue. `plumbing/PdcListener` is called from `Plumbing.products` next to the tephra, never in a
+  sprint. `WorldRuntime` sets it up for both hosts.
+- Phases as planned: the column part of `pdcKgPerS` without its gas, plus the dome shortcut as
+  solids. They close on the tephra's rules. One solver per vent; phases closed meanwhile merge past
+  `Tephra.MAX_WAITING`.
+- Reach: the energy line from the collapse height plus the vent's height above the datum, at half
+  the FlowDat mean ΔH/L (Ogburn & Calder 2017, eq. 2), 16 to 512 blocks. `terrain.require` is called
+  on that square.
+- Deviation: a phase does not wait for `Terrain.settled()`. In the tick guard a terrain round over
+  the hundred tiles of a reach did not finish in 6000 ticks, so no flow was ever solved. The
+  snapshot reads the terrain's tiles where held, else `Terrain.surfaceY` (observed surface, no
+  generator heights). It waits only for surface-model regions still on disk.
+- Booking: each cell at its arrival on the world clock, at once where late, and only when no open
+  or unsolved phase could book earlier; so the ledger is the same bit for bit whatever the
+  workers. `TUFF` above `Pdc.WELDING_C` (675 °C, **verify**), else lapilli (`PUMICE` or
+  `SCORIA` by clast density) and `ASH` by the log-normal share coarser than 2 mm. `Source.PDC`,
+  `belowWater` on water cells (nothing welds there, no heat booked).
+- Heat: m c (T − T_air) into `HeatField.addSurfaceHeat`, its first caller.
+- `PlumbingEvent.PdcStarted` once per flow that covered ground: Fabric announces it, Paper logs it.
+- `DenseLayer.Result` gained `underWaterM` (what entered each water cell) and the arrival there.
+- Books on `Pdc`: collapsed = booked + under water + left + unsettled + failed + rounded + in
+  flight. No new settings.
+- Tests, all pass: `PdcApplyTest` (arrival times, a late result at once, merged phases keep their
+  mass), `PlumbingPdcTest` (a Pelean collapse books PDC deposits near the vent and the books close;
+  slow and fast workers give the same ledger; closed chunks are booked, owed and written on load),
+  `HeatFieldTest.surfaceHeatRaisesTheTopCellsEnthalpyByTheJoulesGiven`. Rerun and passing:
+  `DenseLayerTest`, `ConduitColumnTest`, `PlumbingTephraTest`, `EruptionDriverTest`.
+- Tick guard, new scenario "column collapse" (Pelean, 1e6 kg/s, 6000 ticks): fails on this machine
+  in every run (two clean runs, and the instrumented ones).
+  - Flows run: 3 or 4 flows booked about 2.6e8 of 3.5e8 kg; most phases merged (110 of 113),
+    because the rate moves past `Tephra.HEIGHT_CHANGE` every few steps.
+  - `products` ran over once per run (8.0 and 11.1 ms in the clean runs; the outlier limit is 8 ms), with no
+    watcher stack. Instrumented, the worst single piece was one `Terrain.surfaceY` call in the
+    snapshot (up to 7 ms, in `SurfaceModel` patch allocation), most likely a GC pause: other
+    engines show single spikes of the same size in the same runs (gas 10.6, plumbing 9.6, serve
+    8.9 ms). Not proven either way; left to the owner. No ceiling was changed.
+  - `terrain` runs over 2 to 5 times per run (up to 19.7 ms, `Terrain$Round`, `LongSet.grow`):
+    the hundred tiles the reach requires. Not this step's engine. The save (`DepositGround.keep`)
+    and `close` also run over.
+- Not done: aged eruptions' `pdcKg` (P8's "unbuilt") still waits; welding by load and time; the
+  dilute layer (P12).
 
 ### P12: PDC dilute layer
 

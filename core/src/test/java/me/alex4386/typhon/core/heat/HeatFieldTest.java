@@ -475,4 +475,21 @@ class HeatFieldTest {
         assertNull(rig.field.section(Keys.sectionOf(500, 10, 500)));
         assertTrue(rig.imbalance() < 1e-6);
     }
+
+    /** A deposit's heat (P11, the first caller) goes into the enthalpy of the column's top rock cell, joule for joule. */
+    @Test
+    void surfaceHeatRaisesTheTopCellsEnthalpyByTheJoulesGiven() {
+        Rig rig = new Rig();
+        rig.field.addSurfaceHeat(5, 5, 1e9); // the section is made
+        HeatSection sec = rig.field.section(Keys.sectionOf(5, 63, 5));
+        assertNotNull(sec, "the top cell's section");
+        int i = sec.domain.grid.cell(5, 63, 5);
+        double vol = sec.vol[i / sec.domain.grid.layer], h0 = sec.h[i], e0 = rig.field.energyJ(sec), r0 = rig.field.budget.roundedJ;
+        double joules = 3.7e10;
+        rig.field.addSurfaceHeat(5, 5, joules);
+        double rounded = rig.field.budget.roundedJ - r0;
+        assertEquals(joules, (sec.h[i] - h0) * vol + rounded, 1e-9 * joules, "the top cell took the joules, less the float rounding the books name");
+        assertTrue(Math.abs(rounded) < 1e-6 * joules, "rounding " + rounded);
+        assertEquals(joules, rig.field.energyJ(sec) - e0, 1e-6 * joules, "and no other cell");
+    }
 }

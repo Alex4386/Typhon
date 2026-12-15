@@ -2820,6 +2820,8 @@ public final class Plumbing {
         world.bombs.step(uid, c, out, dtS, domain.scale, settings);
         // the column's ash falls from its umbrella, all of it, above the tropopause too (products P6)
         double hfTakenKg = world.tephra.step(uid, c, out, umbrellaM, dtS, domain.scale, settings);
+        // the collapse's solids run over the ground as dense density currents (products P11); its gas stays in the surface field
+        world.pdc.step(uid, c, out, config, dtS, domain.scale);
         double up = col != null && out.ashKgPerS > 0 ? col.stratosphereShare() : 0;
         // the gas the buoyant column carries: the column's own, less what collapses with the density currents; the gas of the
         // lava, the bombs and the collapse stays in the surface field

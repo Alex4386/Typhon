@@ -35,6 +35,17 @@ public sealed interface PlumbingEvent {
     record HydrothermalExplosion(int x, int y, int z, double focusDepthM, double craterRadiusM, double rimM, double overpressurePa)
             implements PlumbingEvent {}
 
+    /**
+     * A release phase of a vent's collapse began to flow as a dense pyroclastic density current (products P11): once per
+     * phase whose flow covered ground.
+     *
+     * @param massKg solids the phase released
+     * @param runoutM farthest the flow covered at least 10 cm deep, from the vent
+     * @param dropM ground drop from the vent to that cell
+     * @param areaM2 ground it covered at least 10 cm deep
+     */
+    record PdcStarted(String vent, int x, int y, int z, double massKg, double runoutM, double dropM, double areaM2) implements PlumbingEvent {}
+
     /** A sprint ended: it ran its years, or stopped because a dike reached the surface. */
     record SprintEnded(double yearsDone, boolean atEruption) implements PlumbingEvent {}
 }

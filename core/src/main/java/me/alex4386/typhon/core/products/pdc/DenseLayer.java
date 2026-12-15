@@ -127,13 +127,15 @@ public final class DenseLayer {
     /**
      * Per cell, by index: deposit thickness (m) and its temperature (NaN where none); peak dynamic pressure ½ ρ u²
      * (Pa), peak temperature (NaN where never inundated), flow vector (m/s) at the peak, arrival time (s after
-     * the phase began, NaN where never inundated).
+     * the phase began, NaN where never inundated); on a water cell, the thickness at the current's bulk density of
+     * what entered it ({@code underWaterM}) and its arrival is when the first of it did. Water cells count for
+     * neither the peaks nor the {@link Event}.
      *
      * @param endS when the solver stopped (s)
      * @param substeps time steps taken
      */
     public record Result(float[] depositM, float[] depositC, float[] peakPressurePa, float[] peakC, float[] flowX,
-                         float[] flowZ, float[] arrivalS, Event event, Books books, double endS, long substeps) {}
+                         float[] flowZ, float[] arrivalS, float[] underWaterM, Event event, Books books, double endS, long substeps) {}
 
     /** Solves one phase until the flow has stopped or {@link Input#maxS} has passed. */
     public static Result solve(Input in) {
@@ -190,6 +192,7 @@ public final class DenseLayer {
         double[] dh = new double[n], dqx = new double[n], dqz = new double[n];
         boolean[] rest = new boolean[n];
         float[] peakP = new float[n], peakC = new float[n], flowX = new float[n], flowZ = new float[n], arrival = new float[n];
+        double[] under = new double[n];
         Arrays.fill(peakC, Float.NaN);
         Arrays.fill(arrival, Float.NaN);
         double inKg = 0, underKg = 0, leftKg = 0;
@@ -344,6 +347,8 @@ public final class DenseLayer {
                 if (in.water[c]) {
                     if (hc != 0) {
                         underKg += rho * area * hc;
+                        under[c] += hc;
+                        if (Float.isNaN(arrival[c])) arrival[c] = (float) t;
                         h[c] = 0;
                     }
                     qx[c] = 0;
@@ -388,7 +393,9 @@ public final class DenseLayer {
         float[] depM = new float[n], depC = new float[n];
         Arrays.fill(depC, Float.NaN);
         double depKg = 0, flowKg = 0, depVol = 0;
+        float[] underM = new float[n];
         for (int c = 0; c < n; c++) {
+            underM[c] = (float) under[c];
             if (h[c] == 0) continue;
             if (qx[c] != 0 || qz[c] != 0) {
                 flowKg += rho * area * h[c];
@@ -411,7 +418,7 @@ public final class DenseLayer {
         for (int k = 0; k < nz; k++)
             for (int i = 0; i < nx; i++) {
                 int c = i + k * nx;
-                if (Float.isNaN(arrival[c])) continue;
+                if (Float.isNaN(arrival[c]) || in.water[c]) continue;
                 wet++;
                 double d = Math.hypot((i + 0.5) * dx - in.centreXM, (k + 0.5) * dx - in.centreZM);
                 if (d > runout) {
@@ -420,7 +427,7 @@ public final class DenseLayer {
                 }
             }
         Event event = new Event(depVol, runout, drop, runout > 0 ? drop / runout : Double.NaN, wet * area);
-        return new Result(depM, depC, peakP, peakC, flowX, flowZ, arrival, event,
+        return new Result(depM, depC, peakP, peakC, flowX, flowZ, arrival, underM, event,
                 new Books(inKg, depKg, underKg, leftKg, flowKg), t, steps);
     }
 

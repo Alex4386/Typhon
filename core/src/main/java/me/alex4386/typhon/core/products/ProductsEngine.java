@@ -135,6 +135,18 @@ public final class ProductsEngine implements Engine {
         return edifice;
     }
 
+    /** The dense density currents (P11); null until the world sets them. */
+    private me.alex4386.typhon.core.products.pdc.Pdc pdc;
+
+    /** Sets the dense density currents: their phases, solvers and booking run in the apply phase. */
+    public void pdc(me.alex4386.typhon.core.products.pdc.Pdc pdc) {
+        this.pdc = pdc;
+    }
+
+    public me.alex4386.typhon.core.products.pdc.Pdc pdc() {
+        return pdc;
+    }
+
     /** The tephra phases, or null. */
     public Tephra tephra() {
         return tephra;
@@ -172,6 +184,8 @@ public final class ProductsEngine implements Engine {
                 }
                 solvers.step(part, applies);
                 applies.drain(part);
+                // the density currents' phases go to their solvers, and their cells are booked as they arrive (P11)
+                if (pdc != null) pdc.step(clockS, part);
                 ledger.drain(part);
             } else {
                 phases[p].step(clockS, part);

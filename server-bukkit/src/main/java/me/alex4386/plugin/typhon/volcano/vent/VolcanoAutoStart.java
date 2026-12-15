@@ -218,6 +218,8 @@ public class VolcanoAutoStart {
                         "Hydrothermal explosion at %d %d %d: a crater %.0f m across", blast.x(), blast.y(), blast.z(), 2 * blast.craterRadiusM()));
                 else if (event instanceof PlumbingEvent.FissureFocused focus) focused.add(focus);
                 else if (event instanceof PlumbingEvent.VentRetired gone) retired.add(gone.vent());
+                else if (event instanceof PlumbingEvent.PdcStarted pdc) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
+                        "Pyroclastic density current from vent %s: %.3g t, %.0f m runout", pdc.vent(), pdc.massKg() / 1000, pdc.runoutM()));
                 else if (event instanceof PlumbingEvent.SprintEnded sprint) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
                         "Sprint ended after %.0f years%s", sprint.yearsDone(), sprint.atEruption() ? ": a dike reached the surface" : ""));
             });
