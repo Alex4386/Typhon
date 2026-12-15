@@ -113,7 +113,7 @@ class PdcApplyTest {
         }
 
         void assertBooksClose() {
-            double sum = pdc.bookedKg + pdc.underWaterKg + pdc.leftKg + pdc.unsettledKg + pdc.failedKg + pdc.roundedKg + pdc.inFlightKg();
+            double sum = pdc.bookedKg + pdc.underWaterKg + pdc.loftedKg + pdc.leftKg + pdc.unsettledKg + pdc.failedKg + pdc.roundedKg + pdc.inFlightKg();
             assertEquals(pdc.collapsedKg, sum, 1e-9 * pdc.collapsedKg, "collapsed = booked + .. + in flight");
         }
     }
@@ -236,6 +236,6 @@ class PdcApplyTest {
         assertEquals(rig.pdc.phases - rig.pdc.phasesMerged, rig.pdc.flows, "one flow per phase left after merging");
         assertEquals(0, rig.pdc.inFlightKg(), 1e-9 * fed);
         rig.assertBooksClose();
-        assertTrue(rig.pdc.bookedKg + rig.pdc.leftKg + rig.pdc.unsettledKg > 0.99 * fed, "the merged phases kept their mass");
+        assertTrue(rig.pdc.bookedKg + rig.pdc.loftedKg + rig.pdc.leftKg + rig.pdc.unsettledKg > 0.99 * fed, "the merged phases kept their mass");
     }
 }

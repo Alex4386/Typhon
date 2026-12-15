@@ -14,19 +14,26 @@ import java.util.Arrays;
  * <li>thickness {@code h} normal to the ground, momentum {@code (hu, hv)} on the horizontal grid;</li>
  * <li>gravity along the ground's slope, {@code -g h sin α} in the steepest direction;</li>
  * <li>earth pressure coefficient 1: the pressure flux is {@code ½ g cos α h²};</li>
- * <li>a retarding stress against the motion, {@code T = T₀ + ζ ρ u²}: the constant retarding stress T₀
- *     of Kelfoun et al. 2009 and a dimensionless velocity term ζ (VolcFlow's {@code coef_u2});</li>
+ * <li>a retarding stress against the motion, {@code T = T₀ + ζ ρ u²} (Kelfoun 2017 eq. 4, read; ζ is its a1 and
+ *     VolcFlow's {@code coef_u2}, dimensionless);</li>
  * <li>plastic yield: a cell whose driving over a step does not beat the stress comes to rest, and a cell at rest
  *     stays at rest until it does. What rests when the flow has stopped is the deposit.</li>
  * </ul>
  * A uniform layer on an incline rests when it is no thicker than {@code T₀ / (ρ g sin θ)}.
+ *
+ * <p>The surge ({@link DiluteLayer}, products plan P12a) is stepped in the same loop on the same cells: it rises from
+ * the moving dense layer ({@code φm}), settles back into it ({@code φs}, traced as the surge-derived thickness), runs
+ * over the ground plus the dense layer, and lifts off where it is no denser than the air. The step's Courant number
+ * holds for the faster of the two layers' signals.
  *
  * <p>Numerics: first-order finite volumes with the Rusanov flux, explicit, unsplit, time step by
  * {@link #CFL}. Between two cells at rest no mass moves and only the mean pressure acts, so a deposit does not
  * creep by the scheme's diffusion. The stress is applied after the explicit step and never reverses the motion.
  * The loops run in a fixed order with no parallel sums: two runs are equal bit for bit.
  *
- * <p>Books (kg of solids): in = deposited + under water + left the domain + still flowing.
+ * <p>Books (kg of the current's mass: the dense layer's bulk and the surge's {@code ρs hs}, Kelfoun 2017 eqs. 6, 12, 19):
+ * in = deposited from the dense layer + deposited from the surge + under water + lofted + left the domain + still
+ * flowing (either layer).
  */
 public final class DenseLayer {
     private DenseLayer() {}
@@ -35,7 +42,10 @@ public final class DenseLayer {
     public static final double G = 9.81;
     /** Blocks per cell edge: the plan's 4 × 4 (40 m at the default 10 m a block). Flagged choice. */
     public static final int BLOCKS_PER_CELL = 4;
-    /** Courant number on the fastest signal |u| + √(g h cos α); 1/4 keeps the unsplit 2D Rusanov step positive. */
+    /**
+     * Courant number on the fastest signal, |u| + √(g h cos α) of the dense layer or |v| + √(g′ hs cos α) of the surge;
+     * 1/4 keeps the unsplit 2D Rusanov step positive.
+     */
     public static final double CFL = 0.25;
     /** Below this thickness (m) a cell is dry: no velocity, at rest. Numerical. */
     public static final double MIN_FLOWING_M = 1e-3;
@@ -47,15 +57,18 @@ public final class DenseLayer {
     public static final double INUNDATED_M = 0.10;
     /**
      * Constant retarding stress T₀ (Pa): 5 kPa, the value Kelfoun et al. 2009 fitted to Tungurahua's 2006 flows from
-     * a collapsing fountain (via Ogburn &amp; Calder 2017, read; the paper itself not read, <b>verify</b>). Fits run
-     * 5–50 kPa, larger and thicker flows higher; it cannot be estimated from volume (Ogburn &amp; Calder 2017).
+     * a collapsing fountain, with a1 0 (confirmed as Kelfoun et al. 2017 cite it, read; Kelfoun et al. 2009 itself not
+     * read). Also the T₀ of Kelfoun et al. 2017's fit to Merapi 26 October 2010 that the surge's constants
+     * ({@link DiluteLayer}) come from. Fits run 5–50 kPa, larger and thicker flows higher; it cannot be estimated from
+     * volume (Ogburn &amp; Calder 2017, read). Only T₀ / ρ acts.
      */
     public static final double RETARDING_STRESS_PA = 5_000;
     /**
-     * Velocity term ζ of the stress (dimensionless): 0, a constant stress only, as the VolcFlow runs Ogburn &amp;
-     * Calder 2017 report. Kelfoun 2011's form and values are <b>verify</b>.
+     * Velocity term ζ of the stress (dimensionless; a1 of Kelfoun 2017 eq. 4, read): 0.01, as Charbonnier &amp;
+     * Gertisser 2012 and Charbonnier et al. 2013 fitted for Merapi 2006 and 2010 and Kelfoun et al. 2017 used with the
+     * surge's constants (one calibration). It acts at high mass flux and speed.
      */
-    public static final double VELOCITY_COEFF = 0;
+    public static final double VELOCITY_COEFF = 0.01;
 
     /** Cell edge (m) at a volcano's scale. */
     public static double cellM(GeoScale scale) {
@@ -92,28 +105,58 @@ public final class DenseLayer {
      * @param retardingStressPa T₀
      * @param velocityCoeff ζ
      * @param maxS longest the solver runs (s after the phase began); what still moves then is booked flowing
+     * @param surge the surge's air, gas, source, particles and constants
      */
     public record Input(int nx, int nz, double cellM, int originX, int originZ, float[] ground, boolean[] water,
                         double solidsKgPerS, double durationS, double centreXM, double centreZM, double ringRadiusM,
                         double entrySpeedMPerS, double bulkDensity, double temperatureC, double clastDensity,
-                        double silica, double retardingStressPa, double velocityCoeff, double maxS) {
+                        double silica, double retardingStressPa, double velocityCoeff, double maxS, DiluteLayer.Input surge) {
         public Input {
             if (nx < 1 || nz < 1 || ground.length != nx * nz || water.length != nx * nz)
                 throw new IllegalArgumentException("grid and arrays disagree");
             if (!(cellM > 0) || !(bulkDensity > 0) || !(solidsKgPerS >= 0) || !(durationS >= 0) || !(maxS >= durationS)
-                    || !(retardingStressPa >= 0) || !(velocityCoeff >= 0) || !(entrySpeedMPerS >= 0) || !(ringRadiusM >= 0))
+                    || !(retardingStressPa >= 0) || !(velocityCoeff >= 0) || !(entrySpeedMPerS >= 0) || !(ringRadiusM >= 0)
+                    || surge == null || surge.airDensity().length != nx * nz)
                 throw new IllegalArgumentException("bad dense-layer input");
         }
+
+        /**
+         * A phase with no surge source (P11's callers until P12b): the ICAO standard air over each cell's ground (ground
+         * taken as metres above the datum), the gas at the current's temperature and the standard pressure at the ring's
+         * centre, particles of the clast density at {@link DiluteLayer#FITTED_DIAMETER_M}, and the Merapi constants (flag).
+         */
+        public Input(int nx, int nz, double cellM, int originX, int originZ, float[] ground, boolean[] water,
+                     double solidsKgPerS, double durationS, double centreXM, double centreZM, double ringRadiusM,
+                     double entrySpeedMPerS, double bulkDensity, double temperatureC, double clastDensity,
+                     double silica, double retardingStressPa, double velocityCoeff, double maxS) {
+            this(nx, nz, cellM, originX, originZ, ground, water, solidsKgPerS, durationS, centreXM, centreZM, ringRadiusM, entrySpeedMPerS,
+                    bulkDensity, temperatureC, clastDensity, silica, retardingStressPa, velocityCoeff, maxS,
+                    standardSurge(nx, nz, cellM, ground, centreXM, centreZM, temperatureC, clastDensity));
+        }
+    }
+
+    /** The surge's inputs of a phase with no surge source over standard air (see {@link Input}'s short constructor). */
+    public static DiluteLayer.Input standardSurge(int nx, int nz, double cellM, float[] ground, double centreXM, double centreZM,
+                                                  double temperatureC, double clastDensity) {
+        int ci = Math.min(nx - 1, Math.max(0, (int) Math.floor(centreXM / cellM)));
+        int ck = Math.min(nz - 1, Math.max(0, (int) Math.floor(centreZM / cellM)));
+        double rhoG = DiluteLayer.gasDensity(temperatureC, DiluteLayer.standardPressure(ground[ci + ck * nx]));
+        return new DiluteLayer.Input(DiluteLayer.standardAir(ground), rhoG, 0, 0, 0, clastDensity, DiluteLayer.FITTED_DIAMETER_M,
+                DiluteLayer.Params.MERAPI_26_OCTOBER);
     }
 
     /** One flow's record: deposited volume (m³), runout L and drop H (m) from the ring's centre, H/L, inundated area (m²). */
     public record Event(double volumeM3, double runoutM, double dropM, double hOverL, double areaM2) {}
 
-    /** Mass books (kg of solids). */
-    public record Books(double inKg, double depositedKg, double underWaterKg, double leftKg, double flowingKg) {
-        /** in − (deposited + under water + left + flowing). */
+    /**
+     * Mass books (kg): in; deposited from the dense layer and from the surge (the traced part of what rests); under
+     * water; lofted; left the domain; still flowing in either layer when time ran out.
+     */
+    public record Books(double inKg, double depositedKg, double surgeDepositedKg, double underWaterKg, double loftedKg, double leftKg,
+                        double flowingKg) {
+        /** in − (deposited + surge-deposited + under water + lofted + left + flowing). */
         public double imbalanceKg() {
-            return inKg - (depositedKg + underWaterKg + leftKg + flowingKg);
+            return inKg - (depositedKg + surgeDepositedKg + underWaterKg + loftedKg + leftKg + flowingKg);
         }
     }
 
@@ -124,17 +167,26 @@ public final class DenseLayer {
      * what entered it ({@code underWaterM}) and its arrival is when the first of it did. Water cells count for
      * neither the peaks nor the {@link Event}.
      *
+     * <p>The surge, per cell where it was at least {@link #INUNDATED_M} thick: peak dynamic pressure ½ ρs v² (Pa), its
+     * vector (m/s) at that peak, peak density (kg/m³), peak thickness (m) and arrival (s; NaN where never). Lofted mass
+     * (kg) and its mass-weighted time (s; NaN where none). {@code surgeDepositM}: the part of {@code depositM} that
+     * settled from the surge.
+     *
      * @param endS when the solver stopped (s)
      * @param substeps time steps taken
      */
     public record Result(float[] depositM, float[] depositC, float[] peakPressurePa, float[] peakC, float[] flowX,
-                         float[] flowZ, float[] arrivalS, float[] underWaterM, Event event, Books books, double endS, long substeps) {}
+                         float[] flowZ, float[] arrivalS, float[] underWaterM, float[] surgeDepositM, float[] surgePressurePa,
+                         float[] surgeX, float[] surgeZ, float[] surgeDensity, float[] surgeThicknessM, float[] surgeArrivalS,
+                         float[] loftedKg, float[] loftedS, Event event, Books books, double endS, long substeps) {}
 
     /** Solves one phase until the flow has stopped or {@link Input#maxS} has passed. */
     public static Result solve(Input in) {
         final int nx = in.nx, nz = in.nz, n = nx * nz;
         final double dx = in.cellM, area = dx * dx, rho = in.bulkDensity;
         final double t0 = in.retardingStressPa / rho, zeta = in.velocityCoeff;
+        final DiluteLayer.Input sin = in.surge;
+        final DiluteLayer surge = new DiluteLayer(nx, nz, dx, sin);
 
         // ground slope: sin α per axis and cos α of the steepest slope, central differences (one-sided at edges)
         double[] sx = new double[n], sz = new double[n], cosA = new double[n];
@@ -169,34 +221,39 @@ public final class DenseLayer {
             }
         if (ringCount == 0) ring[ringCount++] = nearest;
         ring = Arrays.copyOf(ring, ringCount);
-        double[] ringUx = new double[ringCount], ringUz = new double[ringCount];
+        double[] ringEx = new double[ringCount], ringEz = new double[ringCount];
         for (int r = 0; r < ringCount; r++) {
             int c = ring[r];
             double ex = (c % nx + 0.5) * dx - in.centreXM, ez = (c / nx + 0.5) * dx - in.centreZM, d = Math.hypot(ex, ez);
             if (d > 0) {
-                ringUx[r] = in.entrySpeedMPerS * ex / d;
-                ringUz[r] = in.entrySpeedMPerS * ez / d;
+                ringEx[r] = ex / d;
+                ringEz[r] = ez / d;
             }
         }
-        // thickness rate per ring cell (m/s)
+        // thickness rate per ring cell (m/s); the surge's mass rate per ring cell (kg m⁻² s⁻¹)
         final double ringRate = in.solidsKgPerS / (rho * area * ringCount);
+        final double surgeRate = sin.sourceKgPerS() / (area * ringCount);
+        final boolean anySource = in.solidsKgPerS > 0 || sin.sourceKgPerS() > 0;
 
-        double[] h = new double[n], qx = new double[n], qz = new double[n];
-        double[] dh = new double[n], dqx = new double[n], dqz = new double[n];
+        // the dense layer, and the part of its thickness that settled from the surge
+        double[] h = new double[n], qx = new double[n], qz = new double[n], tr = new double[n];
+        double[] dh = new double[n], dqx = new double[n], dqz = new double[n], dtr = new double[n];
         boolean[] rest = new boolean[n];
         float[] peakP = new float[n], peakC = new float[n], flowX = new float[n], flowZ = new float[n], arrival = new float[n];
-        double[] under = new double[n];
+        float[] sPeakP = new float[n], sX = new float[n], sZ = new float[n], sRho = new float[n], sH = new float[n], sArrival = new float[n];
+        double[] under = new double[n], lofted = new double[n], loftedT = new double[n];
         Arrays.fill(peakC, Float.NaN);
         Arrays.fill(arrival, Float.NaN);
-        double inKg = 0, underKg = 0, leftKg = 0;
+        Arrays.fill(sArrival, Float.NaN);
+        double inKg = 0, underKg = 0, leftKg = 0, loftedKg = 0;
         double t = 0;
         long steps = 0;
         // a step never outruns a layer as deep as a cell is long (numerical bound for a still, filling source)
         final double dtMax = CFL * Math.sqrt(dx / G);
 
         while (true) {
-            boolean sourceOn = t < in.durationS && in.solidsKgPerS > 0;
-            double smax = sourceOn ? in.entrySpeedMPerS : 0;
+            boolean sourceOn = t < in.durationS && anySource;
+            double smax = sourceOn ? Math.max(in.solidsKgPerS > 0 ? in.entrySpeedMPerS : 0, sin.sourceKgPerS() > 0 ? sin.entrySpeedMPerS() : 0) : 0;
             boolean moving = false;
             for (int c = 0; c < n; c++) {
                 rest[c] = qx[c] == 0 && qz[c] == 0;
@@ -206,8 +263,10 @@ public final class DenseLayer {
                     smax = Math.max(smax, u + Math.sqrt(G * Math.max(0, h[c]) * cosA[c]));
                 }
             }
-            if (!sourceOn && !moving) break;
+            boolean aloft = surge.any();
+            if (!sourceOn && !moving && !aloft) break;
             if (t >= in.maxS) break;
+            if (aloft) smax = Math.max(smax, surge.maxSpeed(in.ground, h));
             double dt = smax > 0 ? Math.min(dtMax, CFL * dx / smax) : dtMax;
             if (sourceOn && t + dt > in.durationS) dt = in.durationS - t;
             if (t + dt > in.maxS) dt = in.maxS - t;
@@ -216,24 +275,27 @@ public final class DenseLayer {
             Arrays.fill(dh, 0);
             Arrays.fill(dqx, 0);
             Arrays.fill(dqz, 0);
+            Arrays.fill(dtr, 0);
             // x faces, west edge to east edge
             for (int k = 0; k < nz; k++) {
                 int row = k * nx;
                 for (int f = 0; f <= nx; f++) {
                     int lc = f > 0 ? row + f - 1 : -1, rc = f < nx ? row + f : -1;
-                    double fh, fn, ft;
+                    double fh, fn, ft, fr;
                     if (lc >= 0 && rc >= 0) {
                         if (rest[lc] && rest[rc]) {
                             if (h[lc] <= 0 && h[rc] <= 0) continue;
                             fh = 0;
                             fn = 0.25 * G * (cosA[lc] * h[lc] * h[lc] + cosA[rc] * h[rc] * h[rc]);
                             ft = 0;
+                            fr = 0;
                         } else {
-                            double[] fl = flux(h[lc], qx[lc], qz[lc], cosA[lc]), fr = flux(h[rc], qx[rc], qz[rc], cosA[rc]);
+                            double[] fl = flux(h[lc], qx[lc], qz[lc], cosA[lc]), frr = flux(h[rc], qx[rc], qz[rc], cosA[rc]);
                             double a = Math.max(speed(h[lc], qx[lc], cosA[lc]), speed(h[rc], qx[rc], cosA[rc]));
-                            fh = 0.5 * (fl[0] + fr[0]) - 0.5 * a * (h[rc] - h[lc]);
-                            fn = 0.5 * (fl[1] + fr[1]) - 0.5 * a * (qx[rc] - qx[lc]);
-                            ft = 0.5 * (fl[2] + fr[2]) - 0.5 * a * (qz[rc] - qz[lc]);
+                            fh = 0.5 * (fl[0] + frr[0]) - 0.5 * a * (h[rc] - h[lc]);
+                            fn = 0.5 * (fl[1] + frr[1]) - 0.5 * a * (qx[rc] - qx[lc]);
+                            ft = 0.5 * (fl[2] + frr[2]) - 0.5 * a * (qz[rc] - qz[lc]);
+                            fr = 0.5 * (fl[0] * share(tr[lc], h[lc]) + frr[0] * share(tr[rc], h[rc])) - 0.5 * a * (tr[rc] - tr[lc]);
                         }
                     } else {
                         int c = lc >= 0 ? lc : rc;
@@ -243,23 +305,27 @@ public final class DenseLayer {
                             fh = fc[0];
                             fn = fc[1];
                             ft = fc[2];
+                            fr = fh * share(tr[c], h[c]);
                             leftKg += rho * Math.abs(fh) * dt * dx;
                         } else {
                             if (h[c] <= 0) continue;
                             fh = 0;
                             fn = 0.5 * G * cosA[c] * h[c] * h[c];
                             ft = 0;
+                            fr = 0;
                         }
                     }
                     if (lc >= 0) {
                         dh[lc] -= fh;
                         dqx[lc] -= fn;
                         dqz[lc] -= ft;
+                        dtr[lc] -= fr;
                     }
                     if (rc >= 0) {
                         dh[rc] += fh;
                         dqx[rc] += fn;
                         dqz[rc] += ft;
+                        dtr[rc] += fr;
                     }
                 }
             }
@@ -267,19 +333,21 @@ public final class DenseLayer {
             for (int i = 0; i < nx; i++) {
                 for (int f = 0; f <= nz; f++) {
                     int lc = f > 0 ? i + (f - 1) * nx : -1, rc = f < nz ? i + f * nx : -1;
-                    double fh, fn, ft;
+                    double fh, fn, ft, fr;
                     if (lc >= 0 && rc >= 0) {
                         if (rest[lc] && rest[rc]) {
                             if (h[lc] <= 0 && h[rc] <= 0) continue;
                             fh = 0;
                             fn = 0.25 * G * (cosA[lc] * h[lc] * h[lc] + cosA[rc] * h[rc] * h[rc]);
                             ft = 0;
+                            fr = 0;
                         } else {
-                            double[] fl = flux(h[lc], qz[lc], qx[lc], cosA[lc]), fr = flux(h[rc], qz[rc], qx[rc], cosA[rc]);
+                            double[] fl = flux(h[lc], qz[lc], qx[lc], cosA[lc]), frr = flux(h[rc], qz[rc], qx[rc], cosA[rc]);
                             double a = Math.max(speed(h[lc], qz[lc], cosA[lc]), speed(h[rc], qz[rc], cosA[rc]));
-                            fh = 0.5 * (fl[0] + fr[0]) - 0.5 * a * (h[rc] - h[lc]);
-                            fn = 0.5 * (fl[1] + fr[1]) - 0.5 * a * (qz[rc] - qz[lc]);
-                            ft = 0.5 * (fl[2] + fr[2]) - 0.5 * a * (qx[rc] - qx[lc]);
+                            fh = 0.5 * (fl[0] + frr[0]) - 0.5 * a * (h[rc] - h[lc]);
+                            fn = 0.5 * (fl[1] + frr[1]) - 0.5 * a * (qz[rc] - qz[lc]);
+                            ft = 0.5 * (fl[2] + frr[2]) - 0.5 * a * (qx[rc] - qx[lc]);
+                            fr = 0.5 * (fl[0] * share(tr[lc], h[lc]) + frr[0] * share(tr[rc], h[rc])) - 0.5 * a * (tr[rc] - tr[lc]);
                         }
                     } else {
                         int c = lc >= 0 ? lc : rc;
@@ -289,23 +357,27 @@ public final class DenseLayer {
                             fh = fc[0];
                             fn = fc[1];
                             ft = fc[2];
+                            fr = fh * share(tr[c], h[c]);
                             leftKg += rho * Math.abs(fh) * dt * dx;
                         } else {
                             if (h[c] <= 0) continue;
                             fh = 0;
                             fn = 0.5 * G * cosA[c] * h[c] * h[c];
                             ft = 0;
+                            fr = 0;
                         }
                     }
                     if (lc >= 0) {
                         dh[lc] -= fh;
                         dqz[lc] -= fn;
                         dqx[lc] -= ft;
+                        dtr[lc] -= fr;
                     }
                     if (rc >= 0) {
                         dh[rc] += fh;
                         dqz[rc] += fn;
                         dqx[rc] += ft;
+                        dtr[rc] += fr;
                     }
                 }
             }
@@ -315,25 +387,61 @@ public final class DenseLayer {
                 dqx[c] -= dx * G * h[c] * sx[c];
                 dqz[c] -= dx * G * h[c] * sz[c];
             }
+            // the surge's step, over the old state of both layers
+            if (aloft) leftKg += surge.step(dt);
             // update
             for (int c = 0; c < n; c++) {
                 h[c] += r * dh[c];
                 qx[c] += r * dqx[c];
                 qz[c] += r * dqz[c];
+                tr[c] += r * dtr[c];
             }
-            // source
+            // sources
             if (sourceOn) {
-                double add = ringRate * dt;
+                double add = ringRate * dt, kg = surgeRate * dt;
                 for (int s = 0; s < ringCount; s++) {
                     int c = ring[s];
-                    h[c] += add;
-                    qx[c] += add * ringUx[s];
-                    qz[c] += add * ringUz[s];
-                    inKg += rho * area * add;
+                    if (add > 0) {
+                        h[c] += add;
+                        qx[c] += add * in.entrySpeedMPerS * ringEx[s];
+                        qz[c] += add * in.entrySpeedMPerS * ringEz[s];
+                        inKg += rho * area * add;
+                    }
+                    if (kg > 0) {
+                        surge.add(c, kg, sin.sourceDensity(), sin.entrySpeedMPerS() * ringEx[s], sin.entrySpeedMPerS() * ringEz[s]);
+                        inKg += area * kg;
+                    }
                 }
             }
             t += dt;
             steps++;
+            // the layers trade mass; the surge's drag and lift-off; its peaks
+            for (int c = 0; c < n; c++) {
+                surge.exchange(c, dt, h, qx, qz, tr, rho);
+                if (surge.hs[c] == 0 && surge.m[c] == 0) continue;
+                surge.drag(c, dt);
+                if (surge.lifts(c)) {
+                    double kg = surge.remove(c) * area;
+                    lofted[c] += kg;
+                    loftedT[c] += kg * t;
+                    loftedKg += kg;
+                    continue;
+                }
+                double hsc = surge.hs[c];
+                if (hsc >= INUNDATED_M) {
+                    double ms = surge.m[c], rs = ms / hsc;
+                    if (Float.isNaN(sArrival[c])) sArrival[c] = (float) t;
+                    if (rs > sRho[c]) sRho[c] = (float) rs;
+                    if (hsc > sH[c]) sH[c] = (float) hsc;
+                    double vx = surge.px[c] / ms, vz = surge.pz[c] / ms;
+                    double p = 0.5 * rs * (vx * vx + vz * vz);
+                    if (p > sPeakP[c]) {
+                        sPeakP[c] = (float) p;
+                        sX[c] = (float) vx;
+                        sZ[c] = (float) vz;
+                    }
+                }
+            }
             // retarding stress, plastic yield; water; peaks
             for (int c = 0; c < n; c++) {
                 double hc = h[c];
@@ -346,6 +454,7 @@ public final class DenseLayer {
                     }
                     qx[c] = 0;
                     qz[c] = 0;
+                    tr[c] = 0;
                     continue;
                 }
                 if (hc < MIN_FLOWING_M) {
@@ -382,23 +491,31 @@ public final class DenseLayer {
             }
         }
 
-        // what rests is deposit; what still moves when time ran out is flowing
-        float[] depM = new float[n], depC = new float[n];
+        // what rests is deposit, its traced part from the surge; what still moves when time ran out is flowing
+        float[] depM = new float[n], depC = new float[n], surgeM = new float[n], loftKg = new float[n], loftS = new float[n];
         Arrays.fill(depC, Float.NaN);
-        double depKg = 0, flowKg = 0, depVol = 0;
+        Arrays.fill(loftS, Float.NaN);
+        double depKg = 0, surgeDepKg = 0, flowKg = 0, depVol = 0;
         float[] underM = new float[n];
         for (int c = 0; c < n; c++) {
             underM[c] = (float) under[c];
+            if (lofted[c] != 0) {
+                loftKg[c] = (float) lofted[c];
+                loftS[c] = (float) (loftedT[c] / lofted[c]);
+            }
+            flowKg += surge.m[c] * area;
             if (h[c] == 0) continue;
             if (qx[c] != 0 || qz[c] != 0) {
                 flowKg += rho * area * h[c];
                 continue;
             }
-            depKg += rho * area * h[c];
+            depKg += rho * area * (h[c] - tr[c]);
+            surgeDepKg += rho * area * tr[c];
             depVol += area * h[c];
             if (h[c] > 0) {
                 depM[c] = (float) h[c];
                 depC[c] = (float) in.temperatureC;
+                surgeM[c] = (float) tr[c];
             }
         }
 
@@ -420,8 +537,13 @@ public final class DenseLayer {
                 }
             }
         Event event = new Event(depVol, runout, drop, runout > 0 ? drop / runout : Double.NaN, wet * area);
-        return new Result(depM, depC, peakP, peakC, flowX, flowZ, arrival, underM, event,
-                new Books(inKg, depKg, underKg, leftKg, flowKg), t, steps);
+        return new Result(depM, depC, peakP, peakC, flowX, flowZ, arrival, underM, surgeM, sPeakP, sX, sZ, sRho, sH, sArrival, loftKg, loftS,
+                event, new Books(inKg, depKg, surgeDepKg, underKg, loftedKg, leftKg, flowKg), t, steps);
+    }
+
+    /** The traced share of a cell's thickness, for the flux of the trace. */
+    private static double share(double tr, double h) {
+        return h > 0 ? tr / h : 0;
     }
 
     /** Physical flux along a face's normal: mass, normal momentum (with pressure), tangential momentum. */

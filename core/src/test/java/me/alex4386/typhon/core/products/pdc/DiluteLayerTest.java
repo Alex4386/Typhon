@@ -1,0 +1,235 @@
+package me.alex4386.typhon.core.products.pdc;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Arrays;
+
+import org.junit.jupiter.api.Test;
+
+/** The surge stepped with the dense layer, on synthetic ground (products plan P12a). */
+class DiluteLayerTest {
+    static final double RHO = 1200, T0 = DenseLayer.RETARDING_STRESS_PA, RHO_P = 2400, DP = DiluteLayer.FITTED_DIAMETER_M;
+    /** Kelfoun et al. 2017's air and gas at Merapi (Table 1): ρa 1, ρg 0.64. */
+    static final double RHO_A = 1, RHO_G = 0.64;
+    static final DiluteLayer.Params K = DiluteLayer.Params.MERAPI_26_OCTOBER;
+
+    static DiluteLayer.Input surge(int n, double kgPerS, double density, double speed, DiluteLayer.Params p) {
+        float[] air = new float[n];
+        Arrays.fill(air, (float) RHO_A);
+        return new DiluteLayer.Input(air, RHO_G, kgPerS, density, speed, RHO_P, DP, p);
+    }
+
+    static DenseLayer.Input input(int nx, int nz, double dx, float[] ground, boolean[] water, double kgPerS, double durationS, double cx,
+                                  double cz, double ring, double speed, double zeta, double maxS, DiluteLayer.Input surge) {
+        return new DenseLayer.Input(nx, nz, dx, 0, 0, ground, water, kgPerS, durationS, cx, cz, ring, speed, RHO, 700, RHO_P, 0.6, T0, zeta,
+                maxS, surge);
+    }
+
+    @Test
+    void aStillLayerOverAFlowAtTheBalanceSpeedNeitherGainsNorLoses() {
+        double rhoS = 5, hs = 50;
+        double w = DiluteLayer.settlingSpeed(RHO_P, rhoS, DP, K.settlingDrag());
+        double phiS = DiluteLayer.settlingFlux(rhoS, RHO_G, w);
+        double u = Math.cbrt((rhoS - RHO_G) * w / K.entrainment());
+        double phiM = DiluteLayer.entrainmentFlux(K.entrainment(), u);
+        System.out.printf("balance: w_sed %.3f m/s, phi_s %.3f kg/m2/s at u %.2f m/s%n", w, phiS, u);
+        assertEquals(phiS, phiM, 1e-12 * phiS, "phi_m = phi_s at u = ((rho_s - rho_g) w_sed / a3)^(1/3)");
+        // one cell of the solver's exchange: a dense layer moving at u under a still surge of density rho_s
+        DiluteLayer layer = new DiluteLayer(1, 1, 40, surge(1, 0, 0, 0, K));
+        layer.hs[0] = hs;
+        layer.m[0] = rhoS * hs;
+        double h0 = 2, dt = 1e-3;
+        double[] h = {h0}, qx = {u * h0}, qz = {0}, tr = {0};
+        layer.exchange(0, dt, h, qx, qz, tr, RHO);
+        double change = layer.m[0] - rhoS * hs;
+        System.out.printf("balance: surge mass change %.3e kg/m2 against phi_m dt %.3e%n", change, phiM * dt);
+        assertEquals(0, change, 1e-4 * phiM * dt, "the surge's mass holds");
+        assertEquals(h0 * RHO, h[0] * RHO, 1e-4 * phiM * dt, "so does the dense layer's");
+        assertEquals(u, qx[0] / h[0], 1e-3 * u, "the flow's speed is unchanged");
+    }
+
+    /** Eq. 23 of Kelfoun 2017: the speed of a steady plastic flow of volume rate q in a channel of width w (m/s). */
+    static double eq23(double slopeDeg, double q, double width) {
+        return q * Math.sin(Math.toRadians(slopeDeg)) * RHO * DenseLayer.G / (width * T0);
+    }
+
+    /**
+     * A purely plastic flow (ζ 0) fed at a constant rate for three hours down a one-cell-wide channel; the surge it makes
+     * over the third quarter of the channel (kg per cell). The surge is a sensor: a3 is tiny, so the flow does not feel it,
+     * and the air is denser than ρm, so what rises lifts off in the cell it rose from, a fixed share ρg / ρm of φm.
+     */
+    static double surgeMade(double slopeDeg, double kgPerS) {
+        int nx = 400;
+        double dx = 10, tan = Math.tan(Math.toRadians(slopeDeg)), s = 3 * 3600;
+        float[] ground = new float[nx], air = new float[nx];
+        for (int i = 0; i < nx; i++) ground[i] = (float) ((nx - i) * dx * tan);
+        Arrays.fill(air, (float) (2 * K.mixtureDensity()));
+        DiluteLayer.Params sensor = new DiluteLayer.Params(K.surgeDrag(), 1e-9, K.settlingDrag(), K.mixtureDensity());
+        DenseLayer.Result r = DenseLayer.solve(input(nx, 1, dx, ground, new boolean[nx], kgPerS, s, dx / 2, dx / 2, dx,
+                eq23(slopeDeg, kgPerS / RHO, dx), 0, s, new DiluteLayer.Input(air, RHO_G, 0, 0, 0, RHO_P, DP, sensor)));
+        double sum = 0;
+        for (int i = nx / 2; i < 3 * nx / 4; i++) sum += r.loftedKg()[i];
+        return sum / (nx / 4);
+    }
+
+    @Test
+    void aSteadyPlasticFlowMakesAboutTwentyFourTimesMoreSurgeOnThirtyDegreesThanOnTen() {
+        // Kelfoun 2017 eqs. 22-24: h = T0 / (rho g sin a), u = Q sin a rho g / (w T0), phi_m = a3 u^3 ~ sin^3 a
+        double kgPerS = 2e5;
+        double ratio = surgeMade(30, kgPerS) / surgeMade(10, kgPerS);
+        double expected = Math.pow(Math.sin(Math.toRadians(30)) / Math.sin(Math.toRadians(10)), 3);
+        System.out.printf("steady: eq. 23 speeds %.2f and %.2f m/s; surge made on 30 degrees / on 10 degrees %.1f, (sin30/sin10)^3 %.1f%n",
+                eq23(10, kgPerS / RHO, 10), eq23(30, kgPerS / RHO, 10), ratio, expected);
+        assertEquals(expected, ratio, 0.15 * expected, "phi_m(30)/phi_m(10) = (sin 30 / sin 10)^3");
+    }
+
+    /** A surge fed into a flat channel that meets a triangular ridge of height {@code ridgeM}; the arrivals of its surge. */
+    static DenseLayer.Result channel(double ridgeM) {
+        int nx = 80;
+        double dx = 10;
+        float[] ground = new float[nx];
+        int top = 18, half = 4;
+        for (int i = 0; i < nx; i++) ground[i] = (float) (ridgeM * Math.max(0, 1 - Math.abs(i - top) / (double) half));
+        return DenseLayer.solve(input(nx, 1, dx, ground, new boolean[nx], 0, 60, dx / 2, dx / 2, dx, 0, DenseLayer.VELOCITY_COEFF, 3600,
+                surge(nx, 2e3, 5, 25, K)));
+    }
+
+    @Test
+    void aRidgeIsCrossedWhenLowerThanTheSurgesHeadAndNotWhenMuchHigher() {
+        // the surge on a flat channel, where the ridge would begin
+        DenseLayer.Result flat = channel(0);
+        int probe = 13;
+        double p = flat.surgePressurePa()[probe], v = Math.hypot(flat.surgeX()[probe], flat.surgeZ()[probe]);
+        double rhoS = 2 * p / (v * v), gPrime = DenseLayer.G * (rhoS - RHO_A) / rhoS;
+        double kinetic = v * v / (2 * gPrime), head = flat.surgeThicknessM()[probe] + kinetic;
+        System.out.printf("ridge: at the foot v %.1f m/s, rho_s %.2f, hs peak %.1f m, v^2/2g' %.1f m, head bound %.1f m%n", v, rhoS,
+                flat.surgeThicknessM()[probe], kinetic, head);
+        assertTrue(v > 0 && rhoS > RHO_A, "the surge reached the foot");
+        int beyond = 24;
+        DenseLayer.Result low = channel(0.5 * kinetic), high = channel(3 * head);
+        System.out.printf("ridge: %.1f m crossed %b, %.1f m crossed %b%n", 0.5 * kinetic, !Float.isNaN(low.surgeArrivalS()[beyond]), 3 * head,
+                !Float.isNaN(high.surgeArrivalS()[beyond]));
+        assertTrue(!Float.isNaN(low.surgeArrivalS()[beyond]), "lower than the head: crossed");
+        assertTrue(Float.isNaN(high.surgeArrivalS()[beyond]), "three times the head: not crossed");
+    }
+
+    @Test
+    void atABendTheSurgeRunsOnPastTheOuterBankWhereTheFlowDoesNot() {
+        // Kelfoun 2017 fig. 5c: a sinusoidal valley 20 m deep, 100 m wide, down a slope; straight, then turning 45°
+        int nx = 100, nz = 70;
+        double dx = 10, slope = Math.tan(Math.toRadians(15)), depth = 20, halfWidth = 50;
+        double z0 = 15 * dx, xb = 35 * dx, c45 = Math.sqrt(0.5);
+        float[] ground = new float[nx * nz];
+        double[] dist = new double[nx * nz];
+        for (int k = 0; k < nz; k++)
+            for (int i = 0; i < nx; i++) {
+                double x = (i + 0.5) * dx, z = (k + 0.5) * dx;
+                // distance to the axis and the length along it: a straight reach to (xb, z0), then 45° towards +z
+                double s1 = Math.clamp(x, 0, xb), d1 = Math.hypot(x - s1, z - z0);
+                double ax = x - xb, az = z - z0, s2 = Math.max(0, ax * c45 + az * c45), d2 = Math.hypot(ax - s2 * c45, az - s2 * c45);
+                double d, s;
+                if (d1 <= d2) {
+                    d = d1;
+                    s = s1;
+                } else {
+                    d = d2;
+                    s = xb + s2;
+                }
+                dist[i + k * nx] = d;
+                ground[i + k * nx] = (float) (2000 - s * slope + depth * 0.5 * (1 - Math.cos(Math.PI * Math.min(d, halfWidth) / halfWidth)));
+            }
+        DenseLayer.Result r = DenseLayer.solve(input(nx, nz, dx, ground, new boolean[nx * nz], 5e6, 120, 3 * dx, z0, 0, 10,
+                DenseLayer.VELOCITY_COEFF, 3600, surge(nx * nz, 0, 0, 0, K)));
+        int surgeOnly = 0, outer = 0;
+        for (int k = 0; k < nz; k++)
+            for (int i = 0; i < nx; i++) {
+                int c = i + k * nx;
+                double x = (i + 0.5) * dx, z = (k + 0.5) * dx;
+                // past the bend on its outer side: beyond the outer bank, ahead of the upstream reach
+                if (x <= xb || dist[c] <= halfWidth || z > z0 + (x - xb)) continue;
+                outer++;
+                if (!Float.isNaN(r.surgeArrivalS()[c]) && Float.isNaN(r.arrivalS()[c])) surgeOnly++;
+            }
+        DenseLayer.Books b = r.books();
+        System.out.printf("bend: %d of %d cells past the outer bank had the surge and not the flow; lofted %.3e of %.3e kg, surge-deposited %.3e%n",
+                surgeOnly, outer, b.loftedKg(), b.inKg(), b.surgeDepositedKg());
+        assertTrue(surgeOnly > 0, "the surge runs on past the outer bank where the flow does not");
+    }
+
+    @Test
+    void aSurgeWithNoSupplyLoftsAllItHasNotSettled() {
+        int n = 61;
+        double dx = 20, mid = n * dx / 2;
+        DenseLayer.Result r = DenseLayer.solve(input(n, n, dx, new float[n * n], new boolean[n * n], 0, 30, mid, mid, dx, 0, DenseLayer.VELOCITY_COEFF,
+                7200, surge(n * n, 5e4, 5, 20, K)));
+        DenseLayer.Books b = r.books();
+        System.out.printf("loft: in %.4e, lofted %.4e, settled %.4e, left %.4e, flowing %.4e, dense %.4e, %.0f s%n", b.inKg(), b.loftedKg(),
+                b.surgeDepositedKg(), b.leftKg(), b.flowingKg(), b.depositedKg(), r.endS());
+        assertEquals(0, b.flowingKg(), "nothing still moves");
+        assertEquals(0, b.leftKg(), "nothing left the domain");
+        assertTrue(b.loftedKg() > 0 && b.surgeDepositedKg() > 0, "part settled, part lofted");
+        assertEquals(b.inKg() - b.surgeDepositedKg() - b.depositedKg(), b.loftedKg(), 1e-9 * b.inKg(), "lofted = in - settled");
+        double lofted = 0;
+        for (int c = 0; c < n * n; c++) {
+            lofted += r.loftedKg()[c];
+            if (r.loftedKg()[c] > 0) assertTrue(r.loftedS()[c] > 0 && r.loftedS()[c] <= r.endS(), "lofted with its time");
+        }
+        assertEquals(b.loftedKg(), lofted, 1e-6 * b.loftedKg(), "lofted per cell");
+    }
+
+    static DenseLayer.Input cone(double surgeKgPerS) {
+        int n = 40;
+        double dx = 40;
+        float[] g = DenseLayerTest.cone(n, dx, 20, 1e9);
+        boolean[] water = new boolean[n * n];
+        for (int k = 0; k < n; k++)
+            for (int i = 0; i < 8; i++) water[i + k * n] = true; // a lake on the west side
+        return input(n, n, dx, g, water, 2e7, 120, n * dx / 2, n * dx / 2, dx, 60, DenseLayer.VELOCITY_COEFF, 200,
+                surge(n * n, surgeKgPerS, 5, 40, K));
+    }
+
+    @Test
+    void theBooksCloseOverBothLayers() {
+        DenseLayer.Result r = DenseLayer.solve(cone(2e6));
+        DenseLayer.Books b = r.books();
+        System.out.printf("books: in %.6e, deposited %.6e, from the surge %.6e, water %.6e, lofted %.6e, left %.6e, flowing %.6e%n", b.inKg(),
+                b.depositedKg(), b.surgeDepositedKg(), b.underWaterKg(), b.loftedKg(), b.leftKg(), b.flowingKg());
+        assertEquals((2e7 + 2e6) * 120, b.inKg(), 1e-9 * b.inKg());
+        assertEquals(0, b.imbalanceKg(), 1e-9 * b.inKg(), "in = deposited + surge-deposited + under water + lofted + left + flowing");
+        assertTrue(b.depositedKg() > 0 && b.surgeDepositedKg() > 0 && b.underWaterKg() > 0 && b.loftedKg() > 0 && b.leftKg() > 0,
+                "every book is used");
+    }
+
+    @Test
+    void twoRunsAreEqualBitForBit() {
+        DenseLayer.Input in = cone(2e6);
+        DenseLayer.Result a = DenseLayer.solve(in), b = DenseLayer.solve(in);
+        assertArrayEquals(a.depositM(), b.depositM());
+        assertArrayEquals(a.surgeDepositM(), b.surgeDepositM());
+        assertArrayEquals(a.surgePressurePa(), b.surgePressurePa());
+        assertArrayEquals(a.surgeX(), b.surgeX());
+        assertArrayEquals(a.surgeDensity(), b.surgeDensity());
+        assertArrayEquals(a.surgeArrivalS(), b.surgeArrivalS());
+        assertArrayEquals(a.loftedKg(), b.loftedKg());
+        assertArrayEquals(a.loftedS(), b.loftedS());
+        assertEquals(a.books(), b.books());
+        assertEquals(a.substeps(), b.substeps());
+    }
+
+    @Test
+    void costProbe() {
+        // the same run as DenseLayerTest.costProbe (P11a measured 14 ns a cell-substep), now with its surge
+        int n = 112; // 12 544 cells
+        double dx = 40;
+        DenseLayer.Input in = DenseLayerTest.input(n, n, dx, DenseLayerTest.cone(n, dx, 12, 1500), new boolean[n * n], 2e6, 120, n * dx / 2,
+                n * dx / 2, dx, 40, 7200);
+        DenseLayer.solve(in); // warm-up
+        long t0 = System.nanoTime();
+        DenseLayer.Result r = DenseLayer.solve(in);
+        double ms = (System.nanoTime() - t0) / 1e6;
+        System.out.printf("cost: %d cells, %d substeps, %.1f ms, %.1f ns per cell-substep (P11a: 14 ns), flow %.0f s, lofted %.3e of %.3e kg%n",
+                n * n, r.substeps(), ms, 1e6 * ms / ((double) r.substeps() * n * n), r.endS(), r.books().loftedKg(), r.books().inKg());
+    }
+}

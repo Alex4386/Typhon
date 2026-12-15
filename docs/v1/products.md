@@ -2944,6 +2944,34 @@ Steps, each committed on its own:
 4. P12d, shore steam and `LittoralBlast`.
 5. P12e, the "As built" note and the last thresholds rows.
 
+P12a as built (2026-12-16):
+
+- `products/pdc/DiluteLayer` holds the surge's state, fluxes and exchange; `DenseLayer.solve` steps both
+  layers in one loop. Constants: the Merapi 26 October set (`DiluteLayer.Params.MERAPI_26_OCTOBER`), ζ 0.01.
+- `DenseLayer.Input` gains `DiluteLayer.Input` (air per cell, ρg, surge source, ρp, dp, constants). The short
+  constructor, used by `Pdc` until P12b, puts standard air and no surge source; φm still acts.
+- `DenseLayer.Result` gains the surge's peaks and arrival, its peak thickness, lofted kg and time per cell and the
+  surge-derived deposit. `Books` gains surge-deposited and lofted. `Pdc` books lofted mass as `loftedKg` (not handed
+  on until P12c); what settled from the surge is booked with the deposit it joined, by P11's kinds.
+- `DiluteLayerTest`: all eight pass. Steady plastic flow: 23.3 against (sin 30 / sin 10)³ = 23.9. Ridge: a 2.1 m
+  ridge crossed, 33 m not, for a head of 11 m. Cost: 47 ns per cell-substep on P11a's cone run (P11a 14 ns).
+- `DenseLayerTest`, unchanged, fails three checks (owner question below).
+
+Owner questions from P12a:
+
+- `DenseLayerTest` fails with φm on (Kelfoun 2017 eq. 10, no threshold):
+  - its flows enter thin and fast: about 1.3 cm/s of thickness at 30–60 m/s on the ring (P11's √(2 g H)
+    entry). φm at 40 m/s is 45 kg m⁻² s⁻¹, 3.7 cm/s of a 1200 kg/m³ layer. The entering layer turns into surge.
+    Kelfoun et al. 2017 report about 80 kg m⁻² s⁻¹ at 50 m/s, so this is the model, not a bug.
+  - flat release: no cell keeps 10 cm ("a deposit formed"). Cone runout: the smallest flow inundates no cell, so
+    runout 0 ("runout grows with volume").
+  - books on a cone: "every book is used" fails because nothing leaves the domain. This one is ζ 0.01 alone: with
+    a3 0 it still fails, with a3 0 and ζ 0 the test passes as before.
+  - The plan sends column collapse to the surge and dome collapse to the dense layer at rest (P12b), so these entries
+    are not what the coupled model will see. Not changed; the owner decides whether the checks stay.
+- `PdcApplyTest`, `PlumbingPdcTest`, `EdificePdcTest` and `PlumbingEdificeTest` gained lofted in their books sums.
+  The first three pass; `PlumbingEdificeTest` was not run.
+
 ### P13: PDC effects and display
 
 - Goal: what a PDC does to trees, buildings and entities.

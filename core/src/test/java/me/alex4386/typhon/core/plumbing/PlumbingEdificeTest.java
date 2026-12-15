@@ -343,14 +343,14 @@ class PlumbingEdificeTest {
                 "ash landed = booked + waiting");
         Pdc c = run.pdc;
         assertEquals(e.pdcKg, c.agedKg, 1e-9 * recorded, "the density currents took their collapse");
-        assertEquals(c.collapsedKg, c.bookedKg + c.underWaterKg + c.leftKg + c.unsettledKg + c.failedKg + c.roundedKg + c.inFlightKg(), 1e-9 * recorded,
-                "currents: collapsed = booked + under water + left + unsettled + failed + rounded + in flight");
+        assertEquals(c.collapsedKg, c.bookedKg + c.underWaterKg + c.loftedKg + c.leftKg + c.unsettledKg + c.failedKg + c.roundedKg + c.inFlightKg(),
+                1e-9 * recorded, "currents: collapsed = booked + under water + lofted + left + unsettled + failed + rounded + in flight");
         assertEquals(0, c.inFlightKg(), 1e-9 * recorded, "every current booked");
         System.out.printf("density currents: %.4g of %.4g kg recorded, %d phases, booked %.4g, left %.4g%n", c.agedKg, recorded, c.phases, c.bookedKg, c.leftKg);
         // the whole: erupted = deposited + airborne + lofted + what the currents left off the ground they were solved over
         double deposited = b.depositedKg + d.lavaKg + run.ground.total(AshGround.BOOK_LAVA_MASS) + t.landedKg + t.intoWaterKg + c.bookedKg + c.underWaterKg;
-        assertEquals(recorded, deposited + b.airborneKg() + t.airborneKg() + t.loftedKg + e.layingKg() + c.leftKg + c.unsettledKg + c.failedKg + c.roundedKg
-                + e.noColumnKg, 1e-9 * recorded, "erupted = deposited + airborne + lofted + left, unsettled, failed or rounded by the currents + no column");
+        assertEquals(recorded, deposited + b.airborneKg() + t.airborneKg() + t.loftedKg + e.layingKg() + c.loftedKg + c.leftKg + c.unsettledKg + c.failedKg + c.roundedKg
+                + e.noColumnKg, 1e-9 * recorded, "erupted = deposited + airborne + lofted + what the currents lofted, left, left unsettled, failed or rounded + no column");
         assertTrue(d.lavaKg + b.depositedKg + d.bookedKg > 0, "an edifice was built");
 
         // the edifice's volume: what the ledger lists is what the products booked

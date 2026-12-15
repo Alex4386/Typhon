@@ -104,9 +104,9 @@ class PlumbingPdcTest {
         void assertBooksClose() {
             Pdc p = pdc;
             assertTrue(p.collapsedKg > 0, "the column collapsed");
-            double sum = p.bookedKg + p.underWaterKg + p.leftKg + p.unsettledKg + p.failedKg + p.roundedKg + p.inFlightKg();
+            double sum = p.bookedKg + p.underWaterKg + p.loftedKg + p.leftKg + p.unsettledKg + p.failedKg + p.roundedKg + p.inFlightKg();
             assertEquals(p.collapsedKg, sum, 1e-9 * p.collapsedKg,
-                    "collapsed = booked + under water + left + unsettled + failed + rounded + in flight");
+                    "collapsed = booked + under water + lofted + left + unsettled + failed + rounded + in flight");
             assertTrue(Math.abs(p.roundedKg) < 1e-5 * p.collapsedKg, "rounding of the float fields: " + p.roundedKg);
         }
 

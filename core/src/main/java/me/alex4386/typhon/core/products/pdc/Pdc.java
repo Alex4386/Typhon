@@ -64,8 +64,9 @@ import java.util.TreeMap;
  * the next is closed once the last is taken up and its cells before the next's start are booked, so each flow runs over
  * the deposits of the one before. {@link #idle} tells the edifice when the next record may go.
  *
- * <p>Books (kg of solids): collapsed = booked on land + booked under water + left the domain + still moving when the
- * solver's time ran out + failed + rounded + in phases and waiting cells ({@link #inFlightKg}). Of an aged record, the
+ * <p>Books (kg of solids): collapsed = booked on land + booked under water + lofted by the surge (P12a; handed to the
+ * tephra in P12c) + left the domain + still moving when the solver's time ran out + failed + rounded + in phases and
+ * waiting cells ({@link #inFlightKg}). What settled from the surge is booked with the deposit it joined. Of an aged record, the
  * whole record counts as collapsed when it is handed over; what is not released yet is in its phases.
  *
  * <p>Used on the world's thread only, but for {@link #compute}, which is pure.
@@ -328,8 +329,8 @@ public final class Pdc implements PdcListener {
             Comparator.<Booking>comparingDouble(Booking::atS).thenComparingLong(b -> b.r.input.seq));
     private long nextSeq;
 
-    /** Books since this was made (kg of solids): collapsed into phases; booked on land and under water; left the domain; still moving at the solver's limit. */
-    public double collapsedKg, bookedKg, underWaterKg, leftKg, unsettledKg;
+    /** Books since this was made (kg of solids): collapsed into phases; booked on land and under water; lofted by the surge; left the domain; still moving at the solver's limit. */
+    public double collapsedKg, bookedKg, underWaterKg, loftedKg, leftKg, unsettledKg;
     /** Of the collapsed, what aged eruptions handed over (kg); the deposit booked on land and under water (m³ of bulk deposit). */
     public double agedKg, bookedM3;
     /** Phases whose solver failed (their mass), and the solvers' rounding of the deposit fields to floats (kg, either sign). */
@@ -609,10 +610,11 @@ public final class Pdc implements PdcListener {
             return;
         }
         DenseLayer.Books b = r.flow.books();
+        loftedKg += b.loftedKg();
         leftKg += b.leftKg();
         unsettledKg += b.flowingKg();
         pendingKg += r.landKg + r.waterKg;
-        roundedKg += in.massKg - (b.leftKg() + b.flowingKg() + r.landKg + r.waterKg);
+        roundedKg += in.massKg - (b.loftedKg() + b.leftKg() + b.flowingKg() + r.landKg + r.waterKg);
         DenseLayer.Event ev = r.flow.event();
         if (ev.areaM2() > 0) {
             started++;
