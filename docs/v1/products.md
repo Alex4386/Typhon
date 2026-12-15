@@ -3,7 +3,7 @@
 # Products stage: plan
 
 Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P10 and P29 are
-built (see their "As built"), except P10b, which is not committed yet; nothing else yet. The note
+built (see their "As built"), except P10b, which is not committed yet; of P11 only P11a. The note
 stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
@@ -2604,6 +2604,41 @@ Plan revised 2026-12-15 against the code at `24046547` (P10b still in the workin
     (**verify** until then).
   - Mass: collapsed solids = deposited + under water + left the domain + still flowing.
   - Bit for bit, whatever the workers' speed.
+
+As built, 2026-12-15 (P11a):
+
+- `products/pdc/DenseLayer`, pure. `Input` is the snapshot the plan lists, plus T₀, ζ and a time
+  limit. `Result` holds the per-cell fields, the `Event` record and the `Books`.
+- Papers. Ogburn & Calder 2017 read in full (`OgburnCalder2017-PDC-models-notes.md`). The Kelfoun
+  texts are still behind HAL's bot check; a fetch was denied again in this session.
+- Stress. Ogburn & Calder describe VolcFlow's velocity term `coef_u2` as dimensionless. So the code
+  takes T = T₀ + ζ ρ u² with ζ dimensionless, which has the units of a stress. ζ = 0, as in the
+  VolcFlow runs they report. T₀ = 5 kPa, the Tungurahua 2006 fit of Kelfoun et al. 2009 (flows fed
+  by a collapsing fountain). Both stay **verify** until Kelfoun 2009 and 2011 are read.
+- Model. Thickness normal to the ground, gravity g h sin α along the steepest slope, pressure
+  ½ g cos α h² (k = 1), Rusanov fluxes, stress after the explicit step. Between two cells at rest
+  no mass moves and only their mean pressure acts, so a deposit does not creep.
+- Deposit: what rests when nothing moves. It keeps the current's temperature; no cooling or
+  settling in motion yet. Water cells take what enters them (`underWaterKg`).
+- Event: L is the distance from the ring's centre to the farthest cell the flow covered at least
+  10 cm deep (the Charbonnier & Gertisser filter Ogburn & Calder use). H is the ground drop to that
+  cell.
+- Tests (`DenseLayerTest`, all pass):
+  - A one-cell channel down 10°, fed slowly with no entry speed: the trail rests at 2.36 m against
+    T₀ / (ρ g sin θ) = 2.45 m (−3.5 %).
+  - A fast feed (10 m/s, 200 t/s) leaves the trail at 0.9 m: the flow thins while it still
+    moves. With a constant stress there is no steady flow, so a fast flow stops thinner than the
+    stopping thickness. Physical, not a bug, but worth knowing when deposits look thin.
+  - Flat ground: symmetric in x, z and the diagonal to 1e-6 of the peak.
+  - Books to 1e-9 with a lake and an open edge. Two runs equal bit for bit.
+  - Cone of 12° (flat beyond 1.5 km): runout 63 m, 221 m and 909 m for 2e4, 2e5 and 2e6 m³.
+    H/L 0.12 to 0.21; FlowDat's global regression gives 0.50 to 0.26 for these volumes. The test
+    only checks that runout grows: the regression's band is not printed, and a cone is not a
+    valley.
+- Cost: 1.43e-5 ms (14 ns) per cell-substep; 12 544 cells, 501 substeps, 90 ms for a 2e5 m³ flow
+  of 131 s. The per-face flux arrays are allocated; not optimised.
+- Not done here (P11b and later): the listener, phases, `Solvers` and `ApplyQueue`, deposit kinds,
+  heat into `HeatField`, aged eruptions. T₀ may become a setting there.
 
 ### P12: PDC dilute layer
 
