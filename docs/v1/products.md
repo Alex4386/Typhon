@@ -1993,8 +1993,8 @@ As built, 2026-12-15:
 - Lava: a shield around the vent.
   - Radius: the largest of the cooling-limited length (`Forecast.lavaLengthM`), the Huppert 1982
     constant-flux spread on flat ground, 0.715 (g Q³ / 3ν)^(1/8) t^(1/2), and half a block.
-  - Profile (1 − r²/R²)^(1/3), summed at 4 × 4 points per cell and normalised so the raster holds
-    the mass.
+  - Profile: Huppert's constant-flux similarity shape ψ(r/R) (eq. 2.25 with α = 1), summed at
+    4 × 4 points per cell and normalised so the raster holds the mass.
   - Laid in the apply phase (a quarter of it) into new lava channels of `ash.ground` (version 3).
     `AshDeposits` books it, first in a column, as dense rock of the lava's kind. Unloaded chunks
     wait in the raster, as tephra does.
@@ -2016,12 +2016,25 @@ As built, 2026-12-15:
     no vesicles.
   - Sizes come from the opening output; the umbrella is taken at half the duration.
   - PDC mass is not built.
-  - Huppert 1982 is not read (in `REQUESTS.md`); 0.715 and the profile are flagged.
+  - The shield is one eruption's current at its end; cooling and the crust do not change its shape.
   - Products still in flight at world close are lost (the books say so).
   - The 10 ky test books chunks every 64 build steps to keep the test short.
 - Tests: `PlumbingEdificeTest` (a 10 ky site builds an edifice, highest at the vent, and every book
   closes through the ledger; two runs build the same; a vent under 30 m of water records wet
   eruptions and lava kinds under water; the record and the queue survive a save).
+- Re-fit of the shield's shape (2026-12-15, after reading Huppert 1982 in full).
+  - The front, 0.715 (g Q³ / 3ν)^(1/8) t^(1/2), is eq. 3.6 (constant flux, α = 1). His silicone-oil
+    runs gave 0.69; salt water into fresh water (Didden & Maxworthy) agrees on the eq. 4.1 form.
+  - The profile was (1 − r²/R²)^(1/3), Pattle's fixed-volume shape (α = 0). That did not match
+    the front. It is now the constant-flux shape: eq. 2.25 with α = 1,
+    (z ψ³ ψ′)′ + ½ z² ψ′ = 0, ψ(1) = 0. It has no closed form.
+  - `Edifice.FluxShape` solves it once, by RK4 in ψ⁴ from the front's first term
+    (3(1 − z)/2)^(1/3) (eq. 2.27) inward, on 1024 points. Inside the first point it follows the
+    vent's log law, ψ⁴ ∝ −ln z.
+  - Check: 2π ∫ zψ dz of the solved shape gives the front constant 0.7150, Huppert's 0.715.
+  - Effect: more of the lava lies near the vent. ψ(0.1)/ψ(0.9) is 2.5, against 1.7 for the old
+    shape.
+  - `EdificeTest`: the constant, the front, the joins of the grid, the √t spread.
 
 ### P9: ash-fog biomes, airborne-ash effects, respiratory protection
 

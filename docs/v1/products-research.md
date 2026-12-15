@@ -819,6 +819,8 @@ anything. New volcanoes stay flat.
 - Build the edifice from that record through the deposit ledger with the bomb and tephra
   kernels, right after they exist (step 13), not at the end.
 - It goes through the same writer and catch-up, so it costs nothing extra on unloaded land.
+- Re-fit 2026-12-15 (Huppert 1982 read): the lava shield takes the constant-flux shape that goes
+  with its 0.715 front, in place of the fixed-volume (1 − r²/R²)^(1/3). See products.md P8.
 
 ## Sound
 
