@@ -7,6 +7,7 @@ import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.gas.GasHazard;
 import me.alex4386.typhon.core.geo.EffectRules;
 import me.alex4386.typhon.core.geo.WorldEffect;
+import me.alex4386.typhon.core.products.Breathing;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.world.WorldRuntime;
@@ -186,6 +187,8 @@ public final class TyphonEffects implements Listener {
         if (view == null) return;
         boolean burn = settings.enabled(Settings.EFFECTS_BURN), gas = settings.enabled(Settings.EFFECTS_GAS_DAMAGE);
         double cookDose = settings.get(Settings.EFFECTS_COOK_DOSE);
+        WorldRuntime runtime = TyphonWorlds.opened(world);
+        if (runtime != null) breathe(player, view, runtime.clockS(), gas, settings.enabled(Settings.EFFECTS_ASH_IRRITATION));
         look(player, view, burn, gas, cookDose);
         for (Entity entity : player.getNearbyEntities(REACH, REACH / 2, REACH)) look(entity, view, burn, gas, cookDose);
     }
@@ -208,7 +211,73 @@ public final class TyphonEffects implements Listener {
             int ticks = EffectRules.fireTicks(groundC);
             if (ticks > 0 && !TyphonUtils.hasFireProtection(living)) living.setFireTicks(Math.max(living.getFireTicks(), ticks));
         }
-        if (gas && EffectRules.inGas(above)) breathe(living, GasHazard.effect(gasLevel));
+        // players breathe through what they wear (breathe(Player)), once a second like this
+        if (gas && EffectRules.inGas(above) && !(living instanceof Player)) breathe(living, GasHazard.effect(gasLevel));
+    }
+
+    // ---- breathing and respirators (products P9) ----
+
+    private static final NamespacedKey RESPIRATOR = NamespacedKey.fromString(Breathing.ITEM_KIND), WEAR = NamespacedKey.fromString(Breathing.ITEM_WEAR);
+    /** Each player's running dose of ash, kept while they are online. */
+    private static final Map<UUID, Breathing.Dose> doses = new ConcurrentHashMap<>();
+
+    /** The player left: their dose goes. */
+    @EventHandler
+    public void onQuit(org.bukkit.event.player.PlayerQuitEvent event) {
+        doses.remove(event.getPlayer().getUniqueId());
+    }
+
+    /** What an item on the head is as a respirator: the datapack's recipes mark it in its persistent data. */
+    static Breathing.Respirator respirator(ItemStack stack) {
+        if (stack == null || stack.isEmpty() || !stack.hasItemMeta()) return Breathing.Respirator.NONE;
+        return Breathing.respirator(stack.getItemMeta().getPersistentDataContainer().get(RESPIRATOR, PersistentDataType.STRING));
+    }
+
+    static double wear(ItemStack stack) {
+        Double w = stack.getItemMeta().getPersistentDataContainer().get(WEAR, PersistentDataType.DOUBLE);
+        return w == null ? 0 : w;
+    }
+
+    /**
+     * One second of a player breathing ash and gas through what they wear on their head ({@link Breathing}): the
+     * gas that gets through sickens and hurts as for mobs, ash above the WHO guideline weakens (no damage), and
+     * the respirator wears. On the player's thread.
+     */
+    private static void breathe(Player player, FieldView view, double clockS, boolean gas, boolean irritation) {
+        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR || player.isDead()) return;
+        Location at = player.getLocation();
+        int x = at.getBlockX(), y = at.getBlockY(), z = at.getBlockZ();
+        boolean outside = EffectRules.inGas(aboveSurface(player.getWorld(), x, y, z));
+        FieldView.Air air = outside ? view.air(x >> 4, z >> 4) : FieldView.Air.NONE;
+        float[] ppm = new float[3];
+        if (outside) view.gasPpm(x, z, ppm);
+        ItemStack head = player.getInventory().getHelmet();
+        Breathing.Respirator kind = respirator(head);
+        boolean spent = kind == Breathing.Respirator.GAS_MASK && wear(head) >= 1;
+        Breathing.Result r = Breathing.breathe(doses.computeIfAbsent(player.getUniqueId(), k -> new Breathing.Dose()), clockS, air, ppm, kind, spent);
+        double add = kind == Breathing.Respirator.DUST_MASK ? r.dustWear() : kind == Breathing.Respirator.GAS_MASK ? r.filterWear() : 0;
+        if (add > 0) wear(player, head, kind, add);
+        if (gas && outside) breathe(player, GasHazard.effect(r.gasLevel()));
+        // mild irritation (decision D30): weakness while the day's mean is over the guideline, never damage
+        if (irritation && r.irritated()) player.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 40, 0, true, true));
+    }
+
+    /** Adds wear and shows it as damage: a used-up dust mask breaks, a gas mask keeps its face piece one point short of breaking. */
+    private static void wear(Player player, ItemStack head, Breathing.Respirator kind, double add) {
+        double wear = wear(head) + add;
+        if (kind == Breathing.Respirator.DUST_MASK && wear >= 1) {
+            player.getInventory().setHelmet(null);
+            player.broadcastSlotBreak(org.bukkit.inventory.EquipmentSlot.HEAD);
+            return;
+        }
+        head.editMeta(meta -> {
+            meta.getPersistentDataContainer().set(WEAR, PersistentDataType.DOUBLE, wear);
+            if (meta instanceof org.bukkit.inventory.meta.Damageable d && d.hasMaxDamage()) {
+                int max = d.getMaxDamage();
+                d.setDamage((int) Math.min(max - 1, Math.floor(wear * max)));
+            }
+        });
+        player.getInventory().setHelmet(head);
     }
 
     /** One second of breathing the gas: nausea, then poison; what poison does not touch (the undead) takes the damage itself. */

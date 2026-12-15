@@ -1,7 +1,10 @@
 package me.alex4386.plugin.typhon;
 
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import me.alex4386.plugin.typhon.nms.AshFogBiomes;
 import me.alex4386.plugin.typhon.nms.FancyDisplays;
+import me.alex4386.typhon.core.display.BiomePaint;
+import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.display.DisplayViewer;
 import me.alex4386.typhon.core.display.VirtualDisplay;
 import me.alex4386.typhon.core.visual.VisualProtocol;
@@ -35,6 +38,9 @@ public final class TyphonDisplays implements Listener {
     /** The world each player was last reported to. */
     private static final Map<UUID, UUID> worlds = new ConcurrentHashMap<>();
     private static final Map<UUID, VirtualDisplay.Out> outs = new ConcurrentHashMap<>();
+    /** The ash-fog biomes each player was sent (products P9), and whether each world's registry has them. */
+    private static final Map<UUID, BiomePaint> painters = new ConcurrentHashMap<>();
+    private static final Map<UUID, Boolean> fogWorlds = new ConcurrentHashMap<>();
     private static volatile boolean enabled;
     private static TyphonDisplays listener;
 
@@ -57,6 +63,8 @@ public final class TyphonDisplays implements Listener {
         tasks.clear();
         worlds.clear();
         outs.clear();
+        painters.clear();
+        fogWorlds.clear();
     }
 
     /** A world's runtime is open: its displays get ids from this server. */
@@ -76,6 +84,7 @@ public final class TyphonDisplays implements Listener {
         if (task != null) task.cancel();
         leave(id);
         outs.remove(id);
+        painters.remove(id);
     }
 
     private static void start(Player player) {
@@ -91,6 +100,8 @@ public final class TyphonDisplays implements Listener {
     /** The player is no longer reported to the world they were in; their client dropped its entities. */
     private static void leave(UUID id) {
         UUID was = worlds.remove(id);
+        BiomePaint paint = painters.get(id);
+        if (paint != null) paint.reset();
         World w = was == null ? null : Bukkit.getWorld(was);
         WorldRuntime r = w == null ? null : TyphonWorlds.opened(w);
         if (r != null) r.displays.leave(id);
@@ -113,5 +124,21 @@ public final class TyphonDisplays implements Listener {
         v.mod(mod);
         r.displays.seen(v);
         r.displays.drain(id, outs.computeIfAbsent(id, k -> FancyDisplays.out(player)));
+        fog(player, r, v);
+    }
+
+    /**
+     * The ash-fog biomes around the player (products P9), from the visual credit the displays left. On Folia only
+     * the chunks the player's region owns are sent; the rest wait until they are.
+     */
+    private static void fog(Player player, WorldRuntime r, DisplayViewer v) {
+        World world = player.getWorld();
+        if (!fogWorlds.computeIfAbsent(world.getUID(), k -> AshFogBiomes.available(world))) return;
+        BiomePaint paint = painters.computeIfAbsent(player.getUniqueId(), k -> new BiomePaint());
+        boolean on = r.settings.enabled(Settings.ASH_FOG), foreign = r.settings.enabled(Settings.ASH_FOG_FOREIGN_BIOMES);
+        int radius = Math.min(world.getViewDistance(), player.getClientViewDistance());
+        Location at = player.getLocation();
+        paint.tick(r.view(), at.getBlockX() >> 4, at.getBlockZ() >> 4, radius, on, v, (cx, cz, level) ->
+                Bukkit.isOwnedByCurrentRegion(world, cx, cz) ? AshFogBiomes.send(player, cx, cz, level, foreign) : -1);
     }
 }

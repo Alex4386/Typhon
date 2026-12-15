@@ -26,7 +26,7 @@ import java.util.Map;
 /**
  * Registers the core's command tree with Paper's Brigadier ({@code LifecycleEvents.COMMANDS}): one
  * literal per word, a word argument per parameter, and one greedy argument for the trailing
- * arguments, which the core parses. Permissions are the tree's; {@code plugin.yml} declares them
+ * arguments, which the core parses. Permissions are the tree's; {@code paper-plugin.yml} declares them
  * (generated from the same tree by the build).
  */
 public final class PaperCommands {

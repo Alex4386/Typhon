@@ -13,7 +13,7 @@ import org.bukkit.entity.Player;
 import java.util.UUID;
 
 /**
- * A Bukkit sender as the core's {@link Sender}. Its permissions are Bukkit's: {@code plugin.yml}
+ * A Bukkit sender as the core's {@link Sender}. Its permissions are Bukkit's: {@code paper-plugin.yml}
  * declares every node of the tree with its default and its children, so a parent node grants them.
  *
  * @param location where the command runs (a player's position, a command block's), or null for the console

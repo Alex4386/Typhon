@@ -63,7 +63,7 @@ val webBuild by tasks.registering(Exec::class) {
     outputs.dir("web/dist")
 }
 
-// plugin.yml's permissions: generated from the core's command tree, so that they cannot drift from it
+// paper-plugin.yml's permissions: generated from the core's command tree, so that they cannot drift from it
 evaluationDependsOn(":core")
 val corePermissions = layout.buildDirectory.file("generated/permissions.yml")
 val generatePermissions by tasks.registering(JavaExec::class) {
@@ -83,8 +83,16 @@ tasks.processResources {
     dependsOn(generatePermissions)
     inputs.property("version", version)
     inputs.file(corePermissions)
-    filesMatching("plugin.yml") {
+    filesMatching("paper-plugin.yml") {
         filter { line -> if (line.trim() == "\${permissions}") permissions.readText().trimEnd() else line.replace("\${project.version}", version) }
+    }
+    // the built-in datapack (products P9): the ash-fog biomes, their tags and the vanilla respirator recipes, as the
+    // Fabric mod's data generator writes them; Paper discovers it in the bootstrapper (TyphonBootstrap)
+    val generated = rootProject.file("fabric/src/main/generated/data/typhon")
+    inputs.dir(generated)
+    from(generated) {
+        include("worldgen/biome/**", "tags/worldgen/biome/**", "recipe/vanilla/**")
+        into("typhon_datapack/data/typhon")
     }
     // the licences of the bundled libraries (libdatachannel-java, protobuf, ...)
     from(rootProject.file("THIRD-PARTY-NOTICES.txt")) { into("META-INF") }

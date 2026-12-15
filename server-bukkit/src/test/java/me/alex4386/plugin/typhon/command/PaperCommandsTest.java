@@ -17,7 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
-/** The plugin registers the core's tree as it is, and its plugin.yml declares exactly the tree's permissions. */
+/** The plugin registers the core's tree as it is, and its paper-plugin.yml declares exactly the tree's permissions. */
 class PaperCommandsTest {
     @Test
     void thePluginRunsEveryVerbOfTheTree() {
@@ -35,8 +35,8 @@ class PaperCommandsTest {
     }
 
     @Test
-    void pluginYmlDeclaresTheTreesPermissions() throws Exception {
-        File file = new File("build/resources/main/plugin.yml");
+    void paperPluginYmlDeclaresTheTreesPermissions() throws Exception {
+        File file = new File("build/resources/main/paper-plugin.yml");
         assertTrue(file.isFile(), "processResources wrote " + file.getAbsolutePath());
         YamlConfiguration yml = new YamlConfiguration();
         yml.options().pathSeparator('/'); // the permission names have dots

@@ -45,7 +45,7 @@ public final class TyphonPlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         plugin = this;
-        version = this.getDescription().getVersion();
+        version = this.getPluginMeta().getVersion();
 
         // Plugin startup logic
         logger.log(VolcanoLogClass.INIT, "Initializing...");
