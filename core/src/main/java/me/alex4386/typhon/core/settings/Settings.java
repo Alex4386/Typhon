@@ -441,6 +441,10 @@ public final class Settings {
     public static final Setting EFFECTS_RADIANT_HARM = register(Setting.toggle("effects.radiantHarm",
             Scope.WORLD, true, "Whether heat radiated by lava, fountains and hot deposits burns players and mobs"));
 
+    /** Radiant heat sets wood and plants alight (products P29). A gameplay switch under P27. */
+    public static final Setting EFFECTS_RADIANT_IGNITION = register(Setting.toggle("effects.radiantIgnition",
+            Scope.WORLD, true, "Whether heat radiated by lava, fountains and hot deposits sets wood and plants alight"));
+
     /** The ash-fog biomes (products P9): a display of the ash in the air, sent by packet only. */
     public static final Setting ASH_FOG = register(Setting.toggle("ash.fog",
             Scope.WORLD, true, "Whether players see the ash in the air as grey fog: ash-fog biomes sent by packet, never written into the world"));

@@ -1,6 +1,8 @@
 package me.alex4386.typhon.core.radiant;
 
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.bytes.ByteArrayList;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -27,7 +29,8 @@ import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 
 /**
- * Radiant heat in one world (P29, step R2): the source set, the receivers and what reaches them.
+ * Radiant heat in one world (P29, steps R2 and R4): the source set, the receivers, what reaches them,
+ * and the blocks it sets alight.
  *
  * <ul>
  *   <li><b>Sources</b>: a world job copies the molten lava cells, the ledger's hot columns and the
@@ -42,9 +45,16 @@ import java.util.function.BooleanSupplier;
  *   <li><b>Shielding</b>: one ray per top within {@link Radiance#NEAR_SIDES} patch sides, one per patch
  *       beyond, one per fountain segment; all or nothing. Through the section copies near the receiver
  *       ({@link RadiantSections}), the terrain's heights elsewhere, open where neither is known.
+ *   <li><b>Ignition</b> (R4, while {@link #ignitionGate} says yes): at most once per {@link #PASS_TICKS}
+ *       ticks a world job scans the section copies in boxes around the patches whose largest E reaches
+ *       {@link RadiantIgnition#WOOD_PILOTED_KW}, grown by √(P / (π · 13.4 kW/m²)); the boxes' sections
+ *       are wanted by the store. Candidates are blocks of kind VEGETATION, CHARRED_WOOD, BUILT or OTHER
+ *       with a face open to AIR. A worker computes the flux on each open face; the world thread then
+ *       steps the {@link #ignition} book with the hottest face of each, and the host drains its events.
  * </ul>
  *
  * Nothing runs while {@link #gate} says no; then requests, results, sources and copies are dropped.
+ * Turning {@link #ignitionGate} off drops the ignition progress, its queue and its wanted sections.
  * Reading changes no engine's state.
  */
 public final class RadiantField {
@@ -107,11 +117,14 @@ public final class RadiantField {
 
     /**
      * Whether either radiant switch is on ({@code effects.radiantHarm}, {@code effects.radiantIgnition}).
-     * False here; {@code WorldRuntime} points it at {@code effects.radiantHarm} (R3; R4 adds the other).
-     * Read on the world's thread.
+     * False here; {@code WorldRuntime} points it at the two settings. Read on the world's thread.
      */
     public volatile BooleanSupplier gate = () -> false;
+    /** Whether {@code effects.radiantIgnition} is on. False here; {@code WorldRuntime} points it at the setting. World thread. */
+    public volatile BooleanSupplier ignitionGate = () -> false;
     public final RadiantSections sections;
+    /** Ignition progress per candidate block and the events for the host. World thread. */
+    public final RadiantIgnition.Book ignition = new RadiantIgnition.Book(RadiantIgnition.QUEUE_CAP);
     private final World world;
     private volatile RadianceSources sources = RadianceSources.EMPTY;
     private volatile Map<Long, Flux> results = Map.of();
@@ -125,6 +138,17 @@ public final class RadiantField {
     private boolean on;
     /** Since construction: source passes published, batches published, ray steps and grid probes of the last batch. */
     public volatile long passes, batches, lastRaySteps, lastProbes;
+    // ---- ignition (R4) ----
+    private boolean igniting;
+    /** Bumped whenever ignition is switched off: a scan or computation of an older generation is dropped. */
+    private volatile int ignitionGeneration;
+    private JobHandle<?> scan;
+    private volatile boolean computeInFlight;
+    /** A finished computation, for the world thread to book. */
+    private volatile Candidates computed;
+    private long lastIgnitionTick = Long.MIN_VALUE / 2;
+    /** Since construction: candidate scans started, sections and candidate faces scanned, candidates of the last scan. */
+    public volatile long scans, sectionsScanned, facesComputed, lastCandidates;
 
     public RadiantField(World world) {
         this.world = world;
@@ -165,6 +189,7 @@ public final class RadiantField {
     /** Once per world tick, before the world's jobs run. */
     public void tick() {
         if (pass != null && pass.isDone()) pass = null;
+        if (scan != null && scan.isDone()) scan = null;
         if (!gate.getAsBoolean()) {
             if (on) off();
             synchronized (pending) {
@@ -173,6 +198,7 @@ public final class RadiantField {
             return;
         }
         on = true;
+        ignitionTick();
         long tick = world.tickCount();
         boolean any = anySource();
         if (!any && !sources.isEmpty()) sources = RadianceSources.EMPTY;
@@ -220,7 +246,284 @@ public final class RadiantField {
         pass = null;
         sources = RadianceSources.EMPTY;
         results = Map.of();
+        ignitionOff();
         sections.clear();
+    }
+
+    // ---- ignition (R4) ----
+
+    /** The ignition switch went off: progress, queue, wanted sections and work in flight are dropped. */
+    private void ignitionOff() {
+        igniting = false;
+        ignitionGeneration++;
+        if (scan != null) scan.cancel();
+        scan = null;
+        computed = null;
+        lastIgnitionTick = Long.MIN_VALUE / 2;
+        ignition.clear();
+        sections.wantCandidates(new LongOpenHashSet());
+    }
+
+    /** The world thread's part of ignition: books a finished computation, and starts the next scan when due. */
+    private void ignitionTick() {
+        if (!ignitionGate.getAsBoolean()) {
+            if (igniting) ignitionOff();
+            return;
+        }
+        igniting = true;
+        Candidates done = computed;
+        if (done != null) {
+            computed = null;
+            if (done.gen == ignitionGeneration) ignition.pass(done.clockS, done.n, done.blocks, done.fluxW, done.faces);
+        }
+        if (scan != null || computeInFlight || computed != null) return;
+        long tick = world.tickCount();
+        if (tick - lastIgnitionTick < PASS_TICKS) return;
+        RadianceSources src = sources;
+        List<int[]> boxes = candidateBoxes(src);
+        if (boxes.isEmpty()) {
+            // nothing can light anything: what was tracked goes, the next pass steps nothing, and no section is wanted for it
+            ignition.idle();
+            sections.wantCandidates(new LongOpenHashSet());
+            return;
+        }
+        lastIgnitionTick = tick;
+        scans++;
+        int gen = ignitionGeneration;
+        scan = world.jobs().submit(new Scan(src, boxes, gen).named("radiant candidates").map(c -> {
+            startCompute(c);
+            return null;
+        }));
+    }
+
+    /**
+     * The boxes (blocks, inclusive: x0, y0, z0, x1, y1, z1) in which a block may get
+     * {@link RadiantIgnition#WOOD_PILOTED_KW}: around each patch whose largest E reaches it, grown by
+     * √(P / (π · 13.4 kW/m²)) in its own metres per block. Vertically from the lowest top in the patch
+     * (nothing under a top sees it) to the highest plus the reach; a fountain's segments from their
+     * bottom less the reach. Empty where every surface is under 13.4 kW/m² (a planar receiver gets at
+     * most the largest E it sees).
+     */
+    public static List<int[]> candidateBoxes(RadianceSources src) {
+        ArrayList<int[]> boxes = new ArrayList<>();
+        double critical = RadiantIgnition.WOOD_PILOTED_KW * 1000;
+        for (int p = 0; p < src.patches(); p++) {
+            if (!(src.maxE[p] >= critical)) continue;
+            GeoScale scale = src.scales[src.patchScale[p]];
+            double reach = Math.sqrt(src.power[0][p] / (Math.PI * critical)) / scale.metresPerBlock();
+            double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY;
+            for (int j = src.first[p]; j < src.first[p] + src.count[p]; j++) {
+                if (src.type[j] == RadianceSources.SEGMENT) {
+                    double half = src.heightM[j] / src.scales[src.scale[j]].metresPerBlock() / 2;
+                    low = Math.min(low, src.ey[j] - half - reach);
+                    high = Math.max(high, src.ey[j] + half);
+                } else {
+                    low = Math.min(low, src.ey[j]);
+                    high = Math.max(high, src.ey[j]);
+                }
+            }
+            boxes.add(new int[] {(int) Math.floor(src.x0[0][p] - reach), (int) Math.floor(low), (int) Math.floor(src.z0[0][p] - reach),
+                    (int) Math.ceil(src.x1[0][p] + reach) - 1, (int) Math.floor(high + reach), (int) Math.ceil(src.z1[0][p] + reach) - 1});
+        }
+        return boxes;
+    }
+
+    /** Candidate blocks of one scan and, once computed, the flux on the hottest open face of each. */
+    static final class Candidates {
+        final int gen;
+        final double clockS;
+        final RadianceSources src;
+        final Long2ObjectOpenHashMap<byte[]> copies;
+        final TerrainView terrain;
+        /** Air (°C, relative humidity) per box, sampled at its middle when the scan began. */
+        final double[] airC, humidity;
+        int n;
+        long[] blocks = new long[0];
+        /** Open faces of each candidate, a bit per face (+x, −x, +y, −y, +z, −z), and the box it was found in. */
+        byte[] open = new byte[0];
+        int[] box = new int[0];
+        double[] fluxW;
+        byte[] faces;
+
+        Candidates(int gen, double clockS, RadianceSources src, Long2ObjectOpenHashMap<byte[]> copies, TerrainView terrain, int boxes) {
+            this.gen = gen;
+            this.clockS = clockS;
+            this.src = src;
+            this.copies = copies;
+            this.terrain = terrain;
+            this.airC = new double[boxes];
+            this.humidity = new double[boxes];
+        }
+    }
+
+    private static final byte VEGETATION = (byte) BlockKind.VEGETATION.ordinal(), CHARRED_WOOD = (byte) BlockKind.CHARRED_WOOD.ordinal(),
+            BUILT = (byte) BlockKind.BUILT.ordinal(), OTHER = (byte) BlockKind.OTHER.ordinal();
+
+    /** What may catch fire: the kinds every burnable block is read as. */
+    static boolean candidateKind(byte kind) {
+        return kind == VEGETATION || kind == CHARRED_WOOD || kind == BUILT || kind == OTHER;
+    }
+
+    /**
+     * Scans the section copies of the candidate boxes, a section at a time, on the world's thread: blocks
+     * of a candidate kind inside a box with a face open to AIR. A section not copied yet has no candidates.
+     */
+    private final class Scan implements ResumableJob<Candidates> {
+        private final List<int[]> boxes;
+        private final Candidates out;
+        private long[] keys;
+        /** Per section key: the boxes that overlap it. */
+        private final Long2ObjectOpenHashMap<IntArrayList> overlapping = new Long2ObjectOpenHashMap<>();
+        private final LongOpenHashSet seen = new LongOpenHashSet();
+        private final LongArrayList blocks = new LongArrayList();
+        private final ByteArrayList open = new ByteArrayList();
+        private final IntArrayList boxOf = new IntArrayList();
+        private int at;
+
+        Scan(RadianceSources src, List<int[]> boxes, int gen) {
+            this.boxes = boxes;
+            LongOpenHashSet wanted = new LongOpenHashSet();
+            for (int b = 0; b < boxes.size(); b++) {
+                int[] box = boxes.get(b);
+                for (int sx = box[0] >> Keys.SECTION_SHIFT; sx <= box[3] >> Keys.SECTION_SHIFT; sx++)
+                    for (int sy = box[1] >> Keys.SECTION_SHIFT; sy <= box[4] >> Keys.SECTION_SHIFT; sy++)
+                        for (int sz = box[2] >> Keys.SECTION_SHIFT; sz <= box[5] >> Keys.SECTION_SHIFT; sz++) {
+                            long key = Keys.section(sx, sy, sz);
+                            wanted.add(key);
+                            overlapping.computeIfAbsent(key, k -> new IntArrayList()).add(b);
+                        }
+            }
+            sections.wantCandidates(wanted);
+            this.out = new Candidates(gen, world.clockS(), src, sections.snapshot(), world.terrain(), boxes.size());
+            double[] air = new double[2];
+            for (int b = 0; b < boxes.size(); b++) {
+                int[] box = boxes.get(b);
+                world.air((box[0] + box[3]) >> 1, (box[1] + box[4]) >> 1, (box[2] + box[5]) >> 1, air);
+                out.airC[b] = air[0];
+                out.humidity[b] = air[1];
+            }
+            keys = out.copies.isEmpty() ? new long[0] : wanted.toLongArray();
+        }
+
+        @Override
+        public boolean step(StepBudget budget) {
+            if (out.gen != ignitionGeneration) return true;
+            while (at < keys.length) {
+                long key = keys[at++];
+                byte[] copy = out.copies.get(key);
+                if (copy == null) continue;
+                sectionsScanned++;
+                IntArrayList over = overlapping.get(key);
+                int bx = Keys.sectionX(key) << Keys.SECTION_SHIFT, by = Keys.sectionY(key) << Keys.SECTION_SHIFT,
+                        bz = Keys.sectionZ(key) << Keys.SECTION_SHIFT;
+                int found = 0;
+                for (int l = 0; l < 4096; l++) {
+                    if (!candidateKind(copy[l])) continue;
+                    int x = bx + Keys.localX(l), y = by + Keys.localY(l), z = bz + Keys.localZ(l);
+                    int inBox = -1;
+                    for (int i = 0; i < over.size() && inBox < 0; i++) {
+                        int[] box = boxes.get(over.getInt(i));
+                        if (x >= box[0] && x <= box[3] && y >= box[1] && y <= box[4] && z >= box[2] && z <= box[5]) inBox = over.getInt(i);
+                    }
+                    if (inBox < 0) continue;
+                    int mask = 0;
+                    for (int f = 0; f < 6; f++) if (kindIn(out.copies, x + NX[f], y + NY[f], z + NZ[f]) == AIR) mask |= 1 << f;
+                    if (mask == 0 || !seen.add(pack(x, y, z))) continue;
+                    blocks.add(pack(x, y, z));
+                    open.add((byte) mask);
+                    boxOf.add(inBox);
+                    found++;
+                }
+                budget.work(4 + found);
+                if (budget.spent()) break;
+            }
+            if (at < keys.length) return false;
+            out.n = blocks.size();
+            out.blocks = blocks.toLongArray();
+            out.open = open.toByteArray();
+            out.box = boxOf.toIntArray();
+            return true;
+        }
+
+        @Override
+        public Candidates result() {
+            return out;
+        }
+    }
+
+    /** Kind of a block in a set of copies, or -1 where none holds it. */
+    private static int kindIn(Long2ObjectOpenHashMap<byte[]> copies, int x, int y, int z) {
+        byte[] copy = copies.get(Keys.sectionOf(x, y, z));
+        return copy == null ? -1 : copy[Keys.local(x, y, z)];
+    }
+
+    /** Hands a scan's candidates to a worker; on the world's thread. */
+    private void startCompute(Candidates c) {
+        if (c.gen != ignitionGeneration) return;
+        lastCandidates = c.n;
+        c.fluxW = new double[c.n];
+        c.faces = new byte[c.n];
+        if (c.n == 0) {
+            computed = c;
+            return;
+        }
+        computeInFlight = true;
+        try {
+            world.workers().execute(new Compute(c));
+        } catch (RuntimeException e) {
+            computeInFlight = false;
+            throw e;
+        }
+    }
+
+    /** The flux on each open face of the candidates, on a worker, in tasks of at most {@link #TASK_RAY_STEPS} ray steps. */
+    private final class Compute implements Runnable {
+        private final Candidates c;
+        private final Tracer tracer;
+        private int next;
+
+        Compute(Candidates c) {
+            this.c = c;
+            this.tracer = new Tracer(c.src, c.copies, c.terrain, false);
+        }
+
+        @Override
+        public void run() {
+            try {
+                long start = tracer.steps;
+                while (next < c.n && tracer.steps - start < TASK_RAY_STEPS) {
+                    if (c.gen != ignitionGeneration) {
+                        computeInFlight = false;
+                        return;
+                    }
+                    int i = next++;
+                    long b = c.blocks[i];
+                    int x = unpackX(b), y = unpackY(b), z = unpackZ(b);
+                    double best = 0;
+                    int face = -1;
+                    for (int f = 0; f < 6; f++) {
+                        if ((c.open[i] & (1 << f)) == 0) continue;
+                        double q = tracer.face(x, y, z, f, c.airC[c.box[i]], c.humidity[c.box[i]]);
+                        facesComputed++;
+                        if (face < 0 || q > best) {
+                            best = q;
+                            face = f;
+                        }
+                    }
+                    c.fluxW[i] = best;
+                    c.faces[i] = (byte) face;
+                }
+                if (next < c.n) {
+                    world.workers().execute(this);
+                    return;
+                }
+                if (c.gen == ignitionGeneration) computed = c;
+                computeInFlight = false;
+            } catch (RuntimeException | Error e) {
+                computeInFlight = false;
+                throw e;
+            }
+        }
     }
 
     // ---- the source copy ----
@@ -436,12 +739,27 @@ public final class RadiantField {
 
         /** The flux at the centre of block (x, y, z). */
         Flux flux(int x, int y, int z, double airC, double humidity) {
+            return at(x + 0.5, y + 0.5, z + 0.5, airC, humidity);
+        }
+
+        /**
+         * The flux (W/m²) on face {@code f} (+x, −x, +y, −y, +z, −z) of block (x, y, z): the element at the
+         * face's centre, a hair out into the block in front of it, which is its receiver's block.
+         */
+        double face(int x, int y, int z, int f, double airC, double humidity) {
+            double out = 0.5 + RAY_LIFT;
+            Flux flux = at(x + 0.5 + NX[f] * out, y + 0.5 + NY[f] * out, z + 0.5 + NZ[f] * out, airC, humidity);
+            return flux.facesWPerM2()[f];
+        }
+
+        /** The flux at a point (blocks). */
+        Flux at(double x, double y, double z, double airC, double humidity) {
             if (src.isEmpty()) return Flux.NONE;
             // the receiver's own block does not shield, but water there takes everything
-            if (kind(x, y, z) == WATER) return Flux.NONE;
-            px = x + 0.5;
-            py = y + 0.5;
-            pz = z + 0.5;
+            if (kind((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z)) == WATER) return Flux.NONE;
+            px = x;
+            py = y;
+            pz = z;
             this.airC = airC;
             this.humidity = humidity;
             java.util.Arrays.fill(faces, 0);

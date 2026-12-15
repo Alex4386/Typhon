@@ -15,7 +15,8 @@ import java.util.function.LongConsumer;
  *
  * <ul>
  *   <li>Registered with the world's {@link EngineSet}: it sees every section the world serves and keeps
- *       a copy only of those it wants ({@link #want}).
+ *       a copy only of those it wants: those around the receivers ({@link #want}) and those of the
+ *       ignition candidate boxes ({@link #wantCandidates}).
  *   <li>Missing sections are asked for through the world's budgeted read queue
  *       ({@code WorldService.requestSection}); never read here.
  *   <li>A copy is dropped when a block in it changes, when it unloads and when its chunk unloads, and
@@ -34,6 +35,8 @@ public final class RadiantSections implements EngineSet.Observer {
     private final LongConsumer request;
     private final Long2ObjectLinkedOpenHashMap<byte[]> held = new Long2ObjectLinkedOpenHashMap<>();
     private LongOpenHashSet wanted = new LongOpenHashSet();
+    /** The two parts of {@link #wanted}: around the receivers, and in the ignition candidate boxes. */
+    private LongOpenHashSet receivers = new LongOpenHashSet(), candidates = new LongOpenHashSet();
     /** Asked for and not served yet. */
     private final LongOpenHashSet asked = new LongOpenHashSet();
     /** Copies taken and evicted since construction. */
@@ -45,11 +48,29 @@ public final class RadiantSections implements EngineSet.Observer {
     }
 
     /**
-     * The sections wanted from now on. Copies no longer wanted are dropped; wanted ones held are kept
-     * as the most recently wanted; the rest are asked for, while the copies held and asked for stay
-     * under {@link #CAP}.
+     * The sections around the receivers from now on. With those of the candidate boxes they are what is
+     * wanted: copies no longer wanted are dropped; wanted ones held are kept as the most recently wanted;
+     * the rest are asked for, while the copies held and asked for stay under {@link #CAP}.
      */
     public void want(LongOpenHashSet sections) {
+        receivers = sections;
+        update();
+    }
+
+    /** The sections of the ignition candidate boxes from now on (see {@link #want}). */
+    public void wantCandidates(LongOpenHashSet sections) {
+        candidates = sections;
+        update();
+    }
+
+    private void update() {
+        LongOpenHashSet sections;
+        if (candidates.isEmpty()) sections = receivers;
+        else if (receivers.isEmpty()) sections = candidates;
+        else {
+            sections = new LongOpenHashSet(receivers);
+            sections.addAll(candidates);
+        }
         wanted = sections;
         for (var it = held.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
             if (!sections.contains(it.next().getLongKey())) it.remove();
@@ -71,6 +92,8 @@ public final class RadiantSections implements EngineSet.Observer {
     /** Wants nothing and holds nothing. */
     public void clear() {
         wanted = new LongOpenHashSet();
+        receivers = new LongOpenHashSet();
+        candidates = new LongOpenHashSet();
         held.clear();
         asked.clear();
     }
@@ -112,6 +135,11 @@ public final class RadiantSections implements EngineSet.Observer {
         if (held.remove(key) == null) return;
         asked.remove(key);
         if (wanted.contains(key)) ask(key);
+    }
+
+    /** Sections wanted now, around receivers and in candidate boxes. */
+    public int wanted() {
+        return wanted.size();
     }
 
     /** Copies held. */

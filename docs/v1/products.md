@@ -2362,8 +2362,8 @@ Built so far:
   `RadiantSections`, `RadiantField` on `WorldRuntime.radiant`, `RadiantFieldTest`).
 - R3, harm to players and mobs (`radiant/RadiantHarm`, `RadiantHarmTest`, `effects.radiantHarm`, the
   damage type, both hosts). The gate now follows `effects.radiantHarm`.
-
-No ignition yet.
+- R4, setting blocks alight (`radiant/RadiantIgnition`, the candidate scan in `RadiantField`,
+  `RadiantIgnitionTest`, `RadiantToggleTest`, `effects.radiantIgnition`, `#typhon:fine_fuel`, both hosts).
 
 Research: `typhon-papers/RadiantHeat-lava-radiance-summary.md`,
 `RadiantHeat-thresholds-summary.md`, `RadiantHeat-originals-notes.md`, `Flynn1992-thesis-notes.md`
@@ -2729,6 +2729,46 @@ Pure core class `radiant/RadiantIgnition`; bookkeeping in a world job; fire plac
   - the fire-tick game rule is on.
 - Paper groups a drain by chunk, one region task per chunk.
 - Vanilla fire spread does the rest, as after a lightning strike (`effects.lightningStrikes`).
+- Built in R4 (changed from or added to the design above):
+  - `RadiantField` has a second gate, `ignitionGate`, for `effects.radiantIgnition`. `gate` is now
+    either switch, both set in `WorldRuntime`.
+  - The section store keeps two wanted sets, around the receivers and in the candidate boxes, and
+    wants their union.
+  - Box height: from the lowest top in the patch (nothing under a top sees it) to the highest plus
+    the reach. A fountain's segments reach down by the reach too.
+  - Flag: the box uses the patch's own power. A point outside every patch's reach can still get
+    13.4 kW/m² from several patches together, and is missed.
+  - The scan walks each wanted section once and keeps the blocks inside a box. A section not copied
+    yet has no candidates. Work: 4 units a section and 1 a candidate.
+  - Air (τ) is sampled once per box, at its middle. **Chosen**.
+  - A face is a receiver at its centre, 0.001 block out in front of it. Each block books the flux of
+    its hottest open face; its events carry that face.
+  - The step is the clock between two scans. The first pass steps nothing, and neither does the
+    first one after a pass where nothing could light (no box): that one may come long after.
+  - Core does not know what burns, so stone blocks of kind BUILT or OTHER next to lava are posted
+    too and turned down by the host. Bounded by the queue (256, **chosen**) and the drain cap. Flag.
+  - The host's rule is in core: `RadiantIgnition.lights(mode, burns, fine fuel, flame, fire spreads)`.
+  - Fire spread: 26.x has no boolean fire-tick rule. Paper reads
+    `fire_spread_radius_around_player` ≠ 0 (the radius around players is not checked, flag); Fabric
+    asks `ServerLevel.canSpreadFireAround`.
+  - Paper fires a `BlockIgniteEvent` (cause LAVA) first, so protection plugins can stop it. On
+    Folia, blocks of another region are not looked at (the air block, the flame search).
+  - `#typhon:fine_fuel`: the vanilla tags leaves, saplings and flowers (optional entries: the data
+    generator does not know vanilla tags) and short and tall grass, ferns, dead and other bushes, dry
+    grass, vines, leaf litter and sweet berry bushes. Paper without the datapack uses vanilla's
+    leaves, saplings and flowers.
+  - Flag: the sections the radiant store asks for are served to every engine's `sectionObserved`
+    (heat, geothermal, expression). In `RadiantToggleTest` the world stays identical; that is not
+    shown in general.
+  - Results: wood piloted 2467 s (41 min) at 13.4 kW/m², 223 s at 20; spontaneous 134 s at 30.
+    Fine fuel 42.8 s at 50 kW/m², 107 s at 20 (q0 = 0). A 4 cm crust at 1100 °C gives 5.6 kW/m² and
+    no box; a 1 cm crust 26 kW/m². A plank one block over a 3 × 3 pond 20 s old (largest E
+    99.5 kW/m²) is posted on its lower face in all three modes. The fed flow of `RadiantToggleTest`
+    (300 ticks): 15 scans, no candidates, and the same lava, ledger and blocks as with the switches
+    off.
+  - Papers read for D39: Babrauskas 2001 and McAllister et al. 2012 in full; Finney et al. 2015,
+    main text; Eisenberg et al. 1975, pp. 248–251. McAllister's Fig. 4a could not be rendered here,
+    so q0 stays at 0.
 
 #### Bit-identical when off
 

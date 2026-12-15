@@ -8,6 +8,7 @@ import me.alex4386.typhon.core.gas.GasHazard;
 import me.alex4386.typhon.core.products.Breathing;
 import me.alex4386.typhon.core.radiant.RadiantField;
 import me.alex4386.typhon.core.radiant.RadiantHarm;
+import me.alex4386.typhon.core.radiant.RadiantIgnition;
 import me.alex4386.typhon.core.geo.EffectRules;
 import me.alex4386.typhon.core.geo.WorldEffect;
 import me.alex4386.typhon.core.settings.Settings;
@@ -247,6 +248,40 @@ public final class FabricEffects {
     private static DamageSource radiantHeat(ServerLevel level) {
         var types = level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE);
         return new DamageSource(types.get(RADIANT_HEAT).orElseGet(() -> types.getOrThrow(DamageTypes.ON_FIRE)));
+    }
+
+    // ---- setting blocks alight by radiant heat (products P29) ----
+
+    private static final int[] FX = {1, -1, 0, 0, 0, 0}, FY = {0, 0, 1, -1, 0, 0}, FZ = {0, 0, 0, 0, 1, -1};
+    /** Leaves, grass, flowers and the like ({@code #typhon:fine_fuel}): only a flame next to them lights them. */
+    static final net.minecraft.tags.TagKey<Block> FINE_FUEL = net.minecraft.tags.TagKey.create(Registries.BLOCK,
+            Identifier.fromNamespaceAndPath(TyphonMod.MOD_ID, "fine_fuel"));
+
+    /**
+     * One ignition the core posted ({@link RadiantIgnition}, {@code effects.radiantIgnition}): fire on the
+     * air at the event's face, if the block burns, its class fits the mode, a flame is within one block
+     * for a piloted mode, and fire spreads here (the game rule). Server thread.
+     */
+    public static void ignite(ServerLevel level, RadiantIgnition.Event e) {
+        if (level.getChunkSource().getChunkNow(e.x() >> 4, e.z() >> 4) == null) return;
+        BlockPos pos = new BlockPos(e.x(), e.y(), e.z());
+        BlockPos air = pos.offset(FX[e.face()], FY[e.face()], FZ[e.face()]);
+        if (level.getChunkSource().getChunkNow(air.getX() >> 4, air.getZ() >> 4) == null || !level.getBlockState(air).isAir()) return;
+        BlockState state = level.getBlockState(pos);
+        boolean piloted = RadiantIgnition.piloted(e.mode());
+        if (!RadiantIgnition.lights(e.mode(), state.ignitedByLava(), state.is(FINE_FUEL), piloted && flameNear(level, air),
+                level.canSpreadFireAround(air))) return;
+        level.setBlockAndUpdate(air, net.minecraft.world.level.block.BaseFireBlock.getState(level, air));
+    }
+
+    /** A fire, soul fire or lit campfire within one block of {@code at} (chosen). */
+    static boolean flameNear(ServerLevel level, BlockPos at) {
+        for (BlockPos p : BlockPos.betweenClosed(at.offset(-1, -1, -1), at.offset(1, 1, 1))) {
+            if (level.getChunkSource().getChunkNow(p.getX() >> 4, p.getZ() >> 4) == null) continue;
+            BlockState s = level.getBlockState(p);
+            if (s.is(net.minecraft.tags.BlockTags.FIRE) || net.minecraft.world.level.block.CampfireBlock.isLitCampfire(s)) return true;
+        }
+        return false;
     }
 
     // ---- breathing and respirators (products P9) ----

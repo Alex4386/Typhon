@@ -15,7 +15,7 @@ import java.nio.charset.StandardCharsets;
 /**
  * What the jar carries for products steps P9 and P29: the paper-plugin.yml that names the bootstrapper, and the
  * built-in datapack it discovers (the ash-fog biomes, the vanilla respirator recipes and the radiant-heat damage
- * type with its vanilla tags, which the build copies from the Fabric data generator). A missing piece would only show as an error at server start. The bootstrap itself and the
+ * type with its vanilla tags and the fine-fuel block tag, which the build copies from the Fabric data generator). A missing piece would only show as an error at server start. The bootstrap itself and the
  * breathing on players need a live server: they are not tested here.
  */
 class BuiltInDatapackTest {
@@ -62,5 +62,13 @@ class BuiltInDatapackTest {
             String values = read("/typhon_datapack/data/minecraft/tags/damage_type/" + tag + ".json");
             assertTrue(values.contains("\"typhon:radiant_heat\""), tag);
         }
+    }
+
+    @Test
+    void theDatapackCarriesTheFineFuelTag() throws IOException {
+        // what radiant heat lights only with a flame next to it (P29): leaves, grass and the like
+        String tag = read("/typhon_datapack/data/typhon/tags/block/fine_fuel.json");
+        for (String entry : new String[] {"#minecraft:leaves", "minecraft:short_grass", "minecraft:tall_grass", "minecraft:vine"})
+            assertTrue(tag.contains("\"" + entry + "\""), entry);
     }
 }

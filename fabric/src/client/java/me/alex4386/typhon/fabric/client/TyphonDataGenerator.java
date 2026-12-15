@@ -207,6 +207,16 @@ public final class TyphonDataGenerator implements DataGeneratorEntrypoint {
             tag(ConventionalBlockTags.IRON_ORES, TyphonDataGenerator::ironOre);
             tag(ConventionalBlockTags.ORES_IN_GROUND_STONE, id -> ore(id) && !darkHost(id));
             tag(ConventionalBlockTags.ORES_IN_GROUND_DEEPSLATE, id -> ore(id) && darkHost(id));
+            // radiant heat (products P29): leaves, grass, needles and flowers light only with a flame next to them (Finney 2015)
+            var fine = builder(TagKey.create(Registries.BLOCK, Identifier.fromNamespaceAndPath("typhon", "fine_fuel")));
+            fine.addOptionalTag(BlockTags.LEAVES).addOptionalTag(BlockTags.SAPLINGS).addOptionalTag(BlockTags.FLOWERS);
+            for (net.minecraft.world.level.block.Block b : new net.minecraft.world.level.block.Block[] {net.minecraft.world.level.block.Blocks.SHORT_GRASS,
+                    net.minecraft.world.level.block.Blocks.TALL_GRASS, net.minecraft.world.level.block.Blocks.FERN,
+                    net.minecraft.world.level.block.Blocks.LARGE_FERN, net.minecraft.world.level.block.Blocks.DEAD_BUSH,
+                    net.minecraft.world.level.block.Blocks.BUSH, net.minecraft.world.level.block.Blocks.SHORT_DRY_GRASS,
+                    net.minecraft.world.level.block.Blocks.TALL_DRY_GRASS, net.minecraft.world.level.block.Blocks.VINE,
+                    net.minecraft.world.level.block.Blocks.LEAF_LITTER, net.minecraft.world.level.block.Blocks.FIREFLY_BUSH,
+                    net.minecraft.world.level.block.Blocks.SWEET_BERRY_BUSH}) fine.add(key(b));
         }
     }
 

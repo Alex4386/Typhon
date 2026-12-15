@@ -323,6 +323,7 @@ public final class TyphonMod implements ModInitializer {
                 ServerLevel level = in.level();
                 in.runtime().drainEffects((kind, x, y, z, intensity) -> FabricEffects.show(level, kind, x, y, z, intensity));
                 in.runtime().drainHits(hit -> FabricBombHits.apply(level, hit));
+                in.runtime().drainIgnitions(e -> FabricEffects.ignite(level, e));
                 in.world().resendBiomes();
             }
             if (server.getTickCount() % 20 == 0) FabricEffects.second(server);

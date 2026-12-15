@@ -10,6 +10,7 @@ import me.alex4386.typhon.core.geo.WorldEffect;
 import me.alex4386.typhon.core.products.Breathing;
 import me.alex4386.typhon.core.radiant.RadiantField;
 import me.alex4386.typhon.core.radiant.RadiantHarm;
+import me.alex4386.typhon.core.radiant.RadiantIgnition;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 import me.alex4386.typhon.core.world.WorldRuntime;
@@ -66,7 +67,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * <li>no mob spawns on ground above 50 °C or in gas at the nausea level;
  * <li>once a second, around each player: entities on hot ground catch fire, living things in the gas
  * are sickened or hurt, food dropped on hot ground takes a heat dose until it is cooked, and living
- * things take the dose of the heat radiated at them ({@link RadiantHarm}, {@code effects.radiantHarm}).
+ * things take the dose of the heat radiated at them ({@link RadiantHarm}, {@code effects.radiantHarm});
+ * <li>each tick, the blocks radiant heat has brought to ignition catch fire where the block still
+ * burns ({@link RadiantIgnition}, {@code effects.radiantIgnition}).
  * </ul>
  */
 public final class TyphonEffects implements Listener {
@@ -317,6 +320,87 @@ public final class TyphonEffects implements Listener {
         DamageType type = io.papermc.paper.registry.RegistryAccess.registryAccess()
                 .getRegistry(io.papermc.paper.registry.RegistryKey.DAMAGE_TYPE).get(RADIANT_HEAT);
         return type != null ? type : DamageType.ON_FIRE;
+    }
+
+    // ---- setting blocks alight by radiant heat (products P29) ----
+
+    private static final int[] FX = {1, -1, 0, 0, 0, 0}, FY = {0, 0, 1, -1, 0, 0}, FZ = {0, 0, 0, 0, 1, -1};
+    private static final NamespacedKey FINE_FUEL = NamespacedKey.fromString("typhon:fine_fuel");
+
+    /**
+     * Takes the ignitions the core posted for a world and sets each fire on the thread that owns its
+     * block: on Folia one region task per chunk, else here. Under the world lock, after the tick.
+     */
+    static void drainIgnitions(World world, WorldRuntime runtime) {
+        java.util.List<RadiantIgnition.Event> events = new java.util.ArrayList<>();
+        runtime.drainIgnitions(events::add);
+        if (events.isEmpty()) return;
+        if (!TyphonMultithreading.isPaperMultithread) {
+            for (RadiantIgnition.Event e : events) ignite(world, e);
+            return;
+        }
+        Map<Long, java.util.List<RadiantIgnition.Event>> byChunk = new java.util.HashMap<>();
+        for (RadiantIgnition.Event e : events)
+            byChunk.computeIfAbsent(((long) (e.x() >> 4) << 32) | ((e.z() >> 4) & 0xFFFFFFFFL), k -> new java.util.ArrayList<>()).add(e);
+        for (java.util.List<RadiantIgnition.Event> chunk : byChunk.values()) {
+            RadiantIgnition.Event first = chunk.get(0);
+            Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, world, first.x() >> 4, first.z() >> 4, task -> {
+                for (RadiantIgnition.Event e : chunk) ignite(world, e);
+            });
+        }
+    }
+
+    /**
+     * One ignition: fire on the air at the event's face, if the block burns, its class fits the mode
+     * ({@code #typhon:fine_fuel} only in the fine mode), a flame is within one block for a piloted mode,
+     * fire spreads in the world, and no plugin cancels the {@link org.bukkit.event.block.BlockIgniteEvent}.
+     * On the thread that owns the block.
+     */
+    static void ignite(World world, RadiantIgnition.Event e) {
+        if (!world.isChunkLoaded(e.x() >> 4, e.z() >> 4)) return;
+        Block block = world.getBlockAt(e.x(), e.y(), e.z());
+        Block air = block.getRelative(FX[e.face()], FY[e.face()], FZ[e.face()]);
+        if (!owned(air) || !air.getType().isAir()) return;
+        Material type = block.getType();
+        boolean piloted = RadiantIgnition.piloted(e.mode());
+        if (!RadiantIgnition.lights(e.mode(), type.isBurnable(), fineFuel(type), piloted && flameNear(air), fireSpreads(world))) return;
+        org.bukkit.event.block.BlockIgniteEvent event = new org.bukkit.event.block.BlockIgniteEvent(air,
+                org.bukkit.event.block.BlockIgniteEvent.IgniteCause.LAVA, (Entity) null);
+        Bukkit.getPluginManager().callEvent(event);
+        if (event.isCancelled()) return;
+        air.setType(Material.FIRE);
+    }
+
+    private static boolean owned(Block block) {
+        return !TyphonMultithreading.isPaperMultithread || Bukkit.isOwnedByCurrentRegion(block);
+    }
+
+    /** Leaves, grass, flowers and the like: the datapack's {@code #typhon:fine_fuel}, vanilla's leaves, saplings and flowers without it. */
+    private static boolean fineFuel(Material type) {
+        org.bukkit.Tag<Material> tag = Bukkit.getTag(org.bukkit.Tag.REGISTRY_BLOCKS, FINE_FUEL, Material.class);
+        if (tag != null) return tag.isTagged(type);
+        return org.bukkit.Tag.LEAVES.isTagged(type) || org.bukkit.Tag.SAPLINGS.isTagged(type) || org.bukkit.Tag.FLOWERS.isTagged(type);
+    }
+
+    /** A fire, soul fire or lit campfire within one block of the burning face's air (chosen). Blocks of other regions are not looked at. */
+    private static boolean flameNear(Block air) {
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dz = -1; dz <= 1; dz++) {
+                    Block b = air.getRelative(dx, dy, dz);
+                    if (!owned(b)) continue;
+                    Material m = b.getType();
+                    if (m == Material.FIRE || m == Material.SOUL_FIRE) return true;
+                    if ((m == Material.CAMPFIRE || m == Material.SOUL_CAMPFIRE) && b.getBlockData() instanceof org.bukkit.block.data.Lightable lit
+                            && lit.isLit()) return true;
+                }
+        return false;
+    }
+
+    /** The fire spread game rule: 0 is off (vanilla 26.x; −1 everywhere, more than 0 near players, which is not checked here). */
+    private static boolean fireSpreads(World world) {
+        Integer radius = world.getGameRuleValue(org.bukkit.GameRules.FIRE_SPREAD_RADIUS_AROUND_PLAYER);
+        return radius == null || radius != 0;
     }
 
     // ---- breathing and respirators (products P9) ----

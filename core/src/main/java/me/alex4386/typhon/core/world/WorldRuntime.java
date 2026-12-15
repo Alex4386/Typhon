@@ -434,8 +434,9 @@ public final class WorldRuntime implements AutoCloseable {
         }));
         this.inspect = new Inspector(this, fields, feed);
         this.radiant = new me.alex4386.typhon.core.radiant.RadiantField(new RadiantWorld());
-        // R4 adds effects.radiantIgnition: either switch on
-        radiant.gate = () -> settings.enabled(Settings.EFFECTS_RADIANT_HARM);
+        // either switch on: the sources are copied; ignition's own work only while its switch is on
+        radiant.gate = () -> settings.enabled(Settings.EFFECTS_RADIANT_HARM) || settings.enabled(Settings.EFFECTS_RADIANT_IGNITION);
+        radiant.ignitionGate = () -> settings.enabled(Settings.EFFECTS_RADIANT_IGNITION);
         engines.observe(radiant.sections);
         if (store != null) clockS = store.world().clockS();
         lava.clock(clockS);
@@ -929,6 +930,15 @@ public final class WorldRuntime implements AutoCloseable {
     public void drainHits(me.alex4386.typhon.core.products.BombHit.Sink sink) {
         // a hit may break a block, light one and play a sound: at most a tick's block writes of them, the rest next tick
         products.bombs().drainHits(sink, (int) settings.get(Settings.WORLD_BLOCK_WRITES));
+    }
+
+    /**
+     * Hands the blocks radiant heat has brought to ignition to the host, which sets the fire where each
+     * one is ({@link me.alex4386.typhon.core.radiant.RadiantIgnition.Event}): at most
+     * {@code world.blockWrites} a call, oldest first, the rest on the next. Under the world lock, after {@link #tick}.
+     */
+    public void drainIgnitions(me.alex4386.typhon.core.radiant.RadiantIgnition.Sink sink) {
+        radiant.ignition.drain(sink, (int) settings.get(Settings.WORLD_BLOCK_WRITES));
     }
 
     /** Where players are (blocks): what is nearest to one is written first, and what is near one is shown and heard. */
