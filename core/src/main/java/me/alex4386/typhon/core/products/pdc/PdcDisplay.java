@@ -55,7 +55,7 @@ public final class PdcDisplay {
         final int x, z, floor;
         final double denseFromS, denseToS, surgeFromS, surgeToS;
         final float denseHeight, denseSpeed, surgeHeight, surgeDensity;
-        int puff = -1, index = -1;
+        int puff = -1, index = -1, tileIndex = -1;
         boolean dead;
 
         Shown(int x, int z, int floor, double denseFromS, double denseToS, double surgeFromS, double surgeToS, float denseHeight,
@@ -100,6 +100,10 @@ public final class PdcDisplay {
     private final PriorityQueue<Event> events = new PriorityQueue<>(Comparator.comparingDouble(Event::atS).thenComparingLong(Event::seq));
     private final HashMap<Long, Shown> byCell = new HashMap<>();
     private final ArrayList<Shown> active = new ArrayList<>();
+    /** The cells of {@link #active} by tile of {@link #TILE} blocks (by their corner), for {@link #state}'s nearest. */
+    private final HashMap<Long, ArrayList<Shown>> tiles = new HashMap<>();
+    /** Blocks a side of the tiles {@link #state} looks through, nearest first. */
+    static final int TILE = 64;
     private final ArrayList<CoPlume> plumes = new ArrayList<>();
     private long seq;
     private int smokeCursor, smokeRound;
@@ -180,6 +184,9 @@ public final class PdcDisplay {
                 case ARRIVE -> {
                     s.index = active.size();
                     active.add(s);
+                    ArrayList<Shown> tile = tiles.computeIfAbsent(tileKey(s.x, s.z), k -> new ArrayList<>());
+                    s.tileIndex = tile.size();
+                    tile.add(s);
                 }
                 case PUFF_ON -> {
                     if (!(s.surgeToS > clockS)) break; // past before it was drawn
@@ -244,12 +251,47 @@ public final class PdcDisplay {
      */
     public PdcState state(double x, double z, double range, double clockS) {
         double r2 = range * range;
-        ArrayList<Shown> near = new ArrayList<>();
-        for (Shown s : active) {
-            if (!s.dense(clockS) && !s.surge(clockS)) continue;
-            double dx = s.x - x, dz = s.z - z;
-            if (dx * dx + dz * dz <= r2) near.add(s);
+        // nearest first, by tile: once the nearest MAX_PDC_CELLS are held, a tile wholly farther than the farthest held is not looked at
+        Comparator<Shown> nearer = Comparator.<Shown>comparingDouble(s -> (s.x - x) * (s.x - x) + (s.z - z) * (s.z - z))
+                .thenComparingInt(s -> s.x).thenComparingInt(s -> s.z);
+        PriorityQueue<Shown> held = new PriorityQueue<>(nearer.reversed());
+        ArrayList<long[]> around = new ArrayList<>();
+        if (!tiles.isEmpty()) {
+            int tx0 = Math.floorDiv((int) Math.floor(x - range), TILE), tx1 = Math.floorDiv((int) Math.ceil(x + range), TILE);
+            int tz0 = Math.floorDiv((int) Math.floor(z - range), TILE), tz1 = Math.floorDiv((int) Math.ceil(z + range), TILE);
+            if ((long) (tx1 - tx0 + 1) * (tz1 - tz0 + 1) > tiles.size()) {
+                for (long key : tiles.keySet()) {
+                    int tx = Keys.columnX(key), tz = Keys.columnZ(key);
+                    if (tx >= tx0 && tx <= tx1 && tz >= tz0 && tz <= tz1) around.add(new long[] {key, Double.doubleToLongBits(tileD2(tx, tz, x, z))});
+                }
+            } else {
+                for (int tx = tx0; tx <= tx1; tx++)
+                    for (int tz = tz0; tz <= tz1; tz++) {
+                        long key = Keys.column(tx, tz);
+                        if (tiles.containsKey(key)) around.add(new long[] {key, Double.doubleToLongBits(tileD2(tx, tz, x, z))});
+                    }
+            }
+            around.sort(Comparator.<long[]>comparingDouble(t -> Double.longBitsToDouble(t[1])).thenComparingLong(t -> t[0]));
         }
+        for (long[] t : around) {
+            double tileD2 = Double.longBitsToDouble(t[1]);
+            if (tileD2 > r2) break;
+            if (held.size() == VisualProtocol.MAX_PDC_CELLS) {
+                Shown far = held.peek();
+                if (tileD2 > (far.x - x) * (far.x - x) + (far.z - z) * (far.z - z)) break;
+            }
+            for (Shown s : tiles.get(t[0])) {
+                if (!s.dense(clockS) && !s.surge(clockS) || (short) s.floor != s.floor) continue;
+                double dx = s.x - x, dz = s.z - z;
+                if (dx * dx + dz * dz > r2) continue;
+                if (held.size() < VisualProtocol.MAX_PDC_CELLS) held.add(s);
+                else if (nearer.compare(s, held.peek()) < 0) {
+                    held.poll();
+                    held.add(s);
+                }
+            }
+        }
+        ArrayList<Shown> near = new ArrayList<>(held);
         ArrayList<PdcState.CoPlume> rising = new ArrayList<>();
         for (CoPlume p : plumes) {
             if (rising.size() == 255 || !(clockS >= p.fromS())) continue;
@@ -261,16 +303,22 @@ public final class PdcDisplay {
                     l.liquidKgPerS(), age, l.umbrellaShape(), l.metresPerBlock())));
         }
         if (near.isEmpty() && rising.isEmpty()) return null;
-        near.sort(Comparator.comparingDouble(s -> (s.x - x) * (s.x - x) + (s.z - z) * (s.z - z)));
-        List<PdcState.Cell> cells = new ArrayList<>(Math.min(near.size(), VisualProtocol.MAX_PDC_CELLS));
+        near.sort(nearer);
+        List<PdcState.Cell> cells = new ArrayList<>(near.size());
         for (Shown s : near) {
-            if (cells.size() == VisualProtocol.MAX_PDC_CELLS) break;
-            if ((short) s.floor != s.floor) continue;
             boolean d = s.dense(clockS), u = s.surge(clockS);
             cells.add(new PdcState.Cell(s.x, s.z, s.floor, d ? s.denseHeight : 0, d ? s.denseSpeed : 0, u ? s.surgeHeight : 0,
                     u ? s.surgeDensity : 0));
         }
         return new PdcState(DenseLayer.BLOCKS_PER_CELL, cells, rising);
+    }
+
+    /** The least squared distance (blocks²) from (x, z) to a tile's blocks. */
+    private static double tileD2(int tx, int tz, double x, double z) {
+        double x0 = (double) tx * TILE, z0 = (double) tz * TILE;
+        double dx = x < x0 ? x0 - x : x > x0 + TILE - 1 ? x - (x0 + TILE - 1) : 0;
+        double dz = z < z0 ? z0 - z : z > z0 + TILE - 1 ? z - (z0 + TILE - 1) : 0;
+        return dx * dx + dz * dz;
     }
 
     /** Puffs standing now. */
@@ -294,6 +342,7 @@ public final class PdcDisplay {
         active.clear();
         events.clear();
         byCell.clear();
+        tiles.clear();
         plumes.clear();
         smokes = 0;
     }
@@ -345,6 +394,21 @@ public final class PdcDisplay {
             last.index = i;
         }
         s.index = -1;
+        long key = tileKey(s.x, s.z);
+        ArrayList<Shown> tile = tiles.get(key);
+        if (tile != null && s.tileIndex >= 0) {
+            Shown lastInTile = tile.removeLast();
+            if (lastInTile != s) {
+                tile.set(s.tileIndex, lastInTile);
+                lastInTile.tileIndex = s.tileIndex;
+            }
+            if (tile.isEmpty()) tiles.remove(key);
+        }
+        s.tileIndex = -1;
+    }
+
+    private static long tileKey(int x, int z) {
+        return Keys.column(Math.floorDiv(x, TILE), Math.floorDiv(z, TILE));
     }
 
     private static double nan(double v, double or) {

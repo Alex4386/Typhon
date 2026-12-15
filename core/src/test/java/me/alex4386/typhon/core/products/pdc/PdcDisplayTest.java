@@ -244,4 +244,29 @@ class PdcDisplayTest {
         draw.tick(33, 2);
         assertEquals(1, draw.state(0, 0, 200, 33).cells().size(), "the first cell has been passed; the surge of the other still runs");
     }
+
+    @Test
+    void aModClientIsSentTheNearestCellsWhereMoreArePassed() {
+        // a 160-cell square of surge cells around a player off its centre: more than a message carries
+        int b = DenseLayer.BLOCKS_PER_CELL, n = 80;
+        List<int[]> all = new ArrayList<>();
+        for (int i = -n; i < n; i++)
+            for (int k = -n; k < n; k++) {
+                draw.passage(0, i * b, k * b, 64, MPB, surge(1, 100), 0);
+                all.add(new int[] {i * b, k * b});
+            }
+        draw.tick(5, 0);
+        double px = 37.5, pz = -101.25, range = 300;
+        PdcState s = draw.state(px, pz, range, 5);
+        assertNotNull(s);
+        assertEquals(VisualProtocol.MAX_PDC_CELLS, s.cells().size());
+        // the same cells, in the same order, as sorting every cell in range by distance
+        all.removeIf(c -> (c[0] - px) * (c[0] - px) + (c[1] - pz) * (c[1] - pz) > range * range);
+        all.sort(java.util.Comparator.<int[]>comparingDouble(c -> (c[0] - px) * (c[0] - px) + (c[1] - pz) * (c[1] - pz)).thenComparingInt(c -> c[0])
+                .thenComparingInt(c -> c[1]));
+        for (int i = 0; i < s.cells().size(); i++) {
+            assertEquals(all.get(i)[0], s.cells().get(i).x(), "cell " + i);
+            assertEquals(all.get(i)[1], s.cells().get(i).z(), "cell " + i);
+        }
+    }
 }
