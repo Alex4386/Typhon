@@ -78,6 +78,28 @@ public final class VentOutput {
         return magmaDensityKgPerM3 > 0 ? domeKgPerS / magmaDensityKgPerM3 : 0;
     }
 
+    /**
+     * The solid part of {@link #ashKgPerS} (kg/s). The rates here are of magma with the free gas it carries; the ash's
+     * share of that gas, {@link #exitGasFraction} of what rose, leaves as gas ({@link #h2oKgPerS}), not as tephra.
+     * Of what went up the column, the buoyant share 1 − collapse rose, and only solids fell back:
+     * ash = up (1 − c) − falling, its solids up (1 − x)(1 − c) − falling, so the solids are ash − up x (1 − c).
+     */
+    public double ashSolidsKgPerS() {
+        if (!(ashKgPerS > 0)) return 0;
+        double collapse = column != null ? column.collapseShare() : 0;
+        return Math.max(0, ashKgPerS - Math.max(0, columnKgPerS) * Math.clamp(exitGasFraction, 0, 1) * (1 - collapse));
+    }
+
+    /**
+     * Share of each gas species released at the vent that the buoyant column carries up (0 to 1). The column's gas
+     * ({@link #columnGasKgPerS}) is water only, the exsolved water of the magma that went up it; the other species ride
+     * along with the water (lumped, as in {@link Conduit}), so each goes up in the share the water does.
+     */
+    public double buoyantGasShare() {
+        if (column == null || !(h2oKgPerS > 0)) return 0;
+        return Math.clamp(columnGasKgPerS * (1 - column.collapseShare()) / h2oKgPerS, 0, 1);
+    }
+
     /** Share of the erupted mass that left as fragments (0 = pure effusion, 1 = pure explosion). */
     public double explosivity() {
         return massRateKgPerS > 0 ? (bombKgPerS + ashKgPerS + pdcKgPerS) / massRateKgPerS : 0;

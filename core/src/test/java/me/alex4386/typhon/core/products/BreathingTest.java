@@ -28,7 +28,7 @@ class BreathingTest {
 
     @Test
     void ashAboveTheWhoGuidelineIrritatesAndAMaskKeepsItBelow() {
-        FieldView.Air ash = new FieldView.Air(2, 2e-6f, 2e-7f, 500); // 2 mg/m³, of it 200 µg/m³ PM10
+        FieldView.Air ash = new FieldView.Air(2, 2e-6f, 2e-7f, 2e-6f, 500); // 2 mg/m³, all inhalable, of it 200 µg/m³ PM10
         Breathing.Dose bare = new Breathing.Dose(), masked = new Breathing.Dose();
         double[] c1 = {0}, c2 = {0}, w1 = {0, 0}, w2 = {0, 0};
         Breathing.breathe(bare, 0, ash, NO_GAS, Respirator.NONE, false);

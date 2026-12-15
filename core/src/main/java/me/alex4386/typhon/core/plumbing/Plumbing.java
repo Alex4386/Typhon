@@ -2753,18 +2753,19 @@ public final class Plumbing {
         // the ballistic clasts land around the vent (products P3)
         world.bombs.step(uid, c, out, dtS, domain.scale, settings);
         // the column's ash falls from its umbrella, all of it, above the tropopause too (products P6)
-        world.tephra.step(uid, c, out, umbrellaM, dtS, domain.scale, settings);
+        double hfTakenKg = world.tephra.step(uid, c, out, umbrellaM, dtS, domain.scale, settings);
         double up = col != null && out.ashKgPerS > 0 ? col.stratosphereShare() : 0;
         // the gas the buoyant column carries: the column's own, less what collapses with the density currents; the gas of the
         // lava, the bombs and the collapse stays in the surface field
-        double buoyantGas = up > 0 && out.gasKgPerS > 0
-                ? Math.clamp(out.columnGasKgPerS * (1 - col.collapseShare()) / out.gasKgPerS, 0, 1) : 0;
+        double buoyantGas = up > 0 ? out.buoyantGasShare() : 0;
         double gasUp = up * buoyantGas, stay = 1 - gasUp;
         if (up > 0) {
             double ventM = col.air().ventM, g = dtS * gasUp;
             double base = ventM + Math.max(col.tropopauseM(), col.umbrellaBaseM());
+            // the HF the ash took is on the ash, not in the gas: the plume keeps the rest, the lofted part its share of it
+            double plumeHf = out.hfKgPerS * dtS * buoyantGas, hfLeft = plumeHf > 0 ? Math.clamp(1 - hfTakenKg / plumeHf, 0, 1) : 1;
             world.injection.inject(new ColumnInjection.Lofted(c.vent, c.ventX, c.ventZ, base, ventM + col.topM(),
-                    out.h2oKgPerS * g, out.co2KgPerS * g, out.so2KgPerS * g, out.h2sKgPerS * g, out.hclKgPerS * g, out.hfKgPerS * g));
+                    out.h2oKgPerS * g, out.co2KgPerS * g, out.so2KgPerS * g, out.h2sKgPerS * g, out.hclKgPerS * g, out.hfKgPerS * g * hfLeft));
         }
         if (world.gas != null) {
             world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.H2O, out.h2oKgPerS * dtS * stay, uid);

@@ -19,7 +19,7 @@ class BiomePaintTest {
     static final int BYTES = 300;
 
     private static FieldView.Air fog(int level) {
-        return new FieldView.Air(level, 1e-6f, 1e-7f, 100);
+        return new FieldView.Air(level, 1e-6f, 1e-7f, 1e-6f, 100);
     }
 
     private final List<String> sent = new ArrayList<>();

@@ -18,6 +18,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.BiomeTags;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -43,15 +44,18 @@ public class AshFogGameTest {
     @GameTest
     public void everyOverworldBiomeHasItsAshFogVariants(GameTestHelper helper) {
         Registry<Biome> biomes = helper.getLevel().registryAccess().lookupOrThrow(Registries.BIOME);
-        int variants = 0;
-        for (int level = 1; level <= AshAir.LEVELS; level++) {
-            helper.assertTrue(biomes.get(FabricAshFog.variant(level, null)).isPresent(), "the plain level " + level);
-            for (String path : new String[] {"plains", "dark_forest", "swamp", "ocean", "snowy_plains", "badlands", "cherry_grove"}) {
-                helper.assertTrue(biomes.get(FabricAshFog.variant(level, path)).isPresent(), "level " + level + " of " + path);
+        int overworld = 0, variants = 0;
+        for (Holder<Biome> b : biomes.getTagOrEmpty(BiomeTags.IS_OVERWORLD)) {
+            Identifier id = b.unwrapKey().orElseThrow().identifier();
+            if (!id.getNamespace().equals("minecraft")) continue; // the datapack paints other mods' biomes with the plain level
+            overworld++;
+            for (int level = 1; level <= AshAir.LEVELS; level++) {
+                helper.assertTrue(biomes.get(FabricAshFog.variant(level, id.getPath())).isPresent(), "level " + level + " of " + id);
                 variants++;
             }
         }
-        helper.assertTrue(variants == 7 * AshAir.LEVELS, "all looked for");
+        for (int level = 1; level <= AshAir.LEVELS; level++) helper.assertTrue(biomes.get(FabricAshFog.variant(level, null)).isPresent(), "the plain level " + level);
+        helper.assertTrue(overworld > 50 && variants == overworld * AshAir.LEVELS, "every vanilla overworld biome looked at: " + overworld);
         helper.succeed();
     }
 
@@ -68,7 +72,7 @@ public class AshFogGameTest {
             player.teleportTo(level, origin.getX() + 0.5, origin.getY() + 2, origin.getZ() + 0.5, Set.of(), 0, 0, true);
             helper.assertTrue(runtime.settings.enabled(Settings.ASH_FOG), "ash.fog is on by default");
             synchronized (runtime) {
-                runtime.view().air(cx, cz, new FieldView.Air(2, 1e-3f, 1e-4f, 300));
+                runtime.view().air(cx, cz, new FieldView.Air(2, 1e-3f, 1e-4f, 1e-3f, 300));
                 runtime.view().publish();
             }
             step(server, runtime);
@@ -139,7 +143,7 @@ public class AshFogGameTest {
         for (int i = 0; i < 20; i++) runtime.tick(1, Long.MAX_VALUE);
         // set after the ticks: the world's own sampling clears air it finds no ash for
         synchronized (runtime) {
-            runtime.view().air(origin.getX() >> 4, origin.getZ() >> 4, new FieldView.Air(4, 1e-3f, 1e-4f, 10));
+            runtime.view().air(origin.getX() >> 4, origin.getZ() >> 4, new FieldView.Air(4, 1e-3f, 1e-4f, 1e-3f, 10));
             runtime.view().publish();
         }
         FabricEffects.second(server);
@@ -150,6 +154,13 @@ public class AshFogGameTest {
         double expected = 1e-3 * Breathing.BREATHING_M3_PER_S * dt * Breathing.DUST_MASK_EFFICIENCY / Breathing.DUST_MASK_CAPACITY_KG;
         helper.assertTrue(Math.abs(wear - expected) < 1e-3 * expected + 1e-9, "the mask wore by its held mass: " + wear + " of " + expected + " (mode " + player.gameMode() + ")");
         helper.assertTrue(worn.getDamageValue() == (int) Math.floor(wear * worn.getMaxDamage()), "shown as damage: " + worn.getDamageValue());
+        // a blow to the wearer does not wear it: its damage is the filter's only
+        int before = worn.getDamageValue();
+        player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket()); // a loaded client can be hurt
+        float health = player.getHealth();
+        player.hurtServer(level, level.damageSources().generic(), 4);
+        helper.assertTrue(player.getHealth() < health, "the blow landed");
+        helper.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).getDamageValue() == before, "a blow does not wear the mask");
         synchronized (runtime) {
             runtime.view().air(origin.getX() >> 4, origin.getZ() >> 4, null);
             runtime.view().publish();

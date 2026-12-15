@@ -31,18 +31,20 @@ import java.util.TreeMap;
  * snapshot ({@link Input}). Its sum ({@link #compute}) runs on a worker ({@link Solvers}): the column's
  * sizes and densities, aggregation of the fine ash by the plume's spare water, the fall of each class
  * from the umbrella through the air ({@link TephraFall}), integrated over the adaptive raster of the
- * domain ({@link AshRaster}). What falls past the domain ({@link #DOMAIN_M}) is booked as lofted.
+ * domain ({@link AshRaster}). What falls past the domain ({@link #DOMAIN_M}, at most {@link #MAX_REACH_TILES}) is
+ * booked as lofted. The tephra is the ash's solids ({@link VentOutput#ashSolidsKgPerS}); the fluoride the grains take
+ * leaves the plume's HF ({@link #step} returns it).
  *
  * <p>Landing: each class of a phase lands at once, at the middle of its window (the phase's span shifted
- * by the class's mean fall time); until then it is airborne, and its concentration at the ground is the
- * deposition rate over the settling speed ({@link #airborneKgPerM3}). Layers land in the order of their
+ * by the class's mean fall time). Over the whole window its concentration at the ground is the deposition
+ * rate over the settling speed ({@link #airborneKgPerM3}), before and after it landed. Layers land in the order of their
  * landing times. A layer lands only once no phase still open or unsummed could land before it, and sums
  * are taken up in the order the phases closed: the raster is the same whatever the workers' speed.
  *
  * <p>Backlogs are bounded by merging, never by skipping: a vent keeps at most {@link #MAX_WAITING} closed
  * phases waiting for its solver (more merge: masses summed, heights, wind and the rest mass-weighted),
- * and at most {@link #MAX_PENDING} airborne layers per size class (more merge into its latest: mass
- * summed, landing time mass-weighted). Which phases merge depends on how far the workers are behind; a
+ * and at most {@link #MAX_PENDING} airborne layers per vent and size class, those already due included (more
+ * merge into its latest: mass summed, landing time mass-weighted). Which phases merge depends on how far the workers are behind; a
  * run whose workers keep up merges nothing and repeats bit for bit.
  *
  * <p>Books: erupted = landed + into water + lofted + airborne ({@link #eruptedKg} and the rest).
@@ -80,6 +82,18 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
      * falls outside is carried away for good, as far as the world's deposits are concerned: booked as lofted.
      */
     public static final double DOMAIN_M = 50_000;
+    /**
+     * Most tiles the domain reaches from the vent on each side (a storage bound, flagged): the 50 km domain at the
+     * default 10 m a block. Tiles are fixed in blocks, so at finer scales the domain in metres shrinks to this and
+     * what falls past it is booked as lofted: a raster never holds more tiles than at the default scale.
+     */
+    public static final int MAX_REACH_TILES = 80;
+    /**
+     * Share of a puff's mass below which a tile or cell gets none of it (a storage bound, flagged): the far tails
+     * make no tiles. What is left out is booked as lofted; a puff loses about e^(−r²/2σ²) past the radius where its
+     * cells fall under this, a few parts in a million for the widest puffs the domain holds.
+     */
+    public static final double MIN_UNIT_SHARE = 1e-9;
     /** Closed phases a vent keeps waiting for its solver, and airborne layers per vent and class, before merging (storage bounds, flag). */
     public static final int MAX_WAITING = 2, MAX_PENDING = 4;
     /**
@@ -107,7 +121,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
      * @param massKg tephra released
      * @param weighted sums of mass × value ({@code W_*})
      * @param condensateKg water the plume could not hold as vapour at its umbrella
-     * @param fluorideKg fluorine in the plume's HF
+     * @param fluorideKg fluorine the grains took from the plume's HF (it left the gas: {@link #step})
      * @param rainKg of the mass, what fell while it rained at the vent
      */
     record Input(long seq, VentKey vent, int ventX, int ventZ, double metresPerBlock, double startS, double endS, double massKg, double[] weighted,
@@ -288,6 +302,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
             Comparator.<Layer>comparingDouble(l -> l.landS).thenComparingLong(l -> l.seq).thenComparingInt(l -> l.cls));
     private Layer current;
     private long nextSeq;
+    /** Layers landed whose window has not ended: still falling as far as the air near the ground is concerned ({@link #air}). */
+    private final ArrayList<Layer> falling = new ArrayList<>();
     /** Layers with merged rasters still to add, in the order they merged. */
     private final java.util.LinkedHashSet<Layer> absorbing = new java.util.LinkedHashSet<>();
 
@@ -329,18 +345,24 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         return pending.size() + (current == null ? 0 : 1);
     }
 
-    /** Whether anything is still to fall or to be summed. */
+    /** Layers whose ash is in the air near the ground now or later: the airborne ones and the landed ones whose window has not ended. */
+    public int inAir() {
+        return pending() + falling.size();
+    }
+
+    /** Whether anything is still to fall or to be summed: landed layers whose window has not ended are still in the air. */
     public boolean busy() {
-        return !open.isEmpty() || !unsummed.isEmpty() || current != null || !pending.isEmpty();
+        return !open.isEmpty() || !unsummed.isEmpty() || current != null || !pending.isEmpty() || !falling.isEmpty();
     }
 
     // ---- steps of the vents ----
 
     @Override
-    public void step(long uid, ConduitState c, VentOutput out, double umbrellaRadiusM, double dtS, GeoScale scale, SettingsLayer settings) {
+    public double step(long uid, ConduitState c, VentOutput out, double umbrellaRadiusM, double dtS, GeoScale scale, SettingsLayer settings) {
         Column.Result col = out.column;
-        if (col == null || !(out.ashKgPerS > 0) || !(dtS > 0)) return;
-        double now = world.clockS(), mass = out.ashKgPerS * dtS;
+        double ash = out.ashSolidsKgPerS();
+        if (col == null || !(ash > 0) || !(dtS > 0)) return 0;
+        double now = world.clockS(), mass = ash * dtS;
         VentKey key = new VentKey(uid, c.vent);
         Open o = open.get(key);
         double top = col.topM();
@@ -357,13 +379,45 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         o.massKg += mass;
         eruptedKg += mass;
         phaseKg += mass;
-        weigh(o.weighted, mass, col, out, c.magma().silicaWt(), umbrellaRadiusM, settings);
+        double[] w = new double[WEIGHTS];
+        weigh(w, mass, col, out, c.magma().silicaWt(), umbrellaRadiusM, settings);
+        for (int i = 0; i < WEIGHTS; i++) o.weighted[i] += w[i];
         // water the plume cannot hold as vapour at its umbrella: aggregation's water (flagged: no phase change is followed up the column)
-        o.condensateKg += condensateKgPerS(col, out, world.humidity(c.ventX, c.ventZ)) * dtS;
-        // the plume's HF: the buoyant column's share of the vent's gas
-        double buoyantGas = out.gasKgPerS > 0 ? Math.clamp(out.columnGasKgPerS * (1 - col.collapseShare()) / out.gasKgPerS, 0, 1) : 0;
-        o.fluorideKg += out.hfKgPerS * buoyantGas * F_PER_HF * dtS;
+        double condensate = condensateKgPerS(col, out, world.humidity(c.ventX, c.ventZ)) * dtS;
+        o.condensateKg += condensate;
+        // the plume's HF meets this step's ash: the grains take it up to what their surfaces hold; it leaves the gas
+        double fluorine = out.hfKgPerS * out.buoyantGasShare() * F_PER_HF * dtS;
+        double taken = fluorideTakenKg(mass, w, condensate, fluorine);
+        o.fluorideKg += taken;
         if (world.rainMPerS(c.ventX, c.ventZ) > 0) o.rainKg += mass;
+        return taken / F_PER_HF;
+    }
+
+    /**
+     * Fluorine (kg) a release's grains take from the plume's HF ({@code fluorineKg} of F): up to {@link #FLUORIDE_KG_PER_M2}
+     * of their geometric surface, the sizes, aggregation and densities as {@link #sum} makes them.
+     */
+    static double fluorideTakenKg(double massKg, double[] weighted, double condensateKg, double fluorineKg) {
+        if (!(massKg > 0) || !(fluorineKg > 0)) return 0;
+        double[] share = shares(massKg, weighted, condensateKg), rho = densities(massKg, weighted);
+        double area = 0;
+        for (int k = 0; k < TephraFall.CLASSES; k++) area += massKg * share[k] * 6 / (rho[k] * TephraFall.diameterM(k));
+        return Math.min(fluorineKg, FLUORIDE_KG_PER_M2 * area);
+    }
+
+    /** The mass share of each class of a release (sums of mass × value {@code weighted}): the column's cut, then aggregation. */
+    static double[] shares(double massKg, double[] weighted, double condensateKg) {
+        double phi50 = weighted[W_PHI50] / massKg, phiMax = weighted[W_PHI_MAX] / massKg;
+        double[] share = TephraFall.sizes(Math.exp(-phi50 * Math.log(2)) * 1e-3, weighted[W_SIGMA] / massKg,
+                phiMax <= NO_CUT_PHI ? Double.POSITIVE_INFINITY : Math.exp(-phiMax * Math.log(2)) * 1e-3, weighted[W_HELD] / massKg);
+        double fine = 0;
+        for (int b = TephraFall.FINE_BIN; b < TephraFall.BINS; b++) fine += share[b];
+        return TephraFall.aggregate(share, TephraFall.aggregatedShare(condensateKg, massKg * fine));
+    }
+
+    /** The density of each class of a release (kg/m³). */
+    static double[] densities(double massKg, double[] weighted) {
+        return TephraFall.densities(weighted[W_MELT] / massKg, weighted[W_POROSITY] / massKg);
     }
 
     /** Adds a column's release, weighted by {@code mass}, to the sums {@code w} ({@code W_*}). */
@@ -402,12 +456,12 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
     @Override
     public double[] summary(int x, int z, double silicaWt, VentOutput out, double umbrellaRadiusM, SettingsLayer settings) {
         Column.Result col = out.column;
-        if (col == null || !(out.ashKgPerS > 0)) return null;
+        double ash = out.ashSolidsKgPerS();
+        if (col == null || !(ash > 0)) return null;
         double[] w = new double[WEIGHTS + 2];
         weigh(w, 1, col, out, silicaWt, umbrellaRadiusM, settings);
-        w[WEIGHTS] = condensateKgPerS(col, out, world.humidity(x, z)) / out.ashKgPerS;
-        double buoyantGas = out.gasKgPerS > 0 ? Math.clamp(out.columnGasKgPerS * (1 - col.collapseShare()) / out.gasKgPerS, 0, 1) : 0;
-        w[WEIGHTS + 1] = out.hfKgPerS * buoyantGas * F_PER_HF / out.ashKgPerS;
+        w[WEIGHTS] = condensateKgPerS(col, out, world.humidity(x, z)) / ash;
+        w[WEIGHTS + 1] = fluorideTakenKg(1, w, w[WEIGHTS], out.hfKgPerS * out.buoyantGasShare() * F_PER_HF / ash);
         return w;
     }
 
@@ -461,19 +515,19 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
      * Water the plume carries to its umbrella beyond what its gas holds as vapour there (kg/s): the magmatic
      * water and any external water of the buoyant column, plus the vapour of the air it entrained (taken at
      * the vent's humidity, flagged), less saturation (Bolton 1980) at the umbrella's temperature and
-     * pressure. The umbrella's mass flux is its volume flux at the air's density.
+     * pressure. The umbrella's mass flux is its volume flux at the air's density. The column's gas is water
+     * ({@link VentOutput#buoyantGasShare}); the vent's other species go up in the water's share.
      */
     static double condensateKgPerS(Column.Result col, VentOutput out, double humidity) {
         if (!col.buoyant()) return 0;
         double up = 1 - col.collapseShare();
-        double h2oShare = out.gasKgPerS > 0 ? Math.clamp(out.h2oKgPerS / out.gasKgPerS, 0, 1) : 1;
-        double water = (out.columnGasKgPerS * h2oShare + out.columnWaterKgPerS) * up;
-        double otherGas = out.columnGasKgPerS * (1 - h2oShare) * up;
+        double water = (out.columnGasKgPerS + out.columnWaterKgPerS) * up;
+        double otherGas = Math.max(0, out.gasKgPerS - out.h2oKgPerS) * out.buoyantGasShare();
         double[] at = new double[5], vent = new double[5];
         col.air().at(col.neutralM(), at);
         col.air().at(0, vent);
         double plume = at[2] * col.umbrellaM3PerS();
-        double air = Math.max(0, plume - out.ashKgPerS - water - otherGas);
+        double air = Math.max(0, plume - out.ashSolidsKgPerS() - water - otherGas);
         double entrainedVapour = air * Math.clamp(humidity, 0, 1) * TephraFall.saturationSpecificHumidity(vent[0], vent[1]);
         double capacity = TephraFall.saturationSpecificHumidity(at[0], at[1]) * (air + water + otherGas);
         return Math.max(0, water + entrainedVapour - capacity);
@@ -494,6 +548,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
 
     @Override
     public void step(double clockS, StepBudget budget) {
+        // landed layers whose window ended are out of the air
+        falling.removeIf(l -> l.endS < clockS);
         // phases that have run their time close
         for (Iterator<Open> it = new ArrayList<>(open.values()).iterator(); it.hasNext(); ) {
             Open o = it.next();
@@ -524,6 +580,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
             if (head != null && head.landS <= clockS && head.landS < gate) {
                 if (current == null) current = pending.poll();
                 if (!land(current, budget)) break; // waits for the disk
+                if (current.endS >= clockS) falling.add(current);
                 current = null;
                 continue;
             }
@@ -556,15 +613,15 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         phaseKg -= r.input.massKg;
         loftedKg += r.beyondKg;
         if (r.failed) failures++;
-        double start = r.input.startS;
         for (Layer l : r.layers) {
             if (l == null) continue;
             pendingKg += l.massKg;
-            // the layers of this vent and class that cannot have landed yet: only those count, whatever the clock
+            // every airborne layer of this vent and class counts, those already due too (their landing may wait for the disk or
+            // the budget): the bound holds however far landing is behind
             Layer latest = null;
             int count = 0;
             for (Layer p : pending) {
-                if (p.cls != l.cls || !p.vent.equals(l.vent) || p.landS < start) continue;
+                if (p.cls != l.cls || !p.vent.equals(l.vent)) continue;
                 count++;
                 if (latest == null || p.landS > latest.landS || p.landS == latest.landS && p.seq > latest.seq) latest = p;
             }
@@ -692,40 +749,45 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
     // ---- what the world reads ----
 
     /**
-     * Ash in the air near the ground over a block column now (kg/m³): for each airborne class falling here,
-     * its deposition rate over its settling speed, C_k = Ṁ_k / v_s,k (products plan P6). The phases not
-     * summed yet add nothing.
+     * Ash in the air near the ground over a block column now (kg/m³): for each class falling here, its deposition
+     * rate over its settling speed, C_k = Ṁ_k / v_s,k, over its whole window (products plan P6): the layers still
+     * airborne and those landed whose window has not ended. The phases not summed yet add nothing.
      */
     public double airborneKgPerM3(int x, int z) {
         double now = world.clockS(), sum = 0;
         for (Layer l : pending) sum += airborne(l, x, z, now);
         if (current != null) sum += airborne(current, x, z, now);
+        for (Layer l : falling) sum += airborne(l, x, z, now);
         return sum;
     }
 
-    /** {@link #air}'s slots: all the ash, the PM10 part (kg/m³), and the extinction coefficient (1/m). */
-    public static final int AIR_KG = 0, AIR_PM10 = 1, AIR_EXTINCTION = 2, AIR_SLOTS = 3;
+    /** {@link #air}'s slots: all the ash, the PM10 part, the inhalable part (kg/m³), and the extinction coefficient (1/m). */
+    public static final int AIR_KG = 0, AIR_PM10 = 1, AIR_EXTINCTION = 2, AIR_INHALABLE = 3, AIR_SLOTS = 4;
 
     /**
-     * Ash in the air near the ground over a block column now, by what it does: {@code out[AIR_KG]} all of it and
-     * {@code out[AIR_PM10]} the part finer than 10 µm (kg/m³), {@code out[AIR_EXTINCTION]} how much light it takes
-     * out per metre ({@link AshAir#extinctionPerM}, each class at its own size and density). What is not airborne
-     * is zero.
+     * Ash in the air near the ground over a block column now, by what it does: {@code out[AIR_KG]} all of it,
+     * {@code out[AIR_PM10]} the part finer than 10 µm aerodynamic and {@code out[AIR_INHALABLE]} the inhalable part
+     * (kg/m³; {@link AshAir#pm10Share}, {@link AshAir#inhalableShare}), {@code out[AIR_EXTINCTION]} how much light it
+     * takes out per metre ({@link AshAir#extinctionPerM}, each class at its own size and density). What is not
+     * airborne is zero.
      */
     public void air(int x, int z, double[] out) {
-        out[AIR_KG] = out[AIR_PM10] = out[AIR_EXTINCTION] = 0;
-        if (current == null && pending.isEmpty()) return;
+        out[AIR_KG] = out[AIR_PM10] = out[AIR_EXTINCTION] = out[AIR_INHALABLE] = 0;
+        if (current == null && pending.isEmpty() && falling.isEmpty()) return;
         double now = world.clockS();
         for (Layer l : pending) air(l, x, z, now, out);
         if (current != null) air(current, x, z, now, out);
+        for (Layer l : falling) air(l, x, z, now, out);
     }
 
     private static void air(Layer l, int x, int z, double now, double[] out) {
         double c = airborne(l, x, z, now);
         if (!(c > 0)) return;
+        double density = 1 / l.volumePerKg;
         out[AIR_KG] += c;
-        out[AIR_PM10] += c * AshAir.pm10Share(l.cls);
-        out[AIR_EXTINCTION] += AshAir.extinctionPerM(c, TephraFall.diameterM(l.cls), 1 / l.volumePerKg);
+        out[AIR_PM10] += c * AshAir.pm10Share(l.cls, density);
+        out[AIR_INHALABLE] += c * AshAir.inhalableShare(l.cls, density);
+        out[AIR_EXTINCTION] += AshAir.extinctionPerM(c, TephraFall.diameterM(l.cls), density);
     }
 
     private static double airborne(Layer l, int x, int z, double now) {
@@ -754,29 +816,23 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
 
     static Result sum(Input in) {
         double mass = in.massKg;
-        double[] share = TephraFall.sizes(Math.exp(-in.w(W_PHI50) * Math.log(2)) * 1e-3, in.w(W_SIGMA),
-                in.w(W_PHI_MAX) <= NO_CUT_PHI ? Double.POSITIVE_INFINITY : Math.exp(-in.w(W_PHI_MAX) * Math.log(2)) * 1e-3, in.w(W_HELD));
-        double fine = 0;
-        for (int b = TephraFall.FINE_BIN; b < TephraFall.BINS; b++) fine += share[b];
-        double aggregated = TephraFall.aggregatedShare(in.condensateKg, mass * fine);
-        TephraFall.aggregate(share, aggregated);
-        double[] rho = TephraFall.densities(in.w(W_MELT), in.w(W_POROSITY));
+        double[] share = shares(mass, in.weighted, in.condensateKg), rho = densities(mass, in.weighted);
         double radius = in.w(W_RADIUS);
         // a disc of radius R spread evenly has the variance R²/4 per axis
         TephraFall.Release release = new TephraFall.Release(mass, share, rho, in.w(W_BASE), in.w(W_TOP), in.w(W_CX), in.w(W_CZ), radius * radius / 4);
         TephraFall.Fall[] falls = TephraFall.falls(release, in.air);
         TephraFall.Puff[] puffs = TephraFall.puffs(release, falls);
-        // the fluoride: the plume's HF on the grains' surfaces, by area, up to what a surface holds
+        // the fluoride the grains took from the plume ({@link #step}), shared by surface area
         double[] area = new double[TephraFall.CLASSES];
         double totalArea = 0;
         for (int k = 0; k < TephraFall.CLASSES; k++) {
             area[k] = 6 / (rho[k] * TephraFall.diameterM(k));
             totalArea += mass * share[k] * area[k];
         }
-        double adsorbed = Math.min(in.fluorideKg, FLUORIDE_KG_PER_M2 * totalArea);
+        double adsorbed = in.fluorideKg;
         // the domain, in tiles
         double mpb = in.metresPerBlock;
-        int reach = (int) Math.ceil(DOMAIN_M / mpb);
+        int reach = (int) Math.min(Math.ceil(DOMAIN_M / mpb), (long) MAX_REACH_TILES * AshRaster.TILE);
         int tx0 = Math.floorDiv(in.ventX - reach, AshRaster.TILE), tx1 = Math.floorDiv(in.ventX + reach, AshRaster.TILE);
         int tz0 = Math.floorDiv(in.ventZ - reach, AshRaster.TILE), tz1 = Math.floorDiv(in.ventZ + reach, AshRaster.TILE);
         AshRaster.Scratch scratch = new AshRaster.Scratch();
@@ -788,7 +844,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
             Layer l = layers[k];
             if (l == null) layers[k] = l = new Layer(in.vent, k, in.seq, new AshRaster(1), mpb);
             double a = l.raster.gaussian(0, p.massKg(), in.ventX + 0.5 + p.xM() / mpb, in.ventZ + 0.5 + p.zM() / mpb, Math.sqrt(p.sigma2M2()) / mpb,
-                    tx0, tz0, tx1, tz1, scratch);
+                    tx0, tz0, tx1, tz1, scratch, p.massKg() * MIN_UNIT_SHARE);
             l.massKg += a;
             added += a;
             fallMass[k] += p.massKg() * p.fallS();

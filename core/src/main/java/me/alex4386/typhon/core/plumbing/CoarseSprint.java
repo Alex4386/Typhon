@@ -1516,7 +1516,7 @@ final class CoarseSprint {
      */
     private void record(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double endPa, double erupted, int ventY, double radius) {
         me.alex4386.typhon.core.physics.VentOutput rep = Conduit.solve(in, magma, startPa, env);
-        double lava = 0, dome = 0, bomb = 0, burst = 0, ash = 0, pdc = 0, wet = 0, perVolumeS = 0, top = rep.plumeHeightM;
+        double lava = 0, dome = 0, bomb = 0, burst = 0, ash = 0, ashSolids = 0, pdc = 0, wet = 0, perVolumeS = 0, top = rep.plumeHeightM;
         int n = 0;
         for (int k = 0; k < SPLIT_SAMPLES; k++) {
             double pa = endPa + (k + 0.5) / SPLIT_SAMPLES * (startPa - endPa);
@@ -1528,6 +1528,7 @@ final class CoarseSprint {
             bomb += o.bombKgPerS / m;
             burst += o.burstKgPerS / m;
             ash += o.ashKgPerS / m;
+            ashSolids += o.ashSolidsKgPerS() / m;
             pdc += o.pdcKgPerS / m;
             wet += o.wetKgPerS / m;
             double q = o.drainM3PerS > 0 ? o.drainM3PerS : m / magma.density();
@@ -1543,6 +1544,7 @@ final class CoarseSprint {
             bomb = rep.bombKgPerS / m;
             burst = rep.burstKgPerS / m;
             ash = rep.ashKgPerS / m;
+            ashSolids = rep.ashSolidsKgPerS() / m;
             pdc = rep.pdcKgPerS / m;
             wet = rep.wetKgPerS / m;
             perVolumeS = rep.drainM3PerS > 0 ? 1 / rep.drainM3PerS : 0;
@@ -1554,7 +1556,7 @@ final class CoarseSprint {
         EruptionClassifier.Style style = EruptionClassifier.style(sum, lava, dome, bomb, burst, ash, pdc, rep.exitViscosityPaS, top);
         if (style == null) style = EruptionClassifier.style(rep);
         Plumbing.AgedEruption e = new Plumbing.AgedEruption(ageAtStartS + doneS, erupted, style, "main", p.site.x, ventY, p.site.z, magma.silicaWt(),
-                (lava + dome) * f, bomb * f, ash * f, pdc * f, wet * f, env.waterDepthM(), top, durationS, true);
+                (lava + dome) * f, bomb * f, ashSolids * f, pdc * f, wet * f, env.waterDepthM(), top, durationS, true);
         eruptions.add(e);
         double umbrellaM = rep.column != null && rep.column.buoyant() ? rep.column.umbrellaRadiusM(durationS / 2, p.config.umbrellaShape) : 0;
         double[] tephra = e.ashKg() > 0 ? p.world.tephra.summary(p.site.x, p.site.z, magma.silicaWt(), rep, umbrellaM, p.settings) : null;

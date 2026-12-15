@@ -172,8 +172,12 @@ class TephraFallTest {
         return rows;
     }
 
+    /**
+     * The kernel only: the settling ({@link TephraFall.Fall}) and the Gaussian sum ({@link TephraFall#load}) under Tephra2's
+     * own release, sizes and diffusion laws, built here. Typhon's umbrella release and power-law spreading are not in it.
+     */
     @Test
-    void theTephra2ReferenceCaseFitsColima1913() throws IOException {
+    void theKernelWithTephra2sOwnReleaseAndDiffusionFitsColima1913() throws IOException {
         TephraFall.Puff[] puffs = tephra2Puffs();
         List<double[]> data = colima();
         assertEquals(59, data.size());

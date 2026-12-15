@@ -16,8 +16,9 @@ public interface TephraListener {
      * @param out what left the vent, rates averaged over {@code dtS}; {@code out.column} the solved column or null
      * @param umbrellaRadiusM the umbrella as old as its feeding (m; 0 without one)
      * @param settings the volcano's settings
+     * @return HF (kg) the step's ash took from the plume's gas over {@code dtS}: it is no longer gas
      */
-    void step(long uid, ConduitState conduit, VentOutput out, double umbrellaRadiusM, double dtS, GeoScale scale, SettingsLayer settings);
+    double step(long uid, ConduitState conduit, VentOutput out, double umbrellaRadiusM, double dtS, GeoScale scale, SettingsLayer settings);
 
     /**
      * The release of a column as the phases weigh it, per kg of its ash (products plan P8: the record of an eruption
@@ -29,5 +30,5 @@ public interface TephraListener {
         return null;
     }
 
-    TephraListener NONE = (uid, conduit, out, umbrellaRadiusM, dtS, scale, settings) -> {};
+    TephraListener NONE = (uid, conduit, out, umbrellaRadiusM, dtS, scale, settings) -> 0;
 }

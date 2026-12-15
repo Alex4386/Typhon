@@ -103,17 +103,25 @@ public final class FieldView {
     }
 
     /**
-     * The ash in the air near the ground of a chunk ({@code products.AshAir}): its fog level (0 none), all of it and
-     * its PM10 part (kg/m³), and the visibility (m). Never changed once published.
+     * The ash in the air near the ground of a chunk ({@code products.AshAir}): its fog level (0 none), all of it, its
+     * PM10 part and its inhalable part (kg/m³), and the visibility (m). Never changed once published.
      */
-    public record Air(int fogLevel, float ashKgPerM3, float pm10KgPerM3, float visibilityM) {
-        public static final Air NONE = new Air(0, 0, 0, Float.POSITIVE_INFINITY);
+    public record Air(int fogLevel, float ashKgPerM3, float pm10KgPerM3, float inhalableKgPerM3, float visibilityM) {
+        public static final Air NONE = new Air(0, 0, 0, 0, Float.POSITIVE_INFINITY);
     }
 
     /** The ash in the air of a chunk near the ground ({@link Air#NONE} where there is none). Callable from any thread. */
     public Air air(int chunkX, int chunkZ) {
         Air a = air.get(Keys.column(chunkX, chunkZ));
         return a == null ? Air.NONE : a;
+    }
+
+    /** Bumped by every publish that changed the ash in the air: a reader that saw this version has seen it all. */
+    private volatile long airVersion;
+
+    /** The version of the ash in the air published ({@link #publish}). Callable from any thread. */
+    public long airVersion() {
+        return airVersion;
     }
 
     /** Chunks with ash in the air published. */
@@ -326,6 +334,7 @@ public final class FieldView {
             }
             airPending.clear();
             air = next;
+            airVersion++;
         }
         if (pending.isEmpty()) return;
         Long2ObjectOpenHashMap<Chunk> next = chunks.clone();

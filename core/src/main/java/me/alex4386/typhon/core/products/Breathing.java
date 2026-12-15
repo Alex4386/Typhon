@@ -100,12 +100,15 @@ public final class Breathing {
         dose.pm10Mean += (inhaled - dose.pm10Mean) * (1 - Math.exp(-dt / AVERAGING_S));
         double gasFactor = spent ? 1 : respirator.gasFactor;
         int level = GasHazard.level(ppm[0], ppm[1] / gasFactor, ppm[2] / gasFactor);
-        double dustWear = respirator == Respirator.DUST_MASK ? dustWear(air.ashKgPerM3(), dt) : 0;
+        double dustWear = respirator == Respirator.DUST_MASK ? dustWear(air.inhalableKgPerM3(), dt) : 0;
         double filterWear = respirator == Respirator.GAS_MASK && !spent ? filterWear(ppm[1], ppm[2], 0, 0, dt) : 0;
         return new Result(dose.pm10Mean > WHO_PM10_24H, level, dustWear, filterWear);
     }
 
-    /** Share of a dust mask's life used by dt seconds in ash of this concentration (kg/m³): the mass its filter holds over its capacity. */
+    /**
+     * Share of a dust mask's life used by dt seconds in inhalable ash of this concentration (kg/m³): the mass its filter
+     * holds over its capacity. Only the inhalable part is drawn in ({@code AshAir#inhalableShare}).
+     */
     public static double dustWear(double ashKgPerM3, double dtS) {
         return Math.max(0, ashKgPerM3) * BREATHING_M3_PER_S * dtS * DUST_MASK_EFFICIENCY / DUST_MASK_CAPACITY_KG;
     }

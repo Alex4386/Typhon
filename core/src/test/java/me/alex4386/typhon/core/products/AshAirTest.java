@@ -19,13 +19,32 @@ class AshAirTest {
     }
 
     @Test
-    void pm10IsTheFinePartOfEachClass() {
-        assertEquals(0, AshAir.pm10Share(TephraFall.FINE_BIN), "63 µm grains are not PM10");
+    void pm10IsTheFinePartOfEachClassByAerodynamicDiameter() {
+        // at unit density aerodynamic and geometric diameters agree: the cut is at φ 6.64
         int phi6 = 6 - TephraFall.PHI_MIN, phi7 = 7 - TephraFall.PHI_MIN, phi8 = 8 - TephraFall.PHI_MIN;
-        assertEquals(0, AshAir.pm10Share(phi6), 1e-12, "φ 5.5 to 6.5 is coarser than 10 µm");
-        assertEquals(7.5 - AshAir.PM10_PHI, AshAir.pm10Share(phi7), 1e-12, "the part of φ 6.5 to 7.5 past 10 µm");
-        assertEquals(1, AshAir.pm10Share(phi8), 1e-12);
-        assertEquals(0, AshAir.pm10Share(TephraFall.AGGREGATES), "aggregates are not breathed in as PM10");
+        assertEquals(0, AshAir.pm10Share(TephraFall.FINE_BIN, 1000), "63 µm grains are not PM10");
+        assertEquals(0, AshAir.pm10Share(phi6, 1000), 1e-12, "φ 5.5 to 6.5 is coarser than 10 µm");
+        assertEquals(7.5 - AshAir.PM10_PHI, AshAir.pm10Share(phi7, 1000), 1e-12, "the part of φ 6.5 to 7.5 past 10 µm");
+        // glass of 2500 kg/m³: 10 µm aerodynamic is 10/√2.5 = 6.3 µm, φ 7.30; of φ 6.5 to 7.5 only the last 0.2 φ
+        double cut = -Math.log(1e-2 / Math.sqrt(2.5)) / Math.log(2);
+        assertEquals(7.5 - cut, AshAir.pm10Share(phi7, 2500), 1e-12);
+        assertTrue(AshAir.pm10Share(phi7, 2500) < 0.25, "dense ash of φ 7 is mostly too heavy for PM10");
+        assertEquals(1, AshAir.pm10Share(phi8, 2500), 1e-12);
+        assertEquals(0, AshAir.pm10Share(TephraFall.AGGREGATES, 1000), "aggregates are not breathed in as PM10");
+    }
+
+    @Test
+    void theInhalableShareFallsToHalfAt100MicronsAndNoneBeyond() {
+        assertEquals(1, AshAir.inhalable(0), 1e-12);
+        assertEquals(0.5 * (1 + Math.exp(-6)), AshAir.inhalable(100), 1e-12, "about half at 100 µm aerodynamic");
+        assertEquals(0, AshAir.inhalable(101));
+        int phi8 = 8 - TephraFall.PHI_MIN, phi0 = -TephraFall.PHI_MIN;
+        // φ 8 glass is about 4 µm, 6 µm aerodynamic: 0.5 (1 + e^(−0.38)), about 0.84
+        double fine = AshAir.inhalableShare(phi8, 2500);
+        assertTrue(fine > 0.8 && fine < 0.9, "fine ash: " + fine);
+        assertEquals(0, AshAir.inhalableShare(phi0, 2500), "1 mm grains are not breathed in");
+        assertEquals(0, AshAir.inhalableShare(TephraFall.AGGREGATES, TephraFall.AGGREGATE_DENSITY), "nor are 0.5 mm aggregates");
+        for (int k = 1; k < TephraFall.BINS; k++) assertTrue(AshAir.inhalableShare(k - 1, 2500) <= AshAir.inhalableShare(k, 2500), "finer is more inhalable");
     }
 
     @Test

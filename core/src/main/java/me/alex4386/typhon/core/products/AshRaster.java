@@ -175,6 +175,12 @@ public final class AshRaster {
      * @return the mass added (the rest lies outside the domain)
      */
     public double gaussian(int channel, double massKg, double cx, double cz, double sigma, int tx0, int tz0, int tx1, int tz1, Scratch s) {
+        return gaussian(channel, massKg, cx, cz, sigma, tx0, tz0, tx1, tz1, s, 0);
+    }
+
+    /** {@link #gaussian}, leaving out every tile or cell that would get less than {@code minKg}: no tile is made for a trace. */
+    public double gaussian(int channel, double massKg, double cx, double cz, double sigma, int tx0, int tz0, int tx1, int tz1, Scratch s,
+                           double minKg) {
         if (!(massKg > 0)) return 0;
         sigma = Math.max(sigma, 1e-6);
         boolean coarse = sigma >= TILE;
@@ -189,7 +195,7 @@ public final class AshRaster {
             int uz = s.z0 + j;
             for (int i = 0; i < s.nx; i++) {
                 double m = mz * s.fx[i];
-                if (m == 0) continue;
+                if (m == 0 || m < minKg) continue;
                 int ux = s.x0 + i;
                 if (coarse) {
                     tile(key(ux, uz), true).coarse[channel] += m;
