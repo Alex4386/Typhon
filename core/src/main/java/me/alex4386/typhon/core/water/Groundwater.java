@@ -1325,15 +1325,51 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     }
 
     /**
-     * Takes water out of the ground at a column: its head falls by what its storage gives. Makes the
-     * patch exist. From a cell held at a water level the water comes out of that level.
+     * Takes water out of the ground at a column: its head falls by what its storage gives. From a cell
+     * held at a water level the water comes out of that level. Where the column's patch does not exist
+     * yet, the step claims it within its budget, as a patch heat reached, and the water is taken then
+     * ({@link #takeOwed}): deriving a patch whole here stalled the tick of the caller (a conduit's
+     * aquifer inflow) by milliseconds.
      */
     public void withdrawKg(int x, int z, double kg, WaterBudget.Use use) {
         if (!(kg > 0)) return;
-        WaterPatch p = claim(x, z);
-        if (p == null) return;
+        long key = key(x, z);
+        WaterPatch p = patch(key);
+        if (p == null) {
+            wanted.add(key);
+            owed.computeIfAbsent(Keys.column(x, z), k -> new double[WaterBudget.Use.values().length])[use.ordinal()] += kg;
+            return;
+        }
         take(p, p.cell(x, z), kg, use);
         wake(p);
+    }
+
+    /** Water withdrawn at columns whose patch was still to be claimed, by column and use (kg). */
+    private final Long2ObjectOpenHashMap<double[]> owed = new Long2ObjectOpenHashMap<>();
+
+    /**
+     * Takes the water owed where its patch is claimed now. Where the claim found no geometry the water
+     * is dropped, as a withdrawal where no patch can be has always been: nothing holds it.
+     */
+    private void takeOwed(StepBudget budget) {
+        if (owed.isEmpty()) return;
+        for (var it = owed.long2ObjectEntrySet().fastIterator(); it.hasNext() && !budget.spent(); ) {
+            var e = it.next();
+            int x = Keys.columnX(e.getLongKey()), z = Keys.columnZ(e.getLongKey());
+            long key = key(x, z);
+            WaterPatch p = patch(key);
+            if (p == null) {
+                if (wanted.contains(key) || claiming != null && claiming.key == key) continue;
+                it.remove();
+                continue;
+            }
+            double[] kg = e.getValue();
+            int c = p.cell(x, z);
+            for (WaterBudget.Use use : WaterBudget.Use.values()) if (kg[use.ordinal()] > 0) take(p, c, kg[use.ordinal()], use);
+            wake(p);
+            it.remove();
+            budget.work(1);
+        }
     }
 
     /**
@@ -1422,6 +1458,7 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             if (!claimOn(stepBudget)) break;
             wake(p);
         }
+        takeOwed(stepBudget);
         queueFractures(stepBudget);
         while (!broken.isEmpty() && stress != null && !stepBudget.spent()) {
             long column = broken.firstLong();

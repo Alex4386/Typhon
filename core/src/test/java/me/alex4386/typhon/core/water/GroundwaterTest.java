@@ -2,6 +2,7 @@ package me.alex4386.typhon.core.water;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import me.alex4386.typhon.core.job.StepBudget;
@@ -315,6 +316,21 @@ class GroundwaterTest {
         assertTrue(rig.water.balanceKg()[0] != 0, "seen ground is seated");
         assertTrue(rig.imbalance() < 1e-9, "every kilogram is booked once: stores " + rig.water.balanceKg()[0] + " against "
                 + rig.water.balanceKg()[1]);
+    }
+
+    @Test
+    void aWithdrawalWhereNoPatchIsWaitsForTheStepToClaimIt() {
+        Rig rig = new Rig(COARSE);
+        rig.water.farField = false;
+        rig.settings.set(Settings.WATER_RAIN_MAX, 0);
+        rig.floor(0, 0, 256, 256, 100, 0);
+        long key = me.alex4386.typhon.core.platform.Keys.region(0, 0, 0);
+        rig.water.withdrawKg(136, 136, 5e6, WaterBudget.Use.CONDUIT);
+        assertNull(rig.water.budget(key), "no patch is derived on the caller's thread");
+        rig.water.step(1, StepBudget.unlimited());
+        assertNotNull(rig.water.budget(key), "the step claimed it");
+        assertEquals(5e6, rig.water.budget(key).conduitKg, 1e-6, "and the water owed was taken");
+        assertTrue(rig.imbalance() < 1e-9);
     }
 
     @Test
