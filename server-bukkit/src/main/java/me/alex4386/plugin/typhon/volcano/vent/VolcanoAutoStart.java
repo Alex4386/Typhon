@@ -221,6 +221,10 @@ public class VolcanoAutoStart {
                 else if (event instanceof PlumbingEvent.PdcStarted pdc) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
                         "Pyroclastic density current from vent %s: %.3g t, %.0f m runout, surge over %.2f km², %.3g t lofted", pdc.vent(),
                         pdc.massKg() / 1000, pdc.runoutM(), pdc.surgeAreaM2() / 1e6, pdc.loftedKg() / 1000));
+                else if (event instanceof PlumbingEvent.LittoralBlast blast) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
+                        "Littoral blast at %d %d %d from vent %s: %.3g t/s of steam over %.2f km², past %.3g kg/m²/s under %.1f m of flow", blast.x(),
+                        blast.y(), blast.z(), blast.vent(), blast.steamKgPerS() / 1000, blast.areaM2() / 1e6, blast.criticalKgPerM2S(),
+                        blast.flowThicknessM()));
                 else if (event instanceof PlumbingEvent.SprintEnded sprint) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
                         "Sprint ended after %.0f years%s", sprint.yearsDone(), sprint.atEruption() ? ": a dike reached the surface" : ""));
             });

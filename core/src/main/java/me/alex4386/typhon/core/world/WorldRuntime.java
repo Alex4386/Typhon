@@ -410,6 +410,11 @@ public final class WorldRuntime implements AutoCloseable {
                     }
 
                     @Override
+                    public void steam(long uid, int x, int z, double kg) {
+                        gas.injectSurface(x, z, me.alex4386.typhon.core.gas.GasSpecies.H2O, kg, uid);
+                    }
+
+                    @Override
                     public double displayM() {
                         return settings.get(Settings.SCALE_ASH_DISPLAY_THICKNESS);
                     }

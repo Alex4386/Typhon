@@ -56,8 +56,14 @@ import java.util.TreeMap;
  * lighter than water and {@code SCORIA} otherwise, and ash as {@code ASH} by silica, split by the share of the
  * conduit's sizes coarser than 2 mm. Under water nothing welds (flag): it is quenched.</li>
  * <li>Heat: on land the deposit's sensible heat above the air goes into {@code HeatField.addSurfaceHeat} as it is
- * booked. Under water it would go to the water (steam, P12): not booked here (flag).</li>
+ * booked. Under water it goes to the water (products plan P12d, {@link Littoral}): vesicular clasts boil a share of it
+ * into steam (Dufek et al. 2007 eq. 6), let out as H₂O at the cell through {@link World#steam}; the rest heats the water
+ * and is only counted ({@link #waterHeatJ}; flag: the water holds no heat).</li>
  * </ul>
+ *
+ * <p>Littoral blasts (products plan P12d): where the steam rate per area at a water cell passes Dufek et al.'s critical
+ * rate (eq. 27) for the dense layer running in, a {@link PlumbingEvent.LittoralBlast} is raised once per phase and cluster
+ * of such cells, when its first cell is booked. Its base surge and landforms are later steps (P13, P19).
  *
  * <p>Eruptions that ran inside a sprint (products plan P11c, for the edifice of P8): {@link #aged} takes a record's
  * collapse, and releases it as phases of {@link Tephra#PHASE_S} over the eruption's duration up to now, one at a time:
@@ -114,6 +120,12 @@ public final class Pdc implements PdcListener {
         /** {@code scale.ashDisplayThickness} (m). */
         double displayM();
 
+        /**
+         * Steam (kg) let out at a column's water surface, from a density current's clasts entering the water (products plan
+         * P12d): {@code GasField.injectSurface} as H₂O.
+         */
+        default void steam(long uid, int x, int z, double kg) {}
+
         /** The air over a vent, as the column's ({@link Column.Air}); standard calm air where the world has no atmosphere. */
         default Column.Air air(int x, int ventY, int z, GeoScale scale) {
             return Column.Air.standard(scale.elevationM(ventY + 1));
@@ -155,11 +167,12 @@ public final class Pdc implements PdcListener {
      * surge's particle diameter (m). For the co-PDC plume (products plan P12c): the column share times the entrained air and
      * the liquid water in the collapsing core per kg of its solids ({@code W_SURGE_AIR}, {@code W_SURGE_LIQUID}; the rest of
      * what the surge carries is magmatic vapour), and the column's cross-wind entrainment β, the clasts' drag coefficient and
-     * the umbrella's shape λ.
+     * the umbrella's shape λ. The share of clasts with pores ({@code W_VESICULAR}: 1 where the output's porosity is above 0),
+     * the ones that make steam in water (products plan P12d).
      */
     static final int W_HEIGHT = 0, W_TEMP = 1, W_DENSITY = 2, W_HEAT = 3, W_SILICA = 4, W_LAPILLI = 5, W_COLUMN = 6, W_SURGE_KG = 7,
             W_SURGE_M3 = 8, W_SURGE_C = 9, W_SURGE_H = 10, W_FINE_M = 11, W_SURGE_AIR = 12, W_SURGE_LIQUID = 13, W_BETA = 14, W_DRAG = 15,
-            W_LAMBDA = 16, WEIGHTS = 17;
+            W_LAMBDA = 16, W_VESICULAR = 17, WEIGHTS = 18;
     /** The column's constants where a phase is given none (the tests' dense-only phases): the defaults. */
     private static final ConduitConfig DEFAULTS = new ConduitConfig();
     /** Clasts coarser than this are lapilli (m): 2 mm. */
@@ -277,11 +290,11 @@ public final class Pdc implements PdcListener {
 
     /**
      * What a phase's solver needs: the phase, its square, the terrain it was taken over, the heights (m above the datum; a
-     * wet cell's is its water's surface), the standing water, the air's density over each cell and its pressure at the
-     * vent's cell (Pa), and the air over the vent the co-PDC plume rises through.
+     * wet cell's is its water's surface), the standing water, the air's density and pressure (Pa) over each cell and its
+     * pressure at the vent's cell, the air over the vent the co-PDC plume rises through, and the water's temperature (°C).
      */
-    record Snapshot(Input phase, Square square, TerrainView view, float[] ground, boolean[] water, float[] airDensity, double ventPressurePa,
-                    Column.Air air) {}
+    record Snapshot(Input phase, Square square, TerrainView view, float[] ground, boolean[] water, float[] airDensity, float[] airPressurePa,
+                    double ventPressurePa, Column.Air air, double waterC) {}
 
     /** A phase's flow: the solver's result, its cells in booking order, and what the books need. */
     static final class Result implements ApplyQueue.Result {
@@ -296,6 +309,11 @@ public final class Pdc implements PdcListener {
         final boolean failed;
         /** What the surge lofted, for the tephra (products plan P12c); null where it lofted no clasts. */
         Tephra.Lofted plume;
+        /** Steam per kg at the shore (products plan P12d); null where none. The water's temperature (°C). */
+        Littoral.Shore shore;
+        double waterC;
+        /** Littoral blasts by the cell whose booking raises them (products plan P12d). */
+        Map<Integer, PlumbingEvent.LittoralBlast> blasts = Map.of();
         Pdc into;
 
         Result(Input input, Square square, TerrainView view, DenseLayer.Result flow, int[] order, double landKg, double waterKg, boolean failed) {
@@ -403,6 +421,12 @@ public final class Pdc implements PdcListener {
     public long phases, phasesMerged, flows, failures, cellsBooked, started;
     /** Heat given to the ground (J). */
     public double heatJ;
+    /**
+     * At the shore (products plan P12d): steam let out (kg), heat left in the water (J; counted only), littoral blasts
+     * raised.
+     */
+    public double steamKg, waterHeatJ;
+    public long littoralBlasts;
     /** The most closed phases waiting at once. */
     public int peakWaiting;
     /** The last co-PDC plume taken up, or null. */
@@ -513,6 +537,7 @@ public final class Pdc implements PdcListener {
         w[W_BETA] = config.columnWindEntrainment;
         w[W_DRAG] = config.clastDragCoefficient;
         w[W_LAMBDA] = config.umbrellaShape;
+        w[W_VESICULAR] = out.porosity > 0 ? 1 : 0;
         if (col != null && columnSolids > 0 && col.collapseDensity() > 0 && col.collapseSolidsShare() > 0 && col.collapseTemperatureK() > 0) {
             double share = columnSolids / rate, solids = Math.min(1, col.collapseSolidsShare());
             w[W_COLUMN] = share;
@@ -598,6 +623,8 @@ public final class Pdc implements PdcListener {
         w[W_BETA] = DEFAULTS.columnWindEntrainment;
         w[W_DRAG] = DEFAULTS.clastDragCoefficient;
         w[W_LAMBDA] = DEFAULTS.umbrellaShape;
+        // the clasts have pores, as the defaults' fragmentation porosity (flag)
+        w[W_VESICULAR] = 1;
         add(uid, vent, x, y, z, scale, dtS, rateKgPerS, w, null);
     }
 
@@ -782,6 +809,11 @@ public final class Pdc implements PdcListener {
             double at = head.atS();
             if (at > clockS || at >= gate) return;
             if (!bookCell(head, at, budget)) return;
+            PlumbingEvent.LittoralBlast blast = head.r.blasts.get(head.r.order[head.next]);
+            if (blast != null) {
+                littoralBlasts++;
+                events.event(head.r.input.vent.uid(), blast);
+            }
             booking.poll();
             head.next++;
             head.column = 0;
@@ -844,6 +876,7 @@ public final class Pdc implements PdcListener {
                 underWaterKg += kg;
                 bookedM3 += water * area;
                 pendingKg -= kg;
+                quench(r, x, z, kg, tempC, r.shore != null ? r.shore.steamPerKg() : 0);
             }
             if (landSurge > 0) {
                 ledger.book(x, z, floor, landSurge, mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, tempC, atS, false, display);
@@ -863,11 +896,26 @@ public final class Pdc implements PdcListener {
                 underWaterKg += kg;
                 bookedM3 += waterSurge * area;
                 pendingKg -= kg;
+                quench(r, x, z, kg, surgeC(in), r.shore != null ? r.shore.tracedSteamPerKg() : 0);
             }
             k.column++;
             budget.work(4);
         }
         return true;
+    }
+
+    /**
+     * Clasts entering the water at a column (products plan P12d): their heat above the water, a share boiled into steam and
+     * let out as H₂O there (Dufek et al. 2007 eq. 6), the rest left in the water.
+     */
+    private void quench(Result r, int x, int z, double kg, double clastC, double steamPerKg) {
+        double heat = kg * Littoral.heatPerKg(r.input.w(W_HEAT), clastC, r.waterC);
+        double steam = kg * steamPerKg;
+        if (steam > 0) {
+            world.steam(r.input.vent.uid(), x, z, steam);
+            steamKg += steam;
+        }
+        waterHeatJ += Math.max(0, heat - steam * (Littoral.C_WATER * (Littoral.BOILING_C - Math.min(r.waterC, Littoral.BOILING_C)) + Littoral.LATENT));
     }
 
     // ---- the snapshot, on the world's thread ----
@@ -882,12 +930,14 @@ public final class Pdc implements PdcListener {
         Square s = square(in);
         TerrainView view = world.terrain();
         int n = s.nx * s.nz, b = DenseLayer.BLOCKS_PER_CELL;
-        float[] ground = new float[n], airDensity = new float[n];
+        float[] ground = new float[n], airDensity = new float[n], airPressure = new float[n];
         boolean[] water = new boolean[n];
         // the column's own air where it was solved (no table to build here), else the world's
         Column.Air air = in.air != null ? in.air : world.air(in.ventX, in.ventY, in.ventZ, in.scale);
         int seaY = world.seaLevelY();
         double seaM = seaY == HostWorld.UNKNOWN ? Double.NEGATIVE_INFINITY : in.scale.elevationM(seaY);
+        // the water's temperature: the air's over the vent, liquid (flag: the water holds no temperature of its own)
+        double waterC = Math.clamp(world.airC(in.ventX, in.ventZ), 0, Littoral.BOILING_C);
         double[] sample = new double[5];
         return new ResumableJob<>() {
             int next;
@@ -923,6 +973,7 @@ public final class Pdc implements PdcListener {
                     ground[next] = (float) h;
                     air.extended(ground[next] - air.ventM, sample);
                     airDensity[next] = (float) sample[2];
+                    airPressure[next] = (float) sample[1];
                     next++;
                     budget.work(b * b);
                 }
@@ -933,7 +984,7 @@ public final class Pdc implements PdcListener {
             public Snapshot result() {
                 int ci = Math.clamp(Math.floorDiv(in.ventX - s.originX, b), 0, s.nx - 1), ck = Math.clamp(Math.floorDiv(in.ventZ - s.originZ, b), 0, s.nz - 1);
                 air.extended(ground[ci + ck * s.nx] - air.ventM, sample);
-                return new Snapshot(in, s, view, ground, water, airDensity, sample[1], air);
+                return new Snapshot(in, s, view, ground, water, airDensity, airPressure, sample[1], air, waterC);
             }
         };
     }
@@ -996,6 +1047,63 @@ public final class Pdc implements PdcListener {
                 dp, Math.sqrt(l.areaM2() / Math.PI), in.w(W_LAMBDA) > 0 ? in.w(W_LAMBDA) : DEFAULTS.umbrellaShape, s.air);
     }
 
+    /**
+     * Steam at a phase's shore (products plan P12d): per kg of clasts entering water, v_e of their heat above the water boils
+     * it ({@link Littoral#steamPerKg}), weighed by the share of the phase's clasts that have pores (dense glass made almost
+     * none in Dufek et al. 2007's experiments: flag, none here). The dense layer's own part at the phase's temperature, the
+     * part that settled from the surge at the surge's. The critical rate's flow: the dense layer's bulk density, clast
+     * density and solids fraction at the phase's temperature, its gas air (flag).
+     */
+    static Littoral.Shore shore(Snapshot s) {
+        Input in = s.phase;
+        double vesicular = Math.clamp(in.w(W_VESICULAR), 0, 1), cp = in.w(W_HEAT);
+        return new Littoral.Shore(vesicular * Littoral.steamPerKg(cp, in.w(W_TEMP), s.waterC), vesicular * Littoral.steamPerKg(cp, surgeC(in), s.waterC),
+                in.w(W_TEMP) + 273.15, in.bulkDensity(), DenseCurrent.SOLIDS_FRACTION, in.w(W_DENSITY), s.airPressurePa);
+    }
+
+    /**
+     * A phase's littoral blasts (products plan P12d): one per cluster of water cells (side by side) where the steam rate
+     * passed the critical rate, keyed by its first cell (earliest, then lowest index) and raised when that cell is booked.
+     * Its steam rate is the cluster's cells' peaks summed (flag: an upper bound, the peaks need not coincide); its critical
+     * rate and thickness are the first cell's when it passed.
+     */
+    static Map<Integer, PlumbingEvent.LittoralBlast> blasts(Snapshot s, DenseLayer.Result flow) {
+        DenseLayer.Steam st = flow.steam();
+        if (st == null) return Map.of();
+        Input in = s.phase;
+        int nx = s.square.nx, nz = s.square.nz, n = nx * nz, b = DenseLayer.BLOCKS_PER_CELL;
+        double cellM = b * in.scale.metresPerBlock(), area = cellM * cellM;
+        float[] at = st.blastS();
+        boolean[] seen = new boolean[n];
+        int[] stack = new int[n];
+        LinkedHashMap<Integer, PlumbingEvent.LittoralBlast> out = new LinkedHashMap<>();
+        for (int c0 = 0; c0 < n; c0++) {
+            if (seen[c0] || Float.isNaN(at[c0])) continue;
+            int top = 0, first = c0, cells = 0;
+            double steam = 0;
+            stack[top++] = c0;
+            seen[c0] = true;
+            while (top > 0) {
+                int c = stack[--top];
+                cells++;
+                steam += st.peakKgPerM2S()[c] * area;
+                if (at[c] < at[first] || (at[c] == at[first] && c < first)) first = c;
+                int i = c % nx, k = c / nx;
+                int[] next = {i > 0 ? c - 1 : -1, i < nx - 1 ? c + 1 : -1, k > 0 ? c - nx : -1, k < nz - 1 ? c + nx : -1};
+                for (int m : next) {
+                    if (m < 0 || seen[m] || Float.isNaN(at[m])) continue;
+                    seen[m] = true;
+                    stack[top++] = m;
+                }
+            }
+            int x = s.square.originX + (first % nx) * b + b / 2, z = s.square.originZ + (first / nx) * b + b / 2;
+            int y = (int) Math.floor(in.scale.yAtElevation(s.ground[first]));
+            out.put(first, new PlumbingEvent.LittoralBlast(in.vent.vent(), x, y, z, steam, st.blastCriticalKgPerM2S()[first], st.blastThicknessM()[first],
+                    cells * area));
+        }
+        return out;
+    }
+
     /** A phase's flow: pure, reads only the snapshot. A solver that fails books its phase as failed rather than hold every later one back. */
     static Result compute(Snapshot s) {
         Input in = s.phase;
@@ -1006,7 +1114,7 @@ public final class Pdc implements PdcListener {
             DenseLayer.Input din = new DenseLayer.Input(s.square.nx, s.square.nz, cellM, s.square.originX, s.square.originZ, s.ground, s.water,
                     in.denseKg() / duration, duration, cx, cz, DenseLayer.ringRadiusM(cellM), DenseLayer.entrySpeed(in.denseFallM()), in.bulkDensity(),
                     in.w(W_TEMP), in.w(W_DENSITY),
-                    in.w(W_SILICA), DenseLayer.RETARDING_STRESS_PA, DenseLayer.VELOCITY_COEFF, duration + MAX_FLOW_S, surge(s, duration));
+                    in.w(W_SILICA), DenseLayer.RETARDING_STRESS_PA, DenseLayer.VELOCITY_COEFF, duration + MAX_FLOW_S, surge(s, duration), shore(s));
             DenseLayer.Result flow = DenseLayer.solve(din);
             float[] dep = flow.depositM(), under = flow.underWaterM();
             double cellArea = cellM * cellM, rho = in.bulkDensity(), land = 0, water = 0;
@@ -1020,6 +1128,9 @@ public final class Pdc implements PdcListener {
             for (int c = 0, i = 0; c < dep.length; c++) if (dep[c] > 0 || under[c] > 0) order[i++] = c;
             Result shell = new Result(in, s.square, s.view, flow, order, land, water, false);
             shell.plume = coPlume(s, flow.lofting());
+            shell.shore = din.shore();
+            shell.waterC = s.waterC;
+            shell.blasts = blasts(s, flow);
             // by arrival, then index: a stable order whatever the sort
             long[] keys = new long[count];
             for (int i = 0; i < count; i++) {

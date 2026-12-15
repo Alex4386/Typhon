@@ -44,7 +44,10 @@ class PlumbingPdcTest {
         final ApplyQueue queue = new ApplyQueue();
         final Pdc pdc;
         final List<PlumbingEvent.PdcStarted> started = new ArrayList<>();
-        double clock, heatJ;
+        final List<PlumbingEvent.LittoralBlast> blasts = new ArrayList<>();
+        double clock, heatJ, steamKg;
+        /** Standing water on columns with x at or past this (products P12d); none by default. */
+        int wetFromX = Integer.MAX_VALUE;
         boolean waitForWorkers = true;
 
         Run(Executor workers) {
@@ -75,6 +78,7 @@ class PlumbingPdcTest {
             writer.flushAll(world);
             rig.plumbing.drainEvents(e -> {
                 if (e instanceof PlumbingEvent.PdcStarted s) started.add(s);
+                if (e instanceof PlumbingEvent.LittoralBlast b) blasts.add(b);
             });
         }
 
@@ -139,7 +143,14 @@ class PlumbingPdcTest {
 
         @Override
         public boolean wet(int x, int z) {
-            return false;
+            return x >= wetFromX;
+        }
+
+        @Override
+        public void steam(long uid, int x, int z, double kg) {
+            assertEquals(PlumbingRig.UID, uid);
+            assertTrue(x >= wetFromX, "steam over the water");
+            steamKg += kg;
         }
 
         @Override
@@ -345,6 +356,51 @@ class PlumbingPdcTest {
                         + "blocks (%.4g booked dense, %.4g from its surge)%n", column.column.collapseShare(), column.columnKgPerS, column.column.collapseM(),
                 column.column.collapseDensity(), column.column.collapseTemperatureK(), column.column.collapseSolidsShare(), p.collapsedKg, p.bookedKg,
                 p.surgeBookedKg, p.underWaterKg, p.loftedKg, p.leftKg, p.unsettledKg, ashFar, denseFar, dense.pdc.bookedKg, dense.pdc.surgeBookedKg);
+    }
+
+    @Test
+    void aCollapseReachingTheSeaBooksItUnderWaterAndLetsOutItsSteam() {
+        // products P12d: the dense layer of a vesicular dome's collapse runs into water 8 blocks east of the vent; what enters
+        // it is booked under water and boils v_e of its heat into steam (Dufek et al. 2007 eq. 6), let out as H2O there
+        me.alex4386.typhon.core.physics.VentOutput dome = new me.alex4386.typhon.core.physics.VentOutput();
+        dome.pdcKgPerS = 3e7;
+        dome.domeCollapseKgPerS = dome.pdcKgPerS;
+        dome.exitTemperatureK = 1273.15;
+        dome.grainMedianM = 5e-4;
+        dome.grainSigmaPhi = 2;
+        dome.porosity = 0.4;
+        Run run = new Run(Runnable::run);
+        run.wetFromX = 8;
+        feed(run, dome, 2);
+        run.assertBooksClose();
+        Pdc p = run.pdc;
+        assertEquals(0, p.inFlightKg(), 1e-9 * p.collapsedKg, "all booked");
+        assertTrue(p.underWaterKg > 0, "some of it entered the water");
+        me.alex4386.typhon.core.physics.ConduitConfig config = new me.alex4386.typhon.core.physics.ConduitConfig();
+        double perKg = me.alex4386.typhon.core.products.pdc.Littoral.steamPerKg(config.clastHeatCapacityJPerKgK, 1000, 15);
+        assertEquals(perKg * p.underWaterKg, p.steamKg, 1e-9 * p.steamKg, "the steam of what entered the water, eq. 6");
+        assertEquals(p.steamKg, run.steamKg, 1e-12 * p.steamKg, "all of it let out as H2O");
+        double heat = p.underWaterKg * config.clastHeatCapacityJPerKgK * (1000 - 15);
+        assertEquals((1 - me.alex4386.typhon.core.products.pdc.Littoral.STEAM_EFFICIENCY) * heat, p.waterHeatJ, 1e-9 * heat, "the rest to the water");
+        assertEquals(p.littoralBlasts, run.blasts.size(), "each blast was told");
+        for (PlumbingEvent.LittoralBlast b : run.blasts) {
+            assertEquals("main", b.vent());
+            assertTrue(b.x() >= 8 && b.steamKgPerS() > 0 && b.areaM2() > 0, "over the water: " + b);
+        }
+        System.out.printf("into the sea: %.4g kg collapsed, %.4g under water, %.4g dense on land, %.4g from the surge, %.4g lofted; steam %.4g kg, "
+                + "%.4g J to the water; %d littoral blasts%s%n", p.collapsedKg, p.underWaterKg, p.bookedKg, p.surgeBookedKg, p.loftedKg, p.steamKg,
+                p.waterHeatJ, run.blasts.size(), run.blasts.isEmpty() ? "" : ", first " + run.blasts.get(0));
+
+        // the same collapse of dense clasts (no pores): booked under water as well, no steam, no blast, all its heat to the water
+        dome.porosity = 0;
+        Run dense = new Run(Runnable::run);
+        dense.wetFromX = 8;
+        feed(dense, dome, 2);
+        dense.assertBooksClose();
+        assertEquals(p.underWaterKg, dense.pdc.underWaterKg, 1e-9 * p.underWaterKg, "the same flow");
+        assertEquals(0, dense.steamKg);
+        assertEquals(0, dense.pdc.littoralBlasts);
+        assertEquals(dense.pdc.underWaterKg * config.clastHeatCapacityJPerKgK * (1000 - 15), dense.pdc.waterHeatJ, 1e-9 * dense.pdc.waterHeatJ);
     }
 
     /** A worker that sleeps before it runs what it is given: results come back later than the tick that asked. */

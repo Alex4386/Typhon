@@ -362,6 +362,9 @@ public final class TyphonMod implements ModInitializer {
                     else if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.PdcStarted pdc)
                         announce(server, String.format("%s: a pyroclastic density current from vent %s, %.0f m runout, its surge over %.2f km²",
                                 volcano.name, pdc.vent(), pdc.runoutM(), pdc.surgeAreaM2() / 1e6));
+                    else if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.LittoralBlast blast)
+                        announce(server, String.format("%s: a littoral blast at %d %d %d, where a density current from vent %s met the water",
+                                volcano.name, blast.x(), blast.y(), blast.z(), blast.vent()));
                     else if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.SprintEnded sprint)
                         announce(server, String.format("%s: the sprint ended after %.0f years%s", volcano.name, sprint.yearsDone(),
                                 sprint.atEruption() ? ", as a dike reached the surface" : ""));

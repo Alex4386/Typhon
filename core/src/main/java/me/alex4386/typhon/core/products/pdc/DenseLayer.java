@@ -107,18 +107,29 @@ public final class DenseLayer {
      * @param velocityCoeff ζ
      * @param maxS longest the solver runs (s after the phase began); what still moves then is booked flowing
      * @param surge the surge's air, gas, source, particles and constants
+     * @param shore steam where the dense layer enters water and its critical rate (products plan P12d), or null: none
      */
     public record Input(int nx, int nz, double cellM, int originX, int originZ, float[] ground, boolean[] water,
                         double solidsKgPerS, double durationS, double centreXM, double centreZM, double ringRadiusM,
                         double entrySpeedMPerS, double bulkDensity, double temperatureC, double clastDensity,
-                        double silica, double retardingStressPa, double velocityCoeff, double maxS, DiluteLayer.Input surge) {
+                        double silica, double retardingStressPa, double velocityCoeff, double maxS, DiluteLayer.Input surge,
+                        Littoral.Shore shore) {
         public Input {
             if (nx < 1 || nz < 1 || ground.length != nx * nz || water.length != nx * nz)
                 throw new IllegalArgumentException("grid and arrays disagree");
             if (!(cellM > 0) || !(bulkDensity > 0) || !(solidsKgPerS >= 0) || !(durationS >= 0) || !(maxS >= durationS)
                     || !(retardingStressPa >= 0) || !(velocityCoeff >= 0) || !(entrySpeedMPerS >= 0) || !(ringRadiusM >= 0)
-                    || surge == null || surge.airDensity().length != nx * nz)
+                    || surge == null || surge.airDensity().length != nx * nz || (shore != null && shore.pressurePa().length != nx * nz))
                 throw new IllegalArgumentException("bad dense-layer input");
+        }
+
+        /** A phase with no steam at the shore. */
+        public Input(int nx, int nz, double cellM, int originX, int originZ, float[] ground, boolean[] water,
+                     double solidsKgPerS, double durationS, double centreXM, double centreZM, double ringRadiusM,
+                     double entrySpeedMPerS, double bulkDensity, double temperatureC, double clastDensity,
+                     double silica, double retardingStressPa, double velocityCoeff, double maxS, DiluteLayer.Input surge) {
+            this(nx, nz, cellM, originX, originZ, ground, water, solidsKgPerS, durationS, centreXM, centreZM, ringRadiusM, entrySpeedMPerS,
+                    bulkDensity, temperatureC, clastDensity, silica, retardingStressPa, velocityCoeff, maxS, surge, null);
         }
 
         /**
@@ -194,8 +205,22 @@ public final class DenseLayer {
     public record Result(float[] depositM, float[] depositC, float[] peakPressurePa, float[] peakC, float[] flowX,
                          float[] flowZ, float[] arrivalS, float[] underWaterM, float[] surgeDepositM, float[] surgePressurePa,
                          float[] surgeX, float[] surgeZ, float[] surgeDensity, float[] surgeThicknessM, float[] surgeArrivalS,
-                         float[] loftedKg, float[] loftedS, float[] underWaterSurgeM, Event event, Books books, Lofting lofting, double endS,
-                         long substeps) {}
+                         float[] loftedKg, float[] loftedS, float[] underWaterSurgeM, Event event, Books books, Lofting lofting, Steam steam,
+                         double endS, long substeps) {}
+
+    /**
+     * Steam at the shore (products plan P12d), per water cell, from the solver steps in which the dense layer entered it: the
+     * peak steam rate (kg m⁻² s⁻¹), the peak of that rate over the critical rate ({@link Littoral}, eq. 27), and where the
+     * rate first passed it, the time (s after the phase began; NaN where never), the rate and the critical rate then and the
+     * dense layer's thickness it was taken for. Null where the phase has no {@link Littoral.Shore}.
+     *
+     * <p>A step's rate is the steam per kg times the mass that entered the cell over the step, per area and second
+     * (Dufek et al. 2007: the steam is governed by the rate the clasts reach the water). The thickness is the thickest dense
+     * layer on a neighbouring land cell (flag: the layer that runs into the water), and a step counts only where that is at
+     * least {@link #INUNDATED_M} (the scheme's thin fringe left out).
+     */
+    public record Steam(float[] peakKgPerM2S, float[] peakRatio, float[] blastS, float[] blastKgPerM2S, float[] blastCriticalKgPerM2S,
+                        float[] blastThicknessM) {}
 
     /** Solves one phase until the flow has stopped or {@link Input#maxS} has passed. */
     public static Result solve(Input in) {
@@ -263,6 +288,17 @@ public final class DenseLayer {
         Arrays.fill(peakC, Float.NaN);
         Arrays.fill(arrival, Float.NaN);
         Arrays.fill(sArrival, Float.NaN);
+        final Littoral.Shore shore = in.shore != null && in.shore.steams() ? in.shore : null;
+        float[] stPeak = null, stRatio = null, blastS = null, blastRate = null, blastCrit = null, blastH = null;
+        if (shore != null) {
+            stPeak = new float[n];
+            stRatio = new float[n];
+            blastS = new float[n];
+            blastRate = new float[n];
+            blastCrit = new float[n];
+            blastH = new float[n];
+            Arrays.fill(blastS, Float.NaN);
+        }
         double inKg = 0, underKg = 0, leftKg = 0, loftedKg = 0, carriedInKg = 0, carriedLoftedKg = 0;
         double t = 0;
         long steps = 0;
@@ -472,6 +508,28 @@ public final class DenseLayer {
             for (int c = 0; c < n; c++) {
                 double hc = h[c];
                 if (in.water[c]) {
+                    if (shore != null && hc > 0) {
+                        // the steam of what entered over this step, against the critical rate under the layer running in
+                        int i = c % nx, k = c / nx;
+                        double hIn = 0;
+                        if (i > 0 && !in.water[c - 1]) hIn = Math.max(hIn, h[c - 1]);
+                        if (i < nx - 1 && !in.water[c + 1]) hIn = Math.max(hIn, h[c + 1]);
+                        if (k > 0 && !in.water[c - nx]) hIn = Math.max(hIn, h[c - nx]);
+                        if (k < nz - 1 && !in.water[c + nx]) hIn = Math.max(hIn, h[c + nx]);
+                        double traced = Math.clamp(tr[c], 0, hc);
+                        double rate = rho * ((hc - traced) * shore.steamPerKg() + traced * shore.tracedSteamPerKg()) / dt;
+                        if (rate > stPeak[c]) stPeak[c] = (float) rate;
+                        if (hIn >= INUNDATED_M) {
+                            double crit = shore.critical(c, hIn), ratio = rate / crit;
+                            if (ratio > stRatio[c]) stRatio[c] = (float) ratio;
+                            if (ratio >= 1 && Float.isNaN(blastS[c])) {
+                                blastS[c] = (float) t;
+                                blastRate[c] = (float) rate;
+                                blastCrit[c] = (float) crit;
+                                blastH[c] = (float) hIn;
+                            }
+                        }
+                    }
                     if (hc != 0) {
                         underKg += rho * area * hc;
                         under[c] += hc;
@@ -590,7 +648,8 @@ public final class DenseLayer {
                 loftSolidsKg > 0 ? loftZ / loftSolidsKg : loftAll > 0 ? loftAllZ / loftAll : Double.NaN, loftCells * area, loftStartS, loftEndS);
         return new Result(depM, depC, peakP, peakC, flowX, flowZ, arrival, underM, surgeM, sPeakP, sX, sZ, sRho, sH, sArrival, loftKg, loftS,
                 underSurgeM, event, new Books(inKg, depKg, surgeDepKg, underKg, loftedKg, leftKg, flowKg, carriedInKg, carriedLoftedKg,
-                surge.carriedLeftKg, carriedFlowKg), lofting, t, steps);
+                surge.carriedLeftKg, carriedFlowKg), lofting,
+                shore != null ? new Steam(stPeak, stRatio, blastS, blastRate, blastCrit, blastH) : null, t, steps);
     }
 
     /** The traced share of a cell's thickness, for the flux of the trace. */

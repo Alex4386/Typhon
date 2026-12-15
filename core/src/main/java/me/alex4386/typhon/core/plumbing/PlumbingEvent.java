@@ -49,6 +49,21 @@ public sealed interface PlumbingEvent {
     record PdcStarted(String vent, int x, int y, int z, double massKg, double runoutM, double dropM, double areaM2, double surgeAreaM2,
                       double loftedKg) implements PlumbingEvent {}
 
-    /** A sprint ended: it ran its years, or stopped because a dike reached the surface. */
+    /**
+     * A density current's dense layer entered water fast enough that its steam beat the flow's weight: a littoral blast
+     * (products P12d; Dufek et al. 2007). Once per release phase and cluster of water cells where the steam rate passed the
+     * critical rate. Its base surge and landforms are not modelled yet.
+     *
+     * @param x the first cell to pass, its middle block
+     * @param y the block of the water's surface there
+     * @param steamKgPerS the cluster's steam, its cells' peak rates summed
+     * @param criticalKgPerM2S the critical steam rate per area at the first cell when it passed
+     * @param flowThicknessM the dense layer's thickness that rate was taken for
+     * @param areaM2 the cluster's area
+     */
+    record LittoralBlast(String vent, int x, int y, int z, double steamKgPerS, double criticalKgPerM2S, double flowThicknessM, double areaM2)
+            implements PlumbingEvent {}
+
+    /** A sprint ended:it ran its years, or stopped because a dike reached the surface. */
     record SprintEnded(double yearsDone, boolean atEruption) implements PlumbingEvent {}
 }

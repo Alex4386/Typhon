@@ -3030,6 +3030,46 @@ Owner questions from P12c:
 - The plume's centre sat about 950 m off the vent, on the diagonal, though the ground near the vent is flat. The
   phase's square reaches past the 256-block flat test ground, so the terrain beyond it may differ. Not looked into.
 
+P12d as built (2026-12-16):
+
+- Dufek et al. 2007 now read in full (D39). New pure `products/pdc/Littoral`: steam per kg (eq. 6, v_e 0.114, the
+  phase's clast heat capacity) and the critical rate (eqs. 24–27, γ 1.4, the gas air at the flow's temperature).
+  - Eq. 27 as printed has no gas density and the units of a speed. It is put back from eqs. 21–22 (flag).
+  - The extracted eq. 25 is garbled; γ R T is read.
+- Only clasts with pores make steam: `Pdc.perKg` gains `W_VESICULAR` (1 where the output's porosity is above 0),
+  weighed per phase. The tests' `add` takes them as vesicular.
+- Solver: `DenseLayer.Input` gains `Littoral.Shore` (null: none). At each step that dense mass enters a water cell, the
+  steam rate per area is steam per kg × that mass / (area × dt). It is set against the critical rate for the thickest
+  dense layer on a land cell beside it, counted where that is at least 10 cm. `DenseLayer.Result.steam` holds per cell
+  the peak rate, the peak ratio to the critical rate, and where it first passed it: time, rate, critical rate, thickness.
+- World: `Pdc.World.steam` lets the steam out as H₂O through `GasField.injectSurface` (`WorldRuntime`), per block column
+  as the cell is booked under water. The rest of the heat above the water is counted in `Pdc.waterHeatJ`. This replaces
+  P11's "no heat booked under water". The water's temperature is the air's over the vent (flag).
+- `PlumbingEvent.LittoralBlast(vent, x, y, z, steamKgPerS, criticalKgPerM2S, flowThicknessM, areaM2)`: once per phase and
+  cluster of side-by-side water cells past the critical rate, raised when the cluster's first cell is booked. Fabric
+  announces it, Paper logs it.
+- Tests:
+  - `LittoralTest` (new): the steam of 1000 kg at 600 °C (c 1100) into water at 20 °C is eq. 6, and steam over heat is
+    Dufek et al.'s measured 4.44e-5 g/J within 3 %. The critical rate grows with thickness (0.07 kg m⁻² s⁻¹ at 0.1 m,
+    1.5 at 2 m, 86 at 50 m; a = 15 m/s at 50 % solids, 900 K). A channel into water: a peak ratio of 0.9 gives no blast,
+    1.1 one; clasts without pores record nothing.
+  - `PlumbingPdcTest`: a vesicular dome collapse (3e7 kg/s for 60 s) into water 8 blocks east of the vent. 1.1e9 kg are
+    booked under water, the H₂O let out equals eq. 6 for them, the rest of the heat is in the water, books close, one
+    blast (12 m of flow, critical 6.2 kg m⁻² s⁻¹). The same collapse of dense clasts: no steam, no blast, all heat to the
+    water.
+  - Rerun: `PlumbingPdcTest`, `PdcApplyTest`, `EdificePdcTest`, `PlumbingEdificeTest`, `PlumbingEventsTest`, `ColumnTest`,
+    `DiluteLayerTest` pass. `DenseLayerTest` fails the same three checks as after P12a; `PdcCoPlumeTest` fails the same
+    8.2 Q^{1/4} reference as after P12c (0.43). Fabric and Paper compile.
+- No new settings.
+
+Owner questions from P12d:
+
+- The steam rate is the rate clasts reach the water times eq. 6, with no floating time (their eq. 20, ξ m_p: 3.6 s per gram
+  at 500 °C). So it does not depend on clast size, and nearly every vesicular flow that runs into water at a few m/s passes
+  the critical rate. Dufek et al. find blasts need clasts under about 1–5 mm, and none at 1 cm in their survey. A lag of
+  ξ m_p (about 1 s for a 1 cm pumice, 17 min for 10 cm) on the dense layer's clasts would bring that dependence in, but ξ
+  was measured only for 5–15 mm pumice at 500 °C. Not done; the owner decides.
+
 ### P13: PDC effects and display
 
 - Goal: what a PDC does to trees, buildings and entities.
