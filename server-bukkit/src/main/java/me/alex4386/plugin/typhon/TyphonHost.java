@@ -420,12 +420,17 @@ public final class TyphonHost implements Host {
                     continue;
                 }
                 if (op == Alteration.WRECK) {
-                    // glass a density current broke (products P13c): only a block a player placed
+                    // glass a density current broke (products P13c): only a block a player placed. No drops, as on Fabric: the core
+                    // books its glass into the deposit as debris
                     if (TyphonPlacedBlocks.get(world, xs[i], ys[i], zs[i]) && TyphonBlocks.canModifyBlock(block.getLocation())) {
+                        org.bukkit.block.data.BlockData glass = block.getBlockData();
+                        org.bukkit.Location centre = block.getLocation().add(0.5, 0.5, 0.5);
                         TyphonPlacedBlocks.set(block, false);
-                        world.playSound(block.getLocation().add(0.5, 0.5, 0.5), org.bukkit.Sound.BLOCK_GLASS_BREAK, org.bukkit.SoundCategory.BLOCKS, 1, 1);
-                        block.breakNaturally();
-                        TyphonWorlds.changed(block);
+                        if (TyphonBlocks.setBlockTypeFromCore(block, Material.AIR, true)) {
+                            world.playSound(centre, org.bukkit.Sound.BLOCK_GLASS_BREAK, org.bukkit.SoundCategory.BLOCKS, 1, 1);
+                            world.spawnParticle(org.bukkit.Particle.BLOCK, centre, 16, 0.25, 0.25, 0.25, glass);
+                            TyphonWorlds.changed(block);
+                        }
                     }
                     continue;
                 }
