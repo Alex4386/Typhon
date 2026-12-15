@@ -275,7 +275,7 @@ public final class Forecast {
                 flank ? place(dx, dz, off) : "the summit")
                 : flank ? String.format(Locale.ROOT, "a flank vent %.0f blocks %s of the main vent", off, compass(dx, dz)) : "the main vent";
         return new Next(Range.factor(m.doneS, factor), m.firstPulseS, Range.factor(m.nextVolumeM3, factor), EruptionClassifier.style(o),
-                column(o), lava(p, m.nextMagma, o.lavaM3PerS(), 2 * m.nextConduit.radiusM(), x, z, domain), x, z, flank, turned ? path[2] : Double.NaN, where);
+                column(o), lava(p, m.nextMagma, o.lavaAndHotFallM3PerS(), 2 * m.nextConduit.radiusM(), x, z, domain), x, z, flank, turned ? path[2] : Double.NaN, where);
     }
 
     private static Erupting erupting(Plumbing p, ConduitState c, ScaleDomain domain) {
@@ -283,11 +283,11 @@ public final class Forecast {
         MagmaFeed f = c.feed();
         Magma magma = f.magma();
         VentEnvironment env = p.environment(c, domain);
-        ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, p.config);
+        ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, p.config, c.fissureLengthM());
         VentOutput now = Conduit.solve(in, magma, c.overpressurePa(), env);
         if (c.manual != null) {
             return new Erupting(c.vent, new Range(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY), Range.NONE,
-                    List.of(new Phase(EruptionClassifier.style(now), 0)), column(now), lava(p, magma, now.lavaM3PerS(), 2 * c.radiusM, c.ventX, c.ventZ, domain),
+                    List.of(new Phase(EruptionClassifier.style(now), 0)), column(now), lava(p, magma, now.lavaAndHotFallM3PerS(), 2 * c.radiusM, c.ventX, c.ventZ, domain),
                     "nothing: a user holds it (manual) until stop");
         }
         double start = c.overpressurePa(), capacity = f.capacityM3PerPa();
@@ -364,7 +364,7 @@ public final class Forecast {
             remaining = Range.factor(t, factor);
             volume = Range.factor(Math.max(0, capacity * (start - end) + recharge * t), factor);
         }
-        return new Erupting(c.vent, remaining, volume, List.copyOf(phases), column(peak), lava(p, magma, now.lavaM3PerS(), 2 * c.radiusM, c.ventX, c.ventZ, domain), ends);
+        return new Erupting(c.vent, remaining, volume, List.copyOf(phases), column(peak), lava(p, magma, now.lavaAndHotFallM3PerS(), 2 * c.radiusM, c.ventX, c.ventZ, domain), ends);
     }
 
     /**

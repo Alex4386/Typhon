@@ -3,6 +3,10 @@ package me.alex4386.typhon.core.physics;
 /**
  * Names an eruption from what it did, the way an observatory would. It only watches: nothing in
  * the physics reads its answer.
+ *
+ * <p>Lava here is what an observer would call lava: the effused lava and the fountain clots estimated to land hot
+ * and coalesce ({@link VentOutput#hotFallKgPerS}); bombs are the rest of what was thrown. A Hawaiian fountain is
+ * named by the lava it feeds, though the launcher lands every clot of it.
  */
 public final class EruptionClassifier {
     /** Same names as the plugin's {@code VolcanoEruptStyle}. */
@@ -55,11 +59,12 @@ public final class EruptionClassifier {
         logViscosityMass *= fade;
         recentPlumeHeightM = Math.max(recentPlumeHeightM * fade, vent.plumeHeightM);
         if (vent.massRateKgPerS <= 0) return;
-        tephraKg += (vent.bombKgPerS + vent.ashKgPerS + vent.pdcKgPerS) * dtS;
+        double hot = vent.hotFallKgPerS(), cold = Math.max(0, vent.bombKgPerS - hot);
+        tephraKg += (cold + vent.ashKgPerS + vent.pdcKgPerS) * dtS;
         massKg += vent.massRateKgPerS * dtS;
-        lavaKg += vent.lavaKgPerS * dtS;
+        lavaKg += (vent.lavaKgPerS + hot) * dtS;
         domeKg += vent.domeKgPerS * dtS;
-        bombKg += vent.bombKgPerS * dtS;
+        bombKg += cold * dtS;
         burstKg += vent.burstKgPerS * dtS;
         ashKg += vent.ashKgPerS * dtS;
         pdcKg += vent.pdcKgPerS * dtS;
@@ -85,8 +90,9 @@ public final class EruptionClassifier {
 
     /** The style of an output held steady: what {@link #style()} says after observing nothing else. */
     public static Style style(VentOutput o) {
-        return style(o.massRateKgPerS, o.lavaKgPerS, o.domeKgPerS, o.bombKgPerS, o.burstKgPerS, o.ashKgPerS, o.pdcKgPerS,
-                o.exitViscosityPaS, o.plumeHeightM);
+        double hot = o.hotFallKgPerS();
+        return style(o.massRateKgPerS, o.lavaKgPerS + hot, o.domeKgPerS, Math.max(0, o.bombKgPerS - hot), o.burstKgPerS, o.ashKgPerS,
+                o.pdcKgPerS, o.exitViscosityPaS, o.plumeHeightM);
     }
 
     /**
@@ -141,10 +147,10 @@ public final class EruptionClassifier {
             if (plinian || v >= 0) margin = Math.min(margin, Math.abs(o.ashKgPerS - o.pdcKgPerS) / (o.ashKgPerS + o.pdcKgPerS));
             return margin;
         }
-        double solid = o.lavaKgPerS + o.domeKgPerS;
-        margin = Math.min(margin, Math.abs(o.bombKgPerS - solid) / Math.max(1e-300, o.bombKgPerS + solid));
+        double hot = o.hotFallKgPerS(), bomb = Math.max(0, o.bombKgPerS - hot), solid = o.lavaKgPerS + hot + o.domeKgPerS;
+        margin = Math.min(margin, Math.abs(bomb - solid) / Math.max(1e-300, bomb + solid));
         margin = Math.min(margin, Math.abs(v) / 4);
-        if (o.bombKgPerS >= solid) return margin;
+        if (bomb >= solid) return margin;
         if (v >= 0) {
             double share = o.pdcKgPerS / Math.max(1e-300, solid + o.pdcKgPerS);
             return Math.min(margin, Math.abs(share - PELEAN_COLLAPSE_SHARE) / PELEAN_COLLAPSE_SHARE);

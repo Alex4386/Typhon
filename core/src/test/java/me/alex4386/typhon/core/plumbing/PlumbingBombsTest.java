@@ -136,6 +136,43 @@ class PlumbingBombsTest {
     }
 
     @Test
+    void aHawaiianFountainLandsWholeOnTheLauncherAndItsBooksClose() {
+        // the fountain is thrown whole: the launcher decides what of it reaches the lava, and the vent effuses none of it
+        Run run = new Run(rig -> {});
+        run.erupt(Style.HAWAIIAN, 3e5, 1);
+        BombField b = run.bombs;
+        assertTrue(b.launchedKg > 0, "the fountain was thrown");
+        assertEquals(b.launchedKg, b.depositedKg + b.splashedKg + b.airborneKg(), 1e-9 * b.launchedKg,
+                "erupted = deposited + splashed + airborne");
+        assertTrue(b.splashedKg > 0 && run.splashM3 > 0, "hot clots reached the lava");
+    }
+
+    @Test
+    void twoHawaiianRunsLandTheSameClotsBitForBit() {
+        Run a = new Run(rig -> {}), b = new Run(rig -> {});
+        a.erupt(Style.HAWAIIAN, 3e5, 0.5);
+        b.erupt(Style.HAWAIIAN, 3e5, 0.5);
+        assertEquals(a.bombs.depositedKg, b.bombs.depositedKg);
+        assertEquals(a.bombs.splashedKg, b.bombs.splashedKg);
+        assertEquals(a.splashM3, b.splashM3);
+        double[][] ha = a.heights(), hb = b.heights();
+        for (int i = 0; i < ha.length; i++) for (int j = 0; j < ha.length; j++) assertEquals(ha[i][j], hb[i][j], "column " + i + "," + j);
+    }
+
+    @Test
+    void aDenseFountainSendsMoreOfItselfToTheLavaThanASparseOne() {
+        // the dense fountain piles its clots faster than they freeze through (Head & Wilson 1989) and, where its clots are
+        // fine enough, hides its core (Wilson & Head 1981); the sparse one lets them cool
+        Run sparse = new Run(rig -> {}), dense = new Run(rig -> {});
+        sparse.erupt(Style.HAWAIIAN, 3e3, 1);
+        dense.erupt(Style.HAWAIIAN, 3e5, 1);
+        double s = sparse.bombs.splashedKg / sparse.bombs.launchedKg, d = dense.bombs.splashedKg / dense.bombs.launchedKg;
+        System.out.printf("splashed: sparse %.3g of %.3g kg (%.3f), dense %.3g of %.3g kg (%.3f)%n", sparse.bombs.splashedKg,
+                sparse.bombs.launchedKg, s, dense.bombs.splashedKg, dense.bombs.launchedKg, d);
+        assertTrue(d > s, "dense " + d + " against sparse " + s);
+    }
+
+    @Test
     void looseBombsBuildAConeNoSteeperThanItsAngleOfRepose() {
         // a Plinian eruption's bombs are stiff silicic clasts: brittle on impact, they land loose and roll down
         Run run = new Run(rig -> {});

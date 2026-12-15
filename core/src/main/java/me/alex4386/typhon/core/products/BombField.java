@@ -7,6 +7,7 @@ import me.alex4386.typhon.core.deposit.DepositGround;
 import me.alex4386.typhon.core.deposit.DepositLedger;
 import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.physics.Column;
+import me.alex4386.typhon.core.physics.FountainShield;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.platform.BlockKind;
@@ -31,14 +32,15 @@ import java.util.Map;
  * <p>Three launches, each with its own sizes (decision D19: jet, Strombolian; steam-blast clasts fall
  * back from a wet column as the column's fall-back):
  * <ul>
- * <li>{@link #JET}: the clasts too big for the jet ({@link VentOutput#carriedSizeM} and up, log-normal
- * from the conduit), launched by gas drag from the fragmentation level ({@link Launcher#gasDragLaunch});
+ * <li>{@link #JET}: the fountain, the clasts too big for the jet ({@link VentOutput#fountainKgPerS}: {@link
+ * VentOutput#carriedSizeM} and up, log-normal from the conduit), launched by gas drag from the fragmentation level
+ * ({@link Launcher#gasDragLaunch});
  * <li>{@link #FALL}: what the column could not lift ({@link VentOutput#columnFallKgPerS}), the coarsest
  * {@code fallShare} of the column's sizes, launched the same way at the column's exit speed;
  * <li>{@link #BURST}: clots of bursting gas slugs at the burst speed ({@link VentOutput#burstSpeedMPerS}).
  * </ul>
- * Only the clasts the conduit books as landing solid ({@link VentOutput#bombKgPerS}) come here; the share
- * it books as landing molten is lava (flag: the lumped split stays until P10's fountains).
+ * Every clast thrown comes here ({@link VentOutput#bombKgPerS}), hot or cold: the vent's lava is only what it
+ * effuses, and the fountain's hot clots reach the lava where they land (products P10).
  *
  * <p>The landing pattern of a launch is a quadrature: {@link #SIZES} sizes at the mass-quantile midpoints,
  * {@link #POLAR} cells of launch angle uniform in solid angle within {@code bombs.spreadAngle} of the vertical,
@@ -49,7 +51,8 @@ import java.util.Map;
  * mass waits as airborne.
  *
  * <p>What a clast is when it lands: its crust grows as δ = 2√(κt) in flight (conduction, Bi ≫ 1); the core
- * inside is molten. A molten core is ductile when the Deborah number (η/G∞)(v/d) of the impact is below
+ * inside is molten. A fountain's clots shield each other: one whose path stays deeper in the cloud than its obscuring
+ * depth ({@link FountainShield}, Wilson &amp; Head 1981) does not cool in flight. A molten core is ductile when the Deborah number (η/G∞)(v/d) of the impact is below
  * {@link #DEBORAH} (Dingwell &amp; Webb 1989, Maxwell relaxation; flagged). Ductile cores coalesce into lava
  * ({@code LavaField.add}) where the hot clasts pile up faster than one clast's size before it freezes through
  * (Head &amp; Wilson 1989); else they weld as spatter. Cold clasts are loose and roll down to the angle of repose
@@ -163,11 +166,15 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
     // ---- what a launch is ----
 
-    /** A launch, quantised: equal keys give the same pattern. */
+    /**
+     * A launch, quantised: equal keys give the same pattern. A fountain ({@link #JET}) also carries the obscuring depth of
+     * its cloud ({@link #shieldDepthM}); infinite for the other launches and for a cloud too thin to hide any path, so that
+     * a fountain's rate moves its pattern only where its shield does.
+     */
     record Key(int launch, int x, int topY, int z, double metresPerBlock, double median, double sigma, double min, double max,
                double density, double drag, double length, double gasStart, double gasVent, double startPa, double ventPa,
                double rt, double reducedDragM, double spreadRad, double kappa, double viscosity, double temperatureC, double heatTransfer,
-               double heatCapacity, Column.Air air) {}
+               double heatCapacity, Column.Air air, double shieldM) {}
 
     private static double q(double v) {
         if (v == Double.POSITIVE_INFINITY) return v;
@@ -235,6 +242,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     private static final class Plan {
         final Key key;
         final double[] sizes = new double[SIZES], speeds = new double[SIZES];
+        /** The fountain's cloud: its maximum range D (m) and obscuring depth Λ (m; infinite: nothing shields). */
+        double rangeM, shieldM = Double.POSITIVE_INFINITY;
         final int n;
         final double[] lx, lz, molten, need, temp, speed, sin, surface;
         int cursor;
@@ -449,10 +458,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         if (v == null) vents.put(id, v = new Vent(uid, c.vent));
         v.fed = true;
         double burst = Math.max(0, out.burstKgPerS);
-        double fall = Math.max(0, out.columnFallKgPerS * (1 - out.fallMoltenShare));
-        double jet = Math.max(0, out.bombKgPerS - burst - fall);
+        double fall = Math.max(0, out.columnFallKgPerS);
+        double jet = Math.max(0, out.fountainKgPerS);
         double[] kg = {jet, fall, burst};
         double total = jet + fall + burst;
+        double fissureM = c.fissureLengthM();
         v.x = c.ventX;
         v.topY = c.ventY + 1;
         v.z = c.ventZ;
@@ -486,7 +496,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             }
             v.waitingS[l] += dtS;
             if (!(kg[l] > 0)) continue;
-            Key key = key(l, c.ventX, c.ventY + 1, c.ventZ, c.radiusM, c.air(), out, out.column != null ? out.column.sourceRadiusM() : Double.NaN,
+            Key key = key(l, c.ventX, c.ventY + 1, c.ventZ, c.radiusM, fissureM, c.air(), out, out.column != null ? out.column.sourceRadiusM() : Double.NaN,
                     out.column != null ? out.column.fallShare() : Double.NaN, v, settings);
             if (key != null) v.want[l] = key;
             v.waitingKg[l] += kg[l] * dtS;
@@ -512,8 +522,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.silicaWt = silicaWt;
         v.magma = null;
         double burst = Math.max(0, out.burstKgPerS);
-        double fall = Math.max(0, out.columnFallKgPerS * (1 - out.fallMoltenShare));
-        double jet = Math.max(0, out.bombKgPerS - burst - fall);
+        double fall = Math.max(0, out.columnFallKgPerS);
+        double jet = Math.max(0, out.fountainKgPerS);
         double[] kg = {jet, fall, burst};
         v.x = x;
         v.topY = topY;
@@ -533,7 +543,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         for (int l = 0; l < STEADY; l++) {
             v.lastKgPerS[l] = 0; // nothing is drawn
             if (!(kg[l] > 0)) continue;
-            keys[l] = key(l, x, topY, z, radiusM, air, out, sourceRadiusM, fallShare, v, settings);
+            keys[l] = key(l, x, topY, z, radiusM, 0, air, out, sourceRadiusM, fallShare, v, settings);
             if (keys[l] != null && (flying < 0 || kg[l] > kg[flying])) flying = l;
         }
         double thrown = 0, dropped = 0;
@@ -578,8 +588,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     }
 
     /** The quantised launch of one kind out of a vent's output; null where it cannot fly. */
-    private static Key key(int launch, int ventX, int topY, int ventZ, double radiusM, Column.Air ventAir, VentOutput out, double sourceRadiusM,
-                           double fallShare, Vent v, SettingsLayer settings) {
+    private static Key key(int launch, int ventX, int topY, int ventZ, double radiusM, double fissureM, Column.Air ventAir, VentOutput out,
+                           double sourceRadiusM, double fallShare, Vent v, SettingsLayer settings) {
         Column.Air air = ventAir != null ? ventAir : Column.Air.STANDARD;
         double ventPa = air.pressurePa();
         double tempK = out.exitTemperatureK > 0 ? out.exitTemperatureK : v.magma != null ? v.magma.temperatureK() : 1400;
@@ -624,10 +634,29 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         }
         if (!(median > 0) || !(sigma > 0) || !(gasVent > 0)) return null;
         double spread = Math.toRadians(settings.get(Settings.BOMBS_SPREAD_ANGLE));
+        double shield = launch == JET ? shieldDepthM(out.fountainKgPerS, fissureM, q(median), Math.rint(sigma * 100) / 100, q(min), q(max),
+                q(settings.get(Settings.CLAST_DENSITY)), q(gasVent)) : Double.POSITIVE_INFINITY;
         return new Key(launch, ventX, topY, ventZ, v.metresPerBlock, q(median), Math.rint(sigma * 100) / 100, q(min), q(max),
                 q(settings.get(Settings.CLAST_DENSITY)), q(settings.get(Settings.CLAST_DRAG)), q(length), q(gasStart), q(gasVent), q(startPa),
                 q(ventPa), q(launch == BURST ? rt : dusty), q(rd), spread, q(settings.get(Settings.CONDUIT_THERMAL_DIFFUSIVITY)), q(out.exitViscosityPaS),
-                Math.rint(tempK - 273.15), q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air);
+                Math.rint(tempK - 273.15), q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air,
+                q(shield));
+    }
+
+    /**
+     * Obscuring depth of a fountain's cloud (m; Wilson &amp; Head 1981, {@link FountainShield}): its clots' mean size the mass
+     * median of the sizes thrown (the midpoint quantile of the log-normal between {@code min} and {@code max}), its range
+     * that of the jet's speed. Infinite where it is half the range or more: no path lies that deep under the envelope.
+     */
+    static double shieldDepthM(double kgPerS, double fissureM, double median, double sigma, double min, double max, double density,
+                               double gasVent) {
+        double fa = min > 0 ? cdf(Math.log(min / median) / Math.log(2) / sigma) : 0;
+        double fb = max == Double.POSITIVE_INFINITY ? 1 : cdf(Math.log(max / median) / Math.log(2) / sigma);
+        double f = 0.5 * (fa + fb);
+        double d = f <= 0 || f >= 1 ? median : median * Math.pow(2, sigma * inverseCdf(f));
+        double range = FountainShield.rangeM(gasVent);
+        double lambda = FountainShield.obscuringDepthM(kgPerS, fissureM, d, density, range);
+        return lambda < range / 2 ? lambda : Double.POSITIVE_INFINITY;
     }
 
     /** The size above which the coarsest {@code share} of a log-normal truncated at {@code max} lies. */
@@ -717,6 +746,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                     : k.launch == BLAST ? Launcher.gasDragLaunch(d, k.density, k.drag, k.length, k.gasStart, k.gasVent, k.startPa, k.ventPa, k.rt, 0)
                     : Launcher.gasDragLaunch(d, k.density, k.drag, k.length, k.gasStart, k.gasVent, k.startPa, k.ventPa, k.rt);
         }
+        if (k.shieldM < Double.POSITIVE_INFINITY) {
+            p.rangeM = FountainShield.rangeM(k.gasVent);
+            p.shieldM = k.shieldM;
+        }
         return p;
     }
 
@@ -742,10 +775,14 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                     p.lx[t] = f.xM;
                     p.lz[t] = f.zM;
                     p.reach = Math.max(p.reach, Math.hypot(f.xM, f.zM));
-                    landing(p, t, d, f.timeS, f.speedMPerS, k, airC);
+                    // a clot whose path stays deeper in the fountain's cloud than its obscuring depth radiates into hot clots
+                    // only: it does not cool in flight (Wilson & Head 1981). The outer shell cools as a clot alone.
+                    boolean shielded = FountainShield.depthUnderEnvelopeM(speed, Math.PI / 2 - polar, p.rangeM) >= p.shieldM;
+                    double coolS = shielded ? 0 : f.timeS;
+                    landing(p, t, d, coolS, f.speedMPerS, k, airC);
                     p.speed[t] = f.speedMPerS;
                     p.sin[t] = f.speedMPerS > 0 ? Math.sqrt(Math.max(0, 1 - f.vyMPerS * f.vyMPerS / (f.speedMPerS * f.speedMPerS))) : 0;
-                    p.surface[t] = surfaceC(k, f.timeS, airC);
+                    p.surface[t] = surfaceC(k, coolS, airC);
                 } else {
                     // the gas could not lift it out: it drops back into the crater, piled there hot and loose (flag)
                     p.lx[t] = p.lz[t] = 0;
@@ -767,7 +804,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         return true;
     }
 
-    /** What a clast is when it lands: its ductile molten share, the pile-up rate that keeps it molten, its mean temperature. */
+    /**
+     * What a clast is when it lands: its ductile molten share, the pile-up rate that keeps it molten, its mean temperature.
+     * {@code timeS} is the time it cooled in flight: its flight, or none inside a fountain's shielded core.
+     */
     private static void landing(Plan p, int t, double d, double timeS, double speed, Key k, double airC) {
         double crust = crustM(k, timeS);
         double core = d > 2 * crust ? Math.pow(1 - 2 * crust / d, 3) : 0;
@@ -1600,7 +1640,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 Math.rint(settings.get(Settings.CLAST_SIGMA_PHI) * 100) / 100, 0, Double.POSITIVE_INFINITY, q(LITHIC_DENSITY),
                 q(settings.get(Settings.CLAST_DRAG)), q(focusDepthM), q(u), q(u), q(drivenPa), q(airPa), q(STEAM_R * steamK), q(craterRadiusM), spread,
                 q(settings.get(Settings.CONDUIT_THERMAL_DIFFUSIVITY)), Double.POSITIVE_INFINITY, Math.rint(steamK - 273.15),
-                q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air);
+                q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air, Double.POSITIVE_INFINITY);
         Vent v = new Vent(0, "blast");
         vents.put("blast/" + blasts++, v);
         v.crater = me.alex4386.typhon.core.platform.Keys.column(x, z);

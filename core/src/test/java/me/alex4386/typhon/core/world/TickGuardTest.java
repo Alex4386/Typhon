@@ -409,6 +409,21 @@ class TickGuardTest {
             save(g, runtime);
             close(g, runtime);
         });
+        scenarios.put("hawaiian fountain", (g, world, io) -> {
+            // the whole fountain goes through the launcher (products P10): its booking and splashes into the lava field
+            WorldRuntime runtime = open(g, world, io);
+            WorldVolcano v = create(g, runtime, "Kilauea", 0, 0);
+            g.ticks(runtime, 20);
+            // the guided solve is a command's, not a tick's: only the ticks of the eruption are judged here
+            v.startGuided(v.mainVent().name(), me.alex4386.typhon.core.physics.EruptionClassifier.Style.HAWAIIAN, Double.NaN, 3600);
+            g.ticks(runtime, 1200);
+            me.alex4386.typhon.core.products.BombField b = runtime.products.bombs();
+            System.out.printf("hawaiian fountain: %.3g kg thrown, %.3g deposited, %.3g splashed, %.3g airborne, %d patterns, %d passes, %d columns, "
+                    + "%d trajectories, %.1f MB largest pattern%n", b.launchedKg, b.depositedKg, b.splashedKg, b.airborneKg(), b.patterns, b.passes,
+                    b.columnsBooked, b.trajectories, b.largestPatternBytes / 1e6);
+            save(g, runtime);
+            close(g, runtime);
+        });
         scenarios.put("plinian tephra", (g, world, io) -> {
             WorldRuntime runtime = open(g, world, io);
             WorldVolcano v = create(g, runtime, "Etna", 0, 0);

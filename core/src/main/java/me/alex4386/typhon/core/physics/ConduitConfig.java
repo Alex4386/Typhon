@@ -43,8 +43,8 @@ public final class ConduitConfig implements Cloneable {
     /** Spread of the log-normal clast sizes (phi units), and the size above which clasts are bombs (m). */
     public double clastSigmaPhi = 2, bombSizeM = 0.064;
     public double clastDensityKgPerM3 = 1500, clastDragCoefficient = 1, clastHeatCapacityJPerKgK = 1200;
-    /** Heat loss of a flying clast (W/m²/K), and the mass rate at which a fountain shields its interior (kg/s). */
-    public double clastHeatTransferWPerM2K = 700, fountainOpacityRateKgPerS = 1e5;
+    /** Heat loss of a flying clast (W/m²/K). */
+    public double clastHeatTransferWPerM2K = 700;
 
     // --- eruption column (Column) ---
     /** Cross-wind entrainment coefficient β (Bursik 2001: about 0.5; calibration, 0.3 to 1 in the literature). */
@@ -94,7 +94,6 @@ public final class ConduitConfig implements Cloneable {
         domeViscosityPaS = layer.get(Settings.CONDUIT_DOME_VISCOSITY);
         columnWindEntrainment = layer.get(Settings.COLUMN_WIND_ENTRAINMENT);
         umbrellaShape = layer.get(Settings.COLUMN_UMBRELLA_SHAPE);
-        fountainOpacityRateKgPerS = layer.get(Settings.CONDUIT_FOUNTAIN_OPACITY_RATE);
         waterAccessCoefficient = layer.get(Settings.CONDUIT_WATER_ACCESS);
         optimalWaterRatio = layer.get(Settings.CONDUIT_OPTIMAL_WATER_RATIO);
         waterSuppressionDepthM = layer.get(Settings.CONDUIT_WATER_SUPPRESSION_DEPTH);

@@ -104,7 +104,7 @@ public final class MagmaSystem {
             // each call takes one sub-step at least
             if (!first && stop != null && stop.getAsBoolean()) return null;
             first = false;
-            ConduitInput in = new ConduitInput(feed.conduitLengthM(), feed.conduitRadiusM(), feed.meanCrustDensityKgPerM3(), c);
+            ConduitInput in = new ConduitInput(feed.conduitLengthM(), feed.conduitRadiusM(), feed.meanCrustDensityKgPerM3(), c, feed.fissureLengthM());
             VentOutput now;
             if (columns == null) {
                 now = solve(in, feed, env, imposed, isImposed);

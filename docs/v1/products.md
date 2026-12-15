@@ -2367,6 +2367,34 @@ Plan revised 2026-12-15 against the code at `a1b9638c` and the papers that could
   lumped molten share stays only as the naming and forecast estimate; fall-back and column fall go
   to the launcher whole.
 
+P10a, fountain shielding and fall-back onto the launcher (done 2026-12-15):
+
+- `FountainShield` (physics): Λ = (5/6) d ρ V / (M τ), V = D³ + (π/2) D² L, τ = (2D/g)^½,
+  D = u²/g of the jet's speed. Wilson & Head 1981 read in full; eq. 67's factor 6.9 is a
+  misprint by their fig. 17 (`WilsonHead1981-notes.md`).
+- `VentOutput`: `lavaKgPerS` is the effused lava only. `fountainKgPerS` (the jet's fall-back) and
+  `columnFallKgPerS` go whole to the launcher's JET and FALL launches; `bombKgPerS` is all that is
+  thrown. `fountainHotShare` and `fallHotShare` are naming and forecast estimates
+  (`hotFallKgPerS`); the classifier, the style solver, the sprint's style and `Forecast` count
+  them as lava. Records keep the effused lava and all that was thrown.
+- `BombField`: a fountain's pattern key carries its quantised Λ (none where Λ ≥ D/2, so a thin
+  cloud's rate does not re-plan it); a path deeper than Λ under the cloud's envelope does not
+  cool in flight.
+- Paper: a vent's lava field is made once its conduit erupts, effused lava or not, so the
+  launcher's splashes land (Fabric already made it every tick).
+- Tick guard "hawaiian fountain": no repeated overrun, but a fountain's pattern has about 40 000
+  entries (9.6 MB) and no booking pass finished in 1200 ticks: almost all of the 1.5e9 kg thrown
+  was still airborne at the end. Nothing is dropped; the deposits lag. Left to the owner.
+- Deviation from the plan: the shell's hot share is not exp(−flight / cooling time). That lumped
+  estimate named most fountains above about 260 m Strombolian, and a guided Hawaiian basalt of
+  0.5 wt% became infeasible. It is now the launcher's own criterion: a clot lands hot where it
+  has not frozen through in flight (d > 4√(κ t)).
+- Found: with the default clots (5 cm, 1500 kg/m³) no observed fountain is optically thick; Λ is
+  kilometres. Shielding only shows for millimetre clots or rates near 1e8 kg/s.
+- Found: a fissure's conduit is the pipe of equal conductance, so its exit speed is that of the
+  pipe, faster than the slot's. Askja per metre of slot gives 290–580 m; one pipe carrying its
+  whole 4.5e6 kg/s (500 m of fissure) gave 620–1010 m. Left for the P10 fissure steps.
+
 ### P11: PDC dense layer
 
 - Goal: column-collapse flows on terrain.

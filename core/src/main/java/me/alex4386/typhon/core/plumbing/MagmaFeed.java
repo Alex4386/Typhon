@@ -27,6 +27,11 @@ public interface MagmaFeed {
 
     double conduitRadiusM();
 
+    /** Active length of the fissure the conduit opens as (m): the sum of its segments; 0 for a pipe. */
+    default double fissureLengthM() {
+        return 0;
+    }
+
     double meanCrustDensityKgPerM3();
 
     /** Whether a conduit reaches the surface. */

@@ -542,7 +542,7 @@ public final class Plumbing {
 
     /** Solves a manual eruption's pressure on its body's magma, and holds the body there. */
     private void solveManual(ConduitState c, VentEnvironment env) {
-        c.manual.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), c.feed.magma(), env);
+        c.manual.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissureLengthM()), c.feed.magma(), env);
         holdBody(c.feedId, c.manual.pressurePa);
     }
 
@@ -565,7 +565,7 @@ public final class Plumbing {
         c.solvedFor = env;
         // within the range the last solved configuration keeps its style over, the surroundings did not move it
         if (moved && m.requested != null && m.keepStyle && c.resolving == null && (c.holds == null || !c.holds.covers(env))) {
-            VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), c.feed.magma(), m.pressurePa, env);
+            VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissureLengthM()), c.feed.magma(), m.pressurePa, env);
             if (EruptionClassifier.style(now) != m.requested) {
                 boolean wet = env.waterDepthM() > 0 || env.aquiferInflowKgPerS() > 0;
                 EruptionClassifier.Style style = m.requested;
@@ -1065,7 +1065,7 @@ public final class Plumbing {
         ScaleDomain domain = domainOf.get();
         VentEnvironment env = environment(c, domain);
         Magma m = c.feed.magma();
-        ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config);
+        ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissureLengthM());
         double now = c.feed.overpressurePa();
         Decline decline = new Decline(in, m, env, Math.max(now, Decline.endPressure(in, m, env, now)));
         if (c.feed instanceof GuidedFeed gf) {
@@ -1160,7 +1160,7 @@ public final class Plumbing {
         if (!(feed.plannedRadiusM > 0)) feed.plannedRadiusM = c.radiusM;
         if (feed.replan == null) {
             if (Math.abs(c.radiusM - feed.plannedRadiusM) <= RADIUS_DRIFT * feed.plannedRadiusM) return;
-            ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config);
+            ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissureLengthM());
             double now = feed.overpressurePa;
             feed.replan = new Decline.Build(in, feed.magma, env, now);
             feed.replanRadiusM = c.radiusM;
@@ -1186,7 +1186,7 @@ public final class Plumbing {
             // while a re-solve runs, the conduit is not checked again on this thread (its column costs milliseconds)
             if (c.resolving != null) return;
             if (!feed.keepStyle || feed.requested == null || !c.system.erupting) return;
-            VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), feed.magma, feed.overpressurePa, env);
+            VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissureLengthM()), feed.magma, feed.overpressurePa, env);
             if (EruptionClassifier.style(now) == feed.requested) return;
             // the solver runs on a worker: until it is done the eruption goes on as it is
             EruptionClassifier.Style style = feed.requested;

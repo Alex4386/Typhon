@@ -217,7 +217,12 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     /** Points the field's sources at the vent's core blocks; returns the rate now supplied (m³/s). */
     private double applySupply() {
         double rate = getSupplyM3PerS();
-        if (rate <= 0 && supply == null) return 0;
+        if (rate <= 0 && supply == null) {
+            // a fountain's hot clots splash into the field where they land (products P10): an erupting vent has one,
+            // effused lava or not
+            if (field == null && erupting()) field();
+            return 0;
+        }
 
         Magma magma = magma();
         // the vent's columns, without loading their chunks: while they are closed the field keeps what
@@ -236,6 +241,15 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
     }
 
     /** The segments of the fissure a dike opened under the vent, each with its columns and share of the flow; empty for a pipe. */
+    /** Whether the vent's conduit erupts now. */
+    private boolean erupting() {
+        synchronized (runtime()) {
+            me.alex4386.typhon.core.plumbing.Plumbing plumbing = getVolcano().core.plumbing;
+            ConduitState c = plumbing.conduit(vent.isMainVent() ? plumbing.mainVent : vent.name);
+            return c != null && c.system.erupting;
+        }
+    }
+
     private List<ConduitState.Source> segments() {
         synchronized (runtime()) {
             me.alex4386.typhon.core.plumbing.Plumbing plumbing = getVolcano().core.plumbing;

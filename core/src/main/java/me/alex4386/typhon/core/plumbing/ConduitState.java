@@ -58,7 +58,9 @@ public final class ConduitState implements MagmaFeed {
     boolean pollStarted, pollEnded;
     /**
      * The record of the eruption under way (products plan P8): what it erupted by product since it began (kg: lava and
-     * dome, bombs, column ash, density currents, and of all that what external water fragmented), over how long it
+     * dome effused at the vent, bombs thrown (the fountain whole: the launcher decided what of it coalesced, as for an
+     * eruption of a sprint, so the record and its rebuilding count each kilogram once), column ash, density currents,
+     * and of all that what external water fragmented), over how long it
      * erupted (s), and its highest column (m over the vent).
      */
     double recLavaKg, recBombKg, recAshKg, recPdcKg, recWetKg, recS, recTopM;
@@ -216,6 +218,13 @@ public final class ConduitState implements MagmaFeed {
     /** The segments of a fissure, along its strike; empty for a pipe. */
     public List<Segment> segments() {
         return Collections.unmodifiableList(segments);
+    }
+
+    @Override
+    public double fissureLengthM() {
+        double l = 0;
+        for (Segment s : segments) l += s.lengthM;
+        return l;
     }
 
     /**

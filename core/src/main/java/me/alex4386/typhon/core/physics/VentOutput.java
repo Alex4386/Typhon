@@ -4,12 +4,26 @@ package me.alex4386.typhon.core.physics;
 public final class VentOutput {
     /** All erupted magma (kg/s) = lava + dome + bombs + ash + pdc. */
     public double massRateKgPerS;
-    /** Lava that flows away, including fountain clots that land molten (kg/s). */
+    /**
+     * Lava effused at the vent (kg/s): what the hosts feed there. Fountain clots that land hot and coalesce are not
+     * in it; the launcher adds them where they land ({@link #fountainKgPerS}).
+     */
     public double lavaKgPerS;
     /** Lava too stiff to flow, piling up over the vent (kg/s). */
     public double domeKgPerS;
-    /** Clasts thrown out and landing solid near the vent (kg/s), their number, median size and launch speed. */
+    /**
+     * Clasts thrown out (kg/s): the fountain, the column's fall-back and the bursts, hot or cold, all of which the
+     * launcher lands ({@code BombField}); their number a second at {@link #bombDiameterM} each (the bursts' at the same
+     * size), that median size and their mixed launch speed.
+     */
     public double bombKgPerS, bombsPerS, bombDiameterM, bombSpeedMPerS;
+    /**
+     * The fountain (kg/s): the clasts too coarse for the jet, falling back around the vent; part of {@link #bombKgPerS}.
+     * {@link #fountainHotShare} of it is estimated to land at magmatic temperature (the core of its cloud, and clots
+     * that do not cool through in flight), {@link #fallHotShare} of the column's fall-back. Both shares only name and
+     * forecast ({@link #hotFallKgPerS}); the launcher works out each clot's landing itself.
+     */
+    public double fountainKgPerS, fountainHotShare, fallHotShare;
     /** Part of the bombs thrown by bursting gas slugs (kg/s), and the number of bursts. */
     public double burstKgPerS, burstsPerS;
     /**
@@ -46,11 +60,8 @@ public final class VentOutput {
      * temperature (K).
      */
     public double columnKgPerS, columnGasKgPerS, columnWaterKgPerS, columnSpeedMPerS, columnTemperatureK;
-    /**
-     * Clasts of the column's source the jet could not lift into the buoyant column (kg/s): booked as lava
-     * and bombs, as a fountain's are, by {@link #fallMoltenShare} (the share landing molten).
-     */
-    public double columnFallKgPerS, fallMoltenShare;
+    /** Clasts of the column's source the jet could not lift into the buoyant column (kg/s): part of {@link #bombKgPerS}. */
+    public double columnFallKgPerS;
     /** Median clast of what goes up the column (m): the magma's fragments, finer where water fragmented part of it. */
     public double columnGrainMedianM;
     /** The column solved over the vent, or null (none, or not solved: {@link Conduit#flow}). */
@@ -72,6 +83,16 @@ public final class VentOutput {
 
     public double lavaM3PerS() {
         return magmaDensityKgPerM3 > 0 ? lavaKgPerS / magmaDensityKgPerM3 : 0;
+    }
+
+    /** The part of the bombs estimated to land hot and coalesce into lava (kg/s): for naming and forecasts, not for the books. */
+    public double hotFallKgPerS() {
+        return Math.max(0, fountainKgPerS) * fountainHotShare + Math.max(0, columnFallKgPerS) * fallHotShare;
+    }
+
+    /** Lava as a forecast or a name counts it (m³/s): the effused lava and the fall-back estimated to land hot. */
+    public double lavaAndHotFallM3PerS() {
+        return magmaDensityKgPerM3 > 0 ? (lavaKgPerS + hotFallKgPerS()) / magmaDensityKgPerM3 : 0;
     }
 
     public double domeM3PerS() {
@@ -100,9 +121,9 @@ public final class VentOutput {
         return Math.clamp(columnGasKgPerS * (1 - column.collapseShare()) / h2oKgPerS, 0, 1);
     }
 
-    /** Share of the erupted mass that left as fragments (0 = pure effusion, 1 = pure explosion). */
+    /** Share of the erupted mass that left as fragments landing cold (0 = pure effusion, 1 = pure explosion). */
     public double explosivity() {
-        return massRateKgPerS > 0 ? (bombKgPerS + ashKgPerS + pdcKgPerS) / massRateKgPerS : 0;
+        return massRateKgPerS > 0 ? (bombKgPerS - hotFallKgPerS() + ashKgPerS + pdcKgPerS) / massRateKgPerS : 0;
     }
 
     /** Multiplies every rate (not the heights, speeds or sizes) by {@code factor}. */
@@ -112,6 +133,7 @@ public final class VentOutput {
         domeKgPerS *= factor;
         bombKgPerS *= factor;
         bombsPerS *= factor;
+        fountainKgPerS *= factor;
         burstKgPerS *= factor;
         burstsPerS *= factor;
         ashKgPerS *= factor;
@@ -153,7 +175,8 @@ public final class VentOutput {
             column = o.column;
             columnSpeedMPerS = o.columnSpeedMPerS;
             columnTemperatureK = o.columnTemperatureK;
-            fallMoltenShare = o.fallMoltenShare;
+            fountainHotShare = o.fountainHotShare;
+            fallHotShare = o.fallHotShare;
             columnGrainMedianM = o.columnGrainMedianM;
             waterMagmaRatio = o.waterMagmaRatio;
             fountainHeightM = o.fountainHeightM;
@@ -167,6 +190,7 @@ public final class VentOutput {
         domeKgPerS += weight * o.domeKgPerS;
         bombKgPerS += weight * o.bombKgPerS;
         bombsPerS += weight * o.bombsPerS;
+        fountainKgPerS += weight * o.fountainKgPerS;
         burstKgPerS += weight * o.burstKgPerS;
         burstsPerS += weight * o.burstsPerS;
         ashKgPerS += weight * o.ashKgPerS;

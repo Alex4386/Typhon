@@ -39,7 +39,7 @@ public final class AgedProducts {
 
     /**
      * The products of a recorded eruption from its representative output: the bomb rates are that output's
-     * split of the bombs (jet, fall-back, bursts), scaled to the record's bomb mass over its duration.
+     * split of the bombs (fountain, column fall-back, bursts), scaled to the record's bomb mass over its duration.
      */
     static AgedProducts of(Plumbing.AgedEruption e, VentOutput rep, double radiusM, double magmaC, double magmaDensityKgPerM3, double[] tephra) {
         VentOutput l = new VentOutput();
@@ -47,9 +47,11 @@ public final class AgedProducts {
         double bombs = e.bombKg() / s;
         double f = rep.bombKgPerS > 0 ? bombs / rep.bombKgPerS : 0;
         l.bombKgPerS = bombs;
+        l.fountainKgPerS = rep.fountainKgPerS * f;
         l.burstKgPerS = rep.burstKgPerS * f;
         l.columnFallKgPerS = rep.columnFallKgPerS * f;
-        l.fallMoltenShare = rep.fallMoltenShare;
+        l.fountainHotShare = rep.fountainHotShare;
+        l.fallHotShare = rep.fallHotShare;
         l.exitTemperatureK = rep.exitTemperatureK;
         l.exitGasFraction = rep.exitGasFraction;
         l.fragmentationDepthM = rep.fragmentationDepthM;
@@ -72,12 +74,13 @@ public final class AgedProducts {
     // ---- saved while unbuilt ----
 
     /** Values of a launch: the fields {@link #launchValues} lists. */
-    private static final int LAUNCH = 18;
+    private static final int LAUNCH = 20;
 
     private static double[] launchValues(VentOutput o) {
-        return new double[] {o.bombKgPerS, o.burstKgPerS, o.columnFallKgPerS, o.fallMoltenShare, o.exitTemperatureK, o.exitGasFraction,
+        return new double[] {o.bombKgPerS, o.burstKgPerS, o.columnFallKgPerS, o.fallHotShare, o.exitTemperatureK, o.exitGasFraction,
                 o.fragmentationDepthM, o.ascentSpeedMPerS, o.porosity, o.magmaDensityKgPerM3, o.grainMedianM, o.grainSigmaPhi, o.carriedSizeM,
-                o.jetSpeedMPerS, o.columnGrainMedianM, o.columnSpeedMPerS, o.burstSpeedMPerS, o.exitViscosityPaS};
+                o.jetSpeedMPerS, o.columnGrainMedianM, o.columnSpeedMPerS, o.burstSpeedMPerS, o.exitViscosityPaS, o.fountainKgPerS,
+                o.fountainHotShare};
     }
 
     private static VentOutput launchOf(double[] v) {
@@ -85,7 +88,7 @@ public final class AgedProducts {
         o.bombKgPerS = v[0];
         o.burstKgPerS = v[1];
         o.columnFallKgPerS = v[2];
-        o.fallMoltenShare = v[3];
+        o.fallHotShare = v[3];
         o.exitTemperatureK = v[4];
         o.exitGasFraction = v[5];
         o.fragmentationDepthM = v[6];
@@ -100,6 +103,8 @@ public final class AgedProducts {
         o.columnSpeedMPerS = v[15];
         o.burstSpeedMPerS = v[16];
         o.exitViscosityPaS = v[17];
+        o.fountainKgPerS = v[18];
+        o.fountainHotShare = v[19];
         return o;
     }
 

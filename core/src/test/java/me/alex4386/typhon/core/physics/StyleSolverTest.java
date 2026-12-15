@@ -53,7 +53,7 @@ class StyleSolverTest {
         assertTrue(plinian.magma().waterWt() > hawaiian.magma().waterWt());
         assertTrue(plinian.predicted().exitViscosityPaS > hawaiian.predicted().exitViscosityPaS);
         assertTrue(plinian.predicted().plumeHeightM >= EruptionClassifier.PLINIAN_COLUMN_HEIGHT_M);
-        assertTrue(hawaiian.predicted().lavaKgPerS > 0);
+        assertTrue(hawaiian.predicted().lavaKgPerS + hawaiian.predicted().hotFallKgPerS() > 0, "lava as named: effused or fountain clots landing hot");
     }
 
     @Test

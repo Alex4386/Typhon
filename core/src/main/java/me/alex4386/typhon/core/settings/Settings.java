@@ -311,8 +311,6 @@ public final class Settings {
             "Stress at which melt breaks like glass instead of flowing");
     public static final Setting CONDUIT_DOME_VISCOSITY = conduit("domeViscosity", 1, 1e20, 1e9, "Pa·s",
             "Lava viscosity at which it piles up as a dome instead of flowing away");
-    public static final Setting CONDUIT_FOUNTAIN_OPACITY_RATE = conduit("fountainOpacityRate", 1, 1e12, 1e5, "kg/s",
-            "Mass rate at which a lava fountain shields its own interior from cooling");
     public static final Setting CONDUIT_WATER_ACCESS = conduit("waterAccess", 0, 1, 0.1, "fraction",
             "Share of the water flowing over the vent rim that mixes with the magma");
     public static final Setting CONDUIT_OPTIMAL_WATER_RATIO = conduit("optimalWaterRatio", 1e-3, 100, 0.3, "kg/kg",

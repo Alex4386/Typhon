@@ -72,7 +72,7 @@ public final class Conduit {
         double main = rising * (1 - segregated);
         double carriedGas = (retainedWt - dissolvedAtVent) / 100;
 
-        double lava = 0, dome = 0, bombs = 0, column = 0, pdc = 0, jetSpeed = 0, bombSize = c.fluidClastMedianM;
+        double lava = 0, dome = 0, bombs = 0, fountain = 0, column = 0, pdc = 0, jetSpeed = 0, bombSize = c.fluidClastMedianM;
         o.grainMedianM = c.fluidClastMedianM;
         o.grainSigmaPhi = c.clastSigmaPhi;
         o.exitGasFraction = carriedGas;
@@ -110,16 +110,23 @@ public final class Conduit {
             o.carriedSizeM = carriedSize;
             // what the jet carries goes up the column; the column decides what of it collapses (Column)
             column = main * carried;
-            double fallback = main - column;
+            // the rest falls back as the fountain: all of it goes to the launcher (BombField), which lands each clot
+            fountain = main - column;
+            bombs = fountain;
             bombSize = Math.max(median, carriedSize);
-            // Clasts landing still molten weld into lava; a dense fountain shields its interior from cooling.
-            double flightTime = 2 * jetSpeed / g * Math.exp(-main / c.fountainOpacityRateKgPerS);
-            double coolingTime = c.clastDensityKgPerM3 * c.clastHeatCapacityJPerKgK * bombSize
-                    / (6 * c.clastHeatTransferWPerM2K);
-            double molten = Math.exp(-flightTime / coolingTime);
-            o.fallMoltenShare = molten;
-            lava = fallback * molten;
-            bombs = fallback * (1 - molten);
+            // The share landing hot, for naming and forecasts only: clots deeper in the fountain's cloud than its
+            // obscuring depth land at magmatic temperature (Wilson & Head 1981); the rest land hot where they have not
+            // frozen through in flight, as the launcher has them: by conduction, a clot of d freezes through in d²/16κ
+            // (flags: the conduction limit, the launcher's surface loss h left out; every clot flies the jet's 2u/g).
+            double flightTime = 2 * jetSpeed / g;
+            double frozen = 4 * Math.sqrt(c.thermalDiffusivityM2PerS * flightTime);
+            double thrown = 1 - carried;
+            double alone = thrown > 1e-12 ? (1 - finerThan(c, Math.max(frozen, carriedSize), median)) / thrown : 0;
+            double range = FountainShield.rangeM(jetSpeed);
+            double core = FountainShield.coreShare(FountainShield.obscuringDepthM(fountain, in.fissureLengthM(), bombSize,
+                    c.clastDensityKgPerM3, range), range, in.fissureLengthM());
+            o.fountainHotShare = core + (1 - core) * alone;
+            o.fallHotShare = alone;
         }
 
         double slugPressure = ambient + rho * g * c.slugLengthRadii * r;
@@ -145,6 +152,7 @@ public final class Conduit {
             lava *= dry;
             dome *= dry;
             bombs *= dry;
+            fountain *= dry;
             burst *= dry;
             column *= dry;
             columnGas *= dry;
@@ -175,6 +183,7 @@ public final class Conduit {
         o.lavaKgPerS = lava;
         o.domeKgPerS = dome;
         o.bombKgPerS = bombs;
+        o.fountainKgPerS = fountain;
         o.burstKgPerS = burst;
         o.bombDiameterM = bombSize;
         o.bombsPerS = bombs / (c.clastDensityKgPerM3 * Math.PI / 6 * bombSize * bombSize * bombSize);
@@ -246,13 +255,12 @@ public final class Conduit {
         return o;
     }
 
-    /** Books clasts falling back from the column (kg/s; negative takes them out) as lava and bombs. */
+    /** Books clasts falling back from the column (kg/s; negative takes them out) as bombs: the launcher lands them all. */
     private static void fall(VentOutput o, double kgPerS, ConduitConfig c) {
         if (kgPerS == 0) return;
-        double molten = o.fallMoltenShare, d = o.bombDiameterM;
-        o.lavaKgPerS += kgPerS * molten;
-        o.bombKgPerS += kgPerS * (1 - molten);
-        if (d > 0) o.bombsPerS += kgPerS * (1 - molten) / (c.clastDensityKgPerM3 * Math.PI / 6 * d * d * d);
+        double d = o.bombDiameterM;
+        o.bombKgPerS += kgPerS;
+        if (d > 0) o.bombsPerS += kgPerS / (c.clastDensityKgPerM3 * Math.PI / 6 * d * d * d);
         o.columnFallKgPerS += kgPerS;
         // they leave with the jet: the bombs' launch speed is the jet's and the bursts' by mass, as before
         double jet = o.bombKgPerS - o.burstKgPerS;

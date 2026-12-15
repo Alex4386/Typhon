@@ -416,7 +416,7 @@ public final class VisualFeed {
             float temperature = (float) magma.temperatureC();
             VentVisual.Plume plume = erupting && out.column != null ? plume(out, c, plumbing, scale) : null;
             VentVisual.Fountain fountain = erupting && out.fountainHeightM > 0 ? new VentVisual.Fountain(
-                    (float) scale.metresToBlocks(out.fountainHeightM), (float) (out.lavaKgPerS + out.bombKgPerS), temperature) : null;
+                    (float) scale.metresToBlocks(out.fountainHeightM), (float) out.fountainKgPerS, temperature) : null;
             EruptionClassifier.Style style = erupting ? c.system.classifier.style() : null;
             int floor = volcano.ventFloor(vent);
             VentExtras extra = ventExtras;
