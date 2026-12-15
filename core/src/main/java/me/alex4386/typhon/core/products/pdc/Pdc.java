@@ -100,8 +100,10 @@ import java.util.TreeMap;
  * floor: {@link Alteration#TOPPLE} (the host measures the tree there and asks {@link TreeFall}), then the heat's
  * ({@link TreeFall#heat}). Where the column's deposit on land is at least {@link TreeFall#CHARRING_C} hot,
  * {@link Alteration#CHAR} goes on each block it raised: the blocks it buries. Under water nothing chars (flag: quenched).
- * The ops wait in a queue of their own and go to the writer within its allowance, so the booking never waits for them;
- * they are made in booking order whatever the workers' speed. The queue is not saved (flag).
+ * The ops wait in a queue of their own, one entry a column however many blocks char, and go to the writer within its
+ * allowance, so the booking never waits for them; they are made in booking order whatever the workers' speed, a WRECK
+ * (P13c) ahead of the columns' ops. The queue is not saved and not bounded (flag: a large current books columns faster
+ * than the ALTER share hands them over, owner question in {@code docs/v1/products.md}).
  *
  * <p>Glass (products plan P13c): as each column with a published passage is booked, the glass players placed in it
  * ({@link #windows}) is looked at. A pane or glass block whose face looks into a layer's flow (the side nearer the
@@ -476,8 +478,21 @@ public final class Pdc implements PdcListener {
     private FieldView view;
     /** Where the alterations of the passages go (products plan P13b); null: none are made. */
     private BlockWriter writer;
-    /** Alterations waiting for the writer's allowance: x, y, z and the op's ordinal of each, in booking order. */
+    /**
+     * The alterations of the booked columns waiting for the writer's allowance, one entry a column in booking order: x, the
+     * block over the floor, z, the heat's op ordinal + 1 (0: none), and the blocks the deposit raised that char, as
+     * {@code from << 16 | to} over that block's floor (0: none). An entry is handed over as TOPPLE, the heat's op, then
+     * a CHAR a block ({@link #headStage}), so that a column takes the same five ints however thick its deposit.
+     */
     private final IntArrayFIFOQueue alterations = new IntArrayFIFOQueue();
+    /** Of the head entry of {@link #alterations}: the ops already handed over. */
+    private int headStage;
+    /** WRECK waiting for the writer's allowance: x, y, z; handed over before the columns' ops (a player's glass, not a no-op). */
+    private final IntArrayFIFOQueue wrecks = new IntArrayFIFOQueue();
+    /** Ops in {@link #alterations} and {@link #wrecks} not handed over yet. */
+    private long pendingOps;
+    /** Ints a column's entry takes in {@link #alterations}. */
+    private static final int ENTRY = 5;
     /** Alterations queued for the writer since this was made (products plan P13b), by {@link Alteration} ordinal. */
     public final long[] altered = new long[Alteration.values().length];
     /** The glass players placed (products plan P13c); null: none is broken. */
@@ -522,7 +537,7 @@ public final class Pdc implements PdcListener {
 
     /** Alterations booked and not handed to the writer yet. */
     public int pendingAlterations() {
-        return alterations.size() / 4;
+        return (int) Math.min(Integer.MAX_VALUE, pendingOps);
     }
 
     /** Looks at the glass players placed as the passages are booked, and breaks it (products plan P13c). Needs {@link #writer}. */
@@ -893,23 +908,59 @@ public final class Pdc implements PdcListener {
 
     /** Hands the waiting alterations to the writer, as many as the {@link BlockWriter#ALTER} class may queue this tick. */
     private void alter(StepBudget budget) {
-        if (writer == null || alterations.isEmpty()) return;
+        if (writer == null || pendingOps == 0) return;
         int room = writer.allowance(BlockWriter.ALTER);
-        while (room > 0 && !alterations.isEmpty() && !budget.spent()) {
-            int x = alterations.dequeueInt(), y = alterations.dequeueInt(), z = alterations.dequeueInt(), op = alterations.dequeueInt();
-            writer.alter(BlockWriter.ALTER, x, y, z, op);
-            altered[op]++;
+        while (room > 0 && !wrecks.isEmpty() && !budget.spent()) {
+            int x = wrecks.dequeueInt(), y = wrecks.dequeueInt(), z = wrecks.dequeueInt();
+            handOver(x, y, z, Alteration.WRECK.ordinal());
             room--;
             budget.work(1);
         }
-        if (!alterations.isEmpty()) writer.unmet(BlockWriter.ALTER, pendingAlterations());
+        while (room > 0 && !budget.spent()) {
+            if (!hasHead) {
+                if (alterations.isEmpty()) break;
+                for (int i = 0; i < ENTRY; i++) head[i] = alterations.dequeueInt();
+                hasHead = true;
+                headStage = 0;
+            }
+            int x = head[0], y = head[1], z = head[2], heat = head[3] - 1, range = head[4], from = range >>> 16, to = range & 0xFFFF;
+            int stages = 2 + (range != 0 ? to - from + 1 : 0), stage = headStage++;
+            if (headStage >= stages) hasHead = false;
+            int op;
+            if (stage == 0) op = Alteration.TOPPLE.ordinal();
+            else if (stage == 1) op = heat; // -1: the passage's heat does nothing
+            else op = Alteration.CHAR.ordinal();
+            if (op < 0) continue;
+            handOver(x, stage >= 2 ? y - 1 + from + stage - 2 : y, z, op);
+            room--;
+            budget.work(1);
+        }
+        if (pendingOps > 0) writer.unmet(BlockWriter.ALTER, pendingAlterations());
     }
 
-    private void queueAlteration(int x, int y, int z, Alteration op) {
+    /** The column entry being handed over, taken off {@link #alterations}. */
+    private final int[] head = new int[ENTRY];
+    private boolean hasHead;
+
+    private void handOver(int x, int y, int z, int op) {
+        writer.alter(BlockWriter.ALTER, x, y, z, op);
+        altered[op]++;
+        pendingOps--;
+    }
+
+    /**
+     * Queues a booked column's alterations: TOPPLE on the block over its floor, the heat's op there (null: none), and
+     * CHAR on the blocks {@code charFrom..charTo} over the floor (none where {@code charFrom > charTo}).
+     */
+    private void queueColumn(int x, int floor, int z, Alteration heat, int charFrom, int charTo) {
+        boolean chars = charFrom >= 1 && charFrom <= charTo;
+        int from = chars ? Math.min(charFrom, 0xFFFF) : 0, to = chars ? Math.min(charTo, 0xFFFF) : 0;
         alterations.enqueue(x);
-        alterations.enqueue(y);
+        alterations.enqueue(floor + 1);
         alterations.enqueue(z);
-        alterations.enqueue(op.ordinal());
+        alterations.enqueue(heat != null ? heat.ordinal() + 1 : 0);
+        alterations.enqueue(chars ? from << 16 | to : 0);
+        pendingOps += 1 + (heat != null ? 1 : 0) + (chars ? to - from + 1 : 0);
     }
 
     /**
@@ -1078,17 +1129,17 @@ public final class Pdc implements PdcListener {
                 quench(r, x, z, kg, surgeTempC, r.shore != null ? r.shore.tracedSteamPerKg() : 0);
             }
             if (ops) {
-                queueAlteration(x, floor + 1, z, Alteration.TOPPLE);
-                if (heatOp != null) queueAlteration(x, floor + 1, z, heatOp);
+                int charFrom = 1, charTo = 0;
                 if ((chars && raisedLand > 0 || surgeChars && raisedSurge > 0) && !(water > 0 || waterSurge > 0)) {
                     // the blocks this booking raised are the top ones the column owes over its floor: the dense layer's, then
-                    // the surge's sediment over them; each chars where its own deposit is hot enough
+                    // the surge's sediment over them; each chars where its own deposit is hot enough (one run of blocks)
                     DepositGround.Column g = ledger.stored(x, floor, z);
                     int top = g != null && g.topY == floor ? g.owed : raisedLand + raisedSurge;
                     int denseTop = top - raisedSurge;
-                    if (chars) for (int y = Math.max(1, denseTop - raisedLand + 1); y <= denseTop; y++) queueAlteration(x, floor + y, z, Alteration.CHAR);
-                    if (surgeChars) for (int y = Math.max(1, denseTop + 1); y <= top; y++) queueAlteration(x, floor + y, z, Alteration.CHAR);
+                    charFrom = Math.max(1, chars && raisedLand > 0 ? denseTop - raisedLand + 1 : denseTop + 1);
+                    charTo = surgeChars && raisedSurge > 0 ? top : denseTop;
                 }
+                queueColumn(x, floor, z, heatOp, charFrom, charTo);
                 if (windows != null) wreck(r, k.passage, x, z, floor, mpb, tempC, atS);
             }
             k.column++;
@@ -1111,7 +1162,10 @@ public final class Pdc implements PdcListener {
             Spot at = new Spot(x, y, z);
             if (wrecking.containsKey(at)) continue;
             wrecking.put(at, new Wreck(x, y, z, floor, Windows.pane(e) ? Glass.PANE_SHARE : Glass.BLOCK_SHARE, mpb, tempC, atS));
-            queueAlteration(x, y, z, Alteration.WRECK);
+            wrecks.enqueue(x);
+            wrecks.enqueue(y);
+            wrecks.enqueue(z);
+            pendingOps++;
             windowsBroken++;
         }
     }
