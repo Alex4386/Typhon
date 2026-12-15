@@ -34,6 +34,8 @@ public final class RadiantSections implements EngineSet.Observer {
 
     private final LongConsumer request;
     private final Long2ObjectLinkedOpenHashMap<byte[]> held = new Long2ObjectLinkedOpenHashMap<>();
+    /** The keys of {@link #held} by chunk column: an unloading chunk finds its copies without a scan. */
+    private final Long2ObjectOpenHashMap<LongOpenHashSet> byColumn = new Long2ObjectOpenHashMap<>();
     private LongOpenHashSet wanted = new LongOpenHashSet();
     /** The two parts of {@link #wanted}: around the receivers, and in the ignition candidate boxes. */
     private LongOpenHashSet receivers = new LongOpenHashSet(), candidates = new LongOpenHashSet();
@@ -73,7 +75,11 @@ public final class RadiantSections implements EngineSet.Observer {
         }
         wanted = sections;
         for (var it = held.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
-            if (!sections.contains(it.next().getLongKey())) it.remove();
+            long key = it.next().getLongKey();
+            if (!sections.contains(key)) {
+                it.remove();
+                unindex(key);
+            }
         }
         asked.retainAll(sections);
         for (LongIterator it = sections.iterator(); it.hasNext(); ) {
@@ -95,6 +101,7 @@ public final class RadiantSections implements EngineSet.Observer {
         receivers = new LongOpenHashSet();
         candidates = new LongOpenHashSet();
         held.clear();
+        byColumn.clear();
         asked.clear();
     }
 
@@ -102,9 +109,10 @@ public final class RadiantSections implements EngineSet.Observer {
     public void sectionObserved(long sectionKey, byte[] kinds4096) {
         if (!wanted.contains(sectionKey)) return;
         asked.remove(sectionKey);
-        held.putAndMoveToLast(sectionKey, kinds4096.clone());
+        if (held.putAndMoveToLast(sectionKey, kinds4096.clone()) == null) index(sectionKey);
         copied++;
         while (held.size() > CAP) {
+            unindex(held.firstLongKey());
             held.removeFirst();
             evicted++;
         }
@@ -120,19 +128,26 @@ public final class RadiantSections implements EngineSet.Observer {
         drop(sectionKey);
     }
 
-    /** A chunk unloaded: every copy of its column of sections is dropped. */
+    /** A chunk unloaded: every copy of its column of sections is dropped. Costs the copies of that column only. */
     public void chunkUnloaded(int chunkX, int chunkZ) {
-        if (held.isEmpty()) return;
-        LongOpenHashSet gone = new LongOpenHashSet();
-        for (LongIterator it = held.keySet().iterator(); it.hasNext(); ) {
-            long key = it.nextLong();
-            if (Keys.sectionX(key) == chunkX && Keys.sectionZ(key) == chunkZ) gone.add(key);
-        }
-        for (LongIterator it = gone.iterator(); it.hasNext(); ) drop(it.nextLong());
+        LongOpenHashSet gone = byColumn.get(Keys.column(chunkX, chunkZ));
+        if (gone == null) return;
+        for (long key : gone.toLongArray()) drop(key);
+    }
+
+    private void index(long key) {
+        byColumn.computeIfAbsent(Keys.column(Keys.sectionX(key), Keys.sectionZ(key)), c -> new LongOpenHashSet()).add(key);
+    }
+
+    private void unindex(long key) {
+        long column = Keys.column(Keys.sectionX(key), Keys.sectionZ(key));
+        LongOpenHashSet keys = byColumn.get(column);
+        if (keys != null && keys.remove(key) && keys.isEmpty()) byColumn.remove(column);
     }
 
     private void drop(long key) {
         if (held.remove(key) == null) return;
+        unindex(key);
         asked.remove(key);
         if (wanted.contains(key)) ask(key);
     }
@@ -140,6 +155,11 @@ public final class RadiantSections implements EngineSet.Observer {
     /** Sections wanted now, around receivers and in candidate boxes. */
     public int wanted() {
         return wanted.size();
+    }
+
+    /** Chunk columns with copies held: for tests. */
+    int columnsIndexed() {
+        return byColumn.size();
     }
 
     /** Copies held. */

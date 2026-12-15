@@ -276,6 +276,32 @@ class RadiantFieldTest {
     }
 
     @Test
+    void anUnloadedChunkDropsOnlyItsOwnCopies() {
+        RadiantSections store = new RadiantSections(k -> {});
+        LongOpenHashSet want = new LongOpenHashSet();
+        for (int x = 0; x < 4; x++) for (int z = 0; z < 4; z++) for (int y = 0; y < 3; y++) want.add(Keys.section(x, y, z));
+        store.want(want);
+        for (long key : want) store.sectionObserved(key, new byte[4096]);
+        assertEquals(48, store.size());
+        assertEquals(16, store.columnsIndexed());
+        store.chunkUnloaded(1, 2);
+        assertEquals(45, store.size());
+        assertEquals(15, store.columnsIndexed());
+        assertFalse(store.holds(Keys.section(1, 0, 2)));
+        assertTrue(store.holds(Keys.section(1, 0, 1)));
+        // a block change and an unwanted column leave the index as the copies
+        store.blockChanged(0, 0, 0);
+        LongOpenHashSet fewer = new LongOpenHashSet();
+        for (int y = 0; y < 3; y++) fewer.add(Keys.section(3, y, 3));
+        store.want(fewer);
+        assertEquals(3, store.size());
+        assertEquals(1, store.columnsIndexed());
+        store.chunkUnloaded(3, 3);
+        assertEquals(0, store.size());
+        assertEquals(0, store.columnsIndexed());
+    }
+
+    @Test
     void aReceiverOverTheFountainSeesOnlyItsOpenTop() {
         RadianceSources.Copy copy = new RadianceSources.Copy();
         double radius = 5, height = 47, exitK = 1373;
