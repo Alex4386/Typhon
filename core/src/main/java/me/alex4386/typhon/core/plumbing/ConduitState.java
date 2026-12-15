@@ -67,12 +67,21 @@ public final class ConduitState implements MagmaFeed {
     double recLavaKg, recBombKg, recAshKg, recPdcKg, recWetKg, recS, recTopM;
     /** The output of the eruption's highest flux: its sizes and speeds stand for it. Not saved: after a load, the next step's. */
     VentOutput recPeak;
-    /** The output that collapsed most: its collapse stands for the eruption's density currents. Not saved, as {@link #recPeak}. */
+    /** The output that collapsed most: its collapse stands for the eruption's density currents. Not saved: {@link #recCollapsed} is. */
     VentOutput recCollapse;
+    /**
+     * {@link #recCollapse}'s collapse per kg of its solids, as the density currents summarise it (the {@code W_*} values of
+     * {@code Pdc}), or null where nothing collapsed yet. Saved, so that an eruption that collapsed before a load still has
+     * its density currents built from the record.
+     */
+    double[] recCollapsed;
 
-    /** Adds a step's output to the record of the eruption under way: rates averaged over {@code dtS}, of which it erupted {@code eruptingS}. */
-    void record(VentOutput out, double dtS, double eruptingS) {
-        if (!(out.massRateKgPerS > 0) || !(dtS > 0)) return;
+    /**
+     * Adds a step's output to the record of the eruption under way: rates averaged over {@code dtS}, of which it erupted
+     * {@code eruptingS}. True where the output became the one that collapsed most ({@link #recCollapse}).
+     */
+    boolean record(VentOutput out, double dtS, double eruptingS) {
+        if (!(out.massRateKgPerS > 0) || !(dtS > 0)) return false;
         recLavaKg += (out.lavaKgPerS + out.domeKgPerS) * dtS;
         recBombKg += out.bombKgPerS * dtS;
         recAshKg += out.ashSolidsKgPerS() * dtS; // the solids: the gas the ash went up with leaves as gas
@@ -81,13 +90,16 @@ public final class ConduitState implements MagmaFeed {
         recS += eruptingS;
         recTopM = Math.max(recTopM, out.plumeHeightM);
         if (recPeak == null || out.massRateKgPerS > recPeak.massRateKgPerS) recPeak = out;
-        if (out.pdcSolidsKgPerS() > (recCollapse == null ? 0 : recCollapse.pdcSolidsKgPerS())) recCollapse = out;
+        if (!(out.pdcSolidsKgPerS() > (recCollapse == null ? 0 : recCollapse.pdcSolidsKgPerS()))) return false;
+        recCollapse = out;
+        return true;
     }
 
     void clearRecord() {
         recLavaKg = recBombKg = recAshKg = recPdcKg = recWetKg = recS = recTopM = 0;
         recPeak = null;
         recCollapse = null;
+        recCollapsed = null;
     }
 
     /** The last step's output, for dumps. */
@@ -553,11 +565,15 @@ public final class ConduitState implements MagmaFeed {
         com.google.gson.JsonArray rec = new com.google.gson.JsonArray();
         for (double v : new double[] {recLavaKg, recBombKg, recAshKg, recPdcKg, recWetKg, recS, recTopM}) rec.add(v);
         o.add("record", rec);
+        com.google.gson.JsonArray collapsed = new com.google.gson.JsonArray();
+        if (recCollapsed != null) for (double v : recCollapsed) collapsed.add(v);
+        o.add("collapsed", collapsed); // empty where nothing collapsed
         return o;
     }
 
     static final String[] KEYS = {"vent", "x", "y", "z", "feed", "dike", "lengthM", "radiusM", "quietS", "crustDensityKgPerM3", "wallC", "closed",
-            "held", "erupting", "eruptionElapsedS", "eruptionM3", "eruptedM3", "manual", "guided", "strikeRad", "segments", "record"};
+            "held", "erupting", "eruptionElapsedS", "eruptionM3", "eruptedM3", "manual", "guided", "strikeRad", "segments", "record",
+            "collapsed"};
 
     void read(JsonObject o) throws IOException {
         dikeId = Json.int32(o, "dike");
@@ -582,6 +598,12 @@ public final class ConduitState implements MagmaFeed {
         recWetKg = rec.get(4).getAsDouble();
         recS = rec.get(5).getAsDouble();
         recTopM = rec.get(6).getAsDouble();
+        com.google.gson.JsonArray collapsed = Json.array(o, "collapsed");
+        recCollapsed = null;
+        if (collapsed.size() > 0) {
+            recCollapsed = new double[collapsed.size()];
+            for (int i = 0; i < recCollapsed.length; i++) recCollapsed[i] = collapsed.get(i).getAsDouble();
+        }
         segments.clear();
         for (com.google.gson.JsonElement e : Json.array(o, "segments")) {
             if (!e.isJsonObject()) throw new IOException("a segment is not an object");

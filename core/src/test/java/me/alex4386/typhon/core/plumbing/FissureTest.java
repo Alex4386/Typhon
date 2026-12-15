@@ -93,6 +93,25 @@ class FissureTest {
     }
 
     @Test
+    void theCollapseOfTheRecordIsSaved() throws Exception {
+        ConduitState c = fissure(0.5, 1.5, 0.9);
+        VentOutput out = new VentOutput();
+        out.massRateKgPerS = 1e7;
+        out.pdcKgPerS = 4e6;
+        out.domeCollapseKgPerS = 4e6;
+        assertTrue(c.record(out, 10, 10), "the first collapse stands for the eruption's");
+        c.recCollapsed = new double[] {300, 800, 1500};
+        ConduitState back = new ConduitState("f", 0, 63, 0, ConduitState.SOURCE, new Fixed(), new me.alex4386.typhon.core.physics.ConduitConfig());
+        back.read(c.toJson());
+        assertEquals(c.toJson(), back.toJson());
+        assertEquals(c.recPdcKg, back.recPdcKg);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(c.recCollapsed, back.recCollapsed, "a record that collapsed before a load keeps its collapse");
+        c.clearRecord();
+        back.read(c.toJson());
+        assertNull(back.recCollapsed);
+    }
+
+    @Test
     void aDikeAtTheSurfaceOpensAFissureThatFocusesIntoACrater() {
         // a source fed at 100 m³/s: the eruption settles to carry the supply (Kīlauea's rift eruptions are of that order)
         PlumbingRig rig = new PlumbingRig().crust(-2000).dynamics(100, 2e9).observe(80);

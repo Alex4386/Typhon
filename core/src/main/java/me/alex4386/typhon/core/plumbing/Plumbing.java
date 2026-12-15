@@ -2721,7 +2721,11 @@ public final class Plumbing {
                 c.pollStarted = true;
                 event(new PlumbingEvent.EruptionStarted(c.vent));
             }
-            if (r.eruptingS() > 0) c.record(r.vent(), dtS, r.eruptingS());
+            if (r.eruptingS() > 0 && c.record(r.vent(), dtS, r.eruptingS())) {
+                // the collapse that stands for the eruption's density currents, summarised now so that it is saved with the record
+                Magma m = c.magma();
+                c.recCollapsed = world.pdc.summary(c.recCollapse, config, m != null ? m.silicaWt() : Double.NaN);
+            }
             if (r.ended()) ended(c, env, domain);
             double erupting = r.eruptingS();
             if (erupting > 0) {
@@ -2772,7 +2776,8 @@ public final class Plumbing {
         double silica = m != null ? m.silicaWt() : Double.NaN;
         AgedEruption e = new AgedEruption(ageS, c.system.eruptedM3, c.system.classifier.style(), c.vent, c.ventX, c.ventY, c.ventZ, silica,
                 c.recLavaKg, c.recBombKg, c.recAshKg, c.recPdcKg, c.recWetKg, env != null ? env.waterDepthM() : 0, c.recTopM, c.recS, silent);
-        VentOutput peak = c.recPeak != null ? c.recPeak : c.lastOutput, collapse = c.recCollapse;
+        VentOutput peak = c.recPeak != null ? c.recPeak : c.lastOutput;
+        double[] collapsed = e.pdcKg() > 0 ? c.recCollapsed : null;
         c.clearRecord();
         if (aged.size() >= MAX_AGED) aged.remove(0);
         aged.add(e);
@@ -2780,7 +2785,6 @@ public final class Plumbing {
         double umbrellaM = peak.column != null && peak.column.buoyant()
                 ? peak.column.umbrellaRadiusM(e.durationS() / 2, config.umbrellaShape) : 0;
         double[] tephra = e.ashKg() > 0 ? world.tephra.summary(c.ventX, c.ventZ, silica, peak, umbrellaM, settings) : null;
-        double[] collapsed = e.pdcKg() > 0 && collapse != null ? world.pdc.summary(collapse, config, silica) : null;
         agedBuild.addLast(AgedProducts.of(e, peak, c.radiusM, m != null ? m.temperatureC() : Double.NaN,
                 m != null ? m.density() : peak.magmaDensityKgPerM3, tephra, collapsed));
     }
