@@ -141,4 +141,19 @@ class VisualFeedTest {
             assertNull(rig.runtime.feed.find(id));
         }
     }
+
+    /** A vent whose column is not open (lava stands on it) has no floor in the reads: it is drawn at its own height, not near Y = -2^31. */
+    @Test
+    void aVentWhoseColumnIsNotOpenIsDrawnAtItsOwnHeight() throws IOException {
+        try (RuntimeRig rig = new RuntimeRig(24)) {
+            var vent = rig.volcano.mainVent();
+            rig.world.closed.add(me.alex4386.typhon.core.platform.Keys.column(vent.x(), vent.z()));
+            assertEquals(me.alex4386.typhon.core.platform.HostWorld.UNKNOWN, rig.runtime.reads.floorY(vent.x(), vent.z(), vent.y()),
+                    "the column is read and is not open");
+            assertTrue(rig.runtime.reads.cached(vent.x(), vent.z()));
+            assertEquals(vent.y(), rig.volcano.ventFloor(vent));
+            VentVisual drawn = rig.runtime.feed.state(rig.volcano, 0, 0, 1).vents().get(0);
+            assertEquals(vent.y() + 1, drawn.y(), 1e-9, "the vent is drawn on its own height");
+        }
+    }
 }

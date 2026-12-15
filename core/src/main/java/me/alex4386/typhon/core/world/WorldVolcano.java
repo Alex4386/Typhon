@@ -194,9 +194,15 @@ public final class WorldVolcano implements me.alex4386.typhon.core.plumbing.Camp
         plumbing.ventZ = now.z();
     }
 
-    /** The floor at a vent's column: what the world reads say, else the vent's own height. */
+    /**
+     * The floor at a vent's column: what the world reads say, else the vent's own height. A column
+     * that is not open (lava stands on the vent) has no floor in the reads: the vent's own height then
+     * too, never {@link me.alex4386.typhon.core.platform.HostWorld#UNKNOWN}.
+     */
     public int ventFloor(Vent vent) {
-        return world.reads.cached(vent.x(), vent.z()) ? world.reads.floorY(vent.x(), vent.z(), vent.y()) : vent.y();
+        if (!world.reads.cached(vent.x(), vent.z())) return vent.y();
+        int floor = world.reads.floorY(vent.x(), vent.z(), vent.y());
+        return floor == me.alex4386.typhon.core.platform.HostWorld.UNKNOWN ? vent.y() : floor;
     }
 
     // ---- config nodes kept by the core ----

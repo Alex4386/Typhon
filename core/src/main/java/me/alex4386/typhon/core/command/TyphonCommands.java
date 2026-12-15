@@ -1020,6 +1020,7 @@ public final class TyphonCommands {
         WorldVolcano.Vent vent;
         synchronized (v.world) {
             int y = v.world.reads.cached(p.x(), p.z()) ? v.world.reads.floorY(p.x(), p.z(), p.y()) : p.y();
+            if (y == me.alex4386.typhon.core.platform.HostWorld.UNKNOWN) y = p.y(); // a column that is not open has no floor in the reads
             try {
                 vent = v.addVent(a.word("name"), p.x(), y, p.z(), shape, radians, shape.equals("fissure") ? 10 : 0);
             } catch (IllegalArgumentException e) {

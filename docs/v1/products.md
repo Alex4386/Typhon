@@ -2769,6 +2769,11 @@ Core builds one coarse source set per world, `radiant/RadianceSources`, immutabl
 - Fixed in R5: a vent whose column is not open (lava stands on it) has no cached floor, and its
   fountain was put at `HostWorld.UNKNOWN` + 1. Its candidate box was then 2³¹ blocks tall and the
   scan ran out of memory. Such a vent's fountain now stands on the vent's own Y. Flag.
+- Fixed after R5: the visual feed had the same bug and drew such a vent near Y = −2³¹. The fallback
+  now sits in `WorldVolcano.ventFloor` itself, so every reader gets the vent's own Y: the radiant
+  fountain, the visual feed, conduit open and style plans, and the Fabric quake and teleport
+  commands. `vent add` on a column that is not open takes the asked Y. Test:
+  `VisualFeedTest.aVentWhoseColumnIsNotOpenIsDrawnAtItsOwnHeight`.
 - Flag (R5): every vent with `fountainHeightM` > 0 is a fountain, and that is v²/2g of the jet. A
   Plinian jet thus radiates as an opaque cylinder kilometres high at the exit temperature. An upper
   bound; a gas-thrust region is no clot curtain.

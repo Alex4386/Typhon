@@ -1067,9 +1067,7 @@ public final class WorldRuntime implements AutoCloseable {
                     if (c == null || !c.system.erupting || c.lastOutput == null || !(c.lastOutput.fountainHeightM > 0)) continue;
                     double exitK = c.lastOutput.exitTemperatureK;
                     if (!(exitK > 0)) exitK = (c.magma() != null ? c.magma() : volcano.plumbing.site().supply).temperatureK();
-                    // a vent column that is not open (lava stands on it) has no cached floor: the vent's own Y then
                     int floor = volcano.ventFloor(vent);
-                    if (floor == HostWorld.UNKNOWN) floor = vent.y();
                     sink.vent(vent.x(), floor + 1, vent.z(), c.radiusM, c.lastOutput.fountainHeightM, exitK,
                             airC(vent.x(), vent.z()), volcano.scale());
                 }
