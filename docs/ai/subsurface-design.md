@@ -2044,6 +2044,11 @@ Everything not derived. Material properties and published law coefficients are n
 | a bomb launch with no pattern key flies with the heaviest launch that has one; none, the clasts lie at the vent | `BombField.aged` (products P8) | closure | estimate |
 | a bomb pass rest under 1e-9 of its mass is booked as deposited | `BombField.ROUNDING` (products P8) | numerical | ends endless passes on rounding rests |
 | the edifice gets a quarter of the apply phase | `ProductsEngine.EDIFICE_SHARE` (products P8) | performance | estimate to tune against the tick guard |
+| what the products phases leave of the engine's slice goes back to the column, bombs and tephra phases in turn | `ProductsEngine.step`, `Phase.more` | performance | the shares stay as D11 set them; only unused time moves |
+| a bomb plan reads a column's ground once and keeps it while it is worked | `BombField.Plan.ground` | closure | a plan is worked over many ticks; its flights see one ground |
+| a pattern's arrays grow in pages of 4096 entries; its entry index is 64 hash maps | `BombField.PAGE_SHIFT`, `BombField.Index.SHARDS` | performance | no copy of the whole when a pattern grows |
+| a deposit region's snapshot for a save is taken a column at a time, one budget unit a column | `DepositGround.snapshotInPieces` | performance | the engines do not step during a save |
+| a withdrawal where no groundwater patch is claimed waits for the step to claim it | `Groundwater.withdrawKg`, `takeOwed` | performance | the water is taken a few ticks later; lost if the world closes first (flag) |
 | extinction efficiency of ash grains 2 (geometric-optics limit), σ = 3 Q C / (2 ρ d) per class | `AshAir.Q_EXT` (products P9) | published, **verify** | Bohren & Huffman 1983 (book, not read; in `REQUESTS.md`); φ 8 ash has a size parameter of about 23 |
 | visibility: the 5 % optical range, ln 20 / σ | `AshAir.MOR_LN` (products P9) | published | WMO-No. 8 (2018) vol. I eq. 9.6 (read) |
 | PM10: the part of a one-φ class finer than 10 µm aerodynamic, d_ae = d √(ρ/1000) (Stokes drag, spheres), the class spread evenly in φ; aggregates none | `AshAir.pm10Share` (products P9) | definition, closure | aerodynamic diameter as Vincent 2006 J. Environ. Monit. 8 defines it (read); about φ 7.3 for 2500 kg/m³ glass. A sharp cut: no sampler curve |

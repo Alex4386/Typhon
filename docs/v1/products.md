@@ -2015,6 +2015,29 @@ Review fixes, 2026-12-15 (P6 to P9):
   so this is the failure noted above, not a new one. The other overruns were in gas, water, heat,
   the coarse sprint and the save, often with the watcher stalled.
 
+Full build and tick guard, 2026-12-15:
+
+- A blast's pattern is planned and booked faster, with no physics changed:
+  - The products engine gives what its phases leave of its slice back to the column, bombs and
+    tephra phases (`Phase.more`). Before, the bombs phase got its share and the rest of the slice
+    went unused. The bombs' `more` plans and books; drawing and hits stay once a tick.
+  - A plan reads each column's ground once and keeps it while it is worked (`Plan.ground`). A
+    ground read cost about 1.5 µs where no terrain tile holds the column, two thirds of a flight.
+  - The steam blast in the tick guard now lands 7.3 to 7.7 of 9.2 × 10⁹ kg in 600 ticks (2.9 to
+    5.4 before).
+- Stalls found by the tick guard and fixed:
+  - A pattern's arrays doubled as it grew, copying megabytes in one step (5 to 14 ms). They are in
+    pages of 4096 entries now, and the entry index is split into 64 maps. The shares are turned
+    into means within the budget.
+  - A conduit's aquifer inflow derived a whole groundwater patch on the plumbing's step where none
+    was claimed yet (6 ms). The withdrawal now waits for the step to claim the patch within its
+    budget, then the water is taken.
+  - A save serialised a whole deposit region on the world thread (5 to 7 ms for a blast's ejecta).
+    It is taken a column at a time now (`RegionLayer.snapshotInPieces`).
+- Deviations:
+  - Water owed to a patch that is still being claimed is lost if the world closes first.
+  - A plan's ground is the ground when the plan first asked; it was already read over many ticks.
+
 ### P10: fissure fountains, ramparts, Pele's hair
 
 - Goal: curtains of fire with their own deposits.
