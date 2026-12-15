@@ -3190,6 +3190,200 @@ Open owner questions:
   `Feed` itself), the `erupt flow` verb.
 - Decisions: D4, D8.
 
+Plan revised 2026-12-16 against the code at `097a34aa`.
+
+- Papers read in full for this revision (D39); notes in `typhon-papers`:
+  - Guinn, Gardner & Helper 2022 (tree damage at Mount St Helens; restates Clarke & Voight 2000).
+  - Spence et al. 2007 (windows, people and closed rooms in dilute PDCs).
+  - Dellino et al. 2021 (stratified surge profile, temperature, duration and asphyxia at Pompeii).
+  - Wibowo et al. 2018 (charcoal temperatures of the Merapi 2010 currents).
+  - Kelfoun et al. 2017 (read for P12) for the dynamic pressure the depth average gives.
+- Not available, now in `REQUESTS.md`: Clarke & Voight 2000, Scott & Glasspool 2005, Spence et al.
+  2004, Zuccaro et al. 2008, Jenkins et al. 2013, Baxter et al. 2017, Valentine 1987 and 1998.
+  Values only from them stay **verify**.
+
+Corrections to the bullets above:
+
+- The toppling rule stands. Guinn et al. 2022 (eq. 6) give it as π r² σ / (4 z² Cd), the same as
+  π d² MOR / (16 Cd H²). Cd 1.1; σ 63.8 MPa for Douglas fir and western hemlock.
+- The pressure is not the solver's ½ ρs v². Kelfoun et al. 2017 found the depth average about 1 kPa
+  where the damage says 15 kPa: the real surge is densest at the ground. P13 needs a ground profile
+  (below).
+- No `CHAR(degree)`. `CHARRED_WOOD` is one kind, and a degree has no block to show it.
+  - Charring is pyrolysis without flame (Wibowo et al. 2018). Wood buried in a hot deposit chars
+    through. Wood in the surge chars only 1–3 mm at its surface, so the block stays.
+  - One op, `CHAR`.
+- Building damage "1–20 kPa (Spence 2004; Zuccaro 2008)": neither paper is open.
+  - Windows are taken from Spence et al. 2007 (read).
+  - Every other class stays **verify**.
+- Entities: no armour test. Purser's tolerance time (Spence et al. 2007) has no clothing term. No
+  paper read gives one for hot ash. `RadiantHarm`'s clothing factor is for radiant flux only.
+- "Entity effects at arrival time from the per-cell peak": a heat or ash dose needs the time an
+  entity spends in the current. Dellino et al. 2021 make duration the key to survival far out.
+  `DenseLayer.Result` has arrival times but no end, so P13 adds the end of each cell's passage.
+- An alteration carries only its op (`HostWorld.alter`). The host cannot learn a cell's pressure or
+  flow vector from it. So the per-cell results are published in `FieldView`, as the gas and ash are.
+  - The host reads them when it applies an op and at each entity look.
+  - The decisions stay in pure core rules.
+- The display is not only puffs. The surge's ash at the ground goes into the P9 ash fog, so vanilla
+  players see the fog while the surge passes and after it.
+
+Ground load (new pure `products/pdc/Impact`):
+
+- The dense layer: uniform ½ ρd u² up to its thickness h.
+- The surge: the stratified profile of Dellino et al. 2021.
+  - Velocity: log law U(y) = u* (ln(y / ks) / κ + 8.5) (eq. 3).
+  - Concentration: Rouse profile (eq. 4), Pn = w_t / (κ u*). w_t is `DiluteLayer.settlingSpeed`
+    with the phase's dp and Cd.
+  - Pressure: Pdyn(y) = ½ ρmix(y) U(y)² (eq. 10).
+- The profile is fixed by the solver's depth averages. The mean of U over hs is |v|; the mean of
+  ρmix is ρs (both choices, flag). u* comes from the model's own drag: a2 ρs v² = ρs u*², so
+  u* = √a2 |v| (derived, flag). ks and the reference height are flagged.
+- The solver must record ρs, |v| and hs at the same step (the step of peak pressure). Today they are
+  separate peaks.
+- A load on an object of height z is the integral of Pdyn over 0..z. For a trunk this gives the
+  bending moment at its foot. For a wall it gives the mean over the face, at the face's height.
+- Reference checks (not tuned):
+  - Kaliadem, Merapi 2010: a surge whose depth average is Kelfoun et al. 2017's 1 kPa. Its ground
+    pressure is printed against the 15 kPa from damage (Jenkins et al. 2013, cited there; **verify**).
+  - Pompeii (Dellino et al. 2021): under 1 kPa over the lowest 10 m.
+
+Trees (`TreeFall`, pure; the D8 mode is a setting):
+
+- Snaps at the foot when the moment M = d Cd ∫ Pdyn(y) y dy over the immersed height passes
+  π d³ σ / 32. Where the load is uniform over the whole tree this is Guinn's eq. 6. A dense layer
+  thinner than the tree loads only its lower part (beam statics, chosen).
+- Real species sizes (default): height by species (flag, a table to source), d from the
+  Washington allometry DBH (cm) = 0.97 H(m)^1.4 (Guinn et al. 2022 Fig. 7; reading of the axes
+  flagged). σ 63.8 MPa for every species (flag).
+- Apparent (blocks × 1 m) and world (blocks × 10 m): height and width from the trunk in blocks.
+- Groups of trees fall more easily (Clarke & Voight, as Guinn cite them): not modelled, flag.
+- `TOPPLE`: the host measures the tree it owns (species by log id, trunk height and width) and asks
+  `TreeFall`. It lays the logs along the flow vector (`AXIS_X` or `AXIS_Z`) on the downstream side.
+  Leaves go.
+- A surge hotter than `EffectRules.PLANT_C` kills the trees it does not fell: leaves go, wood stays
+  (`KILL_TREE`; Guinn's scorched zone). At or above `EffectRules.WOOD_C` what burns ignites by the
+  existing rule. Exposure time is not counted (flag).
+- `CHAR`: a log or a wooden block buried by a deposit at or above the charring onset becomes
+  `CHARRED_WOOD`. About 300 °C (Wibowo et al. 2018 citing Scott 2000; Scott & Glasspool 2005
+  **verify**).
+
+Buildings (built blocks only, the G6 mask; D6 decides the height of a block above the ground):
+
+- Glass (blocks and panes) on a face toward the flow breaks at the pressure where typical windows
+  fail in Spence et al. 2007 Table 1. That is between 1.84 kPa (0.03) and 3.04 kPa (0.89).
+  - The 50 % point is taken; no dice (flag).
+  - It is lowered by ΔP = c T², c 4e-5 Pa/°C² (eq. 2).
+- Other classes (by the P7 roof classes): **verify** (Spence 2004, Zuccaro 2008). Until then, only
+  glass breaks.
+- Missiles (Spence et al. 2007, eqs. 3–5) are not modelled (flag).
+- A broken block (new op `WRECK`, like `COLLAPSE`) joins the deposit of its column.
+
+People and mobs (new pure `PdcHarm`, like `RadiantHarm`):
+
+- Heat: dose Σ Δt / t_fatal(T), with t_fatal = 1e8 T^−3.11 min, T in °C (Spence et al. 2007, eq. 8,
+  after Purser). The death ramp is that of eqs. 9–11, applied without rolls, as `RadiantHarm` does.
+  - The law was fitted to indoor air up to about 350 °C. Hotter is an extrapolation (flag).
+- Asphyxia: ash at the entity's breathing height, from the profile, times the time.
+  - "A couple of minutes" in fine ash (Dellino et al. 2021 citing Baxter et al. 2017): **verify**.
+  - A respirator (P9) divides the concentration by its factor (flag: rated on fine dust, not hot
+    ash).
+- Push: drag ½ ρ U² Cd A at the body's height. Body area and mass are chosen values (flag); with D6
+  on (default), a player keeps their real body size.
+- Buried in the dense layer: its temperature for the heat dose. Suffocation comes from vanilla once
+  the deposit blocks are written.
+- A closed room is a partial refuge (punishing-hazards counterplay).
+  - Inside, the air follows Spence et al. 2007's single-zone mixing: 4 air changes an hour (their
+    range is 4–10; flag), × 5 in the first two minutes.
+  - A broken window opens the room to the current.
+- The hosts look once a second around players, as for the other effects. Mobs far from players are
+  not harmed (as `RadiantHarm`).
+
+Isothermal surge, for the owner:
+
+- The surge keeps the collapse temperature over its whole run (Kelfoun 2017: no entrainment). Neri
+  C1 is 1091 K.
+- Real surges cool by taking in air:
+  - Merapi 2010: dilute 304–358 °C against dense 328–444 °C (Wibowo et al. 2018).
+  - Merapi 1994: below 200 °C against 550 °C (cited there).
+  - Pompeii: 115 °C (Dellino et al. 2021, eq. 11).
+- So P13's heat effects are too strong far from the vent until the surge takes in air. That is a
+  change to P12's solver, not part of P13. It needs Dellino et al. 2019 (GRL,
+  doi:10.1029/2019GL084776) or Andrews 2014 (not read).
+
+Display:
+
+- Vanilla:
+  - Puffs: grey display entities (G7) along the surge front, one per few front cells, as high as hs,
+    up to a cap (`display.pdcPuffs`).
+  - Smoke particles where the dense layer moves.
+  - The surge's ground ash in the ash fog (`FieldView.Air`) during and after the passage.
+- Mod: a protocol message with the dense ribbon and the surge cells, and the co-PDC plume drawn by
+  the column renderer.
+- At the world clock by default (D4). `display.pdcTimeScale` slows only the display. Effects and
+  blocks stay on the physics clock (owner question: whether harm should wait for the drawn front,
+  as `display.bombLandingWait` does for bombs).
+
+Deletes, from the code:
+
+- Paper: `VolcanoPyroclasticFlow`, its list and triggers in `VolcanoAsh`, `PaperActions.flow`.
+- Paper: the dome "broke apart" branch that sets off a v0 flow. Dome collapse is core's shortcut
+  until P16.
+- Paper: `VolcanoLandslide.runPyroclasticFlow` and `VolcanoVentCaldera`'s eruption flows. These
+  have no PDC until P21 and P23.
+- Core: `EruptionDriver.Feed`, `feed`, `Placed`, `takeOver` and the owed books with their
+  `volcano.json` state. `lavaBlocksPerS` has no reader: Paper sets the lava supply from
+  `VentOutput` directly.
+- Commands: the `erupt flow` verb (`Verb.FLOW`) in core, both hosts and `.github/docs/commands.md`.
+
+Budget:
+
+- `Impact` and `TreeFall` are pure and cheap.
+- The per-cell values are published as cells are booked, in the apply share.
+- Alterations go through `ALTER`. A topple moves a whole tree in the host's routine, as
+  `killTree` does.
+- Entity looks run on each player's scheduler (the region thread on Folia).
+- No new engine share.
+
+Tests:
+
+- `ImpactTest`: the profile's means equal the depth averages. The Merapi and Pompeii references are
+  printed and checked as stated, not tuned.
+- `TreeFallTest`: Guinn's eq. 6 for a uniform load. Taller real trees need more pressure. A layer
+  thinner than the tree topples less. The log axis follows the flow vector.
+- `PdcHarmTest`: the dose for a known temperature and time. A closed room against the open.
+  A respirator cuts the ash dose.
+- `PlumbingPdcTest`: one partial collapse passes trees, glass and a room. It checks `TOPPLE`, `CHAR`
+  and `WRECK`, the published values and the books.
+- Folia: entity effects on the entity's scheduler (Paper). Fabric game tests with the mod and
+  vanilla-compat: a toppled tree, a broken pane, the puffs reach a vanilla client.
+
+Steps, each committed on its own:
+
+1. P13a, ground load and passage (core only).
+   - `DenseLayer.Result` gains each cell's end of passage, for both layers, and the surge's state
+     at its peak.
+   - New `Impact`.
+   - `FieldView` publishes the per-cell PDC values as `Pdc` books cells.
+   - `ImpactTest`; the rerun of `DenseLayerTest`, `DiluteLayerTest` and `PlumbingPdcTest`.
+   - Thresholds rows.
+2. P13b, trees and wood.
+   - `TreeFall`, the setting `effects.treeSize` (real, apparent, world).
+   - Ops `TOPPLE` and `CHAR`; `Pdc` queues them as cells are booked.
+   - Paper and Fabric: tree measuring and felling.
+   - Tests: `TreeFallTest`, `PlumbingPdcTest`.
+3. P13c, buildings and entities.
+   - The glass rule, op `WRECK` and the wrecked block booked in the deposit.
+   - `PdcHarm`; host looks in `TyphonEffects` and `FabricEffects`; the setting `effects.pdcHarm`.
+   - Tests: `PdcHarmTest`, `PlumbingPdcTest`; the Folia check.
+4. P13d, display and deletes.
+   - Puffs, smoke, the ash fog of the passage.
+   - The mod message (`VisualProtocol.VERSION` bump) and the co-PDC plume.
+   - `display.pdcPuffs` and `display.pdcTimeScale`.
+   - The v0 deletions above; `CommandsDoc`, `SettingsDocTest`.
+   - Fabric game tests.
+5. P13e, the "As built" note and the last thresholds rows.
+
 ### P14: phreatomagmatic landforms
 
 - Goal: maars, diatremes, tuff rings and tuff cones.
