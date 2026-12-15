@@ -42,8 +42,6 @@ import java.util.Map;
 public class VolcanoAutoStart {
     public Volcano volcano;
 
-    /** The conduit coefficients and the main vent's books of what is still to place; the core volcano's, kept in volcano.json. */
-    public final EruptionDriver driver;
     /** What the first driven conduit did over the last step, and the volcano's unrest. */
     public VentOutput lastOutput = new VentOutput();
     public Unrest lastUnrest = Unrest.QUIET;
@@ -54,8 +52,6 @@ public class VolcanoAutoStart {
     static final class Drive {
         /** The plumbing's vent name; the plugin vent has the same name (the main vent: its own). */
         final String conduit;
-        /** The books of what is still to place; the main vent's are the core volcano's. */
-        final EruptionDriver driver;
         /** The bomb counts the user had set, kept while the physics throws the bombs itself. */
         int[] userBombCount;
         /** True while the eruption is ours to drive; false once someone stopped it by hand. */
@@ -63,9 +59,8 @@ public class VolcanoAutoStart {
         /** Set when a save file with this eruption under way was loaded: the vent is started again on the next step. */
         boolean resume;
 
-        Drive(String conduit, EruptionDriver driver) {
+        Drive(String conduit) {
             this.conduit = conduit;
-            this.driver = driver;
         }
     }
 
@@ -77,7 +72,6 @@ public class VolcanoAutoStart {
 
     public VolcanoAutoStart(Volcano volcano) {
         this.volcano = volcano;
-        this.driver = volcano == null ? new EruptionDriver() : volcano.core.driver;
     }
 
     /** The volcano's plumbing; null only for a bridge without a volcano (tests of its own state). */
@@ -259,7 +253,7 @@ public class VolcanoAutoStart {
                 if (p.erupting() && vent != null && vent.isStarted()) {
                     applyStyle(vent, p.conduit());
                     vent.start();
-                    takeOver(d, vent);
+                    d.driving = true;
                 } else if (vent != null) {
                     releaseKnobs(d, vent); // stopped by hand just before the shutdown
                 }
@@ -270,7 +264,7 @@ public class VolcanoAutoStart {
             }
             vent.lavaFlow.settings.silicateLevel = p.magma().silicaWt() / 100;
             boolean wasDriving = d.driving;
-            drive(d, vent, r.vent(), scale, p.seconds(), p.magma()); // also the last step of an eruption, and one that began and ended within the step
+            drive(d, vent, r.vent(), scale, p.magma()); // also the last step of an eruption, and one that began and ended within the step
             if (d.driving && first) {
                 lastOutput = r.vent();
                 first = false;
@@ -335,7 +329,7 @@ public class VolcanoAutoStart {
             return null;
         }
 
-        Drive d = new Drive(conduit, vent.isMainVent() ? driver : new EruptionDriver(driver.config));
+        Drive d = new Drive(conduit);
         d.userBombCount = new int[] { vent.explosion.settings.minBombCount, vent.explosion.settings.maxBombCount };
         drives.put(conduit, d);
         volcano.logger.log(VolcanoLogClass.AUTOSTART, "Magma reached the surface; erupting from vent " + vent.getName());
@@ -343,21 +337,8 @@ public class VolcanoAutoStart {
         applyStyle(vent, conduit);
         vent.initialize();
         vent.start();
-        takeOver(d, vent);
-        return d;
-    }
-
-    /** From here the eruption on the vent is ours to drive; nothing is owed and what is already placed is not ours. */
-    private void takeOver(Drive d, VolcanoVent vent) {
         d.driving = true;
-        synchronized (volcano.runtime()) {
-            d.driver.takeOver(placed(vent));
-        }
-    }
-
-    /** The engines' placed-block counters. */
-    private static EruptionDriver.Placed placed(VolcanoVent vent) {
-        return new EruptionDriver.Placed(vent.lavaFlow.lavaBlocksPlaced, vent.ash.blocksPlaced);
+        return d;
     }
 
     /** The style field shows the classifier's estimate; the engine renders lava, bombs and ash by it. */
@@ -369,7 +350,7 @@ public class VolcanoAutoStart {
         if (vent.erupt.getStyle() != style) vent.erupt.setStyle(style);
     }
 
-    private void drive(Drive d, VolcanoVent vent, VentOutput out, GeoScale scale, double seconds, Magma magma) {
+    private void drive(Drive d, VolcanoVent vent, VentOutput out, GeoScale scale, Magma magma) {
         if (!d.driving) return;
         if (!vent.erupt.isErupting() && !vent.caldera.isForming()) {
             // stopped by hand, or by a caldera that finished collapsing: leave the vent alone
@@ -381,13 +362,6 @@ public class VolcanoAutoStart {
             vent.setStatus(VolcanoVentStatus.ERUPTING);
         }
 
-        // What erupted is owed to the world in blocks; the driver feeds each engine only while its debt is open.
-        long ticks = stepTicks();
-        EruptionDriver.Feed feed;
-        synchronized (volcano.runtime()) {
-            feed = d.driver.feed(out, scale, seconds, ticks, placed(vent));
-        }
-
         // Lava and dome: the erupted volume goes into the lava field as it is, at the magma's temperature, whether
         // the vent's chunk is loaded or not; the field keeps what a closed vent column cannot take yet.
         if (!vent.lavaFlow.settings.flowing && !vent.caldera.isForming()) vent.erupt.startFlowingLava();
@@ -397,9 +371,7 @@ public class VolcanoAutoStart {
         vent.explosion.settings.minBombCount = 0;
         vent.explosion.settings.maxBombCount = 0;
 
-        // Pyroclastic flows leave their deposit. The column is the core's (physics.Column), drawn by the mod and the displays;
-        // its ash falls with the tephra step (products P6).
-        if (!vent.caldera.isForming() && feed.pdc() && vent.ash.activePyroclasticFlows() == 0) vent.ash.triggerPyroclasticFlow();
+        // Density currents, the column and its ash are the core's (products P6, P11 to P13): nothing for the plugin's engines.
 
         // Caldera: the roof foundered into the drained reservoir; its cone-shaped bowl (about radius/1.75 deep) holds what was withdrawn.
         int radius = collapsedM3 > 0 ? (int) Math.cbrt(5.25 * scale.cubicMetresToBlocks(collapsedM3) / Math.PI) : 0;
@@ -450,17 +422,8 @@ public class VolcanoAutoStart {
         for (Object o : array) {
             JSONObject e = (JSONObject) o;
             String conduit = (String) TyphonUtils.need(e, "conduit");
-            // the main vent's books are the core volcano's; another vent's are kept here
-            boolean own = e.containsKey("books");
-            EruptionDriver books = own ? new EruptionDriver(driver.config) : driver;
-            if (own) {
-                try {
-                    books.load(com.google.gson.JsonParser.parseString((String) TyphonUtils.need(e, "books")).getAsJsonObject());
-                } catch (java.io.IOException | RuntimeException ex) {
-                    throw new IllegalArgumentException("autoStart: the books of " + conduit + ": " + ex.getMessage());
-                }
-            }
-            Drive d = new Drive(conduit, books);
+            if (e.size() != 4) throw new IllegalArgumentException("autoStart: drive " + conduit + " has keys " + e.keySet());
+            Drive d = new Drive(conduit);
             d.resume = (boolean) TyphonUtils.need(e, "driving"); // let go at the first step unless its conduit still erupts
             long min = (long) TyphonUtils.need(e, "userBombCountMin"), max = (long) TyphonUtils.need(e, "userBombCountMax");
             d.userBombCount = min < 0 ? null : new int[] { (int) min, (int) max };
@@ -478,7 +441,6 @@ public class VolcanoAutoStart {
             // -1: the user's bomb counts are not held back
             e.put("userBombCountMin", d.userBombCount == null ? -1L : (long) d.userBombCount[0]);
             e.put("userBombCountMax", d.userBombCount == null ? -1L : (long) d.userBombCount[1]);
-            if (d.driver != driver) e.put("books", d.driver.save().toString()); // the main vent's are in volcano.json
             list.add(e);
         }
         JSONObject configData = new JSONObject();

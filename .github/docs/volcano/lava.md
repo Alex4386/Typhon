@@ -54,7 +54,7 @@ The supply is the volume of lava leaving the vent, in m³/s. It enters the field
 
 ### Lava domes
 
-A dome is not a separate mechanism: lava that is silicic and cool enough is too stiff to run and piles up over the vent. In guided mode `/volcano <v> start lava_dome` asks for one. On the Paper plugin `/volcano <v> vent <vent> erupt dome start` still starts its dome engine by hand, and `erupt dome explode` sends a pyroclastic flow down from the vent.
+A dome is not a separate mechanism: lava that is silicic and cool enough is too stiff to run and piles up over the vent. In guided mode `/volcano <v> start lava_dome` asks for one. On the Paper plugin `/volcano <v> vent <vent> erupt dome start` still starts its dome engine by hand.
 
 ## Lava under water
 

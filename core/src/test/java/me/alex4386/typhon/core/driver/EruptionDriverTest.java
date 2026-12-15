@@ -3,96 +3,10 @@ package me.alex4386.typhon.core.driver;
 import static org.junit.jupiter.api.Assertions.*;
 
 import me.alex4386.typhon.core.driver.EruptionDriver.Alert;
-import me.alex4386.typhon.core.driver.EruptionDriver.Feed;
-import me.alex4386.typhon.core.driver.EruptionDriver.Placed;
-import me.alex4386.typhon.core.driver.EruptionDriver.Tick;
-import me.alex4386.typhon.core.physics.Magma;
-import me.alex4386.typhon.core.physics.ConduitConfig;
 import me.alex4386.typhon.core.physics.Unrest;
-import me.alex4386.typhon.core.physics.VentOutput;
-import me.alex4386.typhon.core.platform.BlockKind;
-import me.alex4386.typhon.core.platform.BlockPos;
-import me.alex4386.typhon.core.platform.HostWorld;
-import me.alex4386.typhon.core.settings.GeoScale;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-
 class EruptionDriverTest {
-    /** One block = 10 m and 1000 m³. The tests step one physical second per tick. */
-    static final GeoScale SCALE = new GeoScale(10, 40, 63, 1);
-
-    /** A flat world that counts how often the water over the vent was looked at. */
-    static class World extends me.alex4386.typhon.core.testing.TerrainWorld {
-        int asked = 0;
-
-        World() {
-            super((x, z) -> 64);
-        }
-
-        @Override
-        public BlockKind kind(int x, int y, int z) {
-            if (y == 65) asked++;
-            return super.kind(x, y, z);
-        }
-    }
-
-    static final BlockPos FLOOR = new BlockPos(0, 64, 0);
-
-    @Test
-    void lavaIsFedOnlyWhileItsVolumeIsOwed() {
-        EruptionDriver driver = new EruptionDriver();
-        VentOutput out = new VentOutput();
-        out.magmaDensityKgPerM3 = 2500;
-        out.lavaKgPerS = 2500 * 1000; // 1000 m³/s = one block per tick
-        driver.takeOver(new Placed(500, 0));
-
-        Feed first = driver.feed(out, SCALE, 20, 20, new Placed(500, 0));
-        assertEquals(20.0, first.lavaBlocksPerS(), 1e-9); // 20 blocks owed over 20 ticks = 1 s
-        assertFalse(first.pdc());
-
-        // the engine placed 100 blocks where 20 had erupted: nothing more until the eruption catches up
-        Feed ahead = driver.feed(out, SCALE, 20, 20, new Placed(600, 0));
-        assertEquals(0.0, ahead.lavaBlocksPerS());
-        // a counter that starts again (a new dome) is not read as lava taken back
-        driver.feed(out, SCALE, 20, 20, new Placed(0, 0));
-        for (int i = 0; i < 2; i++) driver.feed(out, SCALE, 20, 20, new Placed(0, 0));
-        assertEquals(20.0, driver.feed(out, SCALE, 20, 20, new Placed(0, 0)).lavaBlocksPerS(), 1e-9);
-    }
-
-    @Test
-    void bombsAloneOweTheHostNoLavaAndNoFlow() {
-        // core lands the bombs as deposits (products P3): the feed carries lava and flows only, nothing of the bombs
-        assertEquals(List.of("lavaBlocksPerS", "pdc"),
-                java.util.Arrays.stream(Feed.class.getRecordComponents()).map(java.lang.reflect.RecordComponent::getName).toList(),
-                "the feed has no bomb count");
-        EruptionDriver driver = new EruptionDriver();
-        VentOutput out = new VentOutput();
-        out.bombKgPerS = driver.config.clastDensityKgPerM3 * 1000 * 100;
-        driver.takeOver(new Placed(0, 0));
-        Feed feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 0));
-        assertEquals(0.0, feed.lavaBlocksPerS());
-        assertFalse(feed.pdc());
-    }
-
-    @Test
-    void flowsAreAskedForOnlyWhileOwedAndErupting() {
-        EruptionDriver driver = new EruptionDriver();
-        VentOutput out = new VentOutput();
-        out.ashKgPerS = driver.config.clastDensityKgPerM3 * 1000 * 5;
-        driver.takeOver(new Placed(0, 0));
-        Feed feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 0));
-        assertFalse(feed.pdc(), "the column's ash is the tephra fall's, not a flow's");
-
-        out.pdcKgPerS = out.ashKgPerS;
-        out.ashKgPerS = 0;
-        feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 0));
-        assertTrue(feed.pdc());
-
-        feed = driver.feed(out, SCALE, 1, 1, new Placed(0, 50)); // the flows placed more than was owed
-        assertFalse(feed.pdc());
-    }
-
     @Test
     void alertComparesTheDaysQuakesWithTheVolcanosOwnYear() {
         double mean = 4;
@@ -103,33 +17,6 @@ class EruptionDriverTest {
         // a volcano silent for a year: one quake is not an alert, a swarm is
         assertEquals(Alert.DORMANT, EruptionDriver.alert(new Unrest(1, 0, 0, 0, 0)));
         assertEquals(Alert.ERUPTION_IMMINENT, EruptionDriver.alert(new Unrest(30, 0, 0, 0, 0)));
-    }
-
-    @Test
-    void theMagmaSectionOfVolcanoJsonRoundTripsAndIsStrict() throws java.io.IOException {
-        EruptionDriver driver = new EruptionDriver();
-        VentOutput out = new VentOutput();
-        out.lavaKgPerS = 2500 * 1000;
-        out.magmaDensityKgPerM3 = 2500;
-        driver.takeOver(new Placed(7, 9));
-        driver.feed(out, SCALE, 20, 20, new Placed(7, 9));
-
-        com.google.gson.JsonObject saved = driver.save();
-        // through text, as the store writes it
-        saved = me.alex4386.typhon.core.store.Json.parse(me.alex4386.typhon.core.store.Json.bytes(saved));
-        EruptionDriver loaded = new EruptionDriver();
-        loaded.load(saved);
-        assertEquals(saved, loaded.save(), "the books (owed volume, counters) are in it");
-
-        com.google.gson.JsonObject unknown = saved.deepCopy();
-        unknown.getAsJsonObject("state").addProperty("eruptionTimer", 5);
-        assertThrows(java.io.IOException.class, () -> new EruptionDriver().load(unknown));
-        // the coefficients are settings now: a file that still has the reflected config is not read
-        com.google.gson.JsonObject old = saved.deepCopy();
-        com.google.gson.JsonObject config = new com.google.gson.JsonObject();
-        config.addProperty("permeabilityM2", 3e-12);
-        old.add("config", config);
-        assertThrows(java.io.IOException.class, () -> new EruptionDriver().load(old));
     }
 
     @Test

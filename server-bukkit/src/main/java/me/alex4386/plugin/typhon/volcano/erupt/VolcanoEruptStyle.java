@@ -81,14 +81,6 @@ public enum VolcanoEruptStyle {
         this.canFormCaldera = canFormCaldera;
     }
 
-    public double getPyroclasticFlowMultiplier() {
-        if (this.ashMultiplier > 1) {
-            return this.ashMultiplier - 1;
-        }
-
-        return 0;
-    }
-
     public static VolcanoEruptStyle getVolcanoEruptStyle(String name) {
         for (VolcanoEruptStyle type : VolcanoEruptStyle.values()) {
             List<String> names = new ArrayList<String>(Arrays.asList(type.aliases));

@@ -8,7 +8,6 @@ import me.alex4386.plugin.typhon.TyphonWork;
 import me.alex4386.typhon.core.job.Jobs;
 import me.alex4386.typhon.core.job.Place;
 import me.alex4386.typhon.core.job.Priority;
-import me.alex4386.plugin.typhon.volcano.ash.VolcanoPyroclasticFlow;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
 import me.alex4386.plugin.typhon.volcano.log.VolcanoLogClass;
 import me.alex4386.plugin.typhon.volcano.utils.VolcanoMath;
@@ -38,7 +37,6 @@ public class VolcanoVentCaldera {
     int randomnessHeight = 5;
     int tuffLayer = 3;
 
-    long notProcessedEjecta = 0;
 
     int scheduleID = -1;
     int ejectaRecordIdx = -1;
@@ -301,7 +299,6 @@ public class VolcanoVentCaldera {
         int excavated = this.excavateUntilSpecificY(targetBlock, targetY);
         if (excavated > 0) {
             this.vent.record.addEjectaVolume(excavated, this.ejectaRecordIdx);
-            notProcessedEjecta += excavated;
         }
     }
 
@@ -363,55 +360,9 @@ public class VolcanoVentCaldera {
         this.isRunning = true;
     }
 
-    public void tryEruptionPyroclasticFlows() {
-        // +5 to circumvent the caldera formation detection override
-        if (this.vent.ash.activePyroclasticFlows() > 200) return;
-
-        this.doEruptionPyroclasticFlows();
-    }
-
-    public VolcanoPyroclasticFlow doEruptionPyroclasticFlows() {
-        long total = 0;
-        Block lowestY;
-
-        List<Block> listBlocks = VolcanoMath.getHollowCircle(this.baseBlock, this.currentRadius + 5);
-        lowestY = TyphonUtils.getHighestRocklikes(listBlocks.get(0));
-        for (Block baseBlock : listBlocks) {
-            Block block = TyphonUtils.getHighestRocklikes(baseBlock);
-
-            total += block.getY();
-            if (block.getY() < lowestY.getY()) lowestY = block;
-        }
-
-        double average = (double) total / listBlocks.size();
-        Block targetBlock;
-        if (lowestY.getY() + 2 <= average) {
-            targetBlock = TyphonUtils.getRandomBlockInRange(this.baseBlock, this.currentRadius + 2, this.currentRadius + 4);
-        } else {
-            targetBlock = lowestY;
-        }
-
-        return this.vent.ash.triggerPyroclasticFlow(TyphonUtils.getHighestRocklikes(targetBlock));
-    }
-
     public void runEruptTick() {
-        if (this.isForming()) {
-            if (this.notProcessedEjecta <= 0) {
-                this.notProcessedEjecta = 0;
-                this.runSession();
-            } else {
-                // the ejecta leave as flows; the v0 bombs went with products P4 (P21 replaces this engine)
-                int random = (int) (Math.random() * 100);
-                for (int i = 0; i < random; i++) {
-                    if (this.notProcessedEjecta <= 0) break;
-
-                    if (Math.random() < 0.2) {
-                        this.tryEruptionPyroclasticFlows();
-                        this.notProcessedEjecta -= 1000;
-                    }
-                }
-            }
-        }
+        // the ring collapses session after session; its ejecta leave as nothing until products P21 and P23 give them a density current
+        if (this.isForming()) this.runSession();
     }
 
     public void endErupt() {

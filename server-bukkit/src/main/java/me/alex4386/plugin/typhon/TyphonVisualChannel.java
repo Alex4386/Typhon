@@ -120,8 +120,5 @@ public final class TyphonVisualChannel implements PluginMessageListener, Listene
                 // a legacy style the physics has no name for
             }
         }
-        Location top = new Location(vent.location.getWorld(), out.topX, out.topY, out.topZ);
-        // shortcut: the engines' lists are read on the thread that builds the state (Folia: the global tick)
-        out.pdcs.addAll(vent.ash.visualFlows(top));
     }
 }

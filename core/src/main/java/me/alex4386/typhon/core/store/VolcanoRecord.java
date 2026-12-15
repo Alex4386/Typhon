@@ -12,12 +12,12 @@ import java.util.Map;
 
 /**
  * {@code volcano.json}: one volcano as it is kept in its world's folder, the same on both hosts.
- * The store reads and writes the envelope strictly; the sections {@link #magma}, {@link #lava} and
+ * The store reads and writes the envelope strictly; the sections {@link #lava} and
  * {@link #engines} belong to the engines, which read them just as strictly (with {@link Json}).
  */
 public final class VolcanoRecord {
-    /** 5: the plumbing's metals carry {@code fWt}, its site {@code halogens}, and it may hold a {@code campaign} (products G2, G10). */
-    public static final int FORMAT = 5;
+    /** 6: no {@code magma} section; the host's books of what it still had to place are gone (products P13d). */
+    public static final int FORMAT = 6;
 
     /** What region data refers to, so that a rename touches no region. Never 0. */
     public long uid;
@@ -41,8 +41,6 @@ public final class VolcanoRecord {
     public List<Vent> vents = new ArrayList<>();
     /** The plumbing: site, source, sheets, conduits, reservoirs, budget, holds, sprint; written by {@code Plumbing}. */
     public JsonObject plumbing = new JsonObject();
-    /** {@code {config, state}}: the conduit coefficients and the driver's books; written by the eruption driver. */
-    public JsonObject magma = new JsonObject();
     /** One object per lava field: {@code {field id, origin, clock, totals, sources}}; written by the lava engine. */
     public JsonArray lava = new JsonArray();
     /** The config nodes kept by the core, per vent: {@code {"vents": {name: {key: value}}}}; a node not set there is inherited. */
@@ -100,7 +98,6 @@ public final class VolcanoRecord {
         o.add("plumbing", plumbing);
         o.add("settings", Json.numbers(settings));
         o.add("pins", Json.numbers(pins));
-        o.add("magma", magma);
         o.add("lava", lava);
         o.add("nodes", nodes);
         o.add("engines", engines);
@@ -109,7 +106,7 @@ public final class VolcanoRecord {
 
     public static VolcanoRecord fromJson(JsonObject o) throws IOException {
         if (!o.has("format") || Json.int32(o, "format") != FORMAT) throw new IOException("format is not " + FORMAT);
-        Json.keys(o, "volcano.json", "format", "uid", "name", "vent", "enabled", "mode", "vents", "plumbing", "settings", "pins", "magma", "lava", "nodes", "engines");
+        Json.keys(o, "volcano.json", "format", "uid", "name", "vent", "enabled", "mode", "vents", "plumbing", "settings", "pins", "lava", "nodes", "engines");
         VolcanoRecord r = new VolcanoRecord();
         String uid = Json.string(o, "uid");
         try {
@@ -140,7 +137,6 @@ public final class VolcanoRecord {
         r.plumbing = Json.object(o, "plumbing");
         r.settings = Json.numbers(o, "settings");
         r.pins = Json.numbers(o, "pins");
-        r.magma = Json.object(o, "magma");
         r.lava = Json.array(o, "lava");
         r.nodes = Json.object(o, "nodes");
         Json.keys(r.nodes, "nodes", "vents");

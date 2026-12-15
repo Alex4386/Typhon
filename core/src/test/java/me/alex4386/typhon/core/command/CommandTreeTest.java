@@ -161,7 +161,7 @@ class CommandTreeTest {
                 "/volcano <volcano> vent <vent> set", "/volcano <volcano> vent <vent> style", "/volcano <volcano> vent <vent> extend",
                 "/volcano <volcano> vent <vent> main", "/volcano <volcano> vent <vent> goto", "/volcano <volcano> vent <vent> cool",
                 "/volcano <volcano> vent <vent> remove", "/volcano <volcano> vent <vent> erupt",
-                "/volcano <volcano> vent <vent> erupt dome", "/volcano <volcano> vent <vent> erupt flow",
+                "/volcano <volcano> vent <vent> erupt dome",
                 "/volcano <volcano> vent <vent> erupt collapse", "/volcano <volcano> vent <vent> erupt slide",
                 "/volcano <volcano> vent <vent> erupt quake",
                 "/volcano <volcano> plumbing", "/volcano <volcano> plumbing chamber", "/volcano <volcano> plumbing dikes",

@@ -159,25 +159,11 @@ public class VolcanoExplosion {
                     VolcanoLogClass.EXPLOSION,
                     "bomb throwing Queue completed"
             );
-            this.runQueueComplete(targetVent);
         } else {
             vent.volcano.logger.debug(
                     VolcanoLogClass.EXPLOSION,
                     bombCount+" bombs thrown. Currently Queued: "+queuedBombs
             );
-        }
-    }
-
-    public void runQueueComplete(Location targetVent) {
-        if (this.vent != null) {
-            double pyroclast = this.vent.erupt.getStyle().getPyroclasticFlowMultiplier();
-            if (pyroclast > 0) {
-                for (int i = 0; i < pyroclast; i++) {
-                    if (Math.random() < 0.4) {
-                        this.vent.ash.triggerPyroclasticFlow();
-                    }
-                }
-            }
         }
     }
 

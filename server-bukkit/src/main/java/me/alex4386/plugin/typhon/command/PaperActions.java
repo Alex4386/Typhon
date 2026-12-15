@@ -8,7 +8,6 @@ import me.alex4386.plugin.typhon.TyphonToolEvents;
 import me.alex4386.plugin.typhon.TyphonUtils;
 import me.alex4386.plugin.typhon.TyphonWorlds;
 import me.alex4386.plugin.typhon.volcano.Volcano;
-import me.alex4386.plugin.typhon.volcano.ash.VolcanoPyroclasticFlow;
 import me.alex4386.plugin.typhon.volcano.erupt.VolcanoEruptStyle;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVentType;
@@ -306,7 +305,6 @@ public final class PaperActions implements CommandHost {
             case TELEPORT -> teleport(sender, args);
             case COOL -> cool(args);
             case DOME -> dome(args);
-            case FLOW -> flow(sender, args);
             case COLLAPSE -> collapse(args);
             case SLIDE -> slide(sender, args);
             case QUAKE -> quake(args);
@@ -360,33 +358,8 @@ public final class PaperActions implements CommandHost {
                 vent.stop();
                 return Reply.of().line("The lava dome eruption has stopped.").build();
             }
-            default -> {
-                TyphonSounds.EARTH_CRACKING.play(vent.getSummitBlock().getLocation(), SoundCategory.BLOCKS, 2f, 0f);
-                vent.ash.triggerPyroclasticFlow();
-                return Reply.of().line("The lava dome broke apart and released pyroclastic flows.").build();
-            }
+            default -> throw new CommandException("start or stop");
         }
-    }
-
-    private Reply flow(Sender sender, Args args) throws CommandException {
-        VolcanoVent vent = vent(args);
-        int count = args.get("count", 1);
-        boolean full = args.has("full");
-        Arg.Position at = args.get("at");
-        Block from = null;
-        if (at != null) {
-            World world = Bukkit.getWorld(at.world());
-            if (world != null) from = world.getBlockAt(at.x(), at.y(), at.z());
-        } else if (player(sender) != null) {
-            from = player(sender).getLocation().getBlock();
-        }
-        for (int i = 0; i < count; i++) {
-            VolcanoPyroclasticFlow flow = from != null ? vent.ash.triggerPyroclasticFlow(from)
-                    : vent.caldera.isForming() ? vent.caldera.doEruptionPyroclasticFlows() : vent.ash.triggerPyroclasticFlow();
-            if (full && flow != null) flow.setFull(true);
-        }
-        return Reply.of().line("%d pyroclastic flow(s) set off %s.", count, from != null ? "at " + from.getX() + " " + from.getY() + " " + from.getZ()
-                : "at the vent").build();
     }
 
     private Reply collapse(Args args) throws CommandException {

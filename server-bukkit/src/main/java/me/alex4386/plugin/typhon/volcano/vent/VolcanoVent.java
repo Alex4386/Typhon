@@ -80,7 +80,6 @@ public class VolcanoVent {
     public boolean enableSuccession = true;
     public double successionProbability = 0.05;
     public double successionTreeProbability = 0.05;
-    public double fullPyroclasticFlowProbability = 0.0001;
 
     long lastVentShuffle = 0;
 
@@ -852,7 +851,6 @@ public class VolcanoVent {
         this.enableSuccession = (boolean) TyphonUtils.need(configData, "enableSuccession");
         this.successionProbability = (double) TyphonUtils.need(configData, "successionProbability");
         this.successionTreeProbability = (double) TyphonUtils.need(configData, "successionTreeProbability");
-        this.fullPyroclasticFlowProbability = (double) TyphonUtils.need(configData, "fullPyroclasticFlowProbability");
 
         this.postProcessImport();
     }
@@ -884,7 +882,6 @@ public class VolcanoVent {
         configData.put("enableSuccession", this.enableSuccession);
         configData.put("successionProbability", this.successionProbability);
         configData.put("successionTreeProbability", this.successionTreeProbability);
-        configData.put("fullPyroclasticFlowProbability", this.fullPyroclasticFlowProbability);
 
 
 

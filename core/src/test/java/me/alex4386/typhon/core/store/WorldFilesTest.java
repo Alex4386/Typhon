@@ -99,7 +99,6 @@ class WorldFilesTest {
         record.settings.put("speed.succession", 20.0);
         record.pins.put("scale.horizontal", 10.0);
         record.pins.put("scale.underground", 5000.0 / 117);
-        record.magma.addProperty("overpressurePa", 1.25e7);
         JsonObject field = new JsonObject();
         field.addProperty("id", "main");
         record.lava.add(field);
@@ -135,7 +134,6 @@ class WorldFilesTest {
             assertEquals(record.settings, read.settings);
             assertEquals(record.pins, read.pins);
             assertEquals(record.toJson(), read.toJson());
-            assertEquals(1.25e7, read.magma.get("overpressurePa").getAsDouble());
             assertEquals("main", read.lava.get(0).getAsJsonObject().get("id").getAsString());
             assertTrue(read.engines.has("heat"));
             assertNull(store.volcanoes().read("Vesuvius"));

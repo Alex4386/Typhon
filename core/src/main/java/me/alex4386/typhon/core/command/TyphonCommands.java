@@ -647,10 +647,8 @@ public final class TyphonCommands {
                 Node.literal("cool").help("freeze this vent's lava").perm("typhon.volcano.cool").needs(Verb.COOL).run(hostVerb(Verb.COOL, "vent")),
                 Node.literal("remove").help("remove this vent").perm("typhon.volcano.vent.remove").run(this::removeVent),
                 Node.literal("erupt").help("manual products of the host's engines").perm("typhon.volcano.vent.erupt").then(
-                        Node.literal("dome").help("lava dome: start, stop, or explode it").needs(Verb.DOME)
-                                .args(Arg.choice("action", "start", "stop", "explode")).run(hostVerb(Verb.DOME, "start")),
-                        Node.literal("flow").help("a pyroclastic flow (at your position, or the summit)").needs(Verb.FLOW)
-                                .args(Arg.integer("count", 1, 64).opt(), Arg.choice("full", "full").opt(), Arg.position()).run(hostVerb(Verb.FLOW, "flow")),
+                        Node.literal("dome").help("lava dome: start or stop it").needs(Verb.DOME)
+                                .args(Arg.choice("action", "start", "stop")).run(hostVerb(Verb.DOME, "start")),
                         Node.literal("collapse").help("caldera collapse: start, status, cancel").needs(Verb.COLLAPSE)
                                 .args(Arg.choice("action", "start", "status", "cancel"), Arg.integer("radius", 1, 10_000).opt(),
                                         Arg.integer("depth", 1, 10_000).opt()).run(hostVerb(Verb.COLLAPSE, "status")),

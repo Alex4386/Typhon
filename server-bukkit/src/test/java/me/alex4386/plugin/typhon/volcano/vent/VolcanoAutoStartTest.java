@@ -36,8 +36,7 @@ class VolcanoAutoStartTest {
     @Test
     void thePluginsOwnStateSurvivesSaveAndLoad() throws Exception {
         VolcanoAutoStart saved = new VolcanoAutoStart(null);
-        VolcanoAutoStart.Drive main = new VolcanoAutoStart.Drive("main", saved.driver), flank = new VolcanoAutoStart.Drive("flank-1",
-                new EruptionDriver(saved.driver.config));
+        VolcanoAutoStart.Drive main = new VolcanoAutoStart.Drive("main"), flank = new VolcanoAutoStart.Drive("flank-1");
         main.driving = true;
         main.userBombCount = new int[] {3, 5};
         flank.driving = true;
@@ -61,7 +60,7 @@ class VolcanoAutoStartTest {
         assertTrue(((java.util.List<?>) json.get("drives")).isEmpty());
 
         // an eruption the bridge was driving stays marked until the first step, which lets go unless its conduit still erupts
-        VolcanoAutoStart.Drive d = new VolcanoAutoStart.Drive("main", saved.driver);
+        VolcanoAutoStart.Drive d = new VolcanoAutoStart.Drive("main");
         d.driving = true;
         saved.drives.put("main", d);
         json = (JSONObject) new JSONParser().parse(saved.exportConfig().toJSONString());

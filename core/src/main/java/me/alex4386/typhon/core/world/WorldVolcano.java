@@ -493,7 +493,6 @@ public final class WorldVolcano implements me.alex4386.typhon.core.plumbing.Camp
             settings.load(record.settings);
             settings.loadPins(record.pins);
             scale = GeoScale.resolve(settings);
-            driver.load(record.magma);
             for (JsonElement e : record.lava) {
                 if (!e.isJsonObject()) throw new IOException("a lava field is not an object");
                 JsonObject o = e.getAsJsonObject();
@@ -659,7 +658,6 @@ public final class WorldVolcano implements me.alex4386.typhon.core.plumbing.Camp
         record.pins = settings.pins();
         record.mode = plumbing.mode().id();
         record.plumbing = plumbing.toJson();
-        record.magma = driver.save();
         JsonArray lava = new JsonArray();
         for (LavaField field : lavaFields()) lava.add(field.save());
         record.lava = lava;

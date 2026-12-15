@@ -4,7 +4,6 @@ import me.alex4386.plugin.typhon.TyphonPlugin;
 import me.alex4386.plugin.typhon.TyphonScheduler;
 import me.alex4386.plugin.typhon.TyphonSounds;
 import me.alex4386.plugin.typhon.TyphonUtils;
-import me.alex4386.plugin.typhon.volcano.ash.VolcanoPyroclasticFlow;
 import me.alex4386.plugin.typhon.volcano.utils.VolcanoMath;
 import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 import org.bukkit.*;
@@ -74,8 +73,6 @@ public class VolcanoLandslide {
         if (Math.random() < 0.1) {
             TyphonSounds.DISTANT_EXPLOSION.play(this.vent.location, SoundCategory.BLOCKS, 2f, 1f);
         }
-
-        this.runPyroclasticFlow();
     }
 
     public void runChunk(Chunk chunk) {
@@ -284,46 +281,4 @@ public class VolcanoLandslide {
             }
         }
     }
-
-    public void runPyroclasticFlow() {
-        Block source = this.getPyroclasticFlowSource();
-        VolcanoPyroclasticFlow flow = this.vent.ash.triggerPyroclasticFlow(source);
-        if (flow == null) return;
-
-        Vector direction = new Vector(1,0,0);
-
-        double angle = this.landslideAngle;
-
-        // add -5~5 degrees
-        angle += ((Math.random() * 2) - 1) * Math.toRadians(5);
-
-        // rotate to landslideAngle
-        double cos = Math.cos(angle);
-        double sin = Math.sin(angle);
-
-        double x = direction.getX() * cos - direction.getZ() * sin;
-        double z = direction.getX() * sin + direction.getZ() * cos;
-
-        flow.setDirection(new Vector(x, 0, z));
-    }
-
-    public Block getPyroclasticFlowSource() {
-        double xOffset = this.getRadius() * 8;
-        double zOffset = ((Math.random() * 2) - 1) * this.getRadius();
-
-        double cos = Math.cos(this.landslideAngle);
-        double sin = Math.sin(this.landslideAngle);
-
-        double x = xOffset * cos - zOffset * sin;
-        double z = xOffset * sin + zOffset * cos;
-
-        // from the top of the world, whatever its height: the surface is looked for downwards
-        org.bukkit.Location top = this.vent.location.clone().add(x, 0, z);
-        top.setY(top.getWorld().getMaxHeight() - 1);
-        Block baseBlock = top.getBlock();
-        baseBlock = TyphonUtils.getHighestRocklikes(baseBlock);
-
-        return TyphonUtils.getHighestRocklikes(baseBlock).getRelative(BlockFace.UP);
-    }
-
 }
