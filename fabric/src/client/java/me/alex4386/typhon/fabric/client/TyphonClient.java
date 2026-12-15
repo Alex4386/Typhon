@@ -198,7 +198,8 @@ public final class TyphonClient implements ClientModInitializer {
                 if (dx * dx + dz * dz > reach * reach) continue;
                 if (vent.plume() != null && !volume) plume(level, vent, vent.plume());
                 if (vent.fountain() != null) {
-                    column(level, ParticleTypes.FLAME, vent, vent.fountain().height(), vent.craterRadius(), 0, 0.1);
+                    if (vent.fountain().segments().isEmpty()) column(level, ParticleTypes.FLAME, vent, vent.fountain().height(), vent.craterRadius(), 0, 0.1);
+                    else curtain(level, vent, vent.fountain());
                 }
             }
         }
@@ -255,6 +256,36 @@ public final class TyphonClient implements ClientModInitializer {
             // always visible: vanilla drops ordinary particles beyond 32 blocks
             level.addAlwaysVisibleParticle(particle, true, vent.x() + r * Math.cos(angle), vent.y() + h,
                     vent.z() + r * Math.sin(angle), 0, riseSpeed, 0);
+        }
+    }
+
+    /**
+     * A fissure's curtain of fire: flame particles along each segment, up to the fountain's height. The
+     * particles a vent gets ({@code plumeParticlesPerTick}) are shared among the segments by the flow each
+     * carries, so the wide middle of a fissure burns brightest; some are lava drops thrown off it.
+     */
+    private static void curtain(ClientLevel level, VentVisual vent, VentVisual.Fountain fountain) {
+        List<VentVisual.CurtainSegment> segments = fountain.segments();
+        double total = 0;
+        for (VentVisual.CurtainSegment s : segments) total += Math.max(0, s.share());
+        if (!(total > 0)) return;
+        for (int i = 0; i < config.plumeParticlesPerTick; i++) {
+            // a segment by its share of the flow
+            double pick = RANDOM.nextDouble() * total;
+            VentVisual.CurtainSegment s = segments.get(segments.size() - 1);
+            for (VentVisual.CurtainSegment c : segments) {
+                pick -= Math.max(0, c.share());
+                if (pick < 0) {
+                    s = c;
+                    break;
+                }
+            }
+            double along = (2 * RANDOM.nextDouble() - 1) * s.halfLength(), across = RANDOM.nextDouble() - 0.5;
+            double cos = Math.cos(s.strike()), sin = Math.sin(s.strike());
+            double x = vent.x() + s.dx() + along * cos - across * sin, z = vent.z() + s.dz() + along * sin + across * cos;
+            double h = RANDOM.nextDouble() * fountain.height();
+            // always visible: vanilla drops ordinary particles beyond 32 blocks
+            level.addAlwaysVisibleParticle(i % 8 == 0 ? ParticleTypes.LAVA : ParticleTypes.FLAME, true, x, vent.y() + h, z, 0, 0.1, 0);
         }
     }
 

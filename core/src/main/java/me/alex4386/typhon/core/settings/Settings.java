@@ -523,6 +523,15 @@ public final class Settings {
     public static final Setting DISPLAY_BOMB_LANDING_WAIT = register(Setting.toggle("display.bombLandingWait",
             Scope.GLOBAL, true, "Whether the deposit block where a drawn bomb lands waits until it is seen landing"));
 
+    /**
+     * Most display entities one lava fountain is drawn with for players without the mod (P10d): a
+     * fissure's segments are merged, neighbours along the strike, into at most this many pieces. A
+     * presentation setting, flagged: each piece is one block display. 0 draws none.
+     */
+    public static final Setting DISPLAY_FOUNTAIN_PIECES = register(Setting.number("display.fountainPieces",
+            Apply.LIVE, Scope.GLOBAL, 0, 64, 16, "displays",
+            "Most display entities a lava fountain is drawn with; a fissure's segments are merged to fit (0: none drawn)"));
+
     private Settings() {}
 
     /**

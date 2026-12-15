@@ -116,6 +116,8 @@ public final class WorldRuntime implements AutoCloseable {
     public final me.alex4386.typhon.core.display.Displays displays;
     /** The bombs' display tier: drawn bombs as displays and launch records (products P4). */
     public final me.alex4386.typhon.core.products.BombDisplay bombDisplay;
+    /** Lava fountains as glowing displays for players without the mod, a fissure's per segment (products P10d). */
+    public final me.alex4386.typhon.core.products.FountainDisplay fountainDisplay;
     /** What bombs hit besides the ground: the hosts report players' blocks and players here (products plan P5). */
     public final me.alex4386.typhon.core.products.BombTargets bombTargets = new me.alex4386.typhon.core.products.BombTargets();
     public final Diagnostics diagnostics;
@@ -418,6 +420,7 @@ public final class WorldRuntime implements AutoCloseable {
         this.displays = new me.alex4386.typhon.core.display.Displays(settings);
         this.bombDisplay = new me.alex4386.typhon.core.products.BombDisplay(displays, feed, lava.deposits, settings, this::tickCount, lava::clockS);
         products.bombs().display(bombDisplay);
+        this.fountainDisplay = new me.alex4386.typhon.core.products.FountainDisplay(displays, settings);
         products.bombs().targets(bombTargets);
         // the ash in the air where players are: fog levels and what they breathe (products P9)
         products.air(new me.alex4386.typhon.core.products.AshAir(products.tephra(), view, new me.alex4386.typhon.core.products.AshAir.World() {
@@ -814,6 +817,7 @@ public final class WorldRuntime implements AutoCloseable {
         // the game tests, so they stay until the tick guard says how to re-tune them (flag).
         left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
         bombDisplay.tick(tickCount);
+        fountainDisplays();
         // before the world's jobs: a source pass it starts gets this tick's share
         radiant.tick();
         displays.tick(tickCount, budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
@@ -1029,6 +1033,51 @@ public final class WorldRuntime implements AutoCloseable {
         engines.sectionUnloaded(Keys.section(sx, sy, sz));
     }
 
+    /**
+     * Every erupting fountain as displays for players without the mod (P10d): a pipe's one box, a
+     * fissure's one per segment that carries flow, on the floor of its own column where that is read
+     * (the vent's floor elsewhere). Nothing while no player is reported.
+     */
+    private void fountainDisplays() {
+        me.alex4386.typhon.core.products.FountainDisplay draw = fountainDisplay;
+        int cap = draw.cap();
+        if (cap > 0 && !displays.viewers().isEmpty()) {
+            List<me.alex4386.typhon.core.products.FountainDisplay.Part> parts = new java.util.ArrayList<>();
+            for (WorldVolcano volcano : volcanoes.values()) {
+                GeoScale scale = volcano.scale();
+                for (WorldVolcano.Vent vent : volcano.vents()) {
+                    me.alex4386.typhon.core.plumbing.ConduitState c = volcano.plumbing.conduit(vent.name());
+                    if (c == null || !c.system.erupting || c.lastOutput == null || !(c.lastOutput.fountainHeightM > 0)) continue;
+                    double height = scale.metresToBlocks(c.lastOutput.fountainHeightM);
+                    int floor = volcano.ventFloor(vent);
+                    List<me.alex4386.typhon.core.products.FountainDisplay.Piece> pieces;
+                    if (c.segments().isEmpty()) {
+                        pieces = List.of(me.alex4386.typhon.core.products.FountainDisplay.pipe(vent.x() + 0.5, floor + 1, vent.z() + 0.5,
+                                scale.metresToBlocks(2 * c.radiusM), height));
+                    } else {
+                        parts.clear();
+                        for (me.alex4386.typhon.core.plumbing.Segment s : c.segments())
+                            if (c.share(s) > 0)
+                                parts.add(new me.alex4386.typhon.core.products.FountainDisplay.Part(s.x, s.z, scale.metresToBlocks(s.lengthM),
+                                        scale.metresToBlocks(s.widthM)));
+                        pieces = me.alex4386.typhon.core.products.FountainDisplay.curtain(parts, c.strikeRad, floor + 1, height, cap);
+                        java.util.ArrayList<me.alex4386.typhon.core.products.FountainDisplay.Piece> footed = new java.util.ArrayList<>(pieces.size());
+                        for (me.alex4386.typhon.core.products.FountainDisplay.Piece p : pieces) {
+                            int px = (int) Math.floor(p.x()), pz = (int) Math.floor(p.z());
+                            int f = reads.cached(px, pz) && reads.state(px, pz) == HostWorld.STATE_OPEN ? reads.floorY(px, pz, HostWorld.UNKNOWN) : HostWorld.UNKNOWN;
+                            footed.add(f == HostWorld.UNKNOWN ? p
+                                    : new me.alex4386.typhon.core.products.FountainDisplay.Piece(p.x(), f + 1, p.z(), p.length(), p.thickness(),
+                                            p.height(), p.strikeRad()));
+                        }
+                        pieces = footed;
+                    }
+                    draw.fountain(volcano.uid() + "/" + vent.name(), pieces, tickCount);
+                }
+            }
+        }
+        draw.end();
+    }
+
     /** What the radiant field reads of this world, on its thread under its lock. */
     private final class RadiantWorld implements me.alex4386.typhon.core.radiant.RadiantField.World {
         private final me.alex4386.typhon.core.atmos.Atmosphere.Sample sample = new me.alex4386.typhon.core.atmos.Atmosphere.Sample();
@@ -1068,9 +1117,40 @@ public final class WorldRuntime implements AutoCloseable {
                     double exitK = c.lastOutput.exitTemperatureK;
                     if (!(exitK > 0)) exitK = (c.magma() != null ? c.magma() : volcano.plumbing.site().supply).temperatureK();
                     int floor = volcano.ventFloor(vent);
+                    if (!c.segments().isEmpty()) {
+                        curtains(c, floor, exitK, volcano.scale(), sink);
+                        continue;
+                    }
                     sink.vent(vent.x(), floor + 1, vent.z(), c.radiusM, c.lastOutput.fountainHeightM, exitK,
                             airC(vent.x(), vent.z()), volcano.scale());
                 }
+            }
+        }
+
+        /**
+         * A fissure's fountain (P10d): one curtain per segment that carries flow, on the floor of its own
+         * column (the vent's where that is not known), its length along the strike, its slot as thick.
+         * Every segment rises to the conduit's fountain height: they share its jet speed (flagged, the
+         * thresholds table). An end is open where no other segment touches it along the strike.
+         */
+        private void curtains(me.alex4386.typhon.core.plumbing.ConduitState c, int ventFloor, double exitK, GeoScale scale,
+                me.alex4386.typhon.core.radiant.RadiantField.VentSink sink) {
+            java.util.List<me.alex4386.typhon.core.plumbing.Segment> segments = c.segments();
+            double cos = Math.cos(c.strikeRad), sin = Math.sin(c.strikeRad), bm = scale.metresPerBlock();
+            for (me.alex4386.typhon.core.plumbing.Segment s : segments) {
+                if (!(c.share(s) > 0)) continue;
+                double along = s.x * cos + s.z * sin;
+                int ends = me.alex4386.typhon.core.radiant.RadianceSources.Copy.Curtain.OPEN_BOTH;
+                for (me.alex4386.typhon.core.plumbing.Segment o : segments) {
+                    if (o == s || !(c.share(o) > 0)) continue;
+                    double gap = o.x * cos + o.z * sin - along, touch = 1.01 * (s.lengthM + o.lengthM) / 2 / bm;
+                    if (gap > 0 && gap <= touch) ends &= ~me.alex4386.typhon.core.radiant.RadianceSources.Copy.Curtain.OPEN_END;
+                    if (gap < 0 && -gap <= touch) ends &= ~me.alex4386.typhon.core.radiant.RadianceSources.Copy.Curtain.OPEN_START;
+                }
+                int floor = floorY(s.blockX(), s.blockZ());
+                if (floor == HostWorld.UNKNOWN) floor = ventFloor;
+                sink.curtain(new me.alex4386.typhon.core.radiant.RadianceSources.Copy.Curtain(s.x, floor + 1, s.z, s.lengthM, s.widthM,
+                        c.strikeRad, ends, c.lastOutput.fountainHeightM, exitK, airC(s.blockX(), s.blockZ()), scale));
             }
         }
 

@@ -2424,6 +2424,27 @@ P10c, Pele's hair and tears (done 2026-12-15):
   open chunks, which the hosts never do. Loose tephra slid onto those columns at y = −2³¹ + 1 (about
   2.5 % of what was booked in the new test).
 
+P10d, curtain of fire per fissure segment (done 2026-12-15):
+
+- Radiant: a fissure's fountain is one curtain per segment that carries flow (`RadianceSources.Copy.Curtain`):
+  an opaque thin box on its own column's floor, the segment's length along the strike, its slot as thick,
+  as high as the conduit's fountain (all segments share its jet speed, flagged). Inner ends touch the
+  next segment and do not radiate. Pieces are stacked about as tall as the segment is long. A receiver
+  takes each face it sees by the exact polygon view factor (`Radiance.polygon`, checked against B-3 and
+  B-4) within 3 sides of a piece, the far form beyond. A pipe stays a cylinder.
+- Checks (`RadiantFieldTest`): 5 segments of 40 m, 100 m high. Beside the middle against off the end at
+  the same distance: 139 against 7 kW/m² at 20 m, 4.2 against 0.04 kW/m² at 400 m. On a 3 km ring the
+  mean is a cylinder's of the same emitting area within 0.1 % (stated tolerance 3 %).
+- Visual: `VentVisual.Fountain` carries `CurtainSegment`s (middle from the vent, share, half length,
+  strike); protocol version 10. Fabric draws flame and some lava particles along each segment, the
+  `plumeParticlesPerTick` shared by flow.
+- Vanilla: `FountainDisplay` draws each fountain as glowing `magma_block` displays (brightness 15): a
+  pipe's one box as wide as its conduit, a fissure's one per segment turned to the strike, at the
+  world's scale, at least a block thick. More segments than `display.fountainPieces` (16) are merged.
+  Both hosts send them through their display hosts; Paper needed no change.
+- `VisualFeed`'s unknown crater-floor height was fixed already by `a1b9638c` in `WorldVolcano.ventFloor`.
+- Not done: the remote has no visual-protocol decoder, so there is no remote round trip to test.
+
 ### P11: PDC dense layer
 
 - Goal: column-collapse flows on terrain.

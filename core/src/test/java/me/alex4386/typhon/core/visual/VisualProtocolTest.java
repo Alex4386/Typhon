@@ -22,7 +22,28 @@ class VisualProtocolTest {
                 List.of(new LavaCell(-200, -31, 45, 2.5f, 1096, 0.4f), new LavaCell(32767, -32768, 0, 0, 0, 1)));
         VentVisual quiet = new VentVisual("fiss_1", 0, 64, 0, 3, false, null, new UnrestVisual(0, 1, 0, 0),
                 null, null, List.of(), List.of());
-        return new VolcanoVisual("Kīlauea", 123456789012L, List.of(erupting, quiet));
+        // a fissure's curtain of fire, one piece per segment along the strike
+        VentVisual curtain = new VentVisual("rift", -3.5, 70, 8.5, 1, true, EruptionClassifier.Style.HAWAIIAN, new UnrestVisual(2, 30, 0.1f, 2e3f),
+                null, new Fountain(55.5f, 4.5e6f, 1160, List.of(new CurtainSegment(-16, -12, 0.2f, 10, 0.6435f),
+                        new CurtainSegment(0, 0, 0.6f, 10, 0.6435f), new CurtainSegment(16, 12, 0.2f, 10, 0.6435f))),
+                List.of(), List.of());
+        return new VolcanoVisual("Kīlauea", 123456789012L, List.of(erupting, quiet, curtain));
+    }
+
+    @Test
+    void aFissureFountainCarriesItsSegmentsAtVersion10() throws IOException {
+        assertEquals(10, VisualProtocol.VERSION);
+        VentVisual rift = sample().vents().get(2);
+        VentVisual back = ((VolcanoVisual) VisualProtocol.decode(VisualProtocol.encode(new VolcanoVisual("v", 0, List.of(rift))))).vents().get(0);
+        assertEquals(rift.fountain(), back.fountain());
+        assertEquals(3, back.fountain().segments().size());
+        assertEquals(0.6f, back.fountain().segments().get(1).share());
+        // a pipe's fountain has none, and costs one byte more than at version 9
+        VentVisual pipe = sample().vents().get(0);
+        assertTrue(((VolcanoVisual) VisualProtocol.decode(VisualProtocol.encode(new VolcanoVisual("v", 0, List.of(pipe))))).vents().get(0)
+                .fountain().segments().isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> new Fountain(1, 1, 1,
+                java.util.Collections.nCopies(256, new CurtainSegment(0, 0, 0, 1, 0))));
     }
 
     @Test

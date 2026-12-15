@@ -144,6 +144,7 @@ Every setting is looked up through four layers:
 | `display.bombsPerTick` | 3 | bombs | live | global | Most bombs drawn per vent and tick. A vent that throws more is drawn throwing a representative few. 0 draws none. |
 | `display.bombTrueSize` | 0 (off) | toggle | live | global | Off: a bomb is drawn one block per metre of its size, like players. On: at the world's scale, so mostly smaller than a block. |
 | `display.bombLandingWait` | 1 (on) | toggle | live | global | Whether the deposit block where a drawn bomb lands waits until the bomb is seen landing. |
+| `display.fountainPieces` | 16 | displays | live | global | Most glowing blocks a lava fountain is drawn with for players without the mod. A fissure's curtain of fire gets one per segment; a longer fissure has neighbouring segments merged to fit. 0 draws none. |
 
 There is one physical clock per world, running at `scale.time`. A speed multiplier scales the coefficients of its own process (for `speed.heatConduction`, the conductivity of rock), never the elapsed time, so two multipliers never compound. A multiplier of `0` stops the process. Later versions add more multipliers under `speed.`.
 
@@ -237,6 +238,7 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `display.nearBlocks` | 1 to 1024 |
 | `display.bombTimeScale` | 0 to 20 |
 | `display.bombsPerTick` | 0 to 64 |
+| `display.fountainPieces` | 0 to 64 |
 | `scale.sulfurDisplayThickness` | 0.0001 to 1000 |
 | `effects.copperDose` | 1 to 1e12 |
 | `effects.cookDose` | 1 to 1000000000 |

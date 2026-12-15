@@ -98,9 +98,14 @@ public final class RadiantField {
         Executor workers();
     }
 
-    /** An erupting vent with a fountain: the top face of its floor block, its conduit radius and fountain. */
+    /**
+     * The erupting vents with a fountain. A pipe's: the top face of its floor block, its conduit radius
+     * and fountain. A fissure's, one curtain per segment ({@link RadianceSources.Copy.Curtain}).
+     */
     public interface VentSink {
         void vent(int x, int topY, int z, double radiusM, double fountainHeightM, double exitTemperatureK, double airC, GeoScale scale);
+
+        void curtain(RadianceSources.Copy.Curtain curtain);
     }
 
     /**
@@ -290,7 +295,17 @@ public final class RadiantField {
         LavaWorld lava = world.lava();
         if (lava.columns() > 0 || lava.deposits.hotColumns() > 0) return true;
         boolean[] vent = {false};
-        world.vents((x, y, z, r, h, k, a, s) -> vent[0] = true);
+        world.vents(new VentSink() {
+            @Override
+            public void vent(int x, int topY, int z, double radiusM, double fountainHeightM, double exitTemperatureK, double airC, GeoScale scale) {
+                vent[0] = true;
+            }
+
+            @Override
+            public void curtain(RadianceSources.Copy.Curtain curtain) {
+                vent[0] = true;
+            }
+        });
         return vent[0];
     }
 
@@ -387,7 +402,7 @@ public final class RadiantField {
             double reach = Math.sqrt(src.power[0][p] / (Math.PI * critical)) / scale.metresPerBlock();
             double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY;
             for (int j = src.first[p]; j < src.first[p] + src.count[p]; j++) {
-                if (src.type[j] == RadianceSources.SEGMENT) {
+                if (RadianceSources.fountain(src.type[j])) {
                     double half = src.heightM[j] / src.scales[src.scale[j]].metresPerBlock() / 2;
                     low = Math.min(low, src.ey[j] - half - reach);
                     high = Math.max(high, src.ey[j] + half);
@@ -755,7 +770,17 @@ public final class RadiantField {
                         }
                     }
                     default -> {
-                        world.vents((x, y, z, r, h, k, a, s) -> copy.vents.add(new RadianceSources.Copy.Vent(x, y, z, r, h, k, a, s)));
+                        world.vents(new VentSink() {
+                            @Override
+                            public void vent(int x, int y, int z, double r, double h, double k, double a, GeoScale s) {
+                                copy.vents.add(new RadianceSources.Copy.Vent(x, y, z, r, h, k, a, s));
+                            }
+
+                            @Override
+                            public void curtain(RadianceSources.Copy.Curtain curtain) {
+                                copy.curtains.add(curtain);
+                            }
+                        });
                         budget.work(1);
                         done = true;
                     }
@@ -1023,6 +1048,7 @@ public final class RadiantField {
             if (near) {
                 for (int j = src.first[p]; j < end; j++) {
                     if (src.type[j] == RadianceSources.SEGMENT) segment(j);
+                    else if (src.type[j] == RadianceSources.CURTAIN) curtain(j);
                     else top(j);
                 }
                 return;
@@ -1039,7 +1065,10 @@ public final class RadiantField {
                     most = Math.max(most, src.maxE[p]);
                 }
             }
-            for (int j = src.first[p]; j < end; j++) if (src.type[j] == RadianceSources.SEGMENT) segment(j);
+            for (int j = src.first[p]; j < end; j++) {
+                if (src.type[j] == RadianceSources.SEGMENT) segment(j);
+                else if (src.type[j] == RadianceSources.CURTAIN) curtain(j);
+            }
         }
 
         /** A top near the receiver: each face by its own view factor (B-3, B-4 by corners), one ray from just above the top. */
@@ -1102,6 +1131,107 @@ public final class RadiantField {
             double tau = Radiance.transmissivity(Math.sqrt(across * across + above * above), airC, humidity);
             for (int k = 0; k < 6; k++) faces[k] += src.e[j] * f[k] * tau;
             most = Math.max(most, src.e[j]);
+        }
+
+        /** Corners of a face and the clipping scratch of {@link Radiance#polygon}. */
+        private final double[] corners = new double[12], clip = new double[15];
+
+        /**
+         * A curtain element (P10d): a thin upright box, {@code 2 halfLength} along the strike, {@code 2 halfThickness}
+         * across, Δh high, opaque. A receiver sees at most one long face, one end (an open one: an inner end
+         * touches the next segment) and the top element's upper face. Near (within {@link Radiance#NEAR_SIDES}
+         * of the element's largest side) each axis face of the receiver takes each face's exact view factor
+         * ({@link Radiance#polygon}); beyond, the far form of each face. Inside the box every face sees it.
+         * One ray from its centre, as a pipe's segment.
+         */
+        private void curtain(int j) {
+            GeoScale scale = src.scales[src.scale[j]];
+            double bm = scale.metresPerBlock(), cos = src.strikeX[j], sin = src.strikeZ[j];
+            double hl = src.halfLengthM[j], hw = src.radiusM[j], half = src.heightM[j] / 2;
+            double dx = (px - src.ex[j]) * bm, dy = scale.elevationM(py) - scale.elevationM(src.ey[j]), dz = (pz - src.ez[j]) * bm;
+            // the receiver in the box's frame: u along the strike, v across it
+            double u = dx * cos + dz * sin, v = -dx * sin + dz * cos;
+            double d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (Math.abs(u) <= hl && Math.abs(v) <= hw && Math.abs(dy) <= half) {
+                if (!open(src.ex[j], src.ey[j], src.ez[j])) return;
+                for (int k = 0; k < 6; k++) faces[k] = Math.max(faces[k], src.e[j]);
+                most = Math.max(most, src.e[j]);
+                return;
+            }
+            double[] f = new double[6];
+            boolean any = false;
+            boolean near = Radiance.near(d, Math.max(2 * hl, src.heightM[j]));
+            byte ends = src.ends[j];
+            // the long face toward the receiver, the end toward it if open, the top if it is the top one and the receiver above
+            boolean side = Math.abs(v) > hw;
+            boolean end = u > hl ? (ends & RadianceSources.Copy.Curtain.OPEN_END) != 0 : u < -hl && (ends & RadianceSources.Copy.Curtain.OPEN_START) != 0;
+            boolean top = src.cap[j] && dy > half;
+            double sv = Math.signum(v), su = Math.signum(u);
+            for (int k = 0; k < 6; k++) {
+                double sum = 0;
+                if (side) sum += curtainFace(near, k, dx, dy, dz, cos, sin, -sin * sv, cos * sv, hw, hl, hw, half, 0);
+                if (end) sum += curtainFace(near, k, dx, dy, dz, cos, sin, cos * su, sin * su, hl, hl, hw, half, 1);
+                if (top) sum += curtainFace(near, k, dx, dy, dz, cos, sin, 0, 0, half, hl, hw, half, 2);
+                any |= (f[k] = sum) > 0;
+            }
+            if (!any || !open(src.ex[j], src.ey[j], src.ez[j])) return;
+            double tau = Radiance.transmissivity(d, airC, humidity);
+            for (int k = 0; k < 6; k++) faces[k] += src.e[j] * f[k] * tau;
+            most = Math.max(most, src.e[j]);
+        }
+
+        /**
+         * One face of a curtain element seen from the receiver's axis face {@code k}: the view factor. The
+         * box's centre is at −(dx, dy, dz) from the receiver; the face lies {@code offset} out from it along
+         * its outward normal (nx, 0, nz), or up for {@code kind} 2. {@code kind}: 0 a long face (spans the
+         * length and the height), 1 an end (the thickness and the height), 2 the top (the length and the thickness).
+         */
+        private double curtainFace(boolean near, int k, double dx, double dy, double dz, double cos, double sin, double nx, double nz, double offset,
+                double hl, double hw, double half, int kind) {
+            // the face's centre relative to the receiver, and its two half-spans
+            double cx = -dx, cy = -dy, cz = -dz, sy = 1;
+            double ax, ay, az, bx, by, bz;
+            if (kind == 2) {
+                cy += offset;
+                ax = cos * hl;
+                ay = 0;
+                az = sin * hl;
+                bx = -sin * hw;
+                by = 0;
+                bz = cos * hw;
+                nx = 0;
+                nz = 0;
+            } else {
+                cx += nx * offset;
+                cz += nz * offset;
+                double span = kind == 0 ? hl : hw;
+                // along the face: the strike for a long face, across it for an end
+                ax = kind == 0 ? cos * span : -sin * span;
+                ay = 0;
+                az = kind == 0 ? sin * span : cos * span;
+                bx = 0;
+                by = half;
+                bz = 0;
+                sy = 0;
+            }
+            if (!near) {
+                double area = 4 * Math.sqrt((ax * ax + az * az) * (bx * bx + by * by + bz * bz));
+                return Radiance.farField(area, -cx, -cy, -cz, nx, sy == 0 ? 0 : 1, nz, NX[k], NY[k], NZ[k]);
+            }
+            double[] c = corners;
+            c[0] = cx - ax - bx;
+            c[1] = cy - ay - by;
+            c[2] = cz - az - bz;
+            c[3] = cx + ax - bx;
+            c[4] = cy + ay - by;
+            c[5] = cz + az - bz;
+            c[6] = cx + ax + bx;
+            c[7] = cy + ay + by;
+            c[8] = cz + az + bz;
+            c[9] = cx - ax + bx;
+            c[10] = cy - ay + by;
+            c[11] = cz - az + bz;
+            return Radiance.polygon(c, 4, NX[k], NY[k], NZ[k], clip);
         }
 
         /** Whether the straight path from (ax, ay, az) to the receiver crosses no opaque block, the receiver's own block left out. */

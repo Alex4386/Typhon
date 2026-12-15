@@ -330,6 +330,59 @@ public class DisplayGameTest {
         helper.succeed();
     }
 
+    @GameTest
+    public void aCurtainOfFireIsOneGlowingDisplayPerSegmentForAVanillaClient(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        WorldRuntime runtime = TyphonMod.dimension(level).runtime();
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        Capture plainLink = new Capture();
+        ServerPlayer plain = player(level, plainLink, "curtain-vanilla");
+        ServerPlayer mod = helper.makeMockServerPlayerInLevel();
+        // its own drawer on the world's displays: the runtime's own takes down what no erupting vent gives it
+        me.alex4386.typhon.core.products.FountainDisplay draw = new me.alex4386.typhon.core.products.FountainDisplay(runtime.displays, runtime.settings);
+        try {
+            for (ServerPlayer p : new ServerPlayer[] {plain, mod}) {
+                p.teleportTo(level, origin.getX() + 0.5, origin.getY() + 2, origin.getZ() - 20.5, Set.of(), 0, 0, true);
+            }
+            FabricInspect.hello(mod, VisualProtocol.VERSION);
+            for (long t = 0; t < Displays.JOIN_GRACE_TICKS; t++) step(server, runtime);
+            plainLink.sent.clear();
+            // three segments of 4 blocks along a strike of 0.6435 rad, a fountain 12 blocks high
+            java.util.List<me.alex4386.typhon.core.products.FountainDisplay.Part> parts = new java.util.ArrayList<>();
+            for (int i = -1; i <= 1; i++)
+                parts.add(new me.alex4386.typhon.core.products.FountainDisplay.Part(origin.getX() + 0.5 + i * 3.2, origin.getZ() + 0.5 + i * 2.4, 4, 0.5));
+            draw.fountain("test/rift", me.alex4386.typhon.core.products.FountainDisplay.curtain(parts, Math.atan2(3, 4), origin.getY() + 1, 12,
+                    draw.cap()), runtime.tickCount());
+            draw.end();
+            step(server, runtime);
+            helper.assertTrue(FabricDisplays.shownCount(plain.getUUID()) == 3, "the vanilla client has one display per segment: "
+                    + FabricDisplays.shownCount(plain.getUUID()));
+            helper.assertTrue(FabricDisplays.shownCount(mod.getUUID()) == 0, "the mod client has none: it draws particles");
+            Sorted seen = new Sorted();
+            for (Packet<?> p : plainLink.sent) seen.add(server, p, i -> seen.ids.set.contains(i));
+            helper.assertTrue(seen.spawns.size() == 3, "spawned as three: " + seen.spawns.size());
+            for (Packet<?> spawn : seen.spawns) {
+                ClientboundAddEntityPacket add = null;
+                for (Packet<?> s : ((ClientboundBundlePacket) spawn).subPackets()) if (s instanceof ClientboundAddEntityPacket a) add = a;
+                helper.assertTrue(add != null && add.getType() == net.minecraft.world.entity.EntityTypes.BLOCK_DISPLAY, "a block display");
+            }
+            // the eruption stops: no fountain in the next pass, and the displays go
+            draw.end();
+            step(server, runtime);
+            helper.assertTrue(FabricDisplays.shownCount(plain.getUUID()) == 0, "gone with the fountain");
+        } finally {
+            draw.end();
+            draw.end();
+            for (ServerPlayer p : new ServerPlayer[] {plain, mod}) {
+                FabricInspect.quit(p);
+                FabricDisplays.quit(p);
+                server.getPlayerList().remove(p);
+            }
+        }
+        helper.succeed();
+    }
+
     /**
      * One tick of the world, without a wall-time limit: the other game tests run in the same server at the
      * same time, and on a busy machine the planner's slice may not reach this test's player in the tick the

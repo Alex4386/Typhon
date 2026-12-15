@@ -275,6 +275,90 @@ class RadiantFieldTest {
         assertEquals(ratio[0], ratio[1], 0.02 * ratio[0], "1/d² with τ taken out");
     }
 
+    /** A fissure's curtain of {@code n} segments of {@code lengthM} along the strike (3-4-5 triangle), centred on (0, 0), its foot at y 100. */
+    static RadianceSources.Copy curtain(int n, double lengthM, double widthM, double heightM, double exitK) {
+        RadianceSources.Copy copy = new RadianceSources.Copy();
+        double strike = Math.atan2(3, 4), bm = SCALE.metresPerBlock();
+        for (int i = 0; i < n; i++) {
+            double along = (i - (n - 1) / 2.0) * lengthM / bm;
+            int ends = (i == 0 ? RadianceSources.Copy.Curtain.OPEN_START : 0) | (i == n - 1 ? RadianceSources.Copy.Curtain.OPEN_END : 0);
+            copy.curtains.add(new RadianceSources.Copy.Curtain(along * 0.8, 100, along * 0.6, lengthM, widthM, strike, ends, heightM, exitK, AIR_C,
+                    SCALE));
+        }
+        return copy;
+    }
+
+    @Test
+    void aCurtainOfFireIsHotterBesideItThanOffItsEndAndSumsAsACylinderOfItsArea() {
+        int n = 5;
+        double length = 40, width = 2, height = 100, exitK = 1373, bm = SCALE.metresPerBlock();
+        RadianceSources.Copy copy = curtain(n, length, width, height, exitK);
+        RadianceSources src = RadianceSources.build(copy);
+        // stacked about square: 40, 40 and 20 m high, five times
+        assertEquals(15, src.elements());
+        double area = 0;
+        for (int i = 0; i < src.elements(); i++) {
+            assertEquals(RadianceSources.CURTAIN, src.type[i]);
+            area += src.area[i];
+        }
+        // both faces, the two open ends and the top: inner ends touch the next segment
+        double lateral = 2 * n * length * height + 2 * width * height;
+        assertEquals(lateral + n * length * width, area, 1e-6);
+        RadiantField.Tracer tracer = new RadiantField.Tracer(src, new Long2ObjectOpenHashMap<>(), null, true);
+        double midY = 100 + height / 2 / bm, cos = 0.8, sin = 0.6, half = n * length / 2 / bm;
+
+        // beside the middle against off its end, the same distance from the curtain
+        for (double d : new double[] {20, 100, 400}) {
+            double b = d / bm;
+            double beside = tracer.at(-sin * b, midY, cos * b, AIR_C, HUMIDITY).skinWPerM2();
+            double end = tracer.at(cos * (half + b), midY, sin * (half + b), AIR_C, HUMIDITY).skinWPerM2();
+            System.out.printf("curtain %.0f m beside: %.0f W/m², %.0f m off its end: %.0f W/m²%n", d, beside, d, end);
+            assertTrue(beside > 2 * end, d + " m: beside " + beside + ", end " + end);
+        }
+
+        // far off, around the curtain at its middle height: the mean is a cylinder's of the same emitting area
+        RadianceSources.Copy pipe = new RadianceSources.Copy();
+        double radius = lateral / (2 * Math.PI * height);
+        pipe.vents.add(new RadianceSources.Copy.Vent(0, 100, 0, radius, height, exitK, AIR_C, SCALE));
+        RadiantField.Tracer cylinder = new RadiantField.Tracer(RadianceSources.build(pipe), new Long2ObjectOpenHashMap<>(), null, true);
+        double ring = 3000 / bm, sumCurtain = 0, sumCylinder = 0;
+        int around = 72;
+        for (int k = 0; k < around; k++) {
+            double a = 2 * Math.PI * (k + 0.5) / around;
+            // the pipe's cylinder stands on the middle of block (0, 0)
+            sumCurtain += tracer.at(ring * Math.cos(a), midY, ring * Math.sin(a), AIR_C, HUMIDITY).skinWPerM2();
+            sumCylinder += cylinder.at(0.5 + ring * Math.cos(a), midY, 0.5 + ring * Math.sin(a), AIR_C, HUMIDITY).skinWPerM2();
+        }
+        System.out.printf("3 km around: curtain %.3f W/m², cylinder of r %.1f m %.3f W/m² (mean)%n", sumCurtain / around, radius,
+                sumCylinder / around);
+        // stated tolerance: 3 %, the ring's 72 samples of |cos φ| and the stacking of the curtain
+        assertEquals(sumCylinder, sumCurtain, 0.03 * sumCylinder);
+    }
+
+    @Test
+    void aCurtainsNearAndFarFormsMeetAndItsInsideSeesItAllAround() {
+        double length = 40, height = 40, exitK = 1373, bm = SCALE.metresPerBlock();
+        RadianceSources src = RadianceSources.build(curtain(1, length, 2, height, exitK));
+        assertEquals(1, src.elements());
+        RadiantField.Tracer tracer = new RadiantField.Tracer(src, new Long2ObjectOpenHashMap<>(), null, true);
+        double midY = 100 + height / 2 / bm;
+        // the near form is exact within 3 sides (120 m); beyond it the far form takes over. They meet there to within
+        // the far form's own error for a square seen from 3 sides off, about 3.5 % high (stated tolerance 5 %)
+        double near = 119.9 / bm, far = 120.1 / bm;
+        double qNear = tracer.at(-0.6 * near, midY, 0.8 * near, AIR_C, HUMIDITY).skinWPerM2();
+        double qFar = tracer.at(-0.6 * far, midY, 0.8 * far, AIR_C, HUMIDITY).skinWPerM2();
+        System.out.printf("curtain face-on at 120 m: near form %.1f, far form %.1f W/m²%n", qNear, qFar);
+        assertEquals(qNear, qFar, 0.05 * qNear);
+        assertTrue(qFar >= qNear, "the far form is the upper one");
+        // close to its face it is nearly a plane: almost all of E
+        double e = Radiance.netExitance(new RadianceSources.Copy().surface.emissivity, exitK, AIR_C + Radiance.ZERO_C);
+        double close = 1.5 / bm;
+        double q = tracer.at(-0.6 * close, midY, 0.8 * close, AIR_C, HUMIDITY).skinWPerM2();
+        assertTrue(q > 0.9 * e && q <= e * (1 + 1e-9), "1.5 m off the face: " + q + " of " + e);
+        RadiantField.Flux inside = tracer.at(0, midY, 0, AIR_C, HUMIDITY);
+        for (double face : inside.facesWPerM2()) assertEquals(e, face, 1e-9 * e);
+    }
+
     @Test
     void anUnloadedChunkDropsOnlyItsOwnCopies() {
         RadiantSections store = new RadiantSections(k -> {});

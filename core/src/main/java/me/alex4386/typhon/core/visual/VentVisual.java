@@ -58,7 +58,34 @@ public record VentVisual(String name, double x, double y, double z, float crater
      */
     public record PlumePoint(float dx, float dy, float dz, float radius, float ashKgPerM3) {}
 
-    public record Fountain(float height, float massRateKgPerS, float temperatureC) {}
+    /**
+     * The lava fountain or jet. A pipe's rises from the vent; a fissure's is a curtain of fire, one piece
+     * per segment of the fissure that carries flow, each as high as the fountain.
+     *
+     * @param height in blocks from the vent's top
+     * @param segments a fissure's segments, none for a pipe; at most 255
+     */
+    public record Fountain(float height, float massRateKgPerS, float temperatureC, List<CurtainSegment> segments) {
+        public Fountain {
+            segments = List.copyOf(segments);
+            if (segments.size() > 255) throw new IllegalArgumentException("more than 255 fountain segments");
+        }
+
+        /** A pipe's fountain. */
+        public Fountain(float height, float massRateKgPerS, float temperatureC) {
+            this(height, massRateKgPerS, temperatureC, List.of());
+        }
+    }
+
+    /**
+     * One segment of a fissure's curtain of fire.
+     *
+     * @param dx,dz its middle, in blocks from the vent
+     * @param share of the fissure's flow it carries
+     * @param halfLength half its length along the strike (blocks)
+     * @param strike direction of the strike: along (cos, sin) in (x, z) (radians)
+     */
+    public record CurtainSegment(float dx, float dz, float share, float halfLength, float strike) {}
 
     /** The head of a pyroclastic density current. */
     public record PdcFront(float dx, float dy, float dz, float radius, float temperatureC) {}

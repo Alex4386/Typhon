@@ -156,4 +156,40 @@ class VisualFeedTest {
             assertEquals(vent.y() + 1, drawn.y(), 1e-9, "the vent is drawn on its own height");
         }
     }
+
+    /** A fissure's fountain lists its segments (P10d): each one's middle from the vent, share, half length and the strike; a pipe's none. */
+    @Test
+    void aFissureVentsFountainListsItsSegments() throws IOException {
+        try (RuntimeRig rig = new RuntimeRig(24)) {
+            var vent = rig.volcano.mainVent();
+            rig.tick(20);
+            rig.volcano.startGuided(vent.name(), me.alex4386.typhon.core.physics.EruptionClassifier.Style.HAWAIIAN, Double.NaN, 3600);
+            me.alex4386.typhon.core.plumbing.ConduitState c = rig.volcano.plumbing.conduit(vent.name());
+            for (int i = 0; i < 400 && (c.lastOutput == null || !(c.lastOutput.fountainHeightM > 0)); i++) rig.tick(1);
+            assertTrue(c.system.erupting && c.lastOutput.fountainHeightM > 0, "a Hawaiian fountain");
+            VentVisual.Fountain pipe = rig.runtime.feed.state(rig.volcano, 0, 0, 1).vents().get(0).fountain();
+            assertNotNull(pipe);
+            assertTrue(pipe.segments().isEmpty(), "a pipe's fountain has no segments");
+
+            double strike = Math.atan2(3, 4), mpb = rig.volcano.scale().horizontalMetresPerBlock();
+            me.alex4386.typhon.core.plumbing.FissureSegments.lay(c, strike, 4 * mpb, 4, 0.5, 1, 0.5);
+            VentVisual drawn = rig.runtime.feed.state(rig.volcano, 0, 0, 1).vents().get(0);
+            java.util.List<VentVisual.CurtainSegment> segments = drawn.fountain().segments();
+            assertEquals(3, segments.size());
+            double shares = 0;
+            for (int i = 0; i < 3; i++) {
+                VentVisual.CurtainSegment s = segments.get(i);
+                assertEquals((i - 1) * 4 * 0.8, s.dx(), 1e-5, "segment " + i + " along the strike, from the vent's top centre");
+                assertEquals((i - 1) * 4 * 0.6, s.dz(), 1e-5);
+                assertEquals(2, s.halfLength(), 1e-5);
+                assertEquals(strike, s.strike(), 1e-6);
+                shares += s.share();
+            }
+            assertEquals(1, shares, 1e-6);
+            // the flow splits as w³: the middle slot, twice as wide, carries eight times as much
+            assertEquals(8, segments.get(1).share() / segments.get(0).share(), 1e-4);
+            assertEquals(drawn, ((VolcanoVisual) VisualProtocol.decode(VisualProtocol.encode(new VolcanoVisual("v", 1, java.util.List.of(drawn)))))
+                    .vents().get(0), "and on the wire");
+        }
+    }
 }

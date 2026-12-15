@@ -416,7 +416,7 @@ public final class VisualFeed {
             float temperature = (float) magma.temperatureC();
             VentVisual.Plume plume = erupting && out.column != null ? plume(out, c, plumbing, scale) : null;
             VentVisual.Fountain fountain = erupting && out.fountainHeightM > 0 ? new VentVisual.Fountain(
-                    (float) scale.metresToBlocks(out.fountainHeightM), (float) out.fountainKgPerS, temperature) : null;
+                    (float) scale.metresToBlocks(out.fountainHeightM), (float) out.fountainKgPerS, temperature, curtain(c, vent, scale)) : null;
             EruptionClassifier.Style style = erupting ? c.system.classifier.style() : null;
             int floor = volcano.ventFloor(vent);
             VentExtras extra = ventExtras;
@@ -438,6 +438,23 @@ public final class VisualFeed {
                     plume, fountain, List.copyOf(extra.pdcs), cells));
         }
         return new VolcanoVisual(volcano.name(), tick, vents);
+    }
+
+    /**
+     * A fissure's curtain of fire (P10d): each segment that carries flow, from the vent's top centre, with
+     * its share, half its length and the strike. None for a pipe. At most 255, the wire's count.
+     */
+    static List<VentVisual.CurtainSegment> curtain(ConduitState c, WorldVolcano.Vent vent, GeoScale scale) {
+        List<me.alex4386.typhon.core.plumbing.Segment> segments = c.segments();
+        if (segments.isEmpty()) return List.of();
+        List<VentVisual.CurtainSegment> out = new ArrayList<>(Math.min(255, segments.size()));
+        for (me.alex4386.typhon.core.plumbing.Segment s : segments) {
+            double share = c.share(s);
+            if (!(share > 0) || out.size() == 255) continue;
+            out.add(new VentVisual.CurtainSegment((float) (s.x - (vent.x() + 0.5)), (float) (s.z - (vent.z() + 0.5)), (float) share,
+                    (float) scale.metresToBlocks(s.lengthM / 2), (float) c.strikeRad));
+        }
+        return out;
     }
 
     /** The client message of a section of {@code palette.cells}, built once per change of the section ({@code tick} holds its stamp). */

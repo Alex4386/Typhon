@@ -206,6 +206,52 @@ public final class Radiance {
         return (Math.atan(1 / cx) - cx / y * Math.atan(1 / y)) / (2 * Math.PI);
     }
 
+    /**
+     * From a receiving element at the origin, unit normal n, to a flat polygon: the contour form
+     * F = |Σ θ_i n · ĝ_i| / 2π. Edge i runs from v_i to v_{i+1}; θ_i is the angle it spans as seen from
+     * the element, and ĝ_i the unit normal of the plane through the element and the edge (the textbook
+     * contour-integral form, not taken from a paper read here; checked against B-3 and B-4 in the tests).
+     * The part of the polygon behind the element's plane is clipped off first: it is not seen.
+     *
+     * @param v       the corners relative to the element, x y z interleaved, in order around the polygon
+     * @param n       corners in {@code v}
+     * @param scratch at least 3 (n + 1) doubles, overwritten
+     */
+    public static double polygon(double[] v, int n, double nx, double ny, double nz, double[] scratch) {
+        // clip to n · p ≥ 0: a convex cut adds at most one corner
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+            double ax = v[3 * i], ay = v[3 * i + 1], az = v[3 * i + 2], bx = v[3 * j], by = v[3 * j + 1], bz = v[3 * j + 2];
+            double sa = nx * ax + ny * ay + nz * az, sb = nx * bx + ny * by + nz * bz;
+            if (sa >= 0) {
+                scratch[3 * m] = ax;
+                scratch[3 * m + 1] = ay;
+                scratch[3 * m + 2] = az;
+                m++;
+            }
+            if ((sa >= 0) != (sb >= 0)) {
+                double t = sa / (sa - sb);
+                scratch[3 * m] = ax + t * (bx - ax);
+                scratch[3 * m + 1] = ay + t * (by - ay);
+                scratch[3 * m + 2] = az + t * (bz - az);
+                m++;
+            }
+        }
+        if (m < 3) return 0;
+        double sum = 0;
+        for (int i = 0; i < m; i++) {
+            int j = (i + 1) % m;
+            double ax = scratch[3 * i], ay = scratch[3 * i + 1], az = scratch[3 * i + 2];
+            double bx = scratch[3 * j], by = scratch[3 * j + 1], bz = scratch[3 * j + 2];
+            double cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+            double c = Math.sqrt(cx * cx + cy * cy + cz * cz);
+            if (!(c > 0)) continue;
+            sum += Math.atan2(c, ax * bx + ay * by + az * bz) * (nx * cx + ny * cy + nz * cz) / c;
+        }
+        return Math.min(1, Math.abs(sum) / (2 * Math.PI));
+    }
+
     /** B-12: from an element to a coaxial parallel disc of radius r at distance h: r² / (h² + r²). */
     public static double coaxialDisc(double h, double r) {
         return r * r / (h * h + r * r);

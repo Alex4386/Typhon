@@ -52,7 +52,8 @@ import java.util.List;
  *                            umbrellaRadius umbrellaThickness windX windZ steamShare
  *                            extinctionM2PerKg metresPerBlock,
  *                            u8 n, point* = f32 dx dy dz radius ashKgPerM3]     if flags & 2
- *                    [fountain: f32 height massRate temperature]              if flags & 4
+ *                    [fountain: f32 height massRate temperature,
+ *                               u8 n, segment* = f32 dx dz share halfLength strike] if flags & 4
  *                    u16 n, pdc*    = f32 dx dy dz radius temperature
  *                    i32 n, cell*   = i16 dx dy dz, u8 thickness*16, u8 temperature/8, u8 crust*255
  * flags            = 1 erupting | 2 plume | 4 fountain
@@ -68,7 +69,7 @@ import java.util.List;
 public final class VisualProtocol {
     /** Plugin-message channel / custom-payload id. */
     public static final String CHANNEL = "typhon:visual";
-    public static final int VERSION = 9;
+    public static final int VERSION = 10;
     /** The longest piece sent in one plugin message or payload; anything longer is split into PARTs. */
     public static final int PART_BYTES = 32 * 1024;
     /** The longest message a {@link Reassembler} puts together. */
@@ -81,7 +82,7 @@ public final class VisualProtocol {
     /** Highest message type. */
     public static final int TYPES = 14;
     private static final int ERUPTING = 1, PLUME = 2, FOUNTAIN = 4;
-    private static final int POINT_BYTES = 20, PDC_BYTES = 20, LAUNCH_BYTES = 12 + 2 + 12 * 4 + 2, CELL_BYTES = 6 + 3;
+    private static final int POINT_BYTES = 20, SEGMENT_BYTES = 20, PDC_BYTES = 20, LAUNCH_BYTES = 12 + 2 + 12 * 4 + 2, CELL_BYTES = 6 + 3;
     private static final EruptionClassifier.Style[] STYLES = EruptionClassifier.Style.values();
 
     private VisualProtocol() {}
@@ -541,7 +542,11 @@ public final class VisualProtocol {
             out.writeByte(pl.centreline().size());
             for (PlumePoint p : pl.centreline()) floats(out, p.dx(), p.dy(), p.dz(), p.radius(), p.ashKgPerM3());
         }
-        if (v.fountain() != null) floats(out, v.fountain().height(), v.fountain().massRateKgPerS(), v.fountain().temperatureC());
+        if (v.fountain() != null) {
+            floats(out, v.fountain().height(), v.fountain().massRateKgPerS(), v.fountain().temperatureC());
+            out.writeByte(v.fountain().segments().size());
+            for (VentVisual.CurtainSegment c : v.fountain().segments()) floats(out, c.dx(), c.dz(), c.share(), c.halfLength(), c.strike());
+        }
         out.writeShort(count(v.pdcs()));
         for (PdcFront p : v.pdcs()) floats(out, p.dx(), p.dy(), p.dz(), p.radius(), p.temperatureC());
         out.writeInt(v.lava().size());
@@ -578,7 +583,15 @@ public final class VisualProtocol {
             }
             plume = new Plume(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12], line);
         }
-        Fountain fountain = (flags & FOUNTAIN) == 0 ? null : new Fountain(in.readFloat(), in.readFloat(), in.readFloat());
+        Fountain fountain = null;
+        if ((flags & FOUNTAIN) != 0) {
+            float height = in.readFloat(), rate = in.readFloat(), temperature = in.readFloat();
+            int segments = length(in.readUnsignedByte(), SEGMENT_BYTES, buffer);
+            List<VentVisual.CurtainSegment> curtain = new ArrayList<>(segments);
+            for (int i = 0; i < segments; i++)
+                curtain.add(new VentVisual.CurtainSegment(in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat()));
+            fountain = new Fountain(height, rate, temperature, curtain);
+        }
 
         // a count is checked against the bytes left before anything is allocated for it
         int n = length(in.readUnsignedShort(), PDC_BYTES, buffer);

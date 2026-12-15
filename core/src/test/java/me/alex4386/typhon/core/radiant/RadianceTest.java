@@ -293,4 +293,24 @@ class RadianceTest {
         // Flynn's channel near a fountain: over 140 kW/m² (p. 155)
         assertTrue(e > 140e3, "channel: " + e);
     }
+
+    @Test
+    void thePolygonFormMatchesB3AndB4AndClipsWhatIsBehind() {
+        double[] scratch = new double[15];
+        // B-3: a parallel rectangle a × b at c, the normal through a corner
+        double a = 3, b = 2, c = 1.5;
+        double[] parallel = {0, 0, c, a, 0, c, a, b, c, 0, b, c};
+        assertEquals(Radiance.parallelCorner(a, b, c), Radiance.polygon(parallel, 4, 0, 0, 1, scratch), 1e-12, "B-3");
+        // B-4: a perpendicular rectangle, a along the element's normal (up), b wide, c away, one bottom corner in line
+        double[] wall = {0, 0, c, b, 0, c, b, a, c, 0, a, c};
+        assertEquals(Radiance.perpendicularCorner(a, b, c), Radiance.polygon(wall, 4, 0, 1, 0, scratch), 1e-12, "B-4");
+        // the same wall reaching as far below the element's plane: the half behind it is not seen
+        double[] through = {0, -a, c, b, -a, c, b, a, c, 0, a, c};
+        assertEquals(Radiance.perpendicularCorner(a, b, c), Radiance.polygon(through, 4, 0, 1, 0, scratch), 1e-12, "clipped");
+        // wholly behind: nothing; the corners' order does not matter
+        double[] behind = {0, -1, c, b, -1, c, b, -a, c, 0, -a, c};
+        assertEquals(0, Radiance.polygon(behind, 4, 0, 1, 0, scratch));
+        double[] reversed = {0, b, c, a, b, c, a, 0, c, 0, 0, c};
+        assertEquals(Radiance.parallelCorner(a, b, c), Radiance.polygon(reversed, 4, 0, 0, 1, scratch), 1e-12, "reversed");
+    }
 }

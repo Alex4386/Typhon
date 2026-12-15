@@ -16,8 +16,10 @@ import java.util.List;
  *
  * <ul>
  *   <li><b>Elements</b>: the top of a molten lava column, the top of a hot deposit column, and the
- *       segments of an erupting vent's fountain. Each with its centre in blocks, its net exitance E and
- *       its area. An element under {@link Radiance#Q_FLOOR} is left out.
+ *       segments of an erupting vent's fountain: a pipe's a cylinder in slices one block high, a
+ *       fissure's a curtain per segment along the strike (a thin box, P10d) in stacked pieces. Each with
+ *       its centre in blocks, its net exitance E and its area. An element under {@link Radiance#Q_FLOOR}
+ *       is left out.
  *   <li><b>Patches</b>: the {@link SurfaceModel} cells of 4 × 4 blocks, each with its summed power, its
  *       power-weighted centre and the largest E inside.
  *   <li>A two-level power grid over the patches: per chunk, and per 8 × 8 chunks, each with its total
@@ -27,7 +29,7 @@ import java.util.List;
  * Positions are blocks; lengths become real metres by the element's own {@link GeoScale}.
  */
 public final class RadianceSources {
-    static final byte CELL = 0, COLUMN = 1, SEGMENT = 2;
+    static final byte CELL = 0, COLUMN = 1, SEGMENT = 2, CURTAIN = 3;
     /** Blocks per patch side as a shift (the surface model's cell), and the grid levels above it. */
     static final int PATCH_SHIFT = SurfaceModel.SHIFT, CHUNK_SHIFT = 4, COARSE_SHIFT = 7;
 
@@ -40,9 +42,21 @@ public final class RadianceSources {
 
         record Vent(int x, int topY, int z, double radiusM, double heightM, double exitK, double airC, GeoScale scale) {}
 
+        /**
+         * One segment of a fissure's fountain (P10d): a curtain from the floor of its column, {@code lengthM}
+         * along the strike (cos, sin) in (x, z) and {@code thicknessM} across, centred on (x, z) in blocks.
+         * {@code openEnds}: {@link #OPEN_START} (at −along), {@link #OPEN_END} (at +along), where no other
+         * segment of the fissure goes on.
+         */
+        public record Curtain(double x, int topY, double z, double lengthM, double thicknessM, double strikeRad, int openEnds, double heightM,
+                double exitK, double airC, GeoScale scale) {
+            public static final int OPEN_START = 1, OPEN_END = 2, OPEN_BOTH = 3;
+        }
+
         final ArrayList<Cell> cells = new ArrayList<>();
         final ArrayList<Column> columns = new ArrayList<>();
         final ArrayList<Vent> vents = new ArrayList<>();
+        final ArrayList<Curtain> curtains = new ArrayList<>();
         /** The world's clock when the copy began (s), the ledger's ground diffusivity (m²/s), and the deposits' surface. */
         double clockS, diffusivity;
         LavaConfig surface = new LavaConfig();
@@ -58,6 +72,10 @@ public final class RadianceSources {
         public int vents() {
             return vents.size();
         }
+
+        public int curtains() {
+            return curtains.size();
+        }
     }
 
     public static final RadianceSources EMPTY = build(new Copy());
@@ -70,8 +88,14 @@ public final class RadianceSources {
     /** Net exitance (W/m²), radiating area (m²; the lateral area of a fountain segment), segment radius and height (m). */
     final double[] e, area, radiusM, heightM;
     final int[] scale;
-    /** Whether a fountain segment is the top one of its vent: its upper end is open and radiates as a disc. */
+    /** Whether a fountain segment is the top one of its vent: its upper end is open and radiates as a disc (a curtain's as a rectangle). */
     final boolean[] cap;
+    /**
+     * Of a curtain element: half its length along the strike (m; {@link #radiusM} holds half its
+     * thickness), the strike's (cos, sin) in (x, z), and which ends are open ({@link Copy.Curtain#OPEN_START}, {@link Copy.Curtain#OPEN_END}).
+     */
+    final double[] halfLengthM, strikeX, strikeZ;
+    final byte[] ends;
     final GeoScale[] scales;
 
     // ---- the three levels: patches (0), chunks (1), coarse cells (2) ----
@@ -94,11 +118,14 @@ public final class RadianceSources {
         ArrayList<GeoScale> scaleList = new ArrayList<>();
         int n = copy.cells.size() + copy.columns.size();
         for (Copy.Vent v : copy.vents) n += (int) Math.ceil(v.heightM / v.scale.metresPerBlock());
+        for (Copy.Curtain c : copy.curtains) n += (int) Math.ceil(c.heightM / curtainStepM(c));
         byte[] t = new byte[n];
         double[] x = new double[n], y = new double[n], z = new double[n], ee = new double[n], a = new double[n], r = new double[n],
                 h = new double[n];
         int[] s = new int[n];
         boolean[] c0 = new boolean[n];
+        double[] hl = new double[n], sx0 = new double[n], sz0 = new double[n];
+        byte[] en = new byte[n];
         int m = 0;
         for (Copy.Cell c : copy.cells) {
             double air = c.airC + Radiance.ZERO_C;
@@ -153,6 +180,35 @@ public final class RadianceSources {
                 s[m++] = si;
             }
         }
+        for (Copy.Curtain c : copy.curtains) {
+            double exitance = Radiance.netExitance(surface.emissivity, c.exitK, c.airC + Radiance.ZERO_C);
+            if (!(exitance >= Radiance.Q_FLOOR) || !(c.lengthM > 0) || !(c.thicknessM > 0)) continue;
+            // stacked elements about as tall as the segment is long, the last what is left: they add up to the curtain
+            double bm = c.scale.metresPerBlock(), step = curtainStepM(c), cos = Math.cos(c.strikeRad), sin = Math.sin(c.strikeRad);
+            int stack = (int) Math.ceil(c.heightM / step), si = index(scaleIndex, scaleList, c.scale);
+            for (int i = 0; i < stack; i++) {
+                double dh = Math.min(step, c.heightM - i * step);
+                if (!(dh > 0)) continue;
+                t[m] = CURTAIN;
+                x[m] = c.x;
+                y[m] = c.topY + (i * step + dh / 2) / bm;
+                z[m] = c.z;
+                ee[m] = exitance;
+                r[m] = c.thicknessM / 2;
+                h[m] = dh;
+                hl[m] = c.lengthM / 2;
+                sx0[m] = cos;
+                sz0[m] = sin;
+                en[m] = (byte) c.openEnds;
+                // both faces, and the ends that are open
+                a[m] = 2 * c.lengthM * dh + Integer.bitCount(c.openEnds & 3) * c.thicknessM * dh;
+                if (i == stack - 1) {
+                    c0[m] = true;
+                    a[m] += c.lengthM * c.thicknessM;
+                }
+                s[m++] = si;
+            }
+        }
         scales = scaleList.toArray(new GeoScale[0]);
         double least = Double.POSITIVE_INFINITY;
         for (GeoScale g : scales) least = Math.min(least, g.metresPerBlock());
@@ -189,6 +245,10 @@ public final class RadianceSources {
         heightM = new double[m];
         scale = new int[m];
         cap = new boolean[m];
+        halfLengthM = new double[m];
+        strikeX = new double[m];
+        strikeZ = new double[m];
+        ends = new byte[m];
         for (int i = 0; i < m; i++) {
             int j = at[patchOfElement[i]]++;
             type[j] = t[i];
@@ -201,6 +261,10 @@ public final class RadianceSources {
             heightM[j] = h[i];
             scale[j] = s[i];
             cap[j] = c0[i];
+            halfLengthM[j] = hl[i];
+            strikeX[j] = sx0[i];
+            strikeZ[j] = sz0[i];
+            ends[j] = en[i];
         }
         patchScale = new int[patches];
         planarPower = new double[patches];
@@ -222,12 +286,19 @@ public final class RadianceSources {
                 sy += w * ey[j];
                 sz += w * ez[j];
                 most = Math.max(most, e[j]);
-                double half = type[j] == SEGMENT ? radiusM[j] / scales[scale[j]].metresPerBlock() : 0.5;
-                bx0 = Math.min(bx0, ex[j] - half);
-                bx1 = Math.max(bx1, ex[j] + half);
-                bz0 = Math.min(bz0, ez[j] - half);
-                bz1 = Math.max(bz1, ez[j] + half);
-                if (type[j] != SEGMENT) {
+                double hx, hz;
+                if (type[j] == CURTAIN) {
+                    double bm = scales[scale[j]].metresPerBlock();
+                    hx = (Math.abs(strikeX[j]) * halfLengthM[j] + Math.abs(strikeZ[j]) * radiusM[j]) / bm;
+                    hz = (Math.abs(strikeZ[j]) * halfLengthM[j] + Math.abs(strikeX[j]) * radiusM[j]) / bm;
+                } else {
+                    hx = hz = type[j] == SEGMENT ? radiusM[j] / scales[scale[j]].metresPerBlock() : 0.5;
+                }
+                bx0 = Math.min(bx0, ex[j] - hx);
+                bx1 = Math.max(bx1, ex[j] + hx);
+                bz0 = Math.min(bz0, ez[j] - hz);
+                bz1 = Math.max(bz1, ez[j] + hz);
+                if (!fountain(type[j])) {
                     planar += w;
                     tx += w * ex[j];
                     ty += w * ey[j];
@@ -307,6 +378,20 @@ public final class RadianceSources {
         long[] out = new long[n];
         for (int p = 0; p < n; p++) out[p] = keys.get(p);
         return out;
+    }
+
+    /** Whether an element is part of a fountain (a pipe's segment or a curtain's), not a top. */
+    static boolean fountain(byte type) {
+        return type == SEGMENT || type == CURTAIN;
+    }
+
+    /**
+     * Height of a curtain's stacked elements (m): about as tall as the segment is long, so each is
+     * about square and its one shielding ray stands for no more than its pipe's would over a segment's
+     * length; at least one block (chosen).
+     */
+    static double curtainStepM(Copy.Curtain c) {
+        return Math.max(c.scale.metresPerBlock(), c.lengthM);
     }
 
     private static int index(IdentityHashMap<GeoScale, Integer> index, List<GeoScale> list, GeoScale scale) {

@@ -122,6 +122,16 @@ public class TyphonGameTest {
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         VisualPayload.CODEC.encode(buf, new VisualPayload(visual));
         helper.assertTrue(VisualProtocol.decode(VisualPayload.CODEC.decode(buf).data()).equals(visual), "payload round trip");
+        // a fissure's curtain of fire carries its segments (protocol 10)
+        VentVisual rift = new VentVisual("rift", main.x(), main.y(), main.z(), 1, true, null, main.unrest(), null,
+                new VentVisual.Fountain(40, 3e6f, 1150, java.util.List.of(new VentVisual.CurtainSegment(-8, -6, 0.25f, 5, 0.6435f),
+                        new VentVisual.CurtainSegment(0, 0, 0.5f, 5, 0.6435f), new VentVisual.CurtainSegment(8, 6, 0.25f, 5, 0.6435f))),
+                java.util.List.of(), java.util.List.of());
+        VolcanoVisual curtain = new VolcanoVisual(visual.volcano(), visual.tick(), java.util.List.of(rift));
+        FriendlyByteBuf curtainBuf = new FriendlyByteBuf(Unpooled.buffer());
+        VisualPayload.CODEC.encode(curtainBuf, new VisualPayload(curtain));
+        helper.assertTrue(VisualProtocol.VERSION == 10 && VisualProtocol.decode(VisualPayload.CODEC.decode(curtainBuf).data()).equals(curtain),
+                "fissure fountain round trip");
         me.alex4386.typhon.core.visual.BombsState bombs = new me.alex4386.typhon.core.visual.BombsState(
                 java.util.List.of(new me.alex4386.typhon.core.visual.BombsState.Air(10, new float[] {1.2f, 2, -1, 1.1f, 3, -1.5f})),
                 java.util.List.of(new me.alex4386.typhon.core.visual.BombsState.Launch(x, 70, z, 2, 0.3f, 1500, 1, 60, 0.2f, 1.5f, 8, -3, 1100, 4,
