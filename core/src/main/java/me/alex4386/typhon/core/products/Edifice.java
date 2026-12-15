@@ -90,9 +90,16 @@ public final class Edifice implements AgedListener, ProductsEngine.Phase {
         this.deposits = deposits;
     }
 
+    /** Whether a volcano's next eruption may be built: its bombs, ash and lava of the last one are all handed on. */
     @Override
     public boolean ready(long uid) {
-        return (bombs == null || bombs.idle(uid, VENT)) && (tephra == null || tephra.idle(uid, VENT));
+        return (bombs == null || bombs.idle(uid, VENT)) && (tephra == null || tephra.idle(uid, VENT)) && !laying(uid);
+    }
+
+    /** Whether a shield of a volcano is still queued or being laid. */
+    private boolean laying(long uid) {
+        for (Shield s : shields) if (s.uid == uid) return true;
+        return false;
     }
 
     @Override
@@ -123,19 +130,22 @@ public final class Edifice implements AgedListener, ProductsEngine.Phase {
         last.put(uid, lava);
         if (e.lavaKg() > 0) {
             lavaKg += e.lavaKg();
-            lay(lava, e.lavaKg());
+            lay(uid, lava, e.lavaKg());
         }
         pdcKg += e.pdcKg();
     }
 
     /** Lays {@code kg} of an eruption's lava as a shield: as far as it runs on the slope, or spreads on flat ground while it erupts. */
-    private void lay(Lava l, double kg) {
+    private void lay(long uid, Lava l, double kg) {
         double volume = kg / l.density, flux = volume / l.durationS;
         double length = Forecast.lavaLengthM(flux, l.viscosityPaS, l.density, l.sinSlope, l.widthM);
         double spread = spreadRadiusM(flux, l.viscosityPaS, l.density, l.durationS);
         double radius = Math.max(Math.max(length == length ? length : 0, spread), l.mpb / 2);
-        shields.addLast(new Shield(l.x, l.z, l.mpb, radius, kg, volume, l.silica));
+        shields.addLast(new Shield(uid, l.x, l.z, l.mpb, radius, kg, volume, l.silica));
     }
+
+    /** Clots that coalesced while a volcano's shield was being laid: laid as one shield once it is done (kg). */
+    private final java.util.LinkedHashMap<Long, Double> clotsOwed = new java.util.LinkedHashMap<>();
 
     /**
      * How far lava erupted at {@code fluxM3PerS} for {@code durationS} spreads on flat ground (m): the front of an
@@ -157,27 +167,43 @@ public final class Edifice implements AgedListener, ProductsEngine.Phase {
         return u >= 1 ? 0 : Math.cbrt(1 - u * u);
     }
 
-    /** Lava still to be laid on the raster (kg). */
+    /** Lava still to be laid on the raster (kg): in shields and clots waiting for their volcano's shield. */
     public double layingKg() {
         double sum = 0;
         for (Shield s : shields) sum += s.kg - s.laidKg;
+        for (double kg : clotsOwed.values()) sum += kg;
         return sum;
     }
 
-    /** Shields still being laid. */
+    /** Shields still being laid, and volcanoes with clots waiting for theirs. */
     public int shields() {
-        return shields.size();
+        return shields.size() + clotsOwed.size();
     }
 
     @Override
     public void step(double clockS, StepBudget budget) {
         // the bombs' clots that coalesced join their eruption's lava
+        // (they are added to the volcano's queued shield while it has not begun laying mass, or else wait for it: one shield
+        // per volcano at a time, however often clots coalesce)
         if (bombs != null) {
             for (var en : last.entrySet()) {
-                double kg = bombs.takeCoalesced(en.getKey(), VENT);
-                if (!(kg > 0)) continue;
-                clotsKg += kg;
-                lay(en.getValue(), kg);
+                long uid = en.getKey();
+                double kg = bombs.takeCoalesced(uid, VENT);
+                if (kg > 0) {
+                    clotsKg += kg;
+                    clotsOwed.merge(uid, kg, Double::sum);
+                }
+                Double owed = clotsOwed.get(uid);
+                if (owed == null) continue;
+                Shield open = null;
+                for (Shield sh : shields) if (sh.uid == uid) open = sh;
+                if (open != null && open.pass == 0) {
+                    open.add(owed, owed / en.getValue().density);
+                    clotsOwed.remove(uid);
+                } else if (open == null) {
+                    lay(uid, en.getValue(), owed);
+                    clotsOwed.remove(uid);
+                }
                 budget.work(1);
             }
         }
@@ -188,15 +214,22 @@ public final class Edifice implements AgedListener, ProductsEngine.Phase {
         }
     }
 
-    /** One eruption's lava, laid on the raster's chunks in two passes within the budget: the shares, then the mass. */
+    /**
+     * One eruption's lava, laid on the raster's chunks in two passes within the budget: the sum of the shares, then the
+     * mass, each chunk's share worked out again. Nothing is held per chunk: a shield costs the same memory however wide.
+     */
     private final class Shield {
+        final long uid;
         final int x, z, cx0, cz0, side;
-        final double mpb, radius, kg, m3, silica;
-        final double[] w;
+        final double mpb, radius, silica;
+        double kg, m3;
         double sum, laidKg, laidM3;
         int cursor, pass, lastIndex;
+        /** Narrower than the sub-samples: all of it in the vent's chunk. */
+        boolean point;
 
-        Shield(int x, int z, double mpb, double radius, double kg, double m3, double silica) {
+        Shield(long uid, int x, int z, double mpb, double radius, double kg, double m3, double silica) {
+            this.uid = uid;
             this.x = x;
             this.z = z;
             this.mpb = mpb;
@@ -209,7 +242,26 @@ public final class Edifice implements AgedListener, ProductsEngine.Phase {
             cz0 = Math.floorDiv((int) Math.floor(z + 0.5 - blocks), 16);
             int cx1 = Math.floorDiv((int) Math.ceil(x + 0.5 + blocks), 16), cz1 = Math.floorDiv((int) Math.ceil(z + 0.5 + blocks), 16);
             side = Math.max(cx1 - cx0, cz1 - cz0) + 1;
-            w = new double[side * side];
+        }
+
+        /** More lava of the same eruption, before any is laid. */
+        void add(double moreKg, double moreM3) {
+            kg += moreKg;
+            m3 += moreM3;
+        }
+
+        /** The profile summed over a chunk's sub-samples: its unnormalised share. */
+        double share(int i) {
+            if (point) return i == (Math.floorDiv(z, 16) - cz0) * side + Math.floorDiv(x, 16) - cx0 ? 1 : 0;
+            int cx = cx0 + i % side, cz = cz0 + i / side;
+            double share = 0;
+            for (int b = 0; b < SUB; b++) {
+                for (int a = 0; a < SUB; a++) {
+                    double sx = (cx << 4) + (a + 0.5) * 16.0 / SUB, sz = (cz << 4) + (b + 0.5) * 16.0 / SUB;
+                    share += profile(Math.hypot(sx - (x + 0.5), sz - (z + 0.5)) * mpb, radius);
+                }
+            }
+            return share;
         }
 
         /** True when all its lava is on the raster. */
@@ -219,38 +271,32 @@ public final class Edifice implements AgedListener, ProductsEngine.Phase {
                 while (cursor < n) {
                     if (budget.spent()) return false;
                     int i = cursor++;
-                    int cx = cx0 + i % side, cz = cz0 + i / side;
-                    double share = 0;
-                    for (int b = 0; b < SUB; b++) {
-                        for (int a = 0; a < SUB; a++) {
-                            double sx = (cx << 4) + (a + 0.5) * 16.0 / SUB, sz = (cz << 4) + (b + 0.5) * 16.0 / SUB;
-                            share += profile(Math.hypot(sx - (x + 0.5), sz - (z + 0.5)) * mpb, radius);
-                        }
-                    }
-                    w[i] = share;
+                    double share = share(i);
+                    if (share != 0) lastIndex = i;
                     sum += share;
                     budget.work(SUB * SUB / 4);
                 }
                 if (!(sum > 0)) {
-                    // narrower than the sub-samples: all of it in the vent's chunk
-                    java.util.Arrays.fill(w, 0);
-                    w[(Math.floorDiv(z, 16) - cz0) * side + Math.floorDiv(x, 16) - cx0] = sum = 1;
+                    point = true;
+                    sum = 1;
+                    lastIndex = (Math.floorDiv(z, 16) - cz0) * side + Math.floorDiv(x, 16) - cx0;
                 }
-                for (int k = 0; k < n; k++) if (w[k] != 0) lastIndex = k;
                 pass = 1;
                 cursor = 0;
             }
             while (cursor < n) {
                 if (budget.spent()) return false;
                 int i = cursor;
-                if (w[i] == 0) {
+                double w = share(i);
+                budget.work(SUB * SUB / 4);
+                if (w == 0) {
                     cursor++;
                     continue;
                 }
                 int cx = cx0 + i % side, cz = cz0 + i / side;
                 int tx = cx >> AshRaster.TILE_SHIFT - AshRaster.CELL_SHIFT, tz = cz >> AshRaster.TILE_SHIFT - AshRaster.CELL_SHIFT;
                 if (!ground.ready(tx, tz)) return false; // its region is being read
-                double share = w[i] / sum;
+                double share = w / sum;
                 // the last share takes what rounding left, so the raster holds exactly the lava's mass
                 boolean last = i == lastIndex;
                 double mk = last ? kg - laidKg : kg * share, mv = last ? m3 - laidM3 : m3 * share;
