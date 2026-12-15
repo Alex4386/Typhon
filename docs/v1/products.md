@@ -2299,8 +2299,73 @@ Full build and tick guard, 2026-12-15:
 - Budget: bombs share.
 - Tests: rampart along the strike; clastogenic share rises with accumulation rate.
 - Hosts: curtain-of-fire virtual displays per segment; mod particles.
-- Deletes: nothing.
+- Deletes: see the revision below.
 - Decisions: D26.
+
+Plan revised 2026-12-15 against the code at `a1b9638c` and the papers that could be read.
+
+- Already built by P3 and S8 (not to be built again):
+  - One line-source launcher per `Segment` (`BombField`, D26).
+  - Ductile clots coalesce into lava where they pile up faster than they freeze through, else
+    weld as spatter (`SCORIA`); cold clasts roll to `bombs.reposeAngle`. So ramparts along the
+    strike and the clastogenic split by pile-up rate exist for what reaches the launcher.
+  - Flank fissures: a dike follows the S8 stress field and, where its blade passes more than
+    `MAIN_VENT_BLOCKS` from the main vent, opens a flank vent laid out as segments
+    (`Plumbing.arrive`, `fissure`). There is no pressure threshold to add: that would be an
+    arbitrary switch. Guided and manual already hold the crater (`mode.selfErupting()`: no dike
+    opens a conduit by itself).
+- What is wrong or missing:
+  - Most fountain mass never reaches the launcher. `Conduit` books the fall-back it calls molten
+    straight to lava, by exp(−flight / cooling), the flight shortened by
+    exp(−M / `conduit.fountainOpacityRate`) (1e5 kg/s, no source). P3's deviation says P10 moves
+    it onto the launcher.
+  - The launcher cools every clast as if alone (crust δ = 2√(κt)). A dense fountain shields its
+    inside: Wilson & Head 1981 (fountain and deposit sections read closely, the ascent sections
+    skimmed; read the rest before the commit that uses it, D39; `WilsonHead1981-notes.md`)
+    give the obscuring depth of the clot cloud, Λ_c = 5 d ρ g^½ D^2.5 / (6 M) for a central vent
+    and Λ_f ∝ d ρ g^½ D^1.5 / (M/L) for a fissure (eqs. 64–67; the fissure constant is garbled in
+    the text copy, check the PDF). The cloud is optically thick where Λ < D/10; inside it clasts
+    land at magmatic temperature. This replaces the opacity rate. Its factors (10, F = 10, G = 2)
+    are the authors' order-of-magnitude choices: flag them.
+  - The conduit's split is also what names the style. `EruptionClassifier.style` calls an output
+    Strombolian where bombs ≥ lava + dome, and the style solver, `Forecast`, `CoarseSprint`,
+    `AgedProducts` and the hosts' lava feed (`EruptionDriver`, from `lavaM3PerS`) all read
+    `lavaKgPerS`. Booking every fountain clot as a bomb would turn Hawaiian fountains Strombolian.
+    So the conduit keeps an estimate of the hot share, now by the Wilson & Head criterion, for
+    naming and forecasting, and hands the fall-back to the launcher as its own rate. Only the
+    launcher decides where and how hot each clot lands. `lavaKgPerS` becomes the effused lava
+    alone (what the hosts feed at the vent); the classifier counts lava plus the fountain's hot
+    share as lava.
+  - Head & Wilson 1989 (terrestrial fountain structure) could not be fetched (ScienceDirect;
+    REQUESTS.md). Wilson & Head 1981 stands in; their cases are the checks below.
+  - A fissure that a user or guided mode opens is a pipe: `Plumbing.open` takes no shape, and
+    `vent.shape fissure` with `vent.fissure.length|angle` only draws a line on the hosts. So
+    guided and manual cannot "ask for a flank fissure" yet. P10 lays such a conduit out as
+    segments (the same elliptical opening as `fissure`), sized to the conduit the solver or the
+    user gives.
+  - Pele's hair: Shimozuru 1994 and Moune et al. 2007 are not available (Springer, ScienceDirect).
+    Duffield, Gibson & Heiken 1977 (USGS, read in full) give the 1–300 µm diameters, say hair forms
+    wherever low-viscosity clots meet strong air currents, and cite Isard 1971: streamers break
+    into droplets (tears) only under 10³ poise (100 Pa s). They give no mass share. So the glass
+    class is not a share of its own: it is the fluid (not brittle) fine fraction the conduit
+    already makes (`Conduit`'s Papale split, `VentOutput.grainMedianM`, σφ) below 300 µm, named
+    hair or tears by the exit viscosity against 100 Pa s (**verify**). It falls through the tephra
+    kernel like ash; on vanilla it is ash.
+  - Fountain radiance (P29) is one cylinder of the conduit's radius at the vent, also for a fissure;
+    and vanilla clients see no fountain at all (only Fabric draws `VentVisual.Fountain` as flame
+    particles at the vent).
+  - P3 deviation that stays unless cheap: trajectories use the ground under the conduit's vent for
+    every segment.
+- Budget: the shielding is worked out with each landing pattern (bombs share). Moving the molten
+  fall-back onto the launcher sends much more mass through the booking passes and `LavaField.add`;
+  the tick guard decides whether that fits, with a new "hawaiian fountain" scenario.
+- Checks against Wilson & Head 1981: Kīlauea Iki 1959 phases 1, 7, 12, 16 (3.3e5–1.2e6 kg/s,
+  fountains 300–440 m at 0.19–0.27 wt% water released); Heimaey 1973 (about 600 kg s⁻¹ m⁻¹,
+  50–100 m); Askja 1961 (about 9e3 kg s⁻¹ m⁻¹, 300–500 m). The hot share rises with M (or M/L)
+  and falls with clast size.
+- Deletes: `conduit.fountainOpacityRate` and the exp(−M / rate) shortening of the flight. The
+  lumped molten share stays only as the naming and forecast estimate; fall-back and column fall go
+  to the launcher whole.
 
 ### P11: PDC dense layer
 
