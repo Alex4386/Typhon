@@ -580,21 +580,29 @@ public final class Plumbing {
     /** A style solved again on a worker, and the decline of what it chose where that was asked for (else null). */
     record Resolved(StyleSolver.Result result, Decline decline) {}
 
-    /** Starts solving a conduit's style again on a worker, for the surroundings {@code env}. */
+    /**
+     * Starts solving a conduit's style again on a worker, for the surroundings {@code env}. One at a time:
+     * while one runs, none is started (surroundings that drift every step would queue a solve a step).
+     */
     private static void resolveLater(ConduitState c, VentEnvironment env, java.util.function.Supplier<Resolved> solve) {
+        if (c.resolving != null) return;
         c.resolvingFor = env;
         c.resolving = java.util.concurrent.CompletableFuture.supplyAsync(solve, me.alex4386.typhon.core.job.WorkerPool.shared());
     }
 
     /**
      * A style solved again on a worker that is done, if it was solved for the surroundings the conduit
-     * is in now; null otherwise (one solved for surroundings that changed again is dropped).
+     * is in now; null otherwise (one solved for surroundings that changed again is dropped, and the
+     * conduit is checked again for the surroundings it is in now).
      */
     private static Resolved resolved(ConduitState c, VentEnvironment env) {
         if (c.resolving == null || !c.resolving.isDone()) return null;
         java.util.concurrent.CompletableFuture<Resolved> done = c.resolving;
         c.resolving = null;
-        if (!env.equals(c.resolvingFor) || done.isCompletedExceptionally()) return null;
+        if (!env.equals(c.resolvingFor) || done.isCompletedExceptionally()) {
+            c.solvedFor = null;
+            return null;
+        }
         return done.join();
     }
 
