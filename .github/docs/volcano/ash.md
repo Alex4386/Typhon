@@ -5,7 +5,8 @@
 
 Volcanic ash is pulverized rock, minerals, and volcanic glass violently ejected during explosive eruptions. It represents one of the most dangerous volcanic phenomena.
 
-Typhon simulates ash clouds using Minecraft's `BlockDisplay` entities to create realistic visual and environmental effects.
+The ash rises in the eruption column, drifts with the wind and falls on the ground and on roofs. Near
+the ground it hangs in the air as grey fog.
 
 <img alt="pyroclastic flows" src="https://github.com/user-attachments/assets/bed69bbf-0d8b-4830-858a-33b94d8e9af1" width="400" />
 

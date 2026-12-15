@@ -1914,7 +1914,8 @@ As built, 2026-12-15:
 - Air near the ground: `Tephra.air` gives, per block column, the airborne mass, its PM10 part and
   its extinction, from the layers still falling: C = m / (area · duration · v_s) per class.
   - Extinction σ = 3 Q C / (2 ρ d) with Q = 2 (flagged); visibility is the WMO MOR, ln 20 / σ.
-  - PM10 share of a one-φ bin: the part past φ 6.644 (10 µm).
+  - PM10 share of a one-φ bin: the part finer than 10 µm aerodynamic, d √(ρ/1000) (φ 7.3 for glass).
+  - Inhalable share: the EN 481 convention, none past 100 µm aerodynamic. Only it loads a dust mask.
 - `products/AshAir` samples chunks around viewers (up to 32 chunks, nearest rings first) and the
   chunks it published before, round robin, inside a fifth of the tephra phase's budget
   (`ProductsEngine.AIR_SHARE`). It publishes `FieldView.Air` (fog level, ash, PM10, visibility) per
@@ -1942,7 +1943,8 @@ As built, 2026-12-15:
   - An exponential 24-hour mean of the inhaled PM10. Over the WHO 2021 guideline (45 µg/m³) the
     player gets weakness for two seconds. No damage.
   - Dust mask: assigned protection factor 10 (OSHA), particles only. It wears by the held mass,
-    95 % of what it filters, against an N95 loading of 200 mg at 30 L/min. Breaks at full wear.
+    95 % of the inhalable ash it filters, against an N95 loading of 200 mg at 30 L/min. Breaks at
+    full wear. Blows to the wearer do not wear a mask (`damage_on_hurt` off).
   - Gas mask: APF 50 for particles and gas. Its filter wears by dose over the EN 14387 class 1
     test dose (SO2 20 min, H2S 40 min at 1000 ppm). Once spent it lets gas through and shows one
     point short of breaking; crafting it again with a new filter refits it. CO2 is never filtered.
@@ -1976,6 +1978,42 @@ As built, 2026-12-15:
   - Mod clients get the same biome packets; no mod rendering of the fog.
   - No Paper option to skip the built-in datapack.
   - The irritation is shown as weakness (presentation).
+
+Review fixes, 2026-12-15 (P6 to P9):
+
+- Tephra is the ash's solids. The conduit's ash rate is magma with its free gas; that gas already
+  leaves as gas, so the column's gas is no longer counted twice (`VentOutput.ashSolidsKgPerS`).
+  The eruption record and the sprint record keep the solids too.
+- The column's gas is water only. The plume's condensate takes it as water directly, and the other
+  species go up in the water's share (`VentOutput.buoyantGasShare`, also for the lofted gas).
+- Fluoride is taken from the HF per step, from that step's ash. `Tephra.step` returns it and the
+  plumbing takes it off the lofted HF: fluorine is conserved.
+- A landed layer stays in the air until its window ends: the concentration uses the whole window.
+- `MAX_PENDING` counts every airborne layer of a vent and class, due ones too.
+- The tephra domain reaches at most 80 tiles each way, and far tails make no tiles
+  (`MAX_REACH_TILES`, `MIN_UNIT_SHARE`): memory no longer grows as 1/scale².
+- Tephra booking and bomb deposits never read a deposit region from disk on the world thread: they
+  wait until it is read off the thread, then parse it when they take it. Clasts that fall back into
+  the vent roll within the bombs budget; an aged roll stops between hops when the budget is spent and
+  goes on next step.
+- The edifice keeps one shield per volcano at a time and no per-chunk array per shield.
+- The air sampler and each player's biome painter find their chunks as they go, within a bound per
+  tick; a painter sweeps only after the player moved or the ash changed. A chunk vanilla sends
+  again (Paper's biome refresh, a chunk coming back into view) is forgotten by its painter on both
+  hosts.
+- `AshAir.close` runs when the world closes; the world clock is volatile for the hosts' threads;
+  Fabric clears the breathing doses when the server stops.
+- New tests: `AshDepositsGameTest` (roof collapse, crop loss, roof pitch and span, both modes),
+  Paper `BuiltInDatapackTest` (paper-plugin.yml, the built-in datapack and its recipes). The
+  ash-fog game test now checks every vanilla overworld biome, and that a blow does not wear a mask.
+- Still not tested: the Paper bootstrap itself, `AshFogBiomes` and Paper's breathing need a live
+  server.
+- The Colima 1913 test checks the Tephra2 kernel (settling, Gaussian sum) against the field data, not
+  Typhon's umbrella release and power-law spreading; it is named so now.
+- Tick guard: still fails. "Steam blast ejecta" landed 2.9 to 4.4 of 9.2 × 10⁹ kg in most runs
+  (50 % needed) and passed in the last one; HEAD's bomb code with the other fixes gave 3.7 to 4.5,
+  so this is the failure noted above, not a new one. The other overruns were in gas, water, heat,
+  the coarse sprint and the save, often with the watcher stalled.
 
 ### P10: fissure fountains, ramparts, Pele's hair
 
