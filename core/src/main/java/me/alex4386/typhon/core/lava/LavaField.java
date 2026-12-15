@@ -256,6 +256,8 @@ public final class LavaField {
     private final Long2ObjectOpenHashMap<ArrayList<Cell>> parked = new Long2ObjectOpenHashMap<>();
     private final LongOpenHashSet parkedColumns = new LongOpenHashSet();
     private final ArrayList<Source> sources = new ArrayList<>();
+    /** {@link #sources} by column: a fountain's splashes add many, one lookup each. */
+    private final Long2ObjectOpenHashMap<Source> sourceIndex = new Long2ObjectOpenHashMap<>();
 
     private double seconds, debt, skippedS, eruptedM3, solidifiedM3, residualM3, droppedM3, lengthM, steamJ, steamKgPerS;
     /** Heat this field's lava has given to the ground since the field was made (J): what the world's heat field receives. */
@@ -327,11 +329,14 @@ public final class LavaField {
     }
 
     private Source sourceAt(int x, int z) {
-        for (Source source : sources) if (source.x == x && source.z == z) return source;
-        Source source = new Source();
+        long key = Keys.column(x, z);
+        Source source = sourceIndex.get(key);
+        if (source != null) return source;
+        source = new Source();
         source.x = x;
         source.z = z;
         sources.add(source);
+        sourceIndex.put(key, source);
         return source;
     }
 
@@ -434,7 +439,11 @@ public final class LavaField {
         while (true) {
             if (spent()) break; // the engine's budget is spent: the time is owed
             if (!inSweep) {
-                sources.removeIf(source -> source.m3PerS == 0 && source.pendingM3 <= 0);
+                sources.removeIf(source -> {
+                    if (source.m3PerS != 0 || source.pendingM3 > 0) return false;
+                    sourceIndex.remove(Keys.column(source.x, source.z), source);
+                    return true;
+                });
                 if (liveCells == 0 && sources.isEmpty()) {
                     debt = 0; // nothing to simulate: no time is owed
                     break;
@@ -1290,6 +1299,7 @@ public final class LavaField {
         while (heapSize > 0) freeze(heap[heapSize - 1]);
         for (Source source : sources) eruptedM3 -= source.pendingM3;
         sources.clear();
+        sourceIndex.clear();
         debt = 0;
         unparkAll();
         // in a runtime the rock is written as any other is, within the block budget of the next steps
@@ -1627,5 +1637,7 @@ public final class LavaField {
         placedBlocks += placed;
         lengthM = length;
         sources.addAll(read);
+        // the first source of a column is the one found, as before the index
+        for (Source source : read) sourceIndex.putIfAbsent(Keys.column(source.x, source.z), source);
     }
 }
