@@ -509,6 +509,7 @@ class TickGuardTest {
                     new me.alex4386.typhon.core.water.Groundwater.Explosion(x, runtime.surfaceY(x, z), z, depth, radius, depth / 9, 5e6)));
             g.ticks(runtime, 600);
             me.alex4386.typhon.core.products.BombField bf = runtime.products.bombs();
+            System.out.printf("%s: %.2e kg thrown, %.2e landed%n", g.scenario, bf.blastKg, bf.depositedKg);
             if (!(bf.blastKg > 0) || bf.depositedKg < 0.5 * bf.blastKg)
                 throw new AssertionError("the ejecta did not land: thrown " + bf.blastKg + " kg, deposited " + bf.depositedKg);
             save(g, runtime);

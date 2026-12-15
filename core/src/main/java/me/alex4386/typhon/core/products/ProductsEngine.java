@@ -14,7 +14,8 @@ import java.util.concurrent.Executor;
  * tick it lands. Its share of the world's slice is split between four phases (products plan, D11):
  * the eruption column, bombs, tephra, and applying (solver results come back, the ledger's owed
  * blocks are queued in the writer's {@link BlockWriter#DEPOSIT} class). What a phase leaves rolls on
- * to the next. The phases of the column, bombs and tephra are set by their steps (P1, P3, P6).
+ * to the next, and what the last leaves goes back to the phases that have more to do ({@link Phase#more}).
+ * The phases of the column, bombs and tephra are set by their steps (P1, P3, P6).
  *
  * <p>Never touches the world: deposits are booked in the {@link DepositLedger}, blocks queued in the writer.
  */
@@ -30,6 +31,12 @@ public final class ProductsEngine implements Engine {
     public interface Phase {
         /** Does what is due at {@code clockS} within the budget; what is left stays due. */
         void step(double clockS, StepBudget budget);
+
+        /**
+         * Goes on with work left from {@link #step} in what the other phases left of the engine's slice this tick. Only work
+         * that is done once whenever it is done (working out, booking), not what is due once a tick (drawing). None by default.
+         */
+        default void more(double clockS, StepBudget budget) {}
     }
 
     private final Phase[] phases = new Phase[PHASES - 1];
@@ -170,6 +177,15 @@ public final class ProductsEngine implements Engine {
                 phases[p].step(clockS, part);
             }
             lastUnits[p] = part.units();
+            budget.work((int) Math.min(Integer.MAX_VALUE, part.units()));
+        }
+        // what the phases left: before this, a phase with a backlog (a blast's pattern, its booking) got its share while the
+        // engine's slice went unused behind it
+        for (int p = 0; p < APPLY && !budget.spent(); p++) {
+            if (phases[p] == null) continue;
+            StepBudget part = budget.part(1);
+            phases[p].more(clockS, part);
+            lastUnits[p] += part.units();
             budget.work((int) Math.min(Integer.MAX_VALUE, part.units()));
         }
     }

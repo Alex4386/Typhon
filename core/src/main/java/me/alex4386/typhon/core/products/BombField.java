@@ -1,5 +1,6 @@
 package me.alex4386.typhon.core.products;
 
+import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import me.alex4386.typhon.core.deposit.DepositGround;
@@ -176,7 +177,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
     /**
      * A vent's landing pattern of one launch: offsets from the vent's block and their shares. The arrays are
-     * the plan's own, longer than {@link #n}: a finished plan hands them over instead of copying them.
+     * the plan's own, in pages: a finished plan hands them over instead of copying them.
      */
     static final class Pattern {
         final Key key;
@@ -184,23 +185,23 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final int n;
         /** Offsets (dx, dz) packed; the share of the launch's mass, the share of that landing as ductile melt, the
          *  pile-up rate (m/s) at which that melt coalesces, and the mean landing temperature (°C). */
-        final long[] offsets;
-        final double[] share, molten, need, temperatureC;
+        final Longs offsets;
+        final Doubles share, molten, need, temperatureC;
         /** Entry of an offset, -1 for none: where the event tier looks a target's column up. */
-        final Long2IntOpenHashMap index;
+        final Index index;
         /**
          * Per entry and size ({@code e * SIZES + s}): the share of the launch's mass landing there in that size,
          * and those clasts' mean impact speed (m/s), sine of their impact angle from the vertical and surface
          * temperature (°C). The event tier's hits.
          */
-        final double[] hitShare, hitSpeed, hitSin, hitSurfaceC;
+        final Doubles hitShare, hitSpeed, hitSin, hitSurfaceC;
         /** Farthest landing from the vent (m). */
         final double reachM;
         /** The quadrature's sizes (m) and their launch speeds (m/s; 0: the gas cannot lift them out). */
         final double[] sizes, speeds;
 
-        Pattern(Key key, int n, long[] offsets, double[] share, double[] molten, double[] need, double[] temperatureC, Long2IntOpenHashMap index,
-                double[] hitShare, double[] hitSpeed, double[] hitSin, double[] hitSurfaceC, double reachM, double[] sizes, double[] speeds) {
+        Pattern(Key key, int n, Longs offsets, Doubles share, Doubles molten, Doubles need, Doubles temperatureC, Index index,
+                Doubles hitShare, Doubles hitSpeed, Doubles hitSin, Doubles hitSurfaceC, double reachM, double[] sizes, double[] speeds) {
             this.key = key;
             this.n = n;
             this.sizes = sizes;
@@ -220,10 +221,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
         /** Memory the pattern holds (bytes, about): its arrays as allocated and its index. */
         long bytes() {
-            long doubles = share.length + molten.length + need.length + temperatureC.length + hitShare.length + hitSpeed.length + hitSin.length
-                    + hitSurfaceC.length;
-            // the index: a long key and an int value per slot, at its load factor
-            return 8L * (doubles + offsets.length) + 12L * index.size() * 4 / 3;
+            return share.bytes() + molten.bytes() + need.bytes() + temperatureC.bytes() + hitShare.bytes() + hitSpeed.bytes() + hitSin.bytes()
+                    + hitSurfaceC.bytes() + offsets.bytes() + index.bytes();
         }
 
         /** Entry of the column at (dx, dz) from the source, or -1. */
@@ -240,11 +239,21 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final double[] lx, lz, molten, need, temp, speed, sin, surface;
         int cursor;
         double reach;
-        final Long2IntOpenHashMap index = new Long2IntOpenHashMap();
-        long[] offsets = new long[64];
-        double[] share = new double[64], moltenW = new double[64], needW = new double[64], tempW = new double[64];
-        double[] hitW = new double[64 * SIZES], speedW = new double[64 * SIZES], sinW = new double[64 * SIZES], surfaceW = new double[64 * SIZES];
+        final Index index = new Index();
+        final Longs offsets = new Longs();
+        final Doubles share = new Doubles(), moltenW = new Doubles(), needW = new Doubles(), tempW = new Doubles();
+        /** Per entry and size ({@code e * SIZES + s}). */
+        final Doubles hitW = new Doubles(), speedW = new Doubles(), sinW = new Doubles(), surfaceW = new Doubles();
         int count;
+        /** The entries' shares summed as they were spread, and the entries made into the pattern's means so far ({@link #finishSome}). */
+        double shareSum;
+        int finished;
+        /**
+         * The ground the plan's flights land on, a column's top (blocks) as first read: a plan is worked over many ticks, and
+         * its flights all see one ground. A falling clast asks for a column at every step, and the flights of one plan cross
+         * the same columns; a read of the world's ground costs about 1.5 µs where no terrain tile holds the column.
+         */
+        final Long2DoubleOpenHashMap ground = new Long2DoubleOpenHashMap();
 
         Plan(Key key) {
             this.key = key;
@@ -257,7 +266,105 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             speed = new double[n];
             sin = new double[n];
             surface = new double[n];
-            index.defaultReturnValue(-1);
+        }
+    }
+
+    /**
+     * Entries per page of a pattern's arrays. A pattern grows to tens of thousands of entries (a steam blast's, about 47 000), each
+     * with {@link #SIZES} more per size; doubling flat arrays copied megabytes in one go, several milliseconds in one step. A page
+     * is added instead, and nothing is copied (performance, not physics).
+     */
+    static final int PAGE_SHIFT = 12, PAGE = 1 << PAGE_SHIFT;
+
+    /** A growing array of doubles in pages of {@link #PAGE}: growing adds pages and copies no values. */
+    static final class Doubles {
+        double[][] pages = new double[0][];
+
+        double get(int i) {
+            return pages[i >>> PAGE_SHIFT][i & PAGE - 1];
+        }
+
+        void set(int i, double v) {
+            pages[i >>> PAGE_SHIFT][i & PAGE - 1] = v;
+        }
+
+        void add(int i, double v) {
+            pages[i >>> PAGE_SHIFT][i & PAGE - 1] += v;
+        }
+
+        /** Makes room for indices below {@code size}. */
+        void ensure(int size) {
+            while ((long) pages.length << PAGE_SHIFT < size) {
+                pages = Arrays.copyOf(pages, pages.length + 1);
+                pages[pages.length - 1] = new double[PAGE];
+            }
+        }
+
+        long bytes() {
+            return 8L * pages.length * PAGE;
+        }
+    }
+
+    /** {@link Doubles} of longs. */
+    static final class Longs {
+        long[][] pages = new long[0][];
+
+        long get(int i) {
+            return pages[i >>> PAGE_SHIFT][i & PAGE - 1];
+        }
+
+        void set(int i, long v) {
+            pages[i >>> PAGE_SHIFT][i & PAGE - 1] = v;
+        }
+
+        void ensure(int size) {
+            while ((long) pages.length << PAGE_SHIFT < size) {
+                pages = Arrays.copyOf(pages, pages.length + 1);
+                pages[pages.length - 1] = new long[PAGE];
+            }
+        }
+
+        long bytes() {
+            return 8L * pages.length * PAGE;
+        }
+    }
+
+    /**
+     * Entry of a packed offset, -1 for none, in {@link #SHARDS} hash maps by the key's hash: a map grows by rehashing all it
+     * holds, so one map of a large pattern stalled a step as it grew; a shard holds a 64th of it (performance, not physics).
+     */
+    static final class Index {
+        static final int SHARDS = 64;
+        final Long2IntOpenHashMap[] shards = new Long2IntOpenHashMap[SHARDS];
+
+        Index() {
+            for (int i = 0; i < SHARDS; i++) {
+                shards[i] = new Long2IntOpenHashMap();
+                shards[i].defaultReturnValue(-1);
+            }
+        }
+
+        private Long2IntOpenHashMap shard(long key) {
+            return shards[(int) (it.unimi.dsi.fastutil.HashCommon.mix(key) >>> 58)];
+        }
+
+        int get(long key) {
+            return shard(key).get(key);
+        }
+
+        void put(long key, int entry) {
+            shard(key).put(key, entry);
+        }
+
+        int size() {
+            int n = 0;
+            for (Long2IntOpenHashMap m : shards) n += m.size();
+            return n;
+        }
+
+        /** About: a long key and an int value per slot, at the maps' load factor. */
+        long bytes() {
+            return 12L * size() * 4 / 3;
         }
     }
 
@@ -547,18 +654,35 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             long t2 = System.nanoTime();
             show(v, budget);
             drawNanos += System.nanoTime() - t2;
-            for (int l = 0; l < LAUNCHES; l++) {
-                if (budget.spent()) continue;
-                long t0 = System.nanoTime();
-                plan(v, l, budget);
-                long t1 = System.nanoTime();
-                planNanos += t1 - t0;
-                if (!budget.spent()) book(v, l, clockS, budget);
-                bookNanos += System.nanoTime() - t1;
-            }
+            planAndBook(v, clockS, budget);
             if (!v.fed && v.idle()) it.remove();
             v.fed = false;
             budget.work(1);
+        }
+    }
+
+    /**
+     * What the other phases of the products engine left of its slice: more patterns worked out and more booked, the vents
+     * in turn. The display and event tiers had their turn this tick in {@link #step}.
+     */
+    @Override
+    public void more(double clockS, StepBudget budget) {
+        for (Vent v : vents.values()) {
+            if (budget.spent()) return;
+            planAndBook(v, clockS, budget);
+            budget.work(1);
+        }
+    }
+
+    private void planAndBook(Vent v, double clockS, StepBudget budget) {
+        for (int l = 0; l < LAUNCHES; l++) {
+            if (budget.spent()) continue;
+            long t0 = System.nanoTime();
+            plan(v, l, budget);
+            long t1 = System.nanoTime();
+            planNanos += t1 - t0;
+            if (!budget.spent()) book(v, l, clockS, budget);
+            bookNanos += System.nanoTime() - t1;
         }
     }
 
@@ -571,8 +695,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             if (v.waitingKg[l] <= 0 && v.pass[l] == null && v.pattern[l] != null) return; // nothing flies now: worked out when it does
             v.plan[l] = p = start(want);
         }
-        if (work(p, budget)) {
-            v.pattern[l] = finish(p);
+        if (work(p, budget) && finishSome(p, budget)) {
+            v.pattern[l] = pattern(p);
             v.plan[l] = null;
             patterns++;
             largestPatternBytes = Math.max(largestPatternBytes, v.pattern[l].bytes());
@@ -603,7 +727,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         k.air.at(0, a);
         double airC = a[0] - 273.15;
         Launcher.Air air = k.air::at;
-        Launcher.Ground ground = groundOf(k);
+        Launcher.Ground ground = groundOf(p);
         Launcher.Flight f = new Launcher.Flight();
         int cellsTotal = SIZES * POLAR * AZIMUTHS;
         while (p.cursor < p.n + cellsTotal) {
@@ -753,30 +877,28 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 int e = p.index.get(key);
                 if (e < 0) {
                     e = p.count++;
-                    if (e == p.offsets.length) {
-                        int n = e * 2;
-                        p.offsets = Arrays.copyOf(p.offsets, n);
-                        p.share = Arrays.copyOf(p.share, n);
-                        p.moltenW = Arrays.copyOf(p.moltenW, n);
-                        p.needW = Arrays.copyOf(p.needW, n);
-                        p.tempW = Arrays.copyOf(p.tempW, n);
-                        p.hitW = Arrays.copyOf(p.hitW, n * SIZES);
-                        p.speedW = Arrays.copyOf(p.speedW, n * SIZES);
-                        p.sinW = Arrays.copyOf(p.sinW, n * SIZES);
-                        p.surfaceW = Arrays.copyOf(p.surfaceW, n * SIZES);
-                    }
-                    p.offsets[e] = key;
+                    p.offsets.ensure(e + 1);
+                    p.share.ensure(e + 1);
+                    p.moltenW.ensure(e + 1);
+                    p.needW.ensure(e + 1);
+                    p.tempW.ensure(e + 1);
+                    p.hitW.ensure((e + 1) * SIZES);
+                    p.speedW.ensure((e + 1) * SIZES);
+                    p.sinW.ensure((e + 1) * SIZES);
+                    p.surfaceW.ensure((e + 1) * SIZES);
+                    p.offsets.set(e, key);
                     p.index.put(key, e);
                 }
-                p.share[e] += w;
-                p.moltenW[e] += w * molten;
-                p.needW[e] += w * molten * need;
-                p.tempW[e] += w * temp;
+                p.shareSum += w;
+                p.share.add(e, w);
+                p.moltenW.add(e, w * molten);
+                p.needW.add(e, w * molten * need);
+                p.tempW.add(e, w * temp);
                 int h = e * SIZES + s;
-                p.hitW[h] += w;
-                p.speedW[h] += w * speed;
-                p.sinW[h] += w * sin;
-                p.surfaceW[h] += w * surface;
+                p.hitW.add(h, w);
+                p.speedW.add(h, w * speed);
+                p.sinW.add(h, w * sin);
+                p.surfaceW.add(h, w * surface);
             }
         }
         return m * m;
@@ -786,36 +908,52 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         return (s * (POLAR + 1) + i) * AZIMUTHS + j;
     }
 
-    /** Turns the plan's sums into the pattern's means, in place: its arrays become the pattern's (no copy, no allocation). */
-    private static Pattern finish(Plan p) {
-        int n = p.count;
-        double sum = 0;
-        for (int e = 0; e < n; e++) sum += p.share[e];
-        for (int e = 0; e < n; e++) {
-            double w = p.share[e];
+    /**
+     * Turns the plan's sums into the pattern's means, in place, within the budget: true when every entry is done. Its arrays
+     * become the pattern's (no copy, no allocation).
+     */
+    private static boolean finishSome(Plan p, StepBudget budget) {
+        double sum = p.shareSum;
+        for (; p.finished < p.count; p.finished++) {
+            if (budget.spent()) return false;
+            int e = p.finished;
+            double w = p.share.get(e);
             // the shares are made to sum to one exactly enough for the books: the cells' weights already do
-            p.share[e] = w / sum;
-            p.needW[e] = p.moltenW[e] > 0 ? p.needW[e] / p.moltenW[e] : Double.POSITIVE_INFINITY;
-            p.moltenW[e] = w > 0 ? p.moltenW[e] / w : 0;
-            p.tempW[e] = w > 0 ? p.tempW[e] / w : 0;
+            p.share.set(e, w / sum);
+            double molten = p.moltenW.get(e);
+            p.needW.set(e, molten > 0 ? p.needW.get(e) / molten : Double.POSITIVE_INFINITY);
+            p.moltenW.set(e, w > 0 ? molten / w : 0);
+            p.tempW.set(e, w > 0 ? p.tempW.get(e) / w : 0);
             for (int s = 0; s < SIZES; s++) {
                 int h = e * SIZES + s;
-                double hw = p.hitW[h];
-                p.hitW[h] = hw / sum;
-                p.speedW[h] = hw > 0 ? p.speedW[h] / hw : 0;
-                p.sinW[h] = hw > 0 ? p.sinW[h] / hw : 0;
-                p.surfaceW[h] = hw > 0 ? p.surfaceW[h] / hw : 0;
+                double hw = p.hitW.get(h);
+                p.hitW.set(h, hw / sum);
+                p.speedW.set(h, hw > 0 ? p.speedW.get(h) / hw : 0);
+                p.sinW.set(h, hw > 0 ? p.sinW.get(h) / hw : 0);
+                p.surfaceW.set(h, hw > 0 ? p.surfaceW.get(h) / hw : 0);
             }
+            // an entry and its sizes: about a microsecond
+            budget.work(1);
         }
-        return new Pattern(p.key, n, p.offsets, p.share, p.moltenW, p.needW, p.tempW, p.index, p.hitW, p.speedW, p.sinW, p.surfaceW, p.reach, p.sizes,
-                p.speeds);
+        return true;
     }
 
-    /** The ground around a launch, as the terrain has it now, in metres over the vent's top. */
-    private Launcher.Ground groundOf(Key k) {
+    /** The pattern of a finished plan ({@link #finishSome}). */
+    private static Pattern pattern(Plan p) {
+        return new Pattern(p.key, p.count, p.offsets, p.share, p.moltenW, p.needW, p.tempW, p.index, p.hitW, p.speedW, p.sinW, p.surfaceW, p.reach,
+                p.sizes, p.speeds);
+    }
+
+    /** The ground around a plan's launch, as the terrain had it when the plan first asked, in metres over the vent's top. */
+    private Launcher.Ground groundOf(Plan p) {
+        Key k = p.key;
         double mpb = k.metresPerBlock;
         return (xM, zM) -> {
-            double y = world.surfaceY(k.x + (int) Math.floor(xM / mpb + 0.5), k.z + (int) Math.floor(zM / mpb + 0.5));
+            int x = k.x + (int) Math.floor(xM / mpb + 0.5), z = k.z + (int) Math.floor(zM / mpb + 0.5);
+            long column = me.alex4386.typhon.core.platform.Keys.column(x, z);
+            double y;
+            if (p.ground.containsKey(column)) y = p.ground.get(column);
+            else p.ground.put(column, y = world.surfaceY(x, z));
             return y == y ? (y - k.topY) * mpb : 0;
         };
     }
@@ -933,19 +1071,20 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         double mpb = v.metresPerBlock;
         while (pass.cursor < length) {
             int src = pass.cursor / entries, e = pass.cursor % entries;
-            int x = pass.srcX[src] + unpackX(pt.offsets[e]), z = pass.srcZ[src] + unpackZ(pt.offsets[e]);
-            double kg = pass.kg * pass.srcShare[src] * pt.share[e];
+            long offset = pt.offsets.get(e);
+            int x = pass.srcX[src] + unpackX(offset), z = pass.srcZ[src] + unpackZ(offset);
+            double kg = pass.kg * pass.srcShare[src] * pt.share.get(e);
             pass.cursor++;
             if (kg > 0) {
-                double molten = kg * pt.molten[e];
+                double molten = kg * pt.molten.get(e);
                 double silica = pass.magma != null ? pass.magma.silicaWt() : v.silicaWt == v.silicaWt ? v.silicaWt : 50;
-                double temp = pt.temperatureC[e];
+                double temp = pt.temperatureC.get(e);
                 double cold = kg - molten;
                 if (molten > 0) {
                     // the ductile clots of this pass piled up at this rate (m/s): faster than they freeze through, they flow as one
                     double rate = molten / (v.bulkDensity * v.areaM2 * pass.seconds);
                     // the clots of an eruption of a sprint join its lava, which the edifice lays ({@link #takeCoalesced})
-                    boolean flows = rate >= pt.need[e] && (v.aged || pass.magma != null
+                    boolean flows = rate >= pt.need.get(e) && (v.aged || pass.magma != null
                             && world.splash(v.uid, v.name, x, z, molten / pass.magma.density(), pass.magma));
                     if (flows) {
                         splashedKg += molten;
@@ -1284,12 +1423,12 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                     double kg = th.kg[l] * th.srcShare[src];
                     for (int s = 0; s < SIZES; s++) {
                         int h = e * SIZES + s;
-                        double share = pt.hitShare[h];
+                        double share = pt.hitShare.get(h);
                         if (!(share > 0) || !(pt.speeds[s] > 0)) continue;
                         double d = pt.sizes[s];
                         double clasts = kg * share / BombImpact.mass(d, pt.key.density);
                         double area = roof ? BombImpact.roofAreaM2(th.apparent, th.metresPerBlock)
-                                : BombImpact.playerAreaM2(pt.hitSin[h], th.apparent, th.metresPerBlock);
+                                : BombImpact.playerAreaM2(pt.hitSin.get(h), th.apparent, th.metresPerBlock);
                         double lambda = clasts * area / th.areaM2;
                         int k = l * SIZES + s;
                         owed.hits[k] += lambda;
@@ -1299,7 +1438,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                             owed.hits[k] -= whole;
                             int n = (int) Math.min(Integer.MAX_VALUE, whole);
                             hitsFired += n;
-                            fire.fire(n, d, BombImpact.energyJ(d, pt.key.density, pt.hitSpeed[h]), pt.hitSurfaceC[h]);
+                            fire.fire(n, d, BombImpact.energyJ(d, pt.key.density, pt.hitSpeed.get(h)), pt.hitSurfaceC.get(h));
                         }
                     }
                 }

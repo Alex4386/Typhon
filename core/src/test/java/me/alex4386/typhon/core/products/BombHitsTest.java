@@ -102,7 +102,7 @@ class BombHitsTest {
         double sum = 0;
         for (int s = 0; s < BombField.SIZES; s++) {
             if (!(p.speeds[s] > 0)) continue;
-            sum += kg * p.hitShare[e * BombField.SIZES + s] / BombImpact.mass(p.sizes[s], p.key.density()) * areaM2 / SCALE.columnAreaM2();
+            sum += kg * p.hitShare.get(e * BombField.SIZES + s) / BombImpact.mass(p.sizes[s], p.key.density()) * areaM2 / SCALE.columnAreaM2();
         }
         return sum;
     }
