@@ -77,6 +77,22 @@ public final class PlacedBlocks {
         return best;
     }
 
+    /** The marked blocks of a column (only the low 4 bits of x and z count), as their y from the bottom up. */
+    public int[] marksIn(int x, int z) {
+        it.unimi.dsi.fastutil.ints.IntArrayList ys = new it.unimi.dsi.fastutil.ints.IntArrayList();
+        for (it.unimi.dsi.fastutil.ints.Int2ObjectMap.Entry<long[]> e : sections.int2ObjectEntrySet()) {
+            int sy = e.getIntKey();
+            long[] mask = e.getValue();
+            for (int ly = 0; ly < 16; ly++) {
+                int i = Keys.local(x, (sy << 4) + ly, z);
+                if ((mask[i >>> 6] & 1L << i) != 0) ys.add((sy << 4) + ly);
+            }
+        }
+        int[] out = ys.toIntArray();
+        java.util.Arrays.sort(out);
+        return out;
+    }
+
     /** Calls {@code column} once for each (x, z) of the chunk that has a mark, with the chunk-local x and z (0..15). */
     public void forEachColumn(java.util.function.BiConsumer<Integer, Integer> column) {
         boolean[] seen = new boolean[256];

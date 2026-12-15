@@ -419,6 +419,16 @@ public final class TyphonHost implements Host {
                     }
                     continue;
                 }
+                if (op == Alteration.WRECK) {
+                    // glass a density current broke (products P13c): only a block a player placed
+                    if (TyphonPlacedBlocks.get(world, xs[i], ys[i], zs[i]) && TyphonBlocks.canModifyBlock(block.getLocation())) {
+                        TyphonPlacedBlocks.set(block, false);
+                        world.playSound(block.getLocation().add(0.5, 0.5, 0.5), org.bukkit.Sound.BLOCK_GLASS_BREAK, org.bukkit.SoundCategory.BLOCKS, 1, 1);
+                        block.breakNaturally();
+                        TyphonWorlds.changed(block);
+                    }
+                    continue;
+                }
                 if (op == Alteration.CROP_LOSS) {
                     // a crop buried past what it survives: the plant goes, the farmland stays
                     if (Tag.CROPS.isTagged(there) && TyphonBlocks.canModifyBlock(block.getLocation())

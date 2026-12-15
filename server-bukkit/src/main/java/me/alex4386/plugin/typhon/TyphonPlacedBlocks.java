@@ -44,6 +44,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>The top marked block of each column of a loaded chunk is told to the world's bomb targets
  * (products plan P5): as a mark changes, as the chunk loads, and the chunk is forgotten as it unloads.
+ * The marked glass of each column goes to the world's windows the same way (products plan P13c), and
+ * as a mark changes the columns beside it in the same chunk are told again (a pane joins its neighbour).
  */
 public final class TyphonPlacedBlocks implements Listener {
     private static NamespacedKey KEY;
@@ -97,6 +99,37 @@ public final class TyphonPlacedBlocks implements Listener {
         if (record.isEmpty()) data.remove(KEY);
         else data.set(KEY, PersistentDataType.LONG_ARRAY, record.encode());
         roof(world, record, block.getX(), block.getZ());
+        // a pane joins or leaves its neighbours: their faces change (only those of this chunk, which this thread owns)
+        int x = block.getX(), z = block.getZ();
+        if ((x & 15) < 15) glass(world, record, x + 1, z);
+        if ((x & 15) > 0) glass(world, record, x - 1, z);
+        if ((z & 15) < 15) glass(world, record, x, z + 1);
+        if ((z & 15) > 0) glass(world, record, x, z - 1);
+    }
+
+    /**
+     * Tells the world's windows (products plan P13c) the marked glass of a column: each glass block or pane, its y, and
+     * the faces it shows to a flow ({@code Windows.paneFaces} by the pane's connections). The caller owns the chunk.
+     */
+    private static void glass(World world, PlacedBlocks record, int x, int z) {
+        me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonWorlds.opened(world);
+        if (runtime == null) return;
+        int[] ys = record.marksIn(x, z);
+        int[] entries = new int[ys.length];
+        int n = 0;
+        for (int y : ys) {
+            Block block = world.getBlockAt(x, y, z);
+            String id = block.getType().getKey().getKey();
+            if (!id.contains("glass")) continue;
+            boolean pane = id.endsWith("_pane");
+            int faces = me.alex4386.typhon.core.products.pdc.Windows.ALL;
+            if (pane && block.getBlockData() instanceof org.bukkit.block.data.MultipleFacing f) {
+                faces = me.alex4386.typhon.core.products.pdc.Windows.paneFaces(f.hasFace(BlockFace.EAST), f.hasFace(BlockFace.WEST),
+                        f.hasFace(BlockFace.SOUTH), f.hasFace(BlockFace.NORTH));
+            }
+            entries[n++] = me.alex4386.typhon.core.products.pdc.Windows.entry(y, faces, pane);
+        }
+        runtime.windows.column(x, z, java.util.Arrays.copyOf(entries, n));
     }
 
     /** Tells the world's bomb targets the top marked block of a column, or that it has none. The caller owns the chunk. */
@@ -106,8 +139,10 @@ public final class TyphonPlacedBlocks implements Listener {
         int top = record.topY(x, z);
         if (top == Integer.MIN_VALUE) {
             runtime.bombTargets.clearRoof(x, z);
+            runtime.windows.column(x, z, null);
             return;
         }
+        glass(world, record, x, z);
         org.bukkit.Material type = world.getBlockAt(x, top, z).getType();
         String id = type.getKey().toString();
         // a roof that spans: what is under it is no ground (products plan P7, the load it carries)
@@ -207,6 +242,7 @@ public final class TyphonPlacedBlocks implements Listener {
         if (ofWorld != null) ofWorld.remove(Keys.column(chunk.getX(), chunk.getZ()));
         me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonWorlds.opened(event.getWorld());
         if (runtime != null) runtime.bombTargets.chunkUnloaded(chunk.getX(), chunk.getZ());
+        if (runtime != null) runtime.windows.chunkUnloaded(chunk.getX(), chunk.getZ());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

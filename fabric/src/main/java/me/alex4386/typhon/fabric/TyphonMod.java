@@ -283,6 +283,7 @@ public final class TyphonMod implements ModInitializer {
             Dimension in = dimensions.get(level);
             if (in != null) in.runtime().chunkUnloaded(chunk.getPos().x(), chunk.getPos().z());
             if (in != null) in.runtime().bombTargets.chunkUnloaded(chunk.getPos().x(), chunk.getPos().z());
+            if (in != null) in.runtime().windows.chunkUnloaded(chunk.getPos().x(), chunk.getPos().z());
         });
         ServerTickEvents.END_SERVER_TICK.register(TyphonMod::tick);
         ServerLifecycleEvents.SERVER_STARTING.register(running -> server = running);

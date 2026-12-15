@@ -449,6 +449,13 @@ public final class Settings {
             List.of("real", "apparent", "world"), "real",
             "Size of a tree a pyroclastic density current pushes on: real (its species' size), apparent (its trunk at 1 m a block) or world (at the world's scale)"));
 
+    /**
+     * Density currents harm players and mobs (products P13c): the heat and the ash of a passage as doses, the push of its
+     * flow ({@code products.pdc.PdcHarm}). A gameplay switch: it never touches the physics.
+     */
+    public static final Setting EFFECTS_PDC_HARM = register(Setting.toggle("effects.pdcHarm",
+            Scope.WORLD, true, "Whether pyroclastic density currents burn, choke and push players and mobs"));
+
     /** The ash-fog biomes (products P9): a display of the ash in the air, sent by packet only. */
     public static final Setting ASH_FOG = register(Setting.toggle("ash.fog",
             Scope.WORLD, true, "Whether players see the ash in the air as grey fog: ash-fog biomes sent by packet, never written into the world"));

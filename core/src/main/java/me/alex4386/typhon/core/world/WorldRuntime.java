@@ -120,6 +120,8 @@ public final class WorldRuntime implements AutoCloseable {
     public final me.alex4386.typhon.core.products.FountainDisplay fountainDisplay;
     /** What bombs hit besides the ground: the hosts report players' blocks and players here (products plan P5). */
     public final me.alex4386.typhon.core.products.BombTargets bombTargets = new me.alex4386.typhon.core.products.BombTargets();
+    /** The glass players placed, as hosts report it (products P13c): what the density currents break. */
+    public final me.alex4386.typhon.core.products.pdc.Windows windows = new me.alex4386.typhon.core.products.pdc.Windows();
     public final Diagnostics diagnostics;
     /** Radiant heat: the hot surfaces, the section copies around receivers, and the flux each receiver gets (products P29). */
     public final me.alex4386.typhon.core.radiant.RadiantField radiant;
@@ -355,7 +357,11 @@ public final class WorldRuntime implements AutoCloseable {
                         return settings.get(Settings.SCALE_ASH_DISPLAY_THICKNESS);
                     }
                 }));
-        writes.receipt(BlockWriter.ALTER, products.deposits()::receipt);
+        // the roofs' collapses (products P7) and the glass the density currents broke (P13c)
+        writes.receipt(BlockWriter.ALTER, (x, y, z, kind, mode, done) -> {
+            products.deposits().receipt(x, y, z, kind, mode, done);
+            products.pdc().receipt(x, y, z, kind, mode, done);
+        });
         // the collapse of erupting columns runs over the ground as dense density currents, off the tick (products P11)
         products.pdc(new me.alex4386.typhon.core.products.pdc.Pdc(products.solvers, products.ledger,
                 new me.alex4386.typhon.core.products.pdc.Pdc.World() {
@@ -434,11 +440,18 @@ public final class WorldRuntime implements AutoCloseable {
                     public int seaLevelY() {
                         return world.seaLevel();
                     }
+
+                    @Override
+                    public boolean apparentHitArea() {
+                        return settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA);
+                    }
                 }));
         // each booked cell's passage is published for the effects (products P13a)
         products.pdc().view(view);
         // and what they do to trees and wood goes to the writer's alterations (products P13b)
         products.pdc().writer(writes);
+        // and the glass players placed breaks where they pass it (products P13c)
+        products.pdc().windows(windows);
         plumbing.pdc(products.pdc());
         // the edifice of eruptions that ran inside sprints, built through the same kernels (products P8)
         products.edifice(new me.alex4386.typhon.core.products.Edifice(products.tephra().ground(), products.bombs(), products.tephra(),
@@ -1105,6 +1118,7 @@ public final class WorldRuntime implements AutoCloseable {
         reads.chunkUnloaded(cx, cz);
         radiant.sections.chunkUnloaded(cx, cz);
         products.deposits().chunkUnloaded(cx, cz);
+        windows.chunkUnloaded(cx, cz);
         cells.columnUnloaded(cx, cz);
         int min = world.minY(), max = world.maxY();
         if (min != HostWorld.UNKNOWN && max != HostWorld.UNKNOWN)

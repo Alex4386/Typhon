@@ -8,6 +8,7 @@ import me.alex4386.typhon.core.gas.GasHazard;
 import me.alex4386.typhon.core.geo.EffectRules;
 import me.alex4386.typhon.core.geo.WorldEffect;
 import me.alex4386.typhon.core.products.Breathing;
+import me.alex4386.typhon.core.products.pdc.PdcHarm;
 import me.alex4386.typhon.core.radiant.RadiantField;
 import me.alex4386.typhon.core.radiant.RadiantHarm;
 import me.alex4386.typhon.core.radiant.RadiantIgnition;
@@ -67,7 +68,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * <li>no mob spawns on ground above 50 °C or in gas at the nausea level;
  * <li>once a second, around each player: entities on hot ground catch fire, living things in the gas
  * are sickened or hurt, food dropped on hot ground takes a heat dose until it is cooked, and living
- * things take the dose of the heat radiated at them ({@link RadiantHarm}, {@code effects.radiantHarm});
+ * things take the dose of the heat radiated at them ({@link RadiantHarm}, {@code effects.radiantHarm}), and the doses
+ * of a density current's heat and ash, and its push, while it passes them ({@link PdcHarm}, {@code effects.pdcHarm});
  * <li>each tick, the blocks radiant heat has brought to ignition catch fire where the block still
  * burns ({@link RadiantIgnition}, {@code effects.radiantIgnition}).
  * </ul>
@@ -185,6 +187,7 @@ public final class TyphonEffects implements Listener {
             WorldRuntime opened = TyphonWorlds.opened(world);
             if (opened == null) continue;
             pruneRadiant(world, opened, pass);
+            prunePdc(world, opened, pass);
             for (Player player : world.getPlayers()) {
                 // the entities near a player are the player's region's: looked at by its thread
                 if (TyphonMultithreading.isPaperMultithread) player.getScheduler().run(TyphonPlugin.plugin, task -> around(player), null);
@@ -205,14 +208,17 @@ public final class TyphonEffects implements Listener {
         if (runtime != null) breathe(player, view, runtime.clockS(), gas, settings.enabled(Settings.EFFECTS_ASH_IRRITATION));
         Map<UUID, RadiantHarm.Dose> radiant = runtime != null && settings.enabled(Settings.EFFECTS_RADIANT_HARM)
                 ? radiantDoses.computeIfAbsent(world.getUID(), k -> new ConcurrentHashMap<>()) : null;
-        look(player, view, burn, gas, cookDose, runtime, radiant);
-        for (Entity entity : player.getNearbyEntities(REACH, REACH / 2, REACH)) look(entity, view, burn, gas, cookDose, runtime, radiant);
+        Map<UUID, PdcHarm.Dose> pdc = runtime != null && settings.enabled(Settings.EFFECTS_PDC_HARM)
+                ? pdcDoses.computeIfAbsent(world.getUID(), k -> new ConcurrentHashMap<>()) : null;
+        look(player, view, burn, gas, cookDose, runtime, radiant, pdc);
+        for (Entity entity : player.getNearbyEntities(REACH, REACH / 2, REACH)) look(entity, view, burn, gas, cookDose, runtime, radiant, pdc);
     }
 
     private static void look(Entity entity, FieldView view, boolean burn, boolean gas, double cookDose, WorldRuntime runtime,
-            Map<UUID, RadiantHarm.Dose> radiant) {
+            Map<UUID, RadiantHarm.Dose> radiant, Map<UUID, PdcHarm.Dose> pdc) {
         if (!seen.add(entity.getUniqueId())) return;
         if (radiant != null && entity instanceof LivingEntity living) radiant(living, runtime, radiant);
+        if (pdc != null && entity instanceof LivingEntity living) pdc(living, runtime, view, pdc);
         Location at = entity.getLocation();
         int x = at.getBlockX(), y = at.getBlockY(), z = at.getBlockZ();
         float groundC = view.groundC(x, z);
@@ -251,17 +257,20 @@ public final class TyphonEffects implements Listener {
         if (doses != null) doses.values().removeIf(d -> d.mark < pass - 2);
     }
 
-    /** The entity died: its dose goes. */
+    /** The entity died: its doses go. */
     @EventHandler
     public void onDeath(EntityDeathEvent event) {
         for (Map<UUID, RadiantHarm.Dose> doses : radiantDoses.values()) doses.remove(event.getEntity().getUniqueId());
+        for (Map<UUID, PdcHarm.Dose> doses : pdcDoses.values()) doses.remove(event.getEntity().getUniqueId());
     }
 
-    /** A player changed world: the dose of the old one goes. */
+    /** A player changed world: the doses of the old one go. */
     @EventHandler
     public void onChangedWorld(PlayerChangedWorldEvent event) {
         Map<UUID, RadiantHarm.Dose> doses = radiantDoses.get(event.getFrom().getUID());
         if (doses != null) doses.remove(event.getPlayer().getUniqueId());
+        Map<UUID, PdcHarm.Dose> pdc = pdcDoses.get(event.getFrom().getUID());
+        if (pdc != null) pdc.remove(event.getPlayer().getUniqueId());
     }
 
     /**
@@ -320,6 +329,102 @@ public final class TyphonEffects implements Listener {
         DamageType type = io.papermc.paper.registry.RegistryAccess.registryAccess()
                 .getRegistry(io.papermc.paper.registry.RegistryKey.DAMAGE_TYPE).get(RADIANT_HEAT);
         return type != null ? type : DamageType.ON_FIRE;
+    }
+
+    // ---- density currents (products P13c) ----
+
+    /** Doses of density currents by world and entity, kept while the entity is in a passage or its room is not clear. */
+    private static final Map<UUID, Map<UUID, PdcHarm.Dose>> pdcDoses = new ConcurrentHashMap<>();
+    /** Blocks of air the enclosure check visits at most: a larger room counts as open (chosen). */
+    static final int ROOM_BLOCKS = 512;
+
+    /** The switch is off: the world's doses go. Otherwise doses not looked at in the last two passes go. */
+    private static void prunePdc(World world, WorldRuntime runtime, long pass) {
+        if (!runtime.settings.enabled(Settings.EFFECTS_PDC_HARM)) {
+            pdcDoses.remove(world.getUID());
+            return;
+        }
+        Map<UUID, PdcHarm.Dose> doses = pdcDoses.get(world.getUID());
+        if (doses != null) doses.values().removeIf(d -> d.mark < pass - 2);
+    }
+
+    /**
+     * One look of a density current at a living thing ({@link PdcHarm}): the passage published at its column, while it
+     * passes (or while the thing's closed room is still warm or dusty); its feet and body at the scale of
+     * {@code bombs.apparentHitArea}; whether it is in a closed room ({@link #enclosed}); its respirator. The harm is
+     * taken as heat, or as suffocation where the ash took more; the push is added to its velocity at the world's scale.
+     * Creative and spectating players are left out; fire resistance and fire-immune mobs take no heat. On the entity's
+     * thread.
+     */
+    private static void pdc(LivingEntity living, WorldRuntime runtime, FieldView view, Map<UUID, PdcHarm.Dose> doses) {
+        UUID id = living.getUniqueId();
+        if (living.isDead() || living instanceof Player p && (p.getGameMode() == GameMode.CREATIVE || p.getGameMode() == GameMode.SPECTATOR)) {
+            doses.remove(id);
+            return;
+        }
+        Location at = living.getLocation();
+        int x = at.getBlockX(), z = at.getBlockZ();
+        FieldView.Current c = view.passage(x, z);
+        double clock = runtime.clockS();
+        PdcHarm.Dose dose = doses.get(id);
+        if (dose == null) {
+            if (c == null || !(clock >= c.arrivalS() && clock <= c.endS())) return;
+            dose = new PdcHarm.Dose();
+            doses.put(id, dose);
+        }
+        dose.mark = radiantPass;
+        Volcano near = TyphonWorlds.nearestVolcano(at.getBlock());
+        double mpb = near == null ? 1 : near.core.scale().metresPerBlock();
+        double blockM = runtime.settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA) ? 1 : mpb;
+        World world = living.getWorld();
+        double feet = Math.max(0, at.getY() - (world.getHighestBlockYAt(x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES) + 1)) * blockM;
+        double factor = living instanceof Player player ? respirator(player.getInventory().getHelmet()).particleFactor : 1;
+        boolean proof = living.hasPotionEffect(PotionEffectType.FIRE_RESISTANCE) || me.alex4386.plugin.typhon.nms.FireImmunity.immune(living);
+        PdcHarm.Result r = PdcHarm.expose(dose, clock, runtime.tickCount(), c,
+                new PdcHarm.Body(feet, living.getHeight() * blockM, enclosed(living), factor, proof));
+        if (!r.exposed()) {
+            doses.remove(id);
+            return;
+        }
+        if (r.harm() > 0) {
+            AttributeInstance max = living.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+            double health = max == null ? living.getHealth() : max.getValue();
+            living.damage(health * r.harm(), DamageSource.builder(r.asphyxia() ? DamageType.IN_WALL : radiantHeat()).build());
+        }
+        if (r.pushX() != 0 || r.pushZ() != 0) living.setVelocity(living.getVelocity().add(new org.bukkit.util.Vector(
+                PdcHarm.blocksPerTick(r.pushX(), mpb), 0, PdcHarm.blocksPerTick(r.pushZ(), mpb))));
+    }
+
+    /**
+     * Whether a living thing is in a closed room: the air it stands in, filled block by block through what has no
+     * collision (and open doors, trapdoors and gates), reaches neither the open sky (a block over its column's highest
+     * one), nor a block of another region or an unloaded chunk, within {@link #ROOM_BLOCKS} blocks. Glass and closed
+     * doors close it; a broken window opens it. On the entity's thread.
+     */
+    static boolean enclosed(LivingEntity living) {
+        Block start = living.getEyeLocation().getBlock();
+        World world = start.getWorld();
+        java.util.ArrayDeque<Block> queue = new java.util.ArrayDeque<>();
+        java.util.Set<Long> visited = new java.util.HashSet<>();
+        queue.add(start);
+        visited.add(blockKey(start));
+        while (!queue.isEmpty()) {
+            Block b = queue.poll();
+            if (!world.isChunkLoaded(b.getX() >> 4, b.getZ() >> 4) || !owned(b)) return false;
+            if (b.getY() > world.getHighestBlockYAt(b.getX(), b.getZ(), HeightMap.MOTION_BLOCKING)) return false;
+            if (visited.size() > ROOM_BLOCKS) return false;
+            for (int f = 0; f < 6; f++) {
+                Block n = b.getRelative(FX[f], FY[f], FZ[f]);
+                if (n.getY() < world.getMinHeight() || n.getY() >= world.getMaxHeight()) continue;
+                if (!visited.add(blockKey(n))) continue;
+                if (n.isPassable() || n.getBlockData() instanceof org.bukkit.block.data.Openable o && o.isOpen()) queue.add(n);
+            }
+        }
+        return true;
+    }
+
+    private static long blockKey(Block b) {
+        return ((long) b.getX() & 0x3FFFFFF) << 38 | ((long) b.getZ() & 0x3FFFFFF) << 12 | (b.getY() & 0xFFF);
     }
 
     // ---- setting blocks alight by radiant heat (products P29) ----
@@ -448,6 +553,7 @@ public final class TyphonEffects implements Listener {
     public void onQuit(org.bukkit.event.player.PlayerQuitEvent event) {
         doses.remove(event.getPlayer().getUniqueId());
         for (Map<UUID, RadiantHarm.Dose> radiant : radiantDoses.values()) radiant.remove(event.getPlayer().getUniqueId());
+        for (Map<UUID, PdcHarm.Dose> pdc : pdcDoses.values()) pdc.remove(event.getPlayer().getUniqueId());
     }
 
     /** What an item on the head is as a respirator: the datapack's recipes mark it in its persistent data. */

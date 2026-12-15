@@ -78,10 +78,37 @@ class PlumbingPdcTest {
             final java.util.Map<Long, String> trees = new java.util.LinkedHashMap<>();
             final java.util.Map<Long, me.alex4386.typhon.core.products.pdc.TreeFall.Fall> felled = new java.util.LinkedHashMap<>();
             final java.util.Set<Long> stood = new java.util.LinkedHashSet<>();
+            /**
+             * The host's side of the glass (products P13c): the record of placed glass, where a WRECK applied takes the glass
+             * out as a host's report does; and the passages seen at the columns with glass each time ops came.
+             */
+            me.alex4386.typhon.core.products.pdc.Windows glass;
+            final java.util.Map<Long, List<Seen>> passages = new java.util.LinkedHashMap<>();
+            /** The floors beside each column with glass as the step began (x+1, x−1, z+1, z−1): what the booking read. */
+            final java.util.Map<Long, int[]> floors = new java.util.HashMap<>();
+
+            void stepBegins() {
+                for (long key : passages.keySet()) {
+                    int x = me.alex4386.typhon.core.platform.Keys.columnX(key), z = me.alex4386.typhon.core.platform.Keys.columnZ(key);
+                    floors.put(key, new int[] {Run.this.floorY(x + 1, z), Run.this.floorY(x - 1, z), Run.this.floorY(x, z + 1), Run.this.floorY(x, z - 1)});
+                }
+            }
 
             @Override
             public void alter(int n, int[] xs, int[] ys, int[] zs, byte[] ops) {
                 super.alter(n, xs, ys, zs, ops);
+                for (var e : passages.entrySet()) {
+                    var c = view.passage(me.alex4386.typhon.core.platform.Keys.columnX(e.getKey()), me.alex4386.typhon.core.platform.Keys.columnZ(e.getKey()));
+                    List<Seen> seen = e.getValue();
+                    if (c != null && (seen.isEmpty() || seen.get(seen.size() - 1).c() != c)) seen.add(new Seen(c, floors.get(e.getKey())));
+                }
+                for (int i = 0; i < n && glass != null; i++) {
+                    if (ops[i] != me.alex4386.typhon.core.express.Alteration.WRECK.ordinal()) continue;
+                    int[] left = glass.at(xs[i], zs[i]);
+                    if (left == null) continue;
+                    int y = ys[i];
+                    glass.column(xs[i], zs[i], java.util.Arrays.stream(left).filter(g -> me.alex4386.typhon.core.products.pdc.Windows.y(g) != y).toArray());
+                }
                 for (int i = 0; i < n; i++) {
                     if (ops[i] != me.alex4386.typhon.core.express.Alteration.TOPPLE.ordinal()) continue;
                     long key = me.alex4386.typhon.core.platform.Keys.column(xs[i], zs[i]);
@@ -101,6 +128,7 @@ class PlumbingPdcTest {
         }
 
         void step() {
+            world.stepBegins();
             terrain.step(clock, StepBudget.unlimited());
             pdc.step(clock, StepBudget.unlimited());
             solvers.step(StepBudget.unlimited(), queue);
@@ -609,6 +637,136 @@ class PlumbingPdcTest {
         assertEquals(b.altered[topple], run.world.altered(topple));
         System.out.printf("trees: %d under the current, %d felled, %d standing; %d TOPPLE, %d heat, %d CHAR ops%n", under, run.world.felled.size(),
                 run.world.stood.size(), run.world.altered(topple), heat, chars);
+    }
+
+    /**
+     * Whether a published passage breaks the glass of a window entry at (x, z), by the rule the plan states (products P13c):
+     * the face looking into a layer's flow is shown, and that layer's mean load over the face, the face's height counted
+     * over the floor in front at 1 m a block, passes {@code Glass.breakPa} at its temperature.
+     */
+    /** A passage seen at a column with glass, and the floors beside it (x+1, x−1, z+1, z−1) as it was booked. */
+    record Seen(me.alex4386.typhon.core.field.FieldView.Current c, int[] floors) {}
+
+    static boolean breaksGlass(Seen seen, int entry) {
+        me.alex4386.typhon.core.field.FieldView.Current c = seen.c();
+        if (c == null) return false;
+        int y = me.alex4386.typhon.core.products.pdc.Windows.y(entry), faces = me.alex4386.typhon.core.products.pdc.Windows.faces(entry);
+        me.alex4386.typhon.core.products.pdc.Impact.Profile[] layers = {me.alex4386.typhon.core.products.pdc.TreeFall.dense(c),
+                me.alex4386.typhon.core.products.pdc.TreeFall.surge(c)};
+        float[][] vectors = {{c.denseX(), c.denseZ()}, {c.surgeX(), c.surgeZ()}};
+        double[] temps = {c.denseC(), c.surgeC()};
+        for (int i = 0; i < 2; i++) {
+            if (layers[i] == null) continue;
+            var to = me.alex4386.typhon.core.products.pdc.TreeFall.direction(vectors[i][0], vectors[i][1]);
+            if (to == null || (faces & me.alex4386.typhon.core.products.pdc.Windows.face(-to.stepX(), -to.stepZ())) == 0) continue;
+            // the column in front, upstream: x−1 for a flow toward +x
+            int ground = seen.floors()[to.stepX() > 0 ? 1 : to.stepX() < 0 ? 0 : to.stepZ() > 0 ? 3 : 2];
+            if (y <= ground) continue;
+            double h0 = y - ground - 1;
+            if (me.alex4386.typhon.core.products.pdc.Glass.breaks(layers[i].loadPa(h0, h0 + 1), temps[i])) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Products P13c: walls with glass stand on four rays from the vent. On +x the panes run along z and on +z the glass is
+     * whole blocks: both show a face to the vent. On −x and −z the panes run along the ray: only their edges meet the
+     * flow. WRECK goes only on glass whose face toward the flow carries more than its breaking load, on every such glass,
+     * and once. The glass of each WRECK applied is booked into its column: the deposits there are thicker than in a run
+     * without the glass by just that, the rest of the ledger is the same, and the books close.
+     */
+    @Test
+    void aCollapseBreaksTheGlassFacingItsFlowAndBooksItInTheDeposit() {
+        me.alex4386.typhon.core.physics.VentOutput column = partialCollapse();
+        Run plain = new Run(Runnable::run, true);
+        feed(plain, column, 2);
+        Run run = new Run(Runnable::run, true);
+        me.alex4386.typhon.core.products.pdc.Windows windows = new me.alex4386.typhon.core.products.pdc.Windows();
+        run.pdc.windows(windows);
+        run.world.glass = windows;
+        run.writer.receipt(BlockWriter.ALTER, run.pdc::receipt);
+        int w = me.alex4386.typhon.core.products.pdc.Windows.WEST, e = me.alex4386.typhon.core.products.pdc.Windows.EAST,
+                s = me.alex4386.typhon.core.products.pdc.Windows.SOUTH, n = me.alex4386.typhon.core.products.pdc.Windows.NORTH;
+        // per ray: its step and what its glass shows; at each wall glass 1, 2 and 3 blocks over the ground, and one 40 up
+        int[][] rays = {{1, 0, w | e, 1}, {0, 1, me.alex4386.typhon.core.products.pdc.Windows.ALL, 0}, {-1, 0, s | n, 1}, {0, -1, w | e, 1}};
+        java.util.Map<Long, int[]> walls = new java.util.LinkedHashMap<>();
+        for (int r = 9; r < HALF - 8; r += 12) {
+            for (int[] ray : rays) {
+                int[] glass = new int[4];
+                int[] heights = {1, 2, 3, 40};
+                for (int i = 0; i < 4; i++)
+                    glass[i] = me.alex4386.typhon.core.products.pdc.Windows.entry(PlumbingRig.VENT_Y + heights[i], ray[2], ray[3] == 1);
+                windows.column(ray[0] * r, ray[1] * r, glass);
+                walls.put(me.alex4386.typhon.core.platform.Keys.column(ray[0] * r, ray[1] * r), glass);
+                run.world.passages.put(me.alex4386.typhon.core.platform.Keys.column(ray[0] * r, ray[1] * r), new ArrayList<>());
+            }
+        }
+        feed(run, column, 2);
+        for (int i = 0; i < 100 && run.pdc.pendingWrecks() > 0; i++) run.step();
+        assertEquals(0, run.pdc.pendingWrecks(), "every WRECK applied and booked");
+        run.assertBooksClose();
+
+        // WRECK only at glass a passage there breaks by the rule, once each; and at every glass one breaks
+        int wreck = me.alex4386.typhon.core.express.Alteration.WRECK.ordinal();
+        java.util.Set<String> wrecked = new java.util.HashSet<>();
+        for (int[] op : run.world.alterations) {
+            if (op[3] != wreck) continue;
+            assertTrue(wrecked.add(op[0] + "," + op[1] + "," + op[2]), "once at " + op[0] + "," + op[1] + "," + op[2]);
+            int[] glass = walls.get(me.alex4386.typhon.core.platform.Keys.column(op[0], op[2]));
+            assertNotNull(glass, "at a wall: " + op[0] + "," + op[2]);
+            int entry = Integer.MIN_VALUE;
+            for (int g : glass) if (me.alex4386.typhon.core.products.pdc.Windows.y(g) == op[1]) entry = g;
+            assertTrue(entry != Integer.MIN_VALUE, "at its glass: " + op[1]);
+            assertTrue(op[0] >= 0 && op[2] >= 0, "only the glass facing the vent: " + op[0] + "," + op[2]);
+        }
+        int facing = 0, held = 0;
+        for (var wall : walls.entrySet()) {
+            int x = me.alex4386.typhon.core.platform.Keys.columnX(wall.getKey()), z = me.alex4386.typhon.core.platform.Keys.columnZ(wall.getKey());
+            List<Seen> seen = run.world.passages.get(wall.getKey());
+            for (int g : wall.getValue()) {
+                String at = x + "," + me.alex4386.typhon.core.products.pdc.Windows.y(g) + "," + z;
+                boolean breaks = false;
+                for (Seen c : seen) breaks |= breaksGlass(c, g);
+                assertEquals(breaks, wrecked.contains(at), "WRECK where a passage breaks the glass by the rule, and only there: " + at + ", " + seen.size()
+                        + " passages");
+                if (x >= 0 && z >= 0 && !seen.isEmpty()) {
+                    facing++;
+                    if (!breaks) held++;
+                }
+            }
+        }
+        assertTrue(!wrecked.isEmpty(), "glass facing the flow broke");
+        assertTrue(held > 0, "and some held: " + held + " of " + facing);
+        assertEquals(wrecked.size(), run.pdc.windowsBroken);
+        assertEquals(wrecked.size(), run.pdc.altered[wreck]);
+
+        // the PDC's own books are as without the glass; the glass is booked on top of its column's deposit
+        Pdc a = plain.pdc, b = run.pdc;
+        assertEquals(a.collapsedKg, b.collapsedKg);
+        assertEquals(a.bookedKg, b.bookedKg);
+        assertEquals(a.surgeBookedKg, b.surgeBookedKg);
+        assertEquals(a.leftKg, b.leftKg);
+        double mpb = PlumbingRig.SCALE.metresPerBlock(), glassM = 0;
+        for (String at : wrecked) {
+            String[] p = at.split(",");
+            int x = Integer.parseInt(p[0]), z = Integer.parseInt(p[2]);
+            int[] glass = walls.get(me.alex4386.typhon.core.platform.Keys.column(x, z));
+            boolean pane = me.alex4386.typhon.core.products.pdc.Windows.pane(glass[0]);
+            glassM += (pane ? me.alex4386.typhon.core.products.pdc.Glass.PANE_SHARE : me.alex4386.typhon.core.products.pdc.Glass.BLOCK_SHARE) * mpb;
+        }
+        assertEquals(glassM * mpb * mpb * me.alex4386.typhon.core.products.pdc.Glass.DENSITY, b.wreckedKg, 1e-9 * b.wreckedKg, "the glass booked (kg)");
+        double extraM = 0;
+        for (int x = -HALF; x < HALF; x++) {
+            for (int z = -HALF; z < HALF; z++) {
+                DepositGround.Column ga = entry(plain, x, z), gb = entry(run, x, z);
+                double ta = ga == null ? 0 : ga.totalM(), tb = gb == null ? 0 : gb.totalM();
+                if (walls.containsKey(me.alex4386.typhon.core.platform.Keys.column(x, z))) extraM += tb - ta;
+                else assertEquals(ta, tb, "the same deposit away from the walls at " + x + "," + z);
+            }
+        }
+        assertEquals(glassM, extraM, 1e-4 * glassM, "the walls' columns hold their glass besides the deposit (m)");
+        System.out.printf("glass: %d broken of %d facing the flow under a passage (%d held); %.4g kg booked as debris%n", wrecked.size(), facing, held,
+                b.wreckedKg);
     }
 
     @Test

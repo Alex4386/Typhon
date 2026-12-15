@@ -6,6 +6,7 @@ import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.gas.GasHazard;
 import me.alex4386.typhon.core.products.Breathing;
+import me.alex4386.typhon.core.products.pdc.PdcHarm;
 import me.alex4386.typhon.core.radiant.RadiantField;
 import me.alex4386.typhon.core.radiant.RadiantHarm;
 import me.alex4386.typhon.core.radiant.RadiantIgnition;
@@ -57,7 +58,8 @@ import java.util.WeakHashMap;
  * What the ground's temperature and the gas over it do to players, mobs and items, on the fields the
  * core publishes ({@link FieldView}), and how the effects the core makes near players
  * ({@link WorldEffect}) are shown. Where and when is decided in core ({@link EffectRules},
- * {@link GasHazard}); this class only applies it. The same rules as the plugin's TyphonEffects; the
+ * {@link GasHazard}); this class only applies it. Density currents burn, choke and push with the doses of
+ * {@link PdcHarm} ({@code effects.pdcHarm}). The same rules as the plugin's TyphonEffects; the
  * events Fabric has no callback for (snow forming, a bucket emptied, a natural spawn) are mixins that
  * ask the methods here. Server thread only.
  */
@@ -128,7 +130,7 @@ public final class FabricEffects {
 
     // ---- once a second ----
 
-    /** Around each player of a dimension Typhon runs in: burn, gas, cooking and radiant heat. */
+    /** Around each player of a dimension Typhon runs in: burn, gas, cooking, radiant heat and density currents. */
     static void second(MinecraftServer server) {
         SEEN.clear();
         long pass = ++radiantPass;
@@ -136,6 +138,7 @@ public final class FabricEffects {
             WorldRuntime runtime = runtime(level);
             if (runtime == null) continue;
             Map<Entity, RadiantHarm.Dose> radiant = pruneRadiant(level, runtime, pass);
+            Map<Entity, PdcHarm.Dose> pdc = prunePdc(level, runtime, pass);
             if (level.players().isEmpty()) continue;
             FieldView view = runtime.view();
             boolean burn = runtime.settings.enabled(Settings.EFFECTS_BURN), gas = runtime.settings.enabled(Settings.EFFECTS_GAS_DAMAGE);
@@ -143,17 +146,18 @@ public final class FabricEffects {
             double cookDose = runtime.settings.get(Settings.EFFECTS_COOK_DOSE);
             for (ServerPlayer player : level.players()) {
                 breathe(level, player, view, runtime.clockS(), gas, irritation);
-                look(level, player, view, burn, gas, cookDose, runtime, radiant);
+                look(level, player, view, burn, gas, cookDose, runtime, radiant, pdc);
                 for (Entity entity : level.getEntities(player, player.getBoundingBox().inflate(REACH, REACH / 2, REACH)))
-                    look(level, entity, view, burn, gas, cookDose, runtime, radiant);
+                    look(level, entity, view, burn, gas, cookDose, runtime, radiant, pdc);
             }
         }
     }
 
     private static void look(ServerLevel level, Entity entity, FieldView view, boolean burn, boolean gas, double cookDose,
-            WorldRuntime runtime, Map<Entity, RadiantHarm.Dose> radiant) {
+            WorldRuntime runtime, Map<Entity, RadiantHarm.Dose> radiant, Map<Entity, PdcHarm.Dose> pdc) {
         if (!SEEN.add(entity)) return;
         if (radiant != null && entity instanceof LivingEntity living) radiant(level, living, runtime, radiant);
+        if (pdc != null && entity instanceof LivingEntity living) pdc(level, living, runtime, view, pdc);
         int x = entity.getBlockX(), y = entity.getBlockY(), z = entity.getBlockZ();
         float groundC = view.groundC(x, z);
         int gasLevel = view.gasLevel(x, y, z);
@@ -197,10 +201,12 @@ public final class FabricEffects {
         return doses;
     }
 
-    /** An entity died or left its level: its dose there goes. */
+    /** An entity died or left its level: its doses there go. */
     static void forget(Entity entity, ServerLevel from) {
         Map<Entity, RadiantHarm.Dose> doses = RADIANT.get(from);
         if (doses != null) doses.remove(entity);
+        Map<Entity, PdcHarm.Dose> pdc = PDC.get(from);
+        if (pdc != null) pdc.remove(entity);
     }
 
     /**
@@ -250,6 +256,93 @@ public final class FabricEffects {
         return new DamageSource(types.get(RADIANT_HEAT).orElseGet(() -> types.getOrThrow(DamageTypes.ON_FIRE)));
     }
 
+    // ---- density currents (products P13c) ----
+
+    /** Doses of density currents by level and entity, kept while the entity is in a passage or its room is not clear. */
+    private static final Map<ServerLevel, Map<Entity, PdcHarm.Dose>> PDC = new IdentityHashMap<>();
+    /** Blocks of air the enclosure check visits at most: a larger room counts as open (chosen, as the plugin's). */
+    static final int ROOM_BLOCKS = 512;
+
+    /** The level's doses, or null where {@code effects.pdcHarm} is off (its doses then go). Doses not looked at in the last two passes go. */
+    private static Map<Entity, PdcHarm.Dose> prunePdc(ServerLevel level, WorldRuntime runtime, long pass) {
+        if (!runtime.settings.enabled(Settings.EFFECTS_PDC_HARM)) {
+            PDC.remove(level);
+            return null;
+        }
+        Map<Entity, PdcHarm.Dose> doses = PDC.computeIfAbsent(level, k -> new IdentityHashMap<>());
+        doses.values().removeIf(d -> d.mark < pass - 2);
+        return doses;
+    }
+
+    /**
+     * One look of a density current at a living thing ({@link PdcHarm}), as the plugin's: the passage published at its
+     * column, while it passes (or while its closed room is still warm or dusty); its feet and body at the scale of
+     * {@code bombs.apparentHitArea}; whether it is in a closed room ({@link #enclosed}); its respirator. The harm is taken
+     * as heat, or as suffocation where the ash took more; the push is added to its motion at the world's scale.
+     */
+    private static void pdc(ServerLevel level, LivingEntity living, WorldRuntime runtime, FieldView view, Map<Entity, PdcHarm.Dose> doses) {
+        if (!living.isAlive() || living instanceof ServerPlayer p && (p.isCreative() || p.isSpectator())) {
+            doses.remove(living);
+            return;
+        }
+        int x = living.getBlockX(), z = living.getBlockZ();
+        FieldView.Current c = view.passage(x, z);
+        double clock = runtime.clockS();
+        PdcHarm.Dose dose = doses.get(living);
+        if (dose == null) {
+            if (c == null || !(clock >= c.arrivalS() && clock <= c.endS())) return;
+            dose = new PdcHarm.Dose();
+            doses.put(living, dose);
+        }
+        dose.mark = radiantPass;
+        ScaleDomain domain = runtime.domainAt(x, z);
+        double mpb = domain == null ? 1 : domain.scale.metresPerBlock();
+        double blockM = runtime.settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA) ? 1 : mpb;
+        double feet = Math.max(0, living.getY() - level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z)) * blockM;
+        double factor = living instanceof ServerPlayer player ? TyphonItems.respirator(player.getItemBySlot(EquipmentSlot.HEAD)).particleFactor : 1;
+        boolean proof = living.fireImmune() || living.hasEffect(MobEffects.FIRE_RESISTANCE);
+        PdcHarm.Result r = PdcHarm.expose(dose, clock, runtime.tickCount(), c,
+                new PdcHarm.Body(feet, living.getBbHeight() * blockM, enclosed(level, living), factor, proof));
+        if (!r.exposed()) {
+            doses.remove(living);
+            return;
+        }
+        if (r.harm() > 0)
+            living.hurtServer(level, r.asphyxia() ? level.damageSources().inWall() : radiantHeat(level), (float) (living.getMaxHealth() * r.harm()));
+        if (r.pushX() != 0 || r.pushZ() != 0) {
+            living.push(PdcHarm.blocksPerTick(r.pushX(), mpb), 0, PdcHarm.blocksPerTick(r.pushZ(), mpb));
+            living.syncVelocity = true; // a player's client is told of the new motion
+        }
+    }
+
+    /**
+     * Whether a living thing is in a closed room, as the plugin's: the air it stands in, filled block by block through
+     * what has no collision (and open doors, trapdoors and gates), reaches neither the open sky (a block at or over its
+     * column's motion-blocking height) nor an unloaded chunk within {@link #ROOM_BLOCKS} blocks.
+     */
+    static boolean enclosed(ServerLevel level, LivingEntity living) {
+        BlockPos start = BlockPos.containing(living.getEyePosition());
+        java.util.ArrayDeque<BlockPos> queue = new java.util.ArrayDeque<>();
+        java.util.Set<BlockPos> visited = new java.util.HashSet<>();
+        queue.add(start);
+        visited.add(start);
+        while (!queue.isEmpty()) {
+            BlockPos b = queue.poll();
+            if (level.getChunkSource().getChunkNow(b.getX() >> 4, b.getZ() >> 4) == null) return false;
+            if (b.getY() >= level.getHeight(Heightmap.Types.MOTION_BLOCKING, b.getX(), b.getZ())) return false;
+            if (visited.size() > ROOM_BLOCKS) return false;
+            for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
+                BlockPos n = b.relative(d);
+                if (level.isOutsideBuildHeight(n) || !visited.add(n)) continue;
+                BlockState s = level.getBlockState(n);
+                boolean open = s.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN)
+                        && s.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN);
+                if (s.getCollisionShape(level, n).isEmpty() || open) queue.add(n);
+            }
+        }
+        return true;
+    }
+
     // ---- setting blocks alight by radiant heat (products P29) ----
 
     private static final int[] FX = {1, -1, 0, 0, 0, 0}, FY = {0, 0, 1, -1, 0, 0}, FZ = {0, 0, 0, 0, 1, -1};
@@ -293,12 +386,14 @@ public final class FabricEffects {
     static void quit(ServerPlayer player) {
         DOSES.remove(player.getUUID());
         for (Map<Entity, RadiantHarm.Dose> doses : RADIANT.values()) doses.remove(player);
+        for (Map<Entity, PdcHarm.Dose> doses : PDC.values()) doses.remove(player);
     }
 
     /** The server stopped: a dose's clock is its world's, and the next world (single player) has its own. */
     static void clear() {
         DOSES.clear();
         RADIANT.clear();
+        PDC.clear();
     }
 
     /**

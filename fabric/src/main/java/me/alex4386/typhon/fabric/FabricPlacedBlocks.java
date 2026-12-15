@@ -7,6 +7,7 @@ import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.Arrays;
@@ -17,6 +18,9 @@ import java.util.Arrays;
  * placement sets is marked (both halves of a door, a bed); a block that turns into another block
  * by anything else is cleared (a break, fire, an explosion, a piston, Typhon's own writes). Server
  * thread only.
+ *
+ * <p>The top marked block of each column goes to the dimension's bomb targets (products plan P5), and its marked glass
+ * to its windows (products plan P13c).
  */
 public final class FabricPlacedBlocks {
     private FabricPlacedBlocks() {}
@@ -63,6 +67,36 @@ public final class FabricPlacedBlocks {
         if (record.isEmpty()) chunk.removeAttached(TYPE);
         else chunk.markUnsaved();
         roof(chunk, record, x, z);
+        // a pane joins or leaves its neighbours: their faces change (only those of this chunk)
+        if ((x & 15) < 15) glass(chunk, record, x + 1, z);
+        if ((x & 15) > 0) glass(chunk, record, x - 1, z);
+        if ((z & 15) < 15) glass(chunk, record, x, z + 1);
+        if ((z & 15) > 0) glass(chunk, record, x, z - 1);
+    }
+
+    /**
+     * Tells the dimension's windows (products plan P13c) the marked glass of a column: each glass block or pane, its y,
+     * and the faces it shows to a flow ({@code Windows.paneFaces} by the pane's connections).
+     */
+    private static void glass(LevelChunk chunk, PlacedBlocks record, int x, int z) {
+        if (!(chunk.getLevel() instanceof net.minecraft.server.level.ServerLevel level)) return;
+        TyphonMod.Dimension in = TyphonMod.opened(level);
+        if (in == null) return;
+        int[] ys = record.marksIn(x, z);
+        int[] entries = new int[ys.length];
+        int n = 0;
+        for (int y : ys) {
+            BlockState state = chunk.getBlockState(new net.minecraft.core.BlockPos(x, y, z));
+            String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+            if (!id.contains("glass")) continue;
+            boolean pane = id.endsWith("_pane");
+            int faces = me.alex4386.typhon.core.products.pdc.Windows.ALL;
+            if (pane && state.hasProperty(BlockStateProperties.EAST)) faces = me.alex4386.typhon.core.products.pdc.Windows.paneFaces(
+                    state.getValue(BlockStateProperties.EAST), state.getValue(BlockStateProperties.WEST), state.getValue(BlockStateProperties.SOUTH),
+                    state.getValue(BlockStateProperties.NORTH));
+            entries[n++] = me.alex4386.typhon.core.products.pdc.Windows.entry(y, faces, pane);
+        }
+        in.runtime().windows.column(x, z, Arrays.copyOf(entries, n));
     }
 
     /**
@@ -76,8 +110,10 @@ public final class FabricPlacedBlocks {
         int top = record.topY(x, z);
         if (top == Integer.MIN_VALUE) {
             in.runtime().bombTargets.clearRoof(x, z);
+            in.runtime().windows.column(x, z, null);
             return;
         }
+        glass(chunk, record, x, z);
         BlockState state = chunk.getBlockState(new net.minecraft.core.BlockPos(x, top, z));
         String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
         // a roof that spans: what is under it is no ground (products plan P7, the load it carries)

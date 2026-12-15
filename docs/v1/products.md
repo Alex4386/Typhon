@@ -3479,6 +3479,55 @@ Notes from P13b:
   `LavaField.sourceAt`, a linear search over the sources, called for each bomb splash. The same run failed
   `a_fissure_feeds_lava_at_each_segment` (no lava at either segment). Neither engine was touched in P13b.
 
+P13c as built (2026-12-16):
+
+- Glass (new pure `products/pdc/Glass`):
+  - A typical window breaks at 2.50 kPa, the median on the line through Spence et al. 2007 Table 1's 1.84 kPa (0.029)
+    and 3.04 kPa (0.885). Heat lowers it by c T², c 4e-5 Pa/°C² (eq. 2). No dice; missiles are not modelled.
+  - Other building classes stay **verify** and do not break.
+- Where glass is (new `products/pdc/Windows`, on `WorldRuntime.windows`):
+  - The hosts report each column's marked glass with the faces it shows, as they report roofs to `BombTargets`: when a
+    mark in the column or beside it (same chunk) changes, and as a chunk loads. A chunk is forgotten as it unloads.
+  - A glass block shows every side. A pane along one axis shows its broad sides; alone or at a corner, every side.
+- `Pdc`, as each column with a passage is booked: each layer that came loads the face looking into its flow (the side
+  of the axis nearer its vector). The face's height is counted over the floor of the column in front, a block 1 m with
+  `bombs.apparentHitArea` on. Where the mean load passes `Glass.breakPa`, new op `WRECK` is queued with the others.
+- `WRECK` (hosts, like `COLLAPSE`): only a player's block breaks, with the glass-break sound. The ALTER receipt now goes
+  to the roofs and to `Pdc`; a WRECK applied books its glass into its column as `DEBRIS`, solid volume at 2500 kg/m³,
+  on the column's floor at that time.
+- New pure `products/pdc/PdcHarm`:
+  - Heat dose Σ Δt / t_fatal(T), t_fatal = 1e8 T^−3.11 min (Spence et al. 2007 eq. 8); the ramp of eqs. 9–11 as the
+    share of full health.
+  - Ash dose: C at 0.9 of the body's height over 0.001 for 120 s (**verify**), cut by the P9 respirator's factor. In the
+    dense layer, its bulk: a buried body chokes.
+  - Push: ½ ρ U² Cd A over the body's height, a standing adult (flagged), at most the flow's speed, in blocks by the
+    world's block length.
+  - A closed room mixes toward the outside at 4 air changes an hour, × 5 for the first two minutes. No refuge in the
+    dense layer.
+- Hosts (`TyphonEffects`, `FabricEffects`): once a second around players, during a passage's arrival..end (and while a
+  closed room is still warm), as radiant heat. On Folia this is the player's scheduler, as the other looks.
+  - The enclosure check is a flood fill of air from the eyes, up to 512 blocks; it is open where it reaches the sky.
+  - Damage is radiant heat's type, or `in_wall` where the ash took more.
+  - New setting `effects.pdcHarm` (on).
+- Tests:
+  - `GlassTest`: no break at 1.84 kPa and 20 °C, a break at 3.04 kPa, a hot flow breaks lower by c T²; the window record.
+  - `PdcHarmTest`: eq. 8 for a constant temperature; the ramp; a closed room against the open (0.58 against 1.52 of a
+    lethal dose for 300 °C over 3 minutes); a dust mask cuts the ash dose by 10; the push is ½ ρ U² Cd A, × 4 at twice the
+    speed, along the flow.
+  - `PlumbingPdcTest`: walls on four rays, a partial collapse. WRECK only where a passage breaks the glass by the rule,
+    at all such glass, once: 30 of 160 facing glass broke, none edge-on. The glass is booked on its columns, the rest of
+    the ledger is as without it, the books close.
+  - Fabric `PdcHarmGameTest`, with the mod and in vanilla-compat: a pane is reported with its faces and breaks under
+    WRECK, a natural one does not; a player buried in a dense layer is hurt.
+  - Folia: no test harness; the look runs inside `around(player)`, which the player's scheduler runs.
+
+Owner questions from P13c:
+
+- Spence et al. 2007 print eq. 2's c in Pa/°C². Then heat hardly matters (14 Pa at 600 °C). In kPa/°C² every window
+  breaks above about 250 °C. Which do you want? Kept as printed.
+- The room's comparison with Spence et al. 2007 Table 4 (about 0.95 of a dose for that pulse) is lower here (0.58)
+  because the passage ends at once, without their ramp down.
+
 ### P14: phreatomagmatic landforms
 
 - Goal: maars, diatremes, tuff rings and tuff cones.

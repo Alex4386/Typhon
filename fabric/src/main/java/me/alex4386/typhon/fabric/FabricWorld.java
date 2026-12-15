@@ -408,6 +408,11 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
                 if (built(pos.getX(), pos.getY(), pos.getZ()) && there.getDestroySpeed(level, pos) >= 0) level.destroyBlock(pos.immutable(), true);
                 continue;
             }
+            if (op == Alteration.WRECK) {
+                // glass a density current broke (products P13c): only a block a player placed
+                if (built(pos.getX(), pos.getY(), pos.getZ()) && there.getDestroySpeed(level, pos) >= 0) level.destroyBlock(pos.immutable(), false);
+                continue;
+            }
             if (op == Alteration.CROP_LOSS) {
                 // a crop buried past what it survives: the plant goes, the farmland stays
                 if (there.is(BlockTags.CROPS)) level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
