@@ -562,7 +562,7 @@ public final class Plumbing {
         boolean moved = !env.equals(c.solvedFor);
         if (!moved && c.feed.magma().equals(m.solvedFor)) return;
         c.solvedFor = env;
-        if (moved && m.requested != null && m.keepStyle) {
+        if (moved && m.requested != null && m.keepStyle && c.resolving == null) {
             VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), c.feed.magma(), m.pressurePa, env);
             if (EruptionClassifier.style(now) != m.requested) {
                 boolean wet = env.waterDepthM() > 0 || env.aquiferInflowKgPerS() > 0;
@@ -1160,6 +1160,8 @@ public final class Plumbing {
         if (done == null) {
             if (env.equals(c.solvedFor)) return;
             c.solvedFor = env;
+            // while a re-solve runs, the conduit is not checked again on this thread (its column costs milliseconds)
+            if (c.resolving != null) return;
             if (!feed.keepStyle || feed.requested == null || !c.system.erupting) return;
             VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config), feed.magma, feed.overpressurePa, env);
             if (EruptionClassifier.style(now) == feed.requested) return;
