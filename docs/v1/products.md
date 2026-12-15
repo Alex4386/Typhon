@@ -1909,6 +1909,69 @@ As built, 2026-12-15:
 - Deletes: nothing.
 - Decisions: D5, D30, D31.
 
+As built, 2026-12-15:
+
+- Air near the ground: `Tephra.air` gives, per block column, the airborne mass, its PM10 part and
+  its extinction, from the layers still falling: C = m / (area · duration · v_s) per class.
+  - Extinction σ = 3 Q C / (2 ρ d) with Q = 2 (flagged); visibility is the WMO MOR, ln 20 / σ.
+  - PM10 share of a one-φ bin: the part past φ 6.644 (10 µm).
+- `products/AshAir` samples chunks around viewers (up to 32 chunks, nearest rings first) and the
+  chunks it published before, round robin, inside a fifth of the tephra phase's budget
+  (`ProductsEngine.AIR_SHARE`). It publishes `FieldView.Air` (fog level, ash, PM10, visibility) per
+  chunk; hosts read it lock-free on any thread.
+- Fog levels: fog end at 128, 48, 16 and 6 blocks. A chunk takes the deepest level whose fog end is
+  still at least its visibility, so the fog never hides more than the ash does.
+- Biomes: Fabric datagen writes `typhon:ash_fog_<level>/<biome>` for every vanilla overworld biome
+  and a plain `typhon:ash_fog_<level>` from plains.
+  - Climate and water stay; grass, foliage, sky and fog blend towards ash grey; white ash particles.
+  - 26.3 environment attributes: fog, sky-fog and cloud-fog end with the `minimum` modifier, so a
+    biome that is already foggier stays so.
+  - Paper copies the same files into a built-in datapack, found at `DATAPACK_DISCOVERY` by a new
+    `TyphonBootstrap`. That needs `paper-plugin.yml`, which replaces `plugin.yml`.
+- Painting: `display/BiomePaint` keeps, per player, the level sent for each chunk. It sends changes
+  nearest first while the player's `visual.bytesPerTick` credit lasts, shared with the displays
+  (`DisplayViewer.credit/spend`). Chunks out of view are forgotten; level 0 sends the real biomes.
+  - The packet repaints only biome cells that reach within 4 blocks of the chunk's lowest surface,
+    or above it; deeper caves keep their biomes.
+  - Fabric `FabricAshFog`, Paper `AshFogBiomes` (NMS). Both send `ClientboundChunksBiomesPacket`.
+- Foreign biomes (D31): `ash.fogForeignBiomes` paints them with the plain variant; the tags
+  `#typhon:ash_fog_deny` and `#typhon:ash_fog_allow` override per biome.
+- Gas in ppm: `GasField` also publishes CO2, SO2 and H2S ppm per column when one moves by more
+  than 2 % or 0.1 ppm, so hosts can dose masks.
+- Breathing (`products/Breathing`), each second per player, on the host:
+  - An exponential 24-hour mean of the inhaled PM10. Over the WHO 2021 guideline (45 µg/m³) the
+    player gets weakness for two seconds. No damage.
+  - Dust mask: assigned protection factor 10 (OSHA), particles only. It wears by the held mass,
+    95 % of what it filters, against an N95 loading of 200 mg at 30 L/min. Breaks at full wear.
+  - Gas mask: APF 50 for particles and gas. Its filter wears by dose over the EN 14387 class 1
+    test dose (SO2 20 min, H2S 40 min at 1000 ppm). Once spent it lets gas through and shows one
+    point short of breaking; crafting it again with a new filter refits it. CO2 is never filtered.
+- Items: Fabric mod items `typhon:dust_mask` and `typhon:gas_mask` (equippable on the head). In
+  vanilla-compatible mode and on Paper, recipes make paper and a leather cap with item components
+  (name, durability, equippable, custom model data) and the kind and wear in `custom_data`, in
+  Paper's `PublicBukkitValues` shape so Paper reads them as PDC keys.
+- Settings: `ash.fog`, `ash.fogForeignBiomes`, `effects.ashIrritation`.
+- Tests:
+  - `PlumbingAshAirTest`: a player 13 km downwind of a one-hour Plinian run. The published fog
+    follows `Tephra.air`; it reaches level 2 and clears after the ash has fallen; the books close.
+    Sampling books nothing and repeats.
+  - `AshAirTest`, `BreathingTest`, `BiomePaintTest`.
+  - `AshFogGameTest`, both modes: every overworld biome has its variants; a vanilla client gets the
+    fog and its real biomes back; a dust mask from its recipe wears by its held mass.
+- Deviations:
+  - Only air in the lowest layer counts; ash aloft does not darken the fog.
+  - Only vanilla biomes have tinted variants; other biomes get the plain grey one. Tinting from a
+    custom biome's own colours would need biomes made at run time.
+  - No separate filter item; the refit is the recipe.
+  - HCl and HF are in the filter formula but not in the gas field, so they never wear a filter.
+    Their breakthrough time is taken as SO2's (flagged).
+  - Doses live while the player is online; they are not saved.
+  - No IVHHN levels; Horwell and Baxter 2006 is in `REQUESTS.md`. Q = 2 (Bohren and Huffman) and
+    EN 14387 are there too; the EN times come from manufacturers' documents.
+  - Mod clients get the same biome packets; no mod rendering of the fog.
+  - No Paper option to skip the built-in datapack.
+  - The irritation is shown as weakness (presentation).
+
 ### P10: fissure fountains, ramparts, Pele's hair
 
 - Goal: curtains of fire with their own deposits.

@@ -9,6 +9,25 @@ Typhon simulates ash clouds using Minecraft's `BlockDisplay` entities to create 
 
 <img alt="pyroclastic flows" src="https://github.com/user-attachments/assets/bed69bbf-0d8b-4830-858a-33b94d8e9af1" width="400" />
 
+## Ash in the air
+
+Where ash is falling, players see grey fog. The more ash, the shorter the fog. Grass, leaves and the
+sky turn grey too, and ash flakes drift down. The fog is only sent to players; the world's biomes do
+not change. Turn it off with `ash.fog`.
+
+Ash does no damage. Breathing a lot of it for a long time (more than the WHO's daily limit for fine
+dust) makes players weak.
+
+Gas masks and dust masks:
+
+| Item | Recipe (shapeless) | Protects against | Wears out |
+|---|---|---|---|
+| Dust mask | 2 paper, 1 string | ash (cuts it tenfold) | after it has caught 200 mg of ash; then it breaks |
+| Gas mask | leather cap, glass pane, 2 charcoal, iron ingot | ash and SO2, H2S (cuts them fiftyfold) | its filter, by the gas it takes; craft the mask again with a new filter |
+
+Wear them on your head. Neither helps against CO2. Without the Fabric mod the masks are a paper and a
+leather cap with their own names.
+
 ## Pyroclastic Flows
 
 Pyroclastic flows are among the deadliest volcanic hazards - scalding avalanches of gas, ash, and rock that can travel at extreme speeds and reach temperatures of 1,000°C.
