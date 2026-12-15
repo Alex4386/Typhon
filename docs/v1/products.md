@@ -2444,6 +2444,13 @@ P10d, curtain of fire per fissure segment (done 2026-12-15):
   Both hosts send them through their display hosts; Paper needed no change.
 - `VisualFeed`'s unknown crater-floor height was fixed already by `a1b9638c` in `WorldVolcano.ventFloor`.
 - Not done: the remote has no visual-protocol decoder, so there is no remote round trip to test.
+- Tick guard: "hawaiian fountain" alone passes. "lava with radiant heat" alone fails on this machine
+  with and without this step (2–8 overruns of 4.5–11 ms, the radiant field's own tick up to 14 ms
+  both ways); it has no fissure. Left to the owner.
+- Fabric game tests: the run was stopped after 30 min inside `DisplayGameTest`'s 200-bomb load, the
+  server thread booking launcher splashes of another test's eruption, twice. Each splash goes through
+  `LavaField.add` → `sourceAt`, a linear search over the field's sources, so a fountain's many splash
+  columns cost O(n²). Not this step's engine; left to the owner. Not finished in either mode.
 
 ### P11: PDC dense layer
 
