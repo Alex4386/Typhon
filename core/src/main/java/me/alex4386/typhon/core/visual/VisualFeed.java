@@ -396,7 +396,8 @@ public final class VisualFeed {
     }
 
     /**
-     * The density currents being drawn near a player (products P13d), with the states: sent when they changed; once
+     * The density currents being drawn near a player (products P13d), with the states: sent when they changed, and again
+     * unchanged every {@link #PDC_REFRESH_TICKS}, before the mod drops one it has not had for {@link #STALE_TICKS}; once
      * nothing is drawn near them, one empty message clears what they had.
      */
     private void pdc(Viewer v, double range) {
@@ -410,10 +411,19 @@ public final class VisualFeed {
             v.sent.remove(key);
             queuedBytes[VisualProtocol.PDC] += bytes.length;
             v.queue(key, STATE * 100_000, bytes);
+            v.pdcSentTick = Long.MIN_VALUE;
             return;
         }
+        // an unchanged state is sent again before the mod takes it for stale (it carries no time of its own)
+        if (v.pdcSentTick != Long.MIN_VALUE && tickCount - v.pdcSentTick >= PDC_REFRESH_TICKS) v.sent.remove(key);
+        int before = v.sent.containsKey(key) ? v.sent.get(key) : 0;
+        boolean had = v.sent.containsKey(key);
         queueChanged(v, STATE, 0, 0, state);
+        if (!had || v.sent.get(key) != before) v.pdcSentTick = tickCount;
     }
+
+    /** Ticks after which an unchanged density-current state is sent again: half the mod's {@link #STALE_TICKS}. */
+    public static final int PDC_REFRESH_TICKS = STALE_TICKS / 2;
 
     private void states(Viewer v, double range) {
         for (WorldVolcano volcano : runtime.volcanoes()) {

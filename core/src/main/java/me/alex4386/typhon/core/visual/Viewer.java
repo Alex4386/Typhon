@@ -31,6 +31,8 @@ public final class Viewer {
     boolean subscribed;
     /** Content version (hash) of each key last queued: what is unchanged is not sent again. */
     final Long2IntOpenHashMap sent = new Long2IntOpenHashMap();
+    /** The feed's tick when a density-current state that draws something was last queued (none: {@link Long#MIN_VALUE}). */
+    long pdcSentTick = Long.MIN_VALUE;
     /** Set by the host's thread when {@link #sent} must be forgotten; the feed clears it under the world lock. */
     volatile boolean resync;
 

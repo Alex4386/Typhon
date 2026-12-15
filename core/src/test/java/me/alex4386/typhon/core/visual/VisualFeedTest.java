@@ -99,6 +99,35 @@ class VisualFeedTest {
     }
 
     @Test
+    void anUnchangedDensityCurrentIsSentAgainBeforeTheModTakesItForStale() throws IOException {
+        try (RuntimeRig rig = new RuntimeRig(24)) {
+            rig.global.set(Settings.VISUAL_BYTES_PER_TICK, 1 << 20);
+            Viewer v = player(rig, UUID.randomUUID(), 0, 0, VisualProtocol.VERSION);
+            // a surge passing a cell near the player for a long time: its state does not change
+            double now = rig.runtime.clockS();
+            rig.runtime.pdcDisplay.passage(now, 0, 0, 64, 10, new me.alex4386.typhon.core.field.FieldView.Current(Double.NaN, Double.NaN, 0, 0, 0, 0,
+                    0, 0, now, now + 1e7, 5, 20, 100, 20, 0, 0.1f, 0.6f, 2200, 0.3f, 600, 1e-4f), now);
+            RuntimeRig.Received[] got = {new RuntimeRig.Received()};
+            int ticks = 4 * VisualFeed.STALE_TICKS;
+            long[] after = new long[ticks];
+            for (int t = 0; t < ticks; t++) {
+                run(rig, 1, got, v);
+                after[t] = v.bytes(VisualProtocol.PDC);
+            }
+            assertTrue(after[ticks - 1] > 0, "the current is sent");
+            // never longer than the mod's stale time without a PDC message once the first went
+            int last = -1;
+            for (int t = 0; t < ticks; t++) {
+                if (t > 0 && after[t] > after[t - 1] || t == 0 && after[t] > 0) {
+                    if (last >= 0) assertTrue(t - last < VisualFeed.STALE_TICKS, "sent at " + last + " and then at " + t);
+                    last = t;
+                }
+            }
+            assertTrue(ticks - 1 - last < VisualFeed.STALE_TICKS, "the last one at " + last);
+        }
+    }
+
+    @Test
     void aPlayerGetsAtMostTheBudgetATick() throws IOException {
         try (RuntimeRig rig = new RuntimeRig(24)) {
             int budget = 512;
