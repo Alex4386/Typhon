@@ -2807,6 +2807,143 @@ As built, 2026-12-16 (P11 as a whole):
 - Hosts: none yet.
 - Decisions: D7, D12.
 
+Plan revised 2026-12-16 against the code at `952d6138`.
+
+- Papers read for this revision (D39); notes in `typhon-papers`:
+  - In full: Kelfoun 2017 (the two-layer model; its Table 1 is an image, so its values are not in
+    the text), Kelfoun et al. 2017 (Merapi 2010 with the same model; Table 1 read), Doyle et al.
+    2010 (two-layer model of column collapse).
+  - Sections 1–6: Dufek et al. 2007 (littoral blasts).
+  - In part: Doyle et al. 2011 (assumptions, lofting, entrainment).
+  - Not available, now in `REQUESTS.md`: Woods & Wohletz 1991, Bursik & Woods 1996, Andrews 2014,
+    Woods, Bursik & Kurbatov 1998, Wilson et al. 1978. Values from them stay **verify**.
+
+Corrections to the bullets above:
+
+- No box model, no front condition Fr√(g′h), no overtopping test u²/2g′ > Δh.
+  - D7 asks for two-layer shallow water, and physics, not a switch, must decide.
+  - A Froude front condition is for Boussinesq currents. A surge is not one, even at 1 % solids
+    (Doyle et al. 2011).
+  - In Kelfoun's model a surge overtops a ridge once it is thick enough (Merapi: the 100–240 m
+    Kendil ridge). Nothing decides it. u²/2g′ stays only as a test reference.
+- No 80 m grid. The layers trade mass in every cell at every step, so the surge runs on the dense
+  layer's cells (4 × 4 blocks) in the same time loop. It is not a second solver run after the first.
+- Not "through the `HydrothermalExplosion` path". That event comes from `Groundwater` (buried hot
+  rock and pore water). Littoral steam gets its own model (Dufek et al. 2007, below).
+- Lofting stays: where the surge is lighter than the air it lifts off (Kelfoun 2017; Doyle et al.
+  2010, 2011). Neither models air entrainment (flag; the entrainment papers are not read).
+
+Model (Kelfoun 2017, eqs. 1–20):
+
+- Surge: thickness hs, density ρs, velocity v. Volume, mass and momentum balances. Pressure
+  ½ (ρs − ρa) g cos α hs² and slope term (ρs − ρa) g hs sin α, over the ground plus the dense layer.
+  Stress R = a2 ρs |v| v.
+- Dense to surge: φm = a3 |u|³ (kg m⁻² s⁻¹). The surge thickens by φm / ρm and gains mass φm; the
+  dense layer thins by φm / ρd, its speed unchanged.
+- Surge to dense: φs = (ρs − ρg) w_sed, w_sed = √(4 (ρp − ρs) g dp / (3 Cd ρs)). Sedimentation
+  lowers ρs, not hs. The mass joins the dense layer, which rests or flows on as P11 decides
+  (surge-derived flows).
+- Lift-off: where ρs falls to ρa, the cell's surge is removed and booked as lofted, with its place
+  and time.
+- ρa: the air's density at the cell's height, from the phase's `Column.Air` (taken with the
+  snapshot).
+- ρg: the gas at the current's temperature and the air's pressure, as the column's mixture is in
+  thermal equilibrium (flag). Kelfoun et al. take 0.64 kg/m³ (gas at 150 °C, cooler than the
+  particles); Doyle et al. 0.61 (850 K). ρg = ρa adds 40 % to the surge's area at Merapi.
+- Isothermal, as both papers.
+
+Constants:
+
+- One fitted set: Kelfoun et al. 2017, 26 October 2010. a2 0.05, a3 7e-4 kg s² m⁻⁵, Cd 32,
+  ρm 3 kg/m³, with T0 5 kPa (ours already) and a1 0.01. The 5 November set (a2 0.3, a3 6.6e-4,
+  Cd 25, ρm 8, T0 2.5 kPa) is the other fit. All are calibrations (flag); the paper knows no
+  physical cause for the difference.
+- `DenseLayer.VELOCITY_COEFF` (ζ, their a1) becomes 0.01 with this set. The form T₀ + ζ ρ u², ζ
+  dimensionless, is now read (Kelfoun 2017 eq. 4). T₀ 5 kPa with ζ 0 for Tungurahua is confirmed as
+  Kelfoun et al. 2017 cite Kelfoun et al. 2009; that paper itself is still not read.
+- Settling. Cd 32 is far above a single grain's 0.47–2. Kelfoun et al. say it may hide a density
+  gradient, particle interactions or rising gas; Doyle et al. use Cd 1. Only dp / Cd matters
+  (Kelfoun 2017, Table 1). dp: the median of the phase's sizes finer than 2 mm (flag: Cd was fitted
+  with dp 0.25 mm).
+- `DenseCurrent.SOLIDS_FRACTION` 0.5: Doyle et al. 2010 take the same φb from field estimates
+  (Sparks 1976; Druitt 1998, not read). P12a updates its row in 2.12.
+- For the owner, not changed: only T₀ / ρd acts (Kelfoun et al. 2017, 5.1). Their fits use ρd =
+  1600 kg/m³. Ours is 0.5 × clast density: 1200 for 2400 kg/m³ clasts, 250 for pumice of 500. So
+  a pumice flow here yields as if T₀ were about 6 times what Merapi's fit means.
+
+Sources (this changes P11b's):
+
+- Column collapse enters the surge. A collapsing column makes a dilute current first; the dense
+  layer forms from it by sedimentation (Doyle et al. 2010). Its density and temperature are the
+  collapsing core's at the stall (`Column.margins`); `Column.Result` gains them. It enters on the
+  P11 ring at √(2 g H) (flag).
+- The dome-collapse shortcut enters the dense layer at rest, as Kelfoun et al. 2017 do for Merapi.
+- Wet collapses take the same path, cooler and with denser gas. Their liquid water is carried in
+  the surge's mass (flag). Landforms are P14.
+
+Deposits, water and heat:
+
+- The dense layer carries a tracer: the thickness that came from the surge. At booking that part
+  is `ASH` by silica; the rest is booked as in P11.
+- Over water the dense layer stops as in P11. The surge runs on over the water's surface. The
+  surface model holds no water level, so a wet cell's height is the larger of its floor and the
+  world's sea level (flag). What settles over water is booked `belowWater`.
+- Steam (Dufek et al. 2007): dense mass entering water makes m_v = v_e E / (c_w ΔT + L), v_e 0.114,
+  E its heat above the water. Only vesicular clasts (porosity > 0); dense glass made almost none in
+  the experiments. The steam goes into `GasField.injectSurface` as H₂O.
+- A littoral blast where the steam rate per area passes Dufek et al.'s critical rate (eq. 27) for
+  the dense layer's thickness: a new `PlumbingEvent.LittoralBlast`. Hosts log or announce it like
+  `PdcStarted`; its surge and landforms are later steps (P13, P19).
+
+Co-PDC plumes:
+
+- A phase's lofted mass (its mass, centre, footprint, time span and heat) goes to `Tephra` through a
+  new entry like `aged`. It has its own key per vent, so it does not close the vent's open phase.
+- The plume is `Column` solved from a lazy source over the footprint, its speed the lofting volume
+  flux over the footprint's area (flag). H = 8.2 Q^{1/4} (Wilson et al. 1978) only as a test
+  reference, **verify**.
+- The magmatic gas of the collapse stays where P11 put it (flag).
+
+Outputs for P13, per cell: the surge's peak dynamic pressure ½ ρs v², its peak density (ash in the
+air), its vector at the peak and its arrival. Kelfoun et al. found the depth-averaged pressure
+about 1 kPa where damage says 15 kPa (flag for P13). `PdcStarted` gains the surge's area and the
+lofted mass. The forecast's reach and the phase's square stay; what leaves the square is booked
+as left (flag).
+
+Books: collapsed = booked from the dense layer + booked from the surge + under water + lofted +
+left + still moving + failed + rounded + in flight. Lofted = handed to `Tephra`.
+
+Budget: the surge adds four unknowns per cell and a faster signal (|v| + √(g′ hs), hs up to 100 m):
+about 3–5 times the dense layer's cost (*estimate*). Off-thread as P11; measured in P12a.
+
+Tests, on synthetic ground (no elevation model, as P11):
+
+- Exchange balance of a still layer: φm = φs at u = ((ρs − ρg) w_sed / a3)^{1/3}.
+- Steady plastic flow (Kelfoun 2017 eq. 24): φm on 30° is about 24 times φm on 10°.
+- A ridge across a channel: crossed when lower than hs + v² / (2 g′) of the surge that meets it,
+  not when much higher (Bernoulli reference; Woods et al. 1998 **verify**).
+- A 45° bend (Kelfoun 2017 fig. 5c): the surge reaches cells past the outer bank that the dense
+  layer does not.
+- A surge with no supply lofts all it has not settled. Books to 1e-9. Bit for bit.
+- `DenseLayerTest` unchanged and passing.
+- Co-PDC: lofted mass equals what `Tephra` takes in.
+- Steam: the mass for a known entry; a blast only past the critical rate.
+
+Steps, each committed on its own:
+
+1. P12a, the coupled solver (pure). `DenseLayer.solve` steps both layers; new
+   `products/pdc/DiluteLayer` holds the surge's state, fluxes and exchange. New inputs (air, gas,
+   surge source, constants) and outputs (surge fields, lofted, tracer, books). ζ 0.01.
+   `DiluteLayerTest`, cost per cell-substep. Thresholds rows in the same commit.
+2. P12b, sources and booking in the world. `Column.Result` gains the collapse's density and
+   temperature; `Pdc` sends the column collapse to the surge and the dome shortcut to the dense
+   layer; air and sea level in the snapshot; tracer booked as `ASH`; surge settling over water;
+   aged eruptions the same. Tests: `PlumbingPdcTest`, `PdcApplyTest`, `EdificePdcTest`,
+   `ColumnTest`; tick guard "column collapse".
+3. P12c, co-PDC plumes into `Tephra`.
+4. P12d, shore steam and `LittoralBlast`.
+5. P12e, the "As built" note and the last thresholds rows.
+
 ### P13: PDC effects and display
 
 - Goal: what a PDC does to trees, buildings and entities.
