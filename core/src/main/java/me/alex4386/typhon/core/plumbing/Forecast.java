@@ -6,10 +6,12 @@ import me.alex4386.typhon.core.lava.LavaRheology;
 import me.alex4386.typhon.core.physics.Column;
 import me.alex4386.typhon.core.physics.Conduit;
 import me.alex4386.typhon.core.physics.ConduitInput;
+import me.alex4386.typhon.core.physics.DenseCurrent;
 import me.alex4386.typhon.core.physics.EruptionClassifier;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.VentEnvironment;
 import me.alex4386.typhon.core.physics.VentOutput;
+import me.alex4386.typhon.core.products.Tephra;
 import me.alex4386.typhon.core.settings.Durations;
 import me.alex4386.typhon.core.stress.Seismicity;
 
@@ -24,7 +26,8 @@ import java.util.Locale;
  * <ul>
  *   <li><b>Erupting:</b> each erupting conduit's decline as the integrator runs it, in closed form
  *   ({@link Decline}): the time and volume left, the styles along the way, the highest column, how far
- *   its lava runs before it cools to a stop, and what ends it.</li>
+ *   its lava runs before it cools to a stop, how far its density currents run where its column collapses, and
+ *   what ends it.</li>
  *   <li><b>Not erupting:</b> the reduced model of the coarse sprint ({@link CoarseSprint}) on a copy of
  *   the state, run to the first dike that reaches the surface: when, where by the dikes' path rule on
  *   the stress field ({@link Plumbing#path}), the style and size of what it would erupt. Or why none
@@ -35,7 +38,8 @@ import java.util.Locale;
  * <p>Every figure is a range. Its width is what the reduced model is held to against the exact one
  * (step 6's acceptance test): volumes within a factor {@link Plumbing#COARSE_VOLUME_FACTOR}, and so the
  * times that fill or drain them. A column's top is solved again by the column model at both ends of the
- * mass-rate range. A lava length is worked out at both ends of the flux range.
+ * mass-rate range. A lava length is worked out at both ends of the flux range, a density current's reach at both
+ * ends of the mass-rate range.
  */
 public final class Forecast {
     /** How far ahead the reduced model looks for the next eruption (years): the span {@code SprintBenchmark} holds it to (flagged). */
@@ -88,9 +92,12 @@ public final class Forecast {
      *
      * @param remainingS time left (s); infinite where nothing ends it
      * @param lavaLengthM how far its lava runs on the slope at the vent before it cools to a stop (m); NaN without lava
+     * @param pdcReachM how far its density currents run from the vent on the energy line ({@link #pdcReach}, m); NaN where
+     *        nothing collapses
      * @param ends what ends it, in words
      */
-    public record Erupting(String vent, Range remainingS, Range remainingM3, List<Phase> phases, Range columnM, Range lavaLengthM, String ends) {}
+    public record Erupting(String vent, Range remainingS, Range remainingM3, List<Phase> phases, Range columnM, Range lavaLengthM, Range pdcReachM,
+                           String ends) {}
 
     /**
      * The next eruption.
@@ -99,10 +106,12 @@ public final class Forecast {
      * @param ruptureS time until the next dike leaves a body (s)
      * @param x block x where it reaches the surface, by the path rule
      * @param flank whether that is away from the main vent
+     * @param pdcReachM how far its density currents run from the vent on the energy line ({@link #pdcReach}, m); NaN where
+     *        nothing collapses
      * @param turnedM elevation at which the path turns into a sill (m), NaN where it reaches the surface
      */
     public record Next(Range inS, double ruptureS, Range volumeM3, EruptionClassifier.Style style, Range columnM, Range lavaLengthM,
-                       int x, int z, boolean flank, double turnedM, String where) {}
+                       Range pdcReachM, int x, int z, boolean flank, double turnedM, String where) {}
 
     /** Cells close to failure in one place: the sector, mean depth below the ground (m), the highest load over strength, how many. */
     public record Zone(String place, double depthM, double ratio, int cells) {}
@@ -274,8 +283,11 @@ public final class Forecast {
         String where = turned ? String.format(Locale.ROOT, "the dike's path turns flat %.0f m down, under %s", p.site.crust.surfaceM() - path[2],
                 flank ? place(dx, dz, off) : "the summit")
                 : flank ? String.format(Locale.ROOT, "a flank vent %.0f blocks %s of the main vent", off, compass(dx, dz)) : "the main vent";
+        double ground = domain != null ? p.world.surfaceM(domain, x, z) : Double.NaN;
+        if (!(ground == ground)) ground = p.site.crust.surfaceM();
         return new Next(Range.factor(m.doneS, factor), m.firstPulseS, Range.factor(m.nextVolumeM3, factor), EruptionClassifier.style(o),
-                column(o), lava(p, m.nextMagma, o.lavaAndHotFallM3PerS(), 2 * m.nextConduit.radiusM(), x, z, domain), x, z, flank, turned ? path[2] : Double.NaN, where);
+                column(o), lava(p, m.nextMagma, o.lavaAndHotFallM3PerS(), 2 * m.nextConduit.radiusM(), x, z, domain),
+                turned ? Range.NONE : pdcReach(o, p.config.clastDensityKgPerM3, slope(p, x, z), ground), x, z, flank, turned ? path[2] : Double.NaN, where);
     }
 
     private static Erupting erupting(Plumbing p, ConduitState c, ScaleDomain domain) {
@@ -285,10 +297,12 @@ public final class Forecast {
         VentEnvironment env = p.environment(c, domain);
         ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, p.config, c.fissureLengthM());
         VentOutput now = Conduit.solve(in, magma, c.overpressurePa(), env);
+        double sin = slope(p, c.ventX, c.ventZ), ventM = domain != null ? domain.scale.elevationM(c.ventY + 1) : p.site.crust.surfaceM();
+        double clasts = p.config.clastDensityKgPerM3;
         if (c.manual != null) {
             return new Erupting(c.vent, new Range(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY), Range.NONE,
                     List.of(new Phase(EruptionClassifier.style(now), 0)), column(now), lava(p, magma, now.lavaAndHotFallM3PerS(), 2 * c.radiusM, c.ventX, c.ventZ, domain),
-                    "nothing: a user holds it (manual) until stop");
+                    pdcReach(now, clasts, sin, ventM), "nothing: a user holds it (manual) until stop");
         }
         double start = c.overpressurePa(), capacity = f.capacityM3PerPa();
         double recharge = f.inflowM3PerS() + (f instanceof Reservoir r ? r.heldSupplyM3PerS : 0)
@@ -342,7 +356,17 @@ public final class Forecast {
             prev = k;
             if (k == m - 1) break;
         }
-        for (VentOutput o : sampled.solved()) if (o.plumeHeightM > peak.plumeHeightM) peak = o;
+        // the farthest-running collapse on the way down: the hazard the reach is given for
+        VentOutput collapse = now;
+        double farthest = reachMid(now, clasts, sin, ventM);
+        for (VentOutput o : sampled.solved()) {
+            if (o.plumeHeightM > peak.plumeHeightM) peak = o;
+            double r = reachMid(o, clasts, sin, ventM);
+            if (r > farthest || !(farthest == farthest) && r == r) {
+                farthest = r;
+                collapse = o;
+            }
+        }
         double t = m > 0 ? at[m - 1] : 0;
         String ends;
         Range remaining, volume;
@@ -364,7 +388,8 @@ public final class Forecast {
             remaining = Range.factor(t, factor);
             volume = Range.factor(Math.max(0, capacity * (start - end) + recharge * t), factor);
         }
-        return new Erupting(c.vent, remaining, volume, List.copyOf(phases), column(peak), lava(p, magma, now.lavaAndHotFallM3PerS(), 2 * c.radiusM, c.ventX, c.ventZ, domain), ends);
+        return new Erupting(c.vent, remaining, volume, List.copyOf(phases), column(peak), lava(p, magma, now.lavaAndHotFallM3PerS(), 2 * c.radiusM, c.ventX, c.ventZ, domain),
+                pdcReach(collapse, clasts, sin, ventM), ends);
     }
 
     /**
@@ -439,6 +464,46 @@ public final class Forecast {
         double d = Math.cbrt(3 * viscosityPaS * fluxM3PerS / (densityKgPerM3 * Magma.GRAVITY * sinSlope * widthM));
         double u = fluxM3PerS / (widthM * d), de = 4 * widthM * d / (widthM + 2 * d);
         return u * de * de / (LAVA_DIFFUSIVITY * LAVA_CRITICAL_GRAETZ);
+    }
+
+    /**
+     * How far a dense current of an output's collapse runs from the vent (m), on the energy line
+     * ({@link DenseCurrent#reachM}): it falls from the column's collapse height (0 for the dome-collapse shortcut,
+     * which slumps from the vent) and runs at the ΔH/L of a flow of one release phase's collapse
+     * ({@link Tephra#PHASE_S} of {@link VentOutput#pdcSolidsKgPerS} as bulk deposit, {@link DenseCurrent#heightOverLength}),
+     * over ground that falls away at the vent's slope ({@code sinSlope}) down to the datum ({@code ventM}, the vent's
+     * height above it). Over the mass-rate range: the column solved again at the source scaled down and up by the volume
+     * factor, as {@link #column}, the collapse scaled with it (flag: its share is held). {@link Range#NONE} where nothing
+     * collapses; a low end of 0 where the lighter source no longer collapses and the dome does not either.
+     */
+    static Range pdcReach(VentOutput o, double clastDensity, double sinSlope, double ventM) {
+        double mid = reachMid(o, clastDensity, sinSlope, ventM);
+        if (!(mid == mid)) return Range.NONE;
+        double factor = Plumbing.COARSE_VOLUME_FACTOR;
+        double a = reachScaled(o, 1 / factor, clastDensity, sinSlope, ventM), b = reachScaled(o, factor, clastDensity, sinSlope, ventM);
+        return new Range(Math.min(mid, Math.min(a, b)), mid, Math.max(mid, Math.max(a, b)));
+    }
+
+    /** The reach of an output's collapse as it is; NaN where nothing collapses. */
+    private static double reachMid(VentOutput o, double clastDensity, double sinSlope, double ventM) {
+        if (o == null || !(o.pdcSolidsKgPerS() > 0)) return Double.NaN;
+        double height = o.column != null ? o.column.collapseM() : 0;
+        return reach(height, o.pdcSolidsKgPerS(), clastDensity, sinSlope, ventM);
+    }
+
+    /** The reach with the source's mass rates scaled by {@code k}: the column solved again, the collapse scaled with it. */
+    private static double reachScaled(VentOutput o, double k, double clastDensity, double sinSlope, double ventM) {
+        double dome = Math.max(0, o.domeCollapseKgPerS), column = o.pdcSolidsKgPerS() - dome;
+        Column.Result r = o.column != null && column > 0 ? Column.rescaled(o.column, k) : null;
+        boolean collapses = r != null && r.collapseShare() > 0;
+        double solids = k * (dome + (collapses ? column : 0));
+        if (!(solids > 0)) return 0;
+        return reach(collapses ? r.collapseM() : 0, solids, clastDensity, sinSlope, ventM);
+    }
+
+    private static double reach(double collapseM, double solidsKgPerS, double clastDensity, double sinSlope, double ventM) {
+        double volume = solidsKgPerS * Tephra.PHASE_S / DenseCurrent.bulkDensity(clastDensity);
+        return DenseCurrent.reachM(collapseM, DenseCurrent.heightOverLength(volume), sinSlope, ventM);
     }
 
     /** Sine of the steepest descent from a column over {@link #SLOPE_BLOCKS}, on the ground as the terrain model knows it; 0 where it does not. */
@@ -545,17 +610,28 @@ public final class Forecast {
         double since = nowS - madeAtS;
         if (!erupting.isEmpty()) {
             Erupting e = erupting.getFirst();
-            if (Double.isInfinite(e.remainingS().mid())) return "erupting at " + e.vent() + ", no end in sight";
+            if (Double.isInfinite(e.remainingS().mid())) return "erupting at " + e.vent() + ", no end in sight" + currents(e.pdcReachM());
             return "erupting at " + e.vent() + ", ends in " + Durations.text(Math.max(0, e.remainingS().low() - since)) + " to "
-                    + Durations.text(Math.max(0, e.remainingS().high() - since));
+                    + Durations.text(Math.max(0, e.remainingS().high() - since)) + currents(e.pdcReachM());
         }
         if (next != null) {
             double low = next.inS().low() - since, high = next.inS().high() - since;
             return (low > 0 ? "eruption in " + Durations.text(low) + " to " + Durations.text(high) : "eruption due, within " + Durations.text(high))
-                    + " at " + next.where();
+                    + " at " + next.where() + currents(next.pdcReachM());
         }
         if (why == Why.COMPUTING) return String.format(Locale.ROOT, "being made, %.0f of %.0f years looked at", computedYears, HORIZON_YEARS);
         return "no eruption: " + reason(why);
+    }
+
+    /** "; density currents reach 1.2 to 3.4 km" where a collapse is forecast, else "". */
+    public static String currents(Range reachM) {
+        if (!(reachM.mid() == reachM.mid())) return "";
+        return "; density currents reach " + distance(reachM.low()) + " to " + distance(reachM.high());
+    }
+
+    /** A distance as m below a kilometre, else km. */
+    public static String distance(double m) {
+        return m < 1000 ? String.format(Locale.ROOT, "%.0f m", m) : String.format(Locale.ROOT, "%.1f km", m / 1000);
     }
 
     public static String reason(Why why) {

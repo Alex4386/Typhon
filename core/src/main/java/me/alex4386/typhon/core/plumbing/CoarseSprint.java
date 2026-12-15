@@ -1512,11 +1512,15 @@ final class CoarseSprint {
      * Records an eruption of the sprint and what its products are built from (products plan P8). Its product split and
      * duration come from the decline sampled at {@link #SPLIT_SAMPLES} pressures: each sample stands for an equal share
      * of the volume, its products in the shares of its output, over the time that volume takes at its flux. The
-     * opening's output (the highest flux) stands for the sizes and speeds of the bombs and the column.
+     * opening's output (the highest flux) stands for the sizes and speeds of the bombs and the column; the output that
+     * collapsed most, for the density currents. The record keeps the solids of the ash and of the collapse: their gas
+     * leaves as gas.
      */
     private void record(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double endPa, double erupted, int ventY, double radius) {
         me.alex4386.typhon.core.physics.VentOutput rep = Conduit.solve(in, magma, startPa, env);
-        double lava = 0, dome = 0, bomb = 0, hot = 0, burst = 0, ash = 0, ashSolids = 0, pdc = 0, wet = 0, perVolumeS = 0, top = rep.plumeHeightM;
+        double lava = 0, dome = 0, bomb = 0, hot = 0, burst = 0, ash = 0, ashSolids = 0, pdc = 0, pdcSolids = 0, wet = 0, perVolumeS = 0, top = rep.plumeHeightM;
+        // the output whose collapse stands for the eruption's: of the opening and the samples, the one that collapsed most
+        me.alex4386.typhon.core.physics.VentOutput collapse = rep.pdcSolidsKgPerS() > 0 ? rep : null;
         int n = 0;
         for (int k = 0; k < SPLIT_SAMPLES; k++) {
             double pa = endPa + (k + 0.5) / SPLIT_SAMPLES * (startPa - endPa);
@@ -1531,6 +1535,8 @@ final class CoarseSprint {
             ash += o.ashKgPerS / m;
             ashSolids += o.ashSolidsKgPerS() / m;
             pdc += o.pdcKgPerS / m;
+            pdcSolids += o.pdcSolidsKgPerS() / m;
+            if (o.pdcSolidsKgPerS() > (collapse == null ? 0 : collapse.pdcSolidsKgPerS())) collapse = o;
             wet += o.wetKgPerS / m;
             double q = o.drainM3PerS > 0 ? o.drainM3PerS : m / magma.density();
             perVolumeS += 1 / q;
@@ -1548,6 +1554,7 @@ final class CoarseSprint {
             ash = rep.ashKgPerS / m;
             ashSolids = rep.ashSolidsKgPerS() / m;
             pdc = rep.pdcKgPerS / m;
+            pdcSolids = rep.pdcSolidsKgPerS() / m;
             wet = rep.wetKgPerS / m;
             perVolumeS = rep.drainM3PerS > 0 ? 1 / rep.drainM3PerS : 0;
             n = 1;
@@ -1560,11 +1567,12 @@ final class CoarseSprint {
         EruptionClassifier.Style style = EruptionClassifier.style(sum, lava + hot, dome, Math.max(0, bomb - hot), burst, ash, pdc, rep.exitViscosityPaS, top);
         if (style == null) style = EruptionClassifier.style(rep);
         Plumbing.AgedEruption e = new Plumbing.AgedEruption(ageAtStartS + doneS, erupted, style, "main", p.site.x, ventY, p.site.z, magma.silicaWt(),
-                (lava + dome) * f, bomb * f, ashSolids * f, pdc * f, wet * f, env.waterDepthM(), top, durationS, true);
+                (lava + dome) * f, bomb * f, ashSolids * f, pdcSolids * f, wet * f, env.waterDepthM(), top, durationS, true);
         eruptions.add(e);
         double umbrellaM = rep.column != null && rep.column.buoyant() ? rep.column.umbrellaRadiusM(durationS / 2, p.config.umbrellaShape) : 0;
         double[] tephra = e.ashKg() > 0 ? p.world.tephra.summary(p.site.x, p.site.z, magma.silicaWt(), rep, umbrellaM, p.settings) : null;
-        products.add(AgedProducts.of(e, rep, radius, magma.temperatureC(), magma.density(), tephra));
+        double[] collapsed = e.pdcKg() > 0 && collapse != null ? p.world.pdc.summary(collapse, p.config, magma.silicaWt()) : null;
+        products.add(AgedProducts.of(e, rep, radius, magma.temperatureC(), magma.density(), tephra, collapsed));
     }
 
     /** The elastic excess at which the body stands at an overpressure (m³); the body's own excess is left as it was. */

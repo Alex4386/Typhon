@@ -18,6 +18,14 @@ public interface PdcListener {
      */
     void step(long uid, ConduitState conduit, VentOutput out, ConduitConfig config, double dtS, GeoScale scale);
 
+    /**
+     * The collapse of an output as the phases weigh it, per kg of its solids (products plan P11c: the record of an
+     * eruption that ran inside a sprint keeps it, to be released later); null where nothing collapses.
+     */
+    default double[] summary(VentOutput out, ConduitConfig config, double silicaWt) {
+        return null;
+    }
+
     /** Where the listener's events go: to the plumbing of {@code uid}, drained with its other events. */
     interface Events {
         void event(long uid, PlumbingEvent event);

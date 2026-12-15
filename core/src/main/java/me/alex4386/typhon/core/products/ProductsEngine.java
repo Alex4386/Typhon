@@ -129,6 +129,7 @@ public final class ProductsEngine implements Engine {
     public void edifice(Edifice edifice) {
         this.edifice = edifice;
         if (edifice != null && deposits != null) edifice.deposits(deposits);
+        if (edifice != null) edifice.pdc(pdc);
     }
 
     public Edifice edifice() {
@@ -141,6 +142,7 @@ public final class ProductsEngine implements Engine {
     /** Sets the dense density currents: their phases, solvers and booking run in the apply phase. */
     public void pdc(me.alex4386.typhon.core.products.pdc.Pdc pdc) {
         this.pdc = pdc;
+        if (edifice != null) edifice.pdc(pdc);
     }
 
     public me.alex4386.typhon.core.products.pdc.Pdc pdc() {

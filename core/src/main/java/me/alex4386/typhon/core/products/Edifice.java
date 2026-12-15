@@ -8,6 +8,7 @@ import me.alex4386.typhon.core.plumbing.AgedListener;
 import me.alex4386.typhon.core.plumbing.AgedProducts;
 import me.alex4386.typhon.core.plumbing.Forecast;
 import me.alex4386.typhon.core.plumbing.Plumbing;
+import me.alex4386.typhon.core.products.pdc.Pdc;
 import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.settings.SettingsLayer;
 
@@ -22,10 +23,11 @@ import java.util.ArrayDeque;
  * <li>its column's ash through the tephra phases ({@link Tephra#aged}), onto the ash raster;
  * <li>its lava as a shield on the ash raster's lava channels ({@link Shield}), booked when its chunks open
  * ({@link AshDeposits}), so unloaded land costs nothing until it loads;
- * <li>its density currents are booked as unbuilt: no PDC model exists yet (P11 builds them from the record).
+ * <li>its density currents through the dense-layer phases ({@link Pdc#aged}), over the ground and the deposits before them.
  * </ul>
  *
- * <p>Books: handed = bombs handed + ash handed + lava handed + density currents unbuilt + ash without a column; lava handed + clots
+ * <p>Books: handed = bombs handed + ash handed + lava handed + density currents handed + ash without a column (and collapse
+ * with nothing to run it: no weighed column or no density currents in the world); lava handed + clots
  * that coalesced = on the raster + in shields still being laid. Bombs whose clots pile up faster than they freeze through
  * coalesce into lava ({@link BombField#takeCoalesced}): they join the lava of their eruption. Used on the world's thread only.
  */
@@ -64,6 +66,7 @@ public final class Edifice implements AgedListener, ProductsEngine.Phase {
     private final Tephra tephra;
     private final World world;
     private AshDeposits deposits;
+    private Pdc pdc;
     private final ArrayDeque<Shield> shields = new ArrayDeque<>();
     /** The last eruption built per volcano: where the clots of its bombs that coalesce go, as its lava. */
     private final java.util.LinkedHashMap<Long, Lava> last = new java.util.LinkedHashMap<>();
@@ -71,7 +74,7 @@ public final class Edifice implements AgedListener, ProductsEngine.Phase {
     private record Lava(int x, int z, double mpb, double density, double viscosityPaS, double durationS, double sinSlope, double widthM, double silica) {}
 
     /**
-     * Books since this was made (kg): handed over; of that the bombs, ash, lava, density currents, and ash with no column to release it;
+     * Books since this was made (kg): handed over; of that the bombs, ash, lava, density currents (their solids), and ash or collapse with nothing to release it;
      * and the clots of the bombs that coalesced into lava (part of the bombs, laid as lava).
      */
     public double handedKg, bombKg, ashKg, lavaKg, pdcKg, noColumnKg, clotsKg;
@@ -91,10 +94,16 @@ public final class Edifice implements AgedListener, ProductsEngine.Phase {
         this.deposits = deposits;
     }
 
-    /** Whether a volcano's next eruption may be built: its bombs, ash and lava of the last one are all handed on. */
+    /** The dense density currents the records' collapse runs through (P11c); null: none. */
+    public void pdc(Pdc pdc) {
+        this.pdc = pdc;
+    }
+
+    /** Whether a volcano's next eruption may be built: its bombs, ash, density currents and lava of the last one are all handed on. */
     @Override
     public boolean ready(long uid) {
-        return (bombs == null || bombs.idle(uid, VENT)) && (tephra == null || tephra.idle(uid, VENT)) && !laying(uid);
+        return (bombs == null || bombs.idle(uid, VENT)) && (tephra == null || tephra.idle(uid, VENT)) && (pdc == null || pdc.idle(uid, VENT))
+                && !laying(uid);
     }
 
     /** Whether a shield of a volcano is still queued or being laid. */
@@ -133,7 +142,14 @@ public final class Edifice implements AgedListener, ProductsEngine.Phase {
             lavaKg += e.lavaKg();
             lay(uid, lava, e.lavaKg());
         }
-        pdcKg += e.pdcKg();
+        if (e.pdcKg() > 0) {
+            if (p.pdc != null && pdc != null) {
+                pdc.aged(uid, VENT, e.x(), e.y(), e.z(), scale, duration, e.pdcKg(), p.pdc);
+                pdcKg += e.pdcKg();
+            } else {
+                noColumnKg += e.pdcKg();
+            }
+        }
     }
 
     /** Lays {@code kg} of an eruption's lava as a shield: as far as it runs on the slope, or spreads on flat ground while it erupts. */

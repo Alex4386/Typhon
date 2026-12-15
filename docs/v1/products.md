@@ -3,7 +3,7 @@
 # Products stage: plan
 
 Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P10 and P29 are
-built (see their "As built"); of P11, P11a and P11b. The note
+built (see their "As built"); of P11, P11a, P11b and P11c. The note
 stays in `docs/v1/` while the stage is in progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
@@ -2069,7 +2069,7 @@ As built, 2026-12-15:
   - Laid in the apply phase (a quarter of it) into new lava channels of `ash.ground` (version 3).
     `AshDeposits` books it, first in a column, as dense rock of the lava's kind. Unloaded chunks
     wait in the raster, as tephra does.
-- PDC mass is recorded and counted, not built (P11).
+- PDC mass is recorded and counted, not built (P11). Built since P11c.
 - Books: handed = bombs + ash + lava + PDC + ash without a column summary; bombs launched = landed;
   lava handed + clots = laid.
 - Costs (`PlumbingEdificeTest`, 10 ky site, this desktop): the coarse sprint about 9.5 s; bomb
@@ -2693,6 +2693,52 @@ As built, 2026-12-16 (P11b):
     and `close` also run over.
 - Not done: aged eruptions' `pdcKg` (P8's "unbuilt") still waits; welding by load and time; the
   dilute layer (P12).
+
+As built, 2026-12-16 (P11c):
+
+- Aged eruptions. `Edifice.build` hands a record's `pdcKg` to `Pdc.aged`. The "unbuilt" book is gone.
+  - The collapse runs at its mean rate over the eruption's duration up to now, as phases of
+    `Tephra.PHASE_S`, through the same snapshot, solver and booking as a live phase.
+  - One phase at a time: the next closes once the last is taken up and its cells before the next's
+    start are booked. So each flow runs over the deposits of the one before, and the ledger does
+    not depend on the workers' speed.
+  - `Pdc.idle` holds the volcano's next record until all of it is booked, as the ash does.
+  - Edifice books: handed = bombs + ash + lava + PDC + no column. A collapse with nothing to run it
+    (no weighed output, or no `Pdc` in the world) goes to "no column".
+- The record keeps the solids of the collapse (`VentOutput.pdcSolidsKgPerS`), as it keeps the
+  ash's. `AgedProducts` gained the collapse's weights per kg (`PdcListener.summary`), from the output
+  that collapsed most. A record to build is saved as 9 values; an older save of 8 does not load (no
+  backward compatibility).
+- Forecast. `Erupting` and `Next` gained `pdcReachM`, the energy line (`Forecast.pdcReach`,
+  `physics/DenseCurrent`):
+  - H is the column's collapse height (0 for the dome shortcut). ΔH/L is the FlowDat regression
+    for the bulk volume of one release phase of the collapse.
+  - The ground falls away at the vent's steepest descent (`Terrain.sinDescent` over
+    `Forecast.SLOPE_BLOCKS`), as a plane, no lower than the datum.
+  - The range: the column solved again at the source scaled by the volume factor.
+  - For an erupting vent, the output on the way down whose collapse runs farthest.
+  - Shown in `Forecast.line`, the forecast command and the inspect tool's forecast line (new slots
+    55 and 56), only where a collapse is forecast. NaN otherwise.
+- `DenseLayer.SOLIDS_FRACTION` and `bulkDensity`, and the mobility regression of `Pdc`, moved to
+  `physics/DenseCurrent`, which the forecast also uses. `Forecast` reads `Tephra.PHASE_S`: the first
+  reference from `plumbing` to `products`.
+- Papers. Hayashi & Self 1992 has no open copy (Unpaywall closed, the AGU page refuses a script).
+  Its row in `REQUESTS.md` now has the DOI and the page. Flows from a collapsing column may run
+  farther than the block-and-ash regression says: **verify**.
+- Tests, all pass:
+  - `EdificePdcTest` (new): an aged record of 2e8 kg over 30 min runs as 3 phases, books PDC
+    deposits on a cone, and the edifice's and the currents' books close. The ledger's layers are the
+    same bit for bit with a worker that answers a step late, and on a second run.
+  - `ForecastTest`: a collapsing Neri et al. column at 100 and 141 m/s collapses from 579 and
+    1144 m; the reach grows (17 and 23 km on a 10 % slope down to 2 km). On flat ground it is
+    H / (ΔH/L). A buoyant Plinian column forecasts none.
+  - `PlumbingEdificeTest` now runs the currents: 2.6e7 kg of collapse of the 10 ky site, all
+    booked. Rerun and passing: `PdcApplyTest`, `PlumbingPdcTest`, `DenseLayerTest`, `InspectorTest`,
+    `ForecastTest`, `ConduitColumnTest`.
+- Cost, for the owner. In `PlumbingEdificeTest` that 2.6e7 kg ran as 82 271 phases: most aged
+  effusive eruptions carry a trace of collapse (`Conduit`'s "trace too small to rise") over long
+  durations, so they make one phase per 10 min. The test took 193 s against 104 s before. On a
+  server it is budgeted and off-thread, but a pre-aged site takes longer to build. Not changed here.
 
 ### P12: PDC dilute layer
 

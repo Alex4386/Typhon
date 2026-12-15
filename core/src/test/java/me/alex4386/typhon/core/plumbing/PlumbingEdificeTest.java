@@ -20,7 +20,9 @@ import me.alex4386.typhon.core.products.BombTargets;
 import me.alex4386.typhon.core.products.Edifice;
 import me.alex4386.typhon.core.products.Solvers;
 import me.alex4386.typhon.core.products.Tephra;
+import me.alex4386.typhon.core.products.pdc.Pdc;
 import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.terrain.TerrainView;
 import me.alex4386.typhon.core.testing.TestWorld;
 import me.alex4386.typhon.core.world.WorldReads;
 import org.junit.jupiter.api.Test;
@@ -49,6 +51,7 @@ class PlumbingEdificeTest {
         final BombField bombs = new BombField(ledger, this);
         final AshDeposits deposits;
         final Edifice edifice;
+        final Pdc pdc;
         double clock;
 
         Run(int waterBlocks) {
@@ -127,6 +130,59 @@ class PlumbingEdificeTest {
                 }
             });
             edifice.deposits(deposits);
+            pdc = new Pdc(solvers, ledger, new Pdc.World() {
+                @Override
+                public double clockS() {
+                    return clock;
+                }
+
+                @Override
+                public void require(int x0, int z0, int x1, int z1) {
+                    rig.world.terrain.require(x0, z0, x1, z1);
+                }
+
+                @Override
+                public TerrainView terrain() {
+                    return rig.world.terrain.snapshot();
+                }
+
+                @Override
+                public boolean onDisk(int x0, int z0, int x1, int z1) {
+                    return false;
+                }
+
+                @Override
+                public double surfaceY(int x, int z) {
+                    double y = Run.this.surfaceY(x, z);
+                    return y == y ? y : FLOOR + 1;
+                }
+
+                @Override
+                public boolean wet(int x, int z) {
+                    return waterBlocks > 0;
+                }
+
+                @Override
+                public int floorY(int x, int z) {
+                    int f = reads.floorY(x, z, HostWorld.UNKNOWN);
+                    return reads.state(x, z) == HostWorld.STATE_OPEN ? f : HostWorld.UNKNOWN;
+                }
+
+                @Override
+                public double airC(int x, int z) {
+                    return 15;
+                }
+
+                @Override
+                public void heat(int x, int z, double joules) {}
+
+                @Override
+                public double displayM() {
+                    return 0.1;
+                }
+            });
+            edifice.pdc(pdc);
+            rig.world.pdc(pdc);
             rig.world.bombs(bombs);
             rig.world.tephra(tephra);
             rig.world.aged(edifice);
@@ -143,7 +199,7 @@ class PlumbingEdificeTest {
                 // the chunks book what landed now and then, as a server's budget would leave it to gather: the books are the same
                 book = p.agedToBuild() == 0 || i % 64 == 0;
                 step();
-                if (p.agedToBuild() == 0 && edifice.shields() == 0 && !tephra.busy() && !bombs.busy()) break;
+                if (p.agedToBuild() == 0 && edifice.shields() == 0 && !tephra.busy() && !bombs.busy() && !pdc.busy()) break;
                 clock += p.agedToBuild() > 0 ? 600 : 86_400;
             }
             book = true;
@@ -158,6 +214,10 @@ class PlumbingEdificeTest {
             solvers.step(StepBudget.unlimited(), queue);
             queue.drain(StepBudget.unlimited());
             tephra.step(clock, StepBudget.unlimited());
+            pdc.step(clock, StepBudget.unlimited());
+            solvers.step(StepBudget.unlimited(), queue);
+            queue.drain(StepBudget.unlimited());
+            pdc.step(clock, StepBudget.unlimited());
             edifice.step(clock, StepBudget.unlimited());
             if (book) {
                 writer.newTick(1_000_000);
@@ -239,7 +299,7 @@ class PlumbingEdificeTest {
 
         /** The books of every product, as a vector two runs are compared by. */
         double[] books() {
-            double[] v = new double[AshGround.CHANNELS + 8];
+            double[] v = new double[AshGround.CHANNELS + 10];
             for (int k = 0; k < AshGround.CHANNELS; k++) v[k] = ground.total(k);
             int i = AshGround.CHANNELS;
             v[i++] = ledger.bookedM;
@@ -249,6 +309,8 @@ class PlumbingEdificeTest {
             v[i++] = tephra.landedKg;
             v[i++] = tephra.loftedKg;
             v[i++] = edifice.handedKg;
+            v[i++] = pdc.bookedKg;
+            v[i++] = pdc.underWaterKg;
             v[i] = ledger.blocksWritten;
             return v;
         }
@@ -279,15 +341,21 @@ class PlumbingEdificeTest {
         assertEquals(e.lavaLaidKg, d.lavaKg + run.ground.total(AshGround.BOOK_LAVA_MASS), 1e-9 * recorded, "lava laid = booked + waiting");
         assertEquals(t.landedKg + t.intoWaterKg, d.bookedKg + d.roofKg + d.fallingKg + run.ground.total(AshGround.BOOK_MASS), 1e-9 * recorded,
                 "ash landed = booked + waiting");
-        // the whole: erupted = deposited + airborne + lofted (+ the density currents P11 is to build)
-        double deposited = b.depositedKg + d.lavaKg + run.ground.total(AshGround.BOOK_LAVA_MASS) + t.landedKg + t.intoWaterKg;
-        assertEquals(recorded, deposited + b.airborneKg() + t.airborneKg() + t.loftedKg + e.layingKg() + e.pdcKg + e.noColumnKg, 1e-9 * recorded,
-                "erupted = deposited + airborne + lofted + unbuilt");
+        Pdc c = run.pdc;
+        assertEquals(e.pdcKg, c.agedKg, 1e-9 * recorded, "the density currents took their collapse");
+        assertEquals(c.collapsedKg, c.bookedKg + c.underWaterKg + c.leftKg + c.unsettledKg + c.failedKg + c.roundedKg + c.inFlightKg(), 1e-9 * recorded,
+                "currents: collapsed = booked + under water + left + unsettled + failed + rounded + in flight");
+        assertEquals(0, c.inFlightKg(), 1e-9 * recorded, "every current booked");
+        System.out.printf("density currents: %.4g of %.4g kg recorded, %d phases, booked %.4g, left %.4g%n", c.agedKg, recorded, c.phases, c.bookedKg, c.leftKg);
+        // the whole: erupted = deposited + airborne + lofted + what the currents left off the ground they were solved over
+        double deposited = b.depositedKg + d.lavaKg + run.ground.total(AshGround.BOOK_LAVA_MASS) + t.landedKg + t.intoWaterKg + c.bookedKg + c.underWaterKg;
+        assertEquals(recorded, deposited + b.airborneKg() + t.airborneKg() + t.loftedKg + e.layingKg() + c.leftKg + c.unsettledKg + c.failedKg + c.roundedKg
+                + e.noColumnKg, 1e-9 * recorded, "erupted = deposited + airborne + lofted + left, unsettled, failed or rounded by the currents + no column");
         assertTrue(d.lavaKg + b.depositedKg + d.bookedKg > 0, "an edifice was built");
 
         // the edifice's volume: what the ledger lists is what the products booked
         double bulk = run.rig.settings.get(Settings.CLAST_DENSITY) * run.rig.settings.get(Settings.BOMBS_PACKING);
-        double booked = d.lavaM3 + d.bookedM3 + b.depositedKg / bulk;
+        double booked = d.lavaM3 + d.bookedM3 + b.depositedKg / bulk + run.pdc.bookedM3;
         assertEquals(booked, run.ledgerM3(), 1e-6 * booked, "the ledger holds the volume the products booked");
         assertEquals(e.lavaLaidM3, d.lavaM3 + run.ground.total(AshGround.BOOK_LAVA_VOLUME), 1e-9 * Math.max(1, e.lavaLaidM3), "lava volume");
         // it stands highest at the vent

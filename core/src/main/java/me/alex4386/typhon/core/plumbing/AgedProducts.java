@@ -24,9 +24,11 @@ public final class AgedProducts {
     public final double sourceRadiusM, fallShare;
     /** The column's release as the tephra phases weigh it, per kg ({@code Tephra.summary}); null without ash. */
     public final double[] tephra;
+    /** The collapse as the density-current phases weigh it, per kg of its solids ({@code PdcListener.summary}); null without one. */
+    public final double[] pdc;
 
     public AgedProducts(Plumbing.AgedEruption eruption, double radiusM, double magmaC, double magmaDensityKgPerM3, VentOutput launch,
-                        double sourceRadiusM, double fallShare, double[] tephra) {
+                        double sourceRadiusM, double fallShare, double[] tephra, double[] pdc) {
         this.eruption = eruption;
         this.radiusM = radiusM;
         this.magmaC = magmaC;
@@ -35,13 +37,15 @@ public final class AgedProducts {
         this.sourceRadiusM = sourceRadiusM;
         this.fallShare = fallShare;
         this.tephra = tephra;
+        this.pdc = pdc;
     }
 
     /**
      * The products of a recorded eruption from its representative output: the bomb rates are that output's
      * split of the bombs (fountain, column fall-back, bursts), scaled to the record's bomb mass over its duration.
      */
-    static AgedProducts of(Plumbing.AgedEruption e, VentOutput rep, double radiusM, double magmaC, double magmaDensityKgPerM3, double[] tephra) {
+    static AgedProducts of(Plumbing.AgedEruption e, VentOutput rep, double radiusM, double magmaC, double magmaDensityKgPerM3, double[] tephra,
+                           double[] pdc) {
         VentOutput l = new VentOutput();
         double s = e.durationS() > 0 ? e.durationS() : 1;
         double bombs = e.bombKg() / s;
@@ -68,7 +72,7 @@ public final class AgedProducts {
         l.exitViscosityPaS = rep.exitViscosityPaS;
         double srcR = rep.column != null ? rep.column.sourceRadiusM() : Double.NaN;
         double fall = rep.column != null ? rep.column.fallShare() : Double.NaN;
-        return new AgedProducts(e, radiusM, magmaC, magmaDensityKgPerM3, l, srcR, fall, tephra);
+        return new AgedProducts(e, radiusM, magmaC, magmaDensityKgPerM3, l, srcR, fall, tephra, pdc);
     }
 
     // ---- saved while unbuilt ----
@@ -108,7 +112,7 @@ public final class AgedProducts {
         return o;
     }
 
-    /** A flat array: the record, then radius, magma temperature and density, column source radius and fall share (null for none), launch, tephra. */
+    /** A flat array: the record, then radius, magma temperature and density, column source radius and fall share (null for none), launch, tephra, collapse. */
     JsonArray toJson() {
         JsonArray a = new JsonArray();
         a.add(Plumbing.agedJson(eruption));
@@ -119,18 +123,19 @@ public final class AgedProducts {
         a.add(CoarseSprint.maybe(fallShare));
         a.add(array(launchValues(launch)));
         a.add(tephra == null ? new JsonArray() : array(tephra));
+        a.add(pdc == null ? new JsonArray() : array(pdc));
         return a;
     }
 
     static AgedProducts fromJson(JsonElement el) throws IOException {
-        if (!el.isJsonArray() || el.getAsJsonArray().size() != 8) throw new IOException("aged products that are not 8 values");
+        if (!el.isJsonArray() || el.getAsJsonArray().size() != 9) throw new IOException("aged products that are not 9 values");
         JsonArray a = el.getAsJsonArray();
-        if (!a.get(6).isJsonArray() || !a.get(7).isJsonArray()) throw new IOException("aged products without a launch or tephra");
+        if (!a.get(6).isJsonArray() || !a.get(7).isJsonArray() || !a.get(8).isJsonArray()) throw new IOException("aged products without a launch, tephra or collapse");
         double[] launch = values(a.get(6).getAsJsonArray());
         if (launch.length != LAUNCH) throw new IOException("aged products: a launch of " + launch.length + " values");
-        double[] tephra = values(a.get(7).getAsJsonArray());
+        double[] tephra = values(a.get(7).getAsJsonArray()), pdc = values(a.get(8).getAsJsonArray());
         return new AgedProducts(Plumbing.agedOf(a.get(0)), number(a.get(1)), number(a.get(2)), number(a.get(3)), launchOf(launch), maybe(a.get(4)),
-                maybe(a.get(5)), tephra.length == 0 ? null : tephra);
+                maybe(a.get(5)), tephra.length == 0 ? null : tephra, pdc.length == 0 ? null : pdc);
     }
 
     private static double number(JsonElement e) throws IOException {

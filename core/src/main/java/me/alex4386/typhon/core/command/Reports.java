@@ -167,7 +167,7 @@ public final class Reports {
             List<String> phases = new ArrayList<>();
             for (Forecast.Phase ph : e.phases()) phases.add(low(ph.style()) + (ph.fromS() > 0 ? " from " + Durations.text(ph.fromS()) : ""));
             if (!phases.isEmpty()) b.line("  Phases: %s.", String.join(", then ", phases));
-            b.line("  Highest column: %s. Lava: %s.", metres(e.columnM()), lavaText(e.lavaLengthM()));
+            b.line("  Highest column: %s. Lava: %s.%s", metres(e.columnM()), lavaText(e.lavaLengthM()), currentsText(e.pdcReachM()));
             b.line("  It ends by %s.", e.ends());
             JsonObject j = new JsonObject();
             j.addProperty("vent", e.vent());
@@ -183,6 +183,7 @@ public final class Reports {
             j.add("phases", ph);
             j.add("columnM", range(e.columnM()));
             j.add("lavaLengthM", range(e.lavaLengthM()));
+            j.add("pdcReachM", range(e.pdcReachM()));
             j.addProperty("ends", e.ends());
             erupting.add(j);
         }
@@ -191,7 +192,8 @@ public final class Reports {
         if (n != null) {
             b.line("Next eruption in %s, at %s.", Forecast.span(n.inS()), n.where());
             if (n.ruptureS() == n.ruptureS()) b.line("  The next dike leaves a body in about %s.", Durations.text(n.ruptureS()));
-            b.line("  Style %s, %s, column %s, lava %s.", low(n.style()), volumes(n.volumeM3()), metres(n.columnM()), lavaText(n.lavaLengthM()));
+            b.line("  Style %s, %s, column %s, lava %s.%s", low(n.style()), volumes(n.volumeM3()), metres(n.columnM()), lavaText(n.lavaLengthM()),
+                    currentsText(n.pdcReachM()));
             JsonObject j = new JsonObject();
             j.add("inS", range(n.inS()));
             j.addProperty("ruptureS", finite(n.ruptureS()));
@@ -199,6 +201,7 @@ public final class Reports {
             j.addProperty("style", low(n.style()));
             j.add("columnM", range(n.columnM()));
             j.add("lavaLengthM", range(n.lavaLengthM()));
+            j.add("pdcReachM", range(n.pdcReachM()));
             j.addProperty("x", n.x());
             j.addProperty("z", n.z());
             j.addProperty("flank", n.flank());
@@ -248,6 +251,13 @@ public final class Reports {
     private static String lavaText(Forecast.Range r) {
         if (!(r.mid() == r.mid())) return "none, or not cooling-limited";
         return r.mid() > 0 ? f("runs %.2g to %.2g m before it cools to a stop", r.low(), r.high()) : "piles up at the vent (flat ground)";
+    }
+
+    /** " Density currents from its collapse run 1.2 to 3.4 km from the vent (energy line)." where a collapse is forecast, else "". */
+    private static String currentsText(Forecast.Range r) {
+        if (!(r.mid() == r.mid())) return "";
+        return f(" Density currents from its collapse run %s to %s from the vent (energy line).", Forecast.distance(r.low()),
+                Forecast.distance(r.high()));
     }
 
     // ---- /volcano <v> vent <vent> ----

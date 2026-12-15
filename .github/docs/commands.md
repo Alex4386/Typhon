@@ -39,6 +39,8 @@ close as the conduit allows.
   and what ends it.
 - Not erupting: when the next eruption comes, where (the main vent or a flank), its style and size,
   or why none is expected.
+- Where a collapse is expected: how far its density currents run from the vent, by the energy line.
+  The inspect tool's forecast line shows it too.
 - The parts of the rock closest to breaking.
 
 It is an estimate from the reduced model of `sprint`. Every figure is a range. The model runs in the

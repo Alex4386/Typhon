@@ -56,17 +56,10 @@ public final class DenseLayer {
      * Calder 2017 report. Kelfoun 2011's form and values are <b>verify</b>.
      */
     public static final double VELOCITY_COEFF = 0;
-    /** Volume share of solids in the dense current: 0.5, a granular flow near loose packing. <b>verify</b>. */
-    public static final double SOLIDS_FRACTION = 0.5;
 
     /** Cell edge (m) at a volcano's scale. */
     public static double cellM(GeoScale scale) {
         return BLOCKS_PER_CELL * scale.metresPerBlock();
-    }
-
-    /** Bulk density of the dense current (kg/m³): its solids; the gas's mass is left out. */
-    public static double bulkDensity(double clastDensity) {
-        return SOLIDS_FRACTION * clastDensity;
     }
 
     /** Speed (m/s) of a collapsing fountain landing from {@code collapseM}: √(2 g H). */

@@ -35,6 +35,8 @@ public final class InspectSample {
     /** {@link #FORECAST_NONE} and the other forecast states, and the window it gives from now (s); NaN without one. */
     public int forecast;
     public double forecastLowS = Double.NaN, forecastHighS = Double.NaN;
+    /** How far the forecast's density currents run from the vent (m, the ends of its range); NaN where no collapse is forecast. */
+    public double forecastPdcLowM = Double.NaN, forecastPdcHighM = Double.NaN;
     /** Forecast states on the wire. */
     public static final int FORECAST_NONE = 0, FORECAST_NEXT = 1, FORECAST_ERUPTING = 2, FORECAST_NO_SUPPLY = 3, FORECAST_FALLING = 4,
             FORECAST_LOCKED = 5, FORECAST_HELD = 6, FORECAST_BEYOND = 7, FORECAST_SPRINTING = 8, FORECAST_COMPUTING = 9;
@@ -64,7 +66,8 @@ public final class InspectSample {
             ALERT = 23, FEATURE = 24, EAST = 25, NORTH = 26, UP = 27, PROBE_M = 28, MAGMA_FLAGS = 29, STRESS = 30, STRIKE = 31, DIP = 32,
             SLIP = 33, OPENING = 34, DAMAGE = 35, FORECAST = 36, FORECAST_LOW = 37, FORECAST_HIGH = 38, WIND = 39, WIND_FROM = 40,
             JET = 41, TROPOPAUSE = 42, HEIGHT = 43, AIR_C = 44, AIR_PA = 45, HUMIDITY = 46, RAIN = 47, THUNDER = 48, ASH = 49,
-            ASH_LOAD = 50, ASH_WET = 51, ASH_FLUORIDE = 52, ROOF_LOAD = 53, AIRBORNE_ASH = 54, SLOTS = 55;
+            ASH_LOAD = 50, ASH_WET = 51, ASH_FLUORIDE = 52, ROOF_LOAD = 53, AIRBORNE_ASH = 54, FORECAST_PDC_LOW = 55,
+            FORECAST_PDC_HIGH = 56, SLOTS = 57;
 
     /** Names of the slots, by id: the keys of the inspect object in a reply's data. */
     public static final String[] SLOT_NAMES = {"temperatureC", "peakC", "climateC", "backgroundC", "co2Ppm", "so2Ppm", "h2sPpm", "sulfurKgPerM2",
@@ -72,7 +75,8 @@ public final class InspectSample {
             "crystalFraction", "silicaWt", "chamberOverpressurePa", "chamberFailurePa", "chamberC", "chamberCrystals", "lockUp", "alert",
             "feature", "eastM", "northM", "upM", "probeM", "magmaFlags", "stressRatio", "stressStrikeRad", "stressDipRad", "stressSlipM", "stressOpeningM",
             "stressDamage", "forecast", "forecastLowS", "forecastHighS", "windMPerS", "windFromRad", "jetMPerS", "tropopauseM", "heightM", "airC",
-            "airPa", "humidity", "rainMPerS", "thunder", "ashM", "ashLoadPa", "ashWetShare", "ashFluorideKgPerM2", "roofLoadPa", "airborneAshKgPerM3"};
+            "airPa", "humidity", "rainMPerS", "thunder", "ashM", "ashLoadPa", "ashWetShare", "ashFluorideKgPerM2", "roofLoadPa", "airborneAshKgPerM3",
+            "forecastPdcLowM", "forecastPdcHighM"};
 
     /** The values by slot id. */
     public float[] slots() {
@@ -132,6 +136,8 @@ public final class InspectSample {
         v[ASH_FLUORIDE] = (float) ashFluorideKgPerM2;
         v[ROOF_LOAD] = (float) roofLoadPa;
         v[AIRBORNE_ASH] = (float) airborneAshKgPerM3;
+        v[FORECAST_PDC_LOW] = (float) forecastPdcLowM;
+        v[FORECAST_PDC_HIGH] = (float) forecastPdcHighM;
         return v;
     }
 
@@ -201,6 +207,8 @@ public final class InspectSample {
         ashFluorideKgPerM2 = at(v, ASH_FLUORIDE);
         roofLoadPa = at(v, ROOF_LOAD);
         airborneAshKgPerM3 = at(v, AIRBORNE_ASH);
+        forecastPdcLowM = at(v, FORECAST_PDC_LOW);
+        forecastPdcHighM = at(v, FORECAST_PDC_HIGH);
         this.probeDepth = probeDepth;
         this.volcano = volcano;
         this.reservoirId = reservoirId;

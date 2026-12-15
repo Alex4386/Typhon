@@ -6,6 +6,7 @@ import me.alex4386.typhon.core.job.ResumableJob;
 import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.physics.Column;
 import me.alex4386.typhon.core.physics.ConduitConfig;
+import me.alex4386.typhon.core.physics.DenseCurrent;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
@@ -58,8 +59,14 @@ import java.util.TreeMap;
  * booked. Under water it would go to the water (steam, P12): not booked here (flag).</li>
  * </ul>
  *
+ * <p>Eruptions that ran inside a sprint (products plan P11c, for the edifice of P8): {@link #aged} takes a record's
+ * collapse, and releases it as phases of {@link Tephra#PHASE_S} over the eruption's duration up to now, one at a time:
+ * the next is closed once the last is taken up and its cells before the next's start are booked, so each flow runs over
+ * the deposits of the one before. {@link #idle} tells the edifice when the next record may go.
+ *
  * <p>Books (kg of solids): collapsed = booked on land + booked under water + left the domain + still moving when the
- * solver's time ran out + failed + rounded + in phases and waiting cells ({@link #inFlightKg}).
+ * solver's time ran out + failed + rounded + in phases and waiting cells ({@link #inFlightKg}). Of an aged record, the
+ * whole record counts as collapsed when it is handed over; what is not released yet is in its phases.
  *
  * <p>Used on the world's thread only, but for {@link #compute}, which is pure.
  */
@@ -107,12 +114,7 @@ public final class Pdc implements PdcListener {
      */
     public static final double WELDING_C = 675;
     /**
-     * ΔH/L of block-and-ash flows against volume: 0.11 V^−0.14, V in km³ (the global FlowDat regression of Ogburn &amp;
-     * Calder 2017, eq. 2, read).
-     */
-    public static final double MOBILITY_COEFF = 0.11, MOBILITY_EXPONENT = -0.14;
-    /**
-     * The reach is the energy line at this share of that ΔH/L (flag): the regression is a mean (R² 0.61) and its
+     * The reach is the energy line at this share of the ΔH/L of {@link DenseCurrent#heightOverLength} (flag): the regression is a mean (R² 0.61) and its
      * prediction band is not printed, so the square is made twice as long as the mean flow would run.
      */
     public static final double MOBILITY_MARGIN = 0.5;
@@ -151,7 +153,7 @@ public final class Pdc implements PdcListener {
 
         /** Bulk density of the current (kg/m³). */
         double bulkDensity() {
-            return DenseLayer.bulkDensity(w(W_DENSITY));
+            return DenseCurrent.bulkDensity(w(W_DENSITY));
         }
     }
 
@@ -173,6 +175,42 @@ public final class Pdc implements PdcListener {
             this.startS = startS;
             this.rateRef = rateRef;
             this.heightRef = heightRef;
+        }
+    }
+
+    /**
+     * An aged eruption's collapse, released a phase of {@link Tephra#PHASE_S} at a time.
+     *
+     * @param perKg the {@code W_*} values per kg of solids
+     */
+    static final class Aged {
+        final VentKey key;
+        final int x, y, z;
+        final GeoScale scale;
+        final double startS, endS, massKg;
+        final double[] perKg;
+        /** Phases it is released in: {@link Tephra#PHASE_S} each, the last what is left of its duration. */
+        final long count;
+        /** Phases released, and their mass (kg). */
+        long released;
+        double releasedKg;
+
+        Aged(VentKey key, int x, int y, int z, GeoScale scale, double startS, double endS, double massKg, double[] perKg) {
+            this.key = key;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.scale = scale;
+            this.startS = startS;
+            this.endS = endS;
+            this.massKg = massKg;
+            this.perKg = perKg;
+            this.count = Math.max(1, (long) Math.ceil((endS - startS) / Tephra.PHASE_S));
+        }
+
+        /** Start of the next phase (s). */
+        double nextS() {
+            return startS + released * Tephra.PHASE_S;
         }
     }
 
@@ -280,6 +318,10 @@ public final class Pdc implements PdcListener {
     private final LinkedHashMap<VentKey, ArrayDeque<Input>> waiting = new LinkedHashMap<>();
     /** Closed phases not taken up yet, by seq: their start (s). */
     private final TreeMap<Long, Double> unsolved = new TreeMap<>();
+    /** Closed phases not taken up yet, by vent. */
+    private final HashMap<VentKey, Integer> unsolvedOf = new HashMap<>();
+    /** Aged eruptions whose collapse is being released, by vent. */
+    private final LinkedHashMap<VentKey, Aged> aged = new LinkedHashMap<>();
     /** Results come back, waiting their turn. */
     final HashMap<Long, Result> arrived = new HashMap<>();
     private final PriorityQueue<Booking> booking = new PriorityQueue<>(
@@ -288,6 +330,8 @@ public final class Pdc implements PdcListener {
 
     /** Books since this was made (kg of solids): collapsed into phases; booked on land and under water; left the domain; still moving at the solver's limit. */
     public double collapsedKg, bookedKg, underWaterKg, leftKg, unsettledKg;
+    /** Of the collapsed, what aged eruptions handed over (kg); the deposit booked on land and under water (m³ of bulk deposit). */
+    public double agedKg, bookedM3;
     /** Phases whose solver failed (their mass), and the solvers' rounding of the deposit fields to floats (kg, either sign). */
     public double failedKg, roundedKg;
     /** In phases (open, waiting, solving, not taken up) and in cells not booked yet (kg). */
@@ -324,7 +368,18 @@ public final class Pdc implements PdcListener {
 
     /** Whether anything is still to be solved or booked. */
     public boolean busy() {
-        return !open.isEmpty() || !unsolved.isEmpty() || !booking.isEmpty();
+        return !open.isEmpty() || !unsolved.isEmpty() || !booking.isEmpty() || !aged.isEmpty();
+    }
+
+    /**
+     * Whether a vent has nothing to release, solve or book: the next eruption of a sprint may go, and runs over all this
+     * one laid.
+     */
+    public boolean idle(long uid, String vent) {
+        VentKey key = new VentKey(uid, vent);
+        if (aged.containsKey(key) || open.containsKey(key) || unsolvedOf.getOrDefault(key, 0) > 0) return false;
+        for (Booking b : booking) if (b.r.input.vent.equals(key)) return false;
+        return true;
     }
 
     // ---- steps of the vents ----
@@ -332,17 +387,71 @@ public final class Pdc implements PdcListener {
     @Override
     public void step(long uid, ConduitState c, VentOutput out, ConduitConfig config, double dtS, GeoScale scale) {
         if (!(dtS > 0)) return;
-        double dome = Math.max(0, out.domeCollapseKgPerS), columnPart = Math.max(0, out.pdcKgPerS - dome);
-        double columnSolids = columnPart * (1 - Math.clamp(out.exitGasFraction, 0, 1));
-        double rate = columnSolids + dome;
-        if (!(rate > 0)) return;
+        double[] w = perKg(out, config, c.magma().silicaWt());
+        if (w == null) return;
+        add(uid, c.vent, c.ventX, c.ventY, c.ventZ, scale, dtS, out.pdcSolidsKgPerS(), w[W_HEIGHT], w[W_TEMP], w[W_DENSITY], w[W_HEAT], w[W_SILICA],
+                w[W_LAPILLI]);
+    }
+
+    @Override
+    public double[] summary(VentOutput out, ConduitConfig config, double silicaWt) {
+        return perKg(out, config, silicaWt);
+    }
+
+    /**
+     * An output's collapse per kg of its solids ({@link VentOutput#pdcSolidsKgPerS}): the {@code W_*} values; null where
+     * nothing collapses. The column's collapse falls from where the jet stalls; the dome shortcut slumps from the vent
+     * (flag), so the height is the column's share of it.
+     */
+    static double[] perKg(VentOutput out, ConduitConfig config, double silicaWt) {
+        double rate = out.pdcSolidsKgPerS();
+        if (!(rate > 0)) return null;
+        double columnSolids = rate - Math.max(0, out.domeCollapseKgPerS);
         Column.Result col = out.column;
-        // the collapsing column falls from where the jet stalls; the dome shortcut slumps from the vent (flag)
-        double height = col != null ? Math.max(0, col.collapseM()) * columnSolids / rate : 0;
+        double[] w = new double[WEIGHTS];
+        w[W_HEIGHT] = col != null ? Math.max(0, col.collapseM()) * Math.max(0, columnSolids) / rate : 0;
         double tempK = out.columnTemperatureK > 0 ? out.columnTemperatureK : out.exitTemperatureK;
+        w[W_TEMP] = tempK - 273.15;
+        w[W_DENSITY] = config.clastDensityKgPerM3;
+        w[W_HEAT] = config.clastHeatCapacityJPerKgK;
+        w[W_SILICA] = silicaWt;
         double median = out.columnGrainMedianM > 0 ? out.columnGrainMedianM : out.grainMedianM;
-        add(uid, c.vent, c.ventX, c.ventY, c.ventZ, scale, dtS, rate, height, tempK - 273.15, config.clastDensityKgPerM3,
-                config.clastHeatCapacityJPerKgK, c.magma().silicaWt(), lapilliShare(median, out.grainSigmaPhi));
+        w[W_LAPILLI] = lapilliShare(median, out.grainSigmaPhi);
+        return w;
+    }
+
+    /**
+     * The collapse of an eruption that ran inside a sprint (products plan P11c): {@code massKg} of solids, weighed as
+     * {@code perKg} ({@link #summary}) says, over the eruption's {@code durationS} up to now. Released as phases of
+     * {@link Tephra#PHASE_S} at its mean rate, one at a time (the edifice hands a vent's next record over once it is
+     * {@link #idle}). A phase open at the vent is closed first.
+     */
+    public void aged(long uid, String vent, int x, int y, int z, GeoScale scale, double durationS, double massKg, double[] perKg) {
+        if (!(massKg > 0) || perKg == null || perKg.length != WEIGHTS) return;
+        VentKey key = new VentKey(uid, vent);
+        Open o = open.get(key);
+        if (o != null) close(o);
+        double now = world.clockS();
+        Aged a = new Aged(key, x, y, z, scale, now - Math.max(durationS, 0), now, massKg, perKg.clone());
+        collapsedKg += massKg;
+        agedKg += massKg;
+        phaseKg += massKg;
+        aged.put(key, a);
+        release(a);
+    }
+
+    /** Closes an aged eruption's next phase; the last takes what is left of its mass, so none is lost to rounding. */
+    private void release(Aged a) {
+        boolean last = a.released + 1 >= a.count;
+        double s0 = a.nextS(), s1 = last ? a.endS : s0 + Tephra.PHASE_S;
+        double mass = last ? a.massKg - a.releasedKg : a.massKg * (Tephra.PHASE_S / (a.endS - a.startS));
+        a.released++;
+        a.releasedKg += mass;
+        if (last) aged.remove(a.key);
+        double[] w = new double[WEIGHTS];
+        for (int i = 0; i < WEIGHTS; i++) w[i] = a.perKg[i] * mass;
+        // the phase's mass is already in phaseKg: queued as a closed phase, past the open ones
+        queue(new Input(nextSeq++, a.key, a.x, a.y, a.z, a.scale, s0, s1, mass, w));
     }
 
     /**
@@ -397,9 +506,14 @@ public final class Pdc implements PdcListener {
     private void close(Open o) {
         open.remove(o.key);
         if (!(o.massKg > 0)) return;
-        Input in = new Input(nextSeq++, o.key, o.ventX, o.ventY, o.ventZ, o.scale, o.startS, o.endS, o.massKg, o.weighted.clone());
-        waiting.computeIfAbsent(o.key, k -> new ArrayDeque<>()).addLast(in);
+        queue(new Input(nextSeq++, o.key, o.ventX, o.ventY, o.ventZ, o.scale, o.startS, o.endS, o.massKg, o.weighted.clone()));
+    }
+
+    /** A closed phase waits for its vent's solver. */
+    private void queue(Input in) {
+        waiting.computeIfAbsent(in.vent, k -> new ArrayDeque<>()).addLast(in);
         unsolved.put(in.seq, in.startS);
+        unsolvedOf.merge(in.vent, 1, Integer::sum);
         require(in);
         phases++;
         peakWaiting = Math.max(peakWaiting, waiting());
@@ -407,12 +521,11 @@ public final class Pdc implements PdcListener {
 
     /**
      * Blocks a phase's square reaches from the vent: the energy line from the collapse height, L = (H_c + H_v) / μ, μ the
-     * ΔH/L of its volume ({@link #MOBILITY_COEFF}) times {@link #MOBILITY_MARGIN}; H_v the vent's height above the datum,
+     * ΔH/L of its volume ({@link DenseCurrent#heightOverLength}) times {@link #MOBILITY_MARGIN}; H_v the vent's height above the datum,
      * the most the ground can drop before the sea (flag). Between {@link #MIN_REACH_BLOCKS} and {@link #MAX_REACH_BLOCKS}.
      */
     static int reachBlocks(Input in) {
-        double volumeKm3 = in.massKg / in.bulkDensity() / 1e9;
-        double mu = MOBILITY_MARGIN * MOBILITY_COEFF * Math.pow(Math.max(volumeKm3, 1e-12), MOBILITY_EXPONENT);
+        double mu = MOBILITY_MARGIN * DenseCurrent.heightOverLength(in.massKg / in.bulkDensity());
         double drop = in.w(W_HEIGHT) + Math.max(0, in.scale.elevationM(in.ventY + 1));
         double reachM = drop / mu;
         double blocks = Math.ceil(reachM / in.scale.metresPerBlock());
@@ -442,6 +555,7 @@ public final class Pdc implements PdcListener {
             while (q.size() > Tephra.MAX_WAITING) {
                 Input a = q.pollFirst(), b = q.pollFirst();
                 unsolved.remove(b.seq);
+                unsolvedOf.merge(b.vent, -1, Integer::sum);
                 Input m = a.merge(b);
                 q.addFirst(m);
                 require(m);
@@ -464,6 +578,14 @@ public final class Pdc implements PdcListener {
             budget.work(1);
         }
         book(clockS, budget);
+        // an aged eruption's next phase, once the last is taken up and booked up to the next one's start
+        for (Aged a : new ArrayList<>(aged.values())) {
+            if (unsolvedOf.getOrDefault(a.key, 0) > 0) continue;
+            Booking head = booking.peek();
+            if (head != null && head.atS() < a.nextS()) continue;
+            release(a);
+            budget.work(1);
+        }
     }
 
     /** No cell may be booked at or after this time (s): a phase still open or unsolved may book something then. */
@@ -471,12 +593,15 @@ public final class Pdc implements PdcListener {
         double g = Double.POSITIVE_INFINITY;
         for (Open o : open.values()) g = Math.min(g, o.startS);
         for (double s : unsolved.values()) g = Math.min(g, s);
+        for (Aged a : aged.values()) g = Math.min(g, a.nextS());
         return g;
     }
 
     private void takeUp(Result r) {
         flows++;
         Input in = r.input;
+        unsolvedOf.merge(in.vent, -1, Integer::sum);
+        unsolvedOf.remove(in.vent, 0);
         phaseKg -= in.massKg;
         if (r.failed) {
             failures++;
@@ -548,6 +673,7 @@ public final class Pdc implements PdcListener {
                 }
                 double kg = land * area * rho;
                 bookedKg += kg;
+                bookedM3 += land * area;
                 pendingKg -= kg;
                 double joules = kg * in.w(W_HEAT) * (tempC - world.airC(x, z));
                 if (joules > 0) {
@@ -561,6 +687,7 @@ public final class Pdc implements PdcListener {
                         display);
                 double kg = water * area * rho;
                 underWaterKg += kg;
+                bookedM3 += water * area;
                 pendingKg -= kg;
             }
             k.column++;

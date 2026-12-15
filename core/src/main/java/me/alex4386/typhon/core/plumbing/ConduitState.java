@@ -59,13 +59,16 @@ public final class ConduitState implements MagmaFeed {
     /**
      * The record of the eruption under way (products plan P8): what it erupted by product since it began (kg: lava and
      * dome effused at the vent, bombs thrown (the fountain whole: the launcher decided what of it coalesced, as for an
-     * eruption of a sprint, so the record and its rebuilding count each kilogram once), column ash, density currents,
+     * eruption of a sprint, so the record and its rebuilding count each kilogram once), column ash and density currents
+     * (their solids: their gas leaves as gas),
      * and of all that what external water fragmented), over how long it
      * erupted (s), and its highest column (m over the vent).
      */
     double recLavaKg, recBombKg, recAshKg, recPdcKg, recWetKg, recS, recTopM;
     /** The output of the eruption's highest flux: its sizes and speeds stand for it. Not saved: after a load, the next step's. */
     VentOutput recPeak;
+    /** The output that collapsed most: its collapse stands for the eruption's density currents. Not saved, as {@link #recPeak}. */
+    VentOutput recCollapse;
 
     /** Adds a step's output to the record of the eruption under way: rates averaged over {@code dtS}, of which it erupted {@code eruptingS}. */
     void record(VentOutput out, double dtS, double eruptingS) {
@@ -73,16 +76,18 @@ public final class ConduitState implements MagmaFeed {
         recLavaKg += (out.lavaKgPerS + out.domeKgPerS) * dtS;
         recBombKg += out.bombKgPerS * dtS;
         recAshKg += out.ashSolidsKgPerS() * dtS; // the solids: the gas the ash went up with leaves as gas
-        recPdcKg += out.pdcKgPerS * dtS;
+        recPdcKg += out.pdcSolidsKgPerS() * dtS; // the solids, as of the ash
         recWetKg += out.wetKgPerS * dtS;
         recS += eruptingS;
         recTopM = Math.max(recTopM, out.plumeHeightM);
         if (recPeak == null || out.massRateKgPerS > recPeak.massRateKgPerS) recPeak = out;
+        if (out.pdcSolidsKgPerS() > (recCollapse == null ? 0 : recCollapse.pdcSolidsKgPerS())) recCollapse = out;
     }
 
     void clearRecord() {
         recLavaKg = recBombKg = recAshKg = recPdcKg = recWetKg = recS = recTopM = 0;
         recPeak = null;
+        recCollapse = null;
     }
 
     /** The last step's output, for dumps. */

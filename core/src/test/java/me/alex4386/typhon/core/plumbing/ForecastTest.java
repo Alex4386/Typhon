@@ -1,6 +1,9 @@
 package me.alex4386.typhon.core.plumbing;
 
 import me.alex4386.typhon.core.job.StepBudget;
+import me.alex4386.typhon.core.physics.Column;
+import me.alex4386.typhon.core.physics.DenseCurrent;
+import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.platform.BlockKind;
 import org.junit.jupiter.api.Test;
 
@@ -117,6 +120,61 @@ class ForecastTest {
         assertEquals(expected.next().inS(), f.next().inS(), "the same as the model run at once");
         // the column is read over the steps too: the forecast is dated from when that read ended
         assertTrue(f.madeAtS() >= expected.madeAtS() && f.madeAtS() <= p.ageS, "dated from when the model had read the volcano: " + f.madeAtS());
+    }
+
+    /**
+     * A vent of Neri, Di Muro &amp; Rosi 2003 as {@code ColumnTest} has it: 3e8 kg/s, 1.8 wt% gas, 1100 K, clasts half 2400 and
+     * half 1000 kg/m³, leaving at {@code speed}; its output with the column solved and the collapse as {@code Conduit}
+     * splits it.
+     */
+    static VentOutput collapsing(double speed) {
+        double rhoS = 1 / (0.5 / 2400 + 0.5 / 1000), n = 0.018, q = 3e8;
+        Column.Result r = Column.solve(new Column.Source(q * (1 - n), q * n, 0, speed, 1100, 1100, rhoS, 0.5, 1e-4, 2, Double.POSITIVE_INFINITY, 1),
+                Column.Air.STANDARD);
+        VentOutput o = new VentOutput();
+        o.column = r;
+        o.columnKgPerS = q;
+        o.exitGasFraction = n;
+        o.pdcKgPerS = q * r.collapseShare();
+        return o;
+    }
+
+    @Test
+    void aCollapsingColumnForecastsADensityCurrentReachThatGrowsWithItsCollapseHeight() {
+        double clasts = 1500, ventM = 2000, sin = 0.1;
+        VentOutput slow = collapsing(100), fast = collapsing(141);
+        assertTrue(slow.column.collapseShare() > 0 && fast.column.collapseShare() > 0, "both collapse");
+        assertTrue(fast.column.collapseM() > slow.column.collapseM(), "the faster jet stalls higher: " + slow.column.collapseM() + " and "
+                + fast.column.collapseM());
+        Forecast.Range a = Forecast.pdcReach(slow, clasts, sin, ventM), b = Forecast.pdcReach(fast, clasts, sin, ventM);
+        System.out.printf("collapse from %.0f m: reach %s; from %.0f m: reach %s%n", slow.column.collapseM(), a, fast.column.collapseM(), b);
+        for (Forecast.Range r : new Forecast.Range[] {a, b}) {
+            assertTrue(Double.isFinite(r.mid()) && r.mid() > 0, "a reach: " + r);
+            assertTrue(r.low() <= r.mid() && r.mid() <= r.high(), "a range around it: " + r);
+        }
+        assertTrue(b.mid() > a.mid(), "a higher collapse runs farther");
+        // on flat ground the energy line from the collapse height meets the ground at H / (ΔH/L)
+        double volume = fast.pdcSolidsKgPerS() * me.alex4386.typhon.core.products.Tephra.PHASE_S / DenseCurrent.bulkDensity(clasts);
+        Forecast.Range flat = Forecast.pdcReach(fast, clasts, 0, ventM);
+        assertEquals(fast.column.collapseM() / DenseCurrent.heightOverLength(volume), flat.mid(), 1e-9 * flat.mid());
+        assertTrue(flat.mid() < b.mid(), "farther down a slope");
+        assertTrue(Forecast.currents(b).contains("density currents reach"), Forecast.currents(b));
+    }
+
+    @Test
+    void aBuoyantColumnForecastsNoDensityCurrents() {
+        // a Plinian source at free decompression to one bar (ColumnTest.decompressed): 1e6 kg/s, 5 wt%, 310 m/s
+        double n = 0.05, q = 1e6;
+        Column.Result r = Column.solve(new Column.Source(q * (1 - n), q * n, 0, 138 * Math.sqrt(100 * n), 1273.15, 1200, 1500, 0.5, 5e-4, 2,
+                Double.POSITIVE_INFINITY, 1), Column.Air.STANDARD);
+        assertTrue(r.buoyant() && r.collapseShare() == 0, "the column rises whole");
+        VentOutput o = new VentOutput();
+        o.column = r;
+        o.columnKgPerS = q;
+        o.exitGasFraction = n;
+        Forecast.Range none = Forecast.pdcReach(o, 1500, 0.1, 2000);
+        assertTrue(Double.isNaN(none.mid()) && Double.isNaN(none.low()) && Double.isNaN(none.high()), "no reach: " + none);
+        assertEquals("", Forecast.currents(none), "the forecast's line says nothing of currents");
     }
 
     @Test

@@ -120,6 +120,15 @@ public final class VentOutput {
     }
 
     /**
+     * The solid part of {@link #pdcKgPerS} (kg/s): the column's collapse without its free gas ({@link #exitGasFraction},
+     * which stays in the air), and the dome's collapse, which is all solid.
+     */
+    public double pdcSolidsKgPerS() {
+        double dome = Math.max(0, domeCollapseKgPerS), column = Math.max(0, pdcKgPerS - dome);
+        return column * (1 - Math.clamp(exitGasFraction, 0, 1)) + dome;
+    }
+
+    /**
      * Share of each gas species released at the vent that the buoyant column carries up (0 to 1). The column's gas
      * ({@link #columnGasKgPerS}) is water only, the exsolved water of the magma that went up it; the other species ride
      * along with the water (lumped, as in {@link Conduit}), so each goes up in the share the water does.

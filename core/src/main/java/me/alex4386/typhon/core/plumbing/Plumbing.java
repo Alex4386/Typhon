@@ -57,7 +57,7 @@ public final class Plumbing {
     /**
      * The record of an eruption (products plan P8): when it ended in the volcano's age (s), the dense volume
      * it erupted (m³), its style from its product shares, its vent's name and block, its silica (wt%), what it
-     * erupted by product (kg: lava and dome, bombs, column ash, density currents), of that what external water
+     * erupted by product (kg: lava and dome, bombs, the solids of the column ash and of the density currents), of that what external water
      * fragmented (kg), the water over its vent (m), its highest column (m over the vent), how long it erupted
      * (s), and whether it ran inside a sprint (its products are built from this record, {@link AgedProducts})
      * or live (its products were placed as it ran).
@@ -2772,7 +2772,7 @@ public final class Plumbing {
         double silica = m != null ? m.silicaWt() : Double.NaN;
         AgedEruption e = new AgedEruption(ageS, c.system.eruptedM3, c.system.classifier.style(), c.vent, c.ventX, c.ventY, c.ventZ, silica,
                 c.recLavaKg, c.recBombKg, c.recAshKg, c.recPdcKg, c.recWetKg, env != null ? env.waterDepthM() : 0, c.recTopM, c.recS, silent);
-        VentOutput peak = c.recPeak != null ? c.recPeak : c.lastOutput;
+        VentOutput peak = c.recPeak != null ? c.recPeak : c.lastOutput, collapse = c.recCollapse;
         c.clearRecord();
         if (aged.size() >= MAX_AGED) aged.remove(0);
         aged.add(e);
@@ -2780,8 +2780,9 @@ public final class Plumbing {
         double umbrellaM = peak.column != null && peak.column.buoyant()
                 ? peak.column.umbrellaRadiusM(e.durationS() / 2, config.umbrellaShape) : 0;
         double[] tephra = e.ashKg() > 0 ? world.tephra.summary(c.ventX, c.ventZ, silica, peak, umbrellaM, settings) : null;
+        double[] collapsed = e.pdcKg() > 0 && collapse != null ? world.pdc.summary(collapse, config, silica) : null;
         agedBuild.addLast(AgedProducts.of(e, peak, c.radiusM, m != null ? m.temperatureC() : Double.NaN,
-                m != null ? m.density() : peak.magmaDensityKgPerM3, tephra));
+                m != null ? m.density() : peak.magmaDensityKgPerM3, tephra, collapsed));
     }
 
     /**

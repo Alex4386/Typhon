@@ -368,7 +368,7 @@ public final class Inspector {
     /** The one-line forecast of the volcano, as a state and a window from now ({@link Plumbing#forecast} keeps it until its inputs change). */
     private static void forecast(Plumbing p, InspectSample out) {
         out.forecast = InspectSample.FORECAST_NONE;
-        out.forecastLowS = out.forecastHighS = Double.NaN;
+        out.forecastLowS = out.forecastHighS = out.forecastPdcLowM = out.forecastPdcHighM = Double.NaN;
         if (p == null) return;
         Forecast fc = p.forecast();
         double since = p.ageS - fc.madeAtS();
@@ -377,10 +377,14 @@ public final class Inspector {
             out.forecast = InspectSample.FORECAST_ERUPTING;
             out.forecastLowS = Math.max(0, r.low() - since);
             out.forecastHighS = Math.max(0, r.high() - since);
+            out.forecastPdcLowM = fc.erupting().getFirst().pdcReachM().low();
+            out.forecastPdcHighM = fc.erupting().getFirst().pdcReachM().high();
         } else if (fc.next() != null) {
             out.forecast = InspectSample.FORECAST_NEXT;
             out.forecastLowS = Math.max(0, fc.next().inS().low() - since);
             out.forecastHighS = Math.max(0, fc.next().inS().high() - since);
+            out.forecastPdcLowM = fc.next().pdcReachM().low();
+            out.forecastPdcHighM = fc.next().pdcReachM().high();
         } else {
             out.forecast = switch (fc.why()) {
                 case NO_SUPPLY -> InspectSample.FORECAST_NO_SUPPLY;
@@ -753,9 +757,12 @@ public final class Inspector {
     static String forecastText(InspectSample s) {
         String window = me.alex4386.typhon.core.settings.Durations.text(s.forecastLowS) + " to "
                 + me.alex4386.typhon.core.settings.Durations.text(s.forecastHighS);
+        String currents = s.forecastPdcHighM == s.forecastPdcHighM
+                ? ", density currents reach " + Forecast.distance(s.forecastPdcLowM) + " to " + Forecast.distance(s.forecastPdcHighM) : "";
         return switch (s.forecast) {
-            case InspectSample.FORECAST_NEXT -> " | forecast: eruption in " + window;
-            case InspectSample.FORECAST_ERUPTING -> Double.isInfinite(s.forecastHighS) ? " | forecast: no end in sight" : " | forecast: ends in " + window;
+            case InspectSample.FORECAST_NEXT -> " | forecast: eruption in " + window + currents;
+            case InspectSample.FORECAST_ERUPTING -> (Double.isInfinite(s.forecastHighS) ? " | forecast: no end in sight" : " | forecast: ends in " + window)
+                    + currents;
             case InspectSample.FORECAST_NO_SUPPLY -> " | forecast: no eruption, no supply";
             case InspectSample.FORECAST_FALLING -> " | forecast: no eruption, pressure falling";
             case InspectSample.FORECAST_LOCKED -> " | forecast: no eruption, magma locked up";
