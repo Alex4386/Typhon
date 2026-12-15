@@ -96,8 +96,28 @@ class PdcHarmTest {
         look(masked, c, new PdcHarm.Body(0, 1.8, false, 10, false), 60);
         assertTrue(bare.ash > 0, "ash breathed");
         assertEquals(bare.ash / 10, masked.ash, 1e-12 * bare.ash, "a dust mask's factor of 10");
-        System.out.printf("ash at the breathing height %.3g by volume: %.3g of a lethal dose a minute bare%n",
-                TreeFall.surge(c).ashKgPerM3(1.62) / 2200, bare.ash);
+        System.out.printf("ash %.3g by volume (mean of the surge): %.3g of a lethal dose a minute bare%n", PdcHarm.meanConcentration(c), bare.ash);
+    }
+
+    @Test
+    void theAshDoseTakesTheSurgesMeanAsItsReferenceDoes() {
+        // a Pompeii-like surge: mean concentration 0.001 (Dellino et al. 2021 integrate it over the flow's height)
+        double gas = 0.6, particle = 2200, mean = 0.001, density = gas + mean * (particle - gas);
+        FieldView.Current c = surge(20, 10_000, density, 10);
+        assertEquals(mean, PdcHarm.meanConcentration(c), 1e-9);
+        Impact.Surge p = (Impact.Surge) TreeFall.surge(c);
+        assertEquals(mean, p.c0 * p.meanFactor, 1e-6 * mean, "the profile's own mean");
+        assertTrue(p.concentration(1.62) > mean, "near the ground the profile is denser than its mean: " + p.concentration(1.62));
+        // the reference: 0.001 for 120 s is one lethal dose, whatever the profile does at the breathing height
+        PdcHarm.Dose dose = new PdcHarm.Dose();
+        PdcHarm.Result r = null;
+        for (int s = 0; s <= 120; s++) r = PdcHarm.expose(dose, s, 20L * s, c, STANDING);
+        assertEquals(PdcHarm.meanConcentration(c), r.ashConcentration(), 0);
+        assertEquals(1, dose.ash, 1e-6);
+        // above the surge's top nothing is breathed
+        PdcHarm.Dose over = new PdcHarm.Dose();
+        PdcHarm.expose(over, 0, 0, c, new PdcHarm.Body(49, 1.8, false, 1, false));
+        assertEquals(0, PdcHarm.expose(over, 1, 20, c, new PdcHarm.Body(49, 1.8, false, 1, false)).ashConcentration());
     }
 
     @Test
@@ -125,8 +145,9 @@ class PdcHarmTest {
         FieldView.Current fast = dense(1000, 30, 1, 0, 100);
         PdcHarm.expose(dose, 1, 20, fast, STANDING);
         assertEquals(30, PdcHarm.expose(dose, 2, 40, fast, STANDING).pushX(), 1e-9);
-        // a speed in blocks a tick at the world's scale
-        assertEquals(0.15, PdcHarm.blocksPerTick(30, 10), 1e-12);
+        // a speed in blocks a tick at the world's scale and clock: 20 m/s at 10 m a block and 3.6 s a tick
+        assertEquals(7.2, PdcHarm.blocksPerTick(20, 10, 3.6), 1e-12);
+        assertEquals(0.15, PdcHarm.blocksPerTick(30, 10, 0.05), 1e-12);
     }
 
     @Test

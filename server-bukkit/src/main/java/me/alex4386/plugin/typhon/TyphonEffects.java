@@ -183,6 +183,7 @@ public final class TyphonEffects implements Listener {
     private static void second() {
         seen.clear();
         long pass = ++radiantPass;
+        roomBudget.set(ROOM_BUDGET_BLOCKS);
         for (World world : Bukkit.getWorlds()) {
             WorldRuntime opened = TyphonWorlds.opened(world);
             if (opened == null) continue;
@@ -381,7 +382,7 @@ public final class TyphonEffects implements Listener {
         double factor = living instanceof Player player ? respirator(player.getInventory().getHelmet()).particleFactor : 1;
         boolean proof = living.hasPotionEffect(PotionEffectType.FIRE_RESISTANCE) || me.alex4386.plugin.typhon.nms.FireImmunity.immune(living);
         PdcHarm.Result r = PdcHarm.expose(dose, clock, runtime.tickCount(), c,
-                new PdcHarm.Body(feet, living.getHeight() * blockM, enclosed(living), factor, proof));
+                new PdcHarm.Body(feet, living.getHeight() * blockM, room(living, dose), factor, proof));
         if (!r.exposed()) {
             doses.remove(id);
             return;
@@ -391,31 +392,65 @@ public final class TyphonEffects implements Listener {
             double health = max == null ? living.getHealth() : max.getValue();
             living.damage(health * r.harm(), DamageSource.builder(r.asphyxia() ? DamageType.IN_WALL : radiantHeat()).build());
         }
-        if (r.pushX() != 0 || r.pushZ() != 0) living.setVelocity(living.getVelocity().add(new org.bukkit.util.Vector(
-                PdcHarm.blocksPerTick(r.pushX(), mpb), 0, PdcHarm.blocksPerTick(r.pushZ(), mpb))));
+        if (r.pushX() != 0 || r.pushZ() != 0) {
+            double tick = me.alex4386.typhon.core.settings.Clock.seconds(runtime.settings, 1); // the push is on the world's clock
+            living.setVelocity(living.getVelocity().add(new org.bukkit.util.Vector(PdcHarm.blocksPerTick(r.pushX(), mpb, tick), 0,
+                    PdcHarm.blocksPerTick(r.pushZ(), mpb, tick))));
+        }
+    }
+
+    /** Blocks the enclosure checks of one pass may fill together, over all regions (chosen, flag: a bound on the tick's work). */
+    static final int ROOM_BUDGET_BLOCKS = 4 * ROOM_BLOCKS;
+    /** Passes an entity's enclosure answer is kept before it is checked again (chosen, flag). */
+    static final int ROOM_RECHECK_PASSES = 5;
+    private static final java.util.concurrent.atomic.AtomicInteger roomBudget = new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * Whether a living thing is in a closed room ({@link #enclosed}), checked again once its last answer is
+     * {@link #ROOM_RECHECK_PASSES} old and the pass's {@link #ROOM_BUDGET_BLOCKS} still has room for a full check;
+     * else its last answer (open where none).
+     */
+    private static boolean room(LivingEntity living, PdcHarm.Dose dose) {
+        long pass = radiantPass;
+        boolean due = dose.enclosedPass == Long.MIN_VALUE || pass - dose.enclosedPass >= ROOM_RECHECK_PASSES;
+        if (due && roomBudget.addAndGet(-ROOM_BLOCKS) >= 0) {
+            int[] filled = new int[1];
+            dose.enclosed = enclosed(living, filled);
+            dose.enclosedPass = pass;
+            roomBudget.addAndGet(ROOM_BLOCKS - filled[0]); // what the check did not fill goes back
+        } else if (due) {
+            roomBudget.addAndGet(ROOM_BLOCKS);
+        }
+        return dose.enclosed;
     }
 
     /**
      * Whether a living thing is in a closed room: the air it stands in, filled block by block through what has no
      * collision (and open doors, trapdoors and gates), reaches neither the open sky (a block over its column's highest
-     * one), nor a block of another region or an unloaded chunk, within {@link #ROOM_BLOCKS} blocks. Glass and closed
-     * doors close it; a broken window opens it. On the entity's thread.
+     * one, leaves left out: a canopy is no roof), nor a block of another region or an unloaded chunk, within
+     * {@link #ROOM_BLOCKS} blocks. Nothing is read in an unloaded chunk or another region's. Glass and closed doors close
+     * it; a broken window opens it. On the entity's thread. {@code filled[0]} gets the blocks filled.
      */
-    static boolean enclosed(LivingEntity living) {
+    static boolean enclosed(LivingEntity living, int[] filled) {
         Block start = living.getEyeLocation().getBlock();
         World world = start.getWorld();
         java.util.ArrayDeque<Block> queue = new java.util.ArrayDeque<>();
-        java.util.Set<Long> visited = new java.util.HashSet<>();
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet visited = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
         queue.add(start);
         visited.add(blockKey(start));
         while (!queue.isEmpty()) {
             Block b = queue.poll();
+            filled[0]++;
             if (!world.isChunkLoaded(b.getX() >> 4, b.getZ() >> 4) || !owned(b)) return false;
-            if (b.getY() > world.getHighestBlockYAt(b.getX(), b.getZ(), HeightMap.MOTION_BLOCKING)) return false;
+            if (b.getY() > world.getHighestBlockYAt(b.getX(), b.getZ(), HeightMap.MOTION_BLOCKING_NO_LEAVES)) return false;
             if (visited.size() > ROOM_BLOCKS) return false;
             for (int f = 0; f < 6; f++) {
-                Block n = b.getRelative(FX[f], FY[f], FZ[f]);
-                if (n.getY() < world.getMinHeight() || n.getY() >= world.getMaxHeight()) continue;
+                int nx = b.getX() + FX[f], ny = b.getY() + FY[f], nz = b.getZ() + FZ[f];
+                if (ny < world.getMinHeight() || ny >= world.getMaxHeight()) continue;
+                // a neighbour in an unloaded chunk or another region is not read (that would load it, or race): the air reaches it
+                if (!world.isChunkLoaded(nx >> 4, nz >> 4)) return false;
+                Block n = world.getBlockAt(nx, ny, nz);
+                if (!owned(n)) return false;
                 if (!visited.add(blockKey(n))) continue;
                 if (n.isPassable() || n.getBlockData() instanceof org.bukkit.block.data.Openable o && o.isOpen()) queue.add(n);
             }

@@ -134,6 +134,7 @@ public final class FabricEffects {
     static void second(MinecraftServer server) {
         SEEN.clear();
         long pass = ++radiantPass;
+        roomBudget = ROOM_BUDGET_BLOCKS;
         for (ServerLevel level : server.getAllLevels()) {
             WorldRuntime runtime = runtime(level);
             if (runtime == null) continue;
@@ -302,7 +303,7 @@ public final class FabricEffects {
         double factor = living instanceof ServerPlayer player ? TyphonItems.respirator(player.getItemBySlot(EquipmentSlot.HEAD)).particleFactor : 1;
         boolean proof = living.fireImmune() || living.hasEffect(MobEffects.FIRE_RESISTANCE);
         PdcHarm.Result r = PdcHarm.expose(dose, clock, runtime.tickCount(), c,
-                new PdcHarm.Body(feet, living.getBbHeight() * blockM, enclosed(level, living), factor, proof));
+                new PdcHarm.Body(feet, living.getBbHeight() * blockM, room(level, living, dose), factor, proof));
         if (!r.exposed()) {
             doses.remove(living);
             return;
@@ -310,30 +311,57 @@ public final class FabricEffects {
         if (r.harm() > 0)
             living.hurtServer(level, r.asphyxia() ? level.damageSources().inWall() : radiantHeat(level), (float) (living.getMaxHealth() * r.harm()));
         if (r.pushX() != 0 || r.pushZ() != 0) {
-            living.push(PdcHarm.blocksPerTick(r.pushX(), mpb), 0, PdcHarm.blocksPerTick(r.pushZ(), mpb));
+            double tick = me.alex4386.typhon.core.settings.Clock.seconds(runtime.settings, 1); // the push is on the world's clock
+            living.push(PdcHarm.blocksPerTick(r.pushX(), mpb, tick), 0, PdcHarm.blocksPerTick(r.pushZ(), mpb, tick));
             living.syncVelocity = true; // a player's client is told of the new motion
         }
+    }
+
+    /** Blocks the enclosure checks of one pass may fill together (chosen, flag: a bound on the server thread's work). */
+    static final int ROOM_BUDGET_BLOCKS = 4 * ROOM_BLOCKS;
+    /** Passes an entity's enclosure answer is kept before it is checked again (chosen, flag). */
+    static final int ROOM_RECHECK_PASSES = 5;
+    private static int roomBudget;
+
+    /**
+     * Whether a living thing is in a closed room ({@link #enclosed}), checked again once its last answer is
+     * {@link #ROOM_RECHECK_PASSES} old and the pass's {@link #ROOM_BUDGET_BLOCKS} still has room for a full check;
+     * else its last answer (open where none).
+     */
+    private static boolean room(ServerLevel level, LivingEntity living, PdcHarm.Dose dose) {
+        boolean due = dose.enclosedPass == Long.MIN_VALUE || radiantPass - dose.enclosedPass >= ROOM_RECHECK_PASSES;
+        if (due && roomBudget >= ROOM_BLOCKS) {
+            int[] filled = new int[1];
+            dose.enclosed = enclosed(level, living, filled);
+            dose.enclosedPass = radiantPass;
+            roomBudget -= filled[0];
+        }
+        return dose.enclosed;
     }
 
     /**
      * Whether a living thing is in a closed room, as the plugin's: the air it stands in, filled block by block through
      * what has no collision (and open doors, trapdoors and gates), reaches neither the open sky (a block at or over its
-     * column's motion-blocking height) nor an unloaded chunk within {@link #ROOM_BLOCKS} blocks.
+     * column's motion-blocking height, leaves left out: a canopy is no roof) nor an unloaded chunk within
+     * {@link #ROOM_BLOCKS} blocks. Nothing is read in an unloaded chunk. {@code filled[0]} gets the blocks filled.
      */
-    static boolean enclosed(ServerLevel level, LivingEntity living) {
+    static boolean enclosed(ServerLevel level, LivingEntity living, int[] filled) {
         BlockPos start = BlockPos.containing(living.getEyePosition());
         java.util.ArrayDeque<BlockPos> queue = new java.util.ArrayDeque<>();
-        java.util.Set<BlockPos> visited = new java.util.HashSet<>();
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet visited = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
         queue.add(start);
-        visited.add(start);
+        visited.add(start.asLong());
         while (!queue.isEmpty()) {
             BlockPos b = queue.poll();
+            filled[0]++;
             if (level.getChunkSource().getChunkNow(b.getX() >> 4, b.getZ() >> 4) == null) return false;
-            if (b.getY() >= level.getHeight(Heightmap.Types.MOTION_BLOCKING, b.getX(), b.getZ())) return false;
+            if (b.getY() >= level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, b.getX(), b.getZ())) return false;
             if (visited.size() > ROOM_BLOCKS) return false;
             for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
                 BlockPos n = b.relative(d);
-                if (level.isOutsideBuildHeight(n) || !visited.add(n)) continue;
+                if (level.isOutsideBuildHeight(n) || !visited.add(n.asLong())) continue;
+                // a neighbour in an unloaded chunk is not read (that would load it): the air reaches it
+                if (level.getChunkSource().getChunkNow(n.getX() >> 4, n.getZ() >> 4) == null) return false;
                 BlockState s = level.getBlockState(n);
                 boolean open = s.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN)
                         && s.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN);

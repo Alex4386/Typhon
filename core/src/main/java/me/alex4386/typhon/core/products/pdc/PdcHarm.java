@@ -14,15 +14,18 @@ import me.alex4386.typhon.core.field.FieldView;
  * (their Fig. 5); hotter is an extrapolation (flag).
  * <li>Ash: dose A = Σ C Δt / (C_ref t_ref), C the volume concentration of ash breathed. Fine ash at about 0.001 for "a
  * couple of minutes" kills (Dellino et al. 2021, citing Baxter et al. 2017, not read): C_ref 0.001, t_ref 120 s,
- * <b>verify</b>. A respirator divides C by its particle factor ({@code products.Breathing}; flag: rated on fine dust,
+ * <b>verify</b>. Their 0.001 is the current's mean over its height ("obtained by integrating the concentration profile
+ * ... over flow height", Dellino et al. 2021, Results), so C is the surge's mean over its thickness too, not its Rouse
+ * profile at the breathing height, which near the ground is many times the mean (flag: the dose is known only as a
+ * depth mean). A respirator divides C by its particle factor ({@code products.Breathing}; flag: rated on fine dust,
  * not on hot ash). Concentration and time trade one for one (flag).
  * <li>Death share P = 0 below a dose of 0.5, D − 0.5 up to 1.5, 1 above (Spence et al. 2007, eqs. 9–11), applied
  * without rolls: the share of full health that has gone. The ash dose takes the same ramp (flag). The two act as
  * independent causes: 1 − (1 − P_heat)(1 − P_ash) (as Spence et al. 2007 combine failures, eq. 6; chosen).
  * <li>Where: a layer counts while it passes the cell (its arrival to its end) and reaches the entity's feet. Its
- * temperature is what the body is in; the hotter layer where both do. The ash is the layer's at the breathing height,
- * {@link #BREATHING_SHARE} of the body's height (chosen). In the dense layer the ash is its bulk: clasts over the
- * particle density, a buried entity breathes no air.
+ * temperature is what the body is in; the hotter layer where both do. The ash is the surge's mean where its top is over
+ * the breathing height, {@link #BREATHING_SHARE} of the body's height (chosen). In the dense layer the ash is its bulk:
+ * clasts over the particle density, a buried entity breathes no air.
  * <li>Push: drag ½ ρ U² Cd A, the layer's mean load over the body's height ({@link Impact.Profile#loadPa}), on a body of
  * {@link #BODY_AREA_M2} and {@link #BODY_MASS_KG} (chosen, flag). The speed it adds in a look is a Δt, at most the
  * flow's speed at the body's middle: the larger of the two layers' pushes, along that layer's vector.
@@ -99,12 +102,24 @@ public final class PdcHarm {
         return inside + (outside - inside) * (1 - Math.exp(-n * Math.max(0, dt)));
     }
 
+    /**
+     * The surge's ash by volume, its mean over its thickness: (ρs − ρg) / (ρp − ρg), the mean of the Rouse profile
+     * ({@link Impact.Surge}: C0 is set so that the mean of ρmix is ρs). The quantity the ash dose's reference is.
+     */
+    static double meanConcentration(FieldView.Current c) {
+        double room = c.particleDensity() - c.gasDensity();
+        return room > 0 ? Math.clamp((c.surgeDensity() - c.gasDensity()) / room, 0, 1) : 0;
+    }
+
     /** One entity's running exposure. Kept by the host while the entity is in a passage or its room is not clear. */
     public static final class Dose {
         /** Heat and ash doses of this exposure. */
         public double heat, ash;
         /** The host's own mark: the pass this entity was last looked at in. */
         public long mark;
+        /** The host's own: its last enclosure check's answer, and the pass it was made in (none yet: {@link Long#MIN_VALUE}). */
+        public boolean enclosed;
+        public long enclosedPass = Long.MIN_VALUE;
         /** The room's air (°C, volume concentration); NaN: not in a closed room. */
         double roomC = Double.NaN, roomAsh;
         double lastClockS = Double.NaN;
@@ -175,7 +190,7 @@ public final class PdcHarm {
             if (p != null) {
                 any = true;
                 outC = Math.max(outC, c.surgeC());
-                if (c.particleDensity() > 0) outAsh = Math.max(outAsh, p.ashKgPerM3(breath) / c.particleDensity());
+                if (breath < c.surgeThicknessM()) outAsh = Math.max(outAsh, meanConcentration(c));
                 double n = dragN(p, feet, top - feet);
                 if (n > pushN) {
                     pushN = n;
@@ -224,8 +239,12 @@ public final class PdcHarm {
         return new Result(harm, asphyxia, px, pz, bodyC, ash, true);
     }
 
-    /** A speed (m/s) as blocks per tick at the world's scale (metres per block), for a host's velocity. */
-    public static double blocksPerTick(double metresPerSecond, double metresPerBlock) {
-        return metresPerBlock > 0 ? metresPerSecond / metresPerBlock / 20 : 0;
+    /**
+     * A speed (m/s) as blocks per tick at the world's scale (metres per block) and clock ({@code secondsPerTick}, the
+     * world's {@code scale.time}), for a host's velocity. The push is harm: on the world clock, as the doses, not on the
+     * drawing's ({@code display.pdcTimeScale}).
+     */
+    public static double blocksPerTick(double metresPerSecond, double metresPerBlock, double secondsPerTick) {
+        return metresPerBlock > 0 && secondsPerTick > 0 ? metresPerSecond * secondsPerTick / metresPerBlock : 0;
     }
 }
