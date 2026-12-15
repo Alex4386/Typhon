@@ -201,9 +201,12 @@ public class VolcanoMetamorphism {
     /** How far above and below the foot a laid log looks for the ground it lies on (blocks). */
     private static final int FELL_GROUND_UP = 2, FELL_GROUND_DOWN = 6;
 
-    /** A log standing upright that no player placed: part of a trunk. */
-    private static boolean uprightLog(Block block, java.util.function.Predicate<Block> built) {
-        if (!Tag.LOGS.isTagged(block.getType())) return false;
+    /**
+     * A log standing upright that no player placed: part of a trunk. Read only where this thread may ({@code owned}): a block
+     * of an unloaded chunk or, on Folia, of another region is no log here.
+     */
+    private static boolean uprightLog(Block block, java.util.function.Predicate<Block> owned, java.util.function.Predicate<Block> built) {
+        if (!owned.test(block) || !Tag.LOGS.isTagged(block.getType())) return false;
         if (block.getBlockData() instanceof Orientable o && o.getAxis() != org.bukkit.Axis.Y) return false;
         return !built.test(block);
     }
@@ -228,19 +231,19 @@ public class VolcanoMetamorphism {
      */
     public static boolean fellTree(Block block, me.alex4386.typhon.core.world.WorldRuntime runtime, java.util.function.Predicate<Block> owned,
                                    java.util.function.Predicate<Block> built) {
-        if (runtime == null || !uprightLog(block, built)) return false;
+        if (runtime == null || !uprightLog(block, owned, built)) return false;
         Material wood = block.getType();
         Block foot = block;
-        for (int i = 0; i < FELL_TRUNK_MAX && uprightLog(foot.getRelative(BlockFace.DOWN), built); i++) foot = foot.getRelative(BlockFace.DOWN);
+        for (int i = 0; i < FELL_TRUNK_MAX && uprightLog(foot.getRelative(BlockFace.DOWN), owned, built); i++) foot = foot.getRelative(BlockFace.DOWN);
         int trunk = 0;
-        for (Block b = foot; trunk < FELL_TRUNK_MAX && uprightLog(b, built); b = b.getRelative(BlockFace.UP)) trunk++;
+        for (Block b = foot; trunk < FELL_TRUNK_MAX && uprightLog(b, owned, built); b = b.getRelative(BlockFace.UP)) trunk++;
         // a 2x2 trunk: the square of upright logs at the foot that holds it
         int width = 1, cx = foot.getX(), cz = foot.getZ();
         for (int dx = -1; dx <= 0 && width == 1; dx++) {
             for (int dz = -1; dz <= 0 && width == 1; dz++) {
                 boolean all = true;
                 for (int i = 0; i < 2 && all; i++)
-                    for (int j = 0; j < 2 && all; j++) all = uprightLog(foot.getWorld().getBlockAt(foot.getX() + dx + i, foot.getY(), foot.getZ() + dz + j), built);
+                    for (int j = 0; j < 2 && all; j++) all = uprightLog(foot.getWorld().getBlockAt(foot.getX() + dx + i, foot.getY(), foot.getZ() + dz + j), owned, built);
                 if (all) {
                     width = 2;
                     cx = foot.getX() + dx;
