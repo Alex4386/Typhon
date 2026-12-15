@@ -48,6 +48,25 @@ public interface RegionLayer<R> {
         };
     }
 
+    /**
+     * A snapshot taken a piece at a time within the save's budget, for a layer whose regions take
+     * milliseconds to serialise and hold no arrays to copy. Null (the default): taken whole by
+     * {@link #snapshot}. The engines do not step while a save goes on, so the pieces see one moment;
+     * what a host's event changes between two pieces is taken as it is when its piece is taken.
+     */
+    default SnapshotPieces snapshotInPieces(R region) {
+        return null;
+    }
+
+    /** A snapshot in pieces ({@link #snapshotInPieces}). */
+    interface SnapshotPieces {
+        /** Takes on while the budget lasts (a piece at least); true once the whole region is taken. */
+        boolean step(me.alex4386.typhon.core.job.StepBudget budget) throws IOException;
+
+        /** What the save writes, once {@link #step} returned true. */
+        Payload payload();
+    }
+
     /** A region's payload taken for a save ({@link #snapshot}): owns everything it writes, so any thread may write it. */
     interface Payload {
         void write(DataOutput out) throws IOException;

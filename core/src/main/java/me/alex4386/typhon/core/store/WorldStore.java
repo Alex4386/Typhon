@@ -133,7 +133,7 @@ public final class WorldStore implements AutoCloseable {
      */
     public boolean saveSome(Save save, me.alex4386.typhon.core.job.StepBudget budget) {
         while (save.layer < layers.size()) {
-            if (!layers.get(save.layer).saveNext(save.sequence, save.counts, save.bytes)) {
+            if (!layers.get(save.layer).saveNext(save.sequence, save.counts, save.bytes, budget)) {
                 save.layer++;
                 continue;
             }

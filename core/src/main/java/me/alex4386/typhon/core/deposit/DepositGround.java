@@ -276,41 +276,97 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
     @Override
     public void write(Region region, DataOutput out) throws IOException {
         out.writeInt(region.columns.size());
-        for (Int2ObjectMap.Entry<Column> e : region.columns.int2ObjectEntrySet()) {
-            Column g = e.getValue();
-            out.writeShort(e.getIntKey());
-            out.writeInt(g.topY);
-            out.writeInt(g.baseY);
-            out.writeFloat(g.residualM);
-            out.writeFloat(g.blockM);
-            out.writeFloat(g.frozenC);
-            out.writeFloat(g.slabM);
-            out.writeDouble(g.frozenAtS);
-            out.writeFloat(g.heatedS);
-            out.writeFloat(g.silica);
-            out.writeDouble(g.lastAtS);
-            out.writeByte(g.substrate);
-            out.writeBoolean(g.belowWater);
-            out.writeInt(g.owed);
-            out.writeFloat(g.solubleFKgPerM2);
-            out.writeInt(g.voidBaseY);
-            out.writeInt(g.voidTopY);
-            out.writeFloat(g.underfillM);
-            out.writeFloat(g.roofAshM);
-            out.writeFloat(g.roofLapilliM);
-            out.writeFloat(g.roofKgPerM2);
-            out.writeFloat(g.roofWaterKgPerM2);
-            out.writeFloat(g.roofFKgPerM2);
-            out.writeByte(g.layers);
-            for (int i = 0; i < g.layers; i++) {
-                out.writeFloat(g.thicknessM[i]);
-                out.writeByte(g.kind[i]);
-                out.writeByte(g.source[i]);
-                out.writeFloat(g.layerSilica[i]);
-                out.writeFloat(g.layerC[i]);
-                out.writeDouble(g.layerAtS[i]);
-            }
+        for (Int2ObjectMap.Entry<Column> e : region.columns.int2ObjectEntrySet()) write(e.getIntKey(), e.getValue(), out);
+    }
+
+    private static void write(int local, Column g, DataOutput out) throws IOException {
+        out.writeShort(local);
+        out.writeInt(g.topY);
+        out.writeInt(g.baseY);
+        out.writeFloat(g.residualM);
+        out.writeFloat(g.blockM);
+        out.writeFloat(g.frozenC);
+        out.writeFloat(g.slabM);
+        out.writeDouble(g.frozenAtS);
+        out.writeFloat(g.heatedS);
+        out.writeFloat(g.silica);
+        out.writeDouble(g.lastAtS);
+        out.writeByte(g.substrate);
+        out.writeBoolean(g.belowWater);
+        out.writeInt(g.owed);
+        out.writeFloat(g.solubleFKgPerM2);
+        out.writeInt(g.voidBaseY);
+        out.writeInt(g.voidTopY);
+        out.writeFloat(g.underfillM);
+        out.writeFloat(g.roofAshM);
+        out.writeFloat(g.roofLapilliM);
+        out.writeFloat(g.roofKgPerM2);
+        out.writeFloat(g.roofWaterKgPerM2);
+        out.writeFloat(g.roofFKgPerM2);
+        out.writeByte(g.layers);
+        for (int i = 0; i < g.layers; i++) {
+            out.writeFloat(g.thicknessM[i]);
+            out.writeByte(g.kind[i]);
+            out.writeByte(g.source[i]);
+            out.writeFloat(g.layerSilica[i]);
+            out.writeFloat(g.layerC[i]);
+            out.writeDouble(g.layerAtS[i]);
         }
+    }
+
+    /**
+     * A region of a wide deposit (a steam blast's ejecta, a cone) holds tens of thousands of columns:
+     * serialised whole, its snapshot stalled the save's tick by milliseconds. It is taken a column at a
+     * time instead, into pages written out by the writer.
+     */
+    @Override
+    public SnapshotPieces snapshotInPieces(Region region) {
+        int[] locals = region.columns.keySet().toIntArray();
+        java.util.ArrayList<byte[]> pages = new java.util.ArrayList<>();
+        return new SnapshotPieces() {
+            int at, taken;
+            long size;
+
+            @Override
+            public boolean step(me.alex4386.typhon.core.job.StepBudget budget) throws IOException {
+                me.alex4386.typhon.core.store.ByteSink out = new me.alex4386.typhon.core.store.ByteSink(1 << 14);
+                try {
+                    while (at < locals.length) {
+                        Column g = region.columns.get(locals[at++]);
+                        if (g != null) {
+                            write(locals[at - 1], g, out);
+                            taken++;
+                        }
+                        // a column, its fields and layers: about a microsecond
+                        budget.work(1);
+                        if (budget.spent()) break;
+                    }
+                } finally {
+                    byte[] page = out.toByteArray();
+                    pages.add(page);
+                    size += page.length;
+                }
+                return at >= locals.length;
+            }
+
+            @Override
+            public Payload payload() {
+                int n = taken;
+                long bytes = 4 + size;
+                return new Payload() {
+                    @Override
+                    public void write(DataOutput to) throws IOException {
+                        to.writeInt(n);
+                        for (byte[] page : pages) to.write(page);
+                    }
+
+                    @Override
+                    public long size() {
+                        return bytes;
+                    }
+                };
+            }
+        };
     }
 
     private static final int KINDS = BlockKind.values().length, SOURCES = Source.values().length;

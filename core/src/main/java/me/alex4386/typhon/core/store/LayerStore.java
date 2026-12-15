@@ -549,7 +549,7 @@ public final class LayerStore<R> {
 
     void save(long sequence, int[] counts, long[] bytes) {
         beginSave();
-        while (saveNext(sequence, counts, bytes)) {
+        while (saveNext(sequence, counts, bytes, null)) {
             // every region taken, at once
         }
     }
@@ -568,6 +568,11 @@ public final class LayerStore<R> {
             saving = null;
             return;
         }
+        // a region a save left half taken (the world closed meanwhile) goes with this one
+        if (pieces != null) {
+            dirty.add(piecesKey);
+            pieces = null;
+        }
         takeFailed();
         saveIndex();
         // files the writer has settled since are read from disk again
@@ -579,40 +584,80 @@ public final class LayerStore<R> {
 
     /** Whether a save of this layer has regions left ({@link #saveNext}). */
     boolean saving() {
-        return saving != null && savingAt < saving.length;
+        return pieces != null || saving != null && savingAt < saving.length;
     }
 
+    /** The region whose snapshot a save takes in pieces ({@link RegionLayer#snapshotInPieces}), and its pieces; null between. */
+    private RegionLayer.SnapshotPieces pieces;
+    private long piecesKey;
+
     /**
-     * Snapshots the next region the save took and queues its file on the writer.
+     * Snapshots the next region the save took and queues its file on the writer; a region whose layer
+     * takes it in pieces is taken a piece at a time within {@code budget} (null: whole).
      *
      * @return false when there was none left
      */
-    boolean saveNext(long sequence, int[] counts, long[] bytes) {
-        if (!saving()) {
-            saving = null;
-            return false;
+    boolean saveNext(long sequence, int[] counts, long[] bytes, me.alex4386.typhon.core.job.StepBudget budget) {
+        if (pieces == null) {
+            if (!saving()) {
+                saving = null;
+                return false;
+            }
+            long key = saving[savingAt++];
+            Entry<R> e = regions.get(key);
+            if (e == null) return true;
+            layer.beforeSave(e.region);
+            Path file = file(key);
+            Long boxed = key;
+            if (layer.isEmpty(e.region)) {
+                io.delete(file, () -> failed.add(boxed));
+                inFlight.put(key, DELETED);
+                counts[1]++;
+                return true;
+            }
+            RegionLayer.Payload payload;
+            try {
+                RegionLayer.SnapshotPieces p = layer.snapshotInPieces(e.region);
+                if (p == null) payload = layer.snapshot(e.region);
+                else {
+                    pieces = p;
+                    piecesKey = key;
+                    payload = null;
+                }
+            } catch (IOException | RuntimeException failure) {
+                notSerialised(key, failure, counts);
+                return true;
+            }
+            if (payload != null) {
+                queue(key, sequence, payload, counts, bytes);
+                return true;
+            }
         }
-        long key = saving[savingAt++];
-        Entry<R> e = regions.get(key);
-        if (e == null) return true;
-        layer.beforeSave(e.region);
-        Path file = file(key);
-        Long boxed = key;
-        if (layer.isEmpty(e.region)) {
-            io.delete(file, () -> failed.add(boxed));
-            inFlight.put(key, DELETED);
-            counts[1]++;
-            return true;
-        }
+        long key = piecesKey;
         RegionLayer.Payload payload;
         try {
-            payload = layer.snapshot(e.region);
+            if (!pieces.step(budget == null ? me.alex4386.typhon.core.job.StepBudget.unlimited() : budget)) return true;
+            payload = pieces.payload();
         } catch (IOException | RuntimeException failure) {
-            io.log(System.Logger.Level.ERROR, "Typhon store: could not serialise " + file + ": " + failure);
-            counts[2]++;
-            dirty.add(key); // kept for the next save
+            pieces = null;
+            notSerialised(key, failure, counts);
             return true;
         }
+        pieces = null;
+        queue(key, sequence, payload, counts, bytes);
+        return true;
+    }
+
+    private void notSerialised(long key, Exception failure, int[] counts) {
+        io.log(System.Logger.Level.ERROR, "Typhon store: could not serialise " + file(key) + ": " + failure);
+        counts[2]++;
+        dirty.add(key); // kept for the next save
+    }
+
+    /** Queues a region's file on the writer, encoded there from its payload. */
+    private void queue(long key, long sequence, RegionLayer.Payload payload, int[] counts, long[] bytes) {
+        Path file = file(key);
+        Long boxed = key;
         String id = layer.id();
         int version = layer.version();
         writtenSinceListed.add(key);
@@ -627,6 +672,5 @@ public final class LayerStore<R> {
         inFlight.put(key, payload);
         counts[0]++;
         bytes[0] += payload.size();
-        return true;
     }
 }
