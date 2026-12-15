@@ -808,8 +808,10 @@ As built, 2026-12-14:
   - pressure from 101 325 Pa at the datum by the hydrostatic law on that profile; density by the
     ideal gas law, R = 287.053 J/kg/K (ICAO);
   - wind from `atmosphere.windDirection`, linear from calm at the datum to `atmosphere.windSpeed`
-    at the tropopause, then linear back to calm at twice its height (flagged **verify**: the
-    research gives no shape above the tropopause, and the full texts were not read);
+    at the tropopause, then linear back to calm at twice its height. The linear fall is the form
+    of Bonadonna & Phillips's wind model as Bonadonna et al. 2005 (read, Table 2 note) describe it
+    (verify sweep, 2026-12-15). Its slope stays flagged **verify**: Bonadonna & Phillips 2003 and
+    Carey & Sparks 1986 were not read;
   - wind × (1 + 0.25 rain level + 0.25 while thundering), flagged;
   - rain while vanilla rains: the column's yearly precipitation (downfall × `water.rainMax`)
     divided by the share of time vanilla rains, 18 000 / 114 000 from `ServerLevel`'s
@@ -1891,7 +1893,8 @@ As built, 2026-12-15:
 - Goal: the raster becomes blocks and loads.
 - Physics: lapilli by type (G3); loose ash beyond repose moves downhill along G5; roof load ρgh
   against 2.0/3.0/4.5/7.0 kPa (Spence et al. 2005), shedding by pitch (Osman 2023); crop and
-  pasture burial by thickness (Craig et al. 2016, 2021, **verify**).
+  pasture burial by thickness (Craig et al. 2016, 2021). Craig et al. 2021 was read for the build
+  (crop loss at 0.1 m, an estimate from its figures; see below); Craig et al. 2016 was not.
 - Data and code: deposits through G4 (`ASH` by silica below 2 mm via G1, `PUMICE`, `SCORIA`,
   `GRAVEL`); in water, settle to the bottom; `COLLAPSE` alteration for roofs that fail; soluble F
   per area in the ledger (no livestock effect, D29). Display thickness per world

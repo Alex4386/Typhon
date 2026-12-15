@@ -21,8 +21,8 @@ import me.alex4386.typhon.core.water.Groundwater;
  * ideal gas with R = 287.053 J/kg/K (ICAO);
  * <li>wind: from {@code atmosphere.windDirection}, rising linearly from the datum to
  * {@code atmosphere.windSpeed} at the tropopause and falling above it (Carey &amp; Sparks 1986;
- * Bonadonna &amp; Phillips 2003); the fall above the tropopause back to calm at twice its height is
- * flagged <b>verify</b>;
+ * Bonadonna &amp; Phillips 2003; the linear fall as Bonadonna et al. 2005 describe their model); the
+ * slope of the fall, back to calm at twice the tropopause's height, is flagged <b>verify</b>;
  * <li>stronger wind while it rains and thunders (flagged estimate, owner decision D1);
  * <li>rain: the column's yearly precipitation (biome downfall × {@code water.rainMax}, the same
  * statistics groundwater recharge uses) falls in the share of time vanilla rains (flagged, D27);
@@ -126,7 +126,8 @@ public final class Atmosphere {
     /**
      * The wind profile's shape, 0 to 1 of the jet: linear from calm at the datum to the jet at the
      * tropopause (Carey &amp; Sparks 1986; Bonadonna &amp; Phillips 2003), then linearly back to calm at
-     * twice the tropopause's height (flagged <b>verify</b>: the stratosphere's weak summer winds).
+     * twice the tropopause's height. The linear fall is Bonadonna &amp; Phillips's wind model as Bonadonna et al.
+     * 2005 (read, Table 2 note) describe it; its slope is flagged <b>verify</b> (the source papers not read).
      */
     public static double windShape(double heightM, double tropopauseM) {
         if (!(heightM > 0) || !(tropopauseM > 0)) return 0;
