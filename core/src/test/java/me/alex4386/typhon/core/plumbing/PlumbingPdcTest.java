@@ -36,7 +36,7 @@ class PlumbingPdcTest {
     static class Run implements Pdc.World, DepositLedger.Context {
         final PlumbingRig rig = new PlumbingRig().crust(-1500).observe(HALF);
         final Terrain terrain = rig.world.terrain;
-        final TestWorld world = new TestWorld();
+        final Forest world = new Forest();
         final WorldReads reads = new WorldReads(world);
         final DepositLedger ledger = new DepositLedger(reads, null, this);
         final BlockWriter writer = new BlockWriter();
@@ -53,13 +53,51 @@ class PlumbingPdcTest {
         boolean waitForWorkers = true;
 
         Run(Executor workers) {
+            this(workers, false);
+        }
+
+        /** @param alters whether the passages' alterations go to the writer (products P13b) */
+        Run(Executor workers, boolean alters) {
             world.ground(-HALF, -HALF, HALF - 1, HALF - 1, 60, PlumbingRig.VENT_Y);
             ledger.writer = writer;
             writer.receipt(BlockWriter.DEPOSIT, ledger::receipt);
             solvers = new Solvers(workers);
             pdc = new Pdc(solvers, ledger, this);
             pdc.view(view);
+            if (alters) pdc.writer(writer);
             rig.world.pdc(pdc);
+        }
+
+        /**
+         * The host's side of the trees (products P13b): tree columns recorded with their wood, measured as a 6-block trunk
+         * one block wide, felled where {@link me.alex4386.typhon.core.products.pdc.TreeFall} says so with the passage
+         * published there when the op is applied. No tree blocks are in the world, so the deposits are those of a bare
+         * ground.
+         */
+        final class Forest extends TestWorld {
+            final java.util.Map<Long, String> trees = new java.util.LinkedHashMap<>();
+            final java.util.Map<Long, me.alex4386.typhon.core.products.pdc.TreeFall.Fall> felled = new java.util.LinkedHashMap<>();
+            final java.util.Set<Long> stood = new java.util.LinkedHashSet<>();
+
+            @Override
+            public void alter(int n, int[] xs, int[] ys, int[] zs, byte[] ops) {
+                super.alter(n, xs, ys, zs, ops);
+                for (int i = 0; i < n; i++) {
+                    if (ops[i] != me.alex4386.typhon.core.express.Alteration.TOPPLE.ordinal()) continue;
+                    long key = me.alex4386.typhon.core.platform.Keys.column(xs[i], zs[i]);
+                    String wood = trees.get(key);
+                    if (wood == null || felled.containsKey(key)) continue;
+                    var tree = me.alex4386.typhon.core.products.pdc.TreeFall.size(me.alex4386.typhon.core.products.pdc.TreeFall.Mode.REAL, wood, 6, 1,
+                            PlumbingRig.SCALE.metresPerBlock());
+                    var fall = me.alex4386.typhon.core.products.pdc.TreeFall.fall(view.passage(xs[i], zs[i]), tree);
+                    if (fall != null) {
+                        felled.put(key, fall);
+                        stood.remove(key);
+                    } else {
+                        stood.add(key);
+                    }
+                }
+            }
         }
 
         void step() {
@@ -78,8 +116,9 @@ class PlumbingPdcTest {
             pdc.step(clock, StepBudget.unlimited());
             writer.newTick(1_000_000);
             ledger.drain(StepBudget.unlimited());
-            writer.flushAll(world);
+            // the runtime publishes at the end of its tick and flushes the writes when the world is served after it
             view.publish();
+            writer.flushAll(world);
             rig.plumbing.drainEvents(e -> {
                 if (e instanceof PlumbingEvent.PdcStarted s) started.add(s);
                 if (e instanceof PlumbingEvent.LittoralBlast b) blasts.add(b);
@@ -100,13 +139,15 @@ class PlumbingPdcTest {
             }
         }
 
-        /** The clock runs on until every phase is solved and every cell booked. */
+        /** The clock runs on until every phase is solved and every cell booked, and every alteration of theirs made. */
         void settle(Runnable eachStep) {
             for (int i = 0; i < 10_000 && pdc.busy(); i++) {
                 clock += DT;
                 eachStep.run();
                 step();
             }
+            for (int i = 0; i < 1000 && pdc.pendingAlterations() > 0; i++) step();
+            assertEquals(0, pdc.pendingAlterations(), "every alteration handed to the writer");
         }
 
         void assertBooksClose() {
@@ -460,7 +501,7 @@ class PlumbingPdcTest {
 
     @Test
     void theLedgerIsTheSameWithASlowAndAFastWorker() {
-        Run fast = new Run(Runnable::run), slow = new Run(new Slow());
+        Run fast = new Run(Runnable::run, true), slow = new Run(new Slow(), true);
         pelean(fast, 0.25);
         pelean(slow, 0.25);
         fast.settle(() -> {});
@@ -477,6 +518,97 @@ class PlumbingPdcTest {
         List<String> a = layers(fast), b = layers(slow);
         assertTrue(!a.isEmpty());
         assertEquals(a, b, "the same layers, bit for bit");
+        // the passages' alterations (products P13b): the same ops on the same blocks
+        assertTrue(fast.world.alterations.size() > 0, "alterations were made");
+        assertEquals(java.util.Arrays.toString(fast.pdc.altered), java.util.Arrays.toString(slow.pdc.altered));
+        assertEquals(ops(fast), ops(slow), "the same alterations");
+    }
+
+    /** The alterations the world was given, as text, sorted. */
+    static List<String> ops(Run run) {
+        List<String> out = new ArrayList<>();
+        for (int[] a : run.world.alterations) out.add(a[0] + "," + a[1] + "," + a[2] + ":" + me.alex4386.typhon.core.express.Alteration.of(a[3]));
+        java.util.Collections.sort(out);
+        return out;
+    }
+
+    /**
+     * Products P13b: a partial collapse over ground with recorded tree columns queues TOPPLE at every tree under a
+     * published passage, which falls where {@code TreeFall} says so, the heat's op there, and CHAR on the blocks its hot
+     * deposit raises. The ledger and the books are the same bit for bit as without the alterations.
+     */
+    @Test
+    void aCollapseOverTreesTopplesThemWhereTreeFallSaysAndCharsWhatItBuries() {
+        me.alex4386.typhon.core.physics.VentOutput column = partialCollapse();
+        Run plain = new Run(Runnable::run);
+        feed(plain, column, 2);
+        Run run = new Run(Runnable::run, true);
+        String[] woods = {"minecraft:oak_log", "minecraft:spruce_log", "minecraft:birch_log", "minecraft:acacia_log", "minecraft:jungle_log"};
+        int[][] rays = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
+        int n = 0;
+        for (int r = 6; r < HALF - 8; r += 6) {
+            for (int[] d : rays) run.world.trees.put(me.alex4386.typhon.core.platform.Keys.column(d[0] * r, d[1] * r), woods[n++ % woods.length]);
+        }
+        feed(run, column, 2);
+        run.assertBooksClose();
+
+        // the ledger and the books are as without the alterations
+        Pdc a = plain.pdc, b = run.pdc;
+        assertEquals(a.collapsedKg, b.collapsedKg);
+        assertEquals(a.bookedKg, b.bookedKg);
+        assertEquals(a.surgeBookedKg, b.surgeBookedKg);
+        assertEquals(a.underWaterKg, b.underWaterKg);
+        assertEquals(a.loftedKg, b.loftedKg);
+        assertEquals(a.leftKg, b.leftKg);
+        assertEquals(a.unsettledKg, b.unsettledKg);
+        assertEquals(a.heatJ, b.heatJ);
+        assertEquals(a.cellsBooked, b.cellsBooked);
+        assertEquals(layers(plain), layers(run), "the same layers, bit for bit");
+        assertEquals(0, plain.world.alterations.size(), "no alterations without the writer");
+
+        // TOPPLE at every tree under a passage, on the block over the ground; decided by TreeFall there
+        int topple = me.alex4386.typhon.core.express.Alteration.TOPPLE.ordinal(), charOp = me.alex4386.typhon.core.express.Alteration.CHAR.ordinal();
+        java.util.Set<Long> toppled = new java.util.HashSet<>();
+        for (int[] op : run.world.alterations) {
+            if (op[3] != topple) continue;
+            toppled.add(me.alex4386.typhon.core.platform.Keys.column(op[0], op[2]));
+            // over the test world's ground (its top is VENT_Y); past it the floor is the terrain's
+            if (Math.max(Math.abs(op[0]), Math.abs(op[2])) < HALF) assertTrue(op[1] >= PlumbingRig.VENT_Y + 1, "over the ground: " + op[1]);
+        }
+        int under = 0;
+        for (long key : run.world.trees.keySet()) {
+            int x = me.alex4386.typhon.core.platform.Keys.columnX(key), z = me.alex4386.typhon.core.platform.Keys.columnZ(key);
+            if (run.view.passage(x, z) == null) continue;
+            under++;
+            assertTrue(toppled.contains(key), "a tree under a passage was asked about at " + x + "," + z);
+            assertTrue(run.world.felled.containsKey(key) || run.world.stood.contains(key), "decided at " + x + "," + z);
+        }
+        assertTrue(under > 0, "trees under the current");
+        assertTrue(!run.world.felled.isEmpty(), "some trees fell: " + run.world.felled.size() + " of " + under);
+        for (var e : run.world.felled.entrySet()) {
+            int x = me.alex4386.typhon.core.platform.Keys.columnX(e.getKey()), z = me.alex4386.typhon.core.platform.Keys.columnZ(e.getKey());
+            // a tree on a ray from the vent falls away from it (the current spreads outward over flat ground)
+            int sx = e.getValue().stepX(), sz = e.getValue().stepZ();
+            assertTrue(sx * x + sz * z > 0, "felled outward at " + x + "," + z + ": " + e.getValue());
+        }
+        // the heat's op with each TOPPLE (a current hotter than 60 °C)
+        int heat = run.world.altered(me.alex4386.typhon.core.express.Alteration.KILL_TREE.ordinal())
+                + run.world.altered(me.alex4386.typhon.core.express.Alteration.BURN_TREE.ordinal());
+        assertEquals(run.world.altered(topple), heat, "the heat's op on each column the current passed");
+        // CHAR on blocks the hot deposit raised: deposit blocks now, over the ground
+        int chars = 0;
+        for (int[] op : run.world.alterations) {
+            if (op[3] != charOp) continue;
+            chars++;
+            if (Math.max(Math.abs(op[0]), Math.abs(op[2])) >= HALF) continue;
+            assertTrue(op[1] >= PlumbingRig.VENT_Y + 1, "over the ground: " + op[1]);
+            me.alex4386.typhon.core.platform.BlockKind k = run.world.kind(op[0], op[1], op[2]);
+            assertTrue(k != me.alex4386.typhon.core.platform.BlockKind.AIR, "buried by the deposit at " + op[0] + "," + op[1] + "," + op[2] + ": " + k);
+        }
+        assertTrue(chars > 0, "the 1000 °C deposit chars what it buries");
+        assertEquals(b.altered[topple], run.world.altered(topple));
+        System.out.printf("trees: %d under the current, %d felled, %d standing; %d TOPPLE, %d heat, %d CHAR ops%n", under, run.world.felled.size(),
+                run.world.stood.size(), run.world.altered(topple), heat, chars);
     }
 
     @Test

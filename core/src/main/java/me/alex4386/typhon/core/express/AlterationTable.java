@@ -18,7 +18,8 @@ import me.alex4386.typhon.core.plumbing.DikeMechanics;
  *
  * <p>Plants are not in the table as ids (there are hundreds, and mods add more): the host knows
  * what burns and what is a tree, asks {@link #plants} what the alteration does to them, and runs
- * its own routine (a tree is killed or removed as a whole).
+ * its own routine (a tree is killed or removed as a whole). {@link Alteration#TOPPLE} and {@link Alteration#CHAR} are
+ * host routines too, by the wood's tags: the table keeps plants, small plants and what burns for them, and has no id rule.
  *
  * <p>Baking keeps only what heat does: soil loses its organics (coarse dirt), clay fires to
  * terracotta, the silverfish in infested stone dies. Nothing welds gravel, cobble or coarse dirt
@@ -37,7 +38,7 @@ public final class AlterationTable {
         return switch (op) {
             case BAKE, KILL_TREE -> Plants.KILL;
             case CONTACT, CONTACT_AUREOLE, CONTACT_INNER, BURN_TREE -> Plants.REMOVE;
-            case OXIDIZE, SCORCH, KILL_PLANT, MELT_SNOW, EVAPORATE, ARGILLIZE, COLLAPSE, CROP_LOSS -> Plants.KEEP;
+            case OXIDIZE, SCORCH, KILL_PLANT, MELT_SNOW, EVAPORATE, ARGILLIZE, COLLAPSE, CROP_LOSS, TOPPLE, CHAR -> Plants.KEEP;
         };
     }
 
@@ -49,7 +50,7 @@ public final class AlterationTable {
     public static boolean herbs(Alteration op) {
         return switch (op) {
             case BAKE, CONTACT, CONTACT_AUREOLE, CONTACT_INNER, KILL_PLANT, KILL_TREE, BURN_TREE -> true;
-            case OXIDIZE, SCORCH, MELT_SNOW, EVAPORATE, ARGILLIZE, COLLAPSE, CROP_LOSS -> false;
+            case OXIDIZE, SCORCH, MELT_SNOW, EVAPORATE, ARGILLIZE, COLLAPSE, CROP_LOSS, TOPPLE, CHAR -> false;
         };
     }
 
@@ -152,7 +153,7 @@ public final class AlterationTable {
             case SCORCH -> scorch(name);
             case MELT_SNOW -> melt(name);
             case EVAPORATE -> name.equals("water") ? "air" : null;
-            case KILL_PLANT, KILL_TREE, BURN_TREE, ARGILLIZE, COLLAPSE, CROP_LOSS -> null;
+            case KILL_PLANT, KILL_TREE, BURN_TREE, ARGILLIZE, COLLAPSE, CROP_LOSS, TOPPLE, CHAR -> null;
         };
         return to == null ? null : NS + to;
     }

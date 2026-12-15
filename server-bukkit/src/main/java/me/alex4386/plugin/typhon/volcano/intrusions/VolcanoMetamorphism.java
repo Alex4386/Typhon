@@ -11,6 +11,7 @@ import me.alex4386.plugin.typhon.volcano.vent.VolcanoVent;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
+import org.bukkit.Tag;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
@@ -193,6 +194,117 @@ public class VolcanoMetamorphism {
 
     public void removeTree(Block baseBlock) {
         removeTree(baseBlock, this.getRecursionAmount(baseBlock), false);
+    }
+
+    /** Most blocks of one tree a felling looks at, and the tallest trunk it measures: a forest is not one tree. */
+    private static final int FELL_TREE_BLOCKS = 256, FELL_TRUNK_MAX = 64;
+    /** How far above and below the foot a laid log looks for the ground it lies on (blocks). */
+    private static final int FELL_GROUND_UP = 2, FELL_GROUND_DOWN = 6;
+
+    /** A log standing upright that no player placed: part of a trunk. */
+    private static boolean uprightLog(Block block, java.util.function.Predicate<Block> built) {
+        if (!Tag.LOGS.isTagged(block.getType())) return false;
+        if (block.getBlockData() instanceof Orientable o && o.getAxis() != org.bukkit.Axis.Y) return false;
+        return !built.test(block);
+    }
+
+    /** Air, leaves or a thin plant: what a laid log may take the place of and the ground search passes. */
+    private static boolean passable(Block block) {
+        Material m = block.getType();
+        return m.isAir() || Tag.LEAVES.isTagged(m) || !m.isSolid() && !block.isLiquid();
+    }
+
+    /**
+     * A density current passed a tree (products plan P13b, {@code Alteration.TOPPLE}): the tree whose trunk the block is of
+     * is measured (species by its wood, trunk height and width in blocks) and the core's {@code TreeFall} asked with the
+     * passage published there. A felled tree's leaves go and its trunk lies along the flow on its downstream side, each log
+     * on the ground of its column; branches break up (flag: their wood is not kept). A log that would run into something
+     * solid, or out of the chunks this thread may change, is not laid. Whole-tree work, as {@link #killTree}: bounded by
+     * {@link #FELL_TREE_BLOCKS}.
+     *
+     * @param owned whether this thread may change a block (its chunk loaded and, on Folia, owned)
+     * @param built whether a player placed a block: a log of a building is no tree
+     * @return whether the tree fell
+     */
+    public static boolean fellTree(Block block, me.alex4386.typhon.core.world.WorldRuntime runtime, java.util.function.Predicate<Block> owned,
+                                   java.util.function.Predicate<Block> built) {
+        if (runtime == null || !uprightLog(block, built)) return false;
+        Material wood = block.getType();
+        Block foot = block;
+        for (int i = 0; i < FELL_TRUNK_MAX && uprightLog(foot.getRelative(BlockFace.DOWN), built); i++) foot = foot.getRelative(BlockFace.DOWN);
+        int trunk = 0;
+        for (Block b = foot; trunk < FELL_TRUNK_MAX && uprightLog(b, built); b = b.getRelative(BlockFace.UP)) trunk++;
+        // a 2x2 trunk: the square of upright logs at the foot that holds it
+        int width = 1, cx = foot.getX(), cz = foot.getZ();
+        for (int dx = -1; dx <= 0 && width == 1; dx++) {
+            for (int dz = -1; dz <= 0 && width == 1; dz++) {
+                boolean all = true;
+                for (int i = 0; i < 2 && all; i++)
+                    for (int j = 0; j < 2 && all; j++) all = uprightLog(foot.getWorld().getBlockAt(foot.getX() + dx + i, foot.getY(), foot.getZ() + dz + j), built);
+                if (all) {
+                    width = 2;
+                    cx = foot.getX() + dx;
+                    cz = foot.getZ() + dz;
+                }
+            }
+        }
+        me.alex4386.typhon.core.field.FieldView.Current passage = runtime.view().passage(foot.getX(), foot.getZ());
+        if (passage == null) return false;
+        me.alex4386.typhon.core.field.ScaleDomain domain = runtime.domainAt(foot.getX(), foot.getZ());
+        double mpb = domain != null ? domain.scale.metresPerBlock() : runtime.settings.get(me.alex4386.typhon.core.settings.Settings.SCALE_HORIZONTAL);
+        me.alex4386.typhon.core.products.pdc.TreeFall.Mode mode = me.alex4386.typhon.core.products.pdc.TreeFall.Mode.of(
+                runtime.settings.get(me.alex4386.typhon.core.settings.Settings.EFFECTS_TREE_SIZE));
+        me.alex4386.typhon.core.products.pdc.TreeFall.Fall fall = me.alex4386.typhon.core.products.pdc.TreeFall.fall(passage,
+                me.alex4386.typhon.core.products.pdc.TreeFall.size(mode, wood.getKey().toString(), trunk, width, mpb));
+        if (fall == null) return false;
+
+        // the tree: its logs and leaves joined to the trunk
+        java.util.ArrayDeque<Block> open = new java.util.ArrayDeque<>();
+        Set<Block> seen = new HashSet<>();
+        java.util.List<Block> parts = new java.util.ArrayList<>();
+        for (int i = 0; i < width; i++) for (int j = 0; j < width; j++) {
+            Block b = foot.getWorld().getBlockAt(cx + i, foot.getY(), cz + j);
+            if (seen.add(b)) open.add(b);
+        }
+        while (!open.isEmpty() && seen.size() <= FELL_TREE_BLOCKS) {
+            Block at = open.poll();
+            Material m = at.getType();
+            boolean log = Tag.LOGS.isTagged(m), leaves = Tag.LEAVES.isTagged(m);
+            if (!log && !leaves || !owned.test(at) || built.test(at) || at.getY() < foot.getY()) continue;
+            parts.add(at);
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dz = -1; dz <= 1; dz++)
+                    for (int dx = -1; dx <= 1; dx++) {
+                        Block next = at.getRelative(dx, dy, dz);
+                        if (owned.test(next) && seen.add(next)) open.add(next);
+                    }
+        }
+        for (Block b : parts) TyphonBlocks.setBlockType(b, Material.AIR, false);
+
+        // the trunk lies along the flow from its own columns, as wide and as thick as it stood
+        org.bukkit.block.data.BlockData laid = org.bukkit.Bukkit.createBlockData(wood);
+        if (laid instanceof Orientable o) o.setAxis(fall.axis() == me.alex4386.typhon.core.platform.HostWorld.AXIS_X ? org.bukkit.Axis.X : org.bukkit.Axis.Z);
+        int sx = fall.stepX(), sz = fall.stepZ();
+        for (int j = 0; j < width; j++) {
+            int x0 = sx != 0 ? (sx > 0 ? cx : cx + width - 1) : cx + j, z0 = sz != 0 ? (sz > 0 ? cz : cz + width - 1) : cz + j;
+            for (int i = 0; i < trunk; i++) {
+                Block top = foot.getWorld().getBlockAt(x0 + i * sx, foot.getY() + FELL_GROUND_UP, z0 + i * sz);
+                if (!owned.test(top) || !passable(top)) break; // something stands in the way
+                Block ground = null;
+                for (Block b = top.getRelative(BlockFace.DOWN); b.getY() >= foot.getY() - FELL_GROUND_DOWN; b = b.getRelative(BlockFace.DOWN)) {
+                    if (!passable(b)) {
+                        ground = b;
+                        break;
+                    }
+                }
+                if (ground == null) continue; // a drop: the log is lost down it (flag)
+                for (int k = 0; k < width; k++) {
+                    Block at = ground.getRelative(0, 1 + k, 0);
+                    if (passable(at) && !built.test(at)) TyphonBlocks.setBlockData(at, laid.clone(), false);
+                }
+            }
+        }
+        return true;
     }
 
     public void removeTree(Block baseBlock, int maxRecursion, boolean leavesOnly) {

@@ -3425,6 +3425,60 @@ Owner questions from P13a:
 - u* from a2 and the mean of the log law disagree about fivefold, so the log law gives only the shape. The other
   choice is u* from the mean, with Pn from that u*.
 
+P13b as built (2026-12-16):
+
+- New pure `products/pdc/TreeFall`:
+  - A trunk snaps at its foot when d Cd ∫ Pdyn y dy over the height the current covers passes π d³ σ / 32. For a
+    uniform load over the whole tree this is Guinn et al. 2022 eq. 6. Cd 1.1, σ 63.8 MPa for every species.
+  - The dense layer and the surge each give a moment; the larger fells the tree and gives its side (flag: not added).
+  - The trunk lies along the axis nearer the flow vector, on its downstream side.
+  - `heat`: the hottest layer that came gives `BURN_TREE` from 300 °C (`EffectRules.WOOD_C`), `KILL_TREE` above
+    60 °C (`EffectRules.PLANT_C`). Exposure time is not counted (flag).
+  - `CHARRING_C` 300 °C (Wibowo et al. 2018 citing Scott 2000; Scott & Glasspool 2005 **verify**).
+- `effects.treeSize` (world scope, default `real`):
+  - real: height by species (a table to source, flag) and DBH (cm) = 0.97 H (m)^1.4. Uniform P_crit is then 6.8 kPa
+    (acacia, 10 m) to 20.5 kPa (jungle, 40 m).
+  - apparent: trunk blocks × 1 m. world: trunk blocks × the world's metres per block, not a fixed 10 m (10 m is the
+    default scale). P_crit depends on d / H only, so apparent and world snap at the same pressure.
+- New ops `TOPPLE` and `CHAR`. `AlterationTable` keeps plants, small plants and what burns for both; neither has an id
+  rule. Both are host routines.
+- `Pdc` (linked to the writer in `WorldRuntime`):
+  - As each column of a cell with a passage is booked: `TOPPLE` and the heat's op on the block over the floor.
+  - Where the column's deposit on land is at least 300 °C (the phase's temperature, as the ledger books it): `CHAR` on
+    each block that booking raised. Nothing chars under water (flag).
+  - The ops wait in `Pdc`'s own queue and go to the `ALTER` class within its allowance. The booking never waits, so
+    the ledger is the same with or without them. The queue is not saved (flag).
+- Hosts (Paper `TyphonHost.alter` and `VolcanoMetamorphism.fellTree`; Fabric `FabricWorld.alter` and `fell`):
+  - `TOPPLE`: an upright log no player placed. The host finds the foot and the trunk's height (up to 64) and width
+    (1 or a 2×2), reads the passage, the mode and the scale, and asks `TreeFall`.
+  - A felled tree: its logs and leaves joined to the trunk go (up to 256 blocks). The trunk is laid from its own columns
+    along the flow, as wide and thick as it stood, each log on its column's ground (2 up to 6 down). It stops at
+    something solid; branches are not kept (flag).
+  - `CHAR`: a log or plank block becomes the palette's charred wood (`coal_block` on Paper and in vanilla-compat; the
+    mod's `charred_log` with the mod).
+  - A lying log is no tree for `KILL_TREE` or `BURN_TREE` (both hosts skip it). This also applies to the geothermal ops
+    (flag).
+- Tests:
+  - `TreeFallTest`: eq. 6 reproduced; P_crit grows as H^0.8; a thin layer gives h² / H² of the full moment; axis and side
+    in all four quadrants; the block-count modes; the heat's op.
+  - `PlumbingPdcTest`: a partial collapse over 328 recorded tree columns, 279 under a passage. Each of those got `TOPPLE`; 39
+    fell, all outward; each `TOPPLE` column got the heat's op; `CHAR` only on deposit blocks. Ledger and books equal bit
+    for bit to a run without the writer. Slow and fast workers give the same ops.
+  - `SettingsDocTest` for `effects.treeSize`.
+  - Fabric `PdcTreeGameTest`, with the mod and in vanilla-compat: an oak stands at 1 m/s and falls along +x at 50 m/s; its
+    leaves go; a lying log survives `KILL_TREE`; a plank chars.
+- The run's test: `Run.step` now publishes the view before it flushes the writer, as the runtime's tick and serve do.
+
+Notes from P13b:
+
+- Op load: the test's partial collapse (two 30 s steps) queued 220 592 `TOPPLE`, as many heat ops and 130 400 `CHAR`.
+  At `world.blockWrites` 800 the `ALTER` share is 100 a tick, so these take about five minutes of ticks. Core has no
+  record of where trees stand, so it asks at every booked column. A host-side tree record would cut this.
+- The game test was run alone (`-Dfabric-api.gametest.filter=typhon-test:pdc_tree*`). A full `runGameTest` was stopped
+  after 25 minutes in `DisplayGameTest.virtualDisplaysReachAVanillaClientAndNotAModClient`: the server thread sat in
+  `LavaField.sourceAt`, a linear search over the sources, called for each bomb splash. The same run failed
+  `a_fissure_feeds_lava_at_each_segment` (no lava at either segment). Neither engine was touched in P13b.
+
 ### P14: phreatomagmatic landforms
 
 - Goal: maars, diatremes, tuff rings and tuff cones.

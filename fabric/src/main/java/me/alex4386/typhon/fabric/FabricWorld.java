@@ -413,10 +413,28 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
                 if (there.is(BlockTags.CROPS)) level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
                 continue;
             }
+            if (op == Alteration.TOPPLE) {
+                // a density current passed: the tree whose trunk this is falls along the flow where it cannot stand
+                if (there.is(BlockTags.LOGS)) fell(pos.immutable());
+                continue;
+            }
+            if (op == Alteration.CHAR) {
+                // buried in a hot deposit: wood chars through
+                if (there.is(BlockTags.LOGS) || there.is(BlockTags.PLANKS)) {
+                    BlockState charred = placed(BlockKind.CHARRED_WOOD, 0).defaultBlockState();
+                    if (charred.hasProperty(BlockStateProperties.AXIS) && there.hasProperty(BlockStateProperties.AXIS))
+                        charred = charred.setValue(BlockStateProperties.AXIS, there.getValue(BlockStateProperties.AXIS));
+                    level.setBlock(pos, charred, Block.UPDATE_CLIENTS);
+                }
+                continue;
+            }
             if (there.isAir() || !there.getFluidState().isEmpty() && there.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock) continue;
             if (kind(there) == BlockKind.VEGETATION) {
                 if (there.is(BlockTags.LOGS) || there.is(BlockTags.LEAVES)) {
                     AlterationTable.Plants plants = AlterationTable.plants(op);
+                    // a trunk lying on the ground was felled (products P13b): no tree to kill or burn as a whole (flag)
+                    if (there.is(BlockTags.LOGS) && there.hasProperty(BlockStateProperties.AXIS)
+                            && there.getValue(BlockStateProperties.AXIS) != Direction.Axis.Y) continue;
                     if (plants != AlterationTable.Plants.KEEP) tree(pos.immutable(), plants == AlterationTable.Plants.REMOVE);
                     continue;
                 }
@@ -432,6 +450,117 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
             if (to == null) continue;
             Block target = TARGETS.computeIfAbsent(to, name -> BuiltInRegistries.BLOCK.getOptional(net.minecraft.resources.Identifier.parse(name)).orElse(null));
             if (target != null && target != there.getBlock()) level.setBlock(pos, target.defaultBlockState(), Block.UPDATE_CLIENTS);
+        }
+    }
+
+    /** The tallest trunk a felling measures. How far above and below the foot a laid log looks for the ground (blocks). */
+    private static final int TRUNK_MAX = 64, GROUND_UP = 2, GROUND_DOWN = 6;
+
+    private boolean loadedAt(BlockPos pos) {
+        return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
+    }
+
+    /** A log standing upright that no player placed: part of a trunk. */
+    private boolean uprightLog(BlockPos pos) {
+        if (!loadedAt(pos)) return false;
+        BlockState state = level.getBlockState(pos);
+        if (!state.is(BlockTags.LOGS)) return false;
+        if (state.hasProperty(BlockStateProperties.AXIS) && state.getValue(BlockStateProperties.AXIS) != Direction.Axis.Y) return false;
+        return !built(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    /** Air, leaves or a thin plant: what a laid log may take the place of and the ground search passes. */
+    private boolean passable(BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        return state.isAir() || state.is(BlockTags.LEAVES) || !state.isSolid() && state.getFluidState().isEmpty();
+    }
+
+    /**
+     * A density current passed a tree (products plan P13b, {@link Alteration#TOPPLE}): the tree whose trunk {@code start}
+     * is of is measured (species by its wood, trunk height and width in blocks) and the core's {@code TreeFall} asked with
+     * the passage published there. A felled tree's leaves go and its trunk lies along the flow on its downstream side, each
+     * log on the ground of its column; branches break up (flag: their wood is not kept). A log that would run into something
+     * solid or out of the loaded chunks is not laid. Whole-tree work, as {@link #tree}: bounded by {@link #TREE_BLOCKS}.
+     */
+    private void fell(BlockPos start) {
+        if (!uprightLog(start)) return;
+        TyphonMod.Dimension in = TyphonMod.opened(level);
+        if (in == null) return;
+        me.alex4386.typhon.core.world.WorldRuntime runtime = in.runtime();
+        BlockState wood = level.getBlockState(start);
+        BlockPos foot = start;
+        for (int i = 0; i < TRUNK_MAX && uprightLog(foot.below()); i++) foot = foot.below();
+        int trunk = 0;
+        for (BlockPos b = foot; trunk < TRUNK_MAX && uprightLog(b); b = b.above()) trunk++;
+        // a 2x2 trunk: the square of upright logs at the foot that holds it
+        int width = 1, cx = foot.getX(), cz = foot.getZ();
+        for (int dx = -1; dx <= 0 && width == 1; dx++) {
+            for (int dz = -1; dz <= 0 && width == 1; dz++) {
+                boolean all = true;
+                for (int i = 0; i < 2 && all; i++)
+                    for (int j = 0; j < 2 && all; j++) all = uprightLog(new BlockPos(foot.getX() + dx + i, foot.getY(), foot.getZ() + dz + j));
+                if (all) {
+                    width = 2;
+                    cx = foot.getX() + dx;
+                    cz = foot.getZ() + dz;
+                }
+            }
+        }
+        me.alex4386.typhon.core.field.FieldView.Current passage = runtime.view().passage(foot.getX(), foot.getZ());
+        if (passage == null) return;
+        me.alex4386.typhon.core.field.ScaleDomain domain = runtime.domainAt(foot.getX(), foot.getZ());
+        double mpb = domain != null ? domain.scale.metresPerBlock() : runtime.settings.get(me.alex4386.typhon.core.settings.Settings.SCALE_HORIZONTAL);
+        me.alex4386.typhon.core.products.pdc.TreeFall.Mode mode = me.alex4386.typhon.core.products.pdc.TreeFall.Mode.of(
+                runtime.settings.get(me.alex4386.typhon.core.settings.Settings.EFFECTS_TREE_SIZE));
+        String id = BuiltInRegistries.BLOCK.getKey(wood.getBlock()).toString();
+        me.alex4386.typhon.core.products.pdc.TreeFall.Fall fall = me.alex4386.typhon.core.products.pdc.TreeFall.fall(passage,
+                me.alex4386.typhon.core.products.pdc.TreeFall.size(mode, id, trunk, width, mpb));
+        if (fall == null) return;
+
+        // the tree: its logs and leaves joined to the trunk
+        java.util.ArrayDeque<BlockPos> open = new java.util.ArrayDeque<>();
+        java.util.HashSet<BlockPos> seen = new java.util.HashSet<>();
+        java.util.List<BlockPos> parts = new java.util.ArrayList<>();
+        for (int i = 0; i < width; i++) for (int j = 0; j < width; j++) {
+            BlockPos b = new BlockPos(cx + i, foot.getY(), cz + j);
+            if (seen.add(b)) open.add(b);
+        }
+        while (!open.isEmpty() && seen.size() <= TREE_BLOCKS) {
+            BlockPos at = open.poll();
+            BlockState state = level.getBlockState(at);
+            if (!state.is(BlockTags.LOGS) && !state.is(BlockTags.LEAVES) || built(at.getX(), at.getY(), at.getZ()) || at.getY() < foot.getY()) continue;
+            parts.add(at);
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dz = -1; dz <= 1; dz++)
+                    for (int dx = -1; dx <= 1; dx++) {
+                        BlockPos next = at.offset(dx, dy, dz);
+                        if (loadedAt(next) && seen.add(next)) open.add(next);
+                    }
+        }
+        for (BlockPos b : parts) level.setBlock(b, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+
+        // the trunk lies along the flow from its own columns, as wide and as thick as it stood
+        BlockState laid = wood.hasProperty(BlockStateProperties.AXIS)
+                ? wood.setValue(BlockStateProperties.AXIS, fall.axis() == AXIS_X ? Direction.Axis.X : Direction.Axis.Z) : wood;
+        int sx = fall.stepX(), sz = fall.stepZ();
+        for (int j = 0; j < width; j++) {
+            int x0 = sx != 0 ? (sx > 0 ? cx : cx + width - 1) : cx + j, z0 = sz != 0 ? (sz > 0 ? cz : cz + width - 1) : cz + j;
+            for (int i = 0; i < trunk; i++) {
+                BlockPos top = new BlockPos(x0 + i * sx, foot.getY() + GROUND_UP, z0 + i * sz);
+                if (!loadedAt(top) || !passable(top)) break; // something stands in the way
+                BlockPos ground = null;
+                for (BlockPos b = top.below(); b.getY() >= foot.getY() - GROUND_DOWN; b = b.below()) {
+                    if (!passable(b)) {
+                        ground = b;
+                        break;
+                    }
+                }
+                if (ground == null) continue; // a drop: the log is lost down it (flag)
+                for (int k = 0; k < width; k++) {
+                    BlockPos at = ground.above(1 + k);
+                    if (passable(at) && !built(at.getX(), at.getY(), at.getZ())) level.setBlock(at, laid, Block.UPDATE_CLIENTS);
+                }
+            }
         }
     }
 

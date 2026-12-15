@@ -38,7 +38,15 @@ public enum Alteration {
      */
     COLLAPSE,
     /** Tephra on a crop past what it survives (products plan P7): the crop plant goes; its farmland stays. Nothing else. */
-    CROP_LOSS;
+    CROP_LOSS,
+    /**
+     * A density current passed (products plan P13b): the host measures the upright tree whose trunk the block is of and
+     * asks {@code products.pdc.TreeFall} with the passage published there. A felled tree's trunk lies along the flow on
+     * its downstream side and its leaves go. Nothing else.
+     */
+    TOPPLE,
+    /** A deposit at least {@code TreeFall.CHARRING_C} hot buried the block (products plan P13b): a log or plank block chars through. Nothing else. */
+    CHAR;
 
     private static final Alteration[] VALUES = values();
 

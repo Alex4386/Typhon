@@ -70,6 +70,13 @@ public class TyphonBlocks {
         return set(block, material, data, null, applyPhysics);
     }
 
+    /** {@link #setBlockType(Block, Material, boolean)} with a block state (a log's axis): protection checked, the world's reads told. */
+    public static boolean setBlockData(Block block, org.bukkit.block.data.BlockData data, boolean applyPhysics) {
+        if (!set(block, data.getMaterial(), data, null, applyPhysics)) return false;
+        TyphonWorlds.changed(block);
+        return true;
+    }
+
     private static boolean set(Block block, Material material, Player player, boolean applyPhysics) {
         return set(block, material, null, player, applyPhysics);
     }

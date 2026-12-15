@@ -2,6 +2,8 @@ package me.alex4386.typhon.core.products.pdc;
 
 import me.alex4386.typhon.core.deposit.DepositGround;
 import me.alex4386.typhon.core.deposit.DepositLedger;
+import me.alex4386.typhon.core.engine.BlockWriter;
+import me.alex4386.typhon.core.express.Alteration;
 import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.field.FieldView.Current;
 import me.alex4386.typhon.core.job.ResumableJob;
@@ -20,6 +22,8 @@ import me.alex4386.typhon.core.products.Solvers;
 import me.alex4386.typhon.core.products.Tephra;
 import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.terrain.TerrainView;
+
+import it.unimi.dsi.fastutil.ints.IntArrayFIFOQueue;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -86,6 +90,14 @@ import java.util.TreeMap;
  *
  * <p>Passages (products plan P13a): as a cell is booked, its passage (each layer's arrival and end, its state at its
  * pressure peak) is published to the {@link FieldView} ({@link #view}), where the effects read it on any thread.
+ *
+ * <p>Trees and wood (products plan P13b): as each block column of a cell with a published passage is booked, the
+ * alterations of the passage are queued for the {@link BlockWriter#ALTER} class ({@link #writer}), on the block over the
+ * floor: {@link Alteration#TOPPLE} (the host measures the tree there and asks {@link TreeFall}), then the heat's
+ * ({@link TreeFall#heat}). Where the column's deposit on land is at least {@link TreeFall#CHARRING_C} hot,
+ * {@link Alteration#CHAR} goes on each block it raised: the blocks it buries. Under water nothing chars (flag: quenched).
+ * The ops wait in a queue of their own and go to the writer within its allowance, so the booking never waits for them;
+ * they are made in booking order whatever the workers' speed. The queue is not saved (flag).
  *
  * <p>Used on the world's thread only, but for {@link #compute}, which is pure.
  */
@@ -382,6 +394,8 @@ public final class Pdc implements PdcListener {
     static final class Booking {
         final Result r;
         int next, column;
+        /** The passage of the cell being booked ({@link #current}), taken at its first column. */
+        Current passage;
 
         Booking(Result r) {
             this.r = r;
@@ -440,6 +454,12 @@ public final class Pdc implements PdcListener {
     private Tephra.Lofted lastPlume;
     /** Where each booked cell's passage is published (products plan P13a); null: nowhere. */
     private FieldView view;
+    /** Where the alterations of the passages go (products plan P13b); null: none are made. */
+    private BlockWriter writer;
+    /** Alterations waiting for the writer's allowance: x, y, z and the op's ordinal of each, in booking order. */
+    private final IntArrayFIFOQueue alterations = new IntArrayFIFOQueue();
+    /** Alterations queued for the writer since this was made (products plan P13b), by {@link Alteration} ordinal. */
+    public final long[] altered = new long[Alteration.values().length];
 
     public Pdc(Solvers solvers, DepositLedger ledger, World world) {
         this.solvers = solvers;
@@ -450,6 +470,16 @@ public final class Pdc implements PdcListener {
     /** Publishes each booked cell's passage to {@code view} (products plan P13a), for the effects on any thread. */
     public void view(FieldView view) {
         this.view = view;
+    }
+
+    /** Queues the alterations of the passages for {@code writer}'s {@link BlockWriter#ALTER} class (products plan P13b). */
+    public void writer(BlockWriter writer) {
+        this.writer = writer;
+    }
+
+    /** Alterations booked and not handed to the writer yet. */
+    public int pendingAlterations() {
+        return alterations.size() / 4;
     }
 
     @Override
@@ -771,6 +801,28 @@ public final class Pdc implements PdcListener {
             release(a);
             budget.work(1);
         }
+        alter(budget);
+    }
+
+    /** Hands the waiting alterations to the writer, as many as the {@link BlockWriter#ALTER} class may queue this tick. */
+    private void alter(StepBudget budget) {
+        if (writer == null || alterations.isEmpty()) return;
+        int room = writer.allowance(BlockWriter.ALTER);
+        while (room > 0 && !alterations.isEmpty() && !budget.spent()) {
+            int x = alterations.dequeueInt(), y = alterations.dequeueInt(), z = alterations.dequeueInt(), op = alterations.dequeueInt();
+            writer.alter(BlockWriter.ALTER, x, y, z, op);
+            altered[op]++;
+            room--;
+            budget.work(1);
+        }
+        if (!alterations.isEmpty()) writer.unmet(BlockWriter.ALTER, pendingAlterations());
+    }
+
+    private void queueAlteration(int x, int y, int z, Alteration op) {
+        alterations.enqueue(x);
+        alterations.enqueue(y);
+        alterations.enqueue(z);
+        alterations.enqueue(op.ordinal());
     }
 
     /** No cell may be booked at or after this time (s): a phase still open or unsolved may book something then. */
@@ -823,7 +875,7 @@ public final class Pdc implements PdcListener {
             double at = head.atS();
             if (at > clockS || at >= gate) return;
             if (!bookCell(head, at, budget)) return;
-            publish(head.r, head.r.order[head.next]);
+            publish(head.r, head.r.order[head.next], head.passage);
             PlumbingEvent.LittoralBlast blast = head.r.blasts.get(head.r.order[head.next]);
             if (blast != null) {
                 littoralBlasts++;
@@ -832,6 +884,7 @@ public final class Pdc implements PdcListener {
             booking.poll();
             head.next++;
             head.column = 0;
+            head.passage = null;
             cellsBooked++;
             if (head.next < head.r.order.length) booking.add(head);
         }
@@ -852,6 +905,11 @@ public final class Pdc implements PdcListener {
         double tempC = in.w(W_TEMP), silica = in.w(W_SILICA), lapilli = Math.clamp(in.w(W_LAPILLI), 0, 1);
         BlockKind lapKind = in.w(W_DENSITY) < WATER_DENSITY ? BlockKind.PUMICE : BlockKind.SCORIA;
         double display = world.displayM();
+        if (k.column == 0) k.passage = current(r, cell);
+        // what the passage does to trees: the same for every column of the cell (products plan P13b)
+        boolean ops = writer != null && k.passage != null;
+        Alteration heatOp = ops ? TreeFall.heat(k.passage) : null;
+        boolean chars = ops && tempC >= TreeFall.CHARRING_C;
         while (k.column < b * b) {
             if (budget.spent()) return false;
             int x = x0 + k.column % b, z = z0 + k.column / b;
@@ -865,13 +923,15 @@ public final class Pdc implements PdcListener {
                 budget.work(1);
                 return false; // the region is being read off the thread
             }
+            int raisedLand = 0;
             if (land > 0) {
                 if (tempC >= WELDING_C) {
-                    ledger.book(x, z, floor, land, mpb, BlockKind.TUFF, DepositGround.Source.PDC, silica, tempC, atS, false, display);
+                    raisedLand += ledger.book(x, z, floor, land, mpb, BlockKind.TUFF, DepositGround.Source.PDC, silica, tempC, atS, false, display);
                 } else {
-                    if (lapilli > 0) ledger.book(x, z, floor, land * lapilli, mpb, lapKind, DepositGround.Source.PDC, silica, tempC, atS, false, display);
-                    if (lapilli < 1) ledger.book(x, z, floor, land * (1 - lapilli), mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, tempC, atS, false,
-                            display);
+                    if (lapilli > 0)
+                        raisedLand += ledger.book(x, z, floor, land * lapilli, mpb, lapKind, DepositGround.Source.PDC, silica, tempC, atS, false, display);
+                    if (lapilli < 1) raisedLand += ledger.book(x, z, floor, land * (1 - lapilli), mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, tempC,
+                            atS, false, display);
                 }
                 double kg = land * area * rho;
                 bookedKg += kg;
@@ -894,7 +954,7 @@ public final class Pdc implements PdcListener {
                 quench(r, x, z, kg, tempC, r.shore != null ? r.shore.steamPerKg() : 0);
             }
             if (landSurge > 0) {
-                ledger.book(x, z, floor, landSurge, mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, tempC, atS, false, display);
+                raisedLand += ledger.book(x, z, floor, landSurge, mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, tempC, atS, false, display);
                 double kg = landSurge * area * rho;
                 surgeBookedKg += kg;
                 bookedM3 += landSurge * area;
@@ -913,6 +973,16 @@ public final class Pdc implements PdcListener {
                 pendingKg -= kg;
                 quench(r, x, z, kg, surgeC(in), r.shore != null ? r.shore.tracedSteamPerKg() : 0);
             }
+            if (ops) {
+                queueAlteration(x, floor + 1, z, Alteration.TOPPLE);
+                if (heatOp != null) queueAlteration(x, floor + 1, z, heatOp);
+                if (chars && raisedLand > 0 && !(water > 0 || waterSurge > 0)) {
+                    // the blocks this booking raised are the top ones the column owes over its floor
+                    DepositGround.Column g = ledger.stored(x, floor, z);
+                    int top = g != null && g.topY == floor ? g.owed : raisedLand;
+                    for (int y = Math.max(1, top - raisedLand + 1); y <= top; y++) queueAlteration(x, floor + y, z, Alteration.CHAR);
+                }
+            }
             k.column++;
             budget.work(4);
         }
@@ -924,10 +994,8 @@ public final class Pdc implements PdcListener {
      * its state at its pressure peak, and what {@link Impact} needs of the surge. A cell where neither layer was ever
      * {@link DenseLayer#INUNDATED_M} thick (the scheme's fringe, booked at the solver's end) is not published.
      */
-    private void publish(Result r, int cell) {
-        if (view == null) return;
-        Current c = current(r, cell);
-        if (c == null) return;
+    private void publish(Result r, int cell, Current c) {
+        if (view == null || c == null) return;
         int b = DenseLayer.BLOCKS_PER_CELL, nx = r.square.nx;
         view.passage(r.square.originX + (cell % nx) * b, r.square.originZ + (cell / nx) * b, c);
     }

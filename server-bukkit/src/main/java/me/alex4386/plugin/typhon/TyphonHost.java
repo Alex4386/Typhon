@@ -1,6 +1,7 @@
 package me.alex4386.plugin.typhon;
 
 import me.alex4386.plugin.typhon.volcano.Volcano;
+import me.alex4386.plugin.typhon.volcano.intrusions.VolcanoMetamorphism;
 import me.alex4386.typhon.core.express.Alteration;
 import me.alex4386.typhon.core.express.AlterationTable;
 import me.alex4386.typhon.core.platform.BlockKind;
@@ -424,12 +425,28 @@ public final class TyphonHost implements Host {
                             && TyphonBlocks.setBlockTypeFromCore(block, Material.AIR, false)) TyphonWorlds.changed(block);
                     continue;
                 }
+                if (op == Alteration.TOPPLE) {
+                    // a density current passed: the tree whose trunk this is falls along the flow where it cannot stand
+                    if (Tag.LOGS.isTagged(there) && TyphonBlocks.canModifyBlock(block.getLocation()))
+                        VolcanoMetamorphism.fellTree(block, TyphonWorlds.opened(world), b -> chunkOpen(b.getX() >> 4, b.getZ() >> 4),
+                                b -> TyphonPlacedBlocks.get(world, b.getX(), b.getY(), b.getZ()));
+                    continue;
+                }
+                if (op == Alteration.CHAR) {
+                    // buried in a hot deposit: wood chars through
+                    if ((Tag.LOGS.isTagged(there) || Tag.PLANKS.isTagged(there)) && TyphonBlocks.canModifyBlock(block.getLocation())
+                            && TyphonBlocks.setBlockTypeFromCore(block, PLACED[BlockKind.CHARRED_WOOD.ordinal()][0], false)) TyphonWorlds.changed(block);
+                    continue;
+                }
                 if (there.isAir() || block.isLiquid()) continue;
                 if (TyphonHost.kind(there) == BlockKind.VEGETATION) {
                     if (!TyphonBlocks.canModifyBlock(block.getLocation())) continue;
                     if (Tag.LOGS.isTagged(there) || Tag.LEAVES.isTagged(there)) {
                         AlterationTable.Plants plants = AlterationTable.plants(op);
                         if (plants == AlterationTable.Plants.KEEP) continue;
+                        // a trunk lying on the ground was felled (products P13b): no tree to kill or burn as a whole (flag)
+                        if (Tag.LOGS.isTagged(there) && block.getBlockData() instanceof org.bukkit.block.data.Orientable o
+                                && o.getAxis() != org.bukkit.Axis.Y) continue;
                         Volcano near = TyphonWorlds.nearestVolcano(block);
                         if (near == null) continue;
                         if (plants == AlterationTable.Plants.KILL) near.metamorphism.killTree(block);

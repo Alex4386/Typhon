@@ -129,6 +129,7 @@ Every setting is looked up through four layers:
 | `effects.ashIrritation` | 1 (on) | toggle | live | world | Whether ash in the air irritates players: when what they breathed averages above the WHO's PM10 guideline over the last day (45 µg/m³), or above 100 µg/m³ over the last hour (the level at which volcano ash alerts ask everyone to wear a mask), they get weakness. Ash never does damage. A dust mask or a gas mask cuts what they breathe. |
 | `effects.radiantHarm` | 1 (on) | toggle | live | world | Whether heat radiated by lava, lava fountains and hot fresh deposits burns players and mobs. Armour cuts it, Fire Resistance and fire-immune mobs are safe. A player hears a hiss as the heat becomes dangerous. |
 | `effects.radiantIgnition` | 1 (on) | toggle | live | world | Whether heat radiated by lava, lava fountains and hot fresh deposits sets wood and plants alight. Wood can catch fire by itself in strong heat, and in weaker heat when a fire or a lit campfire is next to it. Leaves, grass and flowers only catch fire with a flame next to them. It burns what lava would set alight, and only where the fire spread game rule lets fire spread: everywhere at -1, or within its radius of a player. |
+| `effects.treeSize` | real | choice | live | world | How big a tree is when a pyroclastic density current pushes on it: `real` (its species' real height and trunk), `apparent` (its trunk as it looks, 1 m a block) or `world` (its trunk at the world's scale). A felled tree lies along the flow. |
 | `ash.fog` | 1 (on) | toggle | live | world | Whether players see the ash in the air as grey fog. The fog is a biome sent to players only; nothing is changed in the world. The thicker the ash, the shorter the fog. |
 | `ash.fogForeignBiomes` | 1 (on) | toggle | live | world | Whether biomes from other datapacks and mods, which have no ash-fog version of their own, get the plain grey one. Off: they are left as they are. Single biomes can be listed in the biome tags `#typhon:ash_fog_deny` (never painted) and `#typhon:ash_fog_allow` (painted even with this off). |
 | `effects.lightningStrikes` | 1 (on) | toggle | live | world | Whether volcanic lightning strikes the ground for real: it sets fires and hits lightning rods. Off: the strikes are only shown. |
@@ -240,6 +241,7 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `display.bombsPerTick` | 0 to 64 |
 | `display.fountainPieces` | 0 to 64 |
 | `scale.sulfurDisplayThickness` | 0.0001 to 1000 |
+| `effects.treeSize` | `real`, `apparent`, `world` |
 | `effects.copperDose` | 1 to 1e12 |
 | `effects.cookDose` | 1 to 1000000000 |
 | `effects.warmRock` | 0 to 2000 |

@@ -440,6 +440,15 @@ public final class Settings {
     public static final Setting EFFECTS_RADIANT_IGNITION = register(Setting.toggle("effects.radiantIgnition",
             Scope.WORLD, true, "Whether heat radiated by lava, fountains and hot deposits sets wood and plants alight"));
 
+    /**
+     * How tall and thick a tree is when a density current asks whether it falls (decision D8, products P13b): its
+     * species' real size, or its trunk in blocks at 1 m or at the world's scale. The order of the names is
+     * {@code TreeFall.Mode}'s.
+     */
+    public static final Setting EFFECTS_TREE_SIZE = register(Setting.choice("effects.treeSize", Apply.LIVE, Scope.WORLD,
+            List.of("real", "apparent", "world"), "real",
+            "Size of a tree a pyroclastic density current pushes on: real (its species' size), apparent (its trunk at 1 m a block) or world (at the world's scale)"));
+
     /** The ash-fog biomes (products P9): a display of the ash in the air, sent by packet only. */
     public static final Setting ASH_FOG = register(Setting.toggle("ash.fog",
             Scope.WORLD, true, "Whether players see the ash in the air as grey fog: ash-fog biomes sent by packet, never written into the world"));

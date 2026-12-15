@@ -437,6 +437,8 @@ public final class WorldRuntime implements AutoCloseable {
                 }));
         // each booked cell's passage is published for the effects (products P13a)
         products.pdc().view(view);
+        // and what they do to trees and wood goes to the writer's alterations (products P13b)
+        products.pdc().writer(writes);
         plumbing.pdc(products.pdc());
         // the edifice of eruptions that ran inside sprints, built through the same kernels (products P8)
         products.edifice(new me.alex4386.typhon.core.products.Edifice(products.tephra().ground(), products.bombs(), products.tephra(),
