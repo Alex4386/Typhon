@@ -416,6 +416,19 @@ public final class WorldRuntime implements AutoCloseable {
         this.bombDisplay = new me.alex4386.typhon.core.products.BombDisplay(displays, feed, lava.deposits, settings, this::tickCount, lava::clockS);
         products.bombs().display(bombDisplay);
         products.bombs().targets(bombTargets);
+        // the ash in the air where players are: fog levels and what they breathe (products P9)
+        products.air(new me.alex4386.typhon.core.products.AshAir(products.tephra(), view, new me.alex4386.typhon.core.products.AshAir.World() {
+            @Override
+            public java.util.Collection<me.alex4386.typhon.core.display.DisplayViewer> viewers() {
+                return displays.viewers();
+            }
+
+            @Override
+            public double metresPerBlock(int x, int z) {
+                me.alex4386.typhon.core.field.ScaleDomain domain = domainAt(x, z);
+                return domain != null ? domain.scale.metresPerBlock() : settings.get(Settings.SCALE_HORIZONTAL);
+            }
+        }));
         this.inspect = new Inspector(this, fields, feed);
         if (store != null) clockS = store.world().clockS();
         lava.clock(clockS);

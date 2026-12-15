@@ -254,6 +254,21 @@ public final class DisplayViewer {
         booked(op, c);
     }
 
+    /**
+     * The bytes this player may still be sent this tick after the displays drained: other packets of the visual
+     * budget ({@code visual.bytesPerTick}), such as the ash-fog biomes, spend it with {@link #spend}. On the
+     * player's thread, after {@link Displays#drain}.
+     */
+    public synchronized long credit() {
+        return credit;
+    }
+
+    /** Spends bytes of the credit on packets that are not displays: what goes over it is taken off the next ticks. */
+    public synchronized void spend(long n) {
+        credit -= n;
+        bytes += n;
+    }
+
     // ---- draining, on the player's thread ----
 
     /**

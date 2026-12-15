@@ -703,6 +703,31 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         return sum;
     }
 
+    /** {@link #air}'s slots: all the ash, the PM10 part (kg/m³), and the extinction coefficient (1/m). */
+    public static final int AIR_KG = 0, AIR_PM10 = 1, AIR_EXTINCTION = 2, AIR_SLOTS = 3;
+
+    /**
+     * Ash in the air near the ground over a block column now, by what it does: {@code out[AIR_KG]} all of it and
+     * {@code out[AIR_PM10]} the part finer than 10 µm (kg/m³), {@code out[AIR_EXTINCTION]} how much light it takes
+     * out per metre ({@link AshAir#extinctionPerM}, each class at its own size and density). What is not airborne
+     * is zero.
+     */
+    public void air(int x, int z, double[] out) {
+        out[AIR_KG] = out[AIR_PM10] = out[AIR_EXTINCTION] = 0;
+        if (current == null && pending.isEmpty()) return;
+        double now = world.clockS();
+        for (Layer l : pending) air(l, x, z, now, out);
+        if (current != null) air(current, x, z, now, out);
+    }
+
+    private static void air(Layer l, int x, int z, double now, double[] out) {
+        double c = airborne(l, x, z, now);
+        if (!(c > 0)) return;
+        out[AIR_KG] += c;
+        out[AIR_PM10] += c * AshAir.pm10Share(l.cls);
+        out[AIR_EXTINCTION] += AshAir.extinctionPerM(c, TephraFall.diameterM(l.cls), 1 / l.volumePerKg);
+    }
+
     private static double airborne(Layer l, int x, int z, double now) {
         double t0 = l.startS, t1 = l.endS;
         if (now < t0 || now > t1 || !(l.groundSpeed > 0)) return 0;

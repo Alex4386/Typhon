@@ -78,8 +78,27 @@ public final class ProductsEngine implements Engine {
             StepBudget fall = budget.part(deposits == null ? 1 : TEPHRA_FALL_SHARE);
             tephra.step(clockS, fall);
             budget.work((int) Math.min(Integer.MAX_VALUE, fall.units()));
+            if (air != null) {
+                StepBudget sampling = budget.part(deposits == null ? 1 : AIR_SHARE);
+                air.step(sampling);
+                budget.work((int) Math.min(Integer.MAX_VALUE, sampling.units()));
+            }
             if (deposits != null) deposits.step(budget);
         });
+    }
+
+    /** Share of what the fall leaves of the tephra phase that sampling the ash in the air takes (P9): an estimate, like the phase shares of D11. */
+    public static final double AIR_SHARE = 0.2;
+    /** The ash in the air where players are (P9); null until the world sets it. */
+    private AshAir air;
+
+    /** Sets the sampler of the ash in the air: it runs in the tephra phase, after the fall. */
+    public void air(AshAir air) {
+        this.air = air;
+    }
+
+    public AshAir air() {
+        return air;
     }
 
     /** Sets the tephra's deposits (P7): they take what lands from the tephra's raster. */

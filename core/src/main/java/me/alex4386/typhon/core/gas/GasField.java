@@ -819,7 +819,7 @@ public final class GasField implements Engine, SurfaceModel.Listener {
                     sumSo2 += so2[c];
                     sumH2s += h2s[c];
                     densest = Math.max(densest, excess(co2[c], so2[c], h2s[c]));
-                    publish(p, c, GasHazard.level(a, b, d));
+                    publish(p, c, GasHazard.level(a, b, d), a, b, d);
                 }
             }
             p.densest = densest;
@@ -829,33 +829,53 @@ public final class GasField implements Engine, SurfaceModel.Listener {
                 world.ventilatedKg[GasSpecies.CO2.ordinal()] += sumCo2 * volume;
                 world.ventilatedKg[GasSpecies.SO2.ordinal()] += sumSo2 * volume;
                 world.ventilatedKg[GasSpecies.H2S.ordinal()] += sumH2s * volume;
-                for (int iz = p.minZ; iz <= p.maxZ; iz++) for (int ix = p.minX; ix <= p.maxX; ix++) publish(p, iz * p.n + ix, GasHazard.NONE);
+                for (int iz = p.minZ; iz <= p.maxZ; iz++) for (int ix = p.minX; ix <= p.maxX; ix++) publish(p, iz * p.n + ix, GasHazard.NONE, 0, 0, 0);
                 p.clearLayer();
             }
         }
     }
 
-    /** Writes the hazard level and the acid dose of a column into the lock-free view where they changed. */
-    private void publish(GasPatch p, int c, int level) {
+    /**
+     * Concentrations closer than this to what is published are not published again: 2 % of it, or 0.1 ppm. What
+     * reads them (gas filters wearing, {@code GasHazard} levels) does not tell such a step apart.
+     */
+    static final double PPM_STEP = 0.02, PPM_FLOOR = 0.1;
+
+    private static boolean ppmMoved(float was, double now) {
+        return Math.abs(now - was) > Math.max(PPM_FLOOR, PPM_STEP * was);
+    }
+
+    /** Writes the hazard level, the acid dose and the concentrations (ppm) of a column into the lock-free view where they changed. */
+    private void publish(GasPatch p, int c, int level, double co2Ppm, double so2Ppm, double h2sPpm) {
         if (view == null) return;
         if (p.level == null) {
-            if (level == 0 && p.acid == null) return;
+            if (level == 0 && p.acid == null && co2Ppm + so2Ppm + h2sPpm < PPM_FLOOR) return;
             p.level = new byte[p.cells];
             p.acidPublished = new float[p.cells];
+            p.ppmPublished = new float[3 * p.cells];
         }
         float dose = p.acid == null ? 0 : p.acid[c];
         boolean doseMoved = Math.abs(dose - p.acidPublished[c]) > Math.max(60, 0.02f * p.acidPublished[c]);
-        if (p.level[c] == level && !doseMoved) return;
+        float[] was = p.ppmPublished;
+        boolean ppmMoved = ppmMoved(was[3 * c], co2Ppm) || ppmMoved(was[3 * c + 1], so2Ppm) || ppmMoved(was[3 * c + 2], h2sPpm);
+        if (p.level[c] == level && !doseMoved && !ppmMoved) return;
         int x0 = (p.px << 8) + ((c % p.n) << p.shift), z0 = (p.pz << 8) + ((c / p.n) << p.shift), size = Math.max(SurfaceModel.CELL, 1 << p.shift);
         for (int dz = 0; dz < size; dz += SurfaceModel.CELL) {
             for (int dx = 0; dx < size; dx += SurfaceModel.CELL) {
                 if (p.level[c] != level) view.setGasLevel(x0 + dx, z0 + dz, level);
                 if (doseMoved) view.acidDose(x0 + dx, z0 + dz, dose);
+                if (ppmMoved) view.gasPpm(x0 + dx, z0 + dz, (float) co2Ppm, (float) so2Ppm, (float) h2sPpm);
             }
         }
+        boolean levelMoved = p.level[c] != level;
         p.level[c] = (byte) level;
         if (doseMoved) p.acidPublished[c] = dose;
-        if (listener != null) listener.gasChanged(p.x(c), p.z(c));
+        if (ppmMoved) {
+            was[3 * c] = (float) co2Ppm;
+            was[3 * c + 1] = (float) so2Ppm;
+            was[3 * c + 2] = (float) h2sPpm;
+        }
+        if (listener != null && (levelMoved || doseMoved)) listener.gasChanged(p.x(c), p.z(c));
     }
 
     // ---- observations ----

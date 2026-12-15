@@ -128,6 +128,9 @@ Every setting is looked up through four layers:
 | `effects.burn` | 1 (on) | toggle | live | world | Whether ground above 120 °C sets players and mobs standing on it on fire. |
 | `effects.gasDamage` | 1 (on) | toggle | live | world | Whether volcanic gas near the ground makes players and mobs sick (nausea) and hurts them (poison). |
 | `effects.spawnSuppression` | 1 (on) | toggle | live | world | Whether mobs stop spawning on ground above 50 °C or in gas that makes them sick. |
+| `effects.ashIrritation` | 1 (on) | toggle | live | world | Whether ash in the air irritates players: when what they breathed over the last day averages above the WHO's PM10 guideline (45 µg/m³), they get weakness. Ash never does damage. A dust mask or a gas mask cuts what they breathe. |
+| `ash.fog` | 1 (on) | toggle | live | world | Whether players see the ash in the air as grey fog. The fog is a biome sent to players only; nothing is changed in the world. The thicker the ash, the shorter the fog. |
+| `ash.fogForeignBiomes` | 1 (on) | toggle | live | world | Whether biomes from other datapacks and mods, which have no ash-fog version of their own, get the plain grey one. Off: they are left as they are. Single biomes can be listed in the biome tags `#typhon:ash_fog_deny` (never painted) and `#typhon:ash_fog_allow` (painted even with this off). |
 | `effects.lightningStrikes` | 1 (on) | toggle | live | world | Whether volcanic lightning strikes the ground for real: it sets fires and hits lightning rods. Off: the strikes are only shown. |
 | `effects.copperDose` | 360000 | ppm·s | live | world | Acid gas that weathers copper by one stage: 100 ppm for an hour. A gameplay value. |
 | `effects.cookDose` | 3000 | K·s | live | world | Heat above 70 °C that cooks food dropped on hot ground: about what a furnace gives in its 10 seconds. A gameplay value. |

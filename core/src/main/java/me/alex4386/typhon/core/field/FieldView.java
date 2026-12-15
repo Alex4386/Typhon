@@ -26,6 +26,8 @@ public final class FieldView {
     /** What is published of one chunk. Never changed once published. */
     private static final class Chunk {
         final float[] ground = new float[VALUES], shallow = new float[VALUES], acid = new float[VALUES];
+        /** CO2, SO2 and H2S in the gas layer (ppm by volume), three per value. */
+        final float[] ppm = new float[3 * VALUES];
         final byte[] gas = new byte[VALUES];
 
         Chunk() {
@@ -38,16 +40,21 @@ public final class FieldView {
             System.arraycopy(other.shallow, 0, shallow, 0, VALUES);
             System.arraycopy(other.acid, 0, acid, 0, VALUES);
             System.arraycopy(other.gas, 0, gas, 0, VALUES);
+            System.arraycopy(other.ppm, 0, ppm, 0, 3 * VALUES);
         }
 
         boolean empty() {
             for (int i = 0; i < VALUES; i++) if (ground[i] == ground[i] || shallow[i] == shallow[i] || acid[i] != 0 || gas[i] != 0) return false;
+            for (float v : ppm) if (v != 0) return false;
             return true;
         }
     }
 
     /** Never changed once published: a new map replaces it. By chunk key. */
     private volatile Long2ObjectOpenHashMap<Chunk> chunks = new Long2ObjectOpenHashMap<>();
+    /** Ash in the air per chunk: as {@link #chunks}, and the writer's changes (null: cleared). */
+    private volatile Long2ObjectOpenHashMap<Air> air = new Long2ObjectOpenHashMap<>();
+    private final Long2ObjectOpenHashMap<Air> airPending = new Long2ObjectOpenHashMap<>();
     /** The writer's side, under the world lock: chunks changed since the last publish. */
     private final Long2ObjectOpenHashMap<Chunk> pending = new Long2ObjectOpenHashMap<>();
 
@@ -74,6 +81,50 @@ public final class FieldView {
     public int gasLevel(int x, int y, int z) {
         Chunk chunk = chunks.get(Keys.column(x >> 4, z >> 4));
         return chunk == null ? 0 : chunk.gas[index(x, z)];
+    }
+
+    /**
+     * CO2, SO2 and H2S in the gas layer next to the ground of a column (ppm by volume) into {@code out[0..2]};
+     * zeros where there is none. As {@link #gasLevel}, {@code y} is not looked at. Callable from any thread.
+     */
+    public void gasPpm(int x, int z, float[] out) {
+        Chunk chunk = chunks.get(Keys.column(x >> 4, z >> 4));
+        if (chunk == null) {
+            out[0] = out[1] = out[2] = 0;
+            return;
+        }
+        int i = 3 * index(x, z);
+        out[0] = chunk.ppm[i];
+        out[1] = chunk.ppm[i + 1];
+        out[2] = chunk.ppm[i + 2];
+    }
+
+    /**
+     * The ash in the air near the ground of a chunk ({@code products.AshAir}): its fog level (0 none), all of it and
+     * its PM10 part (kg/m³), and the visibility (m). Never changed once published.
+     */
+    public record Air(int fogLevel, float ashKgPerM3, float pm10KgPerM3, float visibilityM) {
+        public static final Air NONE = new Air(0, 0, 0, Float.POSITIVE_INFINITY);
+    }
+
+    /** The ash in the air of a chunk near the ground ({@link Air#NONE} where there is none). Callable from any thread. */
+    public Air air(int chunkX, int chunkZ) {
+        Air a = air.get(Keys.column(chunkX, chunkZ));
+        return a == null ? Air.NONE : a;
+    }
+
+    /** Chunks with ash in the air published. */
+    public int airChunks() {
+        return air.size();
+    }
+
+    /** Sets the ash in the air of a chunk for the next publish; {@link Air#NONE} or null clears it. Writer only. */
+    public void air(int chunkX, int chunkZ, Air a) {
+        long key = Keys.column(chunkX, chunkZ);
+        Air now = airPending.containsKey(key) ? airPending.get(key) : air.get(key);
+        Air next = a == null || a.equals(Air.NONE) ? null : a;
+        if (java.util.Objects.equals(now, next)) return;
+        airPending.put(key, next);
     }
 
     /** Acid gas (SO2 and H2S) the ground of a column has taken (ppm·s). Callable from any thread. */
@@ -240,6 +291,17 @@ public final class FieldView {
         edit(x, z).gas[index(x, z)] = (byte) level;
     }
 
+    /** Sets the CO2, SO2 and H2S ppm there. Writer only. */
+    public void gasPpm(int x, int z, float co2, float so2, float h2s) {
+        Chunk chunk = current(x, z);
+        int i = 3 * index(x, z);
+        if (chunk != null ? chunk.ppm[i] == co2 && chunk.ppm[i + 1] == so2 && chunk.ppm[i + 2] == h2s : co2 == 0 && so2 == 0 && h2s == 0) return;
+        float[] ppm = edit(x, z).ppm;
+        ppm[i] = co2;
+        ppm[i + 1] = so2;
+        ppm[i + 2] = h2s;
+    }
+
     /** Sets the acid gas dose there (ppm·s). Writer only. */
     public void acidDose(int x, int z, float ppmS) {
         Chunk chunk = current(x, z);
@@ -250,6 +312,15 @@ public final class FieldView {
     /** Swaps in what changed since the last call: a copy of the chunk table with the new chunks. Costs nothing when nothing changed. */
     public void publish() {
         publishHeld();
+        if (!airPending.isEmpty()) {
+            Long2ObjectOpenHashMap<Air> next = air.clone();
+            for (var entry : airPending.long2ObjectEntrySet()) {
+                if (entry.getValue() == null) next.remove(entry.getLongKey());
+                else next.put(entry.getLongKey(), entry.getValue());
+            }
+            airPending.clear();
+            air = next;
+        }
         if (pending.isEmpty()) return;
         Long2ObjectOpenHashMap<Chunk> next = chunks.clone();
         for (var entry : pending.long2ObjectEntrySet()) {

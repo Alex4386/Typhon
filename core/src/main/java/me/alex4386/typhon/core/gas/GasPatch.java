@@ -50,9 +50,9 @@ public final class GasPatch {
     /** Whether the ground changed since {@link #elev} was worked out; whether it changed again during the refresh under way. */
     boolean elevStale = true, elevAgain;
     boolean fed, dirty, active;
-    /** What is published of each column: the hazard level and the dose. */
+    /** What is published of each column: the hazard level, the dose, and the CO2, SO2 and H2S ppm (three per column). */
     byte[] level;
-    float[] acidPublished;
+    float[] acidPublished, ppmPublished;
     final GasPatch[] link = new GasPatch[4];
     double transitS;
     /** How long the gas in transit may wait for its next look (s): a small share of the time its fastest column takes to empty. */
@@ -74,7 +74,7 @@ public final class GasPatch {
         dxM = domain.grid.dxM();
         areaM2 = domain.grid.areaTopM2();
         layer = transit = null;
-        transitDepth = sulfur = acid = elev = acidPublished = null;
+        transitDepth = sulfur = acid = elev = acidPublished = ppmPublished = null;
         transitUid = null;
         flux = null;
         level = null;

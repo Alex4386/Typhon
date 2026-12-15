@@ -433,6 +433,18 @@ public final class Settings {
     public static final Setting EFFECTS_GAS_DAMAGE = register(Setting.toggle("effects.gasDamage",
             Scope.WORLD, true, "Whether volcanic gas sickens and hurts players and mobs"));
 
+    /** Ash irritates above the WHO's PM10 guideline and does no damage (decision D30, products P9). */
+    public static final Setting EFFECTS_ASH_IRRITATION = register(Setting.toggle("effects.ashIrritation",
+            Scope.WORLD, true, "Whether players breathing ash above the WHO's 24-hour PM10 guideline are irritated (weakness, no damage)"));
+
+    /** The ash-fog biomes (products P9): a display of the ash in the air, sent by packet only. */
+    public static final Setting ASH_FOG = register(Setting.toggle("ash.fog",
+            Scope.WORLD, true, "Whether players see the ash in the air as grey fog: ash-fog biomes sent by packet, never written into the world"));
+
+    /** Decision D31: biomes of other datapacks and mods have no tinted variant of their own. */
+    public static final Setting ASH_FOG_FOREIGN_BIOMES = register(Setting.toggle("ash.fogForeignBiomes",
+            Scope.WORLD, true, "Whether biomes without an ash-fog variant of their own (from other datapacks and mods) are painted with the plain grey one"));
+
     public static final Setting EFFECTS_LIGHTNING_STRIKES = register(Setting.toggle("effects.lightningStrikes",
             Scope.WORLD, true, "Whether volcanic lightning strikes the ground for real: fires, lightning rods, charged creepers"));
 
