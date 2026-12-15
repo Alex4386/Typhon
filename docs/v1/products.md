@@ -1032,9 +1032,16 @@ As built, 2026-12-14:
     A = 2.45 − 1.05 e^{−0.00465 z/D} (JVGR eq. 12, JGR eq. 13). z is the arc length, D the
     decompressed jet's diameter at the vent.
   - A where it is buoyant: 1.42, the pure plume's far-field value (JGR eq. 14), held constant
-    (flagged, **verify**). Eq. 14's near part, as extracted, gives A ≈ 0.92 at z/D = 10, below
-    the 1.08–1.80 that JVGR gives for A; the PDF's equation could not be rendered here to check
-    the sign. JGR's forced-plume rule (eq. 17) is not used: Fischer's length needs a buoyant
+    (closure, flagged **chosen**). Eq. 14 is printed as 1.42 − 4.42 e^{−0.2188 z/D}: in the PDF's
+    text both signs are the glyph every other minus in the paper uses (verify sweep, 2026-12-15).
+    - So the near part is real: A is 0.92 at z/D = 10, and the cubic from Ap(0) = 1.33 dips to
+      about 0.83 at z/D ≈ 8. That is a pure plume's profiles developing from a source with no
+      momentum.
+    - It is not used. The column's buoyant part grows out of a jet whose profiles have already
+      developed (A ≥ 1.1 and rising), not from a pure plume's source.
+    - The earlier comparison with JVGR's 1.08–1.80 was wrong: those are jet values.
+    - Far from the vent the two agree: eq. 14 gives 1.36 at z/D = 20 and 1.41 at 30.
+  - JGR's forced-plume rule (eq. 17) is not used: Fischer's length needs a buoyant
     source, and a volcanic jet leaves the vent dense. α_e stays continuous where the buoyancy
     changes sign, because the Ri term is zero there.
   - W is the rise speed: in a bent plume, buoyancy works on the rise only (closure). The cross

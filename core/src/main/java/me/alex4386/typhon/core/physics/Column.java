@@ -108,8 +108,11 @@ public final class Column {
     private static final double SHAPE_C, SHAPE_D;
     /**
      * A of a buoyant plume: the pure plume's far-field value, A = 1.42 − 4.42 e^{−0.2188 z/D} → 1.42 (Carazzo et al.
-     * 2008, JGR eq. 14, from Carazzo et al. 2006). Taken constant (flagged, verify): the near-field part of eq. 14 reads
-     * A ≈ 0.92 at z/D = 10 in our copy, below the 1.08–1.80 JVGR gives for A, so it is not used.
+     * 2008, JGR eq. 14, from Carazzo et al. 2006). The equation is printed with both minus signs (checked in the
+     * PDF's text: the same glyph as every other minus in the paper), so A is 0.92 at z/D = 10, and the cubic from
+     * Ap(0) = 1.33 dips to about 0.83 at z/D ≈ 8: a pure plume's profiles developing from a source with no momentum.
+     * Taken constant (closure, flagged chosen): the column's buoyant part grows out of a jet whose profiles have
+     * already developed (A ≥ 1.1 and rising), not from a pure plume's source, so the near part does not apply.
      */
     static final double PLUME_SHAPE = 1.42;
 
