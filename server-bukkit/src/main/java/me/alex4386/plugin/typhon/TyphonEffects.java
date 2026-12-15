@@ -351,10 +351,11 @@ public final class TyphonEffects implements Listener {
     }
 
     /**
-     * One ignition: fire on the air at the event's face, if the block burns, its class fits the mode
+     * One ignition: fire on the air at the event's face, if the block burns (lava would set it alight:
+     * {@link Material#isFlammable}, vanilla's {@code ignitedByLava}, as on Fabric), its class fits the mode
      * ({@code #typhon:fine_fuel} only in the fine mode), a flame is within one block for a piloted mode,
-     * fire spreads in the world, and no plugin cancels the {@link org.bukkit.event.block.BlockIgniteEvent}.
-     * On the thread that owns the block.
+     * fire spreads there, and no plugin cancels the {@link org.bukkit.event.block.BlockIgniteEvent}. The
+     * fire is vanilla's for that spot ({@link #fireState}). On the thread that owns the block.
      */
     static void ignite(World world, RadiantIgnition.Event e) {
         if (!world.isChunkLoaded(e.x() >> 4, e.z() >> 4)) return;
@@ -363,12 +364,33 @@ public final class TyphonEffects implements Listener {
         if (!owned(air) || !air.getType().isAir()) return;
         Material type = block.getType();
         boolean piloted = RadiantIgnition.piloted(e.mode());
-        if (!RadiantIgnition.lights(e.mode(), type.isBurnable(), fineFuel(type), piloted && flameNear(air), fireSpreads(world))) return;
+        if (!RadiantIgnition.lights(e.mode(), type.isFlammable(), fineFuel(type), piloted && flameNear(air), fireSpreads(world, air))) return;
         org.bukkit.event.block.BlockIgniteEvent event = new org.bukkit.event.block.BlockIgniteEvent(air,
                 org.bukkit.event.block.BlockIgniteEvent.IgniteCause.LAVA, (Entity) null);
         Bukkit.getPluginManager().callEvent(event);
         if (event.isCancelled()) return;
-        air.setType(Material.FIRE);
+        air.setBlockData(fireState(air));
+    }
+
+    /**
+     * The fire vanilla places at {@code air} ({@code BaseFireBlock.getState}): soul fire on a soul fire
+     * base; else fire, standing on a block that burns or has a sturdy top, or else clinging to each side
+     * (north, east, south, west, up) whose block burns. Blocks of other regions count as not burning.
+     */
+    static org.bukkit.block.data.BlockData fireState(Block air) {
+        Block below = air.getRelative(org.bukkit.block.BlockFace.DOWN);
+        if (owned(below) && org.bukkit.Tag.SOUL_FIRE_BASE_BLOCKS.isTagged(below.getType())) return Material.SOUL_FIRE.createBlockData();
+        org.bukkit.block.data.type.Fire fire = (org.bukkit.block.data.type.Fire) Material.FIRE.createBlockData();
+        if (!owned(below) || canBurn(below) || below.getBlockData().isFaceSturdy(org.bukkit.block.BlockFace.UP, org.bukkit.block.BlockSupport.FULL))
+            return fire;
+        for (org.bukkit.block.BlockFace f : fire.getAllowedFaces()) fire.setFace(f, canBurn(air.getRelative(f)));
+        return fire;
+    }
+
+    /** Vanilla's {@code FireBlock.canBurn}: fire can spread into it ({@link Material#isBurnable}), and it is not waterlogged. */
+    private static boolean canBurn(Block block) {
+        if (!owned(block) || !block.getType().isBurnable()) return false;
+        return !(block.getBlockData() instanceof org.bukkit.block.data.Waterlogged w && w.isWaterlogged());
     }
 
     private static boolean owned(Block block) {
@@ -397,10 +419,22 @@ public final class TyphonEffects implements Listener {
         return false;
     }
 
-    /** The fire spread game rule: 0 is off (vanilla 26.x; −1 everywhere, more than 0 near players, which is not checked here). */
-    private static boolean fireSpreads(World world) {
+    /**
+     * Vanilla's {@code ServerLevel.canSpreadFireAround} at {@code air}: the fire spread game rule −1 is
+     * everywhere; otherwise a player not in spectator mode must be closer than the rule's radius to the
+     * block's corner (0 is nowhere). On Folia the players of other regions are read as they are (flag).
+     */
+    private static boolean fireSpreads(World world, Block air) {
         Integer radius = world.getGameRuleValue(org.bukkit.GameRules.FIRE_SPREAD_RADIUS_AROUND_PLAYER);
-        return radius == null || radius != 0;
+        if (radius == null || radius == -1) return true;
+        double r2 = (double) radius * radius;
+        for (Player p : world.getPlayers()) {
+            if (p.getGameMode() == GameMode.SPECTATOR || radius <= 0) continue;
+            Location at = p.getLocation();
+            double dx = at.getX() - air.getX(), dy = at.getY() - air.getY(), dz = at.getZ() - air.getZ();
+            if (dx * dx + dy * dy + dz * dz < r2) return true;
+        }
+        return false;
     }
 
     // ---- breathing and respirators (products P9) ----

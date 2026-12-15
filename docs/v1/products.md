@@ -2972,6 +2972,16 @@ Pure core class `radiant/RadiantIgnition`; bookkeeping in a world job; fire plac
   - Fire spread: 26.x has no boolean fire-tick rule. Paper reads
     `fire_spread_radius_around_player` ≠ 0 (the radius around players is not checked, flag); Fabric
     asks `ServerLevel.canSpreadFireAround`.
+  - Fixed after R5, Paper made to match Fabric:
+    - Fire spread: Paper now checks the radius as `canSpreadFireAround` does: −1 everywhere, else a
+      non-spectator player closer than the radius to the air block. On Folia the other regions'
+      players are read as they are. Flag.
+    - Burns: both hosts pass what lava would set alight (`ignitedByLava`; Paper's
+      `Material.isFlammable`). Paper passed `isBurnable` (fire's ignite odds), so a chest, crafting
+      table, door or sign lit on Fabric only.
+    - The fire: Paper builds vanilla's `BaseFireBlock.getState` (soul fire on a soul fire base;
+      else fire standing on a block that burns or has a sturdy top, or clinging to each side whose
+      block burns). It placed a bare floor fire before.
   - Paper fires a `BlockIgniteEvent` (cause LAVA) first, so protection plugins can stop it. On
     Folia, blocks of another region are not looked at (the air block, the flame search).
   - `#typhon:fine_fuel`: the vanilla tags leaves, saplings and flowers (optional entries: the data
