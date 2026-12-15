@@ -1848,7 +1848,10 @@ As built, 2026-12-15:
       solves x / (1 − x) × (the ash taken at x) = water. Wetter aggregates take coarser grains.
     - x stops at 25 wt%: the slurry limit, where the coefficients end. More water stays in the
       plume.
-    - wt% is read as water over the wet mass; the thesis does not say (**verify**).
+    - wt% is water over the wet mass. The thesis gives the liquid as "the average wt.% water in
+      the system" (Fig. 4.10). Van Eaton et al. 2015 count the same way: their 16.5 + 3 wt% of
+      water is a share of the whole erupted mix (Suppl. Table 4, the rows add to 100), taken from
+      the aggregates' minimum of 17 wt%. Checked in the verify sweep, 2026-12-15.
   - Density. Dry 0.83 + 0.02 x g/cm³ (x in wt%; Van Eaton et al. 2012 Fig. 4.14).
     - In the air the pores carry the water, ρ_dry / (1 − x) (Costa et al. 2010 eq. 29): 1330 kg/m³
       at 15 wt%, 1770 at 25 wt%.

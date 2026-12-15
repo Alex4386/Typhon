@@ -66,7 +66,9 @@ public final class TephraFall {
      * Liquid water (mass share of the wet aggregate) at which wet ash turns into aggregates: Van Eaton et al.
      * 2012's critical 10–15 wt% (thesis ch. 4, read: above it most of the ash converts within seconds to tens
      * of seconds), Schumacher &amp; Schmincke 1995's 14–15 wt% for well-formed aggregates as they cite it. The
-     * top of the band is taken (flagged <b>chosen</b>).
+     * top of the band is taken (flagged <b>chosen</b>). wt% is a share of the wet mass: the thesis's "average wt.%
+     * water in the system", and Van Eaton et al. 2015 Suppl. Table 4 (read) counts its water as a share of the
+     * whole erupted mix.
      */
     public static final double CRITICAL_LIQUID = 0.15;
     /** Liquid share past which aggregates slurry and lose their structure: 20–25 wt% (Van Eaton et al. 2012); the coefficients end there. */
