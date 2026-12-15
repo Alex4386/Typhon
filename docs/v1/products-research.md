@@ -299,6 +299,9 @@ model, not 3D grid". Ash3d and FALL3D are too costly.
   2015). Use the Costa et al. 2010 aggregation model (**verify**) in place of the fixed
   Cornell et al. 1983 fractions. Wet and co-PDC plumes then give more aggregates.
 - Checks: Pyle 1989 exponential thinning; a Tephra2 reference case.
+- Re-fit 2026-12-15 (Bonadonna 2005 and 1998, Costa 2016 read): settling takes the slowest of the
+  three laws, continuous where they meet; the diffusion law and the single log-normal stay. See
+  products.md P6.
 
 **Airborne concentration.** Tephra2 integrates over height and gives only ground load. The
 ash fog, visibility, the inspect tool and PDC suffocation need concentration where a player

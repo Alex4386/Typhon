@@ -22,7 +22,7 @@ class TephraFallTest {
     void settlingFollowsStokesForFineAshAndNewtonForLapilli() {
         double mu = TephraFall.airViscosity(288.15), rho = 1.225;
         assertEquals(1.789e-5, mu, 1e-8, "Sutherland at 15 °C (ICAO)");
-        // 10 µm glass: Stokes, Re far below 6
+        // 10 µm glass: Stokes, Re far below 5.76
         double d = 1e-5, v = TephraFall.settlingMPerS(d, 2500, rho, mu);
         assertEquals(2500 * 9.80665 * d * d / (18 * mu), v, 1e-12);
         // 1 cm pumice: Newton
@@ -30,6 +30,40 @@ class TephraFallTest {
         assertEquals(Math.sqrt(3.1 * 1000 * 9.80665 * 0.01 / rho), big, 1e-9);
         // thinner air, faster fall
         assertTrue(TephraFall.settlingMPerS(0.001, 2500, 0.3, mu) > TephraFall.settlingMPerS(0.001, 2500, rho, mu));
+    }
+
+    /**
+     * The three laws of Bonadonna et al. 1998 meet where each hands over: the velocity is continuous and
+     * rises with size. Newton's law takes over at about 1 mm for 2500 kg/m³ at sea level and at 3 to 10 mm
+     * at 40 km (their Fig. 2 and text: 800–1200 µm, 3–10 mm).
+     */
+    @Test
+    void settlingIsContinuousAndHandsOverWhereBonadonna1998Put() {
+        double mu = TephraFall.airViscosity(288.15);
+        double previous = 0;
+        for (double d = 1e-6; d < 0.1; d *= 1.01) {
+            double v = TephraFall.settlingMPerS(d, 2500, 1.225, mu);
+            assertTrue(v > previous, "rises with size at " + d);
+            assertTrue(previous == 0 || v / previous < 1.03, "no jump at " + d + ": " + v / previous);
+            previous = v;
+        }
+        assertEquals(1.0e-3, newtonFrom(2500, 1.225, mu), 0.2e-3, "sea level, 2500 kg/m³");
+        double mu40 = TephraFall.airViscosity(250.35), rho40 = 0.004;
+        for (double rho : new double[] {750, 2500}) {
+            double d = newtonFrom(rho, rho40, mu40);
+            assertTrue(d > 3e-3 && d < 10e-3, rho + " kg/m³ at 40 km: " + d);
+        }
+    }
+
+    /** Smallest size (m) that falls by Newton's law. */
+    static double newtonFrom(double density, double airDensity, double mu) {
+        double lo = 1e-5, hi = 0.1;
+        for (int i = 0; i < 100; i++) {
+            double d = Math.sqrt(lo * hi);
+            if (TephraFall.settlingMPerS(d, density, airDensity, mu) < Math.sqrt(3.1 * density * TephraFall.G * d / airDensity)) lo = d;
+            else hi = d;
+        }
+        return hi;
     }
 
     @Test

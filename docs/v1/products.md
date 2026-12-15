@@ -1711,14 +1711,14 @@ Review fixes, 2026-12-14 (P1 to P5):
 As built, 2026-12-15:
 
 - `physics/TephraFall` (pure) is the kernel. 15 one-φ bins (−6 to +8) and one class of aggregates.
-  - Settling: Stokes, intermediate and Newton regimes at Re 6 and 500 (Bonadonna et al. 1998, as
-    Tephra2's code has them). Air density, temperature (Sutherland viscosity) and wind come from
+  - Settling: the slowest of the Stokes, intermediate and Newton laws (Bonadonna et al. 1998 eqs.
+    1–3). They meet at Re 5.76 and 541, so the velocity is continuous (see the re-fit below). Air density, temperature (Sutherland viscosity) and wind come from
     the column's air table, every 250 m.
   - Clast density: pumice (1 − porosity) ρ_melt at φ ≤ −1, the melt's at φ ≥ 7, linear between
     (Tephra2's thresholds). Porosity and melt density are the conduit's.
   - Each class falls from each release height through the layers and drifts with each layer's
-    wind. On the ground it is a Gaussian with σ² = σ₀² + (4/5) C t^{5/2} (Suzuki's power law,
-    Tephra2's C 0.04).
+    wind. On the ground it is a Gaussian with σ² = σ₀² + (4/5) C t^{5/2} per axis (Suzuki's power
+    law, C 0.04; Tephra2's code's convention, see the re-fit below).
 - The release comes from P1's column. The column carries all its ash to H_b (it drops what it
   cannot carry as fall-back), so the release is the umbrella: evenly from its base to H_t, centred
   where the bent plume reaches H_b, as wide as the umbrella (σ₀ = R/2), R no more than the upwind
@@ -1776,9 +1776,11 @@ As built, 2026-12-15:
     and diffusion laws: 36 of the 40 loads over 50 kg/m² within a factor 2, RMSE 90 kg/m² against a
     mean of 163. The distal traces do not fit, as a fit by RMSE leaves them. Tephra2 itself was not
     run here.
-  - Pyle 1989: ln T is linear in √A from a tenth to a thousandth of the thickest cell, r² 0.97 to
-    0.999 at 3e6–3e8 kg/s. Half-distances 1.3–3.2 km; not compared with Pyle's values (paper not
-    read).
+  - Pyle 1989: ln T is linear in √A from a tenth to a thousandth of the thickest cell, r² 0.98 to
+    0.995 at 3e6–3e8 kg/s. Half-distances 1.4–3.2 km for columns of 10–24 km; not compared with
+    Pyle's values (paper not read). Bonadonna et al. 1998 Table 1 gives proximal half-distances of
+    3.1 km (Hudson, 18 km column) and 5.4 km (Quizapu, 28.5 km): ours are of that order, somewhat
+    smaller.
 - Deviations:
   - Tephra2's coarse linear-diffusion law and fall-time threshold are replaced by the umbrella's
     width (above).
@@ -1790,10 +1792,36 @@ As built, 2026-12-15:
   - Plume residence is not used for fluoride; the adsorbed F is not taken off the lofted HF.
   - Airborne layers and open phases are not saved: what is in the air when the world closes is lost.
   - "Cells near loaded chunks first" orders tiles within a layer; layers still land one after another.
-  - Unread full texts (listed in the papers' REQUESTS.md): Bonadonna et al. 2005 and 1998, Pyle 1989,
-    Costa et al. 2016 and 2010, Van Eaton et al. 2012 and 2015, Suzuki 1983. Their values stay
-    flagged in the thresholds table.
-- Tests: `TephraFallTest` (settling, sizes, densities, aggregation, saturation, the Colima case),
+  - Unread full texts (listed in the papers' REQUESTS.md): Pyle 1989, Suzuki 1983, Bonadonna &
+    Phillips 2003. Their values stay flagged in the thresholds table. Bonadonna et al. 2005 and 1998
+    and Costa et al. 2016 were read in the re-fit below.
+- Re-fit of the transport (2026-12-15, after reading Bonadonna et al. 2005 and 1998, Costa, Pioli &
+  Bonadonna 2016, and Tephra2's `tephra2_calc.c`):
+  - Settling regimes. The paper's bounds are Re 0.4 and 500. Switching at 0.4 makes the velocity
+    jump 2.4-fold (the intermediate law over Stokes is (5.76 / Re)^{1/3}). Tephra2's code switches
+    at 6 and 500. Now each size takes the slowest of the three laws: they meet at Re 5.76 and 541,
+    no threshold is set, and the velocity rises smoothly with size. Newton holds from about 1 mm
+    at sea level and 3–10 mm at 40 km, as in the 1998 Fig. 2 (test). Below Re 5.76 Stokes is
+    used, where the paper uses the intermediate law from Re 0.4 (30–60 µm at sea level).
+  - Diffusion laws. The paper writes 4 K (t + t₀) and 1.6 C (t + t₀)^{5/2} into a Gaussian
+    exp(−r²/2σ²). Tephra2's code puts the same terms into exp(−r²/S): a variance of 2 K t per axis,
+    Fick's. The code's convention is kept, (4/5) C t^{5/2} per axis; the fits used it. No change.
+  - Linear law and fall-time threshold: still not used. The fitted K is 1–10 m²/s (Kaharoa,
+    Ruapehu), so short falls spread little beyond their source, which the umbrella width gives
+    here. The paper calls the threshold "not well defined based on theory".
+  - Diffusion times t₀ (plume radius 0.34 z): not used; the source width is the umbrella's.
+  - Densities: the paper only cites Bonadonna & Phillips 2003; the φ −1 and 7 thresholds stay
+    Tephra2's code's (**verify**).
+  - Total grain size: one log-normal, σφ 2, kept. It sits in Costa's coarse sorting σ₁ of
+    1.4–4.4 φ (their eq. 8 gives 2.0 at a 19 km column). Bonadonna et al. 2005 used σφ 2.5 and
+    Mdφ −0.8 to 4. The fine population is not built: Costa's eqs. 8–12 take the column height,
+    which is an outcome here; the sign of b_p in eq. 12 is ambiguous in the copy read (**verify**);
+    and they tie the second population to separate processes (co-PDC elutriation, comminution,
+    water, lithics), which should emerge rather than be preset.
+  - Results: Colima 1913 unchanged (RMSE 90 kg/m², 36 of 40 within a factor 2). Pyle thinning
+    unchanged to the third digit.
+- Tests: `TephraFallTest` (settling and its hand-overs, sizes, densities, aggregation, saturation, the
+  Colima case),
   `AshRasterTest` (exact integration, domain edge, refinement, region round trip),
   `PlumbingTephraTest` (books close during and after a Plinian run; same raster with 1 and 4 workers;
   a 6 h run with stalled workers stays bounded and keeps its mass; Pyle thinning at three rates),

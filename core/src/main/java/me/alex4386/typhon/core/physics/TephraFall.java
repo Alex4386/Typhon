@@ -5,7 +5,7 @@ import java.util.Arrays;
 
 /**
  * Tephra fall from an eruption column: an analytic advection-diffusion sum of the Tephra2 type (Suzuki
- * 1983; Bonadonna et al. 2005, as Tephra2's source code has it). Pure: no world, no clock, no dice.
+ * 1983; Bonadonna et al. 2005, read, and Tephra2's source code, read). Pure: no world, no clock, no dice.
  *
  * <p>The mass is split into {@link #BINS} grain-size classes one φ wide, centred on φ = −6 to +8
  * (φ = −log2 of the size in mm), plus one class of {@link #AGGREGATES aggregates} of fine ash. Each class
@@ -17,14 +17,19 @@ import java.util.Arrays;
  * </pre>
  * with X, Z the source plus the drift summed over the fall, and σ² = σ₀² + (4/5) C t^{5/2}: the
  * source's own width σ₀ (the plume or umbrella it falls from) plus the atmospheric spreading over the
- * fall time t (Suzuki 1983's power law, Tephra2's "fine particle" law, eddy constant C =
- * {@link #EDDY_C}).
+ * fall time t (Suzuki 1983's power law, Bonadonna et al. 2005 eq. 8, eddy constant C = {@link #EDDY_C}).
  *
- * <p>Tephra2 adds a linear diffusion law with a fitted diffusion coefficient for coarse clasts and a
- * fitted fall-time threshold between the two laws, and widens the source by diffusion times of the
- * column's height. Its fitted coefficient also stands for the plume's gravitational spreading (Magill
- * et al. 2015). Here the plume and umbrella are solved ({@link Column}), so their width is the source
- * width, and the fitted coefficient and threshold are not needed. The Tephra2 form can still be built
+ * <p>Bonadonna et al. 2005 write that law as 1.6 C t^{5/2} and its linear partner as 4 K t (eqs. 6, 8) in
+ * a Gaussian exp(−r²/(2σ²)) (eq. 5); Tephra2's code puts the same 4 K t into exp(−r²/(4 K t)), a
+ * variance of 2 K t per axis, which is Fick's. The code's convention is kept (per axis: 2 K t, and
+ * (4/5) C t^{5/2}); it is the one the published fits (Colima, Kaharoa, Ruapehu) were made with.
+ *
+ * <p>Tephra2 adds the linear law with a fitted coefficient K for falls shorter than a fitted fall-time
+ * threshold, and widens the source by diffusion times of the column's height (eqs. 6–9). The fits put
+ * K at 1 to 10 m²/s for Ruapehu and Kaharoa (Table 1), so short falls spread by little more than the
+ * source; here the plume and umbrella are solved ({@link Column}), their width is the source width, and
+ * the power law added to it stays small for short falls. So neither K nor the threshold (which the
+ * paper says is "not well defined based on theory") is needed. The Tephra2 form can still be built
  * from the same pieces ({@link Puff} takes any σ²): the reference test does.
  */
 public final class TephraFall {
@@ -40,14 +45,15 @@ public final class TephraFall {
     public static final double G = 9.80665;
     /**
      * Eddy constant of the power-law spreading σ² = (4/5) C t^{5/2} (m²/s^{5/2} as Tephra2 uses it):
-     * Suzuki 1983, Tephra2's {@code EDDY_CONST} 0.04 (flagged <b>verify</b>: Suzuki 1983 and Bonadonna et
-     * al. 2005 not read in full; the value is Tephra2's default and the Colima case's).
+     * 0.04, Suzuki 1983's value as Bonadonna et al. 2005 (read) quote it, Tephra2's default and the Colima
+     * case's (flagged <b>verify</b>: Suzuki 1983 not read).
      */
     public static final double EDDY_C = 0.04;
     /**
      * Grain sizes at and coarser than which clasts have the pumice's density, and at and finer than which
-     * the dense glass's; linear in φ between (Bonadonna &amp; Phillips 2003 as Tephra2 has it: thresholds
-     * −1 and 7; flagged <b>verify</b>).
+     * the dense glass's; linear in φ between (Bonadonna &amp; Phillips 2003 as Bonadonna et al. 2005, read,
+     * describe it, between the densities of centimetric pumice and lithics; the thresholds −1 and 7 are
+     * Tephra2's code's; flagged <b>verify</b>: Bonadonna &amp; Phillips 2003 not read).
      */
     public static final double PUMICE_PHI = -1, LITHIC_PHI = 7;
     /**
@@ -65,11 +71,6 @@ public final class TephraFall {
     public static final double AGGREGATED_MAX = 0.95, WATER_PER_FINE_ASH = 0.15;
     /** Height of the air's layers (m): the column's air table's spacing. */
     public static final double LEVEL_M = Column.Air.SPACING_M;
-    /**
-     * Settling regimes by Reynolds number (Bonadonna et al. 1998 as Tephra2's source has them: Stokes
-     * below 6, intermediate below 500, Newton above; flagged <b>verify</b>, the paper not read).
-     */
-    static final double RE_INTERMEDIATE = 6, RE_TURBULENT = 500;
 
     /** φ of a bin's centre. */
     public static double phi(int bin) {
@@ -87,17 +88,21 @@ public final class TephraFall {
     }
 
     /**
-     * Terminal velocity of a sphere (m/s): Stokes drag, then the intermediate law
-     * v = d (4 g² ρ² / (225 μ ρa))^{1/3} where the Reynolds number passes 6, then Newton's
-     * v = √(3.1 ρ g d / ρa) where it passes 500 (Bonadonna et al. 1998; Kunii &amp; Levenspiel 1969).
+     * Terminal velocity of a sphere (m/s): the slowest of Stokes's v = ρ g d² / (18 μ), the intermediate
+     * law v = d (4 g² ρ² / (225 μ ρa))^{1/3} and Newton's v = √(3.1 ρ g d / ρa) (Bonadonna et al. 1998 eqs.
+     * 1–3, read; Kunii &amp; Levenspiel 1969).
+     *
+     * <p>Each law holds in its own regime and overestimates outside it, so the slowest is the one that
+     * holds. The laws meet at a Stokes Reynolds number of 5.76 and an intermediate one of 541: those are
+     * the switches, and the velocity is continuous across them. Tephra2's code switches at 6 and 500,
+     * next to these. Bonadonna et al. 1998 name Re 0.4 and 500 as the regimes' bounds; switching at 0.4
+     * would make the velocity jump 2.4-fold there (eq. 3 over eq. 2 is (5.76 / Re)^{1/3}).
      */
     public static double settlingMPerS(double d, double density, double airDensity, double viscosity) {
-        double v = density * G * d * d / (18 * viscosity);
-        if (d * airDensity * v / viscosity >= RE_INTERMEDIATE) {
-            v = d * Math.cbrt(4 * G * G * density * density / (225 * viscosity * airDensity));
-            if (d * airDensity * v / viscosity >= RE_TURBULENT) v = Math.sqrt(3.1 * density * G * d / airDensity);
-        }
-        return v;
+        double stokes = density * G * d * d / (18 * viscosity);
+        double intermediate = d * Math.cbrt(4 * G * G * density * density / (225 * viscosity * airDensity));
+        double newton = Math.sqrt(3.1 * density * G * d / airDensity);
+        return Math.min(stokes, Math.min(intermediate, newton));
     }
 
     /**
