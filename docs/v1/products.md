@@ -2,9 +2,9 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P10 and P29 are
-built (see their "As built"); of P11, P11a, P11b and P11c. The note
-stays in `docs/v1/` while the stage is in progress.
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P11 and P29 are
+built (see their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in
+progress.
 
 This is the plan for the eruption products stage, in the shape `docs/ai/s8-design.md` had for S8.
 It does not repeat the research. The models, sources and costs are in
@@ -2086,7 +2086,7 @@ As built, 2026-12-15:
   - The shield is axisymmetric and ignores slope direction, roofs and slumping; lava is dense rock,
     no vesicles.
   - Sizes come from the opening output; the umbrella is taken at half the duration.
-  - PDC mass is not built.
+  - PDC mass is not built. Built since P11c.
   - The shield is one eruption's current at its end; cooling and the crust do not change its shape.
   - Products still in flight at world close are lost (the books say so).
   - The 10 ky test books chunks every 64 build steps to keep the test short.
@@ -2740,6 +2740,60 @@ As built, 2026-12-16 (P11c):
   durations, so they make one phase per 10 min. The test took 193 s against 104 s before. On a
   server it is budgeted and off-thread, but a pre-aged site takes longer to build. Not changed here.
 
+As built, 2026-12-16 (P11 as a whole):
+
+- P11a (`d1ee8e4c`), the solver: `products/pdc/DenseLayer` (pure; `Input`, `Result`, `Event`,
+  `Books`, `solve`). Shallow water on cells of 4 × 4 blocks, Rusanov fluxes, retarding stress
+  T = T₀ + ζ ρ u².
+- P11b (`88487d52`), live collapses:
+  - `products/pdc/Pdc` (phases, `snapshot`, `reachBlocks`, `book`, `bookCell`, `step`), owned by
+    `ProductsEngine` and stepped in its apply share.
+  - `plumbing/PdcListener`, called from `Plumbing.products`; `WorldRuntime` wires it for both hosts.
+  - `PlumbingEvent.PdcStarted`: Fabric (`TyphonMod`) announces it, Paper (`VolcanoAutoStart`) logs it.
+  - Deposits booked with `Source.PDC` as `TUFF`, `PUMICE`, `SCORIA` or `ASH`; heat into
+    `HeatField.addSurfaceHeat` (its first caller).
+- P11c (`ff98d992`), aged eruptions and the forecast:
+  - `Pdc.aged`, called by `Edifice.build`; P8's "unbuilt" PDC book is gone.
+  - `VentOutput.pdcSolidsKgPerS`, `PdcListener.summary`, the collapse weights in `AgedProducts`.
+  - `physics/DenseCurrent` (`SOLIDS_FRACTION`, `bulkDensity`, `heightOverLength`, `reachM`).
+  - `Forecast.pdcReach`; `Erupting` and `Next` gained `pdcReachM`, shown in `Forecast.line`, the
+    forecast command and the inspect tool (slots 55 and 56). `.github/docs/commands.md` says so.
+- Settings: none added or deleted. T₀ stays a constant (`DenseLayer.RETARDING_STRESS_PA`).
+- Thresholds: every flagged value of P11a to P11c has its row in `subsurface-design.md` 2.12.
+  This note added the last one, `DenseCurrent.MIN_VOLUME_M3`.
+- Tick guard, "column collapse" (Pelean, 1e6 kg/s, 6000 ticks), run 2026-12-16 at `ff98d992`:
+  passed. The `products` engine's worst step was 2.36 ms (mean 0.27 ms) against its 2 ms ceiling,
+  within the tolerance. 3 flows booked 2.6e8 of 3.5e8 kg; 115 of 118 phases merged.
+  - Overruns the guard allows as outliers, none in this stage's engines: `tick` 4 times (up to
+    8.2 ms, ceiling 2.5 ms), `terrain` twice (up to 7.4 ms), `close` once (6.2 ms).
+  - The P11b runs failed on `products` (8.0 and 11.1 ms, one step each). This run did not show it.
+    One run is not proof; the cause (most likely a GC pause in `Terrain.surfaceY`) is still open.
+- Cost of `DenseLayer`: 14 ns per cell-substep (P11a), against the research's 0.2 µs estimate,
+  about 14 times cheaper. A 2e5 m³ flow of 131 s took 90 ms over 12 544 cells and 501 substeps.
+  The face arrays are allocated per step; not optimised.
+- Core tests added: `DenseLayerTest`, `PdcApplyTest`, `PlumbingPdcTest`, `EdificePdcTest`, and
+  `HeatFieldTest.surfaceHeatRaisesTheTopCellsEnthalpyByTheJoulesGiven`. Extended: `ForecastTest`
+  (the reach), `PlumbingEdificeTest` (the currents of the 10 ky site). All pass as last run.
+- Hosts: no display or effects yet (P13). Vanilla clients see only the deposits as blocks.
+- Deviations from the plan:
+  - The stress is T = T₀ + ζ ρ u², ζ dimensionless, as Ogburn & Calder 2017 describe VolcFlow's
+    `coef_u2`. T₀ 5 kPa and ζ 0 stay **verify** until Kelfoun 2009 and 2011 are read.
+  - Tests run on synthetic ground (an incline, a cone, flat ground), not Merapi 2010 or Unzen 1991.
+    The repository has no real elevation model. Left to the owner: whether to add one for a
+    runout benchmark.
+  - H/L and area ∝ V^{2/3} are not checked against a band: the FlowDat regression's band is not
+    printed, Widiwijayanti et al. 2009 is not read, and a cone is not a valley.
+  - Welding by temperature only (`Pdc.WELDING_C`, 675 °C, **verify**). Load and time are not
+    modelled, and the current keeps its vent temperature.
+  - A phase does not wait for `Terrain.settled()` (P11b): the wait never ended in the tick guard.
+  - Aged effusive eruptions make many tiny phases (P11c's cost note). Left to the owner.
+- Papers:
+  - Read: Ogburn & Calder 2017 (`OgburnCalder2017-PDC-models-notes.md` in `typhon-papers`).
+    Capra et al. 2011 and Charbonnier & Gertisser 2009 are used only as they cite them.
+  - Still in `REQUESTS.md`: Kelfoun 2011, Kelfoun et al. 2009, Kelfoun 2017, Kelfoun et al. 2017
+    (HAL bot check or Wiley/Springer), Quane & Russell 2005 (both papers), Hayashi & Self 1992,
+    Widiwijayanti et al. 2009.
+
 ### P12: PDC dilute layer
 
 - Goal: the surge that overtops ridges and lofts.
@@ -3120,7 +3174,7 @@ about 970 °C). So each source takes its surface from its own state:
     segment's height. Above the fountain it sees the side walls not at all, and the open top as a
     disc of radius r (taken as the square of the same area, B-3 and B-4). The top segment's area
     includes that disc. Test: 300 m over the 47 m fountain gives 32 W/m², the coaxial disc (B-12).
-- **Hot deposits** (bombs and spatter now, PDC deposits when P11 books them): the ledger's
+- **Hot deposits** (bombs and spatter, and PDC deposits since P11b): the ledger's
   per-column `frozenC`, `slabM`, `frozenAtS`.
   - While √(π κ t) < slabM, the surface sits where the half-space conduction
     k (T₀ − T_s) / √(π κ t) equals radiation plus convection (Turcotte & Schubert 2002; the same
