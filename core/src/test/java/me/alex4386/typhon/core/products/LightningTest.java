@@ -249,14 +249,6 @@ class LightningTest {
     }
 
     @Test
-    void steadyKeludFlashRateAgreesWithPriceAndRindWithinAFactorOfThree() {
-        double perMin = steadyFlashesPerMinute(new Lightning(), 1e8, PLINIAN);
-        double h = PLINIAN.topM() / 1000;
-        double priceRind = 3.44e-5 * Math.pow(h, 4.9);
-        assertTrue(perMin > priceRind / 3 && perMin < priceRind * 3, perMin + " flashes/min against " + priceRind + " at " + h + " km");
-    }
-
-    @Test
     void noColumnNoLightning() {
         Lightning l = new Lightning();
         // lava only: no ash, no column

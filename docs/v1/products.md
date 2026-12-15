@@ -1082,10 +1082,8 @@ As built, 2026-12-14:
     air and has no buoyant margins. Theirs keep 2–10 % above the fountain. The far side of the
     band keeps about 14 %, theirs about 30 %. Kaminski et al. 2005: partial collapse is unsteady,
     and the top-hat model does not hold there. The fountain heights match.
-  - `LightningTest.steadyKeludFlashRateAgreesWithPriceAndRindWithinAFactorOfThree` fails: the
-    flash rate is unchanged, but the solved top of 1e8 kg/s fell from about 24 to 20.8 km, and
-    Price & Rind goes as h^4.9 (5.7 times now, 2.9 before). Not loosened; the column is right in
-    Kelud's air, the check is an owner decision (P2, "Kelud column height and the Price & Rind check").
+  - The solved top of 1e8 kg/s fell from about 24 to 20.8 km in standard air; the Price & Rind check
+    that this broke was dropped by the owner (P2, "Kelud column height and the Price & Rind check").
   - Test sources at 150 m/s with 3–4 wt% and 1e8 kg/s are now past the onset. The Mastin, wind
     and lightning tests use free decompression (138 √n) instead.
 - Clasts the plume cannot carry to H_b (terminal velocity above its rise speed there, Carey &
@@ -1261,9 +1259,8 @@ As built, 2026-12-14:
   - vent discharges 7e-3/kg of fragments: up to 10⁴ a second at Augustine.
 - Checks that are not fits (tests): Augustine 1.2 strikes (the BLM network saw 1–2); Kelud's whole
   eruption about 270 strikes against 491 WWLLN strokes; Calbuco 2015 phase 1 about 64 against 93;
-  Eyjafjallajökull 2010 13–21 an hour against ATDnet's peak of 22; Kelud's steady flash rate within a
-  factor 3 of Price & Rind 1992 at the solved top (2.9 times it at first; 5.7 times since the entrainment
-  re-fit, failing; see "Kelud column height and the Price & Rind check").
+  Eyjafjallajökull 2010 13–21 an hour against ATDnet's peak of 22. The Price & Rind 1992 check at the
+  solved top was dropped (see "Kelud column height and the Price & Rind check").
 - Flashes come before strikes because strikes are about 300 times rarer, not by a rule (test).
 - Positions: `StateHash.unit` picks a centreline point, then a point within the plume's radius there,
   or the umbrella's at and above its base. Strikes keep the column; the host picks the block.
@@ -1283,7 +1280,7 @@ As built, 2026-12-14:
 - Protocol unchanged: vanilla bolts reach every client; the mod draws nothing of its own yet.
 - Cost: `LightningBenchmark`, about 0.3 µs a vent a tick (64 vents at 1e8 kg/s, feed and step; 2 µs
   at first), plus one hash per event. `TickGuardTest` passes.
-- Tests: `LightningTest` (Kelud, Augustine, Hunga, Calbuco, Eyjafjallajökull, Price & Rind check,
+- Tests: `LightningTest` (Kelud, Augustine, Hunga, Calbuco, Eyjafjallajökull,
   no column, flashes first, determinism and tick independence, events under the plume, merging,
   nothing owed lost), `ColumnLightningTest` (a guided Plinian eruption storms; a Hawaiian one
   flashes and strikes under a tenth as often).
@@ -1378,9 +1375,9 @@ Re-check against new full texts, 2026-12-15:
 - Deviations added: the column carries no ambient moisture and has no microphysics, so all its water counts as
   frozen, and a dry air column means a plume entraining humid air gets no ice from it.
 
-Kelud column height and the Price & Rind check, 2026-12-15 (open, owner decision):
+Kelud column height and the Price & Rind check, 2026-12-15 (owner: check dropped):
 
-- `LightningTest.steadyKeludFlashRateAgreesWithPriceAndRindWithinAFactorOfThree` fails since the entrainment
+- `LightningTest.steadyKeludFlashRateAgreesWithPriceAndRindWithinAFactorOfThree` failed after the entrainment
   re-fit (P1): 570 flashes a minute against Price & Rind's 99 at the solved top of 20.8 km (5.7 times; the
   limit is 3).
 - What moved: the column, not the lightning. The flash rate depends only on the ash rate and is unchanged
@@ -1412,10 +1409,9 @@ Kelud column height and the Price & Rind check, 2026-12-15 (open, owner decision
   - At h^4.9 a factor 3 is ±25 % in height. Kelud's own heights (umbrella 19 km, overshoot 26 km) span a
     factor 4.7 in the law, so the pass depends on which height and which air the test takes.
   - Price & Rind 1993 (ground share against cloud depth) is not available either.
-- Owner decision, the test is left as it is:
-  - give the test Kelud's air and vent height (passes at the top asl, fails by a little above the vent);
-  - take the observed top (26 km) instead of the solved one;
-  - or drop the check, as Price & Rind is a thunderstorm law and not a field benchmark for plumes.
+- Owner decision (2026-12-15): the check is dropped. Price & Rind is a thunderstorm law, not a field
+  benchmark for plumes. The other lightning checks (Augustine, Kelud strokes, Calbuco, Eyjafjallajökull)
+  stay.
 
 ### P3: bomb launcher, mass tier and deposits
 
