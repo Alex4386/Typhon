@@ -2,7 +2,7 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P12 and P29 are
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P13 and P29 are
 built (see their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in
 progress.
 
@@ -3577,6 +3577,133 @@ Owner questions from P13d:
 
 - Should harm wait for the drawn front when `display.pdcTimeScale` slows the drawing, as `display.bombLandingWait` does for
   bombs? Now it does not: effects and blocks stay on the physics clock.
+
+As built, 2026-12-16 (P13 as a whole):
+
+- P13a (`c4fe81a0`), ground load and passage (core only):
+  - `DenseLayer.Result` gains `passageEndS`, `peakThicknessM`, `surgePassageEndS`, `surgePeakDensity`,
+    `surgePeakThicknessM`. The old peaks stay, so earlier results are bit-identical.
+  - New pure `products/pdc/Impact`: the dense layer's uniform load and the surge's profile of
+    Dellino et al. 2021.
+  - `FieldView.Current` and `FieldView.passage(x, z)`; `Pdc.publish` fills them as cells are
+    booked. `WorldRuntime` links the view.
+- P13b (`d82cb2b1`), trees and wood:
+  - New pure `products/pdc/TreeFall`. Ops `TOPPLE` and `CHAR`, queued in `Pdc` and sent to the
+    writer's `ALTER` class.
+  - Hosts: Paper `TyphonHost.alter` and `VolcanoMetamorphism.fellTree`; Fabric `FabricWorld.alter`
+    and `fell`. Both skip lying logs for `KILL_TREE` and `BURN_TREE`.
+- P13c (`16d522b6`), glass and people:
+  - New pure `products/pdc/Glass`, `products/pdc/Windows` (on `WorldRuntime.windows`) and
+    `products/pdc/PdcHarm`. Op `WRECK`; a wrecked block's glass is booked into its column as
+    `DEBRIS`.
+  - Hosts: `TyphonPlacedBlocks` and `FabricPlacedBlocks` report glass; `TyphonEffects` and
+    `FabricEffects` look once a second around players (the player's scheduler on Folia).
+- P13d (`1e8f710e`, `4b4dba24`, `17be147c`), deletes and display:
+  - Deleted: Paper `VolcanoPyroclasticFlow` and every v0 flow trigger; core `EruptionDriver.Feed`
+    and its books (`volcano.json` format 6, no migration); `Verb.FLOW` and `erupt flow`;
+    `erupt dome explode`.
+  - New pure `products/pdc/PdcAir` (the surge's ash in the P9 fog, through `AshAir`) and
+    `products/pdc/PdcDisplay` (puffs, `WorldEffect.PDC_SMOKE`, the mod's cells).
+  - Mod: message `PDC` (15), `VisualProtocol.VERSION` 11; the mod draws the cells and the co-PDC
+    plumes with the column renderer.
+- Settings added: `effects.treeSize`, `effects.pdcHarm`, `display.pdcPuffs`,
+  `display.pdcTimeScale`, all in `.github/docs/settings.md`. None deleted. The `erupt flow` and
+  `erupt dome explode` commands are gone from `.github/docs/commands.md`.
+- Vanilla clients: felled trees, charred wood, broken glass, puffs, smoke and the ash fog are all
+  blocks, display entities and particles. Nothing needs the mod.
+
+Thresholds:
+
+- Every flagged and **verify** value of P13a to P13d has its row in `subsurface-design.md` 2.12.
+  Checked by grepping the P13 diff for `flag`, `verify` and `static final`.
+- This note added the last ones:
+  - the dense layer's load and ash (uniform ½ ρd u², its bulk as the ash, the gas not counted);
+  - `Impact`'s quadrature (numerical);
+  - `PdcHarm`'s dose step, capped at the clock of 20 ticks as for radiant heat;
+  - the damage type the hosts use (`in_wall` where the ash took more).
+- Constants in tests (`ImpactTest`, `PdcAirTest`, the game tests' bodies) are test inputs; no rows.
+
+Tick guard, "column collapse" (Pelean, 1e6 kg/s, 6000 ticks), run 2026-12-16 at `4b4dba24`:
+
+- Failed, as at P12. Overruns past ceiling + 2 ms tolerance:
+  - `products` once, 11.6 ms, traced to `BombField.cell`.
+  - `terrain` 4 times, up to 7.5 ms. `gas` 5.7 ms, `plumbing` 4.3 ms, `serve` 21.3 ms.
+  - `tick` 7 times, up to 12.5 ms. 27 GC pauses fell in judged ticks.
+- `products` mean 0.20 ms a tick, as at P12 (0.20).
+- Books: 3.54e8 kg collapsed, 0 booked dense, 4.2e7 from the surge, 3.6e5 lofted, 3.1e8 in
+  flight; 132 phases, 128 merged, 1 flow, 101 cells booked. The P12 numbers, so P13 left the
+  physics as it was.
+- None of the overruns is in code P13 wrote. Not fixed here; reported.
+
+Cost:
+
+- `Impact` builds a profile's tables (64 panels of 8 points) each time a load is asked: per booked
+  column, and per entity look. `TreeFall`, `Glass` and `PdcHarm` are a few operations each.
+- The ops are the real load: the test's partial collapse queued about 570 000 ops, about five
+  minutes of ticks at `world.blockWrites` 800 (P13b note). A host-side tree record would cut this.
+- No new engine share. The puffs and the mod's cells go through the display budget and
+  `visual.bytesPerTick`.
+
+Core tests:
+
+- Added: `ImpactTest`, `TreeFallTest`, `GlassTest`, `PdcHarmTest`, `PdcAirTest`,
+  `PdcDisplayTest`.
+- Extended: `PlumbingPdcTest` (passages, trees, glass), `VisualProtocolTest` (the `PDC` round
+  trip). `EruptionDriverTest` keeps only the alert and coefficient tests; `WorldFilesTest` and
+  `CommandTreeTest` lost the deleted parts.
+- Fabric game tests added: `PdcTreeGameTest`, `PdcHarmGameTest`, and the puffs in
+  `DisplayGameTest`, each with the mod and in vanilla-compat.
+- Failing as last run, left as stated for the owner:
+  - `ImpactTest`'s Pompeii reference (2.7 kPa over the lowest 10 m against under 1 kPa).
+  - `DenseLayerTest`, 3 of 6 (P12a's owner question).
+  - `PdcCoPlumeTest`, the 8.2 Q^{1/4} reference (P12c's owner question).
+- Run for this note: `SettingsDocTest` and `CommandTreeTest.theCommandsPageIsTheTree` pass.
+  `CommandTreeTest.aCampaignIsStartedWatchedRetargetedAndCancelled` fails at `17be147c`, with
+  or without this note: "a preview changes nothing", the plumbing's JSON differs after the
+  preview. Not looked into here; reported.
+- A full `runGameTest` hung in `DisplayGameTest` on `LavaField.sourceAt` and failed
+  `a_fissure_feeds_lava_at_each_segment` (P13b note). Neither engine was touched by P13.
+
+Deviations from the plan:
+
+- The surge's ground pressure stays low. The profile does not give Kelfoun et al. 2017's 15 kPa
+  (22 Pa at the ground at Kaliadem), and Pompeii fails. Not tuned.
+- World tree size takes the world's metres per block, not a fixed 10 m.
+- The dense layer and the surge do not add their moments on a tree; the larger counts.
+- Only glass breaks; every other building class waits for Spence et al. 2004 and Zuccaro et al.
+  2008.
+- The heat's shift of the window pressure is kept in Pa/°C² as printed (14 Pa at 600 °C).
+- The ash fog after a passage is one grain size settling in still air.
+- Harm does not wait for the drawn front when `display.pdcTimeScale` slows the drawing.
+- The caldera no longer waits for v0 flows: it collapses each erupt tick until P21 and P23.
+- Folia has no test harness; the look runs inside the player's scheduler, as the other looks.
+
+Papers:
+
+- Read in full: Guinn, Gardner & Helper 2022; Spence et al. 2007; Dellino et al. 2021; Wibowo et
+  al. 2018; Kelfoun et al. 2017 (read for P12). Notes for each in `typhon-papers`.
+- Still in `REQUESTS.md`: Clarke & Voight 2000, Scott & Glasspool 2005, Baxter et al. 2017, Spence
+  et al. 2004 with Zuccaro et al. 2008, Jenkins et al. 2013, Valentine 1987 and 1998, Purser 2005.
+- Dellino et al. 2019 (GRL, doi:10.1029/2019GL084776) is open at the publisher (Unpaywall) and
+  not read yet. Andrews 2014 is in `REQUESTS.md` (P12).
+
+Open owner questions:
+
+- Isothermal surge. It keeps the collapse temperature over its whole run (Kelfoun 2017 has no
+  entrainment), so heat harm, tree kill and glass are too strong far from the vent. Real surges
+  cool by taking in air (Merapi 2010 dilute 304–358 °C; Pompeii 115 °C). Fixing it is a change to
+  P12's solver and needs Dellino et al. 2019 or Andrews 2014.
+- Should harm wait for the drawn front when `display.pdcTimeScale` slows the drawing, as
+  `display.bombLandingWait` does for bombs? Now it does not.
+- Wall classes stay **verify**: walls, roofs and cladding stand until Spence et al. 2004 and
+  Zuccaro et al. 2008 are read.
+- The species height table (oak 25 m, spruce 35 m, jungle 40 m and so on) is typical heights of
+  the genera, not from a source yet.
+- The asphyxia time: 0.001 ash for 120 s ("a couple of minutes", Dellino et al. 2021 citing
+  Baxter et al. 2017) is **verify**.
+- Still open from the substeps: the profile's ground pressure, the C0 cap and u* (P13a); the units
+  of c in the window shift and the room's ramp down (P13c); `DenseLayerTest` (P12a); the 8.2
+  Q^{1/4} band (P12c).
 
 ### P14: phreatomagmatic landforms
 
