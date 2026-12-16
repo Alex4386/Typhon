@@ -364,9 +364,10 @@ public class TyphonGameTest {
     }
 
     /**
-     * A fissure feeds its lava at each of its segments' columns, by each one's share of the flow. A
-     * dike-opened fissure needs a dike to reach the surface; the segments are put on a manual conduit
-     * here (by reflection: the core lays them out only from a dike).
+     * A fountaining fissure's clots coalesce into lava along its segments (products P10): the share that piles up
+     * faster than it freezes through flows from each segment's columns, by each one's share of the flow. The
+     * fountain is thrown whole (P10a), so this is the lava a fissure feeds. The segments are put on a manual
+     * conduit here (by reflection: the core lays them out from a dike or a fissure vent's record).
      */
     @GameTest
     public void aFissureFeedsLavaAtEachSegment(GameTestHelper helper) throws ReflectiveOperationException {
@@ -400,14 +401,21 @@ public class TyphonGameTest {
             helper.assertTrue(columns.size() == 2 && Math.abs(columns.get(0).share() - 1.0 / 9) < 1e-9 && Math.abs(columns.get(1).share() - 8.0 / 9) < 1e-9,
                     "one column a segment, the flow split as width cubed: " + columns);
 
-            for (int i = 0; i < 40 && !(TyphonMod.holdsLava(level, new BlockPos(x + 5, y + 1, z)) && TyphonMod.holdsLava(level, new BlockPos(x - 5, y + 1, z))); i++) {
+            // the launcher works out the fountain's landing pattern and its pile-up table within its budget, then pours
+            // what coalesces as the fountain throws it
+            me.alex4386.typhon.core.products.BombField bombs = volcano.in.runtime().products.bombs();
+            BlockPos east = new BlockPos(x + 5, y + 1, z), west = new BlockPos(x - 5, y + 1, z);
+            long end = System.nanoTime() + 240_000_000_000L;
+            while (!(TyphonMod.holdsLava(level, east) && TyphonMod.holdsLava(level, west)) && System.nanoTime() < end) {
                 volcano.in.runtime().tick(TyphonMod.PERIOD_TICKS);
                 volcano.step(TyphonMod.PERIOD_TICKS);
                 volcano.stepLava(TyphonMod.PERIOD_TICKS);
                 pump(volcano.in, 2);
             }
             helper.assertTrue(volcano.erupting(), "it erupts");
-            helper.assertTrue(TyphonMod.holdsLava(level, new BlockPos(x + 5, y + 1, z)) && TyphonMod.holdsLava(level, new BlockPos(x - 5, y + 1, z)),
+            helper.assertTrue(bombs.launchedKg > 0 && bombs.splashedKg > 0, "the fountain's clots coalesced: " + bombs.splashedKg + " of "
+                    + bombs.launchedKg + " kg thrown, " + bombs.weldedKg + " kg welded");
+            helper.assertTrue(TyphonMod.holdsLava(level, east) && TyphonMod.holdsLava(level, west),
                     "lava comes out at both segments: " + volcano.lava().stats());
         } catch (RuntimeException e) {
             // a failed run must not leave its eruption to the tests that run beside it: its bombs and fountain reach them

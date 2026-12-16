@@ -2566,6 +2566,14 @@ As built, 2026-12-16, clastogenic lava (owner decision 1 of 2026-12-16):
     plays. The other tests of the class pass (dense 0.211 against sparse 0.000).
   - `GuidedFissureTest.aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength`: 0.000 at
     5 kg s⁻¹ m⁻¹, 0.146 at 500 (0.004 before, when each column piled up alone). The test took 804 s.
+  - Fabric `aFissureFeedsLavaAtEachSegment` rewritten for the owner's change: a manual fountain
+    on two segments; its clots coalesce and lava comes out at both segments. The fountain is thrown
+    whole since P10a, so the old premise (effused lava at each segment) no longer held.
+  - Fabric game tests on fresh worlds: all 38 pass in vanilla-compatibility mode (2.7 min). In mod
+    mode the first run failed only `magmaIsDrawnHeldBreachesAndSurvivesAReload` ("a dug breach
+    extrudes", the intermittent failure noted at P4; not touched here); the rerun passed all 38. The
+    runs no longer stall in `DisplayGameTest`: the launcher pours its lava at the vent's columns
+    instead of a splash per landing column.
 
 ### P11: PDC dense layer
 
