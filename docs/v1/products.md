@@ -2517,6 +2517,8 @@ As built, 2026-12-15 (P10a, P10c and P10d; P10b committed 2026-12-16):
   - All segments of a fissure share the conduit's one jet speed: the same launch pattern in
     `BombField`, the same fountain height for every curtain. The integrator is one pipe of equal
     conductance, whose exit speed is faster than a slot's (P10a's Askja check).
+    Superseded on 2026-12-16: the conduit solves each segment as a slot (below); only the launcher's
+    pattern and the mod's particles keep a mixed speed.
   - Trajectories still use the ground under the conduit's vent for every segment (P3's deviation,
     not resolved).
   - Filament drag of hair is not modelled: glass settles as the ash grain of its bin.
@@ -2582,6 +2584,89 @@ As built, 2026-12-16, clastogenic lava (owner decision 1 of 2026-12-16):
   - Nothing splashed: the scenario has no host, so no lava field is made for the vent and the
     launcher's lava is refused (the clots weld instead). That was so before this step too. Left
     to the owner: make the vent's field in the scenario, so that it times the lava as well.
+
+As built, 2026-12-16, fissures solved as slots (owner decision 2 of 2026-12-16):
+
+- The owner's finding: the conduit solved a fissure as the pipe of equal conductance, so its fountains came
+  out of a pipe's rise speed. Askja per metre of slot gave 290–580 m, one pipe carrying its whole rate
+  620–1010 m (P10a).
+- Wilson & Head 1981 read again in full for the ascent sections (eqs. 1–15, 27–28, tables 3 and 5): a
+  fissure of width 2r and length L has f = 24 / Re + K on the half width, and its rise speed is set by
+  the width, not the length.
+- `physics/Fissure`: the slots of a fissure (lengths, widths, fluidity). `widthsAt(r)` scales them to the
+  conductance of a pipe of radius r, so the style solver's radius search opens the same fissure wider or
+  narrower.
+- `ConduitInput.fissure` replaces `fissureLengthM`. `MagmaFeed.fissure()`; `ConduitState.fissure()` gives
+  the segments as they are.
+- `Conduit.flow` on a fissure (`slots`, `through`, `Shape`, `merge`):
+  - Each slot is solved on its own under the common chamber pressure: laminar friction 3 η / a², turbulent
+    f ρ / 4a on the half width a, its own cooled viscosity (the segment's fluidity).
+  - Each slot's rise speed, Darcy gas loss, fragmentation and jet are its own.
+  - Its fountain cloud is the whole fissure's, at the slot's own rate per metre.
+  - Groundwater is split between the slots by what each erupts; standing water runs in over each rim.
+  - Rates are summed. Jet and column speeds are the root mean square over what each slot jets; sizes and
+    shares are means over the mass they describe.
+  - The rise speed is the widest slot's. `ConduitInput.freezingSpeedMPerS` takes that slot's half width,
+    so the conduit stays open while its widest slot does.
+  - Symmetric slots of an elliptical opening are solved once.
+- `VentOutput.slotJetSpeedMPerS`, `slotThrownShare`, `slotFountainHeightM(i)`.
+- Style solver: `StyleSolver.Conditions.fissure`. Every solve for a vent with a fissure line solves its
+  slots: the conduit's own segments, or the line laid out as `Plumbing.fissure` lays it, as hot as the
+  magma came (`Plumbing.shapeOf`; flag: the sizing then cools them).
+- Each segment's fountain follows its own slot:
+  - radiant curtains (`WorldRuntime.RadiantWorld.curtains`) and vanilla displays (`FountainDisplay.Part`
+    has a height; a merged run takes the mean over its length) rise to the slot's own fountain; a segment
+    that does not fragment has none;
+  - the launcher lays its pattern at each segment's columns by the slot's share of what is thrown
+    (`ConduitState.sources(mpb, shares)`).
+- Deviations (thresholds table):
+  - The launcher still throws one pattern a launch at the mixed jet speed: one a segment would multiply
+    the bombs budget by up to about 50. In the observed cases the slots differ by about a tenth in jet
+    speed.
+  - The mod's curtain particles rise to the mixed height: the wire's curtain segment has no height.
+  - The coarse sprint (`CoarseSprint`) still solves a dike's fissure as a pipe.
+- Checks (`FissureSlotTest`), 500 m of fissure laid out as the plumbing lays it, the released water W&H
+  deduced:
+  - Heimaey 1973, 3e5 kg/s: 63 m at 0.11 wt%, 155 m at 0.18 wt% (observed 50–100 m).
+  - Askja 1961, 9e3 kg s⁻¹ m⁻¹: 295 m at 0.26 wt%, 583 m at 0.40 wt% (observed 300–500 m).
+  - Within a factor 1.6 at the ends, as `FountainShieldTest`'s per-metre check. The middle slot fountains
+    highest (157 m against 125 m at the ends at Heimaey).
+  - Against the pipe of the same conductance (2 km, 2 MPa, 0.5 wt%): the slots rise at 0.04–8 m/s
+    against 2–39 m/s and jet at 75–104 m/s against 100–185 m/s.
+- Found: the geometry is not most of the Heimaey gap. A guided Hawaiian starts from the default supply,
+  0.5 wt% water, which releases about 0.37 wt%. W&H's fig. 7 gives 400–500 m fountains at that
+  for any fissure, and so does the slot (430 m against the pipe's 550 m at 150 kg s⁻¹ m⁻¹). Heimaey's
+  50–100 m needs its own 0.11–0.18 wt%. Left to the owner: the supply's water.
+- Tests:
+  - `FissureSlotTest` (new), `FountainShieldTest`, `FountainDisplayTest` (per-segment heights): pass.
+  - `GuidedFissureTest.aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength` rewritten: the sparse
+    case was 3e3 kg/s on 600 m, 5 kg s⁻¹ m⁻¹. As slots that is below W&H's cooling limit (about
+    160 kg s⁻¹ m⁻¹ from 5 km, eq. 27) and no Hawaiian configuration exists. It is 6e4 kg/s
+    (100 kg s⁻¹ m⁻¹) now: 0.000 against 0.229 at 500.
+  - `GuidedFissureTest.aFissureFountainBuildsARampartAlongItsStrike` (2 km, 3e5 kg/s, 1 h; 11 min now):
+    - Across the strike the deposit's spread fell from 19.9 to 1.7 blocks (17 m), its reach 457 m. So
+      the elongation check passes: 21.7 blocks along against 1.7 across.
+    - It still fails its second check: 21.7 blocks along, where the test expects 40.9 from shares
+      l w³ over the elliptical opening. With the pipe it was 20.9, so this is not the slot change.
+    - It is not freezing (all 51 segments were open at the end) and not unbooked mass (7.59e8 kg
+      thrown, all deposited, none airborne or splashed). The cause was not found.
+    - The 40.9 is the test's own derivation, not a source. Wilson & Head 1981 say only that a rampart
+      builds along a fissure at the range of its clots. The test is left as it is for the owner.
+  - `FissureTest.aDikeAtTheSurfaceOpensAFissureThatFocusesIntoACrater` fails: after 120 days the fissure
+    is down to 3 segments, not 1 (before, it focused in about 72 days).
+    - The segments narrow only after an eruption restarts. `ConduitState.planeWallLossWPerM2` counts the
+      wall's conduction from `eruptionElapsedS`, which a restart sets to 0, so the walls lose heat as if
+      fresh. Between restarts every segment widens.
+    - With slots the restarts come when the integrator's pressure swings the flow down to about
+      2.5 m³/s, under the widest slot's freezing speed: about every 28 days (days 42, 70, 95). With the
+      pipe they came about every 20 days, by the steps in its radius near days 22, 42 and 62 (cause not traced).
+    - So the focusing rests on that clock reset, not on a steady flow starving its narrow segments.
+      Not this step's engine; left to the owner.
+  - Also pass: `RadiantFieldTest`, `VisualFeedTest`, `VentRetirementTest`, `StyleSolverTest`,
+    `PlumbingControlTest`, the other `FissureTest`s. Fabric and Paper compile; game tests not run.
+- Tick guard "hawaiian fountain" (a crater, the pipe path): passed, no overrun. Worst `products` step
+  0.98 ms, `plumbing` 1.96 ms, against 2 ms; worst tick 3.48 ms against 2.5, not repeated. There is no
+  fissure scenario.
 
 ### P11: PDC dense layer
 
