@@ -1408,14 +1408,16 @@ public class TyphonGameTest {
         helper.succeedWhen(() -> {
             helper.assertBlockPresent(Blocks.CONCRETE.gray(), new BlockPos(5, 3, 1)); // stopped at the surface and set
             helper.assertBlockPresent(Blocks.CONCRETE_POWDER.gray(), new BlockPos(1, 1, 1)); // sank and stayed powder
-            me.alex4386.typhon.core.palette.PaletteCells.Cell cell = runtime.cells.get(bottom.getX(), bottom.getY(), bottom.getZ());
+            // the dimension's runtime as it is now: a test of the same batch may have closed and opened it again meanwhile
+            me.alex4386.typhon.core.world.WorldRuntime now = TyphonMod.dimension(level).runtime();
+            me.alex4386.typhon.core.palette.PaletteCells.Cell cell = now.cells.get(bottom.getX(), bottom.getY(), bottom.getZ());
             helper.assertTrue(cell != null && cell.kind == BlockKind.ASH
                     && cell.silica == me.alex4386.typhon.core.platform.Palette.SilicaClass.INTERMEDIATE, "the entry landed with it: " + cell);
-            helper.assertTrue(runtime.cells.get(oursFalls.getX(), oursFalls.getY(), oursFalls.getZ()) == null, "and left where it fell from");
-            synchronized (runtime) {
-                runtime.cells.drop(bottom.getX(), bottom.getY(), bottom.getZ());
-                runtime.cells.drop(oursStill.getX(), oursStill.getY(), oursStill.getZ());
-                runtime.cells.publish();
+            helper.assertTrue(now.cells.get(oursFalls.getX(), oursFalls.getY(), oursFalls.getZ()) == null, "and left where it fell from");
+            synchronized (now) {
+                now.cells.drop(bottom.getX(), bottom.getY(), bottom.getZ());
+                now.cells.drop(oursStill.getX(), oursStill.getY(), oursStill.getZ());
+                now.cells.publish();
             }
         });
     }

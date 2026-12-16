@@ -41,7 +41,6 @@ public class PdcHarmGameTest {
     @GameTest
     public void aPaneFacingTheFlowBreaks(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
-        WorldRuntime runtime = TyphonMod.dimension(level).runtime();
         // a stone floor; on it three built panes in a row along z, and a natural pane apart
         for (int x = 0; x < 6; x++)
             for (int z = 0; z < 6; z++) level.setBlock(helper.absolutePos(new BlockPos(x, 1, z)), Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
@@ -53,6 +52,8 @@ public class PdcHarmGameTest {
 
         // the host tells a pane's faces at the tick's end, once the game has joined it to its neighbours (5625ece1)
         helper.runAfterDelay(1, () -> {
+            // the dimension's runtime as it is now: a test of the same batch may have closed and opened it again meanwhile
+            WorldRuntime runtime = TyphonMod.dimension(level).runtime();
             // the core knows the pane, with its broad sides toward ±x
             int[] glass = runtime.windows.at(pane.getX(), pane.getZ());
             helper.assertTrue(glass != null && glass.length == 1, "the pane's column is reported: " + java.util.Arrays.toString(glass));
