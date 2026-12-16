@@ -2812,6 +2812,24 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     under the pond fountain lower, the others not). `:core:test`: 937 run, all pass.
   - Not run: Fabric game tests, the tick guard and `:core:longTest`. The test rigs without a lava
     field (`PlumbingRig`, the tick guard's "hawaiian fountain") see no pond.
+- Second rampart case, Mauna Ulu 1969 episode 1 (Parcheta 2013 PhD thesis ch. 2, read; the same
+  work as Parcheta et al. 2012):
+  - The western zone's ramparts lie in "a 900 m long, 30 m wide region" along the fissure: 30 to 1.
+    Nearly continuous on the upwind side along 80 % of the length, 0.7–7.1 m high, thinning
+    half-distance under 10 m. Fountains 13–32 m, at most 50 m, for 17.25 h.
+  - Rate: 40 m³/s for both zones together (Swanson et al. 1979, as cited); the western zone's own
+    share is not given. The test gives the 900 m line all of it (flag).
+  - `GuidedFissureTest.aLowFissureFountainBuildsANarrowRampartAsMaunaUlusEpisodeOne` (new, long):
+    a guided Hawaiian of 1.08e5 kg/s on 900 m for an hour, compared as Baugur by RMS spreads. The
+    shared measure is `GuidedFissureTest.spreads`.
+  - It fails: 8.3 blocks along against 1.5 across, 5.5 to 1 where Mauna Ulu is 30 to 1. Only the
+    middle 3 of 23 segments carry flow (fluidity 0.28–0.31); the other 20 are frozen (5.9e-11).
+    So the deposit is about 120 m long, not 900 m. The middle four tenths take all of it.
+  - Across it is close to the field: 1.5 blocks RMS, crest at 1 block, reach 505 m.
+  - This is the same as Baugur's finding: the slots away from the middle freeze within the first
+    hour, where Holuhraun kept 2 km of fountains for a day and Mauna Ulu 900 m for 17 h. Baugur
+    still passes (21.7 against 1.7, unchanged), because its bar is only 2.4 to 1. The test is left
+    failing for the owner: the early freezing of a fissure's ends, not the test's bar.
 
 ### P11: PDC dense layer
 

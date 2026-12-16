@@ -128,22 +128,22 @@ class GuidedFissureTest {
      */
     static final double BAUGUR_ALONG_M = 471, BAUGUR_ACROSS_M = 195.3;
 
-    @Tag("long")
-    @Test
-    void aFissureFountainBuildsARampartAlongItsStrike() {
-        // 2 km of fissure, longer than its clots fly: Wilson & Head 1981 treat a fissure whose ejecta range is much more than its
-        // active length as a central vent, so the rampart needs the line to be the longer
-        int length = 200;
-        PlumbingBombsTest.Run run = fissureRun(length);
-        ConduitState c = run.erupt(Style.HAWAIIAN, 3e5, 1).conduit();
+    /**
+     * Mauna Ulu 1969, episode 1, western zone (Parcheta 2013 PhD thesis ch. 2, read; Parcheta et al. 2012): discontinuous
+     * spatter ramparts in a region 900 m long and 30 m wide along the fissure (sect. 2.2.1), 30 to 1. Low fountains, 13-32
+     * m (at most 50 m). Swanson et al. 1979 (as the thesis cites them) give 40 m³/s for the eastern and western zones
+     * together; the western zone's own rate is not given (flag: the test gives the 900 m line all of it).
+     */
+    static final double MAUNA_ULU_ALONG_M = 900, MAUNA_ULU_ACROSS_M = 30, MAUNA_ULU_KG_PER_S = 40 * 2700;
+
+    /** The deposit's RMS spreads along the strike (z) and across it (x), in blocks, and the mass behind them, printed. */
+    private static double[] spreads(PlumbingBombsTest.Run run, ConduitState c, int length, String name) {
         BombField b = run.bombs;
         assertEquals(b.launchedKg, b.depositedKg + b.splashedKg + b.airborneKg(), 1e-9 * b.launchedKg, "erupted = deposited + splashed + airborne");
         double[][] h = run.heights();
         int r = PlumbingBombsTest.R, tenths = 10;
         double mass = 0, alongSq = 0, acrossSq = 0;
-        // the deposit in each tenth of the line along the strike (z), from one end to the other: printed, not checked. On
-        // Holuhraun's first day fountains played along the whole 2 km line, lower and sparser towards the dike's tip, but the
-        // paper gives no amounts to check against
+        // the deposit in each tenth of the line along the strike (z), from one end to the other: printed, not checked
         double[] byTenth = new double[tenths];
         for (int x = -r; x <= r; x++) {
             for (int z = -r; z <= r; z++) {
@@ -178,14 +178,42 @@ class GuidedFissureTest {
         for (int i = 0; i < tenths; i++) tenthsText.append(String.format(" %.2e/%.2e", byTenth[i] / mass, flowByTenth[i] / flow));
         StringBuilder segmentsText = new StringBuilder();
         for (Segment s : c.segments()) segmentsText.append(String.format(" %.0f:%.2fm,%.2e", (s.z - 0.5) * 10, s.widthM, s.fluidity));
-        System.out.printf("rampart segments (along m: width, fluidity):%s%n", segmentsText);
-        System.out.printf("rampart: rms along %.1f, across %.1f blocks; crest %d of %d blocks across; reach %.0f m; deposit/flow by tenth:%s%n",
-                along, across, crest, farthest, run.maxReachM, tenthsText);
+        System.out.printf("%s rampart segments (along m: width, fluidity):%s%n", name, segmentsText);
+        System.out.printf("%s rampart: rms along %.1f, across %.1f blocks; crest %d of %d blocks across; reach %.0f m; fountain %.0f m;"
+                + " deposit/flow by tenth:%s%n", name, along, across, crest, farthest, run.maxReachM, c.lastOutput.fountainHeightM, tenthsText);
+        return new double[] {along, across};
+    }
+
+    @Tag("long")
+    @Test
+    void aFissureFountainBuildsARampartAlongItsStrike() {
+        // 2 km of fissure, longer than its clots fly: Wilson & Head 1981 treat a fissure whose ejecta range is much more than its
+        // active length as a central vent, so the rampart needs the line to be the longer. On Holuhraun's first day fountains
+        // played along the whole 2 km line, lower and sparser towards the dike's tip, but the paper gives no amounts to check
+        int length = 200;
+        PlumbingBombsTest.Run run = fissureRun(length);
+        ConduitState c = run.erupt(Style.HAWAIIAN, 3e5, 1).conduit();
+        double[] spread = spreads(run, c, length, "Baugur");
         // longer along the strike than across, at least as Baugur is: the test's line is four times Baugur's and its clots'
         // spread across it is set by their range, as Baugur's is, so a 2 km line can only be the more elongate. RMS spreads
         // compare as the basal diameters do for deposits of the same profile (flag: the profiles are not the same)
         double baugur = BAUGUR_ALONG_M / BAUGUR_ACROSS_M;
-        assertTrue(along > baugur * across, "elongate along the strike, at least Baugur's " + baugur + ": " + along + " against " + across);
+        assertTrue(spread[0] > baugur * spread[1], "elongate along the strike, at least Baugur's " + baugur + ": " + spread[0] + " against " + spread[1]);
+    }
+
+    /**
+     * Mauna Ulu's episode 1 ramparts, 900 m along and 30 m across: the line as long as the region, the rate of both zones
+     * for an hour. Compared as Baugur, by RMS spreads (flag: the profiles are not the same).
+     */
+    @Tag("long")
+    @Test
+    void aLowFissureFountainBuildsANarrowRampartAsMaunaUlusEpisodeOne() {
+        int length = (int) Math.round(MAUNA_ULU_ALONG_M / 10);
+        PlumbingBombsTest.Run run = fissureRun(length);
+        ConduitState c = run.erupt(Style.HAWAIIAN, MAUNA_ULU_KG_PER_S, 1).conduit();
+        double[] spread = spreads(run, c, length, "Mauna Ulu");
+        double ratio = MAUNA_ULU_ALONG_M / MAUNA_ULU_ACROSS_M;
+        assertTrue(spread[0] > ratio * spread[1], "elongate along the strike, at least Mauna Ulu's " + ratio + ": " + spread[0] + " against " + spread[1]);
     }
 
     @Tag("long")
