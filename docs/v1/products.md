@@ -2,7 +2,7 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P13 and P29 are
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P14 and P29 are
 built (see their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in
 progress.
 
@@ -4684,6 +4684,46 @@ As built, P14c (2026-12-17): hosts, tick guard and the landform run.
     weeks to months to owe one: at 3.6 s a tick no explosion fires within a scenario.
   - Owner decisions: the conduit's pressure against the inflow, and the explosion size
     (P14b).
+
+As built, P14 (2026-12-17): the step as a whole.
+
+- Built:
+  - The magma's heat turned into work by water, computed on IAPWS-IF97 water (P14a).
+  - Water over a submerged rim by a weir's critical flow (P14a).
+  - Discrete explosions from the wet work owed by depth band (P14b).
+  - Scaled-depth craters by Sonder's fit, dug and thrown as `TUFF`; contained blasts write
+    breccia (P14b).
+  - Rings against cones come out of the surges' wetness, not a switch (P14c run).
+- Deleted: `conduit.waterAccess`, `conduit.optimalWaterRatio`, the explosivity shape.
+- Deviations from the plan:
+  - Not done: the diatreme floor subsiding, lateral shifts of the explosion site, maars from
+    aged eruptions.
+  - A crater grows only by the largest single blast. Sonder's many-blast limit r∞ waits for
+    an owner decision.
+  - The breccia of a contained blast has the conduit's radius.
+- Papers (D39):
+  - Read: Wohletz 2002, Wohletz & Sheridan 1983, IAPWS R7-97(2012), USBR 2001, Sonder et
+    al. 2022, Graettinger et al. 2014, Graettinger & Valentine 2017, Valentine et al. 2017.
+  - Not read, **verify** (in REQUESTS.md): Wohletz 1986, Valentine & White 2012, Valentine et
+    al. 2014, Sonder et al. 2015, Henderson 1966.
+- Costs:
+  - A mix is tens of IF97 evaluations (microseconds); a peak is about a millisecond, cached
+    on quantised conditions.
+  - Explosions are an owed sum per band. Digging uses the FEATURE share, ejecta the bombs
+    share.
+- Tick guard `maar`: passed once and failed once with the existing ceilings
+  (`BombField.cell` 8.4 ms on a crater blast, `DepositGround.keep` 7.7 ms on a save). Not
+  fixed; no ceiling raised.
+- Tests: `MagmaWaterTest`, `ConduitTest`, `ExplosionCraterTest`, `PhreatomagmaticTest`,
+  `MaarLandformTest` (long), `StyleSolverTest`.
+  - `ExplosionCraterTest`'s 10 m conduit case fails: one explosion is about 4e12 J, past
+    1e9–1e12 J.
+- Owner decisions open:
+  - The explosion size, or the check it fails.
+  - Many-blast growth by r∞.
+  - Constant-pressure or constant-volume mixing (Wohletz 1986).
+  - The conduit's pressure against Hvorslev's inflow at depth.
+- Thresholds: `docs/ai/subsurface-design.md` 2.12, the rows marked "products P14".
 
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 
