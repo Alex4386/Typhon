@@ -54,8 +54,10 @@ import java.util.Map;
  * inside is molten. A fountain's clots shield each other: one whose path stays deeper in the cloud than its obscuring
  * depth ({@link FountainShield}, Wilson &amp; Head 1981) does not cool in flight. A molten core is ductile when the Deborah number (η/G∞)(v/d) of the impact is below
  * {@link #DEBORAH} (Dingwell &amp; Webb 1989, Maxwell relaxation; flagged). Ductile cores coalesce into lava
- * ({@code LavaField.add}) where the hot clasts pile up faster than one clast's size before it freezes through
- * (Head &amp; Wilson 1989); else they weld as spatter. Cold clasts are loose and roll down to the angle of repose
+ * ({@code LavaField.add}) where the hot clasts of all the vent's columns pile up faster than one clast's size before
+ * it freezes through (Head &amp; Wilson 1989; Wilson, Parfitt &amp; Head 1995); else they weld as spatter. That share
+ * follows from the launch's rate ({@link Pile}) and goes to the lava as it is thrown, at the vent's columns: the
+ * passes book only the rest. Cold clasts are loose and roll down to the angle of repose
  * ({@code bombs.reposeAngle}; Wood 1980). Hot deposits in air oxidise red ({@link #OXIDISE_C}).
  *
  * <p>Mass books: erupted bombs = deposited (on land and under water) + splashed into lava + airborne
@@ -377,17 +379,25 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         }
     }
 
-    /** A pass over a pattern: the mass that landed over {@code seconds}, booked a column at a time. */
+    /**
+     * A pass over a pattern: the mass that landed over {@code seconds}, booked a column at a time. Where a {@link Pile}
+     * is given, the clots that coalesced at its rate bin went to the lava already: the pass books the rest, each column's
+     * share scaled by 1 / {@code keep} (the share of the launch that did not flow), so that it books all of its mass.
+     */
     private static final class Pass {
         final Pattern pattern;
         final double kg, seconds;
         final int[] srcX, srcZ;
         final double[] srcShare;
         final Magma magma;
+        final Pile pile;
+        final long rateBin;
+        final double keep;
         int cursor;
         double bookedKg;
 
-        Pass(Pattern pattern, double kg, double seconds, int[] srcX, int[] srcZ, double[] srcShare, Magma magma) {
+        Pass(Pattern pattern, double kg, double seconds, int[] srcX, int[] srcZ, double[] srcShare, Magma magma, Pile pile, long rateBin,
+             double keep) {
             this.pattern = pattern;
             this.kg = kg;
             this.seconds = seconds;
@@ -395,10 +405,117 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             this.srcZ = srcZ;
             this.srcShare = srcShare;
             this.magma = magma;
+            this.pile = pile;
+            this.rateBin = rateBin;
+            this.keep = keep;
         }
 
         int length() {
             return srcX.length * pattern.n;
+        }
+    }
+
+    /**
+     * Where a launch's ductile clots pile up faster than they freeze through, and so coalesce into clastogenic lava
+     * (products P10; Head &amp; Wilson 1989 as Wilson, Parfitt &amp; Head 1995 sum it up: hot clots landing near the vent
+     * coalesce into rootless flows). The pile-up rate at a column is that of all the clots landing there: a pattern laid at
+     * every source column of the vent, summed (a fissure's columns land on each other's ground). It scales with the
+     * launch's rate R, so each landing (entry, source) coalesces from a threshold rate R* = need / (pile-up per kg/s) up.
+     * The share of the launch that coalesces at R is then the sum of the landings' molten mass shares with R* ≤ R, kept as
+     * a cumulative table over log bins of R* ({@link #BUCKET} wide): the split is worked out once for the pattern and the
+     * sources, and read for any rate. Each launch piles up alone (flag: a fountain's and its column's fall-back land on
+     * the same ground).
+     */
+    static final class Pile {
+        final Pattern pattern;
+        final int[] srcX, srcZ;
+        final double[] srcShare;
+        /** Pile-up rate (m/s) of a kg/s landing on one column: 1 / (bulk density × column area). */
+        final double perKg;
+        /** Pile-up rate of the ductile clots at a world column (m/s) per kg/s the launch throws. */
+        final Long2DoubleOpenHashMap rate = new Long2DoubleOpenHashMap();
+        /** Building: the molten mass share per rate bin; then the bins in order and the share coalescing up to each. */
+        private Long2DoubleOpenHashMap weights = new Long2DoubleOpenHashMap();
+        long[] bins;
+        double[] cumulative;
+        private int phase;
+        private long cursor;
+
+        Pile(Pattern pattern, int[] srcX, int[] srcZ, double[] srcShare, double perKg) {
+            this.pattern = pattern;
+            this.srcX = srcX;
+            this.srcZ = srcZ;
+            this.srcShare = srcShare;
+            this.perKg = perKg;
+        }
+
+        boolean ready() {
+            return bins != null;
+        }
+
+        /** Log bin of a rate (kg/s); rates are compared by their bins only, so the table and the passes agree exactly. */
+        static long bin(double kgPerS) {
+            return (long) Math.floor(Math.log(kgPerS) / BUCKET);
+        }
+
+        /** The share of the launch's mass that coalesces into lava at a launch rate (kg/s). */
+        double share(double kgPerS) {
+            if (!(kgPerS > 0) || bins.length == 0) return 0;
+            int i = Arrays.binarySearch(bins, bin(kgPerS));
+            if (i < 0) i = -i - 2; // the last bin at or below
+            return i < 0 ? 0 : Math.min(1, cumulative[i]);
+        }
+
+        /** The threshold rate bin of a landing of molten share at a world column; Long.MAX_VALUE where it never coalesces. */
+        long threshold(int x, int z, double need) {
+            double r = rate.get(me.alex4386.typhon.core.platform.Keys.column(x, z));
+            if (!(r > 0) || !(need < Double.POSITIVE_INFINITY)) return Long.MAX_VALUE;
+            double star = need / r;
+            return star > 0 ? bin(star) : Long.MIN_VALUE;
+        }
+
+        /** Works the table out within the budget; true when done. */
+        boolean build(StepBudget budget) {
+            int n = pattern.n;
+            long total = (long) srcX.length * n;
+            while (phase < 2) {
+                while (cursor < total) {
+                    int src = (int) (cursor / n), e = (int) (cursor % n);
+                    cursor++;
+                    double m = pattern.molten.get(e), w = srcShare[src] * pattern.share.get(e) * m;
+                    if (w > 0) {
+                        long offset = pattern.offsets.get(e);
+                        int x = srcX[src] + unpackX(offset), z = srcZ[src] + unpackZ(offset);
+                        if (phase == 0) rate.addTo(me.alex4386.typhon.core.platform.Keys.column(x, z), w * perKg);
+                        else {
+                            long b = threshold(x, z, pattern.need.get(e));
+                            if (b != Long.MAX_VALUE) weights.addTo(b, w);
+                        }
+                    }
+                    // a hash update of a large map is about a quarter of a microsecond
+                    if ((cursor & 3) == 0) budget.work(1);
+                    if (budget.spent()) return false;
+                }
+                phase++;
+                cursor = 0;
+            }
+            bins = weights.keySet().toLongArray();
+            Arrays.sort(bins);
+            cumulative = new double[bins.length];
+            double sum = 0;
+            for (int i = 0; i < bins.length; i++) cumulative[i] = sum += weights.get(bins[i]);
+            budget.work(1 + bins.length / 4);
+            weights = null;
+            return true;
+        }
+
+        /** Whether the vent's sources moved from this table's: other columns, or a share by more than {@link #BUCKET}. */
+        boolean movedFrom(int[] x, int[] z, double[] share, double perKg) {
+            if (x.length != srcX.length || Math.abs(Math.log(perKg / this.perKg)) > BUCKET) return true;
+            for (int i = 0; i < x.length; i++) {
+                if (x[i] != srcX[i] || z[i] != srcZ[i] || Math.abs(Math.log(share[i] / srcShare[i])) > BUCKET) return true;
+            }
+            return false;
         }
     }
 
@@ -417,6 +534,13 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final Pattern[] pattern = new Pattern[LAUNCHES];
         final Pass[] pass = new Pass[LAUNCHES];
         final double[] waitingKg = new double[LAUNCHES], waitingS = new double[LAUNCHES], lastKgPerS = new double[LAUNCHES];
+        /**
+         * Of the waiting mass, what was thrown before a pile-up table was ready and is not split yet (kg), and what of the
+         * same span went to the lava when thrown (kg, not in {@link #waitingKg}); per launch.
+         */
+        final double[] unsplitKg = new double[LAUNCHES], waitingLavaKg = new double[LAUNCHES];
+        /** The pile-up table of each launch's pattern at the vent's sources, and one being worked out. */
+        final Pile[] pile = new Pile[LAUNCHES], piling = new Pile[LAUNCHES];
         /** Mass thrown and not yet handed to the event tier (kg), per launch. */
         final double[] hitKg = new double[LAUNCHES];
         /** What its deposits are: null for magmatic clasts (scoria, spatter, red scoria), else that kind (a blast's lithics). */
@@ -499,10 +623,33 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             Key key = key(l, c.ventX, c.ventY + 1, c.ventZ, c.radiusM, fissureM, c.air(), out, out.column != null ? out.column.sourceRadiusM() : Double.NaN,
                     out.column != null ? out.column.fallShare() : Double.NaN, v, settings);
             if (key != null) v.want[l] = key;
-            v.waitingKg[l] += kg[l] * dtS;
-            v.hitKg[l] += kg[l] * dtS;
+            // the clots that pile up faster than they freeze through flow from where they land as one: they go to the lava
+            // now, at the vent's columns (flag: not at the ring they land on, and not a flight later). The rest is booked by
+            // the passes. Until the launch's pile-up table is ready the mass waits unsplit; its pass splits it.
+            double thrown = kg[l] * dtS, lava = 0;
+            Pile pile = v.pile[l];
+            if (pile != null && pile.pattern == v.pattern[l] && v.magma != null) {
+                lava = thrown * pile.share(kg[l]);
+                if (lava > 0 && !splash(v, pile, lava, v.magma)) lava = 0;
+            }
+            if (lava > 0) {
+                splashedKg += lava;
+                v.waitingLavaKg[l] += lava;
+            } else v.unsplitKg[l] += thrown;
+            v.waitingKg[l] += thrown - lava;
+            v.hitKg[l] += thrown;
         }
         launchedKg += total * dtS;
+    }
+
+    /** Pours molten clots (kg) on the vent's lava field at a table's source columns, by their shares; false where it has none. */
+    private boolean splash(Vent v, Pile pile, double kg, Magma magma) {
+        double m3 = kg / magma.density();
+        for (int i = 0; i < pile.srcX.length; i++) {
+            // one vent, one field: the first answer holds for all its columns
+            if (!world.splash(v.uid, v.name, pile.srcX[i], pile.srcZ[i], m3 * pile.srcShare[i], magma) && i == 0) return false;
+        }
+        return true;
     }
 
     /**
@@ -558,6 +705,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             v.want[to] = keys[to];
             v.waitingS[to] = Math.max(v.waitingS[to], dtS);
             v.waitingKg[to] += kg[l] * dtS;
+            v.unsplitKg[to] += kg[l] * dtS; // its pass splits it: what coalesces goes to the edifice's lava ({@link #takeCoalesced})
             thrown += kg[l] * dtS;
         }
         if (dropped > 0) {
@@ -708,10 +856,32 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             if (budget.spent()) continue;
             long t0 = System.nanoTime();
             plan(v, l, budget);
+            if (l != BLAST && !budget.spent()) pile(v, l, budget);
             long t1 = System.nanoTime();
             planNanos += t1 - t0;
             if (!budget.spent()) book(v, l, clockS, budget);
             bookNanos += System.nanoTime() - t1;
+        }
+    }
+
+    /**
+     * Works on the pile-up table of a launch's pattern at the vent's sources: made again when the pattern or the sources
+     * moved, and only while the launch throws. A steam blast's lithics never coalesce: it has none.
+     */
+    private void pile(Vent v, int l, StepBudget budget) {
+        Pattern pt = v.pattern[l];
+        if (pt == null) return;
+        Pile b = v.piling[l];
+        if (b == null) {
+            Pile have = v.pile[l];
+            double perKg = 1 / (v.bulkDensity * v.areaM2);
+            boolean moved = have == null || have.pattern != pt || have.movedFrom(v.srcX, v.srcZ, v.srcShare, perKg);
+            if (!moved || v.waitingKg[l] <= 0 && v.pass[l] == null && have != null) return;
+            b = v.piling[l] = new Pile(pt, v.srcX.clone(), v.srcZ.clone(), v.srcShare.clone(), perKg);
+        }
+        if (b.build(budget)) {
+            v.pile[l] = b;
+            v.piling[l] = null;
         }
     }
 
@@ -1101,10 +1271,27 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         if (pass == null) {
             Pattern pattern = v.pattern[l];
             if (pattern == null || !(v.waitingKg[l] > 0)) return;
-            pass = v.pass[l] = new Pass(pattern, v.waitingKg[l], Math.max(v.waitingS[l], 1e-9), v.srcX.clone(), v.srcZ.clone(),
-                    v.srcShare.clone(), v.magma);
+            Pile pile = l == BLAST ? null : v.pile[l];
+            if (l != BLAST && (pile == null || pile.pattern != pattern)) return; // the pile-up table comes first ({@link #pile})
+            double seconds = Math.max(v.waitingS[l], 1e-9), kg = v.waitingKg[l];
+            // the launch's mean rate over the span: what was split when thrown and what waits unsplit, split now at that rate
+            double rate = (kg + v.waitingLavaKg[l]) / seconds;
+            double coalesce = pile != null ? pile.share(rate) : 0, keep = 1 - coalesce;
+            double lump = v.unsplitKg[l] * coalesce;
+            if (lump > 0) {
+                if (v.aged) v.coalescedKg += lump; // the clots of an eruption of a sprint join its lava, which the edifice lays
+                else if (v.magma == null || !splash(v, pile, lump, v.magma)) lump = 0;
+            }
+            if (lump > 0) splashedKg += lump;
+            // where the field had no lava to take the unsplit clots, they weld where they land (as do all where none flows)
+            boolean flows = pile != null && coalesce > 0 && keep > ROUNDING && (lump > 0 || !(v.unsplitKg[l] > 0));
+            if (pile != null) pass = v.pass[l] = new Pass(pattern, kg - lump, seconds, pile.srcX, pile.srcZ, pile.srcShare, v.magma,
+                    flows ? pile : null, flows ? Pile.bin(rate) : 0, flows ? keep : 1);
+            else pass = v.pass[l] = new Pass(pattern, kg, seconds, v.srcX.clone(), v.srcZ.clone(), v.srcShare.clone(), v.magma, null, 0, 1);
             v.waitingKg[l] = 0;
             v.waitingS[l] = 0;
+            v.unsplitKg[l] = 0;
+            v.waitingLavaKg[l] = 0;
         }
         Pattern pt = pass.pattern;
         int entries = pt.n, length = pass.length();
@@ -1113,29 +1300,22 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             int src = pass.cursor / entries, e = pass.cursor % entries;
             long offset = pt.offsets.get(e);
             int x = pass.srcX[src] + unpackX(offset), z = pass.srcZ[src] + unpackZ(offset);
-            double kg = pass.kg * pass.srcShare[src] * pt.share.get(e);
+            double kg = pass.kg * pass.srcShare[src] * pt.share.get(e), share = pt.molten.get(e);
+            // the clots that coalesced here at the pass's rate went to the lava when thrown or when the pass was made
+            boolean flowed = pass.pile != null && share > 0 && pass.pile.threshold(x, z, pt.need.get(e)) <= pass.rateBin;
+            if (pass.pile != null) kg *= (flowed ? 1 - share : 1) / pass.keep;
             pass.cursor++;
             if (kg > 0) {
-                double molten = kg * pt.molten.get(e);
+                double molten = flowed ? 0 : kg * share;
                 double silica = pass.magma != null ? pass.magma.silicaWt() : v.silicaWt == v.silicaWt ? v.silicaWt : 50;
                 double temp = pt.temperatureC.get(e);
                 double cold = kg - molten;
                 if (molten > 0) {
-                    // the ductile clots of this pass piled up at this rate (m/s): faster than they freeze through, they flow as one
-                    double rate = molten / (v.bulkDensity * v.areaM2 * pass.seconds);
-                    // the clots of an eruption of a sprint join its lava, which the edifice lays ({@link #takeCoalesced})
-                    boolean flows = rate >= pt.need.get(e) && (v.aged || pass.magma != null
-                            && world.splash(v.uid, v.name, x, z, molten / pass.magma.density(), pass.magma));
-                    if (flows) {
-                        splashedKg += molten;
-                        if (v.aged) v.coalescedKg += molten;
-                    }
-                    else {
-                        weldedKg += molten;
-                        // spatter of a sprint's eruption stands no steeper than loose clasts: over the years a pile above its
-                        // angle of repose slumps (flag: no strength of welded spatter is modelled)
-                        deposit(v, x, z, molten, temp, silica, clockS, v.aged, budget);
-                    }
+                    // too few piled up here to keep up with their freezing: they weld as spatter.
+                    weldedKg += molten;
+                    // spatter of a sprint's eruption stands no steeper than loose clasts: over the years a pile above its
+                    // angle of repose slumps (flag: no strength of welded spatter is modelled)
+                    deposit(v, x, z, molten, temp, silica, clockS, v.aged, budget);
                 }
                 if (cold > 0) deposit(v, x, z, cold, temp, silica, clockS, true, budget);
                 pass.bookedKg += kg;

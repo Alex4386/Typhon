@@ -30,6 +30,9 @@ class PlumbingBombsTest {
         final BombField bombs;
         double clock;
         double splashM3, maxReachM;
+        /** Columns lava was poured on, packed; and the splashed mass while the eruption ran (kg). */
+        final java.util.Set<Long> splashColumns = new java.util.HashSet<>();
+        double splashedWhileErupting;
 
         Run(Consumer<PlumbingRig> setup) {
             ledger = new DepositLedger(new WorldReads(new TestWorld()), null, new DepositLedger.Context() {
@@ -66,6 +69,7 @@ class PlumbingBombsTest {
                 bombs.step(clock, StepBudget.unlimited());
                 maxReachM = Math.max(maxReachM, bombs.reachM(PlumbingRig.UID, "main"));
             }
+            splashedWhileErupting = bombs.splashedKg;
             // the last passes land what is still owed
             for (int i = 0; i < 4 && bombs.busy(); i++) bombs.step(clock, StepBudget.unlimited());
         }
@@ -83,6 +87,7 @@ class PlumbingBombsTest {
         @Override
         public boolean splash(long uid, String vent, int x, int z, double volumeM3, Magma magma) {
             splashM3 += volumeM3;
+            splashColumns.add((long) x << 32 | z & 0xffffffffL);
             return true;
         }
 
@@ -170,6 +175,21 @@ class PlumbingBombsTest {
         System.out.printf("splashed: sparse %.3g of %.3g kg (%.3f), dense %.3g of %.3g kg (%.3f)%n", sparse.bombs.splashedKg,
                 sparse.bombs.launchedKg, s, dense.bombs.splashedKg, dense.bombs.launchedKg, d);
         assertTrue(d > s, "dense " + d + " against sparse " + s);
+    }
+
+    @Test
+    void aFountainsCoalescingClotsPourAtTheVentAsTheyAreThrown() {
+        // the share that piles up faster than it freezes through goes to the lava as it is thrown, not when a pass is
+        // booked; it pours at the vent's column (a pipe here), and the passes book only the rest
+        Run run = new Run(rig -> {});
+        run.erupt(Style.HAWAIIAN, 3e5, 1);
+        BombField b = run.bombs;
+        assertTrue(run.splashedWhileErupting > 0.5 * b.splashedKg, "most of the lava came while the fountain played: "
+                + run.splashedWhileErupting + " of " + b.splashedKg);
+        assertEquals(java.util.Set.of(0L), run.splashColumns, "poured at the vent's column");
+        assertEquals(b.launchedKg, b.accountedKg(), 1e-9 * b.launchedKg, "erupted = deposited + splashed + airborne");
+        System.out.printf("coalesced %.3g of %.3g kg thrown (%.3f), welded %.3g%n", b.splashedKg, b.launchedKg,
+                b.splashedKg / b.launchedKg, b.weldedKg);
     }
 
     @Test

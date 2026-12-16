@@ -2532,6 +2532,41 @@ As built, 2026-12-15 (P10a, P10c and P10d; P10b committed 2026-12-16):
     Springer; in REQUESTS.md). Isard 1971 is known only as Duffield et al. 1977 cite it. The
     100 Pa s hair/tears step stays **verify**.
 
+As built, 2026-12-16, clastogenic lava (owner decision 1 of 2026-12-16):
+
+- The owner's finding: after P10a a fountain's fall-back all went to the launcher, and no lava came
+  out of a fountaining vent. The launcher's split by pile-up rate was there, but it looked at one
+  source column at a time and waited for passes that took thousands of ticks.
+- `BombField.Pile`: the pile-up table of a launch's pattern laid at all of the vent's source
+  columns.
+  - The pile-up rate at a column is that of the molten clots of every column landing there, so a
+    fissure's columns pile on each other's ground.
+  - It scales with the launch's rate R. Each landing coalesces from a threshold R* = need / (pile-up
+    per kg/s) up; the share at R is the sum of the molten shares with R* ≤ R.
+  - Kept as a cumulative table over 2 % log bins (`BUCKET`), worked out once per pattern and set of
+    sources within the bombs budget, read for any rate.
+- `BombField.step`: the coalescing share of what is thrown goes to the lava at once, at the vent's
+  (segments') columns, by their shares (`World.splash`). The rest waits for the passes.
+  - Mass thrown before the table is ready waits unsplit; its pass splits it at the span's mean rate.
+  - A pass books only what did not flow: the flowed molten part of a column is left out and each
+    column's share is scaled by 1 / (1 − coalesced share), so the pass books all of its mass.
+  - Aged vents (P8) split the same way; their share goes to `takeCoalesced`.
+  - A steam blast's lithics never coalesce.
+- Books: erupted = deposited + splashed + airborne, unchanged.
+- Deviations (flagged in the thresholds table):
+  - The lava pours at the vent's columns, not at the ring where the clots land, and when thrown,
+    not a flight later. Wilson, Parfitt & Head 1995 (read) show rootless lava ponding around a pipe
+    and channelled back along a fissure by its ramparts.
+  - Each launch piles up alone (a fountain's and its column's fall-back land on the same ground).
+  - Head & Wilson 1989 is still not reachable; the criterion is theirs as Wilson, Parfitt & Head
+    1995 cite it, with no criterion of its own.
+- Tests:
+  - `PlumbingBombsTest.aFountainsCoalescingClotsPourAtTheVentAsTheyAreThrown`: a guided Hawaiian of
+    3e5 kg/s for an hour pours 21 % of what it throws (1.0e8 of 4.8e8 kg) at the vent's column, most of it while the fountain
+    plays. The other tests of the class pass (dense 0.211 against sparse 0.000).
+  - `GuidedFissureTest.aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength`: 0.000 at
+    5 kg s⁻¹ m⁻¹, 0.146 at 500 (0.004 before, when each column piled up alone). The test took 804 s.
+
 ### P11: PDC dense layer
 
 - Goal: column-collapse flows on terrain.
