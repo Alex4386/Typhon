@@ -6,7 +6,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Pele's hair and tears (products plan P10): the fluid fragments finer than 300 µm the column carries (Duffield, Gibson
- * &amp; Heiken 1977), hair at and above 100 Pa·s, tears below (Isard 1971 as they cite it). A part of the ash, not added.
+ * &amp; Heiken 1977), hair where their ligaments freeze before they break (Villermaux 2012, {@link Filament}), else tears.
+ * A part of the ash, not added.
  */
 class PelesHairTest {
     static final ConduitInput FOUNTAIN = new ConduitInput(3000, 10, 2900, new ConduitConfig());
@@ -15,19 +16,21 @@ class PelesHairTest {
         return Conduit.solve(FOUNTAIN, new Magma(50, temperatureC, 0.6, 0), 1e5, VentEnvironment.DRY);
     }
 
+    /**
+     * A basalt fountain's glass is hair, hot or cooler: at basaltic viscosities the ligaments freeze long before they break
+     * (Villermaux 2012; Jones et al. 2019 find the same for basalt at 100 m/s). The old step at 100 Pa·s (Isard 1971 as
+     * Duffield et al. cite it) called the hotter one tears.
+     */
     @Test
-    void aFluidFountainMakesGlassHairWhereStiffAndTearsWhereRunny() {
+    void aBasaltFountainsGlassIsDrawnOutAsHair() {
         VentOutput stiff = basalt(1150), runny = basalt(1250);
         for (VentOutput o : new VentOutput[] {stiff, runny}) {
             assertTrue(o.fountainKgPerS > 0, "a fountain");
             assertTrue(o.glassKgPerS > 0, "fluid fines go up as glass");
             assertTrue(o.glassKgPerS <= o.ashSolidsKgPerS() && o.ashSolidsKgPerS() <= o.ashKgPerS, "a part of the ash");
-            assertTrue(o.hairKgPerS >= 0 && o.hairKgPerS <= o.glassKgPerS);
+            assertEquals(o.glassKgPerS, o.hairKgPerS, "drawn out as hair at " + o.exitViscosityPaS + " Pa·s");
         }
-        assertTrue(stiff.exitViscosityPaS >= Conduit.HAIR_MIN_VISCOSITY_PA_S, "at 1150 °C: " + stiff.exitViscosityPaS);
-        assertEquals(stiff.glassKgPerS, stiff.hairKgPerS, "drawn out as hair");
-        assertTrue(runny.exitViscosityPaS < Conduit.HAIR_MIN_VISCOSITY_PA_S, "at 1250 °C: " + runny.exitViscosityPaS);
-        assertEquals(0, runny.hairKgPerS, "broken into tears");
+        assertTrue(runny.exitViscosityPaS < stiff.exitViscosityPaS);
     }
 
     @Test

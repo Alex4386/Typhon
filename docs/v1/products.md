@@ -2769,6 +2769,26 @@ As built, 2026-12-16, fissures solved as slots (owner decision 2 of 2026-12-16):
     One plinian run on the change passed. These scenarios have the same erupted mass before and
     after, so they do not exercise the new solve much.
 
+P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-recheck"):
+
+- Pele's hair against tears, Villermaux 2012 (read in full):
+  - The 100 Pa s step (`Conduit.HAIR_MIN_VISCOSITY_PA_S`, Isard 1971 as Duffield cites it) is gone.
+  - New pure `physics/Filament`: the air breaks the melt into lumps of d0 = σ / (ρa u²) and stretches
+    them into ligaments. A ligament freezes in ((1 + γ t)³ − 1) / (3 Pe) = ln(θ0/θs) (his eqs. 4, 11,
+    17) and breaks in the longer of √(ρ d0³ / σ) and η d0 / σ. Hair where it freezes first.
+  - `Conduit.through` decides it per slot from the jet speed, the vent's air, the melt's density and
+    exit viscosity, `conduit.thermalDiffusivity` and the glass transition. `VentOutput.columnHairKgPerS`
+    carries the hair through the slots' merge; the column splits it with the glass.
+  - Surface tension 0.16 N/m: Jones, Reynolds & Boothroyd 2019 (Nat. Commun., open, read in full),
+    Table 1 best estimate for basalt.
+  - Result: every basalt fountain makes hair (Jones et al. say the same for basalt at 100 m/s).
+    Tears need a melt of a few tenths of a Pa s. The guided Hawaiian at 1250 °C was tears before.
+  - Flags (thresholds table): order-one factors 1; the whole jet speed as the slip against the air;
+    the air as the coolant; solid at the glass transition; one surface tension for every melt.
+  - `PelesHairTest`'s first case rewritten for the new criterion (the task replaced the step): both
+    basalts are hair. `FilamentTest` (new) checks Villermaux's clinker case (0.32 and 3.3 against his
+    about 0.4 and 4) and that a runny melt tears.
+
 ### P11: PDC dense layer
 
 - Goal: column-collapse flows on terrain.

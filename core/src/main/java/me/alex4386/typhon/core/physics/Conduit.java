@@ -15,12 +15,6 @@ public final class Conduit {
      * fragments finer than this are the glass ({@link VentOutput#glassKgPerS}); a fixed cut (flagged).
      */
     public static final double GLASS_MAX_M = 300e-6;
-    /**
-     * Viscosity (Pa·s) at and above which fluid glass is drawn out as hair, below which its streamers break into
-     * tears: 10³ poise (Isard 1971 as Duffield et al. 1977 cite it; <b>verify</b>: Isard, Shimozuru 1994 and Moune
-     * et al. 2007 not read). A step at one viscosity (flagged): Kīlauea makes hair and tears together.
-     */
-    public static final double HAIR_MIN_VISCOSITY_PA_S = 100;
 
     /**
      * The conduit's flow and what it turns into at the surface, the eruption column included
@@ -362,6 +356,17 @@ public final class Conduit {
         }
         o.columnKgPerS = column;
         o.columnGlassKgPerS = glass;
+        // The glass is hair where its ligaments freeze before they break, else tears (Villermaux 2012, {@link Filament}): the
+        // clots blown by the air at the jet's speed, cooled by that air (flags: the whole jet speed as the clots' slip
+        // against the air, as at the jet's edge; the glass transition as where they are solid; one surface tension).
+        if (glass > 0) {
+            double[] air = new double[5];
+            env.air().at(0, air);
+            double airC = air[0] - 273.15;
+            double ratio = Filament.freezeOverBreak(jetSpeed, air[2], rho, o.exitViscosityPaS, c.thermalDiffusivityM2PerS,
+                    Filament.SURFACE_TENSION_N_PER_M, m.temperatureC(), Magma.glassTransitionC(m.silicaWt(), o.residualWaterWt), airC);
+            o.columnHairKgPerS = ratio < 1 ? glass : 0;
+        }
         o.columnGrainMedianM = columnMedian;
         o.columnGasKgPerS = columnGas;
         o.columnWaterKgPerS = columnWater;
@@ -444,7 +449,7 @@ public final class Conduit {
         o.ashKgPerS = Math.max(0, up * (1 - r.collapseShare()) - falling);
         // the glass is among the finest of the column: it goes up in the buoyant share, and the fall-back (the coarsest) takes none
         o.glassKgPerS = Math.min(o.ashSolidsKgPerS(), Math.max(0, o.columnGlassKgPerS) * (1 - r.collapseShare()));
-        o.hairKgPerS = o.exitViscosityPaS >= HAIR_MIN_VISCOSITY_PA_S ? o.glassKgPerS : 0;
+        o.hairKgPerS = o.columnGlassKgPerS > 0 ? o.glassKgPerS * Math.clamp(o.columnHairKgPerS / o.columnGlassKgPerS, 0, 1) : 0;
         o.plumeHeightM = r.topM();
         o.neutralHeightM = r.neutralM();
         return o;

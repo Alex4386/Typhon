@@ -51,11 +51,13 @@ public final class VentOutput {
     /**
      * Pele's hair and tears (kg/s): the fluid (not brittle) fragments finer than {@link Conduit#GLASS_MAX_M} that the
      * buoyant column carries. A part of the ash's solids ({@link #ashSolidsKgPerS}), not added to it. {@link #hairKgPerS}
-     * of it is hair, where the exit viscosity is at or above {@link Conduit#HAIR_MIN_VISCOSITY_PA_S}; the rest is tears.
+     * of it is hair, the share whose ligaments freeze before they break ({@link Filament}); the rest is tears.
      */
     public double glassKgPerS, hairKgPerS;
     /** The glass in what leaves the vent into the column (kg/s of solids), before the column splits it ({@link Conduit#column}). */
     public double columnGlassKgPerS;
+    /** Of {@link #columnGlassKgPerS}, what is drawn out as hair (kg/s): each slot's glass where {@link Filament} says it freezes first. */
+    public double columnHairKgPerS;
     /** Where the umbrella spreads, H_b above the vent (m; 0 without a buoyant column). */
     public double neutralHeightM;
     /** Pyroclastic density currents: column collapse and dome collapse (kg/s). */
@@ -169,6 +171,7 @@ public final class VentOutput {
         glassKgPerS *= factor;
         hairKgPerS *= factor;
         columnGlassKgPerS *= factor;
+        columnHairKgPerS *= factor;
         pdcKgPerS *= factor;
         domeCollapseKgPerS *= factor;
         columnKgPerS *= factor;
@@ -231,6 +234,7 @@ public final class VentOutput {
         glassKgPerS += weight * o.glassKgPerS;
         hairKgPerS += weight * o.hairKgPerS;
         columnGlassKgPerS += weight * o.columnGlassKgPerS;
+        columnHairKgPerS += weight * o.columnHairKgPerS;
         pdcKgPerS += weight * o.pdcKgPerS;
         domeCollapseKgPerS += weight * o.domeCollapseKgPerS;
         columnKgPerS += weight * o.columnKgPerS;
