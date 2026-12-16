@@ -214,10 +214,36 @@ public final class WorldRuntime implements AutoCloseable {
         plumbing.terrain(terrain);
         plumbing.atmosphere(atmosphere);
         // a vent's own column is not one the surface model samples: asked for here, read by a later serve (products P14c)
-        plumbing.standingWater((x, z) -> {
-            if (reads.cached(x, z)) return reads.water(x, z);
-            reads.request(x, z, HostWorld.UNKNOWN);
-            return 0;
+        plumbing.standingWater(new PlumbingWorld.StandingWater() {
+            @Override
+            public int blocks(int x, int z) {
+                if (reads.cached(x, z)) return reads.water(x, z);
+                reads.request(x, z, HostWorld.UNKNOWN);
+                return 0;
+            }
+
+            @Override
+            public int floorY(int x, int z) {
+                if (reads.cached(x, z)) return reads.floorY(x, z, HostWorld.UNKNOWN);
+                reads.request(x, z, HostWorld.UNKNOWN);
+                return HostWorld.UNKNOWN;
+            }
+
+            // a crater lake's water the vent took (products P15b): the top block goes in the feature share, and the reads hold
+            // the column one block shallower until the world's own change comes back
+            @Override
+            public boolean drain(int x, int z) {
+                if (!reads.cached(x, z) || reads.state(x, z) != HostWorld.STATE_OPEN) return false;
+                int floor = reads.floorY(x, z, HostWorld.UNKNOWN), water = reads.water(x, z);
+                if (floor == HostWorld.UNKNOWN || water <= 0) return false;
+                if (writes.allowance(BlockWriter.FEATURE) <= 0) {
+                    writes.unmet(BlockWriter.FEATURE, 1);
+                    return false;
+                }
+                writes.place(BlockWriter.FEATURE, x, floor + water, z, me.alex4386.typhon.core.platform.BlockKind.AIR, BlockWriter.MODE_DRY);
+                reads.update(x, z, floor, water - 1, reads.surfaceKind(x, z));
+                return true;
+            }
         });
         heat.bottom(plumbing);
         this.lava = store == null ? new LavaWorld(reads) : new LavaWorld(reads, store);

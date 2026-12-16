@@ -219,7 +219,7 @@ public final class StyleSolver {
     public record Holds(VentEnvironment env, double minAquiferKgPerS, double maxAquiferKgPerS) {
         /** Whether the configuration keeps its outcome in the surroundings {@code now}. */
         public boolean covers(VentEnvironment now) {
-            if (now == null || now.waterDepthM() != env.waterDepthM() || !now.air().equals(env.air())) return false;
+            if (now == null || now.waterDepthM() != env.waterDepthM() || now.weirHeadM() != env.weirHeadM() || !now.air().equals(env.air())) return false;
             double q = Math.max(0, now.aquiferInflowKgPerS());
             return q >= minAquiferKgPerS && q <= maxAquiferKgPerS;
         }

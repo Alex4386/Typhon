@@ -2611,7 +2611,115 @@ public final class Plumbing {
         // a pipe meets the lava over its vent column, a fissure's slots each the mean over their own columns
         boolean pipe = c.segments().isEmpty();
         return new VentEnvironment(water, aquifer, air(c, water, domain)).withPond(pipe ? pond(world.lava.depthM(c.ventX, c.ventZ)) : 0,
-                pipe ? null : pond(c.perSegment(domain.scale.metresPerBlock(), world.lava))).withAquiferDepth(wetted);
+                pipe ? null : pond(c.perSegment(domain.scale.metresPerBlock(), world.lava))).withAquiferDepth(wetted)
+                .withRimHead(water > 0 ? rimHeadM(c.ventX, c.ventZ, domain) : Double.NaN);
+    }
+
+    /**
+     * The standing water's head over the rim it runs over to reach a vent (m; products P15b): its surface over the spill level
+     * of the depression the vent lies in (the terrain's filled ground, G5). On open ground the spill level is the vent's own
+     * floor and the head the depth over it. Where the spill level is at or above the water's surface, the depression holds a
+     * closed lake: its water runs in over the vent's own edge, and the head is the depth over the vent (NaN). NaN where the
+     * floor or the ground is not known yet.
+     */
+    double rimHeadM(int x, int z, ScaleDomain domain) {
+        int blocks = world.waterBlocks(x, z), floor = world.waterFloorY(x, z);
+        if (blocks <= 0 || floor == me.alex4386.typhon.core.platform.HostWorld.UNKNOWN || world.terrain == null) return Double.NaN;
+        world.terrain.require(x - 1, z - 1, x + 1, z + 1);
+        double spill = world.terrain.filledY(x, z), surface = floor + 1 + blocks;
+        if (!(spill == spill) || spill >= surface) return Double.NaN;
+        return domain.scale.blocksToMetres(surface - Math.max(spill, floor + 1));
+    }
+
+    /** Whether the water over a vent is a closed lake: the spill level of its depression at or above the water's surface. */
+    private boolean closedLake(int x, int z) {
+        int blocks = world.waterBlocks(x, z), floor = world.waterFloorY(x, z);
+        if (blocks <= 0 || floor == me.alex4386.typhon.core.platform.HostWorld.UNKNOWN || world.terrain == null) return false;
+        double spill = world.terrain.filledY(x, z);
+        return spill == spill && spill >= floor + 1 + blocks;
+    }
+
+    /**
+     * Most columns a closed lake is counted over (performance bound, flag): water reaching further is taken as the sea, whose
+     * water the vent does not run out of.
+     */
+    static final int LAKE_COLUMNS = 4096;
+    /** Stream of {@link me.alex4386.typhon.core.StateHash} for the order of a lake's columns of the same height. */
+    private static final int LAKE_TIE = 15;
+    /** Water blocks taken out of closed crater lakes since this was made, for tests and the books. */
+    public long lakeBlocksTaken;
+
+    /**
+     * The water a vent draws from a closed crater lake (products P15b): the weir's inflow over the step is owed against the
+     * lake's water, the blocks standing in the depression as the world reads hold them. Each whole block's mass owed takes a
+     * block away through the block writer: the top block of the column whose water stands highest, ties by
+     * {@link me.alex4386.typhon.core.StateHash#unit}. What other paths take (boiling off, deposits filling it) shows in the
+     * reads and is not owed twice. When the water over the vent is gone the vent is dry.
+     */
+    private void takeLake(ConduitState c, VentOutput out, double dtS, ScaleDomain domain) {
+        double inflow = Math.max(0, out.rimWaterKgPerS) * dtS;
+        if (!(inflow > 0) || !closedLake(c.ventX, c.ventZ)) {
+            c.lakeOwedKg = 0;
+            return;
+        }
+        double blockKg = config.waterDensityKgPerM3 * domain.scale.cubicMetresPerBlock();
+        c.lakeOwedKg += inflow;
+        if (c.lakeOwedKg < blockKg) return;
+        // the lake: the columns of standing water joined to the vent's, as the reads hold them
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet seen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        it.unimi.dsi.fastutil.longs.LongArrayList lake = new it.unimi.dsi.fastutil.longs.LongArrayList(), queue = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        it.unimi.dsi.fastutil.ints.IntArrayList top = new it.unimi.dsi.fastutil.ints.IntArrayList(), floors = new it.unimi.dsi.fastutil.ints.IntArrayList();
+        long start = me.alex4386.typhon.core.platform.Keys.column(c.ventX, c.ventZ);
+        queue.add(start);
+        seen.add(start);
+        for (int i = 0; i < queue.size(); i++) {
+            long k = queue.getLong(i);
+            int x = me.alex4386.typhon.core.platform.Keys.columnX(k), z = me.alex4386.typhon.core.platform.Keys.columnZ(k);
+            int floor = world.waterFloorY(x, z);
+            if (floor == me.alex4386.typhon.core.platform.HostWorld.UNKNOWN) return; // not read yet: owed until it is
+            int blocks = world.waterBlocks(x, z);
+            if (blocks <= 0) continue; // the shore
+            lake.add(k);
+            top.add(floor + blocks);
+            floors.add(floor);
+            if (lake.size() > LAKE_COLUMNS) {
+                c.lakeOwedKg = 0; // the sea
+                return;
+            }
+            for (int d = 0; d < 4; d++) {
+                long n = me.alex4386.typhon.core.platform.Keys.column(x + (d == 0 ? 1 : d == 1 ? -1 : 0), z + (d == 2 ? 1 : d == 3 ? -1 : 0));
+                if (seen.add(n)) queue.add(n);
+            }
+        }
+        // what the lake does not hold was never there to take (a long step draws past its last block)
+        long blocksLeft = 0;
+        for (int i = 0; i < lake.size(); i++) blocksLeft += top.getInt(i) - floors.getInt(i);
+        c.lakeOwedKg = Math.min(c.lakeOwedKg, blocksLeft * blockKg);
+        double[] tie = new double[lake.size()];
+        java.util.PriorityQueue<Integer> order = new java.util.PriorityQueue<>((a, b) -> top.getInt(a) != top.getInt(b)
+                ? Integer.compare(top.getInt(b), top.getInt(a)) : Double.compare(tie[a], tie[b]));
+        for (int i = 0; i < lake.size(); i++) {
+            tie[i] = lakeTie(lake.getLong(i), top.getInt(i));
+            order.add(i);
+        }
+        while (c.lakeOwedKg >= blockKg && !order.isEmpty()) {
+            int best = order.poll();
+            long k = lake.getLong(best);
+            if (!world.drainWater(me.alex4386.typhon.core.platform.Keys.columnX(k), me.alex4386.typhon.core.platform.Keys.columnZ(k))) return;
+            top.set(best, top.getInt(best) - 1);
+            c.lakeOwedKg -= blockKg;
+            lakeBlocksTaken++;
+            if (top.getInt(best) > floors.getInt(best)) {
+                tie[best] = lakeTie(k, top.getInt(best));
+                order.add(best);
+            }
+        }
+    }
+
+    /** The order of a lake's columns whose water stands equally high: by {@link me.alex4386.typhon.core.StateHash#unit} of the block. */
+    private double lakeTie(long column, int topY) {
+        return me.alex4386.typhon.core.StateHash.unit(uid, me.alex4386.typhon.core.platform.Keys.columnX(column), topY,
+                me.alex4386.typhon.core.platform.Keys.columnZ(column), LAKE_TIE);
     }
 
     /**
@@ -2904,6 +3012,8 @@ public final class Plumbing {
             world.water.withdrawKg(c.ventX, c.ventZ, env.aquiferInflowKgPerS() * eruptingS, WaterBudget.Use.CONDUIT);
         // the water's work on the magma goes off as discrete explosions where it meets the magma (products P14b)
         phreatomagmatic(c, out, dtS, eruptingS, env, domain);
+        // the water it drew from a closed crater lake is gone from the lake (products P15b)
+        takeLake(c, out, dtS, domain);
         // the wall loss of the flowing conduit warms the columns it crosses: a pipe its vent's, each segment of a fissure its own,
         // from that column's ground down to the conduit's base, which is the same for all (the body or dike that feeds it)
         int y0 = wallBaseY(c, domain);

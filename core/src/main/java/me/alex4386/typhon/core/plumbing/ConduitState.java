@@ -130,6 +130,11 @@ public final class ConduitState implements MagmaFeed {
      */
     public double umbrellaAgeS;
     /**
+     * Water the vent drew from the closed crater lake over it and has not yet taken out of the lake's blocks (kg, under one
+     * block's mass; products P15b). Not saved: what is lost on a reload is under a block.
+     */
+    double lakeOwedKg;
+    /**
      * A guided eruption's targets: the style asked for (null: none), the mass rate asked for (NaN: the
      * solver's choice), and the duration it is sized for, counted like {@code system.eruptionElapsedS}
      * (NaN: no target; infinite: until stopped).

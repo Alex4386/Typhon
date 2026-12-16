@@ -372,7 +372,7 @@ public final class Conduit {
             // and expands to the air at the water's surface. The share the water fragments falls with the work it can do:
             // each expansion's share is scaled by its peak work over that of the same water let out at the air (flag; the
             // old e^(-h/L) suppression is gone).
-            double weir = weirKgPerS(c, shape.rimM(), waterDepth);
+            double weir = weirKgPerS(c, shape.rimM(), Math.max(0, env.weirHeadM()));
             double waterFlux = weir + aquifer;
             double ratio = waterFlux / erupted;
             o.rimWaterKgPerS = weir;
@@ -637,7 +637,9 @@ public final class Conduit {
 
     /**
      * Standing water running over a submerged vent's rim into the conduit (kg/s): critical flow over a broad-crested weir of
-     * the rim's length b under the water's depth h (flag: the water's speed of approach and the rim's shape are left out).
+     * the rim's length b under the water's head h (flag: the water's speed of approach and the rim's shape are left out). The
+     * head is {@link VentEnvironment#weirHeadM}: the water's surface over the spill level of the depression the vent lies in,
+     * else the depth over the vent (products P15b). The confining pressure stays the depth over the vent.
      */
     static double weirKgPerS(ConduitConfig c, double rimM, double depthM) {
         if (!(depthM > 0) || !(rimM > 0)) return 0;
@@ -695,7 +697,7 @@ public final class Conduit {
             rim = 0;
             for (int i = 0; i < widths.length; i++) rim += Shape.slot(in.fissure().lengthsM()[i], widths[i], 1).rimM();
         }
-        double weir = weirKgPerS(in.config(), rim, depth);
+        double weir = weirKgPerS(in.config(), rim, Math.max(0, env.weirHeadM()));
         return MagmaWater.peak(waterConditions(in, m, env, ambient, weir, Math.max(0, env.aquiferInflowKgPerS()), env.air().pressurePa())
                 .quantised()).ratio();
     }

@@ -34,6 +34,16 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** Blocks of standing water over a column, 0 where nobody knows: a cached read, never a world read. */
     public interface StandingWater {
         int blocks(int x, int z);
+
+        /** The floor block under a column's water (Y), {@code HostWorld.UNKNOWN} where nobody knows: a cached read. */
+        default int floorY(int x, int z) {
+            return me.alex4386.typhon.core.platform.HostWorld.UNKNOWN;
+        }
+
+        /** Takes the top block of a column's water away through the block writer; false where it cannot now. */
+        default boolean drain(int x, int z) {
+            return false;
+        }
     }
 
     /** Lava standing in a column (m), crust included, 0 where there is none or nobody knows: never a world read. */
@@ -289,6 +299,21 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
 
     double waterDepthM(ScaleDomain domain, int x, int z) {
         return domain.scale.blocksToMetres(standing.blocks(x, z));
+    }
+
+    /** Blocks of standing water over a column, 0 where nobody knows. */
+    int waterBlocks(int x, int z) {
+        return standing.blocks(x, z);
+    }
+
+    /** The floor block under a column's standing water, {@code HostWorld.UNKNOWN} where nobody knows. */
+    int waterFloorY(int x, int z) {
+        return standing.floorY(x, z);
+    }
+
+    /** Takes the top block of a column's standing water away; false where it cannot now. */
+    boolean drainWater(int x, int z) {
+        return standing.drain(x, z);
     }
 
     void requestSurface(int x, int z) {
