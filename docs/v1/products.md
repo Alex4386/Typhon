@@ -4826,6 +4826,50 @@ As built, P15a (2026-12-17): the submerged jet.
   eruption, 0.44 had the mixed share no work). Under 30 m the weir floods it. Under 500 m it
   is quiet. A 4 wt% basalt under 400 m rises to about 195 m and falls back.
 
+As built, P15b (2026-12-17): products of a submerged vent.
+
+- `BombField`, under standing water:
+  - The floor throws nothing into the air. The fountain's and the bursts' clots are laid on
+    the floor within the vent's radius, as scoria (Head & Wilson 2003: within a few metres).
+  - The submarine fountain's solids are laid on the floor out to its run-out, thinning
+    linearly (a cone, flag). Hyaloclastite or scoria by `LavaRheology.rock` with the share
+    the water fragmented. `Pdc` runs the rest of the collapse (`currentSolidsKgPerS`).
+  - The column's fall-back leaves from the water's surface at the speed it passes it. Its
+    clasts crossed the water first, (u − u_s)/g by the mixed share: a chilled skin
+    2√(κ t). Wet: no red scoria; the wet slurry's share lands as tuff.
+  - Clasts that fall into water land under where they fell in.
+  - Books: launched = deposited (land and water) + splashed + airborne; the floor's waiting
+    mass counts as airborne.
+- Weir and crater lake (`Plumbing.rimHeadM`, `takeLake`):
+  - The weir's head is the water's surface over the spill level of the vent's depression
+    (G5). The confining pressure stays the depth over the vent.
+  - Spill level at or above the water: a closed lake. The water drawn is owed against its
+    blocks; each block's mass takes a block through the feature writer, from the column
+    standing highest, ties by `StateHash`. Water over more than 4096 columns is the sea.
+  - `StandingWater` gives the floor under the water and drains a block; the runtime writes
+    it in the feature share.
+- Paper's `VolcanoVentSurtseyan` is deleted.
+- Results (`SurtseyanLandformTest`, 40 m of sea, 5 m³/s, an hour a tick):
+  - The weir floods the vent (rim water some thousand times the magma): Hawaiian with a
+    trace of wet magma, not Surtseyan. P15a found the same under 30 m.
+  - The floor's clots pile over the vent; an island after 12 h, no standing water at the
+    vent after 13 h, Strombolian after. 4.8e11 kg of sea drawn (164 kg per kg erupted).
+  - No crater lake formed here: the vent's own column was filled first. The lake path is
+    covered by `CraterLakeTest` only.
+  - The groundwater under the island still wets the vent at about 1 %: the wet share does
+    not reach zero. The test asserts no standing water and a magmatic eruption instead.
+  - The cone is a narrow spire (410 m over the floor after 61 h): the dry Strombolian vent
+    piles its fall-back on few columns. Not looked into in P15b.
+- Tick guard `surtsey` (run alone, ceilings as they were) fails:
+  - the plumbing engine runs over 29 times in 1165 ticks, worst 8.1 ms: the manual hold's
+    conduit solves under water, in `SubmarineJet.mix` and `MagmaWater.mix` (IAPWS-97);
+  - the products engine once (`BombField.cell`, known from P14c), heat and gas once each.
+  - The rim head and the lake take no measurable time there.
+- Found, not fixed: `ConduitColumnTest.everyKilogramGoesSomewhere` and
+  `ExplosionCraterTest.oneExplosionOfATenMetreConduitIsInTheObservedRange` fail already
+  before P15b's plumbing commit, in code P15b did not change; likely since P15a (the
+  submarine fountain is in `pdcKgPerS`, not in `columnKgPerS`; the wet work changed).
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
