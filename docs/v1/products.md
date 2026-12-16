@@ -3427,6 +3427,100 @@ As built: test rewrites (2026-12-16, owner decision 6):
   - The check is now a bound over the run: the pressure stays within a tenth of the start (a
     chosen test tolerance), and the radius moved both ways. Passes.
 
+As built: surge loft (2026-12-16, owner decision of the same day):
+
+- The surge lofted 82–98 % of a column collapse. Published shares are well below that (notes in
+  `typhon-papers`, `coPDC-lofted-share-notes.md`):
+
+  | Case | Lofted share of the PDC's solids |
+  |---|---|
+  | Dome-collapse PDCs | 4–30 % (Engwell & Eychenne 2016) |
+  | Collapsing columns, simulated | 5–8 % (Neri 2003); 10–35 % (Neri 2002) |
+  | Ignimbrites, field | 20–40 % |
+  | Campanian Ignimbrite | 55–65 % |
+
+  Only grains finer than about 90 µm loft in the field.
+- Papers read in full for this step: Neri et al. 2002, Doyle et al. 2010 (eq. 1 again), Engwell &
+  Eychenne 2016; Neri et al. 2003 and Dellino et al. 2019 earlier.
+
+What changed (`afe407fd`):
+
+- Size classes. A phase's clasts are three classes from the column's log-normal sizes: finer than
+  90 µm, 90 µm to 2 mm, coarser than 2 mm. Each class has its share and its median diameter
+  (`Pdc.sizeClasses`, weights `W_FINE`, `W_ASH`, `W_LAPILLI` and their `_D`). Where no sizes are
+  known, one class of 0.25 mm (Kelfoun's field size, flag).
+  - The surge holds its clasts by class; the dense layer carries the classes as tracers. What rises
+    from the dense layer (φm) takes the classes it holds there.
+- Settling. Each class falls at its terminal velocity at the cell's gas
+  (`DiluteLayer.terminalSpeed`): the slowest of Stokes, the intermediate law and Newton with the
+  clasts' Cd (`clast.drag`, 1) and ρg under the root, Doyle et al. 2010 eq. 1. Doyle et al. use the
+  Newton law alone, a high-Reynolds speed; for fine ash it is 40 times too fast, so Stokes governs
+  there. The gas's viscosity is air's at the cell's temperature.
+  - Kelfoun's eq. 14 (Cd 32, ρs under the root) is no longer the solver's. 0.25 mm now settles at
+    about 2 m/s, against 0.35 m/s before. The flux keeps Kelfoun's form, φs = (ρs − ρg) w, split
+    over the classes by their share of the clasts.
+- Lift-off. Only the classes finer than 90 µm rise with the cloud; the coarser ones fall out into
+  the dense layer where it lifts (`DiluteLayer.LOFT_CUT_M`, `fallOut`; chosen, flagged). A surge
+  cell with no clasts left lifts off too: it is gas, and its density stays above the air's only
+  by the scheme's diffusion. Without that rule such cells lingered until the solver's time limit.
+- Order within a step: the risen mixture joins first, then settling is worked out, then the air
+  comes in. Before, the air swelled the surge first and slowed its settling.
+- Entrainment: E is held at or below 0.67, the largest Dellino et al. 2019 measured. The fit gave
+  0.96 at Ri0 0.25, where the collapse enters thin and fast on the ring.
+- Published passages: the suspension's clast-mass-weighted terminal velocity and diameter at the
+  surge's peak (`DenseLayer.Result.surgeSettlingMPerS`, `surgeDiameterM`) replace Kelfoun's speed
+  at the phase's single dp. The co-PDC plume's clasts are the lofting classes' diameter.
+
+The task asked to split the column collapse between the dense layer and the surge after Neri 2002.
+The full text does not support a fixed split:
+
+- Its 70–80 wt% is the share of a collapsing column that goes into the density current as a
+  whole, against 20–30 wt% that convects (mostly the phoenix column's fines).
+- The fountain is well mixed (no fine/coarse separation in it). Inside the current, the 500 µm
+  grains gather in a basal layer about 15 m thick. That is the dense layer forming by
+  sedimentation, as Doyle et al. 2010 model it.
+- So no split is imposed. The collapse still enters the surge, and the coarse classes now settle
+  into the dense layer within the first cells.
+
+Lofted shares the tests give now (solids lofted over solids collapsed):
+
+| Test | Lofted | Before |
+|---|---|---|
+| `PlumbingPdcTest`, partial Plinian collapse (0.5 mm, σφ 2) | 10.8 % (2.30e8 of 2.13e9 kg) | not printed (an earlier check failed) |
+| `PlumbingPdcTest`, Pelean column collapse | 1.3 % (2.51e6 of 1.97e8 kg) | 98 % |
+| `PdcCoPlumeTest` | 10.8 % (5.18e9 of 4.80e10 kg) | 99.8 % |
+| `EdificePdcTest` (no sizes: one 0.25 mm class) | 0 (1.998e8 of 2e8 kg booked) | over half (its check failed) |
+
+- The 0.5 mm, σφ 2 distribution has 10.8 % finer than 90 µm, so that collapse lofts all its fines.
+  This is within the dome-collapse and simulated-column ranges. It is below the ignimbrite range,
+  whose deposits are finer.
+- With the fall-out turned off (tried, not kept) the partial collapse still lofts 96 %. The
+  near-vent surge goes buoyant within seconds, before the coarse classes settle. The cut is what
+  holds the share down.
+
+Tests (core, the `products.pdc` package, `PlumbingPdcTest`, `PlumbingEdificeTest`): 71 run, 5 fail.
+
+- Now pass: `PlumbingPdcTest` "most of it rests on the ground", the partial collapse's surge ash
+  beyond the dome's deposit (62 against 27 blocks), the glass ("some held": 10 of 24 broke),
+  the slow and fast worker run; `EdificePdcTest`; `DiluteLayerTest` "every book is used".
+- Cost: 20 ns per cell-substep on P11a's cone run (was 37–39 ns): the surge empties sooner.
+- Still failing, for the owner (not rewritten):
+  - `DiluteLayerTest` steady plastic flow: its sensor lofts what rises from the flow, in one 0.25 mm
+    class. That class is coarser than the cut, so nothing lofts (0 / 0). It passes with the
+    fall-out off (23.3 against 23.9), but then the collapses loft 96 %.
+  - `DiluteLayerTest` ridge: with real settling the 0.25 mm surge is near neutral at the foot (ρs
+    1.01 against ρa 1), so its head v²/2g′ is 304 m. Neither the 152 m nor the 1170 m ridge is
+    crossed. Before, the 240 m one was crossed (failed the other way).
+  - `DiluteLayerTest` bend: no cell past the outer bank has surge only. One 0.25 mm class at its
+    terminal speed settles within seconds. It failed before too (the surge lofted first).
+  - `PlumbingPdcTest` trees and "ops still wait": each tree under a passage should also get a heat
+    op. The surge now reaches farther and its fringe cools below 60 °C, so `TreeFall.heat` gives
+    none there (5808 of 5904 and 7360 of 7392 columns). This is physics: the checks assume every
+    passage is hot.
+- The ridge, bend and steady checks use Kelfoun's single 0.25 mm size, which his Cd 32 let settle
+  slowly. With real speeds they need sizes finer than the cut, or a rewrite. The owner decides.
+- Not run: the full core suite, the tick guard, the Fabric game tests.
+
 ### P13: PDC effects and display
 
 - Goal: what a PDC does to trees, buildings and entities.

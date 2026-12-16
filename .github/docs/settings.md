@@ -101,7 +101,7 @@ Every setting is looked up through four layers:
 | `clast.sigmaPhi` | 2 | phi | live | volcano | Spread of the log-normal fragment sizes. |
 | `clast.bombSize` | 0.064 | m | live | volcano | Size above which a fragment counts as a bomb. |
 | `clast.density` | 1500 | kg/m³ | live | volcano | Density of the fragments; also what turns erupted mass into blocks owed to the world. |
-| `clast.drag` | 1 | ratio | live | volcano | Drag coefficient of a flying fragment. |
+| `clast.drag` | 1 | ratio | live | volcano | Drag coefficient of a flying fragment, and of the coarse clasts settling out of a surge. |
 | `clast.heatCapacity` | 1200 | J/kg/K | live | volcano | Specific heat of the fragments. |
 | `clast.heatTransfer` | 700 | W/m²/K | live | volcano | Heat a flying fragment loses per area and kelvin. |
 | `column.windEntrainment` | 0.5 | ratio | live | volcano | How fast the column draws in air from a cross wind, as a share of the wind (Bursik 2001; 0.3 to 1 in the literature). |
