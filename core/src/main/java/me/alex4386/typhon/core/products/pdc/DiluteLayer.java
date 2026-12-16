@@ -178,7 +178,7 @@ public final class DiluteLayer {
     /**
      * Terminal velocity (m/s) of a clast of {@code diameterM} in gas of {@code gasDensity} and {@code gasViscosity}: the
      * slowest of Stokes's {@code (ρp − ρg) g d² / (18 μ)}, the intermediate law {@code d (4 g² (ρp − ρg)² / (225 μ ρg))^⅓}
-     * (Bonadonna et al. 1998 eq. 2, as {@code TephraFall}) and Newton's {@code √(4 (ρp − ρg) g d / (3 Cd ρg))} (Doyle et al.
+     * (Bonadonna et al. 1998 eq. 3, as {@code TephraFall}) and Newton's {@code √(4 (ρp − ρg) g d / (3 Cd ρg))} (Doyle et al.
      * 2010 eq. 1, read; Cd 1 there after Woods &amp; Bursik 1991). Each law overestimates outside its regime, so the slowest
      * holds. Doyle et al. used the Newton law alone, a high-Reynolds speed; for 30 µm ash it is 40 times the Stokes speed.
      * 0 where the clasts are not denser than the gas.
