@@ -3373,6 +3373,22 @@ Failing now, not tuned (owner questions):
 - The ridge, bend and "every book" checks describe Kelfoun's surge without entrainment. Whether to
   rewrite them for the new behaviour is the owner's call.
 
+As built: T₀ as a setting (2026-12-16, owner decision 5):
+
+- The dense layer's constant retarding stress T₀ is the volcano setting `pdc.retardingStress`
+  (live, 5 kPa, 5–50 kPa). The range is the fits Ogburn & Calder 2017 report; they say T₀ cannot
+  be estimated from volume. Documented in `.github/docs/settings.md`.
+- How it gets there: `ConduitConfig.pdcRetardingStressPa`, read at each step, goes into a phase's
+  weights as `Pdc.W_T0`. A phase uses its mass-weighted value; a phase with none (tests) uses
+  `DenseLayer.RETARDING_STRESS_PA`, the same 5 kPa.
+- ζ stays the constant 0.01.
+- Still **verify**: Kelfoun et al. 2009 and Kelfoun 2011 are not read. The row in
+  `subsurface-design.md` 2.12 says so.
+- Still flagged, not changed: only T₀ / ρd acts, Kelfoun fitted with ρd 1600 kg/m³ and ours is
+  half the clast density (see the open owner questions above).
+- Below the range: Ogburn & Calder's best fits for Soufrière Hills run 2–26 kPa, and Kelfoun et
+  al. 2017's 5 November set uses 2.5 kPa. The setting does not reach them.
+
 ### P13: PDC effects and display
 
 - Goal: what a PDC does to trees, buildings and entities.

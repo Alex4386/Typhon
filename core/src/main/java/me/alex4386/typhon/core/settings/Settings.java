@@ -392,6 +392,16 @@ public final class Settings {
     public static final Setting BOMBS_APPARENT_HIT_AREA = register(Setting.toggle("bombs.apparentHitArea", Scope.WORLD, true,
             "Whether bombs hit a player's block as 1 m² and players at their real size, instead of at the world's scale"));
 
+    /**
+     * Constant retarding stress T₀ of a pyroclastic density current's dense layer (products P12). 5 kPa is the value
+     * Kelfoun et al. 2009 fitted to Tungurahua 2006 (cited by Kelfoun et al. 2017, read; Kelfoun 2009 and 2011 not
+     * read: flagged verify). It cannot be estimated from volume; fits run 5–50 kPa, larger and thicker flows higher
+     * (Ogburn &amp; Calder 2017, read). The range is theirs.
+     */
+    public static final Setting PDC_RETARDING_STRESS = register(Setting.number("pdc.retardingStress",
+            Apply.LIVE, Scope.VOLCANO, 5_000, 50_000, 5_000, "Pa",
+            "Stress that holds back the dense base of a pyroclastic density current: higher, it stops sooner and thicker"));
+
     /** History a Gaia site is run through before players meet it: a boundary condition. */
     public static final Setting GAIA_SITE_AGE = register(Setting.number("gaia.siteAge",
             Apply.LIVE, Scope.WORLD, 0, 1e9, 10_000, "yr",

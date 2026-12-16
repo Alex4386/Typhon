@@ -207,11 +207,12 @@ public final class Pdc implements PdcListener {
      * the liquid water in the collapsing core per kg of its solids ({@code W_SURGE_AIR}, {@code W_SURGE_LIQUID}; the rest of
      * what the surge carries is magmatic vapour), and the column's cross-wind entrainment β, the clasts' drag coefficient and
      * the umbrella's shape λ. The share of clasts with pores ({@code W_VESICULAR}: 1 where the output's porosity is above 0),
-     * the ones that make steam in water (products plan P12d).
+     * the ones that make steam in water (products plan P12d). The dense layer's retarding stress T₀ (Pa) as the volcano's
+     * {@code pdc.retardingStress} said at each step ({@code W_T0}; 0 where none was given: {@link DenseLayer#RETARDING_STRESS_PA}).
      */
     static final int W_HEIGHT = 0, W_TEMP = 1, W_DENSITY = 2, W_HEAT = 3, W_SILICA = 4, W_LAPILLI = 5, W_COLUMN = 6, W_SURGE_KG = 7,
             W_SURGE_M3 = 8, W_SURGE_C = 9, W_SURGE_H = 10, W_FINE_M = 11, W_SURGE_AIR = 12, W_SURGE_LIQUID = 13, W_BETA = 14, W_DRAG = 15,
-            W_LAMBDA = 16, W_VESICULAR = 17, WEIGHTS = 18;
+            W_LAMBDA = 16, W_VESICULAR = 17, W_T0 = 18, WEIGHTS = 19;
     /** The column's constants where a phase is given none (the tests' dense-only phases): the defaults. */
     private static final ConduitConfig DEFAULTS = new ConduitConfig();
     /** Clasts coarser than this are lapilli (m): 2 mm. */
@@ -659,6 +660,7 @@ public final class Pdc implements PdcListener {
         w[W_BETA] = config.columnWindEntrainment;
         w[W_DRAG] = config.clastDragCoefficient;
         w[W_LAMBDA] = config.umbrellaShape;
+        w[W_T0] = config.pdcRetardingStressPa;
         w[W_VESICULAR] = out.porosity > 0 ? 1 : 0;
         if (col != null && columnSolids > 0 && col.collapseDensity() > 0 && col.collapseSolidsShare() > 0 && col.collapseTemperatureK() > 0) {
             double share = columnSolids / rate, solids = Math.min(1, col.collapseSolidsShare());
@@ -745,6 +747,7 @@ public final class Pdc implements PdcListener {
         w[W_BETA] = DEFAULTS.columnWindEntrainment;
         w[W_DRAG] = DEFAULTS.clastDragCoefficient;
         w[W_LAMBDA] = DEFAULTS.umbrellaShape;
+        w[W_T0] = DEFAULTS.pdcRetardingStressPa;
         // the clasts have pores, as the defaults' fragmentation porosity (flag)
         w[W_VESICULAR] = 1;
         add(uid, vent, x, y, z, scale, dtS, rateKgPerS, w, null);
@@ -1451,7 +1454,7 @@ public final class Pdc implements PdcListener {
             DenseLayer.Input din = new DenseLayer.Input(s.square.nx, s.square.nz, cellM, s.square.originX, s.square.originZ, s.ground, s.water,
                     in.denseKg() / duration, duration, cx, cz, DenseLayer.ringRadiusM(cellM), DenseLayer.entrySpeed(in.denseFallM()), in.bulkDensity(),
                     in.w(W_TEMP), in.w(W_DENSITY),
-                    in.w(W_SILICA), DenseLayer.RETARDING_STRESS_PA, DenseLayer.VELOCITY_COEFF, duration + MAX_FLOW_S, surge(s, duration), shore(s));
+                    in.w(W_SILICA), in.w(W_T0) > 0 ? in.w(W_T0) : DenseLayer.RETARDING_STRESS_PA, DenseLayer.VELOCITY_COEFF, duration + MAX_FLOW_S, surge(s, duration), shore(s));
             DenseLayer.Result flow = DenseLayer.solve(din);
             float[] dep = flow.depositM(), under = flow.underWaterM();
             double cellArea = cellM * cellM, rho = in.bulkDensity(), land = 0, water = 0;

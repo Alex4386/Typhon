@@ -54,6 +54,10 @@ public final class ConduitConfig implements Cloneable {
     /** Lava viscosity at which it piles up as a dome instead of flowing away (Pa·s). */
     public double domeViscosityPaS = 1e9;
 
+    // --- pyroclastic density current ---
+    /** Constant retarding stress T₀ of the dense layer (Pa) (Kelfoun et al. 2009 for Tungurahua 2006, verify; fits run 5–50 kPa). */
+    public double pdcRetardingStressPa = 5_000;
+
     // --- external water ---
     public double waterDensityKgPerM3 = WATER_DENSITY_KG_PER_M3;
     /** Share of the weir inflow 2πr·d·√(g d) that actually mixes with the magma. */
@@ -94,6 +98,7 @@ public final class ConduitConfig implements Cloneable {
         domeViscosityPaS = layer.get(Settings.CONDUIT_DOME_VISCOSITY);
         columnWindEntrainment = layer.get(Settings.COLUMN_WIND_ENTRAINMENT);
         umbrellaShape = layer.get(Settings.COLUMN_UMBRELLA_SHAPE);
+        pdcRetardingStressPa = layer.get(Settings.PDC_RETARDING_STRESS);
         waterAccessCoefficient = layer.get(Settings.CONDUIT_WATER_ACCESS);
         optimalWaterRatio = layer.get(Settings.CONDUIT_OPTIMAL_WATER_RATIO);
         waterSuppressionDepthM = layer.get(Settings.CONDUIT_WATER_SUPPRESSION_DEPTH);

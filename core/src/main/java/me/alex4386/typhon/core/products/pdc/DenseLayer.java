@@ -61,7 +61,8 @@ public final class DenseLayer {
      * a collapsing fountain, with a1 0 (confirmed as Kelfoun et al. 2017 cite it, read; Kelfoun et al. 2009 itself not
      * read). Also the T₀ of Kelfoun et al. 2017's fit to Merapi 26 October 2010 that the surge's constants
      * ({@link DiluteLayer}) come from. Fits run 5–50 kPa, larger and thicker flows higher; it cannot be estimated from
-     * volume (Ogburn &amp; Calder 2017, read). Only T₀ / ρ acts.
+     * volume (Ogburn &amp; Calder 2017, read). Only T₀ / ρ acts. The default of the volcano's {@code pdc.retardingStress},
+     * which a phase takes as its steps said it.
      */
     public static final double RETARDING_STRESS_PA = 5_000;
     /**
