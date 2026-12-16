@@ -4911,6 +4911,48 @@ As built, P15c (2026-12-17): pumice rafts in core.
   as `PUMICE`; drift and stranding; books and two runs bit for bit; merging and the bound;
   save and load; a raft over unloaded columns on the terrain and sea level).
 
+As built, P15d (2026-12-17): hosts.
+
+- New `products/RaftDisplay`, ticked by `WorldRuntime` after the density currents' display:
+  - a parcel is one block display of `Palette.placed(PUMICE)` (white concrete powder), a square
+    slab whose top is the water's surface;
+  - its area is the bulk volume afloat over 0.5 m (Jutzeler et al. 2014, flag); it shrinks as
+    clasts sink and goes when the parcel sinks or strands;
+  - keyframes follow the drift: a new motion when the parcel is a pixel off its keyframes, with
+    the velocity since it last moved. No display time dilation, so no new speed setting;
+  - foveation is the planner's (D4); the display's range is where it is a pixel wide, so small
+    rafts are only sent near.
+- `Displays.add(..., everyone)`: a display sent to players with the mod too. Rafts use it, since
+  the mod does not draw them.
+- Standable tops (D36). Checked in the 26.3 code:
+  - a shulker is solid to every entity while alive (`canBeCollidedWith`), on the client and on the
+    server. The server's `player.move` collides with it, so `verticalCollisionBelow` holds and
+    the player is on ground; vanilla clients stand on it without the mod;
+  - with no AI it does not teleport away from water (`teleportSomewhere` returns at once), its
+    motion is always zero, it cannot be pushed, and its position snaps to the block;
+  - it is allowed in peaceful; it is a monster, so it is kept out of the mob cap by
+    persistence-required;
+  - a boat ticks its own physics and is pushed; the happy ghast is solid only to a player above
+    it on the client, needs AI to stay, and is 4 blocks wide. Neither is used.
+  - `RaftDisplay` sets each player's tops (`DisplayViewer.tops`): the 3 × 3 blocks around the
+    feet whose middle a raft covers, at the block under the water's top, while the feet are at
+    the top or up to 8 blocks over it. None while swimming under it.
+  - Hosts keep an invisible, silent, invulnerable shulker with no AI in each, on the player's
+    thread, and remove the rest (Paper: the entity's scheduler where another region owns it).
+    Paper: not saved (`setPersistent(false)`). Fabric: vanilla cannot keep an entity out of the
+    save; a tagged top that loads again is discarded.
+  - `display.raftFooting` (on) turns them off.
+- Discoloured water: `DiscolouredWater` gives a new `WorldEffect.DISCOLOURED_WATER` every 5 ticks
+  over a vent whose submarine fountain falls back, out to its run-out, within a player's view.
+  Both hosts draw pale dust and bubble particles. The mod does not draw it: no protocol change
+  (the effect kind is a new ordinal in `EFFECTS`).
+- Tests: `RaftDisplayTest` (a raft is shown near a player and to the mod, not beyond its range;
+  the display follows the drift and goes ashore; tops under a player, none in the water, at the
+  edge only what the raft covers, none with the setting off); `RaftGameTest` (Fabric, both
+  runs: a player moved down by the server lands on the tops and is on ground; the shulkers stay
+  put in water and take no damage; a saved top is discarded; the tops go).
+- Not done: overlapping rafts at the same height may flicker (coplanar tops).
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
