@@ -147,15 +147,19 @@ public final class DenseLayer {
         }
     }
 
-    /** The surge's inputs of a phase with no surge source over standard air (see {@link Input}'s short constructor). */
+    /**
+     * The surge's inputs of a phase with no surge source over standard air (see {@link Input}'s short constructor): the
+     * clasts' specific heat the settings' default, the carried mass air.
+     */
     public static DiluteLayer.Input standardSurge(int nx, int nz, double cellM, float[] ground, double centreXM, double centreZM,
                                                   double temperatureC, double clastDensity) {
-        int ci = Math.min(nx - 1, Math.max(0, (int) Math.floor(centreXM / cellM)));
-        int ck = Math.min(nz - 1, Math.max(0, (int) Math.floor(centreZM / cellM)));
-        double rhoG = DiluteLayer.gasDensity(temperatureC, DiluteLayer.standardPressure(ground[ci + ck * nx]));
-        return new DiluteLayer.Input(DiluteLayer.standardAir(ground), rhoG, 0, 0, 0, clastDensity, DiluteLayer.FITTED_DIAMETER_M,
-                DiluteLayer.Params.MERAPI_26_OCTOBER);
+        return new DiluteLayer.Input(DiluteLayer.standardAir(ground), DiluteLayer.standardAirTemperature(ground), 0, 0, 0, temperatureC,
+                clastDensity, DiluteLayer.FITTED_DIAMETER_M, STANDARD_CLAST_HEAT, DiluteLayer.Params.MERAPI_26_OCTOBER, 0,
+                me.alex4386.typhon.core.physics.Column.C_AIR);
     }
+
+    /** The clasts' specific heat (J/kg/K) of {@link #standardSurge}: the settings' default. */
+    static final double STANDARD_CLAST_HEAT = new me.alex4386.typhon.core.physics.ConduitConfig().clastHeatCapacityJPerKgK;
 
     /**
      * One flow's record: deposited volume (m³), runout L and drop H (m) from the ring's centre, H/L, inundated area (m²) of
@@ -166,13 +170,15 @@ public final class DenseLayer {
     /**
      * Mass books (kg): in; deposited from the dense layer and from the surge (the traced part of what rests); under
      * water; lofted; left the domain; still flowing in either layer when time ran out. The surge's carried mass (no clasts)
-     * apart: in, lofted, left, and still aloft; each is also in the matching total.
+     * apart: in, lofted, left, and still aloft; each is also in the matching total. The air the surge took in
+     * ({@code entrainedKg}) is carried mass that came in on the way, not in {@code inKg} or {@code carriedInKg}.
      */
     public record Books(double inKg, double depositedKg, double surgeDepositedKg, double underWaterKg, double loftedKg, double leftKg,
-                        double flowingKg, double carriedInKg, double carriedLoftedKg, double carriedLeftKg, double carriedFlowingKg) {
-        /** in − (deposited + surge-deposited + under water + lofted + left + flowing). */
+                        double flowingKg, double carriedInKg, double carriedLoftedKg, double carriedLeftKg, double carriedFlowingKg,
+                        double entrainedKg) {
+        /** in + air taken in − (deposited + surge-deposited + under water + lofted + left + flowing). */
         public double imbalanceKg() {
-            return inKg - (depositedKg + surgeDepositedKg + underWaterKg + loftedKg + leftKg + flowingKg);
+            return inKg + entrainedKg - (depositedKg + surgeDepositedKg + underWaterKg + loftedKg + leftKg + flowingKg);
         }
     }
 
@@ -181,10 +187,11 @@ public final class DenseLayer {
      * (kg) that lifted off, the volume they filled (m³, the surge's thickness over the cell when it lifted), the clasts'
      * mass-weighted centre (m from the grid's corner, as {@link Input#centreXM}), the area of the cells that lofted (m²),
      * and the span over which they did (s after the phase began: from the start of the first step that lofted to the end
-     * of the last; NaN where nothing lofted).
+     * of the last; NaN where nothing lofted). Of the carried mass, the air the surge took in on the way (kg); the
+     * temperature of all that lofted (K: its heat over its heat capacity; NaN where nothing lofted).
      */
     public record Lofting(double solidsKg, double carriedKg, double volumeM3, double centreXM, double centreZM, double areaM2, double startS,
-                          double endS) {}
+                          double endS, double airKg, double temperatureK) {}
 
     /**
      * Per cell, by index: deposit thickness (m) and its temperature (NaN where none); peak dynamic pressure ½ ρ u²
@@ -211,6 +218,10 @@ public final class DenseLayer {
      *     as its vector. {@code surgeDensity} and {@code surgeThicknessM} stay the separate peaks.</li>
      * </ul>
      *
+     * <p>The surge's heat (air entrainment, Dellino et al. 2019), per cell: {@code surgePeakC}, its temperature (°C) at its
+     * pressure peak, the same step as its vector (NaN where never {@link #INUNDATED_M} thick); {@code surgeDepositC}, the
+     * mass-weighted temperature (°C) of the clasts that settled from it there (NaN where none did).
+     *
      * @param endS when the solver stopped (s)
      * @param substeps time steps taken
      */
@@ -218,8 +229,8 @@ public final class DenseLayer {
                          float[] flowZ, float[] arrivalS, float[] underWaterM, float[] surgeDepositM, float[] surgePressurePa,
                          float[] surgeX, float[] surgeZ, float[] surgeDensity, float[] surgeThicknessM, float[] surgeArrivalS,
                          float[] loftedKg, float[] loftedS, float[] underWaterSurgeM, float[] passageEndS, float[] peakThicknessM,
-                         float[] surgePassageEndS, float[] surgePeakDensity, float[] surgePeakThicknessM, Event event, Books books,
-                         Lofting lofting, Steam steam, double endS, long substeps) {}
+                         float[] surgePassageEndS, float[] surgePeakDensity, float[] surgePeakThicknessM, float[] surgePeakC,
+                         float[] surgeDepositC, Event event, Books books, Lofting lofting, Steam steam, double endS, long substeps) {}
 
     /**
      * Steam at the shore (products plan P12d), per water cell, from the solver steps in which the dense layer entered it: the
@@ -241,7 +252,7 @@ public final class DenseLayer {
         final double dx = in.cellM, area = dx * dx, rho = in.bulkDensity;
         final double t0 = in.retardingStressPa / rho, zeta = in.velocityCoeff;
         final DiluteLayer.Input sin = in.surge;
-        final DiluteLayer surge = new DiluteLayer(nx, nz, dx, sin);
+        final DiluteLayer surge = new DiluteLayer(nx, nz, dx, sin, in.temperatureC);
 
         // ground slope: sin α per axis and cos α of the steepest slope, central differences (one-sided at edges)
         double[] sx = new double[n], sz = new double[n], cosA = new double[n];
@@ -298,7 +309,8 @@ public final class DenseLayer {
         float[] sPeakP = new float[n], sX = new float[n], sZ = new float[n], sRho = new float[n], sH = new float[n], sArrival = new float[n];
         double[] under = new double[n], underSurge = new double[n], lofted = new double[n], loftedT = new double[n], loftedSolids = new double[n];
         double loftedM3 = 0, loftStartS = Double.NaN, loftEndS = Double.NaN;
-        float[] passEnd = new float[n], peakH = new float[n], sPassEnd = new float[n], sRhoAt = new float[n], sHAt = new float[n];
+        float[] passEnd = new float[n], peakH = new float[n], sPassEnd = new float[n], sRhoAt = new float[n], sHAt = new float[n], sCAt = new float[n];
+        Arrays.fill(sCAt, Float.NaN);
         Arrays.fill(peakC, Float.NaN);
         Arrays.fill(arrival, Float.NaN);
         Arrays.fill(sArrival, Float.NaN);
@@ -315,7 +327,7 @@ public final class DenseLayer {
             blastH = new float[n];
             Arrays.fill(blastS, Float.NaN);
         }
-        double inKg = 0, underKg = 0, leftKg = 0, loftedKg = 0, carriedInKg = 0, carriedLoftedKg = 0;
+        double inKg = 0, underKg = 0, leftKg = 0, loftedKg = 0, carriedInKg = 0, carriedLoftedKg = 0, airLoftedKg = 0, loftedHeat = 0, loftedCap = 0;
         double t = 0;
         long steps = 0;
         // a step never outruns a layer as deep as a cell is long (numerical bound for a still, filling source)
@@ -495,6 +507,9 @@ public final class DenseLayer {
                 if (surge.lifts(c)) {
                     double carried = surge.g[c] * area;
                     carriedLoftedKg += carried;
+                    airLoftedKg += surge.a[c] * area;
+                    loftedHeat += surge.q[c] * area;
+                    loftedCap += surge.capacityOf(c) * area;
                     loftedM3 += Math.max(0, surge.hs[c]) * area;
                     double kg = surge.remove(c) * area;
                     lofted[c] += kg;
@@ -521,6 +536,7 @@ public final class DenseLayer {
                         sZ[c] = (float) vz;
                         sRhoAt[c] = (float) rs;
                         sHAt[c] = (float) hsc;
+                        sCAt[c] = (float) (surge.temperatureK(c) - 273.15);
                     }
                 }
             }
@@ -537,7 +553,7 @@ public final class DenseLayer {
                         if (k > 0 && !in.water[c - nx]) hIn = Math.max(hIn, h[c - nx]);
                         if (k < nz - 1 && !in.water[c + nx]) hIn = Math.max(hIn, h[c + nx]);
                         double traced = Math.clamp(tr[c], 0, hc);
-                        double rate = rho * ((hc - traced) * shore.steamPerKg() + traced * shore.tracedSteamPerKg()) / dt;
+                        double rate = rho * ((hc - traced) * shore.steamPerKg() + traced * shore.tracedSteamPerKg(surge.settledK(c) - 273.15)) / dt;
                         if (rate > stPeak[c]) stPeak[c] = (float) rate;
                         if (hIn >= INUNDATED_M) {
                             double crit = shore.critical(c, hIn), ratio = rate / crit;
@@ -606,8 +622,10 @@ public final class DenseLayer {
         Arrays.fill(depC, Float.NaN);
         Arrays.fill(loftS, Float.NaN);
         double depKg = 0, surgeDepKg = 0, flowKg = 0, depVol = 0, carriedFlowKg = 0;
-        float[] underM = new float[n], underSurgeM = new float[n];
+        float[] underM = new float[n], underSurgeM = new float[n], sDepC = new float[n];
+        Arrays.fill(sDepC, Float.NaN);
         for (int c = 0; c < n; c++) {
+            if (surge.settledKg[c] > 0) sDepC[c] = (float) (surge.settledK(c) - 273.15);
             underM[c] = (float) under[c];
             underSurgeM[c] = (float) underSurge[c];
             carriedFlowKg += surge.g[c] * area;
@@ -670,10 +688,11 @@ public final class DenseLayer {
         // weighted by the clasts; by the whole mixture where it carried none
         Lofting lofting = new Lofting(loftedKg - carriedLoftedKg, carriedLoftedKg, loftedM3,
                 loftSolidsKg > 0 ? loftX / loftSolidsKg : loftAll > 0 ? loftAllX / loftAll : Double.NaN,
-                loftSolidsKg > 0 ? loftZ / loftSolidsKg : loftAll > 0 ? loftAllZ / loftAll : Double.NaN, loftCells * area, loftStartS, loftEndS);
+                loftSolidsKg > 0 ? loftZ / loftSolidsKg : loftAll > 0 ? loftAllZ / loftAll : Double.NaN, loftCells * area, loftStartS, loftEndS,
+                airLoftedKg, loftedCap > 0 ? loftedHeat / loftedCap : Double.NaN);
         return new Result(depM, depC, peakP, peakC, flowX, flowZ, arrival, underM, surgeM, sPeakP, sX, sZ, sRho, sH, sArrival, loftKg, loftS,
-                underSurgeM, passEnd, peakH, sPassEnd, sRhoAt, sHAt, event, new Books(inKg, depKg, surgeDepKg, underKg, loftedKg, leftKg, flowKg, carriedInKg, carriedLoftedKg,
-                surge.carriedLeftKg, carriedFlowKg), lofting,
+                underSurgeM, passEnd, peakH, sPassEnd, sRhoAt, sHAt, sCAt, sDepC, event, new Books(inKg, depKg, surgeDepKg, underKg, loftedKg, leftKg, flowKg,
+                carriedInKg, carriedLoftedKg, surge.carriedLeftKg, carriedFlowKg, surge.entrainedKg), lofting,
                 shore != null ? new Steam(stPeak, stRatio, blastS, blastRate, blastCrit, blastH) : null, t, steps);
     }
 

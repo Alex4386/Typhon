@@ -90,12 +90,24 @@ public final class Littoral {
     }
 
     /**
-     * What the solver needs at the shore: steam per kg of what enters water, of the dense layer's own part and of the part
-     * that settled from the surge (each 0 for clasts with no pores); the flow's temperature, clasts and their volume
-     * fraction for the critical rate; the air's pressure over each cell (Pa).
+     * What the solver needs at the shore: steam per kg of the dense layer's own part entering water; for the part that
+     * settled from the surge, steam per kg and kelvin above the water ({@code tracedSteamPerKgK}, its temperature varies as
+     * the surge takes in air) and the water's temperature (°C) (each 0 for clasts with no pores); the flow's temperature,
+     * clasts and their volume fraction for the critical rate; the air's pressure over each cell (Pa).
      */
-    public record Shore(double steamPerKg, double tracedSteamPerKg, double temperatureK, double bulkDensity, double solidsFraction,
+    public record Shore(double steamPerKg, double tracedSteamPerKgK, double waterC, double temperatureK, double bulkDensity, double solidsFraction,
                         double clastDensity, float[] pressurePa) {
+        /** Steam per kg of clasts that settled from the surge, entering water at {@code clastC} (eq. 6). */
+        public double tracedSteamPerKg(double clastC) {
+            return clastC > waterC ? tracedSteamPerKgK * (clastC - Math.min(waterC, BOILING_C)) : 0;
+        }
+
+        /** Steam per kg and kelvin of clasts of specific heat {@code heatCapacity} entering water at {@code waterC} (eq. 6). */
+        public static double steamPerKgK(double heatCapacity, double waterC) {
+            double tw = Math.min(waterC, BOILING_C);
+            return heatCapacity > 0 ? STEAM_EFFICIENCY * heatCapacity / (C_WATER * (BOILING_C - tw) + LATENT) : 0;
+        }
+
         /** The critical steam rate (kg m⁻² s⁻¹) at a cell under a dense layer {@code thicknessM} thick. */
         public double critical(int cell, double thicknessM) {
             return criticalRate(bulkDensity, solidsFraction, clastDensity, temperatureK, thicknessM, pressurePa[cell]);
@@ -103,7 +115,7 @@ public final class Littoral {
 
         /** Whether any of what enters water makes steam. */
         public boolean steams() {
-            return steamPerKg > 0 || tracedSteamPerKg > 0;
+            return steamPerKg > 0 || tracedSteamPerKgK > 0;
         }
     }
 }

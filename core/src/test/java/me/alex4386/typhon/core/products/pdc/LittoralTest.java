@@ -63,7 +63,9 @@ class LittoralTest {
         }
         float[] pressure = new float[n];
         Arrays.fill(pressure, (float) P_ATM);
-        Littoral.Shore shore = new Littoral.Shore(steamPerKg, steamPerKg, 900, DiluteLayerTest.RHO, 0.5, DiluteLayerTest.RHO_P, pressure);
+        // the part settled from the surge: the same steam per kg at 700 °C into water at 15 °C, per kelvin at its own temperature
+        Littoral.Shore shore = new Littoral.Shore(steamPerKg, steamPerKg / (700 - 15), 15, 900, DiluteLayerTest.RHO, 0.5, DiluteLayerTest.RHO_P,
+                pressure);
         DenseLayer.Input in = new DenseLayer.Input(nx, nz, dx, 0, 0, ground, water, 2e5, 300, 0, 0.5 * dx, 0.5 * dx, 20, DiluteLayerTest.RHO, 700,
                 DiluteLayerTest.RHO_P, 0.6, DiluteLayerTest.T0, DenseLayer.VELOCITY_COEFF, 3600,
                 DiluteLayerTest.surge(n, 0, 0, 0, DiluteLayerTest.K), shore);

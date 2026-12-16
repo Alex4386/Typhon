@@ -296,9 +296,13 @@ class PdcApplyTest {
         }
         assertTrue(!rig.pdc.busy());
         assertTrue(rig.pdc.surgeBookedKg > 0, "the surge's sediment rests on land: " + rig.pdc.bookedKg + " dense, " + rig.pdc.surgeBookedKg);
+        // the surge's sediment is booked at the temperature it settled at, after the air the surge took in (Dellino et al.
+        // 2019): rewritten for the owner's decision that the surge cools; it was the collapse's temperature throughout
         double air = rig.airC(0, 0);
-        double expected = cp * (rig.pdc.bookedKg * (phaseC - air) + rig.pdc.surgeBookedKg * (surgeC - air));
-        assertEquals(expected, rig.heatJ, 1e-9 * expected, "the dense layer's deposit at the phase's temperature, the surge's at its own");
+        double dense = cp * rig.pdc.bookedKg * (phaseC - air), surgeMeanC = air + (rig.heatJ - dense) / (cp * rig.pdc.surgeBookedKg);
+        System.out.printf("surge sediment at %.1f C on average (entered at %.0f C, air %.1f C)%n", surgeMeanC, surgeC, air);
+        // its clasts came from the collapse (400 °C) and from the dense layer (1000 °C): no hotter than the hotter of them
+        assertTrue(surgeMeanC <= phaseC + 1e-6 && surgeMeanC > air, "the surge's sediment between the air's and its sources' temperature: " + surgeMeanC);
         rig.assertBooksClose();
     }
 

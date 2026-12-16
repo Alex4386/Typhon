@@ -329,11 +329,11 @@ public final class Pdc implements PdcListener {
 
     /**
      * What a phase's solver needs: the phase, its square, the terrain it was taken over, the heights (m above the datum; a
-     * wet cell's is its water's surface), the standing water, the air's density and pressure (Pa) over each cell and its
-     * pressure at the vent's cell, the air over the vent the co-PDC plume rises through, and the water's temperature (°C).
+     * wet cell's is its water's surface), the standing water, the air's density, pressure (Pa) and temperature (K) over each
+     * cell, the air over the vent the co-PDC plume rises through, and the water's temperature (°C).
      */
     record Snapshot(Input phase, Square square, TerrainView view, float[] ground, boolean[] water, float[] airDensity, float[] airPressurePa,
-                    double ventPressurePa, Column.Air air, double waterC) {}
+                    float[] airTemperatureK, Column.Air air, double waterC) {}
 
     /** A phase's flow: the solver's result, its cells in booking order, and what the books need. */
     static final class Result implements ApplyQueue.Result {
@@ -1062,8 +1062,9 @@ public final class Pdc implements PdcListener {
         // what the passage does to trees: the same for every column of the cell (products plan P13b)
         boolean ops = writer != null && k.passage != null;
         Alteration heatOp = ops ? TreeFall.heat(k.passage) : null;
-        // the surge's sediment is at the surge's temperature (the collapsing core's, after the air it took in)
-        double surgeTempC = surgeC(in);
+        // the surge's sediment is at the temperature it settled at there, after the air the surge took in
+        float settledC = r.flow.surgeDepositC()[cell];
+        double surgeTempC = settledC == settledC ? settledC : surgeC(in);
         boolean chars = ops && tempC >= TreeFall.CHARRING_C, surgeChars = ops && surgeTempC >= TreeFall.CHARRING_C;
         while (k.column < b * b) {
             if (budget.spent()) return false;
@@ -1126,7 +1127,7 @@ public final class Pdc implements PdcListener {
                 underWaterKg += kg;
                 bookedM3 += waterSurge * area;
                 pendingKg -= kg;
-                quench(r, x, z, kg, surgeTempC, r.shore != null ? r.shore.tracedSteamPerKg() : 0);
+                quench(r, x, z, kg, surgeTempC, r.shore != null ? r.shore.tracedSteamPerKg(surgeTempC) : 0);
             }
             if (ops) {
                 int charFrom = 1, charTo = 0;
@@ -1215,13 +1216,16 @@ public final class Pdc implements PdcListener {
         DiluteLayer.Input s = r.surge;
         float rhoS = f.surgePeakDensity()[cell], dp = (float) (s != null ? s.particleDiameterM() : DiluteLayer.FITTED_DIAMETER_M);
         double rhoP = in.w(W_DENSITY), cd = s != null ? s.params().settlingDrag() : DiluteLayer.SETTLING_DRAG;
-        double a2 = s != null ? s.params().surgeDrag() : DiluteLayer.SURGE_DRAG, rhoG = s != null ? s.gasDensity() : 0;
+        // the surge's temperature and gas at its pressure peak, where it cooled by the air it took in
+        float peakC = f.surgePeakC()[cell];
+        double surgeC = peakC == peakC ? peakC : surgeC(in);
+        double a2 = s != null ? s.params().surgeDrag() : DiluteLayer.SURGE_DRAG, rhoG = s != null ? s.gasDensity(cell, surgeC + 273.15) : 0;
         float sx = f.surgeX()[cell], sz = f.surgeZ()[cell], dx = f.flowX()[cell], dz = f.flowZ()[cell];
         boolean surged = !Float.isNaN(sa);
         return new Current(start + da, start + f.passageEndS()[cell], (float) Math.hypot(dx, dz), f.peakThicknessM()[cell], (float) in.bulkDensity(), dx, dz,
                 (float) in.w(W_TEMP), start + sa, start + f.surgePassageEndS()[cell], surged ? rhoS : 0, surged ? (float) Math.hypot(sx, sz) : 0,
                 surged ? f.surgePeakThicknessM()[cell] : 0, sx, sz, surged ? (float) DiluteLayer.settlingSpeed(rhoP, rhoS, dp, cd) : 0, (float) rhoG,
-                (float) rhoP, (float) a2, (float) surgeC(in), dp);
+                (float) rhoP, (float) a2, (float) surgeC, dp);
     }
 
     /**
@@ -1250,7 +1254,7 @@ public final class Pdc implements PdcListener {
         Square s = square(in);
         TerrainView view = world.terrain();
         int n = s.nx * s.nz, b = DenseLayer.BLOCKS_PER_CELL;
-        float[] ground = new float[n], airDensity = new float[n], airPressure = new float[n];
+        float[] ground = new float[n], airDensity = new float[n], airPressure = new float[n], airTemperature = new float[n];
         boolean[] water = new boolean[n];
         // the column's own air where it was solved (no table to build here), else the world's
         Column.Air air = in.air != null ? in.air : world.air(in.ventX, in.ventY, in.ventZ, in.scale);
@@ -1294,6 +1298,7 @@ public final class Pdc implements PdcListener {
                     air.extended(ground[next] - air.ventM, sample);
                     airDensity[next] = (float) sample[2];
                     airPressure[next] = (float) sample[1];
+                    airTemperature[next] = (float) sample[0];
                     next++;
                     budget.work(b * b);
                 }
@@ -1302,9 +1307,7 @@ public final class Pdc implements PdcListener {
 
             @Override
             public Snapshot result() {
-                int ci = Math.clamp(Math.floorDiv(in.ventX - s.originX, b), 0, s.nx - 1), ck = Math.clamp(Math.floorDiv(in.ventZ - s.originZ, b), 0, s.nz - 1);
-                air.extended(ground[ci + ck * s.nx] - air.ventM, sample);
-                return new Snapshot(in, s, view, ground, water, airDensity, airPressure, sample[1], air, waterC);
+                return new Snapshot(in, s, view, ground, water, airDensity, airPressure, airTemperature, air, waterC);
             }
         };
     }
@@ -1313,25 +1316,37 @@ public final class Pdc implements PdcListener {
 
     /**
      * A phase's surge (products plan P12b): its column collapse enters on the dense layer's ring at √(2 g H) from the
-     * collapse height (flag: the fountain's landing is not modelled, as P11's ring), as the collapsing core's mixture, its
-     * gas, air and liquid water carried ({@link DiluteLayer}). ρg is gas at the collapse's temperature and the air's pressure
-     * at the vent's cell (flag: thermal equilibrium, as Doyle et al. 2010). Particles: the clasts' density, the median of
-     * the sizes finer than 2 mm.
+     * collapse height (flag: the fountain's landing is not modelled, as P11's ring), as the collapsing core's mixture at its
+     * temperature, its gas, air and liquid water carried ({@link DiluteLayer}). The gas over each cell is air at the
+     * surge's temperature there and the air's pressure (flag: thermal equilibrium, as Doyle et al. 2010 and Dellino et al.
+     * 2021). Particles: the clasts' density and specific heat, the median of the sizes finer than 2 mm. The carried mass's
+     * specific heat: its air, vapour and liquid water in the core's ratio ({@link #carriedHeat}).
      */
     static DiluteLayer.Input surge(Snapshot s, double durationS) {
         Input in = s.phase;
         double column = in.w(W_COLUMN), kg = in.w(W_SURGE_KG), m3 = in.w(W_SURGE_M3);
         boolean on = column > 0 && kg > 0 && m3 > 0;
-        double tempC = surgeC(in);
-        double rhoG = DiluteLayer.gasDensity(tempC, s.ventPressurePa);
         double rate = on ? in.massKg * kg / durationS : 0, density = on ? kg / m3 : 0;
         double speed = on ? DenseLayer.entrySpeed(in.w(W_SURGE_H) / column) : 0;
         double carried = on ? Math.clamp(1 - column / kg, 0, 1) : 0;
         double dp = in.w(W_FINE_M) > 0 ? in.w(W_FINE_M) : DiluteLayer.FITTED_DIAMETER_M;
-        return new DiluteLayer.Input(s.airDensity, rhoG, rate, density, speed, in.w(W_DENSITY), dp, DiluteLayer.Params.MERAPI_26_OCTOBER, carried);
+        return new DiluteLayer.Input(s.airDensity, s.airTemperatureK, rate, density, speed, surgeC(in), in.w(W_DENSITY), dp, in.w(W_HEAT),
+                DiluteLayer.Params.MERAPI_26_OCTOBER, carried, carriedHeat(in));
     }
 
-    /** The surge's temperature (°C): the collapsing core's where the column feeds it, else the phase's (isothermal, as the surge). */
+    /**
+     * The specific heat (J/kg/K) of what the surge carries from its source: the collapsing core's air, magmatic vapour and
+     * liquid water in their ratio ({@code W_SURGE_AIR}, {@code W_SURGE_LIQUID}); air where it carries none. The liquid is
+     * counted as liquid (flag: it is not boiled in the surge).
+     */
+    static double carriedHeat(Input in) {
+        double carriedPerKg = in.w(W_SURGE_KG) - in.w(W_COLUMN);
+        if (!(carriedPerKg > 0)) return Column.C_AIR;
+        double air = Math.clamp(in.w(W_SURGE_AIR) / carriedPerKg, 0, 1), liquid = Math.clamp(in.w(W_SURGE_LIQUID) / carriedPerKg, 0, 1 - air);
+        return air * Column.C_AIR + liquid * Column.C_WATER + (1 - air - liquid) * Column.C_VAPOUR;
+    }
+
+    /** The surge's temperature where it enters (°C): the collapsing core's where the column feeds it, else the phase's. */
     static double surgeC(Input in) {
         double column = in.w(W_COLUMN);
         boolean on = column > 0 && in.w(W_SURGE_KG) > 0 && in.w(W_SURGE_M3) > 0;
@@ -1340,8 +1355,9 @@ public final class Pdc implements PdcListener {
 
     /**
      * A phase's co-PDC plume (products plan P12c): what its surge lofted, as a {@link Column} source over the cells it left
-     * from. Its clasts, and the air, magmatic vapour and liquid water it carried in the collapsing core's ratio, each at its
-     * mean rate over the span it lofted in; the surge's temperature (isothermal); one size, the surge's dp; the speed the
+     * from. Its clasts, the air it took in on the way, and the air, magmatic vapour and liquid water it carried from the
+     * collapsing core in the core's ratio, each at its mean rate over the span it lofted in; the temperature of what lofted
+     * (its heat over its heat capacity); one size, the surge's dp; the speed the
      * lofted volume's flux over the footprint's area (flag), so that the source's radius is about the footprint's. The air
      * is the vent's, the plume's base taken at the vent (flag). Null where no clasts lofted. The plume is solved here, on the
      * worker; where it cannot be (a trace below {@link Column#MIN_SOURCE_KG_PER_S}), the tephra releases it at the ground.
@@ -1354,11 +1370,12 @@ public final class Pdc implements PdcListener {
         double carriedPerKg = in.w(W_SURGE_KG) - in.w(W_COLUMN);
         double airShare = carriedPerKg > 0 ? Math.clamp(in.w(W_SURGE_AIR) / carriedPerKg, 0, 1) : 0;
         double liquidShare = carriedPerKg > 0 ? Math.clamp(in.w(W_SURGE_LIQUID) / carriedPerKg, 0, 1 - airShare) : 0;
-        double carried = Math.max(0, l.carriedKg());
-        double air = carried * airShare / span, liquid = carried * liquidShare / span, vapour = Math.max(0, carried / span - air - liquid);
+        double taken = Math.clamp(l.airKg(), 0, Math.max(0, l.carriedKg())), carried = Math.max(0, l.carriedKg()) - taken;
+        double liquid = carried * liquidShare / span, vapour = Math.max(0, carried * (1 - airShare - liquidShare) / span);
+        double air = (carried * airShare + taken) / span;
         double speed = l.volumeM3() / span / l.areaM2();
         double dp = in.w(W_FINE_M) > 0 ? in.w(W_FINE_M) : DiluteLayer.FITTED_DIAMETER_M;
-        double tempK = surgeC(in) + 273.15;
+        double tempK = l.temperatureK() > 0 ? l.temperatureK() : surgeC(in) + 273.15;
         Column.Source source = new Column.Source(solids / span, vapour, liquid, speed, tempK, in.w(W_HEAT), in.w(W_DENSITY), in.w(W_BETA), dp, 0,
                 Double.POSITIVE_INFINITY, in.w(W_DRAG) > 0 ? in.w(W_DRAG) : DEFAULTS.clastDragCoefficient, air);
         Column.Result col = s.air != null && speed > 0 ? Column.solve(source, s.air) : null;
@@ -1371,13 +1388,13 @@ public final class Pdc implements PdcListener {
      * Steam at a phase's shore (products plan P12d): per kg of clasts entering water, v_e of their heat above the water boils
      * it ({@link Littoral#steamPerKg}), weighed by the share of the phase's clasts that have pores (dense glass made almost
      * none in Dufek et al. 2007's experiments: flag, none here). The dense layer's own part at the phase's temperature, the
-     * part that settled from the surge at the surge's. The critical rate's flow: the dense layer's bulk density, clast
+     * part that settled from the surge at the temperature it settled at (per cell). The critical rate's flow: the dense layer's bulk density, clast
      * density and solids fraction at the phase's temperature, its gas air (flag).
      */
     static Littoral.Shore shore(Snapshot s) {
         Input in = s.phase;
         double vesicular = Math.clamp(in.w(W_VESICULAR), 0, 1), cp = in.w(W_HEAT);
-        return new Littoral.Shore(vesicular * Littoral.steamPerKg(cp, in.w(W_TEMP), s.waterC), vesicular * Littoral.steamPerKg(cp, surgeC(in), s.waterC),
+        return new Littoral.Shore(vesicular * Littoral.steamPerKg(cp, in.w(W_TEMP), s.waterC), vesicular * Littoral.Shore.steamPerKgK(cp, s.waterC), s.waterC,
                 in.w(W_TEMP) + 273.15, in.bulkDensity(), DenseCurrent.SOLIDS_FRACTION, in.w(W_DENSITY), s.airPressurePa);
     }
 

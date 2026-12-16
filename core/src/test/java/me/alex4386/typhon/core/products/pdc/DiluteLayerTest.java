@@ -6,19 +6,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
 
+import me.alex4386.typhon.core.physics.Column;
+
 import org.junit.jupiter.api.Test;
 
 /** The surge stepped with the dense layer, on synthetic ground (products plan P12a). */
 class DiluteLayerTest {
     static final double RHO = 1200, T0 = DenseLayer.RETARDING_STRESS_PA, RHO_P = 2400, DP = DiluteLayer.FITTED_DIAMETER_M;
-    /** Kelfoun et al. 2017's air and gas at Merapi (Table 1): ρa 1, ρg 0.64. */
-    static final double RHO_A = 1, RHO_G = 0.64;
+    /**
+     * Kelfoun et al. 2017's air and gas at Merapi (Table 1): ρa 1, ρg 0.64 for gas at 150 °C. The surge enters at 150 °C
+     * and the air is at 0.64 of its temperature, so that its gas is 0.64 kg/m³ where it has not cooled.
+     */
+    static final double RHO_A = 1, RHO_G = 0.64, SURGE_C = 150, AIR_K = RHO_G * (SURGE_C + 273.15), CP = 1200;
     static final DiluteLayer.Params K = DiluteLayer.Params.MERAPI_26_OCTOBER;
 
     static DiluteLayer.Input surge(int n, double kgPerS, double density, double speed, DiluteLayer.Params p) {
         float[] air = new float[n];
         Arrays.fill(air, (float) RHO_A);
-        return new DiluteLayer.Input(air, RHO_G, kgPerS, density, speed, RHO_P, DP, p);
+        return surge(air, kgPerS, density, speed, p);
+    }
+
+    static DiluteLayer.Input surge(float[] air, double kgPerS, double density, double speed, DiluteLayer.Params p) {
+        float[] airK = new float[air.length];
+        Arrays.fill(airK, (float) AIR_K);
+        return new DiluteLayer.Input(air, airK, kgPerS, density, speed, SURGE_C, RHO_P, DP, CP, p, 0, Column.C_AIR);
     }
 
     static DenseLayer.Input input(int nx, int nz, double dx, float[] ground, boolean[] water, double kgPerS, double durationS, double cx,
@@ -37,7 +48,7 @@ class DiluteLayerTest {
         System.out.printf("balance: w_sed %.3f m/s, phi_s %.3f kg/m2/s at u %.2f m/s%n", w, phiS, u);
         assertEquals(phiS, phiM, 1e-12 * phiS, "phi_m = phi_s at u = ((rho_s - rho_g) w_sed / a3)^(1/3)");
         // one cell of the solver's exchange: a dense layer moving at u under a still surge of density rho_s
-        DiluteLayer layer = new DiluteLayer(1, 1, 40, surge(1, 0, 0, 0, K));
+        DiluteLayer layer = new DiluteLayer(1, 1, 40, surge(1, 0, 0, 0, K), SURGE_C);
         layer.hs[0] = hs;
         layer.m[0] = rhoS * hs;
         double h0 = 2, dt = 1e-3;
@@ -68,7 +79,7 @@ class DiluteLayerTest {
         Arrays.fill(air, (float) (2 * K.mixtureDensity()));
         DiluteLayer.Params sensor = new DiluteLayer.Params(K.surgeDrag(), 1e-9, K.settlingDrag(), K.mixtureDensity());
         DenseLayer.Result r = DenseLayer.solve(input(nx, 1, dx, ground, new boolean[nx], kgPerS, s, dx / 2, dx / 2, dx,
-                eq23(slopeDeg, kgPerS / RHO, dx), 0, s, new DiluteLayer.Input(air, RHO_G, 0, 0, 0, RHO_P, DP, sensor)));
+                eq23(slopeDeg, kgPerS / RHO, dx), 0, s, surge(air, 0, 0, 0, sensor)));
         double sum = 0;
         for (int i = nx / 2; i < 3 * nx / 4; i++) sum += r.loftedKg()[i];
         return sum / (nx / 4);
@@ -170,13 +181,82 @@ class DiluteLayerTest {
         assertEquals(0, b.flowingKg(), "nothing still moves");
         assertEquals(0, b.leftKg(), "nothing left the domain");
         assertTrue(b.loftedKg() > 0 && b.surgeDepositedKg() > 0, "part settled, part lofted");
-        assertEquals(b.inKg() - b.surgeDepositedKg() - b.depositedKg(), b.loftedKg(), 1e-9 * b.inKg(), "lofted = in - settled");
+        // the surge takes in air on the way (Dellino et al. 2019), and that air lofts with it
+        assertTrue(b.entrainedKg() > 0, "air taken in");
+        assertEquals(b.inKg() + b.entrainedKg() - b.surgeDepositedKg() - b.depositedKg(), b.loftedKg(), 1e-9 * b.inKg(),
+                "lofted = in + air taken in - settled");
         double lofted = 0;
         for (int c = 0; c < n * n; c++) {
             lofted += r.loftedKg()[c];
             if (r.loftedKg()[c] > 0) assertTrue(r.loftedS()[c] > 0 && r.loftedS()[c] <= r.endS(), "lofted with its time");
         }
         assertEquals(b.loftedKg(), lofted, 1e-6 * b.loftedKg(), "lofted per cell");
+    }
+
+    @Test
+    void theEntrainmentLawIsDellinosPowerLawWithinItsRange() {
+        // Dellino et al. 2019 eq. 11: E = 0.21 Ri0^-1.1, verified for Ri0 0.25-5.95
+        assertEquals(0.21, DiluteLayer.airEntrainment(1), 1e-12);
+        assertEquals(0.21 * Math.pow(2, -1.1), DiluteLayer.airEntrainment(2), 1e-12);
+        assertEquals(DiluteLayer.airEntrainment(0.25), DiluteLayer.airEntrainment(0.01), 0, "held at the range's low end");
+        assertEquals(DiluteLayer.airEntrainment(5.95), DiluteLayer.airEntrainment(100), 0, "and at its high end");
+        // eq. 3: g' over the air's density
+        assertEquals(DenseLayer.G * (5 - 1) / 1.0 * 50 / 400, DiluteLayer.richardson(5, 1, 50, 1, 20), 1e-12);
+    }
+
+    @Test
+    void theAirTakenInIsEVdtAndMixesToOneTemperature() {
+        // one cell of a surge moving at 20 m/s, 50 m thick at 5 kg/m3, 0.64 kg/m3 of it gas, all at 1100 K; no dense layer under it
+        DiluteLayer.Params noRise = new DiluteLayer.Params(K.surgeDrag(), 0, K.settlingDrag(), K.mixtureDensity());
+        DiluteLayer layer = new DiluteLayer(1, 1, 40, surge(1, 0, 0, 0, noRise), SURGE_C);
+        layer.maxSpeed(new float[1], new double[1]); // flat: cos a 1
+        double hs = 50, rhoS = 5, gas = 0.64 * hs, v = 20, tk = 1100, dt = 0.1;
+        layer.hs[0] = hs;
+        layer.m[0] = rhoS * hs;
+        layer.g[0] = gas;
+        layer.px[0] = rhoS * hs * v;
+        double clasts = rhoS * hs - gas, cap = clasts * CP + gas * Column.C_AIR;
+        layer.q[0] = cap * tk;
+        double e = DiluteLayer.airEntrainment(DenseLayer.G * (rhoS - RHO_A) / RHO_A * hs / (v * v)), m3 = e * v * dt, kg = RHO_A * m3;
+        double mixed = (cap * tk + kg * Column.C_AIR * AIR_K) / (cap + kg * Column.C_AIR);
+        double expectedHs = clasts / RHO_P + (hs - clasts / RHO_P) * mixed / tk + m3 * mixed / AIR_K;
+        layer.exchange(0, dt, new double[1], new double[1], new double[1], new double[1], RHO);
+        System.out.printf("air: E %.3f, %.3f m3/m2 of air at %.0f K into %.0f K: %.2f K, hs %.4f -> %.4f m%n", e, m3, AIR_K, tk,
+                layer.temperatureK(0), hs, layer.hs[0]);
+        assertEquals(gas + kg, layer.g[0], 1e-12 * gas, "the air joins the carried mass");
+        assertEquals(kg, layer.a[0], 1e-12 * kg, "and is traced as air");
+        // the air comes in at rest: the momentum is kept, then what settles takes its share at the mixture's speed
+        assertEquals(rhoS * hs * v * layer.m[0] / (rhoS * hs + kg), layer.px[0], 1e-9 * layer.px[0], "momentum");
+        assertEquals(mixed, layer.temperatureK(0), 1e-9 * tk, "one temperature, by heat over heat capacity");
+        assertEquals(expectedHs, layer.hs[0], 1e-9 * hs, "the gas swells with the heat it takes, the air with the heat it gains");
+        assertTrue(layer.hs[0] > hs + m3, "the air heated by the clasts takes more room than it came in with");
+    }
+
+    @Test
+    void aSurgeCoolsAndThinsInDensityAsItRunsOut() {
+        int n = 61;
+        double dx = 20, mid = n * dx / 2;
+        DenseLayer.Result r = DenseLayer.solve(input(n, n, dx, new float[n * n], new boolean[n * n], 0, 30, mid, mid, dx, 0, DenseLayer.VELOCITY_COEFF,
+                7200, surge(n * n, 5e4, 5, 20, K)));
+        // the mean temperature at its peak of the cells in rings around the source
+        double[] sum = new double[n], cnt = new double[n];
+        for (int k = 0; k < n; k++)
+            for (int i = 0; i < n; i++) {
+                float c = r.surgePeakC()[i + k * n];
+                if (c != c) continue;
+                int ring = (int) (Math.hypot((i + 0.5) * dx - mid, (k + 0.5) * dx - mid) / dx);
+                sum[ring] += c;
+                cnt[ring]++;
+                assertTrue(c <= SURGE_C + 1e-3 && c >= AIR_K - 273.15 - 1e-3, "between the air's and the source's temperature");
+            }
+        int near = 2, far = 0;
+        for (int i = 0; i < n; i++) if (cnt[i] > 0) far = i;
+        System.out.printf("cooling: %.1f C at %d m, %.1f C at %d m (source %.0f C, air %.1f C); lofted at %.1f C, %.3e kg of air of %.3e kg lofted%n",
+                sum[near] / cnt[near], near * (int) dx, sum[far] / cnt[far], far * (int) dx, SURGE_C, AIR_K - 273.15,
+                r.lofting().temperatureK() - 273.15, r.lofting().airKg(), r.books().loftedKg());
+        assertTrue(far > near && sum[far] / cnt[far] < sum[near] / cnt[near], "cooler farther out");
+        assertTrue(r.lofting().airKg() > 0 && r.lofting().airKg() <= r.lofting().carriedKg(), "the lofted air is carried mass");
+        assertTrue(r.lofting().temperatureK() > AIR_K && r.lofting().temperatureK() < SURGE_C + 273.15, "what lofted is warmer than the air");
     }
 
     static DenseLayer.Input cone(double surgeKgPerS) {
