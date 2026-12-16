@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The simulation never stalls a server tick. A world is run as a host runs it, with the real
  * {@code budget.tickMillis} (2 ms), through the scenarios a server meets: the default site living,
  * an eruption with lava, a large flow with radiant heat on receivers and wood beside it, an exact sprint, a coarse sprint with its write-back, a forecast, a new
- * volcano pre-aged as Gaia ages one, saves during a sprint, a reload, and a maar's repeated explosions. The wall time of every
+ * volcano pre-aged as Gaia ages one, saves during a sprint, a reload, a maar's repeated explosions and a vent under the sea. The wall time of every
  * call the server thread makes into the runtime is recorded, and of every engine step inside a tick.
  *
  * <p>What each call may take is what the design gives it ({@link WorldRuntime#tick}, {@link WorldRuntime#serveAll}):
@@ -105,6 +105,8 @@ class TickGuardTest {
     static final int GROUND = 64;
     /** The ground of the maar scenario: two blocks over the datum (the test world's sea level, 63). */
     static final int MAAR_TOP = 64;
+    /** The sea floor of the surtsey scenario: four blocks under the test world's sea level (63). */
+    static final int SURTSEY_FLOOR = 59;
 
     @TempDir
     Path dir;
@@ -588,6 +590,32 @@ class TickGuardTest {
             System.out.printf("%s: %d explosions made a crater, %d contained; %.2e kg thrown, %.2e landed; the table at the vent %.1f m%n", g.scenario,
                     fired[0], fired[1], bf.blastKg, bf.depositedKg, runtime.water.headM(0, 0));
             if (fired[0] < 2) throw new AssertionError("the explosions did not repeat: " + fired[0] + " made a crater, " + fired[1] + " contained");
+            save(g, runtime);
+            close(g, runtime);
+        });
+        scenarios.put("surtsey", (g, world, io) -> {
+            // one basaltic vent on the sea floor (products P15b): flat ground four blocks (40 m) under the test world's sea level,
+            // the sea over it. Its jet goes through the water, its fall leaves from the surface, its fountain and clots are laid
+            // on the floor; an hour a tick, so that its deposits pile up within the scenario.
+            for (int x = -GROUND; x < GROUND; x++) {
+                for (int z = -GROUND; z < GROUND; z++) {
+                    world.fill(x, z, SURTSEY_FLOOR + 1, 100, me.alex4386.typhon.core.platform.BlockKind.AIR);
+                    world.fill(x, z, SURTSEY_FLOOR - 4, SURTSEY_FLOOR, me.alex4386.typhon.core.platform.BlockKind.ROCK);
+                    world.fill(x, z, SURTSEY_FLOOR + 1, MAAR_TOP - 1, me.alex4386.typhon.core.platform.BlockKind.WATER);
+                }
+            }
+            SettingsLayer settings = global();
+            settings.set(Settings.SCALE_TIME, 3600);
+            settings.set(Settings.WATER_INITIAL_DEPTH, 0);
+            WorldRuntime runtime = open(g, world, io, settings);
+            WorldVolcano v = g.time("create", g.budget, () -> runtime.create("Surtsey", 0, SURTSEY_FLOOR, 0));
+            g.time("mode", g.budget, () -> v.mode(ControlMode.DYNAMICS));
+            g.ticks(runtime, 20);
+            String vent = v.mainVent().name();
+            g.time("open vent", g.budget, () -> v.openManual(vent, 5));
+            g.ticks(runtime, 1200);
+            me.alex4386.typhon.core.products.BombField bf = runtime.products.bombs();
+            System.out.printf("%s: %.2e kg launched, %.2e landed, %.2e under water%n", g.scenario, bf.launchedKg, bf.depositedKg, bf.underwaterKg);
             save(g, runtime);
             close(g, runtime);
         });
