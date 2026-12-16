@@ -270,6 +270,8 @@ public final class WorldRuntime implements AutoCloseable {
             }
         }));
         plumbing.bombs(products.bombs());
+        // a phreatomagmatic explosion that widened its vent's crater: dug by the steam-blast digger, its rock thrown as tuff (P14b)
+        plumbing.craters(this::phreatomagmaticCrater);
         // the column's ash falls through the world's air onto the ash raster (products P6)
         products.tephra(new me.alex4386.typhon.core.products.Tephra(new me.alex4386.typhon.core.products.AshGround(store), products.solvers,
                 new me.alex4386.typhon.core.products.Tephra.World() {
@@ -1019,6 +1021,22 @@ public final class WorldRuntime implements AutoCloseable {
         // the cap leaves at once; the ejecta's blocks wait until the crater is written, so the dig does not take them for ground
         if (geo.crater(e, () -> products.bombs().craterDug(e.x(), e.z()))) blast(e);
         plumbing.explosion(e);
+    }
+
+    /**
+     * A phreatomagmatic explosion widened its vent's crater (products plan P14b): the ring between the
+     * old cone and the new is dug, and its rock thrown out through the bomb field, landing as tuff once
+     * the crater is written.
+     */
+    private void phreatomagmaticCrater(long uid, int x, int topY, int z, me.alex4386.typhon.core.products.ExplosionCrater.Blast b, double steamPa,
+                                       double steamK, me.alex4386.typhon.core.settings.GeoScale scale,
+                                       me.alex4386.typhon.core.settings.SettingsLayer volcano) {
+        if (!geo.crater(x, z, b.radiusM(), b.coneDepthM(), b.oldRadiusM(), b.oldDepthM(), () -> products.bombs().craterDug(x, z))) return;
+        double clock = lava.clockS();
+        me.alex4386.typhon.core.physics.Column.Air air = me.alex4386.typhon.core.physics.Column.Air.of(atmosphere.column(x, z), atmosphere.input(), x, z,
+                scale.elevationM(topY), clock == clock ? clock : 0);
+        products.bombs().blast(x, topY, z, b.coneDepthM(), b.radiusM(), b.dugM3() * me.alex4386.typhon.core.products.BombField.LITHIC_DENSITY, steamPa,
+                steamK, me.alex4386.typhon.core.platform.BlockKind.TUFF, air, scale, volcano);
     }
 
     /** The ejecta of a hydrothermal explosion: thrown through the bomb field. */

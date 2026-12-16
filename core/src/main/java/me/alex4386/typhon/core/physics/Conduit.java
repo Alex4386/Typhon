@@ -351,6 +351,7 @@ public final class Conduit {
             double weir = weirKgPerS(c, shape.rimM(), waterDepth);
             double waterFlux = weir + aquifer;
             double ratio = waterFlux / erupted;
+            o.rimWaterKgPerS = weir;
             MagmaWater.Conditions at = waterConditions(in, m, env, ambient, weir, aquifer).quantised();
             MagmaWater.Peak peak = MagmaWater.peak(at);
             double wet = 0, engaged = 0;

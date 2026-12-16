@@ -36,6 +36,21 @@ public sealed interface PlumbingEvent {
             implements PlumbingEvent {}
 
     /**
+     * Water met an erupting conduit's magma and exploded there (products plan P14b): one discrete
+     * explosion, once its band of the conduit had taken one explosion's work. They come by the dozen
+     * while a wet vent erupts.
+     *
+     * @param x the vent's column
+     * @param y the block of the explosion
+     * @param depthM its depth below the crater's floor (m)
+     * @param energyJ its energy
+     * @param radiusM the radius of the crater it would make (m); 0 where it is contained
+     * @param contained whether it stayed underground: breccia, no crater, no ejecta
+     */
+    record PhreatomagmaticExplosion(int x, int y, int z, double depthM, double energyJ, double radiusM, boolean contained)
+            implements PlumbingEvent {}
+
+    /**
      * A release phase of a vent's collapse began to flow as a dense pyroclastic density current (products P11): once per
      * phase whose flow covered ground.
      *

@@ -210,6 +210,9 @@ public class VolcanoAutoStart {
                 else if (event instanceof PlumbingEvent.Quake quake) quakes.add(quake.event());
                 else if (event instanceof PlumbingEvent.HydrothermalExplosion blast) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
                         "Hydrothermal explosion at %d %d %d: a crater %.0f m across", blast.x(), blast.y(), blast.z(), 2 * blast.craterRadiusM()));
+                else if (event instanceof PlumbingEvent.PhreatomagmaticExplosion blast) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(
+                        "Phreatomagmatic explosion at %d %d %d, %.0f m under the crater's floor: %.3g J, %s", blast.x(), blast.y(), blast.z(),
+                        blast.depthM(), blast.energyJ(), blast.contained() ? "contained" : String.format("a crater %.0f m across", 2 * blast.radiusM())));
                 else if (event instanceof PlumbingEvent.FissureFocused focus) focused.add(focus);
                 else if (event instanceof PlumbingEvent.VentRetired gone) retired.add(gone.vent());
                 else if (event instanceof PlumbingEvent.PdcStarted pdc) volcano.logger.log(VolcanoLogClass.AUTOSTART, String.format(

@@ -355,6 +355,11 @@ public final class TyphonMod implements ModInitializer {
                     else if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.HydrothermalExplosion blast)
                         announce(server, String.format("%s: a hydrothermal explosion at %d %d %d, a crater %.0f m across", volcano.name, blast.x(), blast.y(),
                                 blast.z(), 2 * blast.craterRadiusM()));
+                    else if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.PhreatomagmaticExplosion blast)
+                        // they come by the dozen while a wet vent erupts: logged, not announced
+                        LOGGER.info(String.format("%s: a phreatomagmatic explosion at %d %d %d, %.0f m under the crater's floor: %.3g J, %s", volcano.name,
+                                blast.x(), blast.y(), blast.z(), blast.depthM(), blast.energyJ(),
+                                blast.contained() ? "contained" : String.format("a crater %.0f m across", 2 * blast.radiusM())));
                     else if (event instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.FissureFocused focus)
                         announce(server, String.format("%s: the fissure of vent %s narrowed to one crater at %d %d %d", volcano.name, focus.vent(), focus.x(),
                                 focus.y(), focus.z()));

@@ -66,6 +66,8 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     PdcListener pdc = PdcListener.NONE;
     /** Who builds the products of eruptions that ran inside sprints (the edifice, P8); none until one is set. */
     AgedListener aged = AgedListener.NONE;
+    /** Who digs a vent's crater that a phreatomagmatic explosion widened, and throws what it held (P14b); none until one is set. */
+    CraterListener craters = CraterListener.NONE;
     private final WorldService service;
     private IntSupplier bottomY = () -> -64;
     private StandingWater standing = (x, z) -> 0;
@@ -120,6 +122,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     /** Who builds the products of eruptions that ran inside sprints. */
     public void aged(AgedListener aged) {
         this.aged = aged == null ? AgedListener.NONE : aged;
+    }
+
+    /** Who digs the craters phreatomagmatic explosions widen and throws out what they held. */
+    public void craters(CraterListener craters) {
+        this.craters = craters == null ? CraterListener.NONE : craters;
     }
 
     /** The world's clock (s), NaN before the first step. */

@@ -4600,6 +4600,49 @@ As built, P14a (2026-12-17): magma–water thermodynamics.
 - Tests: `MagmaWaterTest` (new), `ConduitTest` (new: a dry vent bit-identical to before,
   the weir against eq. 2-38). `StyleSolverTest`: the one line reading the old setting.
 
+As built, P14b (2026-12-17): discrete explosions, scaled-depth craters, diatreme breccia.
+
+- New `products/ExplosionCrater`, one per vent (P17 reuses it):
+  - r̄(d̄) is Sonder et al. 2015's fit as Sonder 2022 print it (eq. 11). The parabola's sign,
+    lost in the PDF text, is put back so that r̄(0) = r̄0. A lab fit applied at volcanic scale
+    (flag); its largest crater agrees with Goto et al. 2001's 0.014 E^(1/3).
+  - Depth is scaled from the crater's floor. Past d̄ = 8e-3 the explosion is contained.
+  - The crater is a cone under the original ground: radius r̄ E^(1/3), depth the explosion's or
+    R tan 35°, whichever is less.
+  - It only grows (flag). A wider crater is deeper at the middle too, so the old cone lies inside
+    the new one; the room between them is dug.
+  - One explosion's energy: ρ π r² 2r times the wet magma's work per kg (flag).
+- `Plumbing`:
+  - A wet conduit's work (`wetWorkW` over the step) is owed by band, one block row each.
+  - The standing water's share goes to the row at the vent, by its inflow over the rim
+    (`VentOutput.rimWaterKgPerS`, new) against the aquifer's.
+  - The aquifer's share goes to the rows by `Groundwater.conduitInflowKgPerS` over each row, or
+    to the middle of the wetted length where that is not known (`aquiferForTests`).
+  - A band fires each time it owes one explosion's energy: the band owing most first, ties by
+    `StateHash`.
+  - Each explosion raises `PlumbingEvent.PhreatomagmaticExplosion`. With quakes they are the
+    events dropped first from a full queue.
+  - A contained one writes breccia from the floor down to it (`Groundwater.breccia`).
+  - The owed work, the crater and the deepest explosion are in the plumbing JSON
+    (`phreatomagmatic`; volcano.json format 7).
+- Digging and ejecta: `CraterListener` (new). `WorldRuntime` digs the ring through
+  `Geothermal.crater`, which now takes the cone already dug (world.json format 5). The rock is
+  thrown by a new `BombField.blast` overload with its mass, its steam (the conduit's equilibrium
+  pressure and temperature, `MagmaWater`) and its block kind: `TUFF`.
+- Hosts: Paper logs the event; Fabric logs it rather than announcing it (they come by the dozen).
+- The energy check fails for wide conduits:
+  - A 1 m conduit gives about 4e9 J, inside Valentine et al. 2014's 1e9–1e12 J.
+  - A 10 m conduit gives about 4e12 J, past it; `ExplosionCraterTest` fails there.
+  - Graettinger & Valentine 2017's own ring beds give 6e11–3e13 J. Whether the size or the
+    check changes is an owner decision.
+- Open:
+  - Sonder 2022 eqs. 13 and 24 give the many-blast limit r∞ ≈ 1.49 r̄1 E^(1/3) (n0 = 0.9). It
+    could replace "only grows"; an owner decision.
+  - The digger takes ejecta that fell back into the old crater for its floor.
+  - Two explosions of one vent dug before the first crater is written release each other's
+    ejecta holds (`BombField.craterDug` is keyed by the column).
+- Tests: `ExplosionCraterTest`, `PhreatomagmaticTest` (new).
+
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 
 - Goal: eruptions through water, and what floats.

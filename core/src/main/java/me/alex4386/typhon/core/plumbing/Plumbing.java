@@ -22,6 +22,7 @@ import me.alex4386.typhon.core.physics.Unrest;
 import me.alex4386.typhon.core.physics.VentEnvironment;
 import me.alex4386.typhon.core.physics.VentOutput;
 import me.alex4386.typhon.core.platform.BlockKind;
+import me.alex4386.typhon.core.products.ExplosionCrater;
 import me.alex4386.typhon.core.settings.Durations;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
@@ -184,6 +185,8 @@ public final class Plumbing {
     private final ArrayList<ConduitState> conduits = new ArrayList<>();
     private final ArrayDeque<PlumbingEvent> events = new ArrayDeque<>();
     private final ArrayList<AgedEruption> aged = new ArrayList<>();
+    /** Each wet vent's phreatomagmatic work owed and its crater (products P14b), by vent, in the order they were first wetted. */
+    private final java.util.LinkedHashMap<String, WetBlasts> wetBlasts = new java.util.LinkedHashMap<>();
     /** Eruptions of sprints whose products the edifice has not taken yet ({@link AgedListener}), oldest first. */
     private final ArrayDeque<AgedProducts> agedBuild = new ArrayDeque<>();
     private final HashSet<String> endedUnpolled = new HashSet<>();
@@ -399,27 +402,32 @@ public final class Plumbing {
     }
 
     /**
-     * Queues an event for the host. When the queue is full the oldest quake goes, so a swarm of rock
-     * failures never pushes out a collapse, a breakout or the end of a sprint; only where no quake is
-     * queued does the oldest event go.
+     * Queues an event for the host. When the queue is full the oldest of a swarm (a quake, a
+     * phreatomagmatic explosion) goes, so a swarm never pushes out a collapse, a breakout or the end of
+     * a sprint; only where no swarm event is queued does the oldest event go.
      */
     void event(PlumbingEvent e) {
         if (silent && e instanceof PlumbingEvent.Quake) return;
         if (events.size() >= MAX_EVENTS) {
             boolean dropped = false;
             for (java.util.Iterator<PlumbingEvent> it = events.iterator(); it.hasNext(); ) {
-                if (it.next() instanceof PlumbingEvent.Quake) {
+                if (swarm(it.next())) {
                     it.remove();
                     dropped = true;
                     break;
                 }
             }
             if (!dropped) {
-                if (e instanceof PlumbingEvent.Quake) return; // a quake does not push out what matters more
+                if (swarm(e)) return; // a swarm does not push out what matters more
                 events.poll();
             }
         }
         events.add(e);
+    }
+
+    /** Events that come by the dozen: quakes and phreatomagmatic explosions. */
+    private static boolean swarm(PlumbingEvent e) {
+        return e instanceof PlumbingEvent.Quake || e instanceof PlumbingEvent.PhreatomagmaticExplosion;
     }
 
     /** A roof collapse is told to the campaign before it is queued (the host may drain it first). */
@@ -2883,6 +2891,8 @@ public final class Plumbing {
         }
         if (world.water != null && env.aquiferInflowKgPerS() > 0)
             world.water.withdrawKg(c.ventX, c.ventZ, env.aquiferInflowKgPerS() * eruptingS, WaterBudget.Use.CONDUIT);
+        // the water's work on the magma goes off as discrete explosions where it meets the magma (products P14b)
+        phreatomagmatic(c, out, dtS, eruptingS, env, domain);
         // the wall loss of the flowing conduit warms the columns it crosses: a pipe its vent's, each segment of a fissure its own,
         // from that column's ground down to the conduit's base, which is the same for all (the body or dike that feeds it)
         int y0 = wallBaseY(c, domain);
@@ -2896,6 +2906,112 @@ public final class Plumbing {
         }
         // the erupted magma left that heat in the walls
         if (given > 0) budget.add(MagmaBudget.ERUPTED, 0, 0, -given, 0, 0, 0);
+    }
+
+    // ---- phreatomagmatic explosions (products P14b) ----
+
+    /** Stream of {@link me.alex4386.typhon.core.StateHash} for the order of bands that come due in one step. */
+    private static final int BLAST_TIE = 14;
+    /** Inflow of each band of a conduit, reused (kg/s). */
+    private double[] bandInflow = new double[0];
+
+    /**
+     * The water's work on a wet conduit's magma ({@link VentOutput#wetWorkW} over the step) is owed by
+     * depth band, one block row each. The standing water's share goes to the band at the vent; the
+     * aquifer's to the bands it flows in at, by Hvorslev's inflow over each band's top and bottom
+     * ({@code Groundwater.conduitInflowKgPerS}), or where none is known to the middle of the wetted
+     * length. A band fires an explosion each time it owes one explosion's energy
+     * ({@link ExplosionCrater#eventEnergyJ}): nothing is drawn.
+     */
+    private void phreatomagmatic(ConduitState c, VentOutput out, double dtS, double eruptingS, VentEnvironment env, ScaleDomain domain) {
+        if (!(out.wetWorkW > 0) || !(out.wetKgPerS > 0) || !(dtS > 0) || !(c.radiusM > 0)) return;
+        double energy = ExplosionCrater.eventEnergyJ(c.radiusM, out.magmaDensityKgPerM3, out.wetWorkW / out.wetKgPerS);
+        if (!(energy > 0) || Double.isInfinite(energy)) return;
+        WetBlasts w = wetBlasts.computeIfAbsent(c.vent, k -> new WetBlasts());
+        double work = out.wetWorkW * dtS;
+        // the rates are the step's means: the aquifer's inflow flowed while it erupted
+        double rim = Math.max(0, out.rimWaterKgPerS), aquifer = Math.max(0, env.aquiferInflowKgPerS()) * eruptingS / dtS;
+        double standing = rim + aquifer > 0 ? work * rim / (rim + aquifer) : work;
+        w.accrue(c.ventY, standing);
+        if (work - standing > 0) groundBands(c, w, work - standing, env, domain);
+        fire(c, w, energy, out, domain);
+    }
+
+    /** Shares the groundwater's part of the work out over the bands of a conduit by the inflow each takes. */
+    private void groundBands(ConduitState c, WetBlasts w, double joules, VentEnvironment env, ScaleDomain domain) {
+        me.alex4386.typhon.core.settings.GeoScale scale = domain.scale;
+        double groundM = scale.elevationM(c.ventY + 1), baseM = groundM - c.lengthM;
+        int bottom = Math.min(c.ventY, wallBaseY(c, domain));
+        if (aquiferForTests == null && world.water != null) {
+            int rows = c.ventY - bottom + 1;
+            if (bandInflow.length < rows) bandInflow = new double[rows];
+            double sum = 0, head = world.water.headM(c.ventX, c.ventZ);
+            for (int i = 0; i < rows; i++) {
+                int y = c.ventY - i;
+                double top = Math.min(groundM, scale.elevationM(y + 1)), low = Math.max(baseM, scale.elevationM(y));
+                // a row over the water table takes none: not asked
+                double q = top > low && low < head ? Math.max(0, world.water.conduitInflowKgPerS(c.ventX, c.ventZ, top, low, c.radiusM)) : 0;
+                bandInflow[i] = q;
+                sum += q;
+            }
+            if (sum > 0) {
+                for (int i = 0; i < rows; i++) if (bandInflow[i] > 0) w.accrue(c.ventY - i, joules * (bandInflow[i] / sum));
+                return;
+            }
+        }
+        // where the inflow by band is not known: the middle of the wetted length, else of the conduit
+        double depth = env.aquiferDepthM();
+        if (!(depth == depth)) depth = c.lengthM / 2;
+        int y = (int) Math.floor(scale.yAtElevation(groundM - Math.clamp(depth, 0, c.lengthM)));
+        w.accrue(Math.clamp(y, bottom, c.ventY), joules);
+    }
+
+    /**
+     * Fires every band that owes an explosion's energy, the band owing most first (ties by
+     * {@link me.alex4386.typhon.core.StateHash}), each as often as it owes one. An explosion under the
+     * contained limit widens the crater where its own is wider ({@link ExplosionCrater#blast}): the
+     * listener digs it and throws what it held. A contained one writes breccia from the crater's floor
+     * down to it.
+     */
+    private void fire(ConduitState c, WetBlasts w, double energy, VentOutput out, ScaleDomain domain) {
+        me.alex4386.typhon.core.settings.GeoScale scale = domain.scale;
+        double groundM = scale.elevationM(c.ventY + 1);
+        it.unimi.dsi.fastutil.ints.IntArrayList due = new it.unimi.dsi.fastutil.ints.IntArrayList();
+        for (var e : w.owed.int2DoubleEntrySet()) if (e.getDoubleValue() >= energy) due.add(e.getIntKey());
+        if (due.isEmpty()) return;
+        due.sort((it.unimi.dsi.fastutil.ints.IntComparator) (a, b) -> {
+            int by = Double.compare(w.owed.get(b), w.owed.get(a));
+            return by != 0 ? by : Long.compareUnsigned(me.alex4386.typhon.core.StateHash.bits(uid, c.ventX, a, c.ventZ, BLAST_TIE),
+                    me.alex4386.typhon.core.StateHash.bits(uid, c.ventX, b, c.ventZ, BLAST_TIE));
+        });
+        for (int k = 0; k < due.size(); k++) {
+            int y = due.getInt(k);
+            double depthM = groundM - 0.5 * (scale.elevationM(y) + scale.elevationM(y + 1));
+            for (double owed = w.owed.get(y); owed >= energy; owed -= energy) {
+                w.owed.put(y, owed - energy);
+                w.firedJ += energy;
+                w.fired++;
+                ExplosionCrater.Blast b = w.crater.blast(depthM, energy);
+                w.deepestM = Math.max(w.deepestM, b.explosionDepthM());
+                if (b.contained()) {
+                    double top = groundM - b.brecciaTopDepthM(), bottom = groundM - b.brecciaBottomDepthM();
+                    if (world.water != null && top > bottom && !(top <= w.brecciaTopM && bottom >= w.brecciaBottomM)) {
+                        world.water.breccia(c.ventX, c.ventZ, c.radiusM, top, bottom);
+                        w.brecciaTopM = w.brecciaTopM == w.brecciaTopM ? Math.max(w.brecciaTopM, top) : top;
+                        w.brecciaBottomM = w.brecciaBottomM == w.brecciaBottomM ? Math.min(w.brecciaBottomM, bottom) : bottom;
+                    }
+                } else if (b.grew()) {
+                    world.craters.grew(uid, c.ventX, c.ventY + 1, c.ventZ, b, out.steamPressurePa, out.steamTemperatureK, scale, settings);
+                }
+                event(new PlumbingEvent.PhreatomagmaticExplosion(c.ventX, y, c.ventZ, b.depthM(), energy, b.contained() ? 0 : b.radiusM(),
+                        b.contained()));
+            }
+        }
+    }
+
+    /** A vent's phreatomagmatic state, or null where no water has worked on its magma yet; for tests and inspection. */
+    WetBlasts wetBlasts(String vent) {
+        return wetBlasts.get(vent);
     }
 
     /** The lowest block a conduit's wall heat reaches: its base, the body or dike that feeds it, the same under every segment. */
@@ -3772,6 +3888,9 @@ public final class Plumbing {
         for (AgedEruption e : aged) list.add(agedJson(e));
         o.add("aged", list);
         list = new JsonArray();
+        for (var e : wetBlasts.entrySet()) list.add(e.getValue().toJson(e.getKey()));
+        o.add("phreatomagmatic", list);
+        list = new JsonArray();
         for (AgedProducts b : agedBuild) list.add(b.toJson());
         o.add("building", list);
         JsonObject state = new JsonObject();
@@ -3813,7 +3932,7 @@ public final class Plumbing {
     /** Sets the plumbing to what {@link #toJson} wrote. Strict: a missing or unknown key fails the load. */
     public void load(JsonObject o) throws IOException {
         ArrayList<String> keys = new ArrayList<>(List.of("site", "source", "manual", "dikes", "sills", "flows", "conduits", "reservoirs", "holds", "budget",
-                "sprint", "aged", "building", "state"));
+                "sprint", "aged", "phreatomagmatic", "building", "state"));
         if (o.has("leftover")) keys.add("leftover");
         if (o.has("campaign")) keys.add("campaign");
         Json.keys(o, "plumbing", keys.toArray(String[]::new));
@@ -3939,6 +4058,11 @@ public final class Plumbing {
         }
         aged.clear();
         for (JsonElement e : Json.array(o, "aged")) aged.add(agedOf(e));
+        wetBlasts.clear();
+        for (JsonElement e : Json.array(o, "phreatomagmatic")) {
+            JsonObject w = object(e);
+            if (wetBlasts.put(Json.string(w, "vent"), WetBlasts.fromJson(w)) != null) throw new IOException("two phreatomagmatic states of one vent");
+        }
         agedBuild.clear();
         for (JsonElement e : Json.array(o, "building")) agedBuild.addLast(AgedProducts.fromJson(e));
         JsonObject state = Json.object(o, "state");

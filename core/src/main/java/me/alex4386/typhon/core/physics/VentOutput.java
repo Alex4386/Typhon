@@ -94,6 +94,8 @@ public final class VentOutput {
     public double wetKgPerS, waterMagmaRatio;
     /** Work the external water does on the magma it fragments (W): the magma's heat it converts ({@link MagmaWater}). */
     public double wetWorkW;
+    /** Standing water running over the vent's rim into the conduit (kg/s); the rest of the water is the aquifer's. */
+    public double rimWaterKgPerS;
     /** Pressure (Pa) and temperature (K) at which the water and that magma reach equilibrium; 0 on a dry vent. */
     public double steamPressurePa, steamTemperatureK;
     /** Height of the fountain or jet (m): for a fissure, that of the slots' mixed jet speed ({@link #jetSpeedMPerS}). */
@@ -201,6 +203,7 @@ public final class VentOutput {
         hfKgPerS *= factor;
         wetKgPerS *= factor;
         wetWorkW *= factor;
+        rimWaterKgPerS *= factor;
         drainM3PerS *= factor;
         return this;
     }
@@ -269,6 +272,7 @@ public final class VentOutput {
         hfKgPerS += weight * o.hfKgPerS;
         wetKgPerS += weight * o.wetKgPerS;
         wetWorkW += weight * o.wetWorkW;
+        rimWaterKgPerS += weight * o.rimWaterKgPerS;
         drainM3PerS += weight * o.drainM3PerS;
         return this;
     }
