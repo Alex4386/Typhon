@@ -507,7 +507,21 @@ public final class FabricEffects {
                 double half = Math.max(0.5, intensity / 2);
                 level.sendParticles(ParticleTypes.LARGE_SMOKE, x + half, y + 1.5, z + half, smokeCount(intensity), half, 0.6, half, 0.03);
             }
+            case DISCOLOURED_WATER -> {
+                // ash in the water over a submarine fountain: a pale patch on the surface, and its gas bubbling up
+                double spread = Math.max(0.5, intensity / 2), sy = y + 0.9;
+                level.sendParticles(DISCOLOURED, cx, sy, cz, discolouredCount(intensity), spread, 0.05, spread, 0);
+                level.sendParticles(ParticleTypes.BUBBLE_POP, cx, sy, cz, Math.max(1, discolouredCount(intensity) / 4), spread / 2, 0.05, spread / 2, 0.02);
+            }
         }
+    }
+
+    /** Discoloured water: the pale green-grey of ash in seawater (a presentation choice). */
+    private static final net.minecraft.core.particles.DustParticleOptions DISCOLOURED = new net.minecraft.core.particles.DustParticleOptions(0xA8B890, 2.5f);
+
+    /** Particles a patch of discoloured water is drawn with: a few per block of its radius (presentation). */
+    static int discolouredCount(float radiusBlocks) {
+        return (int) Math.clamp(3 * radiusBlocks, 4, 48);
     }
 
     /** Smoke particles over a cell of a dense layer: a few per block of its side (presentation). */

@@ -80,6 +80,7 @@ public final class FabricDisplays {
             DisplayViewer v = now.runtime().displays.viewer(id);
             v.at(player.getX(), player.getEyeY(), player.getZ(), player.getYRot(), player.getXRot(), player.requestedViewDistance() * 16);
             v.mod(FabricInspect.modPlayers.containsKey(id) || ServerPlayNetworking.canSend(player, VisualPayload.TYPE));
+            v.feet(player.getY());
             now.runtime().displays.seen(v);
         }
     }
@@ -90,6 +91,9 @@ public final class FabricDisplays {
             TyphonMod.Dimension in = reported.get(player.getUUID());
             if (in == null || in.runtime().closed()) continue;
             in.runtime().displays.drain(player.getUUID(), out(player, in.level()));
+            // the blocks under the player that a raft covers: an invisible shulker in each (products P15d)
+            DisplayViewer v = in.runtime().displays.find(player.getUUID());
+            if (v != null) FabricRaftTops.update(player, in.level(), v.tops());
         }
     }
 
@@ -102,6 +106,7 @@ public final class FabricDisplays {
     static void clear() {
         shown.clear();
         reported.clear();
+        FabricRaftTops.clearAll();
     }
 
     /**
@@ -111,6 +116,7 @@ public final class FabricDisplays {
     private static void leave(UUID id, TyphonMod.Dimension was) {
         Int2ObjectOpenHashMap<Shown> mine = shown.remove(id);
         if (mine != null) for (Shown s : mine.values()) s.holder.destroy();
+        FabricRaftTops.clear(id);
         if (!was.runtime().closed()) was.runtime().displays.leave(id);
     }
 

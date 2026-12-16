@@ -244,6 +244,9 @@ public final class TyphonMod implements ModInitializer {
             FabricRemote.left(handler.player.getUUID());
         });
         FabricInspect.register();
+        // a raft's top saved by an autosave goes as it loads (products P15d)
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> FabricRaftTops.loaded(entity));
+        ServerLifecycleEvents.SERVER_STOPPING.register(running -> FabricRaftTops.clearAll());
         // radiant heat (products P29): a dose ends with its entity's life or its level
         net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             if (entity.level() instanceof ServerLevel level) FabricEffects.forget(entity, level);
