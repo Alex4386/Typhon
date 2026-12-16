@@ -51,21 +51,24 @@ public class PdcHarmGameTest {
         build(level, pane.south(), Blocks.GLASS_PANE);
         level.setBlock(natural, Blocks.GLASS_PANE.defaultBlockState(), Block.UPDATE_ALL);
 
-        // the core knows the pane, with its broad sides toward ±x
-        int[] glass = runtime.windows.at(pane.getX(), pane.getZ());
-        helper.assertTrue(glass != null && glass.length == 1, "the pane's column is reported: " + java.util.Arrays.toString(glass));
-        helper.assertTrue(Windows.y(glass[0]) == pane.getY() && Windows.pane(glass[0]), "at its y, as a pane");
-        helper.assertTrue(Windows.faces(glass[0]) == (Windows.EAST | Windows.WEST), "a pane along z shows its x sides: " + Windows.faces(glass[0]));
-        helper.assertTrue(runtime.windows.at(natural.getX(), natural.getZ()) == null, "a natural pane is no one's window");
-        // a dense layer toward +x at 5 m/s loads its west face with 12.5 kPa: past what it carries
-        helper.assertTrue(Glass.breaks(Impact.dense(1000, 5, 5).loadPa(0, 1), 400), "the rule breaks it");
+        // the host tells a pane's faces at the tick's end, once the game has joined it to its neighbours (5625ece1)
+        helper.runAfterDelay(1, () -> {
+            // the core knows the pane, with its broad sides toward ±x
+            int[] glass = runtime.windows.at(pane.getX(), pane.getZ());
+            helper.assertTrue(glass != null && glass.length == 1, "the pane's column is reported: " + java.util.Arrays.toString(glass));
+            helper.assertTrue(Windows.y(glass[0]) == pane.getY() && Windows.pane(glass[0]), "at its y, as a pane");
+            helper.assertTrue(Windows.faces(glass[0]) == (Windows.EAST | Windows.WEST), "a pane along z shows its x sides: " + Windows.faces(glass[0]));
+            helper.assertTrue(runtime.windows.at(natural.getX(), natural.getZ()) == null, "a natural pane is no one's window");
+            // a dense layer toward +x at 5 m/s loads its west face with 12.5 kPa: past what it carries
+            helper.assertTrue(Glass.breaks(Impact.dense(1000, 5, 5).loadPa(0, 1), 400), "the rule breaks it");
 
-        alter(runtime, pane, Alteration.WRECK);
-        alter(runtime, natural, Alteration.WRECK);
-        helper.assertTrue(level.getBlockState(pane).isAir(), "the built pane broke: " + level.getBlockState(pane));
-        helper.assertTrue(level.getBlockState(natural).is(Blocks.GLASS_PANE), "a natural pane stays");
-        helper.assertTrue(runtime.windows.at(pane.getX(), pane.getZ()) == null, "and the core no longer lists it");
-        helper.succeed();
+            alter(runtime, pane, Alteration.WRECK);
+            alter(runtime, natural, Alteration.WRECK);
+            helper.assertTrue(level.getBlockState(pane).isAir(), "the built pane broke: " + level.getBlockState(pane));
+            helper.assertTrue(level.getBlockState(natural).is(Blocks.GLASS_PANE), "a natural pane stays");
+            helper.assertTrue(runtime.windows.at(pane.getX(), pane.getZ()) == null, "and the core no longer lists it");
+            helper.succeed();
+        });
     }
 
     @GameTest
