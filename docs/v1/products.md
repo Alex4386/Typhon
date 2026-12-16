@@ -3521,6 +3521,85 @@ Tests (core, the `products.pdc` package, `PlumbingPdcTest`, `PlumbingEdificeTest
   slowly. With real speeds they need sizes finer than the cut, or a rewrite. The owner decides.
 - Not run: the full core suite, the tick guard, the Fabric game tests.
 
+As built: Kelfoun re-fit (2026-12-16):
+
+- Read in full again for this step (D39): Kelfoun 2017 (the owner's HAL copy, Table 1 now read)
+  and Kelfoun et al. 2017 (the published Merapi paper). Notes in `typhon-papers`.
+
+T₀ and the flow's density (this answers the open owner question on T₀ / ρd above):
+
+- Only T₀ / ρd acts on the dense layer. Kelfoun et al. fitted T₀ with ρd 1600 kg/m³, the measured
+  deposit density. They write that a density twice the real one gives a T₀ twice the real one.
+- So `pdc.retardingStress` is now the fitted T₀, for a flow of 1600 kg/m³. The solver takes it at
+  the phase's own density: T₀ × ρd / 1600 (`DenseLayer.retardingStress`, `FITTED_DENSITY`).
+- A flow of andesite clasts (1200 kg/m³) and one of pumice (250 kg/m³) now rest at the same
+  thickness on a slope. Before, the pumice flow rested 6.4 times thicker.
+- With the default `clast.density` of 1500 (ρd 750), the stress is 2.3 kPa for the default 5 kPa.
+  Flows are thinner and run farther than before.
+- Flagged: the other published fits (Ogburn & Calder 2017) do not print their densities, so 1600 is
+  taken for all of them.
+- Not changed: ρd itself (half the clast density). One clast density for every size is the root
+  of the pumice case; the ash between pumice is denser (Doyle et al. 2010: 2400 to 800 kg/m³ by
+  size).
+- a1 (ζ) acts per unit mass as ζ u² / h whatever the density, so it carries over as it is.
+
+The surge's constants, against what the surge-loft step built:
+
+- The 26 October set stays (a2 0.05, a3 7e-4, ρm 3, with T₀ 5 kPa and a1 0.01).
+- Kelfoun fitted a surge with no air taken in, isothermal, of one size settling at about 0.15 m/s.
+  Ours takes in air, heats it, and settles size classes at their terminal speeds.
+- a3: a mass flux in kg per m² and s, whatever the densities. Holds as it is. It was fitted to the
+  surge deposits' mass, which then settled slowly and far (flag).
+- ρm: holds as the volume the risen mixture takes. Kelfoun's ρm already stood for gas "from the
+  concentrated flow or from entrainment and heating of the atmosphere"; we add air on top, so part
+  of the air is counted twice (flag).
+- a2: fitted with no air. The air taken in at rest brakes the surge too, so part of the braking is
+  counted twice (flag).
+- Cd 32: does not hold and is not used. Kelfoun et al. say it may hide a density gradient, particle
+  interactions or rising gas (buoyancy, air ingestion and heating).
+- dp / Cd: in eq. 14 only the ratio acts (Kelfoun 2017, Table 1: dp is given for Cd 1). The Merapi
+  pair, 0.25 mm with Cd 32, is 7.8 µm at Cd 1. Our 0.25 mm default class is the field size, used
+  with the clasts' own drag at its terminal speed, not with Cd 32.
+- Refitting a2, a3 and ρm needs the Merapi elevation model and deposit maps. Not done.
+
+Checks against Merapi 2010 (synthetic, no elevation model):
+
+- Stopping thickness (`DenseLayerTest`, new). Kelfoun et al. give h sin α > T₀ / (ρd g) ≈ 16 cm for
+  5 November (T₀ 2.5 kPa), about 90 cm on 10°. A slowly fed flow on a 10° incline rests at 0.894 m
+  against 0.917 m, for both 1200 and 250 kg/m³.
+  - Fed four times faster, the plastic flow runs away in slugs and its trail drains to three
+    quarters of that. At the incline test's 2000 kg/s, to under half. This is the plastic law with
+    a small a1, not the scheme.
+- Surge supply (`DiluteLayerTest`, new). At 50 m/s, a3 6.6e-4 gives 82.5 kg m⁻² s⁻¹, 5.2 cm a
+  second of a 1600 kg/m³ flow. The paper reports about 80 and 5 cm.
+- Runouts (26 October: flow 7 km, surge lifts off at about 6 km; 5 November: 15 km in the Gendol, 6
+  km in the Opak) are not checked. They are set by the valleys' channelling, and the paper gives no
+  valley widths or profiles. A synthetic test would need made-up valleys.
+
+Tests:
+
+- `DenseLayerTest`: 9 of 9 pass, the new one included. The new `DiluteLayerTest` check passes.
+- `DiluteLayerTest`: the three failures from the surge-loft step stay (steady plastic flow, ridge,
+  bend), unchanged.
+- `PlumbingPdcTest`: the two failures of the surge-loft step now pass.
+  - Trees: 7616 TOPPLE, 7616 heat and 7520 CHAR ops; at `62751d2c` 7392 columns and fewer heat ops.
+  - Ops still wait: 9248 columns, all joined.
+  - The thinner dense layer now covers more of the cells the surge's cool fringe reached.
+- Other numbers, at `62751d2c` and now:
+
+  | Test | Before | Now |
+  |---|---|---|
+  | `EdificePdcTest`, aged collapse | 66 cells | 117 cells |
+  | `PlumbingPdcTest`, Pelean collapse | 338 cells, first runout 70 m | 370 cells, 96 m |
+  | `PlumbingPdcTest`, into the sea: flow at the shore | 12.1 m, critical 6.2 kg m⁻² s⁻¹ | 1.7 m, critical 0.69 |
+  | `PlumbingPdcTest`, dome deposit beside the partial collapse | 1.87e9 kg booked dense | 1.18e9 kg (the rest is not printed) |
+
+- Run: the `products.pdc` package, `PlumbingPdcTest`, `PlumbingEdificeTest`, `PdcCoPlumeTest`,
+  `SettingsDocTest`, `SettingsLayerTest`, `ForecastTest`. 105 tests, 3 fail (the three above).
+- Tick guard, "column collapse": fails, as before. Overruns in `BombField`, `Tephra.Layer.absorb`,
+  `Terrain`, a save, and once in `Pdc`'s snapshot reading the ground (`Terrain.surfaceY`, 11.6 ms).
+  That path did not change in this step. Not fixed here.
+
 ### P13: PDC effects and display
 
 - Goal: what a PDC does to trees, buildings and entities.
