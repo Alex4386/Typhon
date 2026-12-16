@@ -149,15 +149,15 @@ public final class MagmaSystem {
                 eruptionElapsedS = eruptedM3 = 0;
                 classifier.reset();
             }
-            // Exact relaxation of the driving pressure towards the balance with the inflow (stable for any dt),
-            // cut where the pressure has changed enough for the conduit to flow differently.
+            // Exact relaxation of the pressure towards the balance with the inflow (stable for any dt), on the
+            // drain's local slope: C dp/dt = S - Q(p) with Q linearised at p. Cut where the pressure has changed
+            // enough for the conduit to flow differently.
             double capacity = feed.capacityM3PerPa(), supply = Math.max(0, feed.inflowM3PerS());
-            double conductance = now.drainM3PerS / now.drivingPressurePa;
-            double balance = supply / conductance, relaxationS = capacity / conductance;
-            double gap = Math.abs(now.drivingPressurePa - balance);
+            double conductance = slope(in, feed, env, now, supply);
+            double gap = Math.abs(now.drainM3PerS - supply) / conductance, relaxationS = capacity / conductance;
             double allowed = MAX_CHANGE_PER_SUBSTEP * now.drivingPressurePa;
             dt = gap > allowed ? Math.min(r.left, -relaxationS * Math.log(1 - allowed / gap)) : r.left;
-            double change = (now.drivingPressurePa - balance) * Math.expm1(-dt / relaxationS);
+            double change = (now.drainM3PerS - supply) / conductance * Math.expm1(-dt / relaxationS);
             double erupted = supply * dt - capacity * change;
             now.scaleRates(erupted / (now.drainM3PerS * dt));
             feed.overpressurePa(feed.overpressurePa() + change);
@@ -174,6 +174,30 @@ public final class MagmaSystem {
         // quakes (stress.Seismicity), uplift and the gas that leaks between eruptions are the plumbing's (Deformation, outgassing)
         return new Step(vent, new Unrest(0, 0, tremor, 0, vent.gasKgPerS), r.started, r.ended, r.eruptingS);
     }
+
+    /**
+     * The drain's slope dQ/dp (m³/s per Pa) at the feed's pressure now, by one more flow solve a little
+     * towards the balance with the supply (no column: the column does not change the drain). The chord
+     * Q / p is far too shallow where the flow starts steeply above a threshold pressure (a fissure's
+     * slots): there the relaxation ran past the balance to no flow and the eruption stopped and started
+     * in every step. The chord is kept where the slope is not positive.
+     */
+    private static double slope(ConduitInput in, MagmaFeed feed, VentEnvironment env, VentOutput now, double supply) {
+        double chord = now.drainM3PerS / now.drivingPressurePa;
+        double dp = Math.copySign(SLOPE_STEP * Math.abs(now.drivingPressurePa), supply - now.drainM3PerS);
+        if (!(dp != 0)) return chord;
+        VentOutput there = Conduit.flow(in, feed.magma(), feed.overpressurePa() + dp, env);
+        double q = there == null ? 0 : Math.max(0, there.drainM3PerS);
+        double local = (q - now.drainM3PerS) / dp;
+        return local > 0 && Double.isFinite(local) ? local : chord;
+    }
+
+    /**
+     * Numerical tolerance, not physics: the pressure step, as a share of the driving pressure, over which
+     * the drain's slope is taken. Small against {@link #MAX_CHANGE_PER_SUBSTEP}, so the slope is the
+     * local one.
+     */
+    static final double SLOPE_STEP = 1e-3;
 
     /**
      * The conduit's output for the feed now, its column included; null where the conduit is shut or empty. An

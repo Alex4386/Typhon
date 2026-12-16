@@ -1513,7 +1513,7 @@ Implemented by `Reservoir`, by `MeltSource` (deep-fed vents with no reservoir on
 `ManualFeed` (an imposed-flux boundary, 2.8; replaced by the manual start of 2026-12-11, which
 holds a real body). `MagmaSystem` shrinks to the per-conduit integrator:
 `Step step(double dtS, MagmaFeed feed, VentEnvironment env)`. It keeps the adaptive sub-stepping
-(`MAX_CHANGE_PER_SUBSTEP`, numerical), the exact relaxation of the driving pressure, the classifier
+(`MAX_CHANGE_PER_SUBSTEP`, numerical), the exact relaxation of the pressure on the drain's local slope, the classifier
 and the Voight term (the Voight term went in S8: quakes are failures). What changes:
 
 | Lumped part today | Replaced by |
@@ -1906,6 +1906,7 @@ Everything not derived. Material properties and published law coefficients are n
 | service: 25 % of the world's slice on top of it, at least 0.1 ms per tick | `WorldRuntime.serve` (S1) | performance | bulk reads are world access, outside the engines' slice; becomes a share of the `caves` reader in S2 |
 | `RockTable` rows of ROCK, DENSE_ROCK, SAND; all SiO2 and H2O columns | materials (S1) | chosen | the hephaestus table has no generic crust; neighbours' values |
 | `MAX_CHANGE_PER_SUBSTEP` 0.01 | `MagmaSystem` | numerical | existing |
+| `SLOPE_STEP` 0.001 of the driving pressure, towards the balance | `MagmaSystem.slope` | numerical | the drain's local slope for the relaxation; the chord Q / p overshot steep onsets (magma-step, 2026-12-17) |
 | cell shift `s`, smooth basalt as gabbro (S4: blackstone is `SCORIA`) | expression | display | block resolution, like `scale.lavaDisplayThickness` |
 | write shares LAVA 43.75 %, MAGMA 18.75 %, FEATURE 12.5 %, ALTER 12.5 %, DEPOSIT 12.5 % of `world.blockWrites` (800) | `BlockWriter` (S4; DEPOSIT products G4) | performance | what is seen first gets most; a share nobody asks for goes to the others. DEPOSIT's eighth came half from LAVA, half from MAGMA (D11); estimates to tune against the tick guard |
 | conduit columns of sheets are radial: kept upright | `BlockExpression.sheetAxis` (products G1) | closure | a conduit's joints face its walls all round; one block axis cannot show that |
