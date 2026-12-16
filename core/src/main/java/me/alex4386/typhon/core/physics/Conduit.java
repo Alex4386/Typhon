@@ -668,7 +668,9 @@ public final class Conduit {
      * over the vent; the groundwater at the lithostatic pressure where it enters, the middle of the wetted length
      * ({@link VentEnvironment#aquiferDepthM}, else of the conduit). With both, the pressure is their mean by mass (flag).
      * The water is at the air's temperature over the vent (flag: the ground's own temperature is left out); the magma's
-     * heat capacity is the clasts'. The water expands to {@code expandPa}: the air's, or under standing water the vent's.
+     * heat capacity is the clasts'. The water expands to {@code expandPa}: the air's, or for the share of the magma that
+     * mixes with standing water, the water's pressure at the mean height of that mixing, min(d, h_m) / 2 over the vent
+     * ({@link SubmarineJet#mixingHeightM}).
      */
     static MagmaWater.Conditions waterConditions(ConduitInput in, Magma m, VentEnvironment env, double ambientPa, double weirKgPerS,
                                                  double aquiferKgPerS, double expandPa) {
