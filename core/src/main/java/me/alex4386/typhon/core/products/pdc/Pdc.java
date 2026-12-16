@@ -206,8 +206,11 @@ public final class Pdc implements PdcListener {
      * Mass-weighted values of a phase, as sums of mass × value. Per kg of the phase's solids: the collapse height (its
      * column share, for the reach), temperature, clast density and heat capacity, silica, lapilli share; the share that
      * comes from the column and enters the surge ({@code W_COLUMN}); the surge's mixture mass and volume per kg of solids
-     * ({@code W_SURGE_KG}, {@code W_SURGE_M3}); the column share times the collapse's temperature (°C) and height (m); the
-     * surge's particle diameter (m). For the co-PDC plume (products plan P12c): the column share times the entrained air and
+     * ({@code W_SURGE_KG}, {@code W_SURGE_M3}); the column share times the collapse's temperature (°C) and height (m). The
+     * clasts' size classes ({@link DiluteLayer.Grains}): the shares finer than {@link DiluteLayer#LOFT_CUT_M}
+     * ({@code W_FINE}), from there to 2 mm ({@code W_ASH}) and coarser ({@code W_LAPILLI}), and each share times its
+     * class's median diameter (m; {@code W_FINE_D}, {@code W_ASH_D}, {@code W_LAPILLI_D}; 0 where no sizes are known).
+     * For the co-PDC plume (products plan P12c): the column share times the entrained air and
      * the liquid water in the collapsing core per kg of its solids ({@code W_SURGE_AIR}, {@code W_SURGE_LIQUID}; the rest of
      * what the surge carries is magmatic vapour), and the column's cross-wind entrainment β, the clasts' drag coefficient and
      * the umbrella's shape λ. The share of clasts with pores ({@code W_VESICULAR}: 1 where the output's porosity is above 0),
@@ -215,8 +218,8 @@ public final class Pdc implements PdcListener {
      * {@code pdc.retardingStress} said at each step ({@code W_T0}; 0 where none was given: {@link DenseLayer#RETARDING_STRESS_PA}).
      */
     static final int W_HEIGHT = 0, W_TEMP = 1, W_DENSITY = 2, W_HEAT = 3, W_SILICA = 4, W_LAPILLI = 5, W_COLUMN = 6, W_SURGE_KG = 7,
-            W_SURGE_M3 = 8, W_SURGE_C = 9, W_SURGE_H = 10, W_FINE_M = 11, W_SURGE_AIR = 12, W_SURGE_LIQUID = 13, W_BETA = 14, W_DRAG = 15,
-            W_LAMBDA = 16, W_VESICULAR = 17, W_T0 = 18, WEIGHTS = 19;
+            W_SURGE_M3 = 8, W_SURGE_C = 9, W_SURGE_H = 10, W_FINE = 11, W_SURGE_AIR = 12, W_SURGE_LIQUID = 13, W_BETA = 14, W_DRAG = 15,
+            W_LAMBDA = 16, W_VESICULAR = 17, W_T0 = 18, W_FINE_D = 19, W_ASH = 20, W_ASH_D = 21, W_LAPILLI_D = 22, WEIGHTS = 23;
     /** The column's constants where a phase is given none (the tests' dense-only phases): the defaults. */
     private static final ConduitConfig DEFAULTS = new ConduitConfig();
     /** Clasts coarser than this are lapilli (m): 2 mm. */
@@ -666,7 +669,14 @@ public final class Pdc implements PdcListener {
         w[W_SILICA] = silicaWt;
         double median = out.columnGrainMedianM > 0 ? out.columnGrainMedianM : out.grainMedianM;
         w[W_LAPILLI] = lapilliShare(median, out.grainSigmaPhi);
-        w[W_FINE_M] = fineMedianM(median, out.grainSigmaPhi);
+        double[] cls = sizeClasses(median, out.grainSigmaPhi);
+        if (cls != null) {
+            w[W_FINE] = cls[0];
+            w[W_FINE_D] = cls[0] * cls[1];
+            w[W_ASH] = cls[2];
+            w[W_ASH_D] = cls[2] * cls[3];
+            w[W_LAPILLI_D] = cls[4] * cls[5];
+        }
         w[W_BETA] = config.columnWindEntrainment;
         w[W_DRAG] = config.clastDragCoefficient;
         w[W_LAMBDA] = config.umbrellaShape;
@@ -692,16 +702,70 @@ public final class Pdc implements PdcListener {
     }
 
     /**
-     * Median diameter (m) of the part of a log-normal size distribution finer than 2 mm, the surge's particles (flag:
-     * one size; Kelfoun et al. 2017 fitted Cd with their 0.25 mm). Where no sizes are known, that 0.25 mm
-     * ({@link DiluteLayer#FITTED_DIAMETER_M}); where nothing is finer than 2 mm, 2 mm.
+     * The three size classes of a log-normal distribution (median {@code medianM}, sorting {@code sigmaPhi} in φ): finer
+     * than {@link DiluteLayer#LOFT_CUT_M}, from there to 2 mm, and coarser. Each class's mass share and its median diameter
+     * (m), the size at the middle of its part of the distribution: {share, d} of the fine, the ash and the lapilli. A
+     * class with no share has d 0. Null where no sizes are known; with no sorting, all of it in the median's class.
      */
-    static double fineMedianM(double medianM, double sigmaPhi) {
-        if (!(medianM > 0)) return DiluteLayer.FITTED_DIAMETER_M;
-        if (!(sigmaPhi > 0)) return Math.min(medianM, LAPILLI_M);
-        double finer = 0.5 * (1 + DepositLedger.erf(Math.log(LAPILLI_M / medianM) / Math.log(2) / sigmaPhi / Math.sqrt(2)));
-        if (!(finer > 1e-12)) return LAPILLI_M;
-        return Math.min(LAPILLI_M, medianM * Math.pow(2, sigmaPhi * me.alex4386.typhon.core.products.BombField.inverseCdf(finer / 2)));
+    static double[] sizeClasses(double medianM, double sigmaPhi) {
+        if (!(medianM > 0)) return null;
+        double[] out = new double[6];
+        double phi50 = -Math.log(medianM * 1e3) / Math.log(2);
+        double cut = -Math.log(DiluteLayer.LOFT_CUT_M * 1e3) / Math.log(2), lap = -Math.log(LAPILLI_M * 1e3) / Math.log(2);
+        if (!(sigmaPhi > 0)) {
+            int at = medianM < DiluteLayer.LOFT_CUT_M ? 0 : medianM <= LAPILLI_M ? 2 : 4;
+            out[at] = 1;
+            out[at + 1] = medianM;
+            return out;
+        }
+        // cumulative mass from the coarse end, in φ: Φ((φ − φ50) / σ)
+        double pLap = normalCdf((lap - phi50) / sigmaPhi), pCut = normalCdf((cut - phi50) / sigmaPhi);
+        double[] lo = {pCut, pLap, 0}, hi = {1, pCut, pLap};
+        for (int k = 0; k < 3; k++) {
+            double share = Math.max(0, hi[k] - lo[k]);
+            if (!(share > 1e-12)) continue;
+            double phi = phi50 + sigmaPhi * me.alex4386.typhon.core.products.BombField.inverseCdf(0.5 * (lo[k] + hi[k]));
+            out[2 * k] = share;
+            out[2 * k + 1] = 1e-3 * Math.pow(2, -phi);
+        }
+        return out;
+    }
+
+    /** Standard normal cumulative distribution. */
+    private static double normalCdf(double z) {
+        return Math.clamp(0.5 * (1 + DepositLedger.erf(z / Math.sqrt(2))), 0, 1);
+    }
+
+    /**
+     * A phase's size classes for the surge and the dense layer ({@link DiluteLayer.Grains}): the classes its sizes give, finest
+     * first, their shares over the part of the phase whose sizes are known; the clasts' drag coefficient. Where no sizes
+     * are known, one class of {@link DiluteLayer#FITTED_DIAMETER_M} (flag).
+     */
+    static DiluteLayer.Grains grains(Input in) {
+        double cd = in.w(W_DRAG) > 0 ? in.w(W_DRAG) : DEFAULTS.clastDragCoefficient;
+        double[] share = {in.w(W_FINE), in.w(W_ASH), in.w(W_LAPILLI)}, sd = {in.w(W_FINE_D), in.w(W_ASH_D), in.w(W_LAPILLI_D)};
+        double total = 0;
+        int count = 0;
+        for (int k = 0; k < 3; k++) {
+            if (share[k] > 0 && sd[k] > 0) {
+                total += share[k];
+                count++;
+            }
+        }
+        if (count == 0 || !(total > 0)) return DiluteLayer.Grains.one(DiluteLayer.FITTED_DIAMETER_M, cd);
+        double[] d = new double[count], s = new double[count];
+        int i = 0;
+        double sum = 0;
+        for (int k = 0; k < 3; k++) {
+            if (!(share[k] > 0 && sd[k] > 0)) continue;
+            d[i] = sd[k] / share[k];
+            s[i] = share[k] / total;
+            sum += s[i];
+            i++;
+        }
+        s[count - 1] += 1 - sum; // rounding
+        // classes merged over steps keep their order: fine below the cut, ash to 2 mm, lapilli above
+        return new DiluteLayer.Grains(d, s, cd);
     }
 
     /**
@@ -753,7 +817,6 @@ public final class Pdc implements PdcListener {
         w[W_HEAT] = heatCapacity;
         w[W_SILICA] = silicaWt;
         w[W_LAPILLI] = lapilli;
-        w[W_FINE_M] = DiluteLayer.FITTED_DIAMETER_M;
         w[W_BETA] = DEFAULTS.columnWindEntrainment;
         w[W_DRAG] = DEFAULTS.clastDragCoefficient;
         w[W_LAMBDA] = DEFAULTS.umbrellaShape;
@@ -1282,8 +1345,8 @@ public final class Pdc implements PdcListener {
         if (Float.isNaN(da) && Float.isNaN(sa)) return null;
         double start = in.startS;
         DiluteLayer.Input s = r.surge;
-        float rhoS = f.surgePeakDensity()[cell], dp = (float) (s != null ? s.particleDiameterM() : DiluteLayer.FITTED_DIAMETER_M);
-        double rhoP = in.w(W_DENSITY), cd = s != null ? s.params().settlingDrag() : DiluteLayer.SETTLING_DRAG;
+        float rhoS = f.surgePeakDensity()[cell], dp = f.surgeDiameterM()[cell];
+        double rhoP = in.w(W_DENSITY);
         // the surge's temperature and gas at its pressure peak, where it cooled by the air it took in
         float peakC = f.surgePeakC()[cell];
         double surgeC = peakC == peakC ? peakC : surgeC(in);
@@ -1292,7 +1355,7 @@ public final class Pdc implements PdcListener {
         boolean surged = !Float.isNaN(sa);
         return new Current(start + da, start + f.passageEndS()[cell], (float) Math.hypot(dx, dz), f.peakThicknessM()[cell], (float) in.bulkDensity(), dx, dz,
                 (float) in.w(W_TEMP), start + sa, start + f.surgePassageEndS()[cell], surged ? rhoS : 0, surged ? (float) Math.hypot(sx, sz) : 0,
-                surged ? f.surgePeakThicknessM()[cell] : 0, sx, sz, surged ? (float) DiluteLayer.settlingSpeed(rhoP, rhoS, dp, cd) : 0, (float) rhoG,
+                surged ? f.surgePeakThicknessM()[cell] : 0, sx, sz, surged ? f.surgeSettlingMPerS()[cell] : 0, (float) rhoG,
                 (float) rhoP, (float) surgeC, dp);
     }
 
@@ -1387,7 +1450,7 @@ public final class Pdc implements PdcListener {
      * collapse height (flag: the fountain's landing is not modelled, as P11's ring), as the collapsing core's mixture at its
      * temperature, its gas, air and liquid water carried ({@link DiluteLayer}). The gas over each cell is air at the
      * surge's temperature there and the air's pressure (flag: thermal equilibrium, as Doyle et al. 2010 and Dellino et al.
-     * 2021). Particles: the clasts' density and specific heat, the median of the sizes finer than 2 mm. The carried mass's
+     * 2021). Particles: the clasts' density and specific heat, the phase's size classes ({@link #grains}). The carried mass's
      * specific heat: its air, vapour and liquid water in the core's ratio ({@link #carriedHeat}).
      */
     static DiluteLayer.Input surge(Snapshot s, double durationS) {
@@ -1397,8 +1460,7 @@ public final class Pdc implements PdcListener {
         double rate = on ? in.massKg * kg / durationS : 0, density = on ? kg / m3 : 0;
         double speed = on ? DenseLayer.entrySpeed(in.w(W_SURGE_H) / column) : 0;
         double carried = on ? Math.clamp(1 - column / kg, 0, 1) : 0;
-        double dp = in.w(W_FINE_M) > 0 ? in.w(W_FINE_M) : DiluteLayer.FITTED_DIAMETER_M;
-        return new DiluteLayer.Input(s.airDensity, s.airTemperatureK, rate, density, speed, surgeC(in), in.w(W_DENSITY), dp, in.w(W_HEAT),
+        return new DiluteLayer.Input(s.airDensity, s.airTemperatureK, rate, density, speed, surgeC(in), in.w(W_DENSITY), grains(in), in.w(W_HEAT),
                 DiluteLayer.Params.MERAPI_26_OCTOBER, carried, carriedHeat(in));
     }
 
@@ -1425,7 +1487,7 @@ public final class Pdc implements PdcListener {
      * A phase's co-PDC plume (products plan P12c): what its surge lofted, as a {@link Column} source over the cells it left
      * from. Its clasts, the air it took in on the way, and the air, magmatic vapour and liquid water it carried from the
      * collapsing core in the core's ratio, each at its mean rate over the span it lofted in; the temperature of what lofted
-     * (its heat over its heat capacity); one size, the surge's dp; the speed the
+     * (its heat over its heat capacity); one size, the share-weighted diameter of the classes that loft; the speed the
      * lofted volume's flux over the footprint's area (flag), so that the source's radius is about the footprint's. The air
      * is the vent's, the plume's base taken at the vent (flag). Null where no clasts lofted. The plume is solved here, on the
      * worker; where it cannot be (a trace below {@link Column#MIN_SOURCE_KG_PER_S}), the tephra releases it at the ground.
@@ -1442,7 +1504,8 @@ public final class Pdc implements PdcListener {
         double liquid = carried * liquidShare / span, vapour = Math.max(0, carried * (1 - airShare - liquidShare) / span);
         double air = (carried * airShare + taken) / span;
         double speed = l.volumeM3() / span / l.areaM2();
-        double dp = in.w(W_FINE_M) > 0 ? in.w(W_FINE_M) : DiluteLayer.FITTED_DIAMETER_M;
+        double dp = grains(in).loftingDiameterM();
+        if (!(dp > 0)) return null;
         double tempK = l.temperatureK() > 0 ? l.temperatureK() : surgeC(in) + 273.15;
         Column.Source source = new Column.Source(solids / span, vapour, liquid, speed, tempK, in.w(W_HEAT), in.w(W_DENSITY), in.w(W_BETA), dp, 0,
                 Double.POSITIVE_INFINITY, in.w(W_DRAG) > 0 ? in.w(W_DRAG) : DEFAULTS.clastDragCoefficient, air);

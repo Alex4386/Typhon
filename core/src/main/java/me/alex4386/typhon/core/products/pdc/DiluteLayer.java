@@ -16,20 +16,28 @@ import me.alex4386.typhon.core.physics.Magma;
  * <li>turbulent drag {@code R = a2 ρs |v| v} (eq. 9);</li>
  * <li>dense to surge {@code φm = a3 |u|³} (eq. 10): the surge thickens by {@code φm / ρm} and gains mass {@code φm}
  *     and momentum {@code φm u}; the dense layer thins by {@code φm / ρd}, its speed unchanged (eqs. 11–13);</li>
- * <li>surge to dense {@code φs = (ρs − ρg) w_sed}, {@code w_sed = √(4 (ρp − ρs) g dp / (3 Cd ρs))} (eqs. 14–20): the
- *     surge's density falls, not its thickness (Doyle et al. 2010); the mass joins the dense layer with its momentum and
- *     is traced there;</li>
+ * <li>surge to dense {@code φs = (ρs − ρg) w_sed} (eq. 17): the surge's density falls, not its thickness (Doyle et al.
+ *     2010); the mass joins the dense layer with its momentum and is traced there;</li>
  * <li>lift-off: where {@code ρs ≤ ρa} the cell's surge leaves the system, booked as lofted with its place and time.</li>
  * </ul>
- * One particle size.
+ *
+ * <p>Grain sizes ({@link Grains}, owner decision of 2026-12-16): the clasts are held in size classes, each with its own
+ * settling speed, in the surge and in the dense layer under it. A class's share of the excess density settles at its
+ * speed, so {@code φs = Σ (ρs − ρg) (m_k / m_clasts) w_k}. The speed is the terminal velocity of the class's diameter at
+ * the cell's gas ({@link #terminalSpeed}): Stokes for fine ash, Newton with the clasts' Cd and the gas's density under the
+ * root (Doyle et al. 2010 eq. 1, read) for lapilli, the intermediate law between. Kelfoun's eq. 14 (Cd 32, ρs under the
+ * root, one size) is not used: with it 0.25 mm settled at about 0.35 m/s, where the terminal velocity is about 2 m/s.
+ * What rises from the dense layer takes its classes in the proportions they have there. At lift-off only the classes
+ * finer than {@link #LOFT_CUT_M} rise with the cloud; the coarser ones fall out into the dense layer where it lifted.
  *
  * <p>Air and heat (Dellino et al. 2019, read): the surge takes in air at its top at the rate {@code E |v|} (m³ per m² and
  * second), {@code E = 0.21 Ri0^−1.1} (eq. 11), {@code Ri0 = g′ hs cos α / v²}, {@code g′ = g (ρs − ρa) / ρa} (eq. 3).
- * Ri0 is held within the range the law was verified over, 0.25–5.95 (flag). The air comes in at rest, so it takes
+ * Ri0 is held within the range the law was verified over, 0.25–5.95, and E within the measured 0.67 (flag). The air
+ * comes in at rest, so it takes
  * momentum from the surge. Clasts, the carried gas and the air share one temperature (thermal equilibrium, as Dellino et
  * al. 2021 eq. 11): each cell holds its heat, and the mixture's temperature is the heat over the heat capacity. The gas
  * expands or shrinks with the temperature at the air's pressure (ideal gas of air's molar mass, flag), so the air the
- * clasts heat swells the surge. The gas's density for settling is the air's at the cell's temperature,
+ * clasts heat swells the surge. The gas's density and viscosity for settling are the air's at the cell's temperature,
  * {@code ρg = ρa Ta / T}. Kelfoun's constants were fitted to an isothermal surge with no air taken in (flag).
  *
  * <p>Carried mass (products plan P12b): of a source's mass, the share that is not clasts (the collapsing column's magmatic
@@ -38,24 +46,41 @@ import me.alex4386.typhon.core.physics.Magma;
  * still aloft when time runs out. The liquid water is carried, not settled or boiled (flag).
  *
  * <p>Numerics: the dense layer's first-order Rusanov scheme on {@code (hs, ρs hs, ρs hs v)}; the carried mass, the air
- * and the heat move with the mass. Settling is integrated exactly over a step at the step's settling speed, so the
- * density never falls below {@code ρg}; the drag is implicit and never reverses the motion. The air is taken in at the
- * step's start state (explicit).
+ * the heat and the classes move with the mass. In a cell's exchange the mixture risen from the dense layer joins first;
+ * settling is then integrated exactly over the step at that state, so the density never falls below {@code ρg} and the
+ * step's air does not dilute it (it once did, and slowed the settling); what settles leaves at the mixture's speed and
+ * temperature after the air. The drag is implicit and never reverses the motion. The air is taken in at the step's start
+ * state (explicit).
  */
 public final class DiluteLayer {
     /**
      * Kelfoun et al. 2017's fit to Merapi 26 October 2010 (Table 1, read), one calibration (flag): turbulent drag a2,
-     * entrainment a3 (kg s² m⁻⁵), settling drag Cd and the density ρm of the mixture leaving the dense layer
-     * (kg/m³). Fitted with T₀ 5 kPa and a1 0.01 ({@link DenseLayer#RETARDING_STRESS_PA}, {@link DenseLayer#VELOCITY_COEFF})
-     * and dp 0.25 mm. The 5 November fit (a2 0.3, a3 6.6e-4, Cd 25, ρm 8, T₀ 2.5 kPa) is the other; the paper knows no
-     * physical cause for the difference.
+     * entrainment a3 (kg s² m⁻⁵) and the density ρm of the mixture leaving the dense layer (kg/m³). Fitted with T₀ 5 kPa
+     * and a1 0.01 ({@link DenseLayer#RETARDING_STRESS_PA}, {@link DenseLayer#VELOCITY_COEFF}), dp 0.25 mm and their settling
+     * drag Cd 32 ({@link #SETTLING_DRAG}), which the solver no longer uses (flag: the set was fitted with it). The 5 November
+     * fit (a2 0.3, a3 6.6e-4, Cd 25, ρm 8, T₀ 2.5 kPa) is the other; the paper knows no physical cause for the difference.
      */
-    public static final double SURGE_DRAG = 0.05, ENTRAINMENT = 7e-4, SETTLING_DRAG = 32, MIXTURE_DENSITY = 3;
+    public static final double SURGE_DRAG = 0.05, ENTRAINMENT = 7e-4, MIXTURE_DENSITY = 3;
     /**
-     * Particle diameter (m) where no sizes are given: Kelfoun et al. 2017's 0.25 mm from the field, the size Cd was fitted
-     * with. A world phase is to take the median of its sizes finer than 2 mm (P12b).
+     * Kelfoun et al. 2017's fitted settling drag for eq. 14 ({@link #settlingSpeed}): far above a grain's 0.47–2, it may hide
+     * a density gradient, particle interactions or rising gas (their words). Kept only for that formula, which the reference
+     * cases of the Merapi fit use; the solver settles each class at its terminal velocity ({@link #terminalSpeed}).
+     */
+    public static final double SETTLING_DRAG = 32;
+    /** The clasts' drag coefficient where none is given: the settings' default {@code clast.drag}. */
+    public static final double DEFAULT_DRAG = new me.alex4386.typhon.core.physics.ConduitConfig().clastDragCoefficient;
+    /**
+     * Particle diameter (m) where no sizes are given: Kelfoun et al. 2017's 0.25 mm from the field, one class (flag).
      */
     public static final double FITTED_DIAMETER_M = 0.25e-3;
+    /**
+     * Classes finer than this (m) rise with a cloud that lifts off; coarser ones fall out of it. 90 µm: co-PDC deposits
+     * have medians of 3.5–6 φ (90–16 µm) and particles coarser than about 90 µm are not preferentially lofted (Engwell &amp;
+     * Eychenne 2016, read); Neri et al. 2003 (read) find about 30 % of their 32 µm class in the phoenix column, 3–5 % of
+     * 95 µm and none at 190 µm and above; Neri et al. 2002 (read) almost only 30 µm grains in it. Flagged chosen: the
+     * field's cut, not a rise speed solved here.
+     */
+    public static final double LOFT_CUT_M = 90e-6;
     /**
      * Air entrainment E = 0.21 Ri0^−1.1 (Dellino et al. 2019 eq. 11, read): a least-squares fit to 20 stations of six
      * large-scale runs of non-Boussinesq gas-particle currents (1.5–12.8 kg/m³, up to 11.9 m/s, Re above 1e5). Close to
@@ -64,18 +89,89 @@ public final class DiluteLayer {
     public static final double AIR_ENTRAINMENT = 0.21, AIR_ENTRAINMENT_POWER = -1.1;
     /**
      * The overall Richardson number's range the law was verified over (Dellino et al. 2019): Ri0 is held within it (flag),
-     * so E stays within 0.030–0.96. The measured E ran 0.01–0.67.
+     * so the fit gives E within 0.030–0.96.
      */
     public static final double RI_MIN = 0.25, RI_MAX = 5.95;
+    /**
+     * The largest E measured (Dellino et al. 2019: 0.01–0.67): E is held at or below it (flag). The fit's 0.96 at Ri0 0.25
+     * lies above every station; it is reached where the collapse enters thin and fast on the ring.
+     */
+    public static final double AIR_ENTRAINMENT_MAX = 0.67;
 
-    /** The surge's constants: drag a2, entrainment a3 (kg s² m⁻⁵), settling drag Cd, mixture density ρm (kg/m³). */
-    public record Params(double surgeDrag, double entrainment, double settlingDrag, double mixtureDensity) {
-        public static final Params MERAPI_26_OCTOBER = new Params(SURGE_DRAG, ENTRAINMENT, SETTLING_DRAG, MIXTURE_DENSITY);
+    /** The surge's constants: drag a2, entrainment a3 (kg s² m⁻⁵), mixture density ρm (kg/m³). */
+    public record Params(double surgeDrag, double entrainment, double mixtureDensity) {
+        public static final Params MERAPI_26_OCTOBER = new Params(SURGE_DRAG, ENTRAINMENT, MIXTURE_DENSITY);
 
         public Params {
-            if (!(surgeDrag >= 0) || !(entrainment >= 0) || !(settlingDrag > 0) || !(mixtureDensity > 0))
-                throw new IllegalArgumentException("bad surge constants");
+            if (!(surgeDrag >= 0) || !(entrainment >= 0) || !(mixtureDensity > 0)) throw new IllegalArgumentException("bad surge constants");
         }
+    }
+
+    /**
+     * The clasts' size classes, finest first: each class's diameter (m) and its share of the clasts (sums to 1), and the
+     * clasts' drag coefficient for the Newton regime (the column's {@code clast.drag}). The same classes in the surge's
+     * source and the dense layer's.
+     */
+    public record Grains(double[] diameterM, double[] share, double dragCoefficient) {
+        public Grains {
+            if (diameterM == null || share == null || diameterM.length < 1 || share.length != diameterM.length || !(dragCoefficient > 0))
+                throw new IllegalArgumentException("bad grains");
+            double sum = 0;
+            for (int k = 0; k < diameterM.length; k++) {
+                if (!(diameterM[k] > 0) || !(share[k] >= 0) || (k > 0 && !(diameterM[k] > diameterM[k - 1])))
+                    throw new IllegalArgumentException("bad grains");
+                sum += share[k];
+            }
+            if (Math.abs(sum - 1) > 1e-9) throw new IllegalArgumentException("grain shares sum to " + sum);
+        }
+
+        /** One class. */
+        public static Grains one(double diameterM, double dragCoefficient) {
+            return new Grains(new double[] {diameterM}, new double[] {1}, dragCoefficient);
+        }
+
+        public int count() {
+            return diameterM.length;
+        }
+
+        /** Whether class {@code k} rises with a cloud that lifts off: finer than {@link #LOFT_CUT_M}. */
+        public boolean lofts(int k) {
+            return diameterM[k] < LOFT_CUT_M;
+        }
+
+        /** The share-weighted diameter (m) of the classes that loft; NaN where none does. */
+        public double loftingDiameterM() {
+            double s = 0, sd = 0;
+            for (int k = 0; k < count(); k++) {
+                if (!lofts(k)) continue;
+                s += share[k];
+                sd += share[k] * diameterM[k];
+            }
+            return s > 0 ? sd / s : Double.NaN;
+        }
+    }
+
+    /**
+     * Terminal velocity (m/s) of a clast of {@code diameterM} in gas of {@code gasDensity} and {@code gasViscosity}: the
+     * slowest of Stokes's {@code (ρp − ρg) g d² / (18 μ)}, the intermediate law {@code d (4 g² (ρp − ρg)² / (225 μ ρg))^⅓}
+     * (Bonadonna et al. 1998 eq. 2, as {@code TephraFall}) and Newton's {@code √(4 (ρp − ρg) g d / (3 Cd ρg))} (Doyle et al.
+     * 2010 eq. 1, read; Cd 1 there after Woods &amp; Bursik 1991). Each law overestimates outside its regime, so the slowest
+     * holds. Doyle et al. used the Newton law alone, a high-Reynolds speed; for 30 µm ash it is 40 times the Stokes speed.
+     * 0 where the clasts are not denser than the gas.
+     */
+    public static double terminalSpeed(double particleDensity, double gasDensity, double gasViscosity, double diameterM, double cd) {
+        double rel = particleDensity - gasDensity;
+        if (!(rel > 0) || !(gasDensity > 0) || !(gasViscosity > 0)) return 0;
+        double g = DenseLayer.G;
+        double stokes = rel * g * diameterM * diameterM / (18 * gasViscosity);
+        double intermediate = diameterM * Math.cbrt(4 * g * g * rel * rel / (225 * gasViscosity * gasDensity));
+        double newton = Math.sqrt(4 * rel * g * diameterM / (3 * cd * gasDensity));
+        return Math.min(stokes, Math.min(intermediate, newton));
+    }
+
+    /** Dynamic viscosity (Pa s) of the surge's gas at a temperature (K): air's, by Sutherland's law (flag: the gas taken as air). */
+    public static double gasViscosity(double temperatureK) {
+        return me.alex4386.typhon.core.physics.TephraFall.airViscosity(temperatureK);
     }
 
     /** Mass flux from the dense layer into the surge, φm = a3 |u|³ (kg m⁻² s⁻¹; Kelfoun 2017 eq. 10). */
@@ -84,7 +180,11 @@ public final class DiluteLayer {
         return a3 * s * s * s;
     }
 
-    /** Settling speed w_sed = √(4 (ρp − ρs) g dp / (3 Cd ρs)) (m/s; Kelfoun 2017 eq. 14); 0 where the grains are not denser. */
+    /**
+     * Kelfoun 2017 eq. 14's settling speed w_sed = √(4 (ρp − ρs) g dp / (3 Cd ρs)) (m/s), with the surge's density under the
+     * root; 0 where the grains are not denser. Not the solver's ({@link #terminalSpeed}): kept for the reference cases
+     * worked with Kelfoun's fitted Cd.
+     */
     public static double settlingSpeed(double particleDensity, double surgeDensity, double diameterM, double cd) {
         if (!(surgeDensity > 0) || !(particleDensity > surgeDensity)) return 0;
         return Math.sqrt(4 * (particleDensity - surgeDensity) * DenseLayer.G * diameterM / (3 * cd * surgeDensity));
@@ -113,9 +213,12 @@ public final class DiluteLayer {
         return v2 > 0 ? num / v2 : Double.POSITIVE_INFINITY;
     }
 
-    /** The entrainment coefficient E = 0.21 Ri0^−1.1, Ri0 held within 0.25–5.95 (Dellino et al. 2019 eq. 11). */
+    /**
+     * The entrainment coefficient E = 0.21 Ri0^−1.1, Ri0 held within 0.25–5.95 (Dellino et al. 2019 eq. 11), E at most the
+     * measured 0.67.
+     */
     public static double airEntrainment(double richardson) {
-        return AIR_ENTRAINMENT * Math.pow(Math.clamp(richardson, RI_MIN, RI_MAX), AIR_ENTRAINMENT_POWER);
+        return Math.min(AIR_ENTRAINMENT_MAX, AIR_ENTRAINMENT * Math.pow(Math.clamp(richardson, RI_MIN, RI_MAX), AIR_ENTRAINMENT_POWER));
     }
 
     /** Air density (kg/m³) of the ICAO standard atmosphere at each height (m above the datum). */
@@ -155,20 +258,28 @@ public final class DiluteLayer {
      * @param entrySpeedMPerS its speed at entry, outward from the ring's centre
      * @param sourceC its temperature (°C)
      * @param particleDensity ρp (kg/m³)
-     * @param particleDiameterM dp (m)
+     * @param grains the clasts' size classes, of the surge's source and of the dense layer's
      * @param particleHeat the clasts' specific heat (J/kg/K)
      * @param sourceCarriedShare share of the source's mass that is not clasts and never settles (0 to 1)
      * @param carriedHeat the carried mass's specific heat (J/kg/K)
      */
     public record Input(float[] airDensity, float[] airTemperatureK, double sourceKgPerS, double sourceDensity, double entrySpeedMPerS,
-                        double sourceC, double particleDensity, double particleDiameterM, double particleHeat, Params params,
+                        double sourceC, double particleDensity, Grains grains, double particleHeat, Params params,
                         double sourceCarriedShare, double carriedHeat) {
         public Input {
             if (airDensity == null || airTemperatureK == null || airTemperatureK.length != airDensity.length || !(sourceKgPerS >= 0)
-                    || !(entrySpeedMPerS >= 0) || !(sourceC > -273.15) || !(particleDensity > 0) || !(particleDiameterM > 0)
+                    || !(entrySpeedMPerS >= 0) || !(sourceC > -273.15) || !(particleDensity > 0) || grains == null
                     || !(particleHeat > 0) || params == null || (sourceKgPerS > 0 && !(sourceDensity > 0))
                     || !(sourceCarriedShare >= 0 && sourceCarriedShare <= 1) || !(carriedHeat > 0))
                 throw new IllegalArgumentException("bad surge input");
+        }
+
+        /** Clasts of one size, {@code particleDiameterM} (m), with the settings' default drag coefficient. */
+        public Input(float[] airDensity, float[] airTemperatureK, double sourceKgPerS, double sourceDensity, double entrySpeedMPerS,
+                     double sourceC, double particleDensity, double particleDiameterM, double particleHeat, Params params,
+                     double sourceCarriedShare, double carriedHeat) {
+            this(airDensity, airTemperatureK, sourceKgPerS, sourceDensity, entrySpeedMPerS, sourceC, particleDensity,
+                    Grains.one(particleDiameterM, DEFAULT_DRAG), particleHeat, params, sourceCarriedShare, carriedHeat);
         }
 
         /** The gas's density (kg/m³) over a cell at a temperature (K): the air's at that temperature, ρa Ta / T. */
@@ -187,7 +298,19 @@ public final class DiluteLayer {
      * air taken in on the way (kg/m²), heat per area Σ m c T (J/m², T in K).
      */
     final double[] hs, m, px, pz, g, a, q;
-    private final double[] dhs, dm, dpx, dpz, dg, da, dq;
+    /**
+     * Clasts per area (kg/m²) of each size class but the coarsest, by class; the coarsest holds the rest of the clasts
+     * ({@code m − g} less these).
+     */
+    final double[][] sk;
+    /**
+     * The dense layer's thickness (m) of each size class but the coarsest, by class, as {@link #sk}: held here, where the
+     * exchange takes and gives it; {@link DenseLayer#solve} moves it with the dense layer's flux.
+     */
+    final double[][] dk;
+    /** The quantities that move at their share of the mass flux: g, a, q, then {@link #sk}; and their changes over a step. */
+    private final double[][] traced, dTraced;
+    private final double[] dhs, dm, dpx, dpz;
     /** Clasts settled per area (kg/m²) and their heat Σ m T (kg K / m²), per cell. */
     final double[] settledKg, settledKgK;
     /** Carried mass that left the domain (kg). */
@@ -196,7 +319,13 @@ public final class DiluteLayer {
     double entrainedKg;
     /** Slope of the ground plus the dense layer: sin α per axis, cos α of the steepest. */
     private final double[] sx, sz, cosA;
-    private final double a2, a3, rhoM, cd, rhoP, dp, cpP, cpC, denseK, sourceK;
+    private final double a2, a3, rhoM, cd, rhoP, cpP, cpC, denseK, sourceK;
+    /** Size classes: count, diameters (m), source shares, whether each lofts. */
+    final int classes;
+    private final double[] diam, shareOf;
+    private final boolean[] loftsK;
+    /** Scratch per class: what settles over a step (kg/m²), and what rises (kg/m²). */
+    private final double[] settling, rising;
 
     /** The surge over a grid; {@code denseC} is the dense layer's temperature (°C), that of what rises from it. */
     DiluteLayer(int nx, int nz, double dx, Input in, double denseC) {
@@ -213,13 +342,25 @@ public final class DiluteLayer {
         g = new double[n];
         a = new double[n];
         q = new double[n];
+        Grains gr = in.grains;
+        classes = gr.count();
+        diam = gr.diameterM().clone();
+        shareOf = gr.share().clone();
+        loftsK = new boolean[classes];
+        for (int k = 0; k < classes; k++) loftsK[k] = gr.lofts(k);
+        sk = new double[classes - 1][n];
+        dk = new double[classes - 1][n];
+        traced = new double[3 + classes - 1][];
+        dTraced = new double[traced.length][];
+        traced[0] = g;
+        traced[1] = a;
+        traced[2] = q;
+        for (int k = 0; k < classes - 1; k++) traced[3 + k] = sk[k];
+        for (int t = 0; t < traced.length; t++) dTraced[t] = new double[n];
         dhs = new double[n];
         dm = new double[n];
         dpx = new double[n];
         dpz = new double[n];
-        dg = new double[n];
-        da = new double[n];
-        dq = new double[n];
         settledKg = new double[n];
         settledKgK = new double[n];
         sx = new double[n];
@@ -228,19 +369,36 @@ public final class DiluteLayer {
         a2 = in.params.surgeDrag();
         a3 = in.params.entrainment();
         rhoM = in.params.mixtureDensity();
-        cd = in.params.settlingDrag();
+        cd = gr.dragCoefficient();
         rhoP = in.particleDensity;
-        dp = in.particleDiameterM;
         cpP = in.particleHeat;
         cpC = in.carriedHeat;
         denseK = denseC + 273.15;
         sourceK = in.sourceC + 273.15;
+        settling = new double[classes];
+        rising = new double[classes];
     }
 
     /** Whether any cell holds surge. */
     boolean any() {
         for (int c = 0; c < n; c++) if (hs[c] != 0 || m[c] != 0) return true;
         return false;
+    }
+
+    /** Clasts of class {@code k} in a cell (kg/m²); the coarsest class holds what the others do not. */
+    double classKg(int c, int k) {
+        if (k < classes - 1) return Math.max(0, sk[k][c]);
+        double rest = m[c] - g[c];
+        for (int j = 0; j < classes - 1; j++) rest -= sk[j][c];
+        return Math.max(0, rest);
+    }
+
+    /** The dense layer's thickness (m) of class {@code k} in a cell of thickness {@code h}; the coarsest holds the rest. */
+    private double denseClass(int c, int k, double h) {
+        if (k < classes - 1) return Math.max(0, dk[k][c]);
+        double rest = h;
+        for (int j = 0; j < classes - 1; j++) rest -= dk[j][c];
+        return Math.max(0, rest);
     }
 
     /** Heat capacity per area (J m⁻² K⁻¹): clasts, the carried mass, the air taken in. */
@@ -257,6 +415,23 @@ public final class DiluteLayer {
     /** The mass-weighted temperature (K) of the clasts that settled in a cell; the source's where none did. */
     double settledK(int c) {
         return settledKg[c] > 0 ? settledKgK[c] / settledKg[c] : sourceK;
+    }
+
+    /**
+     * The suspension's settling in a cell now: the clast-mass-weighted terminal velocity (m/s) and diameter (m) of its
+     * classes at its gas, into {@code out[0]} and {@code out[1]}; 0 where it holds no clasts.
+     */
+    void suspension(int c, double[] out) {
+        double tk = temperatureK(c), rhoG = in.gasDensity(c, tk), mu = gasViscosity(tk), kg = 0, w = 0, d = 0;
+        for (int k = 0; k < classes; k++) {
+            double mk = classKg(c, k);
+            if (!(mk > 0)) continue;
+            kg += mk;
+            w += mk * terminalSpeed(rhoP, rhoG, mu, diam[k], cd);
+            d += mk * diam[k];
+        }
+        out[0] = kg > 0 ? w / kg : 0;
+        out[1] = kg > 0 ? d / kg : 0;
     }
 
     /** Fastest signal (m/s): |v| + √(g′ hs cos α), g′ = g (ρs − ρa) / ρs. Takes the surface slope first. */
@@ -301,11 +476,9 @@ public final class DiluteLayer {
         java.util.Arrays.fill(dm, 0);
         java.util.Arrays.fill(dpx, 0);
         java.util.Arrays.fill(dpz, 0);
-        java.util.Arrays.fill(dg, 0);
-        java.util.Arrays.fill(da, 0);
-        java.util.Arrays.fill(dq, 0);
+        for (double[] d : dTraced) java.util.Arrays.fill(d, 0);
         double left = 0;
-        double[] fl = new double[4], fr = new double[4], tr = new double[3];
+        double[] fl = new double[4], fr = new double[4], tr = new double[traced.length];
         // x faces, west edge to east edge
         for (int k = 0; k < nz; k++) {
             int row = k * nx;
@@ -334,20 +507,22 @@ public final class DiluteLayer {
             m[c] += r * dm[c];
             px[c] += r * dpx[c];
             pz[c] += r * dpz[c];
-            g[c] += r * dg[c];
-            a[c] += r * da[c];
-            q[c] += r * dq[c];
+        }
+        for (int t = 0; t < traced.length; t++) {
+            double[] v = traced[t], d = dTraced[t];
+            for (int c = 0; c < n; c++) v[c] += r * d[c];
         }
         return left;
     }
 
     /**
      * One face's Rusanov flux along the normal {@code pn} (tangent {@code pt}); returns the mass that left by it (kg). The
-     * carried mass, the air and the heat move with the mass flux, each at its share of its cell's mass ({@code tr} holds
-     * their fluxes).
+     * carried mass, the air, the heat and the classes move with the mass flux, each at its share of its cell's mass
+     * ({@code tr} holds their fluxes).
      */
     private double face(int lc, int rc, double[] pn, double[] pt, double[] dpn, double[] dpt, double dt, double[] fl, double[] fr, double[] tr) {
         double fh, fm, fn, ft, left = 0;
+        int nt = traced.length;
         if (lc >= 0 && rc >= 0) {
             boolean le = hs[lc] == 0 && m[lc] == 0, re = hs[rc] == 0 && m[rc] == 0;
             if (le && re) return 0;
@@ -358,9 +533,10 @@ public final class DiluteLayer {
             fm = 0.5 * (fl[1] + fr[1]) - 0.5 * s * (m[rc] - m[lc]);
             fn = 0.5 * (fl[2] + fr[2]) - 0.5 * s * (pn[rc] - pn[lc]);
             ft = 0.5 * (fl[3] + fr[3]) - 0.5 * s * (pt[rc] - pt[lc]);
-            tr[0] = 0.5 * (fl[1] * share(g, lc) + fr[1] * share(g, rc)) - 0.5 * s * (g[rc] - g[lc]);
-            tr[1] = 0.5 * (fl[1] * share(a, lc) + fr[1] * share(a, rc)) - 0.5 * s * (a[rc] - a[lc]);
-            tr[2] = 0.5 * (fl[1] * share(q, lc) + fr[1] * share(q, rc)) - 0.5 * s * (q[rc] - q[lc]);
+            for (int t = 0; t < nt; t++) {
+                double[] v = traced[t];
+                tr[t] = 0.5 * (fl[1] * share(v, lc) + fr[1] * share(v, rc)) - 0.5 * s * (v[rc] - v[lc]);
+            }
         } else {
             int c = lc >= 0 ? lc : rc;
             if (hs[c] == 0 && m[c] == 0) return 0;
@@ -371,9 +547,7 @@ public final class DiluteLayer {
                 fm = fl[1];
                 fn = fl[2];
                 ft = fl[3];
-                tr[0] = fm * share(g, c);
-                tr[1] = fm * share(a, c);
-                tr[2] = fm * share(q, c);
+                for (int t = 0; t < nt; t++) tr[t] = fm * share(traced[t], c);
                 left = Math.abs(fm) * dt * dx;
                 carriedLeftKg += Math.abs(tr[0]) * dt * dx;
             } else {
@@ -381,9 +555,7 @@ public final class DiluteLayer {
                 fm = 0;
                 fn = pressure(c); // a wall: the pressure only
                 ft = 0;
-                tr[0] = 0;
-                tr[1] = 0;
-                tr[2] = 0;
+                for (int t = 0; t < nt; t++) tr[t] = 0;
             }
         }
         if (lc >= 0) {
@@ -391,18 +563,14 @@ public final class DiluteLayer {
             dm[lc] -= fm;
             dpn[lc] -= fn;
             dpt[lc] -= ft;
-            dg[lc] -= tr[0];
-            da[lc] -= tr[1];
-            dq[lc] -= tr[2];
+            for (int t = 0; t < nt; t++) dTraced[t][lc] -= tr[t];
         }
         if (rc >= 0) {
             dhs[rc] += fh;
             dm[rc] += fm;
             dpn[rc] += fn;
             dpt[rc] += ft;
-            dg[rc] += tr[0];
-            da[rc] += tr[1];
-            dq[rc] += tr[2];
+            for (int t = 0; t < nt; t++) dTraced[t][rc] += tr[t];
         }
         return left;
     }
@@ -443,83 +611,144 @@ public final class DiluteLayer {
 
     /**
      * Adds a source over {@code dt}: mass {@code kgPerM2} per area at {@code density}, moving at (vx, vz), {@code carried}
-     * of it no clasts, at the source's temperature.
+     * of it no clasts, the clasts in the source's classes, at the source's temperature.
      */
     void add(int c, double kgPerM2, double density, double vx, double vz, double carried) {
         hs[c] += kgPerM2 / density;
         m[c] += kgPerM2;
         g[c] += kgPerM2 * carried;
+        for (int k = 0; k < classes - 1; k++) sk[k][c] += kgPerM2 * (1 - carried) * shareOf[k];
         px[c] += kgPerM2 * vx;
         pz[c] += kgPerM2 * vz;
         q[c] += kgPerM2 * ((1 - carried) * cpP + carried * cpC) * sourceK;
     }
 
+    /** Adds the dense layer's source of thickness {@code add} (m) in a cell to its classes, in the source's shares. */
+    void addDense(int c, double add) {
+        for (int k = 0; k < classes - 1; k++) dk[k][c] += add * shareOf[k];
+    }
+
     /**
-     * Trades mass with the dense layer in cell {@code c} over {@code dt} and takes in air: φm from a moving dense layer
-     * (thickness {@code h}, momentum {@code q}, traced surge part {@code tr}, density {@code rhoD}) at the dense layer's
-     * temperature and E |v| of air at the air's, mixed to one temperature, the gas's volume following it; then φs back
-     * with the surge's momentum at that temperature. Arrays of the dense layer are changed in place.
+     * Trades mass with the dense layer in cell {@code c} over {@code dt} and takes in air. First φm rises from a moving dense
+     * layer (thickness {@code h}, momentum {@code q}, traced surge part {@code tr}, density {@code rhoD}) at the dense layer's
+     * temperature, in the classes it has there. Then what settles is worked out, before this step's air comes in: each
+     * class's share of the excess density {@code ρs − ρg} falls at its terminal velocity through the thickness, exactly over
+     * the step. Then E |v| of air, from the step's start state, comes in at the air's temperature and mixes to one
+     * temperature, the gas's volume following it. Last what settles leaves with the mixture's momentum and temperature.
+     * Arrays of the dense layer, and {@link #dk}, are changed in place.
      */
     void exchange(int c, double dt, double[] h, double[] qx, double[] qz, double[] tr, double rhoD) {
-        double hc = h[c];
-        double riseKg = 0, riseUx = 0, riseUz = 0;
-        if (a3 > 0 && hc >= DenseLayer.MIN_FLOWING_M && (qx[c] != 0 || qz[c] != 0)) {
-            riseUx = qx[c] / hc;
-            riseUz = qz[c] / hc;
-            riseKg = Math.min(entrainmentFlux(a3, Math.hypot(riseUx, riseUz)) * dt, rhoD * hc);
-            double keep = 1 - riseKg / (rhoD * hc);
-            h[c] = hc * keep;
-            qx[c] *= keep;
-            qz[c] *= keep;
-            tr[c] *= keep;
-        }
+        double hs0 = hs[c], m0 = m[c];
         // air at the top: E |v| over the step at the step's start state, where the surge moves and is denser than the air
-        double airM3 = 0, hs0 = hs[c], m0 = m[c];
+        double airM3 = 0;
         if (hs0 >= DenseLayer.MIN_FLOWING_M && m0 > 0) {
             double rho = m0 / hs0, rhoA = in.airDensity[c];
             double v = Math.hypot(px[c], pz[c]) / m0;
             if (rho > rhoA && v > 0) airM3 = airEntrainment(richardson(rho, rhoA, hs0, cosA[c], v)) * v * dt;
         }
-        if (riseKg > 0 || airM3 > 0) {
-            double airK = in.airTemperatureK[c], airKg = in.airDensity[c] * airM3;
-            boolean empty = !(m0 > 0) || !(capacity(c) > 0);
-            double before = temperatureK(c);
-            if (!empty && !(q[c] > 0)) q[c] = capacity(c) * before; // a cell given mass without heat is at the source's
-            double gas = empty ? 0 : Math.max(0, hs0 - Math.max(0, m0 - g[c]) / rhoP);
-            double risenGas = riseKg > 0 ? Math.max(0, riseKg / rhoM - riseKg / rhoP) : 0;
-            q[c] += riseKg * cpP * denseK + airKg * Column.C_AIR * airK;
-            m[c] += riseKg + airKg;
-            g[c] += airKg;
-            a[c] += airKg;
-            px[c] += riseKg * riseUx;
-            pz[c] += riseKg * riseUz;
-            entrainedKg += airKg * dx * dx;
-            double after = temperatureK(c);
-            // the gas at the air's pressure: each part's volume scales with the mixture's temperature over its own
-            hs[c] = Math.max(0, m[c] - g[c]) / rhoP + (empty ? 0 : gas * after / before) + risenGas * after / denseK + airM3 * after / airK;
-        }
-        double hsc = hs[c], mc = m[c];
-        double tk = temperatureK(c), rhoG = in.gasDensity(c, tk);
-        if (hsc > 0 && mc > rhoG * hsc) {
-            double w = settlingSpeed(rhoP, mc / hsc, dp, cd);
-            // d(ρs − ρg)/dt = −(ρs − ρg) w / hs over the step, at the step's w
-            // only clasts settle: never below the carried mass
-            double kg = Math.min((mc - rhoG * hsc) * -Math.expm1(-w * dt / hsc), mc - g[c]);
-            if (kg > 0) {
-                double vx = px[c] / mc, vz = pz[c] / mc;
-                m[c] = mc - kg;
-                px[c] -= kg * vx;
-                pz[c] -= kg * vz;
-                q[c] = Math.max(0, q[c] - kg * cpP * tk);
-                settledKg[c] += kg;
-                settledKgK[c] += kg * tk;
-                double add = kg / rhoD;
-                h[c] += add;
-                tr[c] += add;
-                qx[c] += add * vx;
-                qz[c] += add * vz;
+        // what rises from a moving dense layer: its clasts, and a gas volume to the mixture density ρm, at its temperature
+        double hc = h[c];
+        if (a3 > 0 && hc >= DenseLayer.MIN_FLOWING_M && (qx[c] != 0 || qz[c] != 0)) {
+            double riseUx = qx[c] / hc, riseUz = qz[c] / hc;
+            double riseKg = Math.min(entrainmentFlux(a3, Math.hypot(riseUx, riseUz)) * dt, rhoD * hc);
+            double keep = 1 - riseKg / (rhoD * hc);
+            for (int k = 0; k < classes - 1; k++) {
+                rising[k] = riseKg * denseClass(c, k, hc) / hc;
+                dk[k][c] *= keep;
+            }
+            h[c] = hc * keep;
+            qx[c] *= keep;
+            qz[c] *= keep;
+            tr[c] *= keep;
+            if (riseKg > 0) {
+                double risenGas = Math.max(0, riseKg / rhoM - riseKg / rhoP);
+                mix(c, riseKg, 0, riseKg * cpP * denseK, risenGas, denseK);
+                for (int k = 0; k < classes - 1; k++) sk[k][c] += rising[k];
+                px[c] += riseKg * riseUx;
+                pz[c] += riseKg * riseUz;
             }
         }
+        // settling, over the suspension before this step's air dilutes it
+        double settleKg = 0;
+        double hs1 = hs[c], m1 = m[c], clasts = m1 - g[c];
+        java.util.Arrays.fill(settling, 0);
+        if (hs1 > 0 && clasts > 0) {
+            double tk = temperatureK(c), rhoG = in.gasDensity(c, tk), excess = m1 - rhoG * hs1;
+            if (excess > 0) {
+                double mu = gasViscosity(tk);
+                for (int k = 0; k < classes; k++) {
+                    double mk = classKg(c, k);
+                    if (!(mk > 0)) continue;
+                    double w = terminalSpeed(rhoP, rhoG, mu, diam[k], cd);
+                    // d(excess_k)/dt = −excess_k w_k / hs over the step; only clasts settle, never more than the class holds
+                    settling[k] = Math.min(excess * (mk / clasts) * -Math.expm1(-w * dt / hs1), mk);
+                    settleKg += settling[k];
+                }
+            }
+        }
+        if (airM3 > 0) {
+            double airK = in.airTemperatureK[c], airKg = in.airDensity[c] * airM3;
+            mix(c, airKg, airKg, airKg * Column.C_AIR * airK, airM3, airK);
+            a[c] += airKg;
+            entrainedKg += airKg * dx * dx;
+        }
+        if (settleKg > 0) toDense(c, settling, settleKg, h, qx, qz, tr, rhoD);
+    }
+
+    /**
+     * Mixes {@code kg} (kg/m²) into a cell at rest, {@code carried} of it carried mass, bringing {@code heat} (J/m²) and a gas
+     * volume {@code gasM3} (m³/m²) at {@code gasK}: one temperature after, the gas at the air's pressure, so each part's
+     * volume scales with the mixture's temperature over its own.
+     */
+    private void mix(int c, double kg, double carried, double heat, double gasM3, double gasK) {
+        double h0 = hs[c], m0 = m[c];
+        boolean empty = !(m0 > 0) || !(capacity(c) > 0);
+        double before = temperatureK(c);
+        if (!empty && !(q[c] > 0)) q[c] = capacity(c) * before; // a cell given mass without heat is at the source's
+        double gas = empty ? 0 : Math.max(0, h0 - Math.max(0, m0 - g[c]) / rhoP);
+        q[c] += heat;
+        m[c] += kg;
+        g[c] += carried;
+        double after = temperatureK(c);
+        hs[c] = Math.max(0, m[c] - g[c]) / rhoP + (empty ? 0 : gas * after / before) + gasM3 * after / gasK;
+    }
+
+    /**
+     * Moves {@code kgK[k]} (kg/m²) of each class, {@code kg} in all, from the surge into the dense layer of cell {@code c},
+     * at the surge's speed and temperature: the surge's density falls, not its thickness; the dense layer thickens, traced.
+     */
+    private void toDense(int c, double[] kgK, double kg, double[] h, double[] qx, double[] qz, double[] tr, double rhoD) {
+        double mc = m[c], tk = temperatureK(c);
+        double vx = px[c] / mc, vz = pz[c] / mc;
+        m[c] = mc - kg;
+        px[c] -= kg * vx;
+        pz[c] -= kg * vz;
+        q[c] = Math.max(0, q[c] - kg * cpP * tk);
+        for (int k = 0; k < classes - 1; k++) {
+            sk[k][c] = Math.max(0, sk[k][c] - kgK[k]);
+            dk[k][c] += kgK[k] / rhoD;
+        }
+        settledKg[c] += kg;
+        settledKgK[c] += kg * tk;
+        double add = kg / rhoD;
+        h[c] += add;
+        tr[c] += add;
+        qx[c] += add * vx;
+        qz[c] += add * vz;
+    }
+
+    /**
+     * A cell that lifts off: its classes coarser than {@link #LOFT_CUT_M} fall out of the rising cloud into the dense layer
+     * there, as {@link #toDense}. Returns what fell (kg/m²).
+     */
+    double fallOut(int c, double[] h, double[] qx, double[] qz, double[] tr, double rhoD) {
+        double kg = 0;
+        for (int k = 0; k < classes; k++) {
+            settling[k] = loftsK[k] ? 0 : classKg(c, k);
+            kg += settling[k];
+        }
+        if (kg > 0 && m[c] > 0) toDense(c, settling, kg, h, qx, qz, tr, rhoD);
+        return kg;
     }
 
     /** Implicit turbulent drag over {@code dt}: dp/dt = −a2 ρs |v| v = −a2 |p| p / (m hs); a thin surge has no velocity. */
@@ -536,11 +765,16 @@ public final class DiluteLayer {
         pz[c] *= keep;
     }
 
-    /** Whether the cell's surge is no denser than the air (or has no thickness left): it lifts off. */
+    /**
+     * Whether the cell's surge lifts off: it is no denser than the air, or has no thickness left, or holds no clasts. A cell
+     * of gas alone is no current: it is the collapse's gas and the air it took in, at or above the air's temperature. Its
+     * density can stay above the air's only because the scheme moves thickness and mass apart (numerical diffusion), or
+     * by liquid water it carries (flag).
+     */
     boolean lifts(int c) {
         double h = hs[c], mass = m[c];
         if (h == 0 && mass == 0) return false;
-        return !(h > 0) || mass <= in.airDensity[c] * h;
+        return !(h > 0) || mass <= in.airDensity[c] * h || !(mass - g[c] > 0);
     }
 
     /** Removes the cell's surge; returns its mass (kg per m²). */
@@ -553,6 +787,7 @@ public final class DiluteLayer {
         g[c] = 0;
         a[c] = 0;
         q[c] = 0;
+        for (int k = 0; k < classes - 1; k++) sk[k][c] = 0;
         return mass;
     }
 

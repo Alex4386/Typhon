@@ -23,8 +23,9 @@ import java.util.Arrays;
  *
  * <p>The surge ({@link DiluteLayer}, products plan P12a) is stepped in the same loop on the same cells: it rises from
  * the moving dense layer ({@code φm}), settles back into it ({@code φs}, traced as the surge-derived thickness), runs
- * over the ground plus the dense layer, and lifts off where it is no denser than the air. The step's Courant number
- * holds for the faster of the two layers' signals.
+ * over the ground plus the dense layer, and lifts off where it is no denser than the air; its classes too coarse to rise
+ * with the cloud fall out into the dense layer there. The dense layer carries the clasts' size classes as tracers, so that
+ * what rises from it has the sizes it holds. The step's Courant number holds for the faster of the two layers' signals.
  *
  * <p>Numerics: first-order finite volumes with the Rusanov flux, explicit, unsplit, time step by
  * {@link #CFL}. Between two cells at rest no mass moves and only the mean pressure acts, so a deposit does not
@@ -136,7 +137,8 @@ public final class DenseLayer {
         /**
          * A phase with no surge source (P11's callers until P12b): the ICAO standard air over each cell's ground (ground
          * taken as metres above the datum), the gas at the current's temperature and the standard pressure at the ring's
-         * centre, particles of the clast density at {@link DiluteLayer#FITTED_DIAMETER_M}, and the Merapi constants (flag).
+         * centre, particles of the clast density in one class of {@link DiluteLayer#FITTED_DIAMETER_M}, and the Merapi
+         * constants (flag).
          */
         public Input(int nx, int nz, double cellM, int originX, int originZ, float[] ground, boolean[] water,
                      double solidsKgPerS, double durationS, double centreXM, double centreZM, double ringRadiusM,
@@ -223,6 +225,10 @@ public final class DenseLayer {
      * pressure peak, the same step as its vector (NaN where never {@link #INUNDATED_M} thick); {@code surgeDepositC}, the
      * mass-weighted temperature (°C) of the clasts that settled from it there (NaN where none did).
      *
+     * <p>The surge's suspension at its pressure peak, the same step as its vector (0 where never {@link #INUNDATED_M} thick):
+     * {@code surgeSettlingMPerS}, the clast-mass-weighted terminal velocity of its classes at its gas, and
+     * {@code surgeDiameterM}, their clast-mass-weighted diameter.
+     *
      * @param endS when the solver stopped (s)
      * @param substeps time steps taken
      */
@@ -231,7 +237,8 @@ public final class DenseLayer {
                          float[] surgeX, float[] surgeZ, float[] surgeDensity, float[] surgeThicknessM, float[] surgeArrivalS,
                          float[] loftedKg, float[] loftedS, float[] underWaterSurgeM, float[] passageEndS, float[] peakThicknessM,
                          float[] surgePassageEndS, float[] surgePeakDensity, float[] surgePeakThicknessM, float[] surgePeakC,
-                         float[] surgeDepositC, Event event, Books books, Lofting lofting, Steam steam, double endS, long substeps) {}
+                         float[] surgeDepositC, float[] surgeSettlingMPerS, float[] surgeDiameterM, Event event, Books books, Lofting lofting,
+                         Steam steam, double endS, long substeps) {}
 
     /**
      * Steam at the shore (products plan P12d), per water cell, from the solver steps in which the dense layer entered it: the
@@ -305,12 +312,18 @@ public final class DenseLayer {
         // the dense layer, and the part of its thickness that settled from the surge
         double[] h = new double[n], qx = new double[n], qz = new double[n], tr = new double[n];
         double[] dh = new double[n], dqx = new double[n], dqz = new double[n], dtr = new double[n];
+        // the dense layer's size classes but the coarsest (thickness per class, held by the surge, which trades them)
+        final double[][] dk = surge.dk;
+        final int nk = dk.length;
+        final double[][] ddk = new double[nk][n];
         boolean[] rest = new boolean[n];
         float[] peakP = new float[n], peakC = new float[n], flowX = new float[n], flowZ = new float[n], arrival = new float[n];
         float[] sPeakP = new float[n], sX = new float[n], sZ = new float[n], sRho = new float[n], sH = new float[n], sArrival = new float[n];
         double[] under = new double[n], underSurge = new double[n], lofted = new double[n], loftedT = new double[n], loftedSolids = new double[n];
         double loftedM3 = 0, loftStartS = Double.NaN, loftEndS = Double.NaN;
         float[] passEnd = new float[n], peakH = new float[n], sPassEnd = new float[n], sRhoAt = new float[n], sHAt = new float[n], sCAt = new float[n];
+        float[] sWAt = new float[n], sDAt = new float[n];
+        double[] suspension = new double[2];
         Arrays.fill(sCAt, Float.NaN);
         Arrays.fill(peakC, Float.NaN);
         Arrays.fill(arrival, Float.NaN);
@@ -359,6 +372,7 @@ public final class DenseLayer {
             Arrays.fill(dqx, 0);
             Arrays.fill(dqz, 0);
             Arrays.fill(dtr, 0);
+            for (double[] d : ddk) Arrays.fill(d, 0);
             // x faces, west edge to east edge
             for (int k = 0; k < nz; k++) {
                 int row = k * nx;
@@ -379,6 +393,12 @@ public final class DenseLayer {
                             fn = 0.5 * (fl[1] + frr[1]) - 0.5 * a * (qx[rc] - qx[lc]);
                             ft = 0.5 * (fl[2] + frr[2]) - 0.5 * a * (qz[rc] - qz[lc]);
                             fr = 0.5 * (fl[0] * share(tr[lc], h[lc]) + frr[0] * share(tr[rc], h[rc])) - 0.5 * a * (tr[rc] - tr[lc]);
+                            for (int j = 0; j < nk; j++) {
+                                double[] v = dk[j];
+                                double fk = 0.5 * (fl[0] * share(v[lc], h[lc]) + frr[0] * share(v[rc], h[rc])) - 0.5 * a * (v[rc] - v[lc]);
+                                ddk[j][lc] -= fk;
+                                ddk[j][rc] += fk;
+                            }
                         }
                     } else {
                         int c = lc >= 0 ? lc : rc;
@@ -389,6 +409,7 @@ public final class DenseLayer {
                             fn = fc[1];
                             ft = fc[2];
                             fr = fh * share(tr[c], h[c]);
+                            for (int j = 0; j < nk; j++) ddk[j][c] += (lc >= 0 ? -1 : 1) * fh * share(dk[j][c], h[c]);
                             leftKg += rho * Math.abs(fh) * dt * dx;
                         } else {
                             if (h[c] <= 0) continue;
@@ -431,6 +452,12 @@ public final class DenseLayer {
                             fn = 0.5 * (fl[1] + frr[1]) - 0.5 * a * (qz[rc] - qz[lc]);
                             ft = 0.5 * (fl[2] + frr[2]) - 0.5 * a * (qx[rc] - qx[lc]);
                             fr = 0.5 * (fl[0] * share(tr[lc], h[lc]) + frr[0] * share(tr[rc], h[rc])) - 0.5 * a * (tr[rc] - tr[lc]);
+                            for (int j = 0; j < nk; j++) {
+                                double[] v = dk[j];
+                                double fk = 0.5 * (fl[0] * share(v[lc], h[lc]) + frr[0] * share(v[rc], h[rc])) - 0.5 * a * (v[rc] - v[lc]);
+                                ddk[j][lc] -= fk;
+                                ddk[j][rc] += fk;
+                            }
                         }
                     } else {
                         int c = lc >= 0 ? lc : rc;
@@ -441,6 +468,7 @@ public final class DenseLayer {
                             fn = fc[1];
                             ft = fc[2];
                             fr = fh * share(tr[c], h[c]);
+                            for (int j = 0; j < nk; j++) ddk[j][c] += (lc >= 0 ? -1 : 1) * fh * share(dk[j][c], h[c]);
                             leftKg += rho * Math.abs(fh) * dt * dx;
                         } else {
                             if (h[c] <= 0) continue;
@@ -479,6 +507,10 @@ public final class DenseLayer {
                 qz[c] += r * dqz[c];
                 tr[c] += r * dtr[c];
             }
+            for (int j = 0; j < nk; j++) {
+                double[] v = dk[j], d = ddk[j];
+                for (int c = 0; c < n; c++) v[c] += r * d[c];
+            }
             // sources
             if (sourceOn) {
                 double add = ringRate * dt, kg = surgeRate * dt;
@@ -486,6 +518,7 @@ public final class DenseLayer {
                     int c = ring[s];
                     if (add > 0) {
                         h[c] += add;
+                        surge.addDense(c, add);
                         qx[c] += add * in.entrySpeedMPerS * ringEx[s];
                         qz[c] += add * in.entrySpeedMPerS * ringEz[s];
                         inKg += rho * area * add;
@@ -506,6 +539,8 @@ public final class DenseLayer {
                 if (surge.hs[c] == 0 && surge.m[c] == 0) continue;
                 surge.drag(c, dt);
                 if (surge.lifts(c)) {
+                    // the classes too coarse to rise with the cloud fall out where it lifts
+                    surge.fallOut(c, h, qx, qz, tr, rho);
                     double carried = surge.g[c] * area;
                     carriedLoftedKg += carried;
                     airLoftedKg += surge.a[c] * area;
@@ -538,6 +573,9 @@ public final class DenseLayer {
                         sRhoAt[c] = (float) rs;
                         sHAt[c] = (float) hsc;
                         sCAt[c] = (float) (surge.temperatureK(c) - 273.15);
+                        surge.suspension(c, suspension);
+                        sWAt[c] = (float) suspension[0];
+                        sDAt[c] = (float) suspension[1];
                     }
                 }
             }
@@ -578,6 +616,7 @@ public final class DenseLayer {
                     qx[c] = 0;
                     qz[c] = 0;
                     tr[c] = 0;
+                    for (double[] v : dk) v[c] = 0;
                     continue;
                 }
                 if (hc < MIN_FLOWING_M) {
@@ -692,7 +731,7 @@ public final class DenseLayer {
                 loftSolidsKg > 0 ? loftZ / loftSolidsKg : loftAll > 0 ? loftAllZ / loftAll : Double.NaN, loftCells * area, loftStartS, loftEndS,
                 airLoftedKg, loftedCap > 0 ? loftedHeat / loftedCap : Double.NaN);
         return new Result(depM, depC, peakP, peakC, flowX, flowZ, arrival, underM, surgeM, sPeakP, sX, sZ, sRho, sH, sArrival, loftKg, loftS,
-                underSurgeM, passEnd, peakH, sPassEnd, sRhoAt, sHAt, sCAt, sDepC, event, new Books(inKg, depKg, surgeDepKg, underKg, loftedKg, leftKg, flowKg,
+                underSurgeM, passEnd, peakH, sPassEnd, sRhoAt, sHAt, sCAt, sDepC, sWAt, sDAt, event, new Books(inKg, depKg, surgeDepKg, underKg, loftedKg, leftKg, flowKg,
                 carriedInKg, carriedLoftedKg, surge.carriedLeftKg, carriedFlowKg, surge.entrainedKg), lofting,
                 shore != null ? new Steam(stPeak, stRatio, blastS, blastRate, blastCrit, blastH) : null, t, steps);
     }

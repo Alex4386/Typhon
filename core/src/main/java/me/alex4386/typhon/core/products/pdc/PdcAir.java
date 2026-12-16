@@ -15,7 +15,8 @@ import me.alex4386.typhon.core.products.Tephra;
  * profile moves down unchanged, C(y, t) = C(y + w_t t, 0), and the air at a height is clear once the current's top has
  * fallen past it, (hs − y) / w_t after the end (a monodisperse suspension settling without turbulence: chosen, flag;
  * real ash is polydisperse and its finest part stays longer).</li>
- * <li>The surge has one particle size (P12's dp). Its extinction is that of grains much larger than the wavelength
+ * <li>The suspension is taken at one size, its clast-mass-weighted diameter at the surge's peak, settling at its mean
+ * terminal velocity there. Its extinction is that of grains much larger than the wavelength
  * ({@link AshAir#extinctionPerM}); it counts as PM10 only where its aerodynamic diameter is under 10 µm, and its
  * inhalable share is the convention's at that diameter ({@link AshAir#inhalable}).</li>
  * </ul>

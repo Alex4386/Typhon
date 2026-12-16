@@ -278,7 +278,6 @@ class PdcApplyTest {
         w[Pdc.W_HEAT] = cp;
         w[Pdc.W_SILICA] = 62;
         w[Pdc.W_LAPILLI] = 0.3;
-        w[Pdc.W_FINE_M] = DiluteLayer.FITTED_DIAMETER_M;
         w[Pdc.W_BETA] = 0.5;
         w[Pdc.W_DRAG] = 1;
         w[Pdc.W_LAMBDA] = 1;

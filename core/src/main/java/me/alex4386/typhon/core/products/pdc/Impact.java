@@ -10,7 +10,7 @@ package me.alex4386.typhon.core.products.pdc;
  * <ul>
  * <li>velocity by the rough-wall log law, U(y) = u* (ln(y / ks) / κ + 8.5) (eq. 3);</li>
  * <li>particle concentration by the Rouse profile, C(y) = C0 [(y0 / (H − y0)) ((H − y) / y)]^Pn (eq. 4), with
- *     Pn = w_t / (κ u*), w_t the solver's settling speed ({@link DiluteLayer#settlingSpeed});</li>
+ *     Pn = w_t / (κ u*), w_t the suspension's mean terminal velocity at the surge's peak ({@link DiluteLayer#terminalSpeed});</li>
  * <li>mixture density ρmix = ρg + C (ρp − ρg) (eq. 7) and pressure Pdyn = ½ ρmix U² (eq. 10).</li>
  * </ul>
  * H is the surge's thickness hs; nothing of it reaches above hs. Below the reference height y0 (the basal lamina) the

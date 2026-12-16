@@ -41,7 +41,7 @@ class DiluteLayerTest {
     @Test
     void aStillLayerOverAFlowAtTheBalanceSpeedNeitherGainsNorLoses() {
         double rhoS = 5, hs = 50;
-        double w = DiluteLayer.settlingSpeed(RHO_P, rhoS, DP, K.settlingDrag());
+        double w = DiluteLayer.terminalSpeed(RHO_P, RHO_G, DiluteLayer.gasViscosity(SURGE_C + 273.15), DP, DiluteLayer.DEFAULT_DRAG);
         double phiS = DiluteLayer.settlingFlux(rhoS, RHO_G, w);
         double u = Math.cbrt((rhoS - RHO_G) * w / K.entrainment());
         double phiM = DiluteLayer.entrainmentFlux(K.entrainment(), u);
@@ -77,7 +77,7 @@ class DiluteLayerTest {
         float[] ground = new float[nx], air = new float[nx];
         for (int i = 0; i < nx; i++) ground[i] = (float) ((nx - i) * dx * tan);
         Arrays.fill(air, (float) (2 * K.mixtureDensity()));
-        DiluteLayer.Params sensor = new DiluteLayer.Params(K.surgeDrag(), 1e-9, K.settlingDrag(), K.mixtureDensity());
+        DiluteLayer.Params sensor = new DiluteLayer.Params(K.surgeDrag(), 1e-9, K.mixtureDensity());
         DenseLayer.Result r = DenseLayer.solve(input(nx, 1, dx, ground, new boolean[nx], kgPerS, s, dx / 2, dx / 2, dx,
                 eq23(slopeDeg, kgPerS / RHO, dx), 0, s, surge(air, 0, 0, 0, sensor)));
         double sum = 0;
@@ -207,7 +207,7 @@ class DiluteLayerTest {
     @Test
     void theAirTakenInIsEVdtAndMixesToOneTemperature() {
         // one cell of a surge moving at 20 m/s, 50 m thick at 5 kg/m3, 0.64 kg/m3 of it gas, all at 1100 K; no dense layer under it
-        DiluteLayer.Params noRise = new DiluteLayer.Params(K.surgeDrag(), 0, K.settlingDrag(), K.mixtureDensity());
+        DiluteLayer.Params noRise = new DiluteLayer.Params(K.surgeDrag(), 0, K.mixtureDensity());
         DiluteLayer layer = new DiluteLayer(1, 1, 40, surge(1, 0, 0, 0, noRise), SURGE_C);
         layer.maxSpeed(new float[1], new double[1]); // flat: cos a 1
         double hs = 50, rhoS = 5, gas = 0.64 * hs, v = 20, tk = 1100, dt = 0.1;
