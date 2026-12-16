@@ -218,6 +218,25 @@ class RaftsTest {
     }
 
     @Test
+    void aParcelFedEveryStepStillDriftsItsWholeTime() {
+        // clasts land in a parcel's cell before it steps: merging them must not throw away its time still to be stepped
+        Sea s = new Sea();
+        s.rafts.offer(1, "v", 0.5, 0.5, 1.0, 10_000, clast(0.85), GLASS, Double.NaN, 72, MPB);
+        Rafts.Parcel p = s.rafts.parcels().get(0);
+        double dt = 100;
+        for (int i = 0; i < 10; i++) {
+            s.clock += dt;
+            s.rafts.offer(1, "v", p.x(), p.z(), 1.0, 1, clast(0.85), GLASS, Double.NaN, 72, MPB);
+            s.rafts.step(s.clock, StepBudget.unlimited());
+        }
+        assertEquals(1, s.rafts.size(), "fed, not split");
+        double full = Rafts.WIND_SHARE * s.windX * 10 * dt / MPB;
+        assertEquals(0.5 + full, p.x(), 0.01 * full, "downwind for nearly all its time: only the fresh clasts' share is younger");
+        assertTrue(p.ageS() > 0.99 * 10 * dt, "aged too: " + p.ageS());
+        s.assertBooksClose();
+    }
+
+    @Test
     void parcelsAreSavedAndLoadedBack() throws Exception {
         Sea s = new Sea();
         s.shoreX = 200;

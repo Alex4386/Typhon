@@ -4889,6 +4889,8 @@ As built, P15c (2026-12-17): pumice rafts in core.
     level. A parcel drifting onto a column with no water strands there as dry `PUMICE`;
   - one vent's parcels in a 4 × 4 cell merge by mass; past 256 a new one merges into its
     nearest;
+  - a merged parcel's last step time is the mass-weighted one, so neither parcel loses the
+    time it still has to drift and age;
   - saved in `world.json` (format 6).
 - Sources hand their clasts to the rafts first:
   - `Tephra.land`: a class that floats cold goes to the rafts in wet cells (`raftedKg`); the

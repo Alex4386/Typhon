@@ -286,6 +286,9 @@ public final class Rafts {
     /**
      * Merges {@code b} into {@code a} by mass afloat: position, porosity, glass density, silica and time afloat by the
      * parcels' masses, each class's gas saturation by the class's (flag: one age and one clast for the merged parcel).
+     *
+     * <p>When it was last stepped goes by mass too, so neither parcel's time still to be stepped is lost: the mass-weighted age
+     * at any later time is the parcels' own, and under one wind the merged parcel drifts to where their centre of mass would.
      */
     static void merge(Parcel a, Parcel b) {
         double ma = a.totalKg(), mb = b.totalKg(), m = ma + mb;
@@ -297,7 +300,7 @@ public final class Rafts {
         a.glassDensity = fa * a.glassDensity + fb * b.glassDensity;
         a.silica = fa * a.silica + fb * b.silica;
         a.ageS = fa * a.ageS + fb * b.ageS;
-        a.lastS = Math.max(a.lastS, b.lastS);
+        a.lastS = Math.min(Math.max(a.lastS, b.lastS), fa * a.lastS + fb * b.lastS);
         a.metresPerBlock = fa * a.metresPerBlock + fb * b.metresPerBlock;
         for (int c = 0; c < CLASSES; c++) {
             double k = a.kg[c] + b.kg[c];
