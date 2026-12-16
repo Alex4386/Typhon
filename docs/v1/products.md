@@ -2697,6 +2697,21 @@ As built, 2026-12-16, fissures solved as slots (owner decision 2 of 2026-12-16):
       would also count twice with `freezeS`, and its heat was not given to the heat field.
     - Left to the owner: the stop-and-start within a step (`MagmaSystem.advance`, not touched here),
       and whether a steady 100 m³/s should focus this fissure at all.
+  - Cause of the stop-and-start (traced 2026-12-16, day 70 of the test):
+    - The source's output rises very steeply just above the pressure where the slots start to flow.
+      At −3.712 MPa they carry nothing; at −3.710 MPa 13 m³/s, at −3.708 MPa 174 m³/s, at −3.700 MPa
+      598 m³/s. The 100 m³/s of the supply is carried at about −3.709 MPa, at a rise speed of about
+      0.4 m/s, ten times the freezing speed (0.026 m/s). So a steady eruption exists.
+    - `MagmaSystem.advance` relaxes the pressure with the chord drain / driving pressure
+      (598 m³/s over 1.12 MPa). Near the threshold the real slope is about 150 times that. The
+      relaxation time is then 150 times too long, and the sub-step's 1 % cap on the driving pressure
+      lets the source's pressure fall about 11 kPa: past the threshold, to no flow. The eruption stops
+      on the freezing speed, the rest of the step only recharges, and it starts again next step.
+    - So the restarts are the integrator's, not the physics'. Not changed here (another engine).
+  - What a steady eruption does, tried and not kept: the relaxation on the local slope (one more
+    solve a sub-step, 1 kPa lower). No restarts in 400 days. The two end segments freeze on day 255,
+    and three segments are left to day 400, 9.4, 9.9 and 9.4 m wide and still widening. So a steady
+    100 m³/s with continuous wall cooling does not focus this fissure within 400 days either.
 - Tick guard "hawaiian fountain" (a crater, the pipe path): passed, no overrun. Worst `products` step
   0.98 ms, `plumbing` 1.96 ms, against 2 ms; worst tick 3.48 ms against 2.5, not repeated. There is no
   fissure scenario.
