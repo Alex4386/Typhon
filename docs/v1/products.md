@@ -4728,20 +4728,66 @@ As built, P14 (2026-12-17): the step as a whole.
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 
 - Goal: eruptions through water, and what floats.
-- Physics: cock's-tail jets (Thorarinsson 1967; Kokelaar 1986, **verify**); below
-  `conduit.waterSuppressionDepth` no atmospheric column, an underwater plume; rafts float by
-  density, drift with wind and flowing water (Jutzeler et al. 2014, **verify**), waterlog and sink
-  by size (Whitham & Sparks 1986, **verify**).
-- Data and code: wet slurry clasts through `Launcher`, the tuff cone through the ledger until it
-  emerges and the vent goes dry. Rafts per vent as drifting parcels over G5 and the water surface;
-  stranded rafts become `PUMICE` blocks.
-- Budget: rafts O(1) per parcel per tick in the products engine.
+- Physics:
+  - Under water the steam of the magma–water mix expands only to the vent's own pressure, not
+    the air's. Expansion work falls with depth and is small past the critical pressure of seawater
+    (Head & Wilson 2003, read; Kokelaar 1986 **verify**, as they cite it).
+  - The jet mixes with the sea over 6 W (W the vent width), its steam condenses and its CO2
+    dissolves. Momentum is kept: u = uv (0.4 ρm / ρ)^(1/2); the mix rises to u² / 2g (Head &
+    Wilson 2003, section 2.5, read).
+  - What rises past the water's surface goes on into the air from the surface: a wet, cold
+    jet, so a collapsing one, the cock's-tail jets (Thorarinsson 1967 and Kokelaar 1983
+    **verify**). What does not falls back near the vent as a fountain and runs out about twice
+    its height.
+  - Rafts: clasts float while trapped gas holds them up and sink as it diffuses out (Fauria et
+    al. 2017, read). Hot clasts trap less gas (gas contraction, their eq. 13) and mostly sink.
+  - Drift with the wind's share and flowing water. Checks: 0.02–0.28 m/s (Jutzeler et al. 2014,
+    read); wind adds about 0.12 m/s over the current under trade winds (Bryan et al. 2012, read).
+    The wind's share itself is **verify** (Bryan et al. 2004).
+- Data and code:
+  - `MagmaWater` expands to the vent's pressure; the wet share's `e^(−h/L)` and
+    `conduit.waterSuppressionDepth` are deleted.
+  - A submerged jet (new, in `physics/`) between `Conduit.flow` and `Conduit.column`: the column
+    starts at the water's surface with what passes it, under the air there.
+  - The launcher starts a submerged vent's clasts at the surface. The fountain's mass lands under
+    water within its runout, through the ledger.
+  - Water over a rim: the weir's head is the water's surface over the vent depression's spill
+    level (G5), not the depth over the vent column. A closed crater's lake is finite: the water the
+    conduit takes is taken from its blocks.
+  - Rafts per vent as drifting parcels over G5 and the water surface; stranded rafts become
+    `PUMICE` blocks; sunk clasts book on the floor.
+- Budget: the jet is a closed-form solve per conduit solve. Rafts O(1) per parcel per tick in the
+  products engine, bounded by merging.
 - Tests: a Surtseyan vent builds a cone that emerges and turns dry; raft sinking time grows with
   size.
 - Hosts: rafts as virtual displays; near players real standable entities with a solid top (like the
-  Happy Ghast platform); check which 26.x entity gives that without the mod (D36).
-- Deletes: Paper `VolcanoVentSurtseyan`.
-- Decisions: D18, D36.
+  Happy Ghast platform); check which 26.x entity gives that without the mod (D36). Discoloured
+  water over a submarine fountain by particles.
+- Deletes: Paper `VolcanoVentSurtseyan`, `conduit.waterSuppressionDepth`.
+- Decisions: D18, D36, D39.
+- Plan notes, 2026-12-17:
+  - "Below `conduit.waterSuppressionDepth` no atmospheric column" was a switch on a set depth.
+    The code also has the depth only as `e^(−h/60 m)` on the wet share. Both go; the jet's rise
+    against the water's depth decides.
+  - The code solves a submerged vent's column under the air at the vent's height, and its
+    bombs leave the vent as in air. `MagmaWater` expands the water to the air's pressure there.
+    All three are wrong under water.
+  - "An underwater plume": Head & Wilson find the mixed jet 10–20 % denser than seawater. It
+    falls back and feeds density currents; there is no buoyant plume. The discoloured water is
+    display only.
+  - The weir reads the depth over the vent column, so a cone that has emerged keeps drawing
+    the sea while water stands in its crater. The vent turns dry only through the rim and a
+    finite crater lake.
+  - Lapilli lighter than water are booked as `PUMICE` on the floor today (`AshDeposits`,
+    `Pdc`, `BombField`). Their floating share goes to rafts.
+  - Whitham & Sparks 1986 is not open; Fauria et al. 2017 gives the sinking model and the
+    hot-against-cold rule. Jutzeler et al. 2014 gives no windage.
+  - Not in P15: raft spreading by eddies, ash from raft abrasion, tsunamis (D28).
+  - Havre 2012 made a raft from about 900 m; a contraction-only rule sinks most hot pumice from
+    there. A known deviation, unless the owner wants another source.
+  - `VolcanoVentSurtseyan` is only a field on `VolcanoVent`; nothing calls it.
+  - Steps: P15a the submerged jet; P15b products of a submerged vent and the cone that
+    emerges; P15c rafts in core; P15d hosts; P15e as built.
 
 ### P16: domes emerge in `LavaField`
 
