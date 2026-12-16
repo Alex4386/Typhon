@@ -2850,6 +2850,9 @@ As built, 2026-12-16 (P11c):
   ash's. `AgedProducts` gained the collapse's weights per kg (`PdcListener.summary`), from the output
   that collapsed most. A record to build is saved as 9 values; an older save of 8 does not load (no
   backward compatibility).
+- The conduit's eruption record (`ConduitState`) saves the solids rate of the collapse that
+  collapsed most with its weights (8 values, was 7; review fix). After a load a step replaces the
+  saved weights only where it collapsed more (`ConduitRecordTest`).
 - Forecast. `Erupting` and `Next` gained `pdcReachM`, the energy line (`Forecast.pdcReach`,
   `physics/DenseCurrent`):
   - H is the column's collapse height (0 for the dome shortcut). ΔH/L is the FlowDat regression
