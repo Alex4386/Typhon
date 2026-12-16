@@ -28,7 +28,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * The core's virtual displays on Paper: every player is reported to their world's {@code Displays}
  * once a tick, on the player's own thread (their region on Folia), and is handed what the planner
  * queued for them, as FancySitula packets ({@link FancyDisplays}). A client with the mod (it said
- * hello, or listens on {@link VisualProtocol#CHANNEL}) gets none.
+ * hello, or listens on {@link VisualProtocol#CHANNEL}) gets only what the mod does not draw. The
+ * standable tops of pumice rafts under the player are kept here too ({@link TyphonRaftTops}).
  */
 public final class TyphonDisplays implements Listener {
     /** The Minecraft version the vendored FancySitula impl is built for: on any other, no displays are sent. */
@@ -65,6 +66,7 @@ public final class TyphonDisplays implements Listener {
         outs.clear();
         painters.clear();
         fogWorlds.clear();
+        TyphonRaftTops.clearAll();
     }
 
     /** A world's runtime is open: its displays get ids from this server. */
@@ -113,6 +115,7 @@ public final class TyphonDisplays implements Listener {
     /** The player is no longer reported to the world they were in; their client dropped its entities. */
     private static void leave(UUID id) {
         UUID was = worlds.remove(id);
+        TyphonRaftTops.clear(id);
         BiomePaint paint = painters.get(id);
         if (paint != null) paint.reset();
         World w = was == null ? null : Bukkit.getWorld(was);
@@ -135,8 +138,11 @@ public final class TyphonDisplays implements Listener {
         boolean mod = (TyphonPlugin.visualChannel != null && TyphonPlugin.visualChannel.version(player) > 0)
                 || player.getListeningPluginChannels().contains(VisualProtocol.CHANNEL);
         v.mod(mod);
+        v.feet(player.getY());
         r.displays.seen(v);
         r.displays.drain(id, outs.computeIfAbsent(id, k -> FancyDisplays.out(player)));
+        // the blocks under the player that a raft covers: an invisible shulker in each (products P15d)
+        TyphonRaftTops.update(player, v.tops());
         fog(player, r, v);
     }
 

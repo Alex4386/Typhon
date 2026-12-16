@@ -707,7 +707,22 @@ public final class TyphonEffects implements Listener {
                 double half = Math.max(0.5, intensity / 2);
                 world.spawnParticle(Particle.LARGE_SMOKE, new Location(world, x + half, y + 1.5, z + half), smokeCount(intensity), half, 0.6, half, 0.03);
             }
+            case DISCOLOURED_WATER -> {
+                // ash in the water over a submarine fountain: a pale patch on the surface, and its gas bubbling up
+                Location surface = at.clone().add(0, 0.8, 0);
+                double spread = Math.max(0.5, intensity / 2);
+                world.spawnParticle(Particle.DUST, surface, discolouredCount(intensity), spread, 0.05, spread, 0, DISCOLOURED);
+                world.spawnParticle(Particle.BUBBLE_POP, surface, Math.max(1, discolouredCount(intensity) / 4), spread / 2, 0.05, spread / 2, 0.02);
+            }
         }
+    }
+
+    /** Discoloured water: the pale green-grey of ash in seawater (a presentation choice). */
+    private static final Particle.DustOptions DISCOLOURED = new Particle.DustOptions(org.bukkit.Color.fromRGB(0xA8B890), 2.5f);
+
+    /** Particles a patch of discoloured water is drawn with: a few per block of its radius (presentation). */
+    static int discolouredCount(float radiusBlocks) {
+        return (int) Math.clamp(3 * radiusBlocks, 4, 48);
     }
 
     /** Smoke particles over a cell of a dense layer: a few per block of its side (presentation). */
