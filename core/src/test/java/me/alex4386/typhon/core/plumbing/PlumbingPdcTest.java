@@ -621,10 +621,19 @@ class PlumbingPdcTest {
             int sx = e.getValue().stepX(), sz = e.getValue().stepZ();
             assertTrue(sx * x + sz * z > 0, "felled outward at " + x + "," + z + ": " + e.getValue());
         }
-        // the heat's op with each TOPPLE (a current hotter than 60 °C)
-        int heat = run.world.altered(me.alex4386.typhon.core.express.Alteration.KILL_TREE.ordinal())
-                + run.world.altered(me.alex4386.typhon.core.express.Alteration.BURN_TREE.ordinal());
-        assertEquals(run.world.altered(topple), heat, "the heat's op on each column the current passed");
+        // the heat's op with each TOPPLE where the current was hotter than 60 °C; the surge's fringe may pass cooler and
+        // leave none (owner decision of 2026-12-16)
+        java.util.Map<Long, Integer> heatOps = heatOps(run);
+        int heat = heatOps.values().stream().mapToInt(Integer::intValue).sum(), hot = 0;
+        for (long key : toppled) {
+            int x = me.alex4386.typhon.core.platform.Keys.columnX(key), z = me.alex4386.typhon.core.platform.Keys.columnZ(key);
+            if (!hotterThanPlants(run.view.passage(x, z))) continue;
+            hot++;
+            assertTrue(heatOps.containsKey(key), "the heat's op on a column a current hotter than 60 °C passed: " + x + "," + z);
+        }
+        assertTrue(hot > 0, "hot passages");
+        assertTrue(toppled.containsAll(heatOps.keySet()), "a heat's op only with a TOPPLE");
+        assertTrue(heat <= run.world.altered(topple), "at most one heat's op a TOPPLE");
         // CHAR on blocks the hot deposit raised: deposit blocks now, over the ground
         int chars = 0;
         for (int[] op : run.world.alterations) {
@@ -637,8 +646,26 @@ class PlumbingPdcTest {
         }
         assertTrue(chars > 0, "the 1000 °C deposit chars what it buries");
         assertEquals(b.altered[topple], run.world.altered(topple));
-        System.out.printf("trees: %d under the current, %d felled, %d standing; %d TOPPLE, %d heat, %d CHAR ops%n", under, run.world.felled.size(),
-                run.world.stood.size(), run.world.altered(topple), heat, chars);
+        System.out.printf("trees: %d under the current, %d felled, %d standing; %d TOPPLE (%d columns, %d hotter than 60 C), %d heat, %d CHAR ops%n",
+                under, run.world.felled.size(), run.world.stood.size(), run.world.altered(topple), toppled.size(), hot, heat, chars);
+    }
+
+    /** Whether a passage had a layer hotter than {@link me.alex4386.typhon.core.geo.EffectRules#PLANT_C} (60 °C). */
+    static boolean hotterThanPlants(me.alex4386.typhon.core.field.FieldView.Current c) {
+        if (c == null) return false;
+        double t = Double.NEGATIVE_INFINITY;
+        if (c.denseArrivalS() == c.denseArrivalS()) t = Math.max(t, c.denseC());
+        if (c.surgeArrivalS() == c.surgeArrivalS()) t = Math.max(t, c.surgeC());
+        return t > me.alex4386.typhon.core.geo.EffectRules.PLANT_C;
+    }
+
+    /** The heat's ops handed over (KILL_TREE or BURN_TREE), by column. */
+    static java.util.Map<Long, Integer> heatOps(Run run) {
+        int kill = me.alex4386.typhon.core.express.Alteration.KILL_TREE.ordinal(), burn = me.alex4386.typhon.core.express.Alteration.BURN_TREE.ordinal();
+        java.util.Map<Long, Integer> out = new java.util.HashMap<>();
+        for (int[] op : run.world.alterations)
+            if (op[3] == kill || op[3] == burn) out.merge(me.alex4386.typhon.core.platform.Keys.column(op[0], op[2]), 1, Integer::sum);
+        return out;
     }
 
     /**
@@ -675,11 +702,22 @@ class PlumbingPdcTest {
         java.util.Map<Long, Integer> perColumn = new java.util.HashMap<>();
         for (int[] op : run.world.alterations) if (op[3] == topple) perColumn.merge(me.alex4386.typhon.core.platform.Keys.column(op[0], op[2]), 1, Integer::sum);
         long twice = perColumn.values().stream().filter(v -> v > 1).count();
-        int heat = run.world.altered(me.alex4386.typhon.core.express.Alteration.KILL_TREE.ordinal())
-                + run.world.altered(me.alex4386.typhon.core.express.Alteration.BURN_TREE.ordinal());
-        System.out.printf("ops waiting: %d after one collapse, %d after two; %d columns%n", pending[0], pending[1], perColumn.size());
+        // one heat's op a column where a current hotter than 60 °C passed; the surge's fringe may pass cooler and leave none
+        // (owner decision of 2026-12-16)
+        java.util.Map<Long, Integer> heatOps = heatOps(run);
+        int hot = 0;
+        for (long key : perColumn.keySet()) {
+            int x = me.alex4386.typhon.core.platform.Keys.columnX(key), z = me.alex4386.typhon.core.platform.Keys.columnZ(key);
+            if (!hotterThanPlants(run.view.passage(x, z))) continue;
+            hot++;
+            assertTrue(heatOps.containsKey(key), "the heat's op on a column a current hotter than 60 °C passed: " + x + "," + z);
+        }
+        System.out.printf("ops waiting: %d after one collapse, %d after two; %d columns, %d hotter than 60 C, %d with a heat's op%n", pending[0],
+                pending[1], perColumn.size(), hot, heatOps.size());
         assertEquals(0, twice, "one TOPPLE a column");
-        assertEquals(perColumn.size(), heat, "one heat's op a column");
+        assertTrue(hot > 0, "hot passages");
+        assertTrue(perColumn.keySet().containsAll(heatOps.keySet()), "a heat's op only with a TOPPLE");
+        assertTrue(heatOps.values().stream().allMatch(v -> v == 1), "one heat's op a column");
         assertTrue(run.pdc.altered[topple] == perColumn.size());
     }
 
