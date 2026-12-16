@@ -30,7 +30,7 @@ import java.util.Map;
  * <li>Sinking: each class sinks over its size bin as its gas diffuses out (eq. 14); what sinks is booked as
  * {@code PUMICE} on the floor under the parcel, under water.</li>
  * <li>Drift: {@link #WIND_SHARE} of the wind 10 m over the water. The world's water does not flow: vanilla seas and rivers
- * are source blocks.</li>
+ * are source blocks. It is walked a block at a time within the step's budget; what is left is walked in the next steps.</li>
  * <li>Shore: water is where the world reads hold water, else where an observation saw it, else where the terrain lies below
  * sea level ({@link World#water}). A parcel that drifts onto a column with no water strands there: what is left of it is
  * booked as {@code PUMICE} on that column, dry. No loaded chunk is needed.</li>
@@ -92,6 +92,8 @@ public final class Rafts {
         public final String vent;
         /** Position (block coordinates), metres per block, time afloat and when it was last stepped (s). */
         double x, z, metresPerBlock, ageS, lastS;
+        /** Drift still to be walked (blocks): what a step's budget did not reach. */
+        double driftX, driftZ;
         /** Its clasts' porosity, glass density (kg/m³) and silica (wt%). */
         double porosity, glassDensity, silica;
         /** Per class: mass afloat, the mass its sinking is reckoned from, initial gas saturation; the middle size's time afloat (derived). */
@@ -302,6 +304,8 @@ public final class Rafts {
         a.ageS = fa * a.ageS + fb * b.ageS;
         a.lastS = Math.min(Math.max(a.lastS, b.lastS), fa * a.lastS + fb * b.lastS);
         a.metresPerBlock = fa * a.metresPerBlock + fb * b.metresPerBlock;
+        a.driftX = fa * a.driftX + fb * b.driftX;
+        a.driftZ = fa * a.driftZ + fb * b.driftZ;
         for (int c = 0; c < CLASSES; c++) {
             double k = a.kg[c] + b.kg[c];
             if (!(k > 0)) continue;
@@ -331,7 +335,7 @@ public final class Rafts {
     private int step(Parcel p, double clockS, StepBudget budget) {
         double dt = clockS - p.lastS;
         budget.work(1);
-        if (!(dt > 0)) return KEPT;
+        if (!(dt >= 0) || dt == 0 && p.driftX == 0 && p.driftZ == 0) return KEPT; // a walk left over goes on at once
         int x = (int) Math.floor(p.x), z = (int) Math.floor(p.z);
         if (!world.water(x, z)) return strand(p, x, z, clockS) ? GONE : KEPT;
         int floor = world.floorY(x, z);
@@ -356,17 +360,27 @@ public final class Rafts {
         return drift(p, dt, clockS, budget);
     }
 
-    /** Drifts a parcel over {@code dt} with the wind's share, a block at a time; onto a column with no water, it strands. */
+    /**
+     * Drifts a parcel over {@code dt} with the wind's share, a block at a time; onto a column with no water, it strands. It walks
+     * at least a block, then stops when the budget is spent and keeps the rest of the walk for the next steps.
+     */
     private int drift(Parcel p, double dt, double clockS, StepBudget budget) {
         int x = (int) Math.floor(p.x), z = (int) Math.floor(p.z);
         world.wind(x, z, wind);
-        double dx = WIND_SHARE * wind[0] * dt / p.metresPerBlock, dz = WIND_SHARE * wind[1] * dt / p.metresPerBlock;
+        double dx = p.driftX + WIND_SHARE * wind[0] * dt / p.metresPerBlock, dz = p.driftZ + WIND_SHARE * wind[1] * dt / p.metresPerBlock;
+        p.driftX = p.driftZ = 0;
         double length = Math.hypot(dx, dz);
         if (!(length > 0)) return KEPT;
         int steps = (int) Math.ceil(length);
         double x0 = p.x, z0 = p.z;
         int cx = x, cz = z;
         for (int i = 1; i <= steps; i++) {
+            if (i > 1 && budget.spent()) {
+                double left = (double) (steps - i + 1) / steps;
+                p.driftX = dx * left;
+                p.driftZ = dz * left;
+                break;
+            }
             double nx = x0 + dx * i / steps, nz = z0 + dz * i / steps;
             int bx = (int) Math.floor(nx), bz = (int) Math.floor(nz);
             budget.work(1);
@@ -458,6 +472,8 @@ public final class Rafts {
             o.addProperty("metresPerBlock", p.metresPerBlock);
             o.addProperty("ageS", p.ageS);
             o.addProperty("lastS", p.lastS);
+            o.addProperty("driftX", p.driftX);
+            o.addProperty("driftZ", p.driftZ);
             o.addProperty("porosity", p.porosity);
             o.addProperty("glassDensity", p.glassDensity);
             o.addProperty("silica", p.silica);
@@ -487,7 +503,7 @@ public final class Rafts {
         for (JsonElement e : array) {
             if (!e.isJsonObject()) throw new IOException("a raft is not an object");
             JsonObject o = e.getAsJsonObject();
-            Json.keys(o, "raft", "uid", "vent", "x", "z", "metresPerBlock", "ageS", "lastS", "porosity", "glassDensity", "silica", "classes");
+            Json.keys(o, "raft", "uid", "vent", "x", "z", "metresPerBlock", "ageS", "lastS", "driftX", "driftZ", "porosity", "glassDensity", "silica", "classes");
             long uid;
             try {
                 uid = Long.parseUnsignedLong(Json.string(o, "uid"), 16);
@@ -500,6 +516,8 @@ public final class Rafts {
             p.metresPerBlock = Json.number(o, "metresPerBlock");
             p.ageS = Json.number(o, "ageS");
             p.lastS = Json.number(o, "lastS");
+            p.driftX = Json.number(o, "driftX");
+            p.driftZ = Json.number(o, "driftZ");
             p.porosity = Json.number(o, "porosity");
             p.glassDensity = Json.number(o, "glassDensity");
             p.silica = Json.number(o, "silica");

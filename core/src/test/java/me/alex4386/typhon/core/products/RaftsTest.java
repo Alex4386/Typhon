@@ -237,6 +237,28 @@ class RaftsTest {
     }
 
     @Test
+    void aLongDriftIsWalkedWithinTheBudgetOverSeveralSteps() {
+        // half a day of waiting (its region being read, say) gives one step 864 blocks of drift: it must not walk them in one go
+        Sea s = new Sea();
+        s.rafts.offer(1, "v", 0.5, 0.5, 1.0, 1000, clast(0.85), GLASS, Double.NaN, 72, MPB);
+        Rafts.Parcel p = s.rafts.parcels().get(0);
+        s.clock = 43_200;
+        double full = Rafts.WIND_SHARE * s.windX * s.clock / MPB;
+        int calls = 0;
+        double before = p.x();
+        while (p.x() < 0.5 + full - 1e-6 && calls < 1000) {
+            s.rafts.step(s.clock, StepBudget.ofUnits(50));
+            assertTrue(p.x() - before <= 50, "at most the budget's blocks in one step: " + (p.x() - before));
+            before = p.x();
+            calls++;
+        }
+        assertTrue(calls > 10, "over several steps: " + calls);
+        assertEquals(0.5 + full, p.x(), 1e-6, "and the whole drift is walked");
+        assertEquals(s.clock, p.ageS(), 0, "aged once");
+        s.assertBooksClose();
+    }
+
+    @Test
     void parcelsAreSavedAndLoadedBack() throws Exception {
         Sea s = new Sea();
         s.shoreX = 200;

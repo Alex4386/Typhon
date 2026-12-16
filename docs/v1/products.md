@@ -4885,6 +4885,8 @@ As built, P15c (2026-12-17): pumice rafts in core.
     per class, time afloat;
   - sunk mass books as `PUMICE` under the parcel, under water;
   - drift: `WIND_SHARE` 0.02 × the wind 10 m over the water (**verify**, Bryan et al. 2004);
+  - the drift is walked a block at a time within the step's budget; the rest of the walk is
+    kept (and saved) for the next steps;
   - water: the world reads, else the surface model's observation, else the terrain below sea
     level. A parcel drifting onto a column with no water strands there as dry `PUMICE`;
   - one vent's parcels in a 4 × 4 cell merge by mass; past 256 a new one merges into its
