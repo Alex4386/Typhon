@@ -432,8 +432,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final double[] srcShare;
         /** Pile-up rate (m/s) of a kg/s landing on one column: 1 / (bulk density × column area). */
         final double perKg;
-        /** Pile-up rate of the ductile clots at a world column (m/s) per kg/s the launch throws. */
-        final Long2DoubleOpenHashMap rate = new Long2DoubleOpenHashMap();
+        /**
+         * Pile-up rate of the ductile clots at a world column (m/s) per kg/s the launch throws, in {@link Index#SHARDS} maps by
+         * the key's hash as {@link Index} holds its entries: one map of a fissure's columns stalled a step as it grew.
+         */
+        final Long2DoubleOpenHashMap[] rate = new Long2DoubleOpenHashMap[Index.SHARDS];
         /** Building: the molten mass share per rate bin; then the bins in order and the share coalescing up to each. */
         private Long2DoubleOpenHashMap weights = new Long2DoubleOpenHashMap();
         long[] bins;
@@ -447,6 +450,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             this.srcZ = srcZ;
             this.srcShare = srcShare;
             this.perKg = perKg;
+            for (int i = 0; i < rate.length; i++) rate[i] = new Long2DoubleOpenHashMap();
+        }
+
+        private Long2DoubleOpenHashMap rates(long key) {
+            return rate[(int) (it.unimi.dsi.fastutil.HashCommon.mix(key) >>> 58)];
         }
 
         boolean ready() {
@@ -468,7 +476,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
         /** The threshold rate bin of a landing of molten share at a world column; Long.MAX_VALUE where it never coalesces. */
         long threshold(int x, int z, double need) {
-            double r = rate.get(me.alex4386.typhon.core.platform.Keys.column(x, z));
+            long key = me.alex4386.typhon.core.platform.Keys.column(x, z);
+            double r = rates(key).get(key);
             if (!(r > 0) || !(need < Double.POSITIVE_INFINITY)) return Long.MAX_VALUE;
             double star = need / r;
             return star > 0 ? bin(star) : Long.MIN_VALUE;
@@ -486,7 +495,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                     if (w > 0) {
                         long offset = pattern.offsets.get(e);
                         int x = srcX[src] + unpackX(offset), z = srcZ[src] + unpackZ(offset);
-                        if (phase == 0) rate.addTo(me.alex4386.typhon.core.platform.Keys.column(x, z), w * perKg);
+                        if (phase == 0) {
+                            long key = me.alex4386.typhon.core.platform.Keys.column(x, z);
+                            rates(key).addTo(key, w * perKg);
+                        }
                         else {
                             long b = threshold(x, z, pattern.need.get(e));
                             if (b != Long.MAX_VALUE) weights.addTo(b, w);
