@@ -4643,6 +4643,48 @@ As built, P14b (2026-12-17): discrete explosions, scaled-depth craters, diatreme
     ejecta holds (`BombField.craterDug` is keyed by the column).
 - Tests: `ExplosionCraterTest`, `PhreatomagmaticTest` (new).
 
+As built, P14c (2026-12-17): hosts, tick guard and the landform run.
+
+- Hosts: Paper logs `PhreatomagmaticExplosion`, Fabric logs it (P14b already). No new
+  blocks, no protocol change. No Fabric game test was added.
+- `WorldRuntime`: the plumbing's standing-water read now asks for the vent's column when
+  nobody has read it. The surface model samples other columns, so a vent under a lake
+  took no water over its rim before.
+- `MaarLandformTest` (new, tagged long, about 4.5 min). One basaltic vent, 0.05 m³/s,
+  an hour a tick for 600 hours. The ground two blocks over the datum, 50 m of gravel over
+  rock, the table at the datum (flags: a test setup, not physics). Run twice:
+  - Groundwater only: 14 explosions, all making a crater. The crater 113 m in radius, dug
+    40 m; its floor 20 m below the old ground. A low ring: crest 2.4 m at 110 m, outer
+    dip 0.8°. Liquid water 0.20 kg per kg of column solids.
+  - One block (10 m) of water standing over it too: 12–13 explosions, crater 75 m, dug
+    15 m. Ash fills it to 5 m above the old ground and stands 20 m high within 30 m of the
+    vent. Outer dip 19°. Liquid water 1.1–1.9 kg per kg.
+  - Against Wohletz & Sheridan 1983: the ring's dip is under 12° and its crater is cut
+    below the old ground, as their rings. The wet case is steeper, its floor above the
+    old ground and its rim nearer the vent, as their cones; 19° is just under their 20–30°.
+  - Asserted: the groundwater crater's floor below the old ground; more liquid water in
+    the wet case's column. The dips are printed only.
+  - Smaller than Table 1: rims of 2–20 m against 18–330 m, a crater about 230 m across
+    against 460–2500 m. The run erupts about 1e5 m³ of magma.
+  - Two runs differ a little (the liquid share, one explosion): not bit for bit.
+- Tick guard scenario `maar`: the same ground with a block of water over the vent, six
+  minutes a tick, 2400 ticks; 4 explosions make craters.
+  - With the aquifer alone nothing fired: under the tick budget the table at the vent
+    fell 150–820 m below the datum. The landform run, with no budget, holds it at 2 m
+    below. The standing water is there so that the explosions repeat.
+  - Alone, it passed once and failed once with the existing ceilings: a crater blast's
+    plan in `BombField.cell` (8.4 ms) and a save's `DepositGround.keep` (7.7 ms). Not
+    fixed here; no ceiling raised.
+- Found while setting up the runs, not changed:
+  - On the default site's ground (high rock, the table near the datum) the conduit takes
+    about 50 kg/s, mostly 500–800 m down. Hvorslev's inflow treats the conduit as an open
+    hole: no magma pressure holds the water back at depth. The explosions there are deep
+    and contained.
+  - A manual conduit is 10 m wide, so one explosion is about 4.6e12 J. Its band needs
+    weeks to months to owe one: at 3.6 s a tick no explosion fires within a scenario.
+  - Owner decisions: the conduit's pressure against the inflow, and the explosion size
+    (P14b).
+
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 
 - Goal: eruptions through water, and what floats.
