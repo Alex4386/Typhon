@@ -409,7 +409,7 @@ public record FabricWorld(ServerLevel level) implements HostWorld {
                 continue;
             }
             if (op == Alteration.WRECK) {
-                // glass a density current broke (products P13c): only a block a player placed
+                // glass, a door or masonry a density current broke (products P13): only a block a player placed
                 if (built(pos.getX(), pos.getY(), pos.getZ()) && there.getDestroySpeed(level, pos) >= 0) level.destroyBlock(pos.immutable(), false);
                 continue;
             }

@@ -109,13 +109,14 @@ import java.util.TreeMap;
  * lowest to the highest block). So the queue is bounded by the columns the currents reached, not by how often they
  * passed. It is not saved (flag).
  *
- * <p>Glass (products plan P13c): as each column with a published passage is booked, the glass players placed in it
- * ({@link #windows}) is looked at. A pane or glass block whose face looks into a layer's flow (the side nearer the
- * flow's vector, as {@link TreeFall#direction}) breaks where that layer's mean load over the face passes
- * {@link Glass#breakPa} at the layer's temperature: {@link Alteration#WRECK}. The face's height is taken over the floor of
- * the column in front of it, a block being 1 m or the world's block length by {@code bombs.apparentHitArea} (D6,
- * {@link World#apparentHitArea}). Once the host has applied it ({@link #receipt}), its glass is booked into the deposit of
- * its column as {@link BlockKind#DEBRIS} (flag), on the floor the column was booked on.
+ * <p>Glass, doors and walls (products plan P13): as each column with a published passage is booked, the glass, doors and
+ * masonry players placed in it ({@link #windows}) are looked at. A block whose face looks into a layer's flow (the side
+ * nearer the flow's vector, as {@link TreeFall#direction}) breaks where that layer's mean load over the face passes
+ * {@link Walls#breakPa} of its class at the layer's temperature: {@link Alteration#WRECK}. The face's height is taken over
+ * the floor of the column in front of it, a block being 1 m or the world's block length by {@code bombs.apparentHitArea}
+ * (D6, {@link World#apparentHitArea}). Once the host has applied it ({@link #receipt}), its share of the block
+ * ({@link Walls#share}) is booked into the deposit of its column as {@link BlockKind#DEBRIS} (flag), on the floor the
+ * column was booked on: glass as glass, masonry rubble with the current's silica (flag: it takes the deposit's palette).
  *
  * <p>Used on the world's thread only, but for {@link #compute}, which is pure.
  */
@@ -172,7 +173,7 @@ public final class Pdc implements PdcListener {
         }
 
         /**
-         * {@code bombs.apparentHitArea} (D6, products plan P13c): a player's block is 1 m high when the current loads its glass;
+         * {@code bombs.apparentHitArea} (D6, products plan P13c): a player's block is 1 m high when the current loads its face;
          * off, the world's block length.
          */
         default boolean apparentHitArea() {
@@ -502,7 +503,7 @@ public final class Pdc implements PdcListener {
     private static final int MIN_ENTRIES = 1024;
     /** Of the head entry of {@link #alterations}: the ops already handed over. */
     private int headStage;
-    /** WRECK waiting for the writer's allowance: x, y, z; handed over before the columns' ops (a player's glass, not a no-op). */
+    /** WRECK waiting for the writer's allowance: x, y, z; handed over before the columns' ops (a player's block, not a no-op). */
     private final IntArrayFIFOQueue wrecks = new IntArrayFIFOQueue();
     /** Ops in {@link #alterations} and {@link #wrecks} not handed over yet. */
     private long pendingOps;
@@ -510,11 +511,11 @@ public final class Pdc implements PdcListener {
     private static final int ENTRY = 5;
     /** Alterations queued for the writer since this was made (products plan P13b), by {@link Alteration} ordinal. */
     public final long[] altered = new long[Alteration.values().length];
-    /** The glass players placed (products plan P13c); null: none is broken. */
+    /** The glass, doors and masonry players placed (products plan P13); null: none is broken. */
     private Windows windows;
 
-    /** A block of glass a passage broke, waiting for the host to apply it and then to be booked into its column. */
-    private record Wreck(int x, int y, int z, int floor, double share, double metresPerBlock, double tempC, double atS) {}
+    /** A block a passage broke, waiting for the host to apply it and then to be booked into its column. */
+    private record Wreck(int x, int y, int z, int floor, double share, double density, double silica, double metresPerBlock, double tempC, double atS) {}
 
     private record Spot(int x, int y, int z) {}
 
@@ -522,8 +523,8 @@ public final class Pdc implements PdcListener {
     private final Map<Spot, Wreck> wrecking = new HashMap<>();
     /** WRECK applied, waiting for their column's region to be booked into, in the order they were applied. */
     private final ArrayDeque<Wreck> wrecked = new ArrayDeque<>();
-    /** Windows broken (WRECK queued), and the glass booked into the deposits (kg, m³ solid). Products plan P13c. */
-    public long windowsBroken;
+    /** Glass broken (WRECK queued; products plan P13c), doors and masonry broken (WRECK queued), and what of them was booked into the deposits (kg, m³ solid). */
+    public long windowsBroken, wallsBroken;
     public double wreckedKg, wreckedM3;
 
     public Pdc(Solvers solvers, DepositLedger ledger, World world) {
@@ -555,19 +556,19 @@ public final class Pdc implements PdcListener {
         return (int) Math.min(Integer.MAX_VALUE, pendingOps);
     }
 
-    /** Looks at the glass players placed as the passages are booked, and breaks it (products plan P13c). Needs {@link #writer}. */
+    /** Looks at the glass, doors and masonry players placed as the passages are booked, and breaks them (products plan P13). Needs {@link #writer}. */
     public void windows(Windows windows) {
         this.windows = windows;
     }
 
-    /** WRECK queued or applied whose glass is not booked yet. */
+    /** WRECK queued, or applied and not booked yet. */
     public int pendingWrecks() {
         return wrecking.size() + wrecked.size();
     }
 
     /**
-     * The receipt of the {@link BlockWriter#ALTER} class: a WRECK applied has its glass booked in a step; one refused (the
-     * block was closed or protected) leaves the glass where it is, for a later passage.
+     * The receipt of the {@link BlockWriter#ALTER} class: a WRECK applied is booked in a step; one refused (the block was
+     * closed or protected) leaves the block where it is, for a later passage.
      */
     public void receipt(int x, int y, int z, int op, byte mode, boolean done) {
         if (mode != BlockWriter.MODE_ALTER || op != Alteration.WRECK.ordinal()) return;
@@ -961,25 +962,30 @@ public final class Pdc implements PdcListener {
     }
 
     /**
-     * Books the glass of the applied WRECK into the deposit of its column, on the column's floor now (where the ledger's
-     * entry is once the deposit's blocks are written; the floor it was booked on where none is known): its solid volume as
-     * {@link BlockKind#DEBRIS} of {@link Glass#SILICA_WT}, at the phase's temperature (flag: shards are not packed, and the
-     * glass of a wall lies on the column's floor).
+     * Books what of the applied WRECK joins the deposit ({@link Walls#share}; a door nothing) into its column, on the
+     * column's floor now (where the ledger's entry is once the deposit's blocks are written; the floor it was booked on where
+     * none is known): its solid volume as {@link BlockKind#DEBRIS}, glass of {@link Glass#SILICA_WT} and rubble of the
+     * current's silica, at the phase's temperature (flag: shards and rubble are not packed, and what broke high in a wall
+     * lies on the column's floor).
      */
     private void bookWrecks(StepBudget budget) {
         while (!wrecked.isEmpty() && !budget.spent()) {
             Wreck w = wrecked.peek();
             budget.work(1);
+            if (w.share() <= 0) {
+                wrecked.poll(); // a door: nothing of it joins the deposit
+                continue;
+            }
             int floor = world.floorY(w.x(), w.z());
             if (floor == HostWorld.UNKNOWN) floor = w.floor();
             if (!ledger.ready(w.x(), floor, w.z())) return; // its region is being read: taken in a later step
             wrecked.poll();
             double m = w.share() * w.metresPerBlock();
-            ledger.book(w.x(), w.z(), floor, m, w.metresPerBlock(), BlockKind.DEBRIS, DepositGround.Source.PDC, Glass.SILICA_WT, w.tempC(), w.atS(),
+            ledger.book(w.x(), w.z(), floor, m, w.metresPerBlock(), BlockKind.DEBRIS, DepositGround.Source.PDC, w.silica(), w.tempC(), w.atS(),
                     false, world.displayM());
             double m3 = m * w.metresPerBlock() * w.metresPerBlock();
             wreckedM3 += m3;
-            wreckedKg += m3 * Glass.DENSITY;
+            wreckedKg += m3 * w.density();
         }
     }
 
@@ -1273,7 +1279,7 @@ public final class Pdc implements PdcListener {
                     charTo = surgeChars && raisedSurge > 0 ? top : denseTop;
                 }
                 queueColumn(x, floor, z, heatOp, charFrom, charTo);
-                if (windows != null) wreck(r, k.passage, x, z, floor, mpb, tempC, atS);
+                if (windows != null) wreck(r, k.passage, x, z, floor, mpb, tempC, atS, silica);
             }
             k.column++;
             budget.work(4);
@@ -1281,39 +1287,42 @@ public final class Pdc implements PdcListener {
         return true;
     }
 
-    /** The glass of a column a passage breaks gets WRECK, once (products plan P13c). */
-    private void wreck(Result r, Current c, int x, int z, int floor, double mpb, double tempC, double atS) {
-        int[] glass = windows.at(x, z);
-        if (glass == null) return;
+    /** The glass, doors and masonry of a column a passage breaks get WRECK, once (products plan P13). */
+    private void wreck(Result r, Current c, int x, int z, int floor, double mpb, double tempC, double atS, double silica) {
+        int[] blocks = windows.at(x, z);
+        if (blocks == null) return;
         Impact.Profile dense = TreeFall.dense(c), surge = TreeFall.surge(c);
         TreeFall.Fall denseTo = dense != null ? TreeFall.direction(c.denseX(), c.denseZ()) : null;
         TreeFall.Fall surgeTo = surge != null ? TreeFall.direction(c.surgeX(), c.surgeZ()) : null;
         double blockM = world.apparentHitArea() ? 1 : mpb;
-        for (int e : glass) {
-            int y = Windows.y(e), faces = Windows.faces(e);
-            if (!breaks(r, dense, denseTo, c.denseC(), x, y, z, faces, blockM) && !breaks(r, surge, surgeTo, c.surgeC(), x, y, z, faces, blockM)) continue;
+        for (int e : blocks) {
+            int y = Windows.y(e), faces = Windows.faces(e), kind = Windows.kind(e);
+            if (!breaks(r, dense, denseTo, c.denseC(), x, y, z, faces, kind, blockM)
+                    && !breaks(r, surge, surgeTo, c.surgeC(), x, y, z, faces, kind, blockM)) continue;
             Spot at = new Spot(x, y, z);
             if (wrecking.containsKey(at)) continue;
-            wrecking.put(at, new Wreck(x, y, z, floor, Windows.pane(e) ? Glass.PANE_SHARE : Glass.BLOCK_SHARE, mpb, tempC, atS));
+            wrecking.put(at, new Wreck(x, y, z, floor, Walls.share(kind), Walls.density(kind), Walls.glass(kind) ? Glass.SILICA_WT : silica, mpb, tempC, atS));
             wrecks.enqueue(x);
             wrecks.enqueue(y);
             wrecks.enqueue(z);
             pendingOps++;
-            windowsBroken++;
+            if (Walls.glass(kind)) windowsBroken++;
+            else wallsBroken++;
         }
     }
 
     /**
-     * Whether a layer flowing toward {@code to} breaks the glass at (x, y, z): its face that looks into the flow is shown,
-     * stands over the floor of the column in front, and the layer's mean load over the face passes {@link Glass#breakPa}.
+     * Whether a layer flowing toward {@code to} breaks the block of class {@code kind} at (x, y, z): its face that looks into
+     * the flow is shown, stands over the floor of the column in front, and the layer's mean load over the face passes
+     * {@link Walls#breakPa}.
      */
-    private boolean breaks(Result r, Impact.Profile p, TreeFall.Fall to, double tempC, int x, int y, int z, int faces, double blockM) {
+    private boolean breaks(Result r, Impact.Profile p, TreeFall.Fall to, double tempC, int x, int y, int z, int faces, int kind, double blockM) {
         if (p == null || to == null) return false;
         if ((faces & Windows.face(-to.stepX(), -to.stepZ())) == 0) return false;
         int ground = floorAt(r, x - to.stepX(), z - to.stepZ());
         if (y <= ground) return false; // buried in front: the current does not reach it
         double h0 = (y - ground - 1) * blockM;
-        return Glass.breaks(p.loadPa(h0, h0 + blockM), tempC);
+        return Walls.breaks(kind, p.loadPa(h0, h0 + blockM), tempC);
     }
 
     /** The floor of a column as {@link #bookCell} takes it: the world's best known, else the solver's ground, else the terrain's. */

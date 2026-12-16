@@ -813,6 +813,116 @@ class PlumbingPdcTest {
                 b.wreckedKg);
     }
 
+    /** {@link #breaksGlass} for any class of {@code Walls}: the entry's own class decides the pressure. */
+    static boolean breaksBlock(Seen seen, int entry) {
+        me.alex4386.typhon.core.field.FieldView.Current c = seen.c();
+        if (c == null) return false;
+        int y = me.alex4386.typhon.core.products.pdc.Windows.y(entry), faces = me.alex4386.typhon.core.products.pdc.Windows.faces(entry),
+                kind = me.alex4386.typhon.core.products.pdc.Windows.kind(entry);
+        me.alex4386.typhon.core.products.pdc.Impact.Profile[] layers = {me.alex4386.typhon.core.products.pdc.TreeFall.dense(c),
+                me.alex4386.typhon.core.products.pdc.TreeFall.surge(c)};
+        float[][] vectors = {{c.denseX(), c.denseZ()}, {c.surgeX(), c.surgeZ()}};
+        double[] temps = {c.denseC(), c.surgeC()};
+        for (int i = 0; i < 2; i++) {
+            if (layers[i] == null) continue;
+            var to = me.alex4386.typhon.core.products.pdc.TreeFall.direction(vectors[i][0], vectors[i][1]);
+            if (to == null || (faces & me.alex4386.typhon.core.products.pdc.Windows.face(-to.stepX(), -to.stepZ())) == 0) continue;
+            int ground = seen.floors()[to.stepX() > 0 ? 1 : to.stepX() < 0 ? 0 : to.stepZ() > 0 ? 3 : 2];
+            if (y <= ground) continue;
+            double h0 = y - ground - 1;
+            if (me.alex4386.typhon.core.products.pdc.Walls.breaks(kind, layers[i].loadPa(h0, h0 + 1), temps[i])) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Products P13 (Spence et al. 2005 Table 7): on four rays from the vent stand a wooden door, a terracotta in-fill block, a
+     * tuff block and a basalt block, each 1 block over the ground, and the same 2 blocks up. The doors on +x and +z face the
+     * vent; on −x and −z they meet the flow edge-on. WRECK goes on every block whose class's pressure a passage passes on its
+     * face toward the flow, and only there, once. Masonry is booked whole into its column; a door leaves nothing.
+     */
+    @Test
+    void aCollapseBreaksDoorsAndMasonryByTheirClassAndBooksTheRubble() {
+        me.alex4386.typhon.core.physics.VentOutput column = partialCollapse();
+        Run plain = new Run(Runnable::run, true);
+        feed(plain, column, 2);
+        Run run = new Run(Runnable::run, true);
+        me.alex4386.typhon.core.products.pdc.Windows windows = new me.alex4386.typhon.core.products.pdc.Windows();
+        run.pdc.windows(windows);
+        run.world.glass = windows;
+        run.writer.receipt(BlockWriter.ALTER, run.pdc::receipt);
+        int all = me.alex4386.typhon.core.products.pdc.Windows.ALL;
+        int[] kinds = {me.alex4386.typhon.core.products.pdc.Walls.DOOR, me.alex4386.typhon.core.products.pdc.Walls.INFILL,
+                me.alex4386.typhon.core.products.pdc.Walls.TUFF, me.alex4386.typhon.core.products.pdc.Walls.VOLCANIC};
+        // per ray: its step and the faces of its doors (facing along the ray on +x and +z, across it on −x and −z)
+        int[][] rays = {{1, 0, me.alex4386.typhon.core.products.pdc.Walls.doorFaces(true, false)},
+                {0, 1, me.alex4386.typhon.core.products.pdc.Walls.doorFaces(false, false)},
+                {-1, 0, me.alex4386.typhon.core.products.pdc.Walls.doorFaces(false, false)},
+                {0, -1, me.alex4386.typhon.core.products.pdc.Walls.doorFaces(true, false)}};
+        java.util.Map<Long, int[]> walls = new java.util.LinkedHashMap<>();
+        for (int[] ray : rays) {
+            for (int k = 0, r = 9; k < kinds.length; k++, r += 3) {
+                int faces = kinds[k] == me.alex4386.typhon.core.products.pdc.Walls.DOOR ? ray[2] : all;
+                int[] blocks = new int[2];
+                for (int h = 0; h < 2; h++) blocks[h] = me.alex4386.typhon.core.products.pdc.Windows.entry(PlumbingRig.VENT_Y + 1 + h, faces, kinds[k]);
+                long key = me.alex4386.typhon.core.platform.Keys.column(ray[0] * r, ray[1] * r);
+                windows.column(ray[0] * r, ray[1] * r, blocks);
+                walls.put(key, blocks);
+                run.world.passages.put(key, new ArrayList<>());
+            }
+        }
+        feed(run, column, 2);
+        for (int i = 0; i < 100 && run.pdc.pendingWrecks() > 0; i++) run.step();
+        assertEquals(0, run.pdc.pendingWrecks(), "every WRECK applied and booked");
+        run.assertBooksClose();
+
+        int wreck = me.alex4386.typhon.core.express.Alteration.WRECK.ordinal();
+        java.util.Set<String> wrecked = new java.util.HashSet<>();
+        for (int[] op : run.world.alterations) {
+            if (op[3] != wreck) continue;
+            assertTrue(wrecked.add(op[0] + "," + op[1] + "," + op[2]), "once at " + op[0] + "," + op[1] + "," + op[2]);
+            assertNotNull(walls.get(me.alex4386.typhon.core.platform.Keys.column(op[0], op[2])), "at a wall: " + op[0] + "," + op[2]);
+        }
+        int[] broken = new int[8], underPassage = new int[8];
+        double rubbleM = 0, rubbleKg = 0, mpb = PlumbingRig.SCALE.metresPerBlock();
+        for (var wall : walls.entrySet()) {
+            int x = me.alex4386.typhon.core.platform.Keys.columnX(wall.getKey()), z = me.alex4386.typhon.core.platform.Keys.columnZ(wall.getKey());
+            List<Seen> seen = run.world.passages.get(wall.getKey());
+            for (int g : wall.getValue()) {
+                String at = x + "," + me.alex4386.typhon.core.products.pdc.Windows.y(g) + "," + z;
+                boolean breaks = false;
+                for (Seen c : seen) breaks |= breaksBlock(c, g);
+                assertEquals(breaks, wrecked.contains(at), "WRECK where a passage breaks the block by its class, and only there: " + at);
+                int kind = me.alex4386.typhon.core.products.pdc.Windows.kind(g);
+                if (!seen.isEmpty()) underPassage[kind]++;
+                if (breaks) {
+                    broken[kind]++;
+                    double share = me.alex4386.typhon.core.products.pdc.Walls.share(kind);
+                    rubbleM += share * mpb;
+                    rubbleKg += share * mpb * mpb * mpb * me.alex4386.typhon.core.products.pdc.Walls.density(kind);
+                }
+            }
+        }
+        assertEquals(wrecked.size(), run.pdc.wallsBroken);
+        assertEquals(0, run.pdc.windowsBroken, "no glass here");
+        assertEquals(rubbleKg, run.pdc.wreckedKg, 1e-9 * Math.max(1, rubbleKg), "the rubble booked (kg)");
+        Pdc a = plain.pdc, b = run.pdc;
+        assertEquals(a.bookedKg, b.bookedKg);
+        assertEquals(a.surgeBookedKg, b.surgeBookedKg);
+        double extraM = 0;
+        for (int x = -HALF; x < HALF; x++) {
+            for (int z = -HALF; z < HALF; z++) {
+                DepositGround.Column ga = entry(plain, x, z), gb = entry(run, x, z);
+                double ta = ga == null ? 0 : ga.totalM(), tb = gb == null ? 0 : gb.totalM();
+                if (walls.containsKey(me.alex4386.typhon.core.platform.Keys.column(x, z))) extraM += tb - ta;
+                else assertEquals(ta, tb, "the same deposit away from the walls at " + x + "," + z);
+            }
+        }
+        assertEquals(rubbleM, extraM, 1e-4 * Math.max(mpb, rubbleM), "the walls' columns hold their rubble besides the deposit (m)");
+        System.out.printf("broken of those under a passage: door %d/%d, in-fill %d/%d, tuff %d/%d, basalt %d/%d; %.4g kg of rubble%n",
+                broken[2], underPassage[2], broken[3], underPassage[3], broken[4], underPassage[4], broken[5], underPassage[5], rubbleKg);
+    }
+
     @Test
     void aFlowOverClosedChunksIsBookedAndItsBlocksWrittenWhenTheyLoad() {
         Run run = new Run(Runnable::run);

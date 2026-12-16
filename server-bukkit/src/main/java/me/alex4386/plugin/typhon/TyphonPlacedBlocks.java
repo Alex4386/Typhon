@@ -44,7 +44,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>The top marked block of each column of a loaded chunk is told to the world's bomb targets
  * (products plan P5): as a mark changes, as the chunk loads, and the chunk is forgotten as it unloads.
- * The marked glass of each column goes to the world's windows the same way (products plan P13c). As a
+ * The marked glass, doors and masonry of each column go to the world's windows the same way (products plan P13). As a
  * mark changes, its column and the columns beside it are told again on the next tick (a pane joins its
  * neighbour once the game has updated its shape): gathered by chunk, so that each column is read once
  * a tick however many marks changed in or beside it, as {@code FabricPlacedBlocks.tickEnds} does.
@@ -146,8 +146,9 @@ public final class TyphonPlacedBlocks implements Listener {
     }
 
     /**
-     * Tells the world's windows (products plan P13c) the marked glass of a column: each glass block or pane, its y, and
-     * the faces it shows to a flow ({@code Windows.paneFaces} by the pane's connections). The caller owns the chunk.
+     * Tells the world's windows (products plan P13) the marked glass, doors and masonry of a column ({@code Walls.kind}):
+     * each block's y, class and the faces it shows to a flow ({@code Windows.paneFaces} by a pane's connections,
+     * {@code Walls.doorFaces} by a door's facing and whether it is open). The caller owns the chunk.
      */
     private static void glass(World world, PlacedBlocks record, int x, int z) {
         me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonWorlds.opened(world);
@@ -157,15 +158,17 @@ public final class TyphonPlacedBlocks implements Listener {
         int n = 0;
         for (int y : ys) {
             Block block = world.getBlockAt(x, y, z);
-            String id = block.getType().getKey().getKey();
-            if (!id.contains("glass")) continue;
-            boolean pane = id.endsWith("_pane");
+            int kind = me.alex4386.typhon.core.products.pdc.Walls.kind(block.getType().getKey().getKey());
+            if (kind < 0) continue;
             int faces = me.alex4386.typhon.core.products.pdc.Windows.ALL;
-            if (pane && block.getBlockData() instanceof org.bukkit.block.data.MultipleFacing f) {
+            org.bukkit.block.data.BlockData data = block.getBlockData();
+            if (kind == me.alex4386.typhon.core.products.pdc.Walls.PANE && data instanceof org.bukkit.block.data.MultipleFacing f) {
                 faces = me.alex4386.typhon.core.products.pdc.Windows.paneFaces(f.hasFace(BlockFace.EAST), f.hasFace(BlockFace.WEST),
                         f.hasFace(BlockFace.SOUTH), f.hasFace(BlockFace.NORTH));
+            } else if (kind == me.alex4386.typhon.core.products.pdc.Walls.DOOR && data instanceof org.bukkit.block.data.type.Door d) {
+                faces = me.alex4386.typhon.core.products.pdc.Walls.doorFaces(d.getFacing().getModX() != 0, d.isOpen());
             }
-            entries[n++] = me.alex4386.typhon.core.products.pdc.Windows.entry(y, faces, pane);
+            entries[n++] = me.alex4386.typhon.core.products.pdc.Windows.entry(y, faces, kind);
         }
         runtime.windows.column(x, z, java.util.Arrays.copyOf(entries, n));
     }

@@ -19,8 +19,8 @@ import java.util.Arrays;
  * by anything else is cleared (a break, fire, an explosion, a piston, Typhon's own writes). Server
  * thread only.
  *
- * <p>The top marked block of each column goes to the dimension's bomb targets (products plan P5), and its marked glass
- * to its windows (products plan P13c).
+ * <p>The top marked block of each column goes to the dimension's bomb targets (products plan P5), and its marked glass,
+ * doors and masonry to its windows (products plan P13).
  */
 public final class FabricPlacedBlocks {
     private FabricPlacedBlocks() {}
@@ -100,8 +100,9 @@ public final class FabricPlacedBlocks {
     }
 
     /**
-     * Tells the dimension's windows (products plan P13c) the marked glass of a column: each glass block or pane, its y,
-     * and the faces it shows to a flow ({@code Windows.paneFaces} by the pane's connections).
+     * Tells the dimension's windows (products plan P13) the marked glass, doors and masonry of a column
+     * ({@code Walls.kind}): each block's y, class and the faces it shows to a flow ({@code Windows.paneFaces} by a pane's
+     * connections, {@code Walls.doorFaces} by a door's facing and whether it is open).
      */
     private static void glass(LevelChunk chunk, PlacedBlocks record, int x, int z) {
         if (!(chunk.getLevel() instanceof net.minecraft.server.level.ServerLevel level)) return;
@@ -113,13 +114,17 @@ public final class FabricPlacedBlocks {
         for (int y : ys) {
             BlockState state = chunk.getBlockState(new net.minecraft.core.BlockPos(x, y, z));
             String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
-            if (!id.contains("glass")) continue;
-            boolean pane = id.endsWith("_pane");
+            int kind = me.alex4386.typhon.core.products.pdc.Walls.kind(id);
+            if (kind < 0) continue;
             int faces = me.alex4386.typhon.core.products.pdc.Windows.ALL;
-            if (pane && state.hasProperty(BlockStateProperties.EAST)) faces = me.alex4386.typhon.core.products.pdc.Windows.paneFaces(
-                    state.getValue(BlockStateProperties.EAST), state.getValue(BlockStateProperties.WEST), state.getValue(BlockStateProperties.SOUTH),
-                    state.getValue(BlockStateProperties.NORTH));
-            entries[n++] = me.alex4386.typhon.core.products.pdc.Windows.entry(y, faces, pane);
+            if (kind == me.alex4386.typhon.core.products.pdc.Walls.PANE && state.hasProperty(BlockStateProperties.EAST))
+                faces = me.alex4386.typhon.core.products.pdc.Windows.paneFaces(state.getValue(BlockStateProperties.EAST),
+                        state.getValue(BlockStateProperties.WEST), state.getValue(BlockStateProperties.SOUTH), state.getValue(BlockStateProperties.NORTH));
+            else if (kind == me.alex4386.typhon.core.products.pdc.Walls.DOOR && state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)
+                    && state.hasProperty(BlockStateProperties.OPEN))
+                faces = me.alex4386.typhon.core.products.pdc.Walls.doorFaces(state.getValue(BlockStateProperties.HORIZONTAL_FACING).getStepX() != 0,
+                        state.getValue(BlockStateProperties.OPEN));
+            entries[n++] = me.alex4386.typhon.core.products.pdc.Windows.entry(y, faces, kind);
         }
         in.runtime().windows.column(x, z, Arrays.copyOf(entries, n));
     }

@@ -4,6 +4,7 @@ import me.alex4386.typhon.core.express.Alteration;
 import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.products.pdc.Glass;
 import me.alex4386.typhon.core.products.pdc.Impact;
+import me.alex4386.typhon.core.products.pdc.Walls;
 import me.alex4386.typhon.core.products.pdc.Windows;
 import me.alex4386.typhon.core.world.WorldRuntime;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -20,7 +21,8 @@ import java.util.Set;
 
 /**
  * Products step P13c on a real server, in both modes: a player's glass pane is reported with the faces it shows, and a
- * pane facing the flow breaks under WRECK where a natural one stays; a player standing in a density current's passage
+ * pane facing the flow breaks under WRECK where a natural one stays; a player's door and tuff block are reported with their
+ * class and break under WRECK; a player standing in a density current's passage
  * takes damage from it.
  */
 public class PdcHarmGameTest {
@@ -68,6 +70,47 @@ public class PdcHarmGameTest {
             helper.assertTrue(level.getBlockState(pane).isAir(), "the built pane broke: " + level.getBlockState(pane));
             helper.assertTrue(level.getBlockState(natural).is(Blocks.GLASS_PANE), "a natural pane stays");
             helper.assertTrue(runtime.windows.at(pane.getX(), pane.getZ()) == null, "and the core no longer lists it");
+            helper.succeed();
+        });
+    }
+
+    @GameTest
+    public void aDoorAndATuffWallAreReportedAndBreak(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        for (int x = 0; x < 6; x++)
+            for (int z = 0; z < 6; z++) level.setBlock(helper.absolutePos(new BlockPos(x, 1, z)), Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
+        // a closed oak door facing north (both halves, as a player's placement sets them), a tuff block and a stone block
+        BlockPos door = helper.absolutePos(new BlockPos(1, 2, 2)), tuff = helper.absolutePos(new BlockPos(3, 2, 2)),
+                stone = helper.absolutePos(new BlockPos(5, 2, 2));
+        FabricPlacedBlocks.placeBegins();
+        try {
+            level.setBlock(door, Blocks.OAK_DOOR.defaultBlockState(), Block.UPDATE_ALL);
+            level.setBlock(door.above(), Blocks.OAK_DOOR.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.DOUBLE_BLOCK_HALF,
+                    net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER), Block.UPDATE_ALL);
+            level.setBlock(tuff, Blocks.TUFF.defaultBlockState(), Block.UPDATE_ALL);
+            level.setBlock(stone, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
+        } finally {
+            FabricPlacedBlocks.placeEnds();
+        }
+        helper.runAfterDelay(1, () -> {
+            WorldRuntime runtime = TyphonMod.dimension(level).runtime();
+            int[] doors = runtime.windows.at(door.getX(), door.getZ());
+            helper.assertTrue(doors != null && doors.length == 2, "both halves of the door are reported: " + java.util.Arrays.toString(doors));
+            for (int e : doors) {
+                helper.assertTrue(Windows.kind(e) == Walls.DOOR, "as a door: " + Windows.kind(e));
+                helper.assertTrue(Windows.faces(e) == (Windows.SOUTH | Windows.NORTH), "a closed door facing north shows its z sides: " + Windows.faces(e));
+            }
+            int[] walls = runtime.windows.at(tuff.getX(), tuff.getZ());
+            helper.assertTrue(walls != null && walls.length == 1 && Windows.kind(walls[0]) == Walls.TUFF && Windows.faces(walls[0]) == Windows.ALL,
+                    "the tuff block is reported as tuff masonry, every side: " + java.util.Arrays.toString(walls));
+            helper.assertTrue(runtime.windows.at(stone.getX(), stone.getZ()) == null, "stone has no class in Table 7: not reported");
+
+            alter(runtime, door, Alteration.WRECK);
+            alter(runtime, tuff, Alteration.WRECK);
+            helper.assertTrue(level.getBlockState(door).isAir() && level.getBlockState(door.above()).isAir(), "the door broke: "
+                    + level.getBlockState(door) + ", " + level.getBlockState(door.above()));
+            helper.assertTrue(level.getBlockState(tuff).isAir(), "the tuff broke: " + level.getBlockState(tuff));
+            helper.assertTrue(runtime.windows.at(tuff.getX(), tuff.getZ()) == null, "and the core no longer lists it");
             helper.succeed();
         });
     }

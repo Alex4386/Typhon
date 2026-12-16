@@ -48,9 +48,9 @@ public enum Alteration {
     /** A deposit at least {@code TreeFall.CHARRING_C} hot buried the block (products plan P13b): a log or plank block chars through. Nothing else. */
     CHAR,
     /**
-     * A density current broke the block (products plan P13c): a pane or block of glass on a face toward the flow, past what
-     * it carries ({@code products.pdc.Glass}). Only a block a player placed: the host leaves anything else. The core books
-     * its glass into the deposit of its column.
+     * A density current broke the block (products plan P13): glass, a wooden door or masonry on a face toward the flow, past
+     * what it carries ({@code products.pdc.Walls}). Only a block a player placed: the host leaves anything else. The core
+     * books its glass or rubble into the deposit of its column.
      */
     WRECK;
 

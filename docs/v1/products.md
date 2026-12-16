@@ -3966,7 +3966,8 @@ P13c as built (2026-12-16):
 - Glass (new pure `products/pdc/Glass`):
   - A typical window breaks at 2.50 kPa, the median on the line through Spence et al. 2007 Table 1's 1.84 kPa (0.029)
     and 3.04 kPa (0.885). Heat lowers it by c T², c 4e-5 Pa/°C² (eq. 2). No dice; missiles are not modelled.
-  - Other building classes stay **verify** and do not break.
+  - Other building classes stay **verify** and do not break (doors and masonry were added later; see "Walls as built"
+    below).
 - Where glass is (new `products/pdc/Windows`, on `WorldRuntime.windows`):
   - The hosts report each column's marked glass with the faces it shows, as they report roofs to `BombTargets`: when a
     mark in the column or beside it (same chunk) changes, and as a chunk loads. A chunk is forgotten as it unloads.
@@ -4094,6 +4095,46 @@ As built, 2026-12-16 (P13 as a whole):
 - Vanilla clients: felled trees, charred wood, broken glass, puffs, smoke and the ash fog are all
   blocks, display entities and particles. Nothing needs the mod.
 
+Walls as built (2026-12-16, step "walls-spence"):
+
+- Read in full: Spence et al. 2005 (NHESS 5, 1003, the EXPLORIS impact model) and Spence et al.
+  2007 again (NHESS 7, 219).
+- What they give:
+  - Spence et al. 2005 Table 7: typical resistances of building elements to a flow's dynamic
+    pressure, after Spence et al. 2004b. Single values or ranges, not curves.
+  - Its vulnerability curves (Figs. 4 and 5: glazing, masonry and in-fill walls) are figures only.
+  - No temperature term for doors or walls. Only glass has one (Spence et al. 2007 eq. 2).
+  - No roof class against a flow's pressure. Roofs fail with the whole building, the fourth damage
+    state, and Table 7 gives that only for reinforced-concrete buildings (4.5–14 kPa).
+  - Spence et al. 2007 adds nothing for walls or roofs: it studies openings and people.
+- New pure `products/pdc/Walls`:
+  - Old wooden door 3.5 kPa; terracotta tile in-fill panel 5.5 kPa; tuff masonry 10–13 kPa;
+    volcanic masonry 20–26 kPa (600 mm walls). A range is taken at its middle (flag).
+  - Blocks by id: wooden doors; terracotta of every colour, glazed too; tuff, polished and
+    chiseled tuff, tuff bricks; basalt, polished and smooth basalt. Full blocks only. The mapping
+    is a judgement (flag).
+  - Glass keeps its own rule (`Glass`).
+  - A door shows its broad sides, by its facing and whether it is open. Masonry shows every side.
+- `Windows` entries carry the class (3 bits) beside the faces; `Windows.kind`.
+- `Pdc.wreck` asks `Walls.breakPa` of the entry's class. `Pdc.wallsBroken` counts the doors and
+  masonry, `windowsBroken` the glass.
+  - A broken masonry block is booked whole as `DEBRIS` at 2500 kg/m³ with the current's silica.
+  - A door is booked as nothing.
+- Hosts: `TyphonPlacedBlocks.glass` and `FabricPlacedBlocks.glass` report the new classes. Paper's
+  WRECK plays the block's own break sound.
+- Still standing (**verify**): stone, brick, wood, concrete, slabs, stairs, walls, iron and copper
+  doors, and every roof.
+- Tests:
+  - `WallsTest`: the Table 7 values and order, the id mapping, shares, entries and door faces.
+  - `PlumbingPdcTest.aCollapseBreaksDoorsAndMasonryByTheirClassAndBooksTheRubble`: a door, an
+    in-fill, a tuff and a basalt block on four rays. WRECK exactly where the rule says. 4 of 8 of
+    each class broke. 3.0e7 kg of rubble, booked on the walls' columns.
+  - Fabric `PdcHarmGameTest.aDoorAndATuffWallAreReportedAndBreak`, with the mod and in
+    vanilla-compat: both halves of a door and a tuff block are reported with their class, and break
+    under WRECK. Stone is not reported.
+  - `GlassTest` and the glass case of `PlumbingPdcTest` pass unchanged (10 of 32 facing glass broke
+    after this run's Kelfoun re-fit).
+
 Thresholds:
 
 - Every flagged and **verify** value of P13a to P13d has its row in `subsurface-design.md` 2.12.
@@ -4167,8 +4208,8 @@ Deviations from the plan:
   (22 Pa at the ground at Kaliadem), and Pompeii fails. Not tuned.
 - World tree size takes the world's metres per block, not a fixed 10 m.
 - The dense layer and the surge do not add their moments on a tree; the larger counts.
-- Only glass breaks; every other building class waits for Spence et al. 2004 and Zuccaro et al.
-  2008.
+- Glass, wooden doors and three masonry classes break (Spence et al. 2005 Table 7, "Walls as
+  built"). Other walls and every roof wait for Spence et al. 2004 and Zuccaro et al. 2008.
 - The heat's shift of the window pressure is kept in Pa/°C² as printed (14 Pa at 600 °C).
 - The ash fog after a passage is one grain size settling in still air.
 - Harm does not wait for the drawn front when `display.pdcTimeScale` slows the drawing.
@@ -4178,7 +4219,8 @@ Deviations from the plan:
 Papers:
 
 - Read in full: Guinn, Gardner & Helper 2022; Spence et al. 2007; Dellino et al. 2021; Wibowo et
-  al. 2018; Kelfoun et al. 2017 (read for P12). Notes for each in `typhon-papers`.
+  al. 2018; Kelfoun et al. 2017 (read for P12); Spence et al. 2005 NHESS 5:1003 (for the walls).
+  Notes for each in `typhon-papers`.
 - Still in `REQUESTS.md`: Clarke & Voight 2000, Scott & Glasspool 2005, Baxter et al. 2017, Spence
   et al. 2004 with Zuccaro et al. 2008, Jenkins et al. 2013, Valentine 1987 and 1998, Purser 2005.
 - Dellino et al. 2019 (GRL, doi:10.1029/2019GL084776) is open at the publisher (Unpaywall) and
@@ -4192,8 +4234,9 @@ Open owner questions:
   P12's solver and needs Dellino et al. 2019 or Andrews 2014.
 - Should harm wait for the drawn front when `display.pdcTimeScale` slows the drawing, as
   `display.bombLandingWait` does for bombs? Now it does not.
-- Wall classes stay **verify**: walls, roofs and cladding stand until Spence et al. 2004 and
-  Zuccaro et al. 2008 are read.
+- Walls: doors, terracotta, tuff and basalt now break by Spence et al. 2005 Table 7. The
+  block-to-class mapping is a judgement (see "Walls as built"). Other walls and every roof stand
+  until Spence et al. 2004 and Zuccaro et al. 2008 are read.
 - The species height table (oak 25 m, spruce 35 m, jungle 40 m and so on) is typical heights of
   the genera, not from a source yet.
 - The asphyxia time: 0.001 ash for 120 s ("a couple of minutes", Dellino et al. 2021 citing
