@@ -72,9 +72,12 @@ public final class VentOutput {
     /**
      * What leaves the vent into the eruption column: magma (kg/s; split by {@link Column} into ash and
      * collapse), the free gas and the external water that go with it (kg/s), its exit speed (m/s) and
-     * temperature (K).
+     * temperature (K). The external water is split as its expansion left it ({@link MagmaWater}): liquid in
+     * {@code columnWaterKgPerS}, steam in {@link #columnSteamKgPerS}.
      */
     public double columnKgPerS, columnGasKgPerS, columnWaterKgPerS, columnSpeedMPerS, columnTemperatureK;
+    /** The external water's steam that goes up the column (kg/s): the share that did not condense as it expanded. */
+    public double columnSteamKgPerS;
     /** Clasts of the column's source the jet could not lift into the buoyant column (kg/s): part of {@link #bombKgPerS}. */
     public double columnFallKgPerS;
     /** Median clast of what goes up the column (m): the magma's fragments, finer where water fragmented part of it. */
@@ -89,6 +92,10 @@ public final class VentOutput {
     public double hclKgPerS, hfKgPerS;
     /** Magma fragmented by external water (kg/s) and the water/magma mass ratio. */
     public double wetKgPerS, waterMagmaRatio;
+    /** Work the external water does on the magma it fragments (W): the magma's heat it converts ({@link MagmaWater}). */
+    public double wetWorkW;
+    /** Pressure (Pa) and temperature (K) at which the water and that magma reach equilibrium; 0 on a dry vent. */
+    public double steamPressurePa, steamTemperatureK;
     /** Height of the fountain or jet (m): for a fissure, that of the slots' mixed jet speed ({@link #jetSpeedMPerS}). */
     public double fountainHeightM;
     /**
@@ -183,6 +190,7 @@ public final class VentOutput {
         columnKgPerS *= factor;
         columnGasKgPerS *= factor;
         columnWaterKgPerS *= factor;
+        columnSteamKgPerS *= factor;
         columnFallKgPerS *= factor;
         gasKgPerS *= factor;
         h2oKgPerS *= factor;
@@ -192,6 +200,7 @@ public final class VentOutput {
         hclKgPerS *= factor;
         hfKgPerS *= factor;
         wetKgPerS *= factor;
+        wetWorkW *= factor;
         drainM3PerS *= factor;
         return this;
     }
@@ -220,6 +229,8 @@ public final class VentOutput {
             fallHotShare = o.fallHotShare;
             columnGrainMedianM = o.columnGrainMedianM;
             waterMagmaRatio = o.waterMagmaRatio;
+            steamPressurePa = o.steamPressurePa;
+            steamTemperatureK = o.steamTemperatureK;
             fountainHeightM = o.fountainHeightM;
             slotJetSpeedMPerS = o.slotJetSpeedMPerS;
             slotThrownShare = o.slotThrownShare;
@@ -247,6 +258,7 @@ public final class VentOutput {
         columnKgPerS += weight * o.columnKgPerS;
         columnGasKgPerS += weight * o.columnGasKgPerS;
         columnWaterKgPerS += weight * o.columnWaterKgPerS;
+        columnSteamKgPerS += weight * o.columnSteamKgPerS;
         columnFallKgPerS += weight * o.columnFallKgPerS;
         gasKgPerS += weight * o.gasKgPerS;
         h2oKgPerS += weight * o.h2oKgPerS;
@@ -256,6 +268,7 @@ public final class VentOutput {
         hclKgPerS += weight * o.hclKgPerS;
         hfKgPerS += weight * o.hfKgPerS;
         wetKgPerS += weight * o.wetKgPerS;
+        wetWorkW += weight * o.wetWorkW;
         drainM3PerS += weight * o.drainM3PerS;
         return this;
     }

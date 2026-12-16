@@ -2592,23 +2592,32 @@ public final class Plumbing {
     java.util.function.ToDoubleFunction<ConduitState> aquiferForTests;
 
     VentEnvironment environment(ConduitState c, ScaleDomain domain) {
-        double water = world.waterDepthM(domain, c.ventX, c.ventZ), aquifer = 0;
+        double water = world.waterDepthM(domain, c.ventX, c.ventZ), aquifer = 0, wetted = Double.NaN;
         if (aquiferForTests != null) {
             aquifer = Math.max(0, aquiferForTests.applyAsDouble(c));
         } else if (world.water != null) {
             double top = domain.scale.elevationM(c.ventY + 1);
             aquifer = Math.max(0, world.water.conduitInflowKgPerS(c.ventX, c.ventZ, top, top - c.lengthM, c.radiusM));
+            wetted = wettedDepth(world.water.conduitWettedDepthM(c.ventX, c.ventZ, top, top - c.lengthM));
         }
         // a pipe meets the lava over its vent column, a fissure's slots each the mean over their own columns
         boolean pipe = c.segments().isEmpty();
         return new VentEnvironment(water, aquifer, air(c, domain)).withPond(pipe ? pond(world.lava.depthM(c.ventX, c.ventZ)) : 0,
-                pipe ? null : pond(c.perSegment(domain.scale.metresPerBlock(), world.lava)));
+                pipe ? null : pond(c.perSegment(domain.scale.metresPerBlock(), world.lava))).withAquiferDepth(wetted);
     }
 
     /**
      * Lava standing over a vent as its jet meets it (m), to the centimetre (numerical, flagged): a pond that changes
      * by less does not count as new surroundings, so the solved styles are not checked again every step.
      */
+    /**
+     * Where the groundwater meets a conduit's magma (m below the vent), to the metre (numerical, flagged): a water table that
+     * moves by less does not count as new surroundings.
+     */
+    static double wettedDepth(double depthM) {
+        return depthM == depthM ? Math.rint(depthM) : depthM;
+    }
+
     static double pond(double depthM) {
         return depthM > 0 ? Math.rint(depthM * 100) / 100 : 0;
     }
@@ -2626,9 +2635,12 @@ public final class Plumbing {
      */
     VentEnvironment environmentAt(int x, int ventY, int z, double lengthM, double radiusM, me.alex4386.typhon.core.physics.Column.Air air,
                                   ScaleDomain domain) {
-        double top = domain.scale.elevationM(ventY + 1), aquifer = 0;
-        if (world.water != null) aquifer = Math.max(0, world.water.conduitInflowKgPerS(x, z, top, top - lengthM, radiusM));
-        return new VentEnvironment(world.waterDepthM(domain, x, z), aquifer, air != null ? air : airAt(x, ventY, z, domain));
+        double top = domain.scale.elevationM(ventY + 1), aquifer = 0, wetted = Double.NaN;
+        if (world.water != null) {
+            aquifer = Math.max(0, world.water.conduitInflowKgPerS(x, z, top, top - lengthM, radiusM));
+            wetted = wettedDepth(world.water.conduitWettedDepthM(x, z, top, top - lengthM));
+        }
+        return new VentEnvironment(world.waterDepthM(domain, x, z), aquifer, air != null ? air : airAt(x, ventY, z, domain)).withAquiferDepth(wetted);
     }
 
     /** The air over a vent block now: the world's atmosphere there, or the standard one. */

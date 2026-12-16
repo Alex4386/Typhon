@@ -311,10 +311,6 @@ public final class Settings {
             "Stress at which melt breaks like glass instead of flowing");
     public static final Setting CONDUIT_DOME_VISCOSITY = conduit("domeViscosity", 1, 1e20, 1e9, "Pa·s",
             "Lava viscosity at which it piles up as a dome instead of flowing away");
-    public static final Setting CONDUIT_WATER_ACCESS = conduit("waterAccess", 0, 1, 0.1, "fraction",
-            "Share of the water flowing over the vent rim that mixes with the magma");
-    public static final Setting CONDUIT_OPTIMAL_WATER_RATIO = conduit("optimalWaterRatio", 1e-3, 100, 0.3, "kg/kg",
-            "Water to magma mass ratio of the most violent steam explosions");
     public static final Setting CONDUIT_WATER_SUPPRESSION_DEPTH = conduit("waterSuppressionDepth", 0.1, 10_000, 60, "m",
             "Water depth over which its pressure suppresses steam explosions");
 

@@ -60,10 +60,6 @@ public final class ConduitConfig implements Cloneable {
 
     // --- external water ---
     public double waterDensityKgPerM3 = WATER_DENSITY_KG_PER_M3;
-    /** Share of the weir inflow 2πr·d·√(g d) that actually mixes with the magma. */
-    public double waterAccessCoefficient = 0.1;
-    /** Water/magma mass ratio of peak explosivity (Sheridan & Wohletz 1983). */
-    public double optimalWaterRatio = 0.3;
     /** Water depth over which hydrostatic pressure suppresses steam explosions (m). */
     public double waterSuppressionDepthM = 60;
 
@@ -99,8 +95,6 @@ public final class ConduitConfig implements Cloneable {
         columnWindEntrainment = layer.get(Settings.COLUMN_WIND_ENTRAINMENT);
         umbrellaShape = layer.get(Settings.COLUMN_UMBRELLA_SHAPE);
         pdcRetardingStressPa = layer.get(Settings.PDC_RETARDING_STRESS);
-        waterAccessCoefficient = layer.get(Settings.CONDUIT_WATER_ACCESS);
-        optimalWaterRatio = layer.get(Settings.CONDUIT_OPTIMAL_WATER_RATIO);
         waterSuppressionDepthM = layer.get(Settings.CONDUIT_WATER_SUPPRESSION_DEPTH);
         ashMedianM = layer.get(Settings.CLAST_ASH_MEDIAN);
         fluidClastMedianM = layer.get(Settings.CLAST_FLUID_MEDIAN);

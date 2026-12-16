@@ -677,7 +677,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         double level = wetLevelM(col);
         if (!(level > 0)) return 0;
         double up = 1 - col.collapseShare();
-        double water = (out.columnGasKgPerS + out.columnWaterKgPerS) * up;
+        double water = (out.columnGasKgPerS + out.columnSteamKgPerS + out.columnWaterKgPerS) * up;
         double otherGas = Math.max(0, out.gasKgPerS - out.h2oKgPerS) * out.buoyantGasShare();
         double[] at = new double[5], vent = new double[5];
         col.air().at(level, at);

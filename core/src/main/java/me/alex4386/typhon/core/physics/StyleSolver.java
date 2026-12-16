@@ -223,7 +223,7 @@ public final class StyleSolver {
      * How far the aquifer inflow can move before a configuration solved for {@code target} in {@code env}
      * gives another style. The inflow enters the forward model only as water mixed with the erupted magma,
      * whose own rate it does not change; the scale it is measured on is the inflow of peak explosivity,
-     * the erupted mass rate times {@link ConduitConfig#optimalWaterRatio}. On x = ln(inflow + that scale)
+     * the erupted mass rate times the ratio of most work for this magma ({@link Conduit#optimalWaterRatio}, {@link MagmaWater}). On x = ln(inflow + that scale)
      * the range is widened in steps that double from {@link Column#BUCKET}, the relative resolution the
      * column tells its inputs apart at, until the style changes, then bisected down to that resolution.
      * Upwards it is open once the water is past its peak (ratio above twice the optimum, where the wet
@@ -237,11 +237,12 @@ public final class StyleSolver {
     public static Holds holds(Style target, Cause cause, ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
         double q0 = Math.max(0, env.aquiferInflowKgPerS());
         VentOutput dry = Conduit.flow(in, m, overpressurePa, env);
-        double scale = dry.massRateKgPerS * in.config().optimalWaterRatio;
+        double optimum = Conduit.optimalWaterRatio(in, m, env);
+        double scale = dry.massRateKgPerS * optimum;
         VentOutput at = Conduit.solve(in, m, overpressurePa, env);
         if (!(scale > 0) || !keeps(at, target, cause)) return new Holds(env, q0, q0);
-        return new Holds(env, edge(-1, q0, scale, target, cause, in, m, overpressurePa, env),
-                edge(1, q0, scale, target, cause, in, m, overpressurePa, env));
+        return new Holds(env, edge(-1, q0, scale, optimum, target, cause, in, m, overpressurePa, env),
+                edge(1, q0, scale, optimum, target, cause, in, m, overpressurePa, env));
     }
 
     private static boolean keeps(VentOutput o, Style target, Cause cause) {
@@ -250,8 +251,8 @@ public final class StyleSolver {
     }
 
     /** The last inflow on one side of {@code q0} (sign −1 below, +1 above) at which the style holds; 0 or +∞ where it holds to the end. */
-    private static double edge(int sign, double q0, double scale, Style target, Cause cause, ConduitInput in, Magma m, double overpressurePa,
-                               VentEnvironment env) {
+    private static double edge(int sign, double q0, double scale, double optimum, Style target, Cause cause, ConduitInput in, Magma m,
+                               double overpressurePa, VentEnvironment env) {
         double x0 = Math.log(q0 + scale), floor = Math.log(scale), good = x0, bad = Double.NaN;
         if (sign < 0 && q0 == 0) return 0;
         // 2^k Column.BUCKET: past k = 60 the step exceeds any inflow a double holds (it is a guard, never reached)
@@ -266,7 +267,7 @@ public final class StyleSolver {
             }
             good = x;
             if (sign < 0 && x == floor) return 0;
-            if (sign > 0 && o.waterMagmaRatio > 2 * in.config().optimalWaterRatio && o.wetKgPerS < Column.BUCKET * o.massRateKgPerS
+            if (sign > 0 && o.waterMagmaRatio > 2 * optimum && o.wetKgPerS < Column.BUCKET * o.massRateKgPerS
                     && o.columnWaterKgPerS < Column.BUCKET * o.massRateKgPerS) return Double.POSITIVE_INFINITY;
         }
         if (bad != bad) return side(sign, q0, good, scale);

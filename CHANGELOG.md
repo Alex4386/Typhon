@@ -170,7 +170,8 @@ Behaviour that changed with the names, so that nothing is lost silently:
 | `magma:ashMedianM`, `fluidClastMedianM`, `clastSigmaPhi`, `bombSizeM`, `pdcFinesSizeM`, `clastDensityKgPerM3`, `clastDragCoefficient`, `clastHeatCapacityJPerKgK`, `clastHeatTransferWPerM2K` | `clast.ashMedian`, `.fluidMedian`, `.sigmaPhi`, `.bombSize`, `.pdcFinesSize`, `.density`, `.drag`, `.heatCapacity`, `.heatTransfer` | settings |
 | `magma:atmosphericPressurePa`, `airDensityKgPerM3`, `waterDensityKgPerM3` | removed (constants) | |
 | `magma:fountainOpacityRateKgPerS` | removed (a fountain shields its clots by its own optical thickness) | |
-| `magma:waterAccessCoefficient`, `optimalWaterRatio`, `waterSuppressionDepthM` | `conduit.waterAccess`, `conduit.optimalWaterRatio`, `conduit.waterSuppressionDepth` | settings |
+| `magma:waterAccessCoefficient`, `optimalWaterRatio` | removed: computed from the water's properties | |
+| `magma:waterSuppressionDepthM` | `conduit.waterSuppressionDepth` | settings |
 | `magma:backgroundQuakesPerDay` | removed: quakes are failures of the rock, and the background is the volcano's own one-year mean of them | |
 | `magma:seismicEfficiency` | `unrest.seismicEfficiency` | settings |
 | `lavaflow:usePouredLava`, `lavaflow:allowPickUp` | `lava.acceptPoured`, `lava.allowPickUp` | volcano nodes |

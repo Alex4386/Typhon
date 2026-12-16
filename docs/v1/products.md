@@ -4561,6 +4561,45 @@ Owner question from the review:
   - The multi-blast limit r∞ is in Sonder et al. 2015 (not read). Until then a crater only grows
     when one explosion makes a bigger crater than the one already there (flag).
 
+As built, P14a (2026-12-17): magma–water thermodynamics.
+
+- New `field/Iapws97`: IF97 regions 1 and 2 (R7-97(2012), read, open on iapws.org); region 4
+  stays `WaterSaturation`. It meets the release's verification tables 5, 15, 35 and 36.
+- New `physics/MagmaWater`:
+  - Mixes magma and water to equilibrium at the confining pressure, with the latent heat.
+    Wet ground's grains can be added as a heat sink (Wohletz 2002 eqs. 6 and 7).
+  - Expands the water isentropically to the air's pressure. The work is −Δu of the water.
+  - Returns the conversion ratio, the equilibrium T and p, the steam share, the condensed
+    share and the expanded T. The peak R* is searched and cached on quantised conditions.
+  - Pressure at most 16.53 MPa, where region 3 starts (flag).
+- Results:
+  - Pure water peaks at R 0.27–0.43; Wohletz & Sheridan 1983 cite 0.3.
+  - Wet sand peaks at Rs 0.8–1.9 and converts less; Wohletz 2002 says near Rs 1.
+  - The equilibrium temperature passes 647 K near Rs 1 (basalt) and 0.6 (rhyolite).
+  - The condensed share rises with R.
+  - The conversion grows with the confining pressure and is nil at the air's own pressure.
+    Wohletz 2002 finds pressure changes little. His eq. 6 uses constant-volume heat
+    capacities, so his mix may be at constant volume. Which one Wohletz 1986 uses stays
+    **verify**; an owner decision.
+  - Below about 1 MPa the curve has a lower shoulder before its peak, where the expanding
+    steam just stays dry.
+- `Conduit.through`:
+  - `ratio·exp(1−ratio)` is gone. The wet share is R/R* below the peak, η(R)/η(R*) past it,
+    times the old depth suppression (closures, flagged).
+  - Standing water: hydrostatic pressure over the vent. Groundwater: lithostatic at the
+    middle of the wetted length. `VentEnvironment.aquiferDepthM` carries it from
+    `Groundwater.conduitWettedDepthM`; unknown means the middle of the conduit.
+  - Over the rim: a broad-crested weir's critical flow (USBR Water Measurement Manual 2001
+    eq. 2-38, read; Henderson 1966 **verify**). About 5.4 times the old 0.1 coefficient.
+  - The water goes up the column as liquid (the condensed share) and steam
+    (`VentOutput.columnSteamKgPerS`). The column temperature is the mix's by heat capacities.
+  - New on `VentOutput`: `wetWorkW`, `steamPressurePa`, `steamTemperatureK`.
+- `StyleSolver.holds` takes its scale and "twice the optimum" from
+  `Conduit.optimalWaterRatio` (MagmaWater's peak).
+- Deleted: `conduit.waterAccess`, `conduit.optimalWaterRatio`.
+- Tests: `MagmaWaterTest` (new), `ConduitTest` (new: a dry vent bit-identical to before,
+  the weir against eq. 2-38). `StyleSolverTest`: the one line reading the old setting.
+
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 
 - Goal: eruptions through water, and what floats.

@@ -370,7 +370,7 @@ public final class VisualFeed {
 
     /** A vent's column as the wire carries it: blocks from the vent's top, the umbrella as old as its feeding. */
     static VentVisual.Plume plume(VentOutput out, ConduitState c, Plumbing plumbing, GeoScale scale) {
-        return plume(out.column, out.ashKgPerS, out.columnGasKgPerS, out.columnWaterKgPerS, c.umbrellaAgeS, plumbing.conduitConfig().umbrellaShape,
+        return plume(out.column, out.ashKgPerS, out.columnGasKgPerS + out.columnSteamKgPerS, out.columnWaterKgPerS, c.umbrellaAgeS, plumbing.conduitConfig().umbrellaShape,
                 scale.horizontalMetresPerBlock());
     }
 

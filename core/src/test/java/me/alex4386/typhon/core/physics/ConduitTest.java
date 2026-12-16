@@ -1,0 +1,131 @@
+package me.alex4386.typhon.core.physics;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.RecordComponent;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+
+/** A dry vent's output does not depend on the magma–water model: every field is what it was before P14a, bit for bit. */
+class ConduitTest {
+    static final ConduitConfig C = new ConduitConfig();
+
+    static String[] dryCases() {
+        VentOutput basalt = Conduit.solve(new ConduitInput(5000, 2, 2700, C), new Magma(50, 1200, 0.5, 0.05), 1e7, VentEnvironment.DRY);
+        VentOutput rhyolite = Conduit.solve(new ConduitInput(5000, 15, 2700, C), new Magma(70, 850, 5, 0.1, 0.05, 0.2), 2e7, VentEnvironment.DRY);
+        VentOutput fissure = Conduit.solve(new ConduitInput(3000, 3, 2900, C, new Fissure(new double[] {300, 300}, new double[] {1, 0.8},
+                new double[] {1, 1})), new Magma(50, 1180, 0.6, 0), 2e6, VentEnvironment.DRY);
+        return new String[] {fingerprint(basalt), fingerprint(rhyolite), fingerprint(fissure)};
+    }
+
+    /** Every field of an output, recursively through the column's result, each double as its exact bits. */
+    static String fingerprint(Object o) {
+        StringBuilder b = new StringBuilder();
+        append(b, "", o);
+        return b.toString();
+    }
+
+    private static void append(StringBuilder b, String path, Object o) {
+        if (o == null) {
+            b.append(path).append("=null;");
+            return;
+        }
+        if (o instanceof Double d) {
+            b.append(path).append('=').append(Long.toHexString(Double.doubleToRawLongBits(d))).append(';');
+            return;
+        }
+        if (o instanceof Number || o instanceof Boolean || o instanceof Enum<?> || o instanceof String) {
+            b.append(path).append('=').append(o).append(';');
+            return;
+        }
+        if (o instanceof double[] a) {
+            for (int i = 0; i < a.length; i++) append(b, path + "[" + i + "]", a[i]);
+            return;
+        }
+        if (o instanceof float[] a) {
+            for (int i = 0; i < a.length; i++) append(b, path + "[" + i + "]", (double) a[i]);
+            return;
+        }
+        if (o instanceof Object[] a) {
+            for (int i = 0; i < a.length; i++) append(b, path + "[" + i + "]", a[i]);
+            return;
+        }
+        try {
+            if (o.getClass().isRecord()) {
+                for (RecordComponent rc : o.getClass().getRecordComponents()) {
+                    rc.getAccessor().setAccessible(true);
+                    append(b, path + "." + rc.getName(), rc.getAccessor().invoke(o));
+                }
+                return;
+            }
+            Field[] fields = o.getClass().getDeclaredFields();
+            Arrays.sort(fields, Comparator.comparing(Field::getName));
+            for (Field f : fields) {
+                if (Modifier.isStatic(f.getModifiers())) continue;
+                f.setAccessible(true);
+                append(b, path + "." + f.getName(), f.get(o));
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /**
+     * The three dry vents' fingerprints as the code before P14a gave them ({@code conduit-dry-before-p14a.txt}, one line each).
+     * Every field there is the same now; a field added since is zero.
+     */
+    @Test
+    void aDryVentsOutputIsBitIdenticalToBefore() throws IOException {
+        List<String> before;
+        try (InputStream in = ConduitTest.class.getResourceAsStream("conduit-dry-before-p14a.txt")) {
+            assertNotNull(in);
+            before = new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().filter(l -> !l.isBlank()).toList();
+        }
+        String[] now = dryCases();
+        assertEquals(before.size(), now.length);
+        for (int i = 0; i < now.length; i++) {
+            Map<String, String> was = fields(before.get(i)), is = fields(now[i]);
+            for (var e : was.entrySet()) assertEquals(e.getValue(), is.get(e.getKey()), "case " + i + " field " + e.getKey());
+            for (var e : is.entrySet()) {
+                if (!was.containsKey(e.getKey())) assertEquals("0", e.getValue(), "case " + i + " new field " + e.getKey());
+            }
+        }
+    }
+
+    /**
+     * Water over a submerged rim: critical flow over a broad-crested weir, Q = L_b √g (2/3 H)^{3/2} (USBR Water Measurement
+     * Manual 2001, eq. 2-38); in the manual's units the theoretical coefficient is 3.09 ft^{1/2}/s.
+     */
+    @Test
+    void standingWaterRunsInOverABroadCrestedWeir() {
+        for (double b : new double[] {1, 12.6, 300}) {
+            for (double h : new double[] {0.5, 1, 8, 40}) {
+                double textbook = 1000 * b * Math.sqrt(Magma.GRAVITY) * Math.pow(2.0 / 3.0 * h, 1.5);
+                assertEquals(textbook, Conduit.weirKgPerS(C, b, h), 1e-12 * textbook);
+            }
+        }
+        double ft = 0.3048;
+        double usbr = 3.09 * (1 / ft) * Math.pow(1 / ft, 1.5) * ft * ft * ft * 1000; // 1 m of crest under 1 m, kg/s
+        assertEquals(usbr, Conduit.weirKgPerS(C, 1, 1), 0.002 * usbr);
+        assertEquals(0, Conduit.weirKgPerS(C, 10, 0));
+    }
+
+    private static Map<String, String> fields(String fingerprint) {
+        Map<String, String> m = new LinkedHashMap<>();
+        for (String kv : fingerprint.split(";")) {
+            int eq = kv.indexOf('=');
+            if (eq > 0) m.put(kv.substring(0, eq), kv.substring(eq + 1));
+        }
+        return m;
+    }
+}

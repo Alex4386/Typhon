@@ -1325,6 +1325,17 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
     }
 
     /**
+     * Depth below {@code topM} of the middle of an open conduit's wetted length at a column (m): where
+     * {@link #conduitInflowKgPerS} has its water meet the magma. NaN where nothing is wetted.
+     */
+    public double conduitWettedDepthM(int x, int z, double topM, double bottomM) {
+        if (domainOf(x, z) == null) return Double.NaN;
+        double top = Math.min(topM, headM(x, z));
+        if (!(top > bottomM)) return Double.NaN;
+        return topM - (top + bottomM) / 2;
+    }
+
+    /**
      * Takes water out of the ground at a column: its head falls by what its storage gives. From a cell
      * held at a water level the water comes out of that level. Where the column's patch does not exist
      * yet, the step claims it within its budget, as a patch heat reached, and the water is taken then

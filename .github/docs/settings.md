@@ -93,8 +93,6 @@ Every setting is looked up through four layers:
 | `conduit.criticalGraetz` | 10 | ratio | live | volcano | Graetz number below which rising magma freezes in the conduit: the end of an eruption. |
 | `conduit.brittleStress` | 100000000 | Pa | live | volcano | Stress at which melt breaks like glass instead of flowing (Papale 1999): brittle fragmentation makes fine ash. |
 | `conduit.domeViscosity` | 1000000000 | Pa·s | live | volcano | Lava viscosity at which lava piles up as a dome instead of flowing away. |
-| `conduit.waterAccess` | 0.1 | fraction | live | volcano | Share of the water flowing over a submerged vent's rim that mixes with the magma. |
-| `conduit.optimalWaterRatio` | 0.3 | kg/kg | live | volcano | Water to magma mass ratio of the most violent steam explosions (Sheridan & Wohletz 1983). |
 | `conduit.waterSuppressionDepth` | 60 | m | live | volcano | Water depth over which its pressure suppresses steam explosions. |
 | `clast.ashMedian` | 5.0E-4 | m | live | volcano | Median size of brittle ash fragments before the gas correction. |
 | `clast.fluidMedian` | 0.05 | m | live | volcano | Median size of fluid spatter. Its finest part, under 0.3 mm, goes up as Pele's hair and tears. |

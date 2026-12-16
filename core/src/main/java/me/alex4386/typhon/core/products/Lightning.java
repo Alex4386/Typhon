@@ -169,7 +169,7 @@ public final class Lightning implements ColumnListener, ProductsEngine.Phase {
                 v.iceTop = col.air().temperatureK(col.topM()) <= ICE_TOP_K;
             }
             if (v.iceTop) {
-                double water = (Math.max(0, out.columnGasKgPerS) + Math.max(0, out.columnWaterKgPerS)) * (1 - col.collapseShare());
+                double water = (Math.max(0, out.columnGasKgPerS) + Math.max(0, out.columnSteamKgPerS) + Math.max(0, out.columnWaterKgPerS)) * (1 - col.collapseShare());
                 perS += ICE_FLASHES_PER_MIN_PER_KG_S / 60 * v.iceShare * water;
             }
         }
