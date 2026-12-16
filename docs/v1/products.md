@@ -2,7 +2,7 @@
 
 # Products stage: plan
 
-Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P14 and P29 are
+Status: plan written 2026-12-14 at `bd60e593` on branch `v1`. G1 to G10, P1 to P15 and P29 are
 built (see their "As built"); nothing else yet. The note stays in `docs/v1/` while the stage is in
 progress.
 
@@ -4952,6 +4952,85 @@ As built, P15d (2026-12-17): hosts.
   runs: a player moved down by the server lands on the tops and is on ground; the shulkers stay
   put in water and take no damage; a saved top is discarded; the tops go).
 - Not done: overlapping rafts at the same height may flicker (coplanar tops).
+
+As built, P15 (2026-12-17): the step as a whole.
+
+- Built:
+  - A submerged vent's jet mixes with the water over 6 W, rises to u² / 2g and passes the
+    surface or falls back as the submarine fountain (P15a, `SubmarineJet`).
+  - Under water the mix's steam expands to the water's pressure where it mixes; the mixed
+    share's steam condenses and its gases dissolve (P15a).
+  - A `SURTSEYAN` style, named from what the jet carries into the air (P15a).
+  - The floor's clots and the fountain are laid on the sea floor; the column's fall leaves
+    from the water's surface, chilled and wet (P15b).
+  - The weir's head over the depression's spill level; a closed crater lake is drawn down
+    block by block (P15b).
+  - Pumice rafts: clasts float on trapped gas (Fauria et al. 2017), drift with the wind's
+    share, sink to the floor or strand as `PUMICE`; saved (P15c).
+  - Hosts: rafts as displays, standable shulker tops under players (vanilla clients
+    included), discoloured water by particles (P15d).
+- Deleted:
+  - `conduit.waterSuppressionDepth` and the wet share's `e^(−h/L)` factor (P15a).
+  - Paper's `VolcanoVentSurtseyan` (P15b).
+  - Floating lapilli booked as `PUMICE` on the floor: the share that floats goes to the
+    rafts (P15c).
+- Deviations from the plan:
+  - The mixed share's steam expands to the water's pressure at the mean mixing height,
+    min(d, h_m) / 2, not to the vent's; with the vent's it would do no work at any depth
+    (P15a, owner decision).
+  - The share the water fragments is scaled by its peak work over the air's (P15a).
+  - Havre-style rafts from deep vents are not reproduced: hot pumice sinks by gas
+    contraction alone.
+  - No raft spreading by eddies, no ash from raft abrasion, no tsunamis (D28).
+  - Drift on flowing water only where the host reports flow; vanilla seas and rivers are
+    source blocks, so today none.
+  - Eq. 14 as planned floats a 1 cm clast for minutes to hours; Fauria's Table 2 measured
+    days to months (P15c).
+  - One display thickness for every raft (0.5 m).
+- Papers (D39):
+  - Read: Head & Wilson 2003, Fauria et al. 2017, Jutzeler et al. 2014, Bryan et al. 2012.
+  - Not read, **verify** (in REQUESTS.md): Kokelaar 1983, Kokelaar 1986, Thorarinsson 1967,
+    Whitham & Sparks 1986, Bryan et al. 2004.
+- Costs:
+  - The jet is a closed-form mix per conduit solve, with a Newton solve on IF97 enthalpy
+    for its temperature. Under water it adds a second `MagmaWater` mix and peak.
+  - Rafts are O(1) per parcel per step in the tephra phase (a fifth of what the fall and
+    the air leave), at most 256 parcels a vent by merging.
+  - The lake is drawn in the feature share; the rim head and the lake took no measurable
+    time in the tick guard.
+  - Display: one block display a parcel; tops only in the 3 × 3 under a player over a raft.
+- Tick guard `surtsey` (P15b, run alone, ceilings unchanged): fails.
+  - The plumbing engine runs over 29 times in 1165 ticks, worst 8.1 ms: the manual hold's
+    conduit solves under water, in `SubmarineJet.mix` and `MagmaWater.mix`.
+  - The products engine once (`BombField.cell`, known from P14c), heat and gas once each.
+  - Not fixed; no ceiling raised.
+- Tests:
+  - New: `SubmarineJetTest`, `SubmergedBombsTest`, `CraterLakeTest`,
+    `SurtseyanLandformTest` (long), `RaftsTest`, `RaftDisplayTest`, `RaftGameTest`
+    (Fabric, with and without the mod).
+  - Changed: `ConduitTest`, `BombCoolingTest`, `WorldFilesTest`, `TickGuardTest`
+    (the `surtsey` scenario).
+  - `SurtseyanLandformTest` asserts no standing water at the vent and a magmatic eruption,
+    not a dry vent: the groundwater under the island still wets it at about 1 %.
+  - Failing, in code P15b did not change (likely since P15a):
+    `ConduitColumnTest.everyKilogramGoesSomewhere`,
+    `ExplosionCraterTest.oneExplosionOfATenMetreConduitIsInTheObservedRange`.
+- Found, not changed:
+  - Under 30–40 m of sea the weir floods the vent: Hawaiian with a trace of wet magma, not
+    Surtseyan (P15a, P15b).
+  - The emerged cone is a narrow spire: the dry Strombolian vent piles its fall-back on few
+    columns (P15b).
+  - Bombs, currents and the fountain take `clast.density` (1500 kg/m³): they never float at
+    the defaults (P15c).
+  - Typhon's wind is nearly calm 10 m over the datum, so rafts barely drift (P15c).
+- Owner decisions open:
+  - The wind-drift share, 0.02 (Bryan et al. 2004, **verify**).
+  - Partial mixing over d / h_m where the water is shallower than 6 W.
+  - The fountain's run-out, about 2 h_f.
+  - The cold gas saturation ξ_i, 0.665; and eq. 14 against Table 2.
+  - Hot rafts from deep vents (Havre).
+  - The mean mixing height against the constant-volume mix (P14a).
+- Thresholds: `docs/ai/subsurface-design.md` 2.12, the rows marked "products P15".
 
 ### P16: domes emerge in `LavaField`
 
