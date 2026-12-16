@@ -213,7 +213,12 @@ public final class WorldRuntime implements AutoCloseable {
         plumbing.bottomY(this::sourceY);
         plumbing.terrain(terrain);
         plumbing.atmosphere(atmosphere);
-        plumbing.standingWater((x, z) -> reads.cached(x, z) ? reads.water(x, z) : 0);
+        // a vent's own column is not one the surface model samples: asked for here, read by a later serve (products P14c)
+        plumbing.standingWater((x, z) -> {
+            if (reads.cached(x, z)) return reads.water(x, z);
+            reads.request(x, z, HostWorld.UNKNOWN);
+            return 0;
+        });
         heat.bottom(plumbing);
         this.lava = store == null ? new LavaWorld(reads) : new LavaWorld(reads, store);
         lava.ambient = this::airC;
