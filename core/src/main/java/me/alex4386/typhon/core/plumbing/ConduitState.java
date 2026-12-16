@@ -70,6 +70,11 @@ public final class ConduitState implements MagmaFeed {
     /** The output that collapsed most: its collapse stands for the eruption's density currents. Not saved: {@link #recCollapsed} is. */
     VentOutput recCollapse;
     /**
+     * The solids rate of {@link #recCollapse}'s collapse (kg/s), 0 where nothing collapsed yet. Saved with the record, so that
+     * after a load a step replaces {@link #recCollapsed} only where it collapsed more than the one saved.
+     */
+    double recCollapseKgPerS;
+    /**
      * {@link #recCollapse}'s collapse per kg of its solids, as the density currents summarise it (the {@code W_*} values of
      * {@code Pdc}), or null where nothing collapsed yet. Saved, so that an eruption that collapsed before a load still has
      * its density currents built from the record.
@@ -90,13 +95,14 @@ public final class ConduitState implements MagmaFeed {
         recS += eruptingS;
         recTopM = Math.max(recTopM, out.plumeHeightM);
         if (recPeak == null || out.massRateKgPerS > recPeak.massRateKgPerS) recPeak = out;
-        if (!(out.pdcSolidsKgPerS() > (recCollapse == null ? 0 : recCollapse.pdcSolidsKgPerS()))) return false;
+        if (!(out.pdcSolidsKgPerS() > recCollapseKgPerS)) return false;
         recCollapse = out;
+        recCollapseKgPerS = out.pdcSolidsKgPerS();
         return true;
     }
 
     void clearRecord() {
-        recLavaKg = recBombKg = recAshKg = recPdcKg = recWetKg = recS = recTopM = 0;
+        recLavaKg = recBombKg = recAshKg = recPdcKg = recWetKg = recS = recTopM = recCollapseKgPerS = 0;
         recPeak = null;
         recCollapse = null;
         recCollapsed = null;
@@ -602,7 +608,7 @@ public final class ConduitState implements MagmaFeed {
         for (Segment s : segments) list.add(s.toJson());
         o.add("segments", list);
         com.google.gson.JsonArray rec = new com.google.gson.JsonArray();
-        for (double v : new double[] {recLavaKg, recBombKg, recAshKg, recPdcKg, recWetKg, recS, recTopM}) rec.add(v);
+        for (double v : new double[] {recLavaKg, recBombKg, recAshKg, recPdcKg, recWetKg, recS, recTopM, recCollapseKgPerS}) rec.add(v);
         o.add("record", rec);
         com.google.gson.JsonArray collapsed = new com.google.gson.JsonArray();
         if (recCollapsed != null) for (double v : recCollapsed) collapsed.add(v);
@@ -629,7 +635,7 @@ public final class ConduitState implements MagmaFeed {
         eruptedM3 = Json.number(o, "eruptedM3");
         strikeRad = Json.number(o, "strikeRad");
         com.google.gson.JsonArray rec = Json.array(o, "record");
-        if (rec.size() != 7) throw new IOException("an eruption record of " + rec.size() + " values");
+        if (rec.size() != 8) throw new IOException("an eruption record of " + rec.size() + " values");
         recLavaKg = rec.get(0).getAsDouble();
         recBombKg = rec.get(1).getAsDouble();
         recAshKg = rec.get(2).getAsDouble();
@@ -637,6 +643,7 @@ public final class ConduitState implements MagmaFeed {
         recWetKg = rec.get(4).getAsDouble();
         recS = rec.get(5).getAsDouble();
         recTopM = rec.get(6).getAsDouble();
+        recCollapseKgPerS = rec.get(7).getAsDouble();
         com.google.gson.JsonArray collapsed = Json.array(o, "collapsed");
         recCollapsed = null;
         if (collapsed.size() > 0) {
