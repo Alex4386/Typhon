@@ -236,6 +236,17 @@ class RaftsTest {
     }
 
     @Test
+    void aVolcanosRandom64BitUidIsSavedAndLoadedBackWhole() throws Exception {
+        // volcano uids are random longs: most lie past 2^53, where a JSON number loses its low bits
+        long uid = 0x9c3f_1234_5678_9abdL;
+        Sea s = new Sea();
+        s.rafts.offer(uid, "v", 0.5, 0.5, 0.1, 100, clast(0.8), GLASS, Double.NaN, 70, MPB);
+        Sea t = new Sea();
+        t.rafts.load(com.google.gson.JsonParser.parseString(s.rafts.toJson().toString()).getAsJsonArray());
+        assertEquals(uid, t.rafts.parcels().get(0).uid);
+    }
+
+    @Test
     void aRaftOverUnloadedColumnsUsesTheTerrainAndTheSeaLevel() throws Exception {
         // nothing is loaded: the generator's floor is the sea floor at y 40 west of x 100 and land at y 70 from there
         TestWorld world = new TestWorld() {

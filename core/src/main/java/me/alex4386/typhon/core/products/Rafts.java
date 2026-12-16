@@ -448,7 +448,7 @@ public final class Rafts {
         JsonArray array = new JsonArray();
         for (Parcel p : parcels) {
             JsonObject o = new JsonObject();
-            o.addProperty("uid", p.uid);
+            o.addProperty("uid", Long.toHexString(p.uid)); // a random 64-bit long: a JSON number loses its low bits
             o.addProperty("vent", p.vent);
             o.addProperty("x", p.x);
             o.addProperty("z", p.z);
@@ -485,7 +485,13 @@ public final class Rafts {
             if (!e.isJsonObject()) throw new IOException("a raft is not an object");
             JsonObject o = e.getAsJsonObject();
             Json.keys(o, "raft", "uid", "vent", "x", "z", "metresPerBlock", "ageS", "lastS", "porosity", "glassDensity", "silica", "classes");
-            Parcel p = new Parcel(Json.integer(o, "uid"), Json.string(o, "vent"));
+            long uid;
+            try {
+                uid = Long.parseUnsignedLong(Json.string(o, "uid"), 16);
+            } catch (NumberFormatException bad) {
+                throw new IOException("a raft of no volcano");
+            }
+            Parcel p = new Parcel(uid, Json.string(o, "vent"));
             p.x = Json.number(o, "x");
             p.z = Json.number(o, "z");
             p.metresPerBlock = Json.number(o, "metresPerBlock");
