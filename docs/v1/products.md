@@ -2581,6 +2581,9 @@ As built, 2026-12-16, clastogenic lava (owner decision 1 of 2026-12-16):
   not repeated.
   - Still no booking pass finished in its 1200 ticks (1.34e9 of 1.57e9 kg airborne; 7–9 patterns
     as the rate settles).
+  - Later (2026-12-16): "strombolian bombs on a village" stalled 10.3 ms in `Pile.build`, on one
+    rehash of the pile-up rate map. The rates are now held in 64 maps by hash, as `Index` holds a
+    pattern's entries. The three strombolian scenarios then passed (products worst 1.0–1.3 ms).
   - Nothing splashed: the scenario has no host, so no lava field is made for the vent and the
     launcher's lava is refused (the clots weld instead). That was so before this step too. Left
     to the owner: make the vent's field in the scenario, so that it times the lava as well.
@@ -2667,6 +2670,9 @@ As built, 2026-12-16, fissures solved as slots (owner decision 2 of 2026-12-16):
       pipe they came about every 20 days, by the steps in its radius near days 22, 42 and 62 (cause not traced).
     - So the focusing rests on that clock reset, not on a steady flow starving its narrow segments.
       Not this step's engine; left to the owner.
+    - Run on past 120 days (2026-12-16, at `30a3a0c5`): it focuses on day 132, after its 5th restart.
+      At `4aaf679c` (before the slots) it had 7 restarts by day 50 and focused near day 70. At day
+      119 the three left are 1.06, 2.04 and 1.06 m wide, the outer two at fluidity 0.38.
   - Also pass: `RadiantFieldTest`, `VisualFeedTest`, `VentRetirementTest`, `StyleSolverTest`,
     `PlumbingControlTest`, the other `FissureTest`s. Fabric and Paper compile; game tests not run.
 - Tick guard "hawaiian fountain" (a crater, the pipe path): passed, no overrun. Worst `products` step
