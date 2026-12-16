@@ -2741,6 +2741,32 @@ As built, 2026-12-16, fissures solved as slots (owner decision 2 of 2026-12-16):
 - Tick guard "hawaiian fountain" (a crater, the pipe path): passed, no overrun. Worst `products` step
   0.98 ms, `plumbing` 1.96 ms, against 2 ms; worst tick 3.48 ms against 2.5, not repeated. There is no
   fissure scenario.
+- Relaxation on the local slope (owner decision of 2026-12-17, step "magma-step"):
+  - `MagmaSystem.advance` relaxes the pressure on the drain's local slope dQ/dp, not on the chord
+    Q / p. The slope comes from one more flow solve per sub-step (`MagmaSystem.slope`), 0.1 % of
+    the driving pressure towards the balance with the supply (`SLOPE_STEP`, numerical, in the
+    thresholds table). The solve is `Conduit.flow`, without the column, so it runs in place.
+  - Where the slope is not positive (no flow on the other side and none here), the chord is kept.
+  - The dike fissure at a steady 100 m³/s: one start and no restart in 120 days; the drain settles
+    at 100.00 m³/s. Ends freeze first, in pairs, 15 to 5 segments by day 42; then 5 to day 114,
+    the middle widening to 4.4 m. A steady supply does not focus it within 120 days.
+  - `FissureTest.aDikeAtTheSurfaceOpensAFissureThatFocusesIntoACrater` rewritten (owner allowed) as
+    `aWaningFissureFreezesFromItsEndsAndFocusesOnItsWidestMiddle`. The supply starts at 100 m³/s
+    and wanes with an e-folding time of 20 days (a chosen test input, not a source). Each step it
+    checks that every segment left is nearer the middle than every one frozen, and that the middle
+    is widest. It focuses on the middle near day 63 and freezes shut near day 80, inside the old
+    120 days.
+    - Near the end the supply is too small to keep the slot above its freezing speed (about
+      2.7 m³/s in a 2.7 m slot), and the eruption stops and starts. That is the physics, not the
+      integrator.
+  - Tests: plumbing, products, physics, world, stress, express and geo, in `:core:test` and
+    `:core:longTest`: 561 run, all pass. No expectation needed changing besides the fissure test.
+  - Tick guard on the change: "hawaiian fountain" and "plinian tephra". Plumbing worst 1.8 to
+    3.6 ms (mean 0.13 to 0.20 ms) against 2 ms; once 8 ms in one of three plinian runs. The
+    overruns, mostly `products` and the whole tick, come and go between runs. At `8f8327a8` (before
+    the change) the same two scenarios overrun as well (hawaiian: plumbing 9.9 ms, products 8.6 ms).
+    One plinian run on the change passed. These scenarios have the same erupted mass before and
+    after, so they do not exercise the new solve much.
 
 ### P11: PDC dense layer
 
