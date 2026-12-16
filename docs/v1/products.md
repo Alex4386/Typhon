@@ -3376,8 +3376,11 @@ Failing now, not tuned (owner questions):
 As built: T₀ as a setting (2026-12-16, owner decision 5):
 
 - The dense layer's constant retarding stress T₀ is the volcano setting `pdc.retardingStress`
-  (live, 5 kPa, 5–50 kPa). The range is the fits Ogburn & Calder 2017 report; they say T₀ cannot
-  be estimated from volume. Documented in `.github/docs/settings.md`.
+  (live, 5 kPa, 2–54 kPa). The range spans the published values for PDCs in Ogburn & Calder 2017
+  Table 4: 2.0 kPa (VolcFlow best fit, Soufrière Hills 8 January 2010) to 53.8 kPa (from the
+  30 March 1997 deposit). It also takes Kelfoun et al. 2017's 2.5 kPa for 5 November 2010.
+  The first build had 5–50 kPa, the range their text quotes from Kelfoun et al. 2009, which shut
+  out these fits. They say T₀ cannot be estimated from volume. Documented in `.github/docs/settings.md`.
 - How it gets there: `ConduitConfig.pdcRetardingStressPa`, read at each step, goes into a phase's
   weights as `Pdc.W_T0`. A phase uses its mass-weighted value; a phase with none (tests) uses
   `DenseLayer.RETARDING_STRESS_PA`, the same 5 kPa.

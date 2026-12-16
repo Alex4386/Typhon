@@ -24,6 +24,13 @@ class SettingsLayerTest {
     final SettingsLayer volcano = new SettingsLayer(Level.VOLCANO, "etna", world, null);
 
     @Test
+    void retardingStressTakesThePublishedFits() {
+        // Ogburn & Calder 2017 Table 4: 2.0 kPa best fit (SHV 8 January 2010) to 53.8 kPa from a deposit (30 March 1997);
+        // Kelfoun et al. 2017 Table 1: 2.5 kPa for Merapi 5 November 2010
+        for (double pa : new double[] {2_000, 2_500, 53_800}) assertNull(Settings.PDC_RETARDING_STRESS.check(pa), pa + " Pa");
+    }
+
+    @Test
     void builtInDefaults() {
         assertEquals(10, volcano.get(Settings.SCALE_HORIZONTAL));
         assertEquals(63, volcano.get(Settings.SCALE_DATUM_Y));

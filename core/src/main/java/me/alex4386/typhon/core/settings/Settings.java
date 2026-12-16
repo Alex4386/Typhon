@@ -395,11 +395,13 @@ public final class Settings {
     /**
      * Constant retarding stress T₀ of a pyroclastic density current's dense layer (products P12). 5 kPa is the value
      * Kelfoun et al. 2009 fitted to Tungurahua 2006 (cited by Kelfoun et al. 2017, read; Kelfoun 2009 and 2011 not
-     * read: flagged verify). It cannot be estimated from volume; fits run 5–50 kPa, larger and thicker flows higher
-     * (Ogburn &amp; Calder 2017, read). The range is theirs.
+     * read: flagged verify). It cannot be estimated from volume; larger and thicker flows take higher values (Ogburn
+     * &amp; Calder 2017, read). The range spans the published values for PDCs: 2.0 kPa, the VolcFlow best fit to
+     * Soufri&egrave;re Hills 8 January 2010, to 53.8 kPa, derived from the 30 March 1997 deposit (Ogburn &amp; Calder 2017
+     * Table 4, read). Kelfoun et al. 2017 (read) fit Merapi 5 November 2010 with 2.5 kPa and cite 3.5–7.5 kPa for 2006.
      */
     public static final Setting PDC_RETARDING_STRESS = register(Setting.number("pdc.retardingStress",
-            Apply.LIVE, Scope.VOLCANO, 5_000, 50_000, 5_000, "Pa",
+            Apply.LIVE, Scope.VOLCANO, 2_000, 54_000, 5_000, "Pa",
             "Stress that holds back the dense base of a pyroclastic density current: higher, it stops sooner and thicker"));
 
     /** History a Gaia site is run through before players meet it: a boundary condition. */

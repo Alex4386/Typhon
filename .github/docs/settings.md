@@ -116,7 +116,7 @@ Every setting is looked up through four layers:
 | `bombs.spreadAngle` | 30 | ° | live | volcano | Half-angle from the vertical of the cone bombs are thrown in. An estimate. |
 | `bombs.reposeAngle` | 33 | ° | live | volcano | Steepest slope loose bombs and scoria rest on; steeper, they roll down (cinder cones stand at 30–33°, Wood 1980). |
 | `bombs.packing` | 0.6 | fraction | live | volcano | Share of a bomb deposit's volume the clasts fill; the rest is the gaps between them. |
-| `pdc.retardingStress` | 5000 | Pa | live | volcano | Stress that holds back the dense base of a pyroclastic density current. Higher, it stops sooner and leaves a thicker deposit. Fits to real flows run from 5 to 50 kPa, higher for larger and thicker flows (Ogburn & Calder 2017); 5 kPa is Tungurahua 2006's. |
+| `pdc.retardingStress` | 5000 | Pa | live | volcano | Stress that holds back the dense base of a pyroclastic density current. Higher, it stops sooner and leaves a thicker deposit. Published values for real flows run from 2 to 54 kPa, higher for larger and thicker flows (Ogburn & Calder 2017); 5 kPa is Tungurahua 2006's, 2.5 kPa Merapi's of 5 November 2010 (Kelfoun et al. 2017). |
 | `bombs.apparentHitArea` | 1 (on) | toggle | live | world | Whether bombs hit a block a player placed as 1 m² and players at their real size. Off: both at the world's scale, where a block's face is the block length squared, so they are hit far more often. |
 | `gaia.siteAge` | 10000 | yr | live | world | The years of history a volcano that Gaia creates lives through before players meet it: a sprint in the background, through eruptions, which places no blocks. |
 | `world.blockWrites` | 800 | blocks/tick | live | world | The most blocks all of Typhon's engines together write to a world per tick. Lava flows get half, magma a quarter, and surface features and rock alteration an eighth each; a share nobody uses goes to the others. |
@@ -221,7 +221,7 @@ The mod keeps its own display settings in `config/typhon.json`; Mod Menu opens a
 | `bombs.spreadAngle` | 0 to 89 |
 | `bombs.reposeAngle` | 10 to 60 |
 | `bombs.packing` | 0.1 to 1 |
-| `pdc.retardingStress` | 5000 to 50000 |
+| `pdc.retardingStress` | 2000 to 54000 |
 | `gaia.siteAge` | 0 to 1e9 |
 | `water.initialDepth` | 0 to 10000 |
 | `water.rainMax` | 0 to 100 |
