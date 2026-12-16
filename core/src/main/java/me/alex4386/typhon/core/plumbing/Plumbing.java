@@ -2731,6 +2731,7 @@ public final class Plumbing {
             double erupting = r.eruptingS();
             if (erupting > 0) {
                 c.quietS = 0;
+                c.hotS += erupting * conductionS / dtS; // the walls stay hot through a restart
                 if (c.feedId == ConduitState.SOURCE) step.onSource += erupting;
                 // a manual eruption holds its conduit's radius with the rest of its state
                 if (c.manual == null && c.segments.isEmpty()) c.balance(erupting * conductionS / dtS, r.vent().ascentSpeedMPerS);

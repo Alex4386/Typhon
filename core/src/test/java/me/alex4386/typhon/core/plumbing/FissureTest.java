@@ -63,7 +63,7 @@ class FissureTest {
         double dt = 600;
         for (int i = 0; i < 20_000 && c.segments.size() > 1; i++) {
             List<Segment> before = new ArrayList<>(c.segments);
-            c.system.eruptionElapsedS += dt;
+            c.hotS += dt;
             // a fixed flow through the whole fissure, as a supply-fed eruption gives it
             boolean now = c.flow(dt, 100);
             for (Segment s : before) if (!c.segments.contains(s)) frozenWidths.add(widths[(int) Math.round((s.x - 2) / 4)]);

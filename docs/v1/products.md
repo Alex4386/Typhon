@@ -2675,6 +2675,28 @@ As built, 2026-12-16, fissures solved as slots (owner decision 2 of 2026-12-16):
       119 the three left are 1.06, 2.04 and 1.06 m wide, the outer two at fluidity 0.38.
   - Also pass: `RadiantFieldTest`, `VisualFeedTest`, `VentRetirementTest`, `StyleSolverTest`,
     `PlumbingControlTest`, the other `FissureTest`s. Fabric and Paper compile; game tests not run.
+- Wall cooling made continuous (owner decision of 2026-12-16, step "fissure focus"):
+  - `ConduitState.hotS` is how long magma has flowed against the walls, on the conduction clock. It is
+    the flow's time summed over every eruption through the conduit. A restart does not set it back and
+    a pause does not add to it. The wall losses (`wallLossWPerM2`, `planeWallLossWPerM2`), the wall
+    balance and the heat given to the heat field all take it in place of `eruptionElapsedS`. It is saved.
+  - `FissureTest.unevenSegmentsFreezeNarrowestFirstAndTheWidestTakesOver` drives `hotS` now, the
+    wall clock it drove before through `eruptionElapsedS`. It passes.
+  - `FissureTest.aDikeAtTheSurfaceOpensAFissureThatFocusesIntoACrater` still fails, and does not focus
+    at all now. Day 120: 5 segments, 2.18, 3.10, 3.25, 3.10 and 2.18 m wide. Run on to day 400: still
+    5, all of them widening (2.2 to 3.2 m at the ends, 4.5 m in the middle).
+    - From day 45 the eruption stops and starts again in nearly every 600 s step (8,700 restarts by
+      day 120, against 4 before). It stops on the widest slot's freezing speed: within a step the
+      source's pressure falls until the slot carries 1–2.5 m³/s, under 0.037 m/s. The supply is
+      100 m³/s and the mean output stays near it.
+    - Each restart used to start the wall conduction again from a fresh wall. That burst of cooling
+      was what froze the narrow segments. Without it the walls lose too little heat after a few
+      weeks, and every segment still carrying flow widens.
+    - Tried and not kept: the slots freezing back by conduction alone between flows. It brought the
+      fissure to 3 segments by about day 150, and they stayed at 3 (2.9 to 3.3 m) to day 400. It
+      would also count twice with `freezeS`, and its heat was not given to the heat field.
+    - Left to the owner: the stop-and-start within a step (`MagmaSystem.advance`, not touched here),
+      and whether a steady 100 m³/s should focus this fissure at all.
 - Tick guard "hawaiian fountain" (a crater, the pipe path): passed, no overrun. Worst `products` step
   0.98 ms, `plumbing` 1.96 ms, against 2 ms; worst tick 3.48 ms against 2.5, not repeated. There is no
   fissure scenario.
