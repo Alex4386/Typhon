@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *     backlog has room again.
  * <li>Each player gets at most {@code visual.bytesPerTick} a tick on average; one record per display
  *     waits at a time (a newer keyframe replaces the waiting one).
- * <li>Players whose client has the mod are sent none: the mod draws from our own data.
+ * <li>Players whose client has the mod are sent none, but for what the mod does not draw yet: it draws from our own data.
  * </ul>
  *
  * Producers ({@link #add}, {@link #look}, {@link #move}, {@link #remove}) and {@link #tick} run under
@@ -70,6 +70,8 @@ public final class Displays {
         double hx = Double.NaN, hy, hz, hr;
         /** The tick the display goes by itself, or {@code Long.MAX_VALUE}. */
         long until = Long.MAX_VALUE;
+        /** Sent to players with the mod too: what the mod does not draw yet (pumice rafts). */
+        boolean everyone;
 
         Entry(int id, DisplayLook look, DisplayMotion motion) {
             this.id = id;
@@ -120,9 +122,18 @@ public final class Displays {
 
     /** Adds a display that goes by itself at tick {@code until} (a bomb that lands then); returns its id. */
     public int add(DisplayLook look, DisplayMotion motion, long until) {
+        return add(look, motion, until, false);
+    }
+
+    /**
+     * Adds a display; with {@code everyone}, players whose client has the mod are sent it too (the mod does not
+     * draw what it stands for). Returns its id.
+     */
+    public int add(DisplayLook look, DisplayMotion motion, long until, boolean everyone) {
         int id = host.newEntityId();
         Entry e = new Entry(id, look, motion);
         e.until = until;
+        e.everyone = everyone;
         entries.put(id, e);
         if (until != Long.MAX_VALUE) expiring.add(e);
         active = true;
@@ -375,7 +386,7 @@ public final class Displays {
         if (v.forgotten) return;
         VirtualDisplay.Costs c = costs;
         boolean fresh = v.seenTick != Long.MIN_VALUE && tick - v.seenTick <= STALE_TICKS;
-        boolean ready = fresh && !v.hasMod() && tick - v.firstSeen >= JOIN_GRACE_TICKS;
+        boolean ready = fresh && tick - v.firstSeen >= JOIN_GRACE_TICKS, mod = v.hasMod();
         long stamp = ++this.stamp;
         planned++;
         if (ready) {
@@ -383,6 +394,7 @@ public final class Displays {
             double view = v.viewBlocks();
             long backlogLimit = keyframe * bytesPerTick;
             for (Entry e : entries.values()) {
+                if (mod && !e.everyone) continue;
                 DisplayMotion m = e.motion;
                 double dx = m.x(tick) - px, dy = m.y(tick) - py, dz = m.z(tick) - pz;
                 double d = Math.sqrt(dx * dx + dy * dy + dz * dz);

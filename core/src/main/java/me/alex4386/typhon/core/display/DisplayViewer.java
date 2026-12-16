@@ -26,6 +26,10 @@ public final class DisplayViewer {
     private volatile double lookX, lookY, lookZ = 1;
     private volatile int viewBlocks = 160;
     private volatile boolean mod;
+    /** Where the player's feet are (y), or NaN: their eyes less a standing player's eye height. */
+    private volatile double feetY = Double.NaN;
+    /** The blocks a standable top should stand on for the player, x y z interleaved; written by the core. */
+    private volatile int[] tops = new int[0];
     /** The planner's tick when the host first and last reported the player. */
     volatile long firstSeen = Long.MIN_VALUE, seenTick = Long.MIN_VALUE;
     /** Set when the player left the world: the planner skips the viewer from then on. */
@@ -85,7 +89,32 @@ public final class DisplayViewer {
         this.viewBlocks = Math.max(16, viewBlocks);
     }
 
-    /** Whether the client has the Typhon mod: it draws from our own data and is sent no display entities. */
+    /** Where the player's feet are (y), when the host knows it: a sneaking or swimming player's eyes are lower. */
+    public void feet(double y) {
+        this.feetY = y;
+    }
+
+    /** The y of the player's feet: as the host gave it, else their eyes less a standing player's eye height (1.62). */
+    public double feetY() {
+        double f = feetY;
+        return f == f ? f : y - 1.62;
+    }
+
+    /**
+     * The blocks where a standable top should be for this player (pumice rafts, {@code RaftDisplay}): x y z of each,
+     * interleaved, sorted. The host keeps one invisible solid entity filling each block and takes away the others.
+     * Any thread.
+     */
+    public int[] tops() {
+        return tops;
+    }
+
+    /** Sets the blocks a standable top should fill for this player (the core, under the world lock). */
+    public void tops(int[] xyz) {
+        this.tops = xyz;
+    }
+
+    /** Whether the client has the Typhon mod: it draws from our own data and is sent no display entities, but for what it does not draw yet. */
     public void mod(boolean mod) {
         this.mod = mod;
     }

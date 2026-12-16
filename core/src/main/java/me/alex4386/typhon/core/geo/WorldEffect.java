@@ -44,7 +44,13 @@ public enum WorldEffect {
      * Smoke where the dense layer of a pyroclastic density current moves (products plan P13d). x and z: the lowest
      * corner of the cell; y: its floor; intensity: the side of the cell in blocks. Visual only.
      */
-    PDC_SMOKE;
+    PDC_SMOKE,
+    /**
+     * Discoloured water over a submarine fountain (products plan P15d): the ash its density currents carry, seen from above.
+     * x and z: the vent; y: the highest water block there; intensity: the radius of the patch in blocks (the fountain's
+     * run-out). Visual only; the mod does not draw it.
+     */
+    DISCOLOURED_WATER;
 
     /** Where a host takes the effects from ({@link Geothermal#drainEffects}). */
     public interface Sink {

@@ -574,6 +574,13 @@ public final class Settings {
             Apply.LIVE, Scope.GLOBAL, 0, 20, 0, "s/s",
             "Screen seconds a density current is drawn over per physical second of it (0: the world clock)"));
 
+    /**
+     * Whether players can stand on pumice rafts (products P15d): the host keeps an invisible solid entity (a shulker without
+     * AI, not saved) in the blocks under a player over a raft, so that every client and the server see ground there.
+     */
+    public static final Setting DISPLAY_RAFT_FOOTING = register(Setting.toggle("display.raftFooting",
+            Scope.GLOBAL, true, "Whether players can stand on pumice rafts: invisible solid entities under them where a raft floats"));
+
     private Settings() {}
 
     /**

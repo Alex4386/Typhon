@@ -120,6 +120,10 @@ public final class WorldRuntime implements AutoCloseable {
     public final me.alex4386.typhon.core.products.FountainDisplay fountainDisplay;
     /** Density currents for players without the mod and the mod's {@code PDC} messages (products P13d). */
     public final me.alex4386.typhon.core.products.pdc.PdcDisplay pdcDisplay;
+    /** Pumice rafts as displays, and the blocks players stand on over them (products P15d). */
+    public final me.alex4386.typhon.core.products.RaftDisplay raftDisplay;
+    /** Discoloured water over submarine fountains (products P15d). */
+    public final me.alex4386.typhon.core.products.DiscolouredWater discolouredWater = new me.alex4386.typhon.core.products.DiscolouredWater();
     /** What bombs hit besides the ground: the hosts report players' blocks and players here (products plan P5). */
     public final me.alex4386.typhon.core.products.BombTargets bombTargets = new me.alex4386.typhon.core.products.BombTargets();
     /** The glass players placed, as hosts report it (products P13c): what the density currents break. */
@@ -606,6 +610,7 @@ public final class WorldRuntime implements AutoCloseable {
         this.fountainDisplay = new me.alex4386.typhon.core.products.FountainDisplay(displays, settings);
         this.pdcDisplay = new me.alex4386.typhon.core.products.pdc.PdcDisplay(displays, settings);
         products.pdc().display(pdcDisplay);
+        this.raftDisplay = new me.alex4386.typhon.core.products.RaftDisplay(displays, this::waterTopY);
         products.bombs().targets(bombTargets);
         // the ash in the air where players are: fog levels and what they breathe (products P9)
         products.air(new me.alex4386.typhon.core.products.AshAir(products.tephra(), view, new me.alex4386.typhon.core.products.AshAir.World() {
@@ -1007,6 +1012,7 @@ public final class WorldRuntime implements AutoCloseable {
         bombDisplay.tick(tickCount);
         fountainDisplays();
         pdcDisplay.tick(lava.clockS(), tickCount);
+        raftDisplays();
         // before the world's jobs: a source pass it starts gets this tick's share
         radiant.tick();
         displays.tick(tickCount, budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
@@ -1052,6 +1058,7 @@ public final class WorldRuntime implements AutoCloseable {
         geo.drainEffects(both);
         products.lightning.drainEffects(both);
         pdcDisplay.drainEffects(both);
+        discolouredWater.drainEffects(both);
     }
 
     /**
@@ -1287,6 +1294,46 @@ public final class WorldRuntime implements AutoCloseable {
             }
         }
         draw.end();
+    }
+
+    /**
+     * The water's surface at a column: the top of its highest water block, or {@link HostWorld#UNKNOWN} where no water
+     * stands. The world reads where they hold the column, else the sea level where an observation saw water or the terrain
+     * lies below it. Reads nothing that is not cached.
+     */
+    public int waterTopY(int x, int z) {
+        if (reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN) {
+            int water = reads.water(x, z), floor = reads.floorY(x, z, HostWorld.UNKNOWN);
+            return water > 0 && floor != HostWorld.UNKNOWN ? floor + 1 + water : HostWorld.UNKNOWN;
+        }
+        int sea = world.seaLevel();
+        if (sea == HostWorld.UNKNOWN) return HostWorld.UNKNOWN;
+        if (surface.observed(x, z)) return surface.wet(x, z) ? sea : HostWorld.UNKNOWN;
+        double y = terrain.surfaceY(x, z);
+        return y == y && y < sea ? sea : HostWorld.UNKNOWN;
+    }
+
+    /**
+     * Pumice rafts as displays and each player's standable tops (products P15d); every {@link
+     * me.alex4386.typhon.core.products.DiscolouredWater#PERIOD_TICKS}, the discoloured water over each vent whose submarine
+     * fountain falls back now.
+     */
+    private void raftDisplays() {
+        me.alex4386.typhon.core.products.Rafts rafts = products.rafts();
+        if (rafts != null)
+            raftDisplay.tick(rafts.parcels(), displays.viewers(), settings.enabled(Settings.DISPLAY_RAFT_FOOTING), tickCount);
+        if (!me.alex4386.typhon.core.products.DiscolouredWater.due(tickCount) || displays.viewers().isEmpty()) return;
+        for (WorldVolcano volcano : volcanoes.values()) {
+            GeoScale scale = volcano.scale();
+            for (WorldVolcano.Vent vent : volcano.vents()) {
+                me.alex4386.typhon.core.plumbing.ConduitState c = volcano.plumbing.conduit(vent.name());
+                if (c == null || !c.system.erupting || c.lastOutput == null || !(c.lastOutput.submarineFountainKgPerS > 0)) continue;
+                int top = waterTopY(vent.x(), vent.z());
+                if (top == HostWorld.UNKNOWN) continue;
+                discolouredWater.vent(vent.x() + 0.5, top, vent.z() + 0.5, Math.max(1, scale.metresToBlocks(c.lastOutput.submarineRunoutM)),
+                        displays.viewers());
+            }
+        }
     }
 
     /** What the radiant field reads of this world, on its thread under its lock. */
