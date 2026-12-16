@@ -39,12 +39,12 @@ public final class ConduitState implements MagmaFeed {
     public int dikeId;
     public double lengthM, radiusM, quietS;
     /**
-     * How long magma has flowed against its walls (s, on the conduction clock): the flow's time summed over every eruption
-     * through it since it opened. A restart does not set it back: the heat the walls took is still in them, and the wall
-     * conducts as one that has been hot that long. A pause does not add to it: the heat taken only spreads further into
-     * the rock (Carslaw &amp; Jaeger 1959).
+     * The walls' heating history (s, on the conduction clock), as the surface held at the magma's temperature over
+     * spans of time and back at the rock's while it rests. {@code hotS} is how long the present (or last) flow has run;
+     * {@code earlierHotS} the flow before it, lumped into one span, and {@code restS} the rest between that span's end
+     * and the present flow's start, or since the last flow ended. See {@link #heated}, {@link #rested} and {@link #wallFactor}.
      */
-    public double hotS;
+    public double hotS, earlierHotS, restS;
     public double crustDensityKgPerM3;
     /** Wall-rock temperature along the conduit when it opened (°C). */
     public double wallC;
@@ -201,7 +201,7 @@ public final class ConduitState implements MagmaFeed {
     public double sustainingFluxM3PerS() {
         Magma m = feed == null ? null : feed.magma();
         if (m == null || !(radiusM > 0)) return 0;
-        double conducted = wallLossWPerM2(Math.max(1, hotS));
+        double conducted = wallLossWPerM2();
         double superheat = Math.max(1, m.temperatureC() - PhaseModel.solidusC(m.silicaWt(), m.waterWt()));
         // q_adv = Nu k ΔT / 2r with Nu = 1.615 Gz^(1/3), Gz = u (2r)² / (κ L): solved for u
         double nusselt = conducted * 2 * radiusM / (CONDUCTIVITY * superheat);
@@ -209,7 +209,48 @@ public final class ConduitState implements MagmaFeed {
         return graetz * KAPPA * lengthM / (4 * radiusM * radiusM) * Math.PI * radiusM * radiusM;
     }
 
-    /** Heat conducted into the wall per area (W/m²) from walls hot for {@code sinceS} ({@link #hotS}): (k ΔT / r) f(κ t / r²) (Carslaw & Jaeger). */
+    /**
+     * Advances the walls' clock over the flowing part of a step: {@code flowS} of flow. On a flow that starts in the
+     * step, the step's {@code quietS} came before it and adds to the rest; on one that stops, {@link #rested} follows.
+     */
+    void heated(double flowS, double quietS, boolean stopped) {
+        if (!stopped && flowS > 0 && hotS == 0) restS += quietS;
+        hotS += flowS;
+    }
+
+    /**
+     * Advances the walls' clock over {@code quietS} without flow. A flow that just stopped is lumped with the earlier one
+     * into one span that keeps their total time and their time-weighted mean age, so that the walls' long-time memory
+     * holds (a chosen closure).
+     */
+    void rested(double quietS) {
+        if (hotS > 0) {
+            double total = earlierHotS + hotS;
+            restS = earlierHotS * restS / total;
+            earlierHotS = total;
+            hotS = 0;
+        }
+        restS += quietS;
+    }
+
+    /**
+     * Duhamel's superposition of the wall's heat loss on its history (Carslaw &amp; Jaeger 1959, linear conduction): the
+     * loss of walls hot for the present flow's time, less what the earlier span's heat still holds back, f(t) − f(t + rest)
+     * + f(t + rest + earlier). It falls to a fresh wall's f(t) as the rest grows long against the earlier flow, and to
+     * f(earlier + t) with no rest between.
+     */
+    double wallFactor(java.util.function.DoubleUnaryOperator f) {
+        double t = Math.max(1, hotS);
+        if (!(earlierHotS > 0)) return f.applyAsDouble(t);
+        return Math.max(0, f.applyAsDouble(t) - f.applyAsDouble(t + restS) + f.applyAsDouble(t + restS + earlierHotS));
+    }
+
+    /** Heat conducted into the wall per area (W/m²) after the walls' heating history ({@link #wallFactor}). */
+    double wallLossWPerM2() {
+        return wallFactor(this::wallLossWPerM2);
+    }
+
+    /** Heat conducted into the wall per area (W/m²) from walls hot for {@code sinceS}: (k ΔT / r) f(κ t / r²) (Carslaw & Jaeger). */
     double wallLossWPerM2(double sinceS) {
         Magma m = feed == null ? null : feed.magma();
         double hot = m == null ? 1000 : m.temperatureC();
@@ -229,7 +270,7 @@ public final class ConduitState implements MagmaFeed {
         double graetz = speedMPerS * 4 * radiusM * radiusM / (KAPPA * Math.max(1, lengthM));
         double nusselt = speedMPerS > 0 ? Math.max(3.66, 1.615 * Math.cbrt(graetz)) : 0;
         double advected = nusselt * CONDUCTIVITY * superheat / (2 * radiusM);
-        double conducted = wallLossWPerM2(Math.max(1, hotS));
+        double conducted = wallLossWPerM2();
         double rate = (advected - conducted) / (m.density() * (PhaseModel.LATENT_HEAT_J_PER_KG + MagmaBudget.MAGMA_SPECIFIC_HEAT * Math.max(1, m.temperatureC() - wallC)));
         if (held && rate < 0) return;
         radiusM = Math.max(0, radiusM + rate * dtS);
@@ -360,12 +401,12 @@ public final class ConduitState implements MagmaFeed {
         Magma m = feed.magma();
         if (m == null || segments.isEmpty() || !(dtS > 0)) return false;
         int before = segments.size(), n = segments.size();
-        double rho = m.density(), since = Math.max(1, hotS);
+        double rho = m.density();
         double[] top = split(m, fluxM3PerS);
         double[] rate = new double[n];
         for (int i = 0; i < n; i++) {
             Segment s = segments.get(i);
-            rate[i] = 2 * (top[i] - planeWallLossWPerM2(s, since)) / (rho * (PhaseModel.LATENT_HEAT_J_PER_KG + MagmaBudget.MAGMA_SPECIFIC_HEAT
+            rate[i] = 2 * (top[i] - planeWallLossWPerM2(s)) / (rho * (PhaseModel.LATENT_HEAT_J_PER_KG + MagmaBudget.MAGMA_SPECIFIC_HEAT
                     * Math.max(1, m.temperatureC() - s.wallC)));
         }
         for (int i = n - 1; i >= 0; i--) {
@@ -434,7 +475,12 @@ public final class ConduitState implements MagmaFeed {
         }
     }
 
-    /** Heat conducted into a segment's plane wall per area (W/m²) from walls hot for {@code sinceS} ({@link #hotS}): k ΔT / √(π κ t). */
+    /** Heat conducted into a segment's plane wall per area (W/m²) after the walls' heating history ({@link #wallFactor}). */
+    double planeWallLossWPerM2(Segment s) {
+        return wallFactor(t -> planeWallLossWPerM2(s, t));
+    }
+
+    /** Heat conducted into a segment's plane wall per area (W/m²) from walls hot for {@code sinceS}: k ΔT / √(π κ t). */
     double planeWallLossWPerM2(Segment s, double sinceS) {
         Magma m = feed == null ? null : feed.magma();
         double hot = m == null ? 1000 : m.temperatureC();
@@ -487,9 +533,8 @@ public final class ConduitState implements MagmaFeed {
 
     /** Heat the flowing conduit gives its walls over {@code eruptingS} of flow (J): per segment for a fissure, the whole pipe else. */
     double wallHeatJ(Segment s, double eruptingS) {
-        double since = Math.max(1, hotS);
-        if (s != null) return planeWallLossWPerM2(s, since) * 2 * s.lengthM * lengthM * eruptingS;
-        return wallLossWPerM2(since) * 2 * Math.PI * radiusM * lengthM * eruptingS;
+        if (s != null) return planeWallLossWPerM2(s) * 2 * s.lengthM * lengthM * eruptingS;
+        return wallLossWPerM2() * 2 * Math.PI * radiusM * lengthM * eruptingS;
     }
 
     @Override
@@ -586,6 +631,8 @@ public final class ConduitState implements MagmaFeed {
         o.addProperty("radiusM", radiusM);
         o.addProperty("quietS", quietS);
         o.addProperty("hotS", hotS);
+        o.addProperty("earlierHotS", earlierHotS);
+        o.addProperty("restS", restS);
         o.addProperty("crustDensityKgPerM3", crustDensityKgPerM3);
         o.addProperty("wallC", wallC);
         o.addProperty("closed", closed);
@@ -624,7 +671,7 @@ public final class ConduitState implements MagmaFeed {
         return o;
     }
 
-    static final String[] KEYS = {"vent", "x", "y", "z", "feed", "dike", "lengthM", "radiusM", "quietS", "hotS", "crustDensityKgPerM3", "wallC", "closed",
+    static final String[] KEYS = {"vent", "x", "y", "z", "feed", "dike", "lengthM", "radiusM", "quietS", "hotS", "earlierHotS", "restS", "crustDensityKgPerM3", "wallC", "closed",
             "held", "erupting", "eruptionElapsedS", "eruptionM3", "eruptedM3", "manual", "guided", "strikeRad", "segments", "record",
             "collapsed"};
 
@@ -634,6 +681,8 @@ public final class ConduitState implements MagmaFeed {
         radiusM = Json.number(o, "radiusM");
         quietS = Json.number(o, "quietS");
         hotS = Json.number(o, "hotS");
+        earlierHotS = Json.number(o, "earlierHotS");
+        restS = Json.number(o, "restS");
         crustDensityKgPerM3 = Json.number(o, "crustDensityKgPerM3");
         wallC = Json.number(o, "wallC");
         closed = Json.bool(o, "closed");

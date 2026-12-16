@@ -2682,6 +2682,14 @@ As built, 2026-12-16, fissures solved as slots (owner decision 2 of 2026-12-16):
     balance and the heat given to the heat field all take it in place of `eruptionElapsedS`. It is saved.
   - `FissureTest.unevenSegmentsFreezeNarrowestFirstAndTheWidestTakesOver` drives `hotS` now, the
     wall clock it drove before through `eruptionElapsedS`. It passes.
+  - Review fix: the walls cool back during a rest. `hotS` is now the present flow's time; the
+    earlier flow (`earlierHotS`) and the rest after it (`restS`) are kept beside it, and the wall loss
+    is their superposition, f(t) − f(t + rest) + f(t + rest + earlier). After 30 days of flow and 50
+    years of rest a restart loses heat within 1 % of a fresh wall (`ConduitWallTest`); with no rest it
+    goes on as one flow. A flow that stops is lumped with the earlier span by total time and mean age.
+    - `ConduitWallTest`, `ConduitRecordTest` and the other `FissureTest`s pass.
+      `aDikeAtTheSurfaceOpensAFissureThatFocusesIntoACrater` still fails: by day 120 it is down to 3
+      segments (from 15), against 5 before; it does not reach 1.
   - `FissureTest.aDikeAtTheSurfaceOpensAFissureThatFocusesIntoACrater` still fails, and does not focus
     at all now. Day 120: 5 segments, 2.18, 3.10, 3.25, 3.10 and 2.18 m wide. Run on to day 400: still
     5, all of them widening (2.2 to 3.2 m at the ends, 4.5 m in the middle).

@@ -2729,9 +2729,9 @@ public final class Plumbing {
             }
             if (r.ended()) ended(c, env, domain);
             double erupting = r.eruptingS();
+            c.heated(erupting * conductionS / dtS, conductionS * (1 - erupting / dtS), !c.system.erupting); // the walls heat while it flows
             if (erupting > 0) {
                 c.quietS = 0;
-                c.hotS += erupting * conductionS / dtS; // the walls stay hot through a restart
                 if (c.feedId == ConduitState.SOURCE) step.onSource += erupting;
                 // a manual eruption holds its conduit's radius with the rest of its state
                 if (c.manual == null && c.segments.isEmpty()) c.balance(erupting * conductionS / dtS, r.vent().ascentSpeedMPerS);
@@ -2742,7 +2742,10 @@ public final class Plumbing {
                     if (c.flow(erupting * conductionS / dtS, flux)) focus(c, domain);
                 }
             }
-            if (!c.system.erupting) c.quietS += conductionS * (1 - erupting / dtS);
+            if (!c.system.erupting) {
+                c.quietS += conductionS * (1 - erupting / dtS);
+                c.rested(conductionS * (1 - erupting / dtS)); // and cool back while it rests
+            }
             stepTremorW += r.unrest().tremorPowerW();
             if (!silent) {
                 c.pollOut.add(r.vent(), dtS);
