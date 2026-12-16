@@ -157,6 +157,8 @@ public final class FabricEffects {
     private static void look(ServerLevel level, Entity entity, FieldView view, boolean burn, boolean gas, double cookDose,
             WorldRuntime runtime, Map<Entity, RadiantHarm.Dose> radiant, Map<Entity, PdcHarm.Dose> pdc) {
         if (!SEEN.add(entity)) return;
+        // the invisible shulkers players stand on over a raft are not animals: no doses, no gas, nothing to show
+        if (entity.entityTags().contains(FabricRaftTops.TAG)) return;
         if (radiant != null && entity instanceof LivingEntity living) radiant(level, living, runtime, radiant);
         if (pdc != null && entity instanceof LivingEntity living) pdc(level, living, runtime, view, pdc);
         int x = entity.getBlockX(), y = entity.getBlockY(), z = entity.getBlockZ();

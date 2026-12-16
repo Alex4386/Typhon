@@ -218,6 +218,8 @@ public final class TyphonEffects implements Listener {
     private static void look(Entity entity, FieldView view, boolean burn, boolean gas, double cookDose, WorldRuntime runtime,
             Map<UUID, RadiantHarm.Dose> radiant, Map<UUID, PdcHarm.Dose> pdc) {
         if (!seen.add(entity.getUniqueId())) return;
+        // the invisible shulkers players stand on over a raft are not animals: no doses, no gas, nothing to show
+        if (entity.getScoreboardTags().contains(TyphonRaftTops.TAG)) return;
         if (radiant != null && entity instanceof LivingEntity living) radiant(living, runtime, radiant);
         if (pdc != null && entity instanceof LivingEntity living) pdc(living, runtime, view, pdc);
         Location at = entity.getLocation();
