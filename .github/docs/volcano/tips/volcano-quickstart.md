@@ -22,7 +22,8 @@ A volcano takes a few commands to create and erupt.
    ```
    /volcano <volcano_name> start hawaiian for 6h
    ```
-   Styles: `hawaiian`, `strombolian`, `vulcanian`, `pelean`, `plinian`, `lava_dome`. Without
+   Styles: `hawaiian`, `strombolian`, `vulcanian`, `pelean`, `plinian`, `lava_dome`, and
+   `surtseyan` for a vent under shallow water. Without
    `for <duration>` it lasts as long as that style typically does. See
    [Eruption](../eruption.md#starting-and-stopping).
 

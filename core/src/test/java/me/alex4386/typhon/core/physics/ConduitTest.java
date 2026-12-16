@@ -120,6 +120,75 @@ class ConduitTest {
         assertEquals(0, Conduit.weirKgPerS(C, 10, 0));
     }
 
+    /**
+     * Under standing water the water's steam expands only to the vent's pressure where the jet mixes with the water (products
+     * P15a): the work per kg of wet magma falls as the vent goes deeper, and none is done once the vent's pressure is past
+     * region 3 (16.53 MPa, about 1.67 km of fresh water).
+     */
+    @Test
+    void wetWorkPerKgFallsWithTheVentsWaterDepth() {
+        ConduitInput in = new ConduitInput(5000, 2, 2700, C);
+        Magma m = new Magma(50, 1200, 0.5, 0.05);
+        double aquifer = 0.2 * Conduit.solve(in, m, 1e7, VentEnvironment.DRY).massRateKgPerS;
+        double before = Double.POSITIVE_INFINITY;
+        for (double d : new double[] {5, 30, 100, 300, 1000, 1500}) {
+            VentOutput o = Conduit.solve(in, m, 1e7, new VentEnvironment(d, aquifer));
+            double perKg = o.wetKgPerS > 0 ? o.wetWorkW / o.wetKgPerS : 0;
+            if (d == 5) assertTrue(perKg > 0, "shallow water works");
+            assertTrue(perKg < before || perKg == 0 && before == 0, d + " m: " + perKg + " J/kg after " + before);
+            before = perKg;
+        }
+        for (double d : new double[] {1700, 2500}) {
+            VentOutput o = Conduit.solve(in, m, 1e7, new VentEnvironment(d, aquifer));
+            assertEquals(0, o.wetWorkW, d + " m: past region 3 the water does no work");
+            assertEquals(0, o.wetKgPerS, d + " m");
+        }
+    }
+
+    /**
+     * A magmatic jet whose mixed rise falls short of the surface makes no column: it all falls back as the submarine fountain,
+     * booked with the density currents, its gas into the water (Head &amp; Wilson 2003).
+     */
+    @Test
+    void aJetShortOfTheSurfaceIsASubmarineFountain() {
+        ConduitInput in = new ConduitInput(5000, 2, 2700, C);
+        double d = 400;
+        VentOutput o = Conduit.solve(in, new Magma(50, 1200, 4, 0.5, 0.1, 0.05), 1e7, new VentEnvironment(d));
+        assertTrue(o.fragmentationDepthM > 0, "the magma fragments under " + d + " m of water");
+        assertTrue(o.submarineRiseM > 0 && o.submarineRiseM < d, "rise " + o.submarineRiseM);
+        assertNull(o.column);
+        assertEquals(0, o.plumeHeightM);
+        assertEquals(0, o.columnKgPerS);
+        assertEquals(0, o.columnGasKgPerS);
+        assertTrue(o.submarineFountainKgPerS > 0);
+        assertEquals(2 * o.submarineRiseM, o.submarineRunoutM, 1e-9 * o.submarineRunoutM);
+        assertTrue(o.submarineTemperatureK < 373.15, "the mix stays far below boiling: " + o.submarineTemperatureK);
+        // the mass is all booked: the fountain with the density currents
+        double booked = o.lavaKgPerS + o.domeKgPerS + o.bombKgPerS + o.ashKgPerS + o.pdcKgPerS;
+        assertEquals(o.massRateKgPerS, booked, 1e-9 * o.massRateKgPerS);
+        assertTrue(o.pdcKgPerS >= o.submarineFountainKgPerS);
+        // the gas the column carried went into the water, not the air; the books still close
+        assertTrue(o.dissolvedCo2KgPerS > 0 && o.dissolvedH2oKgPerS > 0);
+        assertEquals(o.dissolvedH2oKgPerS + o.dissolvedCo2KgPerS + o.dissolvedSo2KgPerS + o.dissolvedH2sKgPerS + o.dissolvedHclKgPerS
+                + o.dissolvedHfKgPerS, o.dissolvedKgPerS, 1e-12 * o.dissolvedKgPerS);
+        assertEquals(o.h2oKgPerS + o.co2KgPerS + o.so2KgPerS + o.h2sKgPerS + o.hclKgPerS + o.hfKgPerS, o.gasKgPerS, 1e-12 * (o.gasKgPerS + 1));
+        assertEquals(0, o.buoyantGasShare());
+    }
+
+    /** Water much shallower than the mixing height h_m = 6 W mixes into only d / h_m of the jet: most of the column goes on up. */
+    @Test
+    void aShallowVentKeepsMostOfItsColumn() {
+        ConduitInput in = new ConduitInput(5000, 15, 2700, C);
+        double d = 5, share = SubmarineJet.mixedShare(30, d);
+        VentOutput o = Conduit.solve(in, new Magma(70, 850, 5, 0.1, 0.05, 0.2), 2e7, new VentEnvironment(d));
+        assertTrue(share < 0.05, "d << 6W: " + share);
+        assertTrue(o.submarineMixedKgPerS > 0);
+        double before = o.submarineMixedKgPerS / share;
+        assertTrue(o.columnKgPerS >= (1 - share) * before * (1 - 1e-12), o.columnKgPerS + " of " + before);
+        assertNotNull(o.column);
+        assertTrue(o.plumeHeightM > 0);
+    }
+
     private static Map<String, String> fields(String fingerprint) {
         Map<String, String> m = new LinkedHashMap<>();
         for (String kv : fingerprint.split(";")) {

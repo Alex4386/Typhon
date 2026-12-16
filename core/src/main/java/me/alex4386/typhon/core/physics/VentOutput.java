@@ -98,6 +98,28 @@ public final class VentOutput {
     public double rimWaterKgPerS;
     /** Pressure (Pa) and temperature (K) at which the water and that magma reach equilibrium; 0 on a dry vent. */
     public double steamPressurePa, steamTemperatureK;
+    /**
+     * Of {@link #wetKgPerS}, what the column's jet carried up through standing water into the air (kg/s); 0 on a dry vent. Only
+     * names: a Surtseyan eruption ({@link EruptionClassifier}).
+     */
+    public double wetSurfacedKgPerS;
+    /**
+     * Under standing water ({@link SubmarineJet}): what of the column's magma mixed with the water at the vent (kg/s), and of
+     * that what did not reach the surface, the submarine fountain (kg/s). The fountain falls back as density currents and is
+     * part of {@link #pdcKgPerS}. All 0 on a dry vent.
+     */
+    public double submarineMixedKgPerS, submarineFountainKgPerS;
+    /**
+     * The mixed jet's rise over the vent h_f (m), the run-out of the fountain's density currents (m, about 2 h_f; 0 where it
+     * passed the surface), and the mixed jet's temperature (K) and density (kg/m³). 0 on a dry vent.
+     */
+    public double submarineRiseM, submarineRunoutM, submarineTemperatureK, submarineDensityKgPerM3;
+    /**
+     * Gas that went into the water instead of the air (kg/s): the condensed water and the dissolved CO2, SO2, H2S, HCl and HF
+     * of the jet's mixed share, and their sum. Not in {@link #gasKgPerS} or its species: what was released is those plus these.
+     */
+    public double dissolvedKgPerS, dissolvedH2oKgPerS, dissolvedCo2KgPerS, dissolvedSo2KgPerS, dissolvedH2sKgPerS, dissolvedHclKgPerS,
+            dissolvedHfKgPerS;
     /** Height of the fountain or jet (m): for a fissure, that of the slots' mixed jet speed ({@link #jetSpeedMPerS}). */
     public double fountainHeightM;
     /**
@@ -204,6 +226,16 @@ public final class VentOutput {
         wetKgPerS *= factor;
         wetWorkW *= factor;
         rimWaterKgPerS *= factor;
+        wetSurfacedKgPerS *= factor;
+        submarineMixedKgPerS *= factor;
+        submarineFountainKgPerS *= factor;
+        dissolvedKgPerS *= factor;
+        dissolvedH2oKgPerS *= factor;
+        dissolvedCo2KgPerS *= factor;
+        dissolvedSo2KgPerS *= factor;
+        dissolvedH2sKgPerS *= factor;
+        dissolvedHclKgPerS *= factor;
+        dissolvedHfKgPerS *= factor;
         drainM3PerS *= factor;
         return this;
     }
@@ -241,6 +273,10 @@ public final class VentOutput {
             magmaDensityKgPerM3 = o.magmaDensityKgPerM3;
             ascentSpeedMPerS = o.ascentSpeedMPerS;
             drivingPressurePa = o.drivingPressurePa;
+            submarineRiseM = o.submarineRiseM;
+            submarineRunoutM = o.submarineRunoutM;
+            submarineTemperatureK = o.submarineTemperatureK;
+            submarineDensityKgPerM3 = o.submarineDensityKgPerM3;
         }
         massRateKgPerS += weight * o.massRateKgPerS;
         lavaKgPerS += weight * o.lavaKgPerS;
@@ -273,6 +309,16 @@ public final class VentOutput {
         wetKgPerS += weight * o.wetKgPerS;
         wetWorkW += weight * o.wetWorkW;
         rimWaterKgPerS += weight * o.rimWaterKgPerS;
+        wetSurfacedKgPerS += weight * o.wetSurfacedKgPerS;
+        submarineMixedKgPerS += weight * o.submarineMixedKgPerS;
+        submarineFountainKgPerS += weight * o.submarineFountainKgPerS;
+        dissolvedKgPerS += weight * o.dissolvedKgPerS;
+        dissolvedH2oKgPerS += weight * o.dissolvedH2oKgPerS;
+        dissolvedCo2KgPerS += weight * o.dissolvedCo2KgPerS;
+        dissolvedSo2KgPerS += weight * o.dissolvedSo2KgPerS;
+        dissolvedH2sKgPerS += weight * o.dissolvedH2sKgPerS;
+        dissolvedHclKgPerS += weight * o.dissolvedHclKgPerS;
+        dissolvedHfKgPerS += weight * o.dissolvedHfKgPerS;
         drainM3PerS += weight * o.drainM3PerS;
         return this;
     }

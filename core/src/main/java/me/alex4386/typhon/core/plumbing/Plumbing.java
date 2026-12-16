@@ -2610,7 +2610,7 @@ public final class Plumbing {
         }
         // a pipe meets the lava over its vent column, a fissure's slots each the mean over their own columns
         boolean pipe = c.segments().isEmpty();
-        return new VentEnvironment(water, aquifer, air(c, domain)).withPond(pipe ? pond(world.lava.depthM(c.ventX, c.ventZ)) : 0,
+        return new VentEnvironment(water, aquifer, air(c, water, domain)).withPond(pipe ? pond(world.lava.depthM(c.ventX, c.ventZ)) : 0,
                 pipe ? null : pond(c.perSegment(domain.scale.metresPerBlock(), world.lava))).withAquiferDepth(wetted);
     }
 
@@ -2651,17 +2651,28 @@ public final class Plumbing {
         return new VentEnvironment(world.waterDepthM(domain, x, z), aquifer, air != null ? air : airAt(x, ventY, z, domain)).withAquiferDepth(wetted);
     }
 
-    /** The air over a vent block now: the world's atmosphere there, or the standard one. */
+    /**
+     * The air over a vent block now: the world's atmosphere there, or the standard one. Under standing water it is the air
+     * over the water's surface, where the column starts (products P15a).
+     */
     me.alex4386.typhon.core.physics.Column.Air airAt(int x, int ventY, int z, ScaleDomain domain) {
-        double ventM = domain.scale.elevationM(ventY + 1);
+        double ventM = domain.scale.elevationM(ventY + 1) + surfaceOver(world.waterDepthM(domain, x, z));
         if (world.atmosphere == null) return me.alex4386.typhon.core.physics.Column.Air.standard(ventM);
         double clock = world.clockS();
         return me.alex4386.typhon.core.physics.Column.Air.of(world.atmosphere.column(x, z), world.atmosphere.input(), x, z, ventM, clock == clock ? clock : 0);
     }
 
-    /** The air over a conduit's vent: the world's atmosphere there, kept while nothing in it changed. */
-    private me.alex4386.typhon.core.physics.Column.Air air(ConduitState c, ScaleDomain domain) {
-        double ventM = domain.scale.elevationM(c.ventY + 1);
+    /** The water standing over a vent (m) as the air's base rises by it: none on dry land. */
+    private static double surfaceOver(double waterDepthM) {
+        return waterDepthM > 0 ? waterDepthM : 0;
+    }
+
+    /**
+     * The air over a conduit's vent, over the water's surface where {@code waterDepthM} stands over it: the world's atmosphere
+     * there, kept while nothing in it changed.
+     */
+    private me.alex4386.typhon.core.physics.Column.Air air(ConduitState c, double waterDepthM, ScaleDomain domain) {
+        double ventM = domain.scale.elevationM(c.ventY + 1) + surfaceOver(waterDepthM);
         if (world.atmosphere == null) {
             if (c.air == null || c.air.ventM != ventM) c.air = me.alex4386.typhon.core.physics.Column.Air.standard(ventM);
             return c.air;

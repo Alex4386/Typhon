@@ -168,7 +168,7 @@ public class VolcanoLavaFlow implements TyphonHost.Writes {
             case STROMBOLIAN -> STROMBOLIAN_M3_PER_S;
             case VULCANIAN -> VULCANIAN_M3_PER_S;
             case PELEAN, LAVA_DOME -> DOME_M3_PER_S;
-            case PLINIAN -> 0; // no effusive phase
+            case PLINIAN, SURTSEYAN -> 0; // no effusive phase
         };
     }
 

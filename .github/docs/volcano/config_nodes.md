@@ -37,7 +37,7 @@ from where no reservoir lies under the vent. A manual start erupts the body unde
 |---|---|---|
 | `magma.silica`, `magma.temperature`, `magma.water`, `magma.co2`, `magma.sulfur`, `magma.chlorine`, `magma.fluorine` | wt%, °C | The magma; each follows `source.*` until set. |
 | `lava.supply` | m³/s | Dense-rock flux a manual start at this vent holds. `0`: what the conduit carries at a typical overpressure. |
-| `eruption.style` | | Guided mode only: the style `start` asks for when none is named (`hawaiian`, `strombolian`, `vulcanian`, `pelean`, `plinian`, `lava_dome`, or `none`). The solver finds the conditions for it; nothing is forced. |
+| `eruption.style` | | Guided mode only: the style `start` asks for when none is named (`hawaiian`, `strombolian`, `vulcanian`, `pelean`, `plinian`, `lava_dome`, `surtseyan`, or `none`). The solver finds the conditions for it; nothing is forced. |
 | `eruption.keepStyle` | on/off | Whether a guided eruption, or a manual one started on a style, is solved again when its surroundings change the observed style (the sea reaches the vent). |
 
 ## Vent line

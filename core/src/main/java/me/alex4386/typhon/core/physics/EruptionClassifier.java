@@ -9,8 +9,11 @@ package me.alex4386.typhon.core.physics;
  * named by the lava it feeds, though the launcher lands every clot of it.
  */
 public final class EruptionClassifier {
-    /** Same names as the plugin's {@code VolcanoEruptStyle}. */
-    public enum Style { HAWAIIAN, STROMBOLIAN, VULCANIAN, PELEAN, PLINIAN, LAVA_DOME }
+    /**
+     * Same names as the plugin's {@code VolcanoEruptStyle}. Surtseyan: a jet of water-fragmented magma through standing water
+     * into the air (products P15a).
+     */
+    public enum Style { HAWAIIAN, STROMBOLIAN, VULCANIAN, PELEAN, PLINIAN, LAVA_DOME, SURTSEYAN }
 
     /** Same names as the plugin's {@code VolcanoEruptCauseType}. */
     public enum Cause { MAGMATIC, PHREATOMAGMATIC }
@@ -34,6 +37,8 @@ public final class EruptionClassifier {
 
     /** Erupted mass by product (kg), fading over {@link #windowS}. */
     public double massKg, lavaKg, domeKg, bombKg, burstKg, ashKg, pdcKg, wetKg;
+    /** Of {@link #wetKg}, what the jet carried through standing water into the air (kg), fading the same way. */
+    public double surfacedKg;
     /** Highest column within the window (m). */
     public double recentPlumeHeightM;
     /** Whole-eruption totals: fragmented mass (kg), highest column (m), time since onset (s). */
@@ -41,7 +46,7 @@ public final class EruptionClassifier {
     private double logViscosityMass;
 
     public void reset() {
-        massKg = lavaKg = domeKg = bombKg = burstKg = ashKg = pdcKg = wetKg = 0;
+        massKg = lavaKg = domeKg = bombKg = burstKg = ashKg = pdcKg = wetKg = surfacedKg = 0;
         recentPlumeHeightM = tephraKg = peakPlumeHeightM = durationS = logViscosityMass = 0;
     }
 
@@ -56,6 +61,7 @@ public final class EruptionClassifier {
         ashKg *= fade;
         pdcKg *= fade;
         wetKg *= fade;
+        surfacedKg *= fade;
         logViscosityMass *= fade;
         recentPlumeHeightM = Math.max(recentPlumeHeightM * fade, vent.plumeHeightM);
         if (vent.massRateKgPerS <= 0) return;
@@ -69,6 +75,7 @@ public final class EruptionClassifier {
         ashKg += vent.ashKgPerS * dtS;
         pdcKg += vent.pdcKgPerS * dtS;
         wetKg += vent.wetKgPerS * dtS;
+        surfacedKg += vent.wetSurfacedKgPerS * dtS;
         peakPlumeHeightM = Math.max(peakPlumeHeightM, vent.plumeHeightM);
         logViscosityMass += Math.log10(vent.exitViscosityPaS) * vent.massRateKgPerS * dtS;
     }
@@ -85,23 +92,26 @@ public final class EruptionClassifier {
 
     /** The most fitting style for the recent activity, or null if nothing has erupted. */
     public Style style() {
-        return style(massKg, lavaKg, domeKg, bombKg, burstKg, ashKg, pdcKg, meanViscosityPaS(), recentPlumeHeightM);
+        return style(massKg, lavaKg, domeKg, bombKg, burstKg, ashKg, pdcKg, surfacedKg, meanViscosityPaS(), recentPlumeHeightM);
     }
 
     /** The style of an output held steady: what {@link #style()} says after observing nothing else. */
     public static Style style(VentOutput o) {
         double hot = o.hotFallKgPerS();
         return style(o.massRateKgPerS, o.lavaKgPerS + hot, o.domeKgPerS, Math.max(0, o.bombKgPerS - hot), o.burstKgPerS, o.ashKgPerS,
-                o.pdcKgPerS, o.exitViscosityPaS, o.plumeHeightM);
+                o.pdcKgPerS, o.wetSurfacedKgPerS, o.exitViscosityPaS, o.plumeHeightM);
     }
 
     /**
      * The naming rule, as a pure function of the product shares, the vent viscosity and the column
-     * height: the classifier and the style solver both use it, so they cannot disagree.
+     * height: the classifier and the style solver both use it, so they cannot disagree. Surtseyan first: at least half the
+     * mass fragmented by water and carried through standing water into the air ({@code surfaced}), as the cause is named
+     * phreatomagmatic at half the mass.
      */
-    public static Style style(double mass, double lava, double dome, double bomb, double burst, double ash, double pdc,
+    public static Style style(double mass, double lava, double dome, double bomb, double burst, double ash, double pdc, double surfaced,
                               double viscosityPaS, double plumeHeightM) {
         if (!(mass > 0)) return null;
+        if (surfaced >= 0.5 * mass) return Style.SURTSEYAN;
         boolean viscous = viscosityPaS >= VISCOUS_MAGMA_PA_S;
         if (ash + pdc >= 0.5 * mass) { // dominated by fine fragments
             if (plumeHeightM >= PLINIAN_COLUMN_HEIGHT_M && ash >= pdc) return Style.PLINIAN;
@@ -126,7 +136,7 @@ public final class EruptionClassifier {
         return switch (style) {
             case HAWAIIAN, STROMBOLIAN -> !viscous;
             case VULCANIAN, PELEAN, LAVA_DOME -> viscous;
-            case PLINIAN -> true;
+            case PLINIAN, SURTSEYAN -> true;
         };
     }
 
@@ -137,8 +147,10 @@ public final class EruptionClassifier {
     public static double margin(VentOutput o) {
         double mass = o.massRateKgPerS;
         if (!(mass > 0)) return 0;
+        double surfaced = Math.abs(o.wetSurfacedKgPerS / mass - 0.5) * 2;
+        if (o.wetSurfacedKgPerS >= 0.5 * mass) return surfaced;
         double fine = (o.ashKgPerS + o.pdcKgPerS) / mass, v = Math.log10(Math.max(1e-3, o.exitViscosityPaS)) - Math.log10(VISCOUS_MAGMA_PA_S);
-        double margin = Math.abs(fine - 0.5) * 2;
+        double margin = Math.min(Math.abs(fine - 0.5) * 2, surfaced);
         if (fine >= 0.5) {
             double column = o.plumeHeightM / PLINIAN_COLUMN_HEIGHT_M - 1;
             boolean plinian = column >= 0 && o.ashKgPerS >= o.pdcKgPerS;

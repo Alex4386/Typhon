@@ -60,8 +60,6 @@ public final class ConduitConfig implements Cloneable {
 
     // --- external water ---
     public double waterDensityKgPerM3 = WATER_DENSITY_KG_PER_M3;
-    /** Water depth over which hydrostatic pressure suppresses steam explosions (m). */
-    public double waterSuppressionDepthM = 60;
 
     // --- unrest ---
     /** Share of the conduit flow's mechanical power radiated as tremor. */
@@ -95,7 +93,6 @@ public final class ConduitConfig implements Cloneable {
         columnWindEntrainment = layer.get(Settings.COLUMN_WIND_ENTRAINMENT);
         umbrellaShape = layer.get(Settings.COLUMN_UMBRELLA_SHAPE);
         pdcRetardingStressPa = layer.get(Settings.PDC_RETARDING_STRESS);
-        waterSuppressionDepthM = layer.get(Settings.CONDUIT_WATER_SUPPRESSION_DEPTH);
         ashMedianM = layer.get(Settings.CLAST_ASH_MEDIAN);
         fluidClastMedianM = layer.get(Settings.CLAST_FLUID_MEDIAN);
         clastSigmaPhi = layer.get(Settings.CLAST_SIGMA_PHI);

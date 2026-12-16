@@ -7,14 +7,15 @@ import me.alex4386.typhon.core.field.Iapws97;
 /**
  * How much of the magma's heat external water turns into work, by the method Wohletz 2002 describes (read; his source,
  * Wohletz 1986, not read, **verify**): magma and water mix to thermal equilibrium at the confining pressure, then the
- * water expands isentropically to the air's pressure, apart from the fragments ("steam separates from fragmented
- * magma"). Nothing is fitted: the curve over the water/magma mass ratio R, its peak and the share of the water that ends
+ * water expands isentropically to the pressure it is let out at, apart from the fragments ("steam separates from fragmented
+ * magma"). That is the air's on land; under standing water, for the jet's share that mixes with the water, the water's
+ * where it mixes and the steam condenses ({@link SubmarineJet}, {@link Conduit}). Nothing is fitted: the curve over the water/magma mass ratio R, its peak and the share of the water that ends
  * liquid come out of the water's properties (IAPWS-IF97, {@link Iapws97}).
  *
  * <ul>
  *   <li>Equilibrium, at constant pressure: R (h_w(T_e, p) − h_w(T_w, p)) = C_m (T_m − T_e), with the water liquid,
  *       boiling or steam at T_e. Without the phase change and with constant heat capacities this is Wohletz 2002 eq. 8.
- *   <li>Expansion: the water's entropy at equilibrium is kept down to the air's pressure. Its work is −Δu, that of a
+ *   <li>Expansion: the water's entropy at equilibrium is kept down to the pressure it is let out at. Its work is −Δu, that of a
  *       closed mass expanding adiabatically (flag: Wohletz 1986's own form is not read).
  *   <li>Conversion ratio: that work per kg of magma over the magma's heat down to the water's temperature,
  *       R (u_e − u_f) / (C_m (T_m − T_w)).
@@ -22,7 +23,10 @@ import me.alex4386.typhon.core.field.Iapws97;
  * </ul>
  *
  * <p>Flags: the pressure is held at or below {@link Iapws97#MAX_PRESSURE_PA} (16.5 MPa, about 650 m of rock), where
- * region 3 begins; Wohletz 2002 finds 30 MPa changes the conversion little. The magma's own gas and the sediment of wet
+ * region 3 begins; Wohletz 2002 finds 30 MPa changes the conversion little. Water let out at that pressure or above (a vent
+ * under some 1.7 km of water) does no work here (flag). Head &amp; Wilson 2003 (section 3, read) find bulk steam explosivity needs
+ * a large expansion and so is limited to depths well above the critical pressure of seawater, about 3 km; Kokelaar 1986,
+ * whom they cite, **verify**. The magma's own gas and the sediment of wet
  * ground are left out of the mix. Steam above 1073.15 K is region 2 extrapolated.
  *
  * <p>Cost: a mix is a few tens of IF97 evaluations (microseconds). A peak is about a hundred mixes (a millisecond); peaks are cached on the
@@ -44,7 +48,7 @@ public final class MagmaWater {
      * @param magmaHeatCapacity its specific heat (J/kg/K)
      * @param waterK the water's temperature before it meets the magma (K)
      * @param pressurePa the confining pressure they mix at (Pa)
-     * @param airPa the pressure the water expands to (Pa)
+     * @param airPa the pressure the water expands to (Pa): the air's, or under standing water the water's where it mixes
      * @param sedimentPerWater kg of the wet ground's grains per kg of its water (0 for pure water): heated with the water to
      *        equilibrium, not expanded (Wohletz 2002 eqs. 6 and 7)
      * @param sedimentHeatCapacity the grains' specific heat (J/kg/K)
@@ -58,11 +62,13 @@ public final class MagmaWater {
 
         /**
          * Temperatures to the kelvin and pressures to 1 % (numerical, flagged), with the pressure held between the air's
-         * and {@link Iapws97#MAX_PRESSURE_PA} and the water liquid: these are what is solved.
+         * and {@link Iapws97#MAX_PRESSURE_PA} and the water liquid: these are what is solved. A pressure at that cap stays
+         * there, so that quantising again changes nothing.
          */
         public Conditions quantised() {
-            double air = Math.min(Iapws97.MAX_PRESSURE_PA, q(Math.max(Iapws97.saturationPressurePa(MIN_WATER_K + 1), airPa)));
-            double p = Math.clamp(q(pressurePa), air, Iapws97.MAX_PRESSURE_PA);
+            double max = Iapws97.MAX_PRESSURE_PA;
+            double air = airPa >= max ? max : Math.min(max, q(Math.max(Iapws97.saturationPressurePa(MIN_WATER_K + 1), airPa)));
+            double p = pressurePa >= max ? max : Math.clamp(q(pressurePa), air, max);
             double boiling = Iapws97.saturationTemperatureK(p);
             double water = Math.clamp(Math.rint(waterK), MIN_WATER_K, Math.floor(boiling));
             return new Conditions(Math.rint(magmaK), magmaHeatCapacity, water, p, air, sedimentPerWater, sedimentHeatCapacity);
@@ -101,7 +107,7 @@ public final class MagmaWater {
     public static Mix mix(double ratio, Conditions at) {
         Conditions c = at.quantised();
         double p = c.pressurePa();
-        if (!(ratio > 0) || !(c.magmaK() > c.waterK())) return new Mix(0, c.magmaK(), p, 0, 0, c.magmaK());
+        if (!(ratio > 0) || !(c.magmaK() > c.waterK()) || c.airPa() >= Iapws97.MAX_PRESSURE_PA) return new Mix(0, c.magmaK(), p, 0, 0, c.magmaK());
         double[] w = new double[5], f = new double[5], g = new double[5];
         Iapws97.region1(p, c.waterK(), w);
         double hw = w[Iapws97.H];
@@ -130,7 +136,7 @@ public final class MagmaWater {
             se = f[Iapws97.S] + x * (g[Iapws97.S] - f[Iapws97.S]);
             ue = f[Iapws97.U] + x * (g[Iapws97.U] - f[Iapws97.U]);
         }
-        // isentropic expansion to the air's pressure
+        // isentropic expansion to the pressure it is let out at
         double pa = c.airPa(), tsa = Iapws97.saturationTemperatureK(pa);
         Iapws97.region1(pa, tsa, f);
         Iapws97.region2(pa, tsa, g);

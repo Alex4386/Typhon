@@ -77,9 +77,12 @@ Certain environmental conditions automatically trigger special eruption styles:
 
 Occur when magma erupts through water, creating distinctive jets of steam, ash, and volcanic fragments through water-magma interaction.
 
-**Triggered automatically when**:
-- The volcano's summit is below sea level
-- The crater is filled with water
+**Named when**:
+- Water stands over the vent, and
+- most of the erupted magma is broken up by the water and its jet reaches the air.
+
+A jet that falls short of the water's surface collapses under water instead. In deep water no
+column reaches the air.
 
 **Features**:
 - Steam-driven explosions

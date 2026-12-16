@@ -39,6 +39,9 @@ public enum VolcanoEruptStyle {
     // **SPECIAL**
     // This is a special type of eruption for lava dome eruptions.
     LAVA_DOME("lava_dome", new String[] { "dome" }, VolcanoEruptCauseType.MAGMATIC, 0.2, 0, 0),
+
+    // a jet of water-fragmented magma through standing water into the air (the core's estimate names it; products P15a)
+    SURTSEYAN("surtseyan", new String[] {}, VolcanoEruptCauseType.PHREATOMAGMATIC, 0, 1, 2),
     ;
 
     String rawType;

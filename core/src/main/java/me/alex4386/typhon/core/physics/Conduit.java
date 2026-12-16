@@ -103,7 +103,8 @@ public final class Conduit {
     /**
      * The slots' outputs as one: rates summed; the jet's and the column's speeds as the root mean square over what each
      * carries (their mean kinetic energy, so the mean fountain height); sizes as geometric means and the other shares as
-     * means, each over the mass it describes. The rise speed is the widest slot's (the one that freezes last, against
+     * means, each over the mass it describes. Under water the mixed jets' rise, temperature and density are means over what
+     * mixed, the fountains' run-out over what fell back. The rise speed is the widest slot's (the one that freezes last, against
      * {@link ConduitInput#freezingSpeedMPerS}); the driving pressure is the mean over the volume drained.
      */
     private static VentOutput merge(VentOutput[] parts, int widest) {
@@ -113,7 +114,7 @@ public final class Conduit {
         double mass = 0, jetMass = 0, jetE = 0, burst = 0, burstE = 0, bombs = 0, bombSpeed = 0, bombLog = 0, column = 0, columnE = 0,
                 columnLog = 0, fountain = 0, fountainHot = 0, fallHot = 0, carried = 0, carriedLog = 0, fragDepth = 0,
                 gas = 0, temp = 0, por = 0, residual = 0, grainLog = 0, sigma = 0, viscLog = 0, water = 0, drain = 0, drive = 0, sum = 0,
-                wet = 0, steamP = 0, steamT = 0;
+                wet = 0, steamP = 0, steamT = 0, sub = 0, subRise = 0, subRunout = 0, subT = 0, subRho = 0, subFountain = 0;
         for (int i = 0; i < n; i++) {
             VentOutput p = parts[i];
             o.add(p, 1);
@@ -165,6 +166,16 @@ public final class Conduit {
                 steamP += p.wetKgPerS * p.steamPressurePa;
                 steamT += p.wetKgPerS * p.steamTemperatureK;
             }
+            if (p.submarineMixedKgPerS > 0) {
+                sub += p.submarineMixedKgPerS;
+                subRise += p.submarineMixedKgPerS * p.submarineRiseM;
+                subT += p.submarineMixedKgPerS * p.submarineTemperatureK;
+                subRho += p.submarineMixedKgPerS * p.submarineDensityKgPerM3;
+            }
+            if (p.submarineFountainKgPerS > 0) {
+                subFountain += p.submarineFountainKgPerS;
+                subRunout += p.submarineFountainKgPerS * p.submarineRunoutM;
+            }
             if (p.drainM3PerS > 0) {
                 drain += p.drainM3PerS;
                 drive += p.drainM3PerS * p.drivingPressurePa;
@@ -196,6 +207,12 @@ public final class Conduit {
             o.columnSpeedMPerS = Math.sqrt(columnE / column);
             o.columnGrainMedianM = Math.exp(columnLog / column);
         }
+        if (sub > 0) {
+            o.submarineRiseM = subRise / sub;
+            o.submarineTemperatureK = subT / sub;
+            o.submarineDensityKgPerM3 = subRho / sub;
+        }
+        o.submarineRunoutM = subFountain > 0 ? subRunout / subFountain : 0;
         o.fountainHeightM = o.jetSpeedMPerS * o.jetSpeedMPerS / (2 * Magma.GRAVITY);
         o.ascentSpeedMPerS = parts[widest].ascentSpeedMPerS;
         o.drivingPressurePa = drain > 0 ? drive / drain : parts[widest].drivingPressurePa;
@@ -342,27 +359,33 @@ public final class Conduit {
         double erupted = main + burst;
         double columnGas = column > 0 ? main * carriedGas : 0, columnWater = 0, columnSteam = 0, columnMedian = o.grainMedianM;
         double columnTemperature = m.temperatureK();
+        double[] air = new double[5];
+        env.air().at(0, air);
         if (waterDepth > 0 || aquifer > 0) {
             // The water is what flows over the vent's rim (weir) plus what the ground lets into the conduit (the aquifer).
-            // What it does is Wohletz's: mixed with the magma to equilibrium, then expanded to the air (MagmaWater). The
-            // wet share is the magma it fragments. Below the peak ratio R* the water is the limit: it meets W/R* of the
-            // magma at the optimum. Past it all the magma meets the water and fragments as the work allows, η(R)/η(R*).
-            // Both are closures (flag). The water's own pressure with depth suppresses it further, as before.
+            // What it does is Wohletz's: mixed with the magma to equilibrium, then expanded (MagmaWater). The wet share is
+            // the magma it fragments. Below the peak ratio R* the water is the limit: it meets W/R* of the magma at the
+            // optimum. Past it all the magma meets the water and fragments as the work allows, η(R)/η(R*). Both are
+            // closures (flag). Under standing water the jet mixes with it over h_m = 6 W (SubmarineJet): the share d / h_m of
+            // it mixes, evenly over the height, so its steam expands only to the water's pressure where it mixes, at the
+            // mean height of that mixing, min(d, h_m) / 2 over the vent (flag), and condenses there. The rest goes up unmixed
+            // and expands to the air at the water's surface. The share the water fragments falls with the work it can do:
+            // each expansion's share is scaled by its peak work over that of the same water let out at the air (flag; the
+            // old e^(-h/L) suppression is gone).
             double weir = weirKgPerS(c, shape.rimM(), waterDepth);
             double waterFlux = weir + aquifer;
             double ratio = waterFlux / erupted;
             o.rimWaterKgPerS = weir;
-            MagmaWater.Conditions at = waterConditions(in, m, env, ambient, weir, aquifer).quantised();
-            MagmaWater.Peak peak = MagmaWater.peak(at);
-            double wet = 0, engaged = 0;
-            MagmaWater.Mix mix = null;
-            if (peak.conversion() > 0) {
-                double mixed = Math.max(ratio, peak.ratio());
-                mix = MagmaWater.mix(mixed, at);
-                wet = Math.min(1, ratio < peak.ratio() ? ratio / peak.ratio() : mix.conversion() / peak.conversion())
-                        * Math.exp(-waterDepth / c.waterSuppressionDepthM);
-                engaged = mixed; // kg of water per kg of the wet magma
+            double width = 2 * r, mixing = SubmarineJet.mixedShare(width, waterDepth);
+            Wet[] parts = new Wet[mixing > 0 ? 2 : 1];
+            parts[0] = Wet.of(ratio, waterConditions(in, m, env, ambient, weir, aquifer, env.air().pressurePa()).quantised(), 1 - mixing, null);
+            if (mixing > 0) {
+                double mixedAtM = Math.min(waterDepth, SubmarineJet.mixingHeightM(width)) / 2;
+                double mixedPa = env.air().pressurePa() + c.waterDensityKgPerM3 * g * (waterDepth - mixedAtM);
+                parts[1] = Wet.of(ratio, waterConditions(in, m, env, ambient, weir, aquifer, mixedPa).quantised(), mixing, parts[0].peak());
             }
+            double wet = parts[0].share();
+            if (mixing > 0) wet = parts[0].weight() * parts[0].share() + parts[1].weight() * parts[1].share();
             double dry = 1 - wet;
             lava *= dry;
             dome *= dry;
@@ -383,20 +406,38 @@ public final class Conduit {
             columnGas += wetKg * carriedGas;
             o.wetKgPerS = wetKg;
             o.waterMagmaRatio = ratio;
-            if (mix != null && wetKg > 0) {
+            if (wetKg > 0) {
                 // the water leaves its expansion part condensed (liquid) and part steam, at the expanded temperature; the
                 // fragments it left stay at the equilibrium temperature, their gas with them (lumped)
-                double water = wetKg * engaged;
-                columnWater = water * mix.condensedShare();
-                columnSteam = water - columnWater;
-                double cs = c.clastHeatCapacityJPerKgK, cv = Column.C_VAPOUR;
-                double heat = cs * (magmatic * (1 - carriedGas) * m.temperatureK() + wetKg * (1 - carriedGas) * mix.temperatureK())
-                        + cv * (magmaticGas * m.temperatureK() + wetKg * carriedGas * mix.temperatureK() + columnSteam * mix.expandedK());
-                double capacity = cs * column * (1 - carriedGas) + cv * (columnGas + columnSteam);
-                if (capacity > 0) columnTemperature = heat / capacity;
-                o.wetWorkW = wetKg * peak.conversion() * at.magmaHeatCapacity() * (at.magmaK() - at.waterK());
-                o.steamPressurePa = mix.pressurePa();
-                o.steamTemperatureK = mix.temperatureK();
+                double fragmentsHeat = 0, gasHeat = 0, steamHeat = 0, work = 0, pressure = 0, temperature = 0, weighed = 0;
+                for (Wet part : parts) {
+                    if (part.mix() == null) continue;
+                    double kg = parts.length == 1 ? wetKg : erupted * part.weight() * part.share();
+                    if (!(kg > 0)) continue;
+                    MagmaWater.Mix mix = part.mix();
+                    MagmaWater.Conditions at = part.at();
+                    double water = kg * part.engaged(), liquid = water * mix.condensedShare(), steam = water - liquid;
+                    columnWater += liquid;
+                    columnSteam += steam;
+                    fragmentsHeat += kg * (1 - carriedGas) * mix.temperatureK();
+                    gasHeat += kg * carriedGas * mix.temperatureK();
+                    steamHeat += steam * mix.expandedK();
+                    work += kg * part.peak().conversion() * at.magmaHeatCapacity() * (at.magmaK() - at.waterK());
+                    pressure += kg * mix.pressurePa();
+                    temperature += kg * mix.temperatureK();
+                    weighed += kg;
+                }
+                if (weighed > 0) {
+                    double cs = c.clastHeatCapacityJPerKgK, cv = Column.C_VAPOUR;
+                    double heat = cs * (magmatic * (1 - carriedGas) * m.temperatureK() + fragmentsHeat)
+                            + cv * (magmaticGas * m.temperatureK() + gasHeat + steamHeat);
+                    double capacity = cs * column * (1 - carriedGas) + cv * (columnGas + columnSteam);
+                    if (capacity > 0) columnTemperature = heat / capacity;
+                    o.wetWorkW = work;
+                    // one part: its own equilibrium as it is; two: their mean by the magma each fragments
+                    o.steamPressurePa = parts.length == 1 ? parts[0].mix().pressurePa() : pressure / weighed;
+                    o.steamTemperatureK = parts.length == 1 ? parts[0].mix().temperatureK() : temperature / weighed;
+                }
             }
         }
         o.columnKgPerS = column;
@@ -405,8 +446,6 @@ public final class Conduit {
         // clots blown by the air at the jet's speed, cooled by that air (flags: the whole jet speed as the clots' slip
         // against the air, as at the jet's edge; the glass transition as where they are solid; one surface tension).
         if (glass > 0) {
-            double[] air = new double[5];
-            env.air().at(0, air);
             double airC = air[0] - 273.15;
             double ratio = Filament.freezeOverBreak(jetSpeed, air[2], rho, o.exitViscosityPaS, c.thermalDiffusivityM2PerS,
                     Filament.SURFACE_TENSION_N_PER_M, m.temperatureC(), Magma.glassTransitionC(m.silicaWt(), o.residualWaterWt), airC);
@@ -459,7 +498,83 @@ public final class Conduit {
         o.ascentSpeedMPerS = speed;
         o.drivingPressurePa = drive;
         o.drainM3PerS = erupted / rho;
+        // under standing water the column's jet first goes through the water (Head & Wilson 2003): the vent's width is the
+        // pipe's diameter or the slot's width, the water at the air's temperature over it (flag, as for the magma's water)
+        if (waterDepth > 0) submerge(o, c, 2 * r, waterDepth, ambient, air[0], rho);
         return o;
+    }
+
+    /**
+     * The column's jet through the water standing {@code depthM} over the vent ({@link SubmarineJet}). Of what leaves the vent
+     * for the column, the share d / h_m mixes with the water: its steam condenses and its CO2, sulfur gases and halogens
+     * dissolve (flag: all of them, as Head &amp; Wilson have it for CO2); they go into the water, not the air, and are booked
+     * there ({@link VentOutput#dissolvedKgPerS}). The rest goes up as it left the vent. The mixed share rises to h_f: past
+     * the surface it goes on into the air from there at √(u² − 2 g d), wet and at the mixed temperature; short of it, it is
+     * the submarine fountain, whose mass falls back as density currents (booked with {@link VentOutput#pdcKgPerS}). The
+     * column then starts at the surface with what passed it: its speed the passing shares' root mean square by mass, its
+     * temperature theirs by heat capacity (flags). The steam's density at the vent is an ideal gas's.
+     */
+    private static void submerge(VentOutput o, ConduitConfig c, double widthM, double depthM, double ambientPa, double waterK, double rockDensity) {
+        double up = o.columnKgPerS;
+        if (!(up > 0)) return;
+        double x = Math.clamp(o.exitGasFraction, 0, 1);
+        double solids = up * (1 - x), gas = Math.max(0, o.columnGasKgPerS), steam = Math.max(0, o.columnSteamKgPerS),
+                liquid = Math.max(0, o.columnWaterKgPerS);
+        double vapour = gas + steam, total = solids + vapour + liquid, t = o.columnTemperatureK, uv = o.columnSpeedMPerS;
+        double volume = solids / rockDensity + vapour * Magma.WATER_GAS_CONSTANT * t / ambientPa + liquid / c.waterDensityKgPerM3;
+        if (!(total > 0 && volume > 0)) return;
+        SubmarineJet.Mixed jet = SubmarineJet.mix(total / volume, uv, t, vapour / total, 0, liquid / total, rockDensity,
+                c.clastHeatCapacityJPerKgK, ambientPa, c.waterDensityKgPerM3, waterK);
+        double mixing = SubmarineJet.mixedShare(widthM, depthM), keep = 1 - mixing;
+        double surface = jet.surfaceSpeedMPerS(depthM);
+        boolean passes = surface > 0;
+        o.submarineMixedKgPerS = mixing * up;
+        o.submarineRiseM = jet.riseM();
+        o.submarineTemperatureK = jet.temperatureK();
+        o.submarineDensityKgPerM3 = jet.densityKgPerM3();
+
+        // the mixed share's gas goes into the water: of each species the share the column's gas carries (as the buoyant share
+        // reads it, VentOutput.buoyantGasShare), times the share that mixed
+        double carried = o.h2oKgPerS > 0 ? Math.clamp(gas / o.h2oKgPerS, 0, 1) : 0, f = mixing * carried;
+        o.dissolvedH2oKgPerS = o.h2oKgPerS * f;
+        o.dissolvedCo2KgPerS = o.co2KgPerS * f;
+        o.dissolvedSo2KgPerS = o.so2KgPerS * f;
+        o.dissolvedH2sKgPerS = o.h2sKgPerS * f;
+        o.dissolvedHclKgPerS = o.hclKgPerS * f;
+        o.dissolvedHfKgPerS = o.hfKgPerS * f;
+        o.h2oKgPerS -= o.dissolvedH2oKgPerS;
+        o.co2KgPerS -= o.dissolvedCo2KgPerS;
+        o.so2KgPerS -= o.dissolvedSo2KgPerS;
+        o.h2sKgPerS -= o.dissolvedH2sKgPerS;
+        o.hclKgPerS -= o.dissolvedHclKgPerS;
+        o.hfKgPerS -= o.dissolvedHfKgPerS;
+        o.dissolvedKgPerS = o.dissolvedH2oKgPerS + o.dissolvedCo2KgPerS + o.dissolvedSo2KgPerS + o.dissolvedH2sKgPerS + o.dissolvedHclKgPerS
+                + o.dissolvedHfKgPerS;
+        o.gasKgPerS = o.h2oKgPerS + o.co2KgPerS + o.so2KgPerS + o.h2sKgPerS + o.hclKgPerS + o.hfKgPerS;
+
+        // what goes on up from the surface: the unmixed share as it was, and the mixed share where it passes
+        double mixedKg = mixing * total * (1 + jet.entrainedKgPerKg());
+        double column = keep * up + (passes ? mixing * up : 0);
+        double water = keep * liquid + (passes ? mixedKg - mixing * solids : 0);
+        double unmixedKg = keep * total, passedKg = passes ? mixedKg : 0;
+        double cs = c.clastHeatCapacityJPerKgK, cv = Column.C_VAPOUR, cw = Column.C_WATER;
+        double hot = keep * (cs * solids + cv * vapour + cw * liquid), cold = passes ? cs * mixing * solids + cw * (water - keep * liquid) : 0;
+        if (hot + cold > 0) o.columnTemperatureK = (hot * t + cold * jet.temperatureK()) / (hot + cold);
+        o.columnSpeedMPerS = unmixedKg + passedKg > 0 ? Math.sqrt((unmixedKg * uv * uv + passedKg * surface * surface) / (unmixedKg + passedKg)) : 0;
+        o.columnGasKgPerS = keep * gas;
+        o.columnSteamKgPerS = keep * steam;
+        o.columnWaterKgPerS = water;
+        double passing = column / up;
+        o.columnGlassKgPerS *= passing;
+        o.columnHairKgPerS *= passing;
+        o.wetSurfacedKgPerS = o.wetKgPerS * passing;
+        o.columnKgPerS = column;
+        o.ashKgPerS = column;
+        if (!passes && mixing > 0) {
+            o.submarineFountainKgPerS = mixing * up;
+            o.submarineRunoutM = jet.runoutM();
+            o.pdcKgPerS += o.submarineFountainKgPerS;
+        }
     }
 
     /**
@@ -473,7 +588,7 @@ public final class Conduit {
         double up = o.columnKgPerS;
         o.column = null;
         o.plumeHeightM = o.neutralHeightM = 0;
-        o.pdcKgPerS = o.domeCollapseKgPerS;
+        o.pdcKgPerS = o.domeCollapseKgPerS + o.submarineFountainKgPerS;
         o.ashKgPerS = o.glassKgPerS = o.hairKgPerS = 0;
         if (!(up > Column.MIN_SOURCE_KG_PER_S)) {
             o.pdcKgPerS += Math.max(0, up); // a trace too small to rise: it settles with the flows
@@ -530,14 +645,31 @@ public final class Conduit {
     }
 
     /**
+     * The water's work under one expansion: its conditions, their peak and mix at the present ratio, and the share of the
+     * magma it fragments (0 where it does no work). {@code weight} is the share of the jet it stands for; {@code air} the peak
+     * of the same water let out at the air, against which the share is scaled (null: this is that one).
+     */
+    private record Wet(MagmaWater.Conditions at, MagmaWater.Peak peak, MagmaWater.Mix mix, double share, double engaged, double weight) {
+        static Wet of(double ratio, MagmaWater.Conditions at, double weight, MagmaWater.Peak air) {
+            MagmaWater.Peak peak = MagmaWater.peak(at);
+            if (!(peak.conversion() > 0)) return new Wet(at, peak, null, 0, 0, weight);
+            double mixed = Math.max(ratio, peak.ratio());
+            MagmaWater.Mix mix = MagmaWater.mix(mixed, at);
+            double share = Math.min(1, ratio < peak.ratio() ? ratio / peak.ratio() : mix.conversion() / peak.conversion());
+            if (air != null) share *= air.conversion() > 0 ? Math.min(1, peak.conversion() / air.conversion()) : 0;
+            return new Wet(at, peak, mix, share, mixed, weight); // engaged: kg of water per kg of the wet magma
+        }
+    }
+
+    /**
      * What the external water meets the magma at ({@link MagmaWater}). The standing water mixes at the hydrostatic pressure
      * over the vent; the groundwater at the lithostatic pressure where it enters, the middle of the wetted length
      * ({@link VentEnvironment#aquiferDepthM}, else of the conduit). With both, the pressure is their mean by mass (flag).
      * The water is at the air's temperature over the vent (flag: the ground's own temperature is left out); the magma's
-     * heat capacity is the clasts'. The water expands to the air's pressure.
+     * heat capacity is the clasts'. The water expands to {@code expandPa}: the air's, or under standing water the vent's.
      */
     static MagmaWater.Conditions waterConditions(ConduitInput in, Magma m, VentEnvironment env, double ambientPa, double weirKgPerS,
-                                                 double aquiferKgPerS) {
+                                                 double aquiferKgPerS, double expandPa) {
         ConduitConfig c = in.config();
         double depth = env.aquiferDepthM();
         if (!(depth == depth)) depth = in.lengthM() / 2;
@@ -546,12 +678,13 @@ public final class Conduit {
         double pressure = total > 0 ? (weirKgPerS * ambientPa + aquiferKgPerS * ground) / total : env.waterDepthM() > 0 ? ambientPa : ground;
         double[] air = new double[5];
         env.air().at(0, air);
-        return new MagmaWater.Conditions(m.temperatureK(), c.clastHeatCapacityJPerKgK, air[0], pressure, env.air().pressurePa());
+        return new MagmaWater.Conditions(m.temperatureK(), c.clastHeatCapacityJPerKgK, air[0], pressure, expandPa);
     }
 
     /**
      * The water/magma mass ratio of most work for this conduit's magma in these surroundings ({@link MagmaWater#peak}): the
-     * groundwater's where none stands over the vent, else the standing water's and the groundwater's by their present inflow.
+     * groundwater's where none stands over the vent, else the standing water's and the groundwater's by their present inflow;
+     * expanded to the air (a scale for {@link StyleSolver#holds}).
      */
     public static double optimalWaterRatio(ConduitInput in, Magma m, VentEnvironment env) {
         double depth = Math.max(0, env.waterDepthM());
@@ -563,7 +696,8 @@ public final class Conduit {
             for (int i = 0; i < widths.length; i++) rim += Shape.slot(in.fissure().lengthsM()[i], widths[i], 1).rimM();
         }
         double weir = weirKgPerS(in.config(), rim, depth);
-        return MagmaWater.peak(waterConditions(in, m, env, ambient, weir, Math.max(0, env.aquiferInflowKgPerS())).quantised()).ratio();
+        return MagmaWater.peak(waterConditions(in, m, env, ambient, weir, Math.max(0, env.aquiferInflowKgPerS()), env.air().pressurePa())
+                .quantised()).ratio();
     }
 
     /** Mean speed (m/s) under a pressure gradient (Pa/m): laminar (Poiseuille) plus turbulent wall friction ({@link Shape}). */

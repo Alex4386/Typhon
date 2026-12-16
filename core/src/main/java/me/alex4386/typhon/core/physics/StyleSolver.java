@@ -50,7 +50,8 @@ public final class StyleSolver {
      * 1987, Pu'u 'O'o episodes), Strombolian phases hours to days (Rosi et al. 2013), a Vulcanian
      * explosion minutes to hours (Morrissey & Mastin 2000), a Plinian phase hours to a day (Carey &
      * Sigurdsson 1989; Cioni et al. 2015), Pelean dome collapse weeks to months (Mt Pelée 1902), dome
-     * growth months to years (Sherrod et al. 2008).
+     * growth months to years (Sherrod et al. 2008). A Surtseyan phase weeks to months: Surtsey's explosive phase ran about five
+     * months from November 1963 (Thorarinsson 1967, **verify**); about 30 days.
      */
     public static double typicalDurationS(Style style) {
         return switch (style) {
@@ -60,6 +61,7 @@ public final class StyleSolver {
             case PLINIAN -> 12 * HOUR_S;
             case PELEAN -> 30 * DAY_S;
             case LAVA_DOME -> 365 * DAY_S;
+            case SURTSEYAN -> 30 * DAY_S;
         };
     }
 
@@ -89,7 +91,8 @@ public final class StyleSolver {
      * Mastin 2000; Mastin et al. 2009; verify). Plinian columns, 1e6 to 1e9 (Carey & Sigurdsson 1989;
      * verify). Pelean, vigorous dome growth that collapses, 4 to 40 m³/s of dense lava at 2600 kg/m³
      * (Soufrière Hills 1997, Sparks et al. 1998; verify). Dome growth, 0.5 to 6 m³/s (Mount St Helens
-     * 2004–2006, Sherrod et al. 2008) at 2600 kg/m³.
+     * 2004–2006, Sherrod et al. 2008) at 2600 kg/m³. Surtseyan, 1e4 to 1e6: about 1e5 at Surtsey, its tephra over its
+     * explosive phase (Thorarinsson 1967, **verify**; an estimate, flagged).
      */
     public static double[] observedMassRateKgPerS(Style style) {
         return switch (style) {
@@ -99,6 +102,7 @@ public final class StyleSolver {
             case PLINIAN -> new double[] {1e6, 1e9};
             case PELEAN -> new double[] {4 * DOME_DENSITY, 40 * DOME_DENSITY};
             case LAVA_DOME -> new double[] {0.5 * DOME_DENSITY, 6 * DOME_DENSITY};
+            case SURTSEYAN -> new double[] {1e4, 1e6};
         };
     }
 
@@ -145,6 +149,8 @@ public final class StyleSolver {
         boolean wet = env.waterDepthM() > 0 || env.aquiferInflowKgPerS() > 0;
         if (cause == Cause.PHREATOMAGMATIC && !wet)
             return new Infeasible("no water reaches this vent", "standing water over the vent, or groundwater entering the conduit");
+        if (target == Style.SURTSEYAN && !(env.waterDepthM() > 0))
+            return new Infeasible("no water stands over this vent", "a vent under standing water, shallow enough for its jet to reach the surface");
         Point best = null, nearest = null;
         double startMelt = 1 - Math.clamp(start.crystalFraction(), 0, 1);
         double[] silicas = at.fixedMagma() ? new double[] {start.silicaWt()} : SILICA;
@@ -343,6 +349,8 @@ public final class StyleSolver {
                     + " Pa s at the vent): more silica, cooler, or drier";
             case HAWAIIAN, STROMBOLIAN -> "fluid magma (below " + (int) EruptionClassifier.VISCOUS_MAGMA_PA_S
                     + " Pa s at the vent): less silica, hotter";
+            case SURTSEYAN -> "magma fragmented by the water and a jet that carries it through the water into the air: shallower water"
+                    + " over the vent, or a faster jet";
         };
         if (at.fixedMagma()) needed = "a different magma; this body's is not rewritten. It would take " + needed;
         return new Infeasible("no admissible configuration erupts as " + target + (cause == null ? "" : " (" + cause + ")")

@@ -311,8 +311,6 @@ public final class Settings {
             "Stress at which melt breaks like glass instead of flowing");
     public static final Setting CONDUIT_DOME_VISCOSITY = conduit("domeViscosity", 1, 1e20, 1e9, "Pa·s",
             "Lava viscosity at which it piles up as a dome instead of flowing away");
-    public static final Setting CONDUIT_WATER_SUPPRESSION_DEPTH = conduit("waterSuppressionDepth", 0.1, 10_000, 60, "m",
-            "Water depth over which its pressure suppresses steam explosions");
 
     public static final Setting CLAST_ASH_MEDIAN = clast("ashMedian", 1e-7, 1, 5e-4, "m",
             "Median size of brittle ash fragments before the gas correction");

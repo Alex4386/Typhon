@@ -4789,6 +4789,43 @@ As built, P14 (2026-12-17): the step as a whole.
   - Steps: P15a the submerged jet; P15b products of a submerged vent and the cone that
     emerges; P15c rafts in core; P15d hosts; P15e as built.
 
+As built, P15a (2026-12-17): the submerged jet.
+
+- New `physics/SubmarineJet` (Head & Wilson 2003 section 2.5, read):
+  - Mixing over h_m = 6 W to 5/2 W; eq. 17 generalised to liquid water in the jet; u by
+    momentum (eq. 19); T_e by enthalpy (eq. 20) with IF97; rise h_f = u² / 2g.
+  - Water shallower than h_m mixes into d / h_m of the jet (closure).
+  - `SubmarineJetTest` reproduces Table 5(a) and 5(b) within their rounding.
+  - Their T_e at 50 m in (a), 5 °C, is not what their eq. 20 gives: about 3 °C, by hand too.
+- `Conduit`:
+  - Under standing water the column's jet goes through the water. The unmixed share goes up as
+    it was. The mixed share passes the surface at √(u² − 2 g d), or falls back as the
+    submarine fountain.
+  - The fountain is booked with the density currents, so the mass books close. Its run-out
+    (about 2 h_f) is on `VentOutput`; P15b lands it.
+  - The mixed share's steam condenses and its CO2, SO2, H2S, HCl and HF dissolve. They leave
+    the gas fluxes and are booked as `dissolved*` on `VentOutput`.
+  - The wet share's `e^(−h/L)` and `conduit.waterSuppressionDepth` are deleted.
+- `MagmaWater`: no work where the water is let out at 16.53 MPa or more. A pressure at that
+  cap stays there when quantised again (it was rounded below it).
+- `Plumbing`: the column's air starts at the water's surface over the vent.
+- `EruptionClassifier`: a `SURTSEYAN` style, named where at least half the mass is fragmented by
+  water and carried through standing water into the air. The plugin's `VolcanoEruptStyle` has
+  it too; guided mode can ask for it under standing water.
+- Deviations from the plan (owner decisions):
+  - The plan let all the water's steam expand to the vent's pressure. The standing water mixes
+    at that same pressure, so it would do no work at any depth: no Surtseyan eruption at all.
+  - Built instead: the mixed share's steam expands to the water's pressure at the mean height
+    where it mixes, min(d, h_m) / 2; the unmixed share's to the air at the surface.
+  - The share the water fragments is scaled by its peak work over that of the same water let
+    out at the air. Without it, any trace of work fragments as much as at the surface, since
+    the share is normalised by its own peak.
+  - The constant-volume mix (P14a, **verify**) would give work at the vent's own pressure. If
+    the owner takes it, the mean mixing height can go.
+- Results: a basaltic vent under 8 m stays phreatomagmatic (wet share 0.54 over the
+  eruption, 0.44 had the mixed share no work). Under 30 m the weir floods it. Under 500 m it
+  is quiet. A 4 wt% basalt under 400 m rises to about 195 m and falls back.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.

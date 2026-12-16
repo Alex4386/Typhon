@@ -1518,7 +1518,8 @@ final class CoarseSprint {
      */
     private void record(ConduitInput in, Magma magma, VentEnvironment env, double startPa, double endPa, double erupted, int ventY, double radius) {
         me.alex4386.typhon.core.physics.VentOutput rep = Conduit.solve(in, magma, startPa, env);
-        double lava = 0, dome = 0, bomb = 0, hot = 0, burst = 0, ash = 0, ashSolids = 0, pdc = 0, pdcSolids = 0, wet = 0, perVolumeS = 0, top = rep.plumeHeightM;
+        double lava = 0, dome = 0, bomb = 0, hot = 0, burst = 0, ash = 0, ashSolids = 0, pdc = 0, pdcSolids = 0, wet = 0, surfaced = 0, perVolumeS = 0,
+                top = rep.plumeHeightM;
         // the output whose collapse stands for the eruption's: of the opening and the samples, the one that collapsed most
         me.alex4386.typhon.core.physics.VentOutput collapse = rep.pdcSolidsKgPerS() > 0 ? rep : null;
         int n = 0;
@@ -1538,6 +1539,7 @@ final class CoarseSprint {
             pdcSolids += o.pdcSolidsKgPerS() / m;
             if (o.pdcSolidsKgPerS() > (collapse == null ? 0 : collapse.pdcSolidsKgPerS())) collapse = o;
             wet += o.wetKgPerS / m;
+            surfaced += o.wetSurfacedKgPerS / m;
             double q = o.drainM3PerS > 0 ? o.drainM3PerS : m / magma.density();
             perVolumeS += 1 / q;
             top = Math.max(top, o.plumeHeightM);
@@ -1556,6 +1558,7 @@ final class CoarseSprint {
             pdc = rep.pdcKgPerS / m;
             pdcSolids = rep.pdcSolidsKgPerS() / m;
             wet = rep.wetKgPerS / m;
+            surfaced = rep.wetSurfacedKgPerS / m;
             perVolumeS = rep.drainM3PerS > 0 ? 1 / rep.drainM3PerS : 0;
             n = 1;
         }
@@ -1564,7 +1567,8 @@ final class CoarseSprint {
         double durationS = erupted / n * perVolumeS;
         // named as the classifier names a live vent: the fall-back estimated to land hot counts as lava; the record keeps
         // the effused lava and all that was thrown, which the launcher lands (AgedProducts)
-        EruptionClassifier.Style style = EruptionClassifier.style(sum, lava + hot, dome, Math.max(0, bomb - hot), burst, ash, pdc, rep.exitViscosityPaS, top);
+        EruptionClassifier.Style style = EruptionClassifier.style(sum, lava + hot, dome, Math.max(0, bomb - hot), burst, ash, pdc, surfaced,
+                rep.exitViscosityPaS, top);
         if (style == null) style = EruptionClassifier.style(rep);
         Plumbing.AgedEruption e = new Plumbing.AgedEruption(ageAtStartS + doneS, erupted, style, "main", p.site.x, ventY, p.site.z, magma.silicaWt(),
                 (lava + dome) * f, bomb * f, ashSolids * f, pdcSolids * f, wet * f, env.waterDepthM(), top, durationS, true);
