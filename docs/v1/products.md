@@ -4257,7 +4257,8 @@ Walls as built (2026-12-16, step "walls-spence"):
     volcanic masonry 20–26 kPa (600 mm walls). A range is taken at its middle (flag).
   - Blocks by id: wooden doors; terracotta of every colour, glazed too; tuff, polished and
     chiseled tuff, tuff bricks; basalt, polished and smooth basalt. Full blocks only. The mapping
-    is a judgement (flag).
+    is a judgement, confirmed by the owner on 2026-12-17 (bricks, blackstone and concrete keep
+    standing).
   - Glass keeps its own rule (`Glass`).
   - A door shows its broad sides, by its facing and whether it is open. Masonry shows every side.
 - `Windows` entries carry the class (3 bits) beside the faces; `Windows.kind`.
@@ -4384,7 +4385,7 @@ Open owner questions:
 - Should harm wait for the drawn front when `display.pdcTimeScale` slows the drawing, as
   `display.bombLandingWait` does for bombs? Now it does not.
 - Walls: doors, terracotta, tuff and basalt now break by Spence et al. 2005 Table 7. The
-  block-to-class mapping is a judgement (see "Walls as built"). Other walls and every roof stand
+  block-to-class mapping is a judgement (see "Walls as built"), owner confirmed on 2026-12-17. Other walls and every roof stand
   until Spence et al. 2004 and Zuccaro et al. 2008 are read.
 - The species height table (oak 25 m, spruce 35 m, jungle 40 m and so on) is typical heights of
   the genera, not from a source yet.
