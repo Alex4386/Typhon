@@ -3988,6 +3988,9 @@ Review fixes after P13 (2026-12-16):
   kept for 5 s. The Paper tree probe reads only owned blocks. Panes' faces are told again on
   the next tick, after the game updates their shapes, across chunk borders too. Paper's WRECK
   drops nothing, as Fabric's: the glass is in the deposit.
+- Since the review, the changed column and its four neighbours are gathered in a set (Paper: one
+  set and one task per chunk; Fabric: per level), so a column is read once a tick however many
+  marks changed. An explosion of 2000 marks no longer queues 8000 tasks.
 - The mod's PDC state is found by tiles, nearest first, and is sent again unchanged every
   `PDC_REFRESH_TICKS`, before the mod drops it as stale.
 
