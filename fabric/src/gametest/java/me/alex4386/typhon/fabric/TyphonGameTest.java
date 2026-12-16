@@ -402,7 +402,11 @@ public class TyphonGameTest {
      * fountain is thrown whole (P10a), so this is the lava a fissure feeds. The segments are put on a manual
      * conduit here (by reflection: the core lays them out from a dike or a fissure vent's record).
      */
-    @GameTest
+    // In a dimension of its own (a copy of the test world's flat overworld, added in the gametest data's
+    // flat_all_dimensions preset): what the fountain leaves outlives the test. Its tephra is still being
+    // booked over the next thousands of ticks (bombs reach about 2 km), its ash is in the air, and its
+    // magma stays in the world's cells, where the nearest volcano takes it as its own, however far away.
+    @GameTest(dimension = "typhon-test:fissure")
     public void aFissureFeedsLavaAtEachSegment(GameTestHelper helper) throws ReflectiveOperationException {
         ServerLevel level = helper.getLevel();
         MinecraftServer server = level.getServer();
@@ -768,7 +772,10 @@ public class TyphonGameTest {
                 + ", wall checks " + runtime.express.wallChecks + ", open " + runtime.express.openSections() + " of " + runtime.express.trackedSections());
         helper.assertTrue(TyphonMod.holdsLava(level, hole), "and what came out is held like the body");
         helper.assertTrue(volcano.core.plumbing.flows().size() == 1 && volcano.core.plumbing.flows().get(0).blocks.size() == 1,
-                "one block of one outflow: " + volcano.core.plumbing.flows().size());
+                "one block of one outflow: " + volcano.core.plumbing.flows().size() + " " + volcano.core.plumbing.flows().stream()
+                        .map(TyphonGameTest::describe).toList()
+                        + "; our body #" + reservoir + ", the hole at " + hole + "; bodies " + volcano.core.plumbing.reservoirs().stream()
+                        .map(r -> "#" + r.id + " " + r.cells() + " cells at " + r.centreX + " " + r.centreM + " " + r.centreZ).toList());
         helper.assertTrue(level.getBlockState(hole.east()).is(Blocks.STONE) && level.getBlockState(hole.above()).is(Blocks.STONE),
                 "it fills the hole and takes no rock: " + level.getBlockState(hole.east()));
 
@@ -861,6 +868,17 @@ public class TyphonGameTest {
             level.setBlock(pos, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
         pump(reopened, 4);
         helper.succeed();
+    }
+
+    /** A cavity flow for a failure message: the body that feeds it and the blocks it filled. */
+    private static String describe(me.alex4386.typhon.core.plumbing.CavityFlow flow) {
+        StringBuilder s = new StringBuilder("feed " + flow.feedKind + "#" + flow.feedId + " blocks");
+        for (int i = 0; i < flow.blocks.size(); i++) {
+            long b = flow.blocks.getLong(i);
+            s.append(' ').append(me.alex4386.typhon.core.plumbing.CavityFlow.x(b)).append(',')
+                    .append(me.alex4386.typhon.core.plumbing.CavityFlow.y(b)).append(',').append(me.alex4386.typhon.core.plumbing.CavityFlow.z(b));
+        }
+        return s.toString();
     }
 
     /** One block placed the way Geothermal writes its features (BlockWriter class FEATURE): with block updates. */

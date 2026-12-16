@@ -77,7 +77,10 @@ public class AshFogGameTest {
             }
             step(server, runtime);
             ClientboundChunksBiomesPacket painted = biomes(link.sent, cx, cz);
-            helper.assertTrue(painted != null, "the player's chunk was sent painted");
+            helper.assertTrue(painted != null, "the player's chunk was sent painted: " + link.sent.size() + " packets sent, the air "
+                    + runtime.view().air(cx, cz).fogLevel() + ", the viewer " + (runtime.displays.find(player.getUUID()) != null)
+                    + ", the runtime open " + !runtime.closed() + " and the dimension's " + (TyphonMod.dimension(level).runtime() == runtime)
+                    + ", painted level " + (FabricAshFog.painter(player.getUUID()) == null ? "none" : FabricAshFog.painter(player.getUUID()).level(cx, cz)));
             helper.assertTrue(FabricAshFog.painter(player.getUUID()).level(cx, cz) == 2, "and is known to be at level 2");
             LevelChunk chunk = level.getChunk(cx, cz);
             int surface = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, origin.getX() & 15, origin.getZ() & 15) + 1;

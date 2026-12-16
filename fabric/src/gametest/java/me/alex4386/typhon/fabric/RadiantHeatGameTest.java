@@ -119,7 +119,12 @@ public class RadiantHeatGameTest {
             while (!(TyphonMod.holdsLava(level, new BlockPos(x - 1, y + 1, z)) && TyphonMod.holdsLava(level, new BlockPos(x + 1, y + 1, z)))
                     && System.nanoTime() < end) second(server, level, runtime);
             helper.assertTrue(TyphonMod.holdsLava(level, new BlockPos(x - 1, y + 1, z)) && TyphonMod.holdsLava(level, new BlockPos(x + 1, y + 1, z)),
-                    "the vent's lava fills the channel: " + volcano.lava().stats());
+                    "the vent's lava fills the channel: " + volcano.lava().stats() + "; west " + level.getBlockState(new BlockPos(x - 1, y + 1, z))
+                            + " " + volcano.lava().thicknessM(x - 1, z) + " m, east " + level.getBlockState(new BlockPos(x + 1, y + 1, z)) + " "
+                            + volcano.lava().thicknessM(x + 1, z) + " m, vent " + volcano.lava().thicknessM(x, z) + " m at " + x + " " + y + " " + z
+                            + ", the floor read " + runtime.reads.floorY(x - 1, z, -9999) + " " + runtime.reads.floorY(x, z, -9999) + " "
+                            + runtime.reads.floorY(x + 1, z, -9999) + ", pending writes " + runtime.writes.pending()
+                            + ", the volcano's dimension open " + (TyphonMod.dimension(level).runtime() == runtime));
 
             // switched off: no answer, no harm, no fire
             for (int i = 0; i < 5; i++) second(server, level, runtime);
@@ -167,7 +172,11 @@ public class RadiantHeatGameTest {
             helper.assertTrue(hurt, "the pig takes typhon:radiant_heat damage: " + pig.getHealth() + " of " + before + ", last "
                     + pig.getLastDamageSource());
             helper.assertTrue(burning, "the plank is set alight on its face to the lava: " + level.getBlockState(fire) + ", "
-                    + runtime.radiant.ignition.posted + " posted");
+                    + runtime.radiant.ignition.posted + " posted; " + runtime.radiant.scans + " scans, " + runtime.radiant.ignition.passes
+                    + " passes, " + runtime.radiant.ignition.overflowed + " overflowed, last candidates " + runtime.radiant.lastCandidates
+                    + ", the plank's face now " + runtime.radiant.candidateFlux(plank.getX(), plank.getY(), plank.getZ()) + ", the plank "
+                    + level.getBlockState(plank) + ", the campfire " + level.getBlockState(campfire) + ", raining " + level.isRaining()
+                    + ", clock " + runtime.clockS() + " s, " + volcano.lava().stats());
         } finally {
             runtime.settings.set(Settings.EFFECTS_RADIANT_HARM, Settings.INHERIT);
             runtime.settings.set(Settings.EFFECTS_RADIANT_IGNITION, Settings.INHERIT);
