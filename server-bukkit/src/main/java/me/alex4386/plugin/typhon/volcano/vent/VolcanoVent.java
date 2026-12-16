@@ -75,8 +75,6 @@ public class VolcanoVent {
     public VolcanoVentCaldera caldera = new VolcanoVentCaldera(this);
     public VolcanoLandslide landslide = new VolcanoLandslide(this);
 
-    public VolcanoVentSurtseyan surtseyan = new VolcanoVentSurtseyan(this);
-
     public boolean enableSuccession = true;
     public double successionProbability = 0.05;
     public double successionTreeProbability = 0.05;
