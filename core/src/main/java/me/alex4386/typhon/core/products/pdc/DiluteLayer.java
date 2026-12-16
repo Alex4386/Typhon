@@ -56,21 +56,43 @@ public final class DiluteLayer {
     /**
      * Kelfoun et al. 2017's fit to Merapi 26 October 2010 (Table 1, read), one calibration (flag): turbulent drag a2,
      * entrainment a3 (kg s² m⁻⁵) and the density ρm of the mixture leaving the dense layer (kg/m³). Fitted with T₀ 5 kPa
-     * and a1 0.01 ({@link DenseLayer#RETARDING_STRESS_PA}, {@link DenseLayer#VELOCITY_COEFF}), dp 0.25 mm and their settling
-     * drag Cd 32 ({@link #SETTLING_DRAG}), which the solver no longer uses (flag: the set was fitted with it). The 5 November
-     * fit (a2 0.3, a3 6.6e-4, Cd 25, ρm 8, T₀ 2.5 kPa) is the other; the paper knows no physical cause for the difference.
+     * at ρd 1600 and a1 0.01 ({@link DenseLayer#RETARDING_STRESS_PA}, {@link DenseLayer#FITTED_DENSITY},
+     * {@link DenseLayer#VELOCITY_COEFF}), ρp 2400, ρg 0.64, dp 0.25 mm and their settling drag Cd 32 ({@link #SETTLING_DRAG}).
+     * The 5 November fit (a2 0.3, a3 6.6e-4, Cd 25, ρm 8, T₀ 2.5 kPa) is the other; the paper knows no physical cause for the
+     * difference.
+     *
+     * <p>They fitted a surge with no air taken in, isothermal, of one size settling at about 0.15 m/s. Here the surge takes in
+     * air (Dellino et al. 2019), heats it, and settles size classes at their terminal speeds. What of the set still holds:
+     * <ul>
+     * <li>a3 sets a mass flux, kg per m² and s, whatever the densities: it holds as it is. It was fitted to the mass of the
+     *     surge deposits, which then settled slowly and far; with terminal speeds the coarse classes settle sooner (flag).</li>
+     * <li>ρm holds as the volume the risen mixture takes; air is taken in on top of it here, which Kelfoun's ρm stood for
+     *     too (his gas "from the concentrated flow or from entrainment and heating of the atmosphere"), so part of the air
+     *     is counted twice (flag).</li>
+     * <li>a2 was fitted with no air; the air taken in at rest brakes the surge as well, so part of the braking is counted
+     *     twice (flag).</li>
+     * <li>Cd 32 does not hold: they say it may hide a density gradient, particle interactions or rising gas (thermal
+     *     buoyancy, air ingestion and heating), which the solver now has in part; it settles each class at its terminal
+     *     speed instead.</li>
+     * </ul>
+     * Refitting a2, a3 and ρm needs the Merapi elevation model and its deposit maps; not done.
      */
     public static final double SURGE_DRAG = 0.05, ENTRAINMENT = 7e-4, MIXTURE_DENSITY = 3;
     /**
      * Kelfoun et al. 2017's fitted settling drag for eq. 14 ({@link #settlingSpeed}): far above a grain's 0.47–2, it may hide
      * a density gradient, particle interactions or rising gas (their words). Kept only for that formula, which the reference
-     * cases of the Merapi fit use; the solver settles each class at its terminal velocity ({@link #terminalSpeed}).
+     * cases of the Merapi fit use; the solver settles each class at its terminal velocity ({@link #terminalSpeed}). In eq. 14
+     * only dp / Cd acts (Kelfoun 2017, Table 1 caption: its dp are for Cd 1). So the Merapi pair, 0.25 mm with Cd 32, is
+     * 7.8 µm at Cd 1, and the two-layer paper's synthetic runs (0.0625 mm at Cd 1) are 2 mm at Cd 32: a size and Cd taken
+     * from one set go together.
      */
     public static final double SETTLING_DRAG = 32;
     /** The clasts' drag coefficient where none is given: the settings' default {@code clast.drag}. */
     public static final double DEFAULT_DRAG = new me.alex4386.typhon.core.physics.ConduitConfig().clastDragCoefficient;
     /**
-     * Particle diameter (m) where no sizes are given: Kelfoun et al. 2017's 0.25 mm from the field, one class (flag).
+     * Particle diameter (m) where no sizes are given: Kelfoun et al. 2017's 0.25 mm from the field (the mean median of the
+     * 5 November surge deposits), one class (flag). A real size, so it settles at its terminal speed with the clasts' own
+     * drag, not with the fit's Cd 32.
      */
     public static final double FITTED_DIAMETER_M = 0.25e-3;
     /**

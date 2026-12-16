@@ -61,6 +61,18 @@ class DiluteLayerTest {
         assertEquals(u, qx[0] / h[0], 1e-3 * u, "the flow's speed is unchanged");
     }
 
+    /**
+     * Kelfoun et al. 2017, Merapi 5 November 2010 (a3 6.6e-4): the flow at 50 m/s on the cone loses about 80 kg/m²/s to the
+     * surge, a layer of 5 cm a second at their ρd 1600.
+     */
+    @Test
+    void merapisFlowAtFiftyMetresASecondFeedsTheSurgeEightyKgPerSquareMetreASecond() {
+        double phi = DiluteLayer.entrainmentFlux(6.6e-4, 50);
+        System.out.printf("Merapi 5 Nov: phi_m %.1f kg/m2/s at 50 m/s, %.3f m/s of a 1600 kg/m3 flow%n", phi, phi / DenseLayer.FITTED_DENSITY);
+        assertEquals(80, phi, 0.05 * 80, "about 80 kg/m2/s");
+        assertEquals(0.05, phi / DenseLayer.FITTED_DENSITY, 0.05 * 0.05, "about 5 cm a second");
+    }
+
     /** Eq. 23 of Kelfoun 2017: the speed of a steady plastic flow of volume rate q in a channel of width w (m/s). */
     static double eq23(double slopeDeg, double q, double width) {
         return q * Math.sin(Math.toRadians(slopeDeg)) * RHO * DenseLayer.G / (width * T0);
