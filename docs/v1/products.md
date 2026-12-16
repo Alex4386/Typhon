@@ -165,7 +165,8 @@ The research was written at `a81a3c0`. Corrections, checked at `bd60e593`:
   `Math.random`, no `createExplosion` in product code); new keys in settings.md; Folia threads;
   Fabric game tests with the mod and vanilla-compat. Never loosen a test, shorten simulated time
   or raise a `TickGuardTest` ceiling to pass.
-- Fabric game tests: delete `fabric/build/run/gameTest/world` before a run.
+- Fabric game tests: delete `fabric/build/run/gameTest/world` before a run. A test whose products
+  outlive it runs in a dimension of its own (`typhon-test:fissure` shows how).
 
 ## Groundwork
 
@@ -3748,6 +3749,56 @@ comes from this run's commits, so none was changed:
 - Tick guard: terrain (`Terrain.Round`, `LongSet.grow`) in "column collapse", the coarse sprint,
   express, close, "lava with radiant heat" and the save and reload rows. These engines were not
   changed in this run; the terrain overruns are in the notes from `4b4dba24` and `199c41c6`.
+
+Game tests in one batch (2026-12-17, owner decision: find why they disturb each other).
+
+The cause is `aFissureFeedsLavaAtEachSegment`. Every test of a batch runs on the first tick, one
+after the other, in a fixed grid with about 15 blocks between tests, and all share one runtime per
+dimension. When the fissure test returns, it leaves behind:
+
+- 6e10 to 9e10 kg of tephra not booked yet. The bomb field books it over about 7500 more ticks,
+  out to about 2 km (200 blocks).
+- Ash in the air (39 chunks in one run).
+- 55 000 to 110 000 m³ of magma in the world's cells. A deleted volcano's freeze cools only the
+  cells of its own domain, and a body without a volcano goes to the nearest one, however far away.
+
+The three failures follow from it:
+
+- `magmaIsDrawnHeldBreachesAndSurvivesAReload`: the fissure's magma becomes `magmatest`'s, and
+  with `effects.breach` on it breaks out into the fissure test's area. That is the second (once
+  third) outflow, 40 blocks west of the hole.
+- `AshFogGameTest`: the fissure's ash keeps the air sampled, and the step clears the level-2 air
+  the test set (the air read 0 after the step).
+- `RadiantHeatGameTest`: the channel filled with `typhon:hornfels` in one run; the other failure
+  ("the plank is set alight", 0 posted) was not traced further. Neither came back after the fix.
+
+Why it was flaky: `magmaIsDrawnHeldBreachesAndSurvivesAReload` closes and reopens the dimension.
+The tephra still waiting is not saved, so the reopen drops it. Whether it landed first depended on
+how many ticks the tests between them ran in their wall-time waits.
+
+The fix: the fissure test runs in a dimension of its own, `typhon-test:fissure`.
+
+- It is a copy of the test world's flat overworld (desert, bedrock and 67 sandstone).
+- `GameTestServer` builds its levels from the `flat_all_dimensions` preset only and ignores
+  datapack dimensions. So the gametest data overrides that preset with the vanilla three plus this
+  one.
+- Its own runtime keeps the tephra, ash and magma away from the other tests.
+
+The other isolation points from earlier checks were already handled: the tests that run over
+several ticks read the runtime fresh after a reopen, and every volcano is stopped and deleted.
+
+Before (mod mode, fresh worlds): 6 of 13 runs failed, and a batch took 20 s to 4.6 min. After, on
+fresh worlds, every run passed all 40 tests: 8 in mod mode (18 to 22 s) and 3 in
+vanilla-compatibility mode (30 to 38 s). The fissure test now runs as a batch of its own, before
+the other 39.
+
+Found on the way, in engines this step did not touch (not fixed):
+
+- `BombField`: mass waiting to be booked (`airborneKg`) is not saved, so a restart loses it.
+- `DepositGround`: in every run before the fix, the reopen set aside a `deposit.ground` region
+  ("deposits that end below their start"). The writer saves a column the reader refuses. It came
+  with the fissure's fallout and is gone with the fix, but the writer still allows it.
+- `magmaIsDrawnHeldBreachesAndSurvivesAReload` leaves `effects.breach` at 0 for the world.
 
 ### P13: PDC effects and display
 
