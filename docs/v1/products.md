@@ -3389,6 +3389,27 @@ As built: T₀ as a setting (2026-12-16, owner decision 5):
 - Below the range: Ogburn & Calder's best fits for Soufrière Hills run 2–26 kPa, and Kelfoun et
   al. 2017's 5 November set uses 2.5 kPa. The setting does not reach them.
 
+As built: test rewrites (2026-12-16, owner decision 6):
+
+- `DenseLayerTest` (`410f40d9`): the three checks that sent thin, fast entries into the dense layer
+  now use what `Pdc` sends since P12b. All 8 pass.
+  - Flat ground: a dome collapse at rest leaves 0.78 m at most and spreads symmetrically. A column
+    collapse's surge deposit, pressure and loft are symmetric too.
+  - Runout grows with volume for a dome collapse at rest on a 12° cone: 63, 190 and 668 m for
+    2e4, 2e5 and 2e6 m³ (H/L 0.12, 0.18, 0.20).
+  - Books on the lake cone: a dome collapse uses deposit, water and edge. A column collapse closes
+    its books into the surge's deposit and the loft; it lofts before the lake or the edge (the
+    entrainment failure above), so those two books are printed, not asked for.
+  - Stopping thickness on the incline, bit for bit and cost are unchanged.
+- `GuidedModeTest.anIndefiniteEruptionIsASteadyStateUntilStopped`: the drift is physics, not a bug.
+  - The recharge is fixed at the start's flow. The conduit radius follows its wall heat balance
+    (Bruce & Huppert 1989): 0.899 m, down to 0.864 m by about 7 h, then up to 0.955 m at 33 h.
+  - The feed's pressure follows with the lag of its elastic capacity, dP/dt = (q − Q(P, r)) / C:
+    up 7 % at about 22 h, back to 3.6 % above the start at 33 h. Comparing start and end
+    therefore tested where in that swing the run stopped.
+  - The check is now a bound over the run: the pressure stays within a tenth of the start (a
+    chosen test tolerance), and the radius moved both ways. Passes.
+
 ### P13: PDC effects and display
 
 - Goal: what a PDC does to trees, buildings and entities.
