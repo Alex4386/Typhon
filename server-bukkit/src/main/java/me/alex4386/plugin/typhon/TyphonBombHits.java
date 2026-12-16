@@ -69,9 +69,12 @@ final class TyphonBombHits {
             if (above.getType().isAir()) above.setType(Material.FIRE);
         }
         if (hit.breaks()) {
+            Block other = TyphonPlacedBlocks.partner(block);
+            Material otherWas = other == null ? null : other.getType();
             TyphonPlacedBlocks.set(block, false);
             block.breakNaturally();
             TyphonWorlds.changed(block);
+            TyphonPlacedBlocks.tookWith(other, otherWas);
         }
     }
 

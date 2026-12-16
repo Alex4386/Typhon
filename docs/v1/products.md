@@ -4174,6 +4174,10 @@ Walls as built (2026-12-16, step "walls-spence"):
   - A door is booked as nothing.
 - Hosts: `TyphonPlacedBlocks.glass` and `FabricPlacedBlocks.glass` report the new classes. Paper's
   WRECK plays the block's own break sound.
+  - Review fix: on Paper the game takes a door's other half (a bed's other part, a tall plant's) with
+    the half WRECK, COLLAPSE or a bomb broke, and no event says so. `TyphonPlacedBlocks.partner`
+    finds it before the break; `tookWith` clears its mark and tells the core, as Fabric's mixin does
+    for every changed block. A player's break clears both marks too. Compiles; no Paper test runs it.
 - Still standing (**verify**): stone, brick, wood, concrete, slabs, stairs, walls, iron and copper
   doors, and every roof.
 - Tests:

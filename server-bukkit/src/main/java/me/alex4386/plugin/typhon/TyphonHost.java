@@ -412,10 +412,13 @@ public final class TyphonHost implements Host {
                 if (op == Alteration.COLLAPSE) {
                     // a roof that its load broke: only a block a player placed
                     if (TyphonPlacedBlocks.get(world, xs[i], ys[i], zs[i]) && TyphonBlocks.canModifyBlock(block.getLocation())) {
+                        Block other = TyphonPlacedBlocks.partner(block);
+                        Material otherWas = other == null ? null : other.getType();
                         TyphonPlacedBlocks.set(block, false);
                         world.playSound(block.getLocation().add(0.5, 0.5, 0.5), org.bukkit.Sound.BLOCK_WOOD_BREAK, org.bukkit.SoundCategory.BLOCKS, 1, 0.7f);
                         block.breakNaturally();
                         TyphonWorlds.changed(block);
+                        TyphonPlacedBlocks.tookWith(other, otherWas);
                     }
                     continue;
                 }
@@ -425,11 +428,15 @@ public final class TyphonHost implements Host {
                     if (TyphonPlacedBlocks.get(world, xs[i], ys[i], zs[i]) && TyphonBlocks.canModifyBlock(block.getLocation())) {
                         org.bukkit.block.data.BlockData broken = block.getBlockData();
                         org.bukkit.Location centre = block.getLocation().add(0.5, 0.5, 0.5);
+                        // a door's other half: the game takes it with this one, and no event says so
+                        Block other = TyphonPlacedBlocks.partner(block);
+                        Material otherWas = other == null ? null : other.getType();
                         TyphonPlacedBlocks.set(block, false);
                         if (TyphonBlocks.setBlockTypeFromCore(block, Material.AIR, true)) {
                             world.playSound(centre, broken.getSoundGroup().getBreakSound(), org.bukkit.SoundCategory.BLOCKS, 1, 1);
                             world.spawnParticle(org.bukkit.Particle.BLOCK, centre, 16, 0.25, 0.25, 0.25, broken);
                             TyphonWorlds.changed(block);
+                            TyphonPlacedBlocks.tookWith(other, otherWas);
                         }
                     }
                     continue;

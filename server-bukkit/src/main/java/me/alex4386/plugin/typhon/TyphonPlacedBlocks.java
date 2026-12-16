@@ -118,6 +118,36 @@ public final class TyphonPlacedBlocks implements Listener {
     }
 
     /**
+     * The other block of a two-block one, or null: a door's or a tall plant's other half, a bed's other part. The game
+     * takes it away with this one, and no event says so.
+     */
+    static Block partner(Block block) {
+        org.bukkit.block.data.BlockData data = block.getBlockData();
+        Block other;
+        if (data instanceof org.bukkit.block.data.type.Bed bed) {
+            other = block.getRelative(bed.getPart() == org.bukkit.block.data.type.Bed.Part.HEAD ? bed.getFacing().getOppositeFace() : bed.getFacing());
+            return other.getType() == block.getType() ? other : null;
+        }
+        // stairs and trapdoors have a half but are one block
+        if (!(data instanceof org.bukkit.block.data.Bisected half) || data instanceof org.bukkit.block.data.type.Stairs
+                || data instanceof org.bukkit.block.data.type.TrapDoor) return null;
+        boolean top = half.getHalf() == org.bukkit.block.data.Bisected.Half.TOP;
+        other = block.getRelative(top ? BlockFace.DOWN : BlockFace.UP);
+        return other.getType() == block.getType() && other.getBlockData() instanceof org.bukkit.block.data.Bisected o
+                && (o.getHalf() == org.bukkit.block.data.Bisected.Half.TOP) != top ? other : null;
+    }
+
+    /**
+     * After a block broke: its {@link #partner}, if the game took it too, loses its mark and the core is told, as
+     * {@code FabricPlacedBlocks.changed} does for every block that changes.
+     */
+    static void tookWith(Block partner, org.bukkit.Material before) {
+        if (partner == null || partner.getType() == before) return;
+        set(partner, false);
+        TyphonWorlds.changed(partner);
+    }
+
+    /**
      * Tells the windows a column's marked glass on the next tick, on the thread that owns its chunk, if it is loaded then.
      * A column already waiting is not added again, and a chunk has one task a tick whatever number of its columns wait.
      */
@@ -221,6 +251,9 @@ public final class TyphonPlacedBlocks implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBreak(BlockBreakEvent event) {
         set(event.getBlock(), false);
+        // a door's other half goes with it
+        Block other = partner(event.getBlock());
+        if (other != null) set(other, false);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
