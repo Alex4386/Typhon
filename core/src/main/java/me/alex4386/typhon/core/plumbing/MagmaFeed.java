@@ -27,9 +27,9 @@ public interface MagmaFeed {
 
     double conduitRadiusM();
 
-    /** Active length of the fissure the conduit opens as (m): the sum of its segments; 0 for a pipe. */
-    default double fissureLengthM() {
-        return 0;
+    /** The slots of the fissure the conduit opens as, along its strike; null for a pipe. */
+    default me.alex4386.typhon.core.physics.Fissure fissure() {
+        return null;
     }
 
     double meanCrustDensityKgPerM3();

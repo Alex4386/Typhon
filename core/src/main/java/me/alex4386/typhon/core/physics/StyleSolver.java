@@ -31,9 +31,16 @@ public final class StyleSolver {
      *
      * @param maxOverpressurePa the wall's rupture limit
      * @param fixedMagma true keeps {@code start} as it is and solves for overpressure and radius only (a real reservoir)
+     * @param fissure the slots of the fissure the vent opens as, or null for a pipe: the radius searched for is the pipe of
+     *                their conductance, and the conduit solves the slots ({@link ConduitInput})
      */
     public record Conditions(double lengthM, double crustDensityKgPerM3, ConduitConfig config, double maxOverpressurePa,
-                             boolean fixedMagma) {}
+                             boolean fixedMagma, Fissure fissure) {
+        /** A pipe. */
+        public Conditions(double lengthM, double crustDensityKgPerM3, ConduitConfig config, double maxOverpressurePa, boolean fixedMagma) {
+            this(lengthM, crustDensityKgPerM3, config, maxOverpressurePa, fixedMagma, null);
+        }
+    }
 
     private static final double HOUR_S = 3600, DAY_S = 86400;
 
@@ -293,7 +300,7 @@ public final class StyleSolver {
             double t = solidus + (liquidus - solidus) * Math.pow(p.melt, 1 / b);
             m = new Magma(p.silica, t, water, co2, start.sulfurWt(), 1 - p.melt, start.metals());
         }
-        ConduitInput in = new ConduitInput(at.lengthM(), p.radius, at.crustDensityKgPerM3(), at.config());
+        ConduitInput in = new ConduitInput(at.lengthM(), p.radius, at.crustDensityKgPerM3(), at.config(), at.fissure());
         // the conduit first; its column only where the style can still come out (the column splits the products,
         // it changes neither the mass rate, the viscosity nor the water)
         VentOutput o = Conduit.flow(in, m, p.pressure, env);

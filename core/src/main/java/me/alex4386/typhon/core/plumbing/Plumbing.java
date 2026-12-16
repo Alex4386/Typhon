@@ -560,7 +560,7 @@ public final class Plumbing {
 
     /** Solves a manual eruption's pressure on its body's magma, and holds the body there. */
     private void solveManual(ConduitState c, VentEnvironment env) {
-        c.manual.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissureLengthM()), c.feed.magma(), env);
+        c.manual.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure()), c.feed.magma(), env);
         holdBody(c.feedId, c.manual.pressurePa);
     }
 
@@ -583,11 +583,12 @@ public final class Plumbing {
         c.solvedFor = env;
         // within the range the last solved configuration keeps its style over, the surroundings did not move it
         if (moved && m.requested != null && m.keepStyle && c.resolving == null && (c.holds == null || !c.holds.covers(env))) {
-            VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissureLengthM()), c.feed.magma(), m.pressurePa, env);
+            VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure()), c.feed.magma(), m.pressurePa, env);
             if (EruptionClassifier.style(now) != m.requested) {
                 boolean wet = env.waterDepthM() > 0 || env.aquiferInflowKgPerS() > 0;
                 EruptionClassifier.Style style = m.requested;
-                StyleSolver.Conditions conditions = new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config.copy(), ManualHold.MAX_OVERPRESSURE_PA, true);
+                StyleSolver.Conditions conditions = new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config.copy(), ManualHold.MAX_OVERPRESSURE_PA, true,
+                        c.fissure());
                 Magma magma = c.feed.magma();
                 double length = c.lengthM, crust = c.crustDensityKgPerM3;
                 EruptionClassifier.Cause cause = wet ? EruptionClassifier.Cause.PHREATOMAGMATIC : EruptionClassifier.Cause.MAGMATIC;
@@ -595,7 +596,7 @@ public final class Plumbing {
                 resolveLater(c, env, () -> {
                     StyleSolver.Result r = StyleSolver.solve(style, cause, Double.NaN, env, conditions, magma);
                     return new Resolved(r, null, r instanceof StyleSolver.StyleSolution s
-                            ? StyleSolver.holds(style, cause, new ConduitInput(length, s.radiusM(), crust, conditions.config()), s.magma(),
+                            ? StyleSolver.holds(style, cause, new ConduitInput(length, s.radiusM(), crust, conditions.config(), conditions.fissure()), s.magma(),
                                     s.overpressurePa(), env) : null);
                 });
             }
@@ -675,7 +676,7 @@ public final class Plumbing {
         readSettings();
         VentEnvironment env = environment(c, domainOf.get());
         StyleSolver.Result result = StyleSolver.solve(target, cause, intensityKgPerS, env,
-                new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config, ManualHold.MAX_OVERPRESSURE_PA, true), c.feed.magma());
+                new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config, ManualHold.MAX_OVERPRESSURE_PA, true, c.fissure()), c.feed.magma());
         if (result instanceof StyleSolver.StyleSolution s) {
             c.manual.fluxM3PerS = s.fluxM3PerS();
             c.manual.requested = target;
@@ -768,14 +769,14 @@ public final class Plumbing {
         if (apply && manual != null && manual == c) {
             // the manual eruption's own conduit and magma, as requestStyle solves them
             return new StylePlan(vent, x, y, z, style, intensityKgPerS, true, true, under.id, c.feed.magma(), environment(c, domain),
-                    new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config.copy(), ManualHold.MAX_OVERPRESSURE_PA, true), null, null);
+                    new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config.copy(), ManualHold.MAX_OVERPRESSURE_PA, true, c.fissure()), null, null);
         }
         double length = Math.max(1, surfaceM - under.topM), crust = site.crust.meanDensity(surfaceM - length, surfaceM);
         ConduitState probe = new ConduitState(vent, x, y, z, under.id, under, config);
         probe.radiusM = USER_CONDUIT_RADIUS_M;
         probe.lengthM = length;
         return new StylePlan(vent, x, y, z, style, intensityKgPerS, apply, false, under.id, under.magma, environment(probe, domain),
-                new StyleSolver.Conditions(length, crust, config.copy(), Math.max(1e5, under.ruptureLimitPa), true), null, null);
+                new StyleSolver.Conditions(length, crust, config.copy(), Math.max(1e5, under.ruptureLimitPa), true, shapeOf(vent, c, domain)), null, null);
     }
 
     /** The solve of a plan: pure, on any thread. */
@@ -936,7 +937,7 @@ public final class Plumbing {
         VentEnvironment env = environment(probe, domain);
         // the solve may run on a worker: it gets its own copy of the conduit settings, which the step reads again
         StyleSolver.Conditions conditions = new StyleSolver.Conditions(length, crust, config.copy(),
-                under != null ? Math.max(1e5, under.ruptureLimitPa) : 3e8, under != null);
+                under != null ? Math.max(1e5, under.ruptureLimitPa) : 3e8, under != null, shapeOf(vent, null, domain));
         return new GuidedPlan(vent, x, y, z, style, cause, intensityKgPerS, target, length, crust, surfaceM, under, env, conditions,
                 under != null ? under.magma : magma);
     }
@@ -945,7 +946,7 @@ public final class Plumbing {
     public static GuidedSolve solveGuided(GuidedPlan plan) {
         StyleSolver.Result result = StyleSolver.solve(plan.style, plan.cause, plan.intensityKgPerS, plan.env, plan.conditions, plan.solveMagma);
         if (!(result instanceof StyleSolver.StyleSolution solution)) return new GuidedSolve(result, null, null);
-        ConduitInput in = new ConduitInput(plan.length, solution.radiusM(), plan.crust, plan.conditions.config());
+        ConduitInput in = new ConduitInput(plan.length, solution.radiusM(), plan.crust, plan.conditions.config(), plan.conditions.fissure());
         return new GuidedSolve(result, new Decline(in, solution.magma(), plan.env, solution.overpressurePa()),
                 StyleSolver.holds(plan.style, plan.cause, in, solution.magma(), solution.overpressurePa(), plan.env));
     }
@@ -1085,7 +1086,7 @@ public final class Plumbing {
         ScaleDomain domain = domainOf.get();
         VentEnvironment env = environment(c, domain);
         Magma m = c.feed.magma();
-        ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissureLengthM());
+        ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure());
         double now = c.feed.overpressurePa();
         Decline decline = new Decline(in, m, env, Math.max(now, Decline.endPressure(in, m, env, now)));
         if (c.feed instanceof GuidedFeed gf) {
@@ -1180,7 +1181,7 @@ public final class Plumbing {
         if (!(feed.plannedRadiusM > 0)) feed.plannedRadiusM = c.radiusM;
         if (feed.replan == null) {
             if (Math.abs(c.radiusM - feed.plannedRadiusM) <= RADIUS_DRIFT * feed.plannedRadiusM) return;
-            ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissureLengthM());
+            ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure());
             double now = feed.overpressurePa;
             feed.replan = new Decline.Build(in, feed.magma, env, now);
             feed.replanRadiusM = c.radiusM;
@@ -1206,19 +1207,19 @@ public final class Plumbing {
             // while a re-solve runs, the conduit is not checked again on this thread (its column costs milliseconds)
             if (c.resolving != null) return;
             if (!feed.keepStyle || feed.requested == null || !c.system.erupting) return;
-            VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissureLengthM()), feed.magma, feed.overpressurePa, env);
+            VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure()), feed.magma, feed.overpressurePa, env);
             if (EruptionClassifier.style(now) == feed.requested) return;
             // the solver runs on a worker: until it is done the eruption goes on as it is
             EruptionClassifier.Style style = feed.requested;
             double intensity = c.guidedIntensityKgPerS;
             ConduitConfig copy = config.copy();
-            StyleSolver.Conditions conditions = new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, copy, 3e8, false);
+            StyleSolver.Conditions conditions = new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, copy, 3e8, false, c.fissure());
             Magma magma = feed.magma;
             double length = c.lengthM, crust = c.crustDensityKgPerM3;
             resolveLater(c, env, () -> {
                 StyleSolver.Result r = StyleSolver.solve(style, null, intensity, env, conditions, magma);
                 if (!(r instanceof StyleSolver.StyleSolution s)) return new Resolved(r, null, null);
-                ConduitInput in = new ConduitInput(length, s.radiusM(), crust, copy);
+                ConduitInput in = new ConduitInput(length, s.radiusM(), crust, copy, conditions.fissure());
                 return new Resolved(r, new Decline(in, s.magma(), env, s.overpressurePa()),
                         StyleSolver.holds(style, null, in, s.magma(), s.overpressurePa(), env));
             });
@@ -3522,7 +3523,7 @@ public final class Plumbing {
      */
     void fissure(ConduitState c, Line line, double midM, double fluxM3PerS, ScaleDomain domain) {
         double block = domain.scale.horizontalMetresPerBlock(), extent = Math.max(block, line.lengthBlocks() * block);
-        int count = 2 * (int) Math.floor(extent / (2 * domain.grid.dxM())) + 1;
+        int count = segmentsAlong(extent, domain);
         double length = extent / count, cos = Math.cos(line.strikeRad()), sin = Math.sin(line.strikeRad());
         int mid = (int) Math.floor(domain.scale.yAtElevation(midM));
         double radius = c.radiusM;
@@ -3534,6 +3535,33 @@ public final class Plumbing {
             c.segments.add(new Segment(x, z, length, world.heat.backgroundC((int) Math.floor(x), mid, (int) Math.floor(z)), Math.sqrt(1 - f * f)));
         }
         c.size(radius, fluxM3PerS);
+    }
+
+    /** Segments of a fissure of that stretch (m): an odd count, so the middle one is the widest, each about one heat cell. */
+    private static int segmentsAlong(double extentM, ScaleDomain domain) {
+        return 2 * (int) Math.floor(extentM / (2 * domain.grid.dxM())) + 1;
+    }
+
+    /**
+     * The fissure a conduit at a vent opens as, for the style solver to solve its slots: the conduit's own segments where
+     * it has them, else the vent's line laid out as {@link #fissure(ConduitState, Line, double, double, ScaleDomain)} lays
+     * it (the same segments and elliptical opening, as hot as the magma came: the cooling of the flow it is opened for is
+     * not known before the solve; flag). Null for a crater.
+     */
+    me.alex4386.typhon.core.physics.Fissure shapeOf(String vent, ConduitState c, ScaleDomain domain) {
+        if (c != null && !c.segments.isEmpty()) return c.fissure();
+        Line line = ventLine.apply(vent);
+        if (line == null) return null;
+        double block = domain.scale.horizontalMetresPerBlock(), extent = Math.max(block, line.lengthBlocks() * block);
+        int count = segmentsAlong(extent, domain);
+        double[] l = new double[count], w = new double[count], f = new double[count];
+        for (int i = 0; i < count; i++) {
+            double s = -extent / 2 + (i + 0.5) * extent / count, x = s / (extent / 2);
+            l[i] = extent / count;
+            w[i] = Math.sqrt(1 - x * x);
+            f[i] = 1;
+        }
+        return new me.alex4386.typhon.core.physics.Fissure(l, w, f);
     }
 
     /**

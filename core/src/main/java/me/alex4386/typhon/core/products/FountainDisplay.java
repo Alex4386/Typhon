@@ -29,8 +29,8 @@ public final class FountainDisplay {
     /** The block a piece shows, at full brightness. */
     static final String BLOCK = "minecraft:magma_block";
 
-    /** One segment of a fissure: its middle (blocks), its length along the strike and its width across (blocks). */
-    public record Part(double x, double z, double length, double width) {}
+    /** One segment of a fissure: its middle (blocks), its length along the strike, its width across and its own fountain's height (blocks). */
+    public record Part(double x, double z, double length, double width, double height) {}
 
     /**
      * One piece as drawn: the middle of its foot (blocks), its length along the strike, thickness across
@@ -62,10 +62,13 @@ public final class FountainDisplay {
     /**
      * The pieces of a fissure's curtain: its segments in order along the strike, merged into at most
      * {@code cap} runs of neighbours. A run spans from the start of its first segment to the end of its
-     * last, across at the mean of its middles, as thick as its widest. Its foot is at {@code footY}.
+     * last, across at the mean of its middles, as thick as its widest, as high as its segments' fountains over
+     * their length. Its foot is at {@code footY}. Parts without a fountain are left out.
      */
-    public static List<Piece> curtain(List<Part> parts, double strikeRad, double footY, double height, int cap) {
-        if (parts.isEmpty() || cap <= 0 || !(height > 0)) return List.of();
+    public static List<Piece> curtain(List<Part> parts, double strikeRad, double footY, int cap) {
+        if (cap <= 0) return List.of();
+        parts = parts.stream().filter(p -> p.height > 0).toList();
+        if (parts.isEmpty()) return List.of();
         double cos = Math.cos(strikeRad), sin = Math.sin(strikeRad);
         Part[] sorted = parts.toArray(new Part[0]);
         Arrays.sort(sorted, (a, b) -> Double.compare(a.x * cos + a.z * sin, b.x * cos + b.z * sin));
@@ -73,7 +76,7 @@ public final class FountainDisplay {
         List<Piece> out = new ArrayList<>(runs);
         for (int r = 0; r < runs; r++) {
             int from = (int) ((long) r * n / runs), to = (int) ((long) (r + 1) * n / runs);
-            double start = Double.POSITIVE_INFINITY, end = Double.NEGATIVE_INFINITY, across = 0, width = 0;
+            double start = Double.POSITIVE_INFINITY, end = Double.NEGATIVE_INFINITY, across = 0, width = 0, height = 0, length = 0;
             for (int i = from; i < to; i++) {
                 Part p = sorted[i];
                 double along = p.x * cos + p.z * sin;
@@ -81,7 +84,10 @@ public final class FountainDisplay {
                 end = Math.max(end, along + p.length / 2);
                 across += -p.x * sin + p.z * cos;
                 width = Math.max(width, p.width);
+                height += p.height * p.length;
+                length += p.length;
             }
+            height /= length;
             across /= to - from;
             double mid = (start + end) / 2;
             out.add(new Piece(mid * cos - across * sin, footY, mid * sin + across * cos, (float) (end - start),

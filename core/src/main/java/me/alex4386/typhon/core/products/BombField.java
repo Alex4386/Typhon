@@ -600,7 +600,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.heatTransfer = settings.get(Settings.CLAST_HEAT_TRANSFER);
         v.heatCapacity = settings.get(Settings.CLAST_HEAT_CAPACITY);
         v.apparent = settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA);
-        List<ConduitState.Source> sources = c.sources(v.metresPerBlock);
+        // a fissure's segments throw what their own slots throw (flag: one share a segment for all three launches)
+        List<ConduitState.Source> sources = c.sources(v.metresPerBlock, out.slotThrownShare);
         if (sources.isEmpty()) sources = List.of(new ConduitState.Source(c.ventX, c.ventZ, 1));
         if (sources.size() != v.srcX.length) {
             v.srcX = new int[sources.size()];

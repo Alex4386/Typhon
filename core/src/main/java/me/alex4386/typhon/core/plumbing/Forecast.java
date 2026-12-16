@@ -295,7 +295,7 @@ public final class Forecast {
         MagmaFeed f = c.feed();
         Magma magma = f.magma();
         VentEnvironment env = p.environment(c, domain);
-        ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, p.config, c.fissureLengthM());
+        ConduitInput in = new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, p.config, c.fissure());
         VentOutput now = Conduit.solve(in, magma, c.overpressurePa(), env);
         double sin = slope(p, c.ventX, c.ventZ), ventM = domain != null ? domain.scale.elevationM(c.ventY + 1) : p.site.crust.surfaceM();
         double clasts = p.config.clastDensityKgPerM3;

@@ -37,21 +37,196 @@ public final class Conduit {
      * only the flow (a pressure for a flux, where the flow stops).
      */
     public static VentOutput flow(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
+        double aquifer = Math.max(0, env.aquiferInflowKgPerS());
+        if (!in.slotted()) return through(in, Shape.pipe(in.radiusM()), m, overpressurePa, env, aquifer, 0, 1);
+        return slots(in, m, overpressurePa, env, aquifer);
+    }
+
+    /**
+     * The cross-section a conduit's flow is solved in. Wall friction on the mean speed u is (λ η / a²) u + f ρ u² / (4a):
+     * λ = 8 for a pipe of radius a (Poiseuille), 3 for a slot of half width a (plane Poiseuille, 12 η / w²); the
+     * turbulent term on a alike (Wilson &amp; Head 1981 eq. 11, A = 64 and 24 on Re over the full width).
+     *
+     * @param a a pipe's radius, a slot's half width (m)
+     * @param laminar λ above
+     * @param areaM2 the flowing cross-section
+     * @param rimM the vent's rim, over which standing water runs in (m)
+     * @param stiffer the slot's magma viscosity over the feed's (its own cooling; 1 for a pipe)
+     */
+    private record Shape(double a, double laminar, double areaM2, double rimM, double stiffer) {
+        static Shape pipe(double r) {
+            return new Shape(r, 8, Math.PI * r * r, 2 * Math.PI * r, 1);
+        }
+
+        static Shape slot(double lengthM, double widthM, double fluidity) {
+            return new Shape(widthM / 2, 3, lengthM * widthM, 2 * (lengthM + widthM), 1 / Math.max(1e-12, fluidity));
+        }
+    }
+
+    /**
+     * A fissure: each slot solved as a slot of its own width and length under the common pressure (Wilson &amp; Head
+     * 1981: "it is the width rather than the length of an elongate fissure which controls the magma rise velocity"), and
+     * the slots summed. Each slot's rise speed, gas loss, fragmentation and exit speed are its own; its fountain's cloud
+     * is the whole fissure's, at the slot's own rate per metre of strike. The groundwater flowing into the conduit is
+     * split by what each slot erupts. Rates add up; speeds, sizes and shares are the slots' mixed by what each carries
+     * ({@link #merge}), and each slot's own jet speed and share of what is thrown are kept ({@link VentOutput#slotJetSpeedMPerS}).
+     */
+    private static VentOutput slots(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env, double aquifer) {
+        Fissure f = in.fissure();
+        int n = f.size();
+        double[] widths = f.widthsAt(in.radiusM());
+        double total = f.lengthM();
+        VentOutput[] parts = new VentOutput[n];
+        // an elliptical opening is symmetric: a slot like one solved already is that one's output
+        int[] same = new int[n];
+        for (int i = 0; i < n; i++) {
+            same[i] = i;
+            for (int j = 0; j < i; j++) {
+                if (same[j] == j && f.lengthsM()[j] == f.lengthsM()[i] && widths[j] == widths[i] && f.fluidity()[j] == f.fluidity()[i]) {
+                    same[i] = j;
+                    break;
+                }
+            }
+            parts[i] = same[i] < i ? parts[same[i]] : through(in, Shape.slot(f.lengthsM()[i], widths[i], f.fluidity()[i]), m, overpressurePa, env,
+                    0, total, total / Math.max(1e-9, f.lengthsM()[i]));
+        }
+        if (aquifer > 0) {
+            double erupted = 0;
+            for (VentOutput p : parts) erupted += p.massRateKgPerS;
+            for (int i = 0; i < n; i++) {
+                if (!(erupted > 0) || !(parts[i].massRateKgPerS > 0)) continue;
+                parts[i] = same[i] < i ? parts[same[i]] : through(in, Shape.slot(f.lengthsM()[i], widths[i], f.fluidity()[i]), m, overpressurePa, env,
+                        aquifer * parts[i].massRateKgPerS / erupted, total, total / Math.max(1e-9, f.lengthsM()[i]));
+            }
+        }
+        int widest = 0;
+        for (int i = 1; i < n; i++) if (widths[i] > widths[widest]) widest = i;
+        return merge(parts, widest);
+    }
+
+    /**
+     * The slots' outputs as one: rates summed; the jet's and the column's speeds as the root mean square over what each
+     * carries (their mean kinetic energy, so the mean fountain height); sizes as geometric means and the other shares as
+     * means, each over the mass it describes. The rise speed is the widest slot's (the one that freezes last, against
+     * {@link ConduitInput#freezingSpeedMPerS}); the driving pressure is the mean over the volume drained.
+     */
+    private static VentOutput merge(VentOutput[] parts, int widest) {
+        VentOutput o = new VentOutput();
+        int n = parts.length;
+        double[] jet = new double[n], thrown = new double[n];
+        double mass = 0, jetMass = 0, jetE = 0, burst = 0, burstE = 0, bombs = 0, bombSpeed = 0, bombLog = 0, column = 0, columnE = 0,
+                columnLog = 0, fountain = 0, fountainHot = 0, fallHot = 0, carried = 0, carriedLog = 0, fragDepth = 0,
+                gas = 0, temp = 0, por = 0, residual = 0, grainLog = 0, sigma = 0, viscLog = 0, water = 0, drain = 0, drive = 0, sum = 0;
+        for (int i = 0; i < n; i++) {
+            VentOutput p = parts[i];
+            o.add(p, 1);
+            jet[i] = p.jetSpeedMPerS;
+            double w = Math.max(0, p.massRateKgPerS), j = Math.max(0, p.fountainKgPerS) + Math.max(0, p.columnKgPerS);
+            thrown[i] = Math.max(0, p.bombKgPerS) + Math.max(0, p.columnKgPerS);
+            sum += thrown[i];
+            if (w > 0) {
+                mass += w;
+                gas += w * p.exitGasFraction;
+                temp += w * p.exitTemperatureK;
+                por += w * p.porosity;
+                residual += w * p.residualWaterWt;
+                grainLog += w * Math.log(p.grainMedianM);
+                sigma += w * p.grainSigmaPhi;
+                viscLog += w * Math.log(Math.max(1e-30, p.exitViscosityPaS));
+                water += p.waterMagmaRatio * w;
+            }
+            if (j > 0 && p.jetSpeedMPerS > 0) {
+                jetMass += j;
+                jetE += j * p.jetSpeedMPerS * p.jetSpeedMPerS;
+                fragDepth += j * p.fragmentationDepthM;
+                if (p.carriedSizeM > 0) {
+                    carried += j;
+                    carriedLog += j * Math.log(p.carriedSizeM);
+                }
+            }
+            if (p.burstKgPerS > 0) {
+                burst += p.burstKgPerS;
+                burstE += p.burstKgPerS * p.burstSpeedMPerS * p.burstSpeedMPerS;
+            }
+            if (p.bombKgPerS > 0) {
+                bombs += p.bombKgPerS;
+                bombSpeed += p.bombKgPerS * p.bombSpeedMPerS;
+                bombLog += p.bombKgPerS * Math.log(p.bombDiameterM);
+            }
+            if (p.fountainKgPerS > 0) {
+                fountain += p.fountainKgPerS;
+                fountainHot += p.fountainKgPerS * p.fountainHotShare;
+                fallHot += p.fountainKgPerS * p.fallHotShare;
+            }
+            if (p.columnKgPerS > 0) {
+                column += p.columnKgPerS;
+                columnE += p.columnKgPerS * p.columnSpeedMPerS * p.columnSpeedMPerS;
+                columnLog += p.columnKgPerS * Math.log(p.columnGrainMedianM);
+            }
+            if (p.drainM3PerS > 0) {
+                drain += p.drainM3PerS;
+                drive += p.drainM3PerS * p.drivingPressurePa;
+            }
+        }
+        if (mass > 0) {
+            o.exitGasFraction = gas / mass;
+            o.exitTemperatureK = temp / mass;
+            o.porosity = por / mass;
+            o.residualWaterWt = residual / mass;
+            o.grainMedianM = Math.exp(grainLog / mass);
+            o.grainSigmaPhi = sigma / mass;
+            o.exitViscosityPaS = Math.exp(viscLog / mass);
+            o.waterMagmaRatio = water / mass;
+        }
+        o.jetSpeedMPerS = jetMass > 0 ? Math.sqrt(jetE / jetMass) : 0;
+        o.fragmentationDepthM = jetMass > 0 ? fragDepth / jetMass : 0;
+        o.carriedSizeM = carried > 0 ? Math.exp(carriedLog / carried) : 0;
+        if (burst > 0) o.burstSpeedMPerS = Math.sqrt(burstE / burst);
+        o.bombSpeedMPerS = bombs > 0 ? bombSpeed / bombs : 0;
+        if (bombs > 0) o.bombDiameterM = Math.exp(bombLog / bombs);
+        if (fountain > 0) {
+            o.fountainHotShare = fountainHot / fountain;
+            o.fallHotShare = fallHot / fountain;
+        }
+        if (column > 0) {
+            o.columnSpeedMPerS = Math.sqrt(columnE / column);
+            o.columnGrainMedianM = Math.exp(columnLog / column);
+        }
+        o.fountainHeightM = o.jetSpeedMPerS * o.jetSpeedMPerS / (2 * Magma.GRAVITY);
+        o.ascentSpeedMPerS = parts[widest].ascentSpeedMPerS;
+        o.drivingPressurePa = drain > 0 ? drive / drain : parts[widest].drivingPressurePa;
+        o.slotJetSpeedMPerS = jet;
+        if (sum > 0) {
+            for (int i = 0; i < n; i++) thrown[i] /= sum;
+            o.slotThrownShare = thrown;
+        }
+        return o;
+    }
+
+    /**
+     * The flow through one cross-section and its products.
+     *
+     * @param aquifer the groundwater flowing into this cross-section (kg/s)
+     * @param cloudLengthM the length of the fissure whose fountain's cloud this one's clots fly in (m), 0 for a pipe
+     * @param cloudScale the fissure's length over this slot's: its fountain over the whole fissure at its own rate per metre
+     */
+    private static VentOutput through(ConduitInput in, Shape shape, Magma m, double overpressurePa, VentEnvironment env, double aquifer,
+                                      double cloudLengthM, double cloudScale) {
         VentOutput o = new VentOutput();
         ConduitConfig c = in.config();
         double crust = in.crustDensityKgPerM3();
-        double g = Magma.GRAVITY, r = in.radiusM(), length = in.lengthM(), area = Math.PI * r * r;
+        double g = Magma.GRAVITY, r = shape.a(), length = in.lengthM(), area = shape.areaM2();
         if (!(r > 0 && length > 0)) return o;
         double waterDepth = Math.max(0, env.waterDepthM());
         double ambient = env.air().pressurePa() + c.waterDensityKgPerM3 * g * waterDepth;
         double chamber = ambient + crust * g * length + overpressurePa;
         double rho = m.density(), rt = Magma.WATER_GAS_CONSTANT * m.temperatureK();
-        double eta = m.viscosity(Math.min(m.waterWt(), Magma.waterSolubilityWt(chamber)));
+        double eta = m.viscosity(Math.min(m.waterWt(), Magma.waterSolubilityWt(chamber))) * shape.stiffer();
         double light = (1 - c.fragmentationPorosity) * rho;
 
         // Coherent magma all the way up: chamber overpressure plus buoyancy against wall friction.
         double drive = overpressurePa + (crust - rho) * g * length;
-        double speed = speed(c, r, eta, rho, drive / length);
+        double speed = speed(c, shape, eta, rho, drive / length);
         if (speed <= 0) return o;
 
         // Gas leaks out of slowly rising magma through its bubble network (Darcy flow under the
@@ -68,7 +243,7 @@ public final class Conduit {
             double viscousLength = length - fragmentationDepth;
             drive = overpressurePa + (crust - rho) * g * viscousLength
                     + (crust - light) * g * fragmentationDepth;
-            speed = speed(c, r, eta, rho, drive / viscousLength);
+            speed = speed(c, shape, eta, rho, drive / viscousLength);
             if (speed <= 0) return o;
         }
 
@@ -139,8 +314,8 @@ public final class Conduit {
             double thrown = 1 - carried;
             double alone = thrown > 1e-12 ? (1 - finerThan(c, Math.max(frozen, carriedSize), median)) / thrown : 0;
             double range = FountainShield.rangeM(jetSpeed);
-            double core = FountainShield.coreShare(FountainShield.obscuringDepthM(fountain, in.fissureLengthM(), bombSize,
-                    c.clastDensityKgPerM3, range), range, in.fissureLengthM());
+            double core = FountainShield.coreShare(FountainShield.obscuringDepthM(fountain * cloudScale, cloudLengthM, bombSize,
+                    c.clastDensityKgPerM3, range), range, cloudLengthM);
             o.fountainHotShare = core + (1 - core) * alone;
             o.fallHotShare = alone;
         }
@@ -155,12 +330,11 @@ public final class Conduit {
 
         double erupted = main + burst;
         double columnGas = column > 0 ? main * carriedGas : 0, columnWater = 0, columnMedian = o.grainMedianM;
-        double aquifer = Math.max(0, env.aquiferInflowKgPerS());
         if (waterDepth > 0 || aquifer > 0) {
             // Magma–water explosivity peaks at a water/magma ratio near 0.3 (Sheridan & Wohletz 1983)
             // and is suppressed by the water's own pressure with depth. The water is what flows over the
             // vent's rim (weir) plus what the ground lets into the conduit (the aquifer).
-            double waterFlux = c.waterDensityKgPerM3 * c.waterAccessCoefficient * 2 * Math.PI * r * waterDepth
+            double waterFlux = c.waterDensityKgPerM3 * c.waterAccessCoefficient * shape.rimM() * waterDepth
                     * Math.sqrt(g * waterDepth) + aquifer;
             double ratio = waterFlux / erupted / c.optimalWaterRatio;
             double wet = ratio * Math.exp(1 - ratio) * Math.exp(-waterDepth / c.waterSuppressionDepthM);
@@ -288,11 +462,12 @@ public final class Conduit {
         o.bombSpeedMPerS = o.bombKgPerS > 0 ? (jet * o.jetSpeedMPerS + o.burstKgPerS * o.burstSpeedMPerS) / o.bombKgPerS : 0;
     }
 
-    /** Mean speed (m/s) under a pressure gradient (Pa/m): laminar (Poiseuille) plus turbulent wall friction. */
-    private static double speed(ConduitConfig c, double radius, double viscosity, double density, double gradient) {
+    /** Mean speed (m/s) under a pressure gradient (Pa/m): laminar (Poiseuille) plus turbulent wall friction ({@link Shape}). */
+    private static double speed(ConduitConfig c, Shape shape, double viscosity, double density, double gradient) {
         if (gradient <= 0) return 0;
-        double laminar = 8 * viscosity / (radius * radius);
-        double turbulent = c.frictionFactor * density / (4 * radius);
+        double a = shape.a();
+        double laminar = shape.laminar() * viscosity / (a * a);
+        double turbulent = c.frictionFactor * density / (4 * a);
         return 2 * gradient / (laminar + Math.sqrt(laminar * laminar + 4 * turbulent * gradient));
     }
 

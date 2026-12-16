@@ -82,12 +82,24 @@ public final class VentOutput {
     public double hclKgPerS, hfKgPerS;
     /** Magma fragmented by external water (kg/s) and the water/magma mass ratio. */
     public double wetKgPerS, waterMagmaRatio;
-    /** Height of the fountain or jet (m). */
+    /** Height of the fountain or jet (m): for a fissure, that of the slots' mixed jet speed ({@link #jetSpeedMPerS}). */
     public double fountainHeightM;
+    /**
+     * A fissure's slots, in the order of its segments ({@code Fissure}): each slot's own jet speed (m/s; 0 where it did
+     * not fragment), and its share of what is thrown or jetted (the bombs and what goes up the column; null where nothing
+     * is). Null for a pipe. Each segment's fountain is its slot's ({@link #slotFountainHeightM}).
+     */
+    public double[] slotJetSpeedMPerS, slotThrownShare;
     /** Viscosity of the magma as it leaves the vent (Pa·s) and its bubble-free density (kg/m³). */
     public double exitViscosityPaS, magmaDensityKgPerM3;
     /** Rise speed in the conduit (m/s), the pressure driving it (Pa) and the volume leaving the chamber (m³/s). */
     public double ascentSpeedMPerS, drivingPressurePa, drainM3PerS;
+
+    /** Fountain height over slot {@code i} of a fissure (m): u²/2g of its own jet; the mixed {@link #fountainHeightM} where none is known. */
+    public double slotFountainHeightM(int i) {
+        if (slotJetSpeedMPerS == null || i < 0 || i >= slotJetSpeedMPerS.length) return fountainHeightM;
+        return slotJetSpeedMPerS[i] * slotJetSpeedMPerS[i] / (2 * Magma.GRAVITY);
+    }
 
     public double lavaM3PerS() {
         return magmaDensityKgPerM3 > 0 ? lavaKgPerS / magmaDensityKgPerM3 : 0;
@@ -200,6 +212,8 @@ public final class VentOutput {
             columnGrainMedianM = o.columnGrainMedianM;
             waterMagmaRatio = o.waterMagmaRatio;
             fountainHeightM = o.fountainHeightM;
+            slotJetSpeedMPerS = o.slotJetSpeedMPerS;
+            slotThrownShare = o.slotThrownShare;
             exitViscosityPaS = o.exitViscosityPaS;
             magmaDensityKgPerM3 = o.magmaDensityKgPerM3;
             ascentSpeedMPerS = o.ascentSpeedMPerS;

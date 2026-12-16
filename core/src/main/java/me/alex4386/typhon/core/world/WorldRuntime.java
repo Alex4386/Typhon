@@ -1162,11 +1162,15 @@ public final class WorldRuntime implements AutoCloseable {
                                 scale.metresToBlocks(2 * c.radiusM), height));
                     } else {
                         parts.clear();
-                        for (me.alex4386.typhon.core.plumbing.Segment s : c.segments())
-                            if (c.share(s) > 0)
+                        List<me.alex4386.typhon.core.plumbing.Segment> segments = c.segments();
+                        for (int i = 0; i < segments.size(); i++) {
+                            me.alex4386.typhon.core.plumbing.Segment s = segments.get(i);
+                            double own = c.fountainHeightM(i);
+                            if (c.share(s) > 0 && own > 0)
                                 parts.add(new me.alex4386.typhon.core.products.FountainDisplay.Part(s.x, s.z, scale.metresToBlocks(s.lengthM),
-                                        scale.metresToBlocks(s.widthM)));
-                        pieces = me.alex4386.typhon.core.products.FountainDisplay.curtain(parts, c.strikeRad, floor + 1, height, cap);
+                                        scale.metresToBlocks(s.widthM), scale.metresToBlocks(own)));
+                        }
+                        pieces = me.alex4386.typhon.core.products.FountainDisplay.curtain(parts, c.strikeRad, floor + 1, cap);
                         java.util.ArrayList<me.alex4386.typhon.core.products.FountainDisplay.Piece> footed = new java.util.ArrayList<>(pieces.size());
                         for (me.alex4386.typhon.core.products.FountainDisplay.Piece p : pieces) {
                             int px = (int) Math.floor(p.x()), pz = (int) Math.floor(p.z());
@@ -1235,20 +1239,23 @@ public final class WorldRuntime implements AutoCloseable {
 
         /**
          * A fissure's fountain (P10d): one curtain per segment that carries flow, on the floor of its own
-         * column (the vent's where that is not known), its length along the strike, its slot as thick.
-         * Every segment rises to the conduit's fountain height: they share its jet speed (flagged, the
-         * thresholds table). An end is open where no other segment touches it along the strike.
+         * column (the vent's where that is not known), its length along the strike, its slot as thick,
+         * as high as its own slot's fountain. An end is open where no other segment that fountains touches it
+         * along the strike.
          */
         private void curtains(me.alex4386.typhon.core.plumbing.ConduitState c, int ventFloor, double exitK, GeoScale scale,
                 me.alex4386.typhon.core.radiant.RadiantField.VentSink sink) {
             java.util.List<me.alex4386.typhon.core.plumbing.Segment> segments = c.segments();
             double cos = Math.cos(c.strikeRad), sin = Math.sin(c.strikeRad), bm = scale.metresPerBlock();
-            for (me.alex4386.typhon.core.plumbing.Segment s : segments) {
-                if (!(c.share(s) > 0)) continue;
+            for (int i = 0; i < segments.size(); i++) {
+                me.alex4386.typhon.core.plumbing.Segment s = segments.get(i);
+                double height = c.fountainHeightM(i);
+                if (!(c.share(s) > 0) || !(height > 0)) continue;
                 double along = s.x * cos + s.z * sin;
                 int ends = me.alex4386.typhon.core.radiant.RadianceSources.Copy.Curtain.OPEN_BOTH;
-                for (me.alex4386.typhon.core.plumbing.Segment o : segments) {
-                    if (o == s || !(c.share(o) > 0)) continue;
+                for (int j = 0; j < segments.size(); j++) {
+                    me.alex4386.typhon.core.plumbing.Segment o = segments.get(j);
+                    if (o == s || !(c.share(o) > 0) || !(c.fountainHeightM(j) > 0)) continue;
                     double gap = o.x * cos + o.z * sin - along, touch = 1.01 * (s.lengthM + o.lengthM) / 2 / bm;
                     if (gap > 0 && gap <= touch) ends &= ~me.alex4386.typhon.core.radiant.RadianceSources.Copy.Curtain.OPEN_END;
                     if (gap < 0 && -gap <= touch) ends &= ~me.alex4386.typhon.core.radiant.RadianceSources.Copy.Curtain.OPEN_START;
@@ -1256,7 +1263,7 @@ public final class WorldRuntime implements AutoCloseable {
                 int floor = floorY(s.blockX(), s.blockZ());
                 if (floor == HostWorld.UNKNOWN) floor = ventFloor;
                 sink.curtain(new me.alex4386.typhon.core.radiant.RadianceSources.Copy.Curtain(s.x, floor + 1, s.z, s.lengthM, s.widthM,
-                        c.strikeRad, ends, c.lastOutput.fountainHeightM, exitK, airC(s.blockX(), s.blockZ()), scale));
+                        c.strikeRad, ends, height, exitK, airC(s.blockX(), s.blockZ()), scale));
             }
         }
 

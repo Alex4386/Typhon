@@ -240,11 +240,36 @@ public final class ConduitState implements MagmaFeed {
         return Collections.unmodifiableList(segments);
     }
 
-    @Override
+    /** Active length of the fissure along its strike (m): the sum of its segments; 0 for a pipe. */
     public double fissureLengthM() {
         double l = 0;
         for (Segment s : segments) l += s.lengthM;
         return l;
+    }
+
+    /**
+     * The fountain over the segment at {@code index} (m), as last erupted: its own slot's ({@link VentOutput#slotFountainHeightM});
+     * the conduit's mixed height where the output was solved for other segments (one froze since), 0 with no output.
+     */
+    public double fountainHeightM(int index) {
+        VentOutput o = lastOutput;
+        if (o == null) return 0;
+        return o.slotJetSpeedMPerS != null && o.slotJetSpeedMPerS.length == segments.size() ? o.slotFountainHeightM(index) : o.fountainHeightM;
+    }
+
+    /** The segments as the conduit's slots, in their order: length, width and the fluidity of their own cooling; null for a pipe. */
+    @Override
+    public me.alex4386.typhon.core.physics.Fissure fissure() {
+        int n = segments.size();
+        if (n == 0) return null;
+        double[] l = new double[n], w = new double[n], f = new double[n];
+        for (int i = 0; i < n; i++) {
+            Segment s = segments.get(i);
+            l[i] = s.lengthM;
+            w[i] = s.widthM;
+            f[i] = s.fluidity;
+        }
+        return new me.alex4386.typhon.core.physics.Fissure(l, w, f);
     }
 
     /**
@@ -411,13 +436,26 @@ public final class ConduitState implements MagmaFeed {
      * share of the flow split evenly between its columns. Empty for a pipe (the host's vent says).
      */
     public List<Source> sources(double metresPerBlock) {
+        return sources(metresPerBlock, null);
+    }
+
+    /**
+     * As {@link #sources(double)}, each segment with its own share of a product instead of its share of the flow: one a
+     * segment, in their order (a slot's share of what the conduit throws, {@code VentOutput#slotThrownShare}). The flow's
+     * shares where it is null or not one a segment (the segments changed since it was solved).
+     */
+    public List<Source> sources(double metresPerBlock, double[] segmentShares) {
         List<Source> out = new ArrayList<>();
-        double sum = conductance();
+        boolean own = segmentShares != null && segmentShares.length == segments.size();
+        double sum = 0;
+        if (own) for (double s : segmentShares) sum += Math.max(0, s);
+        else sum = conductance();
         if (!(sum > 0)) return out;
         double cos = Math.cos(strikeRad), sin = Math.sin(strikeRad);
         // a column two segments touch gets both shares
         java.util.LinkedHashMap<Long, Double> shares = new java.util.LinkedHashMap<>();
-        for (Segment s : segments) {
+        for (int i = 0; i < segments.size(); i++) {
+            Segment s = segments.get(i);
             LinkedHashSet<Long> columns = new LinkedHashSet<>();
             double half = s.lengthM / 2 / metresPerBlock;
             // two samples a block along the segment, at the middles of equal steps
@@ -426,7 +464,8 @@ public final class ConduitState implements MagmaFeed {
                 double a = -half + 2 * half * (k + 0.5) / steps;
                 columns.add((long) (int) Math.floor(s.x + a * cos) << 32 | (int) Math.floor(s.z + a * sin) & 0xffffffffL);
             }
-            double each = weight(s) / sum / columns.size();
+            double each = (own ? Math.max(0, segmentShares[i]) : weight(s)) / sum / columns.size();
+            if (!(each > 0)) continue;
             for (long c : columns) shares.merge(c, each, Double::sum);
         }
         for (var e : shares.entrySet()) out.add(new Source((int) (e.getKey() >> 32), (int) (long) e.getKey(), e.getValue()));

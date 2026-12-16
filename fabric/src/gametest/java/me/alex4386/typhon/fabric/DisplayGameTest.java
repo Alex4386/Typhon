@@ -351,8 +351,8 @@ public class DisplayGameTest {
             // three segments of 4 blocks along a strike of 0.6435 rad, a fountain 12 blocks high
             java.util.List<me.alex4386.typhon.core.products.FountainDisplay.Part> parts = new java.util.ArrayList<>();
             for (int i = -1; i <= 1; i++)
-                parts.add(new me.alex4386.typhon.core.products.FountainDisplay.Part(origin.getX() + 0.5 + i * 3.2, origin.getZ() + 0.5 + i * 2.4, 4, 0.5));
-            draw.fountain("test/rift", me.alex4386.typhon.core.products.FountainDisplay.curtain(parts, Math.atan2(3, 4), origin.getY() + 1, 12,
+                parts.add(new me.alex4386.typhon.core.products.FountainDisplay.Part(origin.getX() + 0.5 + i * 3.2, origin.getZ() + 0.5 + i * 2.4, 4, 0.5, 12));
+            draw.fountain("test/rift", me.alex4386.typhon.core.products.FountainDisplay.curtain(parts, Math.atan2(3, 4), origin.getY() + 1,
                     draw.cap()), runtime.tickCount());
             draw.end();
             step(server, runtime);
