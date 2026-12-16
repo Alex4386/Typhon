@@ -1,7 +1,5 @@
 package me.alex4386.typhon.core.products;
 
-import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -610,15 +608,25 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      * A pass laying a {@link Sea}'s mass on the floor over a disc around each of the vent's sources, a column at a time. The
      * bed thins linearly from the vent to the disc's edge, a cone (flag: Head &amp; Wilson 2003 predict cones whose rims lie
      * within a few metres of the vent and an apron out to the run-out, and give no profile).
+     *
+     * <p>The disc is walked over its bounding square and nothing of it is stored: a first walk, within the budget, sums the
+     * cone's weights; the second lays the shares. Its work grows as the run-out's square, so both are spread over steps.
      */
     static final class SeaPass {
         final double kg, radiusM, tempC, frag, silica;
         /** The clasts' median size (m), for the rafts; 0 where none is known. */
         double sizeM;
         final BlockKind kind;
-        final int[] dx, dz, srcX, srcZ;
-        final double[] share, srcShare;
-        int cursor;
+        final int[] srcX, srcZ;
+        final double[] srcShare;
+        /** The disc's edge (blocks from the vent's column's middle), its reach and the side of its bounding square (blocks). */
+        final double edge;
+        final int reach, side;
+        /** Of the bounding square, the columns summed so far, and the sum of their weights. */
+        long summed;
+        double sum;
+        /** Over the sources and the bounding square, the columns laid so far. */
+        long cursor;
         double bookedKg;
 
         SeaPass(double kg, double radiusM, double metresPerBlock, double tempC, double frag, double silica, BlockKind kind, int[] srcX, int[] srcZ,
@@ -633,29 +641,31 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             this.srcZ = srcZ;
             this.srcShare = srcShare;
             // the disc's columns: those whose middle lies within the radius and half a block (the vent's own column always)
-            double edge = Math.max(0, radiusM) / metresPerBlock + 0.5;
-            int reach = (int) Math.ceil(edge);
-            IntArrayList xs = new IntArrayList(), zs = new IntArrayList();
-            DoubleArrayList ws = new DoubleArrayList();
-            double sum = 0;
-            for (int x = -reach; x <= reach; x++) {
-                for (int z = -reach; z <= reach; z++) {
-                    double w = 1 - Math.hypot(x, z) / edge;
-                    if (!(w > 0)) continue;
-                    xs.add(x);
-                    zs.add(z);
-                    ws.add(w);
-                    sum += w;
-                }
-            }
-            dx = xs.toIntArray();
-            dz = zs.toIntArray();
-            share = ws.toDoubleArray();
-            for (int i = 0; i < share.length; i++) share[i] /= sum;
+            edge = Math.max(0, radiusM) / metresPerBlock + 0.5;
+            reach = (int) Math.ceil(edge);
+            side = 2 * reach + 1;
         }
 
-        int length() {
-            return srcX.length * dx.length;
+        long cells() {
+            return (long) side * side;
+        }
+
+        long length() {
+            return srcX.length * cells();
+        }
+
+        int dx(long e) {
+            return (int) (e / side) - reach;
+        }
+
+        int dz(long e) {
+            return (int) (e % side) - reach;
+        }
+
+        /** The cone's weight at a column of the bounding square; 0 outside the disc. */
+        double weight(long e) {
+            double w = 1 - Math.hypot(dx(e), dz(e)) / edge;
+            return w > 0 ? w : 0;
         }
     }
 
@@ -1608,13 +1618,19 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             pass.sizeM = s.sizeKgM / s.kg;
             s.clear();
         }
-        int n = pass.dx.length;
+        long n = pass.cells();
+        while (pass.summed < n) {
+            pass.sum += pass.weight(pass.summed++);
+            budget.work(1);
+            if (budget.spent()) return;
+        }
         while (pass.cursor < pass.length()) {
-            int src = pass.cursor / n, e = pass.cursor % n;
-            double kg = pass.kg * pass.srcShare[src] * pass.share[e];
+            int src = (int) (pass.cursor / n);
+            long e = pass.cursor % n;
+            double kg = pass.kg * pass.srcShare[src] * (pass.weight(e) / pass.sum);
             pass.cursor++;
             if (kg > 0) {
-                int x = pass.srcX[src] + pass.dx[e], z = pass.srcZ[src] + pass.dz[e];
+                int x = pass.srcX[src] + pass.dx(e), z = pass.srcZ[src] + pass.dz(e);
                 // the fountain's clasts that float at the mixed jet's temperature come up as a raft (products P15c)
                 double rafted = i == SEA_FOUNTAIN && pass.sizeM > 0 ? raft(v, x, z, pass.sizeM, kg, pass.tempC, pass.silica) : 0;
                 if (!(rafted > 0)) deposit(v, x, z, kg, pass.tempC, pass.silica, clockS, true, pass.kind, budget);
