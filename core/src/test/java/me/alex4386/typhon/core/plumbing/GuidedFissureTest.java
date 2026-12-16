@@ -162,11 +162,36 @@ class GuidedFissureTest {
     @Test
     void aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength() {
         PlumbingBombsTest.Run sparse = fissureRun(LENGTH_BLOCKS), dense = fissureRun(LENGTH_BLOCKS);
-        sparse.erupt(Style.HAWAIIAN, 6e4, 1);
+        ConduitState c = sparse.erupt(Style.HAWAIIAN, 6e4, 1).conduit();
         dense.erupt(Style.HAWAIIAN, 3e5, 1);
+        // the sparse fissure is above Wilson & Head's cooling limit from its own depth, so it fountains, and the lower
+        // pile-up rate is what makes its share smaller
+        double limit = coolingLimitPerMetre(c.magma(), c.crustDensityKgPerM3, c.lengthM), perMetre = 6e4 / (LENGTH_BLOCKS * 10);
+        System.out.printf("cooling limit from %.0f m: %.0f kg/s/m%n", c.lengthM, limit);
+        assertTrue(perMetre > limit, perMetre + " kg/s/m against the limit " + limit + " from " + c.lengthM + " m");
         double s = sparse.bombs.splashedKg / (sparse.bombs.splashedKg + sparse.bombs.depositedKg);
         double d = dense.bombs.splashedKg / (dense.bombs.splashedKg + dense.bombs.depositedKg);
         System.out.printf("fissure coalesced: %.0f kg/s/m %.3f, %.0f kg/s/m %.3f%n", 6e4 / (LENGTH_BLOCKS * 10), s, 3e5 / (LENGTH_BLOCKS * 10), d);
         assertTrue(d > s, "dense " + d + " against sparse " + s);
+    }
+
+    /**
+     * Wilson &amp; Head 1981 eq. 27: the least rate per metre of fissure at which magma rising from depth {@code h} does
+     * not freeze, 2 ρ (8 g Δρ Z³ H³ / (A η))^¼, Z = 4κβ² = 1.25e-6 m²/s, A = 24 for a fissure (eq. 3). Their 160 kg/s/m
+     * is basalt of 300 Pa s from 5 km.
+     */
+    static double coolingLimitPerMetre(double rho, double deltaRho, double eta, double h) {
+        double z = 1.25e-6;
+        return 2 * rho * Math.pow(8 * 9.81 * deltaRho * z * z * z * h * h * h / (24 * eta), 0.25);
+    }
+
+    private static double coolingLimitPerMetre(me.alex4386.typhon.core.physics.Magma m, double crustDensity, double h) {
+        return coolingLimitPerMetre(m.density(), crustDensity - m.density(), m.viscosity(m.waterWt()), h);
+    }
+
+    @Test
+    void theCoolingLimitIsWilsonAndHeads() {
+        // their basalt (Table 3: 2800 kg/m³ through 3000 kg/m³, 300 Pa s) from 5 km: "160 kg/s per meter length of fissure"
+        assertEquals(160, coolingLimitPerMetre(2800, 200, 300, 5000), 0.1 * 160);
     }
 }

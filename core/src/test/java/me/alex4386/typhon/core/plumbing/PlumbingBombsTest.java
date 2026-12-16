@@ -56,7 +56,7 @@ class PlumbingBombsTest {
             setup.accept(rig);
         }
 
-        void erupt(Style style, double intensityKgPerS, double hours) {
+        Plumbing.GuidedStart erupt(Style style, double intensityKgPerS, double hours) {
             Plumbing p = rig.plumbing;
             p.mode(ControlMode.GUIDED);
             Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, style, null, intensityKgPerS, hours * 3600,
@@ -72,6 +72,7 @@ class PlumbingBombsTest {
             splashedWhileErupting = bombs.splashedKg;
             // the last passes land what is still owed
             for (int i = 0; i < 4 && bombs.busy(); i++) bombs.step(clock, StepBudget.unlimited());
+            return start;
         }
 
         @Override

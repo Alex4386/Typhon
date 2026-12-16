@@ -2640,9 +2640,14 @@ As built, 2026-12-16, fissures solved as slots (owner decision 2 of 2026-12-16):
 - Tests:
   - `FissureSlotTest` (new), `FountainShieldTest`, `FountainDisplayTest` (per-segment heights): pass.
   - `GuidedFissureTest.aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength` rewritten: the sparse
-    case was 3e3 kg/s on 600 m, 5 kg s⁻¹ m⁻¹. As slots that is below W&H's cooling limit (about
-    160 kg s⁻¹ m⁻¹ from 5 km, eq. 27) and no Hawaiian configuration exists. It is 6e4 kg/s
-    (100 kg s⁻¹ m⁻¹) now: 0.000 against 0.229 at 500.
+    case was 3e3 kg/s on 600 m, 5 kg s⁻¹ m⁻¹. As slots no Hawaiian configuration exists for it. It
+    is 6e4 kg/s (100 kg s⁻¹ m⁻¹) now: 0.000 against 0.229 at 500.
+    - W&H's 160 kg s⁻¹ m⁻¹ (eq. 27) is for basalt of 300 Pa s from 5 km. The limit scales as
+      H^¾ η^-¼ (Δρ)^¼. For the test's own solved conduit (5090 m, the default supply's viscosity
+      and density) eq. 27 gives 48 kg s⁻¹ m⁻¹, so 100 is above it and the fissure fountains.
+    - The test now checks this premise: it computes eq. 27 from the started conduit and asserts the
+      sparse rate is above it. `theCoolingLimitIsWilsonAndHeads` checks the formula gives their
+      160 within 10 %.
   - `GuidedFissureTest.aFissureFountainBuildsARampartAlongItsStrike` (2 km, 3e5 kg/s, 1 h; 11 min now):
     - Across the strike the deposit's spread fell from 19.9 to 1.7 blocks (17 m), its reach 457 m. So
       the elongation check passes: 21.7 blocks along against 1.7 across.
