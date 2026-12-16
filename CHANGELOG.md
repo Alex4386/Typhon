@@ -171,7 +171,7 @@ Behaviour that changed with the names, so that nothing is lost silently:
 | `magma:atmosphericPressurePa`, `airDensityKgPerM3`, `waterDensityKgPerM3` | removed (constants) | |
 | `magma:fountainOpacityRateKgPerS` | removed (a fountain shields its clots by its own optical thickness) | |
 | `magma:waterAccessCoefficient`, `optimalWaterRatio` | removed: computed from the water's properties | |
-| `magma:waterSuppressionDepthM` | `conduit.waterSuppressionDepth` | settings |
+| `magma:waterSuppressionDepthM` | removed: the submarine jet's rise through the water (u²/2g) replaces it | |
 | `magma:backgroundQuakesPerDay` | removed: quakes are failures of the rock, and the background is the volcano's own one-year mean of them | |
 | `magma:seismicEfficiency` | `unrest.seismicEfficiency` | settings |
 | `lavaflow:usePouredLava`, `lavaflow:allowPickUp` | `lava.acceptPoured`, `lava.allowPickUp` | volcano nodes |
