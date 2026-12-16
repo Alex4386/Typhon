@@ -24,6 +24,8 @@ import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.terrain.TerrainView;
 
 import it.unimi.dsi.fastutil.ints.IntArrayFIFOQueue;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import me.alex4386.typhon.core.platform.Keys;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -102,8 +104,10 @@ import java.util.TreeMap;
  * {@link Alteration#CHAR} goes on each block it raised: the blocks it buries. Under water nothing chars (flag: quenched).
  * The ops wait in a queue of their own, one entry a column however many blocks char, and go to the writer within its
  * allowance, so the booking never waits for them; they are made in booking order whatever the workers' speed, a WRECK
- * (P13c) ahead of the columns' ops. The queue is not saved and not bounded (flag: a large current books columns faster
- * than the ALTER share hands them over, owner question in {@code docs/v1/products.md}).
+ * (P13c) ahead of the columns' ops. A column holds one entry at most: a passage booked on a column whose entry still
+ * waits joins it (the host reads the latest passage at TOPPLE; the hotter heat's op; the CHAR runs as one run from the
+ * lowest to the highest block). So the queue is bounded by the columns the currents reached, not by how often they
+ * passed. It is not saved (flag).
  *
  * <p>Glass (products plan P13c): as each column with a published passage is booked, the glass players placed in it
  * ({@link #windows}) is looked at. A pane or glass block whose face looks into a layer's flow (the side nearer the
@@ -485,7 +489,13 @@ public final class Pdc implements PdcListener {
      * {@code from << 16 | to} over that block's floor (0: none). An entry is handed over as TOPPLE, the heat's op, then
      * a CHAR a block ({@link #headStage}), so that a column takes the same five ints however thick its deposit.
      */
-    private final IntArrayFIFOQueue alterations = new IntArrayFIFOQueue();
+    private int[] alterations = new int[ENTRY * MIN_ENTRIES];
+    /** Sequence numbers of the first entry in {@link #alterations} and of the next to come; entry s sits at slot s mod the capacity. */
+    private long alterHead, alterTail;
+    /** The waiting entry of each column, by its sequence number. */
+    private final Long2LongOpenHashMap alterOf = new Long2LongOpenHashMap();
+    /** Entries {@link #alterations} has room for when nothing waits (a power of two). */
+    private static final int MIN_ENTRIES = 1024;
     /** Of the head entry of {@link #alterations}: the ops already handed over. */
     private int headStage;
     /** WRECK waiting for the writer's allowance: x, y, z; handed over before the columns' ops (a player's glass, not a no-op). */
@@ -921,8 +931,15 @@ public final class Pdc implements PdcListener {
         }
         while (room > 0 && !budget.spent()) {
             if (!hasHead) {
-                if (alterations.isEmpty()) break;
-                for (int i = 0; i < ENTRY; i++) head[i] = alterations.dequeueInt();
+                if (alterHead == alterTail) break;
+                int at = slot(alterHead);
+                System.arraycopy(alterations, at, head, 0, ENTRY);
+                alterOf.remove(Keys.column(head[0], head[2]), alterHead);
+                alterHead++;
+                if (alterHead == alterTail && alterations.length > ENTRY * MIN_ENTRIES) {
+                    alterations = new int[ENTRY * MIN_ENTRIES];
+                    alterOf.trim();
+                }
                 hasHead = true;
                 headStage = 0;
             }
@@ -957,13 +974,61 @@ public final class Pdc implements PdcListener {
      */
     private void queueColumn(int x, int floor, int z, Alteration heat, int charFrom, int charTo) {
         boolean chars = charFrom >= 1 && charFrom <= charTo;
-        int from = chars ? Math.min(charFrom, 0xFFFF) : 0, to = chars ? Math.min(charTo, 0xFFFF) : 0;
-        alterations.enqueue(x);
-        alterations.enqueue(floor + 1);
-        alterations.enqueue(z);
-        alterations.enqueue(heat != null ? heat.ordinal() + 1 : 0);
-        alterations.enqueue(chars ? from << 16 | to : 0);
-        pendingOps += 1 + (heat != null ? 1 : 0) + (chars ? to - from + 1 : 0);
+        int y = floor + 1, heatOp = heat != null ? heat.ordinal() + 1 : 0;
+        // the blocks that char, absolute
+        int lo = chars ? floor + charFrom : Integer.MAX_VALUE, hi = chars ? floor + charTo : Integer.MIN_VALUE;
+        long key = Keys.column(x, z), seq = alterOf.getOrDefault(key, -1);
+        if (seq >= alterHead) {
+            // the column's entry still waits: the passage joins it
+            int at = slot(seq), range = alterations[at + 4];
+            pendingOps -= ops(alterations[at + 3], range);
+            int y0 = alterations[at + 1];
+            if (range != 0) {
+                lo = Math.min(lo, y0 - 1 + (range >>> 16));
+                hi = Math.max(hi, y0 - 1 + (range & 0xFFFF));
+            }
+            y = Math.min(y, y0);
+            heatOp = hotter(heatOp, alterations[at + 3]);
+            alterations[at + 1] = y;
+            alterations[at + 3] = heatOp;
+            alterations[at + 4] = lo <= hi ? Math.min(lo - (y - 1), 0xFFFF) << 16 | Math.min(hi - (y - 1), 0xFFFF) : 0;
+            pendingOps += ops(heatOp, alterations[at + 4]);
+            return;
+        }
+        if (alterTail - alterHead == alterations.length / ENTRY) grow();
+        int at = slot(alterTail);
+        alterations[at] = x;
+        alterations[at + 1] = y;
+        alterations[at + 2] = z;
+        alterations[at + 3] = heatOp;
+        alterations[at + 4] = chars ? Math.min(charFrom, 0xFFFF) << 16 | Math.min(charTo, 0xFFFF) : 0;
+        alterOf.put(key, alterTail);
+        alterTail++;
+        pendingOps += ops(heatOp, alterations[at + 4]);
+    }
+
+    /** The ops an entry hands over: TOPPLE, the heat's, a CHAR a block of its run. */
+    private static int ops(int heatOp, int range) {
+        return 1 + (heatOp != 0 ? 1 : 0) + (range != 0 ? (range & 0xFFFF) - (range >>> 16) + 1 : 0);
+    }
+
+    /** Of two heat ops (ordinal + 1, 0: none), the hotter: BURN_TREE over KILL_TREE over none. */
+    private static int hotter(int a, int b) {
+        int burn = Alteration.BURN_TREE.ordinal() + 1;
+        if (a == burn || b == burn) return burn;
+        return a != 0 ? a : b;
+    }
+
+    /** Where entry {@code seq} starts in {@link #alterations}. */
+    private int slot(long seq) {
+        return (int) (seq & (alterations.length / ENTRY - 1)) * ENTRY;
+    }
+
+    private void grow() {
+        int[] old = alterations;
+        int oldMask = old.length / ENTRY - 1;
+        alterations = new int[old.length * 2];
+        for (long s = alterHead; s < alterTail; s++) System.arraycopy(old, (int) (s & oldMask) * ENTRY, alterations, slot(s), ENTRY);
     }
 
     /**

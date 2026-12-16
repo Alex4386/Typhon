@@ -51,6 +51,8 @@ class PlumbingPdcTest {
         /** Standing water on columns with x at or past this (products P12d); none by default. */
         int wetFromX = Integer.MAX_VALUE;
         boolean waitForWorkers = true;
+        /** The writer's budget a step (world.blockWrites). */
+        int blockWrites = 1_000_000;
 
         Run(Executor workers) {
             this(workers, false);
@@ -142,7 +144,7 @@ class PlumbingPdcTest {
             }
             queue.drain(StepBudget.unlimited());
             pdc.step(clock, StepBudget.unlimited());
-            writer.newTick(1_000_000);
+            writer.newTick(blockWrites);
             ledger.drain(StepBudget.unlimited());
             // the runtime publishes at the end of its tick and flushes the writes when the world is served after it
             view.publish();
@@ -637,6 +639,48 @@ class PlumbingPdcTest {
         assertEquals(b.altered[topple], run.world.altered(topple));
         System.out.printf("trees: %d under the current, %d felled, %d standing; %d TOPPLE, %d heat, %d CHAR ops%n", under, run.world.felled.size(),
                 run.world.stood.size(), run.world.altered(topple), heat, chars);
+    }
+
+    /**
+     * Two collapses over the same ground while the writer has no room: a column whose ops still wait gets no second entry.
+     * The queue holds one entry a column, so it is bounded by the ground the currents reached, not by how often they
+     * passed (products P13b), and each column gets one TOPPLE and one heat's op.
+     */
+    @Test
+    void passagesOverAColumnWhoseOpsStillWaitJoinItsEntry() {
+        me.alex4386.typhon.core.physics.VentOutput column = partialCollapse();
+        Run run = new Run(Runnable::run, true);
+        run.blockWrites = 0;
+        me.alex4386.typhon.core.physics.ConduitConfig config = new me.alex4386.typhon.core.physics.ConduitConfig();
+        int[] pending = new int[2];
+        for (int pass = 0; pass < 2; pass++) {
+            ConduitState c = new ConduitState("main", 0, PlumbingRig.VENT_Y, 0, ConduitState.SOURCE, new Still(), config);
+            for (int i = 0; i < 2; i++) {
+                run.clock += DT;
+                run.pdc.step(PlumbingRig.UID, c, column, config, DT, PlumbingRig.SCALE);
+                run.step();
+            }
+            for (int i = 0; i < 10_000 && run.pdc.busy(); i++) {
+                run.clock += DT;
+                run.step();
+            }
+            pending[pass] = run.pdc.pendingAlterations();
+        }
+        assertEquals(0, run.world.alterations.size(), "nothing handed over without room");
+        assertTrue(pending[0] > 0, "the first collapse queued ops");
+        run.blockWrites = 1_000_000;
+        for (int i = 0; i < 1000 && run.pdc.pendingAlterations() > 0; i++) run.step();
+        assertEquals(0, run.pdc.pendingAlterations());
+        int topple = me.alex4386.typhon.core.express.Alteration.TOPPLE.ordinal();
+        java.util.Map<Long, Integer> perColumn = new java.util.HashMap<>();
+        for (int[] op : run.world.alterations) if (op[3] == topple) perColumn.merge(me.alex4386.typhon.core.platform.Keys.column(op[0], op[2]), 1, Integer::sum);
+        long twice = perColumn.values().stream().filter(v -> v > 1).count();
+        int heat = run.world.altered(me.alex4386.typhon.core.express.Alteration.KILL_TREE.ordinal())
+                + run.world.altered(me.alex4386.typhon.core.express.Alteration.BURN_TREE.ordinal());
+        System.out.printf("ops waiting: %d after one collapse, %d after two; %d columns%n", pending[0], pending[1], perColumn.size());
+        assertEquals(0, twice, "one TOPPLE a column");
+        assertEquals(perColumn.size(), heat, "one heat's op a column");
+        assertTrue(run.pdc.altered[topple] == perColumn.size());
     }
 
     /**

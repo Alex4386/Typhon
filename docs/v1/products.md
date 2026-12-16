@@ -3998,6 +3998,20 @@ Owner question from the review:
   backlog grows while the collapse goes on. Options: hold the booking back (deposits lag), drop
   ops on columns the host has no wood in (needs a host-side tree record), or give ALTER a larger
   share. Not decided here.
+- Bounded since (2026-12-16) by merging, as the other backlogs are: a column holds one entry at
+  most in `Pdc`'s queue (a ring with a map from column to entry). A passage booked on a column
+  whose entry still waits joins it:
+  - one TOPPLE (the host reads the latest passage then);
+  - the hotter heat's op (BURN_TREE over KILL_TREE);
+  - the lowest block as the op's block, and one CHAR run from the lowest to the highest block
+    either passage would char (flag: blocks between two runs char too; CHAR changes only wood).
+  - The booking still never waits. The queue is now bounded by the columns the currents reached
+    (5 ints and a map slot each, about 40 B), not by how often they passed. A 1025-block reach
+    square is about 40 MB at worst. It shrinks back once it is empty.
+  - How fast the ops are made is still the open question above.
+  - Test: `PlumbingPdcTest.passagesOverAColumnWhoseOpsStillWaitJoinItsEntry`, two collapses with no
+    write room: one TOPPLE and one heat's op a column (768 columns; 3312 ops waiting before, 1776
+    now).
 
 ### P14: phreatomagmatic landforms
 
