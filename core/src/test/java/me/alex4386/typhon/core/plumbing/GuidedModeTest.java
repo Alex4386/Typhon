@@ -122,11 +122,27 @@ class GuidedModeTest {
         assertFalse(start.repeats(), "Hawaiian has a steady state");
         assertTrue(start.rechargeM3PerS() > 0 && Double.isInfinite(start.durationS()));
         GuidedFeed feed = (GuidedFeed) start.conduit().feed;
+        ConduitState c = start.conduit();
         rig.run(10, 60);
-        double pressure = feed.overpressurePa;
-        rig.run(2000, 60);
-        assertTrue(start.conduit().system.erupting, "it still erupts after 33 hours");
-        assertEquals(pressure, feed.overpressurePa, 2e-2 * Math.abs(pressure), "the recharge holds it near where it started (the conduit radius still follows its heat balance)");
+        double pressure = feed.overpressurePa, radius = c.radiusM;
+        // The recharge is fixed at the start's flow, but the conduit's radius follows its wall heat balance (Bruce & Huppert
+        // 1989): it narrows while the cold wall takes heat, then widens once the flow out-supplies it. The body's pressure
+        // follows, dP/dt = (q - Q(P, r)) / C, with the lag of its elastic capacity: it rises while the conduit is narrow and
+        // falls back as it widens. So the check is a bound over the whole run, not the start against the end.
+        double lo = pressure, hi = pressure, rLo = radius, rHi = radius;
+        for (int i = 0; i < 200; i++) {
+            rig.run(10, 60);
+            lo = Math.min(lo, feed.overpressurePa);
+            hi = Math.max(hi, feed.overpressurePa);
+            rLo = Math.min(rLo, c.radiusM);
+            rHi = Math.max(rHi, c.radiusM);
+        }
+        System.out.printf("indefinite: P %.4e, over the run %.4e..%.4e; r %.4f, over the run %.4f..%.4f m%n", pressure, lo, hi, radius,
+                rLo, rHi);
+        assertTrue(c.system.erupting, "it still erupts after 33 hours");
+        assertTrue(rLo < radius && rHi > radius, "the radius followed its heat balance both ways");
+        // test tolerance (chosen): a tenth of the start; the run's widest swing was 7 % (2026-12-16)
+        assertTrue(lo > 0.9 * pressure && hi < 1.1 * pressure, "the recharge holds it within a tenth of where it started");
         assertTrue(p.holds().stream().anyMatch(h -> h.startsWith("duration main hawaiian indefinite")), p.holds().toString());
         p.close("main");
         assertNull(p.conduit("main"), "stop ends it");
