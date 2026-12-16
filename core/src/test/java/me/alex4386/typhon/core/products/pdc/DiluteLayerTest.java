@@ -27,9 +27,49 @@ class DiluteLayerTest {
     }
 
     static DiluteLayer.Input surge(float[] air, double kgPerS, double density, double speed, DiluteLayer.Params p) {
+        return surge(air, kgPerS, density, speed, p, DiluteLayer.Grains.one(DP, DiluteLayer.DEFAULT_DRAG));
+    }
+
+    static DiluteLayer.Input surge(float[] air, double kgPerS, double density, double speed, DiluteLayer.Params p, DiluteLayer.Grains grains) {
         float[] airK = new float[air.length];
         Arrays.fill(airK, (float) AIR_K);
-        return new DiluteLayer.Input(air, airK, kgPerS, density, speed, SURGE_C, RHO_P, DP, CP, p, 0, Column.C_AIR);
+        return new DiluteLayer.Input(air, airK, kgPerS, density, speed, SURGE_C, RHO_P, grains, CP, p, 0, Column.C_AIR);
+    }
+
+    /**
+     * Neri et al. 2002's mixture (read): 30 µm and 500 µm clasts, 50 wt% each. The 30 µm half is finer than the loft cut
+     * ({@link DiluteLayer#LOFT_CUT_M}): it settles slowly and rises with a cloud that lifts off. The 500 µm half settles
+     * within seconds and falls out. Owner decision of 2026-12-16: the checks written for Kelfoun's single 0.25 mm class
+     * with Cd 32 take a mix with fines, since at its terminal speed that class barely lofts.
+     */
+    static DiluteLayer.Grains neriMix() {
+        return new DiluteLayer.Grains(new double[] {30e-6, 500e-6}, new double[] {0.5, 0.5}, DiluteLayer.DEFAULT_DRAG);
+    }
+
+    /**
+     * A log-normal of median {@code medianM} and sorting {@code sigmaPhi}, in the column's three classes ({@link Pdc#sizeClasses}),
+     * the classes with no share left out.
+     */
+    static DiluteLayer.Grains logNormal(double medianM, double sigmaPhi) {
+        double[] c = Pdc.sizeClasses(medianM, sigmaPhi);
+        int count = 0;
+        for (int k = 0; k < 3; k++) if (c[2 * k] > 0) count++;
+        double[] d = new double[count], share = new double[count];
+        double sum = 0;
+        for (int k = 0, i = 0; k < 3; k++) {
+            if (!(c[2 * k] > 0)) continue;
+            d[i] = c[2 * k + 1];
+            share[i] = c[2 * k];
+            sum += share[i++];
+        }
+        for (int i = 0; i < count; i++) share[i] /= sum;
+        return new DiluteLayer.Grains(d, share, DiluteLayer.DEFAULT_DRAG);
+    }
+
+    static DiluteLayer.Input mixedSurge(int n, double kgPerS, double density, double speed, DiluteLayer.Params p, DiluteLayer.Grains grains) {
+        float[] air = new float[n];
+        Arrays.fill(air, (float) RHO_A);
+        return surge(air, kgPerS, density, speed, p, grains);
     }
 
     static DenseLayer.Input input(int nx, int nz, double dx, float[] ground, boolean[] water, double kgPerS, double durationS, double cx,
@@ -81,7 +121,8 @@ class DiluteLayerTest {
     /**
      * A purely plastic flow (ζ 0) fed at a constant rate for three hours down a one-cell-wide channel; the surge it makes
      * over the third quarter of the channel (kg per cell). The surge is a sensor: a3 is tiny, so the flow does not feel it,
-     * and the air is denser than ρm, so what rises lifts off in the cell it rose from, a fixed share ρg / ρm of φm.
+     * and the air is denser than ρm, so what rises lifts off in the cell it rose from: of φm, the fines of
+     * {@link #neriMix} that did not settle in the step, a fixed share. The 500 µm half falls out there.
      */
     static double surgeMade(double slopeDeg, double kgPerS) {
         int nx = 400;
@@ -91,7 +132,7 @@ class DiluteLayerTest {
         Arrays.fill(air, (float) (2 * K.mixtureDensity()));
         DiluteLayer.Params sensor = new DiluteLayer.Params(K.surgeDrag(), 1e-9, K.mixtureDensity());
         DenseLayer.Result r = DenseLayer.solve(input(nx, 1, dx, ground, new boolean[nx], kgPerS, s, dx / 2, dx / 2, dx,
-                eq23(slopeDeg, kgPerS / RHO, dx), 0, s, surge(air, 0, 0, 0, sensor)));
+                eq23(slopeDeg, kgPerS / RHO, dx), 0, s, surge(air, 0, 0, 0, sensor, neriMix())));
         double sum = 0;
         for (int i = nx / 2; i < 3 * nx / 4; i++) sum += r.loftedKg()[i];
         return sum / (nx / 4);
@@ -108,39 +149,58 @@ class DiluteLayerTest {
         assertEquals(expected, ratio, 0.15 * expected, "phi_m(30)/phi_m(10) = (sin 30 / sin 10)^3");
     }
 
-    /** A surge fed into a flat channel that meets a triangular ridge of height {@code ridgeM}; the arrivals of its surge. */
+    static final double RIDGE_DX = 10, RIDGE_FLANK_DEG = 25;
+    static final int RIDGE_FOOT = 14;
+
+    /** The first cell past the far foot of a ridge of height {@code ridgeM} (see {@link #channel}). */
+    static int pastRidge(double ridgeM) {
+        return RIDGE_FOOT + 2 * (int) Math.ceil(ridgeM / Math.tan(Math.toRadians(RIDGE_FLANK_DEG)) / RIDGE_DX) + 2;
+    }
+
+    /**
+     * A surge of {@link #neriMix} fed into a flat channel that meets a ridge of height {@code ridgeM}; the arrivals of its
+     * surge. The ridge's near foot is at cell {@link #RIDGE_FOOT} whatever its height, its flanks at 25°. The surge is
+     * depth-averaged over horizontal cells: its slope term brakes it by sin α per horizontal metre where a climb takes
+     * tan α, so it crosses steep flanks too easily (a 480 m ridge 80 m wide was crossed by a surge with a 60 m head).
+     * At 25° that is within 10 %. The channel runs 30 cells past the highest ridge's far foot.
+     */
     static DenseLayer.Result channel(double ridgeM) {
-        int nx = 80;
-        double dx = 10;
+        double tan = Math.tan(Math.toRadians(RIDGE_FLANK_DEG)), top = RIDGE_FOOT * RIDGE_DX + ridgeM / tan;
+        int nx = pastRidge(ridgeM) + 30;
         float[] ground = new float[nx];
-        int top = 18, half = 4;
-        for (int i = 0; i < nx; i++) ground[i] = (float) (ridgeM * Math.max(0, 1 - Math.abs(i - top) / (double) half));
-        return DenseLayer.solve(input(nx, 1, dx, ground, new boolean[nx], 0, 60, dx / 2, dx / 2, dx, 0, DenseLayer.VELOCITY_COEFF, 3600,
-                surge(nx, 2e3, 5, 25, K)));
+        for (int i = 0; i < nx; i++) ground[i] = (float) Math.max(0, ridgeM - Math.abs((i + 0.5) * RIDGE_DX - top) * tan);
+        return DenseLayer.solve(input(nx, 1, RIDGE_DX, ground, new boolean[nx], 0, 60, RIDGE_DX / 2, RIDGE_DX / 2, RIDGE_DX, 0,
+                DenseLayer.VELOCITY_COEFF, 3600, mixedSurge(nx, 2e3, 5, 25, K, neriMix())));
     }
 
     @Test
     void aRidgeIsCrossedWhenLowerThanTheSurgesHeadAndNotWhenMuchHigher() {
         // the surge on a flat channel, where the ridge would begin
         DenseLayer.Result flat = channel(0);
-        int probe = 13;
+        int probe = RIDGE_FOOT;
         double p = flat.surgePressurePa()[probe], v = Math.hypot(flat.surgeX()[probe], flat.surgeZ()[probe]);
         double rhoS = 2 * p / (v * v), gPrime = DenseLayer.G * (rhoS - RHO_A) / rhoS;
         double kinetic = v * v / (2 * gPrime), head = flat.surgeThicknessM()[probe] + kinetic;
         System.out.printf("ridge: at the foot v %.1f m/s, rho_s %.2f, hs peak %.1f m, v^2/2g' %.1f m, head bound %.1f m%n", v, rhoS,
                 flat.surgeThicknessM()[probe], kinetic, head);
         assertTrue(v > 0 && rhoS > RHO_A, "the surge reached the foot");
-        int beyond = 24;
-        DenseLayer.Result low = channel(0.5 * kinetic), high = channel(3 * head);
-        System.out.printf("ridge: %.1f m crossed %b, %.1f m crossed %b%n", 0.5 * kinetic, !Float.isNaN(low.surgeArrivalS()[beyond]), 3 * head,
-                !Float.isNaN(high.surgeArrivalS()[beyond]));
-        assertTrue(!Float.isNaN(low.surgeArrivalS()[beyond]), "lower than the head: crossed");
-        assertTrue(Float.isNaN(high.surgeArrivalS()[beyond]), "three times the head: not crossed");
+        double lowM = 0.5 * kinetic, highM = 3 * head;
+        DenseLayer.Result low = channel(lowM), high = channel(highM);
+        int lowPast = pastRidge(lowM), highPast = pastRidge(highM);
+        System.out.printf("ridge: %.1f m crossed %b, %.1f m crossed %b%n", lowM, !Float.isNaN(low.surgeArrivalS()[lowPast]), highM,
+                !Float.isNaN(high.surgeArrivalS()[highPast]));
+        assertTrue(!Float.isNaN(low.surgeArrivalS()[lowPast]), "lower than the head: crossed");
+        assertTrue(Float.isNaN(high.surgeArrivalS()[highPast]), "three times the head: not crossed");
     }
 
     @Test
     void atABendTheSurgeRunsOnPastTheOuterBankWhereTheFlowDoesNot() {
-        // Kelfoun 2017 fig. 5c: a sinusoidal valley 20 m deep, 100 m wide, down a slope; straight, then turning 45°
+        // Kelfoun 2017 fig. 5c: a sinusoidal valley 20 m deep, 100 m wide, down a slope; straight, then turning 45°.
+        // The surge takes that run's constants (Kelfoun 2017 Table 1: a2 0.1, a3 0.01, rho_m 10) and its dp 62.5 um (4 phi)
+        // as the median of a log-normal, sorting 1 phi (chosen): 70 % finer than the loft cut, 30 % at 128 um.
+        // With the Merapi 26 October set (a3 7e-4, rho_m 3) the risen mixture is near the air's density and lofts within
+        // seconds, before the bend, whatever its sizes.
+        DiluteLayer.Params fig5c = new DiluteLayer.Params(0.1, 0.01, 10);
         int nx = 100, nz = 70;
         double dx = 10, slope = Math.tan(Math.toRadians(15)), depth = 20, halfWidth = 50;
         double z0 = 15 * dx, xb = 35 * dx, c45 = Math.sqrt(0.5);
@@ -164,7 +224,7 @@ class DiluteLayerTest {
                 ground[i + k * nx] = (float) (2000 - s * slope + depth * 0.5 * (1 - Math.cos(Math.PI * Math.min(d, halfWidth) / halfWidth)));
             }
         DenseLayer.Result r = DenseLayer.solve(input(nx, nz, dx, ground, new boolean[nx * nz], 5e6, 120, 3 * dx, z0, 0, 10,
-                DenseLayer.VELOCITY_COEFF, 3600, surge(nx * nz, 0, 0, 0, K)));
+                DenseLayer.VELOCITY_COEFF, 3600, mixedSurge(nx * nz, 0, 0, 0, fig5c, logNormal(62.5e-6, 1))));
         int surgeOnly = 0, outer = 0;
         for (int k = 0; k < nz; k++)
             for (int i = 0; i < nx; i++) {
