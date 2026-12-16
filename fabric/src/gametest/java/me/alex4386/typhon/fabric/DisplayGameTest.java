@@ -406,7 +406,7 @@ public class DisplayGameTest {
             int b = me.alex4386.typhon.core.products.pdc.PdcDisplay.STRIDE * me.alex4386.typhon.core.products.pdc.DenseLayer.BLOCKS_PER_CELL;
             int x = Math.floorDiv(origin.getX(), b) * b, z = Math.floorDiv(origin.getZ(), b) * b;
             me.alex4386.typhon.core.field.FieldView.Current surge = new me.alex4386.typhon.core.field.FieldView.Current(Double.NaN, Double.NaN, 0, 0,
-                    0, 0, 0, 0, now, now + 60, 5, 20, 100, 20, 0, 0.4f, 0.6f, 2200, 0.3f, 600, 1e-4f);
+                    0, 0, 0, 0, now, now + 60, 5, 20, 100, 20, 0, 0.4f, 0.6f, 2200, 600, 1e-4f);
             draw.passage(now, x, z, origin.getY(), 10, surge, now);
             draw.tick(now, runtime.tickCount());
             step(server, runtime);

@@ -106,7 +106,7 @@ class VisualFeedTest {
             // a surge passing a cell near the player for a long time: its state does not change
             double now = rig.runtime.clockS();
             rig.runtime.pdcDisplay.passage(now, 0, 0, 64, 10, new me.alex4386.typhon.core.field.FieldView.Current(Double.NaN, Double.NaN, 0, 0, 0, 0,
-                    0, 0, now, now + 1e7, 5, 20, 100, 20, 0, 0.1f, 0.6f, 2200, 0.3f, 600, 1e-4f), now);
+                    0, 0, now, now + 1e7, 5, 20, 100, 20, 0, 0.1f, 0.6f, 2200, 600, 1e-4f), now);
             RuntimeRig.Received[] got = {new RuntimeRig.Received()};
             int ticks = 4 * VisualFeed.STALE_TICKS;
             long[] after = new long[ticks];

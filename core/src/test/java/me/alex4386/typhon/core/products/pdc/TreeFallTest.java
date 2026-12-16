@@ -19,7 +19,7 @@ class TreeFallTest {
     /** A dense layer only: speed, thickness, density and vector. NaN times for the surge. */
     static FieldView.Current dense(double speed, double thicknessM, double density, double vx, double vz, double tempC) {
         return new FieldView.Current(0, 10, (float) speed, (float) thicknessM, (float) density, (float) vx, (float) vz, (float) tempC, Double.NaN,
-                Double.NaN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                Double.NaN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     }
 
     @Test

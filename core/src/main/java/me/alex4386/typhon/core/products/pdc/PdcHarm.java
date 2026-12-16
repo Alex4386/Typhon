@@ -103,8 +103,9 @@ public final class PdcHarm {
     }
 
     /**
-     * The surge's ash by volume, its mean over its thickness: (ρs − ρg) / (ρp − ρg), the mean of the Rouse profile
-     * ({@link Impact.Surge}: C0 is set so that the mean of ρmix is ρs). The quantity the ash dose's reference is.
+     * The surge's ash by volume, its mean over its thickness: (ρs − ρg) / (ρp − ρg), the solver's depth average (the
+     * mean of the Rouse profile where its C0 is below the lamina's cap, {@link Impact.Surge}). The quantity the ash dose's
+     * reference is.
      */
     static double meanConcentration(FieldView.Current c) {
         double room = c.particleDensity() - c.gasDensity();

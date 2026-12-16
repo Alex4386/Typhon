@@ -147,13 +147,13 @@ public final class FieldView {
      * <p>The dense layer at its pressure peak: speed u (m/s), thickness h (m), bulk density ρd (kg/m³), its vector
      * (m/s) and temperature (°C). The surge at its pressure peak, all from one solver step: density ρs (kg/m³), speed |v|
      * (m/s), thickness hs (m), its vector (m/s); its particles' settling speed w_t (m/s) at ρs, the gas density ρg and the
-     * particle density ρp (kg/m³), its drag a2, temperature (°C) and particle diameter (m). {@code products.pdc.Impact}
+     * particle density ρp (kg/m³) at its temperature (°C) there, and its particle diameter (m). {@code products.pdc.Impact}
      * turns these into loads.
      */
     public record Current(double denseArrivalS, double denseEndS, float denseSpeed, float denseThicknessM, float denseDensity, float denseX,
                           float denseZ, float denseC, double surgeArrivalS, double surgeEndS, float surgeDensity, float surgeSpeed,
                           float surgeThicknessM, float surgeX, float surgeZ, float settlingMPerS, float gasDensity, float particleDensity,
-                          float surgeDrag, float surgeC, float surgeDiameterM) {
+                          float surgeC, float surgeDiameterM) {
         /** The earliest arrival of either layer (s), NaN where neither came. */
         public double arrivalS() {
             return denseArrivalS == denseArrivalS ? surgeArrivalS == surgeArrivalS ? Math.min(denseArrivalS, surgeArrivalS) : denseArrivalS

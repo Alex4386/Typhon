@@ -63,13 +63,13 @@ class PdcDisplayTest {
     static FieldView.Current passage(double denseAt, double surgeAt) {
         float wt = (float) DiluteLayer.settlingSpeed(2200, 5, 1e-4, DiluteLayer.SETTLING_DRAG);
         return new FieldView.Current(denseAt, denseAt + 20, 25, 3, 1200, 25, 0, 500, surgeAt, surgeAt + 20, 5, 20, 100, 20, 0, wt, 0.6f, 2200,
-                0.3f, 600, 1e-4f);
+                600, 1e-4f);
     }
 
     /** The surge alone, as at the fringe of the dense layer. */
     static FieldView.Current surge(double at, double end) {
         float wt = (float) DiluteLayer.settlingSpeed(2200, 5, 1e-4, DiluteLayer.SETTLING_DRAG);
-        return new FieldView.Current(Double.NaN, Double.NaN, 0, 0, 0, 0, 0, 0, at, end, 5, 20, 100, 20, 0, wt, 0.6f, 2200, 0.3f, 600, 1e-4f);
+        return new FieldView.Current(Double.NaN, Double.NaN, 0, 0, 0, 0, 0, 0, at, end, 5, 20, 100, 20, 0, wt, 0.6f, 2200, 600, 1e-4f);
     }
 
     /** One tick at the world clock: the display draws, the planner plans for the reported players, they are drained. */

@@ -44,25 +44,38 @@ class ImpactTest {
         return sum * step / 3;
     }
 
-    static Impact.Surge surge(double rhoS, double speed, double hs, double cd, double a2) {
-        return Impact.surge(rhoS, speed, hs, DiluteLayer.settlingSpeed(RHO_P, rhoS, DP, cd), RHO_G, RHO_P, a2);
+    static Impact.Surge surge(double rhoS, double speed, double hs, double cd) {
+        return Impact.surge(rhoS, speed, hs, DiluteLayer.settlingSpeed(RHO_P, rhoS, DP, cd), RHO_G, RHO_P);
     }
 
+    /**
+     * The profile's means against the solver's depth averages. Rewritten for the owner's decision on the C0 cap (products
+     * P13a's question): the mean speed is |v| (u* set for it); the mean density is ρs unless C0 reached the lamina's 0.7,
+     * where it holds less (the slow case, whose C0 was 11.6 before the cap).
+     */
     @Test
     void theProfilesMeansAreTheSolversDepthAverages() {
         double[][] cases = {
-                // ρs, |v|, hs, Cd, a2
-                {5, 20, 100, 25, 0.3}, {3, 25, 50, 32, 0.05}, {8, 40, 200, 32, 0.05}, {1.5, 5, 2, 32, 0.05}, {20, 60, 30, 25, 0.3}, {5, 0.5, 80, 32, 0.05}};
+                // ρs, |v|, hs, Cd
+                {5, 20, 100, 25}, {3, 25, 50, 32}, {8, 40, 200, 32}, {1.5, 5, 2, 32}, {20, 60, 30, 25}, {5, 0.5, 80, 32}};
+        int capped = 0;
         for (double[] c : cases) {
-            Impact.Surge s = surge(c[0], c[1], c[2], c[3], c[4]);
+            Impact.Surge s = surge(c[0], c[1], c[2], c[3]);
             double rho = integrate(s, s::densityKgPerM3) / s.thicknessM, u = integrate(s, s::speedMPerS) / s.thicknessM;
             double ash = integrate(s, s::ashKgPerM3) / s.thicknessM;
-            System.out.printf("rho_s %.2f, |v| %.1f, hs %.0f: u* %.3f m/s, Pn %.4f, C0 %.4g; mean rho %.6f, mean U %.6f; at the ground %.2f kg/m3 at "
-                            + "%.2f m/s, %.4g Pa; at 1.5 m %.2f kg/m3 at %.2f m/s, %.4g Pa%n", c[0], c[1], c[2], s.shearSpeed, s.rouse, s.c0, rho, u,
-                    s.densityKgPerM3(0), s.speedMPerS(0), s.pressurePa(0), s.densityKgPerM3(1.5), s.speedMPerS(1.5), s.pressurePa(1.5));
-            assertEquals(c[0], rho, 1e-6 * c[0], "the mean density over hs is rho_s");
+            System.out.printf("rho_s %.2f, |v| %.1f, hs %.0f: u* %.3f m/s, Pn %.4f, C0 %.4g; mean rho %.6f (held %.6f), mean U %.6f; at the ground "
+                            + "%.2f kg/m3 at %.2f m/s, %.4g Pa; at 1.5 m %.2f kg/m3 at %.2f m/s, %.4g Pa%n", c[0], c[1], c[2], s.shearSpeed, s.rouse, s.c0,
+                    rho, s.heldDensity, u, s.densityKgPerM3(0), s.speedMPerS(0), s.pressurePa(0), s.densityKgPerM3(1.5), s.speedMPerS(1.5),
+                    s.pressurePa(1.5));
             assertEquals(c[1], u, 1e-6 * c[1], "the mean speed over hs is |v|");
-            assertEquals((c[0] - RHO_G) * RHO_P / (RHO_P - RHO_G), ash, 1e-6 * c[0], "the particles' mean is rho_s less its gas");
+            assertTrue(s.c0 <= Impact.LAMINA_CONCENTRATION, "C0 never above the lamina's");
+            assertEquals(s.heldDensity, rho, 1e-6 * c[0], "the mean density is what the profile holds");
+            assertEquals((s.heldDensity - RHO_G) * RHO_P / (RHO_P - RHO_G), ash, 1e-6 * c[0], "the particles' mean is that less its gas");
+            if (s.c0 < Impact.LAMINA_CONCENTRATION) assertEquals(c[0], rho, 1e-6 * c[0], "below the cap the mean density over hs is rho_s");
+            else {
+                capped++;
+                assertTrue(rho < c[0], "at the cap it holds less than rho_s");
+            }
             // the loads against the same quadrature
             for (double z : new double[] {0.005, 0.5, 2, 0.37 * c[2], 0.99 * c[2], 2 * c[2]}) {
                 double force = integrate(s, s::pressurePa, z), moment = integrate(s, y -> s.pressurePa(y) * y, z);
@@ -70,6 +83,7 @@ class ImpactTest {
                 assertEquals(moment, s.momentNmPerM(z), 1e-6 * s.momentNmPerM(c[2]) + 1e-9, "moment to " + z + " m");
             }
         }
+        assertTrue(capped > 0, "the slow surge reaches the cap");
     }
 
     @Test
@@ -96,10 +110,10 @@ class ImpactTest {
     @Test
     void merapiKaliadem() {
         // Kelfoun et al. 2017 (read): the depth average gave about 1 kPa at Kaliadem on 5 November 2010, against 15 kPa from
-        // the damage (Jenkins et al. 2013, cited there; not read, verify). The 5 November fit: a2 0.3, Cd 25; the surge
+        // the damage (Jenkins et al. 2013, cited there; not read, verify). The 5 November fit: Cd 25; the surge
         // "about 100 m thick", its density about 5 kg/m³ (Jenkins et al. 2013 as cited); |v| from ½ ρs v² = 1 kPa
         double rhoS = 5, hs = 100, v = Math.sqrt(2 * 1000 / rhoS);
-        Impact.Surge s = surge(rhoS, v, hs, 25, 0.3);
+        Impact.Surge s = surge(rhoS, v, hs, 25);
         double ground = s.pressurePa(0), person = s.loadPa(0, 2), wall = s.loadPa(0, 10), peak = 0, peakY = 0;
         for (double y = 0; y < hs; y += 0.05) {
             if (s.pressurePa(y) > peak) {
@@ -119,15 +133,16 @@ class ImpactTest {
         // Dellino et al. 2021 (read): EU4 at Pompeii; integrated over the first 10 m the dynamic pressure is under 1 kPa.
         // Their inputs: juvenile clasts 0.40 mm, 2200 kg/m³, Cd 1.73 (Table 2); mean concentration 0.001; gas 5.8 % magmatic
         // at 0.2 kg/m³ and 94.1 % air at 1.2 kg/m³; H = Hdep / Csf = 0.23 m / 0.001 (Csf taken as the printed mean). The
-        // velocity "a few tens m/s" (Fig. 2a, not printed): 30 m/s taken for the mean (flag). The drag is the model's a2.
+        // velocity "a few tens m/s" (Fig. 2a, not printed): 30 m/s taken for the mean (flag).
         double rhoG = 0.058 * 0.2 + 0.941 * 1.2, rhoP = 2200, c = 0.001, rhoS = rhoG + c * (rhoP - rhoG), hs = 0.23 / c;
-        double a2 = DiluteLayer.SURGE_DRAG, w = DiluteLayer.settlingSpeed(rhoP, rhoS, 0.40e-3, 1.73);
+        double w = DiluteLayer.settlingSpeed(rhoP, rhoS, 0.40e-3, 1.73);
         double asserted = Double.NaN;
         for (double v : new double[] {20, 30, 40}) {
-            Impact.Surge s = Impact.surge(rhoS, v, hs, w, rhoG, rhoP, a2);
+            Impact.Surge s = Impact.surge(rhoS, v, hs, w, rhoG, rhoP);
             double ten = s.loadPa(0, 10);
-            System.out.printf("Pompeii at |v| %.0f m/s: rho_s %.3f, hs %.0f m, w_t %.3f m/s, Pn %.3f, C0 %.4g; ground %.0f Pa, C(2 m) %.2e, mean over "
-                    + "0-10 m %.0f Pa (Dellino et al. 2021: under 1000)%n", v, rhoS, hs, w, s.rouse, s.c0, s.pressurePa(0), s.concentration(2), ten);
+            System.out.printf("Pompeii at |v| %.0f m/s: rho_s %.3f, hs %.0f m, w_t %.3f m/s, u* %.3f m/s, Pn %.3f (Dellino et al. 2021: 2.5 at the "
+                    + "onset of sedimentation), C0 %.4g, held rho %.3f; ground %.0f Pa, C(2 m) %.2e, mean over 0-10 m %.0f Pa (under 1000)%n", v, rhoS,
+                    hs, w, s.shearSpeed, s.rouse, s.c0, s.heldDensity, s.pressurePa(0), s.concentration(2), ten);
             if (v == 30) asserted = ten;
         }
         assertTrue(asserted < 1000, "under 1 kPa over the lowest 10 m at 30 m/s: " + asserted);

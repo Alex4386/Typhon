@@ -162,8 +162,7 @@ public final class TreeFall {
     /** The surge of a passage as a profile, or null where it did not come. */
     public static Impact.Profile surge(FieldView.Current c) {
         if (c == null || !(c.surgeArrivalS() == c.surgeArrivalS()) || !(c.surgeThicknessM() > 0)) return null;
-        return Impact.surge(c.surgeDensity(), c.surgeSpeed(), c.surgeThicknessM(), c.settlingMPerS(), c.gasDensity(), c.particleDensity(),
-                c.surgeDrag());
+        return Impact.surge(c.surgeDensity(), c.surgeSpeed(), c.surgeThicknessM(), c.settlingMPerS(), c.gasDensity(), c.particleDensity());
     }
 
     /**

@@ -1219,13 +1219,13 @@ public final class Pdc implements PdcListener {
         // the surge's temperature and gas at its pressure peak, where it cooled by the air it took in
         float peakC = f.surgePeakC()[cell];
         double surgeC = peakC == peakC ? peakC : surgeC(in);
-        double a2 = s != null ? s.params().surgeDrag() : DiluteLayer.SURGE_DRAG, rhoG = s != null ? s.gasDensity(cell, surgeC + 273.15) : 0;
+        double rhoG = s != null ? s.gasDensity(cell, surgeC + 273.15) : 0;
         float sx = f.surgeX()[cell], sz = f.surgeZ()[cell], dx = f.flowX()[cell], dz = f.flowZ()[cell];
         boolean surged = !Float.isNaN(sa);
         return new Current(start + da, start + f.passageEndS()[cell], (float) Math.hypot(dx, dz), f.peakThicknessM()[cell], (float) in.bulkDensity(), dx, dz,
                 (float) in.w(W_TEMP), start + sa, start + f.surgePassageEndS()[cell], surged ? rhoS : 0, surged ? (float) Math.hypot(sx, sz) : 0,
                 surged ? f.surgePeakThicknessM()[cell] : 0, sx, sz, surged ? (float) DiluteLayer.settlingSpeed(rhoP, rhoS, dp, cd) : 0, (float) rhoG,
-                (float) rhoP, (float) a2, (float) surgeC, dp);
+                (float) rhoP, (float) surgeC, dp);
     }
 
     /**

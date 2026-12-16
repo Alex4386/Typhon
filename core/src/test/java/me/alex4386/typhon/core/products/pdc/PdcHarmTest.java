@@ -11,12 +11,12 @@ class PdcHarmTest {
     /** A surge over the cell from 0 to {@code endS}: 50 m thick, at {@code tempC}, of density {@code density} over its gas, flowing toward +x. */
     static FieldView.Current surge(double tempC, double endS, double density, double speed) {
         return new FieldView.Current(Double.NaN, Double.NaN, 0, 0, 0, 0, 0, 0, 0, endS, (float) density, (float) speed, 50, 1, 0, 0.05f, 0.6f, 2200,
-                0.05f, (float) tempC, 0);
+                (float) tempC, 0);
     }
 
     /** A dense layer over the cell from 0 to {@code endS}: 5 m deep, of density {@code density}, at 20 °C, flowing along (vx, vz) at {@code speed}. */
     static FieldView.Current dense(double density, double speed, float vx, float vz, double endS) {
-        return new FieldView.Current(0, endS, (float) speed, 5, (float) density, vx, vz, 20, Double.NaN, Double.NaN, 0, 0, 0, 0, 0, 0, 0, 2200, 0, 0, 0);
+        return new FieldView.Current(0, endS, (float) speed, 5, (float) density, vx, vz, 20, Double.NaN, Double.NaN, 0, 0, 0, 0, 0, 0, 0, 2200, 0, 0);
     }
 
     static final PdcHarm.Body STANDING = new PdcHarm.Body(0, 1.8, false, 1, false);
