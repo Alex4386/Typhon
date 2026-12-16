@@ -48,7 +48,8 @@ import java.util.TreeMap;
  * merge into its latest: mass summed, landing time mass-weighted). Which phases merge depends on how far the workers are behind; a
  * run whose workers keep up merges nothing and repeats bit for bit.
  *
- * <p>Books: erupted = landed + into water + lofted + airborne ({@link #eruptedKg} and the rest).
+ * <p>Books: erupted = landed + into water + lofted + airborne ({@link #eruptedKg} and the rest). Of what went into water, a class
+ * that floats is handed to the {@link Rafts} ({@link #raftedKg}); the raster holds landed + into water − rafted.
  *
  * <p>Used on the world's thread only, but for {@link #compute}, which is pure.
  */
@@ -199,6 +200,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
         final AshRaster raster;
         final double metresPerBlock;
         double massKg, landS, startS, endS, groundSpeed, silicaWt, wetShare, fluoridePerKg, volumePerKg;
+        /** The clasts' glass density, the bubble-free melt's (kg/m³): their porosity is 1 − 1 / (volumePerKg × glassDensity). */
+        double glassDensity;
         /** Pele's hair and tears per kg of the layer, and of it the hair (kg/kg). */
         double glassPerKg, hairPerKg;
         /** Tiles in landing order and how many have landed; while the order is being made, the tiles looked at so far. */
@@ -235,6 +238,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
             wetShare = fa * wetShare + fb * b.wetShare;
             fluoridePerKg = fa * fluoridePerKg + fb * b.fluoridePerKg;
             volumePerKg = fa * volumePerKg + fb * b.volumePerKg;
+            glassDensity = fa * glassDensity + fb * b.glassDensity;
             glassPerKg = fa * glassPerKg + fb * b.glassPerKg;
             hairPerKg = fa * hairPerKg + fb * b.hairPerKg;
             massKg = m;
@@ -345,6 +349,8 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
 
     /** Books since this was made (kg): erupted into phases, landed on land and into standing water, carried past the domain. */
     public double eruptedKg, landedKg, intoWaterKg, loftedKg;
+    /** Of what went into water, what floated and was handed to the rafts (products P15c), and of it the glass (kg). */
+    public double raftedKg, glassRaftedKg;
     /** Of the erupted, what density currents lofted as co-PDC plumes ({@link #lofted}), and how many plumes (products plan P12c). */
     public double coPdcKg;
     public long coPdcPlumes;
@@ -845,13 +851,30 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
             int x0 = tx << AshRaster.TILE_SHIFT, z0 = tz << AshRaster.TILE_SHIFT;
             if (!ground.ready(tx, tz) || !world.known(x0, z0)) return false;
             AshRaster.Tile from = l.raster.tile(key), to = ground.tileForWrite(tx, tz);
-            addInto(to, from.coarse[0], l, true, 0);
-            if (from.cells != null) for (int c = 0; c < AshRaster.CELLS; c++) addInto(to, from.cells[c], l, false, c);
+            // clasts that float on the water are handed to the rafts, cold (products P15c); what lands on land and what sinks goes
+            // to the ground's raster as before
+            boolean floats = rafts != null && l.cls != TephraFall.AGGREGATES && l.volumePerKg > 0
+                    && rafts.floats(x0 + AshRaster.TILE / 2, z0 + AshRaster.TILE / 2, 1 / l.volumePerKg, l.glassDensity, Double.NaN);
+            if (!floats) {
+                addInto(to, from.coarse[0], l, true, 0);
+                if (from.cells != null) for (int c = 0; c < AshRaster.CELLS; c++) addInto(to, from.cells[c], l, false, c);
+            }
             for (int c = 0; c < AshRaster.CELLS; c++) {
                 double m = from.cell(0, c);
                 if (m == 0) continue;
                 int x = x0 + (c % AshRaster.SIDE << AshRaster.CELL_SHIFT) + AshRaster.CELL / 2, z = z0 + (c / AshRaster.SIDE << AshRaster.CELL_SHIFT) + AshRaster.CELL / 2;
-                if (world.wet(x, z)) {
+                boolean wet = world.wet(x, z);
+                if (floats) {
+                    double taken = wet ? rafts.offer(l.vent.uid(), l.vent.vent(), x + 0.5, z + 0.5, TephraFall.diameterM(l.cls), m, 1 / l.volumePerKg,
+                            l.glassDensity, Double.NaN, l.silicaWt, l.metresPerBlock) : 0;
+                    if (taken > 0) {
+                        raftedKg += m;
+                        glassRaftedKg += m * l.glassPerKg;
+                    } else {
+                        addInto(to, m, l, false, c);
+                    }
+                }
+                if (wet) {
                     intoWaterKg += m;
                     glassIntoWaterKg += m * l.glassPerKg;
                 } else {
@@ -918,6 +941,12 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
     }
 
     private Landing landing;
+    /** The pumice rafts (products P15c), or null: floating clasts that land in water go there. */
+    private Rafts rafts;
+
+    public void rafts(Rafts rafts) {
+        this.rafts = rafts;
+    }
 
     public void landing(Landing landing) {
         this.landing = landing;
@@ -1074,6 +1103,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
             l.wetShare = k == TephraFall.AGGREGATES && in.condensateKg > 0 ? 1 : rainShare;
             l.fluoridePerKg = totalArea > 0 ? adsorbed * area[k] / totalArea : 0;
             l.volumePerKg = classes.volumePerKg(k);
+            l.glassDensity = in.w(W_MELT);
             if (!(l.massKg > 0)) layers[k] = null;
             else glassAdded += l.massKg * l.glassPerKg;
         }

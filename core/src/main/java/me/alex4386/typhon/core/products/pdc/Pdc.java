@@ -65,7 +65,8 @@ import java.util.TreeMap;
  * <ul>
  * <li>Kind: {@code TUFF} where the current is hotter than {@link #WELDING_C} on land; else lapilli as {@code PUMICE}
  * lighter than water and {@code SCORIA} otherwise, and ash as {@code ASH} by silica, split by the share of the
- * conduit's sizes coarser than 2 mm. Under water nothing welds (flag): it is quenched.</li>
+ * conduit's sizes coarser than 2 mm. Under water nothing welds (flag): it is quenched. Lapilli entering water that float
+ * at the gas they keep hot go to the rafts instead (products P15c, {@link me.alex4386.typhon.core.products.Rafts}).</li>
  * <li>Heat: on land the deposit's sensible heat above the air goes into {@code HeatField.addSurfaceHeat} as it is
  * booked. Under water it goes to the water (products plan P12d, {@link Littoral}): vesicular clasts boil a share of it
  * into steam (Dufek et al. 2007 eq. 6), let out as H₂O at the cell through {@link World#steam}; the rest heats the water
@@ -464,6 +465,21 @@ public final class Pdc implements PdcListener {
      * is linked, {@link #tephra}: products plan P12c); left the domain; still moving at the solver's limit.
      */
     public double collapsedKg, bookedKg, surgeBookedKg, underWaterKg, loftedKg, leftKg, unsettledKg;
+    /** Of what went under water, the lapilli that floated and were handed to the rafts (kg; products P15c). */
+    public double raftedKg;
+    /** The pumice rafts (products P15c), or null. */
+    private me.alex4386.typhon.core.products.Rafts rafts;
+
+    /** Sets the rafts: the lapilli of a current entering water that float go there. */
+    public void rafts(me.alex4386.typhon.core.products.Rafts rafts) {
+        this.rafts = rafts;
+    }
+
+    /** The lapilli's middle size (m): their class's median, else the smallest lapilli (flag). */
+    static double lapilliM(Input in) {
+        double share = in.w(W_LAPILLI), d = in.w(W_LAPILLI_D);
+        return share > 0 && d > 0 ? d / share : LAPILLI_M;
+    }
     /** Of the collapsed, what aged eruptions handed over (kg); the deposit booked on land and under water (m³ of bulk deposit). */
     public double agedKg, bookedM3;
     /** Phases whose solver failed (their mass), and the solvers' rounding of the deposit fields to floats (kg, either sign). */
@@ -1244,7 +1260,12 @@ public final class Pdc implements PdcListener {
                 }
             }
             if (water > 0) {
-                if (lapilli > 0) ledger.book(x, z, floor, water * lapilli, mpb, lapKind, DepositGround.Source.PDC, silica, tempC, atS, true, display);
+                // lapilli that float at the gas they keep, hot (products P15c), go to the rafts; the rest settles to the floor
+                double rafted = lapilli > 0 && rafts != null ? rafts.offer(in.vent.uid(), in.vent.vent(), x + 0.5, z + 0.5, lapilliM(in),
+                        water * lapilli * area * rho, in.w(W_DENSITY), me.alex4386.typhon.core.physics.Magma.anhydrousDensity(silica), tempC, silica, mpb) : 0;
+                raftedKg += rafted;
+                if (lapilli > 0 && !(rafted > 0))
+                    ledger.book(x, z, floor, water * lapilli, mpb, lapKind, DepositGround.Source.PDC, silica, tempC, atS, true, display);
                 if (lapilli < 1) ledger.book(x, z, floor, water * (1 - lapilli), mpb, BlockKind.ASH, DepositGround.Source.PDC, silica, tempC, atS, true,
                         display);
                 double kg = water * area * rho;

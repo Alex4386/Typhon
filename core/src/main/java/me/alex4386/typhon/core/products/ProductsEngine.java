@@ -63,6 +63,7 @@ public final class ProductsEngine implements Engine {
     public void bombs(BombField bombs) {
         this.bombs = bombs;
         phase(BOMBS, bombs);
+        if (bombs != null && rafts != null) bombs.rafts(rafts);
     }
 
     /** The bomb field, or null. */
@@ -92,8 +93,31 @@ public final class ProductsEngine implements Engine {
                 air.step(sampling);
                 budget.work((int) Math.min(Integer.MAX_VALUE, sampling.units()));
             }
+            if (rafts != null) {
+                StepBudget drifting = budget.part(deposits == null ? 1 : RAFTS_SHARE);
+                rafts.step(clockS, drifting);
+                budget.work((int) Math.min(Integer.MAX_VALUE, drifting.units()));
+            }
             if (deposits != null) deposits.step(budget);
         });
+        if (rafts != null && tephra != null) tephra.rafts(rafts);
+    }
+
+    /** Share of what the fall and the air leave of the tephra phase that the rafts take (P15c): an estimate, like the phase shares of D11. */
+    public static final double RAFTS_SHARE = 0.2;
+    /** The pumice rafts (P15c); null until the world sets them. */
+    private Rafts rafts;
+
+    /** Sets the pumice rafts: they drift in the tephra phase, before the booking into chunks; the sources hand them what floats. */
+    public void rafts(Rafts rafts) {
+        this.rafts = rafts;
+        if (tephra != null) tephra.rafts(rafts);
+        if (bombs != null) bombs.rafts(rafts);
+        if (pdc != null) pdc.rafts(rafts);
+    }
+
+    public Rafts rafts() {
+        return rafts;
     }
 
     /** Share of what the fall leaves of the tephra phase that sampling the ash in the air takes (P9): an estimate, like the phase shares of D11. */
@@ -144,6 +168,7 @@ public final class ProductsEngine implements Engine {
     /** Sets the dense density currents: their phases, solvers and booking run in the apply phase. */
     public void pdc(me.alex4386.typhon.core.products.pdc.Pdc pdc) {
         this.pdc = pdc;
+        if (pdc != null && rafts != null) pdc.rafts(rafts);
         if (edifice != null) edifice.pdc(pdc);
         if (pdc != null && tephra != null) pdc.tephra(tephra);
     }

@@ -25,7 +25,8 @@ import me.alex4386.typhon.core.platform.Keys;
  * <ul>
  * <li>Deposits: ash (below 2 mm) as {@code ASH} by silica, lapilli as {@code PUMICE} where the clasts are lighter
  * than water and {@code SCORIA} otherwise, booked with the display thickness {@code scale.ashDisplayThickness} (D5).
- * Thickness is clast volume over the deposit's {@link #PACKING}. Tephra that lands in water settles to the bottom.
+ * Thickness is clast volume over the deposit's {@link #PACKING}. Tephra that lands in water settles to the bottom; a class that
+ * floats went to the {@link Rafts} before it reached the raster (products P15c).
  * <li>Slumping: loose tephra that would stand steeper than its angle of repose on the ground (the terrain of G5 and
  * what the ledger holds) moves down the steepest descent until it rests (Osman et al. 2023: 35° dry, 42–48° wet).
  * <li>Roofs: on a player's roof the tephra stays, less what slides off its pitch (Osman et al. 2023, Table 4), and

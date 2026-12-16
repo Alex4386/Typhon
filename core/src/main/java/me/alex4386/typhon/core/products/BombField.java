@@ -66,6 +66,9 @@ import java.util.Map;
  * solids ({@link VentOutput#submarineFountainSolidsKgPerS}), are laid on the floor around the vent ({@link Sea}). Only the
  * column's fall-back flies, from the water's surface at the speed it passes it, wet.
  *
+ * <p>Clasts that land in water, and the submarine fountain's, go to the {@link Rafts} where they float at the gas they keep at
+ * their temperature (products P15c); the rest is booked on the floor.
+ *
  * <p>Mass books: erupted bombs = deposited (on land and under water) + splashed into lava + airborne
  * (waiting for a pattern, a pass or the floor); {@link #launchedKg} and the rest. Fissures: one launcher per segment
  * (D26), each a line source along its columns: the pattern is laid at every column of the segment with
@@ -146,8 +149,34 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     private final DepositLedger ledger;
     private final World world;
 
-    /** Books since this was made (kg): launched, deposited (all, and the part under water), splashed into lava. */
-    public double launchedKg, depositedKg, underwaterKg, splashedKg;
+    /**
+     * Books since this was made (kg): launched, deposited (all, and the part under water), splashed into lava. Clasts handed to
+     * the rafts count as deposited under water, and apart ({@link #raftedKg}).
+     */
+    public double launchedKg, depositedKg, underwaterKg, splashedKg, raftedKg;
+    /** The pumice rafts (products P15c), or null. */
+    private Rafts rafts;
+
+    /** Sets the rafts: clasts landing in water that float go there. */
+    public void rafts(Rafts rafts) {
+        this.rafts = rafts;
+    }
+
+    /**
+     * Hands clasts of a vent landing in water at a column to the rafts: their bulk density the clasts' ({@code clast.density}),
+     * their glass the dry melt of their silica (kg taken, all or nothing).
+     */
+    private double raft(Vent v, int x, int z, double sizeM, double kg, double tempC, double silica) {
+        if (rafts == null || !(kg > 0) || !(v.bulkDensity > 0)) return 0;
+        double glass = me.alex4386.typhon.core.physics.Magma.anhydrousDensity(silica == silica ? silica : v.magma != null ? v.magma.silicaWt() : 50);
+        double taken = rafts.offer(v.uid, v.name, x + 0.5, z + 0.5, sizeM, kg, v.clastDensity, glass, tempC, silica, v.metresPerBlock);
+        if (taken > 0) {
+            depositedKg += taken;
+            underwaterKg += taken;
+            raftedKg += taken;
+        }
+        return taken;
+    }
     /** Of the deposited, the ductile clots that welded where they landed (spatter), kg. */
     public double weldedKg;
     /** Patterns worked out, trajectories flown, passes finished and columns booked since this was made. */
@@ -551,12 +580,18 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      * radius, the temperature and the share the water fragmented, so that a pass lays the mean of what waited.
      */
     static final class Sea {
-        double kg, radiusKgM, tempKgC, fragKg, silicaKg, silicaWeightKg;
+        double kg, radiusKgM, tempKgC, fragKg, silicaKg, silicaWeightKg, sizeKgM;
         SeaPass pass;
 
         void add(double kg, double radiusM, double tempC, double frag, double silica) {
+            add(kg, radiusM, tempC, frag, silica, 0);
+        }
+
+        /** {@link #add}, of clasts of the median size {@code sizeM} (m; 0 where none is known). */
+        void add(double kg, double radiusM, double tempC, double frag, double silica, double sizeM) {
             if (!(kg > 0)) return;
             this.kg += kg;
+            if (sizeM > 0) sizeKgM += kg * sizeM;
             radiusKgM += kg * Math.max(0, radiusM);
             tempKgC += kg * tempC;
             fragKg += kg * frag;
@@ -567,7 +602,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         }
 
         void clear() {
-            kg = radiusKgM = tempKgC = fragKg = silicaKg = silicaWeightKg = 0;
+            kg = radiusKgM = tempKgC = fragKg = silicaKg = silicaWeightKg = sizeKgM = 0;
         }
     }
 
@@ -578,6 +613,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      */
     static final class SeaPass {
         final double kg, radiusM, tempC, frag, silica;
+        /** The clasts' median size (m), for the rafts; 0 where none is known. */
+        double sizeM;
         final BlockKind kind;
         final int[] dx, dz, srcX, srcZ;
         final double[] share, srcShare;
@@ -630,6 +667,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         Long crater;
         Magma magma;
         double metresPerBlock, areaM2, bulkDensity, reposeTan;
+        /** Its clasts' bulk density (kg/m³). */
+        double clastDensity;
         int[] srcX = new int[0], srcZ = new int[0];
         double[] srcShare = new double[0];
         final Key[] want = new Key[LAUNCHES];
@@ -719,7 +758,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             double up = Math.max(0, out.columnKgPerS) + Math.max(0, out.submarineFountainKgPerS);
             double frag = up > 0 ? Math.clamp(out.wetKgPerS / up, 0, 1) : 0;
             double mixedC = out.submarineTemperatureK > 0 ? out.submarineTemperatureK - 273.15 : magmaC;
-            v.sea[SEA_FOUNTAIN].add(fountain * dtS, Math.max(out.submarineRunoutM, c.radiusM), mixedC, frag, silica);
+            v.sea[SEA_FOUNTAIN].add(fountain * dtS, Math.max(out.submarineRunoutM, c.radiusM), mixedC, frag, silica, Math.max(0, out.grainMedianM));
             kg[JET] = kg[BURST] = 0;
             total = fall + clots + fountain;
             // what passed the surface crossed the water rising from u to u_s, slowed by g: (u − u_s) / g (Head & Wilson 2003, eq. 19
@@ -736,6 +775,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.metresPerBlock = scale.metresPerBlock();
         v.areaM2 = scale.columnAreaM2();
         double clast = settings.get(Settings.CLAST_DENSITY);
+        v.clastDensity = clast;
         v.bulkDensity = clast * settings.get(Settings.BOMBS_PACKING);
         v.reposeTan = Math.tan(Math.toRadians(settings.get(Settings.BOMBS_REPOSE_ANGLE)));
         v.secondsPerTick = settings.get(Settings.SCALE_TIME);
@@ -826,7 +866,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.z = z;
         v.metresPerBlock = scale.metresPerBlock();
         v.areaM2 = scale.columnAreaM2();
-        v.bulkDensity = settings.get(Settings.CLAST_DENSITY) * settings.get(Settings.BOMBS_PACKING);
+        v.clastDensity = settings.get(Settings.CLAST_DENSITY);
+        v.bulkDensity = v.clastDensity * settings.get(Settings.BOMBS_PACKING);
         v.reposeTan = Math.tan(Math.toRadians(settings.get(Settings.BOMBS_REPOSE_ANGLE)));
         v.secondsPerTick = settings.get(Settings.SCALE_TIME);
         v.heatTransfer = settings.get(Settings.CLAST_HEAT_TRANSFER);
@@ -1527,6 +1568,15 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      * do not oxidise red), the dry rest as the vent's deposits land. A dry pass books it whole, as before.
      */
     private void deposit(Vent v, Pass pass, int x, int z, double kg, double tempC, double silica, double clockS, boolean loose, StepBudget budget) {
+        // clasts landing in water that float at the gas they keep at their landing temperature go to the rafts (products P15c);
+        // the wet slurry's tuff does not
+        if (rafts != null && v.kind == null && world.waterBlocks(x, z) > 0) {
+            double tuffKg = kg * pass.tuff;
+            if (raft(v, x, z, pass.pattern.key.median(), kg - tuffKg, tempC, silica) > 0) {
+                if (tuffKg > 0) deposit(v, x, z, tuffKg, tempC, silica, clockS, loose, BlockKind.TUFF, budget);
+                return;
+            }
+        }
         if (!(pass.wet > 0)) {
             deposit(v, x, z, kg, tempC, silica, clockS, loose, budget);
             return;
@@ -1555,6 +1605,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                     ? BlockKind.HYALOCLASTITE : BlockKind.SCORIA;
             pass = s.pass = new SeaPass(s.kg, s.radiusKgM / s.kg, v.metresPerBlock, s.tempKgC / s.kg, frag, silica, kind, v.srcX.clone(), v.srcZ.clone(),
                     v.srcShare.clone());
+            pass.sizeM = s.sizeKgM / s.kg;
             s.clear();
         }
         int n = pass.dx.length;
@@ -1563,7 +1614,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             double kg = pass.kg * pass.srcShare[src] * pass.share[e];
             pass.cursor++;
             if (kg > 0) {
-                deposit(v, pass.srcX[src] + pass.dx[e], pass.srcZ[src] + pass.dz[e], kg, pass.tempC, pass.silica, clockS, true, pass.kind, budget);
+                int x = pass.srcX[src] + pass.dx[e], z = pass.srcZ[src] + pass.dz[e];
+                // the fountain's clasts that float at the mixed jet's temperature come up as a raft (products P15c)
+                double rafted = i == SEA_FOUNTAIN && pass.sizeM > 0 ? raft(v, x, z, pass.sizeM, kg, pass.tempC, pass.silica) : 0;
+                if (!(rafted > 0)) deposit(v, x, z, kg, pass.tempC, pass.silica, clockS, true, pass.kind, budget);
                 pass.bookedKg += kg;
                 columnsBooked++;
             }
@@ -1574,7 +1628,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             // the shares' rounding: a rest within it is booked with the pass, a larger one waits for the next (nothing is lost)
             double rest = pass.kg - pass.bookedKg;
             if (Math.abs(rest) <= ROUNDING * pass.kg) depositedKg += rest;
-            else s.add(rest, pass.radiusM, pass.tempC, pass.frag, pass.silica);
+            else s.add(rest, pass.radiusM, pass.tempC, pass.frag, pass.silica, pass.sizeM);
             s.pass = null;
             passes++;
         }
@@ -2106,6 +2160,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.z = z;
         v.metresPerBlock = scale.metresPerBlock();
         v.areaM2 = scale.columnAreaM2();
+        v.clastDensity = LITHIC_DENSITY;
         v.bulkDensity = LITHIC_DENSITY * packing;
         v.reposeTan = Math.tan(Math.toRadians(settings.get(Settings.BOMBS_REPOSE_ANGLE)));
         v.secondsPerTick = settings.get(Settings.SCALE_TIME);

@@ -59,10 +59,10 @@ class WorldFilesTest {
 
     @Test
     void aWorldFileOfAnotherShapeIsSetAside() throws IOException {
-        String good = "{\"format\":5,\"regionShift\":8,\"saveSequence\":3,\"settings\":{},\"lavaLevelY\":null,\"clockS\":0,"
-                + "\"domains\":[],\"heatBudget\":null,\"lavaPockets\":[],\"gasBudgets\":[],\"craters\":[]}";
+        String good = "{\"format\":6,\"regionShift\":8,\"saveSequence\":3,\"settings\":{},\"lavaLevelY\":null,\"clockS\":0,"
+                + "\"domains\":[],\"heatBudget\":null,\"lavaPockets\":[],\"gasBudgets\":[],\"craters\":[],\"rafts\":[]}";
         String[] bad = {
-                good.replace("\"format\":5", "\"format\":4"), // no migration: a file of the format before is set aside
+                good.replace("\"format\":6", "\"format\":5"), // no migration: a file of the format before is set aside
                 good.replace(",\"domains\":[]", ""),
                 good.replace("\"regionShift\":8", "\"regionShift\":9"),
                 good.replace(",\"clockS\":0", ""),
@@ -71,7 +71,8 @@ class WorldFilesTest {
                 good.replace("\"lavaLevelY\":null", "\"lavaLevelY\":-54.5"),
                 good.replace(",\"gasBudgets\":[]", ""),
                 good.replace(",\"craters\":[]", ""),
-                "{\"format\":5",
+                good.replace(",\"rafts\":[]", ""),
+                "{\"format\":6",
                 "[]",
         };
         Files.writeString(dir.resolve("world.json"), good);

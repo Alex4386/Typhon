@@ -488,6 +488,52 @@ public final class WorldRuntime implements AutoCloseable {
                 }));
         // each booked cell's passage is published for the effects (products P13a)
         products.pdc().view(view);
+        // what floats drifts as pumice rafts, sinks or strands, over the terrain and the sea level where no chunk is loaded (products P15c)
+        products.rafts(new me.alex4386.typhon.core.products.Rafts(lava.deposits, new me.alex4386.typhon.core.products.Rafts.World() {
+            private final me.alex4386.typhon.core.atmos.Atmosphere.Sample sample = new me.alex4386.typhon.core.atmos.Atmosphere.Sample();
+
+            @Override
+            public double clockS() {
+                return lava.clockS();
+            }
+
+            @Override
+            public boolean water(int x, int z) {
+                if (reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN) return reads.water(x, z) > 0;
+                if (surface.observed(x, z)) return surface.wet(x, z);
+                int sea = world.seaLevel();
+                double y = terrain.surfaceY(x, z);
+                return sea != HostWorld.UNKNOWN && y == y && y < sea;
+            }
+
+            @Override
+            public int floorY(int x, int z) {
+                if (reads.cached(x, z) && reads.state(x, z) == HostWorld.STATE_OPEN) {
+                    int floor = reads.floorY(x, z, HostWorld.UNKNOWN);
+                    if (floor != HostWorld.UNKNOWN) return floor;
+                }
+                double y = terrain.surfaceY(x, z);
+                return y == y ? (int) Math.floor(y) - 1 : HostWorld.UNKNOWN;
+            }
+
+            @Override
+            public double waterC(int x, int z) {
+                // the air's temperature, liquid (flag: the water holds no temperature of its own; as the density currents')
+                return Math.clamp(WorldRuntime.this.airC(x, z), 0, 100);
+            }
+
+            @Override
+            public void wind(int x, int z, double[] out) {
+                // 10 m over the water's surface: the sea level, else the water the reads hold
+                ScaleDomain domain = domainAt(x, z);
+                int sea = world.seaLevel();
+                double surfaceY = sea != HostWorld.UNKNOWN ? sea : floorY(x, z) + 1 + (reads.cached(x, z) ? Math.max(0, reads.water(x, z)) : 0);
+                double heightM = (domain == null ? 0 : Math.max(0, domain.scale.elevationM(surfaceY))) + 10;
+                atmosphere.sample(x, z, heightM, lava.clockS(), sample);
+                out[0] = sample.windXMPerS;
+                out[1] = sample.windZMPerS;
+            }
+        }));
         // and what they do to trees and wood goes to the writer's alterations (products P13b)
         products.pdc().writer(writes);
         // and the glass players placed breaks where they pass it (products P13c)
@@ -688,6 +734,7 @@ public final class WorldRuntime implements AutoCloseable {
                 runtime.caves.load(store.world().lavaPockets());
                 runtime.gas.loadBudgets(store.world().gasBudgets());
                 runtime.geo.loadCraters(store.world().craters());
+                runtime.products.rafts().load(store.world().rafts());
             } catch (IOException e) {
                 throw new IOException("world.json: " + e.getMessage());
             }
@@ -1461,6 +1508,7 @@ public final class WorldRuntime implements AutoCloseable {
                         if (caves.dirty()) store.world().lavaPockets(caves.toJson());
                         store.world().gasBudgets(gas.budgetsToJson());
                         store.world().craters(geo.cratersToJson());
+                        store.world().rafts(products.rafts().toJson());
                         store.world().settings(settings.overrides());
                         // a volcano.json that could not be written is written again, whether the volcano changed since or not
                         for (String name : store.volcanoes().takeFailed()) {

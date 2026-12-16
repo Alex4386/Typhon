@@ -15,15 +15,15 @@ import java.util.Map;
  * every save, carrying the save sequence, so it tells which save completed.
  */
 public final class WorldFile {
-    /** 5: a crater being written keeps the cone already dug under it (products P14b). */
-    public static final int FORMAT = 5;
+    /** 6: the pumice rafts afloat (products P15c). */
+    public static final int FORMAT = 6;
 
     private Map<String, Double> settings = new LinkedHashMap<>();
     private int lavaLevelY = WorldProfile.UNKNOWN;
     private double clockS;
     private JsonArray domains = new JsonArray();
     private JsonObject heatBudget;
-    private JsonArray lavaPockets = new JsonArray(), gasBudgets = new JsonArray(), craters = new JsonArray();
+    private JsonArray lavaPockets = new JsonArray(), gasBudgets = new JsonArray(), craters = new JsonArray(), rafts = new JsonArray();
     private long saveSequence;
     private boolean dirty;
 
@@ -115,6 +115,17 @@ public final class WorldFile {
         dirty = true;
     }
 
+    /** The pumice rafts afloat ({@code products.Rafts}). */
+    public JsonArray rafts() {
+        return rafts;
+    }
+
+    public void rafts(JsonArray rows) {
+        if (rafts.equals(rows)) return;
+        rafts = rows;
+        dirty = true;
+    }
+
     /** Number of the last save that wrote anything. Region files carry the sequence of the save that wrote them. */
     public long saveSequence() {
         return saveSequence;
@@ -143,6 +154,7 @@ public final class WorldFile {
         o.add("lavaPockets", lavaPockets);
         o.add("gasBudgets", gasBudgets);
         o.add("craters", craters);
+        o.add("rafts", rafts);
         return o;
     }
 
@@ -150,7 +162,7 @@ public final class WorldFile {
         // the format is checked before anything else: a file of another format has other keys
         if (!o.has("format") || Json.int32(o, "format") != FORMAT) throw new IOException("format is not " + FORMAT);
         Json.keys(o, "world.json", "format", "regionShift", "saveSequence", "settings", "lavaLevelY", "clockS", "domains", "heatBudget", "lavaPockets",
-                "gasBudgets", "craters");
+                "gasBudgets", "craters", "rafts");
         if (Json.int32(o, "regionShift") != Keys.REGION_SHIFT) throw new IOException("regionShift is not " + Keys.REGION_SHIFT);
         WorldFile file = new WorldFile();
         file.saveSequence = Json.integer(o, "saveSequence");
@@ -162,6 +174,7 @@ public final class WorldFile {
         file.lavaPockets = Json.array(o, "lavaPockets");
         file.gasBudgets = Json.array(o, "gasBudgets");
         file.craters = Json.array(o, "craters");
+        file.rafts = Json.array(o, "rafts");
         return file;
     }
 }
