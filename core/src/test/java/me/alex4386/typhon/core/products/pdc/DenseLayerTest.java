@@ -6,7 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-/** The dense layer on synthetic ground (products plan P11a). */
+/**
+ * The dense layer on synthetic ground (products plan P11a). Its sources are the ones {@code Pdc} sends since P12b: a dome
+ * collapse entering at rest, a column collapse entering the surge.
+ */
 class DenseLayerTest {
     static final double RHO = 1200, T0 = DenseLayer.RETARDING_STRESS_PA;
 
@@ -14,6 +17,31 @@ class DenseLayerTest {
                                   double cx, double cz, double ring, double speed, double maxS) {
         return new DenseLayer.Input(nx, nz, dx, 0, 0, ground, water, kgPerS, durationS, cx, cz, ring, speed, RHO, 700,
                 2400, 0.6, T0, DenseLayer.VELOCITY_COEFF, maxS);
+    }
+
+    /**
+     * A dome collapse as {@code Pdc} sends it (products plan P12b): solids entering the dense layer at rest on the ring of the
+     * vent cell's neighbours, no surge source.
+     */
+    static DenseLayer.Input domeCollapse(int nx, int nz, double dx, float[] ground, boolean[] water, double kgPerS, double durationS,
+                                         double cx, double cz, double maxS) {
+        return input(nx, nz, dx, ground, water, kgPerS, durationS, cx, cz, DenseLayer.ringRadiusM(dx), 0, maxS);
+    }
+
+    /**
+     * A column collapse as {@code Pdc} sends it (P12b): nothing enters the dense layer; the surge enters on the ring at
+     * √(2 g H) from the collapse height, as the collapsing mixture of Neri et al. 2003's A1 run that {@code ColumnTest} solves
+     * (9.7 kg/m³ at 1114 K, its gas air at that temperature and 1 atm), over standard air. The dense layer forms from what the
+     * surge settles (Doyle et al. 2010).
+     */
+    static DenseLayer.Input columnCollapse(int nx, int nz, double dx, float[] ground, boolean[] water, double surgeKgPerS,
+                                           double durationS, double cx, double cz, double collapseM, double maxS) {
+        double density = 9.7, c = 1114 - 273.15, carried = DiluteLayer.gasDensity(c, 101_325) / density;
+        DiluteLayer.Input surge = new DiluteLayer.Input(DiluteLayer.standardAir(ground), DiluteLayer.standardAirTemperature(ground),
+                surgeKgPerS, density, DenseLayer.entrySpeed(collapseM), c, 2400, DiluteLayer.FITTED_DIAMETER_M, DenseLayer.STANDARD_CLAST_HEAT,
+                DiluteLayer.Params.MERAPI_26_OCTOBER, carried, me.alex4386.typhon.core.physics.Column.C_AIR);
+        return new DenseLayer.Input(nx, nz, dx, 0, 0, ground, water, 0, durationS, cx, cz, DenseLayer.ringRadiusM(dx), 0, RHO, c, 2400,
+                0.6, T0, DenseLayer.VELOCITY_COEFF, maxS, surge);
     }
 
     /** A cone of the given flank slope, apex at the middle of a square grid. */
@@ -60,42 +88,96 @@ class DenseLayerTest {
         assertEquals(hs, mean, 0.05 * hs, "the trail rests at T0 / (rho g sin theta)");
     }
 
-    @Test
-    void aReleaseOnFlatGroundSpreadsSymmetrically() {
-        int n = 41;
-        double dx = 20, mid = n * dx / 2;
-        DenseLayer.Result r = DenseLayer.solve(input(n, n, dx, new float[n * n], new boolean[n * n], 5e4, 60, mid, mid, dx, 30, 3600));
-        assertEquals(0, r.books().flowingKg(), "the flow stopped");
-        float[] d = r.depositM();
+    /** Mirror symmetry in x, z and the diagonal of a field on a square grid, to a millionth of its largest value. */
+    static void assertSymmetric(float[] d, int n, String what) {
         double max = 0;
         for (float v : d) max = Math.max(max, v);
-        assertTrue(max > DenseLayer.INUNDATED_M, "a deposit formed");
+        double tol = 1e-6 * max;
         for (int k = 0; k < n; k++)
             for (int i = 0; i < n; i++) {
                 double v = d[i + k * n];
-                double tol = 1e-6 * max;
-                assertEquals(v, d[(n - 1 - i) + k * n], tol, "mirror in x");
-                assertEquals(v, d[i + (n - 1 - k) * n], tol, "mirror in z");
-                assertEquals(v, d[k + i * n], tol, "mirror on the diagonal");
+                assertEquals(v, d[(n - 1 - i) + k * n], tol, what + ": mirror in x");
+                assertEquals(v, d[i + (n - 1 - k) * n], tol, what + ": mirror in z");
+                assertEquals(v, d[k + i * n], tol, what + ": mirror on the diagonal");
             }
     }
 
     @Test
-    void solidsAreConservedIntoDepositWaterAndTheEdge() {
+    void aDomeCollapseOnFlatGroundSpreadsSymmetrically() {
+        int n = 41;
+        double dx = 20, mid = n * dx / 2;
+        DenseLayer.Result r = DenseLayer.solve(domeCollapse(n, n, dx, new float[n * n], new boolean[n * n], 5e4, 60, mid, mid, 3600));
+        System.out.printf("flat, dome: in %.3e kg, deposited %.3e, lofted %.3e, max %.3f m%n", r.books().inKg(), r.books().depositedKg(),
+                r.books().loftedKg(), max(r.depositM()));
+        assertEquals(0, r.books().flowingKg(), "the flow stopped");
+        assertTrue(max(r.depositM()) > DenseLayer.INUNDATED_M, "a deposit formed");
+        assertSymmetric(r.depositM(), n, "deposit");
+        assertSymmetric(r.peakPressurePa(), n, "peak pressure");
+    }
+
+    @Test
+    void aColumnCollapseOnFlatGroundSpreadsSymmetrically() {
+        int n = 41;
+        double dx = 20, mid = n * dx / 2;
+        DenseLayer.Result r = DenseLayer.solve(columnCollapse(n, n, dx, new float[n * n], new boolean[n * n], 5e5, 60, mid, mid, 50,
+                3600));
+        DenseLayer.Books b = r.books();
+        System.out.printf("flat, column: in %.3e kg, from the surge %.3e, lofted %.3e, left %.3e, flowing %.3e, max %.4f m%n", b.inKg(),
+                b.surgeDepositedKg(), b.loftedKg(), b.leftKg(), b.flowingKg(), max(r.depositM()));
+        assertEquals(0, b.flowingKg(), "the flow stopped");
+        assertTrue(b.surgeDepositedKg() > 0, "the surge settled a deposit");
+        assertSymmetric(r.depositM(), n, "deposit");
+        assertSymmetric(r.surgePressurePa(), n, "surge pressure");
+        assertSymmetric(r.loftedKg(), n, "lofted");
+    }
+
+    static double max(float[] a) {
+        double m = 0;
+        for (float v : a) m = Math.max(m, v);
+        return m;
+    }
+
+    static void print(String what, DenseLayer.Books b) {
+        System.out.printf("%s: in %.6e, deposited %.6e, from the surge %.6e, water %.6e, lofted %.6e, left %.6e, flowing %.6e%n", what,
+                b.inKg(), b.depositedKg(), b.surgeDepositedKg(), b.underWaterKg(), b.loftedKg(), b.leftKg(), b.flowingKg());
+    }
+
+    /** A 20° cone with a lake on its west side, small enough that the flow runs off its edges. */
+    static DenseLayer.Input lakeCone(boolean column) {
         int n = 40;
-        double dx = 40;
+        double dx = 40, mid = n * dx / 2;
         float[] g = cone(n, dx, 20, 1e9);
         boolean[] water = new boolean[n * n];
         for (int k = 0; k < n; k++)
-            for (int i = 0; i < 8; i++) water[i + k * n] = true; // a lake on the west side
-        // a small domain: the flow runs off its east edge as well
-        DenseLayer.Result r = DenseLayer.solve(input(n, n, dx, g, water, 2e7, 120, n * dx / 2, n * dx / 2, dx, 60, 200));
-        DenseLayer.Books b = r.books();
-        System.out.printf("books: in %.6e, deposited %.6e, water %.6e, left %.6e, flowing %.6e%n",
-                b.inKg(), b.depositedKg(), b.underWaterKg(), b.leftKg(), b.flowingKg());
+            for (int i = 0; i < 8; i++) water[i + k * n] = true;
+        return column ? columnCollapse(n, n, dx, g, water, 2e7, 120, mid, mid, 500, 600)
+                : domeCollapse(n, n, dx, g, water, 2e7, 120, mid, mid, 600);
+    }
+
+    @Test
+    void aDomeCollapsesSolidsAreConservedIntoDepositWaterAndTheEdge() {
+        DenseLayer.Books b = DenseLayer.solve(lakeCone(false)).books();
+        print("books, dome", b);
         assertEquals(2e7 * 120, b.inKg(), 1e-9 * b.inKg());
         assertEquals(0, b.imbalanceKg(), 1e-9 * b.inKg());
-        assertTrue(b.underWaterKg() > 0 && b.leftKg() > 0 && b.depositedKg() > 0, "every book is used");
+        assertTrue(b.depositedKg() > 0 && b.underWaterKg() > 0 && b.leftKg() > 0, "every book is used");
+    }
+
+    /**
+     * The surge's deposition: what a column collapse settles and what it lofts closes the books. With the air the surge takes
+     * in (Dellino et al. 2019) this one lofts before it reaches the lake or the edge, so those books are printed, not asked
+     * for (products plan, the surge entrainment step's open failures).
+     */
+    @Test
+    void aColumnCollapsesSolidsAreConservedIntoTheSurgesDepositAndTheLoft() {
+        DenseLayer.Input in = lakeCone(true);
+        DenseLayer.Books b = DenseLayer.solve(in).books();
+        print("books, column", b);
+        assertEquals(2e7 * 120, b.inKg(), 1e-9 * b.inKg(), "the source, its carried gas with it");
+        assertEquals(2e7 * 120 * in.surge().sourceCarriedShare(), b.carriedInKg(), 1e-9 * b.inKg(), "the carried gas");
+        assertEquals(0, b.imbalanceKg(), 1e-9 * b.inKg());
+        assertTrue(b.surgeDepositedKg() > 0 && b.loftedKg() > 0, "the surge settled and lofted");
+        assertEquals(0, b.flowingKg(), "nothing still moves");
     }
 
     @Test
@@ -115,14 +197,14 @@ class DenseLayerTest {
     }
 
     @Test
-    void runoutGrowsWithVolumeOnACone() {
+    void aDomeCollapsesRunoutGrowsWithVolumeOnACone() {
         int n = 120;
         double dx = 40;
         float[] g = cone(n, dx, 12, 1500);
         double previous = 0;
         for (double kgPerS : new double[] {2e5, 2e6, 2e7}) {
-            DenseLayer.Result r = DenseLayer.solve(input(n, n, dx, g, new boolean[n * n], kgPerS, 120, n * dx / 2, n * dx / 2,
-                    dx, 40, 7200));
+            DenseLayer.Result r = DenseLayer.solve(domeCollapse(n, n, dx, g, new boolean[n * n], kgPerS, 120, n * dx / 2, n * dx / 2,
+                    7200));
             DenseLayer.Event e = r.event();
             double vKm3 = e.volumeM3() / 1e9;
             // FlowDat's global block-and-ash regression, H/L = 0.11 V^-0.14 (V in km³; Ogburn & Calder 2017 eq. 2), for the record only:
