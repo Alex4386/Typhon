@@ -3872,6 +3872,21 @@ Tick guard, "column collapse" (Pelean, 1e6 kg/s, 6000 ticks), run 2026-12-16 at 
   physics as it was.
 - None of the overruns is in code P13 wrote. Not fixed here; reported.
 
+Close and `WorldVolcano.sync`, measured 2026-12-16 at `749955cd` (temporary timers, not committed):
+
+- `volcano.json` did not grow. Since `05106e84` it lost the `magma` section (format 6). The
+  plumbing gained only an edifice's `collapsed` list. The file is about 3.9 k characters, 3.2 k of
+  them plumbing.
+- `sync` at close: 0.13–0.34 ms for the tree, 0.1–0.35 ms for the comparison. The rest of close:
+  the engines' marks 0.3–1.9 ms, `beginSave` 0.6–2.4 ms, the store's close 0.35–1.1 ms.
+- Close took 4.2–5.3 ms in "eruption with lava" and "save during sprint and reload". Its
+  ceiling is the known stall's 40 ms (`TickGuardTest.KNOWN`), so it does not fail the guard. The
+  6–6.7 ms seen before was a whole close, with the watcher's stack landing in `sync`.
+- Not changed: splitting `sync` would save under 1 ms of a stall that is the whole save at once.
+- Both scenarios still fail on `tick` and on engines this stage did not touch (plumbing's
+  `unrest` and seismicity, tephra's `SurfaceModel` patch, lava, water, heat, gas, a save's
+  `DepositGround.keep`). Reported, not fixed.
+
 Cost:
 
 - `Impact` builds a profile's tables (64 panels of 8 points) each time a load is asked: per booked
