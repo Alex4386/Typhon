@@ -45,4 +45,27 @@ class BombCoolingTest {
         }
         assertTrue(lo < 1, "a thinner crust than the conduction limit");
     }
+    /**
+     * A clast that crossed the water before its flight left it with a chilled skin 2√(κ t) deep (Head &amp; Wilson 2003, section
+     * 2.5): over a 3-10 s passage centimetre clasts lose most of their heat, metre clasts keep a hot core (products P15b).
+     */
+    @Test
+    void aClastThatCrossedTheWaterHasAChilledSkin() {
+        for (double soak : new double[] {3, 10}) {
+            BombField.Key wet = key(soak), dry = key(0);
+            assertEquals(1, BombField.coreShare(dry, 0.01, 0), 1e-12, "no flight, no water: all molten");
+            double small = BombField.coreShare(wet, 0.01, 0);
+            assertTrue(small < 0.05, "a 1 cm clast lost most of its heat in " + soak + " s: " + small);
+            double big = BombField.coreShare(wet, 1, 0);
+            assertTrue(big > 0.9 && big < 1, "a 1 m clast keeps its core: " + big);
+            // the skin of the water adds to the flight's
+            assertTrue(BombField.coreShare(wet, 0.1, 5) < BombField.coreShare(dry, 0.1, 5));
+        }
+    }
+
+    private static BombField.Key key(double soakS) {
+        return new BombField.Key(BombField.FALL, 0, 64, 0, 10, 0.05, 1, 0, Double.POSITIVE_INFINITY, 2500, 1, 0, 0, 50, 101325, 101325,
+                461.5 * 1400, 1, 0.3, 1e-6, 100, 1150, Double.POSITIVE_INFINITY, 1000, me.alex4386.typhon.core.physics.Column.Air.STANDARD,
+                Double.POSITIVE_INFINITY, soakS > 0, soakS);
+    }
 }

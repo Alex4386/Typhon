@@ -1,5 +1,7 @@
 package me.alex4386.typhon.core.products;
 
+import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -60,8 +62,12 @@ import java.util.Map;
  * passes book only the rest. Cold clasts are loose and roll down to the angle of repose
  * ({@code bombs.reposeAngle}; Wood 1980). Hot deposits in air oxidise red ({@link #OXIDISE_C}).
  *
+ * <p>Under standing water (products P15b) the floor throws nothing into the air: its clots, and the submarine fountain's
+ * solids ({@link VentOutput#submarineFountainSolidsKgPerS}), are laid on the floor around the vent ({@link Sea}). Only the
+ * column's fall-back flies, from the water's surface at the speed it passes it, wet.
+ *
  * <p>Mass books: erupted bombs = deposited (on land and under water) + splashed into lava + airborne
- * (waiting for a pattern or a pass); {@link #launchedKg} and the rest. Fissures: one launcher per segment
+ * (waiting for a pattern, a pass or the floor); {@link #launchedKg} and the rest. Fissures: one launcher per segment
  * (D26), each a line source along its columns: the pattern is laid at every column of the segment with
  * its share of the flow.
  *
@@ -172,11 +178,15 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      * A launch, quantised: equal keys give the same pattern. A fountain ({@link #JET}) also carries the obscuring depth of
      * its cloud ({@link #shieldDepthM}); infinite for the other launches and for a cloud too thin to hide any path, so that
      * a fountain's rate moves its pattern only where its shield does.
+     *
+     * <p>{@code water}: launched from the water's surface over a submerged vent (products P15b) at {@code gasVent}, the
+     * speed it passes the surface at, and landing on the water's surface (it sinks from there). {@code soakS}: the time its
+     * clasts crossed the water before (s), as a chilled skin.
      */
     record Key(int launch, int x, int topY, int z, double metresPerBlock, double median, double sigma, double min, double max,
                double density, double drag, double length, double gasStart, double gasVent, double startPa, double ventPa,
                double rt, double reducedDragM, double spreadRad, double kappa, double viscosity, double temperatureC, double heatTransfer,
-               double heatCapacity, Column.Air air, double shieldM) {}
+               double heatCapacity, Column.Air air, double shieldM, boolean water, double soakS) {}
 
     private static double q(double v) {
         if (v == Double.POSITIVE_INFINITY) return v;
@@ -393,6 +403,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final Pile pile;
         final long rateBin;
         final double keep;
+        /** Of its mass, the share thrown wet (from under water: never oxidised red), and of that the share landing as tuff. */
+        double wet, tuff;
         int cursor;
         double bookedKg;
 
@@ -531,6 +543,85 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         }
     }
 
+    /** The beds a submerged vent lays on the floor ({@link Vent#sea}): the submarine fountain's, and the floor's clots. */
+    static final int SEA_FOUNTAIN = 0, SEA_CLOTS = 1;
+
+    /**
+     * Mass a submerged vent lays on the floor around it (products P15b), waiting for its pass: sums by mass of the disc's
+     * radius, the temperature and the share the water fragmented, so that a pass lays the mean of what waited.
+     */
+    static final class Sea {
+        double kg, radiusKgM, tempKgC, fragKg, silicaKg, silicaWeightKg;
+        SeaPass pass;
+
+        void add(double kg, double radiusM, double tempC, double frag, double silica) {
+            if (!(kg > 0)) return;
+            this.kg += kg;
+            radiusKgM += kg * Math.max(0, radiusM);
+            tempKgC += kg * tempC;
+            fragKg += kg * frag;
+            if (silica == silica) {
+                silicaKg += kg * silica;
+                silicaWeightKg += kg;
+            }
+        }
+
+        void clear() {
+            kg = radiusKgM = tempKgC = fragKg = silicaKg = silicaWeightKg = 0;
+        }
+    }
+
+    /**
+     * A pass laying a {@link Sea}'s mass on the floor over a disc around each of the vent's sources, a column at a time. The
+     * bed thins linearly from the vent to the disc's edge, a cone (flag: Head &amp; Wilson 2003 predict cones whose rims lie
+     * within a few metres of the vent and an apron out to the run-out, and give no profile).
+     */
+    static final class SeaPass {
+        final double kg, radiusM, tempC, frag, silica;
+        final BlockKind kind;
+        final int[] dx, dz, srcX, srcZ;
+        final double[] share, srcShare;
+        int cursor;
+        double bookedKg;
+
+        SeaPass(double kg, double radiusM, double metresPerBlock, double tempC, double frag, double silica, BlockKind kind, int[] srcX, int[] srcZ,
+                double[] srcShare) {
+            this.kg = kg;
+            this.radiusM = radiusM;
+            this.frag = frag;
+            this.tempC = tempC;
+            this.silica = silica;
+            this.kind = kind;
+            this.srcX = srcX;
+            this.srcZ = srcZ;
+            this.srcShare = srcShare;
+            // the disc's columns: those whose middle lies within the radius and half a block (the vent's own column always)
+            double edge = Math.max(0, radiusM) / metresPerBlock + 0.5;
+            int reach = (int) Math.ceil(edge);
+            IntArrayList xs = new IntArrayList(), zs = new IntArrayList();
+            DoubleArrayList ws = new DoubleArrayList();
+            double sum = 0;
+            for (int x = -reach; x <= reach; x++) {
+                for (int z = -reach; z <= reach; z++) {
+                    double w = 1 - Math.hypot(x, z) / edge;
+                    if (!(w > 0)) continue;
+                    xs.add(x);
+                    zs.add(z);
+                    ws.add(w);
+                    sum += w;
+                }
+            }
+            dx = xs.toIntArray();
+            dz = zs.toIntArray();
+            share = ws.toDoubleArray();
+            for (int i = 0; i < share.length; i++) share[i] /= sum;
+        }
+
+        int length() {
+            return srcX.length * dx.length;
+        }
+    }
+
     private static final class Vent {
         final long uid;
         final String name;
@@ -555,6 +646,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final Pile[] pile = new Pile[LAUNCHES], piling = new Pile[LAUNCHES];
         /** Mass thrown and not yet handed to the event tier (kg), per launch. */
         final double[] hitKg = new double[LAUNCHES];
+        /** Per launch, of the mass thrown since its last pass was made: all, what was thrown wet, and what of that is tuff (kg). */
+        final double[] spanKg = new double[LAUNCHES], spanWetKg = new double[LAUNCHES], spanTuffKg = new double[LAUNCHES];
+        /** Under standing water: what the submarine fountain and the floor's clots lay on the floor around the vent ({@link Sea}). */
+        final Sea[] sea = {new Sea(), new Sea()};
         /** What its deposits are: null for magmatic clasts (scoria, spatter, red scoria), else that kind (a blast's lithics). */
         BlockKind kind;
         /** Hit areas at the apparent scale (D6, {@code bombs.apparentHitArea}). */
@@ -579,6 +674,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
 
         boolean idle() {
             if (!rolls.isEmpty()) return false;
+            for (Sea s : sea) if (s.kg > 0 || s.pass != null) return false;
             for (int l = 0; l < LAUNCHES; l++) if (waitingKg[l] > 0 || pass[l] != null || plan[l] != null || hitKg[l] > 0) return false;
             return true;
         }
@@ -603,6 +699,40 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.topY = c.ventY + 1;
         v.z = c.ventZ;
         if (c.magma() != null) v.magma = c.magma();
+        // Under standing water (products P15b) the floor's fountain and bursts throw their clots into the water, which stops them
+        // within metres (Head & Wilson 2003: most clasts fall within a few metres of the vent): they are laid on the floor within
+        // the vent's radius, at the magma's temperature, as scoria. The submarine fountain's solids are laid there too, out to its
+        // run-out, at the mixed jet's temperature. The column's fall-back leaves from the water's surface.
+        double water = Math.max(0, world.waterBlocks(c.ventX, c.ventZ));
+        boolean sea = water > 0;
+        int surfaceTop = v.topY;
+        double soak = 0, tuff = 0;
+        if (sea) {
+            double floorTop = world.surfaceY(c.ventX, c.ventZ);
+            surfaceTop = (int) Math.round((floorTop == floorTop ? floorTop : v.topY) + water);
+            double silica = v.magma != null ? v.magma.silicaWt() : Double.NaN;
+            double magmaC = (out.exitTemperatureK > 0 ? out.exitTemperatureK : v.magma != null ? v.magma.temperatureK() : 1400) - 273.15;
+            double clots = jet + burst, fountain = out.submarineFountainSolidsKgPerS();
+            v.sea[SEA_CLOTS].add(clots * dtS, c.radiusM, magmaC, 0, silica);
+            // the share of the fountain the water fragmented (the wet share of what left the vent for the column) is glass the
+            // water shattered: hyaloclastite by LavaRheology.rock; the rest of its clasts are scoria
+            double up = Math.max(0, out.columnKgPerS) + Math.max(0, out.submarineFountainKgPerS);
+            double frag = up > 0 ? Math.clamp(out.wetKgPerS / up, 0, 1) : 0;
+            double mixedC = out.submarineTemperatureK > 0 ? out.submarineTemperatureK - 273.15 : magmaC;
+            v.sea[SEA_FOUNTAIN].add(fountain * dtS, Math.max(out.submarineRunoutM, c.radiusM), mixedC, frag, silica);
+            kg[JET] = kg[BURST] = 0;
+            total = fall + clots + fountain;
+            // what passed the surface crossed the water rising from u to u_s, slowed by g: (u − u_s) / g (Head & Wilson 2003, eq. 19
+            // on; their 2u/g is the whole fountain's). The fall's clasts cross it as the column's mixed share does, by mass (flag).
+            double depthM = scale.blocksToMetres(water);
+            if (out.submarineMixedKgPerS > 0 && !(out.submarineFountainKgPerS > 0) && out.columnKgPerS > 0 && out.submarineRiseM > depthM) {
+                double u = Math.sqrt(2 * Magma.GRAVITY * out.submarineRiseM), us = Math.sqrt(Math.max(0, u * u - 2 * Magma.GRAVITY * depthM));
+                soak = (u - us) / Magma.GRAVITY * Math.clamp(out.submarineMixedKgPerS / out.columnKgPerS, 0, 1);
+            }
+            // the wet slurry's fragments land as tuff, as P14 lands a steam blast's: the fall takes them in the column's share
+            // (flag: the fall is the column's coarsest, and the water's fragments are taken as sized as the rest)
+            tuff = out.columnKgPerS > 0 ? Math.clamp(out.wetSurfacedKgPerS / out.columnKgPerS, 0, 1) : 0;
+        }
         v.metresPerBlock = scale.metresPerBlock();
         v.areaM2 = scale.columnAreaM2();
         double clast = settings.get(Settings.CLAST_DENSITY);
@@ -633,8 +763,9 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             }
             v.waitingS[l] += dtS;
             if (!(kg[l] > 0)) continue;
-            Key key = key(l, c.ventX, c.ventY + 1, c.ventZ, c.radiusM, fissureM, c.air(), out, out.column != null ? out.column.sourceRadiusM() : Double.NaN,
-                    out.column != null ? out.column.fallShare() : Double.NaN, v, settings);
+            Key key = key(l, c.ventX, sea ? surfaceTop : c.ventY + 1, c.ventZ, c.radiusM, fissureM, c.air(), out,
+                    out.column != null ? out.column.sourceRadiusM() : Double.NaN, out.column != null ? out.column.fallShare() : Double.NaN, v, settings,
+                    sea, soak);
             if (key != null) v.want[l] = key;
             // the clots that pile up faster than they freeze through flow from where they land as one: they go to the lava
             // now, at the vent's columns (flag: not at the ring they land on, and not a flight later). The rest is booked by
@@ -651,6 +782,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             } else v.unsplitKg[l] += thrown;
             v.waitingKg[l] += thrown - lava;
             v.hitKg[l] += thrown;
+            v.spanKg[l] += thrown;
+            if (sea) {
+                v.spanWetKg[l] += thrown;
+                v.spanTuffKg[l] += thrown * tuff;
+            }
         }
         launchedKg += total * dtS;
     }
@@ -751,6 +887,15 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     /** The quantised launch of one kind out of a vent's output; null where it cannot fly. */
     private static Key key(int launch, int ventX, int topY, int ventZ, double radiusM, double fissureM, Column.Air ventAir, VentOutput out,
                            double sourceRadiusM, double fallShare, Vent v, SettingsLayer settings) {
+        return key(launch, ventX, topY, ventZ, radiusM, fissureM, ventAir, out, sourceRadiusM, fallShare, v, settings, false, 0);
+    }
+
+    /**
+     * {@link #key} of a launch from the water's surface where {@code water}: {@code topY} is the block over the surface and
+     * the clasts crossed the water for {@code soakS} first.
+     */
+    private static Key key(int launch, int ventX, int topY, int ventZ, double radiusM, double fissureM, Column.Air ventAir, VentOutput out,
+                           double sourceRadiusM, double fallShare, Vent v, SettingsLayer settings, boolean water, double soakS) {
         Column.Air air = ventAir != null ? ventAir : Column.Air.STANDARD;
         double ventPa = air.pressurePa();
         double tempK = out.exitTemperatureK > 0 ? out.exitTemperatureK : v.magma != null ? v.magma.temperatureK() : 1400;
@@ -801,7 +946,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 q(settings.get(Settings.CLAST_DENSITY)), q(settings.get(Settings.CLAST_DRAG)), q(length), q(gasStart), q(gasVent), q(startPa),
                 q(ventPa), q(launch == BURST ? rt : dusty), q(rd), spread, q(settings.get(Settings.CONDUIT_THERMAL_DIFFUSIVITY)), q(out.exitViscosityPaS),
                 Math.rint(tempK - 273.15), q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air,
-                q(shield));
+                q(shield), water, q(soakS));
     }
 
     /**
@@ -865,6 +1010,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     }
 
     private void planAndBook(Vent v, double clockS, StepBudget budget) {
+        for (int i = 0; i < v.sea.length; i++) if (!budget.spent()) bookSea(v, i, clockS, budget);
         for (int l = 0; l < LAUNCHES; l++) {
             if (budget.spent()) continue;
             long t0 = System.nanoTime();
@@ -925,7 +1071,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             double d = f <= 0 ? k.min : f >= 1 ? k.max : k.median * Math.pow(2, k.sigma * inverseCdf(f));
             if (!(d > 0) || Double.isInfinite(d)) d = k.median;
             p.sizes[i] = d;
-            p.speeds[i] = k.launch == BURST ? k.gasVent
+            p.speeds[i] = k.launch == BURST || k.water ? k.gasVent
                     : k.launch == BLAST ? Launcher.gasDragLaunch(d, k.density, k.drag, k.length, k.gasStart, k.gasVent, k.startPa, k.ventPa, k.rt, 0)
                     : Launcher.gasDragLaunch(d, k.density, k.drag, k.length, k.gasStart, k.gasVent, k.startPa, k.ventPa, k.rt);
         }
@@ -965,7 +1111,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                     landing(p, t, d, coolS, f.speedMPerS, k, airC);
                     p.speed[t] = f.speedMPerS;
                     p.sin[t] = f.speedMPerS > 0 ? Math.sqrt(Math.max(0, 1 - f.vyMPerS * f.vyMPerS / (f.speedMPerS * f.speedMPerS))) : 0;
-                    p.surface[t] = surfaceC(k, coolS, airC);
+                    p.surface[t] = surfaceC(k, coolS + k.soakS, airC);
                 } else {
                     // the gas could not lift it out: it drops back into the crater, piled there hot and loose (flag)
                     p.lx[t] = p.lz[t] = 0;
@@ -992,14 +1138,24 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      * {@code timeS} is the time it cooled in flight: its flight, or none inside a fountain's shielded core.
      */
     private static void landing(Plan p, int t, double d, double timeS, double speed, Key k, double airC) {
-        double crust = crustM(k, timeS);
-        double core = d > 2 * crust ? Math.pow(1 - 2 * crust / d, 3) : 0;
+        double core = coreShare(k, d, timeS);
         double deborah = k.viscosity / G_INFINITY * speed / d;
         p.molten[t] = deborah < DEBORAH ? core : 0;
-        double left = freezeS(k, d) - timeS;
+        double left = freezeS(k, d) - timeS - k.soakS;
         p.need[t] = d / Math.max(left, 1e-6);
         // the crust's mean is taken halfway between the core and the air (flag: a linear profile)
         p.temp[t] = airC + (k.temperatureC - airC) * (core + (1 - core) / 2);
+    }
+
+    /**
+     * The share of a clast of {@code d} (m) inside its crust after {@code timeS} of flight ({@link #crustM}). A clast that
+     * crossed the water first left it with a chilled skin of 2√(κ t_w), its surface held at the water's (Head &amp; Wilson
+     * 2003, section 2.5: about 3 mm in 3-10 s); the skins of the water and of the flight add as diffusion lengths (flag).
+     */
+    static double coreShare(Key k, double d, double timeS) {
+        double crust = crustM(k, timeS);
+        if (k.soakS > 0 && k.kappa > 0) crust = Math.sqrt(crust * crust + 4 * k.kappa * k.soakS);
+        return d > 2 * crust ? Math.pow(1 - 2 * crust / d, 3) : 0;
     }
 
     /** erf(1): the share of the excess temperature left at the crust's edge, 2√(κt) deep where the surface is held at the air's. */
@@ -1176,9 +1332,19 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             long column = me.alex4386.typhon.core.platform.Keys.column(x, z);
             double y;
             if (p.ground.containsKey(column)) y = p.ground.get(column);
-            else p.ground.put(column, y = world.surfaceY(x, z));
+            else p.ground.put(column, y = landY(k, x, z));
             return y == y ? (y - k.topY) * mpb : 0;
         };
+    }
+
+    /**
+     * Where a launch's clasts stop flying over a column (blocks): the ground, or for a launch from the water's surface the
+     * water standing on it. A clast sinks through water at its terminal speed, about 0.1-3 m/s (Head &amp; Wilson 2003), far
+     * below its flight's: it lands under where it fell in (flag: no drift as it sinks).
+     */
+    private double landY(Key k, int x, int z) {
+        double y = world.surfaceY(x, z);
+        return k.water && y == y ? y + Math.max(0, world.waterBlocks(x, z)) : y;
     }
 
     // ---- the display tier ----
@@ -1252,7 +1418,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         int sx = v.srcX.length > 0 ? v.srcX[src] : k.x, sz = v.srcZ.length > 0 ? v.srcZ[src] : k.z;
         double mpb = k.metresPerBlock;
         Launcher.Ground ground = (xM, zM) -> {
-            double y = world.surfaceY(sx + (int) Math.floor(xM / mpb + 0.5), sz + (int) Math.floor(zM / mpb + 0.5));
+            double y = landY(k, sx + (int) Math.floor(xM / mpb + 0.5), sz + (int) Math.floor(zM / mpb + 0.5));
             return y == y ? (y - k.topY) * mpb : 0;
         };
         double secondsPerTick = display.secondsPerTick(v.secondsPerTick);
@@ -1301,6 +1467,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             if (pile != null) pass = v.pass[l] = new Pass(pattern, kg - lump, seconds, pile.srcX, pile.srcZ, pile.srcShare, v.magma,
                     flows ? pile : null, flows ? Pile.bin(rate) : 0, flows ? keep : 1);
             else pass = v.pass[l] = new Pass(pattern, kg, seconds, v.srcX.clone(), v.srcZ.clone(), v.srcShare.clone(), v.magma, null, 0, 1);
+            if (v.spanKg[l] > 0) {
+                pass.wet = Math.clamp(v.spanWetKg[l] / v.spanKg[l], 0, 1);
+                pass.tuff = Math.clamp(v.spanTuffKg[l] / v.spanKg[l], 0, pass.wet);
+            }
+            v.spanKg[l] = v.spanWetKg[l] = v.spanTuffKg[l] = 0;
             v.waitingKg[l] = 0;
             v.waitingS[l] = 0;
             v.unsplitKg[l] = 0;
@@ -1328,9 +1499,9 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                     weldedKg += molten;
                     // spatter of a sprint's eruption stands no steeper than loose clasts: over the years a pile above its
                     // angle of repose slumps (flag: no strength of welded spatter is modelled)
-                    deposit(v, x, z, molten, temp, silica, clockS, v.aged, budget);
+                    deposit(v, pass, x, z, molten, temp, silica, clockS, v.aged, budget);
                 }
-                if (cold > 0) deposit(v, x, z, cold, temp, silica, clockS, true, budget);
+                if (cold > 0) deposit(v, pass, x, z, cold, temp, silica, clockS, true, budget);
                 pass.bookedKg += kg;
                 columnsBooked++;
             }
@@ -1351,14 +1522,78 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         }
     }
 
+    /**
+     * Books a pass's landing at a column by its kinds: its tuff share as tuff, the rest of its wet share as scoria (wet clasts
+     * do not oxidise red), the dry rest as the vent's deposits land. A dry pass books it whole, as before.
+     */
+    private void deposit(Vent v, Pass pass, int x, int z, double kg, double tempC, double silica, double clockS, boolean loose, StepBudget budget) {
+        if (!(pass.wet > 0)) {
+            deposit(v, x, z, kg, tempC, silica, clockS, loose, budget);
+            return;
+        }
+        double tuff = kg * pass.tuff, wet = kg * (pass.wet - pass.tuff), dry = kg - tuff - wet;
+        if (tuff > 0) deposit(v, x, z, tuff, tempC, silica, clockS, loose, BlockKind.TUFF, budget);
+        if (wet > 0) deposit(v, x, z, wet, tempC, silica, clockS, loose, BlockKind.SCORIA, budget);
+        if (dry > 0) deposit(v, x, z, dry, tempC, silica, clockS, loose, budget);
+    }
+
+    /**
+     * Lays what a submerged vent's bed {@code i} waited with on the floor (products P15b): a pass over its disc at a time,
+     * within the budget, each column's share rolling to its rest as a loose deposit. The fountain's kind is the quenched
+     * rock's ({@link me.alex4386.typhon.core.lava.LavaRheology#rock}: hyaloclastite where the water shattered most of it),
+     * else scoria; the floor's clots are scoria.
+     */
+    private void bookSea(Vent v, int i, double clockS, StepBudget budget) {
+        if (!rolls(v, budget)) return;
+        Sea s = v.sea[i];
+        SeaPass pass = s.pass;
+        if (pass == null) {
+            if (!(s.kg > 0)) return;
+            double silica = s.silicaWeightKg > 0 ? s.silicaKg / s.silicaWeightKg : v.magma != null ? v.magma.silicaWt() : 50;
+            double frag = s.fragKg / s.kg;
+            BlockKind kind = i == SEA_FOUNTAIN && me.alex4386.typhon.core.lava.LavaRheology.rock(silica, true, frag, 0) == BlockKind.HYALOCLASTITE
+                    ? BlockKind.HYALOCLASTITE : BlockKind.SCORIA;
+            pass = s.pass = new SeaPass(s.kg, s.radiusKgM / s.kg, v.metresPerBlock, s.tempKgC / s.kg, frag, silica, kind, v.srcX.clone(), v.srcZ.clone(),
+                    v.srcShare.clone());
+            s.clear();
+        }
+        int n = pass.dx.length;
+        while (pass.cursor < pass.length()) {
+            int src = pass.cursor / n, e = pass.cursor % n;
+            double kg = pass.kg * pass.srcShare[src] * pass.share[e];
+            pass.cursor++;
+            if (kg > 0) {
+                deposit(v, pass.srcX[src] + pass.dx[e], pass.srcZ[src] + pass.dz[e], kg, pass.tempC, pass.silica, clockS, true, pass.kind, budget);
+                pass.bookedKg += kg;
+                columnsBooked++;
+            }
+            budget.work(1);
+            if (budget.spent() || !v.rolls.isEmpty()) break;
+        }
+        if (pass.cursor >= pass.length()) {
+            // the shares' rounding: a rest within it is booked with the pass, a larger one waits for the next (nothing is lost)
+            double rest = pass.kg - pass.bookedKg;
+            if (Math.abs(rest) <= ROUNDING * pass.kg) depositedKg += rest;
+            else s.add(rest, pass.radiusM, pass.tempC, pass.frag, pass.silica);
+            s.pass = null;
+            passes++;
+        }
+    }
+
     /** A deposit on its way to rest: where it is, what is left of it, and how many cells it has rolled over. */
     static final class Roll {
         int x, z, hop;
         double kg, th;
         final double tempC, silica, clockS;
         final boolean loose;
+        /** What it lands as; null: as the vent's deposits do ({@link #put}). */
+        final BlockKind kind;
 
         Roll(int x, int z, double kg, double th, double tempC, double silica, double clockS, boolean loose) {
+            this(x, z, kg, th, tempC, silica, clockS, loose, null);
+        }
+
+        Roll(int x, int z, double kg, double th, double tempC, double silica, double clockS, boolean loose, BlockKind kind) {
             this.x = x;
             this.z = z;
             this.kg = kg;
@@ -1367,6 +1602,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             this.silica = silica;
             this.clockS = clockS;
             this.loose = loose;
+            this.kind = kind;
         }
     }
 
@@ -1392,7 +1628,13 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      * with the vent and goes on from where it stopped.
      */
     private void deposit(Vent v, int x, int z, double kg, double tempC, double silica, double clockS, boolean loose, StepBudget budget) {
-        Roll r = new Roll(x, z, kg, kg / (v.bulkDensity * v.areaM2), tempC, silica, clockS, loose);
+        deposit(v, x, z, kg, tempC, silica, clockS, loose, null, budget);
+    }
+
+    /** {@link #deposit} landing as {@code kind} (null: as the vent's deposits do). */
+    private void deposit(Vent v, int x, int z, double kg, double tempC, double silica, double clockS, boolean loose, BlockKind kind,
+                         StepBudget budget) {
+        Roll r = new Roll(x, z, kg, kg / (v.bulkDensity * v.areaM2), tempC, silica, clockS, loose, kind);
         if (!v.rolls.isEmpty() || !roll(v, r, budget)) v.rolls.addLast(r);
     }
 
@@ -1434,7 +1676,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             if (best <= v.reposeTan) break;
             // what can stay here at the angle of repose stays; the rest rolls on
             double keep = Math.clamp(bestH + v.reposeTan * bestRun - here, 0, r.th);
-            if (keep > 0) put(v, r.x, r.z, y, keep, r.tempC, r.silica, r.clockS, r.kg * keep / r.th);
+            if (keep > 0) put(v, r.x, r.z, y, keep, r.tempC, r.silica, r.clockS, r.kg * keep / r.th, r.kind);
             r.kg -= r.kg * keep / r.th;
             r.th -= keep;
             r.x += bx;
@@ -1442,7 +1684,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         }
         double y = world.surfaceY(r.x, r.z);
         if (!ledger.ready(r.x, floor(v, y), r.z)) return false;
-        put(v, r.x, r.z, y, r.th, r.tempC, r.silica, r.clockS, r.kg);
+        put(v, r.x, r.z, y, r.th, r.tempC, r.silica, r.clockS, r.kg, r.kind);
         return true;
     }
 
@@ -1451,12 +1693,15 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         return y == y ? (int) Math.floor(y) - 1 : v.topY - 1;
     }
 
-    /** Books a deposit on a column whose surface is {@code y} (read by the caller, whose region check it went with). */
-    private void put(Vent v, int x, int z, double y, double th, double tempC, double silica, double clockS, double kg) {
+    /**
+     * Books a deposit on a column whose surface is {@code y} (read by the caller, whose region check it went with), as
+     * {@code as}, else as the vent's kind, else as scoria, red where it lies hot in air.
+     */
+    private void put(Vent v, int x, int z, double y, double th, double tempC, double silica, double clockS, double kg, BlockKind as) {
         if (!(th > 0)) return;
         int floor = floor(v, y);
         boolean wet = world.waterBlocks(x, z) > 0;
-        BlockKind kind = v.kind != null ? v.kind : !wet && tempC >= OXIDISE_C ? BlockKind.RED_SCORIA : BlockKind.SCORIA;
+        BlockKind kind = as != null ? as : v.kind != null ? v.kind : !wet && tempC >= OXIDISE_C ? BlockKind.RED_SCORIA : BlockKind.SCORIA;
         ledger.book(x, z, floor, th, v.metresPerBlock, kind, DepositGround.Source.BALLISTIC, silica, v.aged ? v.bookC : tempC, clockS, wet);
         if (v.crater != null) {
             LongArrayList held = craterHolds.get(v.crater.longValue());
@@ -1851,7 +2096,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 Math.rint(settings.get(Settings.CLAST_SIGMA_PHI) * 100) / 100, 0, Double.POSITIVE_INFINITY, q(LITHIC_DENSITY),
                 q(settings.get(Settings.CLAST_DRAG)), q(focusDepthM), q(u), q(u), q(drivenPa), q(airPa), q(STEAM_R * steamK), q(craterRadiusM), spread,
                 q(settings.get(Settings.CONDUIT_THERMAL_DIFFUSIVITY)), Double.POSITIVE_INFINITY, Math.rint(steamK - 273.15),
-                q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air, Double.POSITIVE_INFINITY);
+                q(settings.get(Settings.CLAST_HEAT_TRANSFER)), q(settings.get(Settings.CLAST_HEAT_CAPACITY)), air, Double.POSITIVE_INFINITY, false, 0);
         Vent v = new Vent(0, "blast");
         vents.put("blast/" + blasts++, v);
         v.crater = me.alex4386.typhon.core.platform.Keys.column(x, z);
@@ -1905,6 +2150,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 kg += v.waitingKg[l];
                 if (v.pass[l] != null) kg += v.pass[l].kg - v.pass[l].bookedKg;
             }
+            for (Sea s : v.sea) {
+                kg += s.kg;
+                if (s.pass != null) kg += s.pass.kg - s.pass.bookedKg;
+            }
             kg += rollingKg(v);
         }
         return kg;
@@ -1917,6 +2166,25 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         double reach = 0;
         for (int l = 0; l < LAUNCHES; l++) if (v.lastKgPerS[l] > 0 && v.pattern[l] != null) reach = Math.max(reach, v.pattern[l].reachM);
         return reach;
+    }
+
+    /**
+     * The block over which a vent's launch leaves now: the ground's top, or over a submerged vent the water's surface;
+     * {@link Integer#MIN_VALUE} where it throws nothing. For tests and the inspect tool.
+     */
+    public int launchTopY(long uid, String vent, int launch) {
+        Vent v = vents.get(uid + "/" + vent);
+        if (v == null || !(v.lastKgPerS[launch] > 0) || v.want[launch] == null) return Integer.MIN_VALUE;
+        return v.want[launch].topY;
+    }
+
+    /** Mass a submerged vent waits to lay on the floor or is laying (kg); for tests. */
+    public double seaKg(long uid, String vent) {
+        Vent v = vents.get(uid + "/" + vent);
+        if (v == null) return 0;
+        double kg = 0;
+        for (Sea s : v.sea) kg += s.kg + (s.pass != null ? s.pass.kg - s.pass.bookedKg : 0);
+        return kg;
     }
 
     /** Vents with bombs flying, waiting or being worked out. */

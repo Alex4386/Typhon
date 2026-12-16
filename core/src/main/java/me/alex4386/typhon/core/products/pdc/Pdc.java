@@ -636,14 +636,16 @@ public final class Pdc implements PdcListener {
     @Override
     public void step(long uid, ConduitState c, VentOutput out, ConduitConfig config, double dtS, GeoScale scale) {
         if (!(dtS > 0)) return;
-        double[] w = perKg(out, config, c.magma().silicaWt());
+        // the submarine fountain's share is laid on the floor by the launcher (BombField, products P15b), not run as currents
+        double rate = out.currentSolidsKgPerS();
+        double[] w = perKg(out, config, c.magma().silicaWt(), rate);
         if (w == null) return;
-        add(uid, c.vent, c.ventX, c.ventY, c.ventZ, scale, dtS, out.pdcSolidsKgPerS(), w, out.column != null ? out.column.air() : null);
+        add(uid, c.vent, c.ventX, c.ventY, c.ventZ, scale, dtS, rate, w, out.column != null ? out.column.air() : null);
     }
 
     @Override
     public double[] summary(VentOutput out, ConduitConfig config, double silicaWt) {
-        return perKg(out, config, silicaWt);
+        return perKg(out, config, silicaWt, out.pdcSolidsKgPerS());
     }
 
     /**
@@ -657,7 +659,11 @@ public final class Pdc implements PdcListener {
      * was not reached) goes to the dense layer with the dome shortcut (flag).
      */
     static double[] perKg(VentOutput out, ConduitConfig config, double silicaWt) {
-        double rate = out.pdcSolidsKgPerS();
+        return perKg(out, config, silicaWt, out.pdcSolidsKgPerS());
+    }
+
+    /** {@link #perKg(VentOutput, ConduitConfig, double)} of {@code rate} kg/s of the collapse's solids. */
+    static double[] perKg(VentOutput out, ConduitConfig config, double silicaWt, double rate) {
         if (!(rate > 0)) return null;
         double columnSolids = Math.max(0, rate - Math.max(0, out.domeCollapseKgPerS));
         Column.Result col = out.column;

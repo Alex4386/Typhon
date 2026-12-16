@@ -179,6 +179,19 @@ public final class VentOutput {
     }
 
     /**
+     * The submarine fountain's solids (kg/s): part of {@link #pdcSolidsKgPerS}, its gas gone into the water. The launcher lays
+     * them on the floor around the vent ({@code BombField}, products P15b), not the density currents.
+     */
+    public double submarineFountainSolidsKgPerS() {
+        return Math.max(0, submarineFountainKgPerS) * (1 - Math.clamp(exitGasFraction, 0, 1));
+    }
+
+    /** What of {@link #pdcSolidsKgPerS} runs as density currents (kg/s): all but the submarine fountain's. */
+    public double currentSolidsKgPerS() {
+        return Math.max(0, pdcSolidsKgPerS() - submarineFountainSolidsKgPerS());
+    }
+
+    /**
      * Share of each gas species released at the vent that the buoyant column carries up (0 to 1). The column's gas
      * ({@link #columnGasKgPerS}) is water only, the exsolved water of the magma that went up it; the other species ride
      * along with the water (lumped, as in {@link Conduit}), so each goes up in the share the water does.
