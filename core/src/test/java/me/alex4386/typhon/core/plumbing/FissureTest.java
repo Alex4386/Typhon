@@ -112,9 +112,10 @@ class FissureTest {
     }
 
     @Test
-    void aDikeAtTheSurfaceOpensAFissureThatFocusesIntoACrater() {
-        // a source fed at 100 m³/s: the eruption settles to carry the supply (Kīlauea's rift eruptions are of that order)
-        PlumbingRig rig = new PlumbingRig().crust(-2000).dynamics(100, 2e9).observe(80);
+    void aWaningFissureFreezesFromItsEndsAndFocusesOnItsWidestMiddle() {
+        // a source fed at 100 m³/s, waning with an e-folding time of 20 days
+        double supplyM3PerS = 100, waningS = 20 * 86_400;
+        PlumbingRig rig = new PlumbingRig().crust(-2000).dynamics(supplyM3PerS, 2e9).observe(80);
         Plumbing p = rig.plumbing;
         p.holdDikes = true; // only the dike below reaches the surface
         rig.tick(1);
@@ -152,25 +153,34 @@ class FissureTest {
         for (Segment s : c.segments()) assertTrue(s.widthM <= middle.widthM, "the middle of an elliptical opening is widest");
         assertEquals(1.5, middle.widthM, 0.01);
 
+        // up to 120 days, until the conduit has frozen shut
         List<Integer> left = new ArrayList<>();
-        // up to 120 days
-        for (int i = 0; i < 17_280 && focused.isEmpty() && p.conduit(flank.ventName()) != null; i++) {
+        List<Segment> before = new ArrayList<>(c.segments());
+        double nearestFrozen = Double.POSITIVE_INFINITY;
+        int focusedOn = -1;
+        for (int i = 0; i < 17_280 && p.conduit(flank.ventName()) != null; i++) {
+            rig.settings.set(me.alex4386.typhon.core.settings.Settings.PLUMBING_SUPPLY, supplyM3PerS * Math.exp(-i * 600 / waningS));
             rig.tick(600);
             if (i % 144 == 0) left.add(c.segments().size());
+            if (focusedOn < 0 && !focused.isEmpty()) {
+                focusedOn = i;
+                assertTrue(dead.isEmpty(), "it focused before it froze");
+            }
+            if (focusedOn >= 0) continue;
+            for (Segment s : before) if (!c.segments().contains(s)) nearestFrozen = Math.min(nearestFrozen, Math.hypot(s.x - middle.x, s.z - middle.z));
+            for (Segment s : c.segments()) {
+                assertTrue(Math.hypot(s.x - middle.x, s.z - middle.z) < nearestFrozen, "the ends froze first, on step " + i + "; segments left by day: " + left);
+                assertTrue(s.widthM <= middle.widthM, "the middle stays widest, on step " + i);
+            }
+            before = new ArrayList<>(c.segments());
         }
         assertEquals(1, focused.size(), "the fissure focused; segments left by day: " + left);
-        assertEquals(1, c.segments().size());
-        assertEquals(middle.x, c.segments().get(0).x, 1e-12, "on the widest segment");
         PlumbingEvent.FissureFocused f = focused.get(0);
-        assertEquals(middle.blockX(), f.x());
+        assertEquals(middle.blockX(), f.x(), "on the widest segment");
         assertEquals(middle.blockZ(), f.z());
         assertEquals(c.ventX, f.x(), "the vent moved to that segment");
-        assertTrue(dead.isEmpty(), "it focused before it froze");
-
-        // the supply stops: the eruption runs down, the crater freezes shut and its vent is reported dead
-        rig.settings.set(me.alex4386.typhon.core.settings.Settings.PLUMBING_SUPPLY, 0);
-        for (int i = 0; i < 20_000 && p.conduit(flank.ventName()) != null; i++) rig.tick(3600);
-        assertNull(p.conduit(flank.ventName()), "the conduit froze shut");
+        // as the supply runs out, the crater freezes shut and its vent is reported dead
+        assertNull(p.conduit(flank.ventName()), "the conduit froze shut; segments left by day: " + left);
         assertEquals(List.of(flank.ventName()), dead);
     }
 
