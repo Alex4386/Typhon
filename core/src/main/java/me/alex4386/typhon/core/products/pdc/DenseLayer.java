@@ -64,7 +64,8 @@ public final class DenseLayer {
      * 26 October 2010 that the surge's constants ({@link DiluteLayer}) come from. Published values run 2–54 kPa, larger
      * and thicker flows higher; it cannot be estimated from volume (Ogburn &amp; Calder 2017 Table 4, read). The default of
      * the volcano's {@code pdc.retardingStress}, which a phase takes as its steps said it; {@link #retardingStress} turns
-     * it into the stress of the phase's own flow.
+     * it into the stress of the phase's own flow. Kept at 5 kPa after that turn to the flow's density (owner decision of
+     * 2026-12-16), although flows of the default clasts now run farther.
      */
     public static final double RETARDING_STRESS_PA = 5_000;
     /**

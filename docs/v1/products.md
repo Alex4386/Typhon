@@ -3615,7 +3615,8 @@ The surge's constants, against what the surge-loft step built:
 - dp / Cd: in eq. 14 only the ratio acts (Kelfoun 2017, Table 1: dp is given for Cd 1). The Merapi
   pair, 0.25 mm with Cd 32, is 7.8 µm at Cd 1. Our 0.25 mm default class is the field size, used
   with the clasts' own drag at its terminal speed, not with Cd 32.
-- Refitting a2, a3 and ρm needs the Merapi elevation model and deposit maps. Not done.
+- Refitting a2, a3 and ρm needs the Merapi elevation model and deposit maps. Not done: the three
+  stay the 26 October values, marked **verify** (owner decision of 2026-12-16).
 
 Checks against Merapi 2010 (synthetic, no elevation model):
 
@@ -3654,6 +3655,49 @@ Tests:
 - Tick guard, "column collapse": fails, as before. Overruns in `BombField`, `Tephra.Layer.absorb`,
   `Terrain`, a save, and once in `Pdc`'s snapshot reading the ground (`Terrain.surfaceY`, 11.6 ms).
   That path did not change in this step. Not fixed here.
+
+As built: owner decisions on the tests (2026-12-16):
+
+Kept as they are:
+
+- The 90 µm loft cut stays a flagged chosen constant. The thresholds row says to revisit it with a
+  criterion on the rising cloud's speed.
+- The default fitted T₀ stays 5 kPa (26 October 2010).
+- a2, a3 and ρm stay Kelfoun's 26 October values, marked **verify**. A re-fit with the air taken
+  in needs the Merapi elevation model and deposit maps.
+
+`DiluteLayerTest`: the steady plastic flow, ridge and bend checks were written for Kelfoun's single
+0.25 mm class with Cd 32. At its terminal speed that class barely lofts. Their scenarios now take
+size mixes with fines below the cut. The assertions are unchanged.
+
+- Steady plastic flow: Neri et al. 2002's mix, 30 µm and 500 µm at 50 wt% each. 23.3 against
+  (sin 30 / sin 10)³ = 23.9.
+- Ridge: the same mix, and the ridge's flanks now at 25°, with the near foot fixed.
+  - The surge is depth-averaged over horizontal cells. Its slope term brakes by sin α per
+    horizontal metre, where a climb takes tan α. So it crosses steep flanks too easily.
+  - The old ridge was 80 m wide whatever its height. With the mix, a surge with a 60 m head
+    crossed it at 480 m (85° flanks).
+  - At 25° the error is within 10 %. Head at the foot 132 m (ρs 1.04, v 6.6 m/s): 31 m crossed,
+    395 m not.
+- Bend: Kelfoun 2017's own run for fig. 5c-e (Table 1): a2 0.1, a3 0.01, ρm 10, dp 62.5 µm
+  (4 φ, given for Cd 1, the clasts' default drag).
+  - The 62.5 µm is the median of a log-normal of sorting 1 φ (chosen): 70 % finer than the cut,
+    30 % at 128 µm.
+  - 343 of 2601 cells past the outer bank have the surge and not the flow.
+  - With the Merapi 26 October set (a3 7e-4, ρm 3), no size mix tried reached past the bank. The
+    risen mixture is near the air's density and lofts before the bend.
+  - With more coarse grains (σφ 2, or half at 500 µm) the settled clasts thicken the flow, and it
+    overflows the bank with the surge.
+
+`PlumbingPdcTest`, trees and "ops still wait": a column whose passage stayed at or below 60 °C may
+have no heat op, since the surge's fringe cools there. Where a layer was hotter, the heat op is
+still required. Also checked: heat ops only on toppled columns, at most one a column.
+
+- Trees: 7616 columns, all hotter than 60 °C, 7616 heat ops.
+- Ops still wait: 9248 columns, all hotter, each with one heat op.
+
+Tests: `DiluteLayerTest` 12 of 12 and `PlumbingPdcTest` 9 of 9 pass. Not run: the full core suite, the
+tick guard.
 
 ### P13: PDC effects and display
 

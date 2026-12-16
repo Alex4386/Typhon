@@ -75,7 +75,8 @@ public final class DiluteLayer {
      *     buoyancy, air ingestion and heating), which the solver now has in part; it settles each class at its terminal
      *     speed instead.</li>
      * </ul>
-     * Refitting a2, a3 and ρm needs the Merapi elevation model and its deposit maps; not done.
+     * The three stay Kelfoun's 26 October values and are marked verify (owner decision of 2026-12-16): refitting them
+     * with the air taken in needs the Merapi elevation model and its deposit maps.
      */
     public static final double SURGE_DRAG = 0.05, ENTRAINMENT = 7e-4, MIXTURE_DENSITY = 3;
     /**
@@ -100,7 +101,8 @@ public final class DiluteLayer {
      * have medians of 3.5–6 φ (90–16 µm) and particles coarser than about 90 µm are not preferentially lofted (Engwell &amp;
      * Eychenne 2016, read); Neri et al. 2003 (read) find about 30 % of their 32 µm class in the phoenix column, 3–5 % of
      * 95 µm and none at 190 µm and above; Neri et al. 2002 (read) almost only 30 µm grains in it. Flagged chosen: the
-     * field's cut, not a rise speed solved here.
+     * field's cut, not a rise speed solved here. Kept so (owner decision of 2026-12-16); to revisit with a criterion on
+     * the rising cloud's speed against each class's settling speed.
      */
     public static final double LOFT_CUT_M = 90e-6;
     /**
