@@ -119,32 +119,42 @@ class GuidedFissureTest {
         return new PlumbingBombsTest.Run(rig -> rig.plumbing.ventLine = vent -> Plumbing.Line.of("fissure", lengthBlocks, 0));
     }
 
+    /**
+     * Observed along a fissure (Witt et al. 2018, Holuhraun 2014): on the first day a near-continuous line of 57 fountains
+     * on about 2 km built spatter ramparts along the active vents, lower and sparser towards the dike's tip. Baugur, the
+     * rampart that grew over about 500 m of the line, is 471 m along the fissure and 195 m across (145-235 m) at its base
+     * (their Table 6): 2.4 to 1. Wilson &amp; Head 1981 build the rampart parallel to the fissure, at the clots' range.
+     */
+    static final double BAUGUR_ALONG_M = 471, BAUGUR_ACROSS_M = 195.3;
+
     @Test
     void aFissureFountainBuildsARampartAlongItsStrike() {
         // 2 km of fissure, longer than its clots fly: Wilson & Head 1981 treat a fissure whose ejecta range is much more than its
         // active length as a central vent, so the rampart needs the line to be the longer
         int length = 200;
         PlumbingBombsTest.Run run = fissureRun(length);
-        run.erupt(Style.HAWAIIAN, 3e5, 1);
+        ConduitState c = run.erupt(Style.HAWAIIAN, 3e5, 1).conduit();
         BombField b = run.bombs;
         assertEquals(b.launchedKg, b.depositedKg + b.splashedKg + b.airborneKg(), 1e-9 * b.launchedKg, "erupted = deposited + splashed + airborne");
         double[][] h = run.heights();
-        int r = PlumbingBombsTest.R;
+        int r = PlumbingBombsTest.R, tenths = 10;
         double mass = 0, alongSq = 0, acrossSq = 0;
+        // the deposit in each tenth of the line along the strike (z), from one end to the other: printed, not checked. On
+        // Holuhraun's first day fountains played along the whole 2 km line, lower and sparser towards the dike's tip, but the
+        // paper gives no amounts to check against
+        double[] byTenth = new double[tenths];
         for (int x = -r; x <= r; x++) {
             for (int z = -r; z <= r; z++) {
                 double t = h[x + r][z + r];
                 mass += t;
                 alongSq += t * z * z;
                 acrossSq += t * x * x;
+                int tenth = (int) Math.floor((z + 0.5 + length / 2.0) / length * tenths);
+                if (tenth >= 0 && tenth < tenths) byTenth[tenth] += t;
             }
         }
         assertTrue(mass > 0, "spatter was deposited");
         double along = Math.sqrt(alongSq / mass), across = Math.sqrt(acrossSq / mass);
-        // each segment lays the same pattern by its share of the flow, l w³ / η_i: for an elliptical opening the shares have a
-        // variance of b² / 24 along the line (∫ s² (1 − s²)^(3/2) over ∫ (1 − s²)^(3/2) on (−1, 1) is 1/6, s = 2x / b), so
-        // the deposit's spread along it is √(σ² + b² / 24), σ the spread of one segment's pattern: its spread across
-        double expected = Math.sqrt(across * across + length * length / 24.0);
         // the profile across the middle of the fissure, both sides folded together, from the line out
         double[] profile = new double[r + 1];
         for (int x = -r; x <= r; x++) for (int z = -5; z <= 5; z++) profile[Math.abs(x)] += h[x + r][z + r];
@@ -153,10 +163,27 @@ class GuidedFissureTest {
             if (profile[i] > profile[crest]) crest = i;
             if (profile[i] > 1e-3 * profile[0]) farthest = i;
         }
-        System.out.printf("rampart: rms along %.1f (expected %.1f), across %.1f blocks; crest %d of %d blocks across; reach %.0f m%n",
-                along, expected, across, crest, farthest, run.maxReachM);
-        assertTrue(along > 2 * across, "elongate along the strike: " + along + " against " + across);
-        assertEquals(expected, along, 0.15 * expected, "the segments lay their shares along the whole line");
+        // the flow's own shares by tenth, l w^3 (eta / eta_i), for comparison with where the spatter landed
+        double[] flowByTenth = new double[tenths];
+        double flow = 0;
+        for (Segment s : c.segments()) {
+            double w = s.lengthM * s.widthM * s.widthM * s.widthM * s.fluidity;
+            int tenth = (int) Math.floor((s.z - 0.5 + length / 2.0) / length * tenths);
+            flowByTenth[Math.max(0, Math.min(tenths - 1, tenth))] += w;
+            flow += w;
+        }
+        StringBuilder tenthsText = new StringBuilder();
+        for (int i = 0; i < tenths; i++) tenthsText.append(String.format(" %.2e/%.2e", byTenth[i] / mass, flowByTenth[i] / flow));
+        StringBuilder segmentsText = new StringBuilder();
+        for (Segment s : c.segments()) segmentsText.append(String.format(" %.0f:%.2fm,%.2e", (s.z - 0.5) * 10, s.widthM, s.fluidity));
+        System.out.printf("rampart segments (along m: width, fluidity):%s%n", segmentsText);
+        System.out.printf("rampart: rms along %.1f, across %.1f blocks; crest %d of %d blocks across; reach %.0f m; deposit/flow by tenth:%s%n",
+                along, across, crest, farthest, run.maxReachM, tenthsText);
+        // longer along the strike than across, at least as Baugur is: the test's line is four times Baugur's and its clots'
+        // spread across it is set by their range, as Baugur's is, so a 2 km line can only be the more elongate. RMS spreads
+        // compare as the basal diameters do for deposits of the same profile (flag: the profiles are not the same)
+        double baugur = BAUGUR_ALONG_M / BAUGUR_ACROSS_M;
+        assertTrue(along > baugur * across, "elongate along the strike, at least Baugur's " + baugur + ": " + along + " against " + across);
     }
 
     @Test

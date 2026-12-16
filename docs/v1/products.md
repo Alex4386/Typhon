@@ -2712,6 +2712,24 @@ As built, 2026-12-16, fissures solved as slots (owner decision 2 of 2026-12-16):
     solve a sub-step, 1 kPa lower). No restarts in 400 days. The two end segments freeze on day 255,
     and three segments are left to day 400, 9.4, 9.9 and 9.4 m wide and still widening. So a steady
     100 m³/s with continuous wall cooling does not focus this fissure within 400 days either.
+- Rampart check rewritten (owner decision of 2026-12-16, step "rampart-check"):
+  - `GuidedFissureTest.aFissureFountainBuildsARampartAlongItsStrike` no longer expects 40.9 blocks
+    along the strike. That number was the test's own l w³ derivation, not a source.
+  - It now checks the deposit against Baugur (Holuhraun 2014, Witt et al. 2018, Table 6): 471 m
+    along the fissure, 195 m across, 2.4 to 1. The deposit's RMS spread along the strike must be
+    more than 2.4 times its spread across. Flag: RMS spreads are compared as basal diameters.
+  - It prints the deposit and the flow by tenth of the line, and each segment's width and
+    fluidity. It passes: 21.7 blocks along, 1.7 across.
+  - Why 21.7: only the middle 15 of 51 segments carry flow. From 314 m out from the middle, every
+    segment's fluidity is 5.3e-12: `ConduitState.split` cools their slow flow to the solidus. The
+    middle four tenths get 95 % of the spatter; the two tenths at each end 2e-6 of it or less.
+  - Not checked, reported to the owner: Holuhraun's first day (22 h) kept a near-continuous line of
+    57 fountains along about 2 km, lower and sparser at the dike's tip. Here the outer 60 % of a
+    2 km line is shut within the first hour. The paper gives no amounts, so no check was made.
+  - Papers: Witt et al. 2018 (Frontiers, open) read in full; Sutton et al. 2024 (Baugur's
+    degradation) read in part, background only. Parcheta et al. 2012 (Mauna Ulu episode 1) and
+    Head & Wilson 1989 could not be fetched; they are in `REQUESTS.md`. No rampart geometry for
+    Heimaey, Kīlauea Iki or Laki was found in the texts at hand.
 - Tick guard "hawaiian fountain" (a crater, the pipe path): passed, no overrun. Worst `products` step
   0.98 ms, `plumbing` 1.96 ms, against 2 ms; worst tick 3.48 ms against 2.5, not repeated. There is no
   fissure scenario.
