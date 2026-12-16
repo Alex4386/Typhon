@@ -3707,6 +3707,22 @@ still required. Also checked: heat ops only on toppled columns, at most one a co
 Tests: `DiluteLayerTest` 12 of 12 and `PlumbingPdcTest` 9 of 9 pass. Not run: the full core suite, the
 tick guard.
 
+Failures after the build (2026-12-16), checked against `1266cd35`, the commit before this run. None
+comes from this run's commits, so none was changed:
+
+- `FissureTest.aDikeAtTheSurfaceOpensAFissureThatFocusesIntoACrater`: fails the same way at
+  `1266cd35` (15 segments down to 3, not 1). Left to the owner, as in the fissure notes.
+- Fabric game tests, mod mode: `magmaIsDrawnHeldBreachesAndSurvivesAReload` ("one block of one
+  outflow: 2"), `RadiantHeatGameTest` ("the vent's lava fills the channel") and `AshFogGameTest`
+  ("the player's chunk was sent painted").
+  - Each passes when run alone on a fresh world, at HEAD.
+  - In the full batch they fail at `1266cd35` too: of four fresh runs there, one passed and three
+    failed with these messages (and once `ourAshStaysPowderInWater`). So the tests disturb each
+    other in a batch. Not traced.
+- Tick guard: terrain (`Terrain.Round`, `LongSet.grow`) in "column collapse", the coarse sprint,
+  express, close, "lava with radiant heat" and the save and reload rows. These engines were not
+  changed in this run; the terrain overruns are in the notes from `4b4dba24` and `199c41c6`.
+
 ### P13: PDC effects and display
 
 - Goal: what a PDC does to trees, buildings and entities.
