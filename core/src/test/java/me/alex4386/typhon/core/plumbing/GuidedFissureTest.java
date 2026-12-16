@@ -162,11 +162,11 @@ class GuidedFissureTest {
     @Test
     void aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength() {
         PlumbingBombsTest.Run sparse = fissureRun(LENGTH_BLOCKS), dense = fissureRun(LENGTH_BLOCKS);
-        sparse.erupt(Style.HAWAIIAN, 3e3, 1);
+        sparse.erupt(Style.HAWAIIAN, 6e4, 1);
         dense.erupt(Style.HAWAIIAN, 3e5, 1);
         double s = sparse.bombs.splashedKg / (sparse.bombs.splashedKg + sparse.bombs.depositedKg);
         double d = dense.bombs.splashedKg / (dense.bombs.splashedKg + dense.bombs.depositedKg);
-        System.out.printf("fissure coalesced: %.0f kg/s/m %.3f, %.0f kg/s/m %.3f%n", 3e3 / (LENGTH_BLOCKS * 10), s, 3e5 / (LENGTH_BLOCKS * 10), d);
+        System.out.printf("fissure coalesced: %.0f kg/s/m %.3f, %.0f kg/s/m %.3f%n", 6e4 / (LENGTH_BLOCKS * 10), s, 3e5 / (LENGTH_BLOCKS * 10), d);
         assertTrue(d > s, "dense " + d + " against sparse " + s);
     }
 }
