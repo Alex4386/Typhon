@@ -214,8 +214,9 @@ public final class Pdc implements PdcListener {
      * the liquid water in the collapsing core per kg of its solids ({@code W_SURGE_AIR}, {@code W_SURGE_LIQUID}; the rest of
      * what the surge carries is magmatic vapour), and the column's cross-wind entrainment β, the clasts' drag coefficient and
      * the umbrella's shape λ. The share of clasts with pores ({@code W_VESICULAR}: 1 where the output's porosity is above 0),
-     * the ones that make steam in water (products plan P12d). The dense layer's retarding stress T₀ (Pa) as the volcano's
-     * {@code pdc.retardingStress} said at each step ({@code W_T0}; 0 where none was given: {@link DenseLayer#RETARDING_STRESS_PA}).
+     * the ones that make steam in water (products plan P12d). The dense layer's fitted retarding stress T₀ (Pa) as the
+     * volcano's {@code pdc.retardingStress} said at each step ({@code W_T0}; 0 where none was given:
+     * {@link DenseLayer#RETARDING_STRESS_PA}); the solver gets it at the phase's own density ({@link DenseLayer#retardingStress}).
      */
     static final int W_HEIGHT = 0, W_TEMP = 1, W_DENSITY = 2, W_HEAT = 3, W_SILICA = 4, W_LAPILLI = 5, W_COLUMN = 6, W_SURGE_KG = 7,
             W_SURGE_M3 = 8, W_SURGE_C = 9, W_SURGE_H = 10, W_FINE = 11, W_SURGE_AIR = 12, W_SURGE_LIQUID = 13, W_BETA = 14, W_DRAG = 15,
@@ -1582,7 +1583,8 @@ public final class Pdc implements PdcListener {
             DenseLayer.Input din = new DenseLayer.Input(s.square.nx, s.square.nz, cellM, s.square.originX, s.square.originZ, s.ground, s.water,
                     in.denseKg() / duration, duration, cx, cz, DenseLayer.ringRadiusM(cellM), DenseLayer.entrySpeed(in.denseFallM()), in.bulkDensity(),
                     in.w(W_TEMP), in.w(W_DENSITY),
-                    in.w(W_SILICA), in.w(W_T0) > 0 ? in.w(W_T0) : DenseLayer.RETARDING_STRESS_PA, DenseLayer.VELOCITY_COEFF, duration + MAX_FLOW_S, surge(s, duration), shore(s));
+                    in.w(W_SILICA), DenseLayer.retardingStress(in.w(W_T0) > 0 ? in.w(W_T0) : DenseLayer.RETARDING_STRESS_PA, in.bulkDensity()),
+                    DenseLayer.VELOCITY_COEFF, duration + MAX_FLOW_S, surge(s, duration), shore(s));
             DenseLayer.Result flow = DenseLayer.solve(din);
             float[] dep = flow.depositM(), under = flow.underWaterM();
             double cellArea = cellM * cellM, rho = in.bulkDensity(), land = 0, water = 0;

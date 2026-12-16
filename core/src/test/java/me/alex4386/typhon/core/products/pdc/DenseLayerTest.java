@@ -88,6 +88,48 @@ class DenseLayerTest {
         assertEquals(hs, mean, 0.05 * hs, "the trail rests at T0 / (rho g sin theta)");
     }
 
+    /**
+     * Kelfoun et al. 2017, Merapi 5 November 2010 (T₀ 2.5 kPa, a1 0.01, ρd 1600): mass on the ground flows on where
+     * h sin α > T₀ / (ρd g) ≈ 16 cm, about 90 cm on a 10° slope. With that fitted T₀ taken at the flow's own density
+     * ({@link DenseLayer#retardingStress}), a flow of andesite clasts (1200 kg/m³) and one of pumice (250 kg/m³) both rest
+     * at that thickness down the incline. The same volume enters both, slowly: fed four times faster (1000 kg/s of
+     * andesite), the plastic flow runs away in slugs and its trail drains to three quarters of that; at the incline test's
+     * 2000 kg/s, to under half.
+     */
+    @Test
+    void merapisFittedStressStopsAndesiteAndPumiceAtTheSameThickness() {
+        int nx = 600;
+        double dx = 5, theta = Math.toRadians(10), fitted = 2_500;
+        double hs = fitted / (DenseLayer.FITTED_DENSITY * DenseLayer.G * Math.sin(theta));
+        float[] ground = new float[nx];
+        for (int i = 0; i < nx; i++) ground[i] = (float) ((nx - i) * dx * Math.tan(theta));
+        for (double[] flow : new double[][] {{1200, 2400}, {250, 500}}) {
+            double rho = flow[0];
+            DenseLayer.Result r = DenseLayer.solve(new DenseLayer.Input(nx, 1, dx, 0, 0, ground, new boolean[nx], 250 * rho / RHO, 3600,
+                    10 * dx + dx / 2, dx / 2, 0, 0, rho, 700, flow[1], 0.6, DenseLayer.retardingStress(fitted, rho),
+                    DenseLayer.VELOCITY_COEFF, 14_400));
+            assertEquals(0, r.books().flowingKg(), "the flow stopped");
+            assertEquals(0, r.books().leftKg(), 1e-9, "it stayed in the domain");
+            int first = -1, last = -1;
+            for (int i = 12; i < nx; i++)
+                if (r.depositM()[i] >= DenseLayer.INUNDATED_M) {
+                    if (first < 0) first = i;
+                    last = i;
+                }
+            int len = last - first;
+            double sum = 0;
+            int m = 0;
+            for (int i = first + len / 4; i <= first + 3 * len / 4; i++) {
+                sum += r.depositM()[i];
+                m++;
+            }
+            double mean = sum / m;
+            System.out.printf("Merapi 5 Nov T0 at rho %.0f: %.0f Pa, trail mean %.3f m, T0/(1600 g sin 10) %.3f m (paper: ~0.9 m)%n",
+                    rho, DenseLayer.retardingStress(fitted, rho), mean, hs);
+            assertEquals(hs, mean, 0.05 * hs, "the trail rests at T0 / (1600 g sin theta) at " + rho + " kg/m3");
+        }
+    }
+
     /** Mirror symmetry in x, z and the diagonal of a field on a square grid, to a millionth of its largest value. */
     static void assertSymmetric(float[] d, int n, String what) {
         double max = 0;

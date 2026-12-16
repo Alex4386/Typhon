@@ -399,6 +399,8 @@ public final class Settings {
      * &amp; Calder 2017, read). The range spans the published values for PDCs: 2.0 kPa, the VolcFlow best fit to
      * Soufri&egrave;re Hills 8 January 2010, to 53.8 kPa, derived from the 30 March 1997 deposit (Ogburn &amp; Calder 2017
      * Table 4, read). Kelfoun et al. 2017 (read) fit Merapi 5 November 2010 with 2.5 kPa and cite 3.5–7.5 kPa for 2006.
+     * The value is the fitted one, for a flow of 1600 kg/m³ (their ρd); a flow of other clasts takes it at the same
+     * T₀ / ρd ({@code DenseLayer.retardingStress}).
      */
     public static final Setting PDC_RETARDING_STRESS = register(Setting.number("pdc.retardingStress",
             Apply.LIVE, Scope.VOLCANO, 2_000, 54_000, 5_000, "Pa",

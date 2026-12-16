@@ -58,20 +58,41 @@ public final class DenseLayer {
      */
     public static final double INUNDATED_M = 0.10;
     /**
-     * Constant retarding stress T₀ (Pa): 5 kPa, the value Kelfoun et al. 2009 fitted to Tungurahua's 2006 flows from
-     * a collapsing fountain, with a1 0 (confirmed as Kelfoun et al. 2017 cite it, read; Kelfoun et al. 2009 itself not
-     * read). Also the T₀ of Kelfoun et al. 2017's fit to Merapi 26 October 2010 that the surge's constants
-     * ({@link DiluteLayer}) come from. Published values run 2–54 kPa, larger and thicker flows higher; it cannot be
-     * estimated from volume (Ogburn &amp; Calder 2017 Table 4, read). Only T₀ / ρ acts. The default of the volcano's {@code pdc.retardingStress},
-     * which a phase takes as its steps said it.
+     * Constant retarding stress T₀ (Pa) as the fits give it, for a flow of {@link #FITTED_DENSITY}: 5 kPa, the value
+     * Kelfoun et al. 2009 fitted to Tungurahua's 2006 flows from a collapsing fountain, with a1 0 (confirmed as Kelfoun
+     * et al. 2017 cite it, read; Kelfoun et al. 2009 itself not read). Also the T₀ of Kelfoun et al. 2017's fit to Merapi
+     * 26 October 2010 that the surge's constants ({@link DiluteLayer}) come from. Published values run 2–54 kPa, larger
+     * and thicker flows higher; it cannot be estimated from volume (Ogburn &amp; Calder 2017 Table 4, read). The default of
+     * the volcano's {@code pdc.retardingStress}, which a phase takes as its steps said it; {@link #retardingStress} turns
+     * it into the stress of the phase's own flow.
      */
     public static final double RETARDING_STRESS_PA = 5_000;
     /**
+     * The flow density (kg/m³) the fitted T₀ goes with: Kelfoun et al. 2017's ρd 1600, the measured density of the 2010
+     * deposits (Komorowski et al. 2013, as they cite it), close to Charbonnier et al. 2013's 1500 (read in Kelfoun et al.
+     * 2017, 5.1). Only T₀ / ρd acts on the flow, and a fit with a density twice the real one gives a T₀ twice the real
+     * one (their words), so a fitted T₀ carries over to another flow only as T₀ / ρd (flag: the other fits' densities are
+     * not printed, Ogburn &amp; Calder 2017).
+     */
+    public static final double FITTED_DENSITY = 1600;
+    /**
+     * Velocity term ζ of the stress (dimensionless; a1 of Kelfoun 2017 eq. 4, read): 0.01, as Charbonnier &amp;
+    /**
      * Velocity term ζ of the stress (dimensionless; a1 of Kelfoun 2017 eq. 4, read): 0.01, as Charbonnier &amp;
      * Gertisser 2012 and Charbonnier et al. 2013 fitted for Merapi 2006 and 2010 and Kelfoun et al. 2017 used with the
-     * surge's constants (one calibration). It acts at high mass flux and speed.
+     * surge's constants (one calibration). It acts at high mass flux and speed. Per unit mass it is ζ u² / h whatever
+     * the flow's density, so it carries over as it is.
      */
     public static final double VELOCITY_COEFF = 0.01;
+
+    /**
+     * The retarding stress (Pa) of a flow of {@code bulkDensity} whose fitted T₀ is {@code fittedPa}: the same T₀ / ρd as
+     * the fit, {@code fittedPa × bulkDensity / FITTED_DENSITY}. A flow of andesite clasts (1200 kg/m³) and one of pumice
+     * (250 kg/m³) with the same fitted T₀ come to rest at the same thickness on a slope, T₀ / (1600 g sin α).
+     */
+    public static double retardingStress(double fittedPa, double bulkDensity) {
+        return fittedPa * bulkDensity / FITTED_DENSITY;
+    }
 
     /** Cell edge (m) at a volcano's scale. */
     public static double cellM(GeoScale scale) {
