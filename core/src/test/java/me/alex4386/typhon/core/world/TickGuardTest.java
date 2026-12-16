@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The simulation never stalls a server tick. A world is run as a host runs it, with the real
  * {@code budget.tickMillis} (2 ms), through the scenarios a server meets: the default site living,
  * an eruption with lava, a large flow with radiant heat on receivers and wood beside it, an exact sprint, a coarse sprint with its write-back, a forecast, a new
- * volcano pre-aged as Gaia ages one, saves during a sprint, and a reload. The wall time of every
+ * volcano pre-aged as Gaia ages one, saves during a sprint, a reload, and a maar's repeated explosions. The wall time of every
  * call the server thread makes into the runtime is recorded, and of every engine step inside a tick.
  *
  * <p>What each call may take is what the design gives it ({@link WorldRuntime#tick}, {@link WorldRuntime#serveAll}):
@@ -103,6 +103,8 @@ class TickGuardTest {
             "engine lava after open", 60_000_000L,
             "engine caves after open", 60_000_000L);
     static final int GROUND = 64;
+    /** The ground of the maar scenario: two blocks over the datum (the test world's sea level, 63). */
+    static final int MAAR_TOP = 64;
 
     @TempDir
     Path dir;
@@ -344,9 +346,13 @@ class TickGuardTest {
     }
 
     private WorldRuntime open(Guard g, TestWorld world, StoreIo io) {
+        return open(g, world, io, global());
+    }
+
+    private WorldRuntime open(Guard g, TestWorld world, StoreIo io, SettingsLayer global) {
         return g.time("open", g.budget, () -> {
             try {
-                return WorldRuntime.open(world, "w", global(), io);
+                return WorldRuntime.open(world, "w", global, io);
             } catch (IOException e) {
                 throw new java.io.UncheckedIOException(e);
             }
@@ -545,6 +551,43 @@ class TickGuardTest {
             System.out.printf("%s: %.2e kg thrown, %.2e landed%n", g.scenario, bf.blastKg, bf.depositedKg);
             if (!(bf.blastKg > 0) || bf.depositedKg < 0.5 * bf.blastKg)
                 throw new AssertionError("the ejecta did not land: thrown " + bf.blastKg + " kg, deposited " + bf.depositedKg);
+            save(g, runtime);
+            close(g, runtime);
+        });
+        scenarios.put("maar", (g, world, io) -> {
+            // a basaltic vent over a shallow aquifer (products P14c): the ground two blocks over the datum, 50 m of gravel with
+            // the table at the datum, and a block of water standing over it. Its explosions dig the crater in the feature share and
+            // throw it in the bombs'. Six minutes a tick, so that they repeat within the scenario (about every two days of eruption).
+            // The water standing over the vent is what makes them repeat here. With the aquifer alone, under the tick's budget, the
+            // table at the vent fell 150-820 m below the datum and nothing fired; with no budget (MaarLandformTest) it holds.
+            for (int x = -GROUND; x < GROUND; x++) {
+                for (int z = -GROUND; z < GROUND; z++) {
+                    world.fill(x, z, MAAR_TOP + 2, 100, me.alex4386.typhon.core.platform.BlockKind.AIR);
+                    world.fill(x, z, MAAR_TOP - 4, MAAR_TOP, me.alex4386.typhon.core.platform.BlockKind.GRAVEL);
+                    world.set(x, MAAR_TOP + 1, z, me.alex4386.typhon.core.platform.BlockKind.WATER);
+                }
+            }
+            SettingsLayer settings = global();
+            settings.set(Settings.SCALE_TIME, 360);
+            settings.set(Settings.WATER_INITIAL_DEPTH, 0);
+            WorldRuntime runtime = open(g, world, io, settings);
+            WorldVolcano v = g.time("create", g.budget, () -> runtime.create("Maar", 0, MAAR_TOP, 0));
+            g.time("mode", g.budget, () -> v.mode(ControlMode.DYNAMICS));
+            g.ticks(runtime, 20);
+            String vent = v.mainVent().name();
+            g.time("open vent", g.budget, () -> v.openManual(vent, 0.05));
+            int[] fired = new int[2];
+            for (int i = 0; i < 2400; i++) {
+                g.tick(runtime);
+                // drained on the server thread after the tick in a host, as the hosts log them
+                g.run(g.name("event drain"), Math.max(g.budget / 4, 100_000), () -> v.plumbing.drainEvents(e -> {
+                    if (e instanceof me.alex4386.typhon.core.plumbing.PlumbingEvent.PhreatomagmaticExplosion p) fired[p.contained() ? 1 : 0]++;
+                }));
+            }
+            me.alex4386.typhon.core.products.BombField bf = runtime.products.bombs();
+            System.out.printf("%s: %d explosions made a crater, %d contained; %.2e kg thrown, %.2e landed; the table at the vent %.1f m%n", g.scenario,
+                    fired[0], fired[1], bf.blastKg, bf.depositedKg, runtime.water.headM(0, 0));
+            if (fired[0] < 2) throw new AssertionError("the explosions did not repeat: " + fired[0] + " made a crater, " + fired[1] + " contained");
             save(g, runtime);
             close(g, runtime);
         });
