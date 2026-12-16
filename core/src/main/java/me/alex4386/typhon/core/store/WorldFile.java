@@ -15,8 +15,8 @@ import java.util.Map;
  * every save, carrying the save sequence, so it tells which save completed.
  */
 public final class WorldFile {
-    /** 4: the craters of hydrothermal explosions still being written join. */
-    public static final int FORMAT = 4;
+    /** 5: a crater being written keeps the cone already dug under it (products P14b). */
+    public static final int FORMAT = 5;
 
     private Map<String, Double> settings = new LinkedHashMap<>();
     private int lavaLevelY = WorldProfile.UNKNOWN;

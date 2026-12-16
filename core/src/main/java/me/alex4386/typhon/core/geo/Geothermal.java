@@ -454,13 +454,15 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
     // ---- steam-blast craters ----
 
     /**
-     * A crater being dug: its focus column, its radius (blocks) and depth (m), the columns of its square
-     * done, where to look next, and the column part dug ({@code partI}, the next block {@code partNext}
-     * and the last {@code partEnd}; -1 for none).
+     * A crater being dug: its focus column, its radius (blocks) and depth (m), the cone already dug
+     * there (its radius in blocks and depth; 0 for none), the columns of its square done, where to look
+     * next, and the column part dug ({@code partI}, the next block {@code partNext} and the last
+     * {@code partEnd}; -1 for none).
      */
     private static final class Crater {
         final int x, z, reach, side;
         final double radiusBlocks, depthM;
+        double innerRadiusBlocks, innerDepthM;
         final java.util.BitSet done = new java.util.BitSet();
         int cursor, left, partI = -1, partNext, partEnd;
         /** What happens once every column is dug (the ejecta are thrown onto the crater's ground); null for nothing. Not saved. */
@@ -509,9 +511,23 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
 
     /** {@link #crater}, then {@code dug} once every column of it is dug; false (and nothing done) where no domain holds the focus. */
     public boolean crater(Groundwater.Explosion e, Runnable dug) {
-        ScaleDomain domain = domainAt.at(e.x(), e.z());
+        return crater(e.x(), e.z(), e.craterRadiusM(), e.focusDepthM(), 0, 0, dug);
+    }
+
+    /**
+     * A crater grows over one already dug at the same middle (products plan P14b): a cone of
+     * {@code radiusM} and {@code depthM} at its middle, less the cone of {@code innerRadiusM} and
+     * {@code innerDepthM} that is dug already. Each column is dug, from its ground, by the depth the
+     * new cone passes the old one there (flag: ejecta that fell back into the old crater are taken for
+     * its floor). Then {@code dug}; false (and nothing done) where no domain holds the middle.
+     */
+    public boolean crater(int x, int z, double radiusM, double depthM, double innerRadiusM, double innerDepthM, Runnable dug) {
+        ScaleDomain domain = domainAt.at(x, z);
         if (domain == null) return false;
-        Crater c = new Crater(e.x(), e.z(), e.craterRadiusM() / domain.scale.horizontalMetresPerBlock(), e.focusDepthM());
+        double mpb = domain.scale.horizontalMetresPerBlock();
+        Crater c = new Crater(x, z, radiusM / mpb, depthM);
+        c.innerRadiusBlocks = Math.max(0, innerRadiusM) / mpb;
+        c.innerDepthM = Math.max(0, innerDepthM);
         c.dug = dug;
         craters.add(c);
         return true;
@@ -564,8 +580,9 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
             if (top == HostWorld.UNKNOWN) continue; // asked for
             double ground = scale.elevationM(top + 1);
             c.partI = i;
-            // dug from the ground down to the cone's floor
-            double floorM = ground - c.depthM * (1 - r / c.radiusBlocks);
+            // dug from the ground down to the cone's floor, less what the cone already dug there took
+            double inner = c.innerRadiusBlocks > 0 && r < c.innerRadiusBlocks ? c.innerDepthM * (1 - r / c.innerRadiusBlocks) : 0;
+            double floorM = ground - Math.max(0, c.depthM * (1 - r / c.radiusBlocks) - inner);
             c.partNext = top;
             c.partEnd = (int) Math.ceil(scale.yAtElevation(floorM) - 0.5);
             if (!column(c)) return false;
@@ -611,6 +628,8 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
             o.addProperty("z", c.z);
             o.addProperty("radiusBlocks", c.radiusBlocks);
             o.addProperty("depthM", c.depthM);
+            o.addProperty("innerRadiusBlocks", c.innerRadiusBlocks);
+            o.addProperty("innerDepthM", c.innerDepthM);
             o.addProperty("cursor", c.cursor);
             JsonArray open = new JsonArray();
             int n = c.side * c.side;
@@ -642,8 +661,11 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
         for (JsonElement e : array) {
             if (!e.isJsonObject()) throw new IOException("a crater is not an object");
             JsonObject o = e.getAsJsonObject();
-            Json.keys(o, "crater", "x", "z", "radiusBlocks", "depthM", "cursor", "open", "part");
+            Json.keys(o, "crater", "x", "z", "radiusBlocks", "depthM", "innerRadiusBlocks", "innerDepthM", "cursor", "open", "part");
             Crater c = new Crater(Json.int32(o, "x"), Json.int32(o, "z"), Json.number(o, "radiusBlocks"), Json.number(o, "depthM"));
+            c.innerRadiusBlocks = Json.number(o, "innerRadiusBlocks");
+            c.innerDepthM = Json.number(o, "innerDepthM");
+            if (!(c.innerRadiusBlocks >= 0 && c.innerDepthM >= 0)) throw new IOException("a crater's inner cone is below zero");
             int n = c.side * c.side;
             c.done.set(0, n);
             c.left = 0;

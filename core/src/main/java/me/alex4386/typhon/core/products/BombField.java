@@ -1819,13 +1819,31 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     public void blast(int x, int topY, int z, double focusDepthM, double craterRadiusM, double overpressurePa, double hydrostaticPa, Column.Air air,
                       GeoScale scale, SettingsLayer settings) {
         if (!(focusDepthM > 0) || !(craterRadiusM > 0)) return;
-        double packing = settings.get(Settings.BOMBS_PACKING);
         double kg = Math.PI * craterRadiusM * craterRadiusM * focusDepthM / 3 * LITHIC_DENSITY; // the cap's mass, all of it
         double[] a = new double[5];
         air.at(0, a);
-        double airPa = a[1], airK = a[0];
-        double drivenPa = airPa + Math.max(0, hydrostaticPa) + Math.max(0, overpressurePa);
+        double drivenPa = a[1] + Math.max(0, hydrostaticPa) + Math.max(0, overpressurePa);
         double steamK = me.alex4386.typhon.core.field.WaterSaturation.saturationTemperatureC(drivenPa) + 273.15;
+        blast(x, topY, z, focusDepthM, craterRadiusM, kg, drivenPa, steamK, BlockKind.ARGILLIC, air, scale, settings);
+    }
+
+    /**
+     * {@link #blast} with its mass and steam given: {@code kg} of the crater's rock leave as cold lithic
+     * clasts, driven by steam at {@code steamPa} (absolute) and {@code steamK}, and land as {@code kind}.
+     * A phreatomagmatic explosion's (products plan P14b) is the room its crater grew by, driven by the
+     * water's equilibrium with the magma ({@code MagmaWater}), and lands as tuff.
+     *
+     * @param depthM the crater's depth at its middle (m): the gas drags the clasts up over it
+     */
+    public void blast(int x, int topY, int z, double depthM, double craterRadiusM, double kg, double steamPa, double steamK, BlockKind kind,
+                      Column.Air air, GeoScale scale, SettingsLayer settings) {
+        if (!(depthM > 0) || !(craterRadiusM > 0) || !(kg > 0)) return;
+        double packing = settings.get(Settings.BOMBS_PACKING);
+        double[] a = new double[5];
+        air.at(0, a);
+        double airPa = a[1], airK = a[0];
+        double drivenPa = steamPa;
+        double focusDepthM = depthM;
         double u = Launcher.shockTubeSpeed(drivenPa, STEAM_GAMMA, Math.sqrt(STEAM_GAMMA * STEAM_R * steamK), airPa, AIR_GAMMA,
                 Math.sqrt(AIR_GAMMA * AIR_R * airK));
         double spread = Math.toRadians(settings.get(Settings.BOMBS_SPREAD_ANGLE));
@@ -1849,7 +1867,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         v.heatTransfer = settings.get(Settings.CLAST_HEAT_TRANSFER);
         v.heatCapacity = settings.get(Settings.CLAST_HEAT_CAPACITY);
         v.apparent = settings.enabled(Settings.BOMBS_APPARENT_HIT_AREA);
-        v.kind = BlockKind.ARGILLIC;
+        v.kind = kind;
         v.srcX = new int[] {x};
         v.srcZ = new int[] {z};
         v.srcShare = new double[] {1};
