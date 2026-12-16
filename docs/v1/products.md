@@ -4870,6 +4870,47 @@ As built, P15b (2026-12-17): products of a submerged vent.
   before P15b's plumbing commit, in code P15b did not change; likely since P15a (the
   submarine fountain is in `pdcKgPerS`, not in `columnKgPerS`; the wet work changed).
 
+As built, P15c (2026-12-17): pumice rafts in core.
+
+- New `physics/Floatation` (Fauria et al. 2017, read in full):
+  - floats by eq. 15 at the initial gas saturation ξ_i;
+  - cold ξ_i 0.665, the middle of Table 1's 54–79 %; hot ξ_i scaled by T_water / T_clast
+    (eq. 13);
+  - time afloat by eq. 14, ten terms, D_eff = D (1 − ξ_i)², D = 1.9e-9 m²/s, until ξ*;
+  - a class's sizes spread over its φ bin: none sinks before half its middle's time, all by
+    twice.
+- New `products/Rafts`, one per world, stepped in the tephra phase (`RAFTS_SHARE` 0.2 of what
+  the fall and the air leave, an estimate):
+  - a parcel: position, mass per φ class (1 m to 4 µm), porosity, glass density, silica, ξ_i
+    per class, time afloat;
+  - sunk mass books as `PUMICE` under the parcel, under water;
+  - drift: `WIND_SHARE` 0.02 × the wind 10 m over the water (**verify**, Bryan et al. 2004);
+  - water: the world reads, else the surface model's observation, else the terrain below sea
+    level. A parcel drifting onto a column with no water strands there as dry `PUMICE`;
+  - one vent's parcels in a 4 × 4 cell merge by mass; past 256 a new one merges into its
+    nearest;
+  - saved in `world.json` (format 6).
+- Sources hand their clasts to the rafts first:
+  - `Tephra.land`: a class that floats cold goes to the rafts in wet cells (`raftedKg`); the
+    raster holds landed + into water − rafted;
+  - `Pdc.bookCell`: the lapilli entering water, at the current's temperature;
+  - `BombField`: clasts landing in water at their landing temperature (not the tuff), and the
+    submarine fountain's at the mixed temperature, sized by the vent's grain median.
+- Books: floated = afloat + sunk + stranded. Rafted mass stays in the sources' into-water books.
+- No flowing water: vanilla seas and rivers are source blocks, so no new `HostWorld` read.
+- Found:
+  - Eq. 14 as the plan asks disagrees with Fauria's own Table 2. A 1 cm clast of porosity
+    0.75–0.85 floats about 20 min to 2 h here; they measured 2.5–195 days. Their eq. 6 with no
+    prefactor (τ = L² / (D θ²), the grey band of their Fig. 6) gives 1–95 days. The model does
+    match their Fig. 7 (a 10 cm clast, porosity 0.85, ξ_i 0.8: 27 days). Owner decision.
+  - Bombs, density currents and the fountain take `clast.density`, 1500 kg/m³ by default: they
+    never float at the defaults. Only the tephra's porous classes do.
+  - Typhon's wind profile is calm at the datum, so 10 m over the sea a raft barely moves (a
+    20 m/s jet gives 0.02 m/s there, 0.4 mm/s of drift). An atmosphere input changes that.
+- Tests: `RaftsTest` (cold floats, hot sinks; L² scaling; Fig. 7's month; sinking over the bin
+  as `PUMICE`; drift and stranding; books and two runs bit for bit; merging and the bound;
+  save and load; a raft over unloaded columns on the terrain and sea level).
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
