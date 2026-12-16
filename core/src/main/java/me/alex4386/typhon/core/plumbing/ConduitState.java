@@ -531,6 +531,28 @@ public final class ConduitState implements MagmaFeed {
         return out;
     }
 
+    /**
+     * The mean of a column value over each segment's block columns, sampled as {@link #sources} samples them, in the
+     * segments' order; null for a pipe.
+     */
+    double[] perSegment(double metresPerBlock, PlumbingWorld.StandingLava at) {
+        int n = segments.size();
+        if (n == 0) return null;
+        double cos = Math.cos(strikeRad), sin = Math.sin(strikeRad);
+        double[] out = new double[n];
+        for (int i = 0; i < n; i++) {
+            Segment s = segments.get(i);
+            double half = s.lengthM / 2 / metresPerBlock, sum = 0;
+            int steps = Math.max(1, (int) Math.ceil(4 * half));
+            for (int k = 0; k < steps; k++) {
+                double a = -half + 2 * half * (k + 0.5) / steps;
+                sum += at.depthM((int) Math.floor(s.x + a * cos), (int) Math.floor(s.z + a * sin));
+            }
+            out[i] = sum / steps;
+        }
+        return out;
+    }
+
     /** Heat the flowing conduit gives its walls over {@code eruptingS} of flow (J): per segment for a fissure, the whole pipe else. */
     double wallHeatJ(Segment s, double eruptingS) {
         if (s != null) return planeWallLossWPerM2(s) * 2 * s.lengthM * lengthM * eruptingS;

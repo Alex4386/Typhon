@@ -217,6 +217,11 @@ public final class WorldRuntime implements AutoCloseable {
         heat.bottom(plumbing);
         this.lava = store == null ? new LavaWorld(reads) : new LavaWorld(reads, store);
         lava.ambient = this::airC;
+        // a fountain's jet goes through the lava standing over its vent (products P10, Wilson, Parfitt & Head 1995)
+        plumbing.standingLava((x, z) -> {
+            me.alex4386.typhon.core.lava.LavaField field = lava.fieldAt(x, z);
+            return field == null ? 0 : field.standingM(x, z);
+        });
         lava.heat = heat;
         lava.writer = writes;
         lava.view = view;

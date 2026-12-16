@@ -2599,7 +2599,25 @@ public final class Plumbing {
             double top = domain.scale.elevationM(c.ventY + 1);
             aquifer = Math.max(0, world.water.conduitInflowKgPerS(c.ventX, c.ventZ, top, top - c.lengthM, c.radiusM));
         }
-        return new VentEnvironment(water, aquifer, air(c, domain));
+        // a pipe meets the lava over its vent column, a fissure's slots each the mean over their own columns
+        boolean pipe = c.segments().isEmpty();
+        return new VentEnvironment(water, aquifer, air(c, domain)).withPond(pipe ? pond(world.lava.depthM(c.ventX, c.ventZ)) : 0,
+                pipe ? null : pond(c.perSegment(domain.scale.metresPerBlock(), world.lava)));
+    }
+
+    /**
+     * Lava standing over a vent as its jet meets it (m), to the centimetre (numerical, flagged): a pond that changes
+     * by less does not count as new surroundings, so the solved styles are not checked again every step.
+     */
+    static double pond(double depthM) {
+        return depthM > 0 ? Math.rint(depthM * 100) / 100 : 0;
+    }
+
+    static double[] pond(double[] depthsM) {
+        if (depthsM == null) return null;
+        boolean any = false;
+        for (int i = 0; i < depthsM.length; i++) any |= (depthsM[i] = pond(depthsM[i])) > 0;
+        return any ? depthsM : null;
     }
 
     /**

@@ -2788,6 +2788,30 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
   - `PelesHairTest`'s first case rewritten for the new criterion (the task replaced the step): both
     basalts are hair. `FilamentTest` (new) checks Villermaux's clinker case (0.32 and 3.3 against his
     about 0.4 and 4) and that a runny melt tears.
+- Pond lava taken into the jet, Wilson, Parfitt & Head 1995 (read again in full, eqs. 2–9):
+  - The code has the quantity: the lava field's thickness over the vent, where the launcher pours
+    the coalescing clots (`BombField.Pile`). So the jet goes through it.
+  - New pure `physics/FountainPond`: the jet's speed taken down to the pond's base (eq. 5), the
+    inflow at its edge (eq. 6 for a pipe, eq. 9 for a fissure), momentum shared (eq. 7). Their
+    iteration's fixed point is a quadratic, solved directly. Tables 2 and 3 come out within 1 %.
+  - `Conduit.through` lowers the jet speed after fragmentation: the fragment sizes keep the
+    conduit's speed; what the jet carries, the fountain's height and the hot share take the slower
+    one. `VentOutput.pondKgPerS` is the pond lava taken in; it is not moved (flag).
+  - `VentEnvironment` gains `pondDepthM` (a pipe) and `slotPondDepthM` (a fissure's slots).
+    `Plumbing.environment` reads them through `PlumbingWorld.StandingLava`; the runtime gives it
+    `LavaField.standingM`, a read that does not cool a sleeping column. Rounded to the centimetre.
+  - Drainback as a rate (their eq. 10) is not used: it needs the share of the landing lava that
+    runs back into the vent, which they only observed (about a quarter at Kīlauea 1974). The pond's
+    depth carries the same physics and comes out of the lava field.
+  - Their worked case's middle step (73.6 m/s at the pond's base) does not follow their own eq. 5
+    (56.6 m/s, so 41 m, not 36 m). The tables follow eq. 5, and so does the code.
+  - Flags (thresholds table): α 0.08; pond lava 1000 kg/m³ (the field books 2600); the recycled
+    lava not moved; the coarse sprint has no pond; `StyleSolver.Holds.covers` ignores the pond.
+  - Tests: `FountainPondTest` (their tables, the worked case, a conduit under a pond) and
+    `VentPondTest` (a pipe reads its vent column, a fissure's slots their own columns; the slots
+    under the pond fountain lower, the others not). `:core:test`: 937 run, all pass.
+  - Not run: Fabric game tests, the tick guard and `:core:longTest`. The test rigs without a lava
+    field (`PlumbingRig`, the tick guard's "hawaiian fountain") see no pond.
 
 ### P11: PDC dense layer
 

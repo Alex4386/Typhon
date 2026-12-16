@@ -58,6 +58,11 @@ public final class VentOutput {
     public double columnGlassKgPerS;
     /** Of {@link #columnGlassKgPerS}, what is drawn out as hair (kg/s): each slot's glass where {@link Filament} says it freezes first. */
     public double columnHairKgPerS;
+    /**
+     * Lava of a pond over the vent that the jet takes in (kg/s), Wilson, Parfitt &amp; Head 1995's M_i ({@link FountainPond}):
+     * carried up and falling back on the pond. Not erupted, not in the books.
+     */
+    public double pondKgPerS;
     /** Where the umbrella spreads, H_b above the vent (m; 0 without a buoyant column). */
     public double neutralHeightM;
     /** Pyroclastic density currents: column collapse and dome collapse (kg/s). */
@@ -172,6 +177,7 @@ public final class VentOutput {
         hairKgPerS *= factor;
         columnGlassKgPerS *= factor;
         columnHairKgPerS *= factor;
+        pondKgPerS *= factor;
         pdcKgPerS *= factor;
         domeCollapseKgPerS *= factor;
         columnKgPerS *= factor;
@@ -235,6 +241,7 @@ public final class VentOutput {
         hairKgPerS += weight * o.hairKgPerS;
         columnGlassKgPerS += weight * o.columnGlassKgPerS;
         columnHairKgPerS += weight * o.columnHairKgPerS;
+        pondKgPerS += weight * o.pondKgPerS;
         pdcKgPerS += weight * o.pdcKgPerS;
         domeCollapseKgPerS += weight * o.domeCollapseKgPerS;
         columnKgPerS += weight * o.columnKgPerS;

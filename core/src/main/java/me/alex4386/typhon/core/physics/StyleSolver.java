@@ -259,7 +259,7 @@ public final class StyleSolver {
             double x = x0 + sign * Column.BUCKET * Math.scalb(1.0, k);
             if (sign < 0) x = Math.max(x, floor);
             double q = Math.max(0, Math.exp(x) - scale);
-            VentOutput o = Conduit.solve(in, m, overpressurePa, new VentEnvironment(env.waterDepthM(), q, env.air()));
+            VentOutput o = Conduit.solve(in, m, overpressurePa, env.withAquifer(q));
             if (!keeps(o, target, cause)) {
                 bad = x;
                 break;
@@ -272,7 +272,7 @@ public final class StyleSolver {
         if (bad != bad) return side(sign, q0, good, scale);
         while (Math.abs(bad - good) > Column.BUCKET) {
             double x = 0.5 * (good + bad), q = Math.max(0, Math.exp(x) - scale);
-            if (keeps(Conduit.solve(in, m, overpressurePa, new VentEnvironment(env.waterDepthM(), q, env.air())), target, cause)) good = x;
+            if (keeps(Conduit.solve(in, m, overpressurePa, env.withAquifer(q)), target, cause)) good = x;
             else bad = x;
         }
         return side(sign, q0, good, scale);

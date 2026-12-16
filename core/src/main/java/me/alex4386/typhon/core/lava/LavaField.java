@@ -1349,6 +1349,15 @@ public final class LavaField {
         return cell == null ? 0 : cell.h;
     }
 
+    /**
+     * Lava standing in a column, crust included (m), 0 where there is none: as {@link #thicknessM}, but a sleeping
+     * column is not cooled up to now by the read, so reading it changes nothing.
+     */
+    public double standingM(int x, int z) {
+        Cell cell = lava.columns.get(Keys.column(x, z));
+        return cell == null || cell.field != this || cell.rock >= 0 ? 0 : cell.h;
+    }
+
     /** Crust over the lava in a column (m). */
     public double crustM(int x, int z) {
         Cell cell = molten(x, z);

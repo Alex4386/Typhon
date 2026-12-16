@@ -36,6 +36,11 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
         int blocks(int x, int z);
     }
 
+    /** Lava standing in a column (m), crust included, 0 where there is none or nobody knows: never a world read. */
+    public interface StandingLava {
+        double depthM(int x, int z);
+    }
+
     public final HeatField heat;
     public final MagmaCells cells;
     public final Deformation deformation;
@@ -64,6 +69,7 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
     private final WorldService service;
     private IntSupplier bottomY = () -> -64;
     private StandingWater standing = (x, z) -> 0;
+    StandingLava lava = (x, z) -> 0;
     private final ArrayList<Plumbing> volcanoes = new ArrayList<>();
     /** False while a sheet is handed to the cells: its volume is in the deformation books already. */
     boolean bookDisplaced = true;
@@ -177,6 +183,10 @@ public final class PlumbingWorld implements Engine, HeatField.Bottom {
 
     public void bottomY(IntSupplier bottomY) {
         this.bottomY = bottomY;
+    }
+
+    public void standingLava(StandingLava lava) {
+        this.lava = lava;
     }
 
     public void standingWater(StandingWater standing) {

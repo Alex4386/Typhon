@@ -32,7 +32,7 @@ public final class Conduit {
      */
     public static VentOutput flow(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
         double aquifer = Math.max(0, env.aquiferInflowKgPerS());
-        if (!in.slotted()) return through(in, Shape.pipe(in.radiusM()), m, overpressurePa, env, aquifer, 0, 1);
+        if (!in.slotted()) return through(in, Shape.pipe(in.radiusM()), m, overpressurePa, env, aquifer, 0, 1, env.pondDepthM());
         return slots(in, m, overpressurePa, env, aquifer);
     }
 
@@ -46,14 +46,15 @@ public final class Conduit {
      * @param areaM2 the flowing cross-section
      * @param rimM the vent's rim, over which standing water runs in (m)
      * @param stiffer the slot's magma viscosity over the feed's (its own cooling; 1 for a pipe)
+     * @param slotLengthM a slot's length along the strike (m), 0 for a pipe
      */
-    private record Shape(double a, double laminar, double areaM2, double rimM, double stiffer) {
+    private record Shape(double a, double laminar, double areaM2, double rimM, double stiffer, double slotLengthM) {
         static Shape pipe(double r) {
-            return new Shape(r, 8, Math.PI * r * r, 2 * Math.PI * r, 1);
+            return new Shape(r, 8, Math.PI * r * r, 2 * Math.PI * r, 1, 0);
         }
 
         static Shape slot(double lengthM, double widthM, double fluidity) {
-            return new Shape(widthM / 2, 3, lengthM * widthM, 2 * (lengthM + widthM), 1 / Math.max(1e-12, fluidity));
+            return new Shape(widthM / 2, 3, lengthM * widthM, 2 * (lengthM + widthM), 1 / Math.max(1e-12, fluidity), lengthM);
         }
     }
 
@@ -76,13 +77,14 @@ public final class Conduit {
         for (int i = 0; i < n; i++) {
             same[i] = i;
             for (int j = 0; j < i; j++) {
-                if (same[j] == j && f.lengthsM()[j] == f.lengthsM()[i] && widths[j] == widths[i] && f.fluidity()[j] == f.fluidity()[i]) {
+                if (same[j] == j && f.lengthsM()[j] == f.lengthsM()[i] && widths[j] == widths[i] && f.fluidity()[j] == f.fluidity()[i]
+                        && env.pondDepthM(j, n) == env.pondDepthM(i, n)) {
                     same[i] = j;
                     break;
                 }
             }
             parts[i] = same[i] < i ? parts[same[i]] : through(in, Shape.slot(f.lengthsM()[i], widths[i], f.fluidity()[i]), m, overpressurePa, env,
-                    0, total, total / Math.max(1e-9, f.lengthsM()[i]));
+                    0, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n));
         }
         if (aquifer > 0) {
             double erupted = 0;
@@ -90,7 +92,7 @@ public final class Conduit {
             for (int i = 0; i < n; i++) {
                 if (!(erupted > 0) || !(parts[i].massRateKgPerS > 0)) continue;
                 parts[i] = same[i] < i ? parts[same[i]] : through(in, Shape.slot(f.lengthsM()[i], widths[i], f.fluidity()[i]), m, overpressurePa, env,
-                        aquifer * parts[i].massRateKgPerS / erupted, total, total / Math.max(1e-9, f.lengthsM()[i]));
+                        aquifer * parts[i].massRateKgPerS / erupted, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n));
             }
         }
         int widest = 0;
@@ -203,9 +205,10 @@ public final class Conduit {
      * @param aquifer the groundwater flowing into this cross-section (kg/s)
      * @param cloudLengthM the length of the fissure whose fountain's cloud this one's clots fly in (m), 0 for a pipe
      * @param cloudScale the fissure's length over this slot's: its fountain over the whole fissure at its own rate per metre
+     * @param pondDepthM lava standing over this cross-section (m), which its jet goes through
      */
     private static VentOutput through(ConduitInput in, Shape shape, Magma m, double overpressurePa, VentEnvironment env, double aquifer,
-                                      double cloudLengthM, double cloudScale) {
+                                      double cloudLengthM, double cloudScale, double pondDepthM) {
         VentOutput o = new VentOutput();
         ConduitConfig c = in.config();
         double crust = in.crustDensityKgPerM3();
@@ -282,6 +285,12 @@ public final class Conduit {
             double brittle = brittleness / (1 + brittleness);
             double median = Math.exp((1 - brittle) * Math.log(c.fluidClastMedianM)
                     + brittle * Math.log(c.ashMedianM / (1 + 20 * carriedGas)));
+            // Lava standing over the vent: the jet takes some in at its edge and leaves it slower (Wilson, Parfitt & Head 1995;
+            // FountainPond). The clasts' sizes are set above, at fragmentation; what the jet carries and throws, below. The
+            // pond lava it takes in falls back on the pond: it is not moved (flag).
+            double surfaceJet = jetSpeed;
+            jetSpeed = FountainPond.speedMPerS(jetSpeed, main, carriedGas, rt, rho, ambient, pondDepthM, shape.slotLengthM());
+            o.pondKgPerS = FountainPond.entrainedKgPerS(main, surfaceJet, jetSpeed);
             // The jet carries clasts whose terminal velocity is below its speed; the rest fall back.
             double carriedSize = Math.min(c.bombSizeM, 3 * c.clastDragCoefficient * (ambient / rt) * jetSpeed * jetSpeed
                     / (4 * c.clastDensityKgPerM3 * g));
