@@ -2574,6 +2574,14 @@ As built, 2026-12-16, clastogenic lava (owner decision 1 of 2026-12-16):
     extrudes", the intermittent failure noted at P4; not touched here); the rerun passed all 38. The
     runs no longer stall in `DisplayGameTest`: the launcher pours its lava at the vent's columns
     instead of a splash per landing column.
+- Tick guard "hawaiian fountain" (2026-12-16, after this step): passed, no overrun. Worst
+  `products` step 1.49 ms (mean 0.61 ms) against its 2 ms ceiling; worst tick 3.73 ms against 2.5,
+  not repeated.
+  - Still no booking pass finished in its 1200 ticks (1.34e9 of 1.57e9 kg airborne; 7–9 patterns
+    as the rate settles).
+  - Nothing splashed: the scenario has no host, so no lava field is made for the vent and the
+    launcher's lava is refused (the clots weld instead). That was so before this step too. Left
+    to the owner: make the vent's field in the scenario, so that it times the lava as well.
 
 ### P11: PDC dense layer
 
