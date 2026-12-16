@@ -1,5 +1,6 @@
 package me.alex4386.typhon.core.plumbing;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Test;
  * long runs go to separate forks.
  */
 class CoarseSprintEarlyAcceptanceTest {
+    @Tag("long")
     @Test
     void matchesTheExactModelAt300Years() {
         CoarseSprintAcceptanceTest.check(300);

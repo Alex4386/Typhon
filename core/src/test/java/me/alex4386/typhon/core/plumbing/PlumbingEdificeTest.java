@@ -25,6 +25,7 @@ import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.terrain.TerrainView;
 import me.alex4386.typhon.core.testing.TestWorld;
 import me.alex4386.typhon.core.world.WorldReads;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
@@ -317,6 +318,7 @@ class PlumbingEdificeTest {
         }
     }
 
+    @Tag("long")
     @Test
     void aTenThousandYearSiteBuildsAnEdificeFromItsRecordAndTheBooksClose() {
         Run run = new Run(0);

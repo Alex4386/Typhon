@@ -17,12 +17,27 @@ dependencies {
 
 // The ordinary tests run in parallel forks (Gradle spreads them by class). Tests that measure wall-clock time
 // (tagged "benchmark" or "timing") would measure the other forks, so they run in their own task, one at a time,
-// after the parallel tests. `check` and `build` run both.
+// after the parallel tests. Simulations that take minutes are tagged "long" and run in their own task too, so the
+// everyday `test` stays short. `check` and `build` run all three.
 val timingTags = arrayOf("benchmark", "timing")
+val longTag = "long"
 
 tasks.test {
-    useJUnitPlatform { excludeTags(*timingTags) }
+    useJUnitPlatform { excludeTags(*timingTags, longTag) }
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+}
+
+val longTest = tasks.register<Test>("longTest") {
+    description = "Runs the long simulation tests (tagged \"long\") in parallel forks."
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags(longTag)
+        excludeTags(*timingTags)
+    }
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+    mustRunAfter(tasks.test)
 }
 
 val timing = tasks.register<Test>("timing") {
@@ -32,7 +47,7 @@ val timing = tasks.register<Test>("timing") {
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform { includeTags(*timingTags) }
     maxParallelForks = 1
-    mustRunAfter(tasks.test)
+    mustRunAfter(tasks.test, longTest)
 }
 
-tasks.check { dependsOn(timing) }
+tasks.check { dependsOn(longTest, timing) }

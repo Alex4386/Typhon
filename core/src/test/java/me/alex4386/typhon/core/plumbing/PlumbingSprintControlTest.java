@@ -1,5 +1,6 @@
 package me.alex4386.typhon.core.plumbing;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -50,6 +51,7 @@ class PlumbingSprintControlTest {
         assertEquals(conduction, rig.domain.conductionSpeed());
     }
 
+    @Tag("long")
     @Test
     void aSprintStopsAtAnEruptionUnlessToldToRunThrough() {
         PlumbingRig rig = new PlumbingRig().uniform(me.alex4386.typhon.core.platform.BlockKind.DENSE_ROCK).observe(40).dynamics(3, 1e10);

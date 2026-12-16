@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.platform.BlockKind;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -27,6 +28,7 @@ class CoarseSprintTest {
     }
 
     /** Not through: it stops where a dike would reach the surface, its source left at its limit, and the live model sends that dike. */
+    @Tag("long")
     @Test
     void stopsAtTheFirstEruptionAndTheLiveModelSendsIt() {
         PlumbingRig rig = site();

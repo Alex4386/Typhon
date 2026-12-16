@@ -8,6 +8,7 @@ import java.util.Arrays;
 
 import me.alex4386.typhon.core.physics.Column;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** The surge stepped with the dense layer, on synthetic ground (products plan P12a). */
@@ -138,6 +139,7 @@ class DiluteLayerTest {
         return sum / (nx / 4);
     }
 
+    @Tag("long")
     @Test
     void aSteadyPlasticFlowMakesAboutTwentyFourTimesMoreSurgeOnThirtyDegreesThanOnTen() {
         // Kelfoun 2017 eqs. 22-24: h = T0 / (rho g sin a), u = Q sin a rho g / (w T0), phi_m = a3 u^3 ~ sin^3 a

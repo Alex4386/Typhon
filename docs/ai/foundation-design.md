@@ -905,15 +905,19 @@ Core unit tests
   sleeping against never-sleeping reference, a saved field resumes through the store, reconcile drops
   cells whose blocks were removed and keeps the rest, two fields in one `LavaWorld` never share a column.
 
-How the core tests run (2026-12-13):
+How the core tests run (2026-12-17):
 
 - `:core:test` runs the ordinary tests in parallel forks, half the cores (Gradle spreads them by
   class). A slow class is split into several classes that share a rig or helper, so that no one
   class holds up the run.
-- `:core:timing` runs the tests tagged `benchmark` or `timing`, one fork, after `:core:test`.
+- `:core:longTest` runs the tests tagged `long`, in parallel forks, after `:core:test`. A test
+  that takes a minute or more gets `@Tag("long")` (on the method; on the class where every case shares
+  one long run), so `:core:test` stays short. On 16 cores, 2026-12-17: `:core:test` 8.5 min
+  (40.5 min before), `:core:longTest` 32 min.
+- `:core:timing` runs the tests tagged `benchmark` or `timing`, one fork, after the other two.
   These measure wall-clock time, so they must not share the machine with the parallel forks.
   A test that asserts a wall-clock limit gets `@Tag("timing")`; a benchmark gets `@Tag("benchmark")`.
-- `check` and `build` run both.
+- `check` and `build` run all three.
 - A test JVM's heap scales with the machine's memory: half of it shared by the forks, 512 MB
   to 4 GB each (`testHeap` in the root `build.gradle.kts`). Where half the memory cannot give
   every fork 512 MB, fewer forks run.

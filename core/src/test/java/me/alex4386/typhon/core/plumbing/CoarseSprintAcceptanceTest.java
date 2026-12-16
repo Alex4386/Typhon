@@ -1,5 +1,6 @@
 package me.alex4386.typhon.core.plumbing;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -31,6 +32,7 @@ class CoarseSprintAcceptanceTest {
         }
     }
 
+    @Tag("long")
     @Test
     void matchesTheExactModelWithinItsTolerances() {
         check(YEARS);

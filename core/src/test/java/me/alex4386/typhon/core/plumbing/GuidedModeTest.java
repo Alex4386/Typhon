@@ -13,6 +13,7 @@ import me.alex4386.typhon.core.physics.StyleSolver;
 import me.alex4386.typhon.core.physics.VentEnvironment;
 import me.alex4386.typhon.core.settings.Durations;
 import me.alex4386.typhon.core.settings.Settings;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -64,6 +65,7 @@ class GuidedModeTest {
         assertFalse(p.dikes().isEmpty(), "dynamics: physics decides, and the source sends a dike");
     }
 
+    @Tag("long")
     @Test
     void aDikeThatWasRisingStallsUnderTheSurfaceOnceTheModeIsGuided() {
         PlumbingRig rig = new PlumbingRig().uniform(me.alex4386.typhon.core.platform.BlockKind.DENSE_ROCK).observe(40).dynamics(3, 1e10);

@@ -1,6 +1,7 @@
 package me.alex4386.typhon.core.plumbing;
 
 import me.alex4386.typhon.core.settings.Settings;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -18,6 +19,7 @@ class PlumbingChamberTest {
      * one sill-shaped body of molten cells; a supply fifty times weaker over the same time leaves
      * only dikes that froze; and when the supply stops the body freezes to rock.
      */
+    @Tag("long")
     @Test
     void aChamberFormsOnlyUnderSustainedSupplyAndFreezesWhenItStops() {
         PlumbingRig strong = new PlumbingRig().step(STEP_M).observe(40).dynamics(3, 1e9);

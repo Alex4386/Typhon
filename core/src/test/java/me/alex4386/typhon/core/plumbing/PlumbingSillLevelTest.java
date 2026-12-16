@@ -1,6 +1,7 @@
 package me.alex4386.typhon.core.plumbing;
 
 import me.alex4386.typhon.core.platform.BlockKind;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -14,6 +15,7 @@ class PlumbingSillLevelTest {
      * its head in the light rock and opens a sill at the step, the level its overpressure is greatest
      * at, wherever the step is put.
      */
+    @Tag("long")
     @Test
     void sillsOpenAtTheLevelOfNeutralBuoyancy() {
         double surface = PlumbingRig.SCALE.elevationM(PlumbingRig.VENT_Y + 1);

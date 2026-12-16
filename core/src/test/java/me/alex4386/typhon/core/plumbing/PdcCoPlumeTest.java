@@ -14,6 +14,7 @@ import me.alex4386.typhon.core.products.AshGround;
 import me.alex4386.typhon.core.products.AshRaster;
 import me.alex4386.typhon.core.products.Tephra;
 import me.alex4386.typhon.core.products.pdc.Pdc;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -24,7 +25,9 @@ import java.util.concurrent.Executor;
  * Co-PDC plumes (products plan P12c): what a column collapse's surge lofts rises as a plume over the cells it left from and
  * falls as tephra. The tephra takes exactly the lofted clasts, its books close, the vent's own column phase stays open, and
  * the deposits and the raster repeat bit for bit whatever the workers' speed.
+ * Every case needs the shared run, which takes minutes, so the class is long.
  */
+@Tag("long")
 class PdcCoPlumeTest {
     static final double DT = PlumbingPdcTest.DT;
     /** Steps of collapse: 22.5 minutes, so that two phases close at their time and a third with the end. */

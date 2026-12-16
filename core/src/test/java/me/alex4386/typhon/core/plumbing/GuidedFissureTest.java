@@ -9,6 +9,7 @@ import com.google.gson.JsonParser;
 import me.alex4386.typhon.core.physics.EruptionClassifier.Style;
 import me.alex4386.typhon.core.physics.StyleSolver;
 import me.alex4386.typhon.core.products.BombField;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -127,6 +128,7 @@ class GuidedFissureTest {
      */
     static final double BAUGUR_ALONG_M = 471, BAUGUR_ACROSS_M = 195.3;
 
+    @Tag("long")
     @Test
     void aFissureFountainBuildsARampartAlongItsStrike() {
         // 2 km of fissure, longer than its clots fly: Wilson & Head 1981 treat a fissure whose ejecta range is much more than its
@@ -186,6 +188,7 @@ class GuidedFissureTest {
         assertTrue(along > baugur * across, "elongate along the strike, at least Baugur's " + baugur + ": " + along + " against " + across);
     }
 
+    @Tag("long")
     @Test
     void aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength() {
         PlumbingBombsTest.Run sparse = fissureRun(LENGTH_BLOCKS), dense = fissureRun(LENGTH_BLOCKS);

@@ -3,6 +3,7 @@ package me.alex4386.typhon.core.geo;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import me.alex4386.typhon.core.heat.HeatSource;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -21,6 +22,7 @@ class DikeFeaturesTest {
     /** The trace: along x at z 8, from the top of the slope to the lake. */
     static final int TRACE_Z = 8;
 
+    @Tag("long")
     @Test
     void aDikePulseUnderAWetSlopeMakesFeaturesAlongItsTraceThatRetireInOrder() throws IOException {
         try (GeoRig rig = new GeoRig(null)) {
