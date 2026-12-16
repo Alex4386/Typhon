@@ -40,6 +40,16 @@ from where no reservoir lies under the vent. A manual start erupts the body unde
 | `eruption.style` | | Guided mode only: the style `start` asks for when none is named (`hawaiian`, `strombolian`, `vulcanian`, `pelean`, `plinian`, `lava_dome`, or `none`). The solver finds the conditions for it; nothing is forced. |
 | `eruption.keepStyle` | on/off | Whether a guided eruption, or a manual one started on a style, is solved again when its surroundings change the observed style (the sea reaches the vent). |
 
+## Vent line
+The plugin and the mod both keep these. A fissure erupts along this line. The main vent is always a
+crater in the simulation.
+
+| Key | Kind | Meaning |
+|---|---|---|
+| `vent.shape` | vent | `crater` or `fissure`. Changing it never changes the angle. See [Vent shape](vents.md#vent-shape). |
+| `vent.fissure.length` | vent | Length of a fissure (blocks). |
+| `vent.fissure.angle` | vent | Direction of a fissure (degrees), or `auto`: the direction you look in. `auto` is refused from the web. |
+
 ## Engines of the Paper plugin
 These nodes belong to engines only the Paper plugin has. The Fabric mod does not list them.
 
@@ -51,9 +61,6 @@ These nodes belong to engines only the Paper plugin has. The Fabric mod does not
 | `recovery.soilChance`, `recovery.treeChance` | volcano | Chance per pass that rock weathers to soil, and that a tree grows. Legacy random rolls, kept until the succession stage replaces them. |
 | `explosion.size`, `explosion.damageSize` | vent | Power of the explosions at the vent, and of those that break blocks. |
 | `vent.radius` | vent | Crater radius (blocks). |
-| `vent.shape` | vent | `crater` or `fissure`. Changing it never changes the angle. See [Vent shape](vents.md#vent-shape). |
-| `vent.fissure.length` | vent | Length of a fissure (blocks). |
-| `vent.fissure.angle` | vent | Direction of a fissure (degrees), or `auto`: the direction you look in. `auto` is refused from the web. |
 | `slide.angle` | vent | Direction of a landslide (degrees), or `auto`: the steepest falling flank around the vent. |
 
 ## What became of the old keys

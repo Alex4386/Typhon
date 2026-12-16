@@ -115,6 +115,67 @@ final class FabricActions implements CommandHost {
         TyphonMod.volcanoes.put(v.name(), new FabricVolcano(v, f.in));
     }
 
+    // ---- a vent's line ----
+
+    /**
+     * The shape, length and angle of a vent, kept in the core's vent record: the core lays a fissure's conduit along them
+     * (products P10), so they are set here as Paper sets them, through {@link WorldVolcano#reshapeVent}. The main vent is a
+     * crater. Other host nodes have no engine here.
+     */
+    @Override
+    public String node(WorldVolcano v, String vent, me.alex4386.typhon.core.command.ConfigNode node) {
+        WorldVolcano.Vent w = v.vent(vent);
+        if (w == null) return null;
+        return switch (node.key()) {
+            case "vent.shape" -> w.shape();
+            case "vent.fissure.length" -> Integer.toString(w.length() > 0 ? w.length() : DEFAULT_FISSURE_LENGTH);
+            case "vent.fissure.angle" -> me.alex4386.typhon.core.command.ConfigNode.fmt(Math.round(Math.toDegrees(w.angleRad()) * 100) / 100.0);
+            default -> null;
+        };
+    }
+
+    @Override
+    public String setNode(WorldVolcano v, String vent, me.alex4386.typhon.core.command.ConfigNode node, String value, Sender sender) {
+        String key = node.key();
+        if (!key.equals("vent.shape") && !key.startsWith("vent.fissure.")) return key + " is not simulated on this host";
+        WorldVolcano.Vent w = v.vent(vent);
+        if (w == null) return "there is no vent \"" + vent + "\"";
+        if (w.main()) return "the main vent is a crater";
+        String shape = w.shape();
+        double angle = w.angleRad();
+        int length = w.length() > 0 ? w.length() : DEFAULT_FISSURE_LENGTH;
+        try {
+            switch (key) {
+                case "vent.shape" -> shape = value.equals("fissure") ? "fissure" : "crater";
+                case "vent.fissure.length" -> length = Integer.parseInt(value);
+                case "vent.fissure.angle" -> {
+                    if (value.equals("auto")) {
+                        if (sender.player() == null) return "auto is the direction you look in: give degrees from the console or the web";
+                        angle = Math.toRadians(-sender.yaw());
+                    } else {
+                        angle = Math.toRadians(Double.parseDouble(value));
+                    }
+                }
+                default -> {
+                    return key + " is not simulated on this host";
+                }
+            }
+        } catch (NumberFormatException e) {
+            return key + " is not a number: " + value;
+        }
+        synchronized (v.world) {
+            try {
+                v.reshapeVent(vent, shape, angle, length);
+            } catch (IllegalArgumentException e) {
+                return e.getMessage();
+            }
+        }
+        return null;
+    }
+
+    /** The length a fissure has where none was given: the node's default, as {@code vent add} gives one. */
+    private static final int DEFAULT_FISSURE_LENGTH = Integer.parseInt(me.alex4386.typhon.core.command.ConfigNodes.VENT_FISSURE_LENGTH.defaultText());
+
     // ---- host verbs ----
 
     @Override

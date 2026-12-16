@@ -193,6 +193,39 @@ public class TyphonGameTest {
         helper.succeed();
     }
 
+    /**
+     * A vent's shape, fissure length and angle are set on Fabric as on Paper: in the core's vent record, along which the
+     * core lays a fissure's conduit (products P10). The main vent stays a crater.
+     */
+    @GameTest
+    public void aVentsFissureLineIsSetInTheCoreRecord(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        CommandSourceStack source = server.createCommandSourceStack().withLevel(level)
+                .withPosition(Vec3.atCenterOf(helper.absolutePos(BlockPos.ZERO))).withSuppressedOutput();
+        FabricVolcano left = TyphonMod.volcanoes.get("ventlinetest"); // by a failed run
+        if (left != null) TyphonMod.remove(left);
+        server.getCommands().performPrefixedCommand(source, "typhon settings world scale.underground 50");
+        server.getCommands().performPrefixedCommand(source, "typhon create ventlinetest manual" + at(helper));
+        FabricVolcano volcano = TyphonMod.volcanoes.get("ventlinetest");
+        helper.assertTrue(volcano != null, "the command creates the volcano");
+        server.getCommands().performPrefixedCommand(source, "volcano ventlinetest vent add rift fissure 30" + at(helper));
+        me.alex4386.typhon.core.world.WorldVolcano.Vent rift = volcano.core.vent("rift");
+        helper.assertTrue(rift != null && rift.shape().equals("fissure") && rift.length() == 10, "a fissure of the default length: " + rift);
+        server.getCommands().performPrefixedCommand(source, "volcano ventlinetest vent rift set vent.fissure.length 200");
+        server.getCommands().performPrefixedCommand(source, "volcano ventlinetest vent rift set vent.fissure.angle 45");
+        rift = volcano.core.vent("rift");
+        helper.assertTrue(rift.length() == 200, "the length is set in the record: " + rift);
+        helper.assertTrue(Math.abs(Math.toDegrees(rift.angleRad()) - 45) < 1e-9, "the angle is set in the record: " + rift);
+        server.getCommands().performPrefixedCommand(source, "volcano ventlinetest vent rift set vent.shape crater");
+        helper.assertTrue(volcano.core.vent("rift").shape().equals("crater"), "the shape is set in the record");
+        String main = volcano.core.mainVent().name();
+        server.getCommands().performPrefixedCommand(source, "volcano ventlinetest vent " + main + " set vent.shape fissure");
+        helper.assertTrue(volcano.core.mainVent().shape().equals("crater"), "the main vent stays a crater");
+        server.getCommands().performPrefixedCommand(source, "volcano ventlinetest delete");
+        helper.succeed();
+    }
+
     /** Where a test's command acts: the test's origin, as the console gives it ({@code at <x> <y> <z> <world>}). */
     private static String at(GameTestHelper helper) {
         BlockPos p = helper.absolutePos(BlockPos.ZERO);
