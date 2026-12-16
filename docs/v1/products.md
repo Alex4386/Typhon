@@ -3309,6 +3309,70 @@ Open owner questions:
 - Still open from the substeps: `DenseLayerTest` (P12a), the 8.2 Q^{1/4} band (P12c), the steam's
   floating time (P12d).
 
+As built: surge entrainment (2026-12-16, owner decisions 3 and 4):
+
+- The surge takes in air (`955f6376`). Dellino et al. 2019 read in full (open accepted copy at BGS
+  NORA); notes in `typhon-papers`. Andrews 2014 still not open: the Smithsonian repository shows a
+  "temporarily unavailable" page (`REQUESTS.md`).
+  - Air at the top at E |v| per area, E = 0.21 Ri0^−1.1 (eq. 11), Ri0 = g′ hs cos α / v² with g′
+    over the air's density (eq. 3). Ri0 is held within the verified 0.25–5.95 (flag).
+  - The air comes in at rest. Clasts, carried gas and air share one temperature, by heat over heat
+    capacity (Dellino et al. 2021 eq. 11). The gas follows its temperature at the air's pressure,
+    so air the clasts heat swells the surge. ρg per cell is the air's at that temperature.
+  - Per cell, the result gains the surge's temperature at its pressure peak and the temperature its
+    clasts settled at. `Pdc` publishes the first to `FieldView` and books, chars and steams with the
+    second. The co-PDC plume gets the lofted air and temperature.
+- The ground profile (`381bb0f0`). u* is the one whose log law (Dellino et al. 2021 eq. 3, as
+  printed) has the mean |v|; the same u* sets Pn. C0 is capped at the lamina's 0.7 (Dellino et al.
+  2021). `FieldView.Current` loses a2.
+- Thresholds rows in `subsurface-design.md` 2.12: new for the law, the Ri0 range, the heat, the gas
+  volume and the published temperatures; changed for lift-off, ρg, the plume's air and temperature,
+  u*, the C0 cap and the test references.
+
+Results:
+
+- `ImpactTest` passes. Pompeii: 268 Pa over the lowest 10 m at 30 m/s (116–500 Pa at 20–40 m/s;
+  was 2.7 kPa). Pn 3.0 against the 2.5 Dellino et al. 2021 take at the onset of sedimentation.
+  Kaliadem, printed: 3.5 kPa at the ground, 3.7 kPa over 0–2 m, peak 6.6 kPa at 0.1 m (was 22 Pa),
+  against 15 kPa from damage (**verify**).
+- `PdcCoPlumeTest` passes, the 8.2 Q^{1/4} band included: H_b / that 0.61 (was 0.43). The last plume
+  is 5.3e9 kg over 151 s from a footprint 190 m around, at 1005 K; its source speed (the lofted
+  volume flux over the footprint) is 395 m/s, because the surge lofts close to the vent.
+- `PdcHarmTest`, `TreeFallTest`, `GlassTest`, `PdcAirTest`, `PdcDisplayTest`, `LittoralTest`,
+  `PdcApplyTest`, `PlumbingEdificeTest` pass. `DenseLayerTest` fails the same three checks as
+  before.
+- `DiluteLayerTest`: cooling with distance, 111 °C at 40 m and 10 °C at 260 m (entered at 150 °C,
+  air −2 °C). A surge with no supply took in 8 times its mass of air and lofted within 55 s.
+- Cost: 37–39 ns per cell-substep on P11a's cone run (P12a: 47 ns); fewer cells hold surge.
+- Fabric game tests and Paper compile; the game tests and the tick guard were not run.
+
+Failing now, not tuned (owner questions):
+
+- Most of a column collapse lofts. `PlumbingPdcTest`'s partial collapse lofts 1.94e8 of 1.97e8 kg
+  ("most of it rests on the ground" fails; `EdificePdcTest` the same).
+  - Cause: the hot clasts heat the air the surge takes in, so it turns lighter than the air before
+    its clasts settle. Kelfoun's constants (Cd 32 slows settling; ρm 3 gives the risen mixture a
+    massless gas volume) were fitted to a surge with no air taken in.
+  - The column collapse enters as a thin layer at √(2 g H) on the ring, where Ri0 is at its low end
+    and E 0.96. Taking no air on the ring cells (tried, not kept) still lofts 82 %.
+  - Natural co-ignimbrite shares are well under this. Options: refit the constants with
+    entrainment on, or model the fountain's landing (P12b's flag).
+- Other `PlumbingPdcTest` checks:
+  - the surge ash no longer reaches past the dense deposit's edge (25.5 against 26.9 blocks);
+  - the 1000 °C phase's surge sediment has cooled below 300 °C, so it chars nothing;
+  - glass: all 8 facing windows broke, none held ("some held" fails). The ground profile now
+    loads kPa near the ground;
+  - "alterations were made" fails in the slow/fast worker run.
+- `DiluteLayerTest`:
+  - ridge: the head at the foot is now 80 m (was 11 m) and a 240 m ridge is crossed. The air fills
+    the channel behind the ridge, and the near-neutral surge (ρs within 0.2 kg/m³ of the air) is
+    carried uphill by the scheme's diffusion. A hydrostatic reconstruction at the faces (tried,
+    not kept; Audusse et al. 2004 not read) only slowed it: the surge still piled over the top;
+  - bend: no cell past the outer bank has surge only; it lofts before it gets there;
+  - "every book is used": nothing leaves the domain, as the surge lofts first.
+- The ridge, bend and "every book" checks describe Kelfoun's surge without entrainment. Whether to
+  rewrite them for the new behaviour is the owner's call.
+
 ### P13: PDC effects and display
 
 - Goal: what a PDC does to trees, buildings and entities.
@@ -3840,6 +3904,10 @@ Open owner questions:
 - Still open from the substeps: the profile's ground pressure, the C0 cap and u* (P13a); the units
   of c in the window shift and the room's ramp down (P13c); `DenseLayerTest` (P12a); the 8.2
   Q^{1/4} band (P12c).
+- Since the surge-entrainment step (P12, "As built: surge entrainment"): the surge cools by the air
+  it takes in, the profile takes u* from the log law's mean and caps C0 at 0.7, Pompeii passes and
+  the 8.2 Q^{1/4} band holds. The isothermal-surge question and the P13a profile questions are
+  answered there; its own open questions are listed with it.
 
 Review fixes after P13 (2026-12-16):
 
