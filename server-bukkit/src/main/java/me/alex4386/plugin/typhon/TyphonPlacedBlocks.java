@@ -44,14 +44,21 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>The top marked block of each column of a loaded chunk is told to the world's bomb targets
  * (products plan P5): as a mark changes, as the chunk loads, and the chunk is forgotten as it unloads.
- * The marked glass of each column goes to the world's windows the same way (products plan P13c), and
- * as a mark changes the columns beside it in the same chunk are told again (a pane joins its neighbour).
+ * The marked glass of each column goes to the world's windows the same way (products plan P13c). As a
+ * mark changes, its column and the columns beside it are told again on the next tick (a pane joins its
+ * neighbour once the game has updated its shape): gathered by chunk, so that each column is read once
+ * a tick however many marks changed in or beside it, as {@code FabricPlacedBlocks.tickEnds} does.
  */
 public final class TyphonPlacedBlocks implements Listener {
     private static NamespacedKey KEY;
     private static TyphonPlacedBlocks listener;
     /** The record of each loaded chunk asked so far, by world and Keys.column of the chunk. Empty ones too. */
     private static final Map<UUID, Map<Long, PlacedBlocks>> RECORDS = new ConcurrentHashMap<>();
+    /**
+     * Columns whose glass is told again on the next tick, by world and Keys.column of their chunk. A chunk's set is made
+     * with the one task that empties it, on the thread that owns the chunk.
+     */
+    private static final Map<UUID, Map<Long, it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet>> REFRESH = new ConcurrentHashMap<>();
 
     private TyphonPlacedBlocks() {}
 
@@ -66,6 +73,7 @@ public final class TyphonPlacedBlocks implements Listener {
         if (listener != null) org.bukkit.event.HandlerList.unregisterAll(listener);
         listener = null;
         RECORDS.clear();
+        REFRESH.clear();
     }
 
     /** The record of a loaded chunk, read from its container on first ask. The caller owns the chunk. */
@@ -98,21 +106,40 @@ public final class TyphonPlacedBlocks implements Listener {
         PersistentDataContainer data = world.getChunkAt(cx, cz).getPersistentDataContainer();
         if (record.isEmpty()) data.remove(KEY);
         else data.set(KEY, PersistentDataType.LONG_ARRAY, record.encode());
-        roof(world, record, block.getX(), block.getZ());
-        // a pane joins or leaves its neighbours: their faces change once the game has updated their shapes, after the events
-        // this hears of; told on the next tick, by the thread that owns each neighbour's chunk
+        roof(world, record, block.getX(), block.getZ(), false);
+        // a pane joins or leaves its neighbours: its faces and theirs change once the game has updated their shapes, after
+        // the events this hears of; told on the next tick, by the thread that owns each column's chunk
         int x = block.getX(), z = block.getZ();
+        glassLater(world, x, z);
         glassLater(world, x + 1, z);
         glassLater(world, x - 1, z);
         glassLater(world, x, z + 1);
         glassLater(world, x, z - 1);
     }
 
-    /** Tells the windows a column's marked glass on the next tick, on the thread that owns its chunk, if it is loaded then. */
+    /**
+     * Tells the windows a column's marked glass on the next tick, on the thread that owns its chunk, if it is loaded then.
+     * A column already waiting is not added again, and a chunk has one task a tick whatever number of its columns wait.
+     */
     private static void glassLater(World world, int x, int z) {
         int cx = x >> 4, cz = z >> 4;
+        long chunk = Keys.column(cx, cz), column = Keys.column(x, z);
+        Map<Long, it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet> ofWorld = REFRESH.computeIfAbsent(world.getUID(), k -> new ConcurrentHashMap<>());
+        boolean[] first = new boolean[1];
+        ofWorld.compute(chunk, (k, waiting) -> {
+            if (waiting == null) {
+                waiting = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
+                first[0] = true;
+            }
+            waiting.add(column);
+            return waiting;
+        });
+        if (!first[0]) return;
         Runnable task = () -> {
-            if (world.isChunkLoaded(cx, cz)) glass(world, record(world, cx, cz), x, z);
+            it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet waiting = ofWorld.remove(chunk);
+            if (waiting == null || !world.isChunkLoaded(cx, cz)) return;
+            PlacedBlocks record = record(world, cx, cz);
+            for (long key : waiting) glass(world, record, Keys.columnX(key), Keys.columnZ(key));
         };
         if (TyphonMultithreading.isPaperMultithread) Bukkit.getRegionScheduler().run(TyphonPlugin.plugin, world, cx, cz, t -> task.run());
         else Bukkit.getScheduler().runTask(TyphonPlugin.plugin, task);
@@ -143,8 +170,11 @@ public final class TyphonPlacedBlocks implements Listener {
         runtime.windows.column(x, z, java.util.Arrays.copyOf(entries, n));
     }
 
-    /** Tells the world's bomb targets the top marked block of a column, or that it has none. The caller owns the chunk. */
-    private static void roof(World world, PlacedBlocks record, int x, int z) {
+    /**
+     * Tells the world's bomb targets the top marked block of a column, or that it has none, and its glass to the windows
+     * now where {@code glassNow} (else the caller has it told later). The caller owns the chunk.
+     */
+    private static void roof(World world, PlacedBlocks record, int x, int z, boolean glassNow) {
         me.alex4386.typhon.core.world.WorldRuntime runtime = TyphonWorlds.opened(world);
         if (runtime == null) return;
         int top = record.topY(x, z);
@@ -153,7 +183,7 @@ public final class TyphonPlacedBlocks implements Listener {
             runtime.windows.column(x, z, null);
             return;
         }
-        glass(world, record, x, z);
+        if (glassNow) glass(world, record, x, z);
         org.bukkit.Material type = world.getBlockAt(x, top, z).getType();
         String id = type.getKey().toString();
         // a roof that spans: what is under it is no ground (products plan P7, the load it carries)
@@ -168,7 +198,7 @@ public final class TyphonPlacedBlocks implements Listener {
         World world = chunk.getWorld();
         int x0 = chunk.getX() << 4, z0 = chunk.getZ() << 4;
         PlacedBlocks record = record(world, chunk.getX(), chunk.getZ());
-        record.forEachColumn((lx, lz) -> roof(world, record, x0 + lx, z0 + lz));
+        record.forEachColumn((lx, lz) -> roof(world, record, x0 + lx, z0 + lz, true));
     }
 
     // ---- players' places ----
@@ -259,5 +289,6 @@ public final class TyphonPlacedBlocks implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onWorldUnload(WorldUnloadEvent event) {
         RECORDS.remove(event.getWorld().getUID());
+        REFRESH.remove(event.getWorld().getUID());
     }
 }

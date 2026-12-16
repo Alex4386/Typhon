@@ -87,10 +87,11 @@ public final class FabricPlacedBlocks {
         if (record == null || !record.set(x, y, z, placed)) return;
         if (record.isEmpty()) chunk.removeAttached(TYPE);
         else chunk.markUnsaved();
-        roof(chunk, record, x, z);
-        // a pane joins or leaves its neighbours: their faces change, once the game has updated their shapes (after this)
+        roof(chunk, record, x, z, false);
+        // a pane joins or leaves its neighbours: its faces and theirs change, once the game has updated their shapes (after this)
         if (chunk.getLevel() instanceof net.minecraft.server.level.ServerLevel level) {
             var refresh = REFRESH.computeIfAbsent(level, k -> new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet());
+            refresh.add(me.alex4386.typhon.core.platform.Keys.column(x, z));
             refresh.add(me.alex4386.typhon.core.platform.Keys.column(x + 1, z));
             refresh.add(me.alex4386.typhon.core.platform.Keys.column(x - 1, z));
             refresh.add(me.alex4386.typhon.core.platform.Keys.column(x, z + 1));
@@ -127,7 +128,7 @@ public final class FabricPlacedBlocks {
      * Tells the dimension's bomb targets (products plan P5) the top marked block of a column, or that it
      * has none: its cladding by its id, and whether lava would light it.
      */
-    private static void roof(LevelChunk chunk, PlacedBlocks record, int x, int z) {
+    private static void roof(LevelChunk chunk, PlacedBlocks record, int x, int z, boolean glassNow) {
         if (!(chunk.getLevel() instanceof net.minecraft.server.level.ServerLevel level)) return;
         TyphonMod.Dimension in = TyphonMod.opened(level);
         if (in == null) return;
@@ -137,7 +138,7 @@ public final class FabricPlacedBlocks {
             in.runtime().windows.column(x, z, null);
             return;
         }
-        glass(chunk, record, x, z);
+        if (glassNow) glass(chunk, record, x, z);
         BlockState state = chunk.getBlockState(new net.minecraft.core.BlockPos(x, top, z));
         String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
         // a roof that spans: what is under it is no ground (products plan P7, the load it carries)
@@ -151,7 +152,7 @@ public final class FabricPlacedBlocks {
         PlacedBlocks record = chunk.getAttached(TYPE);
         if (record == null) return;
         int x0 = chunk.getPos().getMinBlockX(), z0 = chunk.getPos().getMinBlockZ();
-        record.forEachColumn((lx, lz) -> roof(chunk, record, x0 + lx, z0 + lz));
+        record.forEachColumn((lx, lz) -> roof(chunk, record, x0 + lx, z0 + lz, true));
     }
 
     /**
