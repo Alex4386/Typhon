@@ -4511,19 +4511,55 @@ Owner question from the review:
 ### P14: phreatomagmatic landforms
 
 - Goal: maars, diatremes, tuff rings and tuff cones.
-- Physics: explosion energy from the wet mass with an efficiency peaking near the optimum ratio
-  (Wohletz 1986, **verify**); crater size by scaled depth (Valentine et al. 2014; Graettinger et
-  al. 2014, **verify**); diatreme deepening (Valentine & White 2012, **verify**); rings and cones by
-  water supply (Wohletz & Sheridan 1983, **verify**).
-- Data and code: replace `Conduit`'s `ratio·exp(1−ratio)` and `conduit.waterAccess` with the
-  efficiency curve and a sourced inflow law. Crater excavation as a negative ledger entry; ring
-  beds `TUFF` or `ASH`; breccia into `GroundStructure` under the crater.
-- Budget: DEPOSIT share; ejecta through the launcher.
-- Tests: crater radius against the scaled-depth curve; a deep blast stays underground.
-- Hosts: none.
-- Deletes: `conduit.waterAccess`, the explosivity shape; `conduit.optimalWaterRatio` if the curve
-  carries its own optimum.
+- Physics:
+  - Conversion of the magma's heat into work by Wohletz's method: mix magma and water to
+    equilibrium at the confining pressure, then expand the water to the air's pressure
+    isentropically (Wohletz 2002, read; Wohletz 1986 itself **verify**). The curve, its peak and
+    the share of steam that condenses come out of the calculation; nothing is fitted.
+  - Explosions are discrete and happen at any depth where water reaches the magma (Valentine et
+    al. 2017, read; Valentine & White 2012 **verify**).
+  - Crater radius by scaled depth d / E^(1/3): Sonder et al. 2015's single-blast fit as Sonder et
+    al. 2022 give it (read). Largest crater at about 0.004 m J^-1/3, no ejecta past 0.008
+    (Graettinger et al. 2014, read). Valentine et al. 2014 and Sonder et al. 2015 **verify**.
+  - Rings against cones (Wohletz & Sheridan 1983, read): not a rule of its own. Dry, superheated
+    surges run far and leave low rings (dips under 12°). Wet surges, whose steam condensed, stop
+    near the vent and build cones (dips 20–30°). The column already carries liquid water into
+    the surges (P1, P12); P14 only supplies the condensed share.
+- Data and code:
+  - `physics/MagmaWater`: equilibrium and isentropic expansion with real water properties. It
+    replaces `Conduit`'s `ratio·exp(1−ratio)` and `conduit.optimalWaterRatio`. The optimum is the
+    computed peak; `StyleSolver`'s inflow scale and its "twice the optimum" use it too.
+  - Water over a submerged rim: critical flow over a broad-crested weir (a textbook law) in place
+    of `conduit.waterAccess`. Groundwater already flows in by Hvorslev's law
+    (`Groundwater.conduitInflowKgPerS`); that stays.
+  - Explosions: the wet work owed per depth band of the wetted conduit, by the inflow each band
+    takes. A band fires when it owes one explosion's energy (owed accumulator, no dice).
+  - Crater: one model, reused by P17. It digs through `Geothermal.crater` (the FEATURE writes the
+    steam blasts already use) and throws the dug mass through `BombField.blast`, landing as `TUFF`.
+    Not a negative ledger entry: the ledger has none, and the digger already exists.
+  - A contained blast digs nothing; it writes breccia down to its depth
+    (`Groundwater.breccia`, as a closing conduit does).
+  - Each explosion raises a `PlumbingEvent`, logged by the hosts like `HydrothermalExplosion`.
+- Budget: the thermodynamics is a small solve per conduit solve. Digging uses the FEATURE share;
+  ejecta use the bombs share and land through DEPOSIT.
+- Tests: crater radius against the scaled-depth curve; a deep blast stays underground and leaves
+  breccia; Wohletz 2002's equilibrium temperatures; a dry vent's output unchanged bit for bit;
+  ejecta landed equal the dug mass.
+- Hosts: log the new event (Paper and Fabric). No new blocks.
+- Deletes: `conduit.waterAccess`, `conduit.optimalWaterRatio`, the explosivity shape.
 - Decisions: D39.
+- Plan notes, 2026-12-17:
+  - The old plan asked for "the efficiency curve" of Wohletz 1986. Wohletz & Sheridan 1983's
+    curve (peak near 0.3) is a schematic, and Wohletz 2002 gives the method rather than a
+    curve. So the efficiency is computed.
+  - The old plan's "negative ledger entry" and "DEPOSIT share" for the crater do not match the
+    code. P5 already digs and throws steam-blast craters.
+  - Not in P14: the diatreme floor subsiding as the fill compacts (Valentine & White 2012 not
+    read), lateral shifts of the explosion site, and maars from aged eruptions.
+  - One explosion's energy needs a size. The plan uses the magma in one conduit diameter of the
+    wetted interval (flag). The check: 1e9–1e12 J per explosion (Graettinger & Valentine 2017).
+  - The multi-blast limit r∞ is in Sonder et al. 2015 (not read). Until then a crater only grows
+    when one explosion makes a bigger crater than the one already there (flag).
 
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 
@@ -5439,7 +5475,7 @@ As built, 2026-12-15 (R5; numbers from `TickGuardTest`, `RadianceTest` and the g
 | apron write in `Geothermal.crater` | P5 |
 | `VolcanoAsh.fallAsh` | P7 (deleted early, in P1) |
 | `VolcanoPyroclasticFlow`, `Feed.pdc`, `erupt flow` | P13 |
-| `conduit.waterAccess`, the explosivity shape | P14 |
+| `conduit.waterAccess`, `conduit.optimalWaterRatio`, the explosivity shape | P14 |
 | `VolcanoVentSurtseyan` | P15 |
 | `conduit.domeViscosity`, the dome split | P16 |
 | `erupt dome`, `explosion.*`, `VolcanoExplosion`, `VolcanoExplosionSettings` | P17 |
