@@ -4988,7 +4988,8 @@ As built, P15c (2026-12-17): pumice rafts in core.
   - floats by eq. 15 at the initial gas saturation ξ_i;
   - cold ξ_i 0.665, the middle of Table 1's 54–79 %; hot ξ_i scaled by T_water / T_clast
     (eq. 13);
-  - time afloat by eq. 14, ten terms, D_eff = D (1 − ξ_i)², D = 1.9e-9 m²/s, until ξ*;
+  - time afloat by eq. 14, ten terms, D_eff = D (1 − ξ_i)², D = 1.9e-9 m²/s, until ξ*
+    (replaced by eq. 6 in step fauria-float, below);
   - a class's sizes spread over its φ bin: none sinks before half its middle's time, all by
     twice.
 - New `products/Rafts`, one per world, stepped in the tephra phase (`RAFTS_SHARE` 0.2 of what
@@ -5018,7 +5019,8 @@ As built, P15c (2026-12-17): pumice rafts in core.
   - Eq. 14 as the plan asks disagrees with Fauria's own Table 2. A 1 cm clast of porosity
     0.75–0.85 floats about 20 min to 2 h here; they measured 2.5–195 days. Their eq. 6 with no
     prefactor (τ = L² / (D θ²), the grey band of their Fig. 6) gives 1–95 days. The model does
-    match their Fig. 7 (a 10 cm clast, porosity 0.85, ξ_i 0.8: 27 days). Owner decision.
+    match their Fig. 7 (a 10 cm clast, porosity 0.85, ξ_i 0.8: 27 days). Owner decision: eq. 6
+    (done in step fauria-float, below).
   - Bombs, density currents and the fountain take `clast.density`, 1500 kg/m³ by default: they
     never float at the defaults. Only the tephra's porous classes do.
   - Typhon's wind profile is calm at the datum, so 10 m over the sea a raft barely moves (a
@@ -5103,7 +5105,7 @@ As built, P15 (2026-12-17): the step as a whole.
   - Drift on flowing water only where the host reports flow; vanilla seas and rivers are
     source blocks, so today none.
   - Eq. 14 as planned floats a 1 cm clast for minutes to hours; Fauria's Table 2 measured
-    days to months (P15c).
+    days to months (P15c). Replaced by their eq. 6 (step fauria-float, below).
   - One display thickness for every raft (0.5 m).
 - Papers (D39):
   - Read: Head & Wilson 2003, Fauria et al. 2017, Jutzeler et al. 2014, Bryan et al. 2012.
@@ -5147,7 +5149,7 @@ As built, P15 (2026-12-17): the step as a whole.
   - Partial mixing over d / h_m where the water is shallower than 6 W: owner accepted.
   - The fountain's run-out, about 2 h_f: owner accepted.
   - The cold gas saturation ξ_i, 0.665: owner accepted. Eq. 14 against Table 2 is a step of
-    its own (Fauria's eq. 6).
+    its own (Fauria's eq. 6): done in step fauria-float, below.
   - Hot rafts from deep vents (Havre) not reproduced: owner accepted.
   - The mean mixing height against the constant-volume mix (P14a): the mix stays at constant
     pressure, so the mean mixing height stays (owner: keep, verify).
@@ -5157,6 +5159,36 @@ As built, P15 (2026-12-17): the step as a whole.
     taking it out (fix round below): owner accepted.
   - Shulker tops under players: owner confirmed (P15d).
 - Thresholds: `docs/ai/subsurface-design.md` 2.12, the rows marked "products P15".
+
+As built, step fauria-float (2026-12-17): pumice floats by Fauria's eq. 6.
+
+- Read again in full before the change: Fauria et al. 2017 (sections 3.2–3.3, 4.4, Fig. 6,
+  Table 2).
+- `Floatation.floatSeconds` is now τ = L² / (D θ²), θ = 1 − ξ_i (their eq. 6, no prefactor):
+  - what ties it to Table 2 is their Fig. 6: eq. 6 with L = V^(1/3) and θ 8–80 % is the grey
+    band that holds the measured times;
+  - a 1 cm clast floats about 1 day at θ 80 % and 95 days at θ 8 %; cold pumice (θ 0.335) 5.4
+    days;
+  - eq. 15 still decides whether a clast floats at all; eq. 14 and its ten-term sum are gone.
+- Found:
+  - 8 of the 9 Table 2 rows lie in eq. 6's band; SM_F09 (195.5 days) lies over it, as in
+    their Fig. 6.
+  - Cold pumice per Table 1 is wetter (θ 0.21–0.46) than Table 2's clasts imply (about
+    0.06–0.5, median 0.16). So the model floats Table 2's clasts 1.4–6.8 days, where they
+    floated 2.5–195 (median 20). Inside the measured spread per L², under its middle.
+  - Eq. 6 has no porosity: a clast that floats at all floats as long as another of its size and
+    ξ_i. Their Fig. 7's porosity effect is lost (flag).
+  - A metre clast now floats for over a century: big rafts strand or stay.
+- Raft store limits (rafts now live for months):
+  - new `Rafts.MAX_WORLD_PARCELS`, 1024 (storage bound, flag): past it a new parcel merges
+    into its vent's nearest, else the world's nearest. Before, only each vent was bounded, and
+    vents gone or quiet kept their parcels;
+  - the nearest parcel is looked for among its vent's own (at most 256), not every parcel;
+  - the step was already budgeted (a cursor round the parcels). `RaftDisplay.tick` walks every
+    parcel each tick, unbudgeted: the world's bound holds that at 1024.
+- Tests (`RaftsTest`): Fig. 7's month is gone; new: a 1 cm clast floats 1–95 days across θ
+  8–80 %; Table 2's rows against eq. 6's band; cold pumice of Table 2's porosity against the
+  measured days per L²; the world's bound.
 
 Fix round after the build (2026-12-17), against `b33419d4`, the commit before P14 and P15.
 
