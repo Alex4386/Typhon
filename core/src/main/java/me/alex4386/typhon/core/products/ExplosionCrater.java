@@ -17,17 +17,33 @@ import me.alex4386.typhon.core.water.Groundwater;
  * read). Past d̄ = 8e-3 the explosion is contained: no ejecta (Graettinger et al. 2014, read).
  *
  * <p>Shape: a cone, its radius r̄(d̄) E^(1/3), its depth at the middle that of the explosion or the
- * walls' angle of repose ({@link Groundwater#CRATER_WALL_RAD}) from the rim, whichever is less. The
- * crater only grows: an explosion whose crater is no wider than the one there digs nothing (flag: the
- * many-blast limit r∞ of Sonder et al. 2015 is not read; Sonder 2022 eq. 24 gives it as about 1.49
- * times one blast's). A wider one is deeper at the middle too, so the old cone lies inside the new
- * one, and what it digs is the room between them.
+ * walls' angle of repose ({@link Groundwater#CRATER_WALL_RAD}) from the rim, whichever is less.
+ *
+ * <p>Many blasts: Sonder et al. 2022 (read) eq. 12, n0 dr/dn = r∞ − r, with r∞ = r1 / (1 − e^(−1/n0)),
+ * about 1.49 r1 (their eqs. 13, 24 and 25: r1 the single-blast radius at the blast's own scaled depth;
+ * n0 = 0.9 from experiments, Sonder et al. 2015 **verify**). One blast is one step of n: the crater
+ * goes from r to r1 + e^(−1/n0) r, which is r1 on fresh ground. So repeated blasts at one scaled depth
+ * widen it toward r∞ and never past it. A crater wider than a blast's r∞ is left as it is (flag: eq. 12
+ * would shrink it; infill is not this law's). A wider crater is deeper at the middle too, so the old
+ * cone lies inside the new one, and what it digs is the room between them.
  */
 public final class ExplosionCrater {
     /** Sonder et al. 2015's fit (Sonder 2022 eq. 11): optimal scaled depth, largest and surface scaled radius (m J^-1/3), decay (m² J^-2/3). */
     public static final double D_OPT = 3.85e-3, R_MAX = 7.51e-3, R_ZERO = 2.38e-3, B = 1.72e-5;
     /** Scaled depth from which an explosion is contained: no crater, no ejecta (m J^-1/3; Graettinger et al. 2014). */
     public static final double CONTAINED = 8e-3;
+    /** Sonder et al. 2022 eqs. 12–13: the blasts (in one blast's energy) over which a crater closes all but 1/e of its way to r∞. */
+    public static final double N0 = 0.9;
+    /** What is left of the way to r∞ after one blast, e^(−1/n0) (about 0.329). */
+    public static final double LEFT = Math.exp(-1 / N0);
+    /** r∞ over one blast's radius, 1 / (1 − e^(−1/n0)): about 1.49 (Sonder et al. 2022 eq. 24). */
+    public static final double LIMIT = 1 / (1 - LEFT);
+    /**
+     * Blasts after which what is left of the way to r∞, e^(−n/n0), is under the precision of a double
+     * (2^-53): 34. Further blasts of the same size at the same depth change nothing that can be held
+     * (numerical).
+     */
+    public static final int SETTLED = (int) Math.ceil(N0 * 53 * Math.log(2));
     /** The crater's walls: the angle of repose ({@link Groundwater#CRATER_WALL_RAD}, 35°). */
     public static final double WALL_TAN = Math.tan(Groundwater.CRATER_WALL_RAD);
 
@@ -68,16 +84,17 @@ public final class ExplosionCrater {
      * @param depthM its depth below the crater's floor (m), the depth it is scaled by
      * @param scaledDepth d̄ (m J^-1/3)
      * @param energyJ its energy
-     * @param radiusM its crater's radius at the original ground (m); 0 where it is contained
-     * @param coneDepthM its cone's depth at the middle below the original ground (m); 0 where it is contained
+     * @param radiusM the crater's radius at the original ground after it (m): the old one where it did not
+     *                widen it; 0 where it is contained
+     * @param coneDepthM that crater's depth at the middle below the original ground (m); 0 where it is contained
      * @param oldRadiusM the crater's radius before it (m)
      * @param oldDepthM the crater's floor before it, below the original ground (m)
-     * @param dugM3 the room it dug: its cone less the old one, 0 where it was no wider
+     * @param dugM3 the room it dug: the new cone less the old one, 0 where it did not widen the crater
      * @param contained whether it stayed underground: breccia from the floor down to it, nothing thrown
      */
     public record Blast(double explosionDepthM, double depthM, double scaledDepth, double energyJ, double radiusM, double coneDepthM,
                         double oldRadiusM, double oldDepthM, double dugM3, boolean contained) {
-        /** Whether it dug: its crater is wider than the one before. */
+        /** Whether it dug: the crater is wider after it. */
         public boolean grew() {
             return dugM3 > 0;
         }
@@ -96,20 +113,39 @@ public final class ExplosionCrater {
     /**
      * An explosion of {@code energyJ} at {@code explosionDepthM} below the original ground: what it does,
      * and the crater after it. One above the crater's floor is at the floor (the open crater is air).
+     * It is one step of Sonder et al. 2022's eq. 12: the crater's radius r goes to r1 + e^(−1/n0) r, r1
+     * the single-blast radius at its scaled depth, where that is wider.
      */
     public Blast blast(double explosionDepthM, double energyJ) {
         double at = Math.max(Math.max(0, explosionDepthM), depthM);
         double d = at - depthM, dBar = scaledDepth(d, energyJ);
         double oldR = radiusM, oldH = depthM;
         if (dBar >= CONTAINED) return new Blast(at, d, dBar, energyJ, 0, 0, oldR, oldH, 0, true);
-        double r = scaledRadius(dBar) * Math.cbrt(energyJ);
-        double h = Math.min(at, r * WALL_TAN);
-        if (!(r > oldR)) return new Blast(at, d, dBar, energyJ, r, h, oldR, oldH, 0, false);
-        // the old cone, its walls no steeper than the repose, lies inside the new one: the room between is what is dug
-        double dug = Math.max(0, Math.PI / 3 * (r * r * h - oldR * oldR * oldH));
+        double r = scaledRadius(dBar) * Math.cbrt(energyJ) + LEFT * oldR;
+        if (!(r > oldR)) return new Blast(at, d, dBar, energyJ, oldR, oldH, oldR, oldH, 0, false);
+        // the floor so far is no deeper than the explosion nor than the old rim's repose, so the new cone is the deeper:
+        // the old one lies inside it, and the room between is what is dug
+        double h = Math.max(oldH, Math.min(at, r * WALL_TAN));
         radiusM = r;
-        depthM = Math.max(oldH, h);
-        return new Blast(at, d, dBar, energyJ, r, h, oldR, oldH, dug, false);
+        depthM = h;
+        return new Blast(at, d, dBar, energyJ, r, h, oldR, oldH, dug(r, h, oldR, oldH), false);
+    }
+
+    /** The room between a cone of radius {@code r} and depth {@code h} and an old one inside it (m³). */
+    public static double dug(double r, double h, double oldR, double oldH) {
+        return Math.max(0, Math.PI / 3 * (r * r * h - oldR * oldR * oldH));
+    }
+
+    /**
+     * What several explosions in a row did to the crater, as one: the crater before the first and after
+     * the last, and the room between. Null where none of them widened it. The nested cones' rooms add
+     * up to this one room. Null too where it dug nothing (a crater with no depth).
+     */
+    public static Blast widened(Blast first, Blast last) {
+        if (!(last.radiusM > first.oldRadiusM) || last.contained) return null;
+        double dug = dug(last.radiusM, last.coneDepthM, first.oldRadiusM, first.oldDepthM);
+        return dug > 0 ? new Blast(last.explosionDepthM, last.depthM, last.scaledDepth, last.energyJ, last.radiusM, last.coneDepthM,
+                first.oldRadiusM, first.oldDepthM, dug, false) : null;
     }
 
     /** How far below the ground a column at {@code r} (m) from the middle is dug by a cone of radius {@code radius} and depth {@code depth}. */

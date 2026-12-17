@@ -3090,9 +3090,13 @@ public final class Plumbing {
     /**
      * Fires every band that owes an explosion's energy, the band owing most first (ties by
      * {@link me.alex4386.typhon.core.StateHash}), each as often as it owes one. An explosion under the
-     * contained limit widens the crater where its own is wider ({@link ExplosionCrater#blast}): the
-     * listener digs it and throws what it held. A contained one writes breccia from the crater's floor
-     * down to it.
+     * contained limit widens the crater toward its many-blast limit ({@link ExplosionCrater#blast}); what
+     * a band's explosions of the step widened is dug by the listener once, and what it held thrown. A
+     * contained one writes breccia from the crater's floor down to it.
+     *
+     * <p>Bounded per step: a band's explosions are worked one by one until one leaves the crater as it
+     * was, at most {@link ExplosionCrater#SETTLED} of them; the rest are the same explosion again. At
+     * most {@link #MAX_EVENTS} of a band's are told: the queue keeps no more of a swarm.
      */
     private void fire(ConduitState c, WetBlasts w, double energy, VentOutput out, ScaleDomain domain) {
         me.alex4386.typhon.core.settings.GeoScale scale = domain.scale;
@@ -3108,26 +3112,44 @@ public final class Plumbing {
         for (int k = 0; k < due.size(); k++) {
             int y = due.getInt(k);
             double depthM = groundM - 0.5 * (scale.elevationM(y) + scale.elevationM(y + 1));
-            for (double owed = w.owed.get(y); owed >= energy; owed -= energy) {
-                w.owed.put(y, owed - energy);
-                w.firedJ += energy;
-                w.fired++;
-                ExplosionCrater.Blast b = w.crater.blast(depthM, energy);
-                w.deepestM = Math.max(w.deepestM, b.explosionDepthM());
-                if (b.contained()) {
-                    double top = groundM - b.brecciaTopDepthM(), bottom = groundM - b.brecciaBottomDepthM();
-                    if (world.water != null && top > bottom && !(top <= w.brecciaTopM && bottom >= w.brecciaBottomM)) {
-                        world.water.breccia(c.ventX, c.ventZ, c.radiusM, top, bottom);
-                        w.brecciaTopM = w.brecciaTopM == w.brecciaTopM ? Math.max(w.brecciaTopM, top) : top;
-                        w.brecciaBottomM = w.brecciaBottomM == w.brecciaBottomM ? Math.min(w.brecciaBottomM, bottom) : bottom;
-                    }
-                } else if (b.grew()) {
-                    world.craters.grew(uid, c.ventX, c.ventY + 1, c.ventZ, b, out.steamPressurePa, out.steamTemperatureK, scale, settings);
+            double owed = w.owed.get(y);
+            long count = (long) Math.floor(owed / energy);
+            w.owed.put(y, Math.max(0, owed - count * energy));
+            w.firedJ += count * energy;
+            w.fired += count;
+            ExplosionCrater.Blast first = null, b = null;
+            long worked = 0;
+            for (; worked < Math.min(count, ExplosionCrater.SETTLED); worked++) {
+                double r = w.crater.radiusM, h = w.crater.depthM;
+                b = w.crater.blast(depthM, energy);
+                if (first == null) first = b;
+                told(c, y, energy, b);
+                if (w.crater.radiusM == r && w.crater.depthM == h) {
+                    worked++;
+                    break;
                 }
-                event(new PlumbingEvent.PhreatomagmaticExplosion(c.ventX, y, c.ventZ, b.depthM(), energy, b.contained() ? 0 : b.radiusM(),
-                        b.contained()));
+            }
+            // the rest are the same explosion again: told up to what the queue keeps
+            for (long i = worked; i < Math.min(count, MAX_EVENTS); i++) told(c, y, energy, b);
+            w.deepestM = Math.max(w.deepestM, b.explosionDepthM());
+            if (b.contained()) {
+                double top = groundM - b.brecciaTopDepthM(), bottom = groundM - b.brecciaBottomDepthM();
+                if (world.water != null && top > bottom && !(top <= w.brecciaTopM && bottom >= w.brecciaBottomM)) {
+                    world.water.breccia(c.ventX, c.ventZ, c.radiusM, top, bottom);
+                    w.brecciaTopM = w.brecciaTopM == w.brecciaTopM ? Math.max(w.brecciaTopM, top) : top;
+                    w.brecciaBottomM = w.brecciaBottomM == w.brecciaBottomM ? Math.min(w.brecciaBottomM, bottom) : bottom;
+                }
+            } else {
+                ExplosionCrater.Blast widened = ExplosionCrater.widened(first, b);
+                if (widened != null)
+                    world.craters.grew(uid, c.ventX, c.ventY + 1, c.ventZ, widened, out.steamPressurePa, out.steamTemperatureK, scale, settings);
             }
         }
+    }
+
+    /** Tells the host of one phreatomagmatic explosion. */
+    private void told(ConduitState c, int y, double energy, ExplosionCrater.Blast b) {
+        event(new PlumbingEvent.PhreatomagmaticExplosion(c.ventX, y, c.ventZ, b.depthM(), energy, b.contained() ? 0 : b.radiusM(), b.contained()));
     }
 
     /** A vent's phreatomagmatic state, or null where no water has worked on its magma yet; for tests and inspection. */

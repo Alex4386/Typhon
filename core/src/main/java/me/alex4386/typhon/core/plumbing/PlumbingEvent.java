@@ -44,7 +44,7 @@ public sealed interface PlumbingEvent {
      * @param y the block of the explosion
      * @param depthM its depth below the crater's floor (m)
      * @param energyJ its energy
-     * @param radiusM the radius of the crater it would make (m); 0 where it is contained
+     * @param radiusM the radius of the vent's crater after it (m); 0 where it is contained
      * @param contained whether it stayed underground: breccia, no crater, no ejecta
      */
     record PhreatomagmaticExplosion(int x, int y, int z, double depthM, double energyJ, double radiusM, boolean contained)

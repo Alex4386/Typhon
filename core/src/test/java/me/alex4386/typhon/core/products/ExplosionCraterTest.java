@@ -72,7 +72,10 @@ class ExplosionCraterTest {
         double r0 = crater.radiusM, h0 = crater.depthM;
         assertEquals(Math.PI / 3 * r0 * r0 * h0, a.dugM3(), 1e-9 * a.dugM3(), "the first cone whole");
         ExplosionCrater.Blast same = crater.blast(ExplosionCrater.D_OPT * Math.cbrt(small) + h0, small);
-        assertFalse(same.grew(), "the same explosion under the floor makes no wider crater");
+        assertTrue(same.grew(), "the same explosion under the floor widens it (Sonder et al. 2022 eq. 12)");
+        assertEquals(r0 + ExplosionCrater.LEFT * r0, crater.radiusM, 1e-12 * r0, "one step: r1 + e^(-1/n0) r");
+        r0 = crater.radiusM;
+        h0 = crater.depthM;
         ExplosionCrater.Blast b = crater.blast(h0 + ExplosionCrater.D_OPT * Math.cbrt(big), big);
         assertTrue(b.grew());
         assertEquals(Math.PI / 3 * (b.radiusM() * b.radiusM() * b.coneDepthM() - r0 * r0 * h0), b.dugM3(), 1e-9 * b.dugM3());
@@ -81,6 +84,122 @@ class ExplosionCraterTest {
         for (double r = 0; r <= b.radiusM(); r += b.radiusM() / 64) {
             assertTrue(ExplosionCrater.coneM(r, b.radiusM(), b.coneDepthM()) >= ExplosionCrater.coneM(r, r0, h0) - 1e-9, "at " + r);
         }
+    }
+
+    @Test
+    void oneBlastOnFreshGroundIsTheSingleBlastFit() {
+        double energy = 1e11, scale = Math.cbrt(energy);
+        for (double dBar : new double[] {0.5e-3, 2e-3, ExplosionCrater.D_OPT, 6e-3, 7.9e-3}) {
+            ExplosionCrater crater = new ExplosionCrater();
+            ExplosionCrater.Blast b = crater.blast(dBar * scale, energy);
+            assertEquals(ExplosionCrater.scaledRadius(dBar) * scale, b.radiusM(), 1e-12 * b.radiusM(), "at " + dBar);
+            assertEquals(b.radiusM(), crater.radiusM);
+            assertEquals(Math.min(dBar * scale, b.radiusM() * ExplosionCrater.WALL_TAN), b.coneDepthM(), 1e-12 * b.coneDepthM());
+        }
+    }
+
+    /** Sonder et al. 2022 eq. 24: r∞ ≈ 1.49 r̄1 E^(1/3), 0.85 m for their 0.44 MJ charges, whose one-blast crater is 0.57 m. */
+    @Test
+    void theLimitIsSonder2022Eq24() {
+        assertEquals(1.49, ExplosionCrater.LIMIT, 0.005);
+        double energy = 4.37e5, scale = Math.cbrt(energy);
+        assertEquals(0.57, ExplosionCrater.R_MAX * scale, 0.005);
+        assertEquals(0.85, ExplosionCrater.LIMIT * ExplosionCrater.R_MAX * scale, 0.005);
+        assertEquals(34, ExplosionCrater.SETTLED, "e^(-n/n0) under 2^-53");
+        assertTrue(Math.exp(-ExplosionCrater.SETTLED / ExplosionCrater.N0) < Math.ulp(1.0) / 2);
+    }
+
+    /**
+     * Blasts one after another at one scaled depth under the floor: the crater follows eq. 13,
+     * r∞ (1 − e^(−n/n0)), grows with each toward r∞ and never past it, and is near it after 3 or 4 blasts
+     * as Sonder et al. 2022 note.
+     */
+    @Test
+    void manyBlastsAtOneScaledDepthGrowTowardTheLimitAndNotPast() {
+        double energy = 1e10, scale = Math.cbrt(energy);
+        for (double dBar : new double[] {2e-3, ExplosionCrater.D_OPT, 6e-3}) {
+            ExplosionCrater crater = new ExplosionCrater();
+            double r1 = ExplosionCrater.scaledRadius(dBar) * scale, limit = ExplosionCrater.LIMIT * r1, last = 0;
+            for (int n = 1; n <= 60; n++) {
+                ExplosionCrater.Blast b = crater.blast(crater.depthM + dBar * scale, energy);
+                assertEquals(dBar, b.scaledDepth(), 1e-12, "scaled from the floor");
+                assertFalse(b.contained());
+                assertEquals(limit * (1 - Math.pow(ExplosionCrater.LEFT, n)), crater.radiusM, 1e-12 * limit, "eq. 13 after " + n);
+                assertTrue(crater.radiusM <= limit * (1 + 1e-12), "never past r∞: " + crater.radiusM + " against " + limit);
+                assertTrue(crater.radiusM >= last, "never shrinks");
+                if (n <= 20) assertTrue(b.grew() && crater.radiusM > last, "blast " + n + " widens it");
+                if (b.grew()) assertEquals(ExplosionCrater.dug(b.radiusM(), b.coneDepthM(), b.oldRadiusM(), b.oldDepthM()), b.dugM3());
+                if (n == 4) assertTrue(crater.radiusM > 0.98 * limit, "near r∞ after 4: " + crater.radiusM / limit);
+                last = crater.radiusM;
+            }
+            assertEquals(limit, crater.radiusM, 1e-12 * limit, "at r∞");
+        }
+    }
+
+    /**
+     * Blasts at one depth below the original ground: the first digs down to it, the rest are at the floor,
+     * d̄ = 0, and their r∞ (1.49 r̄0) is under the first crater. The crater stays as it is, as Sonder et al.
+     * 2022 read Goto et al. 2001's repeated blasts.
+     */
+    @Test
+    void blastsAtTheSameDepthUnderTheOriginalGroundDoNotWidenIt() {
+        double energy = 1e10, depth = ExplosionCrater.D_OPT * Math.cbrt(energy);
+        ExplosionCrater crater = new ExplosionCrater();
+        assertTrue(crater.blast(depth, energy).grew());
+        assertEquals(depth, crater.depthM, 1e-9, "dug down to it");
+        double r = crater.radiusM;
+        for (int i = 0; i < 5; i++) {
+            ExplosionCrater.Blast b = crater.blast(depth, energy);
+            assertFalse(b.grew());
+            assertEquals(0, b.scaledDepth());
+            assertEquals(r, b.radiusM(), "the crater after it: as it was");
+        }
+        assertEquals(r, crater.radiusM);
+    }
+
+    /** A crater wider than a small blast's r∞ is left as it is; a blast whose r∞ is wider widens it, not to its own r1 alone. */
+    @Test
+    void aSmallBlastLeavesAWideCraterAsItIs() {
+        ExplosionCrater crater = new ExplosionCrater();
+        double big = 1e12, small = 1e9;
+        crater.blast(ExplosionCrater.D_OPT * Math.cbrt(big), big);
+        double r = crater.radiusM, h = crater.depthM;
+        ExplosionCrater.Blast b = crater.blast(h + ExplosionCrater.D_OPT * Math.cbrt(small), small);
+        assertTrue(ExplosionCrater.LIMIT * ExplosionCrater.R_MAX * Math.cbrt(small) < r);
+        assertFalse(b.grew());
+        assertEquals(0, b.dugM3());
+        assertEquals(r, crater.radiusM);
+        assertEquals(h, crater.depthM);
+        // a blast of 0.8 the big one's radius: alone it would dig nothing, with eq. 12 it widens the crater
+        double mid = big * 0.512;
+        ExplosionCrater.Blast m = crater.blast(h + ExplosionCrater.D_OPT * Math.cbrt(mid), mid);
+        assertTrue(m.grew());
+        assertEquals(0.8 * r + ExplosionCrater.LEFT * r, crater.radiusM, 1e-9 * r);
+    }
+
+    /** Several blasts told as one: the crater before the first and after the last; the rooms add up. */
+    @Test
+    void blastsInARowAddUpToOneWidening() {
+        double energy = 1e10, scale = Math.cbrt(energy);
+        ExplosionCrater crater = new ExplosionCrater();
+        crater.blast(ExplosionCrater.D_OPT * scale, energy);
+        ExplosionCrater.Blast first = null, last = null;
+        double sum = 0;
+        for (int i = 0; i < 6; i++) {
+            last = crater.blast(crater.depthM + 6e-3 * scale, energy);
+            if (first == null) first = last;
+            sum += last.dugM3();
+        }
+        ExplosionCrater.Blast w = ExplosionCrater.widened(first, last);
+        assertTrue(w != null && w.grew());
+        assertEquals(first.oldRadiusM(), w.oldRadiusM());
+        assertEquals(first.oldDepthM(), w.oldDepthM());
+        assertEquals(crater.radiusM, w.radiusM());
+        assertEquals(crater.depthM, w.coneDepthM());
+        assertEquals(sum, w.dugM3(), 1e-9 * sum);
+        ExplosionCrater.Blast none = crater.blast(crater.depthM + 9e-3 * scale, energy);
+        assertTrue(none.contained());
+        assertEquals(null, ExplosionCrater.widened(none, none));
     }
 
     /** One explosion's energy for a wet basalt conduit of radius {@code r}: its work per wet kg from a solved conduit. */
