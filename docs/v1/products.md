@@ -2911,6 +2911,49 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     before (Baugur 39.2 against 1.7, coalesced 0.000 against 0.112); Mauna Ulu still fails at 17.8
     against 1.6, as before. The whole `:core:test`, the other tick-guard scenarios and the game
     tests were not run.
+- Mauna Ulu's magma and the guided rate (owner decision of 2026-12-17, step "mauna-ulu"):
+  - Found: the guided solver chooses its own magma when no reservoir is under the vent. The case
+    never erupted the default 0.5 wt% H2O: it got 48 wt% SiO2, 0.30 wt% H2O and 45 % crystals.
+  - The overshoot (2.35e5 kg/s for 1.08e5 asked): the solver held the fissure to the steady
+    freezing speed. On 900 m nothing at 1.08e5 rose that fast (0.06–0.09 m/s against 0.12–0.41),
+    so it took the nearest admissible point, on the freezing edge itself. The decline then had no
+    span: capacity 5e3 m³/Pa, and the pressure did not move for the hour.
+  - Fixed (`0847e4cb`):
+    - `StyleSolver.Conditions.ageS`: the solver takes the freezing speed of the age a new fissure
+      will have when the eruption asked for ends, as the runtime stops it. A pipe keeps the steady
+      speed; so do `Decline`, `Forecast` and `ManualHold`.
+    - A fissure that starts below the steady speed has nothing to decline to before its slots'
+      magma has cooled. Its feed holds the volume asked, Q T, over the fall to where the slots stop
+      draining (`Decline.drainEndPa`). The flow falls about e-fold over the time asked; the start
+      reports the cooling time a² / (κ Gz_c) when it is longer. A closure, in the thresholds table.
+    - `GuidedFissureTest.aYoungFissureEruptsTheRateAskedEvenBelowTheSteadyFreezingSpeed` (new).
+  - The case's magma (`ecc4d2dd`): `startGuided(…, keepMagma)` erupts a given magma as it is; the
+    solver finds the pressure and the conduit only.
+    - H2O 0.42, CO2 0.02, S 0.11 wt%: Greenland 1988 (USGS PP 1463 ch. 4, read), Kilauea's
+      east-rift magma of 1983–84 from its gases plus what the lava kept.
+    - Swanson & Fabbi 1973 (J. Res. USGS 1:649, read), Mauna Ulu itself: at least 0.5 wt% H2O and
+      0.08 wt% S if saturated in the 1–3 km reservoir; episode 1's pumice kept 0.07 wt% H2O.
+      1150 °C and under 2 % olivine are theirs too. SiO2 50 wt% is not sourced (flag).
+    - Melt inclusions of Mauna Ulu (Sides et al. 2014) and Gerlach & Graeber 1985 are behind a
+      bot check or paywall: in REQUESTS.md, values "verify".
+  - Results (`:core:longTest`, `GuidedFissureTest`):
+    - Mauna Ulu fails, 17.3 blocks along against 1.0 across, 17 to 1 (11 to 1 before). Fountains
+      274 m at the start, 162 m at the hour (observed 13–32 m); the rate falls from 1.09e5 to
+      2.8e4 kg/s. Measured volatiles make the fountain higher, not lower: 0.42 wt% releases about
+      0.3, and W&H give hundreds of metres for that. What kept Mauna Ulu's fountains low is not
+      in the case: Greenland et al. 1988 (PP 1463 ch. 5) put Pu'u 'O'o's fountain heights down
+      to drainback from the pond and the rise rate, and the test rig has no lava field, so no pond.
+    - `aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength` fails now. The solver's magma for
+      the sparse case is denser than the crust (2837 against 2791 kg/m³, 46 wt% SiO2, 30 %
+      crystals), so the test's W&H cooling limit is NaN and its premise check fails. Left to the
+      owner (the case could erupt a kept magma as Mauna Ulu's does).
+    - Baugur passes, 37.0 along against 1.1 across. Its fountain is 0 m now: with low rates allowed
+      the solver's deepest Hawaiian for 3e5 kg/s on 2 km has 0.06 wt% H2O and no fountain.
+  - `:core:test` classes run, all pass (94): `GuidedFissureTest`, `GuidedModeTest`,
+    `StyleSolverTest`, `CampaignTest`, `PlumbingControlTest`, `FissureTest`, `FissureSlotTest`,
+    `ColumnLightningTest`, `PelesHairTest`, `VentPondTest`, `PlumbingBombsTest`, `ForecastTest`,
+    `PlumbingSprintControlTest`, `VentRetirementTest`, `VisualFeedTest`. The whole `:core:test`,
+    the tick guard and the game tests were not run.
 
 ### P11: PDC dense layer
 
