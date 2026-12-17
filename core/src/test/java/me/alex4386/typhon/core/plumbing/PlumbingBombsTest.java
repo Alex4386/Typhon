@@ -33,6 +33,8 @@ class PlumbingBombsTest {
         /** Columns lava was poured on, packed; and the splashed mass while the eruption ran (kg). */
         final java.util.Set<Long> splashColumns = new java.util.HashSet<>();
         double splashedWhileErupting;
+        /** Work units the bombs get per step, as a server's slice would give them; 0: unlimited. */
+        long unitsPerStep;
 
         Run(Consumer<PlumbingRig> setup) {
             ledger = new DepositLedger(new WorldReads(new TestWorld()), null, new DepositLedger.Context() {
@@ -71,12 +73,12 @@ class PlumbingBombsTest {
             for (int i = 0; i < hours * 3600 / dt; i++) {
                 rig.tick(dt);
                 clock += dt;
-                bombs.step(clock, StepBudget.unlimited());
+                bombs.step(clock, unitsPerStep > 0 ? StepBudget.ofUnits(unitsPerStep) : StepBudget.unlimited());
                 maxReachM = Math.max(maxReachM, bombs.reachM(PlumbingRig.UID, "main"));
             }
             splashedWhileErupting = bombs.splashedKg;
-            // the last passes land what is still owed
-            for (int i = 0; i < 4 && bombs.busy(); i++) bombs.step(clock, StepBudget.unlimited());
+            // the last passes land what is still owed (a budgeted run is read as it stands)
+            for (int i = 0; i < 4 && unitsPerStep == 0 && bombs.busy(); i++) bombs.step(clock, StepBudget.unlimited());
             return start;
         }
 

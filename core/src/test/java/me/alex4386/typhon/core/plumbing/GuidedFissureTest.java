@@ -296,6 +296,33 @@ class GuidedFissureTest {
     }
 
     /**
+     * Work units the bombs get per 30 s step of the rig in {@link #aFissuresRampartsTakeWhatItThrowsWithinTheRun}: about the
+     * quarter of a millisecond a server tick leaves the bombs phase (a unit is about a microsecond), over the eight 3.6 s
+     * ticks of a step (estimate, of the test).
+     */
+    static final long RAMPART_UNITS_PER_STEP = 2000;
+
+    /**
+     * A fissure's passes book each target column once, with the landings of all its columns there (products P10): under a
+     * server's slice its ramparts take what its fountain throws while it plays. Kilauea's magma ({@link #MAUNA_ULU_MAGMA}) at
+     * the Baugur case's 3e5 kg/s on 600 m. Before (a pass laid at every source column in turn, and booked after the plan
+     * and the table had their parts), 11 % of the mass was still in the air at the end; now 0.4 %.
+     */
+    @Test
+    void aFissuresRampartsTakeWhatItThrowsWithinTheRun() {
+        PlumbingBombsTest.Run run = fissureRun(LENGTH_BLOCKS);
+        run.unitsPerStep = RAMPART_UNITS_PER_STEP;
+        run.erupt(Style.HAWAIIAN, 3e5, 1, MAUNA_ULU_MAGMA, true);
+        BombField b = run.bombs;
+        assertEquals(b.launchedKg, b.accountedKg(), 1e-9 * b.launchedKg, "erupted = deposited + splashed + airborne");
+        System.out.printf("fissure under a slice: %.3g kg thrown, %.3g deposited, %.3g splashed, %.3g airborne; %d patterns, %d tables, %d passes, "
+                + "%d columns booked%n", b.launchedKg, b.depositedKg, b.splashedKg, b.airborneKg(), b.patterns, b.tables, b.passes, b.columnsBooked);
+        // what the last steps threw may still wait for its pass: an hour at 30 s a step throws under 1 % a step
+        assertTrue(b.airborneKg() < 0.05 * b.launchedKg, "the ramparts took it within the run: " + b.airborneKg() + " kg of " + b.launchedKg
+                + " still in the air, " + b.depositedKg + " deposited, " + b.splashedKg + " splashed");
+    }
+
+    /**
      * Wilson &amp; Head 1981 eq. 27: the least rate per metre of fissure at which magma rising from depth {@code h} does
      * not freeze, 2 ρ (8 g Δρ Z³ H³ / (A η))^¼, Z = 4κβ² = 1.25e-6 m²/s, A = 24 for a fissure (eq. 3). Their 160 kg/s/m
      * is basalt of 300 Pa s from 5 km.

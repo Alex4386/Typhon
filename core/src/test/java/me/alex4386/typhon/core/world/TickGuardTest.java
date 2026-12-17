@@ -427,8 +427,8 @@ class TickGuardTest {
             v.startGuided(v.mainVent().name(), me.alex4386.typhon.core.physics.EruptionClassifier.Style.HAWAIIAN, Double.NaN, 3600);
             g.ticks(runtime, 1200);
             me.alex4386.typhon.core.products.BombField b = runtime.products.bombs();
-            System.out.printf("hawaiian fountain: %.3g kg thrown, %.3g deposited, %.3g splashed, %.3g airborne, %d patterns, %d passes, %d columns, "
-                    + "%d trajectories, %.1f MB largest pattern%n", b.launchedKg, b.depositedKg, b.splashedKg, b.airborneKg(), b.patterns, b.passes,
+            System.out.printf("hawaiian fountain: %.3g kg thrown, %.3g deposited, %.3g splashed, %.3g airborne, %d patterns, %d tables, %d passes, %d columns, "
+                    + "%d trajectories, %.1f MB largest pattern%n", b.launchedKg, b.depositedKg, b.splashedKg, b.airborneKg(), b.patterns, b.tables, b.passes,
                     b.columnsBooked, b.trajectories, b.largestPatternBytes / 1e6);
             save(g, runtime);
             close(g, runtime);
@@ -750,13 +750,18 @@ class TickGuardTest {
         me.alex4386.typhon.core.plumbing.ConduitState end = p.conduit(vent);
         me.alex4386.typhon.core.products.BombField b = runtime.products.bombs();
         System.out.printf("%s: %d segments opened, %d left; erupting %d of 1200 ticks; %.3g m³ effused, %d lava cells; %.3g kg thrown, %.3g deposited, "
-                + "%.3g splashed, %.3g airborne; %d patterns, %d passes, %d columns booked%n", g.scenario, segments,
+                + "%.3g splashed, %.3g airborne; %d patterns, %d tables, %d passes, %d columns booked%n", g.scenario, segments,
                 end == null ? 0 : end.segments().size(), erupting, effusedM3[0], field.stats().cells(), b.launchedKg, b.depositedKg, b.splashedKg,
-                b.airborneKg(), b.patterns, b.passes, b.columnsBooked);
+                b.airborneKg(), b.patterns, b.tables, b.passes, b.columnsBooked);
         if (!(b.launchedKg > 0)) throw new AssertionError("the fissure threw nothing: erupting " + erupting + " ticks");
         // its clots that pile up faster than they freeze go to the lava field: before the bombs phase shared its parts, the plan of
         // each new pattern took all of it, and nothing of a fissure's fountain landed
         if (field.stats().cells() == 0) throw new AssertionError("no lava: " + b.splashedKg + " kg splashed, " + b.patterns + " patterns");
+        // its ramparts grow while it plays: when a pass laid the pattern at each of the 61 source columns in turn, 5e5 kg of the
+        // 3e9 kg that did not coalesce was deposited in the 1200 ticks; booked a target column at a time, about a tenth is
+        double rest = b.launchedKg - b.splashedKg;
+        if (!(b.depositedKg > 0.01 * rest)) throw new AssertionError("the ramparts barely grew: " + b.depositedKg + " kg deposited of " + rest
+                + " not coalesced, " + b.passes + " passes, " + b.columnsBooked + " columns booked");
         save(g, runtime);
         close(g, runtime);
     }
