@@ -33,7 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The simulation never stalls a server tick. A world is run as a host runs it, with the real
  * {@code budget.tickMillis} (2 ms), through the scenarios a server meets: the default site living,
  * an eruption with lava, a large flow with radiant heat on receivers and wood beside it, an exact sprint, a coarse sprint with its write-back, a forecast, a new
- * volcano pre-aged as Gaia ages one, saves during a sprint, a reload, a maar's repeated explosions and a vent under the sea. The wall time of every
+ * volcano pre-aged as Gaia ages one, saves during a sprint, a reload, a maar's repeated explosions, a vent under the sea and a dike's flank
+ * fissure. The wall time of every
  * call the server thread makes into the runtime is recorded, and of every engine step inside a tick.
  *
  * <p>What each call may take is what the design gives it ({@link WorldRuntime#tick}, {@link WorldRuntime#serveAll}):
@@ -619,6 +620,7 @@ class TickGuardTest {
             save(g, runtime);
             close(g, runtime);
         });
+        scenarios.put("fissure eruption", this::fissure);
         scenarios.put("exact sprint", (g, world, io) -> {
             WorldRuntime runtime = open(g, world, io);
             WorldVolcano v = create(g, runtime, "Etna", 0, 0);
@@ -677,6 +679,86 @@ class TickGuardTest {
             save(g, runtime);
             close(g, runtime);
         });
+    }
+
+    /** The source's supply during the fissure scenario (m³/s), as {@code FissureTest}'s dike fissure. */
+    static final double FISSURE_SUPPLY_M3_PER_S = 100;
+    /** Blocks east of the summit where the fissure scenario's dike reaches the surface: a flank vent. */
+    static final int FISSURE_X = 40;
+
+    /**
+     * A flank fissure (products P10): a blade 600 m broad and 1.5 m open, from the deep source, reaches
+     * the ground 40 blocks east of the summit, striking along z, as {@code FissureTest}'s does. The
+     * plumbing opens it as a flank vent laid out in segments, solves them as slots, and its curtain
+     * of fountains goes through the launcher (ramparts, clots poured into the lava field). The host's
+     * part is played here: each tick it reads what the vent erupted and feeds the effused lava at each
+     * segment's columns by its share, as {@code FabricVolcano.stepLava} does, timed like a drain.
+     */
+    private void fissure(Guard g, TestWorld world, StoreIo io) throws IOException {
+        WorldRuntime runtime = open(g, world, io);
+        WorldVolcano v = create(g, runtime, "Etna", 0, 0);
+        v.settings.set(Settings.PLUMBING_SUPPLY, FISSURE_SUPPLY_M3_PER_S);
+        Plumbing p = v.plumbing;
+        // only the dike below reaches the surface
+        p.holdDikes = true;
+        g.ticks(runtime, 20);
+        p.source().overpressurePa(5e6);
+        double tipM = v.domain().scale.elevationM(world.surfaceY(FISSURE_X, 0) + 1) - 1;
+        boolean arrived = false;
+        for (int i = 0; i < 200 && !arrived; i++) {
+            // a dike's arrival is the plumbing's step, timed as one
+            arrived = g.time(g.name("dike arrives"), g.budget,
+                    () -> me.alex4386.typhon.core.plumbing.DikeArrival.arrive(p, FISSURE_X + 0.5, 0.5, tipM, 600, 1.5, Math.PI / 2));
+            // until the ground there has been read
+            if (!arrived) g.tick(runtime);
+        }
+        assertTrue(arrived, "the dike reached the surface");
+        me.alex4386.typhon.core.plumbing.ConduitState c = null;
+        for (me.alex4386.typhon.core.plumbing.ConduitState k : p.conduits()) if (!k.vent.equals(p.mainVent)) c = k;
+        assertTrue(c != null && c.segments().size() > 1, "the dike opened a flank fissure: " + c);
+        String vent = c.vent;
+        int segments = c.segments().size();
+        WorldVolcano.Vent at = v.vent(vent);
+        LavaField field = v.lava(vent, new LavaConfig(), at.x(), at.z());
+        double metresPerBlock = v.domain().scale.horizontalMetresPerBlock();
+        java.util.Set<Long> fed = new java.util.HashSet<>();
+        double[] effusedM3 = {0};
+        int erupting = 0;
+        for (int i = 0; i < 1200; i++) {
+            g.tick(runtime);
+            boolean now = g.time(g.name("lava feed"), Math.max(g.budget / 4, 100_000), () -> {
+                Plumbing.Poll poll = p.poll(vent);
+                me.alex4386.typhon.core.plumbing.ConduitState k = p.conduit(vent);
+                boolean on = k != null && k.system.erupting;
+                double supply = on ? poll.tick().vent().lavaM3PerS() + poll.tick().vent().domeM3PerS() : 0;
+                effusedM3[0] += supply * poll.seconds();
+                java.util.Set<Long> columns = new java.util.HashSet<>();
+                if (supply > 0) {
+                    me.alex4386.typhon.core.physics.Magma magma = k.magma() != null ? k.magma() : BASALT;
+                    for (me.alex4386.typhon.core.plumbing.ConduitState.Source s : k.sources(metresPerBlock)) {
+                        columns.add(((long) s.x() << 32) | (s.z() & 0xffffffffL));
+                        field.source(s.x(), s.z(), supply * s.share(), magma);
+                    }
+                }
+                for (long col : fed) if (!columns.contains(col)) field.source((int) (col >> 32), (int) col, 0, BASALT);
+                fed.clear();
+                fed.addAll(columns);
+                return on;
+            });
+            if (now) erupting++;
+        }
+        me.alex4386.typhon.core.plumbing.ConduitState end = p.conduit(vent);
+        me.alex4386.typhon.core.products.BombField b = runtime.products.bombs();
+        System.out.printf("%s: %d segments opened, %d left; erupting %d of 1200 ticks; %.3g m³ effused, %d lava cells; %.3g kg thrown, %.3g deposited, "
+                + "%.3g splashed, %.3g airborne; %d patterns, %d passes, %d columns booked%n", g.scenario, segments,
+                end == null ? 0 : end.segments().size(), erupting, effusedM3[0], field.stats().cells(), b.launchedKg, b.depositedKg, b.splashedKg,
+                b.airborneKg(), b.patterns, b.passes, b.columnsBooked);
+        if (!(b.launchedKg > 0)) throw new AssertionError("the fissure threw nothing: erupting " + erupting + " ticks");
+        // its clots that pile up faster than they freeze go to the lava field: before the bombs phase shared its parts, the plan of
+        // each new pattern took all of it, and nothing of a fissure's fountain landed
+        if (field.stats().cells() == 0) throw new AssertionError("no lava: " + b.splashedKg + " kg splashed, " + b.patterns + " patterns");
+        save(g, runtime);
+        close(g, runtime);
     }
 
     /** Effusion rate of the radiant scenario's flow (m³/s). */
