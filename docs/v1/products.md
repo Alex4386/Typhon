@@ -5383,7 +5383,7 @@ Performance only; no result changes, no ceiling raised, no stall added to the kn
     this code. How the timing task or a server should run the JVM is the owner's decision;
     the build is unchanged.
 
-Review fix round (2026-12-17):
+Review fix round (2026-12-17), P10 and P15 items:
 
 - Rafts: a full world merged a vent's first parcel into the world's nearest, of any volcano
   and scale. The merged parcel took the mass-weighted place and a blended metres per block.
@@ -5391,6 +5391,13 @@ Review fix round (2026-12-17):
   volcano and scale. Only where every vent holds one parcel (more vents afloat than the bound)
   does a new one merge into another vent's, of its volcano first, never of another scale.
   Test: `RaftsTest.aNewVentInAFullWorldKeepsItsPlaceAndAnotherVentMergesTwoOfItsOwn`.
+- A fissure's age (the contact time's bound and the age-limited freezing) was the walls'
+  history, `earlierHotS + restS + hotS`. That history runs on the conduction clock, which
+  `speed.heatConduction` and `speed.plumbing` scale, and lumping a stopped flow drops time.
+  So the age could go back after an eruption, and a faster conduction ended the hot start
+  sooner in world time. Now `ConduitState.heldS`: the plumbing's flow step, every step, only
+  growing; saved as `heldS`. Tests: `ConduitWallTest.theConduitsAgeOnlyGrowsWhenItsWallHistoryIsLumped`,
+  `GuidedFissureTest.aFissuresAgeRunsOnTheWorldsClockWhateverTheConductionSpeed`.
 
 ### P16: domes emerge in `LavaField`
 

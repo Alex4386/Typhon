@@ -69,6 +69,22 @@ class ConduitWallTest {
     }
 
     @Test
+    void theConduitsAgeOnlyGrowsWhenItsWallHistoryIsLumped() {
+        // flow 1000 s, rest 10 000 s, flow 50 s, stop: the walls' lumped history drops time, the age does not
+        ConduitState c = conduit();
+        double last = c.ageS();
+        double[][] steps = {{1000, 0}, {0, 10_000}, {50, 0}, {0, 100}};
+        for (double[] step : steps) {
+            c.aged(step[0] + step[1]);
+            if (step[0] > 0) c.heated(step[0], 0, false);
+            else c.rested(step[1]);
+            assertTrue(c.ageS() >= last, "the age goes back: " + c.ageS() + " after " + last);
+            last = c.ageS();
+        }
+        assertEquals(1000 + 10_000 + 50 + 100, c.ageS(), 1e-9);
+    }
+
+    @Test
     void aFissureWallCoolsBackToo() {
         ConduitState c = conduit();
         c.segments.add(new Segment(2, 0.5, 40, 300, 1));

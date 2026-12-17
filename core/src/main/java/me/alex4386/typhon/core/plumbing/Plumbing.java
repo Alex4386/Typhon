@@ -2904,6 +2904,7 @@ public final class Plumbing {
             }
             if (r.ended()) ended(c, env, domain);
             double erupting = r.eruptingS();
+            c.aged(dtS); // the magma's own clock: its transit and contact are on it
             c.heated(erupting * conductionS / dtS, conductionS * (1 - erupting / dtS), !c.system.erupting); // the walls heat while it flows
             if (erupting > 0) {
                 c.quietS = 0;

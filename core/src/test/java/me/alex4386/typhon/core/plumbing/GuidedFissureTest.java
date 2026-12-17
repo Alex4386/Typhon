@@ -81,6 +81,25 @@ class GuidedFissureTest {
     }
 
     @Test
+    void aFissuresAgeRunsOnTheWorldsClockWhateverTheConductionSpeed() {
+        // its transit L / u is on the flow's clock: the hot start must end at the same world time under a faster conduction
+        double[] ages = new double[2];
+        for (int run = 0; run < 2; run++) {
+            PlumbingRig rig = rig();
+            if (run == 1) rig.settings.set(me.alex4386.typhon.core.settings.Settings.SPEED_HEAT_CONDUCTION, 10);
+            Plumbing p = rig.plumbing;
+            p.mode(ControlMode.GUIDED);
+            Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.HAWAIIAN, null, Double.NaN, 3600,
+                    Plumbing.defaultSupply());
+            assertNotNull(start.conduit(), "feasible: " + start.solution());
+            rig.run(30, 60);
+            ages[run] = start.conduit().ageS();
+        }
+        assertTrue(ages[0] >= 29 * 60 && ages[0] <= 30 * 60, "the world's time since it opened: " + ages[0]);
+        assertEquals(ages[0], ages[1], 1e-6, "not scaled by speed.heatConduction");
+    }
+
+    @Test
     void aManualStartOnAFissureVentOpensSegmentsOfTheUsersPipe() {
         PlumbingRig rig = rig();
         ConduitState c = rig.plumbing.open("main", 0, PlumbingRig.VENT_Y, 0, Plumbing.FeedChoice.MANUAL);

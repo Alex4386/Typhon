@@ -45,6 +45,11 @@ public final class ConduitState implements MagmaFeed {
      * and the present flow's start, or since the last flow ended. See {@link #heated}, {@link #rested} and {@link #wallFactor}.
      */
     public double hotS, earlierHotS, restS;
+    /**
+     * How long the conduit has held magma (s, on the flow clock, the one its transit L / u is on): every flow and rest
+     * since it opened. It only grows. See {@link #aged} and {@link #ageS}.
+     */
+    public double heldS;
     public double crustDensityKgPerM3;
     /** Wall-rock temperature along the conduit when it opened (°C). */
     public double wallC;
@@ -250,12 +255,19 @@ public final class ConduitState implements MagmaFeed {
         return Math.max(0, f.applyAsDouble(t) - f.applyAsDouble(t + restS) + f.applyAsDouble(t + restS + earlierHotS));
     }
 
+    /** Advances how long the conduit has held magma by a step of the flow clock ({@code dtS}, the step its transit is on). */
+    void aged(double dtS) {
+        if (dtS > 0) heldS += dtS;
+    }
+
     /**
-     * How long the conduit has held magma (s, on the conduction clock): every flow and every rest since it opened. The
-     * magma that fills a new fissure is as hot as it came, and a slot's magma cools only over the time it has met the walls.
+     * How long the conduit has held magma (s, on the flow clock): every flow and every rest since it opened. The magma
+     * that fills a new fissure is as hot as it came, and a slot's magma cools only over the time it has met the walls.
+     * Not the walls' clock: their history runs on the conduction clock, which {@code speed.heatConduction} and
+     * {@code speed.plumbing} scale, and a lumped history drops time.
      */
     double ageS() {
-        return earlierHotS + restS + hotS;
+        return heldS;
     }
 
     /** Heat conducted into the wall per area (W/m²) after the walls' heating history ({@link #wallFactor}). */
@@ -681,6 +693,7 @@ public final class ConduitState implements MagmaFeed {
         o.addProperty("hotS", hotS);
         o.addProperty("earlierHotS", earlierHotS);
         o.addProperty("restS", restS);
+        o.addProperty("heldS", heldS);
         o.addProperty("crustDensityKgPerM3", crustDensityKgPerM3);
         o.addProperty("wallC", wallC);
         o.addProperty("closed", closed);
@@ -719,7 +732,7 @@ public final class ConduitState implements MagmaFeed {
         return o;
     }
 
-    static final String[] KEYS = {"vent", "x", "y", "z", "feed", "dike", "lengthM", "radiusM", "quietS", "hotS", "earlierHotS", "restS", "crustDensityKgPerM3", "wallC", "closed",
+    static final String[] KEYS = {"vent", "x", "y", "z", "feed", "dike", "lengthM", "radiusM", "quietS", "hotS", "earlierHotS", "restS", "heldS", "crustDensityKgPerM3", "wallC", "closed",
             "held", "erupting", "eruptionElapsedS", "eruptionM3", "eruptedM3", "manual", "guided", "strikeRad", "segments", "record",
             "collapsed"};
 
@@ -731,6 +744,7 @@ public final class ConduitState implements MagmaFeed {
         hotS = Json.number(o, "hotS");
         earlierHotS = Json.number(o, "earlierHotS");
         restS = Json.number(o, "restS");
+        heldS = Json.number(o, "heldS");
         crustDensityKgPerM3 = Json.number(o, "crustDensityKgPerM3");
         wallC = Json.number(o, "wallC");
         closed = Json.bool(o, "closed");
