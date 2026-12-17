@@ -136,7 +136,7 @@ public final class MagmaSystem {
                 continue;
             }
             double plug = feed.plugPa();
-            if (now == null || now.drainM3PerS <= 0 || now.ascentSpeedMPerS < in.freezingSpeedMPerS() && !feed.heldOpen()
+            if (now == null || now.drainM3PerS <= 0 || now.ascentSpeedMPerS < in.freezingSpeedMPerS(feed.slotAgeS()) && !feed.heldOpen()
                     || !erupting && plug == plug && feed.overpressurePa() < plug) {
                 if (erupting) {
                     erupting = false;

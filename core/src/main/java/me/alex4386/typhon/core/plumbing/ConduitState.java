@@ -250,6 +250,14 @@ public final class ConduitState implements MagmaFeed {
         return Math.max(0, f.applyAsDouble(t) - f.applyAsDouble(t + restS) + f.applyAsDouble(t + restS + earlierHotS));
     }
 
+    /**
+     * How long the conduit has held magma (s, on the conduction clock): every flow and every rest since it opened. The
+     * magma that fills a new fissure is as hot as it came, and a slot's magma cools only over the time it has met the walls.
+     */
+    double ageS() {
+        return earlierHotS + restS + hotS;
+    }
+
     /** Heat conducted into the wall per area (W/m²) after the walls' heating history ({@link #wallFactor}). */
     double wallLossWPerM2() {
         return wallFactor(this::wallLossWPerM2);
@@ -389,7 +397,11 @@ public final class ConduitState implements MagmaFeed {
      * flow over its cross-section.</li>
      * <li>The magma's superheat over the solidus falls along the conduit as e^(−NTU), NTU = h A / (ρ c Q_i)
      * with h from the mean Nusselt number of a slot, max(7.54, 1.849 Gz^(1/3)) on the hydraulic
-     * diameter 2w (heat-exchanger form; Shah &amp; London 1978). Its viscosity is that of the magma at
+     * diameter 2w (heat-exchanger form; Shah &amp; London 1978). Written on the time the magma at the top
+     * has met the walls, τ: NTU = Nu k τ / (ρ c w²), Gz = (2w)² / (κ τ). τ is its transit L / u once the
+     * conduit has held magma that long ({@link #ageS}), else that age: the magma that filled the fissure
+     * came in hot, and the cooling builds up to the steady one over the transit (a hot start relaxes to
+     * the steady state so in Taylor-West &amp; Llewellin 2025). Its viscosity is that of the magma at
      * the log-mean superheat, with the crystals of that temperature; the split is solved again with
      * it, a few passes (Wylie et al. 1999).</li>
      * <li>At the top, advection gives the wall the local Nusselt number, max(7.54, 1.233 Gz^(1/3)),
@@ -407,7 +419,7 @@ public final class ConduitState implements MagmaFeed {
         if (m == null || segments.isEmpty() || !(dtS > 0)) return false;
         int before = segments.size(), n = segments.size();
         double rho = m.density();
-        double[] top = split(m, fluxM3PerS);
+        double[] top = split(m, fluxM3PerS, ageS());
         double[] rate = new double[n];
         for (int i = 0; i < n; i++) {
             Segment s = segments.get(i);
@@ -427,9 +439,10 @@ public final class ConduitState implements MagmaFeed {
 
     /**
      * The split of {@code fluxM3PerS} between the segments (see {@link #flow}): sets each segment's
-     * fluidity, and returns the heat its flow gives the wall at its top (W/m²).
+     * fluidity, and returns the heat its flow gives the wall at its top (W/m²). {@code ageS} is how long
+     * the conduit has held magma; infinite for the steady split.
      */
-    private double[] split(Magma m, double fluxM3PerS) {
+    private double[] split(Magma m, double fluxM3PerS, double ageS) {
         int n = segments.size();
         double solidus = PhaseModel.solidusC(m.silicaWt(), m.waterWt()), superheat = Math.max(0, m.temperatureC() - solidus);
         double rho = m.density(), length = Math.max(1, lengthM);
@@ -448,10 +461,12 @@ public final class ConduitState implements MagmaFeed {
                     fluidity[i] = s.fluidity;
                     continue;
                 }
-                double graetz = u * hydraulic * hydraulic / (KAPPA * length);
+                // the magma at the top has met the walls for its transit, or for as long as the conduit has held magma
+                double contact = Math.max(1, Math.min(length / u, ageS));
+                double graetz = hydraulic * hydraulic / (KAPPA * contact);
                 double mean = Math.max(SLOT_NUSSELT, SLOT_LEVEQUE_MEAN * Math.cbrt(graetz));
                 double local = Math.max(SLOT_NUSSELT, SLOT_LEVEQUE_LOCAL * Math.cbrt(graetz));
-                double ntu = mean * CONDUCTIVITY * length / (rho * MagmaBudget.MAGMA_SPECIFIC_HEAT * u * w * w);
+                double ntu = mean * CONDUCTIVITY * contact / (rho * MagmaBudget.MAGMA_SPECIFIC_HEAT * w * w);
                 top[i] = local * CONDUCTIVITY * superheat * Math.exp(-ntu) / hydraulic;
                 double meanC = solidus + superheat * (ntu > 1e-9 ? -Math.expm1(-ntu) / ntu : 1);
                 Magma cooled = new Magma(m.silicaWt(), meanC, m.waterWt(), m.co2Wt(), m.sulfurWt(),
@@ -465,8 +480,9 @@ public final class ConduitState implements MagmaFeed {
 
     /**
      * Sets the pipe the conduit carries as for a flow it is sized for: as {@link #size(double)}, with
-     * each segment's magma cooled as that flow cools it ({@link #flow}'s split, solved again with the
-     * widths, a few passes). The segments then carry that flow under the pipe's pressure gradient.
+     * each segment's magma cooled as that flow cools it ({@link #flow}'s split at the conduit's age, solved
+     * again with the widths, a few passes). The segments then carry that flow under the pipe's pressure
+     * gradient. A fissure that opens now is sized as hot as its magma came, as the style solver lays it.
      */
     void size(double r, double fluxM3PerS) {
         Magma m = feed == null ? null : feed.magma();
@@ -475,7 +491,7 @@ public final class ConduitState implements MagmaFeed {
             return;
         }
         for (int pass = 0; pass < SIZE_PASSES; pass++) {
-            split(m, fluxM3PerS);
+            split(m, fluxM3PerS, ageS());
             size(r);
         }
     }
@@ -562,6 +578,11 @@ public final class ConduitState implements MagmaFeed {
     double wallHeatJ(Segment s, double eruptingS) {
         if (s != null) return planeWallLossWPerM2(s) * 2 * s.lengthM * lengthM * eruptingS;
         return wallLossWPerM2() * 2 * Math.PI * radiusM * lengthM * eruptingS;
+    }
+
+    @Override
+    public double slotAgeS() {
+        return segments.isEmpty() ? Double.POSITIVE_INFINITY : ageS();
     }
 
     @Override

@@ -45,6 +45,15 @@ public interface MagmaFeed {
         return Double.POSITIVE_INFINITY;
     }
 
+    /**
+     * How long the fissure's slots have held magma (s): its magma cools only over the time it has met the walls
+     * ({@link me.alex4386.typhon.core.physics.ConduitInput#freezingSpeedMPerS(double)}). Infinite for a pipe, whose
+     * freezing is the steady one.
+     */
+    default double slotAgeS() {
+        return Double.POSITIVE_INFINITY;
+    }
+
     /** A user holds the conduit open: the freezing end criterion is not applied to it. */
     default boolean heldOpen() {
         return false;

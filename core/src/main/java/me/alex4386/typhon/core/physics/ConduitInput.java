@@ -33,11 +33,29 @@ public record ConduitInput(double lengthM, double radiusM, double crustDensityKg
      * take the same form for both), the slot that freezes last; its rise speed is {@link VentOutput#ascentSpeedMPerS}.
      */
     public double freezingSpeedMPerS() {
+        double a = freezingHalfWidthM();
+        return config.criticalGraetz * config.thermalDiffusivityM2PerS * lengthM / (a * a);
+    }
+
+    /**
+     * As {@link #freezingSpeedMPerS()}, for magma that has met the walls for at most {@code ageS}: the Graetz number on
+     * the time of contact, a² / (κ min(L / u, age)). Until the age reaches a² / (κ Gz_c) no rise speed freezes it (0),
+     * after that the steady speed does. A fissure fills with magma as hot as it came, so it freezes only once that
+     * magma has had the time to cool.
+     */
+    public double freezingSpeedMPerS(double ageS) {
+        double a = freezingHalfWidthM();
+        if (config.criticalGraetz * config.thermalDiffusivityM2PerS * ageS < a * a) return 0;
+        return config.criticalGraetz * config.thermalDiffusivityM2PerS * lengthM / (a * a);
+    }
+
+    /** The distance heat crosses to freeze the conduit (m): a pipe's radius, a fissure's widest slot's half width. */
+    private double freezingHalfWidthM() {
         double a = radiusM;
         if (slotted()) {
             a = 0;
             for (double w : fissure.widthsAt(radiusM)) a = Math.max(a, w / 2);
         }
-        return config.criticalGraetz * config.thermalDiffusivityM2PerS * lengthM / (a * a);
+        return a;
     }
 }
