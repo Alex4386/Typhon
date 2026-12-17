@@ -166,7 +166,8 @@ The research was written at `a81a3c0`. Corrections, checked at `bd60e593`:
   Fabric game tests with the mod and vanilla-compat. Never loosen a test, shorten simulated time
   or raise a `TickGuardTest` ceiling to pass.
 - Fabric game tests: delete `fabric/build/run/gameTest/world` before a run. A test whose products
-  outlive it runs in a dimension of its own (`typhon-test:fissure` shows how).
+  outlive it runs in a dimension of its own (`typhon-test:fissure` shows how; the dimensions are in
+  the gametest data's `flat_all_dimensions` preset).
 
 ## Groundwork
 
@@ -3939,6 +3940,33 @@ Found on the way, in engines this step did not touch (not fixed):
   ("deposits that end below their start"). The writer saves a column the reader refuses. It came
   with the fissure's fallout and is gone with the fix, but the writer still allows it.
 - `magmaIsDrawnHeldBreachesAndSurvivesAReload` leaves `effects.breach` at 0 for the world.
+
+Game tests in dimensions of their own (2026-12-17, owner decision, a precaution).
+
+The other tests that keep world state for long now run in a dimension of their own as well. Each is
+a copy of the flat overworld in the same preset:
+
+- `typhon-test:eruption`: `volcanoIsCreatedEruptsIsSentAndSaved` (an eruption, a save and a reopen).
+- `typhon-test:lava`: `lavaIsPlacedHeldAndFreezes` (lava, its region files, a close and a reopen).
+- `typhon-test:heat`: `theGroundIsReadInBulkAndHeated` (heat in the ground, groundwater, gas).
+- `typhon-test:magma`: `magmaIsDrawnHeldBreachesAndSurvivesAReload` (magma, a reopen, and the
+  `effects.breach` it leaves set).
+- `typhon-test:radiant`: `RadiantHeatGameTest` (a vent's lava and its heat).
+- `typhon-test:guided`: `theCommandTreeIsRegisteredWhole` (a guided start).
+
+The tests that only alter blocks, draw displays or read settings stay in the overworld.
+
+Two changes in the tests came with the move:
+
+- The eruption test's save-directory check takes the dimension's own folder, not the overworld's.
+- In its own dimension the heat test found no groundwater patch at once: the patch is claimed and
+  derived within the groundwater's budget. In the overworld another test's patch was often there
+  already. The test now waits for it in wall time (up to 20 s), as it waits for its other budgeted
+  reads. The assertion is unchanged.
+
+Runs on fresh worlds, all 41 tests each: mod mode twice (about 20 s each), vanilla-compatibility
+mode twice (about 20 s each). The 34 tests left in the overworld run as one batch; each of the
+seven others is a batch of its own.
 
 ### P13: PDC effects and display
 
