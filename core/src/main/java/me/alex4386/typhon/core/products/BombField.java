@@ -819,10 +819,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             if (key != null) v.want[l] = key;
             // the clots that pile up faster than they freeze through flow from where they land as one: they go to the lava
             // now, at the vent's columns (flag: not at the ring they land on, and not a flight later). The rest is booked by
-            // the passes. Until the launch's pile-up table is ready the mass waits unsplit; its pass splits it.
+            // the passes, by the newest pile-up table worked out. Until the launch has one the mass waits unsplit; its pass splits it.
             double thrown = kg[l] * dtS, lava = 0;
             Pile pile = v.pile[l];
-            if (pile != null && pile.pattern == v.pattern[l] && v.magma != null) {
+            if (pile != null && pile.pattern.key.metresPerBlock == v.metresPerBlock && v.magma != null) {
                 lava = thrown * pile.share(kg[l]);
                 if (lava > 0 && !splash(v, pile, lava, v.magma)) lava = 0;
             }
@@ -1065,8 +1065,18 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         for (int l = 0; l < LAUNCHES; l++) {
             if (budget.spent()) continue;
             long t0 = System.nanoTime();
-            plan(v, l, budget);
-            if (l != BLAST && !budget.spent()) pile(v, l, budget);
+            // the three stages share what is left, each that has work an equal part: where a launch's inputs move faster than a
+            // pattern takes, a new plan began as each ended, and its pile-up table and passes never ran
+            boolean books = v.pass[l] != null || v.waitingKg[l] > 0 && (l == BLAST ? v.pattern[l] != null : v.pile[l] != null);
+            boolean piles = l != BLAST && (v.piling[l] != null || v.pattern[l] != null && (v.pile[l] == null || v.pile[l].pattern != v.pattern[l]));
+            StepBudget part = budget.part(1.0 / (1 + (piles ? 1 : 0) + (books ? 1 : 0)));
+            plan(v, l, part);
+            budget.work((int) Math.min(Integer.MAX_VALUE, part.units()));
+            if (l != BLAST && !budget.spent()) {
+                part = budget.part(books ? 0.5 : 1);
+                pile(v, l, part);
+                budget.work((int) Math.min(Integer.MAX_VALUE, part.units()));
+            }
             long t1 = System.nanoTime();
             planNanos += t1 - t0;
             if (!budget.spent()) book(v, l, clockS, budget);
@@ -1499,10 +1509,13 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         if (!rolls(v, budget)) return;
         Pass pass = v.pass[l];
         if (pass == null) {
-            Pattern pattern = v.pattern[l];
-            if (pattern == null || !(v.waitingKg[l] > 0)) return;
             Pile pile = l == BLAST ? null : v.pile[l];
-            if (l != BLAST && (pile == null || pile.pattern != pattern)) return; // the pile-up table comes first ({@link #pile})
+            // the pile-up table comes first ({@link #pile}); one of another scale lays nothing
+            if (l != BLAST && (pile == null || pile.pattern.key.metresPerBlock != v.metresPerBlock)) return;
+            // by the newest pattern that has its pile-up table: where the launch's inputs move faster than a table takes to
+            // work out, the newest pattern never had one, and nothing was booked (flag: a pattern a few quanta old)
+            Pattern pattern = pile != null ? pile.pattern : v.pattern[l];
+            if (pattern == null || !(v.waitingKg[l] > 0)) return;
             double seconds = Math.max(v.waitingS[l], 1e-9), kg = v.waitingKg[l];
             // the launch's mean rate over the span: what was split when thrown and what waits unsplit, split now at that rate
             double rate = (kg + v.waitingLavaKg[l]) / seconds;
