@@ -55,7 +55,9 @@ public class RadiantHeatGameTest {
         return source != null && source.is(RADIANT_HEAT);
     }
 
-    @GameTest(maxTicks = 400)
+    // In a dimension of its own (a copy of the flat overworld, in the gametest data's flat_all_dimensions
+    // preset), as the fissure test: its vent's lava and the heat it leaves in the ground outlive it.
+    @GameTest(maxTicks = 400, dimension = "typhon-test:radiant")
     public void lavaBurnsAMobAndLightsAPlankBesideIt(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         MinecraftServer server = level.getServer();

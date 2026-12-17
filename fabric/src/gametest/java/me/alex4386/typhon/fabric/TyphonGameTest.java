@@ -30,7 +30,10 @@ import java.nio.file.Path;
 
 /** Runs on a real headless server ({@code ./gradlew :fabric:runGameTest}): the mod loads and its server half works. */
 public class TyphonGameTest {
-    @GameTest
+    // In a dimension of its own (a copy of the flat overworld, in the gametest data's flat_all_dimensions
+    // preset), as the fissure test: its eruption's products outlive it, and its reopen of the
+    // dimension would drop what the other tests of the batch left waiting.
+    @GameTest(dimension = "typhon-test:eruption")
     public void volcanoIsCreatedEruptsIsSentAndSaved(GameTestHelper helper) throws IOException {
         ServerLevel level = helper.getLevel();
         MinecraftServer server = level.getServer();
@@ -61,7 +64,8 @@ public class TyphonGameTest {
                 && !world.loaded((x >> 4) + 4000, y >> 4, z >> 4), "sections: loaded here, not above the world, not far away");
         // a fresh test world (after `clean`) has no region folder before its first save, so the path is checked too
         helper.assertTrue(Files.isDirectory(world.saveDirectory().resolve("region"))
-                        || world.saveDirectory().normalize().endsWith(Path.of("dimensions", "minecraft", "overworld")),
+                        || world.saveDirectory().normalize().endsWith(Path.of("dimensions", level.dimension().identifier().getNamespace(),
+                                level.dimension().identifier().getPath())),
                 "the save directory is the one holding the dimension's region folder: " + world.saveDirectory());
         BlockKind floor = world.kind(x, y, z);
         helper.assertTrue(floor != BlockKind.AIR && floor != BlockKind.WATER, "the vent floor is solid, it is " + floor);
@@ -258,7 +262,10 @@ public class TyphonGameTest {
      * A splash of basalt on a real level: shown as lava, held still by the mixins, frozen to rock.
      * It is kept in the world's store: it survives the dimension closing, and reconciles with the blocks.
      */
-    @GameTest
+    // In a dimension of its own (a copy of the flat overworld, in the gametest data's flat_all_dimensions
+    // preset), as the fissure test: its lava, its stored cells and the heat they leave outlive
+    // it, and it closes and reopens the dimension.
+    @GameTest(dimension = "typhon-test:lava")
     public void lavaIsPlacedHeldAndFreezes(GameTestHelper helper) throws IOException {
         ServerLevel level = helper.getLevel();
         MinecraftServer server = level.getServer();
@@ -473,7 +480,10 @@ public class TyphonGameTest {
     }
 
     /** The subsurface step: bulk reads and climate as the engines get them, the new ground kinds, heat under a volcano, the debug reports. */
-    @GameTest
+    // In a dimension of its own (a copy of the flat overworld, in the gametest data's flat_all_dimensions
+    // preset), as the fissure test: the heat it puts in the ground outlives its volcano, with
+    // the groundwater patch and the gas it brings.
+    @GameTest(dimension = "typhon-test:heat")
     public void theGroundIsReadInBulkAndHeated(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         MinecraftServer server = level.getServer();
@@ -594,6 +604,9 @@ public class TyphonGameTest {
         server.getCommands().performPrefixedCommand(source, "typhon debug cell at " + x + " " + y + " " + z);
 
         // groundwater and gas: a patch over the heat, fed by the cave observer's reads; simulated only
+        // the patch is claimed and derived within the groundwater's budget, a part each tick: waited for in wall time.
+        // (In the shared overworld another test's patch was often there already.)
+        pumpUntil(volcano.in, () -> runtime.water.patchCount() > 0, 20_000);
         helper.assertTrue(runtime.water.patchCount() > 0, "the heat brought a groundwater patch");
         // the walk may be over already: it began when the heat brought the patch
         runtime.gas.injectSurface(x, z, me.alex4386.typhon.core.gas.GasSpecies.CO2, 5000, volcano.core.uid());
@@ -649,7 +662,10 @@ public class TyphonGameTest {
      * pressurised body that flows into a hole dug beside it, and a world that still holds it after
      * a restart, with what the magma and the players did meanwhile.
      */
-    @GameTest
+    // In a dimension of its own (a copy of the flat overworld, in the gametest data's flat_all_dimensions
+    // preset), as the fissure test: its magma is in the world's cells, it closes and reopens
+    // the dimension, and it leaves effects.breach set for the world.
+    @GameTest(dimension = "typhon-test:magma")
     public void magmaIsDrawnHeldBreachesAndSurvivesAReload(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         MinecraftServer server = level.getServer();
@@ -1714,7 +1730,9 @@ public class TyphonGameTest {
         helper.succeed();
     }
 
-    @GameTest
+    // In a dimension of its own (a copy of the flat overworld, in the gametest data's flat_all_dimensions
+    // preset), as the fissure test: it starts a guided eruption, whose products may outlive it.
+    @GameTest(dimension = "typhon-test:guided")
     public void theCommandTreeIsRegisteredWhole(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         MinecraftServer server = level.getServer();
