@@ -2861,6 +2861,53 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     `ConduitWallTest`, `ConduitRecordTest`, `ConduitTest`, `MagmaSystemTest`, `StyleSolverTest`,
     `PlumbingControlTest`, `VentPondTest`, `VentRetirementTest`, `VisualFeedTest`: all pass. The
     whole `:core:test`, the tick guard and the game tests were not run.
+- Tick guard "fissure eruption" (owner approved 2026-12-17, step "tickguard-fissure"):
+  - The scenario: a blade 600 m broad and 1.5 m open reaches the ground 40 blocks east of the
+    summit (`DikeArrival`, a test helper; the dike is made as `FissureTest` makes it). The source
+    is at 5 MPa with a supply of 100 m³/s. The flank vent opens as 15 segments solved as slots.
+    The test feeds the effused lava at each segment's columns as `FabricVolcano.stepLava` does.
+    1200 ticks at 3.6 s, then a save. Same ceilings as the other scenarios.
+  - Found: nothing of the fountain landed. 7.7e9 kg thrown, 0 deposited, 0 splashed.
+    - A fissure's launch inputs move a quantum (`BUCKET`) every 100–300 ticks. Each new pattern
+      takes about that long to plan. The plan took all of the bombs phase, so the pile-up table
+      (61 columns × 3900 entries, two phases) never got any, and no pass started.
+  - Fixed (`BombField.planAndBook`, `book`):
+    - The plan, the pile-up table and the passes share what is left of the phase, an equal part
+      to each that has work.
+    - A pass is booked by the newest pattern that has its table, which may be a few quanta old
+      (flag). The clots thrown are split by that table too. A table of another scale lays nothing.
+    - Both are in the thresholds table.
+    - Now: about 5.5e9 of 8.7e9 kg goes to the lava field as coalesced clots (2800 lava cells).
+      The scenario asserts there is lava.
+  - Not fixed, left to the owner: the ramparts hardly grow. Only 5e5 kg is deposited in the
+    1200 ticks, and no pass finishes.
+    - A pass lays the pattern at every source column: 61 × 3900 = 239,000 entries. The passes get
+      about 3 entries a call, so one pass would take thousands of ticks.
+    - Fixing it needs the pattern summed over the sources once per table (as the table's first
+      phase does for the molten clots), so a pass books each column once. That changes how
+      P10's booking works, so it was not done here.
+    - The crater scenario "hawaiian fountain" also ends with 0 passes and most of its mass still
+      in the air, with and without this change (9.6 MB pattern).
+  - Also fixed: `QuartzSolubility`'s table took 80 bisections a degree in its static
+    initialiser. Its first use is inside a tick (`Hydrothermal.face`), and it stalled the water
+    engine 9 ms. It now takes Newton steps inside the same bracket: 3,900 evaluations instead of
+    26,500, the table the same to 1e-14.
+  - Results, six measured runs of this scenario on this machine: two pass, four fail.
+    - The overruns move from run to run: the plumbing step (4–8.7 ms, stacks in the slot solves
+      and in the unbudgeted tail of a conduit's step), the water engine (7.7 ms in
+      `WaterPatch.allocate`), the save (`LavaCells.write` and `WaterLayer.snapshot`, one region a
+      piece, up to 15 ms) and ticks with no stack.
+    - The tail of a conduit's step runs after its budget: its environment, the launch and the
+      segments' split each took up to about 1.5 ms once.
+    - "hawaiian fountain" overran too (12.5 ms, one tick, no stack), with and without the change.
+    - So most overruns are jitter on this machine. The save's one-region pieces are the
+      repeatable one; P29 reported it too. They are in the store and lava code, not touched here.
+  - Tests: the products, bombs, crater, phreatomagmatic, sea-pass, submerged, hydrothermal, seal,
+    plumbing-events, visual-protocol and edifice tests in `:core:test` pass (231 tests).
+    `:core:longTest`: `PlumbingEdificeTest` and `GuidedFissureTest` give the same numbers as
+    before (Baugur 39.2 against 1.7, coalesced 0.000 against 0.112); Mauna Ulu still fails at 17.8
+    against 1.6, as before. The whole `:core:test`, the other tick-guard scenarios and the game
+    tests were not run.
 
 ### P11: PDC dense layer
 
