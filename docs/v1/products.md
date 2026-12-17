@@ -5440,6 +5440,9 @@ Step bugs (2026-12-17), owner decision: three bugs.
     F = (√(1 + μ_r²) + μ_r)² (Townend 2003, eq. 3.7; read). Flagged in the thresholds
     table: the papers fit μ 0.6–1.0, we take μ_r, what the model's own slips leave.
   - The same run now tracks about 66 000 cells and stays there to hour 400.
+  - `MaarLandformTest` (long, run alone) now finishes both runs, with no out of memory. It
+    still fails its first assertion (no explosions, P14e, owner decision as before). The
+    standing-water run: 0 explosions, liquid water 7.2 kg per kg of solids.
   - Test: `SeismicityGrowthTest`, a cone growing 300 m over wet gravel. The cascade ends,
     no tracked cell lies beyond the reach of the cone's load, and nothing grows once the
     cone stops. With the old term it fails (the cascade never ends).
