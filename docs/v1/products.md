@@ -5383,6 +5383,15 @@ Performance only; no result changes, no ceiling raised, no stall added to the kn
     this code. How the timing task or a server should run the JVM is the owner's decision;
     the build is unchanged.
 
+Review fix round (2026-12-17):
+
+- Rafts: a full world merged a vent's first parcel into the world's nearest, of any volcano
+  and scale. The merged parcel took the mass-weighted place and a blended metres per block.
+  Now the vent with the most parcels merges its two nearest, and the new one keeps its place,
+  volcano and scale. Only where every vent holds one parcel (more vents afloat than the bound)
+  does a new one merge into another vent's, of its volcano first, never of another scale.
+  Test: `RaftsTest.aNewVentInAFullWorldKeepsItsPlaceAndAnotherVentMergesTwoOfItsOwn`.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.

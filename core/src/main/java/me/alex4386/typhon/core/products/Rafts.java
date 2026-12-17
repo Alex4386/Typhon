@@ -36,7 +36,9 @@ import java.util.Map;
  * booked as {@code PUMICE} on that column, dry. No loaded chunk is needed.</li>
  * <li>Bounds: parcels of one vent in one {@link #CELL} × {@link #CELL} cell merge by mass; past {@link #MAX_PARCELS} parcels
  * of one vent, a new one merges into the nearest of them; past {@link #MAX_WORLD_PARCELS} in the world, into its vent's
- * nearest, else the world's nearest. Merging, never dropping. Rafts live for months, so the bounds are what holds the
+ * nearest. A vent with none yet makes room: the vent with the most parcels merges its two nearest. Only where every vent
+ * holds one parcel does a new one merge into another vent's nearest, of its volcano and scale first, never of another
+ * scale. Merging, never dropping. Rafts live for months, so the bounds are what holds the
  * store, the save and the display's work per tick.</li>
  * </ul>
  *
@@ -226,7 +228,7 @@ public final class Rafts {
         return kg;
     }
 
-    /** Puts a new parcel in: into the parcel of its vent in its cell, else its own, else (past the bound) into its vent's nearest. */
+    /** Puts a new parcel in: into the parcel of its vent in its cell, else its own, else (past the bounds) as the class comment says. */
     private void place(Parcel p) {
         CellKey key = cellOf(p);
         Parcel there = byCell.get(key);
@@ -237,8 +239,13 @@ public final class Rafts {
         }
         List<Parcel> ofVent = perVent.get(ventKey(p));
         int n = ofVent == null ? 0 : ofVent.size();
-        if (n >= MAX_PARCELS || parcels.size() >= MAX_WORLD_PARCELS) {
-            Parcel near = nearest(p, n > 0 ? ofVent : parcels);
+        if (n >= MAX_PARCELS || n > 0 && parcels.size() >= MAX_WORLD_PARCELS) {
+            absorb(nearest(p, ofVent), p);
+            capped++;
+            return;
+        }
+        if (parcels.size() >= MAX_WORLD_PARCELS && !makeRoom()) {
+            Parcel near = nearestAlike(p);
             if (near != null) {
                 absorb(near, p);
                 capped++;
@@ -248,6 +255,58 @@ public final class Rafts {
         parcels.add(p);
         perVent.computeIfAbsent(ventKey(p), k -> new ArrayList<>()).add(p);
         key(p);
+    }
+
+    /**
+     * The world is full and a vent with no parcel yet brings one: the vent with the most parcels merges its two nearest, so the
+     * new one keeps its own place, volcano and scale. False where every vent holds one parcel.
+     */
+    private boolean makeRoom() {
+        List<Parcel> most = null;
+        for (List<Parcel> ofVent : perVent.values()) if (most == null || ofVent.size() > most.size()) most = ofVent;
+        if (most == null || most.size() < 2) return false;
+        Parcel a = null, b = null;
+        double bestD = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < most.size(); i++) {
+            Parcel p = most.get(i);
+            for (int j = i + 1; j < most.size(); j++) {
+                Parcel q = most.get(j);
+                double d = (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z);
+                if (d < bestD) {
+                    bestD = d;
+                    a = p;
+                    b = q;
+                }
+            }
+        }
+        int i = parcels.indexOf(b);
+        remove(i);
+        if (i < cursor) cursor--;
+        absorb(a, b);
+        capped++;
+        return true;
+    }
+
+    /**
+     * Where every vent holds one parcel and the world is full (more vents afloat than the bound): the nearest parcel of the same
+     * volcano and scale, else of the same scale (flag: only there do two volcanoes' pumice merge). Null where none has its scale.
+     */
+    private Parcel nearestAlike(Parcel p) {
+        Parcel best = null, bestOfVolcano = null;
+        double bestD = Double.POSITIVE_INFINITY, bestOfVolcanoD = Double.POSITIVE_INFINITY;
+        for (Parcel q : parcels) {
+            if (q.metresPerBlock != p.metresPerBlock) continue;
+            double d = (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z);
+            if (d < bestD) {
+                bestD = d;
+                best = q;
+            }
+            if (q.uid == p.uid && d < bestOfVolcanoD) {
+                bestOfVolcanoD = d;
+                bestOfVolcano = q;
+            }
+        }
+        return bestOfVolcano != null ? bestOfVolcano : best;
     }
 
     private static String ventKey(Parcel p) {

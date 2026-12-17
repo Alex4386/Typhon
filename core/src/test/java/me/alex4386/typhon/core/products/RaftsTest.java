@@ -1,6 +1,7 @@
 package me.alex4386.typhon.core.products;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -277,6 +278,32 @@ class RaftsTest {
         s.rafts.offer(first, "v", 0.5, 400.5, 0.1, 5, clast(0.8), GLASS, Double.NaN, 70, MPB);
         assertEquals(Rafts.MAX_WORLD_PARCELS, s.rafts.size());
         assertEquals(1 + 5, s.rafts.parcels().get(0).totalKg(), 1e-9);
+        s.assertBooksClose();
+    }
+
+    @Test
+    void aNewVentInAFullWorldKeepsItsPlaceAndAnotherVentMergesTwoOfItsOwn() {
+        // volcano A's rafts fill the world's bound; volcano B's first parcel, far off and at another scale, stays its own
+        Sea s = new Sea();
+        s.windX = 0;
+        int vents = Rafts.MAX_WORLD_PARCELS / Rafts.MAX_PARCELS;
+        for (int v = 0; v < vents; v++)
+            for (int i = 0; i < Rafts.MAX_PARCELS; i++)
+                s.rafts.offer(1, "a" + v, 0.5 + Rafts.CELL * i, 0.5 + Rafts.CELL * 2 * v, 0.1, 1, clast(0.8), GLASS, Double.NaN, 70, MPB);
+        assertEquals(Rafts.MAX_WORLD_PARCELS, s.rafts.size());
+        s.rafts.offer(2, "b", 5000.5, 0.5, 0.1, 7, clast(0.8), GLASS, Double.NaN, 70, 1);
+        assertEquals(Rafts.MAX_WORLD_PARCELS, s.rafts.size(), "bounded");
+        double aKg = 0;
+        Rafts.Parcel b = null;
+        for (Rafts.Parcel q : s.rafts.parcels()) {
+            if (q.uid == 2) b = q;
+            else aKg += q.totalKg();
+            assertEquals(q.uid == 2 ? 1 : MPB, q.metresPerBlock, "no scale blended");
+        }
+        assertNotNull(b, "B keeps a parcel of its own");
+        assertEquals(5000.5, b.x(), 1e-12, "where it entered the water");
+        assertEquals(7, b.totalKg(), 1e-12);
+        assertEquals(Rafts.MAX_WORLD_PARCELS, aKg, 1e-9, "A's pumice stays A's, merged, never dropped");
         s.assertBooksClose();
     }
 
