@@ -4531,7 +4531,8 @@ Owner question from the review:
     computed peak; `StyleSolver`'s inflow scale and its "twice the optimum" use it too.
   - Water over a submerged rim: critical flow over a broad-crested weir (a textbook law) in place
     of `conduit.waterAccess`. Groundwater already flows in by Hvorslev's law
-    (`Groundwater.conduitInflowKgPerS`); that stays.
+    (`Groundwater.conduitInflowKgPerS`); that stays. Since P14e it is driven by the conduit's
+    pressure (`Aquifer`).
   - Explosions: the wet work owed per depth band of the wetted conduit, by the inflow each band
     takes. A band fires when it owes one explosion's energy (owed accumulator, no dice).
   - Crater: one model, reused by P17. It digs through `Geothermal.crater` (the FEATURE writes the
@@ -4683,7 +4684,7 @@ As built, P14c (2026-12-17): hosts, tick guard and the landform run.
   - On the default site's ground (high rock, the table near the datum) the conduit takes
     about 50 kg/s, mostly 500–800 m down. Hvorslev's inflow treats the conduit as an open
     hole: no magma pressure holds the water back at depth. The explosions there are deep
-    and contained.
+    and contained. Since P14e the magma's pressure holds it back (owner decision).
   - A manual conduit is 10 m wide, so one explosion is about 4.6e12 J. Its band needs
     weeks to months to owe one: at 3.6 s a tick no explosion fires within a scenario.
   - Owner decisions: the conduit's pressure against the inflow, and the explosion size
@@ -4729,7 +4730,8 @@ As built, P14 (2026-12-17): the step as a whole.
   - Constant-pressure or constant-volume mixing (Wohletz 1986). Decided 2026-12-17: the mix stays
     at constant pressure (owner: keep, verify). A constant-volume mix needs IF97 region 3 or
     IAPWS-95 and comes later.
-  - The conduit's pressure against Hvorslev's inflow at depth.
+  - The conduit's pressure against Hvorslev's inflow at depth. Decided 2026-12-17: the
+    conduit's pressure limits it (P14e).
 - Thresholds: `docs/ai/subsurface-design.md` 2.12, the rows marked "products P14".
 
 As built, P14d (2026-12-17): craters grow by many blasts.
@@ -4770,6 +4772,69 @@ As built, P14d (2026-12-17): craters grow by many blasts.
   to one widening. Its old "the same explosion under the floor makes no wider crater" now
   expects the crater widened by one step of eq. 12 (the owner's decision).
 - Thresholds: the rows on many blasts in `docs/ai/subsurface-design.md` 2.12.
+
+As built, P14e (2026-12-17): the conduit's pressure against the groundwater.
+
+- Owner decision: the magma's pressure limits Hvorslev's inflow at depth. Before, the
+  conduit took water as an open hole at the air's pressure.
+- Papers (D39): Lorenz 2003 (GeoLines 15, open, read in full): water reaches the magma where
+  it can flow in, explosions deepen with the cone of depression. No value taken from it.
+  Lorenz 1986 and Valentine & White 2012 not open (REQUESTS.md, **verify**).
+- The law (`physics/Aquifer`):
+  - Hvorslev's F = 2πL / asinh(L / 2r) with the head of the aquifer against the conduit's:
+    inflow = F/L · Σ K (Pw − Pm) dz / g over the samples where Pw > Pm.
+  - None where the magma's pressure is higher. Water pushed out is left out (flag).
+  - An open conduit gives the old law exactly (`ConduitAquiferTest`).
+- The magma's pressure (`physics/ConduitPressure`), built from `Conduit`'s lumped balance:
+  - Over the fragmentation level: the gas–clast mixture, (1 − φf) ρ g a metre.
+  - Under it: dP/dz = ρb(P) g + f, the bulk density with the bubbles exsolved at P and the
+    flow's wall friction. A conduit that does not flow: a static column on its feed.
+- Data and code:
+  - `Groundwater.conduitAquifer` samples the wetted ground (one a block row, at most 64).
+    `conduitInflowKgPerS` and `conduitWettedDepthM` are gone.
+  - `VentEnvironment.aquifer` carries the samples. Each conduit solve works out its own
+    inflow at its own pressure (`VentOutput.aquiferKgPerS`). So style searches, forecasts
+    and sprints see the inflow change with the pressure.
+  - `aquiferInflowKgPerS` and `aquiferDepthM` are those at the pressure now (one drain
+    solve a step, `Conduit.pressure`); `StyleSolver.Holds` compares by them as before.
+  - `Plumbing` withdraws `VentOutput.aquiferKgPerS` and shares the wet work out by each
+    sample's part of the inflow (`Aquifer.weight`).
+  - The water's confining pressure stays lithostatic at the mean depth of the inflow. The
+    conduit's own pressure there would be lower: an owner decision if it should change.
+- What the physics says now:
+  - Above the fragmentation level the mixture weighs about 0.25 ρ, under the water's
+    ρw. Water flows in only below d* = t ρw / (ρw − (1 − φf) ρ), about 3 t for basalt, t the
+    table's depth. As the table is drawn down, the inflow goes deeper (Lorenz's cone).
+  - Below the fragmentation level the coherent magma holds the water out, more so the
+    faster it flows. Waning, the friction falls and the inflow grows a little.
+  - A conduit fragmenting from its base holds the feed's pressure: overpressured, it takes
+    no water; waning, it does (`ConduitAquiferTest`).
+- Tests: `ConduitAquiferTest` (new): the open conduit's law; an overpressured conduit draws
+  none and a waning one draws it; the inflow starts at d* and goes deeper as the table falls.
+  `GroundwaterTest`: the open conduit through the new API.
+- `SurtseyanLandformTest` (long) passes. The groundwater under the island now wets the vent
+  at about 0.0025 % (0.34 kg/s of 1.35e4), not 1 %. The island formed after 11 h, as before.
+- `MaarLandformTest` (long) fails; not changed (owner decision below):
+  - The groundwater run: no explosion, no liquid water in the column. The 0.05 m³/s vent's
+    magma holds the water out at every wet depth: the table is about 18 m down, so the
+    mixture would have to reach below about 55 m (d*), and under it the coherent magma is
+    heavier than the water. Not traced further. The vent builds a spire 272 m high (the dry
+    vent's known narrow spire, P15b), not a crater.
+  - The standing-water run then runs out of memory in `Seismicity.track` (stress engine, not
+    changed here). At the commit before, the same run makes one 113 m crater and finishes.
+- Why the standing water alone no longer fires: the mix's confining pressure is the mean by
+  mass of the rim water's (hydrostatic over the vent) and the groundwater's (lithostatic at
+  depth). With the groundwater held out, the rim water mixes at about 0.2 MPa, where the
+  conversion is small (P14a), and the bands never owe one explosion's energy.
+- Tick guard `maar` (run alone, ceilings unchanged) fails its own check: "the explosions did
+  not repeat", 0 explosions (the table at the vent 70 m). No overrun was reported before it.
+- Owner decisions:
+  - Whether the slow vent of `MaarLandformTest` should make a maar under this law. The lumped
+    balance takes the coherent magma bubble-free and drops the gas that leaks or rises as
+    slugs. A drift-flux void fraction (slug flow) would lower the column's pressure near the
+    vent; that is a step of its own. Until then the test's first assertion fails.
+  - The confining pressure of the mix: lithostatic, or the conduit's pressure there.
+- Thresholds: the rows marked "hvorslev-pressure" in `docs/ai/subsurface-design.md` 2.12.
 
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 
@@ -5064,7 +5129,8 @@ As built, P15 (2026-12-17): the step as a whole.
   - Changed: `ConduitTest`, `BombCoolingTest`, `WorldFilesTest`, `TickGuardTest`
     (the `surtsey` scenario).
   - `SurtseyanLandformTest` asserts no standing water at the vent and a magmatic eruption,
-    not a dry vent: the groundwater under the island still wets it at about 1 %.
+    not a dry vent: the groundwater under the island still wets it at about 1 %. Since P14e,
+    with the conduit's pressure holding the water out, at about 0.0025 %.
   - Failing, in code P15b did not change (likely since P15a):
     `ConduitColumnTest.everyKilogramGoesSomewhere`,
     `ExplosionCraterTest.oneExplosionOfATenMetreConduitIsInTheObservedRange`.
