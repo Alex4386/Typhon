@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 /**
  * The crater of discrete phreatomagmatic explosions (products plan P14b): Sonder et al. 2015's
  * single-blast fit as Sonder et al. 2022 print it (eq. 11), the contained limit of Graettinger et al.
- * 2014, and the size of one explosion against Graettinger &amp; Valentine 2017's range.
+ * 2014, and the size of one explosion against Graettinger &amp; Valentine 2017's ranges.
  */
 class ExplosionCraterTest {
     /** Eq. 11 past the optimum, written out with the paper's values. */
@@ -98,9 +98,15 @@ class ExplosionCraterTest {
         assertTrue(e >= 1e9 && e <= 1e12, e + " J");
     }
 
+    /**
+     * Graettinger &amp; Valentine 2017, Table 5: one near-optimal ring bed of the Teshim and Triplets
+     * tephra rings (craters 800–1000 m across) took 5.96e11–3.06e13 J, from ½mv² of its ejecta. A wide
+     * conduit is checked against these ring beds (owner decision of 2026-12-17), not against the
+     * 1e9–1e12 J of most ring-building explosions.
+     */
     @Test
     void oneExplosionOfATenMetreConduitIsInTheObservedRange() {
         double e = eventEnergy(10);
-        assertTrue(e >= 1e9 && e <= 1e12, e + " J");
+        assertTrue(e >= 5.96e11 && e <= 3.06e13, e + " J");
     }
 }
