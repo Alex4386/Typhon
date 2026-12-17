@@ -302,9 +302,17 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
          * the same columns; a read of the world's ground costs about 1.5 µs where no terrain tile holds the column.
          */
         final Long2DoubleOpenHashMap ground = new Long2DoubleOpenHashMap();
+        /** The cell being spread and its next sub-sample: a cell has up to {@link #MAX_SUB}² of them, more than a step holds. */
+        int sub;
+        /** What {@link #work} asks on every call, made once a plan rather than once a step. */
+        final double[] airAt = new double[5];
+        final Launcher.Flight flight = new Launcher.Flight();
+        final Launcher.Air air;
+        Launcher.Ground groundFn;
 
         Plan(Key key) {
             this.key = key;
+            air = key.air::at;
             n = SIZES * (POLAR + 1) * AZIMUTHS;
             lx = new double[n];
             lz = new double[n];
@@ -383,30 +391,31 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      */
     static final class Index {
         static final int SHARDS = 64;
+        /** Made when a key first falls in them: a plan's index was 64 maps made at once (performance, not physics). */
         final Long2IntOpenHashMap[] shards = new Long2IntOpenHashMap[SHARDS];
 
-        Index() {
-            for (int i = 0; i < SHARDS; i++) {
-                shards[i] = new Long2IntOpenHashMap();
-                shards[i].defaultReturnValue(-1);
-            }
-        }
-
-        private Long2IntOpenHashMap shard(long key) {
-            return shards[(int) (it.unimi.dsi.fastutil.HashCommon.mix(key) >>> 58)];
+        private static int shard(long key) {
+            return (int) (it.unimi.dsi.fastutil.HashCommon.mix(key) >>> 58);
         }
 
         int get(long key) {
-            return shard(key).get(key);
+            Long2IntOpenHashMap m = shards[shard(key)];
+            return m == null ? -1 : m.get(key);
         }
 
         void put(long key, int entry) {
-            shard(key).put(key, entry);
+            int i = shard(key);
+            Long2IntOpenHashMap m = shards[i];
+            if (m == null) {
+                shards[i] = m = new Long2IntOpenHashMap();
+                m.defaultReturnValue(-1);
+            }
+            m.put(key, entry);
         }
 
         int size() {
             int n = 0;
-            for (Long2IntOpenHashMap m : shards) n += m.size();
+            for (Long2IntOpenHashMap m : shards) if (m != null) n += m.size();
             return n;
         }
 
@@ -1146,12 +1155,13 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
     /** Flies the plan's trajectories, then spreads its cells; true when done. */
     private boolean work(Plan p, StepBudget budget) {
         Key k = p.key;
-        double[] a = new double[5];
+        double[] a = p.airAt;
         k.air.at(0, a);
         double airC = a[0] - 273.15;
-        Launcher.Air air = k.air::at;
-        Launcher.Ground ground = groundOf(p);
-        Launcher.Flight f = new Launcher.Flight();
+        Launcher.Air air = p.air;
+        if (p.groundFn == null) p.groundFn = groundOf(p);
+        Launcher.Ground ground = p.groundFn;
+        Launcher.Flight f = p.flight;
         int cellsTotal = SIZES * POLAR * AZIMUTHS;
         while (p.cursor < p.n + cellsTotal) {
             if (p.cursor < p.n) {
@@ -1185,8 +1195,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 trajectories++;
                 budget.work(1);
             } else {
-                // a sub-sample of a cell is a bilinear blend and a hash lookup: about a quarter of a microsecond
-                budget.work(1 + cell(p, p.cursor - p.n) / 4);
+                // a sub-sample of a cell is a bilinear blend and a hash lookup: about a quarter of a microsecond (counted in cell)
+                if (!cell(p, p.cursor - p.n, budget)) return false;
             }
             p.cursor++;
             if (budget.spent()) return p.cursor >= p.n + cellsTotal;
@@ -1288,8 +1298,11 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         return airC + (k.temperatureC - airC) * BombFlight.surface(beta);
     }
 
-    /** Spreads one quadrature cell's mass over the quadrilateral its four corner trajectories landed on; returns its sub-samples. */
-    private int cell(Plan p, int c) {
+    /**
+     * Spreads one quadrature cell's mass over the quadrilateral its four corner trajectories landed on, from the plan's next
+     * sub-sample on, within the budget; true when the cell is done.
+     */
+    private boolean cell(Plan p, int c, StepBudget budget) {
         int j = c % AZIMUTHS, i = c / AZIMUTHS % POLAR, s = c / AZIMUTHS / POLAR;
         int j1 = (j + 1) % AZIMUTHS;
         int c00 = idx(s, i, j), c10 = idx(s, i + 1, j), c01 = idx(s, i, j1), c11 = idx(s, i + 1, j1);
@@ -1299,49 +1312,58 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
                 Math.max(Math.hypot(p.lx[c00] - p.lx[c01], p.lz[c00] - p.lz[c01]), Math.hypot(p.lx[c10] - p.lx[c11], p.lz[c10] - p.lz[c11])));
         int m = Math.clamp((int) Math.ceil(edge / mpb) + 1, 1, MAX_SUB);
         double w = 1.0 / SIZES / POLAR / AZIMUTHS / (m * m);
-        for (int a = 0; a < m; a++) {
-            double u = (a + 0.5) / m;
-            for (int b = 0; b < m; b++) {
-                double vv = (b + 0.5) / m;
-                double w00 = (1 - u) * (1 - vv), w10 = u * (1 - vv), w01 = (1 - u) * vv, w11 = u * vv;
-                double x = w00 * p.lx[c00] + w10 * p.lx[c10] + w01 * p.lx[c01] + w11 * p.lx[c11];
-                double z = w00 * p.lz[c00] + w10 * p.lz[c10] + w01 * p.lz[c01] + w11 * p.lz[c11];
-                double molten = w00 * p.molten[c00] + w10 * p.molten[c10] + w01 * p.molten[c01] + w11 * p.molten[c11];
-                double need = w00 * p.need[c00] + w10 * p.need[c10] + w01 * p.need[c01] + w11 * p.need[c11];
-                double temp = w00 * p.temp[c00] + w10 * p.temp[c10] + w01 * p.temp[c01] + w11 * p.temp[c11];
-                double speed = w00 * p.speed[c00] + w10 * p.speed[c10] + w01 * p.speed[c01] + w11 * p.speed[c11];
-                double sin = w00 * p.sin[c00] + w10 * p.sin[c10] + w01 * p.sin[c01] + w11 * p.sin[c11];
-                double surface = w00 * p.surface[c00] + w10 * p.surface[c10] + w01 * p.surface[c01] + w11 * p.surface[c11];
-                int dx = (int) Math.floor(x / mpb + 0.5), dz = (int) Math.floor(z / mpb + 0.5);
-                long key = pack(dx, dz);
-                int e = p.index.get(key);
-                if (e < 0) {
-                    e = p.count++;
-                    p.offsets.ensure(e + 1);
-                    p.share.ensure(e + 1);
-                    p.moltenW.ensure(e + 1);
-                    p.needW.ensure(e + 1);
-                    p.tempW.ensure(e + 1);
-                    p.hitW.ensure((e + 1) * SIZES);
-                    p.speedW.ensure((e + 1) * SIZES);
-                    p.sinW.ensure((e + 1) * SIZES);
-                    p.surfaceW.ensure((e + 1) * SIZES);
-                    p.offsets.set(e, key);
-                    p.index.put(key, e);
+        for (int q = p.sub; q < m * m; ) {
+            int a = q / m, b = q % m;
+            double u = (a + 0.5) / m, vv = (b + 0.5) / m;
+            double w00 = (1 - u) * (1 - vv), w10 = u * (1 - vv), w01 = (1 - u) * vv, w11 = u * vv;
+            double x = w00 * p.lx[c00] + w10 * p.lx[c10] + w01 * p.lx[c01] + w11 * p.lx[c11];
+            double z = w00 * p.lz[c00] + w10 * p.lz[c10] + w01 * p.lz[c01] + w11 * p.lz[c11];
+            double molten = w00 * p.molten[c00] + w10 * p.molten[c10] + w01 * p.molten[c01] + w11 * p.molten[c11];
+            double need = w00 * p.need[c00] + w10 * p.need[c10] + w01 * p.need[c01] + w11 * p.need[c11];
+            double temp = w00 * p.temp[c00] + w10 * p.temp[c10] + w01 * p.temp[c01] + w11 * p.temp[c11];
+            double speed = w00 * p.speed[c00] + w10 * p.speed[c10] + w01 * p.speed[c01] + w11 * p.speed[c11];
+            double sin = w00 * p.sin[c00] + w10 * p.sin[c10] + w01 * p.sin[c01] + w11 * p.sin[c11];
+            double surface = w00 * p.surface[c00] + w10 * p.surface[c10] + w01 * p.surface[c01] + w11 * p.surface[c11];
+            int dx = (int) Math.floor(x / mpb + 0.5), dz = (int) Math.floor(z / mpb + 0.5);
+            long key = pack(dx, dz);
+            int e = p.index.get(key);
+            if (e < 0) {
+                e = p.count++;
+                p.offsets.ensure(e + 1);
+                p.share.ensure(e + 1);
+                p.moltenW.ensure(e + 1);
+                p.needW.ensure(e + 1);
+                p.tempW.ensure(e + 1);
+                p.hitW.ensure((e + 1) * SIZES);
+                p.speedW.ensure((e + 1) * SIZES);
+                p.sinW.ensure((e + 1) * SIZES);
+                p.surfaceW.ensure((e + 1) * SIZES);
+                p.offsets.set(e, key);
+                p.index.put(key, e);
+            }
+            p.shareSum += w;
+            p.share.add(e, w);
+            p.moltenW.add(e, w * molten);
+            p.needW.add(e, w * molten * need);
+            p.tempW.add(e, w * temp);
+            int h = e * SIZES + s;
+            p.hitW.add(h, w);
+            p.speedW.add(h, w * speed);
+            p.sinW.add(h, w * sin);
+            p.surfaceW.add(h, w * surface);
+            q++;
+            // four sub-samples: about a microsecond
+            if ((q & 3) == 0 && q < m * m) {
+                budget.work(1);
+                if (budget.spent()) {
+                    p.sub = q;
+                    return false;
                 }
-                p.shareSum += w;
-                p.share.add(e, w);
-                p.moltenW.add(e, w * molten);
-                p.needW.add(e, w * molten * need);
-                p.tempW.add(e, w * temp);
-                int h = e * SIZES + s;
-                p.hitW.add(h, w);
-                p.speedW.add(h, w * speed);
-                p.sinW.add(h, w * sin);
-                p.surfaceW.add(h, w * surface);
             }
         }
-        return m * m;
+        p.sub = 0;
+        budget.work(1);
+        return true;
     }
 
     private static int idx(int s, int i, int j) {
