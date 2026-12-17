@@ -120,7 +120,7 @@ class StyleSolverTest {
         double max = holds.maxAquiferKgPerS();
         assertTrue(max > 0 && Double.isFinite(max), "enough groundwater drowns a Plinian column: " + holds);
         // the edge in x = ln(inflow + scale), to the column's bucket: inside it the style holds, two buckets past it it does not
-        double scale = s.predicted().massRateKgPerS * Conduit.optimalWaterRatio(in, s.magma(), VentEnvironment.DRY);
+        double scale = s.predicted().massRateKgPerS * Conduit.optimalWaterRatio(in, s.magma(), s.overpressurePa(), VentEnvironment.DRY);
         for (double q : new double[] {max / 2, max}) {
             VentEnvironment env = new VentEnvironment(0, q);
             assertTrue(holds.covers(env));

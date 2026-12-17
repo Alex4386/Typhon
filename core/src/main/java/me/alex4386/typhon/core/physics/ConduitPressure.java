@@ -8,9 +8,25 @@ package me.alex4386.typhon.core.physics;
  * <ul>
  * <li>Above the fragmentation level the gas carries the clasts. The pressure rises linearly from the vent's to the
  * fragmentation pressure: the mixture's weight, (1 − φf) ρ g, where the level is not cut short by the conduit's base.</li>
- * <li>Below it the magma is coherent. dP/dz = ρb(P) g + f: its bulk weight with the bubbles the water it still carries
- * has exsolved at that pressure, plus the flow's wall friction f, the lumped balance's driving pressure over the coherent
- * length. At the fragmentation level ρb is the mixture's, so the two parts join.</li>
+ * <li>Below it the magma is coherent. dP/dz = (1 − α) ρ g + f: the melt's weight less the gas's share α of the section, plus
+ * the flow's wall friction f, the lumped balance's driving pressure over the coherent length. α is at most φf, so the two
+ * parts join.</li>
+ * </ul>
+ *
+ * <p>The gas share comes from the drift-flux model (Zuber &amp; Findlay 1965 as Ishii 1977 gives it, read): the gas moves at
+ * C0 j + V, j the mixture's volume flux, so α = jg / (C0 j + V). The gas is all the water the magma has exsolved at P, carried
+ * up the conduit. In slow magma it rises through the melt and outruns it: the share is small. In fast magma it is carried
+ * with the melt: the share nears jg / C0 j.
+ * <ul>
+ * <li>C0 = C∞ − (C∞ − 1) √(ρg / ρ) (Ishii eq. 67). C∞ is the melt's peak speed over its mean: 2 for laminar flow in a pipe,
+ * 1.5 in a slot; 1.2 for turbulent flow in a pipe, 1.35 in a channel (Ishii eq. 68; Nicklin et al. 1962 as Abubakar &amp; Matar
+ * 2021 cite them). Between the two, the mean by the laminar share of the wall friction (flag).</li>
+ * <li>Gas that has coalesced rises as slugs, V = Fr √(g D Δρ / ρ) (Ishii eq. 81). Fr is Viana et al.'s for viscous liquids
+ * at large Eötvös number, 0.34 / (1 + (31.08 / Nf)^1.45)^0.71, Nf = ρ √(g D³) / η (as Abubakar &amp; Matar 2021 eq. 3.1
+ * print it, read). D is the pipe's diameter, a slot's width (flag).</li>
+ * <li>Gas in bubbles rises at Stokes' speed, slowed by the others: V = (1 − α)² Δρ g d² / 18η (Ishii Table I, with the
+ * mixture viscosity η / (1 − α) of eq. 78).</li>
+ * <li>Which share has coalesced is {@link Conduit}'s own closure for slugs, 1 / (1 + η / ηc) (flag).</li>
  * </ul>
  * The lumped balance takes the coherent magma bubble-free; with its bubbles the profile hung from the vent stays under the
  * feed's pressure at the base (flag). Below the last point it is the feed's pressure.
@@ -19,8 +35,11 @@ package me.alex4386.typhon.core.physics;
  * is open to the vent's pressure (flag).
  */
 public final class ConduitPressure {
-    /** Steps the coherent part is integrated in (numerical, flagged). */
-    static final int STEPS = 32;
+    /**
+     * Steps the coherent part is integrated in (numerical, flagged). They are graded, the k-th ending at (k / STEPS)² of the
+     * length: the gas exsolves only near the top, where the steps are short (a 5 km conduit's first step is 1.2 m).
+     */
+    static final int STEPS = 64;
 
     private final double[] depthM, pressurePa;
     private final double feedPa;
@@ -32,6 +51,17 @@ public final class ConduitPressure {
     }
 
     /**
+     * How the gas moves through the coherent magma (drift flux, see the class).
+     *
+     * @param speedMPerS the melt's mean rise speed, bubble-free (m/s)
+     * @param peakOverMean C∞: the melt's peak speed over its mean, at a vanishing gas density
+     * @param slugMPerS a slug's rise speed through still melt, Fr √(g D) (m/s)
+     * @param bubbleMPerS a lone bubble's Stokes rise speed through the melt (m/s)
+     * @param coalesced the share of the gas that has coalesced into slugs
+     */
+    record Gas(double speedMPerS, double peakOverMean, double slugMPerS, double bubbleMPerS, double coalesced) {}
+
+    /**
      * A flowing conduit's profile.
      *
      * @param ventPa the pressure at the vent (the air's, and the water's over it)
@@ -41,24 +71,27 @@ public final class ConduitPressure {
      * @param fragmentationPa the pressure there (the vent's where it does not fragment)
      * @param frictionPaPerM the coherent flow's wall friction per metre
      * @param densityKgPerM3 the melt's density, bubble-free
-     * @param waterWt the water the magma carries up (wt%), what it exsolves bubbles from
+     * @param waterWt the water the magma carries up (wt%), what it exsolves its gas from
      * @param rtJPerKg the water vapour's R T
      * @param fragmentationPorosity the gas share at which it fragments
+     * @param gas how the gas moves through the melt
      */
     static ConduitPressure flowing(double ventPa, double feedPa, double lengthM, double fragmentationDepthM, double fragmentationPa,
-                                   double frictionPaPerM, double densityKgPerM3, double waterWt, double rtJPerKg, double fragmentationPorosity) {
+                                   double frictionPaPerM, double densityKgPerM3, double waterWt, double rtJPerKg, double fragmentationPorosity,
+                                   Gas gas) {
         double g = Magma.GRAVITY, top = Math.clamp(fragmentationDepthM, 0, lengthM);
         double[] d = new double[STEPS + 2], p = new double[STEPS + 2];
         d[0] = 0;
         p[0] = ventPa;
         d[1] = top;
         p[1] = top > 0 ? fragmentationPa : ventPa;
-        double h = (lengthM - top) / STEPS;
+        double span = lengthM - top;
         for (int i = 1; i <= STEPS; i++) {
-            // the midpoint rule (second order) on dP/dz = ρb(P) g + f
-            double at = p[i], half = at + 0.5 * h * gradient(at, frictionPaPerM, densityKgPerM3, waterWt, rtJPerKg, fragmentationPorosity, g);
-            d[i + 1] = top + i * h;
-            p[i + 1] = at + h * gradient(half, frictionPaPerM, densityKgPerM3, waterWt, rtJPerKg, fragmentationPorosity, g);
+            // the midpoint rule (second order) on dP/dz = (1 − α) ρ g + f
+            double k = (double) i / STEPS, next = i == STEPS ? lengthM : top + span * k * k, h = next - d[i];
+            double at = p[i], half = at + 0.5 * h * gradient(at, frictionPaPerM, densityKgPerM3, waterWt, rtJPerKg, fragmentationPorosity, gas, g);
+            d[i + 1] = next;
+            p[i + 1] = at + h * gradient(half, frictionPaPerM, densityKgPerM3, waterWt, rtJPerKg, fragmentationPorosity, gas, g);
         }
         return new ConduitPressure(d, p, feedPa);
     }
@@ -70,10 +103,35 @@ public final class ConduitPressure {
         return new ConduitPressure(new double[] {0, level, lengthM}, new double[] {ventPa, ventPa, feedPa}, feedPa);
     }
 
-    private static double gradient(double pressurePa, double friction, double density, double waterWt, double rt, double maxPorosity, double g) {
-        double gas = Math.max(0, waterWt - Magma.waterSolubilityWt(pressurePa)) / 100;
-        double porosity = Math.min(maxPorosity, Conduit.porosity(gas, density, rt, Math.max(1, pressurePa)));
-        return (1 - porosity) * density * g + friction;
+    private static double gradient(double pressurePa, double friction, double density, double waterWt, double rt, double maxPorosity, Gas gas,
+                                   double g) {
+        return (1 - Math.min(maxPorosity, voidFraction(pressurePa, density, waterWt, rt, gas))) * density * g + friction;
+    }
+
+    /** Bisection steps on the gas share (numerical): 2^-40 of the section. */
+    private static final int VOID_STEPS = 40;
+
+    /**
+     * The gas's share of the section where the magma is at {@code pressurePa}, by drift flux (see the class): the root of
+     * α = c jg / (C0 j + Vs) + (1 − c) jg / (C0 j + (1 − α)² Vb) on [0, 1], found by bisection.
+     */
+    static double voidFraction(double pressurePa, double density, double waterWt, double rt, Gas gas) {
+        double x = Math.max(0, waterWt - Magma.waterSolubilityWt(pressurePa)) / 100;
+        if (!(x > 0) || !(gas.speedMPerS() > 0)) return 0;
+        double rhoGas = Math.max(1, pressurePa) / rt, flux = density * gas.speedMPerS();
+        double jg = flux * x / rhoGas, j = flux * (1 - x) / density + jg;
+        double lighter = Math.max(0, 1 - rhoGas / density);
+        double c0 = gas.peakOverMean() - (gas.peakOverMean() - 1) * Math.sqrt(Math.min(1, rhoGas / density));
+        double carried = c0 * j, c = gas.coalesced();
+        double slugs = c * jg / (carried + gas.slugMPerS() * Math.sqrt(lighter)), bubble = gas.bubbleMPerS() * lighter;
+        double lo = 0, hi = 1;
+        for (int i = 0; i < VOID_STEPS; i++) {
+            double a = 0.5 * (lo + hi), free = 1 - a;
+            double share = slugs + (1 - c) * jg / (carried + free * free * bubble);
+            if (share > a) lo = a;
+            else hi = a;
+        }
+        return 0.5 * (lo + hi);
     }
 
     /** The magma's pressure at a depth below the vent (Pa). */

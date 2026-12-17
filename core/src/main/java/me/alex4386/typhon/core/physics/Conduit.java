@@ -326,17 +326,19 @@ public final class Conduit {
                 return o;
             }
         }
-        // the magma's pressure down the conduit, from this balance: the coherent part's wall friction is the driving
-        // pressure over its length
-        ConduitPressure magmaPressure = ConduitPressure.flowing(ambient, chamber, length, fragmentationDepth, fragmented ? fragmentationPressure : ambient,
-                drive / (length - fragmentationDepth), rho, retainedWt, rt, c.fragmentationPorosity);
-        if (profile != null) profile[0] = magmaPressure;
-
-        double rising = rho * area * speed; // kg/s
         // Bubbles outrun slow, fluid magma and merge into slugs (Stokes rise; coalescence only in fluid
         // melt). The magma they leave is dense and sinks back instead of erupting (conduit convection).
         double bubbleRise = rho * g * c.bubbleDiameterM * c.bubbleDiameterM / (18 * eta);
+        double coalesced = 1 / (1 + eta / c.coalescenceViscosityPaS);
         double segregated = bubbleRise / (bubbleRise + speed) / (1 + eta / c.coalescenceViscosityPaS);
+        // the magma's pressure down the conduit, from this balance: the coherent part's wall friction is the driving
+        // pressure over its length; its gas is all the water exsolved, moving through the melt by drift flux
+        ConduitPressure magmaPressure = ConduitPressure.flowing(ambient, chamber, length, fragmentationDepth, fragmented ? fragmentationPressure : ambient,
+                drive / (length - fragmentationDepth), rho, m.waterWt(), rt, c.fragmentationPorosity,
+                gas(c, shape, eta, rho, speed, bubbleRise, coalesced));
+        if (profile != null) profile[0] = magmaPressure;
+
+        double rising = rho * area * speed; // kg/s
         double gasFraction = (m.waterWt() - dissolvedAtVent) / 100;
         double slugGas = rising * segregated * gasFraction;
         double burst = Math.min(rising * segregated, slugGas * c.slugEjectaMassRatio);
@@ -449,11 +451,11 @@ public final class Conduit {
             o.rimWaterKgPerS = weir;
             double width = 2 * r, mixing = SubmarineJet.mixedShare(width, waterDepth);
             Wet[] parts = new Wet[mixing > 0 ? 2 : 1];
-            parts[0] = Wet.of(ratio, waterConditions(in, m, env, ambient, weir, aquifer, env.air().pressurePa()).quantised(), 1 - mixing, null);
+            parts[0] = Wet.of(ratio, waterConditions(in, m, env, ambient, weir, aquifer, env.air().pressurePa(), magmaPressure).quantised(), 1 - mixing, null);
             if (mixing > 0) {
                 double mixedAtM = Math.min(waterDepth, SubmarineJet.mixingHeightM(width)) / 2;
                 double mixedPa = env.air().pressurePa() + c.waterDensityKgPerM3 * g * (waterDepth - mixedAtM);
-                parts[1] = Wet.of(ratio, waterConditions(in, m, env, ambient, weir, aquifer, mixedPa).quantised(), mixing, parts[0].peak());
+                parts[1] = Wet.of(ratio, waterConditions(in, m, env, ambient, weir, aquifer, mixedPa, magmaPressure).quantised(), mixing, parts[0].peak());
             }
             double wet = parts[0].share();
             if (mixing > 0) wet = parts[0].weight() * parts[0].share() + parts[1].weight() * parts[1].share();
@@ -737,19 +739,20 @@ public final class Conduit {
 
     /**
      * What the external water meets the magma at ({@link MagmaWater}). The standing water mixes at the hydrostatic pressure
-     * over the vent; the groundwater at the lithostatic pressure where it enters, the mean depth of its inflow
-     * ({@link VentEnvironment#aquiferDepthM}, else the middle of the conduit). With both, the pressure is their mean by mass (flag).
+     * over the vent; the groundwater at the magma's own pressure where it enters ({@code magma}, {@link ConduitPressure}), at the
+     * mean depth of its inflow ({@link VentEnvironment#aquiferDepthM}, else the middle of the conduit). With both, the pressure
+     * is their mean by mass (flag). Without a profile (no conduit to flow through) the vent's.
      * The water is at the air's temperature over the vent (flag: the ground's own temperature is left out); the magma's
      * heat capacity is the clasts'. The water expands to {@code expandPa}: the air's, or for the share of the magma that
      * mixes with standing water, the water's pressure at the mean height of that mixing, min(d, h_m) / 2 over the vent
      * ({@link SubmarineJet#mixingHeightM}).
      */
     static MagmaWater.Conditions waterConditions(ConduitInput in, Magma m, VentEnvironment env, double ambientPa, double weirKgPerS,
-                                                 double aquiferKgPerS, double expandPa) {
+                                                 double aquiferKgPerS, double expandPa, ConduitPressure magma) {
         ConduitConfig c = in.config();
         double depth = env.aquiferDepthM();
         if (!(depth == depth)) depth = in.lengthM() / 2;
-        double ground = ambientPa + in.crustDensityKgPerM3() * Magma.GRAVITY * Math.clamp(depth, 0, in.lengthM());
+        double ground = magma != null ? magma.pressurePa(Math.clamp(depth, 0, in.lengthM())) : ambientPa;
         double total = weirKgPerS + aquiferKgPerS;
         double pressure = total > 0 ? (weirKgPerS * ambientPa + aquiferKgPerS * ground) / total : env.waterDepthM() > 0 ? ambientPa : ground;
         double[] air = new double[5];
@@ -760,9 +763,10 @@ public final class Conduit {
     /**
      * The water/magma mass ratio of most work for this conduit's magma in these surroundings ({@link MagmaWater#peak}): the
      * groundwater's where none stands over the vent, else the standing water's and the groundwater's by their present inflow;
-     * expanded to the air (a scale for {@link StyleSolver#holds}).
+     * expanded to the air (a scale for {@link StyleSolver#holds}). The groundwater meets the magma at the conduit's pressure
+     * under this overpressure ({@link #pressure}, one drain solve).
      */
-    public static double optimalWaterRatio(ConduitInput in, Magma m, VentEnvironment env) {
+    public static double optimalWaterRatio(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
         double depth = Math.max(0, env.waterDepthM());
         double ambient = env.air().pressurePa() + in.config().waterDensityKgPerM3 * Magma.GRAVITY * depth;
         double rim = 2 * Math.PI * in.radiusM();
@@ -772,8 +776,42 @@ public final class Conduit {
             for (int i = 0; i < widths.length; i++) rim += Shape.slot(in.fissure().lengthsM()[i], widths[i], 1).rimM();
         }
         double weir = weirKgPerS(in.config(), rim, Math.max(0, env.weirHeadM()));
-        return MagmaWater.peak(waterConditions(in, m, env, ambient, weir, Math.max(0, env.aquiferInflowKgPerS()), env.air().pressurePa())
-                .quantised()).ratio();
+        return MagmaWater.peak(waterConditions(in, m, env, ambient, weir, Math.max(0, env.aquiferInflowKgPerS()), env.air().pressurePa(),
+                pressure(in, m, overpressurePa, env)).quantised()).ratio();
+    }
+
+    /**
+     * The melt's peak speed over its mean in laminar flow: 2 in a pipe (Poiseuille; Ishii 1977, C∞ for laminar flow), 1.5 in a
+     * slot (plane Poiseuille). Nicklin et al. 1962 (as Abubakar &amp; Matar 2021 cite them): a slug's C1 is this ratio.
+     */
+    static final double PEAK_LAMINAR_PIPE = 2, PEAK_LAMINAR_SLOT = 1.5;
+    /** C∞ for turbulent flow: 1.2 in a round tube, 1.35 in a rectangular channel (Ishii 1977 eq. 68, read). */
+    static final double PEAK_TURBULENT_PIPE = 1.2, PEAK_TURBULENT_SLOT = 1.35;
+
+    /**
+     * How the gas moves through the coherent magma ({@link ConduitPressure.Gas}). C∞ is the laminar and the turbulent value
+     * by the laminar share of the wall friction at the flow's speed (flag). A slug rises at Fr √(g D), Fr Viana et al.'s at
+     * large Eötvös number (Abubakar &amp; Matar 2021 eq. 3.1), D the pipe's diameter or the slot's width (flag).
+     */
+    private static ConduitPressure.Gas gas(ConduitConfig c, Shape shape, double eta, double rho, double speed, double bubbleRise, double coalesced) {
+        double a = shape.a(), laminar = shape.laminar() * eta * speed / (a * a), turbulent = c.frictionFactor * rho * speed * speed / (4 * a);
+        double share = laminar + turbulent > 0 ? laminar / (laminar + turbulent) : 1;
+        boolean slot = shape.slotLengthM() > 0;
+        double peak = share * (slot ? PEAK_LAMINAR_SLOT : PEAK_LAMINAR_PIPE) + (1 - share) * (slot ? PEAK_TURBULENT_SLOT : PEAK_TURBULENT_PIPE);
+        double diameter = 2 * a;
+        return new ConduitPressure.Gas(speed, peak, slugFroude(rho * Math.sqrt(Magma.GRAVITY * diameter * diameter * diameter) / eta)
+                * Math.sqrt(Magma.GRAVITY * diameter), bubbleRise, coalesced);
+    }
+
+    /**
+     * A long bubble's Froude number U / √(g D) rising through still liquid, by Viana et al. 2003's correlation at large Eötvös
+     * number (as Abubakar &amp; Matar 2021 eq. 3.1 print it, read): 0.34 / (1 + (31.08 / Nf)^1.45)^(1.0295 / 1.45),
+     * Nf = ρ √(g D³) / η. Past Nf ≈ 300 it is Dumitrescu's inviscid 0.34; in very viscous liquid it falls as Nf.
+     * Magma's surface tension is under 0.4 N/m, so Eo = ρ g D² / σ is past 1e3 for any conduit over 0.2 m (flag).
+     */
+    static double slugFroude(double nf) {
+        if (!(nf > 0)) return 0;
+        return 0.34 / Math.pow(1 + Math.pow(31.08 / nf, 1.45), 1.0295 / 1.45);
     }
 
     /** Mean speed (m/s) under a pressure gradient (Pa/m): laminar (Poiseuille) plus turbulent wall friction ({@link Shape}). */

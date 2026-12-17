@@ -243,7 +243,7 @@ public final class StyleSolver {
     public static Holds holds(Style target, Cause cause, ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
         double q0 = Math.max(0, env.aquiferInflowKgPerS());
         VentOutput dry = Conduit.flow(in, m, overpressurePa, env);
-        double optimum = Conduit.optimalWaterRatio(in, m, env);
+        double optimum = Conduit.optimalWaterRatio(in, m, overpressurePa, env);
         double scale = dry.massRateKgPerS * optimum;
         VentOutput at = Conduit.solve(in, m, overpressurePa, env);
         if (!(scale > 0) || !keeps(at, target, cause)) return new Holds(env, q0, q0);

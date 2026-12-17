@@ -103,4 +103,65 @@ class ConduitAquiferTest {
             before = q.depthM();
         }
     }
+    /**
+     * The drift flux (Ishii 1977): the gas moves at C0 j + V. Gas carried fast with the melt takes a share near jg / C0 j; gas
+     * rising through slow melt outruns it and takes a share near jg / V. A slug in a wide conduit outruns the melt more than a
+     * bubble does, so coalesced gas takes the smaller share.
+     */
+    @Test
+    void gasThatOutrunsSlowMagmaTakesLittleOfTheConduit() {
+        double rho = 2700, rt = Magma.WATER_GAS_CONSTANT * 1423, water = 0.5, pa = 5e5;
+        double x = (water - Magma.waterSolubilityWt(pa)) / 100, rhoGas = pa / rt;
+        double homogeneous = Conduit.porosity(x, rho, rt, pa);
+        // fast: 10 m/s in turbulent flow, the slip negligible
+        ConduitPressure.Gas fast = new ConduitPressure.Gas(10, 1.2, 0.34 * Math.sqrt(Magma.GRAVITY * 2), 0.02, 0);
+        double jg = rho * 10 * x / rhoGas, j = 10 * (1 - x) + jg;
+        double c0 = 1.2 - 0.2 * Math.sqrt(rhoGas / rho);
+        assertEquals(jg / (c0 * j), ConduitPressure.voidFraction(pa, rho, water, rt, fast), 2e-3 * jg / (c0 * j));
+        assertTrue(ConduitPressure.voidFraction(pa, rho, water, rt, fast) < homogeneous, "C0 > 1: under the homogeneous share");
+        // slow: 1 mm/s; the bubbles rise at 2 cm/s
+        ConduitPressure.Gas bubbles = new ConduitPressure.Gas(1e-3, 2, 0.34 * Math.sqrt(Magma.GRAVITY * 2), 0.02, 0);
+        ConduitPressure.Gas slugs = new ConduitPressure.Gas(1e-3, 2, 0.34 * Math.sqrt(Magma.GRAVITY * 2), 0.02, 1);
+        double b = ConduitPressure.voidFraction(pa, rho, water, rt, bubbles), s = ConduitPressure.voidFraction(pa, rho, water, rt, slugs);
+        assertTrue(b < homogeneous / 2, "bubbles outrun slow magma: " + b + " against " + homogeneous);
+        assertTrue(s < b / 10, "slugs outrun it more: " + s + " against " + b);
+        // the share solves α = jg / (C0 j + (1 − α)² Vb) for bubbles alone
+        double jgSlow = rho * 1e-3 * x / rhoGas, jSlow = 1e-3 * (1 - x) + jgSlow, c0Slow = 2 - Math.sqrt(rhoGas / rho);
+        double lighter = 1 - rhoGas / rho;
+        assertEquals(b, jgSlow / (c0Slow * jSlow + (1 - b) * (1 - b) * 0.02 * lighter), 1e-9);
+        // nothing exsolved, no gas
+        assertEquals(0, ConduitPressure.voidFraction(1e8, rho, water, rt, bubbles));
+    }
+
+    /** Viana et al. 2003 at large Eötvös number: Dumitrescu's 0.34 in fluid liquid, falling as Nf in very viscous liquid. */
+    @Test
+    void aSlugRisesAtTheInviscidFroudeNumberInFluidMagmaAndSlowerInViscousMagma() {
+        assertEquals(0.34, Conduit.slugFroude(1e7), 1e-4);
+        double at300 = Conduit.slugFroude(300);
+        assertTrue(at300 > 0.32 && at300 < 0.34, "about saturated at Nf 300 (Abubakar & Matar 2021): " + at300);
+        // viscous limit: 0.34 (Nf / 31.08)^1.0295
+        assertEquals(0.34 * Math.pow(0.1 / 31.08, 1.0295), Conduit.slugFroude(0.1), 1e-3 * Conduit.slugFroude(0.1));
+    }
+
+    /**
+     * The groundwater mixes with the magma at the magma's own pressure where it flows in, not at the rock's: no more than the
+     * water's own head there, since it flows in only where its pressure is over the magma's.
+     */
+    @Test
+    void theGroundwaterMixesAtTheMagmasPressureWhereItEnters() {
+        double length = 3000;
+        ConduitInput in = new ConduitInput(length, 1, 2700, C);
+        Magma m = new Magma(50, 1150, 1.5, 0.05);
+        Aquifer ground = ground(30, length, 1e-5);
+        VentEnvironment env = VentEnvironment.DRY.withAquifer(ground, 0, Double.NaN);
+        ConduitPressure p = Conduit.pressure(in, m, 1e6, env);
+        Aquifer.Inflow q = ground.inflow(p, 1, C.atmosphericPressurePa, RHO_W);
+        assertTrue(q.kgPerS() > 0, "it takes water");
+        VentEnvironment at = env.withAquiferDepth(q.depthM());
+        double ambient = C.atmosphericPressurePa;
+        MagmaWater.Conditions w = Conduit.waterConditions(in, m, at, ambient, 0, q.kgPerS(), ambient, p);
+        assertEquals(p.pressurePa(q.depthM()), w.pressurePa(), 1e-9 * w.pressurePa());
+        double rock = ambient + 2700 * Magma.GRAVITY * q.depthM();
+        assertTrue(w.pressurePa() < rock, "under the rock's weight: " + w.pressurePa() + " against " + rock);
+    }
 }
