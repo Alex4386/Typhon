@@ -12,10 +12,11 @@ import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.store.Json;
 
 import java.io.IOException;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Pumice rafts of a world (products plan P15c): clasts that land in water and float, drifting until their trapped gas has
@@ -34,12 +35,12 @@ import java.util.Map;
  * <li>Shore: water is where the world reads hold water, else where an observation saw it, else where the terrain lies below
  * sea level ({@link World#water}). A parcel that drifts onto a column with no water strands there: what is left of it is
  * booked as {@code PUMICE} on that column, dry. No loaded chunk is needed.</li>
- * <li>Bounds: parcels of one vent in one {@link #CELL} × {@link #CELL} cell merge by mass; past {@link #MAX_PARCELS} parcels
- * of one vent, a new one merges into the nearest of them; past {@link #MAX_WORLD_PARCELS} in the world, into its vent's
- * nearest. A vent with none yet makes room: the vent with the most parcels merges its two nearest. Only where every vent
- * holds one parcel does a new one merge into another vent's nearest, of its volcano and scale first, never of another
- * scale. Merging, never dropping. Rafts live for months, so the bounds are what holds the
- * store, the save and the display's work per tick.</li>
+ * <li>Coalescing: parcels whose squares touch or overlap merge by mass, as real rafts coalesce, whatever vent or
+ * volcano they came from; only parcels of one scale merge (a block is another length at another). A parcel's square is its
+ * bulk volume afloat over {@link #THICKNESS_M}. Nothing else bounds the count: the world's water area does. The wind moves
+ * all parcels under it alike, so only its changes over distance spread them; no eddies are simulated.</li>
+ * <li>Memory: past {@link #MAX_PARCELS} parcels a new one that touches none merges into the nearest of its scale, and a
+ * warning is logged. A last resort that a world should never reach.</li>
  * </ul>
  *
  * <p>Books (kg): floated = afloat + sunk + stranded.
@@ -62,6 +63,11 @@ public final class Rafts {
 
         /** The wind 10 m over the water at a column (m/s) into {@code out}: towards +x, towards +z. */
         void wind(int x, int z, double[] out);
+
+        /** Logs a warning for the server's operator. */
+        default void warn(String message) {
+            System.getLogger("Typhon").log(System.Logger.Level.WARNING, message);
+        }
     }
 
     /**
@@ -70,15 +76,22 @@ public final class Rafts {
      * under the trade winds (Bryan et al. 2012, read); rafts drift at 0.02–0.28 m/s (Jutzeler et al. 2014, read).
      */
     public static final double WIND_SHARE = 0.02;
-    /** Side of the cell in which parcels of one vent merge (blocks): the density currents' cell (flag). */
-    public static final int CELL = 4;
-    /** Most parcels a vent keeps before a new one merges into its nearest (a storage bound, flag). */
-    public static final int MAX_PARCELS = 256;
     /**
-     * Most parcels a world keeps (a storage bound, flag): the parcels of vents gone or long quiet still float for months, and
-     * the display walks every parcel each tick.
+     * Thickness of a raft (m): its square's area is the bulk volume afloat over it, and parcels whose squares touch merge.
+     * Jutzeler et al. 2014 (Methods, read): the thickest part of the Havre raft averaged 50 cm three weeks on, its edge
+     * 10–20 cm, and at least 50–70 cm a day after the eruption. Flag: one thickness for every raft, as no spreading is
+     * simulated.
      */
-    public static final int MAX_WORLD_PARCELS = 1024;
+    public static final double THICKNESS_M = 0.5;
+    /**
+     * Most parcels a world keeps (a memory bound, flag): about a kilobyte each in memory and a few hundred bytes in the save.
+     * Parcels that touch merge, so the water's area bounds the count; this is a last resort that logs a warning when reached.
+     */
+    public static final int MAX_PARCELS = 16_384;
+    /** Side of the index's cells (blocks): a parcel whose half side is at most this is filed by its middle's cell, a wider one apart. */
+    public static final int GRID = 16;
+    /** Index entries looked at per work unit: a look is a few tens of ns, a unit about a microsecond. */
+    public static final int LOOKS_PER_UNIT = 16;
     /** φ of the coarsest class (1 m) and the number of classes, one φ wide, to φ 8 (4 µm). */
     public static final int PHI_MIN = -10, CLASSES = 19;
     /** Share of a deposit's volume the clasts fill: the tephra's ({@link AshDeposits#PACKING}). */
@@ -107,7 +120,12 @@ public final class Rafts {
         double porosity, glassDensity, silica;
         /** Per class: mass afloat, the mass its sinking is reckoned from, initial gas saturation; the middle size's time afloat (derived). */
         final double[] kg = new double[CLASSES], fromKg = new double[CLASSES], xi = new double[CLASSES], floatS = new double[CLASSES];
-        CellKey cell;
+        /** Half its square's side (blocks), from {@link #resize}. */
+        double half;
+        /** Where it is filed: its index in the list, its cell of the index (or {@link #WIDE}, {@link #NOWHERE}). */
+        int index = -1;
+        long bucket = NOWHERE;
+        boolean alive;
 
         Parcel(long uid, String vent) {
             this.uid = uid;
@@ -134,6 +152,11 @@ public final class Rafts {
             return kg[cls];
         }
 
+        /** Half its square's side (blocks). */
+        public double half() {
+            return half;
+        }
+
         public double totalKg() {
             double s = 0;
             for (double k : kg) s += k;
@@ -143,6 +166,12 @@ public final class Rafts {
         /** The clasts' density (kg/m³), dry. */
         double clastDensity() {
             return (1 - porosity) * glassDensity;
+        }
+
+        /** Sets {@link #half} from the bulk volume afloat over {@link #THICKNESS_M}, at its scale. */
+        void resize() {
+            double volume = totalKg() / (clastDensity() * PACKING);
+            half = Math.sqrt(Math.max(0, volume) / THICKNESS_M) / metresPerBlock / 2;
         }
 
         void refloat(int cls) {
@@ -163,24 +192,38 @@ public final class Rafts {
         }
     }
 
-    record CellKey(long uid, String vent, int cx, int cz) {}
+    /** A parcel's {@link Parcel#bucket}: filed apart as wider than the index's cells; not filed. */
+    static final long WIDE = Long.MIN_VALUE, NOWHERE = Long.MAX_VALUE;
 
     private final DepositLedger ledger;
     private final World world;
     private final List<Parcel> parcels = new ArrayList<>();
-    private final Map<CellKey, Parcel> byCell = new HashMap<>();
-    private final Map<String, List<Parcel>> perVent = new HashMap<>();
+    /** The index: parcels by their middle's {@link #GRID} cell, and the wider ones apart. */
+    private final Long2ObjectOpenHashMap<ArrayList<Parcel>> grid = new Long2ObjectOpenHashMap<>();
+    private final ArrayList<Parcel> wide = new ArrayList<>();
+    /** Cell lists emptied, kept to be used again. */
+    private final ArrayList<ArrayList<Parcel>> spare = new ArrayList<>();
     private int cursor;
     private final double[] wind = new double[2];
+    /** Told of each parcel that goes (sunk, stranded, merged into another, cleared by a load); null: no one. */
+    private Consumer<Parcel> gone;
+    private boolean warned;
+    /** Index entries looked at since the last step's count ({@link #touching}, {@link #near}). */
+    private long looked;
 
     /** Books since this was made (kg): handed to rafts, sunk to the floor, stranded ashore. */
     public double floatedKg, sunkKg, strandedKg;
-    /** Merges by cell and by the bound, since this was made. */
+    /** Merges of touching parcels, and of new parcels past {@link #MAX_PARCELS}, since this was made. */
     public long merged, capped;
 
     public Rafts(DepositLedger ledger, World world) {
         this.ledger = ledger;
         this.world = world;
+    }
+
+    /** Sets who is told of each parcel that goes (the display). */
+    public void onGone(Consumer<Parcel> gone) {
+        this.gone = gone;
     }
 
     // ---- what the sources hand over ----
@@ -194,7 +237,7 @@ public final class Rafts {
 
     /**
      * Clasts that entered the water at a column: taken as a parcel where they float (eq. 15 at their initial gas saturation,
-     * eq. 13 for hot clasts), else left to the source.
+     * eq. 13 for hot clasts), else left to the source. A parcel they touch takes them in.
      *
      * @param x,z where they entered (block coordinates)
      * @param diameterM their size (the class's middle)
@@ -223,124 +266,44 @@ public final class Rafts {
         p.kg[c] = kg;
         p.xi[c] = xi;
         p.rebase();
+        p.resize();
         floatedKg += kg;
         place(p);
         return kg;
     }
 
-    /** Puts a new parcel in: into the parcel of its vent in its cell, else its own, else (past the bounds) as the class comment says. */
+    /** Puts a new parcel in: into the nearest parcel it touches, else its own, else (past {@link #MAX_PARCELS}) into the nearest of its scale. */
     private void place(Parcel p) {
-        CellKey key = cellOf(p);
-        Parcel there = byCell.get(key);
+        Parcel there = touching(p);
         if (there != null) {
-            absorb(there, p);
+            merge(there, p);
             merged++;
+            settle(there);
             return;
         }
-        List<Parcel> ofVent = perVent.get(ventKey(p));
-        int n = ofVent == null ? 0 : ofVent.size();
-        if (n >= MAX_PARCELS || n > 0 && parcels.size() >= MAX_WORLD_PARCELS) {
-            absorb(nearest(p, ofVent), p);
-            capped++;
-            return;
-        }
-        if (parcels.size() >= MAX_WORLD_PARCELS && !makeRoom()) {
+        if (parcels.size() >= MAX_PARCELS) {
             Parcel near = nearestAlike(p);
             if (near != null) {
-                absorb(near, p);
+                if (!warned) {
+                    warned = true;
+                    world.warn("Typhon: this world holds " + parcels.size() + " pumice raft parcels, the most it keeps in memory; new ones now merge"
+                            + " into the nearest raft even where they do not touch it. Merging, never dropping: the pumice is all kept.");
+                }
+                merge(near, p);
                 capped++;
+                settle(near);
                 return;
             }
         }
-        parcels.add(p);
-        perVent.computeIfAbsent(ventKey(p), k -> new ArrayList<>()).add(p);
-        key(p);
+        add(p);
     }
 
-    /**
-     * The world is full and a vent with no parcel yet brings one: the vent with the most parcels merges its two nearest, so the
-     * new one keeps its own place, volcano and scale. False where every vent holds one parcel.
-     */
-    private boolean makeRoom() {
-        List<Parcel> most = null;
-        for (List<Parcel> ofVent : perVent.values()) if (most == null || ofVent.size() > most.size()) most = ofVent;
-        if (most == null || most.size() < 2) return false;
-        Parcel a = null, b = null;
-        double bestD = Double.POSITIVE_INFINITY;
-        for (int i = 0; i < most.size(); i++) {
-            Parcel p = most.get(i);
-            for (int j = i + 1; j < most.size(); j++) {
-                Parcel q = most.get(j);
-                double d = (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z);
-                if (d < bestD) {
-                    bestD = d;
-                    a = p;
-                    b = q;
-                }
-            }
-        }
-        int i = parcels.indexOf(b);
-        remove(i);
-        if (i < cursor) cursor--;
-        absorb(a, b);
-        capped++;
-        return true;
-    }
-
-    /**
-     * Where every vent holds one parcel and the world is full (more vents afloat than the bound): the nearest parcel of the same
-     * volcano and scale, else of the same scale (flag: only there do two volcanoes' pumice merge). Null where none has its scale.
-     */
+    /** The nearest parcel of {@code p}'s scale, not {@code p}, by a walk over every parcel: only past {@link #MAX_PARCELS}. */
     private Parcel nearestAlike(Parcel p) {
-        Parcel best = null, bestOfVolcano = null;
-        double bestD = Double.POSITIVE_INFINITY, bestOfVolcanoD = Double.POSITIVE_INFINITY;
-        for (Parcel q : parcels) {
-            if (q.metresPerBlock != p.metresPerBlock) continue;
-            double d = (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z);
-            if (d < bestD) {
-                bestD = d;
-                best = q;
-            }
-            if (q.uid == p.uid && d < bestOfVolcanoD) {
-                bestOfVolcanoD = d;
-                bestOfVolcano = q;
-            }
-        }
-        return bestOfVolcano != null ? bestOfVolcano : best;
-    }
-
-    private static String ventKey(Parcel p) {
-        return p.uid + "/" + p.vent;
-    }
-
-    private static CellKey cellOf(Parcel p) {
-        return new CellKey(p.uid, p.vent, Math.floorDiv((int) Math.floor(p.x), CELL), Math.floorDiv((int) Math.floor(p.z), CELL));
-    }
-
-    /** Files a parcel under its cell, unless another of its vent is there already (it is merged when it moves). */
-    private void key(Parcel p) {
-        CellKey key = cellOf(p);
-        p.cell = key;
-        byCell.putIfAbsent(key, p);
-    }
-
-    private void unkey(Parcel p) {
-        if (p.cell != null && byCell.get(p.cell) == p) byCell.remove(p.cell);
-        p.cell = null;
-    }
-
-    /** Merges {@code b} into {@code a}, and files {@code a} under the cell it moved to (no further merge there). */
-    private void absorb(Parcel a, Parcel b) {
-        unkey(a);
-        merge(a, b);
-        key(a);
-    }
-
-    /** The parcel of {@code among} nearest to {@code p}; ties to the earliest. */
-    private static Parcel nearest(Parcel p, List<Parcel> among) {
         Parcel best = null;
         double bestD = Double.POSITIVE_INFINITY;
-        for (Parcel q : among) {
+        for (Parcel q : parcels) {
+            if (q == p || q.metresPerBlock != p.metresPerBlock) continue;
             double d = (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z);
             if (d < bestD) {
                 bestD = d;
@@ -353,11 +316,20 @@ public final class Rafts {
     /**
      * Merges {@code b} into {@code a} by mass afloat: position, porosity, glass density, silica and time afloat by the
      * parcels' masses, each class's gas saturation by the class's (flag: one age and one clast for the merged parcel).
+     * {@code a} keeps its vent's name; {@code b}, where it was filed, goes.
      *
      * <p>When it was last stepped goes by mass too, so neither parcel's time still to be stepped is lost: the mass-weighted age
      * at any later time is the parcels' own, and under one wind the merged parcel drifts to where their centre of mass would.
      */
-    static void merge(Parcel a, Parcel b) {
+    private void merge(Parcel a, Parcel b) {
+        if (b.alive) drop(b);
+        mix(a, b);
+        a.resize();
+        if (a.alive) file(a);
+    }
+
+    /** The mass-weighted mix of {@link #merge}, on the parcels alone. */
+    static void mix(Parcel a, Parcel b) {
         double ma = a.totalKg(), mb = b.totalKg(), m = ma + mb;
         if (!(mb > 0)) return;
         double fa = m > 0 ? ma / m : 0, fb = 1 - fa;
@@ -380,6 +352,147 @@ public final class Rafts {
         a.rebase();
     }
 
+    /**
+     * A parcel grew or moved: while it touches another, the lighter merges into the heavier (ties: into {@code p}). Returns
+     * the parcel that is left.
+     */
+    private Parcel settle(Parcel p) {
+        Parcel q;
+        while ((q = touching(p)) != null) {
+            merged++;
+            if (q.totalKg() > p.totalKg()) {
+                merge(q, p);
+                p = q;
+            } else merge(p, q);
+        }
+        return p;
+    }
+
+    // ---- the index ----
+
+    private static long cellKey(int cx, int cz) {
+        return ((long) cx << 32) | (cz & 0xffffffffL);
+    }
+
+    private static int cellOf(double v) {
+        return Math.floorDiv((int) Math.floor(v), GRID);
+    }
+
+    /** Whether two parcels' squares touch or overlap, of one scale (a block is another length at another). */
+    private static boolean touch(Parcel p, Parcel q) {
+        if (q == p || q.metresPerBlock != p.metresPerBlock) return false;
+        double reach = p.half + q.half;
+        return reach > 0 && Math.abs(q.x - p.x) <= reach && Math.abs(q.z - p.z) <= reach;
+    }
+
+    /** The parcel nearest to {@code p} whose square touches its own, or null. */
+    private Parcel touching(Parcel p) {
+        Parcel best = null;
+        double bestD = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < wide.size(); i++) {
+            Parcel q = wide.get(i);
+            looked++;
+            if (!touch(p, q)) continue;
+            double d = (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z);
+            if (d < bestD) {
+                bestD = d;
+                best = q;
+            }
+        }
+        // a filed parcel's half is at most GRID: its middle lies within p's half and GRID of p's middle
+        double reach = p.half + GRID;
+        int x0 = cellOf(p.x - reach), x1 = cellOf(p.x + reach), z0 = cellOf(p.z - reach), z1 = cellOf(p.z + reach);
+        long cells = (long) (x1 - x0 + 1) * (z1 - z0 + 1);
+        if (cells > parcels.size()) {
+            for (int i = 0; i < parcels.size(); i++) {
+                Parcel q = parcels.get(i);
+                looked++;
+                if (q.bucket == WIDE || !touch(p, q)) continue;
+                double d = (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z);
+                if (d < bestD) {
+                    bestD = d;
+                    best = q;
+                }
+            }
+            return best;
+        }
+        for (int cx = x0; cx <= x1; cx++)
+            for (int cz = z0; cz <= z1; cz++) {
+                looked++;
+                ArrayList<Parcel> in = grid.get(cellKey(cx, cz));
+                if (in == null) continue;
+                for (int i = 0; i < in.size(); i++) {
+                    Parcel q = in.get(i);
+                    looked++;
+                    if (!touch(p, q)) continue;
+                    double d = (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z);
+                    if (d < bestD) {
+                        bestD = d;
+                        best = q;
+                    }
+                }
+            }
+        return best;
+    }
+
+    /** Files a parcel in the index where its middle and size put it, moving it if it was filed elsewhere. */
+    private void file(Parcel p) {
+        long key = p.half > GRID ? WIDE : cellKey(cellOf(p.x), cellOf(p.z));
+        if (key == p.bucket) return;
+        unfile(p);
+        p.bucket = key;
+        if (key == WIDE) {
+            wide.add(p);
+            return;
+        }
+        ArrayList<Parcel> in = grid.get(key);
+        if (in == null) {
+            in = spare.isEmpty() ? new ArrayList<>(4) : spare.remove(spare.size() - 1);
+            grid.put(key, in);
+        }
+        in.add(p);
+    }
+
+    private void unfile(Parcel p) {
+        if (p.bucket == WIDE) wide.remove(p);
+        else if (p.bucket != NOWHERE) {
+            ArrayList<Parcel> in = grid.get(p.bucket);
+            if (in != null) {
+                in.remove(p);
+                if (in.isEmpty()) {
+                    grid.remove(p.bucket);
+                    spare.add(in);
+                }
+            }
+        }
+        p.bucket = NOWHERE;
+    }
+
+    private void add(Parcel p) {
+        p.alive = true;
+        p.index = parcels.size();
+        parcels.add(p);
+        file(p);
+    }
+
+    /**
+     * Takes a parcel out: the last parcel takes its place in the list. One the step's cursor has passed, moved in front of it,
+     * waits for the next round; its time is not lost, as each step reckons from when the parcel was last stepped.
+     */
+    private void drop(Parcel p) {
+        if (!p.alive) return;
+        p.alive = false;
+        unfile(p);
+        int i = p.index, last = parcels.size() - 1;
+        Parcel moved = parcels.remove(last);
+        if (i != last) {
+            parcels.set(i, moved);
+            moved.index = i;
+        }
+        p.index = -1;
+        if (gone != null) gone.accept(p);
+    }
+
     // ---- the step ----
 
     /** Steps the parcels, from where the last step stopped, within the budget. */
@@ -388,23 +501,26 @@ public final class Rafts {
         for (int i = 0; i < n && !budget.spent() && !parcels.isEmpty(); i++) {
             if (cursor >= parcels.size()) cursor = 0;
             Parcel p = parcels.get(cursor);
-            int outcome = step(p, clockS, budget);
-            if (outcome == GONE) remove(cursor);
-            else cursor++;
+            looked = 0;
+            step(p, clockS, budget);
+            budget.work(units(looked));
+            // gone: the last parcel took its place at the cursor
+            if (p.alive) cursor = p.index + 1;
         }
     }
 
-    private static final int KEPT = 0, GONE = 1;
-
-    /** One parcel up to {@code clockS}: it sinks at its column, then drifts; it may strand or be used up. */
-    private int step(Parcel p, double clockS, StepBudget budget) {
+    /** One parcel up to {@code clockS}: it sinks at its column, then drifts; it may strand, be used up, or merge. */
+    private void step(Parcel p, double clockS, StepBudget budget) {
         double dt = clockS - p.lastS;
         budget.work(1);
-        if (!(dt >= 0) || dt == 0 && p.driftX == 0 && p.driftZ == 0) return KEPT; // a walk left over goes on at once
+        if (!(dt >= 0) || dt == 0 && p.driftX == 0 && p.driftZ == 0) return; // a walk left over goes on at once
         int x = (int) Math.floor(p.x), z = (int) Math.floor(p.z);
-        if (!world.water(x, z)) return strand(p, x, z, clockS) ? GONE : KEPT;
+        if (!world.water(x, z)) {
+            if (strand(p, x, z, clockS)) drop(p);
+            return;
+        }
         int floor = world.floorY(x, z);
-        if (floor == HostWorld.UNKNOWN || !ledger.ready(x, floor, z)) return KEPT; // its region is being read: it waits
+        if (floor == HostWorld.UNKNOWN || !ledger.ready(x, floor, z)) return; // its region is being read: it waits
         p.ageS += dt;
         p.lastS = clockS;
         double sunk = 0;
@@ -421,21 +537,30 @@ public final class Rafts {
             book(p, x, z, floor, sunk, true, clockS);
             sunkKg += sunk;
         }
-        if (!(p.totalKg() > 0)) return GONE;
-        return drift(p, dt, clockS, budget);
+        if (!(p.totalKg() > 0)) {
+            drop(p);
+            return;
+        }
+        if (sunk > 0) p.resize();
+        if (drift(p, dt, clockS, budget)) {
+            drop(p);
+            return;
+        }
+        file(p);
+        settle(p);
     }
 
     /**
-     * Drifts a parcel over {@code dt} with the wind's share, a block at a time; onto a column with no water, it strands. It walks
-     * at least a block, then stops when the budget is spent and keeps the rest of the walk for the next steps.
+     * Drifts a parcel over {@code dt} with the wind's share, a block at a time; onto a column with no water, it strands (true).
+     * It walks at least a block, then stops when the budget is spent and keeps the rest of the walk for the next steps.
      */
-    private int drift(Parcel p, double dt, double clockS, StepBudget budget) {
+    private boolean drift(Parcel p, double dt, double clockS, StepBudget budget) {
         int x = (int) Math.floor(p.x), z = (int) Math.floor(p.z);
         world.wind(x, z, wind);
         double dx = p.driftX + WIND_SHARE * wind[0] * dt / p.metresPerBlock, dz = p.driftZ + WIND_SHARE * wind[1] * dt / p.metresPerBlock;
         p.driftX = p.driftZ = 0;
         double length = Math.hypot(dx, dz);
-        if (!(length > 0)) return KEPT;
+        if (!(length > 0)) return false;
         int steps = (int) Math.ceil(length);
         double x0 = p.x, z0 = p.z;
         int cx = x, cz = z;
@@ -450,10 +575,7 @@ public final class Rafts {
             int bx = (int) Math.floor(nx), bz = (int) Math.floor(nz);
             budget.work(1);
             if ((bx != cx || bz != cz) && !world.water(bx, bz)) {
-                if (strand(p, bx, bz, clockS)) {
-                    unkey(p);
-                    return GONE;
-                }
+                if (strand(p, bx, bz, clockS)) return true;
                 // its region is being read: it waits at the last water, and tries again next step
                 break;
             }
@@ -462,21 +584,6 @@ public final class Rafts {
             p.x = nx;
             p.z = nz;
         }
-        return rekey(p) ? GONE : KEPT;
-    }
-
-    /** A parcel moved: filed under its new cell, or merged into the parcel of its vent that is there (true: it is gone). */
-    private boolean rekey(Parcel p) {
-        CellKey key = cellOf(p);
-        if (key.equals(p.cell)) return false;
-        unkey(p);
-        Parcel there = byCell.get(key);
-        if (there != null && there != p) {
-            absorb(there, p);
-            merged++;
-            return true;
-        }
-        key(p);
         return false;
     }
 
@@ -499,22 +606,72 @@ public final class Rafts {
                 belowWater);
     }
 
-    private void remove(int i) {
-        Parcel p = parcels.remove(i);
-        unkey(p);
-        String vent = ventKey(p);
-        List<Parcel> ofVent = perVent.get(vent);
-        if (ofVent != null) {
-            ofVent.remove(p);
-            if (ofVent.isEmpty()) perVent.remove(vent);
-        }
-    }
-
     // ---- what is read ----
 
-    /** The parcels afloat, in their order. */
+    /** The parcels afloat. Their order changes as parcels go (the last takes the place of one that goes). */
     public List<Parcel> parcels() {
         return java.util.Collections.unmodifiableList(parcels);
+    }
+
+    /** Work units for {@code looks} index entries looked at. */
+    public static int units(long looks) {
+        return (int) Math.min(Integer.MAX_VALUE, (looks + LOOKS_PER_UNIT - 1) / LOOKS_PER_UNIT);
+    }
+
+    /** The rings of index cells out from a point that hold every filed parcel whose square comes within {@code reach} of it. */
+    public static int rings(double reach) {
+        return (int) Math.ceil((reach + GRID) / GRID);
+    }
+
+    /**
+     * The parcels whose squares come within {@code reach} blocks of (x, z), into {@code out} (cleared first): the wide ones,
+     * then the rest ring by ring of the index's cells out from (x, z), so nearly nearest first.
+     *
+     * @return the index entries looked at: the work done ({@link #units})
+     */
+    public long near(double x, double z, double reach, List<Parcel> out) {
+        out.clear();
+        long looks = 0;
+        for (int r = 0, rings = rings(reach); r <= rings; r++) looks += collect(x, z, r, reach, out);
+        return looks;
+    }
+
+    /**
+     * The parcels filed in the index's cells {@code r} cells out from (x, z), the square ring of them, whose squares come within
+     * {@code reach} blocks of it, into {@code out} (cleared first); ring 0 also gives the wide ones within reach.
+     *
+     * @return the index entries looked at: the work done ({@link #units})
+     */
+    public long ring(double x, double z, int r, double reach, List<Parcel> out) {
+        out.clear();
+        return collect(x, z, r, reach, out);
+    }
+
+    /** {@link #ring} without clearing {@code out}. */
+    private long collect(double x, double z, int r, double reach, List<Parcel> out) {
+        long looks = 0;
+        if (r == 0)
+            for (int i = 0; i < wide.size(); i++) {
+                Parcel q = wide.get(i);
+                looks++;
+                if (Math.abs(q.x - x) <= reach + q.half && Math.abs(q.z - z) <= reach + q.half) out.add(q);
+            }
+        int cx = cellOf(x), cz = cellOf(z);
+        for (int dx = -r; dx <= r; dx++) {
+            // the ring's edge: all of its first and last column, the two ends of the others
+            int step = dx == -r || dx == r ? 1 : Math.max(1, 2 * r);
+            for (int dz = -r; dz <= r; dz += step) {
+                looks++;
+                ArrayList<Parcel> in = grid.get(cellKey(cx + dx, cz + dz));
+                if (in == null) continue;
+                for (int i = 0; i < in.size(); i++) {
+                    Parcel q = in.get(i);
+                    looks++;
+                    if (Math.abs(q.x - x) <= reach + q.half && Math.abs(q.z - z) <= reach + q.half) out.add(q);
+                }
+            }
+        }
+        return looks;
     }
 
     /** Mass afloat (kg). */
@@ -565,9 +722,7 @@ public final class Rafts {
 
     /** Takes back the parcels {@link #toJson} wrote; what is afloat starts the books. */
     public void load(JsonArray array) throws IOException {
-        parcels.clear();
-        byCell.clear();
-        perVent.clear();
+        while (!parcels.isEmpty()) drop(parcels.get(parcels.size() - 1));
         cursor = 0;
         floatedKg = sunkKg = strandedKg = 0;
         for (JsonElement e : array) {
@@ -604,9 +759,8 @@ public final class Rafts {
                 if (!(p.kg[c] > 0) || !(p.fromKg[c] >= p.kg[c]) || !(p.xi[c] > 0 && p.xi[c] <= 1)) throw new IOException("a raft's class is out of range");
                 p.refloat(c);
             }
-            parcels.add(p);
-            perVent.computeIfAbsent(ventKey(p), k -> new ArrayList<>()).add(p);
-            key(p);
+            p.resize();
+            add(p);
             floatedKg += p.totalKg();
         }
     }

@@ -1,7 +1,6 @@
 package me.alex4386.typhon.core.products;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,7 +28,7 @@ class RaftsTest {
 
     static final class Sea implements Rafts.World, DepositLedger.Context {
         double clock, windX = 10, windZ, waterC = 15;
-        int shoreX = Integer.MAX_VALUE;
+        int shoreX = Integer.MAX_VALUE, calmFromX = Integer.MAX_VALUE, warnings;
         final DepositLedger ledger = new DepositLedger(new WorldReads(new TestWorld()), null, this);
         final Rafts rafts = new Rafts(ledger, this);
 
@@ -65,8 +64,14 @@ class RaftsTest {
 
         @Override
         public void wind(int x, int z, double[] out) {
-            out[0] = windX;
-            out[1] = windZ;
+            boolean calm = x >= calmFromX;
+            out[0] = calm ? 0 : windX;
+            out[1] = calm ? 0 : windZ;
+        }
+
+        @Override
+        public void warn(String message) {
+            warnings++;
         }
 
         void run(double seconds, double dt) {
@@ -240,76 +245,76 @@ class RaftsTest {
         return s.rafts.toJson().toString() + "/" + Double.doubleToRawLongBits(s.rafts.sunkKg) + "/" + Double.doubleToRawLongBits(s.rafts.strandedKg);
     }
 
+    /** The half side of a parcel's square (blocks): its bulk volume afloat over the thickness. */
+    static double half(double kg, double porosity, double mpb) {
+        return Math.sqrt(kg / (clast(porosity) * Rafts.PACKING) / Rafts.THICKNESS_M) / mpb / 2;
+    }
+
     @Test
-    void parcelsOfAVentInOneCellMergeKeepingMassAndTheCountIsBounded() {
+    void touchingParcelsMergeByMassWhateverTheirVentAndDistantOnesDoNot() {
         Sea s = new Sea();
         s.windX = 0;
-        s.rafts.offer(1, "v", 0.5, 0.5, 0.1, 100, clast(0.8), GLASS, Double.NaN, 70, MPB);
-        s.rafts.offer(1, "v", 2.5, 3.5, 0.1, 300, clast(0.8), GLASS, Double.NaN, 70, MPB);
-        s.rafts.offer(2, "v", 2.5, 3.5, 0.1, 50, clast(0.8), GLASS, Double.NaN, 70, MPB);
-        assertEquals(2, s.rafts.size(), "one vent's two in a cell merged, the other vent's kept apart");
-        Rafts.Parcel p = s.rafts.parcels().get(0);
-        assertEquals(400, p.totalKg(), 1e-12);
-        assertEquals(0.25 * 0.5 + 0.75 * 2.5, p.x(), 1e-12, "by mass");
-        for (int i = 0; i < 3 * Rafts.MAX_PARCELS; i++) s.rafts.offer(3, "w", 0.5 + Rafts.CELL * i, 100.5, 0.1, 1, clast(0.8), GLASS, Double.NaN, 70, MPB);
-        int count = 0;
-        double kg = 0;
-        for (Rafts.Parcel q : s.rafts.parcels()) {
-            if (q.uid != 3) continue;
-            count++;
-            kg += q.totalKg();
-        }
-        assertEquals(Rafts.MAX_PARCELS, count, "bounded");
-        assertEquals(3 * Rafts.MAX_PARCELS, kg, 1e-9, "merged, never dropped");
+        double ha = half(1e5, 0.8, 1), hb = half(1e3, 0.8, 1);
+        assertEquals(13.2, ha, 0.05, "10⁵ kg of porosity 0.8 at 0.5 m: about 26 blocks across");
+        s.rafts.offer(1, "a", 0.5, 0.5, 0.1, 1e5, clast(0.8), GLASS, Double.NaN, 70, 1);
+        // another volcano's, its square just inside A's edge: they touch and merge
+        double bx = 0.5 + ha + hb - 0.1;
+        s.rafts.offer(2, "b", bx, 0.5, 0.1, 1e3, clast(0.8), GLASS, Double.NaN, 70, 1);
+        assertEquals(1, s.rafts.size(), "touching: merged");
+        Rafts.Parcel a = s.rafts.parcels().get(0);
+        assertEquals(1.01e5, a.totalKg(), 1e-6);
+        assertEquals((1e5 * 0.5 + 1e3 * bx) / 1.01e5, a.x(), 1e-9, "by mass");
+        assertEquals(half(1.01e5, 0.8, 1), a.half(), 1e-9, "its square holds the merged volume");
+        // one a few blocks past where they would touch: kept apart
+        double cx = 0.5 + a.half() + hb + 4;
+        s.rafts.offer(3, "c", cx, 0.5, 0.1, 1e3, clast(0.8), GLASS, Double.NaN, 70, 1);
+        assertEquals(2, s.rafts.size(), "apart: kept");
+        // on top of A, at another scale: a block is another length there, so they are kept apart
+        s.rafts.offer(4, "d", 0.5, 0.5, 0.1, 1e3, clast(0.8), GLASS, Double.NaN, 70, MPB);
+        assertEquals(3, s.rafts.size(), "another scale: kept");
+        // A grows as clasts land on it, until its square reaches C's: then it takes C in
+        while (s.rafts.size() == 3) s.rafts.offer(1, "a", a.x(), a.z(), 0.1, 1e4, clast(0.8), GLASS, Double.NaN, 70, 1);
+        assertEquals(2, s.rafts.size(), "grown into C: merged");
+        assertTrue(s.rafts.parcels().contains(a), "into the heavier");
+        assertTrue(Math.abs(cx - a.x()) < 20, "C was within reach of A's square");
+        assertEquals(s.rafts.floatedKg - 1e3, a.totalKg(), 1e-6, "all but D's");
         s.assertBooksClose();
     }
 
     @Test
-    void theWorldsParcelsAreBoundedToo() {
-        // rafts float for months: vents gone or quiet keep theirs, so the world holds a bound of its own
+    void aParcelThatDriftsIntoAnotherMergesWithIt() {
+        // A drifts east under the wind; B lies in calm water past x 50, where A stops a block short of it
         Sea s = new Sea();
-        s.windX = 0;
-        int vents = 2 * Rafts.MAX_WORLD_PARCELS;
-        for (int i = 0; i < vents; i++) s.rafts.offer(10 + i, "v", 0.5 + Rafts.CELL * i, 0.5, 0.1, 1, clast(0.8), GLASS, Double.NaN, 70, MPB);
-        assertEquals(Rafts.MAX_WORLD_PARCELS, s.rafts.size(), "bounded");
-        assertEquals(vents, s.rafts.afloatKg(), 1e-9, "merged, never dropped");
-        // a vent with parcels merges into its own nearest
-        long first = s.rafts.parcels().get(0).uid;
-        s.rafts.offer(first, "v", 0.5, 400.5, 0.1, 5, clast(0.8), GLASS, Double.NaN, 70, MPB);
-        assertEquals(Rafts.MAX_WORLD_PARCELS, s.rafts.size());
-        assertEquals(1 + 5, s.rafts.parcels().get(0).totalKg(), 1e-9);
+        s.calmFromX = 50;
+        s.rafts.offer(1, "a", 10.5, 0.5, 1.0, 1e3, clast(0.85), GLASS, Double.NaN, 72, 1);
+        double hb = half(1e3, 0.85, 1);
+        s.rafts.offer(2, "b", 51 + hb, 0.5, 1.0, 1e3, clast(0.85), GLASS, Double.NaN, 72, 1);
+        assertEquals(2, s.rafts.size());
+        s.run(600, 1);
+        assertEquals(1, s.rafts.size(), "drifted into B: merged");
+        assertEquals(2e3, s.rafts.afloatKg(), 1e-9);
+        assertEquals(1, s.rafts.merged);
         s.assertBooksClose();
     }
 
     @Test
-    void aNewVentInAFullWorldKeepsItsPlaceAndAnotherVentMergesTwoOfItsOwn() {
-        // volcano A's rafts fill the world's bound; volcano B's first parcel, far off and at another scale, stays its own
+    void pastTheMemoryBoundANewParcelMergesIntoTheNearestAndAWarningIsLogged() {
         Sea s = new Sea();
         s.windX = 0;
-        int vents = Rafts.MAX_WORLD_PARCELS / Rafts.MAX_PARCELS;
-        for (int v = 0; v < vents; v++)
-            for (int i = 0; i < Rafts.MAX_PARCELS; i++)
-                s.rafts.offer(1, "a" + v, 0.5 + Rafts.CELL * i, 0.5 + Rafts.CELL * 2 * v, 0.1, 1, clast(0.8), GLASS, Double.NaN, 70, MPB);
-        assertEquals(Rafts.MAX_WORLD_PARCELS, s.rafts.size());
-        s.rafts.offer(2, "b", 5000.5, 0.5, 0.1, 7, clast(0.8), GLASS, Double.NaN, 70, 1);
-        assertEquals(Rafts.MAX_WORLD_PARCELS, s.rafts.size(), "bounded");
-        double aKg = 0;
-        Rafts.Parcel b = null;
-        for (Rafts.Parcel q : s.rafts.parcels()) {
-            if (q.uid == 2) b = q;
-            else aKg += q.totalKg();
-            assertEquals(q.uid == 2 ? 1 : MPB, q.metresPerBlock, "no scale blended");
-        }
-        assertNotNull(b, "B keeps a parcel of its own");
-        assertEquals(5000.5, b.x(), 1e-12, "where it entered the water");
-        assertEquals(7, b.totalKg(), 1e-12);
-        assertEquals(Rafts.MAX_WORLD_PARCELS, aKg, 1e-9, "A's pumice stays A's, merged, never dropped");
+        int n = Rafts.MAX_PARCELS + 100, side = (int) Math.ceil(Math.sqrt(n));
+        for (int i = 0; i < n; i++)
+            s.rafts.offer(1, "v", 0.5 + 2 * (i % side), 0.5 + 2 * (i / side), 0.1, 1, clast(0.8), GLASS, Double.NaN, 70, MPB);
+        assertEquals(Rafts.MAX_PARCELS, s.rafts.size(), "bounded");
+        assertEquals(n, s.rafts.afloatKg(), 1e-9, "merged, never dropped");
+        assertEquals(100, s.rafts.capped);
+        assertEquals(0, s.rafts.merged, "none touched");
+        assertEquals(1, s.warnings, "one warning");
         s.assertBooksClose();
     }
 
     @Test
     void aParcelFedEveryStepStillDriftsItsWholeTime() {
-        // clasts land in a parcel's cell before it steps: merging them must not throw away its time still to be stepped
+        // clasts land on a parcel before it steps: merging them must not throw away its time still to be stepped
         Sea s = new Sea();
         s.rafts.offer(1, "v", 0.5, 0.5, 1.0, 10_000, clast(0.85), GLASS, Double.NaN, 72, MPB);
         Rafts.Parcel p = s.rafts.parcels().get(0);

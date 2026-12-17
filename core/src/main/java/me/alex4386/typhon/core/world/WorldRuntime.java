@@ -537,6 +537,11 @@ public final class WorldRuntime implements AutoCloseable {
                 out[0] = sample.windXMPerS;
                 out[1] = sample.windZMPerS;
             }
+
+            @Override
+            public void warn(String message) {
+                if (io != null) io.log(Level.WARNING, message);
+            }
         }));
         // and what they do to trees and wood goes to the writer's alterations (products P13b)
         products.pdc().writer(writes);
@@ -1013,7 +1018,9 @@ public final class WorldRuntime implements AutoCloseable {
         bombDisplay.tick(tickCount);
         fountainDisplays();
         pdcDisplay.tick(lava.clockS(), tickCount);
-        raftDisplays();
+        // the rafts' display: what the engines left of the slice, and at least a 32nd of it, the parcels near players first (flag)
+        left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
+        raftDisplays(budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / RAFT_DISPLAY_FLOOR, left)));
         // before the world's jobs: a source pass it starts gets this tick's share
         radiant.tick();
         displays.tick(tickCount, budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
@@ -1315,14 +1322,20 @@ public final class WorldRuntime implements AutoCloseable {
     }
 
     /**
+     * The rafts' display gets at least this part of a tick's slice (its reciprocal), when the engines used up the slice: a
+     * floor, so that the rafts near players keep moving. A performance choice, flagged: 1/32 of 2 ms is about 60 µs.
+     */
+    static final int RAFT_DISPLAY_FLOOR = 32;
+
+    /**
      * Pumice rafts as displays and each player's standable tops (products P15d); every {@link
      * me.alex4386.typhon.core.products.DiscolouredWater#PERIOD_TICKS}, the discoloured water over each vent whose submarine
      * fountain falls back now.
      */
-    private void raftDisplays() {
+    private void raftDisplays(StepBudget budget) {
         me.alex4386.typhon.core.products.Rafts rafts = products.rafts();
         if (rafts != null)
-            raftDisplay.tick(rafts.parcels(), displays.viewers(), settings.enabled(Settings.DISPLAY_RAFT_FOOTING), tickCount);
+            raftDisplay.tick(rafts, displays.viewers(), settings.enabled(Settings.DISPLAY_RAFT_FOOTING), tickCount, budget);
         if (!me.alex4386.typhon.core.products.DiscolouredWater.due(tickCount) || displays.viewers().isEmpty()) return;
         for (WorldVolcano volcano : volcanoes.values()) {
             GeoScale scale = volcano.scale();

@@ -73,7 +73,7 @@ class RaftDisplayTest {
     void tick() {
         sea.run(1, 1);
         for (UUID id : new UUID[] {NEAR, FAR, MOD}) displays.seen(displays.viewer(id));
-        draw.tick(sea.rafts.parcels(), displays.viewers(), true, tick);
+        draw.tick(sea.rafts, displays.viewers(), true, tick, StepBudget.unlimited());
         displays.tick(tick, StepBudget.unlimited());
         displays.drain(NEAR, near);
         displays.drain(FAR, far);
@@ -155,7 +155,46 @@ class RaftDisplayTest {
         assertEquals(9, tops.length, "one row of three: the columns past the edge are not covered");
         for (int i = 0; i < tops.length; i += 3) assertEquals(edge, tops[i]);
         // off
-        draw.tick(sea.rafts.parcels(), displays.viewers(), false, tick);
+        draw.tick(sea.rafts, displays.viewers(), false, tick, StepBudget.unlimited());
         assertArrayEquals(new int[0], displays.viewer(NEAR).tops());
+    }
+
+    /** How far over its budget a tick's work may go: the last piece started before the budget was spent. */
+    static final int SLACK = 16;
+
+    @Test
+    void manyParcelsAreDrawnWithinTheBudgetNearestThePlayerFirst() {
+        // 4900 rafts of 100 kg, 4 blocks apart, none touching; a player in the middle
+        sea.windX = 0;
+        int side = 70;
+        for (int i = 0; i < side; i++)
+            for (int j = 0; j < side; j++)
+                sea.rafts.offer(1, "v", 0.5 + 4 * i, 0.5 + 4 * j, 0.032, 100, RaftsTest.clast(0.75), RaftsTest.GLASS, Double.NaN, 70, 1);
+        assertEquals(side * side, sea.rafts.size(), "none merged");
+        double px = 136, pz = 136;
+        place(NEAR, px, SEA_TOP + 3, pz, false);
+        place(FAR, 5000, SEA_TOP + 3, 0, false);
+        place(MOD, 5000, SEA_TOP + 3, 0, true);
+        // a budget is checked between pieces of work: one ring's look at the index may go over, a few units here
+        int units = 300;
+        StepBudget budget = StepBudget.ofUnits(units);
+        draw.tick(sea.rafts, displays.viewers(), true, 0, budget);
+        assertTrue(budget.units() <= units + SLACK, "within the budget: " + budget.units());
+        int first = draw.size(), near = 0;
+        assertTrue(first > 50 && first < side * side / 4, "a part of them: " + first);
+        for (Rafts.Parcel p : sea.rafts.parcels()) {
+            boolean shown = draw.display(p) >= 0;
+            // the index's cell the player stands in, 128 to 143, is drawn first
+            if (Math.abs(p.x() - px) <= 6 && Math.abs(p.z() - pz) <= 6) assertTrue(shown, "the nearest first: " + p.x() + ", " + p.z());
+            if (shown && Math.abs(p.x() - px) <= 32 && Math.abs(p.z() - pz) <= 32) near++;
+        }
+        assertTrue(near > first / 3, "of those drawn, many near the player: " + near + " of " + first);
+        // the rest come in the following ticks, each within its budget
+        for (long t = 1; t < 60 && draw.size() < side * side; t++) {
+            budget = StepBudget.ofUnits(units);
+            draw.tick(sea.rafts, displays.viewers(), true, t, budget);
+            assertTrue(budget.units() <= units + SLACK, "within the budget: " + budget.units());
+        }
+        assertEquals(side * side, draw.size(), "all drawn in time");
     }
 }

@@ -9,10 +9,11 @@ import me.alex4386.typhon.core.platform.BlockKind;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Palette;
 
+import me.alex4386.typhon.core.job.StepBudget;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.IdentityHashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
@@ -22,12 +23,15 @@ import java.util.Map;
  *
  * <ul>
  * <li>A parcel is drawn as a square slab of the pumice stand-in, its top at the water's surface. Its area is the bulk
- * volume afloat over {@link #THICKNESS_M}; it shrinks as clasts sink.</li>
+ * volume afloat over {@link Rafts#THICKNESS_M}; it shrinks as clasts sink and grows as parcels merge.</li>
  * <li>Its keyframes follow the drift: the velocity since it last moved, in real ticks. Rafts are drawn on the world clock,
  * with no display time dilation.</li>
  * <li>Foveated as every display ({@link Displays}): near and in view in full detail, far ones in longer steps; a raft
  * smaller than a pixel at a distance is not sent there.</li>
  * <li>Players with the mod are sent the displays too: the mod does not draw rafts.</li>
+ * <li>Within a budget: the parcels within {@link #NEAR_BLOCKS} of a player first, in {@link #NEAR_SHARE} of it, nearly
+ * nearest first and the players in turn; then the rest in a round that goes on where the last tick stopped. A parcel that goes takes its display with it at
+ * once.</li>
  * <li>Standable tops: the blocks under and around a player over a raft, whose middle the raft covers, just under the
  * water's surface ({@link DisplayViewer#tops}). The host keeps an invisible solid entity in each, so that the player stands
  * on the raft and the server sees them on ground.</li>
@@ -36,18 +40,25 @@ import java.util.Map;
  * <p>Under the world lock, once a tick ({@link #tick}).
  */
 public final class RaftDisplay {
-    /**
-     * Thickness a raft is drawn with (m): its area is the bulk volume afloat over it. Jutzeler et al. 2014 (Methods, read):
-     * the thickest part of the Havre raft averaged 50 cm three weeks on, its edge 10–20 cm, and at least 50–70 cm a day after
-     * the eruption. Flag: one thickness for every raft, as no spreading is simulated.
-     */
-    public static final double THICKNESS_M = 0.5;
+    /** The thickness a raft is drawn with (m): {@link Rafts#THICKNESS_M}. */
+    public static final double THICKNESS_M = Rafts.THICKNESS_M;
     /**
      * How far above a raft's top a player's feet may be and still get standable tops under them (blocks): a falling player
      * covers at most about 4 blocks a tick, and a top is placed a tick after the player is reported. A presentation choice,
      * flagged.
      */
     public static final double TOP_REACH_BLOCKS = 8;
+    /**
+     * How far from a player a raft is drawn before the round over every parcel (blocks): eight chunks. A presentation
+     * choice, flagged: past it a raft is far enough that a few ticks' lag in its keyframes does not show.
+     */
+    public static final double NEAR_BLOCKS = 128;
+    /**
+     * Share of a tick's budget the rafts near players take first; the round over every parcel takes what is left. A
+     * performance choice, flagged: without it the rafts near players would use every tick's budget, and the rest would never
+     * be drawn.
+     */
+    public static final double NEAR_SHARE = 0.5;
     /** A raft moves on screen when it is this far off its keyframes (blocks): a pixel. */
     static final double MOVE_BLOCKS = 1 / 16.0;
 
@@ -66,15 +77,24 @@ public final class RaftDisplay {
         /** Where the parcel was when it last moved on screen, and the tick. */
         double movedX, movedZ;
         long movedTick;
-        long seen;
+        /** The tick it was last drawn in. */
+        long drawnTick = Long.MIN_VALUE;
+        /** Its look's side and thickness, in pixels. */
+        int sidePx, thickPx;
     }
 
     private final Displays displays;
     private final Surface surface;
     private final Map<Rafts.Parcel, Shown> shown = new IdentityHashMap<>();
-    private final List<Shown> drawn = new ArrayList<>();
     private final Long2IntOpenHashMap tops = new Long2IntOpenHashMap();
-    private long pass;
+    /** The rafts drawn; told when a parcel goes. */
+    private Rafts rafts;
+    /** Parcels gone since the last tick: their displays go next tick. */
+    private final ArrayList<Rafts.Parcel> gone = new ArrayList<>();
+    /** The parcels of one ring of the index near a player; those near a player's feet, for the tops. */
+    private final ArrayList<Rafts.Parcel> ring = new ArrayList<>(), underFeet = new ArrayList<>();
+    /** Where the round over every parcel goes on. */
+    private int cursor;
 
     public RaftDisplay(Displays displays, Surface surface) {
         this.displays = displays;
@@ -84,8 +104,7 @@ public final class RaftDisplay {
 
     /** The side of a parcel's square (blocks): its bulk volume afloat over {@link #THICKNESS_M}, at its scale. */
     public static double sideBlocks(Rafts.Parcel p) {
-        double volume = p.totalKg() / (p.clastDensity() * Rafts.PACKING);
-        return Math.sqrt(Math.max(0, volume) / THICKNESS_M) / p.metresPerBlock;
+        return 2 * p.half();
     }
 
     /** The look of a raft {@code side} blocks across and {@code thick} blocks thick: the pumice stand-in, sized to a pixel. */
@@ -96,56 +115,95 @@ public final class RaftDisplay {
     }
 
     /**
-     * Draws the parcels afloat now, takes away those gone, and sets each player's standable tops ({@code footing} off: none).
+     * Draws the parcels afloat, within the budget: those near players first, then the rest in a round; takes away the
+     * displays of parcels gone; sets each player's standable tops ({@code footing} off: none).
      */
-    public void tick(List<Rafts.Parcel> parcels, Collection<DisplayViewer> viewers, boolean footing, long tick) {
-        pass++;
-        drawn.clear();
-        for (Rafts.Parcel p : parcels) {
-            int bx = (int) Math.floor(p.x()), bz = (int) Math.floor(p.z());
-            int top = surface.waterTopY(bx, bz);
-            if (top == HostWorld.UNKNOWN) continue;
-            double side = sideBlocks(p), thick = THICKNESS_M / p.metresPerBlock;
+    public void tick(Rafts rafts, Collection<DisplayViewer> viewers, boolean footing, long tick, StepBudget budget) {
+        if (rafts != this.rafts) {
+            if (this.rafts != null) this.rafts.onGone(null);
+            this.rafts = rafts;
+            rafts.onGone(gone::add);
+        }
+        // gone: each display goes, budget or not, as one left behind would stay on screen
+        for (int i = 0; i < gone.size(); i++) {
+            Shown s = shown.remove(gone.get(i));
+            if (s != null) displays.remove(s.id);
+        }
+        budget.work(gone.size());
+        gone.clear();
+        // near players first, ring by ring of the index out from each in turn, within a share of the budget
+        StepBudget near = budget.part(NEAR_SHARE);
+        int rings = Rafts.rings(NEAR_BLOCKS);
+        for (int r = 0; r <= rings && !near.spent(); r++)
+            for (DisplayViewer v : viewers) {
+                if (near.spent()) break;
+                near.work(Rafts.units(rafts.ring(v.x(), v.z(), r, NEAR_BLOCKS, ring)));
+                for (int i = 0; i < ring.size() && !near.spent(); i++) draw(ring.get(i), tick, near);
+            }
+        ring.clear();
+        budget.work((int) Math.min(Integer.MAX_VALUE, near.units()));
+        // then the rest, from where the last tick stopped
+        List<Rafts.Parcel> all = rafts.parcels();
+        for (int i = 0, n = all.size(); i < n && !budget.spent(); i++) {
+            if (cursor >= all.size()) cursor = 0;
+            draw(all.get(cursor++), tick, budget);
+        }
+        for (DisplayViewer v : viewers) v.tops(footing ? tops(v.x(), v.feetY(), v.z()) : NONE);
+    }
+
+    /** Draws one parcel where it is now, once a tick at most; where no water's surface is known, its display goes. */
+    private void draw(Rafts.Parcel p, long tick, StepBudget budget) {
+        Shown s = shown.get(p);
+        if (s != null && s.drawnTick == tick) return;
+        budget.work(1);
+        int bx = (int) Math.floor(p.x()), bz = (int) Math.floor(p.z());
+        int top = surface.waterTopY(bx, bz);
+        if (top == HostWorld.UNKNOWN) {
+            if (s != null) {
+                displays.remove(s.id);
+                shown.remove(p);
+            }
+            return;
+        }
+        double side = sideBlocks(p), thick = THICKNESS_M / p.metresPerBlock;
+        int sidePx = pixels(side), thickPx = pixels(thick);
+        double y = top - thickPx / 32.0;
+        if (s == null) {
+            s = new Shown();
             DisplayLook look = look(side, thick);
-            double y = top - look.sy() / 2.0;
-            Shown s = shown.get(p);
-            if (s == null) {
-                s = new Shown();
-                s.motion = DisplayMotion.at(p.x(), y, p.z(), tick);
-                s.look = look;
-                s.id = displays.add(look, s.motion, Long.MAX_VALUE, true);
+            s.motion = DisplayMotion.at(p.x(), y, p.z(), tick);
+            s.look = look;
+            s.id = displays.add(look, s.motion, Long.MAX_VALUE, true);
+            s.movedX = p.x();
+            s.movedZ = p.z();
+            s.movedTick = tick;
+            shown.put(p, s);
+        } else {
+            if (sidePx != s.sidePx || thickPx != s.thickPx) displays.look(s.id, s.look = look(side, thick));
+            DisplayMotion m = s.motion;
+            double off = Math.hypot(m.x(tick) - p.x(), m.z(tick) - p.z());
+            if (off > MOVE_BLOCKS || Math.abs(m.y(tick) - y) > 1e-9) {
+                // the drift since it last moved on screen, per tick: the next keyframes go on with it
+                long dt = Math.max(1, tick - s.movedTick);
+                double vx = (p.x() - s.movedX) / dt, vz = (p.z() - s.movedZ) / dt;
+                displays.move(s.id, s.motion = new DisplayMotion(p.x(), y, p.z(), vx, 0, vz, 0, 0, 0, tick));
                 s.movedX = p.x();
                 s.movedZ = p.z();
                 s.movedTick = tick;
-                shown.put(p, s);
-            } else {
-                if (!look.equals(s.look)) displays.look(s.id, s.look = look);
-                DisplayMotion m = s.motion;
-                double off = Math.hypot(m.x(tick) - p.x(), m.z(tick) - p.z());
-                if (off > MOVE_BLOCKS || Math.abs(m.y(tick) - y) > 1e-9) {
-                    // the drift since it last moved on screen, per tick: the next keyframes go on with it
-                    long dt = Math.max(1, tick - s.movedTick);
-                    double vx = (p.x() - s.movedX) / dt, vz = (p.z() - s.movedZ) / dt;
-                    displays.move(s.id, s.motion = new DisplayMotion(p.x(), y, p.z(), vx, 0, vz, 0, 0, 0, tick));
-                    s.movedX = p.x();
-                    s.movedZ = p.z();
-                    s.movedTick = tick;
-                }
             }
-            s.x = p.x();
-            s.z = p.z();
-            s.half = look.sx() / 2.0;
-            s.top = top;
-            s.seen = pass;
-            drawn.add(s);
         }
-        for (Iterator<Shown> it = shown.values().iterator(); it.hasNext(); ) {
-            Shown s = it.next();
-            if (s.seen == pass) continue;
-            displays.remove(s.id);
-            it.remove();
-        }
-        for (DisplayViewer v : viewers) v.tops(footing ? tops(v.x(), v.feetY(), v.z()) : NONE);
+        s.sidePx = sidePx;
+        s.thickPx = thickPx;
+        s.x = p.x();
+        s.z = p.z();
+        s.half = sidePx / 32.0;
+        s.top = top;
+        s.drawnTick = tick;
+    }
+
+    /** A length as {@link #look} rounds it, in pixels: at least one. */
+    private static int pixels(double blocks) {
+        return (int) Math.max(1, Math.round(blocks * 16));
     }
 
     private static final int[] NONE = new int[0];
@@ -157,8 +215,14 @@ public final class RaftDisplay {
      */
     int[] tops(double x, double feetY, double z) {
         tops.clear();
+        if (rafts == null) return NONE;
         int fx = (int) Math.floor(x), fz = (int) Math.floor(z);
-        for (Shown s : drawn) {
+        // a drawn square is its parcel's to within half a pixel; a parcel drawn ticks ago, to within its drift since
+        rafts.near(x, z, 3, underFeet);
+        // the parcels near feet are few: not counted against the budget
+        for (int i = 0; i < underFeet.size(); i++) {
+            Shown s = shown.get(underFeet.get(i));
+            if (s == null) continue;
             if (feetY < s.top - 0.01 || feetY > s.top + TOP_REACH_BLOCKS) continue;
             if (Math.abs(x - s.x) > s.half + 2 || Math.abs(z - s.z) > s.half + 2) continue;
             for (int dx = -1; dx <= 1; dx++)
