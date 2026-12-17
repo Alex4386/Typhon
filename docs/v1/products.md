@@ -4559,7 +4559,8 @@ Owner question from the review:
   - One explosion's energy needs a size. The plan uses the magma in one conduit diameter of the
     wetted interval (flag). The check: 1e9–1e12 J per explosion (Graettinger & Valentine 2017).
   - The multi-blast limit r∞ is in Sonder et al. 2015 (not read). Until then a crater only grows
-    when one explosion makes a bigger crater than the one already there (flag).
+    when one explosion makes a bigger crater than the one already there (flag). Replaced by
+    Sonder 2022's many-blast law (P14d).
 
 As built, P14a (2026-12-17): magma–water thermodynamics.
 
@@ -4610,7 +4611,7 @@ As built, P14b (2026-12-17): discrete explosions, scaled-depth craters, diatreme
   - The crater is a cone under the original ground: radius r̄ E^(1/3), depth the explosion's or
     R tan 35°, whichever is less.
   - It only grows (flag). A wider crater is deeper at the middle too, so the old cone lies inside
-    the new one; the room between them is dug.
+    the new one; the room between them is dug. Since P14d many blasts widen it toward r∞.
   - One explosion's energy: ρ π r² 2r times the wet magma's work per kg (flag).
 - `Plumbing`:
   - A wet conduit's work (`wetWorkW` over the step) is owed by band, one block row each.
@@ -4640,7 +4641,7 @@ As built, P14b (2026-12-17): discrete explosions, scaled-depth craters, diatreme
     (it lies under the ring beds' range) and passes. The size is not changed.
 - Open:
   - Sonder 2022 eqs. 13 and 24 give the many-blast limit r∞ ≈ 1.49 r̄1 E^(1/3) (n0 = 0.9). It
-    could replace "only grows"; an owner decision.
+    could replace "only grows"; an owner decision. Done in P14d.
   - The digger takes ejecta that fell back into the old crater for its floor.
   - Two explosions of one vent dug before the first crater is written release each other's
     ejecta holds (`BombField.craterDug` is keyed by the column).
@@ -4701,8 +4702,8 @@ As built, P14 (2026-12-17): the step as a whole.
 - Deviations from the plan:
   - Not done: the diatreme floor subsiding, lateral shifts of the explosion site, maars from
     aged eruptions.
-  - A crater grows only by the largest single blast. Sonder's many-blast limit r∞ waits for
-    an owner decision.
+  - A crater grew only by the largest single blast. Since P14d it grows by Sonder 2022's
+    many-blast law toward r∞.
   - The breccia of a contained blast has the conduit's radius.
 - Papers (D39):
   - Read: Wohletz 2002, Wohletz & Sheridan 1983, IAPWS R7-97(2012), USBR 2001, Sonder et
@@ -4724,12 +4725,51 @@ As built, P14 (2026-12-17): the step as a whole.
     and passes.
 - Owner decisions open:
   - The explosion size, or the check it fails. Decided 2026-12-17: the check (above, P14b).
-  - Many-blast growth by r∞.
+  - Many-blast growth by r∞. Decided 2026-12-17: yes (P14d).
   - Constant-pressure or constant-volume mixing (Wohletz 1986). Decided 2026-12-17: the mix stays
     at constant pressure (owner: keep, verify). A constant-volume mix needs IF97 region 3 or
     IAPWS-95 and comes later.
   - The conduit's pressure against Hvorslev's inflow at depth.
 - Thresholds: `docs/ai/subsurface-design.md` 2.12, the rows marked "products P14".
+
+As built, P14d (2026-12-17): craters grow by many blasts.
+
+- Owner decision: replace "a crater grows only by the largest single blast" with Sonder et al.
+  2022's many-blast limit. Their full text read again before the change (D39).
+- The law (Sonder 2022 eqs. 12, 13, 24, 25):
+  - n0 dr/dn = r∞ − r, n the blasts in one blast's energy, n0 = 0.9 from their experiments.
+  - r∞ = r1 / (1 − e^(−1/n0)) ≈ 1.49 r1, r1 the single-blast radius (eq. 11) at the blast's
+    own scaled depth (eq. 25 for blasts at reduced depth).
+  - One blast is one step of n: r goes to r1 + e^(−1/n0) r. On fresh ground that is r1, so one
+    blast is as before.
+  - Blasts at one scaled depth under the floor follow eq. 13, r∞ (1 − e^(−n/n0)): within 2 %
+    of r∞ after 4, never past it.
+  - A crater wider than a blast's r∞ is left as it is (flag: eq. 12 would shrink it).
+- `ExplosionCrater`: `N0`, `LEFT`, `LIMIT`, `SETTLED`, `dug`, `widened`. A blast that does not
+  widen the crater now reports the crater as it is, not the one it would make alone; so does
+  the event's radius.
+- `Plumbing.fire`, bounded per step:
+  - A band's explosions are counted at once from what it owes.
+  - They are worked one by one until one leaves the crater as it was, at most 34 (where
+    e^(−n/n0) drops under a double's precision); the rest are the same explosion again.
+  - What a band's explosions widened is dug and thrown once a step (`ExplosionCrater.widened`;
+    the nested cones' rooms add up to one).
+  - At most 256 events a band a step, what the queue keeps of a swarm.
+- Blasts at one depth under the original ground stop widening once the floor reaches them:
+  d̄ is 0 there and r∞ = 1.49 r̄0 E^(1/3) is under the first crater. Sonder 2022 read Goto et
+  al. 2001's repeated blasts the same way.
+- `MaarLandformTest` (long): the groundwater run is as before (14 explosions, crater 113 m).
+  The first, 40 m down, digs to its own depth; the rest fire at the floor and do not widen it.
+- The standing-water run gives the same 113 m crater, with 1, 2 or 14 explosions from run to
+  run, with or without this change. P14c's figures for it (75 m, 12–13 explosions, a 19° dip)
+  no longer come out: the ground's state at the vent differs between runs (the table 20 or
+  30 m over the datum). Not chased here.
+- Tests: `ExplosionCraterTest`. One blast on fresh ground is eq. 11; eq. 24's 0.85 m for
+  their 0.44 MJ charges; many blasts follow eq. 13 to r∞ and not past; blasts at one depth
+  under the original ground stop; a small blast leaves a wide crater; blasts in a row add up
+  to one widening. Its old "the same explosion under the floor makes no wider crater" now
+  expects the crater widened by one step of eq. 12 (the owner's decision).
+- Thresholds: the rows on many blasts in `docs/ai/subsurface-design.md` 2.12.
 
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 
