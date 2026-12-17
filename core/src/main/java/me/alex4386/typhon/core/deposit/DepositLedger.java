@@ -825,6 +825,8 @@ public final class DepositLedger {
             if (there != null && there != g) forget(x, z, there);
         }
         g.topY = floorY;
+        // a floor below the deposits' base (a crater dug through them): none of their blocks stands, they lie on that floor
+        if (g.baseY > floorY) g.baseY = floorY;
         dirty(newKey, region);
         refloored++;
     }

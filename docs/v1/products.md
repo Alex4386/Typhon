@@ -5442,6 +5442,16 @@ Step bugs (2026-12-17), owner decision: three bugs.
   - Test: `SeismicityGrowthTest`, a cone growing 300 m over wet gravel. The cascade ends,
     no tracked cell lies beyond the reach of the cone's load, and nothing grows once the
     cone stops. With the old term it fails (the cascade never ends).
+- `DepositGround`: the writer saved a column its reader refuses.
+  - Cause: a write refused because a crater was dug under the deposit moves the entry to
+    the real floor (`DepositLedger.refloor`). Its base stayed where it was, so a floor below
+    the base gave "deposits that end below their start", and the reopen set the whole
+    region aside.
+  - Fixed: a floor below the base takes the base with it (none of its blocks stands).
+  - The writer and the reader now ask the same check (`DepositGround.problem`). A column
+    the reader would refuse is not written: the save logs it and keeps the region dirty.
+  - Tests: `DepositLedgerTest.aDepositMovedBelowItsBaseRoundTrips`,
+    `theWriterRefusesWhatTheReaderRefuses`.
 
 ### P16: domes emerge in `LavaField`
 

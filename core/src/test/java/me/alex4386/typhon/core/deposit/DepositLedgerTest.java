@@ -110,6 +110,57 @@ class DepositLedgerTest {
         assertEquals(BlockKind.SCORIA, r.world.kind(3, 65, 4), "written when the hold ends");
     }
 
+    /**
+     * A crater dug through a column while its deposit waited for its writes: the deposit moves to the new
+     * floor, below where it was based, and the save reads back what it wrote (the reader once refused it:
+     * "deposits that end below their start").
+     */
+    @Test
+    void aDepositMovedBelowItsBaseRoundTrips() throws IOException {
+        Rig r = new Rig(flat());
+        r.reads.floorY(3, 4, 64);
+        r.ledger.hold(3, 4, Double.POSITIVE_INFINITY);
+        r.ledger.book(3, 4, 64, 2.5, 1, BlockKind.SCORIA, Source.BALLISTIC, 50, 20, 0, false);
+        for (int y = 56; y <= 64; y++) {
+            r.world.set(3, y, 4, BlockKind.AIR);
+            r.reads.blockChanged(3, y, 4);
+        }
+        r.ledger.unhold(Keys.column(3, 4));
+        for (int i = 0; i < 5; i++) r.tick();
+        assertTrue(r.ledger.refloored > 0, "the refused write moved the deposit to the crater's floor");
+        Column moved = null;
+        for (int y = 50; y <= 70 && moved == null; y++) {
+            Column c = r.ledger.stored(3, y, 4);
+            if (c != null && c.topY == y) moved = c;
+        }
+        assertNotNull(moved, "listed in the crater");
+        assertTrue(moved.topY < 64, "on the crater's floor or the blocks written on it: " + moved.topY);
+        assertEquals(BlockKind.SCORIA, r.world.kind(3, 56, 4), "its blocks were written on the crater's floor");
+        assertTrue(moved.baseY <= moved.topY, "its deposits start at or under the floor they lie on: " + moved.baseY + " over " + moved.topY);
+        ByteSink out = new ByteSink(1 << 12);
+        long key = Keys.regionOf(3, moved.topY, 4);
+        r.ledger.layer().write(r.ledger.store().region(key), out);
+        DepositGround.Region back = r.ledger.layer().read(key, new DataInputStream(new ByteArrayInputStream(out.toByteArray())));
+        Column read = back.columns.get(DepositGround.local(3, 4));
+        assertNotNull(read, "read back");
+        assertEquals(moved.topY, read.topY);
+        assertEquals(moved.baseY, read.baseY);
+        assertEquals(moved.totalM(), read.totalM(), 1e-6);
+    }
+
+    /** The writer refuses a column the reader would refuse: nothing unreadable is written. */
+    @Test
+    void theWriterRefusesWhatTheReaderRefuses() {
+        DepositGround layer = new DepositGround();
+        DepositGround.Region region = layer.empty(Keys.regionOf(0, 64, 0));
+        Column g = new Column();
+        g.topY = 64;
+        g.baseY = 66;
+        region.columns.put(0, g);
+        IOException e = org.junit.jupiter.api.Assertions.assertThrows(IOException.class, () -> layer.write(region, new ByteSink(256)));
+        assertEquals("deposits that end below their start", e.getMessage());
+    }
+
     @Test
     void aHoldWithoutEndWaitsForUnhold() {
         Rig r = new Rig(flat());

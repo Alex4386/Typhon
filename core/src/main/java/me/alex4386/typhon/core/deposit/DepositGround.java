@@ -298,10 +298,13 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
     @Override
     public void write(Region region, DataOutput out) throws IOException {
         out.writeInt(region.columns.size());
-        for (Int2ObjectMap.Entry<Column> e : region.columns.int2ObjectEntrySet()) write(e.getIntKey(), e.getValue(), out);
+        for (Int2ObjectMap.Entry<Column> e : region.columns.int2ObjectEntrySet()) write(region.key, e.getIntKey(), e.getValue(), out);
     }
 
-    private static void write(int local, Column g, DataOutput out) throws IOException {
+    /** Writes one column; one {@link #read} would refuse is not written (the region stays dirty and the error is logged). */
+    private static void write(long regionKey, int local, Column g, DataOutput out) throws IOException {
+        String bad = problem(regionKey, g, g.layers);
+        if (bad != null) throw new IOException(bad);
         out.writeShort(local);
         out.writeInt(g.topY);
         out.writeInt(g.baseY);
@@ -358,7 +361,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
                     while (at < locals.length) {
                         Column g = region.columns.get(locals[at++]);
                         if (g != null) {
-                            write(locals[at - 1], g, out);
+                            write(region.key, locals[at - 1], g, out);
                             taken++;
                         }
                         // a column, its fields and layers: about a microsecond
@@ -437,22 +440,35 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
                 g.layerSilica[l] = in.readFloat();
                 g.layerC[l] = in.readFloat();
                 g.layerAtS[l] = in.readDouble();
-                if (g.kind[l] < 0 || g.kind[l] >= KINDS || g.source[l] < 0 || g.source[l] >= SOURCES || !(g.thicknessM[l] >= 0))
-                    throw new IOException("a layer that is not one");
             }
             g.layers = layers;
-            if (g.topY >> Keys.REGION_SHIFT != Keys.regionY(regionKey)) throw new IOException("a column outside its region");
-            if (g.baseY > g.topY) throw new IOException("deposits that end below their start");
-            if (g.substrate < 0 || g.substrate >= KINDS || g.owed < 0) throw new IOException("a column that is not one");
-            if (!(g.residualM >= -g.blockM) || !(g.blockM > 0) || !Float.isFinite(g.blockM) || !Float.isFinite(g.frozenC) || !(g.slabM >= 0)
-                    || !Double.isFinite(g.frozenAtS) || !(g.heatedS >= 0) || !Double.isFinite(g.lastAtS) || !(g.solubleFKgPerM2 >= 0)
-                    || !(g.glassKgPerM2 >= 0) || !(g.hairKgPerM2 >= 0)
-                    || !(g.underfillM >= 0) || !(g.roofAshM >= 0) || !(g.roofLapilliM >= 0) || !(g.roofKgPerM2 >= 0)
-                    || !(g.roofWaterKgPerM2 >= 0) || !(g.roofFKgPerM2 >= 0))
-                throw new IOException("a column that is not a number");
+            String bad = problem(regionKey, g, layers);
+            if (bad != null) throw new IOException(bad);
             region.put(local, g);
         }
         return region;
+    }
+
+    /**
+     * What makes a column one {@link #read} refuses, or null: the writer and the reader ask the same
+     * question, so nothing is written that cannot be read back.
+     */
+    static String problem(long regionKey, Column g, int layers) {
+        if (layers < 0 || layers > MAX_LAYERS) return layers + " layers in a column";
+        for (int l = 0; l < layers; l++) {
+            if (g.kind[l] < 0 || g.kind[l] >= KINDS || g.source[l] < 0 || g.source[l] >= SOURCES || !(g.thicknessM[l] >= 0))
+                return "a layer that is not one";
+        }
+        if (g.topY >> Keys.REGION_SHIFT != Keys.regionY(regionKey)) return "a column outside its region";
+        if (g.baseY > g.topY) return "deposits that end below their start";
+        if (g.substrate < 0 || g.substrate >= KINDS || g.owed < 0) return "a column that is not one";
+        if (!(g.residualM >= -g.blockM) || !(g.blockM > 0) || !Float.isFinite(g.blockM) || !Float.isFinite(g.frozenC) || !(g.slabM >= 0)
+                || !Double.isFinite(g.frozenAtS) || !(g.heatedS >= 0) || !Double.isFinite(g.lastAtS) || !(g.solubleFKgPerM2 >= 0)
+                || !(g.glassKgPerM2 >= 0) || !(g.hairKgPerM2 >= 0)
+                || !(g.underfillM >= 0) || !(g.roofAshM >= 0) || !(g.roofLapilliM >= 0) || !(g.roofKgPerM2 >= 0)
+                || !(g.roofWaterKgPerM2 >= 0) || !(g.roofFKgPerM2 >= 0))
+            return "a column that is not a number";
+        return null;
     }
 
     /**
