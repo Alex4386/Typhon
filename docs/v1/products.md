@@ -2993,6 +2993,42 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     (37.1 against 1.1), Mauna Ulu fails (17.3 against 1.0), the coalescing case fails on its NaN
     cooling limit. The whole `:core:test` and the game tests were not run.
 
+- Pipe cooling over time (owner decision of 2026-12-17, step "pipe-cooling"): tried, not applied.
+  Nothing in the code changed. Left to the owner, with the numbers below.
+  - The plan: give pipes the fissure's age-limited cooling, the same physics. That means the
+    contact time min(L / u, age) in `ConduitState.balance`, and `MagmaFeed.slotAgeS` as the
+    conduit's age for pipes too. `Decline`, `Forecast` and `ManualHold` would use the freezing
+    speed of the age the conduit has when the eruption ends, as the solver does.
+  - The case: `GuidedModeTest`'s guided Hawaiian on a pipe. Radius 0.91 m, length 5090 m, steady
+    freezing speed 0.061 m/s. Its magma needs a² / (κ Gz_c) = 8.3e4 s (23 h) to cool.
+  - Found: with no freezing stop, a waning pipe does not end by its pressure in a time the physics
+    sets.
+    - The drain falls steeply near its end. At 30 s ticks, from about 44,000 s on, the pressure
+      stays at −3.962 MPa. The pipe trickles 0.002 to 0.001 m³/s at 2 to 1 mm/s for 6.7 h. Then
+      it stops at 68,460 s, after its wall balance narrows it from 0.86 to 0.83 m.
+    - At 120 s ticks the integrator steps over the trickle and ends at 43,440 s. So the end
+      depends on the step size.
+    - Before, the steady speed stopped the pipe as soon as the trickle began.
+  - Found: `Decline` cannot size a decline that runs to the drain's end.
+    - Steady decline: ends at −3.962 MPa, least flow 0.46 m³/s, 5.5e5 s per m³/Pa.
+    - Young decline: ends 1 kPa lower, least flow 5.8e-4 m³/s, 2.19e6 s per m³/Pa. One sample in
+      the near-zero sliver takes most of the integral.
+    - So a guided start sized on the young decline gets 4 times the capacity it should. The
+      runtime crosses the sliver in one step.
+    - This is the problem the young fissure's closure (C = Q T / (P − P_drain)) already works
+      around.
+  - Tests with everything applied: `GuidedModeTest` 2 h case ended at 1689 s (asked 7200);
+    `extendCountsFromNow` 5275 s (10,800 expected); the repeating Vulcanian erupted once, not
+    twice; `ForecastTest` forecast 157–629 s, the live eruption took 90 s.
+  - Tests with only the runtime changed (planning on the steady speed): the 2 h case passes
+    (7260 s). The 12 h case runs 68,400 s against 43,200 ± 15 %, the trickle above. The repeating
+    Vulcanian still erupts once.
+  - What it needs: a physical end for the trickle. One candidate is the heat the magma's free
+    surface loses at the vent, a crusting lava lake, which the conduit model does not have.
+    Another is a `Decline` integral that follows the runtime through the drain's end. The young
+    fissure has the same trickle ("it still erupts after the hour" in
+    `GuidedFissureTest.aYoungFissureEruptsTheRateAskedEvenBelowTheSteadyFreezingSpeed`).
+
 ### P11: PDC dense layer
 
 - Goal: column-collapse flows on terrain.
