@@ -57,10 +57,15 @@ class PlumbingBombsTest {
         }
 
         Plumbing.GuidedStart erupt(Style style, double intensityKgPerS, double hours) {
+            return erupt(style, intensityKgPerS, hours, Plumbing.defaultSupply(), false);
+        }
+
+        /** As {@link #erupt(Style, double, double)} from that magma; {@code keepMagma} erupts it as it is (a known eruption's). */
+        Plumbing.GuidedStart erupt(Style style, double intensityKgPerS, double hours, Magma magma, boolean keepMagma) {
             Plumbing p = rig.plumbing;
             p.mode(ControlMode.GUIDED);
             Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, style, null, intensityKgPerS, hours * 3600,
-                    Plumbing.defaultSupply());
+                    magma, keepMagma);
             assertNotNull(start.conduit(), style + " is feasible here: " + start.solution());
             double dt = 30;
             for (int i = 0; i < hours * 3600 / dt; i++) {

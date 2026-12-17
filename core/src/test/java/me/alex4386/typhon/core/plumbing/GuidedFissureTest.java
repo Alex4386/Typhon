@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonParser;
 import me.alex4386.typhon.core.physics.EruptionClassifier.Style;
+import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.physics.StyleSolver;
 import me.alex4386.typhon.core.products.BombField;
 import org.junit.jupiter.api.Tag;
@@ -180,6 +181,22 @@ class GuidedFissureTest {
      */
     static final double MAUNA_ULU_ALONG_M = 900, MAUNA_ULU_ACROSS_M = 30, MAUNA_ULU_KG_PER_S = 40 * 2700;
 
+    /**
+     * Kilauea's east-rift magma of that era, erupted as it is (the solver finds the pressure and the conduit only):
+     * <ul>
+     * <li>H2O 0.42, S 0.11, CO2 0.02 wt%: Greenland 1988 (USGS PP 1463 ch. 4, read), the east-rift magma of 1983-84 from
+     * its eruptive gases plus what the lava kept. Kilauea's only measured set from the gas; Mauna Ulu 1969 has none.
+     * Swanson &amp; Fabbi 1973 (J. Res. USGS 1:649, read), on Mauna Ulu itself: at least 0.5 wt% H2O and 0.08 wt% S if
+     * saturated in the 1-3 km reservoir, about 0.4 wt% H2O lost on the rise; episode 1's pumice (40 m fountain) kept
+     * 0.07 wt% H2O, 0.02 wt% S and 0.01 wt% CO2.</li>
+     * <li>1150 °C: Swanson &amp; Fabbi 1973, "most of their degassing was at high temperatures (1,150 °C or more)".</li>
+     * <li>2 % crystals: their 1971 Mauna Ulu flow glass, "most carry less than 2 percent phenocrysts, all olivine".</li>
+     * <li>50 wt% SiO2: Kilauea tholeiite (flag: no Mauna Ulu 1969 analysis read; Pu'u O'o 1983 lava is about 51, PP 1463
+     * table 3.3).</li>
+     * </ul>
+     */
+    static final Magma MAUNA_ULU_MAGMA = new Magma(50, 1150, 0.42, 0.02, 0.11, 0.02);
+
     /** The deposit's RMS spreads along the strike (z) and across it (x), in blocks, and the mass behind them, printed. */
     private static double[] spreads(PlumbingBombsTest.Run run, ConduitState c, int length, String name) {
         BombField b = run.bombs;
@@ -247,14 +264,15 @@ class GuidedFissureTest {
 
     /**
      * Mauna Ulu's episode 1 ramparts, 900 m along and 30 m across: the line as long as the region, the rate of both zones
-     * for an hour. Compared as Baugur, by RMS spreads (flag: the profiles are not the same).
+     * for an hour, from Kilauea's magma of the era ({@link #MAUNA_ULU_MAGMA}). Compared as Baugur, by RMS spreads (flag:
+     * the profiles are not the same).
      */
     @Tag("long")
     @Test
     void aLowFissureFountainBuildsANarrowRampartAsMaunaUlusEpisodeOne() {
         int length = (int) Math.round(MAUNA_ULU_ALONG_M / 10);
         PlumbingBombsTest.Run run = fissureRun(length);
-        ConduitState c = run.erupt(Style.HAWAIIAN, MAUNA_ULU_KG_PER_S, 1).conduit();
+        ConduitState c = run.erupt(Style.HAWAIIAN, MAUNA_ULU_KG_PER_S, 1, MAUNA_ULU_MAGMA, true).conduit();
         double[] spread = spreads(run, c, length, "Mauna Ulu");
         double ratio = MAUNA_ULU_ALONG_M / MAUNA_ULU_ACROSS_M;
         assertTrue(spread[0] > ratio * spread[1], "elongate along the strike, at least Mauna Ulu's " + ratio + ": " + spread[0] + " against " + spread[1]);

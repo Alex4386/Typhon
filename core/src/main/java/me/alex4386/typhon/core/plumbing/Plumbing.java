@@ -854,7 +854,16 @@ public final class Plumbing {
      */
     public GuidedStart startGuided(String vent, int x, int y, int z, EruptionClassifier.Style style, EruptionClassifier.Cause cause,
                                    double intensityKgPerS, double durationS, Magma magma) {
-        GuidedPlan plan = planGuided(vent, x, y, z, style, cause, intensityKgPerS, durationS, magma);
+        return startGuided(vent, x, y, z, style, cause, intensityKgPerS, durationS, magma, false);
+    }
+
+    /**
+     * As {@link #startGuided(String, int, int, int, EruptionClassifier.Style, EruptionClassifier.Cause, double, double, Magma)};
+     * {@code keepMagma} erupts {@code magma} as it is, as a reservoir's own: the solver finds the overpressure and the radius only.
+     */
+    public GuidedStart startGuided(String vent, int x, int y, int z, EruptionClassifier.Style style, EruptionClassifier.Cause cause,
+                                   double intensityKgPerS, double durationS, Magma magma, boolean keepMagma) {
+        GuidedPlan plan = planGuided(vent, x, y, z, style, cause, intensityKgPerS, durationS, magma, keepMagma);
         if (plan.refused != null) return plan.refused;
         return applyGuided(plan, solveGuided(plan));
     }
@@ -931,6 +940,12 @@ public final class Plumbing {
     /** Takes what a guided start solves for (see {@link #startGuided}); on the plumbing's thread. */
     public GuidedPlan planGuided(String vent, int x, int y, int z, EruptionClassifier.Style style, EruptionClassifier.Cause cause,
                                  double intensityKgPerS, double durationS, Magma magma) {
+        return planGuided(vent, x, y, z, style, cause, intensityKgPerS, durationS, magma, false);
+    }
+
+    /** As {@link #planGuided(String, int, int, int, EruptionClassifier.Style, EruptionClassifier.Cause, double, double, Magma)}; {@code keepMagma} as {@link #startGuided}. */
+    public GuidedPlan planGuided(String vent, int x, int y, int z, EruptionClassifier.Style style, EruptionClassifier.Cause cause,
+                                 double intensityKgPerS, double durationS, Magma magma, boolean keepMagma) {
         ScaleDomain domain = domainOf.get();
         readSettings();
         ensureSource();
@@ -952,7 +967,7 @@ public final class Plumbing {
         // as the runtime does (ConduitState.slotAgeS); a pipe to the steady one
         me.alex4386.typhon.core.physics.Fissure shape = shapeOf(vent, null, domain);
         StyleSolver.Conditions conditions = new StyleSolver.Conditions(length, crust, config.copy(),
-                under != null ? Math.max(1e5, under.ruptureLimitPa) : 3e8, under != null, shape,
+                under != null ? Math.max(1e5, under.ruptureLimitPa) : 3e8, under != null || keepMagma, shape,
                 shape != null ? target : Double.POSITIVE_INFINITY);
         return new GuidedPlan(vent, x, y, z, style, cause, intensityKgPerS, target, length, crust, surfaceM, under, env, conditions,
                 under != null ? under.magma : magma);
