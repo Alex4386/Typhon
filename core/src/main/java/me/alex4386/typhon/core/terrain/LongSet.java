@@ -5,12 +5,25 @@ import java.util.Arrays;
 /**
  * A set of longs (column keys) that keeps the order they were added in, so that walking it is the
  * same on every run, and gives each member its index. Open addressing, no boxing.
+ *
+ * <p>A round of the terrain adds hundreds of thousands of columns to a set within one step. One
+ * table that doubled rehashed all of them at once (up to about 30 ms in one tick). So the keys are
+ * spread over {@link #SHARDS} tables by their hash, each of which doubles on its own, and the order
+ * is kept in pages that are added, never copied (performance, not physics).
  */
 final class LongSet {
-    private static final long FREE = Long.MIN_VALUE;
-    private long[] table = new long[64];
-    private int[] slotIndex = new int[64];
-    private long[] order = new long[32];
+    private static final int SHARD_BITS = 6, SHARDS = 1 << SHARD_BITS;
+    /** Slots of a shard's first table, and the size above which {@link #clear} lets a table go. */
+    private static final int FIRST_SLOTS = 8, KEPT_SLOTS = 1024;
+    private static final int PAGE_SHIFT = 12, PAGE = 1 << PAGE_SHIFT, FIRST_PAGE = 32;
+    /** A key is held as {@code k ^ Long.MIN_VALUE}, so that a table as allocated (zeros) is free: {@link Long#MIN_VALUE} cannot be held. */
+    private static final long FREE = 0;
+
+    private final long[][] tables = new long[SHARDS][];
+    private final int[][] slotIndex = new int[SHARDS][];
+    private final int[] shardSize = new int[SHARDS];
+    /** The members in the order they were added, in pages of {@link #PAGE}; the first page grows up to it. */
+    private long[][] order = {new long[FIRST_PAGE]};
     private int size;
 
     int size() {
@@ -22,11 +35,7 @@ final class LongSet {
     }
 
     long get(int index) {
-        return order[index];
-    }
-
-    {
-        Arrays.fill(table, FREE);
+        return order[index >>> PAGE_SHIFT][index & PAGE - 1];
     }
 
     private static int mix(long k) {
@@ -36,11 +45,16 @@ final class LongSet {
 
     /** The index of {@code k}, or -1. */
     int indexOf(long k) {
+        int h = mix(k);
+        int shard = h >>> 32 - SHARD_BITS;
+        long[] table = tables[shard];
+        if (table == null) return -1;
+        long held = k ^ Long.MIN_VALUE;
         int mask = table.length - 1;
-        for (int s = mix(k) & mask; ; s = s + 1 & mask) {
+        for (int s = h & mask; ; s = s + 1 & mask) {
             long t = table[s];
             if (t == FREE) return -1;
-            if (t == k) return slotIndex[s];
+            if (t == held) return slotIndex[shard][s];
         }
     }
 
@@ -50,40 +64,75 @@ final class LongSet {
 
     /** Adds {@code k}; false if it was there. {@link Long#MIN_VALUE} cannot be held. */
     boolean add(long k) {
-        if ((size + 1) * 2 > table.length) grow();
+        int h = mix(k);
+        int shard = h >>> 32 - SHARD_BITS;
+        long[] table = tables[shard];
+        if (table == null) {
+            tables[shard] = table = new long[FIRST_SLOTS];
+            slotIndex[shard] = new int[FIRST_SLOTS];
+        } else if ((shardSize[shard] + 1) * 2 > table.length) {
+            table = grow(shard);
+        }
+        long held = k ^ Long.MIN_VALUE;
         int mask = table.length - 1;
-        for (int s = mix(k) & mask; ; s = s + 1 & mask) {
+        for (int s = h & mask; ; s = s + 1 & mask) {
             long t = table[s];
-            if (t == k) return false;
+            if (t == held) return false;
             if (t == FREE) {
-                table[s] = k;
-                slotIndex[s] = size;
-                if (size == order.length) order = Arrays.copyOf(order, size * 2);
-                order[size++] = k;
+                table[s] = held;
+                slotIndex[shard][s] = size;
+                append(k);
+                shardSize[shard]++;
                 return true;
             }
         }
     }
 
-    private void grow() {
-        long[] old = order;
-        int n = size;
-        table = new long[table.length * 2];
-        slotIndex = new int[table.length];
-        Arrays.fill(table, FREE);
-        size = 0;
-        order = new long[Math.max(32, old.length)];
-        for (int i = 0; i < n; i++) add(old[i]);
+    private void append(long k) {
+        int page = size >>> PAGE_SHIFT, at = size & PAGE - 1;
+        if (page == order.length) {
+            order = Arrays.copyOf(order, page + 1);
+            order[page] = new long[PAGE];
+        } else if (at == order[page].length) {
+            order[page] = Arrays.copyOf(order[page], at * 2); // the first page, below a full page
+        }
+        order[page][at] = k;
+        size++;
+    }
+
+    /** Doubles a shard's table: its keys go to the same slots their hash gives, with the indices they had. */
+    private long[] grow(int shard) {
+        long[] old = tables[shard];
+        int[] oldIndex = slotIndex[shard];
+        long[] table = new long[old.length * 2];
+        int[] index = new int[table.length];
+        int mask = table.length - 1;
+        for (int i = 0; i < old.length; i++) {
+            long t = old[i];
+            if (t == FREE) continue;
+            int s = mix(t ^ Long.MIN_VALUE) & mask;
+            while (table[s] != FREE) s = s + 1 & mask;
+            table[s] = t;
+            index[s] = oldIndex[i];
+        }
+        tables[shard] = table;
+        slotIndex[shard] = index;
+        return table;
     }
 
     void clear() {
         if (size == 0) return;
-        if (table.length > 1024) {
-            table = new long[64];
-            slotIndex = new int[64];
-            order = new long[32];
+        for (int i = 0; i < SHARDS; i++) {
+            if (shardSize[i] == 0) continue;
+            if (tables[i].length > KEPT_SLOTS) {
+                tables[i] = null;
+                slotIndex[i] = null;
+            } else {
+                Arrays.fill(tables[i], FREE);
+            }
+            shardSize[i] = 0;
         }
-        Arrays.fill(table, FREE);
+        if (order.length > 1) order = new long[][] {new long[FIRST_PAGE]};
         size = 0;
     }
 }
