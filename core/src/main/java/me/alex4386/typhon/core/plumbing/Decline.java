@@ -199,14 +199,57 @@ public final class Decline {
 
     /** The lowest overpressure at which the conduit still flows and stays open, below {@code startPa}. */
     static double endPressure(ConduitInput in, Magma magma, VentEnvironment env, double startPa) {
-        double lo = -in.crustDensityKgPerM3() * Magma.GRAVITY * in.lengthM(), hi = startPa;
-        if (flows(in, magma, env, lo)) return lo;
-        for (int i = 0; i < BISECTIONS; i++) {
+        EndSearch search = new EndSearch(in, magma, env, startPa);
+        while (!search.done()) search.step();
+        return search.endPa();
+    }
+
+    /**
+     * {@link #endPressure} a conduit solve at a time, so that it can be spread over steps within a budget: the lowest pressure
+     * first, then the bisection. The same numbers.
+     */
+    static final class EndSearch {
+        private final ConduitInput in;
+        private final Magma magma;
+        private final VentEnvironment env;
+        private double lo, hi;
+        /** -1: the lowest pressure not tried yet; 0..BISECTIONS - 1 the bisection; BISECTIONS done. */
+        private int at = -1;
+
+        EndSearch(ConduitInput in, Magma magma, VentEnvironment env, double startPa) {
+            this.in = in;
+            this.magma = magma;
+            this.env = env;
+            this.lo = -in.crustDensityKgPerM3() * Magma.GRAVITY * in.lengthM();
+            this.hi = startPa;
+        }
+
+        /** One conduit solve. */
+        void step() {
+            if (at == -1) {
+                if (flows(in, magma, env, lo)) {
+                    hi = lo;
+                    at = BISECTIONS;
+                } else {
+                    at = 0;
+                }
+                return;
+            }
+            if (at >= BISECTIONS) return;
             double mid = 0.5 * (lo + hi);
             if (flows(in, magma, env, mid)) hi = mid;
             else lo = mid;
+            at++;
         }
-        return hi;
+
+        boolean done() {
+            return at >= BISECTIONS;
+        }
+
+        /** The end pressure (Pa), once {@link #done}. */
+        double endPa() {
+            return hi;
+        }
     }
 
     private static boolean flows(ConduitInput in, Magma magma, VentEnvironment env, double pa) {

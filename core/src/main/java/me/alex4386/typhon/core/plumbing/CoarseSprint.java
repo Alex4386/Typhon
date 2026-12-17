@@ -140,6 +140,8 @@ final class CoarseSprint {
     /** The lowest base and the highest tip (m) of the dikes that rose on the site's axis. */
     double traceBaseM = Double.NaN, traceTipM = Double.NaN;
     long pulses, sills;
+    /** The eruption under way, whose end pressure is still being bisected; null when none is. */
+    private Eruption eruption;
     /** Volume the pulses delivered to sills and the body (m³). */
     double deliveredM3;
     double lastSillM = Double.NaN;
@@ -786,6 +788,9 @@ final class CoarseSprint {
     boolean run(StepBudget work) {
         if (phase != 5 && !prepare(work)) return false;
         while (!finished && !work.spent()) {
+            // an eruption under way is finished first: the sprint waits for it
+            if (!finishEruption(work)) break;
+            if (finished) break;
             double left = targetS - doneS;
             if (!(left > targetS * 1e-12)) {
                 finished = true;
@@ -844,7 +849,10 @@ final class CoarseSprint {
             doneS += step;
             work.work(Math.max(1, (activeTop + 1) * rings / 8));
             // a body at its limit sends a dike now
-            if (body.volumeM3 > 0 && bodyPressurePa() >= body.ruptureLimitPa) pulse(false);
+            if (body.volumeM3 > 0 && bodyPressurePa() >= body.ruptureLimitPa) {
+                pulse(false);
+                if (!finishEruption(work)) return false; // the rest of the eruption, and of the stretch, comes next step
+            }
         }
         stretchLeftS = Double.NaN;
         return true;
@@ -1469,24 +1477,56 @@ final class CoarseSprint {
         int ventY = (int) Math.floor(domain.scale.yAtElevation(surface)) - 1;
         if (ventAir == null) ventAir = p.airAt(p.site.x, ventY, p.site.z, domain);
         VentEnvironment env = p.environmentAt(p.site.x, ventY, p.site.z, length, radius, ventAir, domain);
+        // not through: what it would do, for the forecast, on the feed as it stands (the dike's volume given back)
+        if (!through) take(source, -volume);
+        double start = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa();
+        // only the end pressure is needed: its bisection, not the decline's samples. It is a conduit solve a step, so it is
+        // spread over the sprint's steps within their budget (finishEruption); the sprint waits for it.
+        eruption = new Eruption(source, magma, volume, breadth, baseM, base, tipLayer, in, env, ventY, radius, start,
+                new Decline.EndSearch(in, magma, env, start));
+    }
+
+    /** An eruption whose end pressure is being bisected ({@link #erupt}, {@link #finishEruption}). */
+    private record Eruption(boolean source, Magma magma, double volume, double breadth, double baseM, int base, int tipLayer, ConduitInput in,
+                            VentEnvironment env, int ventY, double radius, double startPa, Decline.EndSearch search) {}
+
+    /**
+     * Work units of one conduit solve, about its cost in microseconds (numerical: a guess, as {@link StepBudget#work} asks; the
+     * clock is read after it all the same).
+     */
+    static final int CONDUIT_SOLVE_UNITS = 40;
+
+    /**
+     * Goes on with the eruption under way, if one is: bisects its end pressure until the budget is spent, then takes what left
+     * from the feed and records it.
+     *
+     * @return whether no eruption is left under way
+     */
+    private boolean finishEruption(StepBudget work) {
+        Eruption e = eruption;
+        if (e == null) return true;
+        while (!e.search().done()) {
+            if (work.spent()) return false;
+            e.search().step();
+            work.work(CONDUIT_SOLVE_UNITS);
+        }
+        eruption = null;
+        boolean source = e.source();
+        Magma magma = e.magma();
+        double start = e.startPa(), end = Math.min(start, e.search().endPa());
         if (!through) {
-            take(source, -volume);
-            // what it would do, for the forecast: the same decline the through branch runs, on the feed as it stands
-            double start = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa(), end = Math.min(start, Decline.endPressure(in, magma, env, start));
-            nextConduit = in;
+            nextConduit = e.in();
             nextMagma = magma;
             nextStartPa = start;
-            nextBaseM = baseM;
+            nextBaseM = e.baseM();
             nextFromSource = source;
-            nextOutput = Conduit.solve(in, magma, start, env);
+            nextOutput = Conduit.solve(e.in(), magma, start, e.env());
             nextVolumeM3 = source ? Math.max(0, (start - end) * sourceCapacity) : Math.max(0, bodyExcessAt(start) - bodyExcessAt(end));
             finished = true;
             atEruption = true;
-            return;
+            return true;
         }
-        double start = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa();
-        // only the end pressure is needed: its bisection, not the decline's samples (a third of the conduit solves)
-        double end = Math.min(start, Decline.endPressure(in, magma, env, start)), erupted;
+        double erupted;
         if (source) {
             erupted = Math.max(0, sourceStoredM3 - end * sourceCapacity);
             sourceStoredM3 -= erupted;
@@ -1504,8 +1544,10 @@ final class CoarseSprint {
             double out = -bodyExcessM3, joules = withdraw(out);
             budget.energy(MagmaBudget.ERUPTED, joules - (out - Math.max(0, -bodyExcessM3)) * budget.law.applyAsDouble(magma));
         }
-        record(in, magma, env, start, end, erupted, ventY, radius);
-        deposit(volume, magma, base, tipLayer, breadth / 2, true);
+        record(e.in(), magma, e.env(), start, end, erupted, e.ventY(), e.radius());
+        deposit(e.volume(), magma, e.base(), e.tipLayer(), e.breadth() / 2, true);
+        work.work(CONDUIT_SOLVE_UNITS * (1 + SPLIT_SAMPLES));
+        return true;
     }
 
     /**
