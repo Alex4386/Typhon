@@ -64,16 +64,17 @@ public final class Iapws97 {
     public static void region1(double pPa, double tK, double[] out) {
         double pi = pPa / 16.53e6, tau = 1386 / tK;
         double a = 7.1 - pi, b = tau - 1.222;
+        double[] ap = powers(a, A1), bp = powers(b, B1);
         double g = 0, gp = 0, gt = 0, gtt = 0;
         for (int i = 0; i < N1.length; i++) {
             int ii = I1[i], jj = J1[i];
-            double ai = pow(a, ii), bj = pow(b, jj), n = N1[i];
+            double ai = ap[ii - A1[0]], bj = bp[jj - B1[0]], n = N1[i];
             g += n * ai * bj;
-            if (ii != 0) gp -= n * ii * pow(a, ii - 1) * bj;
+            if (ii != 0) gp -= n * ii * ap[ii - 1 - A1[0]] * bj;
             if (jj != 0) {
-                double bj1 = pow(b, jj - 1);
+                double bj1 = bp[jj - 1 - B1[0]];
                 gt += n * ai * jj * bj1;
-                if (jj != 1) gtt += n * ai * jj * (jj - 1) * pow(b, jj - 2);
+                if (jj != 1) gtt += n * ai * jj * (jj - 1) * bp[jj - 2 - B1[0]];
             }
         }
         write(pPa, tK, pi, tau, g, gp, gt, gtt, out);
@@ -85,23 +86,24 @@ public final class Iapws97 {
      */
     public static void region2(double pPa, double tK, double[] out) {
         double pi = pPa / 1e6, tau = 540 / tK, b = tau - 0.5;
+        double[] tp = powers(tau, T0), pp = powers(pi, PR), bp = powers(b, BR);
         double g = Math.log(pi), gp = 1 / pi, gt = 0, gtt = 0;
         for (int i = 0; i < N0.length; i++) {
             int jj = J0[i];
-            g += N0[i] * pow(tau, jj);
+            g += N0[i] * tp[jj - T0[0]];
             if (jj != 0) {
-                gt += N0[i] * jj * pow(tau, jj - 1);
-                if (jj != 1) gtt += N0[i] * jj * (jj - 1) * pow(tau, jj - 2);
+                gt += N0[i] * jj * tp[jj - 1 - T0[0]];
+                if (jj != 1) gtt += N0[i] * jj * (jj - 1) * tp[jj - 2 - T0[0]];
             }
         }
         for (int i = 0; i < NR.length; i++) {
             int ii = IR[i], jj = JR[i];
-            double pii = pow(pi, ii), bj = pow(b, jj), n = NR[i];
+            double pii = pp[ii - PR[0]], bj = bp[jj - BR[0]], n = NR[i];
             g += n * pii * bj;
-            gp += n * ii * pow(pi, ii - 1) * bj;
+            gp += n * ii * pp[ii - 1 - PR[0]] * bj;
             if (jj != 0) {
-                gt += n * pii * jj * pow(b, jj - 1);
-                if (jj != 1) gtt += n * pii * jj * (jj - 1) * pow(b, jj - 2);
+                gt += n * pii * jj * bp[jj - 1 - BR[0]];
+                if (jj != 1) gtt += n * pii * jj * (jj - 1) * bp[jj - 2 - BR[0]];
             }
         }
         write(pPa, tK, pi, tau, g, gp, gt, gtt, out);
@@ -115,6 +117,35 @@ public final class Iapws97 {
         out[U] = (tau * gt - pi * gp) * rt;
         out[V] = pi * gp * rt / pPa;
         out[CP] = -tau * tau * gtt * R;
+    }
+
+    /**
+     * The exponents each region's sums take of each variable, as {lowest, then every one used}: an exponent n of the table
+     * and, for the derivatives, n − 1 and n − 2 where they are taken. Each power is worked out once per call, by {@link #pow},
+     * so the sums are the same to the bit as with a power per term.
+     */
+    private static final int[] A1 = exponents(I1, 1), B1 = exponents(J1, 2), T0 = exponents(J0, 2), PR = exponents(IR, 1), BR = exponents(JR, 2);
+
+    private static int[] exponents(int[] table, int derivatives) {
+        java.util.TreeSet<Integer> used = new java.util.TreeSet<>();
+        for (int n : table) {
+            used.add(n);
+            // as the sums take them: n − 1 where n ≠ 0, n − 2 where n ≠ 0 and n ≠ 1
+            if (n != 0) used.add(n - 1);
+            if (derivatives > 1 && n != 0 && n != 1) used.add(n - 2);
+        }
+        int[] out = new int[used.size() + 1];
+        out[0] = used.first();
+        int i = 1;
+        for (int n : used) out[i++] = n;
+        return out;
+    }
+
+    /** x to the exponents of {@code exponents} ({@link #exponents}), indexed by the exponent less the lowest. */
+    private static double[] powers(double x, int[] exponents) {
+        double[] out = new double[exponents[exponents.length - 1] - exponents[0] + 1];
+        for (int i = 1; i < exponents.length; i++) out[exponents[i] - exponents[0]] = pow(x, exponents[i]);
+        return out;
     }
 
     /** x to an integer power (negative allowed) by repeated squaring: cheaper than {@link Math#pow}. */
