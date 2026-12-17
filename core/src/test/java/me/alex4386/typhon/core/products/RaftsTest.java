@@ -113,19 +113,65 @@ class RaftsTest {
         assertTrue(t1 > 0);
         assertEquals(4, t2 / t1, 1e-9, "eq. 6: τ ∝ L²");
         assertEquals(64, t8 / t1, 1e-9);
-        // at that time eq. 14 gives the neutral saturation of eq. 15
-        assertEquals(Floatation.neutralSaturation(0.8, GLASS, 1000), Floatation.saturation(0.665, 0.01, t1), 1e-9);
-        // and more gas floats longer, a more porous clast with the same gas shorter
+        // more gas (less water) floats longer: eq. 6's θ²
         assertTrue(Floatation.floatSeconds(0.01, 0.8, GLASS, 0.75, 1000) > t1);
-        assertTrue(Floatation.floatSeconds(0.01, 0.85, GLASS, 0.665, 1000) > 0);
+        // a clast that does not float at its ξ_i (eq. 15) sinks at once; one lighter than water with no gas never sinks
+        assertEquals(0, Floatation.floatSeconds(0.01, 0.8, GLASS, 0.3, 1000));
+        assertEquals(Double.POSITIVE_INFINITY, Floatation.floatSeconds(0.01, 0.8, 900, 0.665, 1000));
+    }
+
+    static final double DAY = 86_400;
+
+    @Test
+    void aCentimetreClastFloatsOneToNinetyFiveDaysAcrossFauriasSaturations() {
+        // Fauria et al. 2017 Fig. 6: eq. 6 for water saturations θ of 8–80 %, the band that holds the measured times. Porosity
+        // 0.95 floats at both ends (eq. 15: ξ* 0.07); eq. 6 itself has no porosity in it
+        double wet = Floatation.floatSeconds(0.01, 0.95, GLASS, 1 - 0.8, 1000) / DAY;
+        double dry = Floatation.floatSeconds(0.01, 0.95, GLASS, 1 - 0.08, 1000) / DAY;
+        assertTrue(wet > 0.9 && wet < 1.0, "θ 80 %: about a day, " + wet);
+        assertTrue(dry > 90 && dry < 100, "θ 8 %: about 95 days, " + dry);
+    }
+
+    /** Fauria et al. 2017 Table 2, Santa Maria 1902 pumice on artificial sea water: estimated volume (cm³), days afloat. */
+    static final double[][] TABLE_2 = {
+            {0.63, 17.3}, {0.53, 22.7}, {0.95, 20.2}, {1.42, 17.0}, {1.28, 195.5}, {0.13, 2.6}, {1.15, 28.2}, {1.12, 2.5}, {0.24, 20.1}};
+    /** Row SM_F09, the one above eq. 6's band. */
+    static final int SM_F09 = 4;
+
+    /** A clast's size from its volume, L = V^(1/3), as their Fig. 6 compares eq. 6 with volumes (m). */
+    static double sizeM(double volumeCm3) {
+        return Math.cbrt(volumeCm3) / 100;
     }
 
     @Test
-    void theModelGivesFauriasContoursOfAMonth() {
-        // Fauria et al. 2017 Fig. 7 (eqs. 14 and 15, ten terms, ρr 2.4, ρl 1.0): at porosity 0.85 and ξi 0.8 one month of
-        // floatation lies at about 10–20 cm
-        double month = 30 * 86_400, t = Floatation.floatSeconds(0.1, 0.85, GLASS, 0.8, 1000);
-        assertTrue(t > month / 3 && t < 3 * month, "a 10 cm clast floats about a month: " + t / 86_400 + " days");
+    void tableTwoRowsLieInEquationSixsBand() {
+        for (int i = 0; i < TABLE_2.length; i++) {
+            double l = sizeM(TABLE_2[i][0]), days = TABLE_2[i][1];
+            double low = Floatation.floatSeconds(l, 0.95, GLASS, 1 - 0.8, 1000) / DAY, high = Floatation.floatSeconds(l, 0.95, GLASS, 1 - 0.08, 1000) / DAY;
+            assertTrue(days > low, "row " + i + ": " + days + " days, band from " + low);
+            if (i == SM_F09) assertTrue(days > high && days < 2 * high, "SM_F09 lies over the band, as in their Fig. 6: " + days + " against " + high);
+            else assertTrue(days < high, "row " + i + ": " + days + " days, band to " + high);
+        }
+    }
+
+    @Test
+    void coldPumiceOfTableTwoFloatsAsLongAsTheMeasuredClasts() {
+        // Table 2's own assumptions: porosity 0.8, glass 2.4 g/cm³; dropped cold on the water. Per unit L² the measured
+        // times spread from SM_F21 (2.3 days/cm²) to SM_F09 (166): the model's cold clast lies inside
+        double lo = Double.POSITIVE_INFINITY, hi = 0;
+        for (double[] row : TABLE_2) {
+            double perCm2 = row[1] / Math.pow(row[0], 2.0 / 3);
+            lo = Math.min(lo, perCm2);
+            hi = Math.max(hi, perCm2);
+        }
+        for (double[] row : TABLE_2) {
+            double l = sizeM(row[0]);
+            assertTrue(Floatation.floats(0.8, GLASS, Floatation.COLD_GAS_SATURATION, 1000), "it floats at first");
+            double perCm2 = Floatation.floatSeconds(l, 0.8, GLASS, Floatation.COLD_GAS_SATURATION, 1000) / DAY / Math.pow(row[0], 2.0 / 3);
+            assertTrue(perCm2 > lo && perCm2 < hi, "within the measured " + lo + "–" + hi + " days/cm²: " + perCm2);
+            double days = perCm2 * Math.pow(row[0], 2.0 / 3);
+            assertTrue(days > 1 && days < 10, "days, not minutes: " + days);
+        }
     }
 
     @Test
@@ -214,6 +260,23 @@ class RaftsTest {
         }
         assertEquals(Rafts.MAX_PARCELS, count, "bounded");
         assertEquals(3 * Rafts.MAX_PARCELS, kg, 1e-9, "merged, never dropped");
+        s.assertBooksClose();
+    }
+
+    @Test
+    void theWorldsParcelsAreBoundedToo() {
+        // rafts float for months: vents gone or quiet keep theirs, so the world holds a bound of its own
+        Sea s = new Sea();
+        s.windX = 0;
+        int vents = 2 * Rafts.MAX_WORLD_PARCELS;
+        for (int i = 0; i < vents; i++) s.rafts.offer(10 + i, "v", 0.5 + Rafts.CELL * i, 0.5, 0.1, 1, clast(0.8), GLASS, Double.NaN, 70, MPB);
+        assertEquals(Rafts.MAX_WORLD_PARCELS, s.rafts.size(), "bounded");
+        assertEquals(vents, s.rafts.afloatKg(), 1e-9, "merged, never dropped");
+        // a vent with parcels merges into its own nearest
+        long first = s.rafts.parcels().get(0).uid;
+        s.rafts.offer(first, "v", 0.5, 400.5, 0.1, 5, clast(0.8), GLASS, Double.NaN, 70, MPB);
+        assertEquals(Rafts.MAX_WORLD_PARCELS, s.rafts.size());
+        assertEquals(1 + 5, s.rafts.parcels().get(0).totalKg(), 1e-9);
         s.assertBooksClose();
     }
 

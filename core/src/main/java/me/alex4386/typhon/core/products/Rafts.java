@@ -27,15 +27,17 @@ import java.util.Map;
  * initial gas saturation (eq. 15) becomes a parcel; the rest is the source's to book on the floor, as before.</li>
  * <li>A parcel: its position, its mass per size class (one φ wide, 1 m to 4 µm), its clasts' porosity, glass density and
  * silica, each class's initial gas saturation, and its time afloat.</li>
- * <li>Sinking: each class sinks over its size bin as its gas diffuses out (eq. 14); what sinks is booked as
- * {@code PUMICE} on the floor under the parcel, under water.</li>
+ * <li>Sinking: each class sinks over its size bin as its gas diffuses out (eq. 6: a 1 cm clast in days to months); what
+ * sinks is booked as {@code PUMICE} on the floor under the parcel, under water.</li>
  * <li>Drift: {@link #WIND_SHARE} of the wind 10 m over the water. The world's water does not flow: vanilla seas and rivers
  * are source blocks. It is walked a block at a time within the step's budget; what is left is walked in the next steps.</li>
  * <li>Shore: water is where the world reads hold water, else where an observation saw it, else where the terrain lies below
  * sea level ({@link World#water}). A parcel that drifts onto a column with no water strands there: what is left of it is
  * booked as {@code PUMICE} on that column, dry. No loaded chunk is needed.</li>
  * <li>Bounds: parcels of one vent in one {@link #CELL} × {@link #CELL} cell merge by mass; past {@link #MAX_PARCELS} parcels
- * of one vent, a new one merges into the nearest of them. Merging, never dropping.</li>
+ * of one vent, a new one merges into the nearest of them; past {@link #MAX_WORLD_PARCELS} in the world, into its vent's
+ * nearest, else the world's nearest. Merging, never dropping. Rafts live for months, so the bounds are what holds the
+ * store, the save and the display's work per tick.</li>
  * </ul>
  *
  * <p>Books (kg): floated = afloat + sunk + stranded.
@@ -70,6 +72,11 @@ public final class Rafts {
     public static final int CELL = 4;
     /** Most parcels a vent keeps before a new one merges into its nearest (a storage bound, flag). */
     public static final int MAX_PARCELS = 256;
+    /**
+     * Most parcels a world keeps (a storage bound, flag): the parcels of vents gone or long quiet still float for months, and
+     * the display walks every parcel each tick.
+     */
+    public static final int MAX_WORLD_PARCELS = 1024;
     /** φ of the coarsest class (1 m) and the number of classes, one φ wide, to φ 8 (4 µm). */
     public static final int PHI_MIN = -10, CLASSES = 19;
     /** Share of a deposit's volume the clasts fill: the tephra's ({@link AshDeposits#PACKING}). */
@@ -160,7 +167,7 @@ public final class Rafts {
     private final World world;
     private final List<Parcel> parcels = new ArrayList<>();
     private final Map<CellKey, Parcel> byCell = new HashMap<>();
-    private final Map<String, Integer> perVent = new HashMap<>();
+    private final Map<String, List<Parcel>> perVent = new HashMap<>();
     private int cursor;
     private final double[] wind = new double[2];
 
@@ -228,10 +235,10 @@ public final class Rafts {
             merged++;
             return;
         }
-        String vent = ventKey(p);
-        int n = perVent.getOrDefault(vent, 0);
-        if (n >= MAX_PARCELS) {
-            Parcel near = nearest(p);
+        List<Parcel> ofVent = perVent.get(ventKey(p));
+        int n = ofVent == null ? 0 : ofVent.size();
+        if (n >= MAX_PARCELS || parcels.size() >= MAX_WORLD_PARCELS) {
+            Parcel near = nearest(p, n > 0 ? ofVent : parcels);
             if (near != null) {
                 absorb(near, p);
                 capped++;
@@ -239,7 +246,7 @@ public final class Rafts {
             }
         }
         parcels.add(p);
-        perVent.put(vent, n + 1);
+        perVent.computeIfAbsent(ventKey(p), k -> new ArrayList<>()).add(p);
         key(p);
     }
 
@@ -270,12 +277,11 @@ public final class Rafts {
         key(a);
     }
 
-    /** The parcel of the same vent nearest to {@code p}; ties to the earliest. */
-    private Parcel nearest(Parcel p) {
+    /** The parcel of {@code among} nearest to {@code p}; ties to the earliest. */
+    private static Parcel nearest(Parcel p, List<Parcel> among) {
         Parcel best = null;
         double bestD = Double.POSITIVE_INFINITY;
-        for (Parcel q : parcels) {
-            if (q.uid != p.uid || !q.vent.equals(p.vent)) continue;
+        for (Parcel q : among) {
             double d = (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z);
             if (d < bestD) {
                 bestD = d;
@@ -437,7 +443,12 @@ public final class Rafts {
     private void remove(int i) {
         Parcel p = parcels.remove(i);
         unkey(p);
-        perVent.merge(ventKey(p), -1, (a, b) -> a + b == 0 ? null : a + b);
+        String vent = ventKey(p);
+        List<Parcel> ofVent = perVent.get(vent);
+        if (ofVent != null) {
+            ofVent.remove(p);
+            if (ofVent.isEmpty()) perVent.remove(vent);
+        }
     }
 
     // ---- what is read ----
@@ -535,7 +546,7 @@ public final class Rafts {
                 p.refloat(c);
             }
             parcels.add(p);
-            perVent.merge(ventKey(p), 1, Integer::sum);
+            perVent.computeIfAbsent(ventKey(p), k -> new ArrayList<>()).add(p);
             key(p);
             floatedKg += p.totalKg();
         }
