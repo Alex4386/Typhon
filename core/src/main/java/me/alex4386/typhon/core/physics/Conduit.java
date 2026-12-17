@@ -656,7 +656,8 @@ public final class Conduit {
             MagmaWater.Peak peak = MagmaWater.peak(at);
             if (!(peak.conversion() > 0)) return new Wet(at, peak, null, 0, 0, weight);
             double mixed = Math.max(ratio, peak.ratio());
-            MagmaWater.Mix mix = MagmaWater.mix(mixed, at);
+            // below the peak ratio the water mixes at the peak: the peak's own mix, solved once with it
+            MagmaWater.Mix mix = mixed == peak.ratio() ? peak.mix() : MagmaWater.mix(mixed, at);
             double share = Math.min(1, ratio < peak.ratio() ? ratio / peak.ratio() : mix.conversion() / peak.conversion());
             if (air != null) share *= air.conversion() > 0 ? Math.min(1, peak.conversion() / air.conversion()) : 0;
             return new Wet(at, peak, mix, share, mixed, weight); // engaged: kg of water per kg of the wet magma

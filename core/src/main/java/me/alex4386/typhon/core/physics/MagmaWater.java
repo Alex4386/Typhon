@@ -30,8 +30,8 @@ import me.alex4386.typhon.core.field.Iapws97;
  * ground are left out of the mix. Steam above 1073.15 K is region 2 extrapolated.
  *
  * <p>Cost: a mix is a few tens of IF97 evaluations (microseconds). A peak is about a hundred mixes (a millisecond); peaks are cached on the
- * quantised conditions, and the quantised conditions are what is solved, so a result never depends on what was solved
- * before.
+ * quantised conditions, with the mix at the peak (water short of the peak mixes there, so a conduit solve below it
+ * solves no mix), and the quantised conditions are what is solved, so a result never depends on what was solved before.
  */
 public final class MagmaWater {
     private MagmaWater() {}
@@ -96,8 +96,8 @@ public final class MagmaWater {
      */
     public record Mix(double conversion, double temperatureK, double pressurePa, double steamShare, double condensedShare, double expandedK) {}
 
-    /** The ratio of most work and that work. */
-    public record Peak(double ratio, double conversion) {}
+    /** The ratio of most work, that work, and the mix there (kept, so that a mix at the peak is not solved again). */
+    public record Peak(double ratio, double conversion, Mix mix) {}
 
     private static final ConcurrentHashMap<Conditions, Peak> PEAKS = new ConcurrentHashMap<>();
     /** Peaks kept before the cache is emptied (numerical). */
@@ -207,11 +207,12 @@ public final class MagmaWater {
             }
         }
         double r = Math.exp((a + b) / 2);
-        Peak found = new Peak(r, mix(r, c).conversion());
+        Mix atPeak = mix(r, c);
+        Peak found = new Peak(r, atPeak.conversion(), atPeak);
         double dry = boilsDry(c);
         if (dry >= MIN_RATIO && dry <= MAX_RATIO) {
-            double eta = mix(dry, c).conversion();
-            if (eta > found.conversion()) found = new Peak(dry, eta);
+            Mix atDry = mix(dry, c);
+            if (atDry.conversion() > found.conversion()) found = new Peak(dry, atDry.conversion(), atDry);
         }
         return found;
     }
