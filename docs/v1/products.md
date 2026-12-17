@@ -5060,6 +5060,18 @@ Fix round after the build (2026-12-17), against `b33419d4`, the commit before P1
     the outlier allowance.
   - "forecast" fails one run in three at `b33419d4` too (plumbing up to 11 ms there).
 
+Second fix round (2026-12-17): no code change. Runs at `1daf583b`:
+
+- "maar" failed 4 runs of 5, "surtsey" 4 of 4, "forecast" 1 of 4.
+- Every overrun's stack is in code older than `b33419d4`:
+  - `Terrain.Round` (init and `prepareTiles`), a save's `DepositGround.keep` and `write`,
+    `DepositLedger.drain`, `PaletteCells` at close.
+  - `BombField`'s pattern work (`Plan`'s arrays, `cell`) and `Plumbing.unrest`: allocation
+    sites, about 6-8 ms once a run.
+  - "forecast": the sprint's dike walk (`CoarseSprint.walk`), as at the base.
+- Serve overruns (5-9 ms) came without a stack; the first fix round traced them to the
+  `BlockWriter` flush into `Terrain.change`.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
