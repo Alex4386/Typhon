@@ -4635,6 +4635,9 @@ As built, P14b (2026-12-17): discrete explosions, scaled-depth craters, diatreme
   - A 10 m conduit gives about 4e12 J, past it; `ExplosionCraterTest` fails there.
   - Graettinger & Valentine 2017's own ring beds give 6e11–3e13 J. Whether the size or the
     check changes is an owner decision.
+  - Owner decision (2026-12-17): the check changes. The 10 m case is checked against the ring
+    beds of their Table 5, 5.96e11–3.06e13 J, and passes. The 1 m case keeps 1e9–1e12 J
+    (it lies under the ring beds' range) and passes. The size is not changed.
 - Open:
   - Sonder 2022 eqs. 13 and 24 give the many-blast limit r∞ ≈ 1.49 r̄1 E^(1/3) (n0 = 0.9). It
     could replace "only grows"; an owner decision.
@@ -4716,12 +4719,15 @@ As built, P14 (2026-12-17): the step as a whole.
   fixed; no ceiling raised.
 - Tests: `MagmaWaterTest`, `ConduitTest`, `ExplosionCraterTest`, `PhreatomagmaticTest`,
   `MaarLandformTest` (long), `StyleSolverTest`.
-  - `ExplosionCraterTest`'s 10 m conduit case fails: one explosion is about 4e12 J, past
-    1e9–1e12 J.
+  - `ExplosionCraterTest`'s 10 m conduit case failed: one explosion is about 4e12 J, past
+    1e9–1e12 J. Since the owner's decision it is checked against the ring beds' 5.96e11–3.06e13 J
+    and passes.
 - Owner decisions open:
-  - The explosion size, or the check it fails.
+  - The explosion size, or the check it fails. Decided 2026-12-17: the check (above, P14b).
   - Many-blast growth by r∞.
-  - Constant-pressure or constant-volume mixing (Wohletz 1986).
+  - Constant-pressure or constant-volume mixing (Wohletz 1986). Decided 2026-12-17: the mix stays
+    at constant pressure (owner: keep, verify). A constant-volume mix needs IF97 region 3 or
+    IAPWS-95 and comes later.
   - The conduit's pressure against Hvorslev's inflow at depth.
 - Thresholds: `docs/ai/subsurface-design.md` 2.12, the rows marked "products P14".
 
@@ -4821,7 +4827,8 @@ As built, P15a (2026-12-17): the submerged jet.
     out at the air. Without it, any trace of work fragments as much as at the surface, since
     the share is normalised by its own peak.
   - The constant-volume mix (P14a, **verify**) would give work at the vent's own pressure. If
-    the owner takes it, the mean mixing height can go.
+    the owner takes it, the mean mixing height can go. Owner (2026-12-17): the mix stays at
+    constant pressure for now, so the mean mixing height stays.
 - Results: a basaltic vent under 8 m stays phreatomagmatic (wet share 0.54 over the
   eruption, 0.44 had the mixed share no work). Under 30 m the weir floods it. Under 500 m it
   is quiet. A 4 wt% basalt under 400 m rises to about 195 m and falls back.
@@ -4946,6 +4953,8 @@ As built, P15d (2026-12-17): hosts.
     Paper: not saved (`setPersistent(false)`). Fabric: vanilla cannot keep an entity out of the
     save; a tagged top that loads again is discarded.
   - `display.raftFooting` (on) turns them off.
+  - Owner confirmed (2026-12-17): footing on invisible shulkers stays. Fabric saving them on an
+    autosave and discarding them on load is fine.
 - Discoloured water: `DiscolouredWater` gives a new `WorldEffect.DISCOLOURED_WATER` every 5 ticks
   over a vent whose submarine fountain falls back, out to its run-out, within a player's view.
   Both hosts draw pale dust and bubble particles. The mod does not draw it: no protocol change
@@ -5027,20 +5036,27 @@ As built, P15 (2026-12-17): the step as a whole.
   - Bombs, currents and the fountain take `clast.density` (1500 kg/m³): they never float at
     the defaults (P15c).
   - Typhon's wind is nearly calm 10 m over the datum, so rafts barely drift (P15c).
-- Owner decisions open:
-  - The wind-drift share, 0.02 (Bryan et al. 2004, **verify**).
-  - Partial mixing over d / h_m where the water is shallower than 6 W.
-  - The fountain's run-out, about 2 h_f.
-  - The cold gas saturation ξ_i, 0.665; and eq. 14 against Table 2.
-  - Hot rafts from deep vents (Havre).
-  - The mean mixing height against the constant-volume mix (P14a).
+- Owner decisions (2026-12-17):
+  - The wind-drift share, 0.02 (Bryan et al. 2004, **verify**): owner accepted.
+  - Partial mixing over d / h_m where the water is shallower than 6 W: owner accepted.
+  - The fountain's run-out, about 2 h_f: owner accepted.
+  - The cold gas saturation ξ_i, 0.665: owner accepted. Eq. 14 against Table 2 is a step of
+    its own (Fauria's eq. 6).
+  - Hot rafts from deep vents (Havre) not reproduced: owner accepted.
+  - The mean mixing height against the constant-volume mix (P14a): the mix stays at constant
+    pressure, so the mean mixing height stays (owner: keep, verify).
+  - `SURTSEYAN` named from what the jet carries into the air, an estimated style, and its mass
+    rate range (about 1e5 kg/s, an estimate): owner accepted.
+  - The submarine fountain booked with the density currents, and `ConduitColumnTest`'s identity
+    taking it out (fix round below): owner accepted.
+  - Shulker tops under players: owner confirmed (P15d).
 - Thresholds: `docs/ai/subsurface-design.md` 2.12, the rows marked "products P15".
 
 Fix round after the build (2026-12-17), against `b33419d4`, the commit before P14 and P15.
 
 - `ConduitColumnTest.everyKilogramGoesSomewhere`: the submarine fountain is booked with
   `pdcKgPerS` but never went up the column, as the dome's collapse. The test's identity now
-  takes it out too (P15a). The test was rewritten; an owner check.
+  takes it out too (P15a). The test was rewritten; owner accepted (2026-12-17).
 - The tick guard's plumbing overruns (gaia, coarse sprint, maar, forecast, surtsey) were the
   magma–water mix (P14a) in every conduit solve of a pressure search. Fixed by:
   - `Conduit.drain`: the drain and the rise speed alone, without the water's work, which does
@@ -5053,6 +5069,7 @@ Fix round after the build (2026-12-17), against `b33419d4`, the commit before P1
 - Left failing, owner decisions as in P14 and the fissure notes:
   `ExplosionCraterTest.oneExplosionOfATenMetreConduitIsInTheObservedRange` and
   `GuidedFissureTest.aLowFissureFountainBuildsANarrowRampartAsMaunaUlusEpisodeOne`.
+  The first passes since the owner's decision of 2026-12-17 (P14b).
 - Left, in engines P14 and P15 did not change:
   - "column collapse": terrain (`LongSet.grow`), as before this run.
   - "surtsey" and "maar": terrain (`Terrain.Round`), a save's `DepositGround.keep` and the
