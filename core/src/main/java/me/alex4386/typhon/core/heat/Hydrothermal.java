@@ -152,6 +152,8 @@ public final class Hydrothermal {
             porosity[k] = RockTable.porosity(k);
             conductivity[k] = RockTable.conductivity(k);
         }
+        // the silica table takes milliseconds to make: here, as the world opens, not in the first tick that moves water
+        QuartzSolubility.load();
     }
 
     /** Density of saturated steam (kg/m³) at a pressure (Pa) and its boiling point (°C): the ideal gas. */

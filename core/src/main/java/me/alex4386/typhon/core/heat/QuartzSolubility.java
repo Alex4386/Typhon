@@ -21,30 +21,21 @@ public final class QuartzSolubility {
 
     private static final double[] TABLE = new double[MAX_C + 1];
 
+    // 80 bisections a degree take milliseconds: the table is made when the world opens ({@link #load}), not inside a tick
     static {
-        // Newton's steps from the last degree's root, kept inside a bisection bracket: the class is first used inside a tick,
-        // and 80 bisections a degree stalled it for milliseconds
-        double c = 1;
         for (int t = 0; t <= MAX_C; t++) {
             double lo = 1e-3, hi = 5000;
-            for (int i = 0; i < 200; i++) {
-                double f = temperatureC(c) - t;
-                if (f < 0) lo = c;
-                else hi = c;
-                double next = c - f / slope(c);
-                if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
-                boolean done = Math.abs(next - c) <= 1e-14 * c;
-                c = next;
-                if (done) break;
+            for (int i = 0; i < 80; i++) {
+                double mid = 0.5 * (lo + hi);
+                if (temperatureC(mid) < t) lo = mid;
+                else hi = mid;
             }
-            TABLE[t] = c;
+            TABLE[t] = 0.5 * (lo + hi);
         }
     }
 
-    /** dT/dC of the fit (°C per mg/kg). */
-    private static double slope(double c) {
-        return 0.28831 - 2 * 3.6686e-4 * c + 3 * 3.1665e-7 * c * c + 77.034 / (c * Math.log(10));
-    }
+    /** Makes the table now, if it is not made yet: the engines call it when they are made, outside the ticks. */
+    public static void load() {}
 
     /** The fit itself: the temperature (°C) at which water holding C mg/kg of silica is saturated in quartz. */
     public static double temperatureC(double mgPerKg) {
