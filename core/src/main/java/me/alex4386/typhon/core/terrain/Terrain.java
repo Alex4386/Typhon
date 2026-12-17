@@ -7,12 +7,16 @@ import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.platform.HostWorld;
 import me.alex4386.typhon.core.platform.Keys;
 
+import it.unimi.dsi.fastutil.longs.Long2LongLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectIterator;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.function.IntBinaryOperator;
@@ -90,9 +94,23 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
     private int buildNext;
     private final ArrayList<TerrainTile> built = new ArrayList<>();
     /** Heights changed since the last round began: column key → packed height and source. */
-    private final LinkedHashMap<Long, Long> pending = new LinkedHashMap<>();
-    /** The same for columns of tiles still being built: taken by the round that adds their tile. */
-    private final LinkedHashMap<Long, Long> early = new LinkedHashMap<>();
+    private Long2LongLinkedOpenHashMap pending = changeMap();
+    /**
+     * The same for columns of tiles still being built, by tile key: taken by the round that adds their tile. Kept by tile
+     * so that a round takes its tiles' changes without walking those of every tile still coming (performance, not physics).
+     */
+    private final Long2ObjectOpenHashMap<Long2LongLinkedOpenHashMap> early = new Long2ObjectOpenHashMap<>();
+
+    /** A map of changed heights: unboxed, so that a change allocates nothing (performance, not physics). {@link #NO_CHANGE} for none. */
+    private static Long2LongLinkedOpenHashMap changeMap() {
+        Long2LongLinkedOpenHashMap m = new Long2LongLinkedOpenHashMap();
+        m.defaultReturnValue(NO_CHANGE);
+        return m;
+    }
+
+    /** No packed height is this: a float's bits shifted by 8 stay within 40 bits. */
+    private static final long NO_CHANGE = Long.MIN_VALUE;
+
     private Round round;
     private int units;
     private byte lastSource;
@@ -287,7 +305,11 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
         long packed = (long) Float.floatToRawIntBits(y) << 8 | source & 0xFF;
         TerrainTile t = tiles.get(tk);
         if (t == null && (round == null || !round.working.containsKey(tk))) {
-            if (coming.contains(tk)) early.put(k, packed);
+            if (coming.contains(tk)) {
+                Long2LongLinkedOpenHashMap m = early.get(tk);
+                if (m == null) early.put(tk, m = changeMap());
+                m.put(k, packed);
+            }
             return;
         }
         if (t != null && round == null && !pending.containsKey(k)) {
@@ -323,9 +345,12 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
                 int i = TerrainTile.index(bx, bz);
                 if (t == building && i >= buildNext) continue; // sampled when the builder gets there
                 long k = Keys.column(bx, bz);
-                Long p = pending.get(k);
-                if (p == null) p = early.get(k);
-                byte now = p != null ? (byte) (p & 0xFF) : t.source[i];
+                long p = pending.get(k);
+                if (p == NO_CHANGE) {
+                    Long2LongLinkedOpenHashMap m = early.get(tk);
+                    if (m != null) p = m.get(k);
+                }
+                byte now = p != NO_CHANGE ? (byte) (p & 0xFF) : t.source[i];
                 if (now == EXACT) continue;
                 float y = sample(bx, bz, false);
                 change(bx, bz, y, lastSource);
@@ -416,7 +441,12 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
     private final class Round {
         final HashMap<Long, TerrainTile> working = new HashMap<>();
         private final ArrayList<TerrainTile> fresh;
-        private final long[] changeKeys, changeValues;
+        /** The heights changed before the round began, taken whole: copied out, a large round's stalled its first step. */
+        private final Long2LongLinkedOpenHashMap before;
+        /** What changed in the new tiles while they were built, a map a tile, worked in after {@link #before}. */
+        private final ArrayList<Long2LongLinkedOpenHashMap> earlier = new ArrayList<>();
+        private int earlierAt;
+        private ObjectIterator<Long2LongMap.Entry> changes;
         private final LongSet newTiles = new LongSet();
         /** Columns whose height, source or place at the edge changed, or that are new. */
         private final LongSet changed = new LongSet();
@@ -457,21 +487,13 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
                 coming.remove(k);
             }
             // what changed in the new tiles while they were built comes along
-            for (Iterator<Map.Entry<Long, Long>> it = early.entrySet().iterator(); it.hasNext(); ) {
-                Map.Entry<Long, Long> e = it.next();
-                long k = e.getKey();
-                if (!newTiles.contains(TerrainTile.key(Keys.columnX(k) >> SHIFT, Keys.columnZ(k) >> SHIFT))) continue;
-                pending.putIfAbsent(k, e.getValue());
-                it.remove();
+            for (TerrainTile t : fresh) {
+                Long2LongLinkedOpenHashMap m = early.remove(TerrainTile.key(t.tx, t.tz));
+                if (m != null) earlier.add(m);
             }
-            changeKeys = new long[pending.size()];
-            changeValues = new long[pending.size()];
-            int n = 0;
-            for (Map.Entry<Long, Long> e : pending.entrySet()) {
-                changeKeys[n] = e.getKey();
-                changeValues[n++] = e.getValue();
-            }
-            pending.clear();
+            before = pending;
+            changes = before.long2LongEntrySet().fastIterator();
+            pending = changeMap();
         }
 
         int size() {
@@ -609,14 +631,21 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
 
         private void prepareChanges(StepBudget budget) {
             while (!budget.spent()) {
-                if (at >= changeKeys.length) {
-                    next();
-                    return;
+                if (!changes.hasNext()) {
+                    if (earlierAt == earlier.size()) {
+                        next();
+                        return;
+                    }
+                    changes = earlier.get(earlierAt++).long2LongEntrySet().fastIterator();
+                    continue;
                 }
-                long k = changeKeys[at], v = changeValues[at++];
+                Long2LongMap.Entry e = changes.next();
+                long k = e.getLongKey(), v = e.getLongValue();
+                budget.work(1);
+                // a column changed in before as well keeps that change
+                if (earlierAt > 0 && before.containsKey(k)) continue;
                 int x = Keys.columnX(k), z = Keys.columnZ(k);
                 TerrainTile t = read(x, z);
-                budget.work(1);
                 if (t == null) continue;
                 int i = TerrainTile.index(x, z);
                 float y = Float.intBitsToFloat((int) (v >> 8));
