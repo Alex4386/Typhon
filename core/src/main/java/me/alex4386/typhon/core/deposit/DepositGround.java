@@ -215,10 +215,16 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
 
     public static final class Region {
         final long key;
-        /** By {@link #local}. One entry per column and vertical region. */
+        /**
+         * By {@link #local}. One entry per column and vertical region. Read it here; change it through {@link #put},
+         * {@link #remove} and {@link #owe}, which keep {@link #owedColumns}.
+         */
         public final Int2ObjectOpenHashMap<Column> columns = new Int2ObjectOpenHashMap<>();
-        /** Columns with owed blocks, counted when asked; −1: not counted since the region last changed ({@link #changed}). */
-        private int owedColumns = -1;
+        /**
+         * Columns with owed blocks, kept as they change: a save asks every region in memory, and counting them there
+         * walked tens of thousands of columns in the save's tick (performance, not physics).
+         */
+        private int owedColumns;
 
         Region(long key) {
             this.key = key;
@@ -229,18 +235,31 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
             return key;
         }
 
-        /** Something in the region changed: {@link #owesBlocks} counts again when it is next asked. */
-        void changed() {
-            owedColumns = -1;
+        /** Puts a column at {@code local}; answers the one it replaced, or null. */
+        public Column put(int local, Column g) {
+            Column there = columns.put(local, g);
+            if (there != null && there.owed > 0) owedColumns--;
+            if (g.owed > 0) owedColumns++;
+            return there;
+        }
+
+        /** Takes the column at {@code local} out; answers it, or null. */
+        public Column remove(int local) {
+            Column g = columns.remove(local);
+            if (g != null && g.owed > 0) owedColumns--;
+            return g;
+        }
+
+        /** Changes the blocks a column of this region owes by {@code delta}. */
+        void owe(Column g, int delta) {
+            boolean before = g.owed > 0;
+            g.owed += delta;
+            boolean after = g.owed > 0;
+            if (before != after) owedColumns += after ? 1 : -1;
         }
 
         /** Whether a column of the region owes blocks. */
         boolean owesBlocks() {
-            if (owedColumns < 0) {
-                int n = 0;
-                for (Column g : columns.values()) if (g.owed > 0) n++;
-                owedColumns = n;
-            }
             return owedColumns > 0;
         }
     }
@@ -431,7 +450,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
                     || !(g.underfillM >= 0) || !(g.roofAshM >= 0) || !(g.roofLapilliM >= 0) || !(g.roofKgPerM2 >= 0)
                     || !(g.roofWaterKgPerM2 >= 0) || !(g.roofFKgPerM2 >= 0))
                 throw new IOException("a column that is not a number");
-            region.columns.put(local, g);
+            region.put(local, g);
         }
         return region;
     }
@@ -463,9 +482,8 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
                 // what is over it can only be told where that section is loaded as well
                 if (stands && world.loaded(sx, above >> 4, sz)) stands = !DepositLedger.solid(world.kind(x, above, z));
                 if (stands) continue;
-                region.columns.remove(local);
+                region.remove(local);
                 drop(g);
-                region.changed();
                 any = true;
             }
         }

@@ -2,6 +2,7 @@ package me.alex4386.typhon.core.deposit;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -169,12 +170,16 @@ class DepositLedgerTest {
         r.ledger.book(0, 0, 64, 2, 1, BlockKind.PUMICE, Source.TEPHRA, 72, 300, 0, false);
         r.ledger.book(0, 0, 64, 1.5, 1, BlockKind.ASH, Source.TEPHRA, 72, 300, 1, false);
         assertEquals(3, r.ledger.owedBlocks(), "3.5 m: three blocks owed");
+        DepositGround.Region region = r.ledger.store().ifLoaded(Keys.regionOf(0, 64, 0));
+        assertTrue(r.ledger.layer().keep(region), "a region that owes blocks is kept");
         for (int i = 0; i < 3; i++) r.tick();
         assertEquals(BlockKind.PUMICE, r.world.kind(0, 65, 0));
         assertEquals(BlockKind.PUMICE, r.world.kind(0, 66, 0));
         assertEquals(BlockKind.ASH, r.world.kind(0, 67, 0), "pumice under, ash over: the order it fell in");
         assertEquals(BlockKind.AIR, r.world.kind(0, 68, 0));
         assertEquals(0, r.ledger.owedBlocks());
+        assertFalse(r.ledger.layer().keep(r.ledger.store().ifLoaded(Keys.regionOf(0, 67, 0))),
+                "its owed blocks written, it is not");
     }
 
     @Test

@@ -97,10 +97,9 @@ public final class DepositLedger {
         if (store != null) for (long key : ground.activeStored()) toResume.enqueue(key);
     }
 
-    /** The region changed: written by the next save, and its owed columns counted again. */
+    /** The region changed: written by the next save. */
     private void dirty(long regionKey, DepositGround.Region region) {
         ground.markDirty(regionKey);
-        region.changed();
     }
 
     public void listen(Listener listener) {
@@ -177,7 +176,7 @@ public final class DepositLedger {
         Column g = region.columns.get(local);
         if (g == null) return null;
         if (g.topY != floorY) {
-            region.columns.remove(local);
+            region.remove(local);
             dirty(regionKey, region);
             forget(x, z, g);
             return null;
@@ -288,7 +287,7 @@ public final class DepositLedger {
         Column under = oldRegion.columns.get(local);
         boolean continues = under != null && under.topY == base;
         if (under != null) {
-            oldRegion.columns.remove(local);
+            oldRegion.remove(local);
             dirty(oldKey, oldRegion);
             if (!continues) forget(x, z, under);
         }
@@ -303,7 +302,7 @@ public final class DepositLedger {
             g = fresh(x, z, base, blockM);
         }
         DepositGround.Region region = ground.region(newKey);
-        Column there = region.columns.put(local, g);
+        Column there = region.put(local, g);
         if (there != null && there != g) forget(x, z, there);
         g.topY = topY;
         g.residualM = (float) residualM;
@@ -367,11 +366,11 @@ public final class DepositLedger {
         DepositGround.Region region = ground.region(regionKey);
         Column g = region.columns.get(local);
         if (g != null && g.topY != floorY) {
-            region.columns.remove(local);
+            region.remove(local);
             forget(x, z, g);
             g = null;
         }
-        if (g == null) region.columns.put(local, g = fresh(x, z, floorY, blockM));
+        if (g == null) region.put(local, g = fresh(x, z, floorY, blockM));
         bookedM += thicknessM;
         // the column's own block length: what comes at another scale is the same share of a block
         float th = (float) (thicknessM / blockM * g.blockM);
@@ -395,7 +394,7 @@ public final class DepositLedger {
         if (first >= g.blockM && g.residualM < 0) g.residualM = 0; // rounding
         hot(x, z, g, kind);
         if (raised > 0) {
-            g.owed += raised;
+            region.owe(g, raised);
             queue(Keys.column(x, z), g.topY);
         }
         dirty(regionKey, region);
@@ -431,11 +430,11 @@ public final class DepositLedger {
         DepositGround.Region region = ground.region(regionKey);
         Column g = region.columns.get(local);
         if (g != null && g.topY != floorY) {
-            region.columns.remove(local);
+            region.remove(local);
             forget(x, z, g);
             g = null;
         }
-        if (g == null) region.columns.put(local, g = fresh(x, z, floorY, blockM));
+        if (g == null) region.put(local, g = fresh(x, z, floorY, blockM));
         dirty(regionKey, region);
         return g;
     }
@@ -799,13 +798,13 @@ public final class DepositLedger {
         if (oldKey != newKey) {
             int local = DepositGround.local(x, z);
             DepositGround.Region old = ground.region(oldKey);
-            old.columns.remove(local);
+            old.remove(local);
             dirty(oldKey, old);
-            Column there = region.columns.put(local, g);
+            Column there = region.put(local, g);
             if (there != null && there != g) forget(x, z, there);
         }
         g.topY = y;
-        g.owed--;
+        region.owe(g, -1);
         dirty(newKey, region);
         if (g.owed > 0) queue(col, y);
         else owingTop.remove(col);
@@ -820,9 +819,9 @@ public final class DepositLedger {
         if (oldKey != newKey) {
             int local = DepositGround.local(x, z);
             DepositGround.Region old = ground.region(oldKey);
-            old.columns.remove(local);
+            old.remove(local);
             dirty(oldKey, old);
-            Column there = region.columns.put(local, g);
+            Column there = region.put(local, g);
             if (there != null && there != g) forget(x, z, there);
         }
         g.topY = floorY;
@@ -870,11 +869,9 @@ public final class DepositLedger {
         for (int i = 0; i < listeners.size(); i++) listeners.get(i).topMoved(x, z, topY, belowWater);
     }
 
-    /** Marks a region of the store dirty, and has its owed columns counted again. */
+    /** Marks a region of the store dirty. */
     public void markDirty(long regionKey) {
-        DepositGround.Region region = ground.ifLoaded(regionKey);
         ground.markDirty(regionKey);
-        if (region != null) region.changed();
     }
 
     /** The region store, for tests and tools. */
