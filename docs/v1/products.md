@@ -2891,8 +2891,10 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
       in the air, with and without this change (9.6 MB pattern).
   - Also fixed: `QuartzSolubility`'s table took 80 bisections a degree in its static
     initialiser. Its first use is inside a tick (`Hydrothermal.face`), and it stalled the water
-    engine 9 ms. It now takes Newton steps inside the same bracket: 3,900 evaluations instead of
-    26,500, the table the same to 1e-14.
+    engine 9 ms. The table is now made when `Hydrothermal` is made, as the world opens.
+    - First done by Newton steps (the table the same to 1e-14). That moved
+      `DikeFeaturesTest` (long): its last features did not retire within 400 days. The fix
+      round after the build went back to the bisection, so the table is the same to the bit.
   - Results, six measured runs of this scenario on this machine: two pass, four fail.
     - The overruns move from run to run: the plumbing step (4–8.7 ms, stacks in the slot solves
       and in the unbudgeted tail of a conduit's step), the water engine (7.7 ms in
@@ -5401,6 +5403,27 @@ Review fix round (2026-12-17), P10 and P15 items:
   sooner in world time. Now `ConduitState.heldS`: the plumbing's flow step, every step, only
   growing; saved as `heldS`. Tests: `ConduitWallTest.theConduitsAgeOnlyGrowsWhenItsWallHistoryIsLumped`,
   `GuidedFissureTest.aFissuresAgeRunsOnTheWorldsClockWhateverTheConductionSpeed`.
+
+Fix round 1 after the build (2026-12-17), against `cb3d5848`:
+
+- `DikeFeaturesTest` (long): its last springs and fumaroles stood past 400 days.
+  - Bisected to `b4cd226a`, the quartz table by Newton steps (the same to 1e-14).
+  - The counts up to day 300 are the same as before; the springs and fumaroles flicker
+    on and off. Before, all four kinds were out at once by day ~300; after, not by day 400.
+    So the test hangs on round-off at its end, as the rig's slow cooling does.
+  - Fixed: the bisection is back (the table the same to the bit), made when `Hydrothermal`
+    is made, as the world opens. Passes.
+- `PdcCoPlumeTest` and `PlumbingEnergyEruptionsTest` (long), not run in the build after
+  `MaarLandformTest`'s out of memory: run alone, both pass.
+- Left, owner decisions as before:
+  - `MaarLandformTest` and the tick guard's "maar" (0 explosions): P14e, the slow vent's
+    magma holds the groundwater out. The out of memory after it is in `Seismicity`, not
+    changed in this run. It ends the test fork, so the long tests after it in that fork do
+    not run.
+  - `GuidedFissureTest`'s Mauna Ulu case: 17.8 along against 1.6 across, as in the P10
+    notes. It failed at `cb3d5848` too (8.3 against 1.5).
+- The tick guard's scenarios after "maar" (surtsey and the rest) were not reached, so they
+  have no numbers from this build.
 
 ### P16: domes emerge in `LavaField`
 
