@@ -197,6 +197,21 @@ public final class Decline {
         return 0.5 * (lo + hi);
     }
 
+    /**
+     * The lowest overpressure at which the conduit still drains at all, below {@code startPa}, whatever its freezing
+     * speed (Pa): where a feed's pressure falls to when nothing freezes the conduit first. Bisected as {@link #endPressure}.
+     */
+    public static double drainEndPa(ConduitInput in, Magma magma, VentEnvironment env, double startPa) {
+        double lo = -in.crustDensityKgPerM3() * Magma.GRAVITY * in.lengthM(), hi = startPa;
+        if (Conduit.drain(in, magma, lo, env).drainM3PerS > 0) return lo;
+        for (int i = 0; i < BISECTIONS; i++) {
+            double mid = 0.5 * (lo + hi);
+            if (Conduit.drain(in, magma, mid, env).drainM3PerS > 0) hi = mid;
+            else lo = mid;
+        }
+        return hi;
+    }
+
     /** The lowest overpressure at which the conduit still flows and stays open, below {@code startPa}. */
     static double endPressure(ConduitInput in, Magma magma, VentEnvironment env, double startPa) {
         EndSearch search = new EndSearch(in, magma, env, startPa);

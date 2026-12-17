@@ -81,6 +81,31 @@ class GuidedFissureTest {
     }
 
     @Test
+    void aYoungFissureEruptsTheRateAskedEvenBelowTheSteadyFreezingSpeed() {
+        // 900 m of fissure at Mauna Ulu's 1.08e5 kg/s: its slots rise below the steady freezing speed, which a new fissure
+        // meets only once its magma has cooled (about a² / (κ Gz_c)), as the runtime stops it. Held to the steady speed the
+        // solver could only reach 2.3e5 kg/s, and the feed sat at its pressure for the hour
+        PlumbingRig rig = new PlumbingRig().crust(-1500).observe(40);
+        rig.plumbing.ventLine = vent -> Plumbing.Line.of("fissure", 90, 0);
+        Plumbing p = rig.plumbing;
+        p.mode(ControlMode.GUIDED);
+        Plumbing.GuidedStart start = p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.HAWAIIAN, null, MAUNA_ULU_KG_PER_S, 3600,
+                Plumbing.defaultSupply());
+        StyleSolver.StyleSolution solution = assertInstanceOf(StyleSolver.StyleSolution.class, start.solution());
+        assertEquals(MAUNA_ULU_KG_PER_S, solution.predicted().massRateKgPerS, 0.01 * MAUNA_ULU_KG_PER_S, "solved for the rate asked");
+        ConduitState c = start.conduit();
+        double first = Double.NaN, pressure = solution.overpressurePa();
+        for (int i = 0; i < 120; i++) {
+            rig.tick(30);
+            if (first != first && c.lastOutput.massRateKgPerS > 0) first = c.lastOutput.massRateKgPerS;
+        }
+        assertTrue(first <= MAUNA_ULU_KG_PER_S, "it starts at the rate asked, not above it: " + first);
+        assertTrue(c.system.erupting && c.lastOutput.massRateKgPerS > 0, "it still erupts after the hour");
+        assertTrue(c.feed.overpressurePa() < pressure, "its feed's pressure declines");
+        assertTrue(start.durationS() >= 3600, "expected to run at least the hour: " + start.durationS());
+    }
+
+    @Test
     void aFissuresAgeRunsOnTheWorldsClockWhateverTheConductionSpeed() {
         // its transit L / u is on the flow's clock: the hot start must end at the same world time under a faster conduction
         double[] ages = new double[2];

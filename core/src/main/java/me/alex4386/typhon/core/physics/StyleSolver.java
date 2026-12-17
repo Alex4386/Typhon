@@ -33,9 +33,18 @@ public final class StyleSolver {
      * @param fixedMagma true keeps {@code start} as it is and solves for overpressure and radius only (a real reservoir)
      * @param fissure the slots of the fissure the vent opens as, or null for a pipe: the radius searched for is the pipe of
      *                their conductance, and the conduit solves the slots ({@link ConduitInput})
+     * @param ageS how long the conduit will have held magma when the eruption solved for ends (s): the radius has to stay
+     *             open that long, on the freezing speed of that age ({@link ConduitInput#freezingSpeedMPerS(double)}), as the
+     *             runtime stops it. Infinite for a pipe, or an eruption with no end in view: the steady freezing speed
      */
     public record Conditions(double lengthM, double crustDensityKgPerM3, ConduitConfig config, double maxOverpressurePa,
-                             boolean fixedMagma, Fissure fissure) {
+                             boolean fixedMagma, Fissure fissure, double ageS) {
+        /** A conduit held to the steady freezing speed. */
+        public Conditions(double lengthM, double crustDensityKgPerM3, ConduitConfig config, double maxOverpressurePa, boolean fixedMagma,
+                          Fissure fissure) {
+            this(lengthM, crustDensityKgPerM3, config, maxOverpressurePa, fixedMagma, fissure, Double.POSITIVE_INFINITY);
+        }
+
         /** A pipe. */
         public Conditions(double lengthM, double crustDensityKgPerM3, ConduitConfig config, double maxOverpressurePa, boolean fixedMagma) {
             this(lengthM, crustDensityKgPerM3, config, maxOverpressurePa, fixedMagma, null);
@@ -314,8 +323,8 @@ public final class StyleSolver {
         if (!(o.massRateKgPerS > 0)) return;
         p.out = o;
         p.magma = m;
-        // the radius has to be one the conduit's heat balance can hold open
-        if (o.ascentSpeedMPerS < in.freezingSpeedMPerS()) return;
+        // the radius has to be one the conduit's heat balance can hold open for as long as the eruption is asked to run
+        if (o.ascentSpeedMPerS < in.freezingSpeedMPerS(at.ageS())) return;
         if (!EruptionClassifier.possible(target, o.exitViscosityPaS)) return;
         if (cause != null && (o.wetKgPerS >= 0.5 * o.massRateKgPerS ? Cause.PHREATOMAGMATIC : Cause.MAGMATIC) != cause) return;
         if (intensity == intensity && Math.abs(Math.log10(o.massRateKgPerS / intensity)) > 0.5) return;

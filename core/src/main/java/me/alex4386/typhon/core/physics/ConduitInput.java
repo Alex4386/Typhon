@@ -49,6 +49,15 @@ public record ConduitInput(double lengthM, double radiusM, double crustDensityKg
         return config.criticalGraetz * config.thermalDiffusivityM2PerS * lengthM / (a * a);
     }
 
+    /**
+     * The age from which {@link #freezingSpeedMPerS(double)} is the steady speed (s): a² / (κ Gz_c), the time the magma in
+     * the conduit needs to cool before any rise speed below the steady one freezes it.
+     */
+    public double freezingAgeS() {
+        double a = freezingHalfWidthM();
+        return a * a / (config.criticalGraetz * config.thermalDiffusivityM2PerS);
+    }
+
     /** The distance heat crosses to freeze the conduit (m): a pipe's radius, a fissure's widest slot's half width. */
     private double freezingHalfWidthM() {
         double a = radiusM;
