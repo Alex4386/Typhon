@@ -237,4 +237,43 @@ class PlumbingBombsTest {
         double last = reach.get(reach.size() - 1);
         assertTrue(last > 10 && last < 5000, "reach " + reach);
     }
+
+    /**
+     * The mass still to land is saved with the world and lands after the reopen: a field taken back from the save
+     * waits with what the first one had airborne, saves the same again, and books all of it by patterns worked out
+     * again from the saved launches, with the eruption over.
+     */
+    @Test
+    void theBombsStillToLandAreSavedAndLandAfterAReopen() throws java.io.IOException {
+        Run run = new Run(rig -> {});
+        Plumbing p = run.rig.plumbing;
+        p.mode(ControlMode.GUIDED);
+        p.startGuided("main", 0, PlumbingRig.VENT_Y, 0, Style.STROMBOLIAN, null, Double.NaN, 3600, Plumbing.defaultSupply());
+        for (int i = 0; i < 40; i++) {
+            run.rig.tick(30);
+            run.clock += 30;
+            // a short slice each step: passes are left under way and launches wait
+            run.bombs.step(run.clock, StepBudget.ofUnits(400));
+        }
+        double airborne = run.bombs.airborneKg();
+        assertTrue(airborne > 0, "bombs wait to land at the save");
+        // through the text world.json is written as
+        com.google.gson.JsonObject file = new com.google.gson.JsonObject();
+        file.add("bombs", run.bombs.toJson());
+        com.google.gson.JsonArray saved = me.alex4386.typhon.core.store.Json.parse(me.alex4386.typhon.core.store.Json.bytes(file)).getAsJsonArray("bombs");
+
+        Run reopened = new Run(rig -> {});
+        BombField b = reopened.bombs;
+        b.load(saved);
+        assertEquals(airborne, b.airborneKg(), 1e-9 * airborne, "the reopened field waits with what was airborne");
+        assertEquals(saved, b.toJson(), "and saves it the same again");
+        reopened.clock = run.clock;
+        for (int i = 0; i < 200 && b.busy(); i++) {
+            reopened.clock += 30;
+            b.step(reopened.clock, StepBudget.unlimited());
+        }
+        assertTrue(!b.busy(), "all of it landed");
+        assertEquals(airborne, b.depositedKg + b.splashedKg, 1e-9 * airborne, "what waited was booked");
+        assertEquals(b.launchedKg, b.accountedKg(), 1e-9 * airborne, "the books close after the reopen");
+    }
 }

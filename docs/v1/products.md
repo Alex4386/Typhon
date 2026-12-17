@@ -1510,7 +1510,7 @@ As built, 2026-12-14:
     so after P10.
   - The ground of a pattern is read when it is worked out. A cone that grows changes landings only
     at the next recompute.
-  - Bomb state is not saved: mass airborne when the world closes is lost (at most one pass).
+  - The mass still to land is saved with the world (step bugs, below).
   - No inspect-tool reach ring yet; the reach is in the vent report.
   - Not checked against field data. In the test rig a guided Strombolian eruption throws bombs up to
     about 1.2 km, which is far for Stromboli (usually a few hundred metres); the burst speed and the
@@ -3938,6 +3938,7 @@ the other 39.
 Found on the way, in engines this step did not touch (not fixed):
 
 - `BombField`: mass waiting to be booked (`airborneKg`) is not saved, so a restart loses it.
+  Saved since the step bugs below.
 - `DepositGround`: in every run before the fix, the reopen set aside a `deposit.ground` region
   ("deposits that end below their start"). The writer saves a column the reader refuses. It came
   with the fissure's fallout and is gone with the fix, but the writer still allows it.
@@ -5452,6 +5453,17 @@ Step bugs (2026-12-17), owner decision: three bugs.
     the reader would refuse is not written: the save logs it and keeps the region dirty.
   - Tests: `DepositLedgerTest.aDepositMovedBelowItsBaseRoundTrips`,
     `theWriterRefusesWhatTheReaderRefuses`.
+- `BombField`: the mass still to land (`airborneKg`) was not saved, so a restart lost it.
+  - Saved now in `world.json` (`bombs`, format 7): per vent that is not idle, what each
+    launch waits with, its launch key and air table, the beds a submerged vent waits to
+    lay, and the deposits rolling to their rest.
+  - A pass under way gives its unbooked rest back to the waiting mass. Flag: after the
+    reopen that rest lands by its whole pattern again, not only on the columns it had left.
+  - Patterns, pile-up tables and plans are worked out again from the saved keys, so the
+    mass lands even when the eruption is over. What waits starts the books after a reopen.
+  - Not saved: the bombs owed to the display and the event tier's hits (no mass).
+  - Test: `PlumbingBombsTest.theBombsStillToLandAreSavedAndLandAfterAReopen`. The reopened
+    field waits with the same mass, saves the same again, and books all of it.
 
 ### P16: domes emerge in `LavaField`
 

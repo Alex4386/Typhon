@@ -904,6 +904,32 @@ public final class Column {
             this.hash = h;
         }
 
+        /**
+         * The table as numbers, to save what waits on it (the bombs' launches, {@code products.BombField}): the vent's
+         * height, the tropopause, then temperature, pressure, density and the two winds by level.
+         */
+        public double[] numbers() {
+            double[] out = new double[2 + 5 * LEVELS];
+            out[0] = ventM;
+            out[1] = tropopauseM;
+            System.arraycopy(t, 0, out, 2, LEVELS);
+            System.arraycopy(p, 0, out, 2 + LEVELS, LEVELS);
+            System.arraycopy(rho, 0, out, 2 + 2 * LEVELS, LEVELS);
+            System.arraycopy(wx, 0, out, 2 + 3 * LEVELS, LEVELS);
+            System.arraycopy(wz, 0, out, 2 + 4 * LEVELS, LEVELS);
+            return out;
+        }
+
+        /** The table {@link #numbers} gave; null where they are not one. It equals the one saved. */
+        public static Air of(double[] numbers) {
+            if (numbers.length != 2 + 5 * LEVELS) return null;
+            for (int i = 2; i < numbers.length; i++) if (!Double.isFinite(numbers[i])) return null;
+            if (!Double.isFinite(numbers[0])) return null;
+            return new Air(numbers[0], numbers[1], Arrays.copyOfRange(numbers, 2, 2 + LEVELS), Arrays.copyOfRange(numbers, 2 + LEVELS, 2 + 2 * LEVELS),
+                    Arrays.copyOfRange(numbers, 2 + 2 * LEVELS, 2 + 3 * LEVELS), Arrays.copyOfRange(numbers, 2 + 3 * LEVELS, 2 + 4 * LEVELS),
+                    Arrays.copyOfRange(numbers, 2 + 4 * LEVELS, 2 + 5 * LEVELS), null, true);
+        }
+
         /** Standard calm air over a vent {@code ventM} above the datum. */
         public static Air standard(double ventM) {
             return of(ICAO, null, 0, 0, ventM, 0);

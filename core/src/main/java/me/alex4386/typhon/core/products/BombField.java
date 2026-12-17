@@ -1,5 +1,10 @@
 package me.alex4386.typhon.core.products;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -16,7 +21,9 @@ import me.alex4386.typhon.core.plumbing.ConduitState;
 import me.alex4386.typhon.core.settings.GeoScale;
 import me.alex4386.typhon.core.settings.Settings;
 import me.alex4386.typhon.core.settings.SettingsLayer;
+import me.alex4386.typhon.core.store.Json;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.ArrayDeque;
@@ -2244,6 +2251,306 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         LongArrayList held = craterHolds.remove(key);
         if (held != null) for (int i = 0; i < held.size(); i++) ledger.unhold(held.getLong(i));
         for (Vent v : vents.values()) if (v.crater != null && v.crater == key) v.crater = null;
+    }
+
+    // ---- saved with the world ----
+
+    /**
+     * The mass still to land, as saved in {@code world.json}: per vent that is not idle, what each launch waits with
+     * (a pass under way gives back what it has not booked), its launch's key and air, the beds a submerged vent waits to
+     * lay, and the deposits rolling to their rest. Patterns, pile-up tables and plans are worked out again from the keys.
+     * Flagged: a pass cut by a save lands its rest by its whole pattern again, not only on the columns it had left; the
+     * bombs owed to the display and the event tier are not saved (they carry no mass).
+     */
+    public JsonArray toJson() {
+        JsonArray out = new JsonArray();
+        for (Map.Entry<String, Vent> e : vents.entrySet()) {
+            Vent v = e.getValue();
+            if (v.idle() && v.coalescedKg == 0) continue;
+            JsonObject o = new JsonObject();
+            o.addProperty("id", e.getKey());
+            o.addProperty("uid", Long.toHexString(v.uid)); // a random 64-bit long: a JSON number loses its low bits
+            o.addProperty("name", v.name);
+            o.addProperty("x", v.x);
+            o.addProperty("topY", v.topY);
+            o.addProperty("z", v.z);
+            o.add("kind", v.kind == null ? JsonNull.INSTANCE : new JsonPrimitive(v.kind.name()));
+            o.add("magma", v.magma == null ? JsonNull.INSTANCE : me.alex4386.typhon.core.plumbing.Plumbing.magma(v.magma));
+            JsonArray numbers = new JsonArray();
+            for (double d : new double[] {v.metresPerBlock, v.areaM2, v.bulkDensity, v.reposeTan, v.clastDensity, v.secondsPerTick, v.heatTransfer,
+                    v.heatCapacity, v.bookC, v.silicaWt, v.coalescedKg}) numbers.add(number(d));
+            o.add("numbers", numbers);
+            o.addProperty("apparent", v.apparent);
+            o.addProperty("aged", v.aged);
+            JsonArray sources = new JsonArray();
+            for (int i = 0; i < v.srcX.length; i++) {
+                JsonArray src = new JsonArray();
+                src.add(v.srcX[i]);
+                src.add(v.srcZ[i]);
+                src.add(number(v.srcShare[i]));
+                sources.add(src);
+            }
+            o.add("sources", sources);
+            List<Column.Air> airs = new ArrayList<>();
+            JsonArray launches = new JsonArray();
+            for (int l = 0; l < LAUNCHES; l++) {
+                double waiting = v.waitingKg[l], seconds = v.waitingS[l], lava = v.waitingLavaKg[l];
+                double span = v.spanKg[l], wet = v.spanWetKg[l], tuff = v.spanTuffKg[l];
+                Pass pass = v.pass[l];
+                if (pass != null && pass.kg > 0) {
+                    // the rest of a pass waits again: its share of the pass's span and of what went to the lava with it
+                    double rest = Math.max(0, pass.kg - pass.bookedKg), share = rest / pass.kg;
+                    waiting += rest;
+                    seconds += pass.seconds * share;
+                    if (pass.pile != null && pass.keep > 0) lava += rest * (1 / pass.keep - 1);
+                    span += rest;
+                    wet += rest * pass.wet;
+                    tuff += rest * pass.tuff;
+                }
+                JsonArray row = new JsonArray();
+                for (double d : new double[] {waiting, seconds, v.unsplitKg[l], lava, span, wet, tuff, v.lastKgPerS[l]}) row.add(number(d));
+                row.add(v.want[l] == null ? JsonNull.INSTANCE : key(v.want[l], airs));
+                launches.add(row);
+            }
+            o.add("launches", launches);
+            JsonArray air = new JsonArray();
+            for (Column.Air a : airs) {
+                JsonArray n = new JsonArray();
+                for (double d : a.numbers()) n.add(number(d));
+                air.add(n);
+            }
+            o.add("airs", air);
+            JsonArray seas = new JsonArray();
+            for (Sea sea : v.sea) {
+                Sea copy = new Sea();
+                copy.kg = sea.kg;
+                copy.radiusKgM = sea.radiusKgM;
+                copy.tempKgC = sea.tempKgC;
+                copy.fragKg = sea.fragKg;
+                copy.silicaKg = sea.silicaKg;
+                copy.silicaWeightKg = sea.silicaWeightKg;
+                copy.sizeKgM = sea.sizeKgM;
+                SeaPass sp = sea.pass;
+                if (sp != null) copy.add(Math.max(0, sp.kg - sp.bookedKg), sp.radiusM, sp.tempC, sp.frag, sp.silica, sp.sizeM);
+                JsonArray row = new JsonArray();
+                for (double d : new double[] {copy.kg, copy.radiusKgM, copy.tempKgC, copy.fragKg, copy.silicaKg, copy.silicaWeightKg, copy.sizeKgM})
+                    row.add(number(d));
+                seas.add(row);
+            }
+            o.add("seas", seas);
+            JsonArray rolls = new JsonArray();
+            for (Roll r : v.rolls) {
+                JsonArray row = new JsonArray();
+                row.add(r.x);
+                row.add(r.z);
+                row.add(r.hop);
+                for (double d : new double[] {r.kg, r.th, r.tempC, r.silica, r.clockS}) row.add(number(d));
+                row.add(r.loose);
+                row.add(r.kind == null ? JsonNull.INSTANCE : new JsonPrimitive(r.kind.name()));
+                rolls.add(row);
+            }
+            o.add("rolls", rolls);
+            out.add(o);
+        }
+        return out;
+    }
+
+    /**
+     * Takes back what {@link #toJson} saved: the vents wait with their mass, and work their patterns out again from the
+     * saved keys. What is still to land starts the books.
+     */
+    public void load(JsonArray array) throws IOException {
+        vents.clear();
+        craterHolds.clear();
+        launchedKg = depositedKg = underwaterKg = splashedKg = raftedKg = 0;
+        for (JsonElement e : array) {
+            if (!e.isJsonObject()) throw new IOException("a bomb vent is not an object");
+            JsonObject o = e.getAsJsonObject();
+            Json.keys(o, "bomb vent", "id", "uid", "name", "x", "topY", "z", "kind", "magma", "numbers", "apparent", "aged", "sources", "launches",
+                    "airs", "seas", "rolls");
+            long uid;
+            try {
+                uid = Long.parseUnsignedLong(Json.string(o, "uid"), 16);
+            } catch (NumberFormatException bad) {
+                throw new IOException("a bomb vent of no volcano");
+            }
+            String id = Json.string(o, "id");
+            Vent v = new Vent(uid, Json.string(o, "name"));
+            v.x = Json.int32(o, "x");
+            v.topY = Json.int32(o, "topY");
+            v.z = Json.int32(o, "z");
+            v.kind = o.get("kind").isJsonNull() ? null : kind(o.get("kind"));
+            v.magma = o.get("magma").isJsonNull() ? null : me.alex4386.typhon.core.plumbing.Plumbing.magma(Json.object(o, "magma"));
+            double[] n = numbers(Json.array(o, "numbers"), 11);
+            v.metresPerBlock = n[0];
+            v.areaM2 = n[1];
+            v.bulkDensity = n[2];
+            v.reposeTan = n[3];
+            v.clastDensity = n[4];
+            v.secondsPerTick = n[5];
+            v.heatTransfer = n[6];
+            v.heatCapacity = n[7];
+            v.bookC = n[8];
+            v.silicaWt = n[9];
+            v.coalescedKg = n[10];
+            if (!(v.metresPerBlock > 0) || !(v.areaM2 > 0) || !(v.bulkDensity > 0)) throw new IOException("a bomb vent's scale is out of range");
+            v.apparent = Json.bool(o, "apparent");
+            v.aged = Json.bool(o, "aged");
+            JsonArray sources = Json.array(o, "sources");
+            v.srcX = new int[sources.size()];
+            v.srcZ = new int[sources.size()];
+            v.srcShare = new double[sources.size()];
+            for (int i = 0; i < sources.size(); i++) {
+                if (!sources.get(i).isJsonArray() || sources.get(i).getAsJsonArray().size() != 3) throw new IOException("a bomb source is not three numbers");
+                JsonArray src = sources.get(i).getAsJsonArray();
+                v.srcX[i] = src.get(0).getAsInt();
+                v.srcZ[i] = src.get(1).getAsInt();
+                v.srcShare[i] = value(src.get(2));
+            }
+            List<Column.Air> airs = new ArrayList<>();
+            for (JsonElement a : Json.array(o, "airs")) {
+                if (!a.isJsonArray()) throw new IOException("a launch's air is not numbers");
+                JsonArray arr = a.getAsJsonArray();
+                double[] d = new double[arr.size()];
+                for (int i = 0; i < d.length; i++) d[i] = value(arr.get(i));
+                Column.Air air = Column.Air.of(d);
+                if (air == null) throw new IOException("a launch's air is not a table");
+                airs.add(air);
+            }
+            JsonArray launches = Json.array(o, "launches");
+            if (launches.size() != LAUNCHES) throw new IOException("a bomb vent without its " + LAUNCHES + " launches");
+            for (int l = 0; l < LAUNCHES; l++) {
+                if (!launches.get(l).isJsonArray() || launches.get(l).getAsJsonArray().size() != 9) throw new IOException("a launch is not nine values");
+                JsonArray row = launches.get(l).getAsJsonArray();
+                double[] w = new double[8];
+                for (int i = 0; i < 8; i++) w[i] = value(row.get(i));
+                for (double d : w) if (!(d >= 0)) throw new IOException("a launch's mass is out of range");
+                v.waitingKg[l] = w[0];
+                v.waitingS[l] = w[1];
+                v.unsplitKg[l] = w[2];
+                v.waitingLavaKg[l] = w[3];
+                v.spanKg[l] = w[4];
+                v.spanWetKg[l] = w[5];
+                v.spanTuffKg[l] = w[6];
+                v.lastKgPerS[l] = w[7];
+                v.want[l] = row.get(8).isJsonNull() ? null : key(row.get(8), airs);
+            }
+            JsonArray seas = Json.array(o, "seas");
+            if (seas.size() != v.sea.length) throw new IOException("a bomb vent without its beds");
+            for (int i = 0; i < v.sea.length; i++) {
+                if (!seas.get(i).isJsonArray()) throw new IOException("a bed is not numbers");
+                double[] d = numbers(seas.get(i).getAsJsonArray(), 7);
+                Sea sea = v.sea[i];
+                sea.kg = d[0];
+                sea.radiusKgM = d[1];
+                sea.tempKgC = d[2];
+                sea.fragKg = d[3];
+                sea.silicaKg = d[4];
+                sea.silicaWeightKg = d[5];
+                sea.sizeKgM = d[6];
+                if (!(sea.kg >= 0)) throw new IOException("a bed's mass is out of range");
+            }
+            for (JsonElement r : Json.array(o, "rolls")) {
+                if (!r.isJsonArray() || r.getAsJsonArray().size() != 10) throw new IOException("a rolling deposit is not ten values");
+                JsonArray row = r.getAsJsonArray();
+                Roll roll = new Roll(row.get(0).getAsInt(), row.get(1).getAsInt(), value(row.get(3)), value(row.get(4)), value(row.get(5)),
+                        value(row.get(6)), value(row.get(7)), row.get(8).getAsBoolean(), row.get(9).isJsonNull() ? null : kind(row.get(9)));
+                roll.hop = row.get(2).getAsInt();
+                if (!(roll.kg >= 0)) throw new IOException("a rolling deposit's mass is out of range");
+                v.rolls.addLast(roll);
+            }
+            vents.put(id, v);
+            if (id.startsWith("blast/")) {
+                try {
+                    blasts = Math.max(blasts, Long.parseLong(id.substring(6)) + 1);
+                } catch (NumberFormatException bad) {
+                    throw new IOException("a blast of no number");
+                }
+            }
+        }
+        launchedKg = airborneKg();
+    }
+
+    /** A launch's key as values in the order of its components; its air as an index into {@code airs}. */
+    private static JsonArray key(Key k, List<Column.Air> airs) {
+        JsonArray out = new JsonArray();
+        try {
+            for (java.lang.reflect.RecordComponent c : Key.class.getRecordComponents()) {
+                Object value = c.getAccessor().invoke(k);
+                if (value instanceof Column.Air a) {
+                    int at = airs.indexOf(a);
+                    if (at < 0) {
+                        at = airs.size();
+                        airs.add(a);
+                    }
+                    out.add(at);
+                } else if (value instanceof Double d) out.add(number(d));
+                else if (value instanceof Integer i) out.add(i);
+                else if (value instanceof Boolean b) out.add(b);
+                else throw new IllegalStateException("a key component of no saved kind: " + c.getName());
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+        return out;
+    }
+
+    private static Key key(JsonElement e, List<Column.Air> airs) throws IOException {
+        java.lang.reflect.RecordComponent[] cs = Key.class.getRecordComponents();
+        if (!e.isJsonArray() || e.getAsJsonArray().size() != cs.length) throw new IOException("a launch's key is not " + cs.length + " values");
+        JsonArray row = e.getAsJsonArray();
+        Object[] args = new Object[cs.length];
+        Class<?>[] types = new Class<?>[cs.length];
+        try {
+            for (int i = 0; i < cs.length; i++) {
+                Class<?> t = cs[i].getType();
+                types[i] = t;
+                JsonElement v = row.get(i);
+                if (t == Column.Air.class) {
+                    int at = v.getAsInt();
+                    if (at < 0 || at >= airs.size()) throw new IOException("a launch's key names no air");
+                    args[i] = airs.get(at);
+                } else if (t == double.class) args[i] = value(v);
+                else if (t == int.class) args[i] = v.getAsInt();
+                else if (t == boolean.class) args[i] = v.getAsBoolean();
+                else throw new IOException("a key component of no saved kind");
+            }
+            return Key.class.getDeclaredConstructor(types).newInstance(args);
+        } catch (ReflectiveOperationException | RuntimeException bad) {
+            throw new IOException("a launch's key is not one: " + bad);
+        }
+    }
+
+    /** A double as JSON: a number, or the name of one JSON has none for. */
+    private static JsonPrimitive number(double d) {
+        return Double.isFinite(d) ? new JsonPrimitive(d) : new JsonPrimitive(Double.toString(d));
+    }
+
+    private static double value(JsonElement e) throws IOException {
+        if (!e.isJsonPrimitive()) throw new IOException("a value that is not a number");
+        JsonPrimitive p = e.getAsJsonPrimitive();
+        if (p.isNumber()) return p.getAsDouble();
+        return switch (p.getAsString()) {
+            case "Infinity" -> Double.POSITIVE_INFINITY;
+            case "-Infinity" -> Double.NEGATIVE_INFINITY;
+            case "NaN" -> Double.NaN;
+            default -> throw new IOException("a value that is not a number");
+        };
+    }
+
+    private static double[] numbers(JsonArray a, int n) throws IOException {
+        if (a.size() != n) throw new IOException("not " + n + " numbers");
+        double[] out = new double[n];
+        for (int i = 0; i < n; i++) out[i] = value(a.get(i));
+        return out;
+    }
+
+    private static BlockKind kind(JsonElement e) throws IOException {
+        try {
+            return BlockKind.valueOf(e.getAsString());
+        } catch (RuntimeException bad) {
+            throw new IOException("a deposit of no kind");
+        }
     }
 
     // ---- readouts ----
