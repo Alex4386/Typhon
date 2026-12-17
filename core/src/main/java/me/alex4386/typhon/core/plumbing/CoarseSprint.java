@@ -1472,7 +1472,7 @@ final class CoarseSprint {
         if (!through) {
             take(source, -volume);
             // what it would do, for the forecast: the same decline the through branch runs, on the feed as it stands
-            double start = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa(), end = Math.min(start, new Decline(in, magma, env, start).endPa());
+            double start = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa(), end = Math.min(start, Decline.endPressure(in, magma, env, start));
             nextConduit = in;
             nextMagma = magma;
             nextStartPa = start;
@@ -1485,8 +1485,8 @@ final class CoarseSprint {
             return;
         }
         double start = source ? sourceStoredM3 / sourceCapacity : bodyPressurePa();
-        Decline decline = new Decline(in, magma, env, start);
-        double end = Math.min(start, decline.endPa()), erupted;
+        // only the end pressure is needed: its bisection, not the decline's samples (a third of the conduit solves)
+        double end = Math.min(start, Decline.endPressure(in, magma, env, start)), erupted;
         if (source) {
             erupted = Math.max(0, sourceStoredM3 - end * sourceCapacity);
             sourceStoredM3 -= erupted;
