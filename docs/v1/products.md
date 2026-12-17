@@ -2830,6 +2830,37 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     hour, where Holuhraun kept 2 km of fountains for a day and Mauna Ulu 900 m for 17 h. Baugur
     still passes (21.7 against 1.7, unchanged), because its bar is only 2.4 to 1. The test is left
     failing for the owner: the early freezing of a fissure's ends, not the test's bar.
+- Fissure cooling over time (owner decision of 2026-12-17, step "fissure-cooling"):
+  - Paper: Taylor-West & Llewellin 2025 (JFM, open), read in full. A fissure started hot relaxes
+    to its localised steady state over about 2 h²/κ, days for Hawaiian widths; wide parts stay
+    hot and fast, narrow parts go cold and slow. Bruce & Huppert 1989 is paywalled, not read.
+  - `ConduitState.split`: a slot's magma cools over the time it has met the walls,
+    τ = min(L / u, the conduit's age): NTU = Nu k τ / (ρ c w²), Gz = (2w)² / (κ τ). The age
+    (`ageS`) is every flow and rest since the conduit opened. Before, τ was always the transit L / u,
+    so a new fissure's slow end slots were at the solidus from the first step.
+  - Sizing (`size(r, flux)`) uses the same age, so a new fissure is sized as hot as its magma came,
+    as the style solver lays it.
+  - The freezing stop in `MagmaSystem.advance` takes the Graetz number on the same contact time
+    (`ConduitInput.freezingSpeedMPerS(age)`, `MagmaFeed.slotAgeS`): no rise speed stops a fissure
+    younger than a² / (κ Gz_c) at its widest slot, about 12 h for a 1.3 m slot. Needed: hot-sized,
+    the solver's Mauna Ulu fissure sat on the steady freezing speed and stopped after 30 s.
+  - Kept steady: pipes (their heat balance is steady; a² / (κ Gz_c) is weeks for metres of radius),
+    the style solver, `Decline`, `Forecast` and `ManualHold`. Flags in the thresholds table.
+  - Results (`:core:longTest`, fissure tests):
+    - Mauna Ulu: all 23 segments carry flow for the whole hour (fluidity 0.22 at the ends, 0.80 in
+      the middle). 17.8 blocks along against 1.6 across, 11 to 1. It still fails the 30 to 1.
+    - Why it still fails: an elliptical 900 m line spreads its deposit 18 blocks RMS along (a
+      uniform one 26), so 30 to 1 needs 0.6 blocks (6 m) RMS across. The fountains are 106 m,
+      Mauna Ulu's 13–32 m, at 1.6–2.4e5 kg/s for the 1.08e5 asked. The height is the supply's
+      water (the Heimaey finding above). Left to the owner: the supply's water for this case, or
+      the measure (RMS spreads against the region's 900 × 30 m).
+    - Baugur: passes, now 39.2 along against 1.7 across (21.7 before). Every tenth of the 2 km
+      line gets spatter, as Holuhraun's first day had fountains along it.
+    - `aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength`: passes, 0.000 against 0.112.
+  - `:core:test`: `FissureTest` (the waning case and the uneven-segments case), `FissureSlotTest`,
+    `ConduitWallTest`, `ConduitRecordTest`, `ConduitTest`, `MagmaSystemTest`, `StyleSolverTest`,
+    `PlumbingControlTest`, `VentPondTest`, `VentRetirementTest`, `VisualFeedTest`: all pass. The
+    whole `:core:test`, the tick guard and the game tests were not run.
 
 ### P11: PDC dense layer
 
