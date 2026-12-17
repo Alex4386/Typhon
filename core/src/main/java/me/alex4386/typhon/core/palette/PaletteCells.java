@@ -465,12 +465,22 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
 
     /** The cell core places for a kind by kind alone, by ordinal; null where none is kept. */
     private static final Cell[] PLACED = new Cell[BlockKind.values().length];
+    /**
+     * The cell core places for a kind and a silica class other than none, by ordinals; null where the palette names no id.
+     * Made once: the interning key built per placed block allocated on the serve (performance, not physics).
+     */
+    private static final Cell[][] PLACED_CLASSED = new Cell[BlockKind.values().length][SilicaClass.values().length];
 
     static {
         for (BlockKind kind : BlockKind.values()) {
             String id = Palette.placed(kind);
             Cell cell = id == null ? null : Cell.of(kind, SilicaClass.NONE, id);
             PLACED[kind.ordinal()] = cell != null && cell.kept() ? cell : null;
+            for (SilicaClass cls : SilicaClass.values()) {
+                if (cls == SilicaClass.NONE) continue;
+                String classed = Palette.placedId(kind, cls);
+                PLACED_CLASSED[kind.ordinal()][cls.ordinal()] = classed == null ? null : Cell.of(kind, cls, classed);
+            }
         }
     }
 
@@ -490,8 +500,7 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
                 if (cls == SilicaClass.NONE) {
                     cell = PLACED[kinds[i].ordinal()];
                 } else {
-                    String id = Palette.placedId(kinds[i], cls);
-                    cell = id == null ? null : Cell.of(kinds[i], cls, id);
+                    cell = PLACED_CLASSED[kinds[i].ordinal()][cls.ordinal()];
                 }
             }
             if (cell == null) drop(xs[i], ys[i], zs[i]);
