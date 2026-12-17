@@ -4757,7 +4757,7 @@ As built, P14c (2026-12-17): hosts, tick guard and the landform run.
     below. The standing water is there so that the explosions repeat.
   - Alone, it passed once and failed once with the existing ceilings: a crater blast's
     plan in `BombField.cell` (8.4 ms) and a save's `DepositGround.keep` (7.7 ms). Not
-    fixed here; no ceiling raised.
+    fixed here; no ceiling raised. Both fixed by the perf pass (P15, "Perf pass").
 - Found while setting up the runs, not changed:
   - On the default site's ground (high rock, the table near the datum) the conduit takes
     about 50 kg/s, mostly 500–800 m down. Hvorslev's inflow treats the conduit as an open
@@ -4796,7 +4796,7 @@ As built, P14 (2026-12-17): the step as a whole.
     share.
 - Tick guard `maar`: passed once and failed once with the existing ceilings
   (`BombField.cell` 8.4 ms on a crater blast, `DepositGround.keep` 7.7 ms on a save). Not
-  fixed; no ceiling raised.
+  fixed; no ceiling raised. Both fixed by the perf pass (P15, "Perf pass").
 - Tests: `MagmaWaterTest`, `ConduitTest`, `ExplosionCraterTest`, `PhreatomagmaticTest`,
   `MaarLandformTest` (long), `StyleSolverTest`.
   - `ExplosionCraterTest`'s 10 m conduit case failed: one explosion is about 4e12 J, past
@@ -5304,6 +5304,56 @@ Second fix round (2026-12-17): no code change. Runs at `1daf583b`:
   - "forecast": the sprint's dike walk (`CoarseSprint.walk`), as at the base.
 - Serve overruns (5-9 ms) came without a stack; the first fix round traced them to the
   `BlockWriter` flush into `Terrain.change`.
+
+Perf pass (2026-12-17), owner decision: fix the older-code overruns of the rounds above.
+Performance only; no result changes, no ceiling raised, no stall added to the known list.
+
+- Fixed:
+  - `LongSet` (the terrain round's column sets): 64 tables by hash, each doubling on its
+    own, and the order kept in pages. A round no longer rehashes all of a set at once
+    (`LongSet.grow`, up to 10 ms).
+  - `Terrain`: heights changed are kept unboxed (`Long2LongLinkedOpenHashMap`). A round
+    takes the changed map whole and walks it within its budget, instead of copying it in its
+    first step. The changes of tiles still being built are kept by tile, so a round takes
+    its new tiles' changes without walking those of every tile still coming.
+  - `DepositGround.keep` on a save: each region counts its owing columns as they change.
+    The save counted every column of every region in memory (7.7-10.7 ms).
+  - `BombField`: a cell's sub-samples (up to 32 × 32) stop and resume within the budget.
+    A plan makes its flight, air and ground objects once, not once a step. Its index makes
+    each of its 64 maps when a key first falls in it.
+  - `PaletteCells`: the cell for a kind and silica class is made once, not per placed block
+    on the serve.
+- Changed order: a round works the changes of its new tiles tile by tile, after the other
+  changes. Before, they came in the order they were made. The heights and fields are the same.
+- Runs on this machine (`-Dtyphon.tickguard.only=...`), base `b64774c7` against this pass.
+  Worst ms, overruns in brackets:
+
+  | scenario        | call      | before      | after       |
+  |-----------------|-----------|-------------|-------------|
+  | surtsey         | serve     | 24.8 (7)    | 2.0 (0), 20.8 (7), 7.4 (7) |
+  | surtsey         | terrain   | 8.3 (2)     | 4.5 (1), 0.5 (0), 0.1 (0)  |
+  | surtsey         | products  | 10.7 (2)    | 5.8 (2), 5.6 (2), 21.1 (3) |
+  | column collapse | terrain   | 5.3 (1)     | 15.3 (1, no stack), 0.9 (0), 0.3 (0) |
+  | column collapse | serve     | 10.5 (1)    | 1.7 (0), 1.1 (0), 1.5 (0)  |
+  | forecast        | tick      | 6.3 (1)     | 6.2 (1), 6.9 (1)           |
+
+  - The first "after" run is from before the changes of tiles being built were kept by tile.
+  - "maar" cannot be measured: since P14e its slow vent makes no explosion, and the
+    scenario stops on its own check (0 craters) before the measured pass.
+  - "surtsey" and "column collapse" still fail with the default JVM options. The stacks
+    left are at allocation sites all over the code (`new Roll`, `Index`, `SurfaceModel`
+    patches, `TephraFall.Air`, `WaterPatch.allocate`) and in the plumbing's IF97 solves
+    (P14a). Timed piece by piece, a serve's 5-20 ms moved between parts that do no more
+    work than usual (`PaletteCells.publish`, `refreshTerrain`, the flush).
+  - With `-Xconcurrentlevel0` (no OpenJ9 concurrent-mark tax on allocating threads), as a
+    check only:
+    - "column collapse": before, terrain 6.2 ms (2 overruns, `Terrain.Round`); after, no
+      overrun (tick 3.3 ms).
+    - "surtsey": before, 2 overruns; after, 1 (the plumbing's IF97 solve, 4.9 ms).
+    - "forecast": 1 overrun (plumbing 5.0 ms), within its allowance.
+  - So most of what is left is the garbage collector making allocating threads mark, not
+    this code. How the timing task or a server should run the JVM is the owner's decision;
+    the build is unchanged.
 
 ### P16: domes emerge in `LavaField`
 
