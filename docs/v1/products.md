@@ -5285,7 +5285,7 @@ As built, P15c (2026-12-17): pumice rafts in core.
   - water: the world reads, else the surface model's observation, else the terrain below sea
     level. A parcel drifting onto a column with no water strands there as dry `PUMICE`;
   - one vent's parcels in a 4 × 4 cell merge by mass; past 256 a new one merges into its
-    nearest;
+    nearest (replaced in step rafts: parcels merge where they touch);
   - a merged parcel's last step time is the mass-weighted one, so neither parcel loses the
     time it still has to drift and age;
   - saved in `world.json` (format 6).
@@ -5353,7 +5353,8 @@ As built, P15d (2026-12-17): hosts.
   edge only what the raft covers, none with the setting off); `RaftGameTest` (Fabric, both
   runs: a player moved down by the server lands on the tops and is on ground; the shulkers stay
   put in water and take no damage; a saved top is discarded; the tops go).
-- Not done: overlapping rafts at the same height may flicker (coplanar tops).
+- Not done: overlapping rafts at the same height may flicker (coplanar tops). Since step
+  rafts, overlapping parcels merge; only parcels of two scales can still overlap.
 
 As built, P15 (2026-12-17): the step as a whole.
 
@@ -5397,10 +5398,12 @@ As built, P15 (2026-12-17): the step as a whole.
   - The jet is a closed-form mix per conduit solve, with a Newton solve on IF97 enthalpy
     for its temperature. Under water it adds a second `MagmaWater` mix and peak.
   - Rafts are O(1) per parcel per step in the tephra phase (a fifth of what the fall and
-    the air leave), at most 256 parcels a vent by merging.
+    the air leave). Since step rafts, parcels that touch merge, and the display works within
+    a budget.
   - The lake is drawn in the feature share; the rim head and the lake took no measurable
     time in the tick guard.
   - Display: one block display a parcel; tops only in the 3 × 3 under a player over a raft.
+    It walked every parcel each tick until step rafts.
 - Tick guard `surtsey` (P15b, run alone, ceilings unchanged): fails.
   - The plumbing engine runs over 29 times in 1165 ticks, worst 8.1 ms: the manual hold's
     conduit solves under water, in `SubmarineJet.mix` and `MagmaWater.mix`.
@@ -5461,7 +5464,7 @@ As built, step fauria-float (2026-12-17): pumice floats by Fauria's eq. 6.
   - Eq. 6 has no porosity: a clast that floats at all floats as long as another of its size and
     ξ_i. Their Fig. 7's porosity effect is lost (flag).
   - A metre clast now floats for over a century: big rafts strand or stay.
-- Raft store limits (rafts now live for months):
+- Raft store limits (rafts now live for months; replaced in step rafts):
   - new `Rafts.MAX_WORLD_PARCELS`, 1024 (storage bound, flag): past it a new parcel merges
     into its vent's nearest, else the world's nearest. Before, only each vent was bounded, and
     vents gone or quiet kept their parcels;
@@ -5561,7 +5564,7 @@ Performance only; no result changes, no ceiling raised, no stall added to the kn
 
 Review fix round (2026-12-17), P10 and P15 items:
 
-- Rafts: a full world merged a vent's first parcel into the world's nearest, of any volcano
+- Rafts (replaced in step rafts): a full world merged a vent's first parcel into the world's nearest, of any volcano
   and scale. The merged parcel took the mass-weighted place and a blended metres per block.
   Now the vent with the most parcels merges its two nearest, and the new one keeps its place,
   volcano and scale. Only where every vent holds one parcel (more vents afloat than the bound)
@@ -5637,6 +5640,46 @@ Step bugs (2026-12-17), owner decision: three bugs.
   - Not saved: the bombs owed to the display and the event tier's hits (no mass).
   - Test: `PlumbingBombsTest.theBombsStillToLandAreSavedAndLandAfterAReopen`. The reopened
     field waits with the same mass, saves the same again, and books all of it.
+
+Step rafts (2026-12-17), owner decision: parcels merge where they touch, and the display works
+within a budget. Replaces the cell rule and the 256 and 1024 bounds.
+
+- Merging (`Rafts`):
+  - Parcels whose squares touch or overlap merge by mass, as real rafts coalesce. A
+    parcel's square is its bulk volume afloat over 0.5 m (`Rafts.THICKNESS_M`, moved from
+    the display, Jutzeler et al. 2014, flag).
+  - Any vents and volcanoes merge. The merged parcel keeps the heavier one's vent name.
+  - Parcels of two scales do not merge: a block is another length there (flag).
+  - A new parcel merges into the nearest it touches. A parcel that grows or drifts is
+    checked again; the lighter one merges into the heavier, until none touches.
+  - Nothing else bounds the count: the water's area does. The wind moves all parcels under
+    it alike; nothing spreads them but its changes over distance (no eddies, as before).
+- Memory bound: `Rafts.MAX_PARCELS`, 16 384 (flag). Past it a new parcel that touches none
+  merges into the nearest of its scale, by a walk over every parcel, and one warning is
+  logged. A last resort; a world should never reach it.
+- Index: parcels by their middle's 16-block cell; parcels wider than 32 blocks are kept apart
+  and checked against all. A parcel that goes is replaced in the list by the last one, so
+  the step's round may wait a round for that one; its time is not lost.
+- Display (`RaftDisplay.tick`), within a budget:
+  - half of it (`NEAR_SHARE`, flag) for the parcels within 128 blocks of a player
+    (`NEAR_BLOCKS`, flag), ring by ring of the index out from each player in turn;
+  - the rest for a round over every parcel that goes on where the last tick stopped;
+  - a parcel that goes (sunk, stranded, merged) takes its display with it the next tick;
+  - the look is made again only when its size changes by a pixel;
+  - the tops look only at the parcels near each player's feet.
+- `WorldRuntime` gives the display what the engines left of the slice, at least 1/32 of it
+  (`RAFT_DISPLAY_FLOOR`, flag), like the other displays' floors.
+- Tests:
+  - New in `RaftsTest`: touching parcels merge by mass whatever their vent, distant ones and
+    another scale's do not, a parcel that grows into another takes it in; a parcel that
+    drifts into another merges; past the memory bound a new parcel merges into the nearest
+    with one warning.
+  - Deleted from `RaftsTest`, as they tested the rules replaced:
+    `parcelsOfAVentInOneCellMergeKeepingMassAndTheCountIsBounded`,
+    `theWorldsParcelsAreBoundedToo`,
+    `aNewVentInAFullWorldKeepsItsPlaceAndAnotherVentMergesTwoOfItsOwn`.
+  - New in `RaftDisplayTest`: 4900 parcels drawn within a budget of 300 units a tick,
+    the player's own cell first, all of them within 60 ticks.
 
 ### P16: domes emerge in `LavaField`
 
