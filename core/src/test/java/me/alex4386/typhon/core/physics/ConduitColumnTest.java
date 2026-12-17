@@ -10,7 +10,8 @@ class ConduitColumnTest {
 
     @Test
     void everyKilogramGoesSomewhere() {
-        // erupted = lava + dome + bombs + ash + pdc; ash + column collapse + what fell back = what went up the column
+        // erupted = lava + dome + bombs + ash + pdc; ash + column collapse + what fell back = what went up the column.
+        // Under water the submarine fountain is booked with pdc but never went up the column, as the dome's collapse (P15a).
         for (Magma m : new Magma[] {new Magma(50, 1200, 1, 0.2, 0.1, 0), new Magma(70, 850, 5, 0.1, 0.05, 0.2), new Magma(62, 1000, 4, 0.1, 0.1, 0.1)}) {
             for (double pa : new double[] {2e6, 1e7, 5e7}) {
                 for (VentEnvironment env : new VentEnvironment[] {VentEnvironment.DRY, new VentEnvironment(0, 2e4), new VentEnvironment(30)}) {
@@ -18,9 +19,9 @@ class ConduitColumnTest {
                     if (!(o.massRateKgPerS > 0)) continue;
                     double sum = o.lavaKgPerS + o.domeKgPerS + o.bombKgPerS + o.ashKgPerS + o.pdcKgPerS;
                     assertEquals(o.massRateKgPerS, sum, 1e-9 * o.massRateKgPerS, m + " " + pa + " " + env);
-                    assertEquals(o.columnKgPerS, o.ashKgPerS + o.pdcKgPerS - o.domeCollapseKgPerS + o.columnFallKgPerS, 1e-9 * o.massRateKgPerS);
+                    assertEquals(o.columnKgPerS, o.ashKgPerS + o.pdcKgPerS - o.domeCollapseKgPerS - o.submarineFountainKgPerS + o.columnFallKgPerS, 1e-9 * o.massRateKgPerS);
                     if (o.column != null) {
-                        assertEquals(o.columnKgPerS * o.column.collapseShare(), o.pdcKgPerS - o.domeCollapseKgPerS, 1e-9 * o.massRateKgPerS);
+                        assertEquals(o.columnKgPerS * o.column.collapseShare(), o.pdcKgPerS - o.domeCollapseKgPerS - o.submarineFountainKgPerS, 1e-9 * o.massRateKgPerS);
                         assertEquals(o.column.topM(), o.plumeHeightM);
                     }
                 }
