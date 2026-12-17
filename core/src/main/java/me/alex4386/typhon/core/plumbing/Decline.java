@@ -128,7 +128,7 @@ public final class Decline {
     private static final int BISECTIONS = 60;
 
     private static double flow(ConduitInput in, Magma magma, VentEnvironment env, double overpressurePa) {
-        VentOutput o = Conduit.flow(in, magma, overpressurePa, env);
+        VentOutput o = Conduit.drain(in, magma, overpressurePa, env);
         return o.drainM3PerS > 0 && o.ascentSpeedMPerS >= in.freezingSpeedMPerS() ? o.drainM3PerS : 0;
     }
 
@@ -253,7 +253,7 @@ public final class Decline {
     }
 
     private static boolean flows(ConduitInput in, Magma magma, VentEnvironment env, double pa) {
-        VentOutput o = Conduit.flow(in, magma, pa, env);
+        VentOutput o = Conduit.drain(in, magma, pa, env);
         return o.drainM3PerS > 0 && o.ascentSpeedMPerS >= in.freezingSpeedMPerS();
     }
 }

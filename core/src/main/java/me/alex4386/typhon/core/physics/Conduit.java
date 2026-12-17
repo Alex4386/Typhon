@@ -31,9 +31,23 @@ public final class Conduit {
      * only the flow (a pressure for a flux, where the flow stops).
      */
     public static VentOutput flow(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
+        return flow(in, m, overpressurePa, env, true);
+    }
+
+    /**
+     * The conduit's drain alone: {@link VentOutput#drainM3PerS}, {@link VentOutput#massRateKgPerS},
+     * {@link VentOutput#ascentSpeedMPerS} and {@link VentOutput#drivingPressurePa} as {@link #flow} gives them, without what
+     * external water does at the vent (its mix with the magma, the jet through standing water), which changes none of them.
+     * The other rates are not {@link #flow}'s. For searches over the pressure that ask only whether and how much it drains.
+     */
+    public static VentOutput drain(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
+        return flow(in, m, overpressurePa, env, false);
+    }
+
+    private static VentOutput flow(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env, boolean withWater) {
         double aquifer = Math.max(0, env.aquiferInflowKgPerS());
-        if (!in.slotted()) return through(in, Shape.pipe(in.radiusM()), m, overpressurePa, env, aquifer, 0, 1, env.pondDepthM());
-        return slots(in, m, overpressurePa, env, aquifer);
+        if (!in.slotted()) return through(in, Shape.pipe(in.radiusM()), m, overpressurePa, env, aquifer, 0, 1, env.pondDepthM(), withWater);
+        return slots(in, m, overpressurePa, env, aquifer, withWater);
     }
 
     /**
@@ -66,7 +80,7 @@ public final class Conduit {
      * split by what each slot erupts. Rates add up; speeds, sizes and shares are the slots' mixed by what each carries
      * ({@link #merge}), and each slot's own jet speed and share of what is thrown are kept ({@link VentOutput#slotJetSpeedMPerS}).
      */
-    private static VentOutput slots(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env, double aquifer) {
+    private static VentOutput slots(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env, double aquifer, boolean withWater) {
         Fissure f = in.fissure();
         int n = f.size();
         double[] widths = f.widthsAt(in.radiusM());
@@ -84,15 +98,16 @@ public final class Conduit {
                 }
             }
             parts[i] = same[i] < i ? parts[same[i]] : through(in, Shape.slot(f.lengthsM()[i], widths[i], f.fluidity()[i]), m, overpressurePa, env,
-                    0, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n));
+                    0, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n), withWater);
         }
-        if (aquifer > 0) {
+        // the groundwater changes no slot's drain: without the water there is nothing to split
+        if (aquifer > 0 && withWater) {
             double erupted = 0;
             for (VentOutput p : parts) erupted += p.massRateKgPerS;
             for (int i = 0; i < n; i++) {
                 if (!(erupted > 0) || !(parts[i].massRateKgPerS > 0)) continue;
                 parts[i] = same[i] < i ? parts[same[i]] : through(in, Shape.slot(f.lengthsM()[i], widths[i], f.fluidity()[i]), m, overpressurePa, env,
-                        aquifer * parts[i].massRateKgPerS / erupted, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n));
+                        aquifer * parts[i].massRateKgPerS / erupted, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n), true);
             }
         }
         int widest = 0;
@@ -231,9 +246,10 @@ public final class Conduit {
      * @param cloudLengthM the length of the fissure whose fountain's cloud this one's clots fly in (m), 0 for a pipe
      * @param cloudScale the fissure's length over this slot's: its fountain over the whole fissure at its own rate per metre
      * @param pondDepthM lava standing over this cross-section (m), which its jet goes through
+     * @param withWater whether what external water does at the vent is worked out (false: the drain alone, {@link #drain})
      */
     private static VentOutput through(ConduitInput in, Shape shape, Magma m, double overpressurePa, VentEnvironment env, double aquifer,
-                                      double cloudLengthM, double cloudScale, double pondDepthM) {
+                                      double cloudLengthM, double cloudScale, double pondDepthM, boolean withWater) {
         VentOutput o = new VentOutput();
         ConduitConfig c = in.config();
         double crust = in.crustDensityKgPerM3();
@@ -361,7 +377,7 @@ public final class Conduit {
         double columnTemperature = m.temperatureK();
         double[] air = new double[5];
         env.air().at(0, air);
-        if (waterDepth > 0 || aquifer > 0) {
+        if (withWater && (waterDepth > 0 || aquifer > 0)) {
             // The water is what flows over the vent's rim (weir) plus what the ground lets into the conduit (the aquifer).
             // What it does is Wohletz's: mixed with the magma to equilibrium, then expanded (MagmaWater). The wet share is
             // the magma it fragments. Below the peak ratio R* the water is the limit: it meets W/R* of the magma at the
@@ -500,7 +516,7 @@ public final class Conduit {
         o.drainM3PerS = erupted / rho;
         // under standing water the column's jet first goes through the water (Head & Wilson 2003): the vent's width is the
         // pipe's diameter or the slot's width, the water at the air's temperature over it (flag, as for the magma's water)
-        if (waterDepth > 0) submerge(o, c, 2 * r, waterDepth, ambient, air[0], rho);
+        if (withWater && waterDepth > 0) submerge(o, c, 2 * r, waterDepth, ambient, air[0], rho);
         return o;
     }
 

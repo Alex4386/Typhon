@@ -41,23 +41,23 @@ public final class ManualHold {
         solvedFor = magma;
         if (!(fluxM3PerS > 0)) {
             pressurePa = DEFAULT_OVERPRESSURE_PA;
-            VentOutput o = Conduit.flow(in, magma, pressurePa, env);
+            VentOutput o = Conduit.drain(in, magma, pressurePa, env);
             effectiveFluxM3PerS = o.drainM3PerS;
             matched = o.drainM3PerS > 0;
             selfSustaining = matched && o.ascentSpeedMPerS >= in.freezingSpeedMPerS();
             return;
         }
         double lo = -in.crustDensityKgPerM3() * Magma.GRAVITY * in.lengthM(), hi = MAX_OVERPRESSURE_PA;
-        matched = Conduit.flow(in, magma, hi, env).drainM3PerS >= fluxM3PerS;
+        matched = Conduit.drain(in, magma, hi, env).drainM3PerS >= fluxM3PerS;
         if (matched) {
             for (int i = 0; i < 60; i++) {
                 double mid = 0.5 * (lo + hi);
-                if (Conduit.flow(in, magma, mid, env).drainM3PerS >= fluxM3PerS) hi = mid;
+                if (Conduit.drain(in, magma, mid, env).drainM3PerS >= fluxM3PerS) hi = mid;
                 else lo = mid;
             }
         }
         pressurePa = hi;
-        VentOutput o = Conduit.flow(in, magma, pressurePa, env);
+        VentOutput o = Conduit.drain(in, magma, pressurePa, env);
         effectiveFluxM3PerS = matched ? fluxM3PerS : o.drainM3PerS;
         selfSustaining = matched && o.ascentSpeedMPerS >= in.freezingSpeedMPerS();
     }
