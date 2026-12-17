@@ -5036,6 +5036,30 @@ As built, P15 (2026-12-17): the step as a whole.
   - The mean mixing height against the constant-volume mix (P14a).
 - Thresholds: `docs/ai/subsurface-design.md` 2.12, the rows marked "products P15".
 
+Fix round after the build (2026-12-17), against `b33419d4`, the commit before P14 and P15.
+
+- `ConduitColumnTest.everyKilogramGoesSomewhere`: the submarine fountain is booked with
+  `pdcKgPerS` but never went up the column, as the dome's collapse. The test's identity now
+  takes it out too (P15a). The test was rewritten; an owner check.
+- The tick guard's plumbing overruns (gaia, coarse sprint, maar, forecast, surtsey) were the
+  magma–water mix (P14a) in every conduit solve of a pressure search. Fixed by:
+  - `Conduit.drain`: the drain and the rise speed alone, without the water's work, which does
+    not change them. `Decline` and `ManualHold` search with it; the same numbers.
+  - A sprint's eruption bisects only its end pressure, spread over the steps' budget
+    (`Decline.EndSearch`); the sprint waits for it.
+  - A peak keeps its mix; IF97 works out each power once a call.
+  - `MagmaWater`'s Newton solves bisected the whole bracket again after landing on the root.
+    Results move within the solver's tolerance (1e-9).
+- Left failing, owner decisions as in P14 and the fissure notes:
+  `ExplosionCraterTest.oneExplosionOfATenMetreConduitIsInTheObservedRange` and
+  `GuidedFissureTest.aLowFissureFountainBuildsANarrowRampartAsMaunaUlusEpisodeOne`.
+- Left, in engines P14 and P15 did not change:
+  - "column collapse": terrain (`LongSet.grow`), as before this run.
+  - "surtsey" and "maar": terrain (`Terrain.Round`), a save's `DepositGround.keep` and the
+    serve's `BlockWriter` flush. The products engine (`BombField`) is over once a run, within
+    the outlier allowance.
+  - "forecast" fails one run in three at `b33419d4` too (plumbing up to 11 ms there).
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
