@@ -2880,8 +2880,8 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     - Both are in the thresholds table.
     - Now: about 5.5e9 of 8.7e9 kg goes to the lava field as coalesced clots (2800 lava cells).
       The scenario asserts there is lava.
-  - Not fixed, left to the owner: the ramparts hardly grow. Only 5e5 kg is deposited in the
-    1200 ticks, and no pass finishes.
+  - Not fixed, left to the owner (done in step "fissure-booking", below): the ramparts hardly
+    grow. Only 5e5 kg is deposited in the 1200 ticks, and no pass finishes.
     - A pass lays the pattern at every source column: 61 × 3900 = 239,000 entries. The passes get
       about 3 entries a call, so one pass would take thousands of ticks.
     - Fixing it needs the pattern summed over the sources once per table (as the table's first
@@ -2954,6 +2954,44 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     `ColumnLightningTest`, `PelesHairTest`, `VentPondTest`, `PlumbingBombsTest`, `ForecastTest`,
     `PlumbingSprintControlTest`, `VentRetirementTest`, `VisualFeedTest`. The whole `:core:test`,
     the tick guard and the game tests were not run.
+
+- Booking a fissure's passes (owner decision of 2026-12-17, step "fissure-booking", `236fa116`):
+  - Found: a pass laid the pattern at each of the 61 source columns in turn, 61 × about 3900
+    overlapping entries, and never finished.
+  - Fixed (`BombField.Pile`, `book`):
+    - The pile-up table also sums the pattern over the sources by target column. Per column it
+      keeps the cold share and the molten share by threshold bin, each with its mass-weighted
+      temperature (flag, in the thresholds table).
+    - A pass walks the table's columns and books each once. It skips the molten share whose bin
+      coalesced at its rate, from the same bins as the split at the throw, so the books stay exact.
+      A steam blast (one source, no table) still walks its pattern.
+    - The table finds a column by its place in the box its landings reach, where that box holds
+      at most twice the landings; else by hash. It keeps only the molten landings for its bins.
+    - The bombs phase books first and plans last (thresholds table). The plan's least piece is a
+      whole flight, about 0.3 ms on a fissure, so going first it took the other parts. Before
+      this, on the tick guard's fissure: plan 375 ms, table 166 ms, booking 40 ms in 1200 ticks.
+  - Tests:
+    - `GuidedFissureTest.aFissuresRampartsTakeWhatItThrowsWithinTheRun` (new, `:core:test`):
+      Kilauea's magma at 3e5 kg/s on 600 m, the bombs held to 2000 work units a 30 s step. At the
+      end 0.4 % of the mass is still in the air (11 % before). The bar is 5 %.
+    - The tick guard's fissure scenario now asserts that its ramparts grow: deposited more than
+      1 % of what did not coalesce.
+  - Results, tick guard (passes):
+    - "fissure eruption": 3.3e8 kg deposited in 1200 ticks (5e5 before), 5.0e9 splashed, 3.5e9
+      of 8.9e9 still in the air. Still no pass finishes.
+    - "hawaiian fountain": 2.1e8 kg deposited (2.5e8 in a run before the change), 1.35e9 of
+      1.56e9 in the air, no pass finished. One source, so the summing changes nothing there.
+  - Left to the owner, the booking cost: a column booked costs about 10 µs, and about 8 µs of it
+    is `DepositLedger.hot`, which solves the column's radiant expiry (`Radiance.depositExpiryS`,
+    about 60 evaluations) on every booking. A fissure's pass is about 8000 columns, the crater's
+    about 29,000, so a pass needs 80–300 ms of booking. The ledger and the radiant code were not
+    changed here.
+  - Other tests: `PlumbingBombsTest`, `BombHitsTest`, `BombCoolingTest`, `SeaPassTest`,
+    `SubmergedBombsTest`, `PlumbingBombDisplayTest`, `ProductsEngineTest`, `GuidedFissureTest`,
+    `CraterTest`, `PhreatomagmaticTest`, `EdificeTest`, `FountainDisplayTest`, `RaftsTest` and two
+    of `PlumbingEdificeTest` pass. `:core:longTest GuidedFissureTest` is as before: Baugur passes
+    (37.1 against 1.1), Mauna Ulu fails (17.3 against 1.0), the coalescing case fails on its NaN
+    cooling limit. The whole `:core:test` and the game tests were not run.
 
 ### P11: PDC dense layer
 
