@@ -241,11 +241,13 @@ public final class MagmaWater {
             if (fx > 0) hi = t;
             else lo = t;
             double next = t - fx / (ratio * (out[Iapws97.CP] + grains) + cm);
-            if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
+            // converged before the bracket is asked: at the root itself (f = 0) the step lands on the bracket's end, and a
+            // bisection from there would walk the whole bracket down again
             if (Math.abs(next - t) < 1e-9 * t) {
-                t = next;
+                if (next >= lo && next <= hi) t = next;
                 break;
             }
+            if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
             t = next;
         }
         state(liquid, p, t, out);
@@ -261,11 +263,13 @@ public final class MagmaWater {
             if (fx > 0) hi = t;
             else lo = t;
             double next = t - fx * t / out[Iapws97.CP];
-            if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
+            // converged before the bracket is asked: at the root itself (f = 0) the step lands on the bracket's end, and a
+            // bisection from there would walk the whole bracket down again
             if (Math.abs(next - t) < 1e-9 * t) {
-                t = next;
+                if (next >= lo && next <= hi) t = next;
                 break;
             }
+            if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
             t = next;
         }
         state(liquid, p, t, out);
