@@ -4941,6 +4941,9 @@ As built, P14e (2026-12-17): the conduit's pressure against the groundwater.
     vent; that is a step of its own. Until then the test's first assertion fails.
   - The confining pressure of the mix: lithostatic, or the conduit's pressure there.
 - Thresholds: the rows marked "hvorslev-pressure" in `docs/ai/subsurface-design.md` 2.12.
+- Review fix round (2026-12-17): a fissure's inflow at its widest slot's profile, into
+  Hvorslev's cylinder of its equivalent pipe, now has its own thresholds row (chosen, flag).
+  No code change: a slot's own shape factor needs a source. Owner decision.
 
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 

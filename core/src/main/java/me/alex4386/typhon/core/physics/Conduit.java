@@ -124,8 +124,8 @@ public final class Conduit {
         }
         int widest = 0;
         for (int i = 1; i < n; i++) if (widths[i] > widths[widest]) widest = i;
-        // the groundwater flows in at the widest slot's pressure (flag: one profile for the fissure), into the fissure's
-        // equivalent pipe as Hvorslev's cylinder
+        // the groundwater flows in at the widest slot's pressure, into the fissure's equivalent pipe as Hvorslev's
+        // cylinder (flags in the thresholds table: one profile for the fissure, a pipe's shape factor for slots)
         if (profile != null) profile[0] = pressures[widest][0];
         boolean ground = aquifer != aquifer;
         if (ground) {
