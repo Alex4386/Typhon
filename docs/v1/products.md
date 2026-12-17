@@ -4948,6 +4948,59 @@ As built, P14e (2026-12-17): the conduit's pressure against the groundwater.
   Hvorslev's cylinder of its equivalent pipe, now has its own thresholds row (chosen, flag).
   No code change: a slot's own shape factor needs a source. Owner decision.
 
+As built, drift-flux (2026-12-17): the gas that rises through the conduit's magma.
+
+- Owner decision: the profile of P14e took the coherent magma bubble-free and dropped the gas
+  that rises through slow basaltic magma on its own. Add that gas by a drift-flux model, and
+  mix the groundwater at the conduit's own pressure instead of the rock's.
+- Papers (D39), both read in full:
+  - Ishii 1977, ANL-77-47 (open, OSTI): the drift-flux model after Zuber & Findlay 1965.
+  - Abubakar & Matar 2021 (arXiv 2109.09091): Viana et al. 2003's slug speed, Nicklin et
+    al. 1962's C1.
+  - Vergniolle & Jaupart 1986 and Parfitt & Wilson 1995 were not fetched; Wilson & Head 1981
+    (read before) has no drift flux.
+- The law (`ConduitPressure`, `Conduit.gas`):
+  - Under the fragmentation level dP/dz = (1 − α) ρ g + f. The gas's share α = jg / (C0 j + V),
+    from all the water exsolved at P (the Darcy loss is this gas moving through the melt).
+  - C0 = C∞ − (C∞ − 1) √(ρg/ρ). C∞ is 2 (pipe) or 1.5 (slot) in laminar flow, 1.2 or 1.35 in
+    turbulent flow; between them by the laminar share of the wall friction (flag).
+  - Slugs rise at Fr √(g D), Fr = 0.34 / (1 + (31.08/Nf)^1.45)^0.71. Bubbles at Stokes'
+    speed times (1 − α)². The share in slugs is `Conduit`'s coalescence closure.
+  - The coherent part is integrated in 64 steps graded toward the vent. With 32 even steps
+    a 5 km conduit's first step was 160 m, and the gas, which exsolves only in the top tens
+    of metres, was missed.
+- Mixing pressure (`Conduit.waterConditions`): the groundwater mixes at the magma's pressure
+  at the mean depth of its inflow. `Conduit.optimalWaterRatio` takes the overpressure for
+  that profile.
+- A dry vent's output is unchanged: the profile only drives the inflow.
+- Tests: `ConduitAquiferTest`: the drift flux's limits (fast magma near jg / C0 j, slow magma
+  far under the homogeneous share, slugs less than bubbles), Viana's limits, and the mixing
+  pressure at the profile's. `SurtseyanLandformTest` (long) passes: the island after 12 h.
+- `MaarLandformTest` (long) still fails its first assertion. Not changed.
+  - Groundwater run: 0 explosions; a spire 272 m high. Standing-water run: 0 explosions,
+    a spire 198 m high, liquid water 13 kg per kg of solids.
+  - Why, in numbers (the groundwater run's vent): a pipe 10 m in radius and 5.1 km long,
+    basalt with 0.5 wt% water, 69 Pa s, rising at 0.6 mm/s (135 kg/s). The table is 18.5 m
+    under the vent.
+  - The water exsolves only above about 55 m (1.5 MPa). Slugs rise at 4.8 m/s (Nf 1e4) and
+    bubbles at 2 cm/s, against the melt's 0.6 mm/s, so the gas leaves as fast as it forms.
+    α is 1.8 % at 5–10 m, 0.6 % at 20 m, nothing under 55 m. The magma weighs 2650 kg/m³.
+  - At 55 m the magma is at 1.54 MPa, the water at 0.46 MPa. For water to flow in at a depth
+    d the column over it must weigh under ρw (d − t) / d: a mean α over 0.75 down to 55 m.
+  - No drift flux reaches that: C0 is at least 1, so α < jg / j; with laminar C0 = 2,
+    α < 0.5. Only gas that does not slip at all (the homogeneous mix, α about 0.9 at
+    0.5 MPa) would. That is the opposite of what slow basaltic magma does.
+  - So under Hvorslev's law with the magma's pressure, a vent whose magma column reaches the
+    surface holds the groundwater out. Water reaches it only where the column is light
+    (fragmented, over d*), or where the feed's pressure drops (waning, `ConduitAquiferTest`).
+  - Owner decision: what lets water reach the slow vent's magma in this test. Candidates
+    not built: the magma's level standing under the vent between pulses; water reaching the
+    magma at the wall by contact rather than by flow against the head (no law for it read);
+    or a test vent that fragments.
+- Tick guard `maar` (run alone, ceilings unchanged): fails its own check, "the explosions did
+  not repeat", 0 explosions, the table at the vent 60 m. No overrun reported before it.
+- Thresholds: the rows marked "drift-flux" in `docs/ai/subsurface-design.md` 2.12.
+
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 
 - Goal: eruptions through water, and what floats.
