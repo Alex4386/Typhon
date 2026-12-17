@@ -27,7 +27,7 @@ class StressFieldTest {
     void theRegionalStressLiesAlongItsAzimuth() {
         StressField f = new StressField(CrustColumn.uniform(0, BlockKind.ROCK), 3e9, 0.25, 10);
         double azimuth = Math.toRadians(30);
-        f.regional(azimuth, 1e6);
+        f.regional(azimuth, 1e6, 0.5);
         StressTensor s = f.at(0, -500, 0);
         double[] values = new double[3], vectors = new double[9];
         s.principal(values, vectors);

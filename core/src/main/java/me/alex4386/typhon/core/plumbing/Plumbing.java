@@ -2496,7 +2496,7 @@ public final class Plumbing {
         ScaleDomain domain = b.domain;
         Seismicity s = new Seismicity(world.stress, domain.grid, site.crust, (x, z) -> world.surfaceM(domain, x, z), world.bottomY(), site.x, site.z,
                 mu, nu, b.friction, b.residual);
-        s.field.regional(site.stressAzimuthRad, b.differential);
+        s.field.regional(site.stressAzimuthRad, b.differential, b.residual);
         s.field.surface(b.cx0, b.cz0, STRESS_PATCH_CELLS, STRESS_PATCH_CELLS, b.ground, b.rings, b.ringM);
         // the bodies are in the field before a dike asks it for a plane in this step, not only after the step's update
         s.sources(bodies(domain));

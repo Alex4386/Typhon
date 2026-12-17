@@ -5425,6 +5425,24 @@ Fix round 1 after the build (2026-12-17), against `cb3d5848`:
 - The tick guard's scenarios after "maar" (surtsey and the rest) were not reached, so they
   have no numbers from this build.
 
+Step bugs (2026-12-17), owner decision: three bugs.
+
+- `Seismicity` ran out of memory in `MaarLandformTest`'s standing-water run.
+  - Cause: the regional differential (`stress.regionalDifferential`, 1 MPa) was added at
+    every depth. In the top tens of metres the effective load is far below it, so loose
+    wet ground (the test's gravel, no cohesion) stood past failure everywhere.
+  - Once the growing cone broke the first cell, each failure handed stress to the next
+    unbroken cell, which failed on its own. The cascade ran out through the layer without
+    end: 8 million cells tracked across 5 km in one step, then the heap was gone.
+  - Fixed at the source: the ground holds the regional term only up to frictional
+    equilibrium on planes at the sliding friction, (F − 1) σ3′ with
+    F = (√(1 + μ_r²) + μ_r)² (Townend 2003, eq. 3.7; read). Flagged in the thresholds
+    table: the papers fit μ 0.6–1.0, we take μ_r, what the model's own slips leave.
+  - The same run now tracks about 66 000 cells and stays there to hour 400.
+  - Test: `SeismicityGrowthTest`, a cone growing 300 m over wet gravel. The cascade ends,
+    no tracked cell lies beyond the reach of the cone's load, and nothing grows once the
+    cone stops. With the old term it fails (the cascade never ends).
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.

@@ -29,7 +29,7 @@ class DikePlaneTest {
     void onFlatGroundADikeStrikesAlongTheRegionalAzimuth() {
         StressField f = new StressField(CrustColumn.uniform(0, BlockKind.ROCK), MU, NU, BLOCK_M);
         double azimuth = Math.toRadians(35);
-        f.regional(azimuth, 1e6);
+        f.regional(azimuth, 1e6, 0.5);
         for (double from : new double[] {azimuth, 0, Math.toRadians(100)}) {
             double[] plane = choose(f, 0, -2000, 0, 5e6, null, from, Math.PI / 2);
             assertTrue(lineAngle(plane[0], azimuth) < 1e-6, "strike " + Math.toDegrees(plane[0]) + " from " + Math.toDegrees(from));
@@ -54,7 +54,7 @@ class DikePlaneTest {
     void underAnEdificeADikeLeansToTheSummitAndTurnsRadialOverItsChamber() {
         double azimuth = Math.PI / 2;
         StressField cone = edifice();
-        cone.regional(azimuth, 1e6);
+        cone.regional(azimuth, 1e6, 0.5);
         double[] move = new double[2];
         for (int[] p : new int[][] {{50, 0}, {-50, 0}, {35, -35}}) {
             double[] plane = choose(cone, p[0], -2000, p[1], 5e6, null, azimuth, Math.PI / 2);
@@ -68,13 +68,13 @@ class DikePlaneTest {
         assertTrue(lineAngle(north[0], Math.PI / 2) < 1e-6);
         // the same point on flat ground: vertical, along the regional azimuth
         StressField flat = new StressField(CrustColumn.uniform(0, BlockKind.ROCK), MU, NU, 40);
-        flat.regional(azimuth, 1e6);
+        flat.regional(azimuth, 1e6, 0.5);
         double[] plain = choose(flat, 50, -2000, 0, 5e6, null, 0, Math.PI / 2);
         assertEquals(Math.PI / 2, plain[1], 1e-6);
         assertTrue(lineAngle(plain[0], azimuth) < 1e-6);
         // a chamber 1.5 km in radius at 5 km, 10 MPa over: at its shoulder the strike is radial
         StressField chamber = edifice();
-        chamber.regional(azimuth, 1e6);
+        chamber.regional(azimuth, 1e6, 0.5);
         chamber.reservoir(0, -5000, 0, 1500, 10e6);
         for (int[] p : new int[][] {{25, 0}, {50, 0}, {-50, 0}}) {
             double[] plane = choose(chamber, p[0], -3000, p[1], 5e6, null, azimuth, Math.PI / 2);
@@ -88,7 +88,7 @@ class DikePlaneTest {
     void nearAFaultADikeTakesTheFailedPlane() {
         StressField f = new StressField(CrustColumn.uniform(0, BlockKind.ROCK), MU, NU, BLOCK_M);
         double azimuth = Math.toRadians(35);
-        f.regional(azimuth, 1e6);
+        f.regional(azimuth, 1e6, 0.5);
         StressCells cells = new StressCells(null);
         StressCells.Cell fault = cells.make(0, 0, 0);
         fault.damage = 1;
@@ -100,7 +100,7 @@ class DikePlaneTest {
         assertEquals(fault.dipRad(), taken[1]);
         // the fault is held shut by more than the magma's pressure: the dike opens its own crack along σ_H
         StressField squeezed = new StressField(CrustColumn.uniform(0, BlockKind.ROCK), MU, NU, BLOCK_M);
-        squeezed.regional(strike + Math.PI / 2, 20e6);
+        squeezed.regional(strike + Math.PI / 2, 20e6, 0.5);
         double[] own = choose(squeezed, 0, -2000, 0, 1e6, fault, azimuth, Math.PI / 2);
         assertEquals(0, own[2]);
         assertTrue(lineAngle(own[0], strike + Math.PI / 2) < 1e-6, "own crack " + Math.toDegrees(own[0]));

@@ -71,6 +71,8 @@ public final class StressField {
     private double[] ringSurfaceM = new double[0], ringLoadN = new double[0];
     private double referenceM;
     private double azimuthRad, differentialPa;
+    /** (√(1 + μ_r²) + μ_r)² of the sliding friction: the most σ1′/σ3′ the ground holds of the regional term. */
+    private double heldRatio = Double.POSITIVE_INFINITY;
     private PorePressure.Source pore = PorePressure.Source.DRY;
     private final List<Source> sources = new ArrayList<>();
 
@@ -213,10 +215,21 @@ public final class StressField {
         return width * length + rings * (RING_CELLS * RING_CELLS - RING_INNER * RING_INNER);
     }
 
-    /** The regional term: the horizontal stress along {@code azimuthRad} (from +x towards +z) is more compressive by {@code differentialPa}. */
-    public void regional(double azimuthRad, double differentialPa) {
+    /**
+     * The regional term: the horizontal stress along {@code azimuthRad} (from +x towards +z) is more
+     * compressive by {@code differentialPa}, as far as the ground holds it. Near the surface the
+     * effective load is small and the ground cannot carry a differential stress larger than friction on
+     * its planes allows: it slid long ago until the shear on them fell to sliding friction (the
+     * "frictional equilibrium" the borehole stresses show: Townend 2003, eq. 3.7 after Jaeger &amp; Cook). So at each point the
+     * term is at most (q − 1) σ3′, q = (√(1 + μ_r²) + μ_r)², σ3′ the effective lithostatic stress there.
+     *
+     * @param slidingFriction {@code stress.residualFriction}: what the ground's own slips leave on a plane
+     */
+    public void regional(double azimuthRad, double differentialPa, double slidingFriction) {
         this.azimuthRad = azimuthRad;
         this.differentialPa = differentialPa;
+        double r = Math.sqrt(1 + slidingFriction * slidingFriction) + slidingFriction;
+        this.heldRatio = r * r;
     }
 
     public void pore(PorePressure.Source pore) {
@@ -321,19 +334,18 @@ public final class StressField {
     public void at(double x, double elevationM, double z, Sample out, int skip) {
         StressTensor s = out.stress.clear();
         double e = x * metresPerBlock, n = -z * metresPerBlock;
-        if (elevationM < referenceM) {
-            s.addIsotropic(-lithostaticPa(elevationM));
-            topography(e, n, referenceM - elevationM, s);
-        } else {
-            double local = surfaceAt(x, z);
-            s.addIsotropic(-crust.densityAt(local) * GRAVITY * Math.max(0, local - elevationM));
-        }
+        double load = lithostaticPa(x, elevationM, z);
+        s.addIsotropic(-load);
+        if (elevationM < referenceM) topography(e, n, referenceM - elevationM, s);
+        out.porePa = pore.pressurePa(x, elevationM, z);
         if (differentialPa != 0) {
+            // what the ground holds of it: frictional equilibrium on planes at sliding friction (see regional)
+            double held = Math.min(differentialPa, Math.max(0, (heldRatio - 1) * (load - out.porePa)));
             // the azimuth runs from +x towards +z: east and −north
             double he = Math.cos(azimuthRad), hn = -Math.sin(azimuthRad);
-            s.ee -= differentialPa * he * he;
-            s.nn -= differentialPa * hn * hn;
-            s.en -= differentialPa * he * hn;
+            s.ee -= held * he * he;
+            s.nn -= held * hn * hn;
+            s.en -= held * he * hn;
         }
         double up = Math.min(0, elevationM - referenceM);
         StressTensor term = new StressTensor();
@@ -355,7 +367,6 @@ public final class StressField {
         }
         out.awayE = awayE;
         out.awayN = awayN;
-        out.porePa = pore.pressurePa(x, elevationM, z);
     }
 
     /**

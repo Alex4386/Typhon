@@ -36,7 +36,7 @@ class StressBenchmark {
                         at == null ? Double.NaN : 100 * Math.sin(at[0] * cell / 7000) * Math.cos(at[1] * cell / 9000);
             }
         f.surface(-CELLS / 2, -CELLS / 2, CELLS, CELLS, surface, rings, ring);
-        f.regional(0.7, 1e6);
+        f.regional(0.7, 1e6, 0.5);
         f.reservoir(0, -5000, 0, 1000, 1e7);
         f.dike(20, 10, 0.4, 3000, -4000, -800, 1.5);
         f.sill(-60, -2500, 40, 700, 2);
