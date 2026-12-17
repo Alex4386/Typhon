@@ -420,8 +420,8 @@ class GroundwaterTest {
         assertTrue(Double.isNaN(shallow.shallowC) && shallow.steamFluxKgPerM2S == 0);
         assertEquals(Shallow.saturation(10, surface - head), shallow.saturation, 1e-9);
         assertEquals(0, rig.water.darcyM3PerS(Keys.column(8, 8), Keys.column(24, 8)), "no patch, no flow to tell");
-        assertTrue(rig.water.conduitInflowKgPerS(8, 8, head, head - 200, 5) > 0, "a conduit below the table takes water in");
-        assertEquals(0, rig.water.conduitInflowKgPerS(8, 8, head + 50, head + 10, 5), "one above it does not");
+        assertTrue(rig.water.conduitAquifer(8, 8, head, head - 200).openInflowKgPerS(5, 1000) > 0, "an open conduit below the table takes water in");
+        assertNull(rig.water.conduitAquifer(8, 8, head + 50, head + 10), "one above it crosses no saturated ground");
         assertTrue(rig.water.scrubLengthM(8, 8, 500) > 200 && rig.water.scrubLengthM(8, 8, 5) == 0);
         assertTrue(rig.water.pathConductivity(8, 8, 3000) < rig.water.pathConductivity(8, 8, 30), "deep paths are tighter");
     }

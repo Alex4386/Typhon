@@ -2,7 +2,8 @@ package me.alex4386.typhon.core.physics;
 
 /**
  * Steady flow from the feed (a reservoir, the deep source, a solved feed) to the vent, and what it turns into at the surface. Lumped: one
- * pressure balance over the conduit instead of a profile. Nothing here knows about eruption styles.
+ * pressure balance over the conduit instead of a profile; the profile the groundwater meets is built from that balance
+ * ({@link ConduitPressure}). Nothing here knows about eruption styles.
  */
 public final class Conduit {
     private Conduit() {}
@@ -44,10 +45,28 @@ public final class Conduit {
         return flow(in, m, overpressurePa, env, false);
     }
 
+    /**
+     * The magma's pressure down the conduit under this overpressure ({@link ConduitPressure}): a fissure's that of its widest
+     * slot. One drain solve.
+     */
+    public static ConduitPressure pressure(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env) {
+        ConduitPressure[] profile = new ConduitPressure[1];
+        flow(in, m, overpressurePa, env, false, profile);
+        return profile[0];
+    }
+
     private static VentOutput flow(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env, boolean withWater) {
-        double aquifer = Math.max(0, env.aquiferInflowKgPerS());
-        if (!in.slotted()) return through(in, Shape.pipe(in.radiusM()), m, overpressurePa, env, aquifer, 0, 1, env.pondDepthM(), withWater);
-        return slots(in, m, overpressurePa, env, aquifer, withWater);
+        return flow(in, m, overpressurePa, env, withWater, null);
+    }
+
+    /** {@code profile}, where given, takes the magma's pressure down the conduit (a fissure's widest slot's). */
+    private static VentOutput flow(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env, boolean withWater,
+                                   ConduitPressure[] profile) {
+        // with the ground's samples the inflow is worked out at the flow's own pressure (NaN: not yet)
+        double aquifer = env.aquifer() != null ? Double.NaN : Math.max(0, env.aquiferInflowKgPerS());
+        if (!in.slotted())
+            return through(in, Shape.pipe(in.radiusM()), m, overpressurePa, env, aquifer, 0, 1, env.pondDepthM(), withWater, profile);
+        return slots(in, m, overpressurePa, env, aquifer, withWater, profile);
     }
 
     /**
@@ -80,12 +99,14 @@ public final class Conduit {
      * split by what each slot erupts. Rates add up; speeds, sizes and shares are the slots' mixed by what each carries
      * ({@link #merge}), and each slot's own jet speed and share of what is thrown are kept ({@link VentOutput#slotJetSpeedMPerS}).
      */
-    private static VentOutput slots(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env, double aquifer, boolean withWater) {
+    private static VentOutput slots(ConduitInput in, Magma m, double overpressurePa, VentEnvironment env, double aquifer, boolean withWater,
+                                    ConduitPressure[] profile) {
         Fissure f = in.fissure();
         int n = f.size();
         double[] widths = f.widthsAt(in.radiusM());
         double total = f.lengthM();
         VentOutput[] parts = new VentOutput[n];
+        ConduitPressure[][] pressures = new ConduitPressure[n][1];
         // an elliptical opening is symmetric: a slot like one solved already is that one's output
         int[] same = new int[n];
         for (int i = 0; i < n; i++) {
@@ -98,7 +119,21 @@ public final class Conduit {
                 }
             }
             parts[i] = same[i] < i ? parts[same[i]] : through(in, Shape.slot(f.lengthsM()[i], widths[i], f.fluidity()[i]), m, overpressurePa, env,
-                    0, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n), withWater);
+                    0, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n), withWater, pressures[i]);
+            if (same[i] < i) pressures[i] = pressures[same[i]];
+        }
+        int widest = 0;
+        for (int i = 1; i < n; i++) if (widths[i] > widths[widest]) widest = i;
+        // the groundwater flows in at the widest slot's pressure (flag: one profile for the fissure), into the fissure's
+        // equivalent pipe as Hvorslev's cylinder
+        if (profile != null) profile[0] = pressures[widest][0];
+        boolean ground = aquifer != aquifer;
+        if (ground) {
+            Aquifer.Inflow q = withWater && pressures[widest][0] != null
+                    ? env.aquifer().inflow(pressures[widest][0], in.radiusM(), env.air().pressurePa(), in.config().waterDensityKgPerM3)
+                    : Aquifer.Inflow.NONE;
+            aquifer = q.kgPerS();
+            if (q.depthM() == q.depthM()) env = env.withAquiferDepth(q.depthM());
         }
         // the groundwater changes no slot's drain: without the water there is nothing to split
         if (aquifer > 0 && withWater) {
@@ -107,12 +142,12 @@ public final class Conduit {
             for (int i = 0; i < n; i++) {
                 if (!(erupted > 0) || !(parts[i].massRateKgPerS > 0)) continue;
                 parts[i] = same[i] < i ? parts[same[i]] : through(in, Shape.slot(f.lengthsM()[i], widths[i], f.fluidity()[i]), m, overpressurePa, env,
-                        aquifer * parts[i].massRateKgPerS / erupted, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n), true);
+                        aquifer * parts[i].massRateKgPerS / erupted, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n), true, null);
             }
         }
-        int widest = 0;
-        for (int i = 1; i < n; i++) if (widths[i] > widths[widest]) widest = i;
-        return merge(parts, widest);
+        VentOutput o = merge(parts, widest);
+        if (ground && withWater) o.aquiferKgPerS = aquifer;
+        return o;
     }
 
     /**
@@ -247,9 +282,10 @@ public final class Conduit {
      * @param cloudScale the fissure's length over this slot's: its fountain over the whole fissure at its own rate per metre
      * @param pondDepthM lava standing over this cross-section (m), which its jet goes through
      * @param withWater whether what external water does at the vent is worked out (false: the drain alone, {@link #drain})
+     * @param profile where given, takes the magma's pressure down the conduit
      */
     private static VentOutput through(ConduitInput in, Shape shape, Magma m, double overpressurePa, VentEnvironment env, double aquifer,
-                                      double cloudLengthM, double cloudScale, double pondDepthM, boolean withWater) {
+                                      double cloudLengthM, double cloudScale, double pondDepthM, boolean withWater, ConduitPressure[] profile) {
         VentOutput o = new VentOutput();
         ConduitConfig c = in.config();
         double crust = in.crustDensityKgPerM3();
@@ -265,7 +301,10 @@ public final class Conduit {
         // Coherent magma all the way up: chamber overpressure plus buoyancy against wall friction.
         double drive = overpressurePa + (crust - rho) * g * length;
         double speed = speed(c, shape, eta, rho, drive / length);
-        if (speed <= 0) return o;
+        if (speed <= 0) {
+            if (profile != null) profile[0] = ConduitPressure.standing(ambient, chamber, length, rho);
+            return o;
+        }
 
         // Gas leaks out of slowly rising magma through its bubble network (Darcy flow under the
         // magma's own weight; first-order loss over the permeable path gives e^(-w/u)).
@@ -282,8 +321,16 @@ public final class Conduit {
             drive = overpressurePa + (crust - rho) * g * viscousLength
                     + (crust - light) * g * fragmentationDepth;
             speed = speed(c, shape, eta, rho, drive / viscousLength);
-            if (speed <= 0) return o;
+            if (speed <= 0) {
+                if (profile != null) profile[0] = ConduitPressure.standing(ambient, chamber, length, rho);
+                return o;
+            }
         }
+        // the magma's pressure down the conduit, from this balance: the coherent part's wall friction is the driving
+        // pressure over its length
+        ConduitPressure magmaPressure = ConduitPressure.flowing(ambient, chamber, length, fragmentationDepth, fragmented ? fragmentationPressure : ambient,
+                drive / (length - fragmentationDepth), rho, retainedWt, rt, c.fragmentationPorosity);
+        if (profile != null) profile[0] = magmaPressure;
 
         double rising = rho * area * speed; // kg/s
         // Bubbles outrun slow, fluid magma and merge into slugs (Stokes rise; coalescence only in fluid
@@ -377,6 +424,14 @@ public final class Conduit {
         double columnTemperature = m.temperatureK();
         double[] air = new double[5];
         env.air().at(0, air);
+        if (withWater && aquifer != aquifer) {
+            // the groundwater flows in where its pressure is over the magma's (Aquifer)
+            Aquifer.Inflow ground = env.aquifer().inflow(magmaPressure, r, env.air().pressurePa(), c.waterDensityKgPerM3);
+            aquifer = ground.kgPerS();
+            if (ground.depthM() == ground.depthM()) env = env.withAquiferDepth(ground.depthM());
+        }
+        if (!(aquifer == aquifer)) aquifer = 0;
+        if (withWater) o.aquiferKgPerS = aquifer;
         if (withWater && (waterDepth > 0 || aquifer > 0)) {
             // The water is what flows over the vent's rim (weir) plus what the ground lets into the conduit (the aquifer).
             // What it does is Wohletz's: mixed with the magma to equilibrium, then expanded (MagmaWater). The wet share is
@@ -682,8 +737,8 @@ public final class Conduit {
 
     /**
      * What the external water meets the magma at ({@link MagmaWater}). The standing water mixes at the hydrostatic pressure
-     * over the vent; the groundwater at the lithostatic pressure where it enters, the middle of the wetted length
-     * ({@link VentEnvironment#aquiferDepthM}, else of the conduit). With both, the pressure is their mean by mass (flag).
+     * over the vent; the groundwater at the lithostatic pressure where it enters, the mean depth of its inflow
+     * ({@link VentEnvironment#aquiferDepthM}, else the middle of the conduit). With both, the pressure is their mean by mass (flag).
      * The water is at the air's temperature over the vent (flag: the ground's own temperature is left out); the magma's
      * heat capacity is the clasts'. The water expands to {@code expandPa}: the air's, or for the share of the magma that
      * mixes with standing water, the water's pressure at the mean height of that mixing, min(d, h_m) / 2 over the vent

@@ -96,6 +96,11 @@ public final class VentOutput {
     public double wetWorkW;
     /** Standing water running over the vent's rim into the conduit (kg/s); the rest of the water is the aquifer's. */
     public double rimWaterKgPerS;
+    /**
+     * Groundwater flowing into the conduit (kg/s): from {@link VentEnvironment#aquifer} at this flow's own pressure, else the
+     * surroundings' {@link VentEnvironment#aquiferInflowKgPerS}. Worked out only with the water ({@link Conduit#flow}).
+     */
+    public double aquiferKgPerS;
     /** Pressure (Pa) and temperature (K) at which the water and that magma reach equilibrium; 0 on a dry vent. */
     public double steamPressurePa, steamTemperatureK;
     /**
@@ -239,6 +244,7 @@ public final class VentOutput {
         wetKgPerS *= factor;
         wetWorkW *= factor;
         rimWaterKgPerS *= factor;
+        aquiferKgPerS *= factor;
         wetSurfacedKgPerS *= factor;
         submarineMixedKgPerS *= factor;
         submarineFountainKgPerS *= factor;
@@ -322,6 +328,7 @@ public final class VentOutput {
         wetKgPerS += weight * o.wetKgPerS;
         wetWorkW += weight * o.wetWorkW;
         rimWaterKgPerS += weight * o.rimWaterKgPerS;
+        aquiferKgPerS += weight * o.aquiferKgPerS;
         wetSurfacedKgPerS += weight * o.wetSurfacedKgPerS;
         submarineMixedKgPerS += weight * o.submarineMixedKgPerS;
         submarineFountainKgPerS += weight * o.submarineFountainKgPerS;

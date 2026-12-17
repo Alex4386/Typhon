@@ -10,6 +10,7 @@ import me.alex4386.typhon.core.job.StepBudget;
 import me.alex4386.typhon.core.field.Domains;
 import me.alex4386.typhon.core.field.FieldView;
 import me.alex4386.typhon.core.field.GroundStructure;
+import me.alex4386.typhon.core.physics.Aquifer;
 import me.alex4386.typhon.core.field.RockTable;
 import me.alex4386.typhon.core.field.ScaleDomain;
 import me.alex4386.typhon.core.field.SurfaceModel;
@@ -1309,30 +1310,31 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
         return face * p.domain.hydrothermalSpeed() * (p.head[a] - p.head[b]) * p.domain.scale.volumeScale();
     }
 
-    /**
-     * Water flowing into an open conduit at a column (kg/s): Hvorslev's shape factor for a cylinder
-     * of the wetted length, 2πL / ln(L/2r + √(1 + (L/2r)²)), times the conductivity at that depth and
-     * the head of the table over the middle of the wetted length. The caller withdraws what it takes.
-     */
-    public double conduitInflowKgPerS(int x, int z, double topM, double bottomM, double radiusM) {
-        ScaleDomain domain = domainOf(x, z);
-        if (domain == null || !(radiusM > 0)) return 0;
-        double head = headM(x, z), top = Math.min(topM, head), length = top - bottomM;
-        if (!(length > 0)) return 0;
-        double middle = (top + bottomM) / 2, a = length / (2 * radiusM);
-        double shape = 2 * Math.PI * length / Math.log(a + Math.sqrt(1 + a * a));
-        return WATER_DENSITY * shape * conductivity(x, z, floorM(domain, x, z) - middle) * (head - middle);
-    }
+    /** Most samples of the ground a conduit crosses (numerical, flagged): one a block row, coarser past that many rows. */
+    public static final int CONDUIT_SAMPLES = 64;
 
     /**
-     * Depth below {@code topM} of the middle of an open conduit's wetted length at a column (m): where
-     * {@link #conduitInflowKgPerS} has its water meet the magma. NaN where nothing is wetted.
+     * The saturated ground a conduit crosses at a column, from {@code topM} (its vent) down to {@code bottomM}: its wetted
+     * length, under the water table, in samples of equal length, one a block row up to {@link #CONDUIT_SAMPLES}. Each holds its
+     * depth under the vent, the conductivity there and the table's head over it ({@link Aquifer}). The conduit's own pressure
+     * decides what flows in. Null where nothing is wetted or the column has no ground yet.
      */
-    public double conduitWettedDepthM(int x, int z, double topM, double bottomM) {
-        if (domainOf(x, z) == null) return Double.NaN;
-        double top = Math.min(topM, headM(x, z));
-        if (!(top > bottomM)) return Double.NaN;
-        return topM - (top + bottomM) / 2;
+    public Aquifer conduitAquifer(int x, int z, double topM, double bottomM) {
+        ScaleDomain domain = domainOf(x, z);
+        if (domain == null) return null;
+        double head = headM(x, z), top = Math.min(topM, head), length = top - bottomM;
+        if (!(length > 0)) return null;
+        int n = (int) Math.clamp(Math.ceil(length / domain.scale.metresPerBlock()), 1, CONDUIT_SAMPLES);
+        double each = length / n, floor = floorM(domain, x, z);
+        double[] depth = new double[n], len = new double[n], k = new double[n], over = new double[n];
+        for (int i = 0; i < n; i++) {
+            double middle = top - (i + 0.5) * each;
+            depth[i] = topM - middle;
+            len[i] = each;
+            k[i] = conductivity(x, z, floor - middle);
+            over[i] = head - middle;
+        }
+        return new Aquifer(depth, len, k, over);
     }
 
     /**

@@ -146,7 +146,7 @@ public final class StyleSolver {
      * @param start the configuration to stay close to (the vent's magma nodes, or the reservoir's magma)
      */
     public static Result solve(Style target, Cause cause, double intensityKgPerS, VentEnvironment env, Conditions at, Magma start) {
-        boolean wet = env.waterDepthM() > 0 || env.aquiferInflowKgPerS() > 0;
+        boolean wet = env.wet();
         if (cause == Cause.PHREATOMAGMATIC && !wet)
             return new Infeasible("no water reaches this vent", "standing water over the vent, or groundwater entering the conduit");
         if (target == Style.SURTSEYAN && !(env.waterDepthM() > 0))

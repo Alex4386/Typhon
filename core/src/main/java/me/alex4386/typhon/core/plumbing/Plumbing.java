@@ -593,7 +593,7 @@ public final class Plumbing {
         if (moved && m.requested != null && m.keepStyle && c.resolving == null && (c.holds == null || !c.holds.covers(env))) {
             VentOutput now = Conduit.solve(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure()), c.feed.magma(), m.pressurePa, env);
             if (EruptionClassifier.style(now) != m.requested) {
-                boolean wet = env.waterDepthM() > 0 || env.aquiferInflowKgPerS() > 0;
+                boolean wet = env.wet();
                 EruptionClassifier.Style style = m.requested;
                 StyleSolver.Conditions conditions = new StyleSolver.Conditions(c.lengthM, c.crustDensityKgPerM3, config.copy(), ManualHold.MAX_OVERPRESSURE_PA, true,
                         c.fissure());
@@ -2599,20 +2599,37 @@ public final class Plumbing {
     /** The aquifer inflow of each conduit (kg/s) in place of the groundwater's, or null: for tests, which have no groundwater. */
     java.util.function.ToDoubleFunction<ConduitState> aquiferForTests;
 
+    /**
+     * The surroundings of a conduit now. The ground it crosses is sampled ({@code Groundwater.conduitAquifer}); each conduit
+     * solve works out the inflow at its own pressure. The inflow and its depth given with it are those at the conduit's
+     * pressure now, from one drain solve: what the surroundings are compared by ({@link StyleSolver.Holds}).
+     */
     VentEnvironment environment(ConduitState c, ScaleDomain domain) {
-        double water = world.waterDepthM(domain, c.ventX, c.ventZ), aquifer = 0, wetted = Double.NaN;
+        double water = world.waterDepthM(domain, c.ventX, c.ventZ), aquifer = 0;
+        me.alex4386.typhon.core.physics.Aquifer ground = null;
         if (aquiferForTests != null) {
             aquifer = Math.max(0, aquiferForTests.applyAsDouble(c));
         } else if (world.water != null) {
             double top = domain.scale.elevationM(c.ventY + 1);
-            aquifer = Math.max(0, world.water.conduitInflowKgPerS(c.ventX, c.ventZ, top, top - c.lengthM, c.radiusM));
-            wetted = wettedDepth(world.water.conduitWettedDepthM(c.ventX, c.ventZ, top, top - c.lengthM));
+            ground = world.water.conduitAquifer(c.ventX, c.ventZ, top, top - c.lengthM);
         }
         // a pipe meets the lava over its vent column, a fissure's slots each the mean over their own columns
         boolean pipe = c.segments().isEmpty();
-        return new VentEnvironment(water, aquifer, air(c, water, domain)).withPond(pipe ? pond(world.lava.depthM(c.ventX, c.ventZ)) : 0,
-                pipe ? null : pond(c.perSegment(domain.scale.metresPerBlock(), world.lava))).withAquiferDepth(wetted)
+        VentEnvironment env = new VentEnvironment(water, aquifer, air(c, water, domain)).withPond(pipe ? pond(world.lava.depthM(c.ventX, c.ventZ)) : 0,
+                pipe ? null : pond(c.perSegment(domain.scale.metresPerBlock(), world.lava)))
                 .withRimHead(water > 0 ? rimHeadM(c.ventX, c.ventZ, domain) : Double.NaN);
+        if (ground == null) return env;
+        me.alex4386.typhon.core.physics.ConduitPressure now = magmaPressure(c, env);
+        me.alex4386.typhon.core.physics.Aquifer.Inflow in = now == null ? me.alex4386.typhon.core.physics.Aquifer.Inflow.NONE
+                : ground.inflow(now, c.radiusM, env.air().pressurePa(), config.waterDensityKgPerM3);
+        return env.withAquifer(ground, in.kgPerS(), wettedDepth(in.depthM()));
+    }
+
+    /** The magma's pressure down a conduit at its feed's pressure now (one drain solve), or null where it has no magma. */
+    private me.alex4386.typhon.core.physics.ConduitPressure magmaPressure(ConduitState c, VentEnvironment env) {
+        Magma magma = c.feed != null ? c.feed.magma() : null;
+        if (magma == null) return null;
+        return Conduit.pressure(new ConduitInput(c.lengthM, c.radiusM, c.crustDensityKgPerM3, config, c.fissure()), magma, c.overpressurePa(), env);
     }
 
     /**
@@ -2751,12 +2768,13 @@ public final class Plumbing {
      */
     VentEnvironment environmentAt(int x, int ventY, int z, double lengthM, double radiusM, me.alex4386.typhon.core.physics.Column.Air air,
                                   ScaleDomain domain) {
-        double top = domain.scale.elevationM(ventY + 1), aquifer = 0, wetted = Double.NaN;
-        if (world.water != null) {
-            aquifer = Math.max(0, world.water.conduitInflowKgPerS(x, z, top, top - lengthM, radiusM));
-            wetted = wettedDepth(world.water.conduitWettedDepthM(x, z, top, top - lengthM));
-        }
-        return new VentEnvironment(world.waterDepthM(domain, x, z), aquifer, air != null ? air : airAt(x, ventY, z, domain)).withAquiferDepth(wetted);
+        VentEnvironment env = new VentEnvironment(world.waterDepthM(domain, x, z), 0, air != null ? air : airAt(x, ventY, z, domain));
+        double top = domain.scale.elevationM(ventY + 1);
+        me.alex4386.typhon.core.physics.Aquifer ground = world.water != null ? world.water.conduitAquifer(x, z, top, top - lengthM) : null;
+        if (ground == null) return env;
+        // no pressure is known here: the inflow given is the open conduit's (each solve works out its own)
+        me.alex4386.typhon.core.physics.Aquifer.Inflow open = ground.inflow(null, radiusM, env.air().pressurePa(), config.waterDensityKgPerM3);
+        return env.withAquifer(ground, open.kgPerS(), wettedDepth(open.depthM()));
     }
 
     /**
@@ -3008,10 +3026,11 @@ public final class Plumbing {
             world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.SO2, out.so2KgPerS * dtS * stay, uid);
             world.gas.injectSurface(c.ventX, c.ventZ, GasSpecies.H2S, out.h2sKgPerS * dtS * stay, uid);
         }
-        if (world.water != null && env.aquiferInflowKgPerS() > 0)
-            world.water.withdrawKg(c.ventX, c.ventZ, env.aquiferInflowKgPerS() * eruptingS, WaterBudget.Use.CONDUIT);
+        // the groundwater that flowed in at the conduit's pressure: the step's mean rate, over the step
+        if (world.water != null && out.aquiferKgPerS > 0)
+            world.water.withdrawKg(c.ventX, c.ventZ, out.aquiferKgPerS * dtS, WaterBudget.Use.CONDUIT);
         // the water's work on the magma goes off as discrete explosions where it meets the magma (products P14b)
-        phreatomagmatic(c, out, dtS, eruptingS, env, domain);
+        phreatomagmatic(c, out, dtS, env, domain);
         // the water it drew from a closed crater lake is gone from the lake (products P15b)
         takeLake(c, out, dtS, domain);
         // the wall loss of the flowing conduit warms the columns it crosses: a pipe its vent's, each segment of a fissure its own,
@@ -3039,48 +3058,51 @@ public final class Plumbing {
     /**
      * The water's work on a wet conduit's magma ({@link VentOutput#wetWorkW} over the step) is owed by
      * depth band, one block row each. The standing water's share goes to the band at the vent; the
-     * aquifer's to the bands it flows in at, by Hvorslev's inflow over each band's top and bottom
-     * ({@code Groundwater.conduitInflowKgPerS}), or where none is known to the middle of the wetted
-     * length. A band fires an explosion each time it owes one explosion's energy
-     * ({@link ExplosionCrater#eventEnergyJ}): nothing is drawn.
+     * aquifer's to the bands it flows in at, by each sample's part of Hvorslev's inflow at the magma's
+     * pressure ({@link me.alex4386.typhon.core.physics.Aquifer#weight}), or where none is known to the
+     * depth of the inflow, else the middle of the conduit. A band fires each time it owes one explosion's
+     * energy ({@link ExplosionCrater#eventEnergyJ}): nothing is drawn.
      */
-    private void phreatomagmatic(ConduitState c, VentOutput out, double dtS, double eruptingS, VentEnvironment env, ScaleDomain domain) {
+    private void phreatomagmatic(ConduitState c, VentOutput out, double dtS, VentEnvironment env, ScaleDomain domain) {
         if (!(out.wetWorkW > 0) || !(out.wetKgPerS > 0) || !(dtS > 0) || !(c.radiusM > 0)) return;
         double energy = ExplosionCrater.eventEnergyJ(c.radiusM, out.magmaDensityKgPerM3, out.wetWorkW / out.wetKgPerS);
         if (!(energy > 0) || Double.isInfinite(energy)) return;
         WetBlasts w = wetBlasts.computeIfAbsent(c.vent, k -> new WetBlasts());
         double work = out.wetWorkW * dtS;
-        // the rates are the step's means: the aquifer's inflow flowed while it erupted
-        double rim = Math.max(0, out.rimWaterKgPerS), aquifer = Math.max(0, env.aquiferInflowKgPerS()) * eruptingS / dtS;
+        // the rates are the step's means
+        double rim = Math.max(0, out.rimWaterKgPerS), aquifer = Math.max(0, out.aquiferKgPerS);
         double standing = rim + aquifer > 0 ? work * rim / (rim + aquifer) : work;
         w.accrue(c.ventY, standing);
         if (work - standing > 0) groundBands(c, w, work - standing, env, domain);
         fire(c, w, energy, out, domain);
     }
 
-    /** Shares the groundwater's part of the work out over the bands of a conduit by the inflow each takes. */
+    /**
+     * Shares the groundwater's part of the work out over the bands of a conduit by the inflow each takes: each sample of the
+     * ground ({@link VentEnvironment#aquifer}) by its part of the inflow at the magma's pressure, into the block row it lies
+     * in. The pressure is the conduit's at the end of the step (flag: its sub-steps each had their own).
+     */
     private void groundBands(ConduitState c, WetBlasts w, double joules, VentEnvironment env, ScaleDomain domain) {
         me.alex4386.typhon.core.settings.GeoScale scale = domain.scale;
-        double groundM = scale.elevationM(c.ventY + 1), baseM = groundM - c.lengthM;
+        double groundM = scale.elevationM(c.ventY + 1);
         int bottom = Math.min(c.ventY, wallBaseY(c, domain));
-        if (aquiferForTests == null && world.water != null) {
-            int rows = c.ventY - bottom + 1;
-            if (bandInflow.length < rows) bandInflow = new double[rows];
-            double sum = 0, head = world.water.headM(c.ventX, c.ventZ);
-            for (int i = 0; i < rows; i++) {
-                int y = c.ventY - i;
-                double top = Math.min(groundM, scale.elevationM(y + 1)), low = Math.max(baseM, scale.elevationM(y));
-                // a row over the water table takes none: not asked
-                double q = top > low && low < head ? Math.max(0, world.water.conduitInflowKgPerS(c.ventX, c.ventZ, top, low, c.radiusM)) : 0;
-                bandInflow[i] = q;
-                sum += q;
-            }
+        me.alex4386.typhon.core.physics.Aquifer ground = env.aquifer();
+        me.alex4386.typhon.core.physics.ConduitPressure magma = ground != null ? magmaPressure(c, env) : null;
+        if (magma != null) {
+            int n = ground.size();
+            if (bandInflow.length < n) bandInflow = new double[n];
+            double sum = 0, air = env.air().pressurePa();
+            for (int i = 0; i < n; i++) sum += bandInflow[i] = ground.weight(i, magma, air, config.waterDensityKgPerM3);
             if (sum > 0) {
-                for (int i = 0; i < rows; i++) if (bandInflow[i] > 0) w.accrue(c.ventY - i, joules * (bandInflow[i] / sum));
+                for (int i = 0; i < n; i++) {
+                    if (!(bandInflow[i] > 0)) continue;
+                    int y = (int) Math.floor(scale.yAtElevation(groundM - ground.depthM()[i]));
+                    w.accrue(Math.clamp(y, bottom, c.ventY), joules * (bandInflow[i] / sum));
+                }
                 return;
             }
         }
-        // where the inflow by band is not known: the middle of the wetted length, else of the conduit
+        // where the inflow by band is not known: the depth of the inflow, else the middle of the conduit
         double depth = env.aquiferDepthM();
         if (!(depth == depth)) depth = c.lengthM / 2;
         int y = (int) Math.floor(scale.yAtElevation(groundM - Math.clamp(depth, 0, c.lengthM)));

@@ -1,0 +1,106 @@
+package me.alex4386.typhon.core.physics;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import org.junit.jupiter.api.Test;
+
+/**
+ * Groundwater flows into a conduit by the head of the aquifer against the magma's pressure at each depth (Hvorslev's inflow,
+ * {@link Aquifer}), not into an open hole: where the magma holds the water out, nothing flows in.
+ */
+class ConduitAquiferTest {
+    static final ConduitConfig C = new ConduitConfig();
+    static final double RHO_W = 1000;
+
+    /** Ground of one conductivity, saturated from {@code tableM} under the vent down to the conduit's base, in 64 samples. */
+    static Aquifer ground(double tableM, double lengthM, double k) {
+        int n = 64;
+        double step = (lengthM - tableM) / n;
+        double[] d = new double[n], l = new double[n], kk = new double[n], h = new double[n];
+        for (int i = 0; i < n; i++) {
+            d[i] = tableM + (i + 0.5) * step;
+            l[i] = step;
+            kk[i] = k;
+            h[i] = d[i] - tableM;
+        }
+        return new Aquifer(d, l, kk, h);
+    }
+
+    /** An open conduit takes Hvorslev's inflow, 2πL / asinh(L / 2r) K ρw Δh, with Δh the table's head over the middle. */
+    @Test
+    void anOpenConduitTakesHvorslevsInflow() {
+        double table = 20, length = 800, r = 3, k = 2e-6;
+        double wetted = length - table, a = wetted / (2 * r);
+        double hvorslev = RHO_W * 2 * Math.PI * wetted / Math.log(a + Math.sqrt(1 + a * a)) * k * (wetted / 2);
+        assertEquals(hvorslev, ground(table, length, k).openInflowKgPerS(r, RHO_W), 1e-9 * hvorslev);
+    }
+
+    /**
+     * A conduit full of fragmented magma from its base (a basalt with 2 wt% water in a 500 m pipe): its pressure is the feed's,
+     * shared out up the conduit. Under a high overpressure it is over the aquifer's at every depth and no water flows in,
+     * though the open hole would take some. As the feed's pressure wanes, the water's head comes over it and flows in.
+     */
+    @Test
+    void anOverpressuredConduitDrawsNoWaterAndAWaningOneDrawsIt() {
+        ConduitInput in = new ConduitInput(500, 1, 2700, C);
+        Magma m = new Magma(50, 1150, 2.0, 0.05);
+        Aquifer ground = ground(10, 500, 1e-5);
+        VentEnvironment env = VentEnvironment.DRY.withAquifer(ground, 0, Double.NaN);
+        assertTrue(ground.openInflowKgPerS(1, RHO_W) > 0, "the open hole would take water");
+
+        VentOutput high = Conduit.solve(in, m, 3e7, env);
+        assertTrue(high.massRateKgPerS > 0, "it erupts");
+        assertEquals(0, high.aquiferKgPerS, "overpressured: the magma holds the water out");
+        assertEquals(0, high.wetKgPerS);
+        ConduitPressure p = Conduit.pressure(in, m, 3e7, env);
+        for (int i = 0; i < ground.size(); i++) {
+            double water = C.atmosphericPressurePa + RHO_W * Magma.GRAVITY * ground.headM()[i];
+            assertTrue(p.pressurePa(ground.depthM()[i]) >= water, "at " + ground.depthM()[i] + " m");
+        }
+
+        // the feed's pressure falls while it still erupts
+        double before = 0, low = Double.NaN;
+        for (double pa = 3e7; ; pa -= 1e5) {
+            VentOutput o = Conduit.solve(in, m, pa, env);
+            if (!(o.massRateKgPerS > 0)) break;
+            assertTrue(o.aquiferKgPerS >= before, "the inflow grows as the pressure falls: " + o.aquiferKgPerS + " at " + pa + " Pa");
+            before = o.aquiferKgPerS;
+            low = pa;
+        }
+        assertTrue(before > 0, "waning, it draws water: " + before + " kg/s at " + low + " Pa");
+        VentOutput waning = Conduit.solve(in, m, low, env);
+        assertTrue(waning.wetKgPerS > 0, "and the water works on the magma");
+    }
+
+    /**
+     * Above the fragmentation level the gas carries the clasts: the conduit's pressure grows with depth by the mixture's weight,
+     * (1 − φf) ρ g, under the water's ρw g. So the water flows in only below d* = t ρw / (ρw − (1 − φf) ρ), t the table's depth:
+     * as the table falls (Lorenz's cone of depression), the depth where the water meets the magma falls with it.
+     */
+    @Test
+    void theWaterMeetsTheMagmaDeeperAsTheTableFalls() {
+        double length = 3000;
+        ConduitInput in = new ConduitInput(length, 1, 2700, C);
+        Magma m = new Magma(50, 1150, 1.5, 0.05);
+        double light = (1 - C.fragmentationPorosity) * m.density(), before = 0;
+        for (double table : new double[] {2, 30, 100}) {
+            Aquifer ground = ground(table, length, 1e-5);
+            VentEnvironment env = VentEnvironment.DRY.withAquifer(ground, 0, Double.NaN);
+            VentOutput o = Conduit.solve(in, m, 1e6, env);
+            double frag = o.fragmentationDepthM, shallowest = table * RHO_W / (RHO_W - light);
+            assertTrue(frag > shallowest, "the table at " + table + " m: the mixture reaches below " + shallowest + " m (" + frag + " m)");
+            assertTrue(o.aquiferKgPerS > 0, "the table at " + table + " m");
+            ConduitPressure p = Conduit.pressure(in, m, 1e6, env);
+            Aquifer.Inflow q = ground.inflow(p, 1, C.atmosphericPressurePa, RHO_W);
+            assertEquals(o.aquiferKgPerS, q.kgPerS(), 1e-9 * q.kgPerS());
+            double step = (length - table) / 64;
+            for (int i = 0; i < ground.size(); i++) {
+                double d = ground.depthM()[i];
+                if (d < shallowest - step) assertEquals(0, ground.weight(i, p, C.atmosphericPressurePa, RHO_W), "at " + d + " m");
+                if (d > shallowest + step && d < frag - step) assertTrue(ground.weight(i, p, C.atmosphericPressurePa, RHO_W) > 0, "at " + d + " m");
+            }
+            assertTrue(q.depthM() > before, "the water meets the magma at " + q.depthM() + " m with the table at " + table + " m");
+            before = q.depthM();
+        }
+    }
+}
