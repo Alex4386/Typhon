@@ -336,9 +336,9 @@ public final class Conduit {
         double segregated = bubbleRise / (bubbleRise + speed) / (1 + eta / c.coalescenceViscosityPaS);
         // the magma's pressure down the conduit, from this balance: the coherent part's wall friction is the driving
         // pressure over its length; its gas is all the water exsolved, moving through the melt by drift flux
-        // read only by what the external water does and by the caller's profile: a drain alone (the searches over the
-        // pressure) leaves it unmade (performance, not physics)
-        ConduitPressure magmaPressure = withWater || profile != null
+        // read only by the caller's profile, the groundwater's inflow and the water's conditions at the vent (below): a drain
+        // alone (the searches over the pressure) and a dry vent leave it unmade (performance, not physics)
+        ConduitPressure magmaPressure = profile != null || withWater && (aquifer != aquifer || waterDepth > 0 || aquifer > 0)
                 ? ConduitPressure.flowing(ambient, chamber, length, fragmentationDepth, fragmented ? fragmentationPressure : ambient,
                         drive / (length - fragmentationDepth), rho, m.waterWt(), rt, c.fragmentationPorosity,
                         gas(c, shape, eta, rho, speed, bubbleRise, coalesced))
