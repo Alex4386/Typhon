@@ -150,6 +150,11 @@ public final class WorldRuntime implements AutoCloseable {
     private long worldDomainTried = -1;
     private final StoreIo io;
     private final Map<String, WorldVolcano> volcanoes = new LinkedHashMap<>();
+    /**
+     * {@link #volcanoes} in its order, made again whenever it changes: {@link #domainAt} is asked per cell, and an
+     * iterator over the map's values was made each time (performance, not physics).
+     */
+    private WorldVolcano[] volcanoOrder = new WorldVolcano[0];
     /** Places (256-block squares) where a look at loaded chunks found no lava level. */
     private final it.unimi.dsi.fastutil.longs.LongOpenHashSet noLavaLevel = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
     /** Looks for the lava level not finished yet, worked off where the world is served. */
@@ -268,7 +273,7 @@ public final class WorldRuntime implements AutoCloseable {
             surface.observe(x, z, topY, belowWater);
             terrain.floor(x, z, topY);
             // a campaign reads its goal when the ground moves near its vent, not on every tick
-            for (WorldVolcano v : volcanoes.values()) {
+            for (WorldVolcano v : volcanoOrder) {
                 me.alex4386.typhon.core.plumbing.Campaign c = v.plumbing.campaign();
                 if (c != null) c.topMoved(x, z, topY, v.ventXZ(c.vent));
             }
@@ -679,7 +684,7 @@ public final class WorldRuntime implements AutoCloseable {
     public ScaleDomain domainAt(int x, int z) {
         WorldVolcano nearest = null;
         long best = Long.MAX_VALUE;
-        for (WorldVolcano volcano : volcanoes.values()) {
+        for (WorldVolcano volcano : volcanoOrder) {
             long dx = volcano.record.ventX - x, dz = volcano.record.ventZ - z, d = dx * dx + dz * dz;
             if (d < best) {
                 best = d;
@@ -698,6 +703,10 @@ public final class WorldRuntime implements AutoCloseable {
             worldDomain = null;
         }
         return worldDomain;
+    }
+
+    private void volcanoesChanged() {
+        volcanoOrder = volcanoes.values().toArray(new WorldVolcano[0]);
     }
 
     /** Air temperature over a column (°C): the biome climate at the datum, colder with the height of the ground above it. */
@@ -755,6 +764,7 @@ public final class WorldRuntime implements AutoCloseable {
                 if (record == null) continue; // set aside by the store
                 try {
                     runtime.volcanoes.put(record.name, new WorldVolcano(runtime, record, true));
+                    runtime.volcanoesChanged();
                 } catch (IOException e) {
                     files.setAside(volcano, e.getMessage());
                 }
@@ -881,7 +891,7 @@ public final class WorldRuntime implements AutoCloseable {
 
     /** The volcano of that uid, or null. */
     public WorldVolcano volcano(long uid) {
-        for (WorldVolcano volcano : volcanoes.values()) if (volcano.record.uid == uid) return volcano;
+        for (WorldVolcano volcano : volcanoOrder) if (volcano.record.uid == uid) return volcano;
         return null;
     }
 
@@ -906,6 +916,7 @@ public final class WorldRuntime implements AutoCloseable {
         boolean settled = lavaLevelSettled(x, z);
         WorldVolcano volcano = new WorldVolcano(this, VolcanoRecord.create(name, x, y, z));
         volcanoes.put(name, volcano);
+        volcanoesChanged();
         if (!settled) provisional.add(volcano);
         return volcano;
     }
@@ -927,6 +938,7 @@ public final class WorldRuntime implements AutoCloseable {
      */
     public void delete(WorldVolcano volcano) {
         if (volcanoes.remove(volcano.record.name) != volcano) return;
+        volcanoesChanged();
         volcano.deleted = true;
         provisional.remove(volcano);
         volcano.plumbing.freeze();
@@ -966,6 +978,7 @@ public final class WorldRuntime implements AutoCloseable {
         volcano.record.name = name;
         volcano.settings.rename(name);
         volcanoes.put(name, volcano);
+        volcanoesChanged();
         save(); // the folder has moved already: its file must not go on naming the old one
     }
 
@@ -994,7 +1007,7 @@ public final class WorldRuntime implements AutoCloseable {
         lava.clock(clockS);
         sliceNanos = budgetNanos;
         service.newTick((int) settings.get(Settings.WATER_SCAN_SECTIONS_PER_TICK));
-        for (WorldVolcano volcano : volcanoes.values()) volcano.plumbing.enabled = volcano.record.enabled; // hosts set the record
+        for (WorldVolcano volcano : volcanoOrder) volcano.plumbing.enabled = volcano.record.enabled; // hosts set the record
         writes.newTick((int) settings.get(Settings.WORLD_BLOCK_WRITES));
         // the tick owns no chunk: a read of terrain that is not cached is asked for, and made when the world is served
         reads.defer(true);
