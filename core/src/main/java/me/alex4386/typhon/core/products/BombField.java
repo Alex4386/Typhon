@@ -1284,7 +1284,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             show(v, budget);
             drawNanos += System.nanoTime() - t2;
             planAndBook(v, clockS, budget);
-            if (!v.fed && v.idle()) it.remove();
+            // a sprint's clots that coalesced wait in the vent until the edifice takes them for its lava ({@link #takeCoalesced})
+            if (!v.fed && v.idle() && v.coalescedKg == 0) it.remove();
             v.fed = false;
             budget.work(1);
         }
