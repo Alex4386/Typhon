@@ -208,6 +208,35 @@ class RadiantFieldTest {
         return RadianceSources.build(copy);
     }
 
+    /** A pass's copy is used again by the next: emptied and filled, it builds what a new copy of the same surfaces builds. */
+    @Test
+    void aCopyUsedAgainBuildsWhatANewOneBuilds() {
+        LavaConfig config = new LavaConfig();
+        RadianceSources.Copy used = new RadianceSources.Copy();
+        // a larger pass before: more tops and columns than the next, which must leave nothing behind
+        for (int x = 0; x < 90; x++)
+            for (int z = 0; z < 3; z++) {
+                used.cells.add(x, z, 100, 1150, 0.02, AIR_C, SCALE, config);
+                used.columns.add(x, z + 10, 99, 900, 0.5, 0, 2.5e6, AIR_C, SCALE);
+            }
+        RadianceSources.build(used);
+        used.clear();
+        RadianceSources.Copy fresh = new RadianceSources.Copy();
+        for (RadianceSources.Copy c : new RadianceSources.Copy[] {used, fresh}) {
+            c.clockS = 100;
+            c.diffusivity = 1e-6;
+            for (int x = 0; x < 20; x++) c.cells.add(new RadianceSources.Copy.Cell(x, 0, 100, 1100, 0.01, AIR_C, SCALE, config));
+            for (int x = 0; x < 7; x++) c.columns.add(new RadianceSources.Copy.Column(x, 5, 99, 800, 0.4, 50, 2.6e6, AIR_C, SCALE));
+        }
+        RadianceSources a = RadianceSources.build(used), b = RadianceSources.build(fresh);
+        assertEquals(b.elements(), a.elements());
+        assertEquals(b.patches(), a.patches());
+        assertEquals(b.totalPowerW(), a.totalPowerW());
+        RadiantField.Flux fa = new RadiantField.Tracer(a, new Long2ObjectOpenHashMap<>(), null, true).flux(10, 103, 3, AIR_C, HUMIDITY);
+        RadiantField.Flux fb = new RadiantField.Tracer(b, new Long2ObjectOpenHashMap<>(), null, true).flux(10, 103, 3, AIR_C, HUMIDITY);
+        assertEquals(fb.skinWPerM2(), fa.skinWPerM2());
+    }
+
     @Test
     void theReachLeavesOutLessThanTheFloor() {
         RadianceSources src = field(64);

@@ -109,6 +109,12 @@ public final class RadiantSections implements EngineSet.Observer {
     public void sectionObserved(long sectionKey, byte[] kinds4096) {
         if (!wanted.contains(sectionKey)) return;
         asked.remove(sectionKey);
+        // a copy held that is the same is kept: a section is served again and again unchanged (performance, not physics)
+        byte[] have = held.getAndMoveToLast(sectionKey);
+        if (have != null && java.util.Arrays.equals(have, kinds4096)) {
+            copied++;
+            return;
+        }
         if (held.putAndMoveToLast(sectionKey, kinds4096.clone()) == null) index(sectionKey);
         copied++;
         while (held.size() > CAP) {

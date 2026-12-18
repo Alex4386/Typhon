@@ -589,6 +589,12 @@ public final class DepositLedger {
         return hot.keySet().toLongArray();
     }
 
+    /** {@link #hotKeys()} into a list of the caller's, emptied first, in the same order. */
+    public void hotKeys(it.unimi.dsi.fastutil.longs.LongArrayList into) {
+        into.clear();
+        for (it.unimi.dsi.fastutil.longs.LongIterator it = hot.keySet().iterator(); it.hasNext(); ) into.add(it.nextLong());
+    }
+
     /** A hot column's state, without changing anything; false if it is no longer listed. */
     public boolean readHot(long col, HotRead out) {
         HotColumn h = hot.get(col);

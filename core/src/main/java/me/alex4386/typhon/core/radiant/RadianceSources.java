@@ -53,13 +53,122 @@ public final class RadianceSources {
             public static final int OPEN_START = 1, OPEN_END = 2, OPEN_BOTH = 3;
         }
 
-        final ArrayList<Cell> cells = new ArrayList<>();
-        final ArrayList<Column> columns = new ArrayList<>();
+        /**
+         * The molten lava tops, a field per array: a record per top and pass was made for every hot cell (performance, not
+         * physics). Kept from pass to pass.
+         */
+        static final class Cells {
+            int size;
+            int[] x = new int[0], z = new int[0], topY = new int[0];
+            double[] coreC = new double[0], crustM = new double[0], airC = new double[0];
+            GeoScale[] scale = new GeoScale[0];
+            LavaConfig[] config = new LavaConfig[0];
+
+            int size() {
+                return size;
+            }
+
+            void add(Cell c) {
+                add(c.x, c.z, c.topY, c.coreC, c.crustM, c.airC, c.scale, c.config);
+            }
+
+            void add(int x, int z, int topY, double coreC, double crustM, double airC, GeoScale scale, LavaConfig config) {
+                if (size == this.x.length) {
+                    int n = Math.max(64, size * 2);
+                    this.x = java.util.Arrays.copyOf(this.x, n);
+                    this.z = java.util.Arrays.copyOf(this.z, n);
+                    this.topY = java.util.Arrays.copyOf(this.topY, n);
+                    this.coreC = java.util.Arrays.copyOf(this.coreC, n);
+                    this.crustM = java.util.Arrays.copyOf(this.crustM, n);
+                    this.airC = java.util.Arrays.copyOf(this.airC, n);
+                    this.scale = java.util.Arrays.copyOf(this.scale, n);
+                    this.config = java.util.Arrays.copyOf(this.config, n);
+                }
+                int i = size++;
+                this.x[i] = x;
+                this.z[i] = z;
+                this.topY[i] = topY;
+                this.coreC[i] = coreC;
+                this.crustM[i] = crustM;
+                this.airC[i] = airC;
+                this.scale[i] = scale;
+                this.config[i] = config;
+            }
+
+            void clear() {
+                java.util.Arrays.fill(scale, 0, size, null);
+                java.util.Arrays.fill(config, 0, size, null);
+                size = 0;
+            }
+        }
+
+        /** The hot deposit tops, as {@link Cells}. */
+        static final class Columns {
+            int size;
+            int[] x = new int[0], z = new int[0], topY = new int[0];
+            double[] frozenC = new double[0], slabM = new double[0], frozenAtS = new double[0], volumetricHeat = new double[0], airC = new double[0];
+            GeoScale[] scale = new GeoScale[0];
+
+            int size() {
+                return size;
+            }
+
+            void add(Column c) {
+                add(c.x, c.z, c.topY, c.frozenC, c.slabM, c.frozenAtS, c.volumetricHeat, c.airC, c.scale);
+            }
+
+            void add(int x, int z, int topY, double frozenC, double slabM, double frozenAtS, double volumetricHeat, double airC, GeoScale scale) {
+                if (size == this.x.length) {
+                    int n = Math.max(64, size * 2);
+                    this.x = java.util.Arrays.copyOf(this.x, n);
+                    this.z = java.util.Arrays.copyOf(this.z, n);
+                    this.topY = java.util.Arrays.copyOf(this.topY, n);
+                    this.frozenC = java.util.Arrays.copyOf(this.frozenC, n);
+                    this.slabM = java.util.Arrays.copyOf(this.slabM, n);
+                    this.frozenAtS = java.util.Arrays.copyOf(this.frozenAtS, n);
+                    this.volumetricHeat = java.util.Arrays.copyOf(this.volumetricHeat, n);
+                    this.airC = java.util.Arrays.copyOf(this.airC, n);
+                    this.scale = java.util.Arrays.copyOf(this.scale, n);
+                }
+                int i = size++;
+                this.x[i] = x;
+                this.z[i] = z;
+                this.topY[i] = topY;
+                this.frozenC[i] = frozenC;
+                this.slabM[i] = slabM;
+                this.frozenAtS[i] = frozenAtS;
+                this.volumetricHeat[i] = volumetricHeat;
+                this.airC[i] = airC;
+                this.scale[i] = scale;
+            }
+
+            void clear() {
+                java.util.Arrays.fill(scale, 0, size, null);
+                size = 0;
+            }
+        }
+
+        final Cells cells = new Cells();
+        final Columns columns = new Columns();
         final ArrayList<Vent> vents = new ArrayList<>();
         final ArrayList<Curtain> curtains = new ArrayList<>();
         /** The world's clock when the copy began (s), the ledger's ground diffusivity (m²/s), and the deposits' surface. */
         double clockS, diffusivity;
         LavaConfig surface = new LavaConfig();
+
+        /**
+         * Whether a build may still read the copy: a pass's copy is used again by the next pass once its build is done
+         * ({@link #clear}).
+         */
+        volatile boolean busy;
+
+        /** Empties the copy for the next pass, keeping its arrays. */
+        void clear() {
+            cells.clear();
+            columns.clear();
+            vents.clear();
+            curtains.clear();
+        }
 
         public int cells() {
             return cells.size();
@@ -127,33 +236,36 @@ public final class RadianceSources {
         double[] hl = new double[n], sx0 = new double[n], sz0 = new double[n];
         byte[] en = new byte[n];
         int m = 0;
-        for (Copy.Cell c : copy.cells) {
-            double air = c.airC + Radiance.ZERO_C;
-            double exitance = Radiance.netExitance(c.config.emissivity, Radiance.lavaSurfaceK(c.coreC, c.crustM, c.airC, c.config), air);
+        Copy.Cells cells = copy.cells;
+        for (int i = 0; i < cells.size; i++) {
+            double air = cells.airC[i] + Radiance.ZERO_C;
+            LavaConfig config = cells.config[i];
+            double exitance = Radiance.netExitance(config.emissivity, Radiance.lavaSurfaceK(cells.coreC[i], cells.crustM[i], cells.airC[i], config), air);
             if (!(exitance >= Radiance.Q_FLOOR)) continue;
-            double bm = c.scale.metresPerBlock();
+            double bm = cells.scale[i].metresPerBlock();
             t[m] = CELL;
-            x[m] = c.x + 0.5;
-            y[m] = c.topY;
-            z[m] = c.z + 0.5;
+            x[m] = cells.x[i] + 0.5;
+            y[m] = cells.topY[i];
+            z[m] = cells.z[i] + 0.5;
             ee[m] = exitance;
             a[m] = bm * bm;
-            s[m++] = index(scaleIndex, scaleList, c.scale);
+            s[m++] = index(scaleIndex, scaleList, cells.scale[i]);
         }
         LavaConfig surface = copy.surface;
-        for (Copy.Column c : copy.columns) {
-            double surfaceK = Radiance.depositSurfaceK(c.frozenC, c.slabM, copy.clockS - c.frozenAtS, copy.diffusivity, c.volumetricHeat, c.airC,
-                    surface.emissivity, surface.convectionWPerM2K);
-            double exitance = Radiance.netExitance(surface.emissivity, surfaceK, c.airC + Radiance.ZERO_C);
+        Copy.Columns columns = copy.columns;
+        for (int i = 0; i < columns.size; i++) {
+            double surfaceK = Radiance.depositSurfaceK(columns.frozenC[i], columns.slabM[i], copy.clockS - columns.frozenAtS[i], copy.diffusivity,
+                    columns.volumetricHeat[i], columns.airC[i], surface.emissivity, surface.convectionWPerM2K);
+            double exitance = Radiance.netExitance(surface.emissivity, surfaceK, columns.airC[i] + Radiance.ZERO_C);
             if (!(exitance >= Radiance.Q_FLOOR)) continue;
-            double bm = c.scale.metresPerBlock();
+            double bm = columns.scale[i].metresPerBlock();
             t[m] = COLUMN;
-            x[m] = c.x + 0.5;
-            y[m] = c.topY + 1;
-            z[m] = c.z + 0.5;
+            x[m] = columns.x[i] + 0.5;
+            y[m] = columns.topY[i] + 1;
+            z[m] = columns.z[i] + 0.5;
             ee[m] = exitance;
             a[m] = bm * bm;
-            s[m++] = index(scaleIndex, scaleList, c.scale);
+            s[m++] = index(scaleIndex, scaleList, columns.scale[i]);
         }
         for (Copy.Vent v : copy.vents) {
             double exitance = Radiance.netExitance(surface.emissivity, v.exitK, v.airC + Radiance.ZERO_C);

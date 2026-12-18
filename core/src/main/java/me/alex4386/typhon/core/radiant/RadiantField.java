@@ -261,12 +261,21 @@ public final class RadiantField {
         if (any && pass == null && tick - lastPassTick >= PASS_TICKS) {
             lastPassTick = tick;
             int gen = generation;
-            pass = world.jobs().submit(new SourceCopy().named("radiant sources")
+            // the last pass's copy, once its build is done; a pass cut off before its build keeps its copy busy, and a new one is made
+            RadianceSources.Copy buffer = copyBuffer;
+            if (buffer.busy) copyBuffer = buffer = new RadianceSources.Copy();
+            buffer.clear();
+            buffer.busy = true;
+            pass = world.jobs().submit(new SourceCopy(buffer, passKeys).named("radiant sources")
                     .then(c -> Jobs.offThread(world.workers(), () -> {
-                        long began = System.nanoTime();
-                        RadianceSources built = RadianceSources.build(c);
-                        lastBuildNanos = System.nanoTime() - began;
-                        return built;
+                        try {
+                            long began = System.nanoTime();
+                            RadianceSources built = RadianceSources.build(c);
+                            lastBuildNanos = System.nanoTime() - began;
+                            return built;
+                        } finally {
+                            c.busy = false;
+                        }
                     }))
                     .map(built -> {
                         publish(built, gen);
@@ -278,12 +287,19 @@ public final class RadiantField {
 
     /** Copies and builds the source set now, in one go: for tests and tools. */
     public void passNow() {
-        SourceCopy copy = new SourceCopy();
+        SourceCopy copy = new SourceCopy(new RadianceSources.Copy(), new it.unimi.dsi.fastutil.longs.LongArrayList());
         while (!copy.step(StepBudget.unlimited())) {
             // all of it
         }
         publish(RadianceSources.build(copy.result()), generation);
     }
+
+    /**
+     * The source pass's copy and its key list, used again pass after pass: a pass made a record per hot cell and column and
+     * copied their keys into new arrays (performance, not physics). One pass runs at a time.
+     */
+    private RadianceSources.Copy copyBuffer = new RadianceSources.Copy();
+    private final it.unimi.dsi.fastutil.longs.LongArrayList passKeys = new it.unimi.dsi.fastutil.longs.LongArrayList();
 
     private void publish(RadianceSources built, int gen) {
         if (gen != generation) return;
@@ -700,14 +716,24 @@ public final class RadiantField {
 
     /** Copies the sources in budgeted pieces: the cells by a cursor over a copy of their keys, then the hot columns, then the vents. */
     private final class SourceCopy implements ResumableJob<RadianceSources.Copy> {
-        private final RadianceSources.Copy copy = new RadianceSources.Copy();
+        private final RadianceSources.Copy copy;
         private final LavaField.MoltenRead cell = new LavaField.MoltenRead();
         private final DepositLedger.HotRead hot = new DepositLedger.HotRead();
         private List<LavaField> fields;
         private int phase, field, at;
-        private long[] keys;
+        private it.unimi.dsi.fastutil.longs.LongArrayList keys;
+        private final it.unimi.dsi.fastutil.longs.LongArrayList keyList;
         private boolean done;
         private long nanos, firstTick = Long.MIN_VALUE;
+
+        /**
+         * @param copy emptied: what the pass fills
+         * @param keyList where the keys of the cells and columns are copied, emptied by each phase
+         */
+        SourceCopy(RadianceSources.Copy copy, it.unimi.dsi.fastutil.longs.LongArrayList keyList) {
+            this.copy = copy;
+            this.keyList = keyList;
+        }
 
         @Override
         public boolean step(StepBudget budget) {
@@ -743,14 +769,14 @@ public final class RadiantField {
                                 keys = null;
                                 break;
                             }
-                            keys = fields.get(field).moltenKeys();
+                            keys = keyList;
+                            fields.get(field).moltenKeys(keys);
                             at = 0;
-                            budget.work(1 + keys.length / 256);
-                        } else if (at < keys.length) {
+                            budget.work(1 + keys.size() / 256);
+                        } else if (at < keys.size()) {
                             LavaField f = fields.get(field);
-                            if (f.readMolten(keys[at++], cell) && !cell.wet)
-                                copy.cells.add(new RadianceSources.Copy.Cell(cell.x, cell.z, cell.topY, cell.coreC, cell.crustM, cell.airC, f.scale,
-                                        f.config));
+                            if (f.readMolten(keys.getLong(at++), cell) && !cell.wet)
+                                copy.cells.add(cell.x, cell.z, cell.topY, cell.coreC, cell.crustM, cell.airC, f.scale, f.config);
                             budget.work(1);
                         } else {
                             keys = null;
@@ -759,11 +785,12 @@ public final class RadiantField {
                     }
                     case 2 -> {
                         if (keys == null) {
-                            keys = lava.deposits.hotKeys();
+                            keys = keyList;
+                            lava.deposits.hotKeys(keys);
                             at = 0;
-                            budget.work(1 + keys.length / 256);
-                        } else if (at < keys.length) {
-                            if (lava.deposits.readHot(keys[at++], hot)) column(lava);
+                            budget.work(1 + keys.size() / 256);
+                        } else if (at < keys.size()) {
+                            if (lava.deposits.readHot(keys.getLong(at++), hot)) column(lava);
                             budget.work(1);
                         } else {
                             phase = 3;
@@ -797,8 +824,7 @@ public final class RadiantField {
             if (floor != HostWorld.UNKNOWN && floor > hot.topY) return;
             GeoScale scale = world.scaleAt(hot.x, hot.z);
             if (scale == null) return;
-            copy.columns.add(new RadianceSources.Copy.Column(hot.x, hot.z, hot.topY, hot.frozenC, hot.slabM, hot.frozenAtS, hot.volumetricHeat,
-                    lava.ambientC(hot.x, hot.z), scale));
+            copy.columns.add(hot.x, hot.z, hot.topY, hot.frozenC, hot.slabM, hot.frozenAtS, hot.volumetricHeat, lava.ambientC(hot.x, hot.z), scale);
         }
 
         @Override

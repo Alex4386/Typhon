@@ -1436,6 +1436,15 @@ public final class LavaField {
         return keys;
     }
 
+    /** {@link #moltenKeys()} into a list of the caller's, emptied first: for a cursor that copies them pass after pass. */
+    public void moltenKeys(it.unimi.dsi.fastutil.longs.LongArrayList into) {
+        into.clear();
+        for (int i = 0; i < liveCells; i++) {
+            Cell cell = molten(i);
+            into.add(Keys.column(cell.x, cell.z));
+        }
+    }
+
     /**
      * The molten cell of a column as it stands, without cooling a sleeping one (unlike {@link #thicknessM}
      * and the other readers): reading changes nothing, so a run that reads is bit-identical to one that
