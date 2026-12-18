@@ -5873,6 +5873,34 @@ allocates less by reusing arrays, buffers and objects.
   `GeothermalTest.aHotBodyUnderAWaterTableGrowsItsFeaturesAndTwoRunsAgree`. `:core:longTest`
   and the game tests were not run.
 
+Review fixes (2026-12-19), findings on `18cbea6b` and the rafts step:
+
+- The regional term's cap, (F − 1) σ3′ (step bugs): σ3′ is now the effective weight of the
+  whole rock column over the point.
+  - Below the reference surface (the patch's mean ground) the load the field adds counts the
+    crust from there down only; the ground standing above it is in the topography term. The
+    cap took that load, so it dropped at the reference surface under any high ground. With
+    a water table in the edifice it went to 0 there.
+  - The cap now adds the cell's column between the reference and its own surface
+    (`StressField.overburdenPa`). It is continuous across the reference surface.
+  - Test: `StressFieldTest.theHeldRegionalStressIsContinuousAcrossTheReferenceSurface`
+    (fails with the old cap).
+- The cap's friction is the residual at most the peak friction, as for a quake's stress drop
+  (`Seismicity.regional`). A residual set above the peak let the shallow ground stand past
+  failure again. Test: `SeismicityTest.theRegionalTermIsHeldAtNoMoreThanThePeakFriction`.
+- `settings.md`: `stress.residualFriction` now says it sets how much of the regional term
+  the ground holds.
+- Rafts:
+  - The save wrote every parcel's tree in one call. It is now written in pieces within the
+    save's budget (`Rafts.beginSave`, `saveSome`, a phase of `SaveJob`). A parcel that would
+    change or go before its piece is written first, so the save holds the parcels as they
+    were when it began. Test: `RaftsTest.aSaveInPiecesIsTheParcelsWhenItBegan`.
+  - An offer (tephra, bombs, PDC) charges the caller's budget with its index work and the
+    merges it sets off. Past `MAX_PARCELS` the walk over every parcel is counted too. Test:
+    `RaftsTest.pastTheMemoryBoundAnOfferIsChargedItsWalkOverTheParcels`.
+- `WorldRuntime`: the displays' budget is worked out after the rafts' display and the
+  radiant pass, not before them.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
