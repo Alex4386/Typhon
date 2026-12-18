@@ -138,6 +138,17 @@ public final class StoreIo implements AutoCloseable {
     }
 
     /**
+     * {@link #pending} for a file: nothing is inside a file, so only an operation on it or on a folder it
+     * is in bears on it, and those are looked up, not every queued path compared. A save asks this for
+     * each file still in flight: compared with the whole queue, that took milliseconds.
+     */
+    public boolean pendingFile(Path file) {
+        if (queued.get() == 0) return false;
+        for (Path p = file; p != null; p = p.getParent()) if (pending.containsKey(p)) return true;
+        return false;
+    }
+
+    /**
      * Waits for the operations queued for this path, a folder it is in or something inside it, and
      * only those: the writer runs them in order, so the last queued on each such path is enough.
      */

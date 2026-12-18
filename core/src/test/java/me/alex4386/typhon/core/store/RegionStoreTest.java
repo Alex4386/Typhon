@@ -508,6 +508,35 @@ class RegionStoreTest {
     }
 
     @Test
+    void aFileIsPendingWhileItOrAFolderItIsInIsQueued() throws Exception {
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1),
+                release = new java.util.concurrent.CountDownLatch(1);
+        Path slow = dir.resolve("slow.bin"), other = dir.resolve("other.bin"), inGone = dir.resolve("gone/r.bin");
+        try (StoreIo threaded = StoreIo.threaded("typhon-store-test", (level, message) -> log.add(message))) {
+            threaded.write(slow, () -> {
+                started.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    throw new IOException(e);
+                }
+                return new byte[] {1};
+            });
+            assertTrue(started.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            threaded.delete(dir.resolve("gone"));
+            for (Path file : new Path[] {slow, other, inGone}) assertEquals(threaded.pending(file), threaded.pendingFile(file), file.toString());
+            assertTrue(threaded.pendingFile(slow));
+            assertTrue(threaded.pendingFile(inGone), "a file in a folder whose deletion is queued");
+            assertFalse(threaded.pendingFile(other));
+            release.countDown();
+            threaded.await(dir);
+            assertFalse(threaded.pendingFile(slow));
+            assertFalse(threaded.pendingFile(inGone));
+        }
+        assertTrue(log.isEmpty(), log.toString());
+    }
+
+    @Test
     void theWriterThreadWritesInOrderAndReadsSeeWhatWasQueued() throws IOException {
         CellLayer layer = new CellLayer();
         try (StoreIo threaded = StoreIo.threaded("typhon-store-test", (level, message) -> log.add(message))) {

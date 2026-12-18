@@ -410,7 +410,7 @@ public final class LayerStore<R> {
                 e.getValue().touchedNanos = now;
             }
             if (now - e.getValue().touchedNanos < idleNanos || layer.keep(e.getValue().region)
-                    || io.pending(file(e.getLongKey()))) continue;
+                    || io.pendingFile(file(e.getLongKey()))) continue;
             idle.add(e.getLongKey());
         }
         takeFailed();
@@ -536,7 +536,7 @@ public final class LayerStore<R> {
     /** Whether the region's file has an operation queued that this layer knows the outcome of. */
     private boolean queuedFile(long regionKey, Path file) {
         if (!inFlight.containsKey(regionKey)) return false;
-        if (io.pending(file)) return true;
+        if (io.pendingFile(file)) return true;
         inFlight.remove(regionKey);
         return false;
     }
@@ -576,7 +576,7 @@ public final class LayerStore<R> {
         takeFailed();
         saveIndex();
         // files the writer has settled since are read from disk again
-        if (!inFlight.isEmpty()) inFlight.long2ObjectEntrySet().removeIf(x -> !io.pending(file(x.getLongKey())));
+        if (!inFlight.isEmpty()) inFlight.long2ObjectEntrySet().removeIf(x -> !io.pendingFile(file(x.getLongKey())));
         saving = dirty.toLongArray();
         savingAt = 0;
         dirty.clear();
