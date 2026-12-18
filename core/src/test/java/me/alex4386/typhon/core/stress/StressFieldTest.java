@@ -36,6 +36,31 @@ class StressFieldTest {
         assertEquals(1, Math.abs(vectors[0] * Math.cos(azimuth) - vectors[1] * Math.sin(azimuth)), 1e-9);
     }
 
+    /**
+     * Under ground standing 1 km above the patch's mean surface, the rock over a point weighs the same
+     * just above and just below the reference surface: what of the regional term the ground holds does
+     * not drop there, with a water table inside the high ground.
+     */
+    @Test
+    void theHeldRegionalStressIsContinuousAcrossTheReferenceSurface() {
+        StressField f = new StressField(CrustColumn.uniform(0, BlockKind.ROCK), 3e9, 0.25, 10);
+        f.surface(0, 0, 2, 1, new double[] {1000, 0});
+        double reference = 500, table = reference + 300;
+        f.pore((x, elevation, z) -> PorePressure.pressurePa(elevation, table, 20));
+        double above = heldRegional(f, 8, reference + 1, 8), below = heldRegional(f, 8, reference - 100, 8);
+        assertEquals(20e6, above, 1e-3 * 20e6);
+        assertEquals(20e6, below, 1e-3 * 20e6, "100 m under the reference surface, 1.1 km of rock above");
+    }
+
+    /** The part of σ_ee + σ_nn the regional term adds at a point, with sliding friction 0.6. */
+    private static double heldRegional(StressField f, double x, double elevationM, double z) {
+        f.regional(0, 0, 0.6);
+        StressTensor without = f.at(x, elevationM, z);
+        f.regional(0, 20e6, 0.6);
+        StressTensor with = f.at(x, elevationM, z);
+        return -((with.ee + with.nn) - (without.ee + without.nn));
+    }
+
     @Test
     void porePressureIsHydrostaticAndBoilsAtTheSaturationPressure() {
         assertEquals(0, PorePressure.pressurePa(10, 5, 20), 0, "above the table");

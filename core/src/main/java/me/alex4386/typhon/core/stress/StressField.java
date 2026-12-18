@@ -339,8 +339,10 @@ public final class StressField {
         if (elevationM < referenceM) topography(e, n, referenceM - elevationM, s);
         out.porePa = pore.pressurePa(x, elevationM, z);
         if (differentialPa != 0) {
-            // what the ground holds of it: frictional equilibrium on planes at sliding friction (see regional)
-            double held = Math.min(differentialPa, Math.max(0, (heldRatio - 1) * (load - out.porePa)));
+            // what the ground holds of it: frictional equilibrium on planes at sliding friction (see regional),
+            // on the whole rock column over the point (below the reference surface the ground above it is not in load)
+            double over = overburdenPa(x, elevationM, z, load);
+            double held = Math.min(differentialPa, Math.max(0, (heldRatio - 1) * (over - out.porePa)));
             // the azimuth runs from +x towards +z: east and −north
             double he = Math.cos(azimuthRad), hn = -Math.sin(azimuthRad);
             s.ee -= held * he * he;
@@ -378,6 +380,19 @@ public final class StressField {
         if (elevationM < referenceM) return lithostaticPa(elevationM);
         double local = surfaceAt(x, z);
         return crust.densityAt(local) * GRAVITY * Math.max(0, local - elevationM);
+    }
+
+    /**
+     * The weight of the rock over a point, from the local surface down (Pa). Below the reference
+     * surface {@code load} ({@link #lithostaticPa(double, double, double)}) counts only the crust from
+     * the reference surface down, as the topography term carries the rest; this adds the column of the
+     * cell between the reference and its own surface (less where the cell stands below the reference),
+     * so it is continuous across the reference surface.
+     */
+    private double overburdenPa(double x, double elevationM, double z, double load) {
+        if (elevationM >= referenceM) return load;
+        double local = surfaceAt(x, z);
+        return Math.max(0, load + crust.densityAt(local) * GRAVITY * (local - referenceM));
     }
 
     /** Weight of the crust from the reference surface down to an elevation (Pa); the top layer's density above the column's top. */
