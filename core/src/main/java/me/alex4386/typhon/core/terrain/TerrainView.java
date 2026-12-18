@@ -2,7 +2,7 @@ package me.alex4386.typhon.core.terrain;
 
 import me.alex4386.typhon.core.platform.Keys;
 
-import java.util.Map;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 
 /**
  * What the terrain model says over a set of tiles. {@link Terrain#snapshot} gives one over the tiles
@@ -16,9 +16,10 @@ public class TerrainView {
     /** No column (a spill point that does not exist). */
     public static final long NONE = Long.MIN_VALUE;
 
-    final Map<Long, TerrainTile> tiles;
+    /** Unboxed: a solver looks a tile up per column (performance, not physics). */
+    final Long2ObjectOpenHashMap<TerrainTile> tiles;
 
-    TerrainView(Map<Long, TerrainTile> tiles) {
+    TerrainView(Long2ObjectOpenHashMap<TerrainTile> tiles) {
         this.tiles = tiles;
     }
 

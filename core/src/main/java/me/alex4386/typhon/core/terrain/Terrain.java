@@ -10,15 +10,12 @@ import me.alex4386.typhon.core.platform.Keys;
 import it.unimi.dsi.fastutil.longs.Long2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Iterator;
-import java.util.LinkedHashSet;
-import java.util.Map;
 import java.util.function.IntBinaryOperator;
 
 import static me.alex4386.typhon.core.terrain.TerrainMath.DX;
@@ -84,12 +81,16 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
     private IntBinaryOperator generator = (x, z) -> HostWorld.UNKNOWN;
     private IntBinaryOperator datum = (x, z) -> 0;
 
-    /** Generator heights by surface-model cell, per 256-block region: they come from the seed and never change. */
-    private final HashMap<Long, short[]> generated = new HashMap<>();
+    /**
+     * Generator heights by surface-model cell, per 256-block region: they come from the seed and never change. This map and
+     * the sets of tiles are unboxed: a boxed key was made on every look-up, and column keys fell into a few buckets of a
+     * {@code HashMap}, whose tree bins asked the key's class for its interfaces (performance, not physics).
+     */
+    private final Long2ObjectOpenHashMap<short[]> generated = new Long2ObjectOpenHashMap<>();
     /** Tiles asked for and not built yet, in the order asked. */
-    private final LinkedHashSet<Long> wanted = new LinkedHashSet<>();
+    private final LongLinkedOpenHashSet wanted = new LongLinkedOpenHashSet();
     /** Tiles being built or built and waiting for a round. */
-    private final HashSet<Long> coming = new HashSet<>();
+    private final LongOpenHashSet coming = new LongOpenHashSet();
     private TerrainTile building;
     private int buildNext;
     private final ArrayList<TerrainTile> built = new ArrayList<>();
@@ -112,6 +113,11 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
     private static final long NO_CHANGE = Long.MIN_VALUE;
 
     private Round round;
+    /**
+     * The sets of finished rounds, cleared, for the next round: a round's sets grew from a few slots to hundreds of
+     * thousands of columns again in every round (performance, not physics).
+     */
+    private final ArrayList<LongSet> spareSets = new ArrayList<>();
     private int units;
     private byte lastSource;
 
@@ -120,7 +126,7 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
 
     /** @param surface the surface model of the world: observed heights, and the estimate */
     public Terrain(SurfaceModel surface) {
-        super(new HashMap<>());
+        super(new Long2ObjectOpenHashMap<>());
         this.surface = surface;
     }
 
@@ -157,7 +163,7 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
 
     /** A consistent view of the tiles as they are now, for a solver on another thread. */
     public TerrainView snapshot() {
-        return new TerrainView(Map.copyOf(tiles));
+        return new TerrainView(new Long2ObjectOpenHashMap<>(tiles));
     }
 
     /**
@@ -387,15 +393,14 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
         while (!budget.spent()) {
             if (building == null) {
                 if (wanted.isEmpty()) return;
-                Iterator<Long> it = wanted.iterator();
-                long k = it.next();
+                long k = wanted.firstLong();
                 int tx = (int) (k >> 32), tz = (int) k;
                 int x0 = tx << SHIFT, z0 = tz << SHIFT, x1 = x0 + TerrainTile.SIZE + SurfaceModel.CELL, z1 = z0 + TerrainTile.SIZE + SurfaceModel.CELL;
                 x0 -= SurfaceModel.CELL;
                 z0 -= SurfaceModel.CELL;
                 // what the surface model knows there must not be waiting on the disk: its read starts now, the tile waits a tick
                 if (surface.onDisk(x0, z0) | surface.onDisk(x1, z0) | surface.onDisk(x0, z1) | surface.onDisk(x1, z1)) return;
-                it.remove();
+                wanted.removeFirstLong();
                 coming.add(k);
                 building = new TerrainTile(tx, tz);
                 buildNext = 0;
@@ -439,7 +444,9 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
 
     /** One update: the changes taken when it began, worked in on copies of the tiles, published at once at the end. */
     private final class Round {
-        final HashMap<Long, TerrainTile> working = new HashMap<>();
+        /** The sets this round took ({@link #set}), given back when it is published. */
+        private final ArrayList<LongSet> sets = new ArrayList<>();
+        final Long2ObjectOpenHashMap<TerrainTile> working = new Long2ObjectOpenHashMap<>();
         private final ArrayList<TerrainTile> fresh;
         /** The heights changed before the round began, taken whole: copied out, a large round's stalled its first step. */
         private final Long2LongLinkedOpenHashMap before;
@@ -447,24 +454,24 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
         private final ArrayList<Long2LongLinkedOpenHashMap> earlier = new ArrayList<>();
         private int earlierAt;
         private ObjectIterator<Long2LongMap.Entry> changes;
-        private final LongSet newTiles = new LongSet();
+        private final LongSet newTiles = set();
         /** Columns whose height, source or place at the edge changed, or that are new. */
-        private final LongSet changed = new LongSet();
+        private final LongSet changed = set();
         /** Columns that lost their filled height (the changed ones and what drained through them). */
-        private final LongSet invalid = new LongSet();
+        private final LongSet invalid = set();
         /** Columns whose filled height was written, with the value they had. */
-        private final LongSet touched = new LongSet();
+        private final LongSet touched = set();
         private float[] oldFilled = new float[64];
-        private final LongSet seeded = new LongSet();
+        private final LongSet seeded = set();
         private final FloatHeap heap = new FloatHeap();
-        private final LongSet near = new LongSet(), done = new LongSet(), flatChanged = new LongSet();
-        private final LongSet comp = new LongSet();
+        private final LongSet near = set(), done = set(), flatChanged = set();
+        private final LongSet comp = set();
         private int[] compDist = new int[64], queue = new int[64];
         private int compPhase, compAt, queueHead, queueTail;
-        private final LongSet dirs = new LongSet();
+        private final LongSet dirs = set();
         private byte[] newD8 = new byte[64];
         private float[] newDinf = new float[64];
-        private final LongSet moved = new LongSet(), dirty = new LongSet(), labels = new LongSet();
+        private final LongSet moved = set(), dirty = set(), labels = set();
         private int[] indegree, ready;
         private int readyHead, readyTail;
         private long walk = NONE;
@@ -498,6 +505,13 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
 
         int size() {
             return invalid.size() + dirty.size() + labels.size();
+        }
+
+        /** An empty set: a finished round's if there is one. */
+        private LongSet set() {
+            LongSet set = spareSets.isEmpty() ? new LongSet() : spareSets.removeLast();
+            sets.add(set);
+            return set;
         }
 
         // -- cells --
@@ -590,6 +604,10 @@ public final class Terrain extends TerrainView implements Engine, SurfaceModel.L
                         for (TerrainTile t : working.values()) t.published = true;
                         tiles.putAll(working);
                         cellsWorked += invalid.size() + dirty.size() + labels.size();
+                        for (LongSet set : sets) {
+                            set.clear();
+                            spareSets.add(set);
+                        }
                         return true;
                     }
                     default -> throw new IllegalStateException("phase " + phase);
