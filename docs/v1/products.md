@@ -5120,6 +5120,63 @@ As built, drift-flux (2026-12-17): the gas that rises through the conduit's magm
   not repeat", 0 explosions, the table at the vent 60 m. No overrun reported before it.
 - Thresholds: the rows marked "drift-flux" in `docs/ai/subsurface-design.md` 2.12.
 
+As built, maar-level (2026-12-19): the magma's level in the conduit.
+
+- Owner decision: a slow vent makes no maar because its magma holds the groundwater out. When
+  the supply falls below what the conduit drains, the column's top drops under the vent (the
+  conduit's head falls). Above it the conduit is open: groundwater at its hydrostatic head
+  flows in against the gas's pressure only and meets the magma at its level.
+- Papers (D39):
+  - White & Ross 2011 (accepted manuscript, open on the INRS repository, read in full):
+    the feeder dyke's top meets the groundwater; low, unsteady supply goes with maar phases;
+    high supply fills the crater and turns the eruption magmatic. No pressure balance.
+  - Lorenz 2003 (read before) says the same; no values.
+  - Lorenz 1986 and Valentine & White 2012: still no open copy (REQUESTS.md, **verify**).
+- The law:
+  - The level comes from the head balance: the feed holds a column whose weight and wall
+    friction take up its pressure over the vent's.
+  - A flowing conduit's lumped balance has the column reach the vent: level 0.
+  - A conduit that does not flow stands (P_feed − P_vent) / ρ g high: its level is that
+    column's top (`ConduitPressure.levelM`).
+  - Over the level the conduit is at the vent's pressure (the gas's, flag). Water there flows
+    in as into an open hole (`Aquifer.weight` already gave that).
+  - Water that flows in over the level meets the magma at the level (`ConduitPressure.meetsAtM`).
+    The inflow's mean depth (`Aquifer.inflow`), and so the mixing pressure and the rows the
+    work is owed to (`Plumbing.groundBands`), follow it.
+- A flowing conduit's output is unchanged: its level is the vent.
+- Tests: `ConduitAquiferTest`: the level of a standing column, L (1 − ρc / ρ) at the
+  lithostatic feed; over it an open hole's inflow, meeting the magma at the level; a lower
+  head takes more water; a flowing conduit's level is 0.
+- `MaarLandformTest` (long) still fails its first assertion. Not changed. Groundwater run:
+  0 explosions, a spire 272 m high. Standing-water run: 0 explosions, liquid water 3.9 kg
+  per kg of solids.
+- Why, in numbers (the groundwater run's vent):
+  - Pipe 10 m in radius, 5.1 km long. Basalt 2697 kg/m³, 153 Pa s, 0.5 wt% water; the crust
+    over it 2632 kg/m³ on average. The magma is the denser.
+  - At the feed's own pressure (overpressure 0) the column would stand L (1 − ρc / ρ) = 122 m
+    under the vent. Nothing would erupt.
+  - The manual hold holds the feed at the pressure that carries the asked 0.05 m³/s:
+    +3.229 MPa, which is (ρ − ρc) g L plus the wall friction. The friction at 0.61 mm/s is
+    8 η u / r² = 7.5e-3 Pa/m, 38 Pa over the conduit: the head stands 1.4 mm over the vent.
+  - So under the hold the supply always equals what the conduit drains, and the level is the
+    vent. Dropping it by 1 m would raise the drive by ρ g × 1 m = 26 kPa, about 700 times
+    the friction: the flux would follow, not the level.
+  - Even with the level under the vent, the water meets the magma at the gas's pressure.
+    MagmaWater's peak conversion there: 0 at 0.101 MPa (the air's), 3.5 % at 0.2 MPa (the
+    tick guard's block of water). At 1 MPa it is 10.9 %. The water would take little or no
+    magma, so no band would owe an explosion.
+- Owner decisions:
+  - Whether a manual hold should let its body's head fall: hold the supply, not the
+    pressure that makes the column reach the vent. Under the hold the level stays at the vent.
+  - What confines the mix at the level. An open conduit's gas is at the vent's pressure,
+    where the water does no work. An open hole under the table floods: water standing over the
+    magma up to the table would confine it at ρw g (h − t), about 1 MPa for the 122 m level
+    under an 18.5 m table. Diatreme fill over the level would confine it by its weight
+    (Valentine et al. 2017: the fill is itself an aquifer). Neither is built.
+- Tick guard `maar` (run alone, ceilings unchanged): fails its own check, "the explosions did
+  not repeat", 0 explosions, the table at the vent 40 m. No overrun reported before it.
+- Thresholds: the row marked "maar-level" in `docs/ai/subsurface-design.md` 2.12.
+
 ### P15: Surtseyan and submarine eruptions, pumice rafts
 
 - Goal: eruptions through water, and what floats.

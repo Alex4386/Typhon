@@ -31,8 +31,12 @@ package me.alex4386.typhon.core.physics;
  * The lumped balance takes the coherent magma bubble-free; with its bubbles the profile hung from the vent stays under the
  * feed's pressure at the base (flag). Below the last point it is the feed's pressure.
  *
- * <p>A conduit that does not flow holds a static, bubble-free column on its feed; over the top of that column the conduit
- * is open to the vent's pressure (flag).
+ * <p>The magma's level, the top of its column, comes from the head balance: the feed holds a column whose weight and wall
+ * friction take up its pressure over the vent's. A flowing conduit's lumped balance has that column reach the vent: its
+ * level is the vent. A conduit that does not flow holds a static, bubble-free column on its feed; where the feed's head is
+ * under the vent, the column's top stands at the depth the head puts it, and over it the conduit is open to the vent's
+ * pressure: the gas's (flag: an open conduit, its gas at the vent's pressure). Water that flows in above the level falls to
+ * the magma and meets it there ({@link #meetsAtM}).
  */
 public final class ConduitPressure {
     /**
@@ -42,12 +46,13 @@ public final class ConduitPressure {
     static final int STEPS = 64;
 
     private final double[] depthM, pressurePa;
-    private final double feedPa;
+    private final double feedPa, levelM;
 
-    private ConduitPressure(double[] depthM, double[] pressurePa, double feedPa) {
+    private ConduitPressure(double[] depthM, double[] pressurePa, double feedPa, double levelM) {
         this.depthM = depthM;
         this.pressurePa = pressurePa;
         this.feedPa = feedPa;
+        this.levelM = levelM;
     }
 
     /**
@@ -93,14 +98,18 @@ public final class ConduitPressure {
             d[i + 1] = next;
             p[i + 1] = at + h * gradient(half, frictionPaPerM, densityKgPerM3, waterWt, rtJPerKg, fragmentationPorosity, gas, g);
         }
-        return new ConduitPressure(d, p, feedPa);
+        return new ConduitPressure(d, p, feedPa, 0);
     }
 
-    /** A conduit that does not flow: its feed holds a bubble-free column up from the base; over it the vent's pressure. */
+    /**
+     * A conduit that does not flow: its feed holds a bubble-free column up from the base, (P_feed − P_vent) / ρ g high; its
+     * level is the depth of that column's top (0 where the head reaches the vent, the conduit's length where the feed holds
+     * none). Over it the vent's pressure.
+     */
     static ConduitPressure standing(double ventPa, double feedPa, double lengthM, double densityKgPerM3) {
         double column = Math.max(0, (feedPa - ventPa) / (densityKgPerM3 * Magma.GRAVITY)), level = Math.max(0, lengthM - column);
-        if (level >= lengthM) return new ConduitPressure(new double[] {0, lengthM}, new double[] {ventPa, ventPa}, feedPa);
-        return new ConduitPressure(new double[] {0, level, lengthM}, new double[] {ventPa, ventPa, feedPa}, feedPa);
+        if (level >= lengthM) return new ConduitPressure(new double[] {0, lengthM}, new double[] {ventPa, ventPa}, feedPa, lengthM);
+        return new ConduitPressure(new double[] {0, level, lengthM}, new double[] {ventPa, ventPa, feedPa}, feedPa, level);
     }
 
     private static double gradient(double pressurePa, double friction, double density, double waterWt, double rt, double maxPorosity, Gas gas,
@@ -149,5 +158,18 @@ public final class ConduitPressure {
     /** The pressure at the vent (Pa). */
     public double ventPa() {
         return pressurePa[0];
+    }
+
+    /** The depth of the magma's level below the vent (m): the top of its column, 0 where it reaches the vent. */
+    public double levelM() {
+        return levelM;
+    }
+
+    /**
+     * The depth where water flowing in at {@code depth} meets the magma (m): there, where the magma stands; at the level where
+     * it flows in above it, into the open conduit (flag: it falls to the magma, none is held on the way).
+     */
+    public double meetsAtM(double depth) {
+        return Math.max(depth, levelM);
     }
 }

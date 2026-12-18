@@ -3186,7 +3186,7 @@ public final class Plumbing {
     /**
      * The water's work on a wet conduit's magma ({@link VentOutput#wetWorkW} over the step) is owed by
      * depth band, one block row each. The standing water's share goes to the band at the vent; the
-     * aquifer's to the bands it flows in at, by each sample's part of Hvorslev's inflow at the magma's
+     * aquifer's to the bands where it meets the magma, by each sample's part of Hvorslev's inflow at the magma's
      * pressure ({@link me.alex4386.typhon.core.physics.Aquifer#weight}), or where none is known to the
      * depth of the inflow, else the middle of the conduit. A band fires each time it owes one explosion's
      * energy ({@link ExplosionCrater#eventEnergyJ}): nothing is drawn.
@@ -3207,8 +3207,9 @@ public final class Plumbing {
 
     /**
      * Shares the groundwater's part of the work out over the bands of a conduit by the inflow each takes: each sample of the
-     * ground ({@link VentEnvironment#aquifer}) by its part of the inflow at the magma's pressure, into the block row it lies
-     * in. The pressure is the conduit's at the end of the step (flag: its sub-steps each had their own).
+     * ground ({@link VentEnvironment#aquifer}) by its part of the inflow at the magma's pressure, into the block row where its
+     * water meets the magma: the sample's own, or the magma's level where the sample lies over it. The pressure is the
+     * conduit's at the end of the step (flag: its sub-steps each had their own).
      */
     private void groundBands(ConduitState c, WetBlasts w, double joules, VentEnvironment env, ScaleDomain domain) {
         me.alex4386.typhon.core.settings.GeoScale scale = domain.scale;
@@ -3224,7 +3225,7 @@ public final class Plumbing {
             if (sum > 0) {
                 for (int i = 0; i < n; i++) {
                     if (!(bandInflow[i] > 0)) continue;
-                    int y = (int) Math.floor(scale.yAtElevation(groundM - ground.depthM()[i]));
+                    int y = (int) Math.floor(scale.yAtElevation(groundM - magma.meetsAtM(ground.depthM()[i])));
                     w.accrue(Math.clamp(y, bottom, c.ventY), joules * (bandInflow[i] / sum));
                 }
                 return;

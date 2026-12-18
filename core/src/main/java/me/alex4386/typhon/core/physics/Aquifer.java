@@ -12,6 +12,9 @@ import java.util.Arrays;
  * F(L) / L times the sum of K Δh dz over the samples that take water, L their summed length (flag: the shape factor of one
  * cylinder over samples that need not be next to each other).
  *
+ * <p>Over the magma's level ({@link ConduitPressure#levelM}) the conduit is open: the water there flows in against the gas's
+ * pressure only, and meets the magma at its level.
+ *
  * <p>An open conduit, its pressure the air's all the way down, takes what {@link #openInflowKgPerS} gives.
  *
  * @param depthM depth below the vent of each sample's middle (m)
@@ -31,7 +34,8 @@ public record Aquifer(double[] depthM, double[] lengthM, double[] conductivityMP
 
     /**
      * The water flowing into a conduit of radius {@code radiusM} whose magma stands at {@code magma}, and the depth where it
-     * meets the magma: the mean of the samples' depths by what each lets in. The air over the vent is at {@code airPa}.
+     * meets the magma: the mean by what each sample lets in of where its water meets it ({@link ConduitPressure#meetsAtM}: at
+     * the sample, or at the magma's level where the sample lies over it). The air over the vent is at {@code airPa}.
      */
     public Inflow inflow(ConduitPressure magma, double radiusM, double airPa, double waterDensity) {
         if (!(radiusM > 0)) return Inflow.NONE;
@@ -41,7 +45,7 @@ public record Aquifer(double[] depthM, double[] lengthM, double[] conductivityMP
             if (!(w > 0)) continue;
             sum += w;
             length += lengthM[i];
-            depth += w * depthM[i];
+            depth += w * (magma == null ? depthM[i] : magma.meetsAtM(depthM[i]));
         }
         if (!(sum > 0)) return Inflow.NONE;
         return new Inflow(shapePerLength(length, radiusM) * sum / Magma.GRAVITY, depth / sum);

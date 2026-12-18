@@ -147,6 +147,50 @@ class ConduitAquiferTest {
      * The groundwater mixes with the magma at the magma's own pressure where it flows in, not at the rock's: no more than the
      * water's own head there, since it flows in only where its pressure is over the magma's.
      */
+    /**
+     * The magma's level from the head balance: a feed whose head is under the vent holds a static column, (P_feed − P_vent) /
+     * ρ g high. Over its top the conduit is open: the water there flows in against the vent's pressure alone, as into an open
+     * hole, and meets the magma at its level. A flowing conduit's column reaches the vent.
+     */
+    @Test
+    void overTheMagmasLevelTheWaterFlowsInAsIntoAnOpenHoleAndMeetsTheMagmaThere() {
+        double length = 1000, r = 2;
+        Magma m = new Magma(50, 1150, 0.5, 0.05);
+        double crust = m.density() - 100;
+        ConduitInput in = new ConduitInput(length, r, crust, C);
+        Aquifer ground = ground(10, length, 1e-5);
+        VentEnvironment env = VentEnvironment.DRY.withAquifer(ground, 0, Double.NaN);
+        double ambient = C.atmosphericPressurePa;
+
+        // at the lithostatic feed the denser magma stands under the vent: L (1 − ρc / ρ)
+        ConduitPressure p = Conduit.pressure(in, m, 0, env);
+        double level = length * (1 - crust / m.density());
+        assertEquals(level, p.levelM(), 1e-9 * level);
+        assertEquals(0, Conduit.solve(in, m, 0, env).massRateKgPerS, "it does not flow");
+        int over = 0;
+        for (int i = 0; i < ground.size(); i++) {
+            double d = ground.depthM()[i];
+            if (d >= level) continue;
+            over++;
+            assertEquals(ground.weight(i, null, ambient, RHO_W), ground.weight(i, p, ambient, RHO_W), "over the level, at " + d + " m: an open hole");
+            assertEquals(p.levelM(), p.meetsAtM(d), "its water meets the magma at the level");
+        }
+        assertTrue(over > 0, "the level lies under some of the aquifer");
+        Aquifer.Inflow q = ground.inflow(p, r, ambient, RHO_W);
+        assertTrue(q.kgPerS() > 0);
+        assertTrue(q.depthM() >= p.levelM(), "the water meets the magma at or under its level: " + q.depthM() + " m against " + level + " m");
+
+        // the feed's head falls: the level falls with it, and more of the aquifer lies over it
+        ConduitPressure lower = Conduit.pressure(in, m, -m.density() * Magma.GRAVITY * 100, env);
+        assertEquals(p.levelM() + 100, lower.levelM(), 1e-6);
+        assertTrue(ground.inflow(lower, r, ambient, RHO_W).kgPerS() > q.kgPerS(), "a lower level takes more water");
+
+        // overpressured, it flows: the column reaches the vent
+        ConduitPressure flowing = Conduit.pressure(in, m, 1e7, env);
+        assertTrue(Conduit.solve(in, m, 1e7, env).massRateKgPerS > 0);
+        assertEquals(0, flowing.levelM());
+    }
+
     @Test
     void theGroundwaterMixesAtTheMagmasPressureWhereItEnters() {
         double length = 3000;
