@@ -1872,7 +1872,8 @@ public final class Groundwater implements Engine, Hydrothermal.Water, Hydrotherm
             p.budget.springKg += seeped * WATER_DENSITY * p.areaM2;
         }
         // the hydrothermal pass of the same span, chunk by chunk within the budget: the step is done when its last chunk is
-        Sweep w = new Sweep(p, t1, span, java.util.Arrays.copyOf(before, cells));
+        // the heads before the step, as they are: no patch steps (and fills them again) until this pass is done (performance, not physics)
+        Sweep w = new Sweep(p, t1, span, before);
         // the heads are at t1 now: were the patch saved before its pass ends, it would not step them again
         p.lastStepS = t1;
         sweep = w;
