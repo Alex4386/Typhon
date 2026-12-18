@@ -104,58 +104,150 @@ final class LavaCells implements RegionLayer<LavaCells.Region> {
 
     @Override
     public void write(Region region, DataOutput out) throws IOException {
-        // frozen cells first, in the order they froze: a column's rock is written oldest first
-        ArrayList<Pending> all = new ArrayList<>(region.cells.size() + region.pendingCount);
-        for (Cell cell : region.cells) all.add(new Pending(cell, cell.field.volcano, cell.field.id, cell.below != null));
-        for (ArrayList<Pending> list : region.pending.values()) all.addAll(list);
-        all.sort(ORDER);
+        Pieces pieces = new Pieces(region);
+        pieces.step(me.alex4386.typhon.core.job.StepBudget.unlimited());
+        pieces.payload().write(out);
+    }
 
-        ArrayList<Pending> fields = new ArrayList<>();
-        int[] fieldOf = new int[all.size()];
-        for (int i = 0; i < all.size(); i++) {
-            Pending p = all.get(i);
-            int f = 0;
-            while (f < fields.size() && !(fields.get(f).volcano == p.volcano && fields.get(f).field.equals(p.field))) f++;
-            if (f == fields.size()) fields.add(p);
-            fieldOf[i] = f;
+    /**
+     * A region of a wide lava field holds tens of thousands of cells: serialised whole, its snapshot
+     * stalled the save's tick by milliseconds. It is taken a cell at a time instead. The world's thread
+     * only copies each cell's state into a page; the writer sorts them and writes the file
+     * ({@link #write}'s format).
+     */
+    @Override
+    public SnapshotPieces snapshotInPieces(Region region) {
+        return new Pieces(region);
+    }
+
+    /** A region taken a cell at a time ({@link #snapshotInPieces}); {@link #write} takes it whole the same way. */
+    private static final class Pieces implements SnapshotPieces {
+        /** The cells of registered fields and those read from disk, as they were when the save took the region. */
+        private final Cell[] cells;
+        private final Pending[] pending;
+        private int at;
+        /** Each cell's record, without its field: written into {@link #page} from {@link #start}. */
+        private final me.alex4386.typhon.core.store.ByteSink page = new me.alex4386.typhon.core.store.ByteSink(1 << 14);
+        private final int[] start;
+        /** Each cell's sort key ({@link #ORDER}) and field, the field by the order this snapshot met them in. */
+        private final long[] key;
+        private final int[] field;
+        private final java.util.ArrayList<Pending> fields = new java.util.ArrayList<>();
+        private final java.util.HashMap<FieldKey, Integer> fieldIndex = new java.util.HashMap<>();
+
+        private record FieldKey(long volcano, String field) {}
+
+        Pieces(Region region) {
+            cells = region.cells.toArray(new Cell[0]);
+            java.util.ArrayList<Pending> read = new java.util.ArrayList<>(region.pendingCount);
+            for (ArrayList<Pending> list : region.pending.values()) read.addAll(list);
+            pending = read.toArray(new Pending[0]);
+            int n = cells.length + pending.length;
+            start = new int[n + 1];
+            key = new long[n];
+            field = new int[n];
         }
-        out.writeShort(fields.size());
-        for (Pending f : fields) {
-            out.writeLong(f.volcano);
-            out.writeUTF(f.field);
-        }
-        out.writeInt(all.size());
-        for (int i = 0; i < all.size(); i++) {
-            Pending p = all.get(i);
-            Cell c = p.cell;
-            out.writeShort(fieldOf[i]);
-            out.writeByte(c.x);
-            out.writeByte(c.z);
-            out.writeInt(c.base);
-            out.writeInt(c.water);
-            out.writeInt(c.shown);
-            out.writeInt(c.rock);
-            out.writeByte((c.shownKind == BlockKind.MOLTEN_CRUST ? FLAG_CRUST : 0) | (c.vent ? FLAG_VENT : 0)
-                    | (p.stacked ? FLAG_STACKED : 0));
-            out.writeDouble(c.veneer);
-            out.writeDouble(c.h);
-            out.writeDouble(c.t);
-            out.writeDouble(c.crust);
-            out.writeDouble(c.silica);
-            out.writeDouble(c.age);
-            out.writeDouble(c.groundC);
-            out.writeDouble(c.groundSlabM);
-            // a sleeping cell is cooled lazily: the time it has not been cooled over is part of its state
-            out.writeDouble(c.rock >= 0 ? 0 : c.field != null ? c.field.uncooled(c) : c.uncooled);
-            out.writeFloat(c.crystals);
-            out.writeFloat(c.porosity);
-            if (c.rock >= 0) {
-                out.writeDouble(c.residual);
-                out.writeDouble(c.frozenC);
-                out.writeDouble(c.slabM);
-                out.writeDouble(c.frozenAt);
-                out.writeLong(c.seq);
+
+        @Override
+        public boolean step(me.alex4386.typhon.core.job.StepBudget budget) throws IOException {
+            int n = key.length;
+            while (at < n) {
+                Pending p;
+                if (at < cells.length) {
+                    Cell cell = cells[at];
+                    p = new Pending(cell, cell.field.volcano, cell.field.id, cell.below != null);
+                } else {
+                    p = pending[at - cells.length];
+                }
+                Integer f = fieldIndex.get(new FieldKey(p.volcano, p.field));
+                if (f == null) {
+                    f = fields.size();
+                    fields.add(p);
+                    fieldIndex.put(new FieldKey(p.volcano, p.field), f);
+                }
+                field[at] = f;
+                key[at] = p.cell.rock >= 0 ? p.cell.seq : Long.MAX_VALUE;
+                start[at] = page.size();
+                writeCell(p, page);
+                start[++at] = page.size();
+                // a cell's record: about a microsecond
+                budget.work(1);
+                if (budget.spent()) break;
             }
+            return at >= n;
+        }
+
+        @Override
+        public Payload payload() {
+            byte[] bytes = page.toByteArray();
+            int n = key.length;
+            long size = 2 + 4 + bytes.length + 2L * n + fields.size() * 32L;
+            return new Payload() {
+                @Override
+                public void write(DataOutput out) throws IOException {
+                    // frozen cells first, in the order they froze (a column's rock is written oldest first), then the molten
+                    // ones; cells of one key keep the order they were taken in
+                    Integer[] order = new Integer[n];
+                    for (int i = 0; i < n; i++) order[i] = i;
+                    java.util.Arrays.sort(order, Comparator.comparingLong(i -> key[i]));
+                    // fields are numbered in the order the sorted cells meet them
+                    int[] number = new int[fields.size()];
+                    java.util.Arrays.fill(number, -1);
+                    ArrayList<Pending> numbered = new ArrayList<>();
+                    for (Integer i : order) {
+                        if (number[field[i]] >= 0) continue;
+                        number[field[i]] = numbered.size();
+                        numbered.add(fields.get(field[i]));
+                    }
+                    out.writeShort(numbered.size());
+                    for (Pending f : numbered) {
+                        out.writeLong(f.volcano);
+                        out.writeUTF(f.field);
+                    }
+                    out.writeInt(n);
+                    for (Integer i : order) {
+                        out.writeShort(number[field[i]]);
+                        out.write(bytes, start[i], start[i + 1] - start[i]);
+                    }
+                }
+
+                @Override
+                public long size() {
+                    return size;
+                }
+            };
+        }
+    }
+
+    /** A cell's record without its field. */
+    private static void writeCell(Pending p, DataOutput out) throws IOException {
+        Cell c = p.cell;
+        out.writeByte(c.x);
+        out.writeByte(c.z);
+        out.writeInt(c.base);
+        out.writeInt(c.water);
+        out.writeInt(c.shown);
+        out.writeInt(c.rock);
+        out.writeByte((c.shownKind == BlockKind.MOLTEN_CRUST ? FLAG_CRUST : 0) | (c.vent ? FLAG_VENT : 0)
+                | (p.stacked ? FLAG_STACKED : 0));
+        out.writeDouble(c.veneer);
+        out.writeDouble(c.h);
+        out.writeDouble(c.t);
+        out.writeDouble(c.crust);
+        out.writeDouble(c.silica);
+        out.writeDouble(c.age);
+        out.writeDouble(c.groundC);
+        out.writeDouble(c.groundSlabM);
+        // a sleeping cell is cooled lazily: the time it has not been cooled over is part of its state
+        out.writeDouble(c.rock >= 0 ? 0 : c.field != null ? c.field.uncooled(c) : c.uncooled);
+        out.writeFloat(c.crystals);
+        out.writeFloat(c.porosity);
+        if (c.rock >= 0) {
+            out.writeDouble(c.residual);
+            out.writeDouble(c.frozenC);
+            out.writeDouble(c.slabM);
+            out.writeDouble(c.frozenAt);
+            out.writeLong(c.seq);
         }
     }
 

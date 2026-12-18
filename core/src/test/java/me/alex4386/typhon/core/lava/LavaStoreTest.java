@@ -3,6 +3,7 @@ package me.alex4386.typhon.core.lava;
 import static me.alex4386.typhon.core.lava.LavaFieldTest.BASALT;
 import static me.alex4386.typhon.core.lava.LavaFieldTest.MINUTE;
 import static me.alex4386.typhon.core.lava.LavaFieldTest.SCALE;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -176,6 +177,48 @@ class LavaStoreTest {
             assertEquals(0, fresh.stats().eruptedM3(), "and nothing was changed");
             fresh.restore(saved);
             assertThrows(IllegalStateException.class, () -> s.field.restore(saved), "a field in use");
+        }
+    }
+
+    @Test
+    void aRegionTakenInPiecesWritesWhatTheWholeWrites() throws IOException {
+        TestWorld world = slope();
+        try (Session s = new Session(world)) {
+            LavaField flank = s.lava.field(8, "flank", LavaFieldTest.unbounded(), SCALE, LavaFieldTest.settings(), 30, 10);
+            s.field.source(0, 0, 2, BASALT);
+            flank.source(30, 10, 2, BASALT);
+            for (int t = 0; t < 20 * MINUTE; t += 10) {
+                s.lava.advance(world, 10);
+                s.field.step(world, 10);
+                flank.step(world, 10);
+            }
+            LavaCells.Region region = s.lava.cellRegion(3, 100, 0);
+            // cells read from disk wait in the region beside the fields' own: frozen ones of another volcano stand for them
+            // here, out of the order they froze in
+            for (int i = 0; i < 40; i++) {
+                LavaField.Cell live = region.cells.get(i * 3);
+                LavaField.Cell c = new LavaField.Cell(live.x, live.z, live.base, 0, 0.1);
+                c.rock = live.base + 1;
+                c.seq = (i * 17) % 40;
+                c.t = 900 - i;
+                region.pending.computeIfAbsent(Keys.sectionOf(c.x, c.base, c.z), k -> new ArrayList<>())
+                        .add(new LavaCells.Pending(c, 99 + i % 2, "older", i % 2 == 0));
+                region.pendingCount++;
+            }
+            assertTrue(region.cells.size() > 120, "cells of two fields: " + region.cells.size());
+            LavaCells layer = new LavaCells(s.lava);
+            me.alex4386.typhon.core.store.ByteSink whole = new me.alex4386.typhon.core.store.ByteSink(1 << 12);
+            layer.write(region, whole);
+
+            me.alex4386.typhon.core.store.RegionLayer.SnapshotPieces pieces = layer.snapshotInPieces(region);
+            int steps = 0;
+            while (!pieces.step(me.alex4386.typhon.core.job.StepBudget.ofUnits(7))) steps++;
+            assertTrue(steps > 10, "taken in pieces: " + steps);
+            me.alex4386.typhon.core.store.ByteSink out = new me.alex4386.typhon.core.store.ByteSink(1 << 12);
+            pieces.payload().write(out);
+            assertArrayEquals(whole.toByteArray(), out.toByteArray(), "the same bytes, in the same order");
+            region.pending.clear();
+            region.pendingCount = 0;
         }
     }
 

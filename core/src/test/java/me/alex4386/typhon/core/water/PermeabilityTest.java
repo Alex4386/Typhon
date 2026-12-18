@@ -317,6 +317,25 @@ class PermeabilityTest {
     }
 
     @Test
+    void aPatchTakenInPiecesWritesWhatTheWholeWrites() throws Exception {
+        Broken b = risenDike();
+        b.rig.water.dam(-40, 9, 40, 9, 1e9, 0);
+        WaterPatch p = b.patch(0, 0);
+        WaterLayer layer = new WaterLayer(b.rig.water, b.rig.domains);
+        me.alex4386.typhon.core.store.ByteSink whole = new me.alex4386.typhon.core.store.ByteSink(1 << 12);
+        layer.write(p, whole);
+        me.alex4386.typhon.core.store.RegionLayer.SnapshotPieces pieces = layer.snapshotInPieces(p);
+        int steps = 0;
+        while (!pieces.step(me.alex4386.typhon.core.job.StepBudget.ofUnits(1))) steps++;
+        assertTrue(steps > 10, "taken in pieces: " + steps);
+        me.alex4386.typhon.core.store.ByteSink out = new me.alex4386.typhon.core.store.ByteSink(1 << 12);
+        me.alex4386.typhon.core.store.RegionLayer.Payload payload = pieces.payload();
+        payload.write(out);
+        assertEquals(out.size(), payload.size());
+        assertArrayEquals(whole.toByteArray(), out.toByteArray(), "the same bytes, in the same order");
+    }
+
+    @Test
     void theStructureIsSavedWithThePatch() throws Exception {
         Broken b = risenDike();
         b.rig.water.dam(-40, 9, 40, 9, 1e9, 0);

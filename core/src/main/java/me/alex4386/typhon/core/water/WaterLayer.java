@@ -78,44 +78,90 @@ final class WaterLayer implements RegionLayer<WaterPatch> {
         }
     }
 
-    /** A copy of the patch's saved arrays: the world's thread copies, the writer encodes ({@link #write}'s format). */
+    /**
+     * A copy of the patch's saved arrays: the world's thread copies, the writer encodes ({@link #write}'s format). The
+     * copy of a whole patch (some thirty arrays of up to 65,536 cells) stalled the save's tick by milliseconds, so it is
+     * taken an array at a time ({@link #snapshotInPieces}).
+     */
     @Override
     public Payload snapshot(WaterPatch p) throws IOException {
-        me.alex4386.typhon.core.store.ByteSink head = new me.alex4386.typhon.core.store.ByteSink(256);
-        head.writeInt(p.domain.id);
-        head.writeDouble(p.lastStepS);
-        head.writeByte(p.rate);
-        p.budget.write(head);
-        byte[] header = head.toByteArray();
-        int cells = p.cells;
-        double[] heads = java.util.Arrays.copyOf(p.head, cells);
-        byte[] flags = java.util.Arrays.copyOf(p.flags, cells), kinds = java.util.Arrays.copyOf(p.topKind, cells);
-        int[] aquiferY = java.util.Arrays.copyOf(p.aquiferY, cells);
-        float[][] floats = {p.yield, p.lakeM, p.shallowC, p.steamFlux};
-        for (int i = 0; i < floats.length; i++) floats[i] = java.util.Arrays.copyOf(floats[i], cells);
-        float[][] structure = structure(p);
-        for (int i = 0; i < structure.length; i++) structure[i] = java.util.Arrays.copyOf(structure[i], cells);
-        long size = header.length + (long) cells * (8 + 1 + 1 + 4 * 4 + 4 + 4L * structure.length);
-        return new Payload() {
+        SnapshotPieces pieces = snapshotInPieces(p);
+        pieces.step(me.alex4386.typhon.core.job.StepBudget.unlimited());
+        return pieces.payload();
+    }
+
+    @Override
+    public SnapshotPieces snapshotInPieces(WaterPatch p) {
+        return new SnapshotPieces() {
+            final int cells = p.cells;
+            final float[][] structure = structure(p);
+            final float[][] floats = {p.yield, p.lakeM, p.shallowC, p.steamFlux};
+            final int arrays = 4 + floats.length + structure.length;
+            byte[] header;
+            double[] heads;
+            byte[] flags, kinds;
+            int[] aquiferY;
+            /** The next array to copy, in the order {@link #copy} takes them. */
+            int at;
+
             @Override
-            public void write(DataOutput out) throws IOException {
-                out.write(header);
-                for (int c = 0; c < cells; c++) {
-                    out.writeDouble(heads[c]);
-                    out.writeByte(flags[c]);
-                    out.writeByte(kinds[c]);
-                    out.writeFloat(floats[0][c]);
-                    out.writeFloat(floats[1][c]);
-                    out.writeInt(aquiferY[c]);
-                    out.writeFloat(floats[2][c]);
-                    out.writeFloat(floats[3][c]);
-                    for (float[] a : structure) out.writeFloat(a[c]);
+            public boolean step(me.alex4386.typhon.core.job.StepBudget budget) throws IOException {
+                if (header == null) {
+                    me.alex4386.typhon.core.store.ByteSink head = new me.alex4386.typhon.core.store.ByteSink(256);
+                    head.writeInt(p.domain.id);
+                    head.writeDouble(p.lastStepS);
+                    head.writeByte(p.rate);
+                    p.budget.write(head);
+                    header = head.toByteArray();
+                }
+                while (at < arrays) {
+                    copy(at++);
+                    // an array of a patch: a cell is some nanoseconds
+                    budget.work(Math.max(1, cells >> 11));
+                    if (budget.spent()) break;
+                }
+                return at >= arrays;
+            }
+
+            private void copy(int i) {
+                switch (i) {
+                    case 0 -> heads = java.util.Arrays.copyOf(p.head, cells);
+                    case 1 -> flags = java.util.Arrays.copyOf(p.flags, cells);
+                    case 2 -> kinds = java.util.Arrays.copyOf(p.topKind, cells);
+                    case 3 -> aquiferY = java.util.Arrays.copyOf(p.aquiferY, cells);
+                    default -> {
+                        int f = i - 4;
+                        if (f < floats.length) floats[f] = java.util.Arrays.copyOf(floats[f], cells);
+                        else structure[f - floats.length] = java.util.Arrays.copyOf(structure[f - floats.length], cells);
+                    }
                 }
             }
 
             @Override
-            public long size() {
-                return size;
+            public Payload payload() {
+                long size = header.length + (long) cells * (8 + 1 + 1 + 4 * 4 + 4 + 4L * structure.length);
+                return new Payload() {
+                    @Override
+                    public void write(DataOutput out) throws IOException {
+                        out.write(header);
+                        for (int c = 0; c < cells; c++) {
+                            out.writeDouble(heads[c]);
+                            out.writeByte(flags[c]);
+                            out.writeByte(kinds[c]);
+                            out.writeFloat(floats[0][c]);
+                            out.writeFloat(floats[1][c]);
+                            out.writeInt(aquiferY[c]);
+                            out.writeFloat(floats[2][c]);
+                            out.writeFloat(floats[3][c]);
+                            for (float[] a : structure) out.writeFloat(a[c]);
+                        }
+                    }
+
+                    @Override
+                    public long size() {
+                        return size;
+                    }
+                };
             }
         };
     }
