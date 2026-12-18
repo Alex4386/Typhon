@@ -294,7 +294,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final double[] lx, lz, molten, need, temp, speed, sin, surface;
         int cursor;
         double reach;
-        final Index index = new Index();
+        final Index index;
         final Longs offsets = new Longs();
         final Doubles share = new Doubles(), moltenW = new Doubles(), needW = new Doubles(), tempW = new Doubles();
         /** Per entry and size ({@code e * SIZES + s}). */
@@ -317,8 +317,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         final Launcher.Air air;
         Launcher.Ground groundFn;
 
-        Plan(Key key) {
+        /** @param expectedEntries the entries of the pattern this plan replaces (0: none), what its index is made for */
+        Plan(Key key, int expectedEntries) {
             this.key = key;
+            index = new Index(expectedEntries);
             air = key.air::at;
             n = SIZES * (POLAR + 1) * AZIMUTHS;
             lx = new double[n];
@@ -400,6 +402,16 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         static final int SHARDS = 64;
         /** Made when a key first falls in them: a plan's index was 64 maps made at once (performance, not physics). */
         final Long2IntOpenHashMap[] shards = new Long2IntOpenHashMap[SHARDS];
+        /**
+         * Keys a shard is made to hold without growing: a 64th of the keys expected, those of the index this one replaces.
+         * Grown from a few slots, a large index made all its tables over again as it doubled (performance, not physics).
+         */
+        private final int perShard;
+
+        /** @param expected the keys the index is expected to hold (0: not known) */
+        Index(int expected) {
+            perShard = expected / SHARDS;
+        }
 
         private static int shard(long key) {
             return (int) (it.unimi.dsi.fastutil.HashCommon.mix(key) >>> 58);
@@ -414,7 +426,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             int i = shard(key);
             Long2IntOpenHashMap m = shards[i];
             if (m == null) {
-                shards[i] = m = new Long2IntOpenHashMap();
+                shards[i] = m = perShard > 0 ? new Long2IntOpenHashMap(perShard) : new Long2IntOpenHashMap();
                 m.defaultReturnValue(-1);
             }
             m.put(key, entry);
@@ -497,7 +509,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         /** Pile-up rate (m/s) of a kg/s landing on one column: 1 / (bulk density × column area). */
         final double perKg;
         /** The target columns: index of a column's key, and per column its key. */
-        final Index index = new Index();
+        final Index index;
         final Longs keys = new Longs();
         /** Columns in the table. */
         int columns;
@@ -532,8 +544,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         private int phase;
         private long cursor;
 
-        Pile(Pattern pattern, int[] srcX, int[] srcZ, double[] srcShare, double perKg) {
+        /** @param expectedColumns the columns of the table this one replaces (0: none), what its index is made for */
+        Pile(Pattern pattern, int[] srcX, int[] srcZ, double[] srcShare, double perKg, int expectedColumns) {
             this.pattern = pattern;
+            index = new Index(expectedColumns);
             this.srcX = srcX;
             this.srcZ = srcZ;
             this.srcShare = srcShare;
@@ -1335,7 +1349,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             double perKg = 1 / (v.bulkDensity * v.areaM2);
             boolean moved = have == null || have.pattern != pt || have.movedFrom(v.srcX, v.srcZ, v.srcShare, perKg);
             if (!moved || !flies && have != null) return;
-            b = v.piling[l] = new Pile(pt, v.srcX.clone(), v.srcZ.clone(), v.srcShare.clone(), perKg);
+            b = v.piling[l] = new Pile(pt, v.srcX.clone(), v.srcZ.clone(), v.srcShare.clone(), perKg, have == null ? 0 : have.columns);
         }
         if (b.build(budget)) {
             v.pile[l] = b;
@@ -1351,7 +1365,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             Key want = v.want[l];
             if (want == null || (v.pattern[l] != null && v.pattern[l].key.equals(want))) return;
             if (!flies && v.pattern[l] != null) return; // nothing flies now: worked out when it does
-            v.plan[l] = p = start(want);
+            v.plan[l] = p = start(want, v.pattern[l] == null ? 0 : v.pattern[l].n);
         }
         if (work(p, budget) && finishSome(p, budget)) {
             v.pattern[l] = pattern(p);
@@ -1362,8 +1376,8 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         }
     }
 
-    private static Plan start(Key k) {
-        Plan p = new Plan(k);
+    private static Plan start(Key k, int expectedEntries) {
+        Plan p = new Plan(k, expectedEntries);
         double fa = k.min > 0 ? cdf(Math.log(k.min / k.median) / Math.log(2) / k.sigma) : 0;
         double fb = k.max == Double.POSITIVE_INFINITY ? 1 : cdf(Math.log(k.max / k.median) / Math.log(2) / k.sigma);
         for (int i = 0; i < SIZES; i++) {
