@@ -3073,6 +3073,39 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
       `landing` with no flight would give them the same criterion as every other clot.
     - With both, the case could pond by itself: the clots that fall back coalesce, the lava
       stands over the slots, and the jet slows. Without them, no rig gives it a pond.
+- Cooling limit with the driving pressure (owner decision of 2026-12-19, step "cooling-limit").
+  The test's limit counts overpressure now. `aFissureCoalesces...` still fails, on numbers, not on NaN.
+  - Paper: Wilson & Head 1981, secs. I–III read again in full (eqs. 1–28).
+    - Eq. 27 takes the pressure gradient as lithostatic (eq. 11), so only buoyancy drives the magma.
+    - They say that is not essential (sec. II.C.2). Chamber excess stresses act as effective density
+      contrasts of 200–400 kg/m³ (sec. II.C.1, after Wadge 1980).
+    - Eq. 1 with a gradient (P_feed − P_vent) / H gives eq. 13 with g Δρ replaced by
+      G = (ΔP + (ρ_crust − ρ) g H) / H. Eqs. 23 and 6 then give
+      M/L = 2 ρ (8 G Z³ H³ / (A η))^¼. Bruce & Huppert were not needed.
+  - Only `GuidedFissureTest` used eq. 27; the engine does not. Changed there:
+    - `coolingLimitPerMetre` takes the driving pressure: the feed's overpressure plus buoyancy,
+      as `Conduit` drives its coherent flow. Where nothing drives the magma up, the limit is
+      infinite: no width lets it rise.
+    - The premise check uses the solver's own magma and overpressure (`StyleSolution`).
+    - `theCoolingLimitIsWilsonAndHeads` keeps its 160 kg s⁻¹ m⁻¹ at no overpressure.
+    - New, `anOverpressureCountsAsTheDensityContrastItMatches`: 4.9 MPa over 5 km counts as
+      100 kg/m³ more contrast, and magma denser than the crust rises on enough overpressure.
+  - Result (`:core:longTest`, the sparse case: 6e4 kg/s on 600 m, 100 kg s⁻¹ m⁻¹):
+    - The solver's magma is 2837 kg/m³ under a 2791 kg/m³ crust, 420 Pa s, from 5090 m. Its
+      overpressure is 9.00 MPa. Buoyancy takes 2.29 MPa off, so 6.71 MPa drives it.
+    - The limit is 129 kg s⁻¹ m⁻¹, above the case's 100. The premise check fails.
+    - Overpressure raises the limit for any magma: a steeper gradient lets a narrower dike carry
+      the magma, and the limit goes as 1 / width. So counting it cannot bring the limit down.
+    - To pass, the case would need under 2.4 MPa of drive, or at least 129 kg s⁻¹ m⁻¹
+      (7.8e4 kg/s on 600 m).
+  - Why it is below the limit and still erupts: since the young-fissure step (`0847e4cb`) the
+    solver holds a new fissure only to the freezing speed of its age (one hour here,
+    `ConduitInput.freezingSpeedMPerS(ageS)`). Eq. 23 is the steady form of that speed, Z H / r²,
+    the same shape as the conduit's own Gz κ L / a². The test's premise asks for the steady
+    limit; the solver asks for less while the fissure is young.
+  - Left to the owner: the case's rate or magma (not changed, as asked), or a premise that uses
+    the young-fissure criterion instead of the steady one.
+  - Other tests: `:core:test` `GuidedFissureTest` passes (9).
 
 ### P11: PDC dense layer
 

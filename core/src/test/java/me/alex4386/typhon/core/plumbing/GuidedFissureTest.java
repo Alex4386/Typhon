@@ -288,12 +288,18 @@ class GuidedFissureTest {
     @Test
     void aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength() {
         PlumbingBombsTest.Run sparse = fissureRun(LENGTH_BLOCKS), dense = fissureRun(LENGTH_BLOCKS);
-        ConduitState c = sparse.erupt(Style.HAWAIIAN, 6e4, 1).conduit();
+        Plumbing.GuidedStart start = sparse.erupt(Style.HAWAIIAN, 6e4, 1);
+        ConduitState c = start.conduit();
         dense.erupt(Style.HAWAIIAN, 3e5, 1);
-        // the sparse fissure is above Wilson & Head's cooling limit from its own depth, so it fountains, and the lower
-        // pile-up rate is what makes its share smaller
-        double limit = coolingLimitPerMetre(c.magma(), c.crustDensityKgPerM3, c.lengthM), perMetre = 6e4 / (LENGTH_BLOCKS * 10);
-        System.out.printf("cooling limit from %.0f m: %.0f kg/s/m%n", c.lengthM, limit);
+        // the sparse fissure is above Wilson & Head's cooling limit from its own depth, driven by its solved overpressure
+        // and buoyancy, so it fountains, and the lower pile-up rate is what makes its share smaller
+        StyleSolver.StyleSolution solved = assertInstanceOf(StyleSolver.StyleSolution.class, start.solution());
+        Magma m = solved.magma();
+        double drive = drivingPressurePa(solved.overpressurePa(), m.density(), c.crustDensityKgPerM3, c.lengthM);
+        double limit = coolingLimitPerMetre(m.density(), drive, m.viscosity(m.waterWt()), c.lengthM), perMetre = 6e4 / (LENGTH_BLOCKS * 10);
+        System.out.printf("cooling limit from %.0f m: %.0f kg/s/m (magma %.0f kg/m3 under %.0f kg/m3 crust, %.3g Pa s; overpressure %.3g MPa,"
+                + " driving %.3g MPa)%n", c.lengthM, limit, m.density(), c.crustDensityKgPerM3, m.viscosity(m.waterWt()),
+                solved.overpressurePa() / 1e6, drive / 1e6);
         assertTrue(perMetre > limit, perMetre + " kg/s/m against the limit " + limit + " from " + c.lengthM + " m");
         double s = sparse.bombs.splashedKg / (sparse.bombs.splashedKg + sparse.bombs.depositedKg);
         double d = dense.bombs.splashedKg / (dense.bombs.splashedKg + dense.bombs.depositedKg);
@@ -329,22 +335,44 @@ class GuidedFissureTest {
     }
 
     /**
-     * Wilson &amp; Head 1981 eq. 27: the least rate per metre of fissure at which magma rising from depth {@code h} does
-     * not freeze, 2 ρ (8 g Δρ Z³ H³ / (A η))^¼, Z = 4κβ² = 1.25e-6 m²/s, A = 24 for a fissure (eq. 3). Their 160 kg/s/m
-     * is basalt of 300 Pa s from 5 km.
+     * The least rate per metre of fissure at which magma rising from depth {@code h} does not freeze, Wilson &amp; Head
+     * 1981's eqs. 21–27 with the driving pressure in place of buoyancy alone: 2 ρ (8 G Z³ H³ / (A η))^¼, G = ΔP_drive / H
+     * the pressure gradient over the magma's own weight, Z = 4κβ² = 1.25e-6 m²/s, A = 24 for a fissure (eq. 3).
+     * <p>Eq. 27 as printed puts G = g Δρ: they take the gradient lithostatic (eq. 11), and say that is not essential
+     * (sec. II.C.2) and that chamber overpressures act as effective density contrasts of 200–400 kg/m³ (sec. II.C.1, after
+     * Wadge 1980). Eq. 1 with a gradient P_feed − P_vent over H gives the laminar rise speed 8 r² G / (A η) (eq. 13 with
+     * g Δρ → G), and eqs. 23 and 6 the rest. Infinite where nothing drives the magma up: no width lets it rise.
+     * Their 160 kg/s/m is basalt of 300 Pa s from 5 km with no overpressure.
      */
-    static double coolingLimitPerMetre(double rho, double deltaRho, double eta, double h) {
-        double z = 1.25e-6;
-        return 2 * rho * Math.pow(8 * 9.81 * deltaRho * z * z * z * h * h * h / (24 * eta), 0.25);
+    static double coolingLimitPerMetre(double rho, double drivingPa, double eta, double h) {
+        if (!(drivingPa > 0)) return Double.POSITIVE_INFINITY;
+        double z = 1.25e-6, gradient = drivingPa / h;
+        return 2 * rho * Math.pow(8 * gradient * z * z * z * h * h * h / (24 * eta), 0.25);
     }
 
-    private static double coolingLimitPerMetre(me.alex4386.typhon.core.physics.Magma m, double crustDensity, double h) {
-        return coolingLimitPerMetre(m.density(), crustDensity - m.density(), m.viscosity(m.waterWt()), h);
+    /**
+     * The pressure that drives bubble-free magma up a conduit {@code h} deep (Pa): the feed's overpressure plus the
+     * buoyancy of the column, ΔP + (ρ_crust − ρ) g H, as {@code Conduit} drives its coherent flow.
+     */
+    static double drivingPressurePa(double overpressurePa, double rho, double crustDensity, double h) {
+        return overpressurePa + (crustDensity - rho) * Magma.GRAVITY * h;
     }
 
     @Test
     void theCoolingLimitIsWilsonAndHeads() {
         // their basalt (Table 3: 2800 kg/m³ through 3000 kg/m³, 300 Pa s) from 5 km: "160 kg/s per meter length of fissure"
-        assertEquals(160, coolingLimitPerMetre(2800, 200, 300, 5000), 0.1 * 160);
+        assertEquals(160, coolingLimitPerMetre(2800, drivingPressurePa(0, 2800, 3000, 5000), 300, 5000), 0.1 * 160);
+    }
+
+    @Test
+    void anOverpressureCountsAsTheDensityContrastItMatches() {
+        // Wilson & Head (after Wadge 1980): an excess pressure acts as an effective density contrast. 4.9 MPa over 5 km is
+        // 100 kg/m³ more contrast; and magma 100 kg/m³ denser than the crust still rises on 9.8 MPa
+        double h = 5000, g = Magma.GRAVITY;
+        assertEquals(coolingLimitPerMetre(2800, drivingPressurePa(0, 2800, 3100, h), 300, h),
+                coolingLimitPerMetre(2800, drivingPressurePa(100 * g * h, 2800, 3000, h), 300, h), 1e-9);
+        assertEquals(coolingLimitPerMetre(2900, drivingPressurePa(0, 2900, 3000, h), 300, h),
+                coolingLimitPerMetre(2900, drivingPressurePa(200 * g * h, 2900, 2800, h), 300, h), 1e-9);
+        assertEquals(Double.POSITIVE_INFINITY, coolingLimitPerMetre(2900, drivingPressurePa(0, 2900, 2800, h), 300, h));
     }
 }
