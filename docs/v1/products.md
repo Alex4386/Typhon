@@ -2945,6 +2945,7 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
       0.3, and W&H give hundreds of metres for that. What kept Mauna Ulu's fountains low is not
       in the case: Greenland et al. 1988 (PP 1463 ch. 5) put Pu'u 'O'o's fountain heights down
       to drainback from the pond and the rise rate, and the test rig has no lava field, so no pond.
+      (It has one now: step "mauna-ulu-pond", below.)
     - `aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength` fails now. The solver's magma for
       the sparse case is denser than the crust (2837 against 2791 kg/m³, 46 wt% SiO2, 30 %
       crystals), so the test's W&H cooling limit is NaN and its premise check fails. Left to the
@@ -3030,6 +3031,48 @@ P10 re-check with papers fetched after P10 was planned (2026-12-17, step "p10-re
     Another is a `Decline` integral that follows the runtime through the drain's end. The young
     fissure has the same trickle ("it still erupts after the hour" in
     `GuidedFissureTest.aYoungFissureEruptsTheRateAskedEvenBelowTheSteadyFreezingSpeed`).
+- Mauna Ulu with a lava field (owner decision of 2026-12-19, step "mauna-ulu-pond"). The
+  owner's premise: the fountains are 5–10 times too high, and the pond's drainback should lower
+  them. The rig is built; the test still fails, for reasons that are not the fountain's height.
+  - Papers: Wilson, Parfitt & Head 1995 (already in `FountainPond`). Greenland, Okamura & Stokes
+    1988 (USGS PP 1463 ch. 5, open) now read in full: the pond's drainback and the rise rate set
+    the fountain's height and vigour at Pu'u 'O'o, and the main flows during high fountaining
+    are clots coalescing in the crater, not effusion. Their drainback model is a dense,
+    degassed layer mixed into the top of the column, not WPH's entrainment; not built.
+  - The rig (`PlumbingBombsTest.Run.withLava`, a test helper): a lava field on flat ground at the
+    vent's level. The coalescing clots (the launcher's splash) and the effused lava go to it, as
+    in a world's runtime and as the tick guard's fissure feeds it. The plumbing reads the lava
+    standing over each slot from it (`PlumbingWorld.standingLava`). Flag, of the test: the field's
+    ground does not see the ramparts, so they cannot confine a pond.
+  - `GuidedFissureTest`'s Mauna Ulu case runs on it and prints the pond. The other cases do not.
+  - Result: no pond forms. 1.76e8 kg thrown, all of it deposited, none coalesced. The vent
+    effused 71 m³ before its fountain began, and it froze. Spreads as before, 17.3 along against
+    1.0 across; fountain 253 m after ten minutes, 162 m at the hour.
+  - Why (found with a debug print in `BombField`, not committed):
+    - The fountain's clots never fly. `Launcher.gasDragLaunch` gives every size of the jet launch
+      (3–50 cm) a speed of 0. At the fragmentation level the gas starts at the rise speed over
+      (1 − φ), under 1 m/s. That is below a clot's terminal slip in the dusty gas there (about
+      1 m/s), and the coupled branch returns 0 at its first step.
+    - A clot that cannot leave "drops back into the crater, piled there hot and loose" (flag in
+      `BombField`): booked at the source column as a loose deposit, never as lava. So the jet's
+      whole mass piles on the line, and the width across is the pile's repose, not the fountain.
+    - Only the column's fall-back (2.5e4 kg/s, column at 70 m/s) and the bursts (151 kg/s at
+      88 m/s) fly. The bursts' molten clots would coalesce from about 5e3 kg/s of bursts. The
+      fall-back's table was not looked at.
+  - A pond put in by hand (3 m on the line's three columns, 0.8 m once spread; diagnostic only):
+    the jet leaves it at 6 m/s, a 2 m fountain, taking in 7e5–1e6 kg/s of pond lava. So WPH's
+    entrainment lowers the fountain as the owner expected. But the ramparts do not change (17.4
+    against 1.0), because the jet's clots dropped back before as well.
+  - Left to the owner:
+    - The launch from the fragmentation level: a clot in the pseudo-gas cannot keep up with a gas
+      slower than its slip, and the step returns 0 instead of letting the gas, which speeds up to
+      the vent, pick it up. The dusty gas's density already counts the clots themselves, so a
+      single clot's slip in it may not be the right closure (Wilson 1972 not re-read here).
+    - Clots that drop back into an erupting vent, or into a pond over it, are lava at the
+      magma's temperature; the launcher books them as a cold, loose pile that never coalesces.
+      `landing` with no flight would give them the same criterion as every other clot.
+    - With both, the case could pond by itself: the clots that fall back coalesce, the lava
+      stands over the slots, and the jet slows. Without them, no rig gives it a pond.
 
 ### P11: PDC dense layer
 
