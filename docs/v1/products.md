@@ -5901,6 +5901,35 @@ Review fixes (2026-12-19), findings on `18cbea6b` and the rafts step:
 - `WorldRuntime`: the displays' budget is worked out after the rafts' display and the
   radiant pass, not before them.
 
+Fix round 1 after the build (2026-12-19), against `c6266a20`:
+
+- `PlumbingEdificeTest.aTenThousandYearSite...` (long): the clots that coalesced never
+  reached the edifice (6.1e10 kg splashed, 0 laid).
+  - Cause: since a pass books each target column once, a sprint's pass can finish in the
+    step that makes it. The bombs phase then dropped the vent as idle with its coalesced
+    clots still on it, before the edifice took them.
+  - Fixed: a vent is dropped only once nothing is owed to the edifice
+    (`BombField.step`, as `idle(uid, vent)` already said). Passes.
+- `GuidedFissureTest.aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength` (long):
+  Wilson & Head's cooling limit came out NaN. Left, owner decision.
+  - Cause: the young-fissure step (`0847e4cb`). The solver now holds a new fissure to the
+    freezing speed of its age, so more magmas pass. For the sparse case (6e4 kg/s on 600 m)
+    it now takes 46 wt% SiO2, 1178 °C, 0.3 wt% H2O, 30 % crystals: 2837 kg/m³, denser
+    than the 2791 kg/m³ crust. Δρ < 0 and the limit's root is NaN. At `c6266a20` it took
+    52 wt%, 1106 °C, 0.6 wt%: limit 48 kg/s/m, and the test passed.
+  - Pinning a known magma does not save the check: Kilauea's (`MAUNA_ULU_MAGMA`) gives a
+    limit of 126 kg/s/m and the default supply 176, both above the case's 100. With the
+    young-fissure rule, a fissure below the steady limit erupts for its hour, which is
+    what that step meant. So the test's premise (the sparse case is above the limit) needs
+    a new rate or magma: the owner's call.
+- Pre-existing, the same at `c6266a20`:
+  - `DikeFeaturesTest` (long): run at `c6266a20`, it fails the same way (WARM_GROUND 576
+    and four springs left at day 400; now 565).
+  - `GuidedFissureTest`'s Mauna Ulu case: 17.3 along against 1.0 across (was 8.3 against
+    1.5 at `cb3d5848`).
+  - `MaarLandformTest` and the tick guard's "maar" (P14e). The guard stops there, so no
+    scenario after it (fissure included) has numbers from this build.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
