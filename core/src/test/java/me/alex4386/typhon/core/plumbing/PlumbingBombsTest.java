@@ -7,10 +7,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import me.alex4386.typhon.core.deposit.DepositGround;
 import me.alex4386.typhon.core.deposit.DepositLedger;
 import me.alex4386.typhon.core.job.StepBudget;
+import me.alex4386.typhon.core.lava.LavaConfig;
+import me.alex4386.typhon.core.lava.LavaField;
+import me.alex4386.typhon.core.lava.LavaWorld;
 import me.alex4386.typhon.core.physics.EruptionClassifier.Style;
 import me.alex4386.typhon.core.physics.Magma;
 import me.alex4386.typhon.core.products.BombField;
 import me.alex4386.typhon.core.settings.Settings;
+import me.alex4386.typhon.core.testing.TerrainWorld;
 import me.alex4386.typhon.core.testing.TestWorld;
 import me.alex4386.typhon.core.world.WorldReads;
 import org.junit.jupiter.api.Test;
@@ -35,6 +39,14 @@ class PlumbingBombsTest {
         double splashedWhileErupting;
         /** Work units the bombs get per step, as a server's slice would give them; 0: unlimited. */
         long unitsPerStep;
+        /**
+         * The vent's lava field ({@link #withLava}), or null: none, and no pond over the vent. Its ground is flat at the vent's
+         * level and does not see the ramparts, which stay in {@link #ledger} alone (flag, of the test).
+         */
+        LavaField lava;
+        TerrainWorld ground;
+        /** Columns the vent's effused lava was fed at last step. */
+        private final java.util.Set<Long> fed = new java.util.HashSet<>();
 
         Run(Consumer<PlumbingRig> setup) {
             ledger = new DepositLedger(new WorldReads(new TestWorld()), null, new DepositLedger.Context() {
@@ -58,6 +70,43 @@ class PlumbingBombsTest {
             setup.accept(rig);
         }
 
+        /**
+         * The vent feeds a lava field, as a world's runtime does: the clots that coalesce and the effused lava go to it, and the
+         * plumbing reads the lava standing over the vent from it, which the jet goes through (Wilson, Parfitt &amp; Head 1995).
+         */
+        Run withLava() {
+            ground = new TerrainWorld((x, z) -> PlumbingRig.VENT_Y);
+            LavaWorld world = new LavaWorld(new WorldReads(ground));
+            LavaConfig config = new LavaConfig();
+            config.maxCellUpdatesPerStep = config.maxBlocksPerStep = Integer.MAX_VALUE;
+            lava = world.field(PlumbingRig.UID, "main", config, PlumbingRig.SCALE, rig.settings, 0, 0);
+            rig.world.standingLava((x, z) -> lava.standingM(x, z));
+            return this;
+        }
+
+        /** What the vent effused over the step, at its columns by their shares, as the hosts feed it; then the field's step. */
+        private void stepLava(double dt) {
+            if (lava == null) return;
+            Plumbing p = rig.plumbing;
+            Plumbing.Poll poll = p.poll("main");
+            ConduitState c = p.conduit("main");
+            double supply = c != null && c.system.erupting && poll.seconds() > 0
+                    ? poll.tick().vent().lavaM3PerS() + poll.tick().vent().domeM3PerS() : 0;
+            Magma magma = c != null && c.magma() != null ? c.magma() : Plumbing.defaultSupply();
+            java.util.Set<Long> columns = new java.util.HashSet<>();
+            if (supply > 0) {
+                for (ConduitState.Source s : c.sources(PlumbingRig.SCALE.horizontalMetresPerBlock())) {
+                    columns.add((long) s.x() << 32 | s.z() & 0xffffffffL);
+                    lava.source(s.x(), s.z(), supply * s.share(), magma);
+                }
+            }
+            for (long col : fed) if (!columns.contains(col)) lava.source((int) (col >> 32), (int) col, 0, magma);
+            fed.clear();
+            fed.addAll(columns);
+            lava.lava.advance(ground, dt);
+            lava.step(ground, dt);
+        }
+
         Plumbing.GuidedStart erupt(Style style, double intensityKgPerS, double hours) {
             return erupt(style, intensityKgPerS, hours, Plumbing.defaultSupply(), false);
         }
@@ -74,6 +123,7 @@ class PlumbingBombsTest {
                 rig.tick(dt);
                 clock += dt;
                 bombs.step(clock, unitsPerStep > 0 ? StepBudget.ofUnits(unitsPerStep) : StepBudget.unlimited());
+                stepLava(dt);
                 maxReachM = Math.max(maxReachM, bombs.reachM(PlumbingRig.UID, "main"));
             }
             splashedWhileErupting = bombs.splashedKg;
@@ -96,6 +146,7 @@ class PlumbingBombsTest {
         public boolean splash(long uid, String vent, int x, int z, double volumeM3, Magma magma) {
             splashM3 += volumeM3;
             splashColumns.add((long) x << 32 | z & 0xffffffffL);
+            if (lava != null) lava.add(x, z, volumeM3, magma);
             return true;
         }
 

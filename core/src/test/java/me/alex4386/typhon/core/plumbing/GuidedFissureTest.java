@@ -265,15 +265,21 @@ class GuidedFissureTest {
     /**
      * Mauna Ulu's episode 1 ramparts, 900 m along and 30 m across: the line as long as the region, the rate of both zones
      * for an hour, from Kilauea's magma of the era ({@link #MAUNA_ULU_MAGMA}). Compared as Baugur, by RMS spreads (flag:
-     * the profiles are not the same).
+     * the profiles are not the same). The vent feeds a lava field, so the lava it makes stands over its slots and the jet
+     * goes through it (Wilson, Parfitt &amp; Head 1995; Greenland, Okamura &amp; Stokes 1988 put Pu'u 'O'o's fountain
+     * heights down to the pond's drainback).
      */
     @Tag("long")
     @Test
     void aLowFissureFountainBuildsANarrowRampartAsMaunaUlusEpisodeOne() {
         int length = (int) Math.round(MAUNA_ULU_ALONG_M / 10);
-        PlumbingBombsTest.Run run = fissureRun(length);
+        PlumbingBombsTest.Run run = fissureRun(length).withLava();
         ConduitState c = run.erupt(Style.HAWAIIAN, MAUNA_ULU_KG_PER_S, 1, MAUNA_ULU_MAGMA, true).conduit();
         double[] spread = spreads(run, c, length, "Mauna Ulu");
+        double[] pond = run.rig.plumbing.environment(c, run.rig.domain).slotPondDepthM();
+        System.out.printf("Mauna Ulu pond over the slots (m): %s; %.3g kg/s of pond lava taken in; lava field %.3g m3 erupted, %d cells;"
+                + " %.3g kg thrown, %.3g deposited, %.3g coalesced%n", java.util.Arrays.toString(pond), c.lastOutput.pondKgPerS,
+                run.lava.stats().eruptedM3(), run.lava.stats().cells(), run.bombs.launchedKg, run.bombs.depositedKg, run.bombs.splashedKg);
         double ratio = MAUNA_ULU_ALONG_M / MAUNA_ULU_ACROSS_M;
         assertTrue(spread[0] > ratio * spread[1], "elongate along the strike, at least Mauna Ulu's " + ratio + ": " + spread[0] + " against " + spread[1]);
     }
