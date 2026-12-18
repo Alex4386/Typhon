@@ -239,26 +239,57 @@ public final class AshGround implements RegionLayer<AshGround.Region> {
 
     /** A save copies the tiles' arrays on the world's thread; the writer encodes them. */
     @Override
-    public Payload snapshot(Region r) {
-        AshRaster.Tile[] copy = new AshRaster.Tile[TILES];
-        long size = 0;
-        for (int i = 0; i < TILES; i++) {
-            if (r.tiles[i] == null) continue;
-            copy[i] = r.tiles[i].copy();
-            size += 8L * (CHANNELS + (copy[i].cells == null ? 0 : copy[i].cells.length));
-        }
+    public Payload snapshot(Region r) throws IOException {
+        SnapshotPieces pieces = snapshotInPieces(r);
+        pieces.step(me.alex4386.typhon.core.job.StepBudget.unlimited());
+        return pieces.payload();
+    }
+
+    /**
+     * The copy of a region's tiles, a tile at a time within the save's budget: a region of a wide fall holds
+     * thousands of tiles, and copied whole it stalled the save's tick by milliseconds.
+     */
+    @Override
+    public SnapshotPieces snapshotInPieces(Region r) {
         Region frozen = new Region(r.key);
-        System.arraycopy(copy, 0, frozen.tiles, 0, TILES);
-        long bytes = size + TILES;
-        return new Payload() {
+        return new SnapshotPieces() {
+            int at;
+            long size;
+
             @Override
-            public void write(DataOutput out) throws IOException {
-                AshGround.this.write(frozen, out);
+            public boolean step(me.alex4386.typhon.core.job.StepBudget budget) {
+                while (at < TILES) {
+                    AshRaster.Tile t = r.tiles[at];
+                    if (t == null) {
+                        at++;
+                        budget.work(0);
+                        continue;
+                    }
+                    AshRaster.Tile copy = t.copy();
+                    frozen.tiles[at++] = copy;
+                    int values = CHANNELS + (copy.cells == null ? 0 : copy.cells.length);
+                    size += 8L * values;
+                    // a tile's arrays: some nanoseconds a value
+                    budget.work(1 + values / 1024);
+                    if (budget.spent()) break;
+                }
+                return at >= TILES;
             }
 
             @Override
-            public long size() {
-                return bytes;
+            public Payload payload() {
+                long bytes = size + TILES;
+                return new Payload() {
+                    @Override
+                    public void write(DataOutput out) throws IOException {
+                        AshGround.this.write(frozen, out);
+                    }
+
+                    @Override
+                    public long size() {
+                        return bytes;
+                    }
+                };
             }
         };
     }
