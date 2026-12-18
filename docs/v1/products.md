@@ -5930,6 +5930,18 @@ Fix round 1 after the build (2026-12-19), against `c6266a20`:
   - `MaarLandformTest` and the tick guard's "maar" (P14e). The guard stops there, so no
     scenario after it (fissure included) has numbers from this build.
 
+Fix round 2 after the build (2026-12-19):
+
+- `GuidedFissureTest.aFissureCoalescesMoreOfItsFountainAtAHigherRatePerLength` (long):
+  run again at `7ad19417`, the same (limit NaN from 5090 m). Left for the owner.
+  - The solver's denser-than-crust magma is not a bug: overpressure lifts it, and real
+    basalts are often denser than the crust above them.
+  - Turning such magmas away in the solver would be a switch the physics does not ask for.
+  - What is left is the test's premise: Wilson & Head's eq. 27 needs buoyant magma. The
+    fix is a new rate or magma for the sparse case, or a limit that counts overpressure.
+    Both are test changes.
+- The rest of the list is pre-existing, as in round 1.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
