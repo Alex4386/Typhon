@@ -330,6 +330,9 @@ public final class DenseLayer {
         final double ringRate = in.solidsKgPerS / (rho * area * ringCount);
         final double surgeRate = sin.sourceKgPerS() / (area * ringCount);
         final boolean anySource = in.solidsKgPerS > 0 || sin.sourceKgPerS() > 0;
+        // the cells a step works on (see Box), and the box of the cells either layer held after the last step
+        final Box ringBox = new Box(nx, nz), held = new Box(nx, nz), box = new Box(nx, nz);
+        for (int c : ring) ringBox.include(c % nx, c / nx);
 
         // the dense layer, and the part of its thickness that settled from the surge
         double[] h = new double[n], qx = new double[n], qz = new double[n], tr = new double[n];
@@ -346,6 +349,8 @@ public final class DenseLayer {
         float[] passEnd = new float[n], peakH = new float[n], sPassEnd = new float[n], sRhoAt = new float[n], sHAt = new float[n], sCAt = new float[n];
         float[] sWAt = new float[n], sDAt = new float[n];
         double[] suspension = new double[2];
+        // a face's two fluxes (flux's scratch)
+        final double[] fl = new double[3], frr = new double[3];
         Arrays.fill(sCAt, Float.NaN);
         Arrays.fill(peakC, Float.NaN);
         Arrays.fill(arrival, Float.NaN);
@@ -372,33 +377,35 @@ public final class DenseLayer {
         while (true) {
             boolean sourceOn = t < in.durationS && anySource;
             double smax = sourceOn ? Math.max(in.solidsKgPerS > 0 ? in.entrySpeedMPerS : 0, sin.sourceKgPerS() > 0 ? sin.entrySpeedMPerS() : 0) : 0;
+            box.around(held, sourceOn ? ringBox : null);
             boolean moving = false;
-            for (int c = 0; c < n; c++) {
-                rest[c] = qx[c] == 0 && qz[c] == 0;
-                if (!rest[c]) {
-                    moving = true;
-                    double u = Math.hypot(qx[c], qz[c]) / h[c];
-                    smax = Math.max(smax, u + Math.sqrt(G * Math.max(0, h[c]) * cosA[c]));
+            for (int k = box.k0; k <= box.k1; k++)
+                for (int c = box.i0 + k * nx, end = box.i1 + k * nx; c <= end; c++) {
+                    rest[c] = qx[c] == 0 && qz[c] == 0;
+                    if (!rest[c]) {
+                        moving = true;
+                        double u = Math.hypot(qx[c], qz[c]) / h[c];
+                        smax = Math.max(smax, u + Math.sqrt(G * Math.max(0, h[c]) * cosA[c]));
+                    }
                 }
-            }
-            boolean aloft = surge.any();
+            boolean aloft = surge.any(box);
             if (!sourceOn && !moving && !aloft) break;
             if (t >= in.maxS) break;
-            if (aloft) smax = Math.max(smax, surge.maxSpeed(in.ground, h));
+            if (aloft) smax = Math.max(smax, surge.maxSpeed(in.ground, h, box));
             double dt = smax > 0 ? Math.min(dtMax, CFL * dx / smax) : dtMax;
             if (sourceOn && t + dt > in.durationS) dt = in.durationS - t;
             if (t + dt > in.maxS) dt = in.maxS - t;
             double r = dt / dx;
 
-            Arrays.fill(dh, 0);
-            Arrays.fill(dqx, 0);
-            Arrays.fill(dqz, 0);
-            Arrays.fill(dtr, 0);
-            for (double[] d : ddk) Arrays.fill(d, 0);
+            box.clear(dh);
+            box.clear(dqx);
+            box.clear(dqz);
+            box.clear(dtr);
+            for (double[] d : ddk) box.clear(d);
             // x faces, west edge to east edge
-            for (int k = 0; k < nz; k++) {
+            for (int k = box.k0; k <= box.k1; k++) {
                 int row = k * nx;
-                for (int f = 0; f <= nx; f++) {
+                for (int f = box.faceX0(), fEnd = box.faceX1(); f <= fEnd; f++) {
                     int lc = f > 0 ? row + f - 1 : -1, rc = f < nx ? row + f : -1;
                     double fh, fn, ft, fr;
                     if (lc >= 0 && rc >= 0) {
@@ -409,7 +416,8 @@ public final class DenseLayer {
                             ft = 0;
                             fr = 0;
                         } else {
-                            double[] fl = flux(h[lc], qx[lc], qz[lc], cosA[lc]), frr = flux(h[rc], qx[rc], qz[rc], cosA[rc]);
+                            flux(h[lc], qx[lc], qz[lc], cosA[lc], fl);
+                            flux(h[rc], qx[rc], qz[rc], cosA[rc], frr);
                             double a = Math.max(speed(h[lc], qx[lc], cosA[lc]), speed(h[rc], qx[rc], cosA[rc]));
                             fh = 0.5 * (fl[0] + frr[0]) - 0.5 * a * (h[rc] - h[lc]);
                             fn = 0.5 * (fl[1] + frr[1]) - 0.5 * a * (qx[rc] - qx[lc]);
@@ -426,7 +434,8 @@ public final class DenseLayer {
                         int c = lc >= 0 ? lc : rc;
                         double out = lc >= 0 ? qx[c] : -qx[c]; // outward normal momentum
                         if (out > 0 && !rest[c]) {
-                            double[] fc = flux(h[c], qx[c], qz[c], cosA[c]);
+                            double[] fc = fl;
+                            flux(h[c], qx[c], qz[c], cosA[c], fc);
                             fh = fc[0];
                             fn = fc[1];
                             ft = fc[2];
@@ -456,8 +465,8 @@ public final class DenseLayer {
                 }
             }
             // z faces, north edge to south edge; the normal is z, the tangent x
-            for (int i = 0; i < nx; i++) {
-                for (int f = 0; f <= nz; f++) {
+            for (int i = box.i0; i <= box.i1; i++) {
+                for (int f = box.faceZ0(), fEnd = box.faceZ1(); f <= fEnd; f++) {
                     int lc = f > 0 ? i + (f - 1) * nx : -1, rc = f < nz ? i + f * nx : -1;
                     double fh, fn, ft, fr;
                     if (lc >= 0 && rc >= 0) {
@@ -468,7 +477,8 @@ public final class DenseLayer {
                             ft = 0;
                             fr = 0;
                         } else {
-                            double[] fl = flux(h[lc], qz[lc], qx[lc], cosA[lc]), frr = flux(h[rc], qz[rc], qx[rc], cosA[rc]);
+                            flux(h[lc], qz[lc], qx[lc], cosA[lc], fl);
+                            flux(h[rc], qz[rc], qx[rc], cosA[rc], frr);
                             double a = Math.max(speed(h[lc], qz[lc], cosA[lc]), speed(h[rc], qz[rc], cosA[rc]));
                             fh = 0.5 * (fl[0] + frr[0]) - 0.5 * a * (h[rc] - h[lc]);
                             fn = 0.5 * (fl[1] + frr[1]) - 0.5 * a * (qz[rc] - qz[lc]);
@@ -485,7 +495,8 @@ public final class DenseLayer {
                         int c = lc >= 0 ? lc : rc;
                         double out = lc >= 0 ? qz[c] : -qz[c];
                         if (out > 0 && !rest[c]) {
-                            double[] fc = flux(h[c], qz[c], qx[c], cosA[c]);
+                            double[] fc = fl;
+                            flux(h[c], qz[c], qx[c], cosA[c], fc);
                             fh = fc[0];
                             fn = fc[1];
                             ft = fc[2];
@@ -515,23 +526,26 @@ public final class DenseLayer {
                 }
             }
             // gravity along the ground, from the old thickness
-            for (int c = 0; c < n; c++) {
-                if (h[c] <= 0) continue;
-                dqx[c] -= dx * G * h[c] * sx[c];
-                dqz[c] -= dx * G * h[c] * sz[c];
-            }
+            for (int k = box.k0; k <= box.k1; k++)
+                for (int c = box.i0 + k * nx, end = box.i1 + k * nx; c <= end; c++) {
+                    if (h[c] <= 0) continue;
+                    dqx[c] -= dx * G * h[c] * sx[c];
+                    dqz[c] -= dx * G * h[c] * sz[c];
+                }
             // the surge's step, over the old state of both layers
-            if (aloft) leftKg += surge.step(dt);
+            if (aloft) leftKg += surge.step(dt, box);
             // update
-            for (int c = 0; c < n; c++) {
-                h[c] += r * dh[c];
-                qx[c] += r * dqx[c];
-                qz[c] += r * dqz[c];
-                tr[c] += r * dtr[c];
-            }
+            for (int k = box.k0; k <= box.k1; k++)
+                for (int c = box.i0 + k * nx, end = box.i1 + k * nx; c <= end; c++) {
+                    h[c] += r * dh[c];
+                    qx[c] += r * dqx[c];
+                    qz[c] += r * dqz[c];
+                    tr[c] += r * dtr[c];
+                }
             for (int j = 0; j < nk; j++) {
                 double[] v = dk[j], d = ddk[j];
-                for (int c = 0; c < n; c++) v[c] += r * d[c];
+                for (int k = box.k0; k <= box.k1; k++)
+                    for (int c = box.i0 + k * nx, end = box.i1 + k * nx; c <= end; c++) v[c] += r * d[c];
             }
             // sources
             if (sourceOn) {
@@ -556,7 +570,7 @@ public final class DenseLayer {
             t += dt;
             steps++;
             // the layers trade mass; the surge's drag and lift-off; its peaks
-            for (int c = 0; c < n; c++) {
+            for (int k = box.k0; k <= box.k1; k++) for (int c = box.i0 + k * nx, end = box.i1 + k * nx; c <= end; c++) {
                 surge.exchange(c, dt, h, qx, qz, tr, rho);
                 if (surge.hs[c] == 0 && surge.m[c] == 0) continue;
                 surge.drag(c, dt);
@@ -602,7 +616,7 @@ public final class DenseLayer {
                 }
             }
             // retarding stress, plastic yield; water; peaks
-            for (int c = 0; c < n; c++) {
+            for (int kb = box.k0; kb <= box.k1; kb++) for (int c = box.i0 + kb * nx, end = box.i1 + kb * nx; c <= end; c++) {
                 double hc = h[c];
                 if (in.water[c]) {
                     if (shore != null && hc > 0) {
@@ -677,6 +691,13 @@ public final class DenseLayer {
                     }
                 }
             }
+            // the cells either layer holds now, all inside the box the step worked on
+            held.clear();
+            for (int k = box.k0; k <= box.k1; k++)
+                for (int i = box.i0; i <= box.i1; i++) {
+                    int c = i + k * nx;
+                    if (h[c] != 0 || qx[c] != 0 || qz[c] != 0 || tr[c] != 0 || surge.holds(c)) held.include(i, k);
+                }
         }
 
         // what rests is deposit, its traced part from the surge; what still moves when time ran out is flowing
@@ -758,16 +779,98 @@ public final class DenseLayer {
                 shore != null ? new Steam(stPeak, stRatio, blastS, blastRate, blastCrit, blastH) : null, t, steps);
     }
 
+    /**
+     * A box of cells, rows {@code k0..k1} and columns {@code i0..i1}, empty when {@code i0 > i1}. A step works only on
+     * the box around the cells either layer holds (and the entry ring while it feeds), one cell wider on each side: a
+     * step moves nothing farther than one cell, and a face between two empty cells moves nothing. So the step does the
+     * same sums in the same order as over the whole grid, and the result is the same bit for bit.
+     */
+    static final class Box {
+        final int nx, nz;
+        int i0, i1, k0, k1;
+
+        Box(int nx, int nz) {
+            this.nx = nx;
+            this.nz = nz;
+            clear();
+        }
+
+        /** Makes the box empty. */
+        void clear() {
+            i0 = k0 = Integer.MAX_VALUE;
+            i1 = k1 = Integer.MIN_VALUE;
+        }
+
+        /** Grows the box to take in cell {@code (i, k)}. */
+        void include(int i, int k) {
+            if (i < i0) i0 = i;
+            if (i > i1) i1 = i;
+            if (k < k0) k0 = k;
+            if (k > k1) k1 = k;
+        }
+
+        /** Sets the box to {@code a} and {@code b} (either may be null or empty) and one cell around, within the grid. */
+        void around(Box a, Box b) {
+            clear();
+            take(a);
+            take(b);
+            if (i0 > i1) return;
+            i0 = Math.max(0, i0 - 1);
+            k0 = Math.max(0, k0 - 1);
+            i1 = Math.min(nx - 1, i1 + 1);
+            k1 = Math.min(nz - 1, k1 + 1);
+        }
+
+        private void take(Box o) {
+            if (o == null || o.i0 > o.i1) return;
+            include(o.i0, o.k0);
+            include(o.i1, o.k1);
+        }
+
+        /** Zeroes an array's cells in the box. */
+        void clear(double[] v) {
+            for (int k = k0; k <= k1; k++) Arrays.fill(v, i0 + k * nx, i1 + 1 + k * nx, 0);
+        }
+
+        /**
+         * The first and last x faces to work in a row: face {@code f} lies between cells {@code f − 1} and {@code f}. The
+         * faces at the box's own edges lie between two empty cells and are left out, unless they are the grid's edges.
+         */
+        int faceX0() {
+            return i0 == 0 ? 0 : i0 + 1;
+        }
+
+        int faceX1() {
+            return i1 == nx - 1 ? nx : i1;
+        }
+
+        /** As {@link #faceX0}, along z. */
+        int faceZ0() {
+            return k0 == 0 ? 0 : k0 + 1;
+        }
+
+        int faceZ1() {
+            return k1 == nz - 1 ? nz : k1;
+        }
+    }
+
     /** The traced share of a cell's thickness, for the flux of the trace. */
     private static double share(double tr, double h) {
         return h > 0 ? tr / h : 0;
     }
 
-    /** Physical flux along a face's normal: mass, normal momentum (with pressure), tangential momentum. */
-    private static double[] flux(double h, double qn, double qt, double cosA) {
-        if (h < MIN_FLOWING_M) return new double[] {0, 0.5 * G * cosA * Math.max(0, h) * h, 0};
+    /** Physical flux along a face's normal into {@code out}: mass, normal momentum (with pressure), tangential momentum. */
+    private static void flux(double h, double qn, double qt, double cosA, double[] out) {
+        if (h < MIN_FLOWING_M) {
+            out[0] = 0;
+            out[1] = 0.5 * G * cosA * Math.max(0, h) * h;
+            out[2] = 0;
+            return;
+        }
         double un = qn / h;
-        return new double[] {qn, qn * un + 0.5 * G * cosA * h * h, qt * un};
+        out[0] = qn;
+        out[1] = qn * un + 0.5 * G * cosA * h * h;
+        out[2] = qt * un;
     }
 
     /** Largest signal speed along a face's normal. */

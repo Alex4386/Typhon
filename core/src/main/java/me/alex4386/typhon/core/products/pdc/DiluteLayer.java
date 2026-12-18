@@ -186,9 +186,20 @@ public final class DiluteLayer {
     public static double terminalSpeed(double particleDensity, double gasDensity, double gasViscosity, double diameterM, double cd) {
         double rel = particleDensity - gasDensity;
         if (!(rel > 0) || !(gasDensity > 0) || !(gasViscosity > 0)) return 0;
+        return terminalSpeed(rel, gasDensity, gasViscosity, diameterM, cd, intermediateRoot(rel, gasDensity, gasViscosity));
+    }
+
+    /** The intermediate law's root (4 g² (ρp − ρg)² / (225 μ ρg))^⅓, the same for every size in one gas. */
+    private static double intermediateRoot(double rel, double gasDensity, double gasViscosity) {
+        double g = DenseLayer.G;
+        return Math.cbrt(4 * g * g * rel * rel / (225 * gasViscosity * gasDensity));
+    }
+
+    /** {@link #terminalSpeed} with ρp − ρg {@code rel} &gt; 0 and the intermediate law's root worked out. */
+    private static double terminalSpeed(double rel, double gasDensity, double gasViscosity, double diameterM, double cd, double root) {
         double g = DenseLayer.G;
         double stokes = rel * g * diameterM * diameterM / (18 * gasViscosity);
-        double intermediate = diameterM * Math.cbrt(4 * g * g * rel * rel / (225 * gasViscosity * gasDensity));
+        double intermediate = diameterM * root;
         double newton = Math.sqrt(4 * rel * g * diameterM / (3 * cd * gasDensity));
         return Math.min(stokes, Math.min(intermediate, newton));
     }
@@ -343,6 +354,11 @@ public final class DiluteLayer {
     double entrainedKg;
     /** Slope of the ground plus the dense layer: sin α per axis, cos α of the steepest. */
     private final double[] sx, sz, cosA;
+    /**
+     * Each cell's {@link #pressure} and {@link #wave} (0 where it holds no surge), as {@link #maxSpeed} worked them out
+     * for the step that follows: each face of the step reads them, rather than work them out four times a cell.
+     */
+    private final double[] pressureOf, waveOf;
     private final double a2, a3, rhoM, cd, rhoP, cpP, cpC, denseK, sourceK;
     /** Size classes: count, diameters (m), source shares, whether each lofts. */
     final int classes;
@@ -350,6 +366,8 @@ public final class DiluteLayer {
     private final boolean[] loftsK;
     /** Scratch per class: what settles over a step (kg/m²), and what rises (kg/m²). */
     private final double[] settling, rising;
+    /** Scratch of {@link #step}: a face's two physical fluxes and its traced fluxes. */
+    private final double[] fl = new double[4], fr = new double[4], tr;
 
     /** The surge over a grid; {@code denseC} is the dense layer's temperature (°C), that of what rises from it. */
     DiluteLayer(int nx, int nz, double dx, Input in, double denseC) {
@@ -390,6 +408,8 @@ public final class DiluteLayer {
         sx = new double[n];
         sz = new double[n];
         cosA = new double[n];
+        pressureOf = new double[n];
+        waveOf = new double[n];
         a2 = in.params.surgeDrag();
         a3 = in.params.entrainment();
         rhoM = in.params.mixtureDensity();
@@ -401,11 +421,20 @@ public final class DiluteLayer {
         sourceK = in.sourceC + 273.15;
         settling = new double[classes];
         rising = new double[classes];
+        tr = new double[traced.length];
     }
 
-    /** Whether any cell holds surge. */
-    boolean any() {
-        for (int c = 0; c < n; c++) if (hs[c] != 0 || m[c] != 0) return true;
+    /** Whether any cell of a box holds surge. */
+    boolean any(DenseLayer.Box b) {
+        for (int k = b.k0; k <= b.k1; k++)
+            for (int c = b.i0 + k * nx, end = b.i1 + k * nx; c <= end; c++) if (hs[c] != 0 || m[c] != 0) return true;
+        return false;
+    }
+
+    /** Whether a cell holds anything of the surge, or of the dense layer's classes held here. */
+    boolean holds(int c) {
+        if (hs[c] != 0 || m[c] != 0 || px[c] != 0 || pz[c] != 0 || g[c] != 0 || a[c] != 0 || q[c] != 0) return true;
+        for (int k = 0; k < classes - 1; k++) if (sk[k][c] != 0 || dk[k][c] != 0) return true;
         return false;
     }
 
@@ -446,27 +475,43 @@ public final class DiluteLayer {
      * classes at its gas, into {@code out[0]} and {@code out[1]}; 0 where it holds no clasts.
      */
     void suspension(int c, double[] out) {
-        double tk = temperatureK(c), rhoG = in.gasDensity(c, tk), mu = gasViscosity(tk), kg = 0, w = 0, d = 0;
+        double tk = temperatureK(c), rhoG = in.gasDensity(c, tk), mu = gasViscosity(tk), kg = 0, w = 0, d = 0, rel = rhoP - rhoG;
+        boolean falls = rel > 0 && rhoG > 0 && mu > 0;
+        double root = falls ? intermediateRoot(rel, rhoG, mu) : 0;
         for (int k = 0; k < classes; k++) {
             double mk = classKg(c, k);
             if (!(mk > 0)) continue;
             kg += mk;
-            w += mk * terminalSpeed(rhoP, rhoG, mu, diam[k], cd);
+            w += mk * (falls ? terminalSpeed(rel, rhoG, mu, diam[k], cd, root) : 0);
             d += mk * diam[k];
         }
         out[0] = kg > 0 ? w / kg : 0;
         out[1] = kg > 0 ? d / kg : 0;
     }
 
-    /** Fastest signal (m/s): |v| + √(g′ hs cos α), g′ = g (ρs − ρa) / ρs. Takes the surface slope first. */
+    /** Fastest signal (m/s) over the whole grid, as {@link #maxSpeed(float[], double[], DenseLayer.Box)}. */
     double maxSpeed(float[] ground, double[] h) {
-        surface(ground, h);
+        DenseLayer.Box all = new DenseLayer.Box(nx, nz);
+        all.include(0, 0);
+        all.include(nx - 1, nz - 1);
+        return maxSpeed(ground, h, all);
+    }
+
+    /** Fastest signal (m/s) in a box: |v| + √(g′ hs cos α), g′ = g (ρs − ρa) / ρs. Takes the surface slope there first. */
+    double maxSpeed(float[] ground, double[] h, DenseLayer.Box b) {
+        surface(ground, h, b);
         double s = 0;
-        for (int c = 0; c < n; c++) {
-            if (!(hs[c] > 0) || !(m[c] > 0)) continue;
-            double v = hs[c] < DenseLayer.MIN_FLOWING_M ? 0 : Math.hypot(px[c], pz[c]) / m[c];
-            s = Math.max(s, v + wave(c));
-        }
+        for (int k = b.k0; k <= b.k1; k++)
+            for (int c = b.i0 + k * nx, end = b.i1 + k * nx; c <= end; c++) {
+                pressureOf[c] = pressure(c);
+                if (!(hs[c] > 0) || !(m[c] > 0)) {
+                    waveOf[c] = 0;
+                    continue;
+                }
+                waveOf[c] = wave(c);
+                double v = hs[c] < DenseLayer.MIN_FLOWING_M ? 0 : Math.hypot(px[c], pz[c]) / m[c];
+                s = Math.max(s, v + waveOf[c]);
+            }
         return s;
     }
 
@@ -476,10 +521,13 @@ public final class DiluteLayer {
         return Math.sqrt(DenseLayer.G * excess / rho * hs[c] * cosA[c]);
     }
 
-    /** Slope of ground + dense thickness, central differences (one-sided at the edges), as the dense layer's ground slope. */
-    private void surface(float[] ground, double[] h) {
-        for (int k = 0; k < nz; k++)
-            for (int i = 0; i < nx; i++) {
+    /**
+     * Slope of ground + dense thickness in a box, central differences (one-sided at the edges), as the dense layer's ground
+     * slope.
+     */
+    private void surface(float[] ground, double[] h, DenseLayer.Box b) {
+        for (int k = b.k0; k <= b.k1; k++)
+            for (int i = b.i0; i <= b.i1; i++) {
                 int c = i + k * nx;
                 int e = i < nx - 1 ? c + 1 : c, w = i > 0 ? c - 1 : c, s = k < nz - 1 ? c + nx : c, nn = k > 0 ? c - nx : c;
                 double gx = nx == 1 ? 0 : ((ground[e] + h[e]) - (ground[w] + h[w])) / (dx * ((i < nx - 1 ? 1 : 0) + (i > 0 ? 1 : 0)));
@@ -492,49 +540,53 @@ public final class DiluteLayer {
     }
 
     /**
-     * One explicit Rusanov step of the surge over {@code dt} with the slopes {@link #maxSpeed} took; returns the mass
-     * that left the domain (kg).
+     * One explicit Rusanov step of the surge over {@code dt} in a box ({@link DenseLayer.Box}: all the surge is inside it,
+     * a cell from its edges) with the slopes, pressures and waves {@link #maxSpeed}
+     * took; returns the mass that left the domain (kg).
      */
-    double step(double dt) {
-        java.util.Arrays.fill(dhs, 0);
-        java.util.Arrays.fill(dm, 0);
-        java.util.Arrays.fill(dpx, 0);
-        java.util.Arrays.fill(dpz, 0);
-        for (double[] d : dTraced) java.util.Arrays.fill(d, 0);
+    double step(double dt, DenseLayer.Box b) {
+        b.clear(dhs);
+        b.clear(dm);
+        b.clear(dpx);
+        b.clear(dpz);
+        for (double[] d : dTraced) b.clear(d);
         double left = 0;
-        double[] fl = new double[4], fr = new double[4], tr = new double[traced.length];
+        double[] fl = this.fl, fr = this.fr, tr = this.tr;
         // x faces, west edge to east edge
-        for (int k = 0; k < nz; k++) {
+        for (int k = b.k0; k <= b.k1; k++) {
             int row = k * nx;
-            for (int f = 0; f <= nx; f++) {
+            for (int f = b.faceX0(), fEnd = b.faceX1(); f <= fEnd; f++) {
                 int lc = f > 0 ? row + f - 1 : -1, rc = f < nx ? row + f : -1;
                 left += face(lc, rc, px, pz, dpx, dpz, dt, fl, fr, tr);
             }
         }
         // z faces, north edge to south edge; the normal is z, the tangent x
-        for (int i = 0; i < nx; i++) {
-            for (int f = 0; f <= nz; f++) {
+        for (int i = b.i0; i <= b.i1; i++) {
+            for (int f = b.faceZ0(), fEnd = b.faceZ1(); f <= fEnd; f++) {
                 int lc = f > 0 ? i + (f - 1) * nx : -1, rc = f < nz ? i + f * nx : -1;
                 left += face(lc, rc, pz, px, dpz, dpx, dt, fl, fr, tr);
             }
         }
         // slope term (ρs − ρa) g hs sin α, from the old state
-        for (int c = 0; c < n; c++) {
-            if (!(hs[c] > 0) || !(m[c] > 0)) continue;
-            double excess = Math.max(0, m[c] - in.airDensity[c] * hs[c]); // (ρs − ρa) hs
-            dpx[c] -= dx * DenseLayer.G * excess * sx[c];
-            dpz[c] -= dx * DenseLayer.G * excess * sz[c];
-        }
+        for (int k = b.k0; k <= b.k1; k++)
+            for (int c = b.i0 + k * nx, end = b.i1 + k * nx; c <= end; c++) {
+                if (!(hs[c] > 0) || !(m[c] > 0)) continue;
+                double excess = Math.max(0, m[c] - in.airDensity[c] * hs[c]); // (ρs − ρa) hs
+                dpx[c] -= dx * DenseLayer.G * excess * sx[c];
+                dpz[c] -= dx * DenseLayer.G * excess * sz[c];
+            }
         double r = dt / dx;
-        for (int c = 0; c < n; c++) {
-            hs[c] += r * dhs[c];
-            m[c] += r * dm[c];
-            px[c] += r * dpx[c];
-            pz[c] += r * dpz[c];
-        }
+        for (int k = b.k0; k <= b.k1; k++)
+            for (int c = b.i0 + k * nx, end = b.i1 + k * nx; c <= end; c++) {
+                hs[c] += r * dhs[c];
+                m[c] += r * dm[c];
+                px[c] += r * dpx[c];
+                pz[c] += r * dpz[c];
+            }
         for (int t = 0; t < traced.length; t++) {
             double[] v = traced[t], d = dTraced[t];
-            for (int c = 0; c < n; c++) v[c] += r * d[c];
+            for (int k = b.k0; k <= b.k1; k++)
+                for (int c = b.i0 + k * nx, end = b.i1 + k * nx; c <= end; c++) v[c] += r * d[c];
         }
         return left;
     }
@@ -577,7 +629,7 @@ public final class DiluteLayer {
             } else {
                 fh = 0;
                 fm = 0;
-                fn = pressure(c); // a wall: the pressure only
+                fn = pressureOf[c]; // a wall: the pressure only
                 ft = 0;
                 for (int t = 0; t < nt; t++) tr[t] = 0;
             }
@@ -606,7 +658,7 @@ public final class DiluteLayer {
 
     /** Physical flux along a face's normal: thickness, mass, normal momentum (with the pressure), tangential momentum. */
     private void flux(int c, double qn, double qt, double[] out) {
-        double h = hs[c], mass = m[c], pressure = pressure(c);
+        double h = hs[c], mass = m[c], pressure = pressureOf[c];
         if (h < DenseLayer.MIN_FLOWING_M || !(mass > 0)) {
             out[0] = 0;
             out[1] = 0;
@@ -630,7 +682,7 @@ public final class DiluteLayer {
     /** Largest signal speed along a face's normal. */
     private double speed(int c, double qn) {
         if (!(hs[c] > 0) || !(m[c] > 0)) return 0;
-        return (hs[c] < DenseLayer.MIN_FLOWING_M ? 0 : Math.abs(qn / m[c])) + wave(c);
+        return (hs[c] < DenseLayer.MIN_FLOWING_M ? 0 : Math.abs(qn / m[c])) + waveOf[c];
     }
 
     /**
@@ -699,11 +751,13 @@ public final class DiluteLayer {
         if (hs1 > 0 && clasts > 0) {
             double tk = temperatureK(c), rhoG = in.gasDensity(c, tk), excess = m1 - rhoG * hs1;
             if (excess > 0) {
-                double mu = gasViscosity(tk);
+                double mu = gasViscosity(tk), rel = rhoP - rhoG;
+                boolean falls = rel > 0 && rhoG > 0 && mu > 0;
+                double root = falls ? intermediateRoot(rel, rhoG, mu) : 0;
                 for (int k = 0; k < classes; k++) {
                     double mk = classKg(c, k);
                     if (!(mk > 0)) continue;
-                    double w = terminalSpeed(rhoP, rhoG, mu, diam[k], cd);
+                    double w = falls ? terminalSpeed(rel, rhoG, mu, diam[k], cd, root) : 0;
                     // d(excess_k)/dt = −excess_k w_k / hs over the step; only clasts settle, never more than the class holds
                     settling[k] = Math.min(excess * (mk / clasts) * -Math.expm1(-w * dt / hs1), mk);
                     settleKg += settling[k];
