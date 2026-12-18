@@ -261,6 +261,14 @@ public final class Seismicity {
         this.field = new StressField(crust, shearModulusPa, poisson, metresPerBlock);
     }
 
+    /**
+     * The field's regional term, held by the ground at the friction its slips leave: the residual
+     * friction, never more than the peak friction (as for a quake's stress drop).
+     */
+    public void regional(double azimuthRad, double differentialPa) {
+        field.regional(azimuthRad, differentialPa, residual);
+    }
+
     /** Where the alteration of the rock is read from. */
     public void weakness(Weakness weakness) {
         this.weakness = weakness;

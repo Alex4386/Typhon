@@ -47,6 +47,23 @@ class SeismicityTest {
         return Seismicity.Sheet.dike(1, 0, 0, 0.4, 300, -1500, tipM, 0.5);
     }
 
+    /**
+     * The ground holds the regional term at the friction its slips leave, never at more than the peak
+     * friction: a residual set above the peak would let the loose top of the ground stand past failure.
+     */
+    @Test
+    void theRegionalTermIsHeldAtNoMoreThanThePeakFriction() {
+        Seismicity s = new Seismicity(new StressCells(null), GRID, CrustColumn.uniform(0, BlockKind.ROCK), (x, z) -> 0, -64, 0, 0, MU, NU,
+                FRICTION, 0.8);
+        s.regional(0.3, 20e6);
+        StressField peak = new StressField(CrustColumn.uniform(0, BlockKind.ROCK), MU, NU, SCALE.horizontalMetresPerBlock());
+        peak.regional(0.3, 20e6, FRICTION);
+        StressTensor held = s.field.at(5, -30, 5), expected = peak.at(5, -30, 5);
+        assertEquals(expected.ee, held.ee, 1e-6 * Math.abs(expected.ee));
+        assertEquals(expected.nn, held.nn, 1e-6 * Math.abs(expected.nn));
+        assertEquals(expected.en, held.en, 1e-6 * Math.abs(expected.en) + 1e-9);
+    }
+
     @Test
     void aDikesQuakesComeFromFailureAheadOfItsTip() {
         Seismicity s = seismicity(new StressCells(null), FINE_GRID);
