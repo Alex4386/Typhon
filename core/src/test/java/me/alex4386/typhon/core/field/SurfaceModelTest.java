@@ -19,6 +19,28 @@ import java.util.List;
 
 /** What the fields know of the surface without the world, and the table of geometries. */
 class SurfaceModelTest {
+    /** Reading regions nothing was seen in makes no patch; the first observation makes one, and the others still read as nothing. */
+    @Test
+    void readingAnUnseenRegionMakesNoPatch() {
+        SurfaceModel surface = new SurfaceModel(null);
+        for (int r = -5; r <= 5; r++) {
+            assertFalse(surface.observed(r * 256 + 10, 10));
+            assertEquals(63, surface.topY(r * 256 + 10, 10, 63));
+            assertFalse(surface.wet(r * 256 + 10, 10));
+            assertFalse(surface.climateKnown(r * 256 + 10, 10));
+            assertEquals(SurfaceModel.STANDARD_AIR_C, surface.climateC(r * 256 + 10, 10));
+            assertTrue(Double.isNaN(surface.downfall(r * 256 + 10, 10)));
+        }
+        assertEquals(0, surface.loaded());
+        surface.observe(10, 10, 80, true);
+        assertEquals(1, surface.loaded());
+        assertEquals(80, surface.topY(10, 10, 63));
+        assertTrue(surface.wet(10, 10));
+        assertEquals(63, surface.topY(266, 10, 63), "the next region: still nothing seen");
+        assertFalse(surface.wet(266, 10));
+        assertEquals(1, surface.loaded());
+    }
+
     @Test
     void theSurfaceIsWhatWasObservedElseTheNearestElseTheFallback() {
         SurfaceModel surface = new SurfaceModel(null);

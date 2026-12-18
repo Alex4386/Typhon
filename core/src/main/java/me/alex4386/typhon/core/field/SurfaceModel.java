@@ -98,6 +98,25 @@ public final class SurfaceModel implements RegionLayer<SurfaceModel.Patch> {
         return patches.region(key(x, z)); // the store keeps the region asked last at hand
     }
 
+    /** Patches in memory. */
+    int loaded() {
+        return patches.loaded();
+    }
+
+    /** What a region with no file and nothing observed reads as: never written. */
+    private static final Patch NOTHING = new Patch(Long.MIN_VALUE);
+
+    /**
+     * The patch to read a column from: {@link #NOTHING} for a region not in memory that surely has no file. Reading made
+     * an empty patch of 11 KiB for every region a far reach looked at (performance, not physics); one made by an
+     * observation is read from then on.
+     */
+    private Patch read(int x, int z) {
+        long key = key(x, z);
+        if (patches.ifLoaded(key) == null && patches.inMemoryOrEmpty(key)) return NOTHING;
+        return patches.region(key); // stamped as used, as before
+    }
+
     /**
      * Whether what is known of the column is on disk and not read yet: its read is then started off
      * the world's thread, and asking for the column now would wait for the disk.
@@ -115,7 +134,7 @@ public final class SurfaceModel implements RegionLayer<SurfaceModel.Patch> {
 
     /** Whether the column cell holding x, z was ever observed. */
     public boolean observed(int x, int z) {
-        return patch(x, z).top[cell(x, z)] != NONE;
+        return read(x, z).top[cell(x, z)] != NONE;
     }
 
     /**
@@ -123,7 +142,7 @@ public final class SurfaceModel implements RegionLayer<SurfaceModel.Patch> {
      * comment), else {@code fallbackY}.
      */
     public int topY(int x, int z, int fallbackY) {
-        Patch p = patch(x, z);
+        Patch p = read(x, z);
         int c = cell(x, z);
         if (p.top[c] != NONE) return p.top[c];
         if (p.observed == 0) return fallbackY;
@@ -145,12 +164,12 @@ public final class SurfaceModel implements RegionLayer<SurfaceModel.Patch> {
     /** Whether water stands on the column, as last observed. */
     public boolean wet(int x, int z) {
         int c = cell(x, z);
-        return (patch(x, z).wet[c >> 6] & 1L << c) != 0;
+        return (read(x, z).wet[c >> 6] & 1L << c) != 0;
     }
 
     /** Whether the climate of the chunk holding x, z is known. */
     public boolean climateKnown(int x, int z) {
-        float t = patch(x, z).climateC[chunk(x >> 4, z >> 4)];
+        float t = read(x, z).climateC[chunk(x >> 4, z >> 4)];
         return t == t;
     }
 
@@ -159,14 +178,14 @@ public final class SurfaceModel implements RegionLayer<SurfaceModel.Patch> {
      * what was seen in this world, else {@link #STANDARD_AIR_C}.
      */
     public double climateC(int x, int z) {
-        float t = patch(x, z).climateC[chunk(x >> 4, z >> 4)];
+        float t = read(x, z).climateC[chunk(x >> 4, z >> 4)];
         if (t == t) return t;
         return climateCount > 0 ? climateSum / climateCount : STANDARD_AIR_C;
     }
 
     /** Biome downfall 0..1 of a column, or NaN if it is not known. */
     public double downfall(int x, int z) {
-        return patch(x, z).downfall[chunk(x >> 4, z >> 4)];
+        return read(x, z).downfall[chunk(x >> 4, z >> 4)];
     }
 
     // ---- observations ----
