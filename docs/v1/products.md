@@ -5681,6 +5681,53 @@ within a budget. Replaces the cell rule and the 256 and 1024 bounds.
   - New in `RaftDisplayTest`: 4900 parcels drawn within a budget of 300 units a tick,
     the player's own cell first, all of them within 60 ticks.
 
+Step test-slowdown (2026-12-19), owner decision: find why `:core:test` went from 8.5 to 38
+min. Nearly all of it is `PlumbingEdificeTest.aVentUnderWaterRecordsWetEruptions`.
+
+- Where the time goes: the test's eight PDC solves, four aged eruptions of two phases each.
+  Each runs the two layers on 257 × 257 cells for about 13 000 steps of 0.0485 s. The step
+  is held by the surge's entry speed √(2 g H), about 204 m/s, and the ring's cells do run at
+  it. The surge covers about 32 000 cells. One solve took 264 s.
+  - Of a step, the surge's exchange with the dense layer and the air (`DiluteLayer.exchange`)
+    is about two thirds, its fluxes about a fifth. In the exchange the math calls lead: two
+    `pow`, three `expm1`, `cbrt`, `hypot`.
+- Which commits: not one since `cb3d5848`. The test takes 32 min alone there too. Found by
+  the test's eruption record and its time, commit by commit:
+  - Up to `1c120079`: a Plinian column, no PDC.
+  - `62b44cd4` (P14a, the magma–water work by Wohletz's method): the column collapses,
+    2.1e10 kg of PDC an eruption. 12 min alone at `0f928120`.
+  - `2d11e937` (P15a, the submerged jet): a Surtseyan eruption, 3.2e10 kg of surge and no
+    ash an eruption. 32 min alone (`cb3d5848`).
+  - Both are physics the owner accepted; the scenario is unchanged.
+- Fixed, the same results to the bit (a solve's result hashed before and after):
+  - A step works only on the box around the cells either layer holds, and the entry ring
+    while it feeds, one cell wider (`DenseLayer.Box`). Nothing moves farther than a cell in
+    a step, and a face between two empty cells moves nothing.
+  - Faces use scratch arrays instead of new ones. Each cell's surge pressure and wave are
+    worked out once a step, not at each of its four faces.
+  - The intermediate settling law's root is worked out once a cell, not once a class.
+- Times on this machine:
+
+  | run                                    | before   | after    |
+  |----------------------------------------|----------|----------|
+  | one solve, the first phase             | 264 s    | 222 s    |
+  | the test alone                         | 1937 s   | ~1600 s  |
+  | the test in `:core:test`               | 34 min   | 28 min   |
+  | `:core:test`                           | 38 min   | 32 min   |
+
+- Tried, not kept: the step not held by the entry speed (the sources come in after the
+  fluxes). Same steps: the ring's cells run at the entry speed anyway.
+- Left, owner decision: the test stays the run's long pole at 28 min. What could take
+  more off:
+  - Solve a phase's cells on several threads. The exchange works cell by cell; sums kept
+    per cell and added in order keep two runs equal. A pool of the solver's own is needed,
+    because the workers' pool must not wait on itself.
+  - Fewer, faster math calls in the exchange (Sutherland's `pow(T, 1.5)` as `T √T`): about
+    5 %, and the results move in the last bits.
+- Also found: `GeothermalTest.aHotBodyUnderAWaterTableGrowsItsFeaturesAndTwoRunsAgree`
+  fails (one spring or geyser where it asks for two). It passes at `ff9ff04e` and fails
+  from `18cbea6b` (the stress fix). Not changed in this step.
+
 ### P16: domes emerge in `LavaField`
 
 - Goal: no dome label; stiff lava piles up by itself.
