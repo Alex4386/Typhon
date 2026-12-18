@@ -35,8 +35,7 @@ public final class LavaRheology {
 
     /** Bulk viscosity (Pa·s) from core's {@link Magma} model, with the crystals grown by cooling. */
     public static double viscosityPaS(double temperatureC, double silicaWt) {
-        return new Magma(silicaWt, temperatureC, SURFACE_WATER_WT, crystalFraction(temperatureC, silicaWt))
-                .viscosity(SURFACE_WATER_WT);
+        return Magma.viscosity(silicaWt, temperatureC, crystalFraction(temperatureC, silicaWt), SURFACE_WATER_WT);
     }
 
     /**

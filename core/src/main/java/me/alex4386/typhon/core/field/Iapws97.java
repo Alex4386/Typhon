@@ -64,7 +64,8 @@ public final class Iapws97 {
     public static void region1(double pPa, double tK, double[] out) {
         double pi = pPa / 16.53e6, tau = 1386 / tK;
         double a = 7.1 - pi, b = tau - 1.222;
-        double[] ap = powers(a, A1), bp = powers(b, B1);
+        double[][] scratch = SCRATCH.get();
+        double[] ap = powers(a, A1, scratch[0]), bp = powers(b, B1, scratch[1]);
         double g = 0, gp = 0, gt = 0, gtt = 0;
         for (int i = 0; i < N1.length; i++) {
             int ii = I1[i], jj = J1[i];
@@ -86,7 +87,8 @@ public final class Iapws97 {
      */
     public static void region2(double pPa, double tK, double[] out) {
         double pi = pPa / 1e6, tau = 540 / tK, b = tau - 0.5;
-        double[] tp = powers(tau, T0), pp = powers(pi, PR), bp = powers(b, BR);
+        double[][] scratch = SCRATCH.get();
+        double[] tp = powers(tau, T0, scratch[2]), pp = powers(pi, PR, scratch[3]), bp = powers(b, BR, scratch[4]);
         double g = Math.log(pi), gp = 1 / pi, gt = 0, gtt = 0;
         for (int i = 0; i < N0.length; i++) {
             int jj = J0[i];
@@ -141,12 +143,25 @@ public final class Iapws97 {
         return out;
     }
 
-    /** x to the exponents of {@code exponents} ({@link #exponents}), indexed by the exponent less the lowest. */
-    private static double[] powers(double x, int[] exponents) {
-        double[] out = new double[exponents[exponents.length - 1] - exponents[0] + 1];
+    /**
+     * x to the exponents of {@code exponents} ({@link #exponents}), indexed by the exponent less the lowest, into
+     * {@code out}; the places of exponents not used are not written, and never read.
+     */
+    private static double[] powers(double x, int[] exponents, double[] out) {
         for (int i = 1; i < exponents.length; i++) out[exponents[i] - exponents[0]] = pow(x, exponents[i]);
         return out;
     }
+
+    private static double[] room(int[] exponents) {
+        return new double[exponents[exponents.length - 1] - exponents[0] + 1];
+    }
+
+    /**
+     * The powers of each sum, per thread: the two regions are asked per conduit step and per solve, on the world's thread and
+     * on workers, and made five arrays on every call (performance, not physics).
+     */
+    private static final ThreadLocal<double[][]> SCRATCH = ThreadLocal.withInitial(
+            () -> new double[][] {room(A1), room(B1), room(T0), room(PR), room(BR)});
 
     /** x to an integer power (negative allowed) by repeated squaring: cheaper than {@link Math#pow}. */
     static double pow(double x, int n) {

@@ -107,6 +107,11 @@ public final class Conduit {
         double total = f.lengthM();
         VentOutput[] parts = new VentOutput[n];
         ConduitPressure[][] pressures = new ConduitPressure[n][1];
+        int widest = 0;
+        for (int i = 1; i < n; i++) if (widths[i] > widths[widest]) widest = i;
+        // only the widest slot's pressure is read, and only for the caller's profile or the groundwater: the other slots'
+        // are not made (performance, not physics). The widest is the first of its width, so it is solved itself.
+        boolean wanted = profile != null || withWater && aquifer != aquifer;
         // an elliptical opening is symmetric: a slot like one solved already is that one's output
         int[] same = new int[n];
         for (int i = 0; i < n; i++) {
@@ -119,11 +124,9 @@ public final class Conduit {
                 }
             }
             parts[i] = same[i] < i ? parts[same[i]] : through(in, Shape.slot(f.lengthsM()[i], widths[i], f.fluidity()[i]), m, overpressurePa, env,
-                    0, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n), withWater, pressures[i]);
+                    0, total, total / Math.max(1e-9, f.lengthsM()[i]), env.pondDepthM(i, n), withWater, wanted && i == widest ? pressures[i] : null);
             if (same[i] < i) pressures[i] = pressures[same[i]];
         }
-        int widest = 0;
-        for (int i = 1; i < n; i++) if (widths[i] > widths[widest]) widest = i;
         // the groundwater flows in at the widest slot's pressure, into the fissure's equivalent pipe as Hvorslev's
         // cylinder (flags in the thresholds table: one profile for the fissure, a pipe's shape factor for slots)
         if (profile != null) profile[0] = pressures[widest][0];
@@ -333,9 +336,13 @@ public final class Conduit {
         double segregated = bubbleRise / (bubbleRise + speed) / (1 + eta / c.coalescenceViscosityPaS);
         // the magma's pressure down the conduit, from this balance: the coherent part's wall friction is the driving
         // pressure over its length; its gas is all the water exsolved, moving through the melt by drift flux
-        ConduitPressure magmaPressure = ConduitPressure.flowing(ambient, chamber, length, fragmentationDepth, fragmented ? fragmentationPressure : ambient,
-                drive / (length - fragmentationDepth), rho, m.waterWt(), rt, c.fragmentationPorosity,
-                gas(c, shape, eta, rho, speed, bubbleRise, coalesced));
+        // read only by what the external water does and by the caller's profile: a drain alone (the searches over the
+        // pressure) leaves it unmade (performance, not physics)
+        ConduitPressure magmaPressure = withWater || profile != null
+                ? ConduitPressure.flowing(ambient, chamber, length, fragmentationDepth, fragmented ? fragmentationPressure : ambient,
+                        drive / (length - fragmentationDepth), rho, m.waterWt(), rt, c.fragmentationPorosity,
+                        gas(c, shape, eta, rho, speed, bubbleRise, coalesced))
+                : null;
         if (profile != null) profile[0] = magmaPressure;
 
         double rising = rho * area * speed; // kg/s

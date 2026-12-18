@@ -109,6 +109,11 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
      * B and C are interpolated between basalt and rhyolite and lowered by water (simplified fit).
      */
     public double meltViscosity(double dissolvedWaterWt) {
+        return meltViscosity(silicaWt, temperatureC, dissolvedWaterWt);
+    }
+
+    /** {@link #meltViscosity(double)} of a melt given by its silica and temperature, without a {@code Magma}. */
+    public static double meltViscosity(double silicaWt, double temperatureC, double dissolvedWaterWt) {
         double b = vftB(silicaWt, dissolvedWaterWt), c = vftC(silicaWt, dissolvedWaterWt);
         double denominator = temperatureC + 273.15 - c;
         double log10 = denominator <= 1 ? 14 : Math.clamp(-4.55 + b / denominator, -1, 14);
@@ -133,9 +138,17 @@ public record Magma(double silicaWt, double temperatureC, double waterWt, double
 
     /** Bulk viscosity (Pa·s) with crystals: η_melt (1 − φ/φm)^−2.5 (Einstein–Roscoe). */
     public double viscosity(double dissolvedWaterWt) {
+        return viscosity(silicaWt, temperatureC, crystalFraction, dissolvedWaterWt);
+    }
+
+    /**
+     * {@link #viscosity(double)} of a magma given by its silica, temperature and crystals, without a {@code Magma}: for
+     * callers that ask it per cell and step (performance, not physics).
+     */
+    public static double viscosity(double silicaWt, double temperatureC, double crystalFraction, double dissolvedWaterWt) {
         double ratio = Math.clamp(crystalFraction, 0, 1) / MAX_PACKING;
         if (ratio >= 0.999) return 1e14;
-        return Math.min(1e14, meltViscosity(dissolvedWaterWt) * Math.pow(1 - ratio, -2.5));
+        return Math.min(1e14, meltViscosity(silicaWt, temperatureC, dissolvedWaterWt) * Math.pow(1 - ratio, -2.5));
     }
 
     /** CO2 the melt can hold at a pressure (wt%): 5e-4 per MPa (Dixon 1997, linear range; to be checked against the paper). */
