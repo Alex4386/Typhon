@@ -1262,7 +1262,7 @@ public final class Pdc implements PdcListener {
             if (water > 0) {
                 // lapilli that float at the gas they keep, hot (products P15c), go to the rafts; the rest settles to the floor
                 double rafted = lapilli > 0 && rafts != null ? rafts.offer(in.vent.uid(), in.vent.vent(), x + 0.5, z + 0.5, lapilliM(in),
-                        water * lapilli * area * rho, in.w(W_DENSITY), me.alex4386.typhon.core.physics.Magma.anhydrousDensity(silica), tempC, silica, mpb) : 0;
+                        water * lapilli * area * rho, in.w(W_DENSITY), me.alex4386.typhon.core.physics.Magma.anhydrousDensity(silica), tempC, silica, mpb, budget) : 0;
                 raftedKg += rafted;
                 if (lapilli > 0 && !(rafted > 0))
                     ledger.book(x, z, floor, water * lapilli, mpb, lapKind, DepositGround.Source.PDC, silica, tempC, atS, true, display);

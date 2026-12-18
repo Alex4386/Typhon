@@ -171,10 +171,10 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
      * Hands clasts of a vent landing in water at a column to the rafts: their bulk density the clasts' ({@code clast.density}),
      * their glass the dry melt of their silica (kg taken, all or nothing).
      */
-    private double raft(Vent v, int x, int z, double sizeM, double kg, double tempC, double silica) {
+    private double raft(Vent v, int x, int z, double sizeM, double kg, double tempC, double silica, StepBudget budget) {
         if (rafts == null || !(kg > 0) || !(v.bulkDensity > 0)) return 0;
         double glass = me.alex4386.typhon.core.physics.Magma.anhydrousDensity(silica == silica ? silica : v.magma != null ? v.magma.silicaWt() : 50);
-        double taken = rafts.offer(v.uid, v.name, x + 0.5, z + 0.5, sizeM, kg, v.clastDensity, glass, tempC, silica, v.metresPerBlock);
+        double taken = rafts.offer(v.uid, v.name, x + 0.5, z + 0.5, sizeM, kg, v.clastDensity, glass, tempC, silica, v.metresPerBlock, budget);
         if (taken > 0) {
             depositedKg += taken;
             underwaterKg += taken;
@@ -1880,7 +1880,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
         // the wet slurry's tuff does not
         if (rafts != null && v.kind == null && world.waterBlocks(x, z) > 0) {
             double tuffKg = kg * pass.tuff;
-            if (raft(v, x, z, pass.pattern.key.median(), kg - tuffKg, tempC, silica) > 0) {
+            if (raft(v, x, z, pass.pattern.key.median(), kg - tuffKg, tempC, silica, budget) > 0) {
                 if (tuffKg > 0) deposit(v, x, z, tuffKg, tempC, silica, clockS, loose, BlockKind.TUFF, budget);
                 return;
             }
@@ -1930,7 +1930,7 @@ public final class BombField implements BombListener, ProductsEngine.Phase {
             if (kg > 0) {
                 int x = pass.srcX[src] + pass.dx(e), z = pass.srcZ[src] + pass.dz(e);
                 // the fountain's clasts that float at the mixed jet's temperature come up as a raft (products P15c)
-                double rafted = i == SEA_FOUNTAIN && pass.sizeM > 0 ? raft(v, x, z, pass.sizeM, kg, pass.tempC, pass.silica) : 0;
+                double rafted = i == SEA_FOUNTAIN && pass.sizeM > 0 ? raft(v, x, z, pass.sizeM, kg, pass.tempC, pass.silica, budget) : 0;
                 if (!(rafted > 0)) deposit(v, x, z, kg, pass.tempC, pass.silica, clockS, true, pass.kind, budget);
                 pass.bookedKg += kg;
                 columnsBooked++;

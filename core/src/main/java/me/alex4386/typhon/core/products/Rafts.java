@@ -126,6 +126,8 @@ public final class Rafts {
         int index = -1;
         long bucket = NOWHERE;
         boolean alive;
+        /** The save whose copy still lacks it ({@link #beginSave}); 0: none. */
+        long unsaved;
 
         Parcel(long uid, String vent) {
             this.uid = uid;
@@ -208,8 +210,15 @@ public final class Rafts {
     /** Told of each parcel that goes (sunk, stranded, merged into another, cleared by a load); null: no one. */
     private Consumer<Parcel> gone;
     private boolean warned;
-    /** Index entries looked at since the last step's count ({@link #touching}, {@link #near}). */
+    /** Index entries looked at since the last step's or offer's count ({@link #touching}, {@link #nearestAlike}). */
     private long looked;
+    /** The save under way: its number, the parcels as they were when it began, how far it got, what it wrote; null when none. */
+    private long saveNumber;
+    private ArrayList<Parcel> saving;
+    private int savingAt;
+    private JsonArray saved;
+    /** Work units of writing one parcel's tree: a few tens of elements, a few microseconds. */
+    static final int SAVE_UNITS = 4;
 
     /** Books since this was made (kg): handed to rafts, sunk to the floor, stranded ashore. */
     public double floatedKg, sunkKg, strandedKg;
@@ -244,10 +253,11 @@ public final class Rafts {
      * @param clastDensity their bulk density (kg/m³), dry
      * @param glassDensity their glass's (kg/m³); 0 or NaN where not known ({@link Floatation#GLASS_DENSITY})
      * @param clastC their temperature as they enter the water; NaN or at most the water's: cold
+     * @param budget charged with the index work of finding the parcel they join, and of the parcels that then merge
      * @return the kg taken: all or nothing
      */
     public double offer(long uid, String vent, double x, double z, double diameterM, double kg, double clastDensity, double glassDensity, double clastC,
-                        double silica, double metresPerBlock) {
+                        double silica, double metresPerBlock, StepBudget budget) {
         if (!(kg > 0) || !(metresPerBlock > 0)) return 0;
         int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
         double glass = glassDensity > 0 ? glassDensity : Floatation.GLASS_DENSITY;
@@ -268,8 +278,17 @@ public final class Rafts {
         p.rebase();
         p.resize();
         floatedKg += kg;
+        looked = 0;
         place(p);
+        budget.work(1 + units(looked));
+        looked = 0;
         return kg;
+    }
+
+    /** As {@link #offer(long, String, double, double, double, double, double, double, double, double, double, StepBudget)}, its work not charged. */
+    public double offer(long uid, String vent, double x, double z, double diameterM, double kg, double clastDensity, double glassDensity, double clastC,
+                        double silica, double metresPerBlock) {
+        return offer(uid, vent, x, z, diameterM, kg, clastDensity, glassDensity, clastC, silica, metresPerBlock, StepBudget.unlimited());
     }
 
     /** Puts a new parcel in: into the nearest parcel it touches, else its own, else (past {@link #MAX_PARCELS}) into the nearest of its scale. */
@@ -302,7 +321,9 @@ public final class Rafts {
     private Parcel nearestAlike(Parcel p) {
         Parcel best = null;
         double bestD = Double.POSITIVE_INFINITY;
-        for (Parcel q : parcels) {
+        for (int i = 0; i < parcels.size(); i++) {
+            Parcel q = parcels.get(i);
+            looked++;
             if (q == p || q.metresPerBlock != p.metresPerBlock) continue;
             double d = (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z);
             if (d < bestD) {
@@ -322,6 +343,8 @@ public final class Rafts {
      * at any later time is the parcels' own, and under one wind the merged parcel drifts to where their centre of mass would.
      */
     private void merge(Parcel a, Parcel b) {
+        keep(a);
+        keep(b);
         if (b.alive) drop(b);
         mix(a, b);
         a.resize();
@@ -513,6 +536,7 @@ public final class Rafts {
     private void step(Parcel p, double clockS, StepBudget budget) {
         double dt = clockS - p.lastS;
         budget.work(1);
+        keep(p);
         if (!(dt >= 0) || dt == 0 && p.driftX == 0 && p.driftZ == 0) return; // a walk left over goes on at once
         int x = (int) Math.floor(p.x), z = (int) Math.floor(p.z);
         if (!world.water(x, z)) {
@@ -687,41 +711,82 @@ public final class Rafts {
 
     // ---- saved with the world ----
 
-    /** The parcels as saved in {@code world.json}. */
+    /** The parcels as saved in {@code world.json}, all at once. */
     public JsonArray toJson() {
         JsonArray array = new JsonArray();
-        for (Parcel p : parcels) {
-            JsonObject o = new JsonObject();
-            o.addProperty("uid", Long.toHexString(p.uid)); // a random 64-bit long: a JSON number loses its low bits
-            o.addProperty("vent", p.vent);
-            o.addProperty("x", p.x);
-            o.addProperty("z", p.z);
-            o.addProperty("metresPerBlock", p.metresPerBlock);
-            o.addProperty("ageS", p.ageS);
-            o.addProperty("lastS", p.lastS);
-            o.addProperty("driftX", p.driftX);
-            o.addProperty("driftZ", p.driftZ);
-            o.addProperty("porosity", p.porosity);
-            o.addProperty("glassDensity", p.glassDensity);
-            o.addProperty("silica", p.silica);
-            JsonArray classes = new JsonArray();
-            for (int c = 0; c < CLASSES; c++) {
-                if (!(p.kg[c] > 0)) continue;
-                JsonArray row = new JsonArray();
-                row.add(c);
-                row.add(p.kg[c]);
-                row.add(p.fromKg[c]);
-                row.add(p.xi[c]);
-                classes.add(row);
-            }
-            o.add("classes", classes);
-            array.add(o);
-        }
+        for (Parcel p : parcels) array.add(json(p));
         return array;
+    }
+
+    /**
+     * Begins a save's copy of the parcels as they are now, written in pieces by {@link #saveSome}. A parcel that would
+     * change or go before its piece (a step, a merge) is written first, so the copy is the parcels at this moment, however
+     * many ticks it takes. A save begun before is dropped.
+     */
+    public void beginSave() {
+        saveNumber++;
+        saving = new ArrayList<>(parcels);
+        for (int i = 0; i < saving.size(); i++) saving.get(i).unsaved = saveNumber;
+        savingAt = 0;
+        saved = new JsonArray(saving.size());
+    }
+
+    /** Writes the save's parcels within the budget: the whole copy once it is written, else null ({@link #beginSave} first). */
+    public JsonArray saveSome(StepBudget budget) {
+        if (saving == null) throw new IllegalStateException("no save under way");
+        while (savingAt < saving.size()) {
+            if (budget.spent()) return null;
+            Parcel p = saving.get(savingAt++);
+            if (keep(p)) budget.work(SAVE_UNITS);
+            else budget.work(1);
+        }
+        JsonArray out = saved;
+        saving = null;
+        saved = null;
+        return out;
+    }
+
+    /** Writes a parcel into the save under way where that still lacks it: before it changes. True if it was written now. */
+    private boolean keep(Parcel p) {
+        if (saving == null || p.unsaved != saveNumber) return false;
+        p.unsaved = 0;
+        saved.add(json(p));
+        looked += (long) SAVE_UNITS * LOOKS_PER_UNIT;
+        return true;
+    }
+
+    private static JsonObject json(Parcel p) {
+        JsonObject o = new JsonObject();
+        o.addProperty("uid", Long.toHexString(p.uid)); // a random 64-bit long: a JSON number loses its low bits
+        o.addProperty("vent", p.vent);
+        o.addProperty("x", p.x);
+        o.addProperty("z", p.z);
+        o.addProperty("metresPerBlock", p.metresPerBlock);
+        o.addProperty("ageS", p.ageS);
+        o.addProperty("lastS", p.lastS);
+        o.addProperty("driftX", p.driftX);
+        o.addProperty("driftZ", p.driftZ);
+        o.addProperty("porosity", p.porosity);
+        o.addProperty("glassDensity", p.glassDensity);
+        o.addProperty("silica", p.silica);
+        JsonArray classes = new JsonArray();
+        for (int c = 0; c < CLASSES; c++) {
+            if (!(p.kg[c] > 0)) continue;
+            JsonArray row = new JsonArray();
+            row.add(c);
+            row.add(p.kg[c]);
+            row.add(p.fromKg[c]);
+            row.add(p.xi[c]);
+            classes.add(row);
+        }
+        o.add("classes", classes);
+        return o;
     }
 
     /** Takes back the parcels {@link #toJson} wrote; what is afloat starts the books. */
     public void load(JsonArray array) throws IOException {
+        saving = null;
+        saved = null;
         while (!parcels.isEmpty()) drop(parcels.get(parcels.size() - 1));
         cursor = 0;
         floatedKg = sunkKg = strandedKg = 0;

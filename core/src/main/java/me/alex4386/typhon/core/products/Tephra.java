@@ -866,7 +866,7 @@ public final class Tephra implements TephraListener, ProductsEngine.Phase {
                 boolean wet = world.wet(x, z);
                 if (floats) {
                     double taken = wet ? rafts.offer(l.vent.uid(), l.vent.vent(), x + 0.5, z + 0.5, TephraFall.diameterM(l.cls), m, 1 / l.volumePerKg,
-                            l.glassDensity, Double.NaN, l.silicaWt, l.metresPerBlock) : 0;
+                            l.glassDensity, Double.NaN, l.silicaWt, l.metresPerBlock, budget) : 0;
                     if (taken > 0) {
                         raftedKg += m;
                         glassRaftedKg += m * l.glassPerKg;

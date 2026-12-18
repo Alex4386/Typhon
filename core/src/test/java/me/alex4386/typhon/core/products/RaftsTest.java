@@ -313,6 +313,56 @@ class RaftsTest {
     }
 
     @Test
+    void pastTheMemoryBoundAnOfferIsChargedItsWalkOverTheParcels() {
+        Sea s = new Sea();
+        s.windX = 0;
+        int side = (int) Math.ceil(Math.sqrt(Rafts.MAX_PARCELS));
+        for (int i = 0; i < Rafts.MAX_PARCELS; i++)
+            s.rafts.offer(1, "v", 0.5 + 2 * (i % side), 0.5 + 2 * (i / side), 0.1, 1, clast(0.8), GLASS, Double.NaN, 70, MPB);
+        StepBudget budget = StepBudget.ofUnits(Long.MAX_VALUE / 2);
+        s.rafts.offer(1, "v", -1000.5, 0.5, 0.1, 1, clast(0.8), GLASS, Double.NaN, 70, MPB, budget);
+        assertEquals(1, s.rafts.capped);
+        assertTrue(budget.units() >= Rafts.MAX_PARCELS / Rafts.LOOKS_PER_UNIT, "the walk over every parcel is charged: " + budget.units());
+    }
+
+    /**
+     * A save written over several steps is the parcels as they were when it began, though they drift, merge and take new clasts
+     * meanwhile: none is written twice, lost or written as it became after.
+     */
+    @Test
+    void aSaveInPiecesIsTheParcelsWhenItBegan() throws Exception {
+        Sea s = new Sea();
+        s.shoreX = 400;
+        for (int i = 0; i < 40; i++) s.rafts.offer(1, "v", 0.5 + 3 * i, 0.5 + 2 * (i % 5), 0.032, 100 + i, clast(0.8), GLASS, Double.NaN, 70, MPB);
+        s.run(3600, 600);
+        java.util.List<String> before = sorted(s.rafts.toJson());
+        double afloat = s.rafts.afloatKg();
+        s.rafts.beginSave();
+        com.google.gson.JsonArray saved = null;
+        int steps = 0;
+        while (saved == null) {
+            saved = s.rafts.saveSome(StepBudget.ofUnits(3 * Rafts.SAVE_UNITS));
+            // meanwhile the parcels drift and merge, and new clasts land on some
+            s.clock += 600;
+            s.rafts.offer(1, "v", 0.5 + 3 * steps, 0.5, 0.032, 50, clast(0.8), GLASS, Double.NaN, 70, MPB);
+            s.rafts.step(s.clock, StepBudget.ofUnits(40));
+            steps++;
+        }
+        assertTrue(steps > 5, "in pieces: " + steps);
+        assertEquals(before, sorted(saved), "the parcels when it began");
+        Sea t = new Sea();
+        t.rafts.load(com.google.gson.JsonParser.parseString(saved.toString()).getAsJsonArray());
+        assertEquals(afloat, t.rafts.afloatKg(), 1e-9 * afloat);
+    }
+
+    private static java.util.List<String> sorted(com.google.gson.JsonArray array) {
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        for (var e : array) out.add(e.toString());
+        java.util.Collections.sort(out);
+        return out;
+    }
+
+    @Test
     void aParcelFedEveryStepStillDriftsItsWholeTime() {
         // clasts land on a parcel before it steps: merging them must not throw away its time still to be stepped
         Sea s = new Sea();

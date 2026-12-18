@@ -1582,7 +1582,8 @@ public final class WorldRuntime implements AutoCloseable {
                         if (caves.dirty()) store.world().lavaPockets(caves.toJson());
                         store.world().gasBudgets(gas.budgetsToJson());
                         store.world().craters(geo.cratersToJson());
-                        store.world().rafts(products.rafts().toJson());
+                        // the rafts' parcels as they are now, written over the next steps (phase 1)
+                        products.rafts().beginSave();
                         if (products.bombs() != null) store.world().bombs(products.bombs().toJson());
                         store.world().settings(settings.overrides());
                         // a volcano.json that could not be written is written again, whether the volcano changed since or not
@@ -1596,6 +1597,12 @@ public final class WorldRuntime implements AutoCloseable {
                         budget.work(StepBudget.SAMPLE);
                     }
                     case 1 -> {
+                        com.google.gson.JsonArray rafts = products.rafts().saveSome(budget);
+                        if (rafts == null) return false;
+                        store.world().rafts(rafts);
+                        phase = 2;
+                    }
+                    case 2 -> {
                         // a volcano's file is made a tree here and its text on the writer
                         if (at < list.size()) {
                             WorldVolcano volcano = list.get(at++);
@@ -1604,11 +1611,11 @@ public final class WorldRuntime implements AutoCloseable {
                             break;
                         }
                         save = store.beginSave();
-                        phase = 2;
-                    }
-                    case 2 -> {
-                        if (!store.saveSome(save, budget.timed() ? budget : null)) return false;
                         phase = 3;
+                    }
+                    case 3 -> {
+                        if (!store.saveSome(save, budget.timed() ? budget : null)) return false;
+                        phase = 4;
                     }
                     default -> {
                         report = store.finishSave(save);
