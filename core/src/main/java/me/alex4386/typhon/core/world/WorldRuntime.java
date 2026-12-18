@@ -1036,6 +1036,8 @@ public final class WorldRuntime implements AutoCloseable {
         raftDisplays(budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / RAFT_DISPLAY_FLOOR, left)));
         // before the world's jobs: a source pass it starts gets this tick's share
         radiant.tick();
+        // what the rafts' display and the radiant pass left of the slice: not what was left before them
+        left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
         displays.tick(tickCount, budgetNanos == Long.MAX_VALUE ? StepBudget.unlimited() : new StepBudget(Math.max(budgetNanos / 8, left)));
         if (jobs.pending() > 0) {
             left = budgetNanos == Long.MAX_VALUE ? Long.MAX_VALUE : budgetNanos - (System.nanoTime() - startNanos);
