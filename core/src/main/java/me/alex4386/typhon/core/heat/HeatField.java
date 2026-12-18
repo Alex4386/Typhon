@@ -1120,7 +1120,7 @@ public final class HeatField implements Engine, HeatSink, SurfaceModel.Listener 
     /** Material the field takes the cell of a block to be. */
     public BlockKind material(int x, int y, int z) {
         HeatSection sec = section(Keys.sectionOf(x, y, z));
-        return sec == null ? null : BlockKind.values()[sec.mat[sec.domain.grid.cell(x, y, z)]];
+        return sec == null ? null : BlockKind.of(sec.mat[sec.domain.grid.cell(x, y, z)]);
     }
 
     /** Energy the section holds above its background (J). */

@@ -72,7 +72,7 @@ public final class CrustColumn {
     }
 
     public BlockKind kindAt(double elevationM) {
-        return BlockKind.values()[kind[layerAt(elevationM)]];
+        return BlockKind.of(kind[layerAt(elevationM)]);
     }
 
     public double densityAt(double elevationM) {

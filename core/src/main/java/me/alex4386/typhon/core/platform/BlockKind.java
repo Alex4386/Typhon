@@ -97,5 +97,15 @@ public enum BlockKind {
      * The engines' world reports it where its host's record of placed blocks ({@link HostWorld#built})
      * marks a block that is ground; placed blocks that are not ground (planks, torches) keep their kind.
      */
-    BUILT
+    BUILT;
+
+    private static final BlockKind[] KINDS = values();
+
+    /**
+     * The kind of an ordinal: {@code values()} makes a copy of the array on every call, and kinds stored as ordinals are
+     * read per column and block (performance, not physics).
+     */
+    public static BlockKind of(int ordinal) {
+        return KINDS[ordinal];
+    }
 }

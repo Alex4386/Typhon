@@ -96,7 +96,7 @@ public final class DepositGround implements RegionLayer<DepositGround.Region> {
         }
 
         public BlockKind kind(int i) {
-            return BlockKind.values()[kind[i]];
+            return BlockKind.of(kind[i]);
         }
 
         public Source source(int i) {

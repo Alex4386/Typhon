@@ -814,7 +814,7 @@ public final class DepositLedger {
         dirty(newKey, region);
         if (g.owed > 0) queue(col, y);
         else owingTop.remove(col);
-        if (reads.cached(x, z)) reads.update(x, z, y, Math.max(0, reads.water(x, z) - 1), BlockKind.values()[kind]);
+        if (reads.cached(x, z)) reads.update(x, z, y, Math.max(0, reads.water(x, z) - 1), BlockKind.of(kind));
         moved(x, z, y, g.belowWater);
     }
 

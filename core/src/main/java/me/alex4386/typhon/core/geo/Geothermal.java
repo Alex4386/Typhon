@@ -1141,7 +1141,7 @@ public final class Geothermal implements Engine, Groundwater.ShallowListener, Ga
     @Override
     public void written(int x, int y, int z, int kindOrdinal, byte mode, boolean done) {
         if (mode == BlockWriter.MODE_ALTER) return;
-        BlockKind kind = BlockKind.values()[kindOrdinal];
+        BlockKind kind = BlockKind.of(kindOrdinal);
         if (done) reads.invalidate(x, z);
         switch (kind) {
             case SULFUR, SULFUR_SPIKE -> {
