@@ -97,6 +97,9 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
     /** Stamps of section changes, unique within a run: what a client was sent is built again only after one. */
     private static final java.util.concurrent.atomic.AtomicLong STAMPS = new java.util.concurrent.atomic.AtomicLong();
 
+    /** Emptied section arrays a region keeps for its next sections: 64 KiB at most. */
+    private static final int SPARES = 16;
+
     /** The entries of one 256³ region. */
     public static final class Region {
         final long key;
@@ -108,6 +111,12 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
         /** Per section, a stamp of its last change ({@link #STAMPS}); 0 for a section that never had entries here. In memory only. */
         final long[] stamps = new long[Keys.REGION_SECTIONS];
         int total;
+        /**
+         * The arrays of the sections that lost their last entry, zeroed, for the next sections that get one: blocks placed
+         * and cleared again and again made a new 4 KiB array each time (performance, not physics). At most {@link #SPARES}.
+         */
+        private final byte[][] spare = new byte[SPARES][];
+        private int spares;
 
         Region(long key) {
             this.key = key;
@@ -131,13 +140,27 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
             byte[] blocks = sections[section];
             int old = blocks == null ? 0 : blocks[local] & 0xFF;
             if (old == index) return false;
-            if (blocks == null) sections[section] = blocks = new byte[4096];
+            if (blocks == null) {
+                if (spares > 0) {
+                    blocks = spare[--spares];
+                    spare[spares] = null;
+                } else {
+                    blocks = new byte[4096];
+                }
+                sections[section] = blocks;
+            }
             blocks[local] = (byte) index;
             stamps[section] = STAMPS.incrementAndGet();
             int delta = (index != 0 ? 1 : 0) - (old != 0 ? 1 : 0);
             counts[section] += delta;
             total += delta;
-            if (counts[section] == 0) sections[section] = null;
+            if (counts[section] == 0) {
+                if (spares < SPARES) {
+                    Arrays.fill(blocks, (byte) 0);
+                    spare[spares++] = blocks;
+                }
+                sections[section] = null;
+            }
             return true;
         }
 
@@ -618,8 +641,10 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
     // ---- the published view ----
 
     /**
-     * Swaps in the sections whose entries changed since the last call. Writer only (under the world
-     * lock). Costs nothing when nothing changed.
+     * Publishes the sections whose entries changed since the last call. Writer only (under the world
+     * lock). Costs nothing when nothing changed. A section published before is written over in place
+     * and set again: {@link #expectedId} reads one block, which is the old id or the new one while this
+     * runs, and every write is seen once the section is set again.
      */
     public void publish() {
         if (pending.isEmpty()) return;
@@ -630,12 +655,18 @@ public final class PaletteCells implements RegionLayer<PaletteCells.Region> {
             Region region = store.ifLoaded(regionKey);
             int s = Keys.sectionInRegion(sectionKey);
             byte[] blocks = region == null ? null : region.sections[s];
+            AtomicReferenceArray<byte[]> bucket = (grown != null ? grown : map).get(regionKey);
             byte[] ids = null;
             if (blocks != null) {
-                ids = new byte[4096];
-                for (int i = 0; i < 4096; i++) if (blocks[i] != 0) ids[i] = (byte) (region.table.get(blocks[i] & 0xFF).idNumber + 1);
+                // a section published already is written over where its ids changed, and set again to publish the writes; a
+                // new array a change made 4 KiB on every publish of a busy section (performance, not physics)
+                byte[] shown = bucket == null ? null : bucket.get(s);
+                ids = shown != null ? shown : new byte[4096];
+                for (int i = 0; i < 4096; i++) {
+                    byte id = blocks[i] == 0 ? 0 : (byte) (region.table.get(blocks[i] & 0xFF).idNumber + 1);
+                    if (ids[i] != id) ids[i] = id;
+                }
             }
-            AtomicReferenceArray<byte[]> bucket = (grown != null ? grown : map).get(regionKey);
             if (bucket == null) {
                 if (ids == null) continue;
                 if (grown == null) grown = map.clone();

@@ -330,6 +330,40 @@ class PaletteCellsTest {
         assertSame(fell, PaletteCells.Cell.named(fell.name(), fell.vanillaId));
     }
 
+    /**
+     * Sections emptied and filled again, in turn, take each other's arrays: nothing of an emptied section shows in the
+     * next, and a section published before and written over in place tells each block's id of the last publish.
+     */
+    @Test
+    void sectionsEmptiedAndFilledAgainKeepNothingOfEachOther() {
+        PaletteCells cells = new PaletteCells(null);
+        int ash = Palette.idNumber("minecraft:black_concrete_powder"), pumice = Palette.idNumber("minecraft:white_concrete_powder");
+        for (int round = 0; round < 40; round++) {
+            // twenty sections side by side, more than a region keeps arrays of
+            for (int s = 0; s < 20; s++) cells.book(s * 16 + round % 16, 70, 0, BlockKind.ASH, SilicaClass.MAFIC, "minecraft:black_concrete_powder");
+            cells.publish();
+            for (int s = 0; s < 20; s++) {
+                int x = s * 16 + round % 16;
+                assertEquals(ash, cells.expectedId(x, 70, 0), "round " + round + ", section " + s);
+                if (round > 0) assertEquals(-1, cells.expectedId(s * 16 + (round - 1) % 16, 70, 0), "the block before was cleared");
+                cells.drop(x, 70, 0);
+            }
+            cells.publish();
+            for (int s = 0; s < 20; s++) assertEquals(-1, cells.expectedId(s * 16 + round % 16, 70, 0));
+            for (int s = 0; s < 20; s++) assertNull(cells.get(s * 16 + round % 16, 70, 0));
+        }
+        // one section published again and again, its blocks changing: each publish tells the blocks as they are
+        for (int round = 0; round < 10; round++) {
+            boolean even = round % 2 == 0;
+            cells.book(1, 80, 1, BlockKind.ASH, SilicaClass.MAFIC, "minecraft:black_concrete_powder");
+            if (even) cells.book(2, 80, 1, BlockKind.PUMICE, SilicaClass.FELSIC, "minecraft:white_concrete_powder");
+            else cells.drop(2, 80, 1);
+            cells.publish();
+            assertEquals(ash, cells.expectedId(1, 80, 1));
+            assertEquals(even ? pumice : -1, cells.expectedId(2, 80, 1), "round " + round);
+        }
+    }
+
     @Test
     void entriesAreSavedAndReadBack() throws IOException {
         StoreIo io = StoreIo.inline();
